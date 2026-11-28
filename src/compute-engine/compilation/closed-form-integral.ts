@@ -149,22 +149,26 @@ export function withCompilationBudgets<T>(f: () => T): T {
 }
 
 /**
- * The integrals whose antiderivative-first attempt TIMED OUT, per engine,
- * and the engine state they timed out in.
+ * The integrals whose antiderivative-first attempt FAILED, per engine, and
+ * the engine state they failed in. An attempt fails when it times out, or
+ * when it ends with no closed form that can be compiled.
  *
  * One document compiles the same integral several times: once per target,
  * and again inside each helper that holds it. The Tycho corpus document
  * `thpezd39zq` issues five compilations over two integrands, and each one
  * ran the symbolic search to its two-second limit before emitting numeric
- * integration. A search that ran out of time once will run out of time
- * again while nothing it reads has changed, so the next compilation of that
- * integral goes to the numeric emitter at once.
+ * integration. A search that ends without a closed form can cost half a
+ * second too (`neyret/jejjp1xikd`, CE-1944). A search that failed once will
+ * fail again while nothing it reads has changed, so the next compilation of
+ * that integral goes to the numeric emitter at once, and emits the same
+ * code.
  *
- * A timeout is not proof that no closed form exists: it depends on the
- * load of the machine. So the record is kept only while the engine state
- * the search reads is the one the attempt ran in, and only for an attempt
- * that was granted its full budget and used it — one shortened by a nearly
- * empty compilation pool says little. The state has two parts. `stamp` is the engine's
+ * The record is kept only while the engine state the search reads is the
+ * one the attempt ran in. A timeout is recorded only for an attempt that
+ * was granted its full budget: one shortened by a nearly empty compilation
+ * pool says little. A search that ended without a closed form is recorded
+ * only when nothing cut it short (see `completed` in
+ * `closedFormIntegral()`). The state has two parts. `stamp` is the engine's
  * `semantic` invalidation version, which every assignment, assumption and
  * configuration change (angular unit, precision) advances; a changed stamp
  * drops every record. A DECLARATION does not advance that version, so the
@@ -176,23 +180,25 @@ export function withCompilationBudgets<T>(f: () => T): T {
  * (`provider`): loading another rule set replaces it without an engine
  * state event. The `any` and `callable` versions are not usable: a
  * parse and a compilation advance it, and one search advances it more than
- * a thousand times. Closed forms and searches that completed without one
- * are not recorded: they are quick to repeat.
+ * a thousand times. A closed form is not recorded: the search that finds
+ * one is quick to repeat.
  *
  * The declared TYPES are compared by inclusion, not for equality. A record
  * made with narrower declared types answers a lookup with wider ones
  * (`k: real<0..>` answers `k: real`, `x: real` answers `x: number`): a
- * search that ran out of time knowing more about its symbols is not
- * expected to finish knowing less. A host declares other types for another
+ * search that failed knowing more about its symbols is not expected to
+ * succeed knowing less. A host declares other types for another
  * target — Tycho declares `k: real<0..>, x: real` for the JavaScript target
  * and `k: real, x: number` for the interval target — and the second target
  * of a row then skips the search. The other direction does not hold: a
  * narrower type can be what lets a search finish. This is a judgment about
  * the search, which the user approved, and not a property that is proved.
- * So `integrals` maps the key of an integral to the lists of declared types
- * it timed out under, in the order of the key's names.
+ * A wrong skip loses a closed form, never a value: the integral
+ * compiles by its numeric route. So `integrals` maps the key of an
+ * integral to the lists of declared types it failed under, in the order of
+ * the key's names.
  */
-const antiderivativeTimeouts = new WeakMap<
+const failedAntiderivatives = new WeakMap<
   object,
   {
     stamp: string;
@@ -205,9 +211,9 @@ const antiderivativeTimeouts = new WeakMap<
  *  so that a key can say WHICH definition a name resolved to. */
 const definitionIds = new WeakMap<object, number>();
 
-/** The most lists of types {@link antiderivativeTimeouts} holds for one
+/** The most lists of types {@link failedAntiderivatives} holds for one
  *  engine; the record is emptied when it would grow past this. */
-const MAX_ANTIDERIVATIVE_TIMEOUT_RECORDS = 256;
+const MAX_FAILED_ANTIDERIVATIVE_RECORDS = 256;
 
 /** How many lists of types a record holds, over all its integrals. */
 function recordedTypeLists(integrals: Map<string, Type[][]>): number {
@@ -216,14 +222,14 @@ function recordedTypeLists(integrals: Map<string, Type[][]>): number {
   return count;
 }
 
-/** The engine state a record of {@link antiderivativeTimeouts} is valid
+/** The engine state a record of {@link failedAntiderivatives} is valid
  *  in. */
 function antiderivativeStateStamp(engine: ComputeEngine): string {
   return String(engine._semanticVersion);
 }
 
 /**
- * One integral as {@link antiderivativeTimeouts} records it. `key` is its
+ * One integral as {@link failedAntiderivatives} records it. `key` is its
  * operands as MathJSON, and for each symbol and each function head in them,
  * what the name resolves to — the value of a symbol, the definition of a
  * function. `types` is the DECLARED type of each symbol the key names by
@@ -610,21 +616,21 @@ export function closedFormIntegral(
   )
     return undefined;
 
-  // An attempt that timed out in this engine state is not repeated — see
-  // `antiderivativeTimeouts`.
+  // An attempt that failed in this engine state is not repeated — see
+  // `failedAntiderivatives`.
   const ops = args.map((x) => x.json);
   const shadowed = shadowedOperandSymbols(engine, args);
   const integral = antiderivativeKey(engine, args, ops, shadowed);
-  const timeouts = antiderivativeTimeouts.get(engine);
+  const timeouts = failedAntiderivatives.get(engine);
   if (timeouts !== undefined) {
     if (
       timeouts.stamp !== antiderivativeStateStamp(engine) ||
       timeouts.provider !== engine._integrationProvider
     )
-      antiderivativeTimeouts.delete(engine);
+      failedAntiderivatives.delete(engine);
     else if (
       // Every recorded type is included in the type declared now — see
-      // `antiderivativeTimeouts` for why inclusion is enough.
+      // `failedAntiderivatives` for why inclusion is enough.
       timeouts.integrals
         .get(integral.key)
         ?.some(
@@ -645,6 +651,11 @@ export function closedFormIntegral(
   // the attempt, `left` tells how many steps it spent and whether it ran
   // out.
   let budget: StepBudget | undefined;
+  // Every step budget in force during the attempt, the caller's included,
+  // and whether the attempt's own deadline is the one in force (a tighter
+  // deadline of the caller keeps the caller as its owner).
+  let budgets: ReadonlyArray<StepBudget> = [];
+  let ownsDeadline = false;
   const grantedMs = Math.min(
     ANTIDERIVATIVE_ATTEMPT_HANG_MS,
     antiderivativeBudgets.hangMsLeft
@@ -653,6 +664,8 @@ export function closedFormIntegral(
   // eslint-disable-next-line no-restricted-globals
   const attemptStart = performance.now();
   const unstableBefore = unstableClosedForms.count;
+  // The attempt ended by a cancellation of its span, caught below.
+  let threw = false;
   engine.pushScope();
   try {
     // A local binding in the operands (a function parameter named `e`, `i`
@@ -667,7 +680,10 @@ export function closedFormIntegral(
         label: 'compile:antiderivative',
       },
       () => {
-        budget = engine._deadlineFrame?.budgets?.at(-1);
+        const frame = engine._deadlineFrame;
+        budgets = frame?.budgets ?? [];
+        budget = budgets.at(-1);
+        ownsDeadline = frame?.owner === 'compile:antiderivative';
         // The operands are in the radian convention (`rewriteAngularUnit`
         // runs at the compile entry), so the attempt evaluates in radian
         // mode: the interpreter's `Integrate` would otherwise rewrite them
@@ -681,6 +697,7 @@ export function closedFormIntegral(
   } catch (e) {
     // Non-elementary / deadline: the caller falls back to numeric
     // integration.
+    threw = true;
     //
     // Only a timeout of the `compile:antiderivative` span itself allows the
     // fallback. A timeout labelled by a different span belongs to an
@@ -732,22 +749,40 @@ export function closedFormIntegral(
   // (a rule that fails is skipped), so an attempt can spend its whole
   // budget and still return an unevaluated integral. A budget stays spent
   // once spent, so `left` below zero is exact.
+  //
+  // An attempt that ended without a usable closed form COMPLETED its
+  // search when nothing cut it short, and the same search gives the same
+  // result (CE-1944). Some code of the search catches a cancellation and
+  // goes on (a simplification that runs out of time is skipped), so the
+  // search can return an unevaluated integral after a deadline or a spent
+  // budget without throwing. So a completed attempt threw nothing, spent no
+  // step budget in force (the caller's included), ran under its own
+  // deadline and not a tighter one of the caller, and took less than half
+  // of that deadline. The last condition also excludes a sub-search guard
+  // of the integration provider (`subSearchHangMs` of the Rubi driver, 20
+  // s), which the driver catches. The steps granted need not be the full
+  // budget: a budget that was not spent did not shorten the search.
+  const completed =
+    !threw &&
+    ownsDeadline &&
+    budgets.every((b) => b.left >= 0) &&
+    elapsedMs < 0.5 * grantedMs;
   if (
     !usable &&
-    ranOut &&
-    grantedSteps === antiderivativeBudgets.attemptSteps
+    (completed ||
+      (ranOut && grantedSteps === antiderivativeBudgets.attemptSteps))
   ) {
     const stamp = antiderivativeStateStamp(engine);
-    let record = antiderivativeTimeouts.get(engine);
+    let record = failedAntiderivatives.get(engine);
     const provider = engine._integrationProvider;
     if (
       record === undefined ||
       record.stamp !== stamp ||
       record.provider !== provider ||
-      recordedTypeLists(record.integrals) >= MAX_ANTIDERIVATIVE_TIMEOUT_RECORDS
+      recordedTypeLists(record.integrals) >= MAX_FAILED_ANTIDERIVATIVE_RECORDS
     ) {
       record = { stamp, provider, integrals: new Map() };
-      antiderivativeTimeouts.set(engine, record);
+      failedAntiderivatives.set(engine, record);
     }
     // The record keeps a COPY of each type. A host can hand the engine a
     // type object of its own, change it later and declare with it again;

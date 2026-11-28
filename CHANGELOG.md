@@ -16,6 +16,16 @@
   of strings can be passed to a user function. Tycho's drawing prelude with
   `Figure` as a record compiles the same 46 of 50 figure cases as with the
   named tuple (CE-1949).
+- **A definite integral with no closed form is searched once per engine
+  state, not once per compile.** Before it compiles an integral numerically,
+  `compile()` searches for an antiderivative. A search that ended without a
+  closed form ran again at each compile of the same integral: for each
+  target, and for each later compile. In the Tycho document
+  `neyret/jejjp1xikd`, the row `s(x) / \int_{-1}^{1} s(x)\,dx` took about
+  700 ms on JavaScript and 550 ms on interval-js. The second target now
+  compiles in a few milliseconds, to the same code. A new assignment or
+  assumption, or a narrower declared type of a symbol of the integral,
+  starts a new search (CE-1944).
 
 ### Resolved Issues
 
