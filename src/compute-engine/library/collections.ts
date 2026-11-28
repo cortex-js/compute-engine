@@ -142,7 +142,10 @@ import {
   callbackArityError,
   type CallbackSupply,
 } from '../boxed-expression/callback-arity.js';
-import { extractFiniteDomainWithReason } from './logic-analysis.js';
+import {
+  extractFiniteDomainWithReason,
+  filterValuesWithCondition,
+} from './logic-analysis.js';
 import {
   applicable,
   canonicalFunctionLiteral,
@@ -26044,20 +26047,30 @@ function enumerateSetComprehension(
       ]),
       ce,
       'integers',
-      // The retry below evaluates the domain, with the caller's options. A
-      // view that evaluates to itself (`Take(L, 2)`) is not read (CE-1937).
+      // The retry below evaluates the domain, with the caller's options.
       false
     );
 
-  let result = extract(domain);
-
-  // The domain may reference symbols with assigned values, e.g.
-  // `Range(1, n)` with `n := 5`: retry with the evaluated domain
-  if (result.status !== 'success') {
-    const evaluatedDomain = domain.evaluate(options);
-    if (!evaluatedDomain.isSame(domain)) result = extract(evaluatedDomain);
+  let values: Expression[] | undefined;
+  const result = extract(domain);
+  if (result.status === 'success') values = result.values;
+  else {
+    // The domain may reference symbols with assigned values, e.g.
+    // `Range(1, n)` with `n := 5`, or be a call (`Sort(L)`): retry with
+    // the evaluated domain. A lazy view (`Take(L, 2)`) evaluates to itself
+    // and is read as a collection.
+    const read = evaluatedDomainValues(
+      domain,
+      domain.evaluate(options),
+      extract
+    );
+    if (read !== undefined)
+      values =
+        read.asCollection && condition
+          ? filterValuesWithCondition(read.values, variable, condition)
+          : read.values;
   }
-  if (result.status !== 'success') return undefined;
+  if (values === undefined) return undefined;
 
   // Substitute each domain value into the body and evaluate. A set has no
   // duplicate elements: equal substituted bodies collapse, e.g.
@@ -26066,7 +26079,7 @@ function enumerateSetComprehension(
   const isIdentity = isSymbol(body) && body.symbol === variable;
   const elements: Expression[] = [];
   const kept = new Map<number, Expression[]>();
-  for (const value of result.values) {
+  for (const value of values) {
     // An extracted value is an OPERAND of the domain, not its evaluation:
     // an enumerable literal domain is extracted without evaluating its
     // elements (`{k : k ∈ {x, 2}}` with `x := 5` produced `Set(x, 2)`).
@@ -26187,6 +26200,54 @@ function indexedLiteralSetContains(
   return undefined;
 }
 
+/** The domains that `extractFiniteDomainWithReason` reads by their
+ * structure. A written `[a, b]` of two integers is the range `a..b`. */
+const WRITTEN_DOMAIN_OPERATORS = new Set(['List', 'Set', 'Range', 'Interval']);
+
+/**
+ * The values of the domain of a set comprehension that the extractor did not
+ * enumerate as written, read from its evaluated value `value`.
+ *
+ * A written domain (`List`, `Set`, `Range`, `Interval`) is read again by
+ * `extract`, after an evaluation that changed it (`Range(1, n)` with
+ * `n := 5`), so a written `[a, b]` of two integers keeps its meaning, the
+ * range `a..b`, and its limit of 1000 values. Another domain (a call
+ * such as `Sort([5, 1])`, a lazy view such as `Take(L, 2)`, which evaluates
+ * to itself, or a symbol with a value) is read as the elements of the
+ * collection it evaluates to (`asCollection`): a computed list of two
+ * integers holds two elements, not the integers between them. The caller
+ * filters these values with the condition. A value that is not a finite
+ * collection (an `Interval`, a string) is read by `extract`.
+ *
+ * Returns `undefined` when the domain cannot be enumerated (more than 1000
+ * elements, a view whose source has no value).
+ */
+function evaluatedDomainValues(
+  domain: Expression,
+  value: Expression,
+  extract: (dom: Expression) => ReturnType<typeof extractFiniteDomainWithReason>
+): { values: Expression[]; asCollection: boolean } | undefined {
+  // A string is not read as the collection of its characters, as in
+  // `extractFiniteDomainWithReason`.
+  if (
+    !(isFunction(domain) && WRITTEN_DOMAIN_OPERATORS.has(domain.operator)) &&
+    isFunction(value) &&
+    value.isValid &&
+    value.isFiniteCollection === true
+  ) {
+    const count = value.count;
+    if (typeof count !== 'number' || count > 1000) return undefined;
+    const values = [...value.each()];
+    if (values.length !== count) return undefined;
+    return { values, asCollection: true };
+  }
+  if (value.isSame(domain)) return undefined;
+  const retry = extract(value);
+  return retry.status === 'success'
+    ? { values: retry.values, asCollection: false }
+    : undefined;
+}
+
 /**
  * The async twin of `enumerateSetComprehension`: the domain (when it must be
  * evaluated), every extracted value, the condition at every value and each
@@ -26210,20 +26271,24 @@ async function enumerateSetComprehensionAsync(
       ce._fn('Element', [ce.symbol(variable), dom]),
       ce,
       'integers',
-      // The retry below evaluates the domain asynchronously. A view that
-      // evaluates to itself (`Take(L, 2)`) is not read (CE-1937).
+      // The retry below evaluates the domain asynchronously.
       false
     );
-  let result = extract(domain);
-  if (result.status !== 'success') {
-    const evaluatedDomain = await domain.evaluateAsync(options);
-    if (!evaluatedDomain.isSame(domain)) result = extract(evaluatedDomain);
+  let values: Expression[] | undefined;
+  const result = extract(domain);
+  if (result.status === 'success') values = result.values;
+  else {
+    values = evaluatedDomainValues(
+      domain,
+      await domain.evaluateAsync(options),
+      extract
+    )?.values;
   }
-  if (result.status !== 'success') return undefined;
+  if (values === undefined) return undefined;
   const isIdentity = isSymbol(body) && body.symbol === variable;
   const elements: Expression[] = [];
   const kept = new Map<number, Expression[]>();
-  for (const extracted of result.values) {
+  for (const extracted of values) {
     // See the synchronous twin: an extracted value is a domain OPERAND.
     const value = await extracted.evaluateAsync(options);
     if (condition !== undefined) {

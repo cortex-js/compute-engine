@@ -49,7 +49,7 @@ export type ExtractDomainResult =
  * To drop such a value would treat an undecided condition as `False`:
  * `Sum(k, Element(k, Set(1, 2, 3), x > 0))` would give `0` for every `x`.
  */
-function filterValuesWithCondition(
+export function filterValuesWithCondition(
   values: Expression[],
   variable: string,
   conditionExpr: Expression

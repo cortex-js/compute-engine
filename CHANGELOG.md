@@ -37,8 +37,22 @@
   canvas, so an animation that calls `canvas.update({content -> …})` in each
   frame now runs compiled (CE-1925).
 
+### Behavior Changes
+
+- **A set over a symbol whose value is a list of two integers holds the two
+  integers.** With `S := [1, 5]`, `\{k \mid k \in S\}` evaluated to
+  `\{1, 2, 3, 4, 5\}`, as if `S` were the written range `[1, 5]`. It is now
+  `\{1, 5\}`, and `3 \in \{k \mid k \in S\}` is `False`. A written
+  `\{k \mid k \in [1, 5]\}` is still the range `\{1, 2, 3, 4, 5\}` (CE-1937).
+
 ### Resolved Issues
 
+- **A set built from the elements of a computed list holds the elements of
+  the list.** `\{k \mid k \in \operatorname{Sort}([5,1])\}` evaluated to
+  `\{1, 2, 3, 4, 5\}`: the sorted list `[1, 5]` was read as a range, as a
+  written `[1, 5]` is. It is now `\{1, 5\}`. A set over
+  `\operatorname{Take}([1,5,7],2)` or `\operatorname{Reverse}([1,5])` stayed
+  unevaluated; it is now `\{1, 5\}` too (CE-1937).
 - **An `evaluateMod` handler of a host operator that does not state its
   purity runs at each occurrence.** Before, a memoized evaluation could reuse
   its answer: with `evaluate` and `evaluateMod` handlers that both return an
