@@ -47,6 +47,15 @@
 
 ### Resolved Issues
 
+- **The limit of a function defined by cases with a branch that is the bare
+  variable is the limit of that function.** `Limit(If(x < 0, x, 5), 0, -1)`
+  evaluated to `False`, the limit of the condition `x < 0`, and
+  `\lim_{x\to1}` of `If(x = 1, 5, x)` printed as `\lim_{5\to1}x=1`. The first
+  operand of `Limit(f, a)` is now the body of the limit also when its type is
+  not known: the limit from below is `0`, the limit from above `5`, the
+  two-sided limit stays unevaluated, and `Limit(If(x = 1, 5, x), 1)` is `1`.
+  `NLimit`, `ND` and `NIntegrate` read such an operand the same way; before,
+  they gave `NaN` or stayed unevaluated (CE-1926).
 - **A set built from the elements of a computed list holds the elements of
   the list.** `\{k \mid k \in \operatorname{Sort}([5,1])\}` evaluated to
   `\{1, 2, 3, 4, 5\}`: the sorted list `[1, 5]` was read as a range, as a

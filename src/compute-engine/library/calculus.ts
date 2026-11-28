@@ -6355,10 +6355,30 @@ function canonicalImplicitLimitFunction(
     f === undefined ||
     isSymbol(f) ||
     isFunction(f, 'Function') ||
-    isFunction(f, 'Delimiter') ||
-    !isFunction(fn, 'Function')
+    isFunction(f, 'Delimiter')
   )
     return fn;
+  // An operand of unknown type that is not a literal is a held callee for
+  // `canonicalFunctionLiteral()` (`If(x < 0, x, 5)` with `x` of unknown
+  // type, `g(x)` with `g` undeclared). Here it is the body of the limit:
+  // the handlers read the operands of the first operand as the body and the
+  // variable of a literal, so `If(…)` would be read as the limit of `x < 0`.
+  // An operand that denotes a function (`InverseFunction(Sin)`, returned
+  // raw by `canonicalFunctionLiteral()`, so its own type reads `unknown`)
+  // keeps that result.
+  if (!isFunction(fn, 'Function')) {
+    if (fn === undefined || !fn.canonical.type.isUnknown) return fn;
+    const candidates = implicitVariableCandidates(fn);
+    return (
+      canonicalFunctionLiteralArguments(
+        ce,
+        candidates.length === 0
+          ? [f]
+          : [f, ce.symbol(candidates[0], { canonical: false })],
+        { liftedBody: true }
+      ) ?? fn
+    );
+  }
   const params = fn.ops.slice(1).map((p) => functionLiteralParameterName(p));
   if (params.some((p) => ANONYMOUS_SLOT_NAMES.has(p))) return fn;
 
