@@ -4209,22 +4209,21 @@ tuple, the discharges of `absent()`.
   (`figureDraw({p -> (t, 1)})`). A value of a dictionary is not a place where a
   list of NaN stands for an absent list (`nanForAbsent()`). A value `Nothing` is
   a field of the lane `nothing` (`null`), as in a named tuple: the interpreter
-  keeps the key (`{a -> 1, alpha -> Nothing}`).
-  `DictionaryFrom` of a list whose elements are known when the code is emitted
-  (`knownElements` of `lower.ts`: a `List` or a `Tuple` literal, and the
-  `ListJoin` of `knownJoin()`), each a pair whose key is a string known then, is
-  the dictionary record of these keys (`dictionaryFrom()` of `lower.ts`,
-  `dictionaryOf()` of `lower-records.ts`; CE-1925). A local declared
-  `let pairs = []` that a write gives a `List` literal with an element that a
-  list local written whole cannot hold (a string, a record, a tuple with an
-  element that is not a number; `knownListLocal()`) holds such a list
-  (`Binding.known`): each write rebinds it to the list of the write, of any
-  length. A loop cannot carry it (`counted()` declines), except a loop over the
-  keys of a dictionary literal, whose passes are then lowered with no loop. An
-  `if` of a test known at run time joins the arms as `branch()` joins any
-  value: arms of two lengths decline, and the joined value is not known when
-  the code is emitted, so a later `DictionaryFrom` or `[...pairs, x]` of it
-  declines.
+  keeps the key (`{a -> 1, alpha -> Nothing}`). `DictionaryFrom` of a list whose
+  elements are known when the code is emitted (`knownElements` of `lower.ts`: a
+  `List` or a `Tuple` literal, and the `ListJoin` of `knownJoin()`), each a pair
+  whose key is a string known then, is the dictionary record of these keys
+  (`dictionaryFrom()` of `lower.ts`, `dictionaryOf()` of `lower-records.ts`;
+  CE-1925). A local declared `let pairs = []` that a write gives a `List`
+  literal with an element that a list local written whole cannot hold (a string,
+  a record, a tuple with an element that is not a number; `knownListLocal()`)
+  holds such a list (`Binding.known`): each write rebinds it to the list of the
+  write, of any length. A loop cannot carry it (`counted()` declines), except a
+  loop over the keys of a dictionary literal, whose passes are then lowered with
+  no loop. An `if` of a test known at run time joins the arms as `branch()`
+  joins any value: arms of two lengths decline, and the joined value is not
+  known when the code is emitted, so a later `DictionaryFrom` or `[...pairs, x]`
+  of it declines.
 - **Declared record types** (CE-1914). A record type that `type Fig = record{…}`
   declares, with its constructor function `function Fig(…) { {…} }`
   (`declaredRecord()` of `lower-context.ts`; the literal is on the definition,
