@@ -26,6 +26,7 @@ import type {
 } from '../../global-types.js';
 import {
   freeBinding,
+  isDictionary,
   isFreeCallHead,
   isFunction,
   isSymbol,
@@ -311,6 +312,82 @@ function present(t: Type): Type {
   return rest.length === 1 ? rest[0] : t;
 }
 
+/** The engine type of a scalar of a lane that names one. */
+const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
+  string: 'string',
+  color: 'color',
+  boolean: 'boolean',
+  integer: 'integer',
+  real: 'real',
+  nothing: 'nothing',
+};
+
+/** `t` is a union that settles no IR type (`string | nothing`,
+ *  `real | nothing`, `string | color | nothing`; not `integer | nan`,
+ *  `present()`): a parameter of that type holds the lane of its argument,
+ *  as one of type `any` does, one function per lane (`held()`; CE-1949). */
+function isUnionParam(t: Type): boolean {
+  const u = present(t);
+  if (typeof u !== 'object' || u.kind !== 'union' || inputType(u)) return false;
+  // Each member a scalar or a flat list of numbers, and one of them `nothing`,
+  // a string, a colour or a boolean: not a union of shapes of numbers (a
+  // number or a list of points, as the engine infers for a parameter of no
+  // stated type), which declines (R1).
+  const scalar = (m: Type) =>
+    m === 'nothing' ||
+    m === 'string' ||
+    m === 'color' ||
+    m === 'boolean' ||
+    inputType(m)?.shape.length === 0;
+  const flat = (m: Type) => {
+    const ir = inputType(m);
+    return (
+      ir?.shape.length === 1 &&
+      (ir.lane === 'real' || ir.lane === 'integer') &&
+      tupleAxis(m) === undefined
+    );
+  };
+  return (
+    u.types.every((m) => scalar(m) || flat(m)) &&
+    u.types.some(
+      (m) =>
+        m === 'nothing' || m === 'string' || m === 'color' || m === 'boolean'
+    )
+  );
+}
+
+/** The parameters of the constructor function `literal` of a declared
+ *  record type that its body only copies into its dictionary: the body is
+ *  a dictionary literal (in a `Block`, under the `Typed` of a declared
+ *  result), and each read of such a parameter is a value of it. A `mixed`
+ *  opaque field compiles there as the argument (`held()`; CE-1949): the
+ *  body reads nothing of it, so no lane of it decides anything. */
+function copyOnlyParameters(
+  literal: Fn,
+  names: readonly string[]
+): Set<number> {
+  const out = new Set<number>();
+  let body = literal.ops[0];
+  if (isFunction(body, 'Block') && body.nops === 1) body = body.ops[0];
+  if (isFunction(body, 'Typed')) body = body.ops[0];
+  if (!isDictionary(body)) return out;
+  const count = (x: Expression, n: string): number =>
+    isSymbol(x, n)
+      ? 1
+      : isFunction(x)
+        ? x.ops.reduce((k, y) => k + count(y, n), 0)
+        : isDictionary(x)
+          ? x.values.reduce((k, y) => k + count(y, n), 0)
+          : 0;
+  const values = body.values;
+  names.forEach((n, i) => {
+    const direct = values.filter((x) => isSymbol(x, n)).length;
+    if (direct > 0 && values.reduce((k, x) => k + count(x, n), 0) === direct)
+      out.add(i);
+  });
+  return out;
+}
+
 /** `t` is a dictionary type (`dictionary`, `dictionary<boolean>`): a
  *  parameter of that type holds the record of a dictionary literal
  *  (`held()`; CE-1911). */
@@ -495,11 +572,14 @@ function signatureTypes(
       ? slot(own, i)
       : undefined;
   };
+  // The declared type of each parameter (`argument()`).
+  const declaredTypes: Type[] = names.map((_, i) =>
+    rest !== undefined
+      ? 'unknown'
+      : ((signature && slot(signature, i)) ?? annotated(i) ?? 'unknown')
+  );
   const params = names.map((p, i) => {
-    const d =
-      rest !== undefined
-        ? 'unknown'
-        : ((signature && slot(signature, i)) ?? annotated(i) ?? 'unknown');
+    const d = declaredTypes[i];
     // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
     // (`listMapsAt()`).
     const t =
@@ -544,13 +624,16 @@ function signatureTypes(
           // dictionary type: the record of a dictionary literal only
           // (`dictionary`).
           record:
-            isUntyped(t) || isDictionaryType(t)
+            isUntyped(t) || isDictionaryType(t) || isUnionParam(t)
               ? (true as const)
               : tupleBody(t) !== undefined || isDeclaredRecordType(t)
                 ? (t as TypeReference)
                 : undefined,
           // Of type `any`: also the lane of a number (`held()`).
-          any: isUntyped(t) && present(t) !== 'unknown',
+          any: (isUntyped(t) && present(t) !== 'unknown') || isUnionParam(t),
+          // A union of scalar types (`string | nothing`, CE-1949): the lane
+          // of an argument whose static type proves the union (`held()`).
+          union: isUnionParam(t) ? t : undefined,
           // A list type that settles no IR type (`list`,
           // `list<real | string>`): a record of no names or a list of
           // records whose lanes it admits (`held()`; CE-1921).
@@ -655,6 +738,7 @@ function signatureTypes(
     rest: rest !== undefined,
     nothing,
     params,
+    declaredTypes,
     result,
     record,
     list,
@@ -808,6 +892,7 @@ export function functionLowering(
   records: {
     declared(e: Expression, payload: Expression, v: V, d: DeclaredRecord): V;
     listProves(t: FieldType, marked: boolean, d: Type): boolean;
+    copying<T>(op: Expression, f: () => T): T;
   },
   /** The target holds records and text (JavaScript, not the interval or
    *  the `bigint` mode). */
@@ -911,6 +996,52 @@ export function functionLowering(
    *  `place` (`cx.keepKnown()`). Otherwise `undefined`, the rules of
    *  today. */
   const held = (
+    p: ReturnType<typeof signatureTypes>['params'][number],
+    v: V | undefined,
+    op?: Expression,
+    place?: string
+  ): IRType | undefined => {
+    // A copy of a `mixed` opaque field at a parameter that the constructor
+    // function of a declared record only copies (`copyOnlyParameters()`):
+    // the parameter holds it as it is (CE-1949).
+    // Its static type, the declared union of the field, must prove the
+    // parameter's: a `real | nothing` field at `string | nothing` is an
+    // error in the interpreter.
+    if (
+      v !== undefined &&
+      type(v).opaque === 'mixed' &&
+      'union' in p &&
+      p.union !== undefined
+    )
+      return op !== undefined &&
+        !isUntyped(op.type.type) &&
+        isSubtype(op.type.type, p.union)
+        ? type(v)
+        : undefined;
+    const h = heldOf(p, v, op, place);
+    // A parameter of a union type (CE-1949) holds a scalar whose static
+    // type proves the union, as the interpreter checks the argument: the
+    // value of `sqrt(t - 5)` at `real | nothing` is not a real there.
+    if (h === undefined || !('union' in p) || p.union === undefined) return h;
+    // Or whose lane proves it: a string, `Nothing`, a colour or a boolean
+    // is of its lane, and `heldOf()` holds a number only where its static
+    // type proves the lane (a field of a dictionary literal, `opts[k]`).
+    // A flat list of numbers (`list<real> | nothing`): its proven static
+    // type (`IRType.proven`) proves the union.
+    if (h.shape.length === 1)
+      return h.proven !== undefined && isSubtype(h.proven, p.union)
+        ? h
+        : undefined;
+    return h.shape.length === 0 &&
+      h.lane !== 'record' &&
+      op !== undefined &&
+      ((!isUntyped(op.type.type) && isSubtype(op.type.type, p.union)) ||
+        (SCALAR_LANE_TYPES[h.lane] !== undefined &&
+          isSubtype(SCALAR_LANE_TYPES[h.lane]!, p.union)))
+      ? h
+      : undefined;
+  };
+  const heldOf = (
     p: ReturnType<typeof signatureTypes>['params'][number],
     v: V | undefined,
     op?: Expression,
@@ -1240,7 +1371,9 @@ export function functionLowering(
         !cx.tuples.has(v!) &&
         t?.shape.length === 1 &&
         (typeof n === 'number' ||
-          (n !== undefined && cx.runtimeLengths && t.lane !== 'string')) &&
+          (n !== undefined &&
+            cx.runtimeLengths &&
+            (t.lane !== 'string' || javascript))) &&
         (t.lane === 'real' ||
           t.lane === 'integer' ||
           // A list of strings (JavaScript only; CE-1652, step 4b).
@@ -1666,8 +1799,42 @@ export function functionLowering(
   /** The argument `op` of a call, for a parameter of the lane `lane`: at a
    *  parameter of the lane `rows`, a read that may take a value of that
    *  lane whole (`Lowering.wholeRows()`). */
-  const argument = (op: Expression, lane: Lane | undefined): V =>
-    lane === 'rows' ? cx.wholeRows(op) : cx.value(op)!;
+  const argument = (
+    op: Expression,
+    lane: Lane | undefined,
+    declared?: Type
+  ): V => {
+    if (lane === 'rows') return cx.wholeRows(op);
+    // `[]` at a parameter declared a flat list of one lane (`list<string>`,
+    // `list<real>`): the empty list of that lane (CE-1949), as at the field
+    // of a nominal tuple type.
+    const empty = declared === undefined ? undefined : emptyAt(op, declared);
+    return empty ?? cx.value(op)!;
+  };
+  const emptyAt = (op: Expression, declared: Type): V | undefined => {
+    if (!isFunction(op, 'List') || op.nops !== 0 || !cx.isLibrary(op))
+      return undefined;
+    const d = resolveTypeAlias(present(declared));
+    if (
+      typeof d !== 'object' ||
+      d.kind !== 'list' ||
+      (d.dimensions != null &&
+        (d.dimensions.length !== 1 || d.dimensions[0] > 0))
+    )
+      return undefined;
+    const x = present(d.elements);
+    const lane: Lane | undefined =
+      x === 'string' && javascript
+        ? 'string'
+        : x === 'boolean'
+          ? 'boolean'
+          : x === 'integer'
+            ? 'integer'
+            : x === 'real'
+              ? 'real'
+              : undefined;
+    return lane === undefined ? undefined : cx.emptyList(op, lane);
+  };
 
   /** Whether the parameter `i` of `sig`, of a type that states no lane
    *  (`list`, no stated type: `point`), takes the argument `op` of a list
@@ -1688,6 +1855,20 @@ export function functionLowering(
       cx.rowsLaneOf(op) !== undefined &&
       (p.point === 'unknown' || isSubtype(t, p.point))
     );
+  };
+
+  /** `copyOnlyParameters()` of the literal of `binding`, once per binding. */
+  const copyOnlySets = new Map<object, Set<number>>();
+  const copyOnly = (binding: { key: object; literal: Fn }): Set<number> => {
+    let x = copyOnlySets.get(binding.key);
+    if (x === undefined) {
+      x = copyOnlyParameters(
+        binding.literal,
+        binding.literal.ops.slice(1).map((p) => parameterName(p) ?? '')
+      );
+      copyOnlySets.set(binding.key, x);
+    }
+    return x;
   };
 
   /** The signature of the user function of `binding` (`signatureTypes()`),
@@ -1835,13 +2016,24 @@ export function functionLowering(
           const holds =
             javascript && p !== undefined && 'record' in p && p.record === true;
           if (!holds)
-            return argument(op, rowsAt(sig, i, op) ? 'rows' : p?.lane);
+            return argument(
+              op,
+              rowsAt(sig, i, op) ? 'rows' : p?.lane,
+              sig.declaredTypes[i]
+            );
           // A function value at such a parameter: the value of the engine
           // that the function passes on to a function of the host, one
           // function per value (`held()`; CE-1911).
-          return isSymbol(op, 'Nothing')
-            ? b.op('nothing', [], { lane: 'nothing', shape: [] })
-            : (cx.engineArgument(op) ?? argument(op, p.lane));
+          if (isSymbol(op, 'Nothing'))
+            return b.op('nothing', [], { lane: 'nothing', shape: [] });
+          const lowered = () =>
+            cx.engineArgument(op) ?? argument(op, p.lane, sig.declaredTypes[i]);
+          return binding.declared !== undefined &&
+            'union' in p &&
+            p.union !== undefined &&
+            copyOnly(binding).has(i)
+            ? records.copying(op, lowered)
+            : lowered();
         });
       // A list of points there: the call maps, one point per call, each
       // other argument as at any mapped call (`mapOver()`).
@@ -1984,7 +2176,16 @@ export function functionLowering(
     let mapped = false;
     const args = ops.flatMap((op, i) => {
       const p = fn.params[i];
-      values.push(early?.[i] ?? argument(op, p?.lane));
+      values.push(
+        early?.[i] ??
+          argument(
+            op,
+            p?.lane,
+            binding === undefined
+              ? undefined
+              : signatureOf(e, binding).declaredTypes[i]
+          )
+      );
       // A list (not a point) that the parameter would take whole, where
       // the interpreter maps the function over it (`listMapsAt()`).
       const axis = cx.tuples.get(values[i]);

@@ -3394,6 +3394,36 @@ call of a user function whose body is the tuple of the fields, which must
 prove their declared types, and the raw arm `V2(x, y)` is the constructor
 of the named tuple.
 
+The fields of a declared record compile as the fields of a named tuple do
+(CE-1949). With `type R = record{__tag: string, kind: string, bad:
+list<string>, fill: string | nothing}` and its constructor function
+`function R(kind: string, bad: list<string>, fill: string | nothing) -> R
+{ {__tag -> "Figure", kind -> kind, bad -> bad, fill -> fill} }`, the calls
+`R("c", ["x"], "red")`, `R("c", [], nothing)` and an `if` whose arms give
+one of each compile. These rules make that work:
+
+- A field declared with a union type is opaque, as in a named tuple (R3).
+- A parameter declared with a union of scalar types that includes
+  `nothing`, a string, a colour or a boolean (`fill: string | nothing`,
+  `w: real | nothing`, `dash: list<real> | nothing`) takes the lane of its
+  argument, one function per lane, where the static type of the argument
+  proves the union. `sqrt(t - 5)` at `w: real | nothing` declines, because
+  the interpreter refuses it there. A test of the type of such a parameter
+  (`if c is string`) declines: its static type decides the test.
+- `[]` given to a parameter of a flat list type (`list<string>`,
+  `list<real>`) is the empty list of that lane, and a list of strings can be
+  an argument of a user function.
+- A field that holds a value of either lane (`f.fill` of a value that an
+  `if` gives) can be copied into a call of the constructor function, for a
+  parameter that the body only places in its dictionary. Any other read of
+  it declines.
+
+The host receives the interpreter's value `R(payload)`, where the payload
+is the `{"dict": {…}}` shorthand when each value is plain data. Otherwise
+(a value `Nothing`, or an expression), the payload is
+`["Dictionary", ["KeyValuePair", {"str": "kind"}, "'c'"], …]`
+(`BoxedDictionary.json`). A host accepts both forms.
+
 A named tuple of two to four fields declared as real or integer numbers
 can also be a host input. On JavaScript, the input is an object keyed by
 the field names, which the code reads by name with no copy. With `p: P`,

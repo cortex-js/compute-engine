@@ -372,12 +372,9 @@ describe('== and match of known strings', () => {
     for (const axis of ['"x"', '"y"'])
       expectAgrees(ce, `(t: real) => circle((t, 0), 1).reflect(${axis})`);
     // Another axis takes the arm of the invalid figure, whose `geom` is a
-    // list of strings: such a list declines as a field of the result.
-    expectDeclines(
-      ce,
-      '(t: real) => circle((t, 0), 1).reflect("z")',
-      /a list of strings other than a literal/
-    );
+    // list of strings, which a user function takes as an argument
+    // (CE-1949).
+    expectAgrees(ce, '(t: real) => circle((t, 0), 1).reflect("z")');
   });
 
   test('a local bound to a string constant', () => {

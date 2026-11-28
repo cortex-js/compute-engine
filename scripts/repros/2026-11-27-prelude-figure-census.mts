@@ -118,9 +118,12 @@ const close = (a: unknown, b: unknown): boolean => {
 };
 
 /** The leaves of the interpreter's MathJSON, in order: a function's head
- *  dropped, `Nothing` as `null`, a string unquoted. */
+ *  dropped, the key of a `KeyValuePair` dropped, `Nothing` as `null`, a
+ *  string unquoted. */
 const leavesOfJson = (j: any, out: unknown[] = []): unknown[] => {
-  if (Array.isArray(j)) for (const x of j.slice(1)) leavesOfJson(x, out);
+  // A `KeyValuePair` of a record (`Figure(Dictionary(…))`): its value only.
+  if (Array.isArray(j) && j[0] === 'KeyValuePair') leavesOfJson(j[2], out);
+  else if (Array.isArray(j)) for (const x of j.slice(1)) leavesOfJson(x, out);
   else if (j && typeof j === 'object' && 'num' in j) out.push(Number(j.num));
   else if (j && typeof j === 'object' && 'dict' in j)
     for (const x of Object.values(j.dict)) leavesOfJson(x, out);

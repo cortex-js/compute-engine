@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+### Improvements
+
+- **JavaScript compiles a value of a declared record type whose fields are
+  lists of strings or unions with `nothing`.** With
+  `type R = record{__tag: string, kind: string, bad: list<string>, fill:
+  string | nothing}` and its constructor function `R(kind, bad, fill) -> R`,
+  `R("c", ["x"], "red")` declined ("the parameter fill of R is not a scalar"),
+  and so did `R("c", [], nothing)` ("an empty list", "Nothing as a value").
+  These compile now and give the interpreter's value, as the same fields of
+  a named tuple do. That includes an `if` whose arms give one value with
+  `fill -> "red"` and one with `fill -> nothing`. A parameter declared with a
+  union such as `string | nothing` takes the type of its argument, `[]` at a
+  parameter of type `list<string>` is the empty list of strings, and a list
+  of strings can be passed to a user function. Tycho's drawing prelude with
+  `Figure` as a record compiles the same 46 of 50 figure cases as with the
+  named tuple (CE-1949).
+
 ### Resolved Issues
 
 - **An `evaluateMod` handler of a host operator that does not state its

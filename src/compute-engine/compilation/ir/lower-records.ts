@@ -588,6 +588,17 @@ export function recordLowering(
     return make(e, values, { names: e.keys }, fields, 'Dictionary');
   };
 
+  /** The static type of the payload `x` of a value of the declared type
+   *  `nominal`: where `x` is (a `Block` whose last statement is) the
+   *  `Typed(y, nominal)` of a declared result, the type of `y`. */
+  const payloadType = (x: Expression, nominal: string): Type => {
+    const t = x.type.type;
+    if (typeof t !== 'object' || t.kind !== 'reference' || t.name !== nominal)
+      return t;
+    const last = isFunction(x, 'Block') && x.nops > 0 ? x.ops[x.nops - 1] : x;
+    return isFunction(last, 'Typed') ? last.ops[0].type.type : t;
+  };
+
   /** The value of the declared record type `d` (`DeclaredRecord`) whose
    *  payload is the dictionary record `v`, the value of the expression
    *  `payload`: the record of the same fields, of the nominal type and the
@@ -613,8 +624,11 @@ export function recordLowering(
     const names = t.names!;
     // Each field is proven by its static type, or, when that type is wider
     // (a local inferred as `number`), by its lane, as in `construct()`: the
-    // interpreter checks the value, which the lane holds.
-    const pt = payload.type.type;
+    // interpreter checks the value, which the lane holds. A body declared
+    // of the type itself (`function Fig(…) -> Fig { {…} }`, the result
+    // `Typed({…}, "Fig")`) is proven by the static type of its dictionary
+    // (CE-1949).
+    const pt = payloadType(payload, d.nominal);
     const proves = (n: string, k: number): boolean => {
       const want = def.elements[n];
       const have =
@@ -635,13 +649,22 @@ export function recordLowering(
         e,
         `${what} whose payload, of type ${engineTypeToString(payload.type.type)}, does not prove ${engineTypeToString(def)}`
       );
-    return make(
-      e,
-      t.fields!.map((_, k) => field(e, v, k)),
-      { nominal: d.nominal, names },
-      [],
-      'Dictionary'
-    );
+    // A field declared with a union type is opaque, as in `construct()`:
+    // two values whose fields there hold other lanes are one type.
+    // The fields of the payload, each copied into the value: a `mixed`
+    // opaque one too (`copying()`).
+    const values = t.fields!.map((_, k) => copying(e, () => field(e, v, k)));
+    const fields = names.map((n, k): IRType | undefined => {
+      const want = def.elements[n];
+      const x = values[k];
+      return typeof want === 'object' &&
+        want.kind === 'union' &&
+        type(x).opaque === undefined &&
+        opaqueLane(type(x), tuples.has(x))
+        ? { ...type(x), opaque: 'exact' }
+        : undefined;
+    });
+    return make(e, values, { nominal: d.nominal, names }, fields, 'Dictionary');
   };
 
   /** The value of the nominal tuple type `d` (`type V2 = tuple<…>` with its
@@ -839,8 +862,24 @@ export function recordLowering(
     return field(e, r, k);
   };
 
+  /** `f()`, where the read `op` of a `mixed` opaque field compiles, a
+   *  copy of the field (`field()`): an argument of the constructor
+   *  function of a declared record type for a parameter that its body only
+   *  copies into the dictionary (`copyOnlyParameters()` of
+   *  `lower-functions.ts`; CE-1949). */
+  const copying = <T>(op: Expression, f: () => T): T => {
+    const outer = copied;
+    copied = op;
+    try {
+      return f();
+    } finally {
+      copied = outer;
+    }
+  };
+
   return {
     construct,
+    copying,
     literal,
     dictionary,
     declared,

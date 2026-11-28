@@ -219,10 +219,10 @@ describe('what still declines', () => {
     );
   });
 
-  test('`List()` written in the function, as an argument', () => {
-    expectDeclines(
-      'function g(xs: list<real>) { length(xs) }\nfunction f(t: real) { g([]) + t }',
-      /an empty list/
+  test('`List()` written in the function, as an argument (CE-1949)', () => {
+    // The empty list of the lane of the parameter.
+    expectAgrees(
+      'function g(xs: list<real>) { length(xs) }\nfunction f(t: real) { g([]) + t }'
     );
   });
 

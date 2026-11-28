@@ -1714,10 +1714,16 @@ describe('a list argument of a user function of scalar parameters: the function 
       { D: [] },
       { D: [0.5, 2] },
     ]);
-    // A list of strings of a run-time length still declines.
-    expect(() =>
-      compile(box(['len', 'S'], ce), { ...IR, fallback: false } as never)
-    ).toThrow(/the parameter t of len is not a scalar/);
+    // A list of strings of a run-time length (CE-1949): the length plus 1,
+    // as the interpreter gives.
+    const strings = compile(box(['len', 'S'], ce), {
+      ...IR,
+      fallback: false,
+    } as never) as CompilationResult<'javascript'>;
+    const run = strings.run as (x: unknown) => unknown;
+    expect([run({ S: [] }), run({ S: ['a', 'b'] })]).toEqual([1, 3]);
+    ce.assign('S', box(['List', "'a'", "'b'"], ce));
+    expect(box(['len', 'S'], ce).evaluate().re).toBe(3);
     // The interval mode: the enclosure of the sum contains 15.
     const i = compile(box(sum, ce), {
       ...IR,
