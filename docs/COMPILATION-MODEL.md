@@ -2549,7 +2549,10 @@ to: one for each element of `I`, and one for each element of `J` under it. A
 guard counts its element also when it refuses it, and an outer clause counts
 when its inner source is empty. Otherwise `Element(i, 1..4e9, i < m)` with `m` at
 0 would run for all of its elements with no check. A budget that is not an
-integer is floored.
+integer is floored. One exception: a `for k in keys(d)` of a dictionary
+literal that writes a local list of pairs (`pairs = [...pairs, (k, v)]`,
+"Dictionary literals") is lowered as its passes one after the other, with no
+loop, and they count none; their number is the number of keys of the literal.
 
 **Over the limit.** The code throws a `CancellationError`, with the cause
 `iteration-limit-exceeded`. A `Loop` has no value to replace, and the statements
@@ -3804,6 +3807,23 @@ the default of an optional parameter
 (`function image(r: Raster, opts: dictionary = {->})`; CE-1911). GLSL, the interval mode
 and the `bigint` mode decline a dictionary literal ("records compile on
 javascript only").
+
+`DictionaryFrom` of a list of pairs whose keys are strings known when the
+code is emitted is the dictionary of these keys (CE-1925): a key comes in the
+place of its first pair, with the value of its last pair, as in the
+interpreter (`dictionaryFrom([("a", t), ("b", true), ("a", 3)])` is
+`{ a: 3, b: true }`). The list is a `List` literal, or a local declared
+`let pairs = []` that each write gives such a list: a `List` literal, or a
+`ListJoin` of the local and `List` literals (`pairs = [...pairs, (k, v)]`).
+The writes are in straight-line code, under a test decided when the code is
+emitted, or in a `for k in keys(d)` of a dictionary literal, whose passes are
+then lowered one after the other (Tycho's `figureMerge`). A write in another
+loop declines, as each pass can give the list another length. A write under a
+test known at run time only declines when the arms give lists of two
+lengths; otherwise the list is no longer known when the code is emitted, and
+a later `DictionaryFrom` or `[...pairs, x]` of it declines. A key that is not
+a string known then, an element that is not a pair, and every other target
+decline.
 
 ### GPU `At`
 

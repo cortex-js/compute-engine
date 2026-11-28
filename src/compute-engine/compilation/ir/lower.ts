@@ -1150,6 +1150,12 @@ function lowerOnce(
   if (!isFunction(rootTuple, 'Tuple')) rootTuple = undefined;
   let rootParts: V[] | undefined;
   const tuples = new Map<V, number>();
+  /** The elements of each list or tuple whose elements are known when the
+   *  code is emitted (CE-1925): a `List` or a `Tuple` literal, a
+   *  `ListJoin` of such lists (`knownJoin()`), and the value of a local
+   *  that holds such a list (`Binding.known`). `DictionaryFrom` reads a
+   *  list of pairs from it (`dictionaryFrom()`). */
+  const knownElements = new Map<V, readonly V[]>();
   /** The values of the lane `rows` (a list of lists of two lengths not
    *  stated, `rowsElementLane()`): the inputs, the parameters and the
    *  values that the program makes (CE-1736). `rowsRead` is the occurrence
@@ -2823,10 +2829,11 @@ function lowerOnce(
         // `rowLane()` declines elsewhere).
         const rowsValue = lists.rowsLiteral(e, elements);
         if (rowsValue !== undefined) return rowsValue;
-        return (
+        const v =
           records.literal(e, elements, false, readers.has(e)) ??
-          literalListed(e, elements, list(e, elements))
-        );
+          literalListed(e, elements, list(e, elements));
+        knownElements.set(v, elements);
+        return v;
       }
       case 'Tuple': {
         // A point of NaN coordinates is the absent point: the written
@@ -2855,11 +2862,13 @@ function lowerOnce(
             t.every(
               (x) => same(x.shape, t[0].shape) && !lengthValues(x).length
             ))
-        )
-          return (
+        ) {
+          const v =
             records.literal(e, parts, true, readers.has(e)) ??
-            literalListed(e, parts, tuple(e, parts))
-          );
+            literalListed(e, parts, tuple(e, parts));
+          knownElements.set(v, parts);
+          return v;
+        }
         // A record among the elements: the root is a record too.
         if (t.some((x) => x.lane === 'record' || x.lane === 'nothing'))
           return records.literal(e, parts, true)!;
@@ -2890,7 +2899,9 @@ function lowerOnce(
         return v;
       }
       case 'ListJoin':
-        return lists.join(e);
+        return knownJoin(e) ?? lists.join(e);
+      case 'DictionaryFrom':
+        return dictionaryFrom(e);
       case 'Join':
         return lists.joinLists(e);
       case 'RandomChoice': {
@@ -7111,6 +7122,25 @@ function lowerOnce(
             bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
             return;
           }
+          // A list local of pairs or of records (`let pairs = []`, then
+          // `pairs = [...pairs, (k, v)]`; CE-1925): a list whose elements
+          // are known when the code is emitted, rebound at each write.
+          if (
+            rebuilt &&
+            typeName === 'unknown' &&
+            knownListLocal(e.ops.slice(i + 1), name.symbol, value)
+          ) {
+            if (isSymbol(constant, 'True'))
+              decline(s, 'a write to a constant list local');
+            const v = emptyKnown(value);
+            frame.names.set(name.symbol, {
+              v,
+              lane: type(v).lane,
+              role: 'local',
+              known: true,
+            });
+            return void (result = v);
+          }
           if (!scalarLocal && listType === undefined && wholeType === undefined)
             decline(s, `a local of type ${typeName}`);
           // A constant list that a later statement writes declines (the
@@ -7348,6 +7378,11 @@ function lowerOnce(
       pass: (k: V) => void,
       mark = false
     ): void => {
+      if (carried.some((x) => x.known))
+        decline(
+          e,
+          'a loop that writes a list local whose elements are known when the code is emitted (only a loop over the keys of a dictionary literal can)'
+        );
       const init = carried.flatMap((x) =>
         x.whole ? carry(x) : [widen(x.v, x.lane!)]
       );
@@ -7477,7 +7512,25 @@ function lowerOnce(
       ) {
         const t = type(value(keys.ops[0])!);
         if (t.lane === 'record' && t.head === 'Dictionary') {
-          for (const key of t.names ?? [])
+          const names = t.names ?? [];
+          // A carried local that holds a list whose elements are known when
+          // the code is emitted (`Binding.known`, CE-1925): a loop cannot
+          // carry it, as each pass can give it another length. The passes
+          // are lowered one after the other, with no loop, so they do not
+          // count for the `iterationBudget` (`docs/COMPILATION-MODEL.md`,
+          // "A limit on `Loop` passes").
+          if (carried.some((x) => x.known)) {
+            for (const key of names)
+              withFrame(false, (frame) => {
+                frame.names.set(index.symbol, {
+                  v: b.constant(key, 'string'),
+                  role: 'index',
+                });
+                clause(j + 1);
+              });
+            return;
+          }
+          for (const key of names)
             counted(b.constant(0, 'integer'), b.constant(0, 'integer'), () =>
               withFrame(false, (frame) => {
                 frame.names.set(index.symbol, {
@@ -8185,6 +8238,20 @@ function lowerOnce(
       binding.v = x!;
       return binding.v;
     }
+    if (binding.known) {
+      // A list local whose elements are known when the code is emitted
+      // (CE-1925): another such list, of any length and elements.
+      const r = e.ops[1];
+      const x = isEmptyList(r) ? emptyKnown(r) : value(r);
+      if (x === undefined || !knownElements.has(x))
+        decline(
+          e,
+          'a write of a list whose elements are not known when the code is emitted to a local that holds such a list'
+        );
+      binding.v = x;
+      binding.lane = type(x).lane;
+      return x;
+    }
     if (binding.whole !== undefined) {
       // A list local written whole (`wholeLocal()`).
       const r = e.ops[1];
@@ -8690,6 +8757,48 @@ function lowerOnce(
     (isDictionary(x) && x.values.some((y) => mentions(y, name))) ||
     (isFunction(x) && x.ops.some((y) => mentions(y, name)));
 
+  /** A local `name` of no stated type, declared with the value `init`,
+   *  `List()`, and written whole in `scope` (`rebuiltOnly()`), holds a list
+   *  whose elements are known when the code is emitted (`Binding.known`;
+   *  CE-1925) when a write gives a list that a list local written whole
+   *  (`wholeLocal()`) cannot hold: one that is not a list of numbers, of
+   *  booleans or of points of numbers (pairs of a key and a value). The
+   *  interpreter types such a local `list`, so a write of any list is
+   *  valid; a local declared with another value has the type of that
+   *  value, which a later write must keep. */
+  const knownListLocal = (
+    scope: readonly Expression[],
+    name: string,
+    init: Expression
+  ): boolean => {
+    if (!options.javascript || bigint || !isEmptyList(init)) return false;
+    // An element that a list local written whole cannot hold: a string, a
+    // dictionary or a record, or a tuple with an element that is not a
+    // number (a pair `(k, v)` of a key and a value). The test is positive:
+    // a write whose type states no element (`p = if c { [...p, i] } else
+    // { p }`, `b = [...b, ...a]`) keeps the local a list local written
+    // whole, as before.
+    const unheld = (t: Type): boolean =>
+      isSubtype(t, 'string') ||
+      isSubtype(t, 'dictionary') ||
+      isSubtype(t, 'record') ||
+      (typeof t === 'object' &&
+        t.kind === 'tuple' &&
+        t.elements.some((x) => !isSubtype(x.type, 'number')));
+    // A `List` literal written, or joined to the local.
+    const literal = (y: Expression): boolean =>
+      isFunction(y, 'List') && y.ops.some((x) => unheld(x.type.type));
+    const written = (v: Expression): boolean =>
+      isFunction(v, 'ListJoin') ? v.ops.some(literal) : literal(v);
+    const other = (x: Expression): boolean =>
+      isFunction(x) &&
+      ((x.operator === 'Assign' &&
+        isSymbol(x.ops[0], name) &&
+        written(x.ops[1])) ||
+        x.ops.some(other));
+    return scope.some(other);
+  };
+
   /** Every write of the local `name` in `scope` (the statements of its block
    *  after its declaration) is `Assign(name, value)` of a whole value: no
    *  `ReplaceAt(name, …)` value and no `AddTo` (the forms written in place,
@@ -8891,6 +9000,97 @@ function lowerOnce(
       () => [element(zero)],
       e
     )[0];
+  };
+
+  /** `List()` as a list whose elements are known when the code is emitted
+   *  (`knownElements`, CE-1925): the empty list of reals, of no element. */
+  const emptyKnown = (e: Expression): V => {
+    const v = emptyList(e, 'real');
+    knownElements.set(v, []);
+    return v;
+  };
+
+  /** `ListJoin(L1, …, Ln)` where an operand is a local that holds a list
+   *  whose elements are known when the code is emitted (`Binding.known`;
+   *  CE-1925) and every other one is a `List` literal: the `List` literal
+   *  of the elements of all the operands, in order (`[...pairs, (k, v)]`).
+   *  Otherwise `undefined`: `lists.join()` lowers it. */
+  const knownJoin = (e: Fn): V | undefined => {
+    const knownLocal = (x: Expression) =>
+      isSymbol(x) && lookup(x.symbol)?.binding.known === true;
+    if (
+      !isLibrary(e) ||
+      !e.ops.some(knownLocal) ||
+      !e.ops.every((x) => knownLocal(x) || isFunction(x, 'List'))
+    )
+      return undefined;
+    const elements: V[] = [];
+    for (const x of e.ops) {
+      if (isEmptyList(x)) continue;
+      const v = value(x)!;
+      const xs = knownElements.get(v);
+      if (xs === undefined)
+        decline(
+          x,
+          'a list whose elements are not known when the code is emitted, joined to a local that holds such a list'
+        );
+      elements.push(...xs);
+    }
+    if (elements.length === 0) return emptyKnown(e);
+    const v = records.literal(e, elements, false) ?? list(e, elements);
+    knownElements.set(v, elements);
+    return v;
+  };
+
+  /** `DictionaryFrom(L)` of a list whose elements are known when the code
+   *  is emitted (`knownElements`, CE-1925), each a pair `(k, v)` whose key
+   *  is a string known then: the dictionary record of these keys
+   *  (`dictionaryOf()` of `lower-records.ts`), in the order in which each
+   *  key first comes, each of the value of its last pair, as the
+   *  interpreter makes it. Otherwise, and on another target, it declines. */
+  const dictionaryFrom = (e: Fn): V => {
+    if (!isLibrary(e) || e.nops !== 1 || !options.javascript || bigint)
+      decline(
+        e,
+        'DictionaryFrom other than of a list of pairs (JavaScript only)'
+      );
+    const l = e.ops[0];
+    // A `List` literal, or a local that holds such a list: another operand
+    // (the `Join` of a spread `{...f, k -> v}`) is not lowered.
+    const listed =
+      isFunction(l, 'List') ||
+      (isSymbol(l) && lookup(l.symbol)?.binding.known === true);
+    const pairs = !listed
+      ? undefined
+      : isEmptyList(l)
+        ? []
+        : knownElements.get(value(l)!);
+    if (pairs === undefined)
+      decline(
+        e,
+        'DictionaryFrom of a list whose elements are not known when the code is emitted'
+      );
+    const names: string[] = [];
+    const values: V[] = [];
+    for (const p of pairs) {
+      const kv = knownElements.get(p);
+      if (kv === undefined || kv.length !== 2)
+        decline(e, 'DictionaryFrom of an element that is not a pair');
+      const c = b.constants.get(kv[0]);
+      const key = typeof c === 'string' ? c : cx.known(kv[0]);
+      if (key === undefined)
+        decline(
+          e,
+          'DictionaryFrom of a pair whose key is not a string known when the code is emitted'
+        );
+      if (typeof c !== 'string') cx.readKnown(kv[0]);
+      const at = names.indexOf(key);
+      if (at < 0) {
+        names.push(key);
+        values.push(kv[1]);
+      } else values[at] = kv[1];
+    }
+    return records.dictionaryOf(e, names, values);
   };
 
   /** The value `x` written to a list local written whole of the lane `lane`

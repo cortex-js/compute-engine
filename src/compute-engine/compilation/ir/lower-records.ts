@@ -588,6 +588,32 @@ export function recordLowering(
     return make(e, values, { names: e.keys }, fields, 'Dictionary');
   };
 
+  /** The dictionary of the keys `names` and the values `values` (one per
+   *  key, in the order of the keys), which `DictionaryFrom` makes of a list
+   *  of pairs whose keys are known when the code is emitted (CE-1925): the
+   *  record of a dictionary literal of these keys (`dictionary()`). A
+   *  tagged one with the keys `re` and `im` declines, as there. */
+  const dictionaryOf = (
+    e: Expression,
+    names: readonly string[],
+    values: V[]
+  ): V => {
+    if (!javascript)
+      decline(e, 'a dictionary, a record: records compile on javascript only');
+    const tag = names.indexOf('__tag');
+    if (
+      tag >= 0 &&
+      type(values[tag]).lane === 'string' &&
+      names.includes('re') &&
+      names.includes('im')
+    )
+      decline(
+        e,
+        'a tagged result with fields re and im, reserved for complex results'
+      );
+    return make(e, values, { names }, [], 'Dictionary');
+  };
+
   /** The static type of the payload `x` of a value of the declared type
    *  `nominal`: where `x` is (a `Block` whose last statement is) the
    *  `Typed(y, nominal)` of a declared result, the type of `y`. */
@@ -882,6 +908,7 @@ export function recordLowering(
     copying,
     literal,
     dictionary,
+    dictionaryOf,
     declared,
     payload,
     at,

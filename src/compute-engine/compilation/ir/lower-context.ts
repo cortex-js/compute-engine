@@ -308,6 +308,12 @@ export type Binding = {
    *  write gives another one. */
   record?: FieldType;
   recordDeclaration?: Expression;
+  /** A list local whose elements are known when the code is emitted
+   *  (CE-1925): each write rebinds it to such a list, of any length and
+   *  elements (`knownElements` of `lower.ts`). A loop that carries it
+   *  declines, except a loop over the keys of a dictionary literal, which
+   *  is unrolled. */
+  known?: true;
 };
 /** The names of one scope. A loop frame stops writes to outer locals. */
 export type Frame = { names: Map<string, Binding>; loop: boolean };

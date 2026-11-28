@@ -26,6 +26,16 @@
   compiles in a few milliseconds, to the same code. A new assignment or
   assumption, or a narrower declared type of a symbol of the integral,
   starts a new search (CE-1944).
+- **JavaScript compiles `DictionaryFrom` of a list of pairs whose keys are
+  known when the code is compiled.** `dictionaryFrom([("a", t), ("b",
+  true)])` declined ("the operator DictionaryFrom is not supported by the
+  compiler"). It now gives `{ a: t, b: true }`. A later pair with the same key
+  replaces the value, as in the interpreter. The list can also be a local
+  declared `let pairs = []` that grows by `pairs = [...pairs, (k, v)]`, in
+  straight-line code or in a `for k in keys(d)` loop over a dictionary
+  literal. This is how Tycho's drawing prelude merges the options of a
+  canvas, so an animation that calls `canvas.update({content -> …})` in each
+  frame now runs compiled (CE-1925).
 
 ### Resolved Issues
 
