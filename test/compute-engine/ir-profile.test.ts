@@ -142,7 +142,11 @@ describe('the option selects the IR compiler', () => {
       ['w', 'L', 'P'],
       {
         L: { type: 'vector<real^4>', lowered: 'array', provenance: 'declared' },
-        P: { type: 'tuple<real, real>', lowered: 'point', provenance: 'declared' },
+        P: {
+          type: 'tuple<real, real>',
+          lowered: 'point',
+          provenance: 'declared',
+        },
         w: { type: 'number', lowered: 'number', provenance: 'inferred' },
       },
     ]);
@@ -493,9 +497,7 @@ describe('an internal error', () => {
     );
 
   test('is a compile-error and falls back', () => {
-    const r = broken(() =>
-      quiet(() => compile(box(['LogGamma', 'x']), IR))
-    );
+    const r = broken(() => quiet(() => compile(box(['LogGamma', 'x']), IR)));
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('compile-error');
     expect(r.diagnostic?.message).toMatch(/internal error/);
@@ -1097,10 +1099,14 @@ describe('a user function that reads an input of the compilation', () => {
     };
     // The input read before the recursive call, and in one arm only.
     recursive('R', 'n', 'n');
-    const r = againstInterpreter(e, ['R', 'k'], [
-      { k: 4, n: 1.5 },
-      { k: 0, n: -2 },
-    ]);
+    const r = againstInterpreter(
+      e,
+      ['R', 'k'],
+      [
+        { k: 4, n: 1.5 },
+        { k: 0, n: -2 },
+      ]
+    );
     expect(r.preambleOnce).toMatch(/u\d+_R\(\(v\d+ - 1\), v\d+\)/);
     recursive('R0', 1.5, 2);
     againstInterpreter(e, ['R0', 'k'], [{ k: 4 }, { k: 0 }]);
@@ -1111,10 +1117,14 @@ describe('a user function that reads an input of the compilation', () => {
       box(['Function', ['Add', ['Multiply', 'y', 'u'], 'n'], 'u'], e)
     );
     recursive('Ra', 'x', ['Sc', ['Ra', ['Subtract', 'j', 1]]]);
-    againstInterpreter(e, ['Ra', 'k'], [
-      { k: 3, x: 0.7, y: 1.5, n: -0.25 },
-      { k: 0, x: -2, y: 3, n: 1 },
-    ]);
+    againstInterpreter(
+      e,
+      ['Ra', 'k'],
+      [
+        { k: 3, x: 0.7, y: 1.5, n: -0.25 },
+        { k: 0, x: -2, y: 3, n: 1 },
+      ]
+    );
   });
   test('a recursive function that reads a list or a point input', () => {
     const e = engine();
@@ -1127,10 +1137,14 @@ describe('a user function that reads an input of the compilation', () => {
     };
     // prettier-ignore
     fn('Rl', ['If', ['LessEqual', 'j', 0], 0, ['Add', ['Rl', ['Subtract', 'j', 1]], ['At', 'L', ['Add', ['Mod', 'j', 3], 1]]]]);
-    againstInterpreter(e, ['Rl', 'k'], [
-      { k: 7, L: [0.5, -1, 2] },
-      { k: 0, L: [1, 2, 3] },
-    ]);
+    againstInterpreter(
+      e,
+      ['Rl', 'k'],
+      [
+        { k: 7, L: [0.5, -1, 2] },
+        { k: 0, L: [1, 2, 3] },
+      ]
+    );
     // prettier-ignore
     fn('Rp', ['If', ['LessEqual', 'j', 0], ['At', 'Pt', 1], ['Multiply', ['Rp', ['Subtract', 'j', 1]], ['At', 'Pt', 2]]]);
     const r = compile(box(['Rp', 'k'], e), { ...IR, fallback: false });
@@ -1286,19 +1300,25 @@ describe('a recursive function with no declared result is a real scalar', () => 
     code.match(new RegExp(`\\bu\\d+_${name}\\(`, 'g'))?.length ?? 0;
 
   test('the shapes of the corpus are the interpreter values', () => {
-    againstInterpreter(e, ['s', 'x', 'k'], [
-      { x: 0.7, k: 3 },
-      { x: -2, k: 1 },
-    ]);
+    againstInterpreter(
+      e,
+      ['s', 'x', 'k'],
+      [
+        { x: 0.7, k: 3 },
+        { x: -2, k: 1 },
+      ]
+    );
     againstInterpreter(e, ['Jr', 3, 'x'], [{ x: 0.3 }, { x: -1.5 }]);
     againstInterpreter(e, ['f', 'x', 2], [{ x: 0.37 }, { x: 0.61 }]);
     // An integer body is widened to the real result.
     againstInterpreter(e, ['K', 'k'], [{ k: 3 }, { k: 0 }]);
   });
   test('an integer argument first and a real one later call one function', () => {
-    const r = againstInterpreter(e, ['Add', ['K', 'k'], ['K', 't']], [
-      { k: 3, t: 2.5 },
-    ]);
+    const r = againstInterpreter(
+      e,
+      ['Add', ['K', 'k'], ['K', 't']],
+      [{ k: 3, t: 2.5 }]
+    );
     expect(r.preambleOnce?.match(/const u\d+_K =/g)).toHaveLength(1);
   });
   test('a declared or inferred result is not guessed', () => {
@@ -1319,7 +1339,10 @@ describe('a recursive function with no declared result is a real scalar', () => 
     }
     // A recursive call read where a list or a boolean is: the decline of
     // that node.
-    for (const json of [['Lr', 'k'], ['Pb', 'k']]) {
+    for (const json of [
+      ['Lr', 'k'],
+      ['Pb', 'k'],
+    ]) {
       const o = outcome(box(json, e));
       expect('message' in o && o.message).toMatch(/: arms of two types/);
     }
@@ -1331,7 +1354,10 @@ describe('a recursive function with no declared result is a real scalar', () => 
     const r = run(['Subtract', ['Rd', 'k'], ['Rd', 'k']]);
     expect(calls(r.code, 'Rd')).toBe(2);
     expect(
-      calls(run(['Subtract', ['Rd', 'k'], ['Rd', 'k']], { to: 'interval-js' }).code, 'Rd')
+      calls(
+        run(['Subtract', ['Rd', 'k'], ['Rd', 'k']], { to: 'interval-js' }).code,
+        'Rd'
+      )
     ).toBe(2);
     expect((r.run as (x: object) => number)({ k: 2 })).not.toBe(0);
   });
@@ -1347,10 +1373,14 @@ describe('a recursive function with no declared result is a real scalar', () => 
     const expected = box(['Tw', 12, 0.3], e).N().re;
     expect(v.value.lo <= expected && expected <= v.value.hi).toBe(true);
     // With an input that each call passes: still one call.
-    const t = againstInterpreter(e, ['Tt', 12, 'x'], [
-      { x: 0.3, t: 0.5 },
-      { x: -1.7, t: -2 },
-    ]);
+    const t = againstInterpreter(
+      e,
+      ['Tt', 12, 'x'],
+      [
+        { x: 0.3, t: 0.5 },
+        { x: -1.7, t: -2 },
+      ]
+    );
     const tt = t.preambleOnce!.match(/const u\d+_Tt = [\s\S]*?\n};/)![0];
     expect(calls(tt, 'Tt')).toBe(1);
   });
@@ -1360,9 +1390,11 @@ describe('a recursive function with no declared result is a real scalar', () => 
       expect(calls(r.code, 's')).toBe(1);
       expect(r.code.indexOf('u0_s(')).toBeGreaterThan(r.code.indexOf('for ('));
     }
-    againstInterpreter(e, ['Sum', ['s', 'x', 'j'], ['Limits', 'j', 1, 4]], [
-      { x: 0.3 },
-    ]);
+    againstInterpreter(
+      e,
+      ['Sum', ['s', 'x', 'j'], ['Limits', 'j', 1, 4]],
+      [{ x: 0.3 }]
+    );
   });
   test('a recursion that does not reach its base case throws a RangeError, as the existing compiler', () => {
     // The interpreter stops at its recursion limit (`CancellationError`);
@@ -1403,7 +1435,11 @@ describe('a name whose held value is an expression is that expression where it i
     e.declare('Rm', {
       type: 'list<real>',
       value: box(
-        ['Map', T(['Mod', ['Multiply', 10000, ['Sin', '_1']], 1]), ['Range', 0, 5]],
+        [
+          'Map',
+          T(['Mod', ['Multiply', 10000, ['Sin', '_1']], 1]),
+          ['Range', 0, 5],
+        ],
         e
       ),
     });
@@ -1414,7 +1450,12 @@ describe('a name whose held value is an expression is that expression where it i
     e.declare('kE', {
       type: 'list<real>',
       value: box(
-        ['List', 1, ['Power', 'ExponentialE', ['Rational', 2, 5]], ['Power', 'ExponentialE', ['Rational', 4, 5]]],
+        [
+          'List',
+          1,
+          ['Power', 'ExponentialE', ['Rational', 2, 5]],
+          ['Power', 'ExponentialE', ['Rational', 4, 5]],
+        ],
         e
       ),
     });
@@ -1422,7 +1463,17 @@ describe('a name whose held value is an expression is that expression where it i
       type: 'list<real^2>',
       value: box(['List', 'n', ['Multiply', 2, 'n']], e),
     });
-    e.assign('S', box(['Function', ['Sum', ['Multiply', ['At', 'Rm', 'k'], 'a'], ['Limits', 'k', 1, 6]], 'a'], e));
+    e.assign(
+      'S',
+      box(
+        [
+          'Function',
+          ['Sum', ['Multiply', ['At', 'Rm', 'k'], 'a'], ['Limits', 'k', 1, 6]],
+          'a',
+        ],
+        e
+      )
+    );
     e.assign('F', box(['Function', ['Add', ['At', 'P', 'j'], 'j'], 'j'], e));
     return e;
   };
@@ -1434,41 +1485,79 @@ describe('a name whose held value is an expression is that expression where it i
   test('the three shapes of the corpus, against the interpreter', () => {
     const e = engine();
     const points = [{ x: 0.3 }, { x: -2.5 }];
-    againstInterpreter(e, ['Sum', ['Multiply', ['At', 'Rm', 'k'], 'x'], ['Limits', 'k', 1, 6]], points);
+    againstInterpreter(
+      e,
+      ['Sum', ['Multiply', ['At', 'Rm', 'k'], 'x'], ['Limits', 'k', 1, 6]],
+      points
+    );
     againstInterpreter(e, ['S', ['Multiply', 5, 'x']], points);
-    againstInterpreter(e, ['Sum', ['Multiply', ['At', 'kE', 'j'], 'x'], ['Limits', 'j', 1, 3]], points);
-    againstInterpreter(e, ['Add', ['F', 1], ['F', 2], 'x'], [
-      { x: 0.5, x_1: 3, x_2: -1.25 },
-      { x: 2, x_1: -7, x_2: 0.5 },
-    ]);
+    againstInterpreter(
+      e,
+      ['Sum', ['Multiply', ['At', 'kE', 'j'], 'x'], ['Limits', 'j', 1, 3]],
+      points
+    );
+    againstInterpreter(
+      e,
+      ['Add', ['F', 1], ['F', 2], 'x'],
+      [
+        { x: 0.5, x_1: 3, x_2: -1.25 },
+        { x: 2, x_1: -7, x_2: 0.5 },
+      ]
+    );
     // A Map over a Range is a region that GLSL declines.
-    for (const json of [['At', 'kE', 2], ['F', 1]])
-      expect(compile(box(json, e), { ...IR, to: 'glsl', fallback: false }).success).toBe(true);
+    for (const json of [
+      ['At', 'kE', 2],
+      ['F', 1],
+    ])
+      expect(
+        compile(box(json, e), { ...IR, to: 'glsl', fallback: false }).success
+      ).toBe(true);
   });
 
   test('freeSymbols and symbolDeps are those of the existing compiler', () => {
     const e = engine();
-    for (const json of [['Add', ['At', 'P', 1], ['At', 'P', 2], 'x'], ['Add', ['F', 1], ['F', 2]]]) {
+    for (const json of [
+      ['Add', ['At', 'P', 1], ['At', 'P', 2], 'x'],
+      ['Add', ['F', 1], ['F', 2]],
+    ]) {
       const [ir, existing] = [IR, {}].map((profile) => {
         const symbolDeps = new Set<string>();
-        const r = compile(box(json, e), { ...profile, fallback: false, symbolDeps });
+        const r = compile(box(json, e), {
+          ...profile,
+          fallback: false,
+          symbolDeps,
+        });
         return { free: r.freeSymbols, deps: [...symbolDeps].sort() };
       });
       expect(ir).toEqual(existing);
     }
     const symbolDeps = new Set<string>();
-    const r = compile(box(['Add', ['F', 1], ['F', 2]], e), { ...IR, fallback: false, symbolDeps });
-    expect([r.freeSymbols, [...symbolDeps].sort()]).toEqual([['x_1', 'x_2'], ['F', 'P']]);
+    const r = compile(box(['Add', ['F', 1], ['F', 2]], e), {
+      ...IR,
+      fallback: false,
+      symbolDeps,
+    });
+    expect([r.freeSymbols, [...symbolDeps].sort()]).toEqual([
+      ['x_1', 'x_2'],
+      ['F', 'P'],
+    ]);
   });
 
   test('a name read in two function bodies', () => {
     const e = engine();
-    e.assign('F1', box(['Function', ['Multiply', ['At', 'P', 1], 'a'], 'a'], e));
+    e.assign(
+      'F1',
+      box(['Function', ['Multiply', ['At', 'P', 1], 'a'], 'a'], e)
+    );
     e.assign('F2', box(['Function', ['Add', ['At', 'P', 2], 'b'], 'b'], e));
-    againstInterpreter(e, ['Add', ['F1', 'x'], ['F2', 'x']], [
-      { x: 0.5, x_1: 3, x_2: -1.25 },
-      { x: -4, x_1: 0.25, x_2: 8 },
-    ]);
+    againstInterpreter(
+      e,
+      ['Add', ['F1', 'x'], ['F2', 'x']],
+      [
+        { x: 0.5, x_1: 3, x_2: -1.25 },
+        { x: -4, x_1: 0.25, x_2: 8 },
+      ]
+    );
   });
 
   test('a value that reads a name bound at the occurrence other than as an input declines', () => {
@@ -1481,11 +1570,21 @@ describe('a name whose held value is an expression is that expression where it i
       ['Block', ['Declare', 'n', 'real', 7], ['Add', ['At', 'Rn', 1], 'n']],
       ['Gn', 4],
     ])
-      expect(failure(e, json)).toMatch(/the value of Rn, which reads n, a local or a parameter here/);
-    againstInterpreter(e, ['Add', ['At', 'Rn', 2], 'n'], [{ n: 10 }, { n: -0.5 }]);
+      expect(failure(e, json)).toMatch(
+        /the value of Rn, which reads n, a local or a parameter here/
+      );
+    againstInterpreter(
+      e,
+      ['Add', ['At', 'Rn', 2], 'n'],
+      [{ n: 10 }, { n: -0.5 }]
+    );
     // A read already lowered at the top level is reused from the memo in the
     // Sum: it reads the global n, as the interpreter does (46 at n = 10).
-    const reused = ['Add', ['At', 'Rn', 1], ['Sum', ['Add', ['At', 'Rn', 1], 'n'], ['Limits', 'n', 1, 3]]];
+    const reused = [
+      'Add',
+      ['At', 'Rn', 1],
+      ['Sum', ['Add', ['At', 'Rn', 1], 'n'], ['Limits', 'n', 1, 3]],
+    ];
     const r = againstInterpreter(e, reused, [{ n: 10 }, { n: -0.5 }]);
     expect(r.run!({ n: 10 } as never)).toBe(46);
   });
@@ -1497,14 +1596,19 @@ describe('a name whose held value is an expression is that expression where it i
     e.declare('Rw', { type: 'list<real^2>', value: box(['List', 'w', 1], e) });
     e.pushScope();
     e.declare('w', 'real');
-    for (const json of [['Add', ['At', 'Rw', 1], 'w'], ['Add', 'w', ['At', 'Rw', 1]]]) {
+    for (const json of [
+      ['Add', ['At', 'Rw', 1], 'w'],
+      ['Add', 'w', ['At', 'Rw', 1]],
+    ]) {
       let cause = '';
       try {
         compileSlice(box(json, e), { target: 'javascript' });
       } catch (x) {
         cause = String((x as { cause?: string }).cause);
       }
-      expect(cause).toMatch(/the value of Rw, which reads w of another binding/);
+      expect(cause).toMatch(
+        /the value of Rw, which reads w of another binding/
+      );
     }
     e.popScope();
   });
@@ -1517,25 +1621,70 @@ describe('a name whose held value is an expression is that expression where it i
     e.declare('x', 'real');
     e.declare('j', 'list<integer>');
     e.assign('j', box(['List', 4, 5], e));
-    const points = [{ x: 0.5, S: 3 }, { x: -2, S: 7 }];
+    const points = [
+      { x: 0.5, S: 3 },
+      { x: -2, S: 7 },
+    ];
     const values: [string, Json][] = [
-      ['c1', ['Comprehension', ['Divide', 'j', 10], ['Element', 'j', ['Range', 0, ['Add', 'S', -1]]]]],
-      ['c2', ['Comprehension', 'k', ['Element', 'k', ['Range', 0, 'S'], ['Greater', 'k', ['At', 'j', 1]]]]],
-      ['c3', ['Comprehension', ['Add', 'j', 'k'], ['Element', 'j', ['Range', 0, 'S']], ['Element', 'k', ['Range', 1, 2]]]],
+      [
+        'c1',
+        [
+          'Comprehension',
+          ['Divide', 'j', 10],
+          ['Element', 'j', ['Range', 0, ['Add', 'S', -1]]],
+        ],
+      ],
+      [
+        'c2',
+        [
+          'Comprehension',
+          'k',
+          ['Element', 'k', ['Range', 0, 'S'], ['Greater', 'k', ['At', 'j', 1]]],
+        ],
+      ],
+      [
+        'c3',
+        [
+          'Comprehension',
+          ['Add', 'j', 'k'],
+          ['Element', 'j', ['Range', 0, 'S']],
+          ['Element', 'k', ['Range', 1, 2]],
+        ],
+      ],
     ];
     for (const [name, value] of values) {
       e.box(['Assign', name, value]).evaluate();
       againstInterpreter(e, ['Add', 'x', ['Sum', name]], points);
     }
-    e.box(['Assign', 's1', ['Sum', ['Divide', 'j', 10], ['Limits', 'j', 0, 'S']]]).evaluate();
-    e.box(['Assign', 'p1', ['Product', ['Divide', 'j', 10], ['Limits', 'j', 1, 'S']]]).evaluate();
+    e.box([
+      'Assign',
+      's1',
+      ['Sum', ['Divide', 'j', 10], ['Limits', 'j', 0, 'S']],
+    ]).evaluate();
+    e.box([
+      'Assign',
+      'p1',
+      ['Product', ['Divide', 'j', 10], ['Limits', 'j', 1, 'S']],
+    ]).evaluate();
     // A bound reads the outer j: 0 + 1 + 2 at its length 2.
-    e.box(['Assign', 's2', ['Sum', 'j', ['Limits', 'j', 0, ['Length', 'j']]]]).evaluate();
-    for (const json of [['Add', 'x', 's1'], ['Add', 'x', 'p1'], ['Add', 'x', 's2']])
+    e.box([
+      'Assign',
+      's2',
+      ['Sum', 'j', ['Limits', 'j', 0, ['Length', 'j']]],
+    ]).evaluate();
+    for (const json of [
+      ['Add', 'x', 's1'],
+      ['Add', 'x', 'p1'],
+      ['Add', 'x', 's2'],
+    ])
       againstInterpreter(e, json, points);
     // The list of a clause is not in the scope of its index: its j is the
     // outer j, the list (4, 5), as in the interpreter (CE-1827).
-    e.box(['Assign', 'c4', ['Comprehension', 'j', ['Element', 'j', 'j']]]).evaluate();
+    e.box([
+      'Assign',
+      'c4',
+      ['Comprehension', 'j', ['Element', 'j', 'j']],
+    ]).evaluate();
     const r = againstInterpreter(e, ['Add', 'x', ['Sum', 'c4']], points);
     expect(r.run!({ x: 0.5, S: 3 } as never)).toBe(9.5);
   });
@@ -1543,47 +1692,70 @@ describe('a name whose held value is an expression is that expression where it i
   test('a value that reads itself, or a draw, declines', () => {
     const e = engine();
     e.declare('aa', { type: 'real', value: box(['Add', 'aa', 1], e) });
-    expect(failure(e, ['Add', 'aa', 'x'])).toMatch(/the value of aa, which reads aa again/);
+    expect(failure(e, ['Add', 'aa', 'x'])).toMatch(
+      /the value of aa, which reads aa again/
+    );
     e.declare('p1', 'real');
     e.declare('p2', { type: 'real', value: box(['Add', 'p1', 1], e) });
     e.assign('p1', box(['Add', 'p2', 1], e));
     expect(failure(e, ['Add', 'p1', 'x'])).toMatch(/which reads p1 again/);
     e.declare('dr', { type: 'real', value: box(['Add', ['Random'], 1], e) });
-    expect(failure(e, ['Add', 'dr', 'dr'])).toMatch(/the value of dr, which has an effect/);
+    expect(failure(e, ['Add', 'dr', 'dr'])).toMatch(
+      /the value of dr, which has an effect/
+    );
   });
 
   test('a name of vars in the value declines; a name of symbolic or inputs is an input', () => {
     const e = engine();
     e.declare('cc', { type: 'real', value: 5 });
-    e.declare('Rc', { type: 'list<real^2>', value: box(['List', 'cc', ['Multiply', 2, 'cc']], e) });
+    e.declare('Rc', {
+      type: 'list<real^2>',
+      value: box(['List', 'cc', ['Multiply', 2, 'cc']], e),
+    });
     const json = ['At', 'Rc', 2];
     // The host's text of cc is read where it is used: not the stored 5.
     for (const to of ['javascript', 'interval-js'])
-      expect(failure(e, json, { to, vars: { cc: '_.cc' } })).toMatch(/the value of Rc, which has an effect/);
+      expect(failure(e, json, { to, vars: { cc: '_.cc' } })).toMatch(
+        /the value of Rc, which has an effect/
+      );
     for (const options of [{ symbolic: ['cc'] }, { inputs: { cc: 'real' } }]) {
       const r = outcome(box(json, e), options);
       expect('result' in r && r.result.run!({ cc: 1.5 } as never)).toBe(3);
     }
-    expect((outcome(box(json, e)) as { result: CompilationResult<'javascript'> }).result.run!({} as never)).toBe(10);
+    expect(
+      (outcome(box(json, e)) as { result: CompilationResult<'javascript'> })
+        .result.run!({} as never)
+    ).toBe(10);
   });
 
   test('a value of a rank or a lane other than its type declines; an exact real is its value', () => {
     const e = engine();
     e.declare('Th', { type: 'integer', value: box(['Divide', 'x', 2], e) });
-    expect(failure(e, ['Add', 'Th', 0])).toMatch(/the value of Th, of another type than integer/);
-    e.declare('ke', { type: 'real', value: box(['Power', 'ExponentialE', ['Rational', 2, 5]], e) });
+    expect(failure(e, ['Add', 'Th', 0])).toMatch(
+      /the value of Th, of another type than integer/
+    );
+    e.declare('ke', {
+      type: 'real',
+      value: box(['Power', 'ExponentialE', ['Rational', 2, 5]], e),
+    });
     againstInterpreter(e, ['Multiply', 'ke', 'x'], [{ x: 1 }, { x: -3 }]);
   });
 
   test('a value that changes between two compilations gives two codes', () => {
     const e = engine();
-    e.declare('Rv', { type: 'list<real^2>', value: box(['List', 'x_1', 3], e) });
+    e.declare('Rv', {
+      type: 'list<real^2>',
+      value: box(['List', 'x_1', 3], e),
+    });
     const json = ['Add', ['At', 'Rv', 2], 'x_1'];
     const first = againstInterpreter(e, json, [{ x_1: 1 }]);
     e.assign('Rv', box(['List', 'x_1', 4], e));
     const second = againstInterpreter(e, json, [{ x_1: 1 }]);
     expect(second.code).not.toEqual(first.code);
-    expect([first.run!({ x_1: 1 } as never), second.run!({ x_1: 1 } as never)]).toEqual([4, 5]);
+    expect([
+      first.run!({ x_1: 1 } as never),
+      second.run!({ x_1: 1 } as never),
+    ]).toEqual([4, 5]);
   });
 });
 
@@ -1710,10 +1882,11 @@ describe('a list argument of a user function of scalar parameters: the function 
     const r = againstInterpreter(ce, sum, [{ A }]);
     expect((r.run as (x: unknown) => unknown)({ A })).toBe(15);
     // A call with a run-time length and a call with a stated length.
-    againstInterpreter(ce, ['Add', ['len', 'D'], ['len', ['List', 1, 2, 3]]], [
-      { D: [] },
-      { D: [0.5, 2] },
-    ]);
+    againstInterpreter(
+      ce,
+      ['Add', ['len', 'D'], ['len', ['List', 1, 2, 3]]],
+      [{ D: [] }, { D: [0.5, 2] }]
+    );
     // A list of strings of a run-time length (CE-1949): the length plus 1,
     // as the interpreter gives.
     const strings = compile(box(['len', 'S'], ce), {
@@ -1733,7 +1906,8 @@ describe('a list argument of a user function of scalar parameters: the function 
     expect(i.success).toBe(true);
     const got = i.run!({
       A: A.map((a) => ({ lo: a, hi: a })),
-    } as never) as { lo: number; hi: number } | { value: { lo: number; hi: number } };
+    } as never) as
+      { lo: number; hi: number } | { value: { lo: number; hi: number } };
     const value = 'value' in got ? got.value : got;
     expect(value.lo).toBeLessThanOrEqual(15);
     expect(value.hi).toBeGreaterThanOrEqual(15);
@@ -1804,7 +1978,11 @@ describe('a list argument of a user function of scalar parameters: the function 
       ]);
       expect(r.code.match(/_agree\(/g)).toHaveLength(1);
       expect(() =>
-        (r.run as (x: unknown) => unknown)({ D: [0.5, 2], G: [1], V: [1, 2, 3] })
+        (r.run as (x: unknown) => unknown)({
+          D: [0.5, 2],
+          G: [1],
+          V: [1, 2, 3],
+        })
       ).toThrow(/^incompatible-dimensions: lists of lengths/);
     }
     // Other targets compare no length: they decline.
@@ -1863,10 +2041,18 @@ describe('a user function whose result is a list of elements of no stated type: 
     const fn = (name: string, body: Json, ...params: string[]) =>
       e.assign(name, box(['Function', body, ...params], e));
     fn('v', ['List', 'a', 'b'], 'a', 'b');
-    fn('C', ['Which', ['Less', 't', 0], 0, ['Less', 1, 't'], 1, 'True', 't'], 't');
+    fn(
+      'C',
+      ['Which', ['Less', 't', 0], 0, ['Less', 1, 't'], 1, 'True', 't'],
+      't'
+    );
     // prettier-ignore
     fn('H', ['C', ['Add', ['Abs', ['Add', ['Multiply', 6, ['Mod', ['Add', 't', ['Multiply', ['Rational', 1, 3], ['List', 3, 2, 1]]], 1]], -3]], -1]], 't');
-    fn('pl', ['List', ['Tuple', 't', 't'], ['Tuple', 't', ['Multiply', 2, 't']]], 't');
+    fn(
+      'pl',
+      ['List', ['Tuple', 't', 't'], ['Tuple', 't', ['Multiply', 2, 't']]],
+      't'
+    );
     // prettier-ignore
     fn('rl', ['If', ['Less', 't', 0], ['List', 't', 'u'], ['rl', ['Subtract', 't', 1], 'u']], 't', 'u');
     fn('mp', ['Map', ['Function', 't', 'k'], ['Range', 1, 'u']], 't', 'u');
@@ -1920,7 +2106,11 @@ describe('a user function whose result is a list of elements of no stated type: 
   });
 
   test('one function for two calls with the same argument types, another for a call of another shape', () => {
-    const json = ['Add', ['At', ['v', 'x', 'y'], 1], ['At', ['v', 'y', 'x'], 2]];
+    const json = [
+      'Add',
+      ['At', ['v', 'x', 'y'], 1],
+      ['At', ['v', 'y', 'x'], 2],
+    ];
     againstInterpreter(e, json, points);
     expect(
       sliceProgram(box(json, e), {
@@ -1930,8 +2120,24 @@ describe('a user function whose result is a list of elements of no stated type: 
     ).toHaveLength(1);
     // Points and scalars: one function for each shape of the parameters
     // (CE-1652, step 4b), in either order.
-    againstInterpreter(e, ['List', ['At', ['At', ['v', ['Tuple', 'x', 1.5], ['Tuple', 'y', -2]], 1], 1], ['At', ['v', 'x', 'y'], 1]], points);
-    againstInterpreter(e, ['List', ['At', ['v', 'x', 'y'], 1], ['At', ['At', ['v', ['Tuple', 'x', 1.5], ['Tuple', 'y', -2]], 1], 1]], points);
+    againstInterpreter(
+      e,
+      [
+        'List',
+        ['At', ['At', ['v', ['Tuple', 'x', 1.5], ['Tuple', 'y', -2]], 1], 1],
+        ['At', ['v', 'x', 'y'], 1],
+      ],
+      points
+    );
+    againstInterpreter(
+      e,
+      [
+        'List',
+        ['At', ['v', 'x', 'y'], 1],
+        ['At', ['At', ['v', ['Tuple', 'x', 1.5], ['Tuple', 'y', -2]], 1], 1],
+      ],
+      points
+    );
   });
 
   test('the same on JavaScript, GLSL and the interval mode; GLSL needs a stated length', () => {
@@ -1956,11 +2162,22 @@ describe('a user function whose result is a list of elements of no stated type: 
     againstInterpreter(e, ['len', ['List', 1, 'x']], points);
     againstInterpreter(
       e,
-      ['Sum', ['Power', ['R', ['Add', ['v', 'x', 'y'], ['List', -0.57, 2.8]], 'y'], 2]],
+      [
+        'Sum',
+        [
+          'Power',
+          ['R', ['Add', ['v', 'x', 'y'], ['List', -0.57, 2.8]], 'y'],
+          2,
+        ],
+      ],
       points
     );
     expect(
-      message(['Add', ['At', ['R', ['List', 1, 2], 'x'], 1], ['At', ['R', ['List', 1, 2, 3], 'x'], 1]])
+      message([
+        'Add',
+        ['At', ['R', ['List', 1, 2], 'x'], 1],
+        ['At', ['R', ['List', 1, 2, 3], 'x'], 1],
+      ])
     ).toMatch(
       // One function per length (CE-1652, step 4b): the body of the second
       // multiplies a list of 3 by a list of 2.
@@ -2533,8 +2750,9 @@ describe('a library operator whose definition the host changed in place', () => 
     ]) {
       expect('result' in outcome(box(json, make()))).toBe(true);
       const host = make();
-      (host.lookupDefinition('List')!.operator as { compile?: unknown }).compile =
-        () => '0';
+      (
+        host.lookupDefinition('List')!.operator as { compile?: unknown }
+      ).compile = () => '0';
       const o = outcome(box(json, host));
       expect('message' in o && o.message).toMatch(
         /the definition of List has a `compile` handler that returns code text/
@@ -2882,14 +3100,26 @@ describe('cse merges two calls of a user function with no effect', () => {
       'Add',
       [
         'Divide',
-        ['Add', ['Multiply', 'x', ['Cos', [g, 'x']]], ['Negate', ['Sin', [g, 'x']]]],
+        [
+          'Add',
+          ['Multiply', 'x', ['Cos', [g, 'x']]],
+          ['Negate', ['Sin', [g, 'x']]],
+        ],
         ['Add', ['Multiply', 'x', ['Sin', [g, 'x']]], ['Cos', [g, 'x']]],
       ],
       [g, 'x'],
     ];
     fn(
       'a_0',
-      ['Divide', ['Multiply', 'Pi', 'x'], ['Multiply', 2, ['Add', ['Abs', 'x'], ['Multiply', ['Rational', 1, 2], 'Pi']]]],
+      [
+        'Divide',
+        ['Multiply', 'Pi', 'x'],
+        [
+          'Multiply',
+          2,
+          ['Add', ['Abs', 'x'], ['Multiply', ['Rational', 1, 2], 'Pi']],
+        ],
+      ],
       'x'
     );
     fn('a_1', five('a_0'), 'x');
@@ -2902,14 +3132,27 @@ describe('cse merges two calls of a user function with no effect', () => {
     fn('E', ['Multiply', 2, ['D', 'a']], 'a');
     fn('S', ['WithRandomSeed', 1, ['Add', 'a', ['Random']]], 'a');
     e.declare('R', '(integer) -> real');
-    fn('R', ['If', ['LessEqual', 'j', 0], 1.5, ['Add', 2, ['Multiply', 0.5, ['R', ['Subtract', 'j', 1]]]]], 'j');
+    fn(
+      'R',
+      [
+        'If',
+        ['LessEqual', 'j', 0],
+        1.5,
+        ['Add', 2, ['Multiply', 0.5, ['R', ['Subtract', 'j', 1]]]],
+      ],
+      'j'
+    );
     e.declare('P', '(integer) -> real');
     e.declare('Q', '(integer) -> real');
     fn('P', ['If', ['Greater', 'j', 0], ['Q', ['Subtract', 'j', 1]], 1], 'j');
     fn('Q', ['If', ['Greater', 'j', 0], ['P', ['Subtract', 'j', 1]], 2], 'j');
     // A list of a run-time length: a call with two results.
     e.declare('L', '(integer) -> list<integer>');
-    fn('L', ['Map', ['Function', ['Multiply', 'i', 'i'], 'i'], ['Range', 1, 'm']], 'm');
+    fn(
+      'L',
+      ['Map', ['Function', ['Multiply', 'i', 'i'], 'i'], ['Range', 1, 'm']],
+      'm'
+    );
     return e;
   };
   const e = engine();
@@ -2940,7 +3183,11 @@ describe('cse merges two calls of a user function with no effect', () => {
   const points = [{ x: 0.3 }, { x: -2.5 }, { x: 7 }];
 
   test('the witness: a_2(x) calls a_1 once and a_1 calls a_0 once', () => {
-    const json = ['Multiply', 1000, ['Add', ['Divide', ['Arctan', 'x'], ['a_2', 'x']], -1]];
+    const json = [
+      'Multiply',
+      1000,
+      ['Add', ['Divide', ['Arctan', 'x'], ['a_2', 'x']], -1],
+    ];
     const r = againstInterpreter(e, json, points);
     expect([calls(r, 'a_1'), calls(r, 'a_0')]).toEqual([1, 1]);
     // The five calls are equal nodes: the lowering lowers them once.
@@ -2999,29 +3246,39 @@ describe('cse merges two calls of a user function with no effect', () => {
   test('a function with an effect (a seeded frame) is called each time', () => {
     const r = run(['Add', ['S', 'x'], ['S', 'x']]);
     expect(calls(r, 'S')).toBe(2);
-    expect(calls(run(['Add', ['S', 'x'], ['S', 'x']], { to: 'interval-js' }), 'S')).toBe(2);
+    expect(
+      calls(run(['Add', ['S', 'x'], ['S', 'x']], { to: 'interval-js' }), 'S')
+    ).toBe(2);
   });
   test('two equal calls of a recursive function, or of two mutually recursive ones, are one call', () => {
     // A function on a cycle of calls is `may-fail`, not effectful: `cse`
     // replaces the second call by the visible equal call, which already ran
     // with the same arguments, so its termination, its failure and its value
     // are the first call's.
-    const r = againstInterpreter(e, ['Add', ['R', 'k'], ['R', 'k']], [
-      { k: 3 },
-      { k: 0 },
-    ]);
+    const r = againstInterpreter(
+      e,
+      ['Add', ['R', 'k'], ['R', 'k']],
+      [{ k: 3 }, { k: 0 }]
+    );
     expect(r.code.match(/\bu\d+_R\(/g)).toHaveLength(1);
-    const pq = againstInterpreter(e, ['Add', ['P', 'k'], ['P', 'k']], [
-      { k: 3 },
-      { k: 4 },
-    ]);
+    const pq = againstInterpreter(
+      e,
+      ['Add', ['P', 'k'], ['P', 'k']],
+      [{ k: 3 }, { k: 4 }]
+    );
     expect(pq.code.match(/\bu\d+_P\(/g)).toHaveLength(1);
     // The interval mode: one call in the entry, one in the body.
-    expect(calls(interval(['Add', ['R', 'k'], ['R', 'k']], { k: 3 }), 'R')).toBe(2);
+    expect(
+      calls(interval(['Add', ['R', 'k'], ['R', 'k']], { k: 3 }), 'R')
+    ).toBe(2);
     interval(['P', 'k'], { k: 4 });
   });
   test('a call in an arm or in a loop body is not read after it', () => {
-    const arm = ['List', ['If', ['Greater', 'x', 0], ['f', 'x'], 0], ['f', 'x']];
+    const arm = [
+      'List',
+      ['If', ['Greater', 'x', 0], ['f', 'x'], 0],
+      ['f', 'x'],
+    ];
     // JavaScript and the interval mode copy a function that its caller calls
     // twice (the pass `inline`): no call is left. GLSL keeps the two calls.
     expect(calls(againstInterpreter(e, arm, points), 'f')).toBe(0);
@@ -3046,7 +3303,12 @@ describe('cse merges two calls of a user function with no effect', () => {
     expect(calls(run(loop, { to: 'interval-js' }), 'f')).toBe(0);
   });
   test('a call with two results, a list and its length', () => {
-    const json = ['Add', ['Sum', ['L', 'n']], ['Length', ['L', 'n']], ['Max', ['L', 'n']]];
+    const json = [
+      'Add',
+      ['Sum', ['L', 'n']],
+      ['Length', ['L', 'n']],
+      ['Max', ['L', 'n']],
+    ];
     const r = againstInterpreter(e, json, [{ n: 4 }, { n: 7 }, { n: 1 }]);
     expect(calls(r, 'L')).toBe(1);
     // Three equal nodes `L(n)`: the lowering lowers them once.
@@ -3061,11 +3323,16 @@ describe('cse merges two calls of a user function with no effect', () => {
     expect(calls(r, 'c_[0-9]+')).toBe(13);
     // The value of a shorter chain against the interpreter.
     againstInterpreter(e, ['c_3', 'x'], points);
-    expect(calls(run(['c_12', 'x'], { to: 'interval-js' }), 'c_[0-9]+')).toBe(13);
+    expect(calls(run(['c_12', 'x'], { to: 'interval-js' }), 'c_[0-9]+')).toBe(
+      13
+    );
   });
   test('2,000 calls with distinct arguments are 2,000 calls', () => {
     const sum = box(
-      ['Add', ...Array.from({ length: 2000 }, (_, j) => ['f', ['Add', 'x', j + 1]])],
+      [
+        'Add',
+        ...Array.from({ length: 2000 }, (_, j) => ['f', ['Add', 'x', j + 1]]),
+      ],
       e
     );
     expect(
@@ -3098,28 +3365,167 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
   const sq = ['Sqrt', ['Add', 'j', -0.5]];
   const d2 = (a: Json, b: Json): Json => [
     'Add',
-    ['Power', ['Add', a, ['Multiply', -0.14, ['Cos', ['Add', 'T', ['Multiply', 1.9, 'j']]]], ['Multiply', -0.3625, ['Cos', ['Multiply', 2.4, 'j']], sq]], 2],
-    ['Power', ['Add', b, ['Multiply', -0.1, ['Sin', ['Add', ['Multiply', 2, 'T'], ['Multiply', 2.7, 'j']]]], ['Multiply', -0.2375, ['Sin', ['Multiply', 2.4, 'j']], sq]], 2],
+    [
+      'Power',
+      [
+        'Add',
+        a,
+        ['Multiply', -0.14, ['Cos', ['Add', 'T', ['Multiply', 1.9, 'j']]]],
+        ['Multiply', -0.3625, ['Cos', ['Multiply', 2.4, 'j']], sq],
+      ],
+      2,
+    ],
+    [
+      'Power',
+      [
+        'Add',
+        b,
+        [
+          'Multiply',
+          -0.1,
+          ['Sin', ['Add', ['Multiply', 2, 'T'], ['Multiply', 2.7, 'j']]],
+        ],
+        ['Multiply', -0.2375, ['Sin', ['Multiply', 2.4, 'j']], sq],
+      ],
+      2,
+    ],
   ];
   const sixteen = ['Limits', 'j', 1, 16];
-  fn('F', ['Block', ['Min', ['Comprehension', d2('a', 'b'), ['Element', 'j', ['Range', 1, 16]]]]], 'a', 'b');
-  fn('nj', ['Block', ['Power', 'ExponentialE', ['Multiply', -5000, ['Add', d2('a', 'b'), ['Negate', ['F', 'a', 'b']]]]]], 'a', 'b', 'j');
+  fn(
+    'F',
+    [
+      'Block',
+      [
+        'Min',
+        ['Comprehension', d2('a', 'b'), ['Element', 'j', ['Range', 1, 16]]],
+      ],
+    ],
+    'a',
+    'b'
+  );
+  fn(
+    'nj',
+    [
+      'Block',
+      [
+        'Power',
+        'ExponentialE',
+        ['Multiply', -5000, ['Add', d2('a', 'b'), ['Negate', ['F', 'a', 'b']]]],
+      ],
+    ],
+    'a',
+    'b',
+    'j'
+  );
   fn('Z', ['Block', ['Sum', ['nj', 'a', 'b', 'j'], sixteen]], 'a', 'b');
   const root = ['Sqrt', ['Multiply', ['Rational', 1, 16], ['Add', 'j', -0.5]]];
-  fn('q', ['Block', ['Add', ['Multiply', 0.1, ['Sin', ['Add', ['Multiply', 2, 'T'], ['Multiply', 2.7, 'j']]]], ['Multiply', 0.95, ['Sin', ['Multiply', 2.4, 'j']], root]]], 'j');
-  fn('p', ['Block', ['Add', ['Multiply', 0.14, ['Cos', ['Add', 'T', ['Multiply', 1.9, 'j']]]], ['Multiply', 1.45, ['Cos', ['Multiply', 2.4, 'j']], root]]], 'j');
-  const mean = (w: Json): Json => ['Block', ['Multiply', ['Divide', 1, ['Z', 'a', 'b']], ['Sum', ['Multiply', w, ['nj', 'a', 'b', 'j']], sixteen]]];
+  fn(
+    'q',
+    [
+      'Block',
+      [
+        'Add',
+        [
+          'Multiply',
+          0.1,
+          ['Sin', ['Add', ['Multiply', 2, 'T'], ['Multiply', 2.7, 'j']]],
+        ],
+        ['Multiply', 0.95, ['Sin', ['Multiply', 2.4, 'j']], root],
+      ],
+    ],
+    'j'
+  );
+  fn(
+    'p',
+    [
+      'Block',
+      [
+        'Add',
+        ['Multiply', 0.14, ['Cos', ['Add', 'T', ['Multiply', 1.9, 'j']]]],
+        ['Multiply', 1.45, ['Cos', ['Multiply', 2.4, 'j']], root],
+      ],
+    ],
+    'j'
+  );
+  const mean = (w: Json): Json => [
+    'Block',
+    [
+      'Multiply',
+      ['Divide', 1, ['Z', 'a', 'b']],
+      ['Sum', ['Multiply', w, ['nj', 'a', 'b', 'j']], sixteen],
+    ],
+  ];
   fn('v', mean(['q', 'j']), 'a', 'b');
   fn('u', mean(['p', 'j']), 'a', 'b');
   fn('H', mean(['Mod', ['Multiply', 0.567, 'j'], 1]), 'a', 'b');
-  fn('B', ['Block', ['Sum', ['Power', 'ExponentialE', ['Negate', ['Divide',
-    ['Add', d2('a', 'b'), ['Negate', ['F', 'a', 'b']]],
-    ['Multiply', 0.015, ['Sqrt', ['Add',
-      ['Power', ['Add', ['Negate', ['v', 'a', 'b']], ['q', 'j']], 2],
-      ['Power', ['Add', ['Negate', ['u', 'a', 'b']], ['p', 'j']], 2], 0.0004]]]]]], sixteen]], 'a', 'b');
-  const voronoi = ['Which', ['Less', ['F', 'x', 'y'], 0.0008], 0, ['Less', 1.3, ['B', 'x', 'y']], 0, 'True', ['Add', ['Multiply', 0.8, ['H', 'x', 'y']], 0.12]];
+  fn(
+    'B',
+    [
+      'Block',
+      [
+        'Sum',
+        [
+          'Power',
+          'ExponentialE',
+          [
+            'Negate',
+            [
+              'Divide',
+              ['Add', d2('a', 'b'), ['Negate', ['F', 'a', 'b']]],
+              [
+                'Multiply',
+                0.015,
+                [
+                  'Sqrt',
+                  [
+                    'Add',
+                    [
+                      'Power',
+                      ['Add', ['Negate', ['v', 'a', 'b']], ['q', 'j']],
+                      2,
+                    ],
+                    [
+                      'Power',
+                      ['Add', ['Negate', ['u', 'a', 'b']], ['p', 'j']],
+                      2,
+                    ],
+                    0.0004,
+                  ],
+                ],
+              ],
+            ],
+          ],
+        ],
+        sixteen,
+      ],
+    ],
+    'a',
+    'b'
+  );
+  const voronoi = [
+    'Which',
+    ['Less', ['F', 'x', 'y'], 0.0008],
+    0,
+    ['Less', 1.3, ['B', 'x', 'y']],
+    0,
+    'True',
+    ['Add', ['Multiply', 0.8, ['H', 'x', 'y']], 0.12],
+  ];
   // A function that fails: a Loop of 100 passes, over a budget of 50.
-  fn('f', ['Block', ['Declare', 's', 'real', 0], ['Loop', ['Assign', 's', ['Add', 's', 'w']], ['Element', 'i', ['Range', 1, 100]]], 's'], 'w');
+  fn(
+    'f',
+    [
+      'Block',
+      ['Declare', 's', 'real', 0],
+      [
+        'Loop',
+        ['Assign', 's', ['Add', 's', 'w']],
+        ['Element', 'i', ['Range', 1, 100]],
+      ],
+      's',
+    ],
+    'w'
+  );
   // A function that can fail (a loop) and that draws nothing.
   fn('g', ['Sum', ['Sin', ['Multiply', 'w', 'i']], ['Limits', 'i', 1, 4]], 'w');
 
@@ -3141,7 +3547,10 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
         passes: { ...ALL_PASSES, invariants },
         unrollSums: false,
         ...options,
-      } as never) as unknown as { run: (x: object) => unknown; warnings: unknown[] };
+      } as never) as unknown as {
+        run: (x: object) => unknown;
+        warnings: unknown[];
+      };
     const [on, off] = [slice(true), slice(false)];
     for (const point of points) expect(on.run(point)).toEqual(off.run(point));
     expect(on.warnings).toEqual(off.warnings);
@@ -3158,13 +3567,27 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
     body.filter((i) => i.k === 'op').map((i) => i.op);
   /** The loops of `body`, also those in the arms of its conditionals (the
    *  test of the `iterationBudget`), not those in a loop body. */
-  const loops = (body: { k: string }[]): {
-    body: { body: { k: string; op?: string; fn?: string; then?: { body: { op?: string }[] } }[] };
+  const loops = (
+    body: { k: string }[]
+  ): {
+    body: {
+      body: {
+        k: string;
+        op?: string;
+        fn?: string;
+        then?: { body: { op?: string }[] };
+      }[];
+    };
   }[] =>
     body.flatMap((i) => {
       if (i.k === 'loop') return [i as never];
-      const arms = i as { then?: { body: { k: string }[] }; else?: { body: { k: string }[] } };
-      return i.k === 'if' ? [...loops(arms.then!.body), ...loops(arms.else!.body)] : [];
+      const arms = i as {
+        then?: { body: { k: string }[] };
+        else?: { body: { k: string }[] };
+      };
+      return i.k === 'if'
+        ? [...loops(arms.then!.body), ...loops(arms.else!.body)]
+        : [];
     });
 
   const points = [
@@ -3180,16 +3603,24 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
       const r = run(json);
       for (const point of points) {
         const want = (old.run as (x: object) => number)(point);
-        expect([point, agrees((r.run as (x: object) => number)(point), want)]).toEqual([point, true]);
+        expect([
+          point,
+          agrees((r.run as (x: object) => number)(point), want),
+        ]).toEqual([point, true]);
       }
       sameWithout(json, points);
       const interval = run(json, { to: 'interval-js' });
       const at = (p: Record<string, number>) =>
-        Object.fromEntries(Object.entries(p).map(([k, c]) => [k, { lo: c, hi: c }]));
+        Object.fromEntries(
+          Object.entries(p).map(([k, c]) => [k, { lo: c, hi: c }])
+        );
       for (const point of points) {
         const scalar = (r.run as (x: object) => number)(point);
         const got = (interval.run as (x: object) => any)(at(point));
-        expect([point, got.value.lo <= scalar && scalar <= got.value.hi]).toEqual([point, true]);
+        expect([
+          point,
+          got.value.lo <= scalar && scalar <= got.value.hi,
+        ]).toEqual([point, true]);
       }
     }
     // In B, the calls of F, v and u read no index: they are before the
@@ -3197,45 +3628,85 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
     // `inline`), whose sines and cosines `cse` merges with those of B's
     // own term. In the interval mode the sum of B is written
     // out (its bounds are constants): one call of each, and no loop.
-    const written = functionText(textOf(run(['B', 'x', 'y'], { to: 'interval-js' })), 'B');
+    const written = functionText(
+      textOf(run(['B', 'x', 'y'], { to: 'interval-js' })),
+      'B'
+    );
     expect(written).not.toMatch(/for \(/);
     for (const g of ['F', 'v', 'u'])
-      expect([g, written.match(new RegExp(`u\\d+_${g}\\(`, 'g'))?.length]).toEqual([g, 1]);
+      expect([
+        g,
+        written.match(new RegExp(`u\\d+_${g}\\(`, 'g'))?.length,
+      ]).toEqual([g, 1]);
     for (const r of [run(['B', 'x', 'y'])]) {
       const b = functionText(textOf(r), 'B');
-      const [before, inside] = [b.slice(0, b.indexOf('for (')), b.slice(b.indexOf('for ('))];
+      const [before, inside] = [
+        b.slice(0, b.indexOf('for (')),
+        b.slice(b.indexOf('for (')),
+      ];
       for (const g of ['F', 'v', 'u']) {
-        expect([g, before.match(new RegExp(`u\\d+_${g}\\(`, 'g'))?.length]).toEqual([g, 1]);
-        expect([g, new RegExp(`u\\d+_${g}\\(`).test(inside)]).toEqual([g, false]);
+        expect([
+          g,
+          before.match(new RegExp(`u\\d+_${g}\\(`, 'g'))?.length,
+        ]).toEqual([g, 1]);
+        expect([g, new RegExp(`u\\d+_${g}\\(`).test(inside)]).toEqual([
+          g,
+          false,
+        ]);
       }
-      for (const g of ['q', 'p']) expect([g, new RegExp(`u\\d+_${g}\\(`).test(b)]).toEqual([g, false]);
+      for (const g of ['q', 'p'])
+        expect([g, new RegExp(`u\\d+_${g}\\(`).test(b)]).toEqual([g, false]);
     }
   });
 
   test("ce-compiler's witness: Max(L) is computed before the loop of a run-time count", () => {
     const json = ['Sum', ['Max', ['Max', 'L'], 'k'], ['Limits', 'k', 1, 'n']];
     const L = [0.5, -2, 3.25];
-    const r = againstInterpreter(e, json, [{ L, n: 0 }, { L, n: 1 }, { L, n: 5 }]);
+    const r = againstInterpreter(e, json, [
+      { L, n: 0 },
+      { L, n: 1 },
+      { L, n: 5 },
+    ]);
     const text = textOf(r);
     // The loop over L ends before the loop of k starts.
     expect(text.indexOf('_.L[')).toBeLessThan(text.indexOf('_.n'));
     expect(loops(entry(json))).toHaveLength(2);
-    sameWithout(json, [{ L, n: 0 }, { L: [], n: 3 }, { L, n: 4 }]);
+    sameWithout(json, [
+      { L, n: 0 },
+      { L: [], n: 3 },
+      { L, n: 4 },
+    ]);
   });
 
   test('a loop of no pass at run time runs no call that can fail', () => {
     const budget = { iterationBudget: 50 };
-    const json = ['Sum', ['Multiply', ['f', 'x'], 'k'], ['Limits', 'k', 1, 'n']];
+    const json = [
+      'Sum',
+      ['Multiply', ['f', 'x'], 'k'],
+      ['Limits', 'k', 1, 'n'],
+    ];
     const r = run(json, budget);
     expect((r.run as (x: object) => number)({ x: 2, n: 0 })).toBe(0);
-    expect(() => (r.run as (x: object) => number)({ x: 2, n: 1 })).toThrow(CancellationError);
+    expect(() => (r.run as (x: object) => number)({ x: 2, n: 1 })).toThrow(
+      CancellationError
+    );
     // The call stays in the loop.
-    expect(loops(entry(json, budget))[0].body.body.some((i) => i.k === 'call')).toBe(true);
+    expect(
+      loops(entry(json, budget))[0].body.body.some((i) => i.k === 'call')
+    ).toBe(true);
     // The interval mode: a call of a function whose Sum is over the budget.
-    const interval = run(['Sum', ['Multiply', ['g', 'x'], 'k'], ['Limits', 'k', 1, 'n']], { to: 'interval-js', iterationBudget: 3 });
+    const interval = run(
+      ['Sum', ['Multiply', ['g', 'x'], 'k'], ['Limits', 'k', 1, 'n']],
+      { to: 'interval-js', iterationBudget: 3 }
+    );
     const at = (n: number) => ({ x: { lo: 2, hi: 2 }, n: { lo: n, hi: n } });
-    expect((interval.run as (x: object) => unknown)(at(0))).toEqual({ kind: 'interval', value: { lo: 0, hi: 0 } });
-    expect((interval.run as (x: object) => unknown)(at(1))).toEqual({ kind: 'entire' });
+    expect((interval.run as (x: object) => unknown)(at(0))).toEqual({
+      kind: 'interval',
+      value: { lo: 0, hi: 0 },
+    });
+    expect((interval.run as (x: object) => unknown)(at(1))).toEqual({
+      kind: 'entire',
+    });
   });
 
   test('a loop of constant bounds: a call that can fail is before it, and fails as before', () => {
@@ -3247,68 +3718,154 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
     } catch (err) {
       thrown = err;
     }
-    expect((thrown as CancellationError).cause).toBe('iteration-limit-exceeded');
+    expect((thrown as CancellationError).cause).toBe(
+      'iteration-limit-exceeded'
+    );
     const body = entry(json, { iterationBudget: 50 });
     expect(body.some((i) => i.k === 'call')).toBe(true);
     expect(loops(body)[0].body.body.some((i) => i.k === 'call')).toBe(false);
     // The moved call counts its 100 passes once.
-    expect((run(json, { iterationBudget: 150 }).run as (x: object) => number)({ x: 2 })).toBe(1200);
-    againstInterpreter(e, ['Sum', ['Multiply', ['g', 'x'], 'k'], ['Limits', 'k', 1, 3]], [{ x: 0.3 }, { x: -2 }]);
+    expect(
+      (run(json, { iterationBudget: 150 }).run as (x: object) => number)({
+        x: 2,
+      })
+    ).toBe(1200);
+    againstInterpreter(
+      e,
+      ['Sum', ['Multiply', ['g', 'x'], 'k'], ['Limits', 'k', 1, 3]],
+      [{ x: 0.3 }, { x: -2 }]
+    );
   });
 
   test('draws before and after an invariant: the same draws and warnings', () => {
     // A draw, `k·sin(x)`, then a second draw and `g(x)`.
-    const json = ['WithRandomSeed', 7, ['Sum', ['Block', ['Declare', 'r', 'real', ['Random']],
-      ['Add', 'r', ['Multiply', 'k', ['Sin', 'x']], ['Multiply', ['Random'], ['g', 'x']]]], ['Limits', 'k', 1, 3]]];
+    const json = [
+      'WithRandomSeed',
+      7,
+      [
+        'Sum',
+        [
+          'Block',
+          ['Declare', 'r', 'real', ['Random']],
+          [
+            'Add',
+            'r',
+            ['Multiply', 'k', ['Sin', 'x']],
+            ['Multiply', ['Random'], ['g', 'x']],
+          ],
+        ],
+        ['Limits', 'k', 1, 3],
+      ],
+    ];
     const on = sameWithout(json, [{ x: 0.5 }, { x: -1 }]);
     expect(on.warnings.length).toBeGreaterThan(0);
-    const frame = entry(json).find((i) => i.k === 'region') as unknown as { regions: { body: { k: string }[] }[] };
+    const frame = entry(json).find((i) => i.k === 'region') as unknown as {
+      regions: { body: { k: string }[] }[];
+    };
     const [loop] = loops(frame.regions[0].body);
     // `sin` reads nothing of the body and moves; the call of `g`, which
     // can fail, is after a draw and stays.
     expect(ops(loop.body.body)).not.toContain('sin');
     expect(loop.body.body.some((i) => i.k === 'call')).toBe(true);
     // Without the first draw, the call is before every draw and moves.
-    const first = ['WithRandomSeed', 7, ['Sum', ['Add', ['Multiply', 'k', ['g', 'x']], ['Random']], ['Limits', 'k', 1, 3]]];
+    const first = [
+      'WithRandomSeed',
+      7,
+      [
+        'Sum',
+        ['Add', ['Multiply', 'k', ['g', 'x']], ['Random']],
+        ['Limits', 'k', 1, 3],
+      ],
+    ];
     sameWithout(first, [{ x: 0.5 }]);
-    const frame2 = entry(first).find((i) => i.k === 'region') as unknown as { regions: { body: { k: string }[] }[] };
+    const frame2 = entry(first).find((i) => i.k === 'region') as unknown as {
+      regions: { body: { k: string }[] }[];
+    };
     expect(frame2.regions[0].body.some((i) => i.k === 'call')).toBe(true);
   });
 
   test('a nested loop: an inner loop that reads nothing of the outer body moves as a whole', () => {
-    const whole = ['Sum', ['Multiply', 'k', ['Product', ['Add', 'j', 'x'], ['Limits', 'j', 1, 3]]], ['Limits', 'k', 1, 4]];
+    const whole = [
+      'Sum',
+      ['Multiply', 'k', ['Product', ['Add', 'j', 'x'], ['Limits', 'j', 1, 3]]],
+      ['Limits', 'k', 1, 4],
+    ];
     againstInterpreter(e, whole, [{ x: 0.5 }, { x: -2 }]);
     expect(loops(entry(whole))).toHaveLength(2);
     // sin(k·x) reads k: it moves out of the inner loop, not out of the outer.
-    const inner = ['Sum', ['Sum', ['Multiply', 'j', ['Sin', ['Multiply', 'k', 'x']]], ['Limits', 'j', 1, 3]], ['Limits', 'k', 1, 'n']];
-    againstInterpreter(e, inner, [{ x: 0.5, n: 0 }, { x: 0.5, n: 4 }]);
+    const inner = [
+      'Sum',
+      [
+        'Sum',
+        ['Multiply', 'j', ['Sin', ['Multiply', 'k', 'x']]],
+        ['Limits', 'j', 1, 3],
+      ],
+      ['Limits', 'k', 1, 'n'],
+    ];
+    againstInterpreter(e, inner, [
+      { x: 0.5, n: 0 },
+      { x: 0.5, n: 4 },
+    ]);
     const [outer] = loops(entry(inner));
     expect(ops(outer.body.body)).toContain('sin');
-    expect(ops(loops(outer.body.body as { k: string }[])[0].body.body)).not.toContain('sin');
+    expect(
+      ops(loops(outer.body.body as { k: string }[])[0].body.body)
+    ).not.toContain('sin');
     sameWithout(inner, [{ x: 0.5, n: 4 }]);
   });
 
   test('an invariant in an arm, and a value of the previous pass, stay', () => {
-    const arm = ['Sum', ['If', ['Greater', 'k', 2], ['Sin', 'x'], 0], ['Limits', 'k', 1, 'n']];
+    const arm = [
+      'Sum',
+      ['If', ['Greater', 'k', 2], ['Sin', 'x'], 0],
+      ['Limits', 'k', 1, 'n'],
+    ];
     againstInterpreter(e, arm, [{ x: 0.5, n: 4 }]);
     const [loop] = loops(entry(arm));
     const branch = loop.body.body.find((i) => i.k === 'if')!;
-    expect(ops(branch.then!.body as { k: string; op?: string }[])).toContain('sin');
+    expect(ops(branch.then!.body as { k: string; op?: string }[])).toContain(
+      'sin'
+    );
     // `sin(s)` reads the value of the previous pass.
-    const carried = ['Block', ['Declare', 's', 'real', 1], ['Loop', ['Assign', 's', ['Add', ['Sin', 's'], 'x']], ['Element', 'k', ['Range', 1, 3]]], 's'];
+    const carried = [
+      'Block',
+      ['Declare', 's', 'real', 1],
+      [
+        'Loop',
+        ['Assign', 's', ['Add', ['Sin', 's'], 'x']],
+        ['Element', 'k', ['Range', 1, 3]],
+      ],
+      's',
+    ];
     againstInterpreter(e, carried, [{ x: 0.5 }]);
     expect(ops(loops(entry(carried))[0].body.body)).toContain('sin');
   });
 
   test('the body of a build and of a filter', () => {
     e.declare('D', 'list<real>');
-    const map = ['Map', ['Function', ['Multiply', 'z', ['Sin', 'x']], 'z'], 'D'];
-    const filter = ['Filter', 'D', ['Function', ['Greater', 'z', ['Cos', 'x']], 'z']];
-    for (const [json, op] of [[map, 'sin'], [filter, 'cos']] as const) {
-      againstInterpreter(e, json, [{ x: 0.5, D: [] }, { x: 0.5, D: [1, -2, 3] }]);
+    const map = [
+      'Map',
+      ['Function', ['Multiply', 'z', ['Sin', 'x']], 'z'],
+      'D',
+    ];
+    const filter = [
+      'Filter',
+      'D',
+      ['Function', ['Greater', 'z', ['Cos', 'x']], 'z'],
+    ];
+    for (const [json, op] of [
+      [map, 'sin'],
+      [filter, 'cos'],
+    ] as const) {
+      againstInterpreter(e, json, [
+        { x: 0.5, D: [] },
+        { x: 0.5, D: [1, -2, 3] },
+      ]);
       const body = entry(json);
       expect(ops(body)).toContain(op);
-      const region = body.find((i) => i.k === 'region') as unknown as { regions: { body: { k: string; op?: string }[] }[] };
+      const region = body.find((i) => i.k === 'region') as unknown as {
+        regions: { body: { k: string; op?: string }[] }[];
+      };
       expect(ops(region.regions[0].body)).not.toContain(op);
     }
     // A list read in a build that does not read its index (the shape of
@@ -3316,16 +3873,28 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
     // P1 and P2, its PointX and their Sum are computed before the Map.
     e.declare('P1', 'list<real>');
     e.declare('P2', 'list<real>');
-    const list = ['Map', ['Function', ['Multiply', 'z', ['Sum', ['PointX', ['PointList', 'P1', 'P2']]]], 'z'], 'D'];
+    const list = [
+      'Map',
+      [
+        'Function',
+        ['Multiply', 'z', ['Sum', ['PointX', ['PointList', 'P1', 'P2']]]],
+        'z',
+      ],
+      'D',
+    ];
     const at = { D: [1, -2, 3], P1: [0.5, 2, -1], P2: [4, 5] };
     againstInterpreter(e, list, [at, { ...at, D: [] }, { ...at, P1: [] }]);
     sameWithout(list, [at, { ...at, D: [] }]);
     const body = entry(list);
-    const regions = body.filter((i) => i.k === 'region') as unknown as { regions: { body: { k: string }[] }[] }[];
+    const regions = body.filter((i) => i.k === 'region') as unknown as {
+      regions: { body: { k: string }[] }[];
+    }[];
     // The loop of the Sum is out, and reads the points and their x where
     // it is, with no list of them (the pass `forward`, CE-1806).
     expect([regions.length, loops(body).length]).toEqual([1, 1]);
-    expect(regions[0].regions[0].body.some((i) => i.k === 'region' || i.k === 'loop')).toBe(false);
+    expect(
+      regions[0].regions[0].body.some((i) => i.k === 'region' || i.k === 'loop')
+    ).toBe(false);
   });
 
   test('the interval mode: what can throw there stays in a loop of no pass', () => {
@@ -3335,49 +3904,132 @@ describe('invariants: an instruction of a loop body that reads nothing of the bo
     const G3 = [0.5, 0.2, 0.9];
     const cases: [Json, object, object][] = [
       // `rangestep` and `rangecount` read `_IA.number(m)`, which throws.
-      [['Sum', ['Multiply', 'k', ['Length', ['Range', 1, 'm']]], ['Limits', 'k', 1, 'n']], { m: { lo: 1, hi: 5 } }, {}],
+      [
+        [
+          'Sum',
+          ['Multiply', 'k', ['Length', ['Range', 1, 'm']]],
+          ['Limits', 'k', 1, 'n'],
+        ],
+        { m: { lo: 1, hi: 5 } },
+        {},
+      ],
       // A filter of an undecided condition throws.
-      [['Sum', ['Multiply', 'k', ['Length', ['Filter', 'G3', ['Function', ['Greater', 'z', 'x'], 'z']]]], ['Limits', 'k', 1, 'n']], { x: { lo: 0, hi: 1 }, G3 }, {}],
+      [
+        [
+          'Sum',
+          [
+            'Multiply',
+            'k',
+            [
+              'Length',
+              ['Filter', 'G3', ['Function', ['Greater', 'z', 'x'], 'z']],
+            ],
+          ],
+          ['Limits', 'k', 1, 'n'],
+        ],
+        { x: { lo: 0, hi: 1 }, G3 },
+        {},
+      ],
       // The loop of Max(G3) is refused by the limit of 2 passes.
-      [['Sum', ['Max', ['Max', 'G3'], 'k'], ['Limits', 'k', 1, 'n']], { G3 }, { iterationBudget: 2 }],
+      [
+        ['Sum', ['Max', ['Max', 'G3'], 'k'], ['Limits', 'k', 1, 'n']],
+        { G3 },
+        { iterationBudget: 2 },
+      ],
     ];
     for (const [json, inputs, options] of cases) {
       const at = { ...inputs, n: { lo: 0, hi: 0 } };
       const r = run(json, { to: 'interval-js', ...options });
-      expect([json, (r.run as (x: object) => unknown)(at)]).toEqual([json, zero]);
+      expect([json, (r.run as (x: object) => unknown)(at)]).toEqual([
+        json,
+        zero,
+      ]);
       const on = sameWithout(json, [at], { mode: 'interval', ...options });
       expect(on.run(at)).toEqual(zero);
     }
   });
 
   test('a Loop keeps a call that can fail; a loop of constant bounds and no pass runs no call', () => {
-    const loop = ['Block', ['Declare', 's', 'real', 0], ['Loop', ['Assign', 's', ['Add', 's', ['g', 'x']]], ['Element', 'i', ['Range', 1, 3]]], 's'];
+    const loop = [
+      'Block',
+      ['Declare', 's', 'real', 0],
+      [
+        'Loop',
+        ['Assign', 's', ['Add', 's', ['g', 'x']]],
+        ['Element', 'i', ['Range', 1, 3]],
+      ],
+      's',
+    ];
     againstInterpreter(e, loop, [{ x: 0.3 }]);
-    expect(loops(entry(loop))[0].body.body.some((i) => i.k === 'call')).toBe(true);
+    expect(loops(entry(loop))[0].body.body.some((i) => i.k === 'call')).toBe(
+      true
+    );
     // 3..1 is no pass: f, over the budget of 50, is not called.
     const none = ['Sum', ['Multiply', ['f', 'x'], 'k'], ['Limits', 'k', 3, 1]];
-    expect((run(none, { iterationBudget: 50 }).run as (x: object) => number)({ x: 2 })).toBe(0);
-    expect(entry(none, { iterationBudget: 50 }).some((i) => i.k === 'call')).toBe(false);
+    expect(
+      (run(none, { iterationBudget: 50 }).run as (x: object) => number)({
+        x: 2,
+      })
+    ).toBe(0);
+    expect(
+      entry(none, { iterationBudget: 50 }).some((i) => i.k === 'call')
+    ).toBe(false);
   });
 
   test('a loop over the length of a list made in the same body stays', () => {
     e.declare('G4', 'list<real>');
     // The filter reads k, so its count, the bound of the inner Sum, stays:
     // a loop that counts (the pass `forward`, CE-1806).
-    const json = ['Sum', ['Sum', 'i', ['Limits', 'i', 1, ['Length', ['Filter', 'G4', ['Function', ['Greater', 'z', 'k'], 'z']]]]], ['Limits', 'k', 1, 'n']];
+    const json = [
+      'Sum',
+      [
+        'Sum',
+        'i',
+        [
+          'Limits',
+          'i',
+          1,
+          [
+            'Length',
+            ['Filter', 'G4', ['Function', ['Greater', 'z', 'k'], 'z']],
+          ],
+        ],
+      ],
+      ['Limits', 'k', 1, 'n'],
+    ];
     const G4 = [0.5, 1.5, 2.5, 3.5];
-    againstInterpreter(e, json, [{ G4, n: 0 }, { G4, n: 3 }]);
-    sameWithout(json, [{ G4, n: 0 }, { G4, n: 3 }]);
+    againstInterpreter(e, json, [
+      { G4, n: 0 },
+      { G4, n: 3 },
+    ]);
+    sameWithout(json, [
+      { G4, n: 0 },
+      { G4, n: 3 },
+    ]);
     const [outer] = loops(entry(json));
     expect(outer.body.body.some((i) => i.k === 'region')).toBe(false);
     expect(loops(outer.body.body as { k: string }[])).toHaveLength(2);
   });
 
   test('GLSL: a list and a conditional are declared before the for', () => {
-    const list = run(['Sum', ['Multiply', 'k', ['Max', ['Add', 'V', 'x']]], ['Limits', 'k', 1, 4]], { to: 'glsl' });
+    const list = run(
+      [
+        'Sum',
+        ['Multiply', 'k', ['Max', ['Add', 'V', 'x']]],
+        ['Limits', 'k', 1, 4],
+      ],
+      { to: 'glsl' }
+    );
     expect(list.code.indexOf('vec3 ')).toBeLessThan(list.code.indexOf('for ('));
     expect(list.code.match(/for \(/g)).toHaveLength(2);
-    const cond = run(['Sum', ['Multiply', 'k', ['If', ['Less', 'x', 0], ['Sin', 'y'], ['Cos', 'y']]], ['Limits', 'k', 1, 'n']], { to: 'glsl' });
+    const cond = run(
+      [
+        'Sum',
+        ['Multiply', 'k', ['If', ['Less', 'x', 0], ['Sin', 'y'], ['Cos', 'y']]],
+        ['Limits', 'k', 1, 'n'],
+      ],
+      { to: 'glsl' }
+    );
     expect(cond.code.indexOf('if (')).toBeLessThan(cond.code.indexOf('for ('));
   });
 });
@@ -3624,13 +4276,21 @@ describe('equal sub-expressions written as separate nodes are lowered once', () 
 describe('a Sum or a Product of constant bounds written out (the internal switch unrollSums on JavaScript)', () => {
   const e = new ComputeEngine();
   e.declare('x', 'real');
-  e.assign('g', e.box(['Function', ['Add', ['Power', 't', 2], 1], 't'] as never));
+  e.assign(
+    'g',
+    e.box(['Function', ['Add', ['Power', 't', 2], 1], 't'] as never)
+  );
   e.declare('fact', '(integer) -> integer');
   e.assign(
     'fact',
     e.box([
       'Function',
-      ['If', ['LessEqual', 'k', 0], 1, ['Multiply', 'k', ['fact', ['Subtract', 'k', 1]]]],
+      [
+        'If',
+        ['LessEqual', 'k', 0],
+        1,
+        ['Multiply', 'k', ['fact', ['Subtract', 'k', 1]]],
+      ],
       'k',
     ] as never)
   );
@@ -3648,7 +4308,9 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
       unrollSums: true,
       ...options,
     } as never);
-    type R = { body: { k: string; body?: R; then?: R; else?: R; regions?: R[] }[] };
+    type R = {
+      body: { k: string; body?: R; then?: R; else?: R; regions?: R[] }[];
+    };
     const count = (r: R): number =>
       r.body.reduce(
         (n, i) =>
@@ -3667,15 +4329,32 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
   /** The same value as the loop, bit for bit, at every point. */
   const sameAsLoop = (json: Json, options: object = {}) => {
     const [on, off] = [slice(json, true, options), slice(json, false, options)];
-    for (const point of points) expect(Object.is(on.run(point), off.run(point))).toBe(true);
+    for (const point of points)
+      expect(Object.is(on.run(point), off.run(point))).toBe(true);
     return on;
   };
 
   test('three sums, one of terms of mixed magnitude, and a product are the loop bit for bit', () => {
     const sums = [
-      ['Sum', ['Divide', ['Sin', ['Multiply', 'k', 'x']], 'k'], ['Limits', 'k', 1, 3]],
-      ['Sum', ['Divide', ['Power', 'x', 'k'], ['Factorial', 'k']], ['Limits', 'k', 0, 20]],
-      ['Sum', ['Multiply', ['Divide', ['Power', -1, 'i'], 'i'], ['Sin', ['Multiply', 'i', 'x']]], ['Limits', 'i', 1, 100]],
+      [
+        'Sum',
+        ['Divide', ['Sin', ['Multiply', 'k', 'x']], 'k'],
+        ['Limits', 'k', 1, 3],
+      ],
+      [
+        'Sum',
+        ['Divide', ['Power', 'x', 'k'], ['Factorial', 'k']],
+        ['Limits', 'k', 0, 20],
+      ],
+      [
+        'Sum',
+        [
+          'Multiply',
+          ['Divide', ['Power', -1, 'i'], 'i'],
+          ['Sin', ['Multiply', 'i', 'x']],
+        ],
+        ['Limits', 'i', 1, 100],
+      ],
       ['Product', ['Add', 'x', 'k'], ['Limits', 'k', 1, 5]],
     ];
     for (const json of sums) {
@@ -3685,7 +4364,11 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
   });
 
   test('100 passes are written out, 101 are a loop; an empty range is the loop', () => {
-    const sum = (hi: number, lo = 1) => ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', lo, hi]];
+    const sum = (hi: number, lo = 1) => [
+      'Sum',
+      ['Multiply', 'k', 'x'],
+      ['Limits', 'k', lo, hi],
+    ];
     expect(loopCount(sum(100))).toBe(0);
     expect(loopCount(sum(101))).toBe(1);
     expect(loopCount(sum(1, 3))).toBe(1);
@@ -3703,8 +4386,21 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
 
   test('a condition on the index, a local of an enclosing Block, a call of the index', () => {
     for (const json of [
-      ['Sum', ['If', ['Equal', ['Mod', 'i', 2], 0], ['Sin', 'x'], ['Cos', ['Multiply', 'i', 'x']]], ['Limits', 'i', 1, 4]],
-      ['Block', ['Declare', 'c', 'real', ['Sin', 'x']], ['Sum', ['Multiply', 'c', 'k'], ['Limits', 'k', 1, 3]]],
+      [
+        'Sum',
+        [
+          'If',
+          ['Equal', ['Mod', 'i', 2], 0],
+          ['Sin', 'x'],
+          ['Cos', ['Multiply', 'i', 'x']],
+        ],
+        ['Limits', 'i', 1, 4],
+      ],
+      [
+        'Block',
+        ['Declare', 'c', 'real', ['Sin', 'x']],
+        ['Sum', ['Multiply', 'c', 'k'], ['Limits', 'k', 1, 3]],
+      ],
       ['Sum', ['Multiply', ['g', 'k'], 'x'], ['Limits', 'k', 1, 3]],
     ]) {
       expect(loopCount(json)).toBe(0);
@@ -3713,10 +4409,15 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
   });
 
   test('a body with a draw keeps the loop, its draws and its warnings', () => {
-    const json = ['WithRandomSeed', 7, ['Sum', ['Multiply', ['Random'], 'x'], ['Limits', 'k', 1, 3]]];
+    const json = [
+      'WithRandomSeed',
+      7,
+      ['Sum', ['Multiply', ['Random'], 'x'], ['Limits', 'k', 1, 3]],
+    ];
     expect(loopCount(json)).toBe(1);
     const [on, off] = [slice(json, true), slice(json, false)];
-    for (const point of points.slice(0, 10)) expect(on.run(point)).toBe(off.run(point));
+    for (const point of points.slice(0, 10))
+      expect(on.run(point)).toBe(off.run(point));
     expect(on.warnings).toEqual(off.warnings);
   });
 
@@ -3726,14 +4427,22 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
       [
         'Block',
         ['Declare', 's', 'real', 0],
-        ['Loop', ['Assign', 's', ['Add', 's', 'j']], ['Element', 'j', ['Range', 1, 3]]],
+        [
+          'Loop',
+          ['Assign', 's', ['Add', 's', 'j']],
+          ['Element', 'j', ['Range', 1, 3]],
+        ],
         ['Multiply', 's', 'k', 'x'],
       ],
       ['Limits', 'k', 1, 3],
     ];
     expect(loopCount(withLoop)).toBe(2);
     sameAsLoop(withLoop);
-    const recursive = ['Sum', ['Multiply', ['fact', 'k'], 'x'], ['Limits', 'k', 1, 3]];
+    const recursive = [
+      'Sum',
+      ['Multiply', ['fact', 'k'], 'x'],
+      ['Limits', 'k', 1, 3],
+    ];
     expect(loopCount(recursive)).toBe(1);
     sameAsLoop(recursive);
   });
@@ -3754,7 +4463,14 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
   });
 
   test('a Sum in the body of a user function is written out; a Sum over a Range of more than 16 is a loop', () => {
-    e.assign('u', e.box(['Function', ['Sum', ['Multiply', 'k', 't'], ['Limits', 'k', 1, 3]], 't'] as never));
+    e.assign(
+      'u',
+      e.box([
+        'Function',
+        ['Sum', ['Multiply', 'k', 't'], ['Limits', 'k', 1, 3]],
+        't',
+      ] as never)
+    );
     const call = ['u', 'x'];
     expect(loopCount(call)).toBe(0);
     sameAsLoop(call);
@@ -3778,30 +4494,53 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
   });
 
   test('a term that declines gives the loop: the If of a guarded Sqrt', () => {
-    const json = ['Sum', ['If', ['Less', 'k', 0], 'x', ['Floor', ['Sqrt', 'k']]], ['Limits', 'k', -1, 3]];
+    const json = [
+      'Sum',
+      ['If', ['Less', 'k', 0], 'x', ['Floor', ['Sqrt', 'k']]],
+      ['Limits', 'k', -1, 3],
+    ];
     expect(loopCount(json)).toBe(1);
     sameAsLoop(json);
     for (const x of [-0.5, 0.5]) {
-      const want = e.box(json as never).subs({ x }).N().re;
+      const want = e
+        .box(json as never)
+        .subs({ x })
+        .N().re;
       expect(slice(json, true).run({ x })).toBe(want);
     }
   });
 
   test('a complex term of a constant index keeps the loop; an operation on it is written out', () => {
     // `Sqrt(-1)` of a constant is complex; the loop's real kernel is NaN.
-    const direct = ['Sum', ['Multiply', ['Sqrt', 'k'], 'x'], ['Limits', 'k', -2, 1]];
+    const direct = [
+      'Sum',
+      ['Multiply', ['Sqrt', 'k'], 'x'],
+      ['Limits', 'k', -2, 1],
+    ];
     expect(loopCount(direct)).toBe(1);
     expect(slice(direct, true).run({ x: 0.5 })).toBeNaN();
     // A complex value inside a term whose value is real or boolean.
     for (const inner of [
-      ['Sum', ['Multiply', ['Abs', ['Sqrt', 'k']], 'x'], ['Limits', 'k', -2, 1]],
-      ['Sum', ['If', ['Greater', ['Abs', ['Arcsin', 'k']], 1], 'x', 1], ['Limits', 'k', 0, 3]],
+      [
+        'Sum',
+        ['Multiply', ['Abs', ['Sqrt', 'k']], 'x'],
+        ['Limits', 'k', -2, 1],
+      ],
+      [
+        'Sum',
+        ['If', ['Greater', ['Abs', ['Arcsin', 'k']], 1], 'x', 1],
+        ['Limits', 'k', 0, 3],
+      ],
       ['Sum', ['Abs', ['Add', 'x', ['Sqrt', 'k']]], ['Limits', 'k', -1, 1]],
     ]) {
       expect(loopCount(inner)).toBe(1);
       sameAsLoop(inner);
     }
-    const shifted = ['Sum', ['Sqrt', ['Subtract', 'k', 2]], ['Limits', 'k', 1, 3]];
+    const shifted = [
+      'Sum',
+      ['Sqrt', ['Subtract', 'k', 2]],
+      ['Limits', 'k', 1, 3],
+    ];
     expect(loopCount(shifted)).toBe(0);
     expect(slice(shifted, true).run({})).toBeNaN();
     sameAsLoop(shifted);
@@ -3811,9 +4550,16 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
     expect(loopCount(real, { mode: 'complex' })).toBe(1);
   });
 
-  test('a decline after a user function began to be lowered is the program\'s', () => {
-    e.assign('bad', e.box(['Function', ['Multiply', ['Foo', 't'], 2], 't'] as never));
-    const json = ['Sum', ['Multiply', ['bad', 'k'], 'x'], ['Limits', 'k', 1, 3]];
+  test("a decline after a user function began to be lowered is the program's", () => {
+    e.assign(
+      'bad',
+      e.box(['Function', ['Multiply', ['Foo', 't'], 2], 't'] as never)
+    );
+    const json = [
+      'Sum',
+      ['Multiply', ['bad', 'k'], 'x'],
+      ['Limits', 'k', 1, 3],
+    ];
     const message = (on: boolean) => {
       try {
         slice(json, on);
@@ -3830,12 +4576,24 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
     // A body of about 30,000 nodes: two of them pass the half of the limit.
     const big = (n: number) => [
       'Sum',
-      ['Add', ...Array.from({ length: n }, (_, i) => ['Multiply', i + 2, 'k', ['Sin', ['Add', 'x', i + 1]]])],
+      [
+        'Add',
+        ...Array.from({ length: n }, (_, i) => [
+          'Multiply',
+          i + 2,
+          'k',
+          ['Sin', ['Add', 'x', i + 1]],
+        ]),
+      ],
       ['Limits', 'k', 1, 2],
     ];
     const fits = big(4000);
     expect(loopCount(fits)).toBe(1);
-    const text = (json: Json) => compileSlice(box(json, e), { target: 'javascript', unrollSums: true } as never).code;
+    const text = (json: Json) =>
+      compileSlice(box(json, e), {
+        target: 'javascript',
+        unrollSums: true,
+      } as never).code;
     expect(text(fits)).toBe(text(fits));
     // A body past the limit by itself: the loop's decline, on and off.
     const over = big(12000);
@@ -3856,12 +4614,27 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
     // draw (a refused attempt): 45 helpers would be 4,500 bodies.
     const terms: Json[] = [];
     for (let i = 0; i < 45; i++) {
-      e.assign(`hb${i}`, e.box(['Function', ['Sum', ['Multiply', 'j', ['Add', 't', i]], ['Limits', 'j', 1, 100]], 't'] as never));
-      terms.push(['Sum', ['Add', [`hb${i}`, 'k'], ['Random']], ['Limits', 'k', 1, 3]]);
+      e.assign(
+        `hb${i}`,
+        e.box([
+          'Function',
+          ['Sum', ['Multiply', 'j', ['Add', 't', i]], ['Limits', 'j', 1, 100]],
+          't',
+        ] as never)
+      );
+      terms.push([
+        'Sum',
+        ['Add', [`hb${i}`, 'k'], ['Random']],
+        ['Limits', 'k', 1, 3],
+      ]);
     }
     const json = ['Add', ...terms];
-    const p = sliceProgram(box(json, e), { target: 'javascript', unrollSums: true } as never);
-    const hasLoop = (r: { body: { k: string }[] }) => r.body.some((i) => i.k === 'loop');
+    const p = sliceProgram(box(json, e), {
+      target: 'javascript',
+      unrollSums: true,
+    } as never);
+    const hasLoop = (r: { body: { k: string }[] }) =>
+      r.body.some((i) => i.k === 'loop');
     const helpers = p.functions.filter((f) => f.source?.startsWith('hb'));
     expect(helpers).toHaveLength(45);
     const looped = helpers.filter((f) => hasLoop(f.body)).length;
@@ -3873,7 +4646,10 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
   test('a local declared with a value that reads the index has the value of each term', () => {
     // The index is read only through the attributes of a `Declare` (main
     // `cc24cd740` gave the first term's value for every term written out).
-    const dict = (value: Json) => ['Dictionary', ['KeyValuePair', { str: 'value' }, value]];
+    const dict = (value: Json) => [
+      'Dictionary',
+      ['KeyValuePair', { str: 'value' }, value],
+    ];
     const halved = (value: Json) => [
       'Block',
       ['Declare', 't', dict(value)],
@@ -3885,22 +4661,35 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
       [sum('k'), 7.5],
       [sum(['Ceil', ['Divide', 'k', 2]]), 4.5],
       [['Product', halved('k'), ['Limits', 'k', 1, 4]], 1.5],
-      [['Sum', ['Map', ['Function', halved('k'), 'k'], ['List', 1, 2, 3, 4]]], 5],
+      [
+        ['Sum', ['Map', ['Function', halved('k'), 'k'], ['List', 1, 2, 3, 4]]],
+        5,
+      ],
     ] as const) {
       expect(box(json, e).N().re).toBe(want);
       expect(slice(json, true).run({})).toBe(want);
       expect(
-        (compile(box(json, e), { profile: 'ir', fallback: false } as never) as unknown as Slice).run({})
+        (
+          compile(box(json, e), {
+            profile: 'ir',
+            fallback: false,
+          } as never) as unknown as Slice
+        ).run({})
       ).toBe(want);
     }
     const json = sum(['Multiply', 'k', 'x']);
     expect(loopCount(json)).toBe(0);
     sameAsLoop(json);
-    for (const x of [0.5, -2, 3]) expect(slice(json, true).run({ x })).toBe(7.5 * x);
+    for (const x of [0.5, -2, 3])
+      expect(slice(json, true).run({ x })).toBe(7.5 * x);
   });
 
   test('on by default on JavaScript, not in the complex mode, and never on GLSL', () => {
-    const json = ['Sum', ['Divide', ['Sin', ['Multiply', 'k', 'x']], 'k'], ['Limits', 'k', 1, 3]];
+    const json = [
+      'Sum',
+      ['Divide', ['Sin', ['Multiply', 'k', 'x']], 'k'],
+      ['Limits', 'k', 1, 3],
+    ];
     expect(
       compileSlice(box(json, e), { target: 'javascript' }).code
     ).not.toMatch(/for \(/);
@@ -3911,7 +4700,8 @@ describe('a Sum or a Product of constant bounds written out (the internal switch
       } as never).code
     ).toMatch(/for \(/);
     expect(
-      compileSlice(box(json, e), { target: 'glsl', unrollSums: true } as never).code
+      compileSlice(box(json, e), { target: 'glsl', unrollSums: true } as never)
+        .code
     ).toMatch(/for \(/);
   });
 });

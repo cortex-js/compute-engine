@@ -32,10 +32,13 @@ function compileTo(
   to: Target = 'javascript'
 ): { ok: true; result: any } | { ok: false; message: string } {
   try {
-    const result: any = compile(ce.box(['f', 't']) as any, {
-      to,
-      fallback: false,
-    } as any);
+    const result: any = compile(
+      ce.box(['f', 't']) as any,
+      {
+        to,
+        fallback: false,
+      } as any
+    );
     return { ok: true, result };
   } catch (e) {
     return { ok: false, message: (e as Error).message };
@@ -101,10 +104,13 @@ describe('an outer variable whose value is the empty list', () => {
   test('a root function literal reads the variable (a timer callback)', () => {
     const ce = engine('let x: list<string> = []');
     const f = executeEpsil(ce, '(t: real) => length(x) + t').value!;
-    const result: any = compile(f as any, {
-      to: 'javascript',
-      fallback: false,
-    } as any);
+    const result: any = compile(
+      f as any,
+      {
+        to: 'javascript',
+        fallback: false,
+      } as any
+    );
     expect(result.run(2)).toBe(2);
   });
 });

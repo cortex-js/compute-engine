@@ -4513,9 +4513,7 @@ function lowerOnce(
       [x, c] = [e.ops[1 - k], undefined];
     }
     const library = (y: Expression, name: string, n: number) =>
-      isFunction(y, name) &&
-      y.nops === n &&
-      isLibrary(y as Fn);
+      isFunction(y, name) && y.nops === n && isLibrary(y as Fn);
     if (!library(x, 'Add', 2)) return undefined;
     const [s, t] = (x as Fn).ops;
     const k = library(s, 'Negate', 1) ? 0 : library(t, 'Negate', 1) ? 1 : -1;
@@ -4558,11 +4556,7 @@ function lowerOnce(
    *  integer. */
   const roundedQuotient = (e: Fn): V | undefined => {
     const [x] = e.ops;
-    if (
-      e.nops !== 1 ||
-      !isFunction(x, 'Multiply') ||
-      !isLibrary(x)
-    )
+    if (e.nops !== 1 || !isFunction(x, 'Multiply') || !isLibrary(x))
       return undefined;
     let [p, q] = [1n, 1n];
     const others: Expression[] = [];
