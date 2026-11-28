@@ -5,6 +5,10 @@ import { toBigint } from './numerics.js';
 import { isFunction, isNumber } from './type-guards.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { modPow } from '../numerics/primes.js';
+import {
+  noteUncachedHostEvaluation,
+  withHostHandlerCall,
+} from './shared-evaluation-memo.js';
 
 /** Canonical residue of `x` in `[0, m)`, for `m > 0`. */
 function floorMod(x: bigint, m: bigint): bigint {
@@ -40,9 +44,20 @@ export function evaluateModHook(
   engine: ComputeEngine
 ): bigint | undefined {
   if (!isFunction(x)) return undefined;
-  const hook = x.operatorDefinition?.evaluateMod;
+  const def = x.operatorDefinition;
+  const hook = def?.evaluateMod;
   if (hook === undefined) return undefined;
-  const r = hook(x.ops, m, evaluateModContext(engine, m));
+  const call = () => hook(x.ops, m, evaluateModContext(engine, m));
+  // A hook of the host is host code, counted as its `evaluate` handler is
+  // (`_isUncachedHostOperator`, `boxed-function.ts`): no memo keeps a result
+  // across a hook whose operator does not state its purity, nor across one
+  // that changed state.
+  let r: bigint | undefined;
+  if (def!._standardLibrary) r = call();
+  else if (!def!._purityStated) {
+    noteUncachedHostEvaluation(engine);
+    r = call();
+  } else r = withHostHandlerCall(engine, call);
   return r === undefined ? undefined : floorMod(r, m);
 }
 

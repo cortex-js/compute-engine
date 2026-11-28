@@ -4504,7 +4504,7 @@ function lowerOnce(
     const library = (y: Expression, name: string, n: number) =>
       isFunction(y, name) &&
       y.nops === n &&
-      isLibraryLowering(y as never, name);
+      isLibrary(y as Fn);
     if (!library(x, 'Add', 2)) return undefined;
     const [s, t] = (x as Fn).ops;
     const k = library(s, 'Negate', 1) ? 0 : library(t, 'Negate', 1) ? 1 : -1;
@@ -4550,7 +4550,7 @@ function lowerOnce(
     if (
       e.nops !== 1 ||
       !isFunction(x, 'Multiply') ||
-      !isLibraryLowering(x as never, 'Multiply')
+      !isLibrary(x)
     )
       return undefined;
     let [p, q] = [1n, 1n];

@@ -1,3 +1,21 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **An `evaluateMod` handler of a host operator that does not state its
+  purity runs at each occurrence.** Before, a memoized evaluation could reuse
+  its answer: with `evaluate` and `evaluateMod` handlers that both return an
+  incrementing counter, `["List", ["Mod", ["Counter"], 10], ["Mod",
+  ["Counter"], 10], ["Mod", ["Counter"], 10]]` evaluated to `[1,2,2]`; it is
+  now `[1,2,3]`.
+- **The compiled quotient `(a - Mod(a, c)) / c` asks the `compile` handler of
+  an extended `Mod`.** With `ce.declare('Mod', { evaluate, compile }, {
+  extend: true })` for a centered residue, the `bigint` mode compiled
+  `(n - Mod(n, 3)) / 3` to a floor division and gave `0` at `n = 2`, where the
+  interpreter gives `1`. The call is now lowered through the handler (or
+  declines), and the same holds for `Floor`, `Ceil`, `Round` and `Truncate`
+  of a product with an extended `Multiply`.
+
 ## 0.204.4 _2026-11-28_
 
 ### Improvements

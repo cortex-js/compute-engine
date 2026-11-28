@@ -422,3 +422,44 @@ describe('an extension of an extension', () => {
     expect(code(ce, ['Zeta', 's', 'a']).code).toContain('hurwitzzeta');
   });
 });
+
+describe('compile: the quotient rewrites ask the compile handler', () => {
+  test('(n - Mod(n, 3)) / 3 with a Mod whose handler declines does not compile to a floor division', () => {
+    const ce = engine();
+    ce.declare('n', 'integer');
+    const library = libraryEvaluate(ce, 'Mod');
+    // A centered residue, in (-3/2, 3/2]: Mod(2, 3) is -1.
+    ce.declare(
+      'Mod',
+      {
+        evaluate: (ops: ReadonlyArray<Expression>, options: never) => {
+          const r = library(ops, options);
+          if (ops.length !== 2 || r === undefined) return r;
+          const [v, m] = [r.re, ops[1].re];
+          return v > m / 2 ? ce.number(v - m) : r;
+        },
+        compile: (args, compile, context) => {
+          if (args.length === 2) throw new Error('centered residue');
+          return context.inherited?.(args, compile, context);
+        },
+      },
+      { extend: true }
+    );
+    const json: Json = ['Divide', ['Subtract', 'n', ['Mod', 'n', 3]], 3];
+    const expected = ce.box(json).subs({ n: 2 }).evaluate().re;
+    expect(expected).toBe(1);
+    // A decline (a throw with `fallback: false`) is correct; a floor
+    // division gives 0.
+    let r: ReturnType<typeof compile> | undefined;
+    try {
+      r = compile(ce.box(json), {
+        profile: 'ir',
+        mode: 'bigint',
+        fallback: false,
+      } as never);
+    } catch (e) {
+      expect((e as Error).name).toBe('CompileDeclineError');
+    }
+    if (r?.success) expect(Number(r.run!({ n: 2 } as never))).toBe(expected);
+  });
+});

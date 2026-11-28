@@ -287,3 +287,19 @@ describe('evaluateMod: a zero exponent', () => {
     ).toBe('NaN');
   });
 });
+
+describe('evaluateMod: the hook of a host operator is host code', () => {
+  test('a host operator that does not state its purity is asked at each occurrence', () => {
+    const ce = new ComputeEngine();
+    let k = 0;
+    ce.declare('Counter', {
+      signature: '() -> integer',
+      evaluate: () => ce.number(++k),
+      evaluateMod: () => BigInt(++k),
+    });
+    const r = ce
+      .box(['List', ['Mod', ['Counter'], 10], ['Mod', ['Counter'], 10], ['Mod', ['Counter'], 10]])
+      .evaluate();
+    expect(r.toString()).toBe('[1,2,3]');
+  });
+});
