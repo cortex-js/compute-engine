@@ -561,6 +561,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
   calls `tick` with 1, 2, 3 at the assignment, then with 0; the interpreter
   keeps `s` as a view and calls `tick` with 0 first, then lists `s`
   ("Functions of the host").
+- `plausible?` — `javascript`, `t: real`, `L: list<integer>`, `show` a
+  function of the host,
+  `type Q = record{kind: string, xs: list<integer>}` with the constructor
+  function `function Q(kind: string, xs: list<integer>) -> Q`:
+  `show(Q("c", Filter(L, x ↦ x > t)))`, where the `Filter` keeps more than
+  `ce.maxCollectionSize` elements (10,000 by default), passes the record
+  with the `List` of the kept elements; the interpreter keeps the `Filter`
+  in the field `xs` ("Functions of the host").
 - `javascript` (crafted), `D: list<real>`: the root `Tuple` is
   recognised by node identity, so one node `t = Tuple(D, a)`, made with
   `ce.function()`, that is both the root result and an operand in the block
@@ -3404,7 +3412,33 @@ of the program (also through a record field, a parameter and the result of a
 function). `draw(1..3)` declines: the interpreter passes
 `List(Range(1, 3, 1))` to `figureDraw`, a range in the list of the arguments
 of `draw`; `hostSum(filter([1, 2, 3], x => x > 1))` and `hostSum(1..n)`
-decline, lists of a run-time length. A colour is the head of its space, the
+decline, lists of a run-time length.
+
+The constructor function of a declared type
+(`function E(kind: string, bad: list<string>) -> E { {kind -> kind, bad -> bad} }`
+of `type E = record{kind: string, bad: list<string>}`) is a function of the
+host for the interpreter, which lists its arguments in the same way:
+`E("c", reverse(["x", "y"]))` holds `List("y", "x")`. The code takes such an
+argument by the rule above (a list of scalars with no effect, of a length
+known when the code is compiled and at most `ce.maxCollectionSize`), so
+`show(E("c", reverse(["x", "y"])))` and `show(Q("c", 1..3))` compile, and the
+function of the host `show` receives the record with the `List` (CE-1958).
+It also takes the result of a `Filter` of the library whose predicate is
+pure, of a run-time length: `E(e.kind, filter(e.bad, s => s != k))`. The
+interpreter lists it up to `ce.maxCollectionSize` kept elements and keeps a
+longer one as a lazy collection in the record, where the code has the list
+("Known limitations"). The argument is the `Filter` itself: one held in a
+local (`let r = filter(…); show(Q("c", r))`), one whose predicate draws a
+random number or calls a function of the host, and every other list of a
+run-time length (`Q("c", 1..n)`) decline at the call of `show`. The
+interpreter lists an argument after it evaluated all the arguments of the
+call, so no argument is taken when one of them has an effect or assigns a
+variable: `P(filter(L, x => x > u), do { u = 2; 1 })` declines there too,
+since the interpreter's predicate reads the assigned `u`. An empty list
+literal is a `List` literal as one with elements is, so `show(E("c", []))`
+compiles.
+
+A colour is the head of its space, the
 expression that the interpreter passes (`Rgb(t, 0, 0)`, with the alpha when
 it is not 1), so `draw(circle((0, 0), t).fill(rgb(t, 0, 0)))` compiles; a
 colour that can be of several spaces at run time (an `If` of an `Rgb` and an

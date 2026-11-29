@@ -4544,7 +4544,16 @@ tuple, the discharges of `absent()`.
   is a list and whose length is a constant of at most `ce.maxCollectionSize` is
   taken whatever made it (`listedByHost()` of `lower.ts`): a `Range`, a `Map`,
   an element-wise sum, a constant, an `if` of two lists. A list of a run-time
-  length there declines. A function lowered for a listed argument declines a
+  length there declines. The constructor function of a declared type is a
+  function of the host for the interpreter (`isHostFunctionDefinition()`), so
+  the interpreter lists its arguments too: its parameter is listed where the
+  argument is such a list, or the value of a pure `Filter` of the library, of
+  a run-time length (`listedByConstructor()` of `lower.ts`,
+  `listedArguments()` of `lower-functions.ts`; CE-1958). Above
+  `ce.maxCollectionSize` elements the interpreter keeps the `Filter`, a known
+  limitation of `docs/COMPILATION-MODEL.md`. A `List()` of the program is
+  listed as a literal with elements is (`Lowering.emptyList()`). A function
+  lowered for a listed argument declines a
   later call with an argument that is not (`coversListed()`). The tracking runs
   in a second lowering of a program whose first lowering reaches such a host
   argument (`NeedsListed`), so a program with no such argument keeps its code;

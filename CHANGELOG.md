@@ -337,6 +337,23 @@
   same error, and now calls the member with `q`. For a member that takes a
   list, declare the parameter of the function `any` or with the list type: a
   parameter with no type maps the function over a list argument (CE-1957).
+- **Compiled JavaScript passes a record that holds an empty list, or the
+  result of `Filter`, to a function of the host.** With
+  `type E = record{kind: string, bad: list<string>}` and its constructor
+  function
+  `function E(kind: string, bad: list<string>) -> E { {kind -> kind, bad -> bad} }`,
+  a compiled callback that calls a function of the host as `show(E("c", []))`
+  or `show(E("c", filter(xs, s => s != "x")))` declined ("a list or a tuple
+  that the interpreter can hold as a lazy collection") and ran in the
+  interpreter. Both now compile, and the host receives the value that the
+  interpreter already gave: the record with `["List"]`, and with the `List`
+  of the kept elements. A `Range`, a `Reverse` or another lazy list of a
+  length known when the code is compiled, at most `ce.maxCollectionSize`,
+  given to the constructor function (`show(E("c", reverse(["x", "y"])))`),
+  compiles too. One difference: when the `Filter` keeps more than
+  `ce.maxCollectionSize` elements (10,000 by default), the interpreter keeps
+  it as a lazy collection in the record, and the compiled code passes the
+  list (CE-1958).
 - **A value piped into a protocol member of its type is the receiver of the
   member.** With a protocol member
   `function tint(self: Self, c: integer) -> integer` and a type `Grid` that

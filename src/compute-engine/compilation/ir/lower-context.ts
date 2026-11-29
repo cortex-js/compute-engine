@@ -570,8 +570,21 @@ export type Lowering = {
   pack(e: Expression, values: V[]): V;
   field(e: Expression, r: V, k: number): V;
   /** The list of no element of the lane `lane`, made at `e`: a build of no
-   *  element. */
+   *  element. Where `e` is a `List()` of the program, it is listed
+   *  (`Listed`), as a `List` literal with elements is. */
   emptyList(e: Expression, lane: Lane): V;
+  /** Whether the constructor function of a declared type receives the
+   *  `List` of the elements of the value `v` of the argument `op` of its
+   *  call `e`, a list that the interpreter can hold as a lazy collection
+   *  (`listedByConstructor()` of `lower.ts`). `effects`: the count of
+   *  `Builder.changes()` before `op` was lowered. The caller refuses every
+   *  argument when a later one has an effect. */
+  listedByConstructor(
+    e: Expression,
+    op: Expression,
+    v: V,
+    effects: number
+  ): boolean;
   /** `v` where a value of `lane` is read (a real converted to complex). */
   widen(v: V, lane: Lane): V;
   /** The lane of an input of type `number`, `unknown` or none: complex in

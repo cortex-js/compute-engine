@@ -171,6 +171,7 @@ import {
   isHostFunctionDefinition,
   isValueDef,
 } from '../../boxed-expression/definition-guards.js';
+import { isTransitivelyPure } from '../../boxed-expression/transitive-purity.js';
 import {
   listLowering,
   literalList,
@@ -9320,7 +9321,13 @@ function lowerOnce(
     // `records` is made after this context, before any lowering.
     pack: (e, values) => records.make(e, values),
     field: (e, r, k) => records.field(e, r, k),
-    emptyList: (e, lane) => emptyList(e, lane),
+    // A `List()` of the program is held as written (`literalListed()`).
+    emptyList: (e, lane) =>
+      isEmptyList(e)
+        ? literalListed(e as Fn, [], emptyList(e, lane))
+        : emptyList(e, lane),
+    listedByConstructor: (e, op, v, effects) =>
+      listedByConstructor(e, op, v, effects),
     widen,
     wide: options.mode === 'complex' ? 'complex' : 'real',
     interval,
@@ -9671,24 +9678,70 @@ function lowerOnce(
     return undefined;
   };
 
+  /** The value `v` of the argument `op` of a call is a list of scalars
+   *  whose static type is a list, the only argument that the code takes
+   *  where the interpreter lists a lazy collection for a function of the
+   *  host (`listedHostArguments()` of `listed-element.ts`): a nested list
+   *  can hold a `Range`, which the interpreter does not list, and a tuple,
+   *  a record or a set is not listed. With it, the length of `v` when it
+   *  is known when the code is compiled. */
+  const flatListArgument = (
+    op: Expression,
+    v: V
+  ): { length: number | undefined } | undefined => {
+    const t = type(v);
+    if (t.lane === 'record' || t.shape.length !== 1) return undefined;
+    if (tuples.get(v) !== undefined) return undefined;
+    if (!isSubtype(op.type.type, 'list')) return undefined;
+    const n = t.shape[0];
+    return { length: typeof n === 'number' ? n : cx.constant(n.v) };
+  };
+
   /** Whether the interpreter passes the `List` of the elements of the value
    *  `v` of the argument `op` of a call of a function of the host, the
    *  value that the code makes of `v` (CE-1807): the interpreter lists an
    *  argument that is a finite lazy indexed collection, within
-   *  `ce.maxCollectionSize` elements (`listedHostArguments()` of
-   *  `listed-element.ts`), and a `List` stays a `List`. Only a list of
-   *  scalars of a length known when the code is compiled, at most that
-   *  size, of an argument whose static type is a list: a nested list can
-   *  hold a `Range`, which the interpreter does not list, a run-time length
-   *  can be above the size, and a tuple, a record or a set is not listed. */
+   *  `ce.maxCollectionSize` elements, and a `List` stays a `List`. Only a
+   *  list of scalars (`flatListArgument()`) of a length known when the code
+   *  is compiled, at most that size: a run-time length can be above the
+   *  size. */
   const listedByHost = (op: Expression, v: V): boolean => {
-    const t = type(v);
-    if (t.lane === 'record' || t.shape.length !== 1) return false;
-    if (tuples.get(v) !== undefined) return false;
-    if (!isSubtype(op.type.type, 'list')) return false;
-    const n = t.shape[0];
-    const length = typeof n === 'number' ? n : cx.constant(n.v);
+    const length = flatListArgument(op, v)?.length;
     return length !== undefined && length <= op.engine.maxCollectionSize;
+  };
+
+  /** Whether the constructor function of a declared type receives the
+   *  `List` of the elements of the value `v` of its argument `op`. The
+   *  interpreter calls such a function as a function of the host
+   *  (`isHostFunctionDefinition()`), so it lists the argument as
+   *  `listedByHost()` says. The value of a pure `Filter` of the library is
+   *  taken too, of a run-time length (`E(e.kind, filter(e.bad, f))`): the
+   *  interpreter lists it up to `ce.maxCollectionSize` elements, and keeps
+   *  a longer one as a lazy collection, where the code has the list
+   *  (`docs/COMPILATION-MODEL.md`, "Known limitations"). The interpreter
+   *  lists an argument after it evaluated all the arguments of the call
+   *  `e`, where the code has the list as soon as the argument is lowered.
+   *  So no argument is taken when one of them writes a name (a predicate
+   *  can read it: `P(filter(L, x => x > u), do { u = 2; 1 })`), or has an
+   *  effect: `effects` is the count of `Builder.changes()` before the
+   *  argument was lowered, and `call()` of `lower-functions.ts` compares
+   *  the count after the last one. */
+  const listedByConstructor = (
+    e: Expression,
+    op: Expression,
+    v: V,
+    effects: number
+  ) => {
+    const flat = flatListArgument(op, v);
+    if (flat === undefined || b.changes() > effects) return false;
+    if (facts(e).writes.size > 0) return false;
+    if (flat.length !== undefined)
+      return flat.length <= op.engine.maxCollectionSize;
+    return (
+      isFunction(op, 'Filter') &&
+      isLibraryLowering(op as never, 'Filter') &&
+      isTransitivelyPure(op)
+    );
   };
 
   const stateSuffix = (lane: Lane): string =>
