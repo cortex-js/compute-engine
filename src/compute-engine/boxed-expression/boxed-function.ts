@@ -21857,15 +21857,21 @@ function declaredBroadcast(
               literal,
               plan,
               value,
-              setup.mask
+              setup.mask,
+              operator
             ).evaluate(options)
         );
         continue;
       }
       results.push(
-        declaredBroadcastElement(ce, literal, plan, value, setup.mask).evaluate(
-          options
-        )
+        declaredBroadcastElement(
+          ce,
+          literal,
+          plan,
+          value,
+          setup.mask,
+          operator
+        ).evaluate(options)
       );
     }
   } catch (e) {
@@ -22237,7 +22243,8 @@ async function declaredBroadcastAsync(
                       literal,
                       plan,
                       value,
-                      setup.mask
+                      setup.mask,
+                      operator
                     ).evaluateAsync(options)
                   )
               )
@@ -22246,7 +22253,8 @@ async function declaredBroadcastAsync(
                 literal,
                 plan,
                 value,
-                setup.mask
+                setup.mask,
+                operator
               ).evaluateAsync(options)
           ).catch((e) => {
             throw withBroadcastThrowContext(e, operator, setup.mapped, index);
@@ -22460,7 +22468,8 @@ function declaredBroadcastElement(
   literal: Expression,
   plan: BroadcastSlotPlan,
   row: ReadonlyArray<Expression>,
-  mask: ReadonlyArray<boolean>
+  mask: ReadonlyArray<boolean>,
+  operator?: string
 ): Expression {
   for (let i = 0; i < row.length; i++) {
     if (!mask[i]) continue;
@@ -22468,6 +22477,17 @@ function declaredBroadcastElement(
     if (t === undefined) continue;
     const el = row[i];
     if (el.type.isUnknown || el.type.matches(t)) continue;
+    // An element computed from a `broadcastable<T>` parameter of the
+    // enclosing function (`n - 1` in a body that calls itself with
+    // `[n - 1, n - 2]`) has that type before it is evaluated: its value may
+    // be a `T`, so it is not a provable violation.
+    const et = el.type.type;
+    if (
+      typeof et === 'object' &&
+      et.kind === 'broadcastable' &&
+      isSubtype(et.elements, t)
+    )
+      continue;
     // A conditional cell (`1 {c}`) at an operator with a handler plan is
     // lifted by the application of the element
     // (`threadConditionalOperands()`), which checks its value.
@@ -22489,7 +22509,13 @@ function declaredBroadcastElement(
     // and `typeError` recovers the precise one by re-reading the operand it
     // is given here (`createTypeErrorExpression`). A string `where` carries
     // no type to re-read.
-    return ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
+    const error = ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
+    // The hop of the call that refuses the element, as for a refused
+    // argument of a direct call (`ErrorFrame`, before the `ErrorBroadcast`
+    // entry that the map adds).
+    return operator === undefined
+      ? error
+      : withErrorFrames(error, [{ operator, index: i + 1 }]);
   }
   // The element binds whole: a collection element is not mapped again
   // (`ApplyWhole`; `Apply` maps a scalar-parameter literal over it).

@@ -5615,6 +5615,50 @@ function isContinuousInVariable(
 }
 
 /**
+ * The arguments of each call that `expr` maps to, when its operator declares
+ * a `broadcastable<T>` parameter that receives a written-out `List` whose
+ * elements are each a `T`: the element at that position, and every other
+ * argument whole. Lists at several such positions must have the same length.
+ * `undefined` when no position maps a list this way, or when the call is not
+ * read this way for certain (a list whose element may not be a `T`, lists of
+ * different lengths): the caller then uses its other rules.
+ */
+function mappedListCells(
+  expr: Expression & FunctionInterface,
+  opSym: Expression
+): Expression[][] | undefined {
+  // An operator definition has a signature; a function declared by its type
+  // (`ce.declare('f', '(broadcastable<number>) -> number')`) has that type.
+  const sig = opSym.operatorDefinition?.signature?.type ?? opSym.type.type;
+  if (typeof sig === 'string' || sig.kind !== 'signature') return undefined;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  const paramAt = (i: number): Type | undefined =>
+    params[i]?.type ?? sig.variadicArg?.type;
+  let count: number | undefined;
+  const lists: (ReadonlyArray<Expression> | undefined)[] = [];
+  for (let i = 0; i < expr.nops; i++) {
+    const p = paramAt(i);
+    const arg = expr.ops[i];
+    if (
+      p === undefined ||
+      typeof p !== 'object' ||
+      p.kind !== 'broadcastable' ||
+      !isFunction(arg, 'List')
+    )
+      continue;
+    const t = p.elements;
+    if (!arg.ops.every((x) => x.type.matches(t))) return undefined;
+    if (count !== undefined && count !== arg.nops) return undefined;
+    count = arg.nops;
+    lists[i] = arg.ops;
+  }
+  if (count === undefined) return undefined;
+  return Array.from({ length: count }, (_, k) =>
+    expr.ops.map((arg, i) => lists[i]?.[k] ?? arg)
+  );
+}
+
+/**
  * The derivative of an application of an operator with no entry in the
  * derivative table: an operator the user defined, or an unknown function.
  *
@@ -5637,6 +5681,22 @@ function differentiateUnknownApplication(
   // the binding of the call while the symbol is made, and the symbol keeps
   // that binding.
   const opSym = withCallableBinding(expr, () => ce.symbol(expr.operator));
+
+  // A call that maps over a written-out list at a `broadcastable<T>`
+  // parameter is the list of the calls on its elements, and each element
+  // has its own chain rule: with `f: (broadcastable<number>) -> number`,
+  // `d/dx f([x², x])` is `[2x·f′(x²), f′(x)]`. The chain rule below would
+  // give `f′` of the whole list, multiplied by each element.
+  const cells = mappedListCells(expr, opSym);
+  if (cells !== undefined) {
+    const list = withCallableBinding(expr, () =>
+      ce.function(
+        'List',
+        cells.map((args) => ce.function(expr.operator, args))
+      )
+    );
+    return differentiate(list, v, depth + 1, trace);
+  }
 
   // The `derivative` key of the definition, when there is one, comes first:
   // it is what the author of the operator stated, and it has precedence over

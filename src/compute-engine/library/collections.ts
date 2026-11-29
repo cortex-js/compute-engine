@@ -9397,7 +9397,14 @@ function fieldBearingType(
     return t;
   if (t.kind === 'tuple')
     return t.elements.some((x) => x.name !== undefined) ? t : 'none';
-  if (t.kind === 'union' || t.kind === 'intersection' || t.kind === 'negation')
+  // A `broadcastable<T>` type (a parameter declared so, read in the body of
+  // its function) may be a `T` that bears fields: the value decides.
+  if (
+    t.kind === 'union' ||
+    t.kind === 'intersection' ||
+    t.kind === 'negation' ||
+    t.kind === 'broadcastable'
+  )
     return undefined;
   return 'none';
 }
