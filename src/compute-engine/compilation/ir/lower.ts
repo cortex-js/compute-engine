@@ -2497,7 +2497,13 @@ function lowerOnce(
       const count = b.newValue(scalarType('integer'));
       b.emit({ k: 'const', out: count, value: { lane: 'integer', value: 0 } });
       const k = b.newValue(scalarType('integer'));
-      const row = region('build', [count], [k], () => [b.constant(0, lane)], e)[0];
+      const row = region(
+        'build',
+        [count],
+        [k],
+        () => [b.constant(0, lane)],
+        e
+      )[0];
       rowLengths.set(count, b.constant(NaN, 'integer'));
       return row;
     };
@@ -7497,7 +7503,10 @@ function lowerOnce(
         if (p.space === y.space && (p.mixed === true || y.mixed !== true))
           return;
         try {
-          decline(e, 'a colour local that a loop writes with a colour of another space');
+          decline(
+            e,
+            'a colour local that a loop writes with a colour of another space'
+          );
         } catch (d) {
           if (x.color === undefined || x.color.wide) throw d;
           throw new WidenList(d as Decline, x.color.declaration);

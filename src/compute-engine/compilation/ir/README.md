@@ -143,14 +143,14 @@ value, lowered at compile time as a literal, only when the value is a number of
 the engine (an integer, a rational, a radical such as `Sqrt(2)`, a complex), a
 list of such numbers or a tuple of them (a point, `P = (2.64, 17)`, also written
 `PointList(2.64, 17)`), or a colour constructor (`Rgb`, `Hsl`, `Hsv`, `Oklab`,
-`Oklch`) of three real numbers and an optional alpha (`C = Hsv(270, 0.4,
-0.95)`, which is lowered as that application on the colour lane). The value is read from the innermost
-binding of the name (`ce.lookupDefinition`), as the interpreter reads a symbol
-that is not a call. Any other value of a name that is not the library's is its
-expression, lowered where the name is read (`expression()` in `lower.ts`): a
-list computed from constants (`R = Map(t ↦ 2t, Range(0, 100))`), a list of
-inputs (`P = (x_1, x_2)`, whose names are inputs of the program), exact
-constants (`k = (1, e^(2/5))`, enclosed in the interval mode), a colour of
+`Oklch`) of three real numbers and an optional alpha (`C = Hsv(270, 0.4, 0.95)`,
+which is lowered as that application on the colour lane). The value is read from
+the innermost binding of the name (`ce.lookupDefinition`), as the interpreter
+reads a symbol that is not a call. Any other value of a name that is not the
+library's is its expression, lowered where the name is read (`expression()` in
+`lower.ts`): a list computed from constants (`R = Map(t ↦ 2t, Range(0, 100))`),
+a list of inputs (`P = (x_1, x_2)`, whose names are inputs of the program),
+exact constants (`k = (1, e^(2/5))`, enclosed in the interval mode), a colour of
 channels that are not numbers. The structural memo of `value()` lowers it once
 for the reads in one region with the same bindings. It declines when the value
 reads the name again (directly or through another name), when its lowering has
@@ -187,24 +187,24 @@ A local of a block that a root function value captures (CE-1954,
 `capturedLocal()` of `lower.ts`). The value of
 `do { let k = 2 * t; (x) => x + k }` is a function value that keeps the
 activation of the run of the block (`captureNestedLocals()` of
-`function-utils.ts`), and the engine has no binding of `k` outside that run.
-At the entry of such a root, an occurrence of a local of a block (or of the
-body of the function that made the value: `function mk(a) { let k = 2 * a;
-(x) => x + k }`) is the value that the activation holds for it, lowered as the
-value of a name of the engine is (`captured()`), only when the text of the
-block writes the local once, by its declaration (`blockLocalWrittenOnce()` of
-`effects-inference.ts`: no `Assign`, `AddTo` or second declaration of the
-name at any depth of the block, so no later statement and no other function
-value of the block changes it). The name is not in `captures`: no host can
-watch it. A local that the block writes again, a local with no value yet, a
-local that holds a mutable array and the variable of a loop
-(`for d in [3, 6] { … }`) are inputs as before, so the root declines unless the
-host gives the name in `inputs` or `symbolic` (`isSymbolicCompileInput()` of
-`vars-inputs.ts`: the value of such a name is in no definition, so the walk
-that hides the values of the inputs does not find it, and the lowering asks by
-name). A variable of the activation that the root keeps
-(`readsKeptActivation()`: a local of the block, the variable of a binder
-around it) is never read as the name of the engine: with `let k = 6` around
+`function-utils.ts`), and the engine has no binding of `k` outside that run. At
+the entry of such a root, an occurrence of a local of a block (or of the body of
+the function that made the value:
+`function mk(a) { let k = 2 * a; (x) => x + k }`) is the value that the
+activation holds for it, lowered as the value of a name of the engine is
+(`captured()`), only when the text of the block writes the local once, by its
+declaration (`blockLocalWrittenOnce()` of `effects-inference.ts`: no `Assign`,
+`AddTo` or second declaration of the name at any depth of the block, so no later
+statement and no other function value of the block changes it). The name is not
+in `captures`: no host can watch it. A local that the block writes again, a
+local with no value yet, a local that holds a mutable array and the variable of
+a loop (`for d in [3, 6] { … }`) are inputs as before, so the root declines
+unless the host gives the name in `inputs` or `symbolic`
+(`isSymbolicCompileInput()` of `vars-inputs.ts`: the value of such a name is in
+no definition, so the walk that hides the values of the inputs does not find it,
+and the lowering asks by name). A variable of the activation that the root keeps
+(`readsKeptActivation()`: a local of the block, the variable of a binder around
+it) is never read as the name of the engine: with `let k = 6` around
 `do { let k = 2; (x) => x + k }`, the code holds 2, and a `k` that the block
 writes again declines; a user function of the body that reads the outer `k`
 holds 6. A compilation made while the block runs reads the local as a name of
@@ -634,11 +634,12 @@ alpha:
 - `color.<space>` makes a colour of four reals (on JavaScript
   `_SYS.color('<space>', $0, $1, $2, $3)`, the object `CompiledColor`, whose
   `alpha` is `undefined` within 1e-9 of 1 and whose channels are NaN where
-  `readColorChannels` refuses them; on GLSL `vec4($0, $1, $2, $3)`). It
-  threads, so a constructor of list channels is a list of colours.
+  `readColorChannels` refuses them; on GLSL `vec4($0, $1, $2, $3)`). It threads,
+  so a constructor of list channels is a list of colours.
 - `color.c0`, `color.c1`, `color.c2`, `color.alpha` read a part (`$0.c0`, …,
   `($0.alpha ?? 1)`; `($0).x`, …, `($0).w`).
-- `color.in` reads a colour input on JavaScript (`_SYS.colorIn($0)`, `may-fail`).
+- `color.in` reads a colour input on JavaScript (`_SYS.colorIn($0)`,
+  `may-fail`).
 - `cbrt` (`Math.cbrt`; `sign(x) * pow(abs(x), 1.0 / 3.0)` on GLSL), `select`
   (`c ? a : b`, both computed) and `rem` (`%` of JavaScript, of the sign of the
   dividend; `a - b * trunc(a / b)` on GLSL) serve the kernels.
@@ -650,16 +651,15 @@ alpha:
   `ColorToColorspace` of a colour of that space), `color.oklch.<from>` (an arm
   of a join, below), `color.gamut.srgb.<from>` and `color.gamut.p3.<from>`
   (`<from>` also `tuple`), `color.contrast.<a>.<b>` (APCA, not symmetric),
-  `colormap` (the index of the palette in `COLORMAP_NAMES` and the position;
-  an OKLCh colour) and `colortostring.<space>.<format>` (four reals, a
-  string, JavaScript only). On JavaScript they are `_SYS.colorTo`,
-  `_SYS.colorGamutMap`, `_SYS.colorContrast`, `_SYS.colormap` and
-  `_SYS.colorToString` of `javascript-runtime.ts`, which call the functions of
-  the interpreter (`numerics/color-conversion.ts`, `@arnog/colors`); on GLSL
-  the helpers of `print-glsl.ts` (`_gpu_ir_hsv_of`, `_gpu_ir_hsl_of`,
-  `_gpu_ir_gamut_map`, `_gpu_ir_apca`, …) of the OKLCh of their operand
-  (`lchOf()`), in single precision; `colormap` and `colortostring.*` have no
-  GLSL spelling.
+  `colormap` (the index of the palette in `COLORMAP_NAMES` and the position; an
+  OKLCh colour) and `colortostring.<space>.<format>` (four reals, a string,
+  JavaScript only). On JavaScript they are `_SYS.colorTo`, `_SYS.colorGamutMap`,
+  `_SYS.colorContrast`, `_SYS.colormap` and `_SYS.colorToString` of
+  `javascript-runtime.ts`, which call the functions of the interpreter
+  (`numerics/color-conversion.ts`, `@arnog/colors`); on GLSL the helpers of
+  `print-glsl.ts` (`_gpu_ir_hsv_of`, `_gpu_ir_hsl_of`, `_gpu_ir_gamut_map`,
+  `_gpu_ir_apca`, …) of the OKLCh of their operand (`lchOf()`), in single
+  precision; `colormap` and `colortostring.*` have no GLSL spelling.
 - The heads of the colour operators keep a row with no signature, for their
   arity and their effect (`rowOfHead()`: `Map(AsOklab, L)`, the facts of a
   closed value).
@@ -678,30 +678,29 @@ alpha:
   text with doubles, so the order of the operations is the same, and an
   operation of constants is the double that `DOUBLES` computes, also with
   `constantFold: false`. `srgb()`, `lab()` and `lch()` give the channels of a
-  colour in a space, `convert()` the colour (`As<space>`), which is its
-  operand when it has that space and its alpha is read unchanged.
+  colour in a space, `convert()` the colour (`As<space>`), which is its operand
+  when it has that space and its alpha is read unchanged.
 - `runtime(op, args)` emits a kernel of the runtime; of constant operands, when
-  constants are folded, it computes the value now with the member of `_SYS`
-  that the code would call (`evaluated()`), so a colour of constants is
-  constants.
+  constants are folded, it computes the value now with the member of `_SYS` that
+  the code would call (`evaluated()`), so a colour of constants is constants.
 - `opaque(a)` is the alpha as the interpreter's operators read it
   (`normalizeAlpha()`: 1 within 1e-9 of 1 or not finite); the field `alpha`,
   `ColorMatches` and `==` read the part as written.
 - `opaqueColors(v)` proves that every colour that `v` holds has the alpha 1: a
   `color.<space>` of the constant alpha 1, a kernel of the runtime, a list, a
-  join of an `if` or a `loop`, a read of an element or a field of such
-  values, and the result of a call of a function whose value is such a colour
-  (on `Builder.producers`). A parameter, the carried value of a loop and an
-  input are not proved.
+  join of an `if` or a `loop`, a read of an element or a field of such values,
+  and the result of a call of a function whose value is such a colour (on
+  `Builder.producers`). A parameter, the carried value of a loop and an input
+  are not proved.
 - A join (`If`, `Which`, a `Block` local that an `If` or a `Loop` writes) of
   colours of two spaces converts each arm to OKLCh (`oklch()`) and marks the
   value `mixed` (`mixed()`); a local that a loop writes with another space
   lowers the program again with the local in OKLCh (`WidenList`, `wide`). Past
   `INLINE_JOINS` (16) conversions of arms in one program an arm converts with
-  `color.oklch.<space>`, so that a `Which` of many arms grows by a call per
-  arm. A list literal of colours of two spaces converts each element to OKLCh.
-  A tuple or a record whose colour fields have two spaces does not join ("arms
-  of two types").
+  `color.oklch.<space>`, so that a `Which` of many arms grows by a call per arm.
+  A list literal of colours of two spaces converts each element to OKLCh. A
+  tuple or a record whose colour fields have two spaces does not join ("arms of
+  two types").
 
 **The passes.** `splitColors` (`passes.ts`, after `scalarize`, when an `if` or a
 `loop` joins a scalar colour) gives each joined colour as its four parts: each
@@ -732,8 +731,8 @@ another tuple declines):
   `color.to.<space>.<from>`, also of the own space. A literal list of colours
   converts each element in its space.
 - `ColorMix`: `mixOklch` of the OKLCh of both, the ratio clamped into [0, 1]
-  (0.5 when absent), NaN for a ratio that is not finite; the alphas are mixed
-  as the interpreter mixes them.
+  (0.5 when absent), NaN for a ratio that is not finite; the alphas are mixed as
+  the interpreter mixes them.
 - `ColorDelta`: each operand to OKLab (`lab()`: the channels of an `Oklab`
   colour, one conversion of another), as the interpreter converts them
   (`toOklab()` of `library/colors.ts`), then `deltaOklab`.
@@ -756,19 +755,20 @@ another tuple declines):
   constant other than 1. An alpha that is not a constant declines
   (`unsettled-shape`): the interpreter's tuple has a fourth element when the
   colour is not opaque.
-- `ColorToString(c, format)` (`colorToString()` of `lower-strings.ts`, JavaScript
-  only): `colortostring.<space>.<format>` of the four parts (`formatted()`),
-  which runs `channelsColorString()` and `formatColorString()` of the
-  interpreter and throws a `RangeError` where the channels make no colour. The
-  format is absent (`hex`) or a string literal of `COLOR_STRING_FORMATS`.
+- `ColorToString(c, format)` (`colorToString()` of `lower-strings.ts`,
+  JavaScript only): `colortostring.<space>.<format>` of the four parts
+  (`formatted()`), which runs `channelsColorString()` and `formatColorString()`
+  of the interpreter and throws a `RangeError` where the channels make no
+  colour. The format is absent (`hex`) or a string literal of
+  `COLOR_STRING_FORMATS`.
 - `Field(c, name)` (`field()`): `r`, `g`, `b` are the parts of an `Rgb` colour,
   else the sRGB channels; `l`, `c`, `h` the OKLCh channels (the lightness of an
-  OKLab colour as written), with the hue 0 under a chroma of
-  `ACHROMATIC_CHROMA` and reduced into [0, 360) with `rem`; NaN where the
-  channels make no colour (`valid()`); `alpha` the fourth part as written; `hex`
-  the row `colortostring.<space>.hex`. In the complex mode a field that is a
-  channel as written declines when the channel is computed from a real part or
-  the constructor is not in sight.
+  OKLab colour as written), with the hue 0 under a chroma of `ACHROMATIC_CHROMA`
+  and reduced into [0, 360) with `rem`; NaN where the channels make no colour
+  (`valid()`); `alpha` the fourth part as written; `hex` the row
+  `colortostring.<space>.hex`. In the complex mode a field that is a channel as
+  written declines when the channel is computed from a real part or the
+  constructor is not in sight.
 - `ColorMatches(c, d, tol)`, `Equal`, `NotEqual` (`equal()`): the sRGB channels
   of both, NaN where they make no colour, and the alphas as written, four tests
   `abs(x - y) <= tol` joined with `And`; `Equal` has the tolerance 1e-6.
@@ -778,13 +778,13 @@ another tuple declines):
   the field of `c`. Keys of two models and another operand decline.
 
 **Functions.** A parameter declared `color`, or of no stated type or `any`,
-holds the type of its colour argument, its space and `mixed` included
-(`held()` of `lower-functions.ts`), so a function is compiled once per space of
-its argument; another argument at a parameter declared `color` declines
-(`LANE_MISMATCH`). A result has the space of the body; a declared result
-`color` takes any space. A recursive call of a function with a colour result
-declines: its space is not known while the body is lowered. Through a call that
-`inline` copies, `fold` reads the parts of the argument.
+holds the type of its colour argument, its space and `mixed` included (`held()`
+of `lower-functions.ts`), so a function is compiled once per space of its
+argument; another argument at a parameter declared `color` declines
+(`LANE_MISMATCH`). A result has the space of the body; a declared result `color`
+takes any space. A recursive call of a function with a colour result declines:
+its space is not known while the body is lowered. Through a call that `inline`
+copies, `fold` reads the parts of the argument.
 
 **Inputs.** A name declared `color` with no value, or of `inputs` with the type
 `color`, has the type `COLOR_INPUT` (`lower-functions.ts`): sRGB and `mixed`,
@@ -798,9 +798,9 @@ batch (`broadcast()` throws) and is not shippable. On GLSL the input is a `vec4`
 parameter of the sRGB channels and the alpha, `lowered` `vec4`. A user function
 that reads a colour input takes it as a parameter. The parts of an input are
 real operations on entry values, so `invariants` moves a conversion of the input
-that an operator in a loop body needs out of the loop; in a function that is
-not inlined it is computed at each call. A list of colours as an input, the
-bigint mode and the interval mode decline it.
+that an operator in a loop body needs out of the loop; in a function that is not
+inlined it is computed at each call. A list of colours as an input, the bigint
+mode and the interval mode decline it.
 
 **The host.** A colour argument of a function of the host (`unboxable()` of
 `lower.ts`) is the object, which `boxValue()` of `print-js.ts` turns into the
@@ -828,11 +828,11 @@ colour declines.
 
 The NaN colour: a colour that is not finite is an error of the interpreter; the
 code gives the NaN colour or NaN, and no fidelity is owed there on GLSL. The hue
-of a colour whose two chromatic components are 0 is 0 on both targets, as in
-the interpreter (the GLSL spelling of `atan2` tests both operands for 0, since
-GLSL leaves `atan(0, 0)` undefined). In single floats the hue of a near-grey is arbitrary, and
-`_gpu_ir_hsv_of` and `_gpu_ir_hsl_of` read a colour whose sRGB channels differ by
-at most 1e-6 as achromatic (the interpreter: 1e-9).
+of a colour whose two chromatic components are 0 is 0 on both targets, as in the
+interpreter (the GLSL spelling of `atan2` tests both operands for 0, since GLSL
+leaves `atan(0, 0)` undefined). In single floats the hue of a near-grey is
+arbitrary, and `_gpu_ir_hsv_of` and `_gpu_ir_hsl_of` read a colour whose sRGB
+channels differ by at most 1e-6 as achromatic (the interpreter: 1e-9).
 
 ## The string lane
 
@@ -895,9 +895,9 @@ when negative) reads one. When every part is a flat list of reals or integers,
 `At(T, k)` of a `k` known at run time is a conditional over the parts
 (`listPartAt()` of `lower.ts`), whose arms are lists of two lengths; out of
 range it is a build of no element whose `Length` is NaN (`rowLengths`), the
-absent row of `At(g, k)` of a `rows` input, so the row as the result declines
-as that one does (#638). Any other read of the name (`T`, `Length(T)`,
-`At(T, n)` of other parts, an argument of a call, a read in a user function) declines. The
+absent row of `At(g, k)` of a `rows` input, so the row as the result declines as
+that one does (#638). Any other read of the name (`T`, `Length(T)`, `At(T, n)`
+of other parts, an argument of a call, a read in a user function) declines. The
 entry plan checks the input once, as a list (`plan.lists`), and its `lowered` is
 `point`. GLSL, the interval and the bigint modes, a positional parameter and a
 parameter of a user function of that type decline.
@@ -1094,20 +1094,20 @@ that a loop carries) still declines. An argument at a parameter of a matrix
 type, of a user function or of `Apply`, must have rows of one length
 (`matrixRows()` of `lower-lists.ts`; at a parameter of the lane `rows` of
 another type, `list<list<integer>>`, a list of rank 2 is taken as its rows the
-same way, #638): a value of the lane with the fact is taken
-as it is, and a list of rank 2 of reals or integers (a matrix of stated size, a
-literal, a build of a constant row length) is taken as its rows, a `rows.build`
-of them (`asRows()`) whose `rowCounts` and `rowWidths` are its two lengths; a
-`list<list<real>>` input, a value whose rows can differ (a `Filter` inside the
-rows), a call result and a join decline ("…, a matrix, whose rows can have
-different lengths"), since the interpreter gives `incompatible-type` for rows of
-different lengths. A call result has no fact even when the declared result type
-of the user function is a matrix type: the interpreter does not check that type
-(a body `[[1, 2], [3]]` gives that list). The element `number` is a real outside
-the mode `complex`; a matrix of one stated dimension (`matrix<real^2x?>`), of
-complex numbers or of booleans, GLSL and the interval and the bigint modes
-decline the input, with its type in the cause. A matrix type of stated
-dimensions (`matrix<real^2x3>`) is a list of rank 2, as before.
+same way, #638): a value of the lane with the fact is taken as it is, and a list
+of rank 2 of reals or integers (a matrix of stated size, a literal, a build of a
+constant row length) is taken as its rows, a `rows.build` of them (`asRows()`)
+whose `rowCounts` and `rowWidths` are its two lengths; a `list<list<real>>`
+input, a value whose rows can differ (a `Filter` inside the rows), a call result
+and a join decline ("…, a matrix, whose rows can have different lengths"), since
+the interpreter gives `incompatible-type` for rows of different lengths. A call
+result has no fact even when the declared result type of the user function is a
+matrix type: the interpreter does not check that type (a body `[[1, 2], [3]]`
+gives that list). The element `number` is a real outside the mode `complex`; a
+matrix of one stated dimension (`matrix<real^2x?>`), of complex numbers or of
+booleans, GLSL and the interval and the bigint modes decline the input, with its
+type in the cause. A matrix type of stated dimensions (`matrix<real^2x3>`) is a
+list of rank 2, as before.
 
 A list of lists of real or integer numbers that the program makes, whose rows
 have a run-time length, is of the lane too, on JavaScript outside the interval
@@ -1161,16 +1161,16 @@ in `rowCounts`; `rowsOf()` reads both, so a `Map` of each element of such a
 value, a `Filter` of it and a local that holds it keep the fact. A join of two
 arms, a value that a loop carries, a call, a parameter of a type other than a
 matrix type (above), a join of lists and a literal have none. The matrix
-operators read the fact ("Matrices"). A row of the lane at an index known at
-run time is an element of such a list (`Map(i ↦ At(g, i), Range(1, n))`), the
-empty build that `row()` gives out of range where the interpreter keeps
-`Missing` (a caveat, #638). Declined: elements that are
-booleans, complex numbers, points or strings, a list of such lists (rank 3), a
-step of a `Reduce` from one that gives another value, `Scan` of one, a `List`
-literal of a row and a scalar (a record), a `Join` of such a list and a flat
-list, an `Append` of a scalar, a parallel `Assign` of a local that holds one,
-the matrix operators of one without the fact (`Transpose(v)`: "its rows can have
-different lengths"), GLSL and the interval and the bigint modes.
+operators read the fact ("Matrices"). A row of the lane at an index known at run
+time is an element of such a list (`Map(i ↦ At(g, i), Range(1, n))`), the empty
+build that `row()` gives out of range where the interpreter keeps `Missing` (a
+caveat, #638). Declined: elements that are booleans, complex numbers, points or
+strings, a list of such lists (rank 3), a step of a `Reduce` from one that gives
+another value, `Scan` of one, a `List` literal of a row and a scalar (a record),
+a `Join` of such a list and a flat list, an `Append` of a scalar, a parallel
+`Assign` of a local that holds one, the matrix operators of one without the fact
+(`Transpose(v)`: "its rows can have different lengths"), GLSL and the interval
+and the bigint modes.
 
 A user function whose result type is such a list (declared, or inferred from a
 body `Map(i ↦ Map(j ↦ …, Range(1, n)), Range(1, n))`) has the type of its body,
@@ -1757,27 +1757,27 @@ the value of a block local at its stated type, or at the type of its value
 `List()`: its key does not have the place of the node. No value has a stated
 length of 0: the result of a function whose length is the constant 0 keeps its
 length value, and the read of a record field of the stated length 0 (the type of
-a field states a constant length) is an empty build of the lane of the field.
-A `List()` at a place whose type gives no such lane (a list of points, a union
+a field states a constant length) is an empty build of the lane of the field. A
+`List()` at a place whose type gives no such lane (a list of points, a union
 type) declines ("an empty list"; `placeEmptyLists()` records it as `null`). A
 `List()` that no place reaches (an operand of a `Tuple` of the program,
 `First(Tuple(List(), n))`, an argument of `Apply` of no declared type; #638)
 takes the integer lane, as arms that are all `List()` do: it has no element to
 read, and a join with a list of another lane widens it or declines. On GLSL and
-in the interval mode, `List()` declines ("an empty list"). The
-invariant: a value that a type names (of a value or of a function's result) is
-live wherever that type is, so `dce` keeps it; when `fold` takes the arm of an
-`if` whose list is the program's result, the length constant of that arm is read
-by the result type only. GLSL and the interval mode decline lists of two lengths
-("arms that are lists of two lengths"): GLSL has no run-time length, and in the
-interval mode a length is a plain number that an undecided condition cannot
-join. A list arm beside a scalar arm, tuples of two lengths, lists of lists and
-lists of two lanes that do not join (booleans and reals) decline with "arms of
-two types". `elem` reads an element from 0; `At` is the interpreter's rule (from
-1, from the end when negative, NaN outside; on GLSL a conditional that reads the
-element only in range, with the length as a literal, `$#0` in the spelling), and
-the fold turns an `At` of a constant index in range into an `elem`. Another
-index can be out of range. On JavaScript, of a list of booleans it is `atu`,
+in the interval mode, `List()` declines ("an empty list"). The invariant: a
+value that a type names (of a value or of a function's result) is live wherever
+that type is, so `dce` keeps it; when `fold` takes the arm of an `if` whose list
+is the program's result, the length constant of that arm is read by the result
+type only. GLSL and the interval mode decline lists of two lengths ("arms that
+are lists of two lengths"): GLSL has no run-time length, and in the interval
+mode a length is a plain number that an undecided condition cannot join. A list
+arm beside a scalar arm, tuples of two lengths, lists of lists and lists of two
+lanes that do not join (booleans and reals) decline with "arms of two types".
+`elem` reads an element from 0; `At` is the interpreter's rule (from 1, from the
+end when negative, NaN outside; on GLSL a conditional that reads the element
+only in range, with the length as a literal, `$#0` in the spelling), and the
+fold turns an `At` of a constant index in range into an `elem`. Another index
+can be out of range. On JavaScript, of a list of booleans it is `atu`,
 `undefined` out of range where the interpreter gives `Missing` (`At(X > 0, 5)`
 of a list `X` of three numbers), a pure read: no operation on a boolean fails on
 `undefined`; of a list of real points it is `atp`, a point of NaN coordinates
@@ -2058,13 +2058,13 @@ interval mode's `run()` copies its inputs and its result.
 A `List` of at least 128 real number literals (`PACKED_LIST` of `lower.ts`) is
 one `numbers` instruction that holds the numbers, not a `list` of one `const`
 per element: its cost is a few array operations, not a walk of each pass over
-9,801 constants (CE-1946). It is printed as that `list` would be, of the
-integer lane when every number is a safe integer, and two such lists of the
-same numbers are one value (`numbersOf()`, `cse`). `fold` reads an `elem` of
-it at a constant index as the constant of that number; `scalarize`, which
-writes out lists of at most 64 elements, does not read it. A list local of known elements (CE-1925) reads the constants of its
-numbers where it reads them. Not in the `bigint` and interval modes, whose
-numbers are lowered another way.
+9,801 constants (CE-1946). It is printed as that `list` would be, of the integer
+lane when every number is a safe integer, and two such lists of the same numbers
+are one value (`numbersOf()`, `cse`). `fold` reads an `elem` of it at a constant
+index as the constant of that number; `scalarize`, which writes out lists of at
+most 64 elements, does not read it. A list local of known elements (CE-1925)
+reads the constants of its numbers where it reads them. Not in the `bigint` and
+interval modes, whose numbers are lowered another way.
 
 A list local written in place (JavaScript; CE-1462): a `Block` local whose value
 is a list of reals, integers or booleans of rank 1 and that the block writes
@@ -2529,11 +2529,12 @@ interpreter's value for every length, also 0:
   values (`1/3` is not its double, `3·0.1` of a `Range` is `0.3`), so the search
   compiles only where the doubles are its values: a list of integers and an
   integer (statically, or a needle of the integer lane: `Mod(i, n) + 1` of the
-  parameter of a `Map` over a `Range` is typed `real`; #638), or inputs, float literals and lists of them; another operand
-  declines. The interpreter stops at the first element that decides, so a list
-  or a predicate with an effect declines; the compiled code tests every element
-  (a predicate that fails after the deciding element is a known limitation).
-  GLSL (a filter) and the interval mode decline them.
+  parameter of a `Map` over a `Range` is typed `real`; #638), or inputs, float
+  literals and lists of them; another operand declines. The interpreter stops at
+  the first element that decides, so a list or a predicate with an effect
+  declines; the compiled code tests every element (a predicate that fails after
+  the deciding element is a known limitation). GLSL (a filter) and the interval
+  mode decline them.
 - `Dot(u, v)` of two lists of real numbers or points of one length is the sum
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
@@ -2644,18 +2645,17 @@ built the same way, with the interpreter's value for every length, also 0:
   every step gives an integer (a trial lowering, not emitted, as for `Iterate`).
   The accumulator of `Reduce` can also be a Boolean (a boolean carried value), a
   flat list of reals, integers or Booleans, or a tuple of scalars: the loop
-  carries it as it carries a list local written whole ("Lists"). On
-  JavaScript it can be a record too (`Tuple(0, P)`, a number and a list;
-  `reduceRecord()`, #638), carried at the type of a record local written whole
-  (`looseRecord()`, CE-1919), each list field of a carried length; a step
-  whose value is not of a subtype of that type (a real where the seed holds an
-  integer, another field) declines. A list of a
-  stated length, a tuple always, is one carried value of that length, which
-  every step must keep; otherwise (a `Map` of a run-time length, or `List()`,
-  whose element type is the body's, found by a trial lowering) it is carried as
-  its length then the list, on JavaScript only (not GLSL); in the `bigint` mode
-  the length is a `bigint`. The interval mode declines every `Reduce` by a
-  function.
+  carries it as it carries a list local written whole ("Lists"). On JavaScript
+  it can be a record too (`Tuple(0, P)`, a number and a list; `reduceRecord()`,
+  #638), carried at the type of a record local written whole (`looseRecord()`,
+  CE-1919), each list field of a carried length; a step whose value is not of a
+  subtype of that type (a real where the seed holds an integer, another field)
+  declines. A list of a stated length, a tuple always, is one carried value of
+  that length, which every step must keep; otherwise (a `Map` of a run-time
+  length, or `List()`, whose element type is the body's, found by a trial
+  lowering) it is carried as its length then the list, on JavaScript only (not
+  GLSL); in the `bigint` mode the length is a `bigint`. The interval mode
+  declines every `Reduce` by a function.
 - `Tabulate(f, n1, …, nd)` (also `Table` of one index from 1) is the nested
   builds of `f(i1, …, id)` at the indices from 1; a count below 1 is empty, a
   real count is tested at run time (`count.int`), the inner counts must be
@@ -4241,11 +4241,11 @@ tuple, the discharges of `absent()`.
   no stated type, of type `any` or of a nominal tuple type holds the type of a
   record argument (`held()` of `lower-functions.ts`; CE-1652, step 3), and one
   of no stated type or `any` also the type of a string (JavaScript only) or a
-  colour: the parameter has the IR type of the argument, with its fields, and the
-  lane key (`laneKey()`) holds that type (`typeToString()`: the nominal type,
-  the field names, and the IR type and the tuple mark of each field), so two
-  calls of records of one IR type call one function and two calls of records of
-  two types two. A flat list of numbers at a parameter of type `any` whose
+  colour: the parameter has the IR type of the argument, with its fields, and
+  the lane key (`laneKey()`) holds that type (`typeToString()`: the nominal
+  type, the field names, and the IR type and the tuple mark of each field), so
+  two calls of records of one IR type call one function and two calls of records
+  of two types two. A flat list of numbers at a parameter of type `any` whose
   static type proves more than its lane (`[5, 4]`, `list<finite_integer>`; or
   the field of a dictionary literal that holds it) is held too: its IR type
   carries that type (`IRType.proven`), the lane key holds it, and
@@ -4286,15 +4286,15 @@ tuple, the discharges of `absent()`.
   each list field; the constant of a string field and the lane `integer` of a
   field stay, and a write of another string, or of a real where the first value
   holds an integer (CE-1953), lowers the program again without them,
-  `WidenList`; every integer field is then on the real lane, and the first
-  value and a value written with an integer there are the record of their
-  fields at that lane, `asRecordType()`, with no conversion, as both lanes are
-  numbers on JavaScript), and `assign()` takes
-  a value of a subtype of that type (`isSubType()`); `branch()` joins two arms
-  as it joins two records (`joinType()`). A write of a field, a parallel write,
-  and a value whose fields have other lanes or ranks decline. A stated nominal
-  tuple type or declared record type (`let out: Figure = fig`) is proven by the
-  static type of the value.
+  `WidenList`; every integer field is then on the real lane, and the first value
+  and a value written with an integer there are the record of their fields at
+  that lane, `asRecordType()`, with no conversion, as both lanes are numbers on
+  JavaScript), and `assign()` takes a value of a subtype of that type
+  (`isSubType()`); `branch()` joins two arms as it joins two records
+  (`joinType()`). A write of a field, a parallel write, and a value whose fields
+  have other lanes or ranks decline. A stated nominal tuple type or declared
+  record type (`let out: Figure = fig`) is proven by the static type of the
+  value.
 - **Dictionaries** (CE-1771). A dictionary literal `{w -> t, fill -> "red"}` is
   a record of its values, in the order of its keys (`dictionary()` of
   `lower-records.ts`): its `names` are the keys and its `head` is `Dictionary`
@@ -4552,24 +4552,23 @@ tuple, the discharges of `absent()`.
   length there declines. The constructor function of a declared type is a
   function of the host for the interpreter (`isHostFunctionDefinition()`), so
   the interpreter lists its arguments too: its parameter is listed where the
-  argument is such a list, or the value of a pure `Filter` of the library, of
-  a run-time length (`listedByConstructor()` of `lower.ts`,
-  `listedArguments()` of `lower-functions.ts`; CE-1958). Above
-  `ce.maxCollectionSize` elements the interpreter keeps the `Filter`, a known
-  limitation of `docs/COMPILATION-MODEL.md`. A `List()` of the program is
-  listed as a literal with elements is (`Lowering.emptyList()`). A function
-  lowered for a listed argument declines a
-  later call with an argument that is not (`coversListed()`). The tracking runs
-  in a second lowering of a program whose first lowering reaches such a host
-  argument (`NeedsListed`), so a program with no such argument keeps its code;
-  in it, a `Tuple` or a `List` literal of several types holds its head too, so
-  `figureDraw((t, "a"))` and `draw([circle(…), circle(…)])` compile. A record of
-  no names that is not such a literal (a constant `pair = (1, "a")`), a colour
-  whose head is not known (`mixed`: a join of two spaces, an input; "The colour
-  lane"), a list of colours, a complex number, a list of a
-  run-time length in a rest argument and a lane `rows` decline. The host
-  function's static type still must be `real`, `integer`, `boolean` or
-  `nothing`.
+  argument is such a list, or the value of a pure `Filter` of the library, of a
+  run-time length (`listedByConstructor()` of `lower.ts`, `listedArguments()` of
+  `lower-functions.ts`; CE-1958). Above `ce.maxCollectionSize` elements the
+  interpreter keeps the `Filter`, a known limitation of
+  `docs/COMPILATION-MODEL.md`. A `List()` of the program is listed as a literal
+  with elements is (`Lowering.emptyList()`). A function lowered for a listed
+  argument declines a later call with an argument that is not
+  (`coversListed()`). The tracking runs in a second lowering of a program whose
+  first lowering reaches such a host argument (`NeedsListed`), so a program with
+  no such argument keeps its code; in it, a `Tuple` or a `List` literal of
+  several types holds its head too, so `figureDraw((t, "a"))` and
+  `draw([circle(…), circle(…)])` compile. A record of no names that is not such
+  a literal (a constant `pair = (1, "a")`), a colour whose head is not known
+  (`mixed`: a join of two spaces, an input; "The colour lane"), a list of
+  colours, a complex number, a list of a run-time length in a rest argument and
+  a lane `rows` decline. The host function's static type still must be `real`,
+  `integer`, `boolean` or `nothing`.
 - **The result of `run()`.** A record result of the entry is the record as the
   code holds it: a record of a named tuple type is an object keyed by its field
   names (`f(t) = P(cos(t), sin(t))` gives `{x: 0.54, y: 0.84}` at `t = 1`), a
@@ -4630,25 +4629,25 @@ typed array gives `undefined`, and the unary plus makes it `NaN`, the
 interpreter's value. A store is `(a._version++, a._cells[…] = v)`, with no range
 test. A tuple cell is four bytes at `4k` to `4k + 3`: the read of one field is
 one `arr.byte`, and the read of the cell is a record of its nominal type (or a
-tuple of the code for a type with no name). A `color` cell
-(`ArrayCells.color`) has the same four bytes. Its read is `color.rgb` of the
-three `arr.byte` and of `arr.alpha` (the alpha byte, 255 where the index names
-no cell), each divided by `CHANNEL_MAX`, 255 (`cell()` of `lower-colors.ts`);
-a field `r`, `g`, `b` or `alpha` of a cell is one byte and one division
-(`colorField()` of `lower-arrays.ts`), and another field reads the color of
-the cell from the array lowered once. A store is `arr.touch` and four
-`arr.setcb` of `cbyte` of the parts of the color in sRGB (`stored()`):
-`cbyte` is `Math.floor(255 * v + 0.5)`, of the integer lane, and `arr.setcb`
-writes through `_clamped`, the `Uint8ClampedArray` view of the cells that the
-array keeps on the buffer of `_cells` (`_aswap` exchanges both). The fold has
-the rules of a color cell (`colorCellRule()` of `passes.ts`): `cbyte(byte /
-255)` is the byte; `abs(byte / 255 - c) <= t` of constants `c` and `t` is `byte
-== k` for the one byte `k` that passes, `false` when none does, and stays when
-several do; `cbyte` of a constant is its byte (`channelByte()` of
-`numerics/color-conversion.ts`, the function of the interpreter's store); and a
-conjunction with a constant `false` operand is `false`. A unit that holds a store calls
-`arrayNote` (the store epoch of the engine and one state event) before each
-`call.host<k>` and in a `finally` of `run()`.
+tuple of the code for a type with no name). A `color` cell (`ArrayCells.color`)
+has the same four bytes. Its read is `color.rgb` of the three `arr.byte` and of
+`arr.alpha` (the alpha byte, 255 where the index names no cell), each divided by
+`CHANNEL_MAX`, 255 (`cell()` of `lower-colors.ts`); a field `r`, `g`, `b` or
+`alpha` of a cell is one byte and one division (`colorField()` of
+`lower-arrays.ts`), and another field reads the color of the cell from the array
+lowered once. A store is `arr.touch` and four `arr.setcb` of `cbyte` of the
+parts of the color in sRGB (`stored()`): `cbyte` is `Math.floor(255 * v + 0.5)`,
+of the integer lane, and `arr.setcb` writes through `_clamped`, the
+`Uint8ClampedArray` view of the cells that the array keeps on the buffer of
+`_cells` (`_aswap` exchanges both). The fold has the rules of a color cell
+(`colorCellRule()` of `passes.ts`): `cbyte(byte / 255)` is the byte;
+`abs(byte / 255 - c) <= t` of constants `c` and `t` is `byte == k` for the one
+byte `k` that passes, `false` when none does, and stays when several do; `cbyte`
+of a constant is its byte (`channelByte()` of `numerics/color-conversion.ts`,
+the function of the interpreter's store); and a conjunction with a constant
+`false` operand is `false`. A unit that holds a store calls `arrayNote` (the
+store epoch of the engine and one state event) before each `call.host<k>` and in
+a `finally` of `run()`.
 
 The scan `callbackScan()` declines a read or a store in the body of a function
 literal that is an operand or a value. `absent()` declines a discharge of a
@@ -4663,30 +4662,30 @@ alike), a tuple cell one `arr.get4` (a list of four integers, one texel; the
 verifier knows its type), an element of it an `elem` of that read, and the count
 `arr.len`. A `color` cell is one `arr.getcolor`, a color of the space `rgb`
 (`colorSpaceOfOp()`): the texel divided by 255, or the texel of a normalized
-texture as it is (`arr.getcolor.sampler2D`). For a tuple cell of a nominal type the `arr.get4` is the record of
-that type (four integer fields, the name and the field names), a vector of GLSL
-("Records"); the verifier requires its name to be the tag of the cell, and
-`absent()` declines a discharge of it. After the passes, `holdArrays()`
-(`index.ts`) gives each array input the texture of its cells in `IRType.storage`
-when it is not the default one (`isampler2D` for signed integer cells,
-`sampler2D` for the names of the option `storage`, bytes in a normalized
-texture) and, to a fixed point, to the parameters of the functions it is passed
-to; it refuses an array that is not a parameter, a yield, a read by another
-operation than an `arr.*`, and a parameter that two calls give two textures. The
-printer spells `<op>.<storage>` as for a list in storage: one helper per texture
-(`_gpu_ir_cell_f`, `_gpu_ir_cell_u`, `_gpu_ir_cell_i`, `_gpu_ir_cell_n`,
-`_gpu_ir_cell4_u`, `_gpu_ir_cell4_n`), with the index test of `at` against the
-uniform `$0_count`. An array parameter is declared as its sampler and its count
-(`highp usampler2D A, int A_count`), and a call passes both (`Syntax.call` takes
-the types of the arguments); `GlslResult.parameters` lists the sampler, then the
-count (`{ input: 'A', name: 'A_count', type: 'int', count: true }`), in the
-order of the parameters of `f`. `holdStorage()` leaves an array to
-`holdArrays()` on GLSL only; the JavaScript slice keeps its refusal of a
-`storage` hint on an array. `adapter-glsl.ts` reports `lowered` (the sampler:
-`highp usampler2D`, `highp isampler2D` or `highp sampler2D`) and `count` in
-`freeSymbolTypes`, and declines a constant index that is 0 or not an integer,
-another input spelled as the sampler or the count of an array, and a `vars`
-entry of an array.
+texture as it is (`arr.getcolor.sampler2D`). For a tuple cell of a nominal type
+the `arr.get4` is the record of that type (four integer fields, the name and the
+field names), a vector of GLSL ("Records"); the verifier requires its name to be
+the tag of the cell, and `absent()` declines a discharge of it. After the
+passes, `holdArrays()` (`index.ts`) gives each array input the texture of its
+cells in `IRType.storage` when it is not the default one (`isampler2D` for
+signed integer cells, `sampler2D` for the names of the option `storage`, bytes
+in a normalized texture) and, to a fixed point, to the parameters of the
+functions it is passed to; it refuses an array that is not a parameter, a yield,
+a read by another operation than an `arr.*`, and a parameter that two calls give
+two textures. The printer spells `<op>.<storage>` as for a list in storage: one
+helper per texture (`_gpu_ir_cell_f`, `_gpu_ir_cell_u`, `_gpu_ir_cell_i`,
+`_gpu_ir_cell_n`, `_gpu_ir_cell4_u`, `_gpu_ir_cell4_n`), with the index test of
+`at` against the uniform `$0_count`. An array parameter is declared as its
+sampler and its count (`highp usampler2D A, int A_count`), and a call passes
+both (`Syntax.call` takes the types of the arguments); `GlslResult.parameters`
+lists the sampler, then the count
+(`{ input: 'A', name: 'A_count', type: 'int', count: true }`), in the order of
+the parameters of `f`. `holdStorage()` leaves an array to `holdArrays()` on GLSL
+only; the JavaScript slice keeps its refusal of a `storage` hint on an array.
+`adapter-glsl.ts` reports `lowered` (the sampler: `highp usampler2D`,
+`highp isampler2D` or `highp sampler2D`) and `count` in `freeSymbolTypes`, and
+declines a constant index that is 0 or not an integer, another input spelled as
+the sampler or the count of an array, and a `vars` entry of an array.
 
 ## How to add
 
@@ -4708,9 +4707,9 @@ entry of an array.
 
 - A program for which the walk lowers more than 50,000 nodes declines
   (`NODE_LIMIT`, `lower.ts`); a list of numbers held whole ("Lists") is one
-  node. A shared node is lowered once per region, so the
-  two arms of an `If` that both read a shared graph lower it once each: a chain
-  of such `If`s (CE-584) would otherwise grow exponentially.
+  node. A shared node is lowered once per region, so the two arms of an `If`
+  that both read a shared graph lower it once each: a chain of such `If`s
+  (CE-584) would otherwise grow exponentially.
 - The printer names a value whose text would nest more than 64 inlined values
   (`INLINE_DEPTH`, `print.ts`): it writes an inlined value by recursion, and
   `Max` of 1,000 operands is a chain of 1,000 `max`. A program on which a walk
@@ -4800,34 +4799,34 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   `symbolic`, CE-1954, `entryInputs()`) does not decline on JavaScript: that
   host calls `run(a0, a1, …, inputs)`, with the inputs object after the
   arguments (after the arguments of the host too when the literal assigns a
-  variable, `assigningRun()`). The entry plan of the arguments holds the plan
-  of that object (`EntryPlan.inputs`: its index and a `vars` plan), which
-  `run()` and `load()` check as the inputs object of an expression; the
-  interpreter fallback of a declined literal takes the same arguments
-  (`interpreterRun()`; of a literal with a rest parameter, the inputs object
-  is the last argument when it is an object that is not a list, a complex
-  number or a colour). For an input that is a captured local of a block, the
-  fallback writes the value in the activation that the function value keeps
-  for the time of the run, so that every function of the block reads it, and
-  writes the held value back (a constant local too: its entry of the
-  activation is emptied before each of the two writes). On interval-js a
-  literal that reads an input declines. The inputs of an expression are in `freeSymbols` and
-  `varsObjectRefs`. A root literal that assigns a variable of the scope of the
-  compilation (`s = s + t` with `s` a variable of the engine, not a local or a
-  parameter of the literal; `assignedNames()` of `lower.ts`) has the name in
-  `assigns` (`Program.assigns`): on the plain JavaScript target, for a variable
-  of a declared type of the lane `real`, `integer` or `boolean`, the name is a
-  local whose value is a positional parameter after the arguments (a list of
-  such values of no stated length, CE-1662: its length and the list, bound as a
-  list local written whole, `wholeLocal()`, whose length a write can change; a
-  list of lists of two lengths not stated, CE-1721: the host's array of arrays
-  of the lane `rows`, bound as a local of the lane of its elements
-  (`Binding.grid`) that only an `Assign` that is a statement of the body writes,
-  with a list of rank 2 of that lane, which the entry returns and `run()` writes
-  back as a `List` of `List`s), its stored value is hidden while the body is
-  lowered (`withVarsValuesHidden()`), and the entry returns the array of the
-  value of the body (NaN for a body that ends in an assignment) and the value of
-  each name after it. `run()` reads each value in the engine before the call and
+  variable, `assigningRun()`). The entry plan of the arguments holds the plan of
+  that object (`EntryPlan.inputs`: its index and a `vars` plan), which `run()`
+  and `load()` check as the inputs object of an expression; the interpreter
+  fallback of a declined literal takes the same arguments (`interpreterRun()`;
+  of a literal with a rest parameter, the inputs object is the last argument
+  when it is an object that is not a list, a complex number or a colour). For an
+  input that is a captured local of a block, the fallback writes the value in
+  the activation that the function value keeps for the time of the run, so that
+  every function of the block reads it, and writes the held value back (a
+  constant local too: its entry of the activation is emptied before each of the
+  two writes). On interval-js a literal that reads an input declines. The inputs
+  of an expression are in `freeSymbols` and `varsObjectRefs`. A root literal
+  that assigns a variable of the scope of the compilation (`s = s + t` with `s`
+  a variable of the engine, not a local or a parameter of the literal;
+  `assignedNames()` of `lower.ts`) has the name in `assigns`
+  (`Program.assigns`): on the plain JavaScript target, for a variable of a
+  declared type of the lane `real`, `integer` or `boolean`, the name is a local
+  whose value is a positional parameter after the arguments (a list of such
+  values of no stated length, CE-1662: its length and the list, bound as a list
+  local written whole, `wholeLocal()`, whose length a write can change; a list
+  of lists of two lengths not stated, CE-1721: the host's array of arrays of the
+  lane `rows`, bound as a local of the lane of its elements (`Binding.grid`)
+  that only an `Assign` that is a statement of the body writes, with a list of
+  rank 2 of that lane, which the entry returns and `run()` writes back as a
+  `List` of `List`s), its stored value is hidden while the body is lowered
+  (`withVarsValuesHidden()`), and the entry returns the array of the value of
+  the body (NaN for a body that ends in an assignment) and the value of each
+  name after it. `run()` reads each value in the engine before the call and
   writes the new values back after it (`assigningRun()` of `adapter.ts`); the
   result is not `shippable`, and `implicitCompile()` gives no result for it.
   Another target, the interval and `bigint` modes, an inferred type, a constant
@@ -4978,9 +4977,9 @@ stated length of its list (an input, a list in storage, a literal, in the entry
 or in a user function) declines, where JavaScript gives NaN, so that a host can
 key a retry on the refusal; a run-time index keeps the read that is NaN
 outside), or a colour (a `vec4` of its three channels and its alpha, in the
-space that `resultColorSpace` names; "The colour lane"). The result has no `run`;
-`code` is an expression, or statements that end in `return …;`, in which an
-input is its bare name (the option `bareInputs` of `compileSlice()`; the host
+space that `resultColorSpace` names; "The colour lane"). The result has no
+`run`; `code` is an expression, or statements that end in `return …;`, in which
+an input is its bare name (the option `bareInputs` of `compileSlice()`; the host
 declares the uniform or the parameter); `preamble` holds the helpers and the
 user functions, named `_gpu_ir_…` and `_fn_ir_…` in the GLSL syntax (a host that
 joins two compilations renames by `_gpu_` and `_fn_`); a float literal is the
@@ -4992,15 +4991,15 @@ characters per element; `freeSymbols` and `freeSymbolTypes` follow the rule of
 every target ("The report of the inputs"), with as `lowered` the GLSL type of
 the entry parameter, which the host binds the uniform as (`float`, `bool`,
 `vec2`, `bvec3`, `float[6]`; `vec2` for a complex input, `vec4` for a colour
-input); `warnings` holds the
-`float32-unsafe-argument` warning (`kind: 'correctness'`, `value` the operand),
-once per operand of a `Mod` or a `Fract` in which a constant of magnitude 1000
-or more amplifies a trigonometric value (the rule of `isAmplifiedTrig()`, with a
-memo per node: `amplifiedTrigMemo()`, linear in a shared graph), in the
-expression and the bodies of the user functions it calls (each node once); there
-is no exact sine hash and no `float32Bounds`, so such an operand warns also
-where an exact form exists, except in a `Mod` or a `Fract` that is closed as a
-whole (numbers and library constants under library rows that are not effectful,
+input); `warnings` holds the `float32-unsafe-argument` warning
+(`kind: 'correctness'`, `value` the operand), once per operand of a `Mod` or a
+`Fract` in which a constant of magnitude 1000 or more amplifies a trigonometric
+value (the rule of `isAmplifiedTrig()`, with a memo per node:
+`amplifiedTrigMemo()`, linear in a shared graph), in the expression and the
+bodies of the user functions it calls (each node once); there is no exact sine
+hash and no `float32Bounds`, so such an operand warns also where an exact form
+exists, except in a `Mod` or a `Fract` that is closed as a whole (numbers and
+library constants under library rows that are not effectful,
 `Mod(10000·Sin(100000), 1)`), which the lowering folds in doubles: it warns only
 with `constantFold: false`. A closed operand of a `Mod` by an input is not
 folded and warns (`Mod(10000000·Sin(1), x)`); `unsupported` is empty, `mode` is

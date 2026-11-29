@@ -575,8 +575,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   _broadcastSlots: BroadcastableSlotMask | undefined = undefined;
 
   private _declaredSignatureMemo:
-    | { working: BoxedType; declared: BoxedType }
-    | undefined = undefined;
+    { working: BoxedType; declared: BoxedType } | undefined = undefined;
 
   /** The signature as the definition declares it, for printing: the
    * signature with each parameter that the declaration marks

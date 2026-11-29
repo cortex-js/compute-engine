@@ -81,7 +81,11 @@ export function unwrapBroadcastableParams(
       sigType.variadicArg !== undefined &&
       isBroadcastableSlot(sigType.variadicArg.type),
   };
-  if (!mask.args.includes(true) && !mask.optArgs.includes(true) && !mask.variadic)
+  if (
+    !mask.args.includes(true) &&
+    !mask.optArgs.includes(true) &&
+    !mask.variadic
+  )
     return undefined;
   const unwrap = (a: NamedElement): NamedElement => {
     const t = a.type;
@@ -134,7 +138,8 @@ export function wrapBroadcastableParams(
         : a;
   const declared: FunctionSignature = { ...sigType };
   if (sigType.args) declared.args = sigType.args.map(wrap(mask.args));
-  if (sigType.optArgs) declared.optArgs = sigType.optArgs.map(wrap(mask.optArgs));
+  if (sigType.optArgs)
+    declared.optArgs = sigType.optArgs.map(wrap(mask.optArgs));
   if (sigType.variadicArg && mask.variadic)
     declared.variadicArg = wrap([true])(sigType.variadicArg, 0);
   return declared;

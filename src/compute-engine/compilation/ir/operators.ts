@@ -1152,5 +1152,7 @@ export function resultType(
   if (!lists.every((t) => sameShape(t.shape, shape) || fits(t.shape)))
     return undefined;
   const space = result === 'color' ? colorSpaceOfOp(signature[2]) : undefined;
-  return space === undefined ? { lane: result, shape } : { lane: result, shape, space };
+  return space === undefined
+    ? { lane: result, shape }
+    : { lane: result, shape, space };
 }

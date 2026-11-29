@@ -3823,7 +3823,8 @@ export function bareMemberCall(
   if (told.member !== undefined) return { ...told, piped: true };
   const twin = libraryCalleeName(context.ce, name);
   const binding = symbol(topic);
-  const kind = binding === null ? undefined : context.visible.get(binding)?.kind;
+  const kind =
+    binding === null ? undefined : context.visible.get(binding)?.kind;
   if (
     told.receiver === 'unknown' &&
     (twin === undefined || twin === name) &&

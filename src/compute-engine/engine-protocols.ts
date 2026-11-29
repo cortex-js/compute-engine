@@ -5690,8 +5690,7 @@ export function pipedMemberCall(
   | { signatures: ReadonlyArray<FunctionSignature>; receiver: boolean }
   | undefined {
   const marks = ce.lookupDefinition(member)?.operator as
-    | DispatcherMarker
-    | undefined;
+    DispatcherMarker | undefined;
   if (marks?.[DISPATCHER] !== true) return undefined;
   const requirementsOf = (records: ProtocolRecord[]): FunctionSignature[] =>
     records

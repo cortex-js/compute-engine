@@ -184,9 +184,6 @@ export function colorToString(
   if (isText(c)) decline(e, 'ColorToString of a string');
   const read = cx.channels(c);
   if (read === undefined)
-    decline(
-      e,
-      `ColorToString of a list of colours, or of ${SEVERAL_SPACES}`
-    );
+    decline(e, `ColorToString of a list of colours, or of ${SEVERAL_SPACES}`);
   return cx.apply(`colortostring.${read[0]}.${format}`, read[1]);
 }

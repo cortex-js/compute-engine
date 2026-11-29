@@ -368,7 +368,8 @@ export const JS: Syntax = deepFreeze({
     // (`?? 255`: a read outside a typed array is `undefined`); the store of
     // a channel through the `Uint8ClampedArray` view (`_clamped`), which
     // clips and stores 0 for NaN, of its level `floor(255 v + 0.5)`.
-    'arr.alpha': '($0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3] ?? 255)',
+    'arr.alpha':
+      '($0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3] ?? 255)',
     'arr.alpha.r':
       '($0._cells[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3 : -1] ?? 255)',
     'arr.setcb':
@@ -471,7 +472,10 @@ export const JS: Syntax = deepFreeze({
     // one is a field. The kernels of the runtime compute as the
     // interpreter.
     ...Object.fromEntries(
-      COLOR_SPACES.map((s) => [`color.${s}`, `_SYS.color('${s}', $0, $1, $2, $3)`])
+      COLOR_SPACES.map((s) => [
+        `color.${s}`,
+        `_SYS.color('${s}', $0, $1, $2, $3)`,
+      ])
     ),
     'color.c0': '$0.c0',
     'color.c1': '$0.c1',
@@ -486,8 +490,14 @@ export const JS: Syntax = deepFreeze({
         [`color.to.hsv.${from}`, `_SYS.colorTo('hsv', '${from}', $0, $1, $2)`],
         [`color.oklch.${from}`, `_SYS.colorTo('oklch', '${from}', $0, $1, $2)`],
         [`color.to.hsl.${from}`, `_SYS.colorTo('hsl', '${from}', $0, $1, $2)`],
-        [`color.gamut.srgb.${from}`, `_SYS.colorGamutMap('srgb', '${from}', $0, $1, $2)`],
-        [`color.gamut.p3.${from}`, `_SYS.colorGamutMap('display-p3', '${from}', $0, $1, $2)`],
+        [
+          `color.gamut.srgb.${from}`,
+          `_SYS.colorGamutMap('srgb', '${from}', $0, $1, $2)`,
+        ],
+        [
+          `color.gamut.p3.${from}`,
+          `_SYS.colorGamutMap('display-p3', '${from}', $0, $1, $2)`,
+        ],
         ...COLOR_SPACES.map((fg) => [
           `color.contrast.${from}.${fg}`,
           `_SYS.colorContrast('${from}', '${fg}', $0, $1, $2, $3, $4, $5)`,
@@ -495,7 +505,8 @@ export const JS: Syntax = deepFreeze({
       ])
     ),
     'color.gamut.srgb.tuple': "_SYS.colorGamutMap('srgb', 'tuple', $0, $1, $2)",
-    'color.gamut.p3.tuple': "_SYS.colorGamutMap('display-p3', 'tuple', $0, $1, $2)",
+    'color.gamut.p3.tuple':
+      "_SYS.colorGamutMap('display-p3', 'tuple', $0, $1, $2)",
     'color.to.rgb.hsv': "_SYS.colorTo('rgb', 'hsv', $0, $1, $2)",
     'color.to.rgb.hsl': "_SYS.colorTo('rgb', 'hsl', $0, $1, $2)",
     'color.via.hsv': "_SYS.colorTo('hsv', 'hsv', $0, $1, $2, true)",
@@ -1420,9 +1431,7 @@ function onceLists(
         (COLOR_MAKES.has(i.op) ||
           (COLOR_KERNELS.test(i.op) && p.types[i.out].lane === 'color')) &&
         // Constant scalars: a list of one constant has the size 1 too.
-        i.args.every(
-          (a) => size.get(a) === 1 && p.types[a].shape.length === 0
-        )
+        i.args.every((a) => size.get(a) === 1 && p.types[a].shape.length === 0)
       )
         colors.add(i.out);
       if (

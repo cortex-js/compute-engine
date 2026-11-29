@@ -1083,7 +1083,8 @@ export function functionLowering(
     // `any`: the type of the argument, its space included, so one function
     // per space (and one for a `mixed` colour; CE-1952). Another argument
     // at a parameter declared `color` declines.
-    const color = t.lane === 'color' && t.shape.length === 0 && !cx.tuples.has(v);
+    const color =
+      t.lane === 'color' && t.shape.length === 0 && !cx.tuples.has(v);
     if ('color' in p && p.color) {
       if (!color)
         decline(
@@ -2030,7 +2031,8 @@ export function functionLowering(
     // The arguments that the interpreter lists at this call, among those
     // that are lowered before the function (`early`): `define()` reads
     // them.
-    const listed = given === undefined ? listedArguments(e, binding) : undefined;
+    const listed =
+      given === undefined ? listedArguments(e, binding) : undefined;
     const listedAt = (v: V): Listed =>
       listed?.taken.has(v) ? true : listedOf(cx, v);
     const before = b.changes();
@@ -2477,7 +2479,10 @@ export function functionLowering(
     // A colour result has the space of the body (`define()`), which a call
     // in the body does not know yet.
     if (result?.lane === 'color' && fn.result?.space === undefined)
-      decline(e, `a recursive call of ${e.operator}, a function with a colour result`);
+      decline(
+        e,
+        `a recursive call of ${e.operator}, a function with a colour result`
+      );
     if (result === undefined && fn.list) {
       if (fn.declared === undefined)
         decline(

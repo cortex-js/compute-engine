@@ -18212,12 +18212,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (resolved.operator !== 'MemberCall') return resolved.evaluate(options);
       const waiting = waitingMember(ce, ops);
       if (waiting === undefined) return resolved;
-      resolved = memberCallOfValue(
-        ce,
-        ops,
-        waiting,
-        ops[0].evaluate(options)
-      );
+      resolved = memberCallOfValue(ce, ops, waiting, ops[0].evaluate(options));
       if (resolved.operator === 'MemberCall') return resolved;
       return resolved.evaluate(options);
     },
