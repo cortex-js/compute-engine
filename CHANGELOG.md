@@ -140,6 +140,17 @@
   `draw` marks the cells of `board` stale (`markStale()`) called the fetch
   after each call of `draw`; it now calls none, and the fetch runs at the next
   access of the cells. Code that reads or stores a cell fetches as before.
+- **The simplification of an indefinite integral's result has a step budget
+  of its own (CE-2014).** With the integration rules loaded,
+  `ce.expr(['Integrate', f, 'x']).evaluate()` for
+  `f = (a + b sin(e+fx))^m (c + d sin(e+fx)) (A + C sin²(e+fx))` found the
+  antiderivative in about 1 s, then took about 400 s to simplify it; two
+  similar integrands took about 12 minutes and more than 20 minutes. They now
+  take about 9 s. A result whose simplification needs more than 50,000 steps
+  (see `ce.withStepBudget()`) is returned unsimplified; it is the same
+  antiderivative, written at more length. On the answers of the rules for
+  the 1,280 integrands of casbench's benches F and H, this applies to 16 of
+  663.
 
 ## 0.205.0 _2026-11-29_
 
