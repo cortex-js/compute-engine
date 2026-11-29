@@ -44,7 +44,11 @@ import {
   mpolyAndDenominatorFromExpanded,
   mpolyToBoxed,
 } from '../boxed-expression/multivariate-poly.js';
-import { groebnerBasis, type MonomialOrder } from '../polynomial/groebner.js';
+import {
+  CharacteristicNotPrimeError,
+  groebnerBasis,
+  type MonomialOrder,
+} from '../polynomial/groebner.js';
 import { isPrimeBigint } from '../numerics/primes.js';
 import { CancellationError } from '../../common/interruptible.js';
 
@@ -711,13 +715,16 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
             basis.map((b) => mpolyToBoxed(ce, b))
           );
         } catch (e) {
-          // A `RangeError` is the kernel refusing its characteristic: a
-          // modulus above 3.3·10²⁴ that passed the probable-prime test but
-          // has a zero divisor.
+          // The kernel refuses its characteristic when a modulus above
+          // 3.3·10²⁴ passed the probable-prime test but has a zero divisor.
+          // Any other error propagates, also V8's "Maximum BigInt size
+          // exceeded": the budget is spent long before a coefficient nears
+          // that size, unless an input coefficient already has hundreds of
+          // millions of bits.
           if (
             (e instanceof CancellationError &&
               e.cause === 'iteration-limit-exceeded') ||
-            e instanceof RangeError
+            e instanceof CharacteristicNotPrimeError
           )
             return unevaluated(list);
           throw e;

@@ -72,11 +72,23 @@ export const GROEBNER_TERM_BUDGET = 120_000_000;
  *
  * The zero ideal gives `[]`, and the ideal ⟨1⟩ gives `[1]`.
  *
- * Throws a `RangeError` when the characteristic is neither 0 nor a prime, or
- * a polynomial has a variable not in `vars`; a `CancellationError` with the
- * cause `iteration-limit-exceeded` when the budget is spent, or the cause of
- * the deadline when it expires.
+ * Throws a {@link CharacteristicNotPrimeError} when the characteristic is
+ * neither 0 nor a prime; a `RangeError` when a polynomial has a variable not
+ * in `vars`; a `CancellationError` with the cause `iteration-limit-exceeded`
+ * when the budget is spent, or the cause of the deadline when it expires.
  */
+/**
+ * The characteristic is neither 0 nor a prime: it fails the primality test,
+ * or, above 3.3·10²⁴ where the test is only probable, an element has no
+ * inverse.
+ */
+export class CharacteristicNotPrimeError extends RangeError {
+  constructor(p: bigint) {
+    super(`The characteristic ${p} is neither 0 nor a prime number`);
+    this.name = 'CharacteristicNotPrimeError';
+  }
+}
+
 export function groebnerBasis(
   polys: readonly MPoly[],
   vars: readonly string[],
@@ -211,7 +223,7 @@ interface Domain<T> {
 
 /** The number of 64-bit words of a coefficient of `bits` bits. */
 function words(bits: number): number {
-  return 1 + (bits >> 6);
+  return 1 + Math.floor(bits / 64);
 }
 
 /**
@@ -222,7 +234,7 @@ function words(bits: number): number {
  * residue of a prime field costs 1.
  */
 function mulCost(a: number, b: number): number {
-  return 1 + ((words(a) * words(b)) >> 4);
+  return 1 + Math.floor((words(a) * words(b)) / 16);
 }
 
 /** `check(cost)` is called during long computations on large integers, with
@@ -232,10 +244,7 @@ function coefficientDomain(
   check: (cost: number) => void
 ): Domain<unknown> {
   if (p === 0n) return integerDomain(check) as Domain<unknown>;
-  if (p < 0n || !isPrimeBigint(p))
-    throw new RangeError(
-      `The characteristic ${p} is neither 0 nor a prime number`
-    );
+  if (p < 0n || !isPrimeBigint(p)) throw new CharacteristicNotPrimeError(p);
   if (p < 2n ** 31n) return smallPrimeDomain(Number(p)) as Domain<unknown>;
   return largePrimeDomain(p) as Domain<unknown>;
 }
@@ -351,8 +360,7 @@ function largePrimeDomain(p: bigint): Domain<bigint> {
     const inv = mod(u0);
     // `isPrimeBigint` is only probable above 3.3·10²⁴: a composite modulus
     // shows as an element with no inverse.
-    if ((a * inv) % p !== 1n)
-      throw new RangeError(`The characteristic ${p} is not a prime number`);
+    if ((a * inv) % p !== 1n) throw new CharacteristicNotPrimeError(p);
     return inv;
   };
   return {
@@ -432,11 +440,12 @@ class Buchberger<T> {
    * deadline every 4096 operations. Over ℚ an operation is weighted by the
    * sizes of its coefficients ({@link mulCost}), so the checks are about as far apart in time
    * as over a prime field; a check is also a step of each step budget of
-   * the deadline frame.
+   * the deadline frame. A count that is negative or not finite spends the
+   * budget: it can only come from a cost that overflowed.
    */
   private tick(count: number): void {
     this.operations += count;
-    if (this.operations > this.budget)
+    if (!(count >= 0 && count < Infinity) || this.operations > this.budget)
       throw new CancellationError({
         cause: 'iteration-limit-exceeded',
         message: `Gröbner basis: more than ${this.budget} term operations`,
@@ -581,12 +590,14 @@ class Buchberger<T> {
         work += fCost + gCost;
       }
     }
-    this.tick(work + (fMons.length - p) * fCost + (gMons.length - q) * gCost);
-    for (; p < fMons.length; p++) {
+    this.tick(work);
+    for (let k = 0; p < fMons.length; p++, k++) {
+      if ((k & 63) === 0) this.tick(Math.min(64, fMons.length - p) * fCost);
       mons.push(fMons[p]);
       coefs.push(sIsOne ? fCoefs[p] : domain.mul(s, fCoefs[p]));
     }
-    for (; q < gMons.length; q++) {
+    for (let k = 0; q < gMons.length; q++, k++) {
+      if ((k & 63) === 0) this.tick(Math.min(64, gMons.length - q) * gCost);
       mons.push(monomialProduct(m, gMons[q]));
       coefs.push(domain.neg(domain.mul(t, gCoefs[q])));
     }
@@ -617,6 +628,10 @@ class Buchberger<T> {
    * cyclic-6 over ℚ, 3 and more than 6 times). Over ℚ, dividing the partial
    * result by its content every few steps was slower: the coefficients of
    * the normal forms themselves are large.
+   *
+   * A term that no reducer divides costs 1, and the scan of the reducers 1
+   * for each 16 of them; the cost is counted every 64 such terms, so that a
+   * long polynomial that is already reduced is bounded too.
    */
   private normalForm(
     f: Polynomial<T>,
@@ -630,10 +645,13 @@ class Buchberger<T> {
     const doneMons: Monomial[] = [];
     let doneCoefs: T[] = [];
     let doneBits = 0;
+    const scanCost = 1 + Math.floor(reducers.length / 16);
+    let irreducible = 0;
     while (i < mons.length) {
       const m = mons[i];
       const g = this.reducer(m, reducers);
       if (g === undefined) {
+        if ((++irreducible & 63) === 0) this.tick(64 * scanCost);
         doneMons.push(m);
         doneCoefs.push(coefs[i]);
         doneBits = Math.max(doneBits, bits);
@@ -661,6 +679,7 @@ class Buchberger<T> {
       ));
       i = 0;
     }
+    this.tick((irreducible & 63) * scanCost);
     return { mons: doneMons, coefs: doneCoefs, bits: doneBits };
   }
 

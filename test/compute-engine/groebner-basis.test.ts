@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression as MJ } from '../../src/math-json/types';
 import { MPoly } from '../../src/compute-engine/boxed-expression/multivariate-poly';
 import {
+  CharacteristicNotPrimeError,
   groebnerBasis,
   type GroebnerOptions,
 } from '../../src/compute-engine/polynomial/groebner';
@@ -307,10 +308,10 @@ describe('GROEBNER BASIS KERNEL', () => {
 
   test('a characteristic that is not a prime is refused', () => {
     expect(() => basisOf(['x'], ['x'], { characteristic: 6 })).toThrow(
-      RangeError
+      CharacteristicNotPrimeError
     );
     expect(() => basisOf(['x'], ['x'], { characteristic: 1 })).toThrow(
-      RangeError
+      CharacteristicNotPrimeError
     );
   });
 
@@ -333,6 +334,28 @@ describe('GROEBNER BASIS KERNEL', () => {
     }
     expect(error).toBeInstanceOf(CancellationError);
     expect((error as CancellationError).cause).toBe('timeout');
+  });
+
+  test('the budget counts the terms of a polynomial that is already reduced', () => {
+    // The 496 terms xⁱyʲ with i + j ≤ 30: no term is reducible.
+    const vars = ['x', 'y'];
+    const terms: string[] = [];
+    for (let i = 0; i <= 30; i++)
+      for (let j = 0; i + j <= 30; j++) terms.push(`x^${i}*y^${j}`);
+    const polys = [poly(terms.join(' + '), vars)];
+    expect(groebnerBasis(polys, vars)[0].terms.size).toBe(496);
+    for (const budget of [0, 100]) {
+      let error: unknown;
+      try {
+        groebnerBasis(polys, vars, { budget });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(CancellationError);
+      expect((error as CancellationError).cause).toBe(
+        'iteration-limit-exceeded'
+      );
+    }
   });
 
   test('cyclic-4 and cyclic-5', () => {
