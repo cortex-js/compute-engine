@@ -609,9 +609,6 @@ to zero and each S-pair to zero. It runs on its own sparse rational polynomial
 copy, and adds what that code lacks: the chain criterion, lex order for
 elimination, and a reduced basis.
 
-- **CE-2022.1** Buchberger over Q and GF(p) with grevlex and lex, the budget
-  raised as a `CancellationError` under the evaluation deadline, and tests on
-  the casbench G systems that finish under the budget.
 - **CE-2022.2** Use a lex basis in `Solve` for a system of polynomial
   equations (elimination, then back-substitution through the univariate
   solver).
