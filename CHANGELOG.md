@@ -273,6 +273,10 @@
 
 ### Bug Fixes
 
+- **The LaTeX of a sum with a power in its lower bound and an upper bound
+  reads back.** `Sum(x, Limits(k, a^2, 5))` was written `{\sum_{k=a^2}}^5x`,
+  which reads as an error. It is now written `\sum_{k=a^2}^5x`.
+
 - **The LaTeX of a sum with no index and a lower bound that is a name reads
   back as the same sum.** `Sum(x, Limits(Nothing, a, 5))` was written
   `\sum_{a}^5x`, which reads back with the index `a` and no lower bound. The

@@ -412,6 +412,27 @@ describe('THE LATEX OF A SUM WITH NO INDEX AND A LOWER BOUND THAT IS A NAME', ()
   });
 });
 
+describe('THE LATEX OF A SUM WITH A POWER IN ITS LOWER BOUND', () => {
+  test('the superscript follows the subscript (CE-1931)', () => {
+    // `{\sum_{k=a^2}}^5x` read as an error.
+    for (const [json, latex] of [
+      [['Sum', 'x', ['Limits', 'k', ['Power', 'a', 2], 5]], '\\sum_{k=a^2}^5x'],
+      [
+        ['Product', 'x', ['Limits', 'k', ['Power', 'a', 2], ['Power', 'b', 3]]],
+        '\\prod_{k=a^2}^{b^3}x',
+      ],
+      [
+        ['Sum', 'x', ['Limits', 'Nothing', ['Power', 'a', 2], 5]],
+        '\\sum_{a^2}^5x',
+      ],
+    ] as const) {
+      const sum = ce.box(json as any);
+      expect(sum.latex).toBe(latex);
+      expect(ce.parse(sum.latex).isSame(sum)).toBe(true);
+    }
+  });
+});
+
 describe('A SUM WITH NO INDEX', () => {
   test('evaluate() of a sum with no index is the same expression', () => {
     for (const latex of ['\\sum^{10} k', '\\sum_1^{n} k']) {

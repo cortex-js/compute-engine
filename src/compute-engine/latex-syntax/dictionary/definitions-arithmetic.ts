@@ -5705,6 +5705,15 @@ function groupIndexingSets(
   return groups;
 }
 
+/**
+ * A subscript or superscript of a big operator: `_{…}` or `^{…}`, with no
+ * braces around a single digit, as `supsub()` writes it.
+ */
+function scriptGroup(c: '_' | '^', items: string[]): string {
+  const x = items.join(', ');
+  return /^[0-9]$/.test(x) ? `${c}${x}` : `${c}{${x}}`;
+}
+
 function serializeBigOp(command: string) {
   return (serializer: Serializer, expr: MathJsonExpression): string => {
     const body = operand(expr, 1);
@@ -5719,10 +5728,12 @@ function serializeBigOp(command: string) {
       let decoratedCommand = command;
       const subs = group.flatMap((p) => (p.sub ? [p.sub] : []));
       const sups = group.flatMap((p) => (p.sup ? [p.sup] : []));
-      if (subs.length > 0)
-        decoratedCommand = supsub('_', decoratedCommand, subs.join(', '));
-      if (sups.length > 0)
-        decoratedCommand = supsub('^', decoratedCommand, sups.join(', '));
+      // The subscript and the superscript are each one group after the
+      // command, so they are appended directly: `supsub()` would brace a
+      // base whose subscript holds a `^`, and `{\sum_{k=a^2}}^5` does not
+      // read back as a sum.
+      if (subs.length > 0) decoratedCommand += scriptGroup('_', subs);
+      if (sups.length > 0) decoratedCommand += scriptGroup('^', sups);
       return decoratedCommand;
     });
     const decoratedCommand = commands.length > 0 ? commands.join('') : command;
