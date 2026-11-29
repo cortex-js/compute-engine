@@ -125,10 +125,10 @@ these give their value.
 
 ### CE-1983. A tuple is a value, not a collection
 
-**Status:** waits for user (design); design, L. The design document is written
-and waits for approval of its five decisions:
-`docs/plans/2026-11-29-tuple-as-value.md`. Starts after phase 2 of the
-parameter-binding model is on `main`.
+**Status:** ready after phase 2 of the parameter-binding model is on `main`;
+design, L. The user approved the design and its five decisions on 2026-11-29:
+`docs/plans/2026-11-29-tuple-as-value.md`. `dictionary` and `record` stay
+collections (section 7 of that document).
 **Witness:** corpus; two Tycho workarounds that exist only because a tuple
 counts as a collection (`computed-collections.ts:2800-2808`,
 `classify-formula.ts:2522-2531`), and Desmos, where `length((3,4))` is `1`.
