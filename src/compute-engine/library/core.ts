@@ -16,7 +16,6 @@ import {
   callbackArity,
   declaresPhrase,
 } from '../boxed-expression/callback-arity.js';
-import { isIndexReadTuple } from '../boxed-expression/index-read-tuple.js';
 import {
   effectsContractStateOf,
   recordEffectsTransition,
@@ -120,6 +119,7 @@ import {
   freeAnonymousSlots,
   functionLiteralArity,
   functionLiteralParameterNames,
+  isUnknownParameterType,
 } from '../boxed-expression/function-literal.js';
 
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
@@ -392,8 +392,6 @@ import {
   isDeclaredScalarType,
   isUnresolvedMappableOperand,
   refusedLiteralArgumentError,
-  unknownBesideWholeParameters,
-  unknownBesideWholeCallType,
 } from '../boxed-expression/boxed-function.js';
 import {
   numericDerivativeOfApply,
@@ -1333,40 +1331,12 @@ export function pipeStageAsCall(
 
 /**
  * Does every parameter of the function-literal signature `sig` map over a
- * collection argument? A scalar parameter does (`signatureParamsAreScalar`,
- * the rule of the named route). So does a TUPLE-typed parameter, the type a
- * destructuring pattern `((p, q)) ↦ …` infers: a point is atomic, so a list
- * of points maps point by point, and binding the list whole to a tuple
- * parameter would be a type error. A generic signature binds whole.
- *
- * A tuple that only the index reads of a bare parameter made
- * (`p ↦ p[1] + p[2]` types `p` as `tuple<number, number>`,
- * `isIndexReadTuple()`) is not a contract on the argument: the design says
- * the inferred tuple is not enforced at application
- * (`docs/INFERENCE_ROADMAP.md`), and the named route binds a list argument
- * whole. So such a parameter binds whole here too. It used to map:
- * `Apply(p ↦ p[1] + p[2], [5, 7])` read `5[1]` and `7[1]` and was two
- * `incompatible-type` errors instead of `12` (issue #448).
- *
- * The shader targets use the same test for an `Apply` they compile, so that
- * the compiled code and the interpreter give a result of the same shape.
+ * collection argument? No: a parameter receives its argument whole, and only
+ * a parameter declared `broadcastable<T>` maps (P1 and P2 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`).
  */
-export function literalParamsMap(sig: Type): boolean {
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
-  if (isPolymorphicType(sig)) return false;
-  // The variadic tail (a rest parameter) is not read here: it collects its
-  // arguments into one tuple and never maps over them
-  // (`mappedArgumentCount`). Only the fixed parameters decide.
-  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
-  return params.every(
-    (p) =>
-      (isTupleShapedType(p.type) && !isIndexReadTuple(p.type)) ||
-      signatureParamsAreScalar({
-        kind: 'signature',
-        args: [p],
-        result: sig.result,
-      })
-  );
+export function literalParamsMap(_sig: Type): boolean {
+  return false;
 }
 
 /**
@@ -1437,20 +1407,14 @@ function applyLiteralMaps(
 
 /**
  * The parameters of a function literal of signature `sig` at which
- * `Apply(fn, …args)` maps a list argument: every parameter when they all
- * map (`literalParamsMap`); when a parameter typed `unknown` is beside one
- * that binds whole, the first only, as on the named route (user decision
- * 2026-11-22, CE-1697, `unknownBesideWholeParameters`); `undefined` when
- * no parameter maps. With `q := (L, k) ↦ Mean(L)·k`,
- * `Apply(q, [1, 2, 6], [1, 2])` is `[3, 6]`, one call per element of `k`,
- * and `L` is bound whole in each.
+ * `Apply(fn, …args)` maps a list argument through `applyLiteralMapped`:
+ * none (`literalParamsMap`). A parameter declared `broadcastable<T>` maps
+ * through the declared map of the application.
  */
 export function literalMappedParameters(
   sig: Type
 ): ((i: number) => boolean) | undefined {
-  if (literalParamsMap(sig)) return () => true;
-  const maps = unknownBesideWholeParameters(sig);
-  return maps === undefined ? undefined : (i) => maps[i] === true;
+  return literalParamsMap(sig) ? () => true : undefined;
 }
 
 /**
@@ -1527,6 +1491,26 @@ function literalCellType(
  * list or a tuple: the call is then typed by `functionResult` of the
  * signature.
  */
+/**
+ * Whether the value of a `Derivative` callee of signature `sig` maps over
+ * a list argument: every parameter has no declaration or a scalar type. The
+ * derivative of a scalar function is computed element by element by the
+ * operators of its body, which receives the list whole.
+ */
+function derivativeMapsOver(sig: Type): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  if (isPolymorphicType(sig)) return false;
+  return [...(sig.args ?? []), ...(sig.optArgs ?? [])].every(
+    (p) =>
+      isUnknownParameterType(p.type) ||
+      signatureParamsAreScalar({
+        kind: 'signature',
+        args: [p],
+        result: sig.result,
+      })
+  );
+}
+
 function appliedCalleeMapType(
   fn: OperandDescriptor,
   args: ReadonlyArray<OperandDescriptor>
@@ -1534,7 +1518,7 @@ function appliedCalleeMapType(
   const st = fn.structureOf?.();
   if (st?.kind !== 'application' || st.head !== 'Derivative') return undefined;
   const signature = fn.type;
-  if (!literalParamsMap(signature)) return undefined;
+  if (!derivativeMapsOver(signature)) return undefined;
   // A rest parameter takes its arguments whole (`mappedArgumentCount`).
   const mappedArgs = args.slice(0, mappedArgumentCount(signature));
   const isTupleLike = (t: Type): boolean => isTupleShapedType(t);
@@ -1733,13 +1717,9 @@ function applyLiteralMapType(
     ].every((p) => isDeclaredScalarType(p.type))
   )
     return undefined;
-  // A literal with a parameter typed `unknown` beside one that binds whole
-  // maps at the first only, and is typed as the named call of the same
-  // literal (user decision 2026-11-22, CE-1697).
   // The signature of a curried literal (`readBody` false) is typed with the
   // arguments of the outer call, so it describes the cell too.
-  if (!literalParamsMap(fn.type))
-    return unknownBesideWholeCallType(fn.type, args);
+  if (!literalParamsMap(fn.type)) return undefined;
   const mapsOver = (t: Type): boolean =>
     isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) &&
     !isSubtype(t, 'string') &&

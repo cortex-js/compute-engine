@@ -98,7 +98,7 @@ describe('A CALL HOLDS ITS VALUE', () => {
   test.each([
     ['a set', 's', '[Set(1, 2)]'],
     ['a string', { str: 'hello' }, '["hello"]'],
-    ['a list', ['List', 1, 2], '[[1],[2]]'],
+    ['a list', ['List', 1, 2], '[[1,2]]'],
     ['a number', 3, '[3]'],
   ])('the argument is %s', (_, arg, value) => {
     const ce = engine();
@@ -110,7 +110,7 @@ describe('A CALL HOLDS ITS VALUE', () => {
 
   test('the call over a set is not typed as a list of numbers', () => {
     const ce = engine();
-    expect(ce.box(['g', 's']).type.toString()).toBe('list<unknown>');
+    expect(ce.box(['g', 's']).type.toString()).toBe('list<set<integer>^1>');
   });
 
   // A free symbol is not evidence of a number (reading it as one is option
@@ -141,7 +141,8 @@ describe('AN OPERAND THAT MAY BE ABSENT OR OF UNKNOWN TYPE AT A DATA PARAMETER',
   // `g(x)[1]` is typed `missing | unknown`. Validation admits it at a
   // parameter typed `string`, as it admits an operand typed `unknown` (both
   // are assumed to be valid); the evaluation checks the value, and refuses
-  // a number, a list and an absent value with `incompatible-type`.
+  // a number and a list with `incompatible-type`. The parameter `t` binds
+  // the list whole (parameter-binding model, P1), so `g([])[1]` is `[]`.
   // The body is `[t, t]`, not `[t, 2t]`: the product `2t` narrows `t` to a
   // number (ROADMAP CE-32), and `g(x)[1]` is then a number, a list or
   // absent, which a `string` parameter refuses at boxing.
@@ -155,7 +156,7 @@ describe('AN OPERAND THAT MAY BE ABSENT OR OF UNKNOWN TYPE AT A DATA PARAMETER',
     for (const [value, expected] of [
       [3, '"string", "3"'],
       [['List', 1, 2], '"string", "vector<integer^2>"'],
-      [['List'], '"string", "missing"'],
+      [['List'], '"string", "list<never>"'],
     ] as const) {
       ce.assign('x', ce.box(value as any));
       expect(expr.evaluate().toString()).toContain(

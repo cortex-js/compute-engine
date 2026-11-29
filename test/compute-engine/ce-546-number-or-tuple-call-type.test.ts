@@ -61,7 +61,7 @@ describe('CE-546: a call over a number or a tuple', () => {
     ).toMatchInlineSnapshot(`
       {
         "fits": true,
-        "type": "number | tuple<number, number>",
+        "type": "any",
         "value": "(6, 8)",
       }
     `);
@@ -72,7 +72,7 @@ describe('CE-546: a call over a number or a tuple', () => {
       .toMatchInlineSnapshot(`
       {
         "fits": true,
-        "type": "number | tuple<number, number>",
+        "type": "any",
         "value": "6",
       }
     `);
@@ -88,7 +88,7 @@ describe('CE-546: a call over a number or a tuple', () => {
     ).toMatchInlineSnapshot(`
       {
         "fits": true,
-        "type": "number | tuple<number, number>",
+        "type": "any",
         "value": "(6, 8)",
       }
     `);
@@ -137,7 +137,7 @@ describe('CE-546: a call over a number or a tuple', () => {
     ).toMatchInlineSnapshot(`
       {
         "fits": true,
-        "type": "number | tuple<number, number>",
+        "type": "any",
         "value": "(3, 6)",
       }
     `);
@@ -164,7 +164,7 @@ describe('CE-546: a call over a number or a tuple', () => {
     ).toMatchInlineSnapshot(`
       {
         "fits": true,
-        "type": "list<number | tuple<number, number>>",
+        "type": "list<any>",
         "value": "[(6, 8)]",
       }
     `);
@@ -173,7 +173,7 @@ describe('CE-546: a call over a number or a tuple', () => {
   test('a union of two tuple types is typed arm by arm', () => {
     const ce = engine('tuple<real, real> | tuple<real, real, real>');
     expect(ce.box(['T', 'y']).type.toString()).toBe(
-      'tuple<number, number, number> | tuple<number, number>'
+      'tuple<real, real, real> | tuple<real, real>'
     );
   });
 
@@ -189,7 +189,7 @@ describe('CE-546: a call over a number or a tuple', () => {
   });
 
   test.each([
-    ['number | tuple<real, real>', 'pt', 'number | tuple<number, number>'],
+    ['number | tuple<real, real>', 'pt', 'any'],
     ['string | tuple<real, real>', 'pt', 'any'],
     ['number | tuple<real, real>', 'boolean | pt', 'any'],
   ])(
@@ -208,11 +208,11 @@ describe('CE-546: a call over a number or a tuple', () => {
     }
   );
 
-  test('a function with no value keeps the signature result', () => {
+  test('a function with no value refuses an operand that is not a number', () => {
     const ce = new ComputeEngine();
     ce.declare('y', 'string | tuple<real, real>');
     ce.declare('T', '(number) -> number');
-    expect(ce.box(['T', 'y']).type.toString()).toBe('number');
+    expect(ce.box(['T', 'y']).type.toString()).toBe('error');
   });
 
   test('control: a number operand', () => {

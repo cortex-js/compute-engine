@@ -135,9 +135,11 @@ describe('A PARTIAL APPLICATION WITH A REFUSED BASE IS A FUNCTION', () => {
     }
   );
 
-  test('a call over a list maps, and each cell is an error', () => {
+  // The untyped parameter `t` binds the list whole (parameter-binding
+  // model, P1), so the call is the error of the refused base.
+  test('a call over a list is an error', () => {
     const e = ce.parse('h(3, [10, 20])');
-    expect(e.type.toString()).toBe('list<error>');
+    expect(e.type.toString()).toBe('error');
   });
 });
 
@@ -191,10 +193,25 @@ describe('A PARTIAL APPLICATION KEEPS THE ARGUMENT IN A HELD OPERAND', () => {
   });
 });
 
+/** `k(p: broadcastable<tuple<number, number>>) := p[1] + p[2]`: only a
+ * `broadcastable<…>` parameter maps over a list of points (parameter-binding
+ * model, P2 and P3). */
+function withPointSum(ce: ComputeEngine): void {
+  const T = 'broadcastable<tuple<number, number>>';
+  ce.declare('k', `(${T}) -> number`);
+  ce.assign(
+    'k',
+    ce.box([
+      'Function',
+      ['Add', ['At', 'p', 1], ['At', 'p', 2]],
+      ['Typed', 'p', `'${T}'`],
+    ])
+  );
+}
+
 describe('AN ARGUMENT OUTSIDE AN INFERRED SIGNATURE TYPES THE CALL FROM THE BODY', () => {
   const ce = new ComputeEngine();
-  ce.declare('k', '(tuple<number, number>) -> number');
-  ce.assign('k', ce.parse('(p) \\mapsto p[1] + p[2]'));
+  withPointSum(ce);
   ce.parse('U(L) := k(\\operatorname{First}(L))').evaluate();
   const arg = ['List', ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]] as const;
 
@@ -204,7 +221,7 @@ describe('AN ARGUMENT OUTSIDE AN INFERRED SIGNATURE TYPES THE CALL FROM THE BODY
       ce.parse('U([[(1, 2), (3, 4)]])'),
       ce.function('U', [ce.box(arg as any)]),
     ]) {
-      expect(e.type.toString()).toBe('list<number>');
+      expect(e.type.toString()).toBe('vector<2>');
       expect(e.evaluate().toString()).toBe('[3,7]');
       expect(valueFits(e)).toBe(true);
     }
@@ -223,15 +240,14 @@ describe('AN ARGUMENT OUTSIDE AN INFERRED SIGNATURE TYPES THE CALL FROM THE BODY
     const e = ce.parse(
       '\\operatorname{Map}(L \\mapsto U(L), [[[(1, 2), (3, 4)]]])'
     );
-    expect(e.type.toString()).toBe('list<list<number>>');
+    expect(e.type.toString()).toBe('matrix<1x2>');
     expect(valueFits(e)).toBe(true);
   });
 });
 
-describe('A UNION OF LISTS OF POINTS MAPS AT A POINT PARAMETER', () => {
+describe('A UNION OF LISTS OF POINTS MAPS AT A BROADCASTABLE POINT PARAMETER', () => {
   const ce = new ComputeEngine();
-  ce.declare('k', '(tuple<number, number>) -> number');
-  ce.assign('k', ce.parse('(p) \\mapsto p[1] + p[2]'));
+  withPointSum(ce);
   const union =
     'list<tuple<integer, integer>^1> | list<tuple<integer, integer>^2>';
   ce.declare('x', union);
@@ -309,19 +325,21 @@ describe('A SELF-REFERENTIAL ALIAS AT A DECLARED POINT PARAMETER', () => {
     return ce;
   }
 
+  // A list at a parameter declared `tuple<number, number>` is an
+  // `incompatible-type` error (parameter-binding model, P2).
   test('a list of points', () => {
     const ce = engine('A | list<tuple<number, number>>', true);
-    expect(ce.box(['k', 'x']).type.toString()).toBe('list<number>');
-    expect(ce.parse('k(x)').type.toString()).toBe('list<number>');
+    expect(ce.box(['k', 'x']).type.toString()).toBe('error');
+    expect(ce.parse('k(x)').type.toString()).toBe('error');
     ce.assign('x', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
     const e = ce.box(['k', 'x']);
-    expect(e.evaluate().toString()).toBe('[3,7]');
+    expect(e.evaluate().toString()).toMatch(/incompatible-type/);
     expect(valueFits(e)).toBe(true);
   });
 
   test('a list of lists of points', () => {
     const ce = engine('A | list<list<tuple<number, number>>>', true);
-    expect(ce.box(['k', 'x']).type.toString()).toBe('list<list<number>>');
+    expect(ce.box(['k', 'x']).type.toString()).toBe('error');
   });
 
   // A declared type cannot name `missing` (`docs/ERROR-MODEL.md`, "`Missing`

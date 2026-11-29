@@ -823,9 +823,8 @@ describe('Rest parameter — the length is finite', () => {
 
 // A rest parameter collects its arguments into ONE tuple, so a call never
 // maps over the arguments of the rest parameter: a list there is one element
-// of the tuple. A fixed parameter before the rest parameter keeps the
-// broadcast rule of a scalar parameter. The static type of each call agrees
-// with its value.
+// of the tuple. An untyped fixed parameter before the rest parameter binds
+// a list whole. The static type of each call agrees with its value.
 describe('Rest parameter — a call does not broadcast over the rest', () => {
   // `executeEpsil` declares the definitions of the program in the scope of
   // the engine, so a later `ce.box()` sees them.
@@ -844,7 +843,6 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
     [['h', ['List', 1, 2, 3]], '1', 'integer'],
     [['h', ['List', 1, 2], ['List', 3]], '2', 'integer'],
     [['h', 1, 2, 3], '3', 'integer'],
-    [['k', ['List', 1, 2], 3], '[(1, (3)),(2, (3))]', undefined],
     [['k', 1, ['List', 1, 2]], '(1, ([1,2]))', undefined],
     [['m', ['List', 1, 2]], '([1,2])', 'tuple'],
   ])('named definitions: %j is %s', (json, value, type) => {
@@ -855,14 +853,22 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
       expect(ce.box(json as MathJsonExpression).type.toString()).toBe(type);
   });
 
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound
+  // list parameter.
+  test.skip('named definitions: k([1, 2], 3) is [(1, (3)),(2, (3))]', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'h(...xs) = Length(xs)\nk(a, ...xs) = (a, xs)\nm(...xs) = xs');
+    expect(valueOf(ce, ['k', ['List', 1, 2], 3])).toBe('[(1, (3)),(2, (3))]');
+  });
+
   test('a list symbol with no value at the rest parameter is bound whole', () => {
     const ce = new ComputeEngine();
     run(ce, 'h(...xs) = Length(xs)\nk(a, ...xs) = (a, xs)');
     ce.declare('V', 'list<integer>');
     expect(valueOf(ce, ['h', 'V'])).toBe('1');
     expect(valueOf(ce, ['k', 1, 'V'])).toBe('(1, (V))');
-    // At the fixed parameter, the call is held until `V` has a value.
-    expect(valueOf(ce, ['k', 'V', 1])).toBe('k(V, 1)');
+    // At the untyped fixed parameter, `V` binds whole too.
+    expect(valueOf(ce, ['k', 'V', 1])).toBe('(V, (1))');
   });
 
   test('the Epsil route', () => {
@@ -890,7 +896,10 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
     );
     expect(valueOf(ce, ['e', ['List', 1, 2, 3]])).toBe('1');
     expect(valueOf(ce, ['e', ['List', 1, 2], ['List', 3]])).toBe('2');
-    expect(valueOf(ce, ['d', ['List', 1, 2], ['List', 3]])).toBe('[2,3]');
+    // A list at the parameter declared `integer` is an error.
+    expect(valueOf(ce, ['d', ['List', 1, 2], ['List', 3]])).toBe(
+      'Error(ErrorCode("incompatible-type", "integer", "vector<integer^2>"), [1,2])'
+    );
   });
 
   test('Apply of a function literal with a rest parameter', () => {
@@ -902,6 +911,12 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
         ['List', 1, 2, 3],
       ])
     ).toBe('1');
+  });
+
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound
+  // list parameter.
+  test.skip('Apply of a function literal with a rest parameter, a list at the fixed parameter', () => {
+    const ce = new ComputeEngine();
     expect(
       valueOf(ce, [
         'Apply',

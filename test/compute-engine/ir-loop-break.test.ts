@@ -410,7 +410,7 @@ describe('IR profile, batch G23: a Loop that runs once per element keeps its cou
   test('in the callback of a Map, in a function of a scalar called with a list, in an integrand', () => {
     const engine = new ComputeEngine();
     engine.declare('M', 'list<real^50>');
-    engine.declare('f', '(real) -> real');
+    engine.declare('f', '(broadcastable<real>) -> real');
     engine.assign('f', engine.box(['Function', body('a'), 'a'] as never));
     const run = (json: Json, budget: number) =>
       compile(engine.box(json as never), {

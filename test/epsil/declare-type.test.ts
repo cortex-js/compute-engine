@@ -1505,7 +1505,7 @@ describe('EPSIL RECURSIVE TYPES', () => {
       ce,
       [
         'type point = tuple<x: number, y: number>',
-        'function n(p: point) -> number { 1 }',
+        'function n(p: broadcastable<point>) -> number { 1 }',
         'n([point(1, 2), point(3, 4)])',
       ].join('\n')
     );
@@ -1582,7 +1582,7 @@ describe('EPSIL RECURSIVE TYPE FIELD ACCESS', () => {
       ce,
       [
         'type tree = tuple<value: any, children: list<tree>>',
-        'function map(f, t) { tree(f(t.value), map(f, t.children)) }',
+        'function map(f, t: broadcastable<tree>) { tree(f(t.value), map(f, t.children)) }',
         'let t = tree(1, [tree(2, [tree(4, [])]), tree(3, [])])',
         'map((x) => x * 10, t)',
       ].join('\n')

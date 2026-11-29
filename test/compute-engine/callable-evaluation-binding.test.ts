@@ -31,7 +31,13 @@ describe('callable evaluation follows lexical binding', () => {
         expect(apply(lambda, [ce.number(1)]).json).toBe("'local'");
         expect(eager.evaluate().json).toBe("'local'");
         for (const view of [bare, wrapped]) {
-          expect(view.type.toString()).toBe('list<string^2>');
+          // The call `h(x)` of an operator definition, with `x` untyped, is
+          // typed with an absent arm.
+          expect(view.type.toString()).toBe(
+            kind === 'operator' && view === wrapped
+              ? 'list<nothing | string^2>'
+              : 'list<string^2>'
+          );
           expect(view.at(1)?.json).toBe("'local'");
           expect([...view.each()].map((x) => x.json)).toEqual([
             "'local'",
@@ -93,7 +99,8 @@ describe('callable evaluation follows lexical binding', () => {
     ce.declare('g', 'function');
     ce.assign('g', ce.box(['Function', "'shadow'", 'u']));
     const view = ce.box(['Map', literal, ['List', 1, 2]]);
-    expect(view.type.toString()).toBe('list<tuple<integer, integer>^2>');
+    // `g(x)` passes the untyped `x` at an untyped parameter: `any`.
+    expect(view.type.toString()).toBe('list<any^2>');
     expect(ce.box(['ListFrom', view]).evaluate().json).toEqual([
       'List',
       ['Tuple', 1, 1],
@@ -178,8 +185,10 @@ describe('callable evaluation follows lexical binding', () => {
 });
 
 describe('empty point-list validation', () => {
+  // A declared tuple parameter is strict: a list, even an empty one, is
+  // refused.
   test.each(['tuple<real, real>', 'tuple<real, real>?'])(
-    'a literal empty list is admitted at %s',
+    'a literal empty list is refused at %s',
     (parameter) => {
       const ce = new ComputeEngine();
       const signature = parseType(`(integer, ${parameter}) -> integer`);
@@ -190,10 +199,9 @@ describe('empty point-list validation', () => {
           signature,
           false,
           false,
-          undefined,
-          { mapsPointLists: true }
+          undefined
         );
-      expect(validate(ce.box(['List']))).toBeNull();
+      expect(validate(ce.box(['List']))?.some((x) => !x.isValid)).toBe(true);
       const invalid = validate(ce.box(['List', 1, 2]));
       expect(invalid?.some((x) => !x.isValid)).toBe(true);
     }

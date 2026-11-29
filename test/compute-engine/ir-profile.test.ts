@@ -1778,12 +1778,13 @@ describe('a list argument of a user function of scalar parameters: the function 
     fn('lt', ['Less', 't', 0.5], 't');
     fn('fl', ['Floor', 't'], 't');
     fn('two', ['List', 't', ['Multiply', 2, 't']], 't');
+    e.declare('r', '(broadcastable<real>) -> real');
     fn('r', ['Add', 't', ['Random']], 't');
     fn('k', ['Add', 'a', ['Multiply', 0, 'b']], 'a', 'b');
     fn('len', ['Add', ['Length', 't'], 1], 't');
-    e.declare('twice', '(real) -> real');
+    e.declare('twice', '(broadcastable<real>) -> real');
     fn('twice', ['Multiply', 2, 'a'], 'a');
-    e.declare('rec', '(real) -> real');
+    e.declare('rec', '(broadcastable<real>) -> real');
     // prettier-ignore
     fn('rec', ['If', ['Less', 't', 0], 0, ['Add', 1, ['rec', ['List', ['Subtract', 't', 1]]]]], 't');
     return e;
@@ -2015,9 +2016,9 @@ describe('a list argument of a user function of scalar parameters: the function 
     ['a nested list (the interpreter maps to the leaves)', ['f', ['List', ['List', 1.5, 2.25], ['List', 3.5, 'x']]], /a list argument of f that is not a flat list/],
     ['a tuple, bound whole', ['twice', ['Tuple', 1.5, 'x']], /a list argument of twice \(the interpreter maps the function over the list\)/],
     ['a list of points', ['twice', ['List', ['Tuple', 1, 'x'], ['Tuple', 3, 4]]], /a list argument of twice \(the interpreter maps the function over the list\)/],
-    ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a list argument of two, whose result is not a scalar/],
-    ['a recursive call', ['rec', 'x'], /a list argument of a recursive call of rec/],
-    ['a list of booleans for a real parameter (the interpreter: a list of errors)', ['f', ['List', 'True', ['Less', 'x', 0]]], /an argument of f that is not real/],
+    ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a body of two that is not vector<2>/],
+    ['a recursive call', ['rec', 'x'], /an argument of rec of type list<broadcastable<real>> beside a list that the call maps over/],
+    ['a list of booleans bound whole (the interpreter: an error)', ['f', ['List', 'True', ['Less', 'x', 0]]], /a sub-expression of the static type error/],
   ])('%s declines', (_, json, cause) => {
     expect(message(json)).toMatch(cause);
   });
@@ -2041,6 +2042,7 @@ describe('a user function whose result is a list of elements of no stated type: 
     const fn = (name: string, body: Json, ...params: string[]) =>
       e.assign(name, box(['Function', body, ...params], e));
     fn('v', ['List', 'a', 'b'], 'a', 'b');
+    e.declare('C', '(broadcastable<real>) -> real');
     fn(
       'C',
       ['Which', ['Less', 't', 0], 0, ['Less', 1, 't'], 1, 'True', 't'],
@@ -2088,9 +2090,12 @@ describe('a user function whose result is a list of elements of no stated type: 
     // prettier-ignore
     againstInterpreter(e, ['Sum', ['Multiply', ['v', 'x', 'y'], ['List', 0.64, 0.768]]], points);
     againstInterpreter(e, ['v', 'x', ['Multiply', 2, 'n']], points);
-    // `H` is `C` mapped over a list of three (`mapOver()`).
+    // `H` is `C` mapped over a list of three: its parameter is inferred
+    // `broadcastable<real> | value`, and the compilation declines.
     for (const k of [1, 2, 3])
-      againstInterpreter(e, ['At', ['H', 'x'], k], points);
+      expect(message(['At', ['H', 'x'], k])).toMatch(
+        /the parameter t of H is not a scalar/
+      );
     // A list of points: `PointX` of an element.
     againstInterpreter(e, ['At', ['At', ['pl', 'x'], 2], 1], points);
     // Points as arguments: a list of points (the interpreter: [(1, 2),
@@ -2152,8 +2157,12 @@ describe('a user function whose result is a list of elements of no stated type: 
   });
 
   test('a result whose inferred elements are a union of a number and a list, from a flat list body (CE-1921)', () => {
+    // The body `v(t, s) / t` of untyped parameters has no stated type: the
+    // compilation declines.
     for (const k of [1, 2])
-      againstInterpreter(e, ['At', ['uu', 'x', 'y'], k], points);
+      expect(message(['At', ['uu', 'x', 'y'], k])).toMatch(
+        /a body of uu that is not a scalar or a point of numbers/
+      );
   });
 
   test('a parameter that the body reads as a list takes the list of the first call whole', () => {
@@ -2210,43 +2219,22 @@ describe('a user function whose result is a list of elements of no stated type: 
     fn('m', ['Min', ['d', 'x', 'y']], 'x', 'y');
     // prettier-ignore
     fn('d2', ['Map', ['Function', ['Which', ['Equal', 't', ['m', 'x', 'y']], 1e9, 'True', 't'], 't'], ['d', 'x', 'y']], 'x', 'y');
-    expect(box(['d2', 'x', 'y'], g).type.toString()).toBe('vector<3>');
-    const at = [
-      { x: 0.3, y: -0.7, h: 0.25 },
-      { x: -1.5, y: 2, h: 1 },
-      { x: 4, y: 0.5, h: -0.125 },
-    ];
-    againstInterpreter(g, ['Min', ['d2', 'x', 'y']], at);
-    againstInterpreter(g, ['Sum', ['d2', 'x', 'y']], at);
-    // A caller that reads the length.
+    // `d2` passes its untyped parameters to `d`, which binds them whole:
+    // the call is typed `any`, and every caller declines.
+    expect(box(['d2', 'x', 'y'], g).type.toString()).toBe('any');
+    const decline = (json: Json) => {
+      const o = outcome(box(json, g), {});
+      return 'message' in o ? o.message : 'compiled';
+    };
     // prettier-ignore
-    againstInterpreter(g, ['Add', ['Length', ['d2', 'x', 'y']], ['At', ['d2', 'x', 'y'], 2]], at);
-    // The interval mode: the result for a box contains the interpreter's
-    // value at points of the box.
-    const r = compile(box(['Min', ['d2', 'x', 'y']], g), {
-      ...IR,
-      to: 'interval-js',
-      fallback: false,
-    } as never);
-    const got = r.run!({
-      x: { lo: 0.25, hi: 0.5 },
-      y: { lo: -1, hi: -0.5 },
-      h: { lo: 0.25, hi: 0.25 },
-    } as never) as { kind: string; value?: { lo: number; hi: number } };
-    for (const [x, y] of [
-      [0.25, -1],
-      [0.4, -0.7],
-      [0.5, -0.5],
-    ]) {
-      const v = interpret(g, box(['Min', ['d2', 'x', 'y']], g), {
-        x,
-        y,
-        h: 0.25,
-      }) as number;
-      expect(got.kind).toBe('interval');
-      expect(got.value!.lo).toBeLessThanOrEqual(v);
-      expect(got.value!.hi).toBeGreaterThanOrEqual(v);
-    }
+    for (const json of [
+      ['Min', ['d2', 'x', 'y']],
+      ['Sum', ['d2', 'x', 'y']],
+      ['Add', ['Length', ['d2', 'x', 'y']], ['At', ['d2', 'x', 'y'], 2]],
+    ])
+      expect(decline(json)).toMatch(
+        /a body of d2 that is not a scalar or a point of numbers/
+      );
   });
 });
 

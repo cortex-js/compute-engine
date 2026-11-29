@@ -594,14 +594,9 @@ describe('records as arguments of user functions', () => {
     );
   });
 
-  test('a list of two lanes at a parameter that maps over lists', () => {
-    // The interpreter maps `tag` over the list:
-    // `[("sample", t), ("sample", "a")]`.
-    expectDeclines(
-      ce,
-      ['tag', ['List', 't', { str: 'a' }]],
-      /a list of elements of two types given to the parameter x of tag, which maps over a list/
-    );
+  test('a list of two lanes at an untyped parameter', () => {
+    // The parameter binds the list whole: `("sample", [t, "a"])`.
+    expectAgrees(ce, ['tag', ['List', 't', { str: 'a' }]]);
     // A tuple binds whole.
     expectAgrees(ce, ['tag', ['Tuple', 't', { str: 'a' }]]);
   });

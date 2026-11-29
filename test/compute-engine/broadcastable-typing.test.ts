@@ -349,10 +349,8 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
 /**
  * Phase E of the `broadcastable<T>` lift: honest result typing at the
  * APPLICATION site of user function literals (the durable Tycho 19.2 fix).
- * Applying a scalar-parameter lambda to a collection (or possibly-collection)
- * argument broadcasts element-wise at evaluation, so its type must be
- * `list<E>` (a statically-visible collection argument) or `broadcastable<E>`
- * (a possibly-collection argument), not the scalar signature result. A
+ * An untyped parameter binds a collection (or possibly-collection) argument
+ * whole, and the call is typed from the body at the call site, or `any`. A
  * collection-typed PARAMETER binds its argument whole and keeps the scalar
  * result. Tuples are atomic (bound whole, never mapped).
  *
@@ -362,17 +360,17 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
  */
 // §D6.1 shape-aware lift: shape-known operands now yield dimensioned static types.
 describe('broadcastable<T> typing (phase E — application-site typing)', () => {
-  test('scalar-param lambda applied to a List types list<E>, agreeing with the value', () => {
+  test('untyped-param lambda applied to a List is typed from the body', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     const app = ce.box(['g', ['List', 1, 2, 3]]);
-    // Honest element per g's return (`2x` body → number).
-    expect(app.type.toString()).toBe('vector<3>');
+    // The list binds whole; the body `2x` is typed with `x` the list.
+    expect(app.type.toString()).toBe('vector<integer^3>');
     // Type and value agree: evaluation broadcasts to a List.
     expect(app.evaluate().toString()).toBe('[2,4,6]');
   });
 
-  test('scalar-param lambda applied to a possibly-collection argument types broadcastable<E>', () => {
+  test('untyped-param lambda applied to a possibly-collection argument types any', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     ce.declare('h', '(number) -> unknown');
@@ -380,11 +378,9 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
     expect(arg.type.toString()).toBe(
       'list<list<any> | number | tuple> | number | tuple'
     );
-    // The argument has the open form, the type of a call over an operand of
-    // type `unknown`, and the call over it is typed as such a call (CE-545).
-    expect(ce.box(['g', arg]).type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
-    );
+    // The argument can be a collection, and it binds whole at the untyped
+    // parameter: the call is typed `any`.
+    expect(ce.box(['g', arg]).type.toString()).toBe('any');
   });
 
   test('numeric-tuple argument of an inferred-signature lambda types a tuple', () => {
@@ -395,11 +391,11 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
     // the body's arithmetic broadcasts it: `2·(1,2) = (2,4)` — a tuple, not the
     // scalar `number` the inferred signature would report. The body scales the
     // tuple component by component, so the call is a tuple of numbers of the
-    // same length (ROADMAP CE-47); another body is typed `any`.
-    expect(app.type.toString()).toBe('tuple<number, number>');
+    // same length (ROADMAP CE-47); another body is typed from the body too.
+    expect(app.type.toString()).toBe('tuple<integer, integer>');
     expect(app.evaluate().toString()).toBe('(2, 4)');
     ce.assign('n', ce.parse('x \\mapsto |x|'));
-    expect(ce.box(['n', ['Tuple', 3, 4]]).type.toString()).toBe('any');
+    expect(ce.box(['n', ['Tuple', 3, 4]]).type.toString()).toBe('number');
   });
 
   test('declared collection-typed parameter binds whole: NO list-wrap', () => {
@@ -434,23 +430,14 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
     expect(ce.box(['k', 4]).evaluate().toString()).toBe('4/3');
   });
 
-  test('collection-valued return: the element type is the return type VERBATIM', () => {
-    // `f := x ↦ [x, -x]` maps EACH element to a 2-vector, so the application
-    // over a list types as a list OF that return type — not its unwrapped
-    // scalar element (`broadcastElementType` would have flattened it to
-    // `list<number>`).
-    // A collection-valued per-element result keeps the plain NESTED lift —
-    // no outer dimensions (§D6.1 exception): the evaluated value is a
-    // rank-2 tensor with scalar leaves, and installing `vector<2>` as the
-    // element of a dimensioned list would break `evaluated ⊆ declared`.
+  test('collection-valued return over a list binds the list whole', () => {
+    // `f := x ↦ [x, -x]` binds `[1, 2]` whole: the value is `[[1,2],[-1,-2]]`.
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('x \\mapsto \\lbrack x, -x \\rbrack'));
     const app = ce.box(['f', ['List', 1, 2]]);
-    // The element type is the body's type with `x` typed as the list's
-    // element, an integer, so the 2-vector carries `integer`.
     expect(app.type.toString()).toBe('list<vector<integer^2>>');
     const ev = app.evaluate();
-    expect(ev.toString()).toBe('[[1,-1],[2,-2]]');
+    expect(ev.toString()).toBe('[[1,2],[-1,-2]]');
     expect(ev.type.toString()).toBe('matrix<integer^(2x2)>');
     // The subtype encoding bridge (tensor-unification Phase C): a
     // dimensioned rank-2 list IS a list of fixed-length vectors, so
@@ -467,12 +454,10 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
       'list<list<any> | number | tuple> | number | tuple'
     );
 
-    // The call over an operand of the open form is typed as a call over an
-    // operand of type `unknown`: with the open form (CE-545).
+    // The operand can be a collection, and it binds whole at the untyped
+    // parameter: the call is typed `any`.
     const p1 = ce.box(['m', p0]);
-    expect(p1.type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
-    );
+    expect(p1.type.toString()).toBe('any');
 
     // `At(m(2h(1)), 1)` is valid. The element read is typed `any`: the call
     // can be a point, whose element can be any value (ROADMAP CE-502).
@@ -481,10 +466,8 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
     expect(hasErrorOperand(at)).toBe(false);
     expect(at.type.toString()).toBe('any');
 
-    // Chaining keeps the open form (idempotent).
-    expect(ce.box(['m', p1]).type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
-    );
+    // Chaining keeps `any`.
+    expect(ce.box(['m', p1]).type.toString()).toBe('any');
   });
 });
 

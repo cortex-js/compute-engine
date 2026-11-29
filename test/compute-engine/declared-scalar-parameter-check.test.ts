@@ -77,7 +77,7 @@ describe('a value that does not fit a declared scalar parameter', () => {
 
   test('each cell of a list is checked', () => {
     const ce = new ComputeEngine();
-    ce.declare('f', { signature: '(integer) -> unknown' });
+    ce.declare('f', { signature: '(broadcastable<integer>) -> unknown' });
     ce.assign('f', ce.box(INC as any));
     const cells = ce.box(['f', ['List', 1, 1.5, 2]]).evaluate();
     expect(cells.operator).toBe('List');
@@ -100,8 +100,8 @@ describe.each([1, 2])(
       ).toBe('(2 + 4i)');
     });
 
-    // A function with scalar parameters is applied to the elements of a
-    // collection, and a point is doubled coordinate by coordinate.
+    // A function with a `broadcastable` parameter is applied to the elements
+    // of a collection, and a point is doubled coordinate by coordinate.
     test.each([
       ['a list', ['List', 1, 2, 3], '[2,4,6]'],
       ['a range', ['Range', 1, 4], '[2,4,6,8]'],
@@ -112,9 +112,9 @@ describe.each([1, 2])(
         '[(2, 4),(6, 8)]',
       ],
     ])('%s at a number parameter is broadcast', (_label, value, expected) => {
-      expect(late('(number) -> unknown', DBL, value, assignments)).toBe(
-        expected
-      );
+      expect(
+        late('(broadcastable<number>) -> unknown', DBL, value, assignments)
+      ).toBe(expected);
     });
 
     // The type of a symbol with no declared type does not decide the check,
@@ -161,7 +161,7 @@ describe('a scalar slot beside a slot that maps', () => {
   test('beside a point parameter, with a list of points', () => {
     const ce = new ComputeEngine();
     ce.declare('f', {
-      signature: '(tuple<number, number>, integer) -> unknown',
+      signature: '(broadcastable<tuple<number, number>>, integer) -> unknown',
     });
     ce.assign(
       'f',

@@ -1,0 +1,382 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import type { Expression } from '../../src/compute-engine';
+
+/**
+ * Stage B of phase 2 of the parameter-binding model
+ * (`docs/plans/2026-11-28-binding-model-phase2-implementation.md`): a
+ * parameter receives its argument whole (P1), a declared type other than
+ * `broadcastable<T>` is strict (P2), and only `broadcastable<T>` maps. The
+ * rows of sections 2a, 2c, 2d and 3 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`, and the GitHub #665
+ * witnesses of `issues/CE-1962.md`.
+ */
+
+type Json = unknown;
+
+function engine(): ComputeEngine {
+  return new ComputeEngine();
+}
+
+const fn = (body: Json, ...params: Json[]): Json => [
+  'Function',
+  body,
+  ...params,
+];
+const typed = (name: string, type: string): Json => [
+  'Typed',
+  name,
+  `'${type}'`,
+];
+
+function define(ce: ComputeEngine, name: string, literal: Json): void {
+  ce.assign(name, ce.box(literal as never));
+}
+
+function value(ce: ComputeEngine, json: Json): Expression {
+  return ce.box(json as never).evaluate();
+}
+
+/** The error code of an `Error` value, or `undefined`. */
+function errorCode(x: Expression): string | undefined {
+  if (x.operator !== 'Error') return undefined;
+  const code = x.ops![0];
+  return code.operator === 'ErrorCode'
+    ? code.ops![0].string
+    : (code.string ?? undefined);
+}
+
+describe('SECTION 2a: THE DECISIONS THIS REVERSES', () => {
+  test('R1: an untyped parameter binds a matrix whole (matrix power)', () => {
+    const ce = engine();
+    define(ce, 'g', fn(['Power', 'A', 2], 'A'));
+    expect(
+      value(ce, ['g', ['List', ['List', 1, 2], ['List', 3, 4]]]).json
+    ).toEqual(['List', ['List', 7, 10], ['List', 15, 22]]);
+  });
+
+  test('R2: a list at a parameter declared integer is incompatible-type', () => {
+    const ce = engine();
+    define(ce, 'g', fn(5, typed('s', 'integer')));
+    expect(errorCode(value(ce, ['g', ['List', 5, 5]]))).toBe(
+      'incompatible-type'
+    );
+  });
+
+  test('R2: a tuple at a parameter declared real is incompatible-type', () => {
+    const ce = engine();
+    expect(
+      errorCode(value(ce, [fn(7, typed('u', 'real')), ['Tuple', 3, 4]]))
+    ).toBe('incompatible-type');
+  });
+
+  test('R5: a list of points at a tuple parameter is incompatible-type; broadcastable<tuple> maps', () => {
+    const ce = engine();
+    const points = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
+    const body = ['Add', ['At', 'v', 1], ['At', 'v', 2]];
+    define(ce, 'h2', fn(body, typed('v', 'tuple<number, number>')));
+    expect(errorCode(value(ce, ['h2', points]))).toBe('incompatible-type');
+    define(
+      ce,
+      'h3',
+      fn(body, typed('v', 'broadcastable<tuple<number, number>>'))
+    );
+    expect(value(ce, ['h3', points]).json).toEqual(['List', 3, 7]);
+  });
+
+  test('R9: a written untyped parameter binds whole; Range receives the list', () => {
+    const ce = engine();
+    define(
+      ce,
+      'g',
+      fn(['Block', ['Assign', 'n', ['Range', 1, 'n']], ['Sum', 'n']], 'n')
+    );
+    const result = value(ce, ['g', ['List', 3, 4]]);
+    expect(result.json).not.toEqual(['List', 6, 10]);
+    expect(errorCode(result)).toBe('incompatible-type');
+    expect(value(ce, ['g', 3]).json).toBe(6);
+  });
+
+  test('R10: the CE-1697 pairing is a recursion; n: broadcastable<integer> maps', () => {
+    const ce = engine();
+    const body = (self: string) => [
+      'Which',
+      ['Equal', 'n', 0],
+      0,
+      'True',
+      ['Add', ['Mean', 'L'], [self, 'L', ['Subtract', 'n', 1]]],
+    ];
+    define(ce, 'f', fn(body('f'), 'L', 'n'));
+    expect(() =>
+      value(ce, ['f', ['List', 1, 2, 6], ['List', 1, 2]])
+    ).toThrow(/Recursion limit/);
+    define(
+      ce,
+      'k',
+      fn(body('k'), 'L', typed('n', 'broadcastable<integer>'))
+    );
+    expect(value(ce, ['k', ['List', 1, 2, 6], ['List', 1, 2]]).json).toEqual([
+      'List',
+      3,
+      6,
+    ]);
+  });
+
+  test('R3 rule 4: a tuple at broadcastable<number> maps', () => {
+    const ce = engine();
+    define(ce, 'g', fn(['Add', 'x', 1], typed('x', 'broadcastable<number>')));
+    expect(value(ce, ['g', ['Tuple', 1, 2]]).json).toEqual(['Tuple', 2, 3]);
+  });
+});
+
+describe('SECTION 2c: WHEN THE P2 ERROR IS RAISED', () => {
+  test('at boxing, when the static type of the argument decides', () => {
+    const ce = engine();
+    define(ce, 'g', fn(5, typed('s', 'integer')));
+    const call = ce.box(['g', ['List', 5, 5]] as never);
+    expect(call.isValid).toBe(false);
+    expect(call.type.toString()).toBe('error');
+  });
+
+  test('at evaluation, when the argument is assigned later', () => {
+    const ce = engine();
+    define(ce, 'g', fn(5, typed('s', 'integer')));
+    const call = ce.box(['g', 'a'] as never);
+    ce.assign('a', ce.box(['List', 5, 5] as never));
+    expect(errorCode(call.evaluate())).toBe('incompatible-type');
+  });
+
+  test('a function declared first and assigned later is checked against the declared signature', () => {
+    const ce = engine();
+    ce.declare('g', '(integer) -> integer');
+    define(ce, 'g', fn(5, 's'));
+    expect(errorCode(value(ce, ['g', ['List', 5, 5]]))).toBe(
+      'incompatible-type'
+    );
+  });
+});
+
+describe('SECTION 2d: EDGE CASES', () => {
+  test('empty list at s: integer', () => {
+    const ce = engine();
+    define(ce, 'g', fn(5, typed('s', 'integer')));
+    expect(errorCode(value(ce, ['g', ['List']]))).toBe('incompatible-type');
+  });
+
+  test('empty list at broadcastable<integer>', () => {
+    const ce = engine();
+    define(ce, 'g', fn(5, typed('s', 'broadcastable<integer>')));
+    expect(value(ce, ['g', ['List']]).json).toEqual(['List']);
+  });
+
+  test('empty list at an untyped parameter: the body with [] in place', () => {
+    const ce = engine();
+    define(ce, 'g', fn(['Length', 's'], 's'));
+    expect(value(ce, ['g', ['List']]).json).toBe(0);
+  });
+
+  test('a set at broadcastable<number> is not mapped', () => {
+    const ce = engine();
+    define(ce, 'g', fn(['Add', 's', 1], typed('s', 'broadcastable<number>')));
+    expect(errorCode(value(ce, ['g', ['Set', 1, 2]]))).toBe(
+      'incompatible-type'
+    );
+  });
+
+  test('a string at broadcastable<string> binds whole', () => {
+    const ce = engine();
+    define(ce, 'h', fn(['Tuple', 's', 's'], typed('s', 'broadcastable<string>')));
+    expect(value(ce, ['h', "'abc'"]).json).toEqual(['Tuple', "'abc'", "'abc'"]);
+  });
+
+  test('(a: broadcastable<number>, b: number), lists at both: incompatible-type for b', () => {
+    const ce = engine();
+    define(
+      ce,
+      'g',
+      fn(
+        ['Add', 'a', 'b'],
+        typed('a', 'broadcastable<number>'),
+        typed('b', 'number')
+      )
+    );
+    expect(
+      errorCode(value(ce, ['g', ['List', 1, 2], ['List', 3, 4]]))
+    ).toBe('incompatible-type');
+    expect(value(ce, ['g', ['List', 1, 2], 10]).json).toEqual([
+      'List',
+      11,
+      12,
+    ]);
+  });
+
+  test('two broadcastable<number> lists of lengths 3 and 2', () => {
+    const ce = engine();
+    define(
+      ce,
+      'g',
+      fn(
+        ['Add', 'a', 'b'],
+        typed('a', 'broadcastable<number>'),
+        typed('b', 'broadcastable<number>')
+      )
+    );
+    expect(
+      errorCode(value(ce, ['g', ['List', 1, 2, 3], ['List', 3, 4]]))
+    ).toBe('incompatible-dimensions');
+  });
+
+  test('a variadic broadcastable<number>+: each argument is a mapped position', () => {
+    const ce = engine();
+    ce.declare('vv', {
+      signature: '(broadcastable<number>+) -> number',
+      evaluate: (ops) =>
+        ce.number(ops.reduce((acc, x) => acc + (x.re ?? NaN), 0)),
+    });
+    expect(value(ce, ['vv', ['List', 1, 2], ['List', 10, 20]]).json).toEqual(
+      ['List', 11, 22]
+    );
+  });
+
+  test('an optional broadcastable<number>? left out: the call is not mapped', () => {
+    const ce = engine();
+    define(
+      ce,
+      'g',
+      fn(
+        ['Add', 'a', 'b'],
+        typed('a', 'number'),
+        ['Optional', typed('b', 'broadcastable<number>'), 1]
+      )
+    );
+    expect(value(ce, ['g', 3]).json).toBe(4);
+  });
+
+  test('a lazy collection at broadcastable<number> is a lazy map', () => {
+    const ce = engine();
+    define(ce, 'g', fn(['Add', 'x', 1], typed('x', 'broadcastable<number>')));
+    const r = value(ce, ['g', ['Range', 1, 100000000]]);
+    expect(r.isLazyCollection).toBe(true);
+    expect(r.count).toBe(100000000);
+    expect(r.at(3)?.json).toBe(4);
+  });
+
+  test('broadcastable<number | list<number>>: one rank', () => {
+    const ce = engine();
+    define(
+      ce,
+      'g',
+      fn(['Length', 's'], typed('s', 'broadcastable<number | list<number>>'))
+    );
+    expect(
+      value(ce, ['g', ['List', ['List', 1, 2], ['List', 3, 4, 5]]]).json
+    ).toEqual(['List', 2, 3]);
+  });
+
+  test('number | list<number> (no broadcastable): a list binds whole, a matrix is incompatible-type', () => {
+    const ce = engine();
+    define(ce, 'g', fn(['Add', 's', 1], typed('s', 'number | list<number>')));
+    expect(value(ce, ['g', ['List', 1, 2]]).json).toEqual(['List', 2, 3]);
+    expect(
+      errorCode(value(ce, ['g', ['List', ['List', 1, 2], ['List', 3, 4]]]))
+    ).toBe('incompatible-type');
+  });
+
+  test('an overload set with a broadcastable clause binds whole', () => {
+    const ce = engine();
+    value(ce, [
+      'DefineFunction',
+      'm',
+      fn(['Tuple', 'x', 'x'], typed('x', 'broadcastable<value>')),
+    ]);
+    value(ce, ['DefineFunction', 'm', fn('s', typed('s', 'string'))]);
+    expect(value(ce, ['m', ['List', 1, 2]]).json).toEqual([
+      'Tuple',
+      ['List', 1, 2],
+      ['List', 1, 2],
+    ]);
+  });
+});
+
+describe('SECTION 3: WHAT CHANGES IN VALUES', () => {
+  test('g(s) := 5 on [1, 2] is 5', () => {
+    const ce = engine();
+    define(ce, 'g', fn(5, 's'));
+    expect(value(ce, ['g', ['List', 1, 2]]).json).toBe(5);
+  });
+
+  test('#665: Apply(Function(s, s, r), [1, 2, 3], []) is [1, 2, 3]', () => {
+    const ce = engine();
+    expect(
+      value(ce, ['Apply', fn('s', 's', 'r'), ['List', 1, 2, 3], ['List']]).json
+    ).toEqual(['List', 1, 2, 3]);
+  });
+
+  test('#665: the self-application accumulator gives [3, [2, [1, []]]]', () => {
+    const ce = engine();
+    define(
+      ce,
+      'f',
+      fn(
+        [
+          'If',
+          ['Equal', ['Length', 'L'], 0],
+          'a',
+          ['g', 'g', ['Rest', 'L'], ['List', ['First', 'L'], 'a']],
+        ],
+        'g',
+        'L',
+        'a'
+      )
+    );
+    expect(value(ce, ['f', 'f', ['List', 1, 2, 3], ['List']]).json).toEqual([
+      'List',
+      3,
+      ['List', 2, ['List', 1, ['List']]],
+    ]);
+  });
+
+  test('a body of operators that map still maps: If, Sin, Length', () => {
+    const ce = engine();
+    define(ce, 'p', fn(['If', ['Greater', 'x', 0], 1, 0], 'x'));
+    expect(value(ce, ['p', ['List', 1, -1]]).json).toEqual(['List', 1, 0]);
+    define(ce, 'q', fn(['Length', 'u'], 'u'));
+    expect(value(ce, ['q', ['List', 3, 4]]).json).toBe(2);
+  });
+});
+
+describe('THE LAZY MAP OF AN UNTYPED BODY', () => {
+  // `f := x ↦ x^2 + 1` over `Range(1, 1e8)` computes no element eagerly. The
+  // value is `Add(Map(…), 1)`, which counts and reads its elements; a lazy
+  // `Map` of the whole body would need the body typed at each call.
+  const literal = fn(['Add', ['Power', 'x', 2], 1], 'x');
+  const range = ['Range', 1, 100000000];
+  const check = (call: Expression) => {
+    const r = call.evaluate();
+    expect(r.count).toBe(100000000);
+    expect(r.at(3)?.json).toBe(10);
+    expect(r.type.matches(call.type)).toBe(true);
+  };
+  test('named', () => {
+    const ce = engine();
+    define(ce, 'f', literal);
+    check(ce.box(['f', range] as never));
+  });
+  test('Apply', () => {
+    const ce = engine();
+    check(ce.box(['Apply', literal, range] as never));
+  });
+  test('DefineFunction', () => {
+    const ce = engine();
+    value(ce, ['DefineFunction', 'f', literal]);
+    check(ce.box(['f', range] as never));
+  });
+  test('declared broadcastable<number>: a lazy Map', () => {
+    const ce = engine();
+    ce.declare('f', '(broadcastable<number>) -> number');
+    define(ce, 'f', literal);
+    const r = value(ce, ['f', range]);
+    expect(r.isLazyCollection).toBe(true);
+    expect(r.count).toBe(100000000);
+    expect(r.at(3)?.json).toBe(10);
+  });
+});

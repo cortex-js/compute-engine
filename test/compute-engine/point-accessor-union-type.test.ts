@@ -286,7 +286,7 @@ describe('a broadcastable point is read as a point or a list of points', () => {
     // `R | list<R>` (ROADMAP CE-407), which a matrix of points does not fit.
     const ce = new ComputeEngine();
     ce.declare('P', POINT);
-    ce.declare('g', '(tuple<real, real>) -> real');
+    ce.declare('g', '(broadcastable<tuple<real, real>>) -> real');
     expect(ce.box(['g', 'P']).type.toString()).toBe('broadcastable<real>');
   });
 

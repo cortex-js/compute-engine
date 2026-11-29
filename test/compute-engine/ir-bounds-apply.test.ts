@@ -78,7 +78,7 @@ ce.assign(
   ] as never)
 );
 // A function of two scalars, called with a list (neyret/rwhqbsp4wq).
-ce.declare('P', '(real, real) -> real');
+ce.declare('P', '(real, broadcastable<real>) -> real');
 ce.assign('P', ce.box(['Function', ['Add', 'p', 'q'], 'p', 'q'] as never));
 
 const IR = { profile: 'ir', fallback: false } as const;
@@ -304,17 +304,18 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
     ).toBe(3);
   });
 
-  test('the interpreter maps Apply of a literal over a list', () => {
+  test('the interpreter binds a list whole in Apply of a literal', () => {
+    // `Max` of the list and the scalar.
     const L = [1, 4, 9];
     expect(
       interpreted(['Apply', fn(['Max', 'z', 5], 'z'), 'L'], { L })
-    ).toEqual([5, 5, 9]);
+    ).toEqual(9);
     expect(
       interpreted(['Apply', fn(['Max', 'p', 'q'], 'p', 'q'), 'L', 'x'], {
         L,
         x: 2,
       })
-    ).toEqual([2, 4, 9]);
+    ).toEqual(9);
   });
 
   test('the interpreter has a value for an infinite bound', () => {
@@ -395,7 +396,6 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
     ['Apply of a wrong number of arguments', ['Apply', fn(['Subtract', 'p', 'q'], 'p', 'q'), 'x'], /Apply of a value that is not a function literal/],
     ['a complex bound', ['Sum', 'k', ['Limits', 'k', 1, 'Z']], /a bound that is not a real number/],
     ['a complex Range', ['Range', 'Z', 5], /a Range of an operand that is not a real number/],
-    ['Apply of a tuple', ['Apply', fn(['Add', 'z', 1], 'z'), ['Tuple', 'x', 'y']], /may map the function over it/],
     ['an infinite upper bound', ['Sum', ['Divide', ['Power', 'x', 'k'], ['Factorial', 'k']], ['Limits', 'k', 0, 'PositiveInfinity']], /a bound that is a constant infinity or NaN/],
     ['an infinite bound of a series', ['Sum', ['Divide', 1, ['Power', 'k', 2]], ['Limits', 'k', 1, 'PositiveInfinity']], /a bound that is a constant infinity or NaN/],
     ['an infinite bound of a Product', ['Product', ['Subtract', 1, ['Power', 'x', 'k']], ['Limits', 'k', 1, 'PositiveInfinity']], /a bound that is a constant infinity or NaN/],
@@ -413,9 +413,15 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
     }
   });
 
-  test('Apply of a literal of two parameters to a list and a scalar maps over the list', () => {
-    // It declined before batch G32 ("the interpreter may map the function
-    // over it"): the interpreter maps, each element with the scalar.
+  test('Apply of a tuple declines: the tuple binds whole, and the body is an error', () => {
+    const json = ['Apply', fn(['Add', 'z', 1], 'z'), ['Tuple', 'x', 'y']];
+    for (const run of [js, glsl])
+      expect(failure(() => run(json))?.code).toBe('static-type-error');
+  });
+
+  test('Apply of a literal of two parameters to a list and a scalar', () => {
+    // The interpreter binds the list whole: `Max` of the list and the
+    // scalar.
     check(
       ['Apply', fn(['Max', 'p', 'q'], 'p', 'q'), 'L', 'x'],
       [
@@ -425,7 +431,7 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
     );
   });
 
-  test('a list argument for a scalar parameter is the function mapped over the list (neyret/rwhqbsp4wq)', () => {
+  test('a list argument for a broadcastable parameter is the function mapped over the list (neyret/rwhqbsp4wq)', () => {
     // prettier-ignore
     const json = ['Multiply', ['P', ['Multiply', 0.1, 'x'], ['Multiply', 6000, ['Range', 0, 1, 0.1]]], ['Power', 10, -12]];
     check(json, [{ x: 0.5 }, { x: -3 }]);

@@ -524,6 +524,8 @@ describe('A point parameter called with a list of points maps over the points', 
   // the list of its values at each point, on the interpreter and on the
   // compiled JavaScript target. `k := P ↦ |P − (4, 0)|` at `(x, y)` with
   // `x = [1, 2]`, `y = 3` is `[|(1, 3) − (4, 0)|, |(2, 3) − (4, 0)|]`.
+  // Only a parameter declared `broadcastable<tuple<…>>` maps; a bare tuple
+  // parameter is strict, and a list there is an error.
   const expected = [Math.hypot(3, 3), Math.hypot(2, 3)];
   const DECLARATIONS: [string, string][] = [
     ['tuple<broadcastable<number>, broadcastable<number>>', 'number'],
@@ -557,7 +559,12 @@ describe('A point parameter called with a list of points maps over the points', 
   for (const [param, result] of DECLARATIONS)
     for (const [route, build] of ROUTES) {
       test(`${param}: ${route} on the interpreter`, () => {
-        const ce = pointEngine(param, result, true);
+        if (param.startsWith('tuple<broadcastable')) {
+          // A list of points is not a tuple.
+          expect(build(pointEngine(param, result, true)).isValid).toBe(false);
+          return;
+        }
+        const ce = pointEngine(`broadcastable<${param}>`, result, true);
         const call = build(ce);
         expect(call.isValid).toBe(true);
         expect(call.type.toString()).toBe(`list<${result}>`);
@@ -568,7 +575,7 @@ describe('A point parameter called with a list of points maps over the points', 
     }
 
   test('a symbol holding a list of points maps too', () => {
-    const ce = pointEngine('tuple<real, real>', 'real', true);
+    const ce = pointEngine('broadcastable<tuple<real, real>>', 'real', true);
     ce.declare('Q', 'list<tuple<real, real>>');
     ce.assign('Q', ce.box(['List', ['Tuple', 1, 3], ['Tuple', 2, 3]]));
     expect(ce.box(['k', 'Q']).evaluate().toString()).toBe(
@@ -577,7 +584,7 @@ describe('A point parameter called with a list of points maps over the points', 
   });
 
   test('evaluateAsync maps over the points', async () => {
-    const ce = pointEngine('tuple<real, real>', 'real', true);
+    const ce = pointEngine('broadcastable<tuple<real, real>>', 'real', true);
     const r = await ce
       .parse('k\\left(\\left(x,y\\right)\\right)')
       .evaluateAsync();
@@ -655,41 +662,22 @@ describe('A point parameter called with a list of points maps over the points', 
     }
   });
 
-  test('the interval-js target maps over the points', () => {
-    // A call of a point function over a list of points maps (CE-1477):
-    // each interval holds the interpreter's value at its point.
-    const ce = pointEngine('tuple<real, real>', 'real', false);
+  test('the interval-js target declines over the points', () => {
+    // At a bare tuple parameter the call is an error; at a
+    // `broadcastable<tuple<…>>` parameter the compiled call declines.
+    expect(() =>
+      compile(
+        pointEngine('tuple<real, real>', 'real', false).parse(
+          'k\\left(\\left(x,y\\right)\\right)'
+        ),
+        { to: 'interval-js', fallback: false } as any
+      )
+    ).toThrow(/of the static type error/);
+    const ce = pointEngine('broadcastable<tuple<real, real>>', 'real', false);
     const call = ce.parse('k\\left(\\left(x,y\\right)\\right)');
-    const result = compile(call, {
-      to: 'interval-js',
-      fallback: false,
-    } as any) as any;
-    expect(result.success).toBe(true);
-    for (const [x, y] of [
-      [[1, 2], 3],
-      [[-1.5, 4, 0], -2],
-    ] as [number[], number][]) {
-      const want = x.map((xi) => Math.hypot(xi - 4, y));
-      const got = result.run({ x, y }) as {
-        kind: string;
-        value: { lo: number; hi: number };
-      }[];
-      expect(got.length).toBe(want.length);
-      got.forEach((r, i) => {
-        expect(r.kind).toBe('interval');
-        expect(r.value.lo).toBeLessThanOrEqual(want[i]);
-        expect(r.value.hi).toBeGreaterThanOrEqual(want[i]);
-        expect(r.value.hi - r.value.lo).toBeLessThan(1e-9);
-      });
-      // The interpreter's value at the same inputs.
-      const v = pointEngine('tuple<real, real>', 'real', false);
-      v.assign('x', v.box(['List', ...x]));
-      v.assign('y', y);
-      close(
-        plain(v.parse('k\\left(\\left(x,y\\right)\\right)').N()),
-        want
-      );
-    }
+    expect(() =>
+      compile(call, { to: 'interval-js', fallback: false } as any)
+    ).toThrow(/a list argument of k/);
   });
 
   test.each([['glsl']])(
@@ -854,11 +842,11 @@ describe('Sqrt and Root over a MathJSON Tuple with a list coordinate fail closed
 });
 
 describe('Absences in a list of points', () => {
-  /** `k` declared `(tuple<real, real>) -> real` and assigned
+  /** `k` declared `(broadcastable<tuple<real, real>>) -> real` and assigned
    * `P ↦ |P − (4, 0)|`; `A`, `B` declared lists, `t` a real. */
   function absenceEngine(valued: boolean): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('k', { signature: '(tuple<real, real>) -> real' });
+    ce.declare('k', { signature: '(broadcastable<tuple<real, real>>) -> real' });
     ce.assign('k', ce.parse('P\\mapsto\\left|P-\\left(4,0\\right)\\right|'));
     ce.declare('A', 'list<real>');
     ce.declare('B', 'list<real>');
@@ -880,7 +868,7 @@ describe('Absences in a list of points', () => {
     const latex = 'k\\left(\\left[\\left(3,4\\right)\\{0<t\\}\\right]\\right)';
     const ce = absenceEngine(true);
     const call = ce.parse(latex);
-    expect(call.type.toString()).toBe('list<real>');
+    expect(call.type.toString()).toBe('vector<real^1>');
     ce.assign('t', -1);
     const v = call.evaluate();
     expect(v.json).toEqual(['List', 'NaN']);

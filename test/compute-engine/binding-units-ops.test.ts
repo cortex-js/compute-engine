@@ -560,7 +560,7 @@ describe('BINDING UNITS: PROGRAMS', () => {
     );
     expect((r.value as Expression).toString()).toBe('2');
     expect(ce.symbol('r').type.toString()).toBe(
-      '(xs: collection<number> | value, n: unknown) -> number'
+      '(xs: collection<number> | value, n: unknown) -> any'
     );
   });
 });

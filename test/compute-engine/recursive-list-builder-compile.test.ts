@@ -9,8 +9,8 @@
  *
  * A copy of an UNTYPED parameter into a local is not a use of the
  * parameter (user decision 2026-11-14): `let out = acc` followed by a use of
- * `out` as a list gives `acc` no type, and a call with a list is applied to
- * each element.
+ * `out` as a list gives `acc` no type, and a call with a list binds it
+ * whole.
  */
 import { ComputeEngine } from '../../src/compute-engine';
 import { parseEpsil, resolveLibraryNames } from '../../src/epsil';
@@ -41,7 +41,7 @@ describe('a local copied from an untyped parameter (Tycho row 339)', () => {
       'function f(acc) { let out = acc; out = [...out, 1]; out }\nf([0])'
     );
     expect(signatureOf(expr, 'f')).toBe('(acc: unknown) -> unknown');
-    expect(expr.evaluate().toString()).toBe('[[0,1]]');
+    expect(expr.evaluate().toString()).toBe('[0,1]');
     const { expr: annotated } = box(
       'function f(acc: list) { let out = acc; out = [...out, 1]; out }\nf([0])'
     );
@@ -87,7 +87,7 @@ describe('a local copied from an untyped parameter (Tycho row 339)', () => {
       'function r(xs, n) { if n <= 0 { mean(xs) } else { r(xs, n - 1) } }\nr([1, 2, 3], 2)'
     );
     expect(signatureOf(expr, 'r')).toBe(
-      '(xs: collection<number> | value, n: unknown) -> number'
+      '(xs: collection<number> | value, n: unknown) -> any'
     );
     expect(expr.evaluate().toString()).toBe('2');
   });

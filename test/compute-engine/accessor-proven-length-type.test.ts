@@ -437,14 +437,20 @@ describe('an element read over a base that declares any elements', () => {
 
   // A function of a read keeps `any`: the read may be a point or a list, and
   // `any` is the declared element.
-  test.each([
-    [['Sqrt', ['At', 'P', 'i']]],
-    [['Sin', ['At', 'P', 'i']]],
-    [['h', ['At', 'P', 'i']]],
-  ])('P: list<any>, %j is any', (json) => {
+  test.each([[['Sqrt', ['At', 'P', 'i']]], [['Sin', ['At', 'P', 'i']]]])(
+    'P: list<any>, %j is any',
+    (json) => {
+      const ce = declared('list<any>');
+      expect(typeOf(ce, json)).toBe('any');
+    }
+  );
+
+  // A declared `number` parameter is strict: the call is a `number`, or an
+  // `incompatible-type` error when the read is a list or a point.
+  test('P: list<any>, h(P[i]) with h: (number) -> number is number', () => {
     const ce = declared('list<any>');
     ce.declare('h', '(number) -> number');
-    expect(typeOf(ce, json)).toBe('any');
+    expect(typeOf(ce, ['h', ['At', 'P', 'i']])).toBe('number');
   });
 
   test.each([

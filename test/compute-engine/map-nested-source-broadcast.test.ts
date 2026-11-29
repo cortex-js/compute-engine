@@ -3,8 +3,8 @@
  * same way a direct application of that callback does (user ruling of
  * 2026-09-22).
  *
- * With `f` declared `(number) -> number`, the direct call `f([1, 2])` answers
- * `[2, 4]`: a callback whose parameters are all scalar is applied element-wise
+ * With `f` declared `(broadcastable<number>) -> number`, the direct call
+ * `f([1, 2])` answers `[2, 4]`: the callback is applied element-wise
  * to a collection argument. A callback POSITION is an application too, so
  * `Map(f, [[1, 2], [3, 4]])` applies `f` to each row, which broadcasts, and
  * answers `[[2, 4], [6, 8]]`. Until this ruling the element check at
@@ -25,10 +25,10 @@ import { compile } from '../../src/compute-engine/compilation/compile-expression
 const NESTED = ['List', ['List', 1, 2], ['List', 3, 4]];
 const DOUBLE = ['Function', ['Multiply', 2, 'x'], 'x'];
 
-/** An engine holding `f: (number) -> number`, assigned `x ↦ 2x`. */
+/** An engine holding `f: (broadcastable<number>) -> number`, assigned `x ↦ 2x`. */
 function engineWithScalarF(): ComputeEngine {
   const ce = new ComputeEngine();
-  ce.declare('f', '(number) -> number');
+  ce.declare('f', '(broadcastable<number>) -> number');
   ce.assign('f', ce.box(DOUBLE));
   return ce;
 }
@@ -96,7 +96,7 @@ describe('a declared-scalar callback broadcasts over a nested source', () => {
 
   test('the zip form broadcasts each pair of rows', () => {
     const ce = new ComputeEngine();
-    ce.declare('g', '(number, number) -> number');
+    ce.declare('g', '(broadcastable<number>, broadcastable<number>) -> number');
     ce.assign('g', ce.box(['Function', ['Add', 'x', 'y'], 'x', 'y']));
     expect(
       ce.box(['Map', 'g', NESTED, NESTED]).evaluate().toString()
@@ -105,9 +105,9 @@ describe('a declared-scalar callback broadcasts over a nested source', () => {
 });
 
 describe('an untyped lambda callback is unchanged', () => {
-  // An untyped parameter is `broadcastable<T>` by contract, so this spelling
-  // already broadcast before the ruling. It is pinned because it is the
-  // behavior the declared-scalar spelling is now made to match.
+  // An untyped parameter binds each row whole, and `Multiply` maps over the
+  // row. It is pinned because it is the behavior the declared spelling is
+  // made to match.
   test('the lambda map answers the per-row broadcast', () => {
     const ce = new ComputeEngine();
     expect(ce.box(['Map', DOUBLE, NESTED]).evaluate().toString()).toBe(

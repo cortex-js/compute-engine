@@ -35,7 +35,8 @@ const EXPECTED_LIST = [EXPECTED['-1'], EXPECTED['0'], EXPECTED['1']];
 
 function engineWithE(): ComputeEngine {
   const ce = new ComputeEngine();
-  ce.declare('E', { type: '(number) -> number' } as any);
+  // A `broadcastable<number>` parameter maps `E` over a list argument.
+  ce.declare('E', { type: '(broadcastable<number>) -> number' } as any);
   ce.assign('E', ce.parse(BODY));
   return ce;
 }

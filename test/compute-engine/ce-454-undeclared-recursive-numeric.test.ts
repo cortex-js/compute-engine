@@ -45,7 +45,7 @@ describe('AN UNDECLARED RECURSIVE NUMERIC FUNCTION (CE-454)', () => {
     expect(scalar.type.toString()).toBe('number');
     expect(scalar.evaluate().toString()).toBe('120');
     const list = ce.box(['fact', ['List', 3, 4]]);
-    expect(list.type.toString()).toBe('vector<2>');
+    expect(list.type.toString()).toBe('vector<integer^2>');
     expect(list.evaluate().toString()).toBe('[6,24]');
   });
 });

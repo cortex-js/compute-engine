@@ -10,7 +10,10 @@
  *    outside the type of the input, and the result is not specified. An
  *    argument declared as a list gives a static map of the scalar function,
  *    `_SYS.mapFn(_fn_f, [1], _.y)`, which agrees with the interpreter's
- *    broadcast (`doc/08-guide-types.md` §Broadcasting). The rule is in
+ *    broadcast (`doc/08-guide-types.md` §Broadcasting). Only a parameter
+ *    declared `broadcastable<T>` maps a list (parameter-binding model, P3);
+ *    a list at a parameter declared `number` is an `incompatible-type`
+ *    error (P2). The rule is in
  *    `docs/plans/2026-10-31-static-shape-compilation.md` (R3 and R5).
  *
  * 2. A function LITERAL with a complex-declared parameter, spliced in VALUE
@@ -48,6 +51,10 @@ function build(ce: ComputeEngine, expr: any) {
   return compile(ce.box(expr), { constantFold: false });
 }
 
+/** `g(a, b)` whose two parameters map over a list. */
+const BCAST_G =
+  '(a: broadcastable<number>, b: broadcastable<number>) -> number';
+
 describe('the call form at a user-function call site follows the static type', () => {
   test('an argument with a scalar static type is a direct call; a declared list maps', () => {
     const ce = incDoubler('(x: number) -> number');
@@ -58,8 +65,9 @@ describe('the call form at a user-function call site follows the static type', (
     expect(r?.run?.({ y: 21 })).toBe(43);
     expect(ce.box(['f', 21] as any).evaluate().re).toBe(43);
     // A list is given only to an input that is declared as a list. The call
-    // then maps the scalar function over the list, as the interpreter does.
-    const ce2 = incDoubler('(x: number) -> number');
+    // then maps a function whose parameter is `broadcastable<number>` over
+    // the list, as the interpreter does.
+    const ce2 = incDoubler('(x: broadcastable<number>) -> number');
     ce2.declare('y', 'list<number>');
     const r2 = build(ce2, ['f', 'y']);
     expect(r2?.run?.({ y: [1, 2, 3] })).toEqual([3, 5, 7]);
@@ -89,7 +97,7 @@ describe('the call form at a user-function call site follows the static type', (
   test('each argument of a MULTI-ARGUMENT call has its own map rank', () => {
     const declared = (u: string, v: string) => {
       const ce = fresh();
-      ce.declare('g', '(a: number, b: number) -> number');
+      ce.declare('g', BCAST_G);
       ce.assign('g', ce.box(['Function', ['Add', 'a', 'b'], 'a', 'b'] as any));
       ce.declare('u', u);
       ce.declare('v', v);
@@ -108,7 +116,7 @@ describe('the call form at a user-function call site follows the static type', (
       11, 22, 33,
     ]);
     const ce = fresh();
-    ce.declare('g', '(a: number, b: number) -> number');
+    ce.declare('g', BCAST_G);
     ce.assign('g', ce.box(['Function', ['Add', 'a', 'b'], 'a', 'b'] as any));
     expect(
       ce
@@ -132,7 +140,7 @@ describe('the call form at a user-function call site follows the static type', (
 
   test('a MIXED call reuses the literal at rank 0', () => {
     const ce = fresh();
-    ce.declare('g', '(a: number, b: number) -> number');
+    ce.declare('g', BCAST_G);
     ce.assign('g', ce.box(['Function', ['Add', 'a', 'b'], 'a', 'b'] as any));
     ce.declare('u', 'list<number>');
     const r = build(ce, ['g', 'u', 10]);
@@ -140,7 +148,7 @@ describe('the call form at a user-function call site follows the static type', (
   });
 
   test('the mapped argument expression is evaluated exactly ONCE', () => {
-    const ce = incDoubler('(x: number) -> number');
+    const ce = incDoubler('(x: broadcastable<number>) -> number');
     ce.declare('y', 'list<number>');
     const r = build(ce, ['f', ['Add', 'y', 1]]);
     // The argument is computed once and passed to the map, so the
@@ -162,7 +170,7 @@ describe('the call form at a user-function call site follows the static type', (
     expect(r?.run?.({ y: 3 })).toBe(6);
     expect(r?.run?.({ y: { re: 3, im: 4 } })).toEqual({ re: 6, im: 8 });
     const ce2 = fresh();
-    ce2.declare('Q', '(x: complex) -> complex');
+    ce2.declare('Q', '(x: broadcastable<complex>) -> complex');
     ce2.assign('Q', ce2.box(['Function', ['Multiply', 2, 'x'], 'x'] as any));
     ce2.declare('y', 'list<number>');
     const r2 = build(ce2, ['Q', 'y']);
@@ -185,7 +193,7 @@ describe('the call form at a user-function call site follows the static type', (
     const r = build(ce, ['gd', 'y']);
     expect(r?.run?.({ y: 21 })).toBe(42);
     const ce2 = fresh();
-    ce2.declare('gd', '(x: T) -> T where T: number');
+    ce2.declare('gd', '(x: broadcastable<T>) -> T where T: number');
     ce2.assign('gd', ce2.box(['Function', ['Multiply', 2, 'x'], 'x'] as any));
     ce2.declare('y', 'list<number>');
     const r2 = build(ce2, ['gd', 'y']);
@@ -326,19 +334,21 @@ describe('a complex-declared function LITERAL spliced in value position', () => 
         .toString()
     ).toBe('[2,4,6]');
 
-    // `complex` is a DECLARED scalar parameter, and the interpreter maps such
-    // a callback over an element that is a list (`Map(Q, [[1, 2], [3, 4]])`
-    // maps `Q` over each row). Over a source of rows the reference is a
-    // static map of the coercing shim, so each entry of a row reaches the
-    // body coerced.
+    // A parameter declared `broadcastable<complex>` maps a callback over an
+    // element that is a list (`Map(Q, [[1, 2], [3, 4]])` maps `Q` over each
+    // row). Over a source of rows the reference is a static map of the
+    // coercing shim, so each entry of a row reaches the body coerced.
+    const ce2 = fresh();
+    ce2.declare('Q', '(x: broadcastable<complex>) -> complex');
+    ce2.assign('Q', ce2.box(['Function', ['Multiply', 2, 'x'], 'x'] as any));
     const rows = ['Map', 'Q', ['List', ['List', 1, 2], ['List', 3, 4]]];
-    const m = compile(ce.box(rows as any), { constantFold: false });
+    const m = compile(ce2.box(rows as any), { constantFold: false });
     expect(m?.run?.({})).toEqual([
       [2, 4],
       [6, 8],
     ]);
     expect(
-      ce
+      ce2
         .box(rows as any)
         .evaluate()
         .toString()

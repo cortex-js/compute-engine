@@ -128,27 +128,29 @@ describe('APPLY AWAITS ITS APPLICATION', () => {
     expect(
       await asyncValue([
         'Apply',
-        ['Function', ['AsyncOnly', 'y'], 'y'],
+        ['Function', ['AsyncOnly', 'y'], ['Typed', 'y', "'broadcastable<real>'"]],
         ['List', 1, 2],
       ])
     ).toBe('[6,7]');
   });
 
-  test('a map over a tuple argument at a scalar parameter awaits each cell', async () => {
+  test('a tuple argument at a scalar parameter is an error', async () => {
     expect(
       await asyncValue([
         'Apply',
         ['Function', ['AsyncOnly', 'u'], ['Typed', 'u', 'real']],
         ['Tuple', 1, 2],
       ])
-    ).toBe('(6, 7)');
+    ).toBe(
+      'Error(ErrorCode("incompatible-type", "real", "tuple<integer, integer>"), (1, 2))'
+    );
   });
 
   test('a cell that the literal refuses is an error in its cell', async () => {
     const ce = engine();
     const expr = ce.box([
       'Apply',
-      ['Function', ['AsyncOnly', 'u'], ['Typed', 'u', 'real']],
+      ['Function', ['AsyncOnly', 'u'], ['Typed', 'u', "'broadcastable<real>'"]],
       ['List', 1, { str: 'a' }],
     ]);
     const result = await expr.evaluateAsync();
@@ -177,7 +179,11 @@ describe('APPLY: THE CELLS OF A MAP ARE EVALUATED ROW BY ROW', () => {
       } as never);
       const expr = ce.box([
         'Apply',
-        ['Function', ['Trace', 'y', { str: 'cell' }], 'y'],
+        [
+          'Function',
+          ['Trace', 'y', { str: 'cell' }],
+          ['Typed', 'y', "'broadcastable<number>'"],
+        ],
         [
           'Map',
           ['Function', ['Trace', 'k', { str: 'element' }], 'k'],

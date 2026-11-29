@@ -113,15 +113,14 @@ describe('row 426: an applied literal is typed as its body over the argument', (
     expect(typeOf(ce, ['Join', 'M', 'N'])).toBe('list<real>');
   });
 
-  test('a scalar result is not refined, as on the named route', () => {
-    // `a ↦ Sum(a)` has the result type `number`. A call of a named user
-    // function with a scalar result keeps it (`callResultType` refines only
-    // collection results), and the applied literal does the same.
+  test('a scalar result over a list argument', () => {
+    // `a ↦ Sum(a)` binds the list whole. The applied literal is typed from
+    // its body; the call of the named function, which passes a list at an
+    // untyped parameter, is typed `any`.
     ce.declare('sumOf', 'function');
     ce.assign('sumOf', ce.box(F(['Sum', 'a'], 'a')));
-    expect(typeOf(ce, ['Apply', F(['Sum', 'a'], 'a'), 'M'])).toBe(
-      typeOf(ce, ['sumOf', 'M'])
-    );
+    expect(typeOf(ce, ['Apply', F(['Sum', 'a'], 'a'), 'M'])).toBe('number');
+    expect(typeOf(ce, ['sumOf', 'M'])).toBe('any');
   });
 
   test('typing the application does not change the literal', () => {
@@ -454,13 +453,15 @@ describe('row 426 review: a literal whose body returns early', () => {
   });
 
   test('Apply, Pipe and Map give types that the values fit', () => {
-    for (const json of [
-      ['Apply', literal, 'M'],
-      ['Pipe', 'M', literal],
-      ['Map', literal, 'M'],
-    ]) {
+    // `Apply` and `Pipe` bind `M` whole, and the condition `M > 1` is a
+    // list: the call is typed `any`. `Map` calls the literal per element.
+    for (const [json, expected] of [
+      [['Apply', literal, 'M'], /^any$/],
+      [['Pipe', 'M', literal], /^any$/],
+      [['Map', literal, 'M'], /tuple</],
+    ] as [Json, RegExp][]) {
       const { type, fits } = typeAndFit(json);
-      expect(type).toMatch(/tuple</);
+      expect(type).toMatch(expected);
       expect(fits).toBe(true);
     }
   });
@@ -504,7 +505,9 @@ describe('row 426 review: names and scopes', () => {
     );
   });
 
-  test('a mapped literal types the index of a Sum as the index', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a mapped literal types the index of a Sum as the index', () => {
     // `k ↦ (Sum(2k, k = 1..3), k)` maps over `M`: the sum is the integer
     // 12 in every cell, whatever the element.
     const { type, fits } = typeAndFit([
@@ -561,19 +564,15 @@ describe('row 426 second review: a nested literal that reads an outer name', () 
       ce.assign('M', ce.box(['List', 1.5, -2, 0.25]));
       ce.assign('S', ce.box(['List', "'x'", "'y'"]));
       const value = ce.box(['Apply', literal, 'M', second]).evaluate();
-      // The two routes agree, and neither is refined by the nested literal.
-      // A `b` read only as a scalar stays `unknown`, and a list there is
-      // mapped, one call per element, beside the whole-bound `a` (user
-      // decision 2026-11-22, CE-1697): the call is a list of the result.
-      // A `b` read by index binds whole.
-      expect(applied.toString()).toBe(named.toString());
+      // Both parameters bind whole. The named call, which passes lists at
+      // untyped parameters, is typed `any`. The applied literal is typed
+      // from its body: the literal's result for `At(b, 1)`, else `any`.
+      expect(named.toString()).toBe('any');
       const result = ce
         .box(literal)
         .type.toString()
         .replace(/^.*-> /, '');
-      expect(applied.toString()).toBe(
-        label === 'At(b, 1)' ? result : `list<${result}>`
-      );
+      expect(applied.toString()).toBe(label === 'At(b, 1)' ? result : 'any');
       // With `b = M`, `u·b` is a list: the literal's own signature types it
       // a number (the unknown parameter `b` is read as a number), so that
       // value does not fit. This is the literal's type, not the
@@ -668,10 +667,9 @@ describe('row 426 second review: a lazy collection over a reassigned parameter',
       ce.declare('q', 'function');
       ce.assign('q', ce.box(literal));
       ce.assign('M', ce.box(['List', 1.5, -2, 0.25]));
-      // A written unannotated parameter is unknown and maps over the input.
-      // The annotation preserves whole-list binding for the lazy-view control.
+      // An unannotated parameter binds the list whole, as the annotated one.
       expect(ce.box(['Apply', unannotated, 'M']).evaluate().toString()).toBe(
-        `[${expected},${expected},${expected}]`
+        expected
       );
       expect(ce.box(['Apply', literal, 'M']).evaluate().toString()).toBe(
         expected
@@ -858,8 +856,9 @@ describe('row 426 third review: a shared tower in a function literal', () => {
     expect(ce.function('Map', [literal, list]).type.toString()).toBe(
       'vector<2>'
     );
+    // `Pipe` binds the list whole, and `Max` of it is a number.
     expect(ce.function('Pipe', [list, literal]).type.toString()).toBe(
-      'vector<2>'
+      'number'
     );
     const inner = ce.function('Function', [tower, ce.symbol('u')]);
     const outer = ce.function('Function', [

@@ -273,7 +273,7 @@ describe('COMPILED PARAMETER DEFAULTS: DECLARED DEFAULTS AND OTHER ROUTES', () =
     const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
-      'function hu(x, k = 2) { k }\nfunction hr(x, k: real = 2) { k + x }'
+      'function hu(x, k = 2) { k }\nfunction hr(x, k: broadcastable<real> = 2) { k + x }'
     );
     expect(r.diagnostics).toEqual([]);
     ce.declare('L', 'list<real>');
@@ -329,7 +329,7 @@ describe('COMPILED PARAMETER DEFAULTS: DECLARED DEFAULTS AND OTHER ROUTES', () =
 
   test('a supplied absent cell of a broadcast is passed through', () => {
     const ce = new ComputeEngine();
-    ce.declare('g', '(real = 2) -> real');
+    ce.declare('g', '(broadcastable<real> = 2) -> real');
     ce.assign('g', ce.box(['Function', ['Coalesce', 'k', 0], 'k']));
     expect(ce.box(['g']).evaluate().toString()).toBe('2');
     // The cell `Missing` is not filled with the default 2: it stays `Missing`.
@@ -343,15 +343,15 @@ describe('COMPILED PARAMETER DEFAULTS: DECLARED DEFAULTS AND OTHER ROUTES', () =
 });
 
 describe('COMPILED PARAMETER DEFAULTS: A CALL THAT MAPS OVER A LIST', () => {
-  // A call of a user function with scalar parameters maps it over a list
-  // argument. A cell that is absent is passed to the function, which does
+  // A call of a user function with `broadcastable` parameters maps it over a
+  // list argument. A cell that is absent is passed to the function, which does
   // not fill it with the default.
   const ce = new ComputeEngine();
   const r = executeEpsil(
     ce,
     [
-      'function hr(a, k: real = 2) { a + k }',
-      'function hp(p: tuple<real, real>, k = 2) { p[1] * k }',
+      'function hr(a, k: broadcastable<real> = 2) { a + k }',
+      'function hp(p: broadcastable<tuple<real, real>>, k: broadcastable<real> = 2) { p[1] * k }',
     ].join('\n')
   );
   expect(r.diagnostics).toEqual([]);

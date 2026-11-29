@@ -14,8 +14,17 @@ import type { Expression } from '../../src/compute-engine';
  * `incompatible-type` error.
  */
 
+// `k` maps over a list of points only when its parameter is declared
+// `broadcastable<…>`: a parameter declared `tuple<number, number>` is strict
+// and refuses a list (parameter-binding model, P2 and P3).
+const POINT_SUM = [
+  'Function',
+  ['Add', ['At', 'p', 1], ['At', 'p', 2]],
+  ['Typed', 'p', "'broadcastable<tuple<number, number>>'"],
+];
+
 const RECURSIVE = 'list<A> | list<tuple<number, number>>';
-const RESULT = 'list<list<list> | list<number>> | list<number>';
+const RESULT = 'list<list<any> | number>';
 
 const POINTS = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
 const NESTED = ['List', ['List', ['Tuple', 1, 2]], ['List', ['Tuple', 3, 4]]];
@@ -28,11 +37,8 @@ const RAGGED = [
 function engine(def: string, alias = true): ComputeEngine {
   const ce = new ComputeEngine();
   ce.declareType('A', def, { alias });
-  ce.declare('k', '(tuple<number, number>) -> number');
-  ce.assign(
-    'k',
-    ce.box(['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], 'p'])
-  );
+  ce.declare('k', '(broadcastable<tuple<number, number>>) -> number');
+  ce.assign('k', ce.box(POINT_SUM as any));
   ce.declare('y', 'A');
   return ce;
 }
@@ -99,12 +105,10 @@ describe('CE-489: a recursive alias at a declared point parameter', () => {
   });
 
   test('a list whose elements can be a point or a list', () => {
-    // The call maps over a value whose lists do not mix points and lists.
-    // The evaluation refuses a value such as `[(1, 2), [(3, 4)]]`: a row of
-    // a tensor of points must be a list. The type of the call has an
-    // `error` arm for it (ROADMAP CE-505; before, the type was `error`).
+    // A `broadcastable<…>` parameter maps each element down to a point, so a
+    // list that mixes points and lists, such as `[(1, 2), [(3, 4)]]`, maps.
     const ce = engine('list<A | tuple<number, number>>');
-    const type = 'error | list<list<list | number> | number>';
+    const type = 'list<list<any> | number>';
     expect(ce.box(['k', 'y']).type.toString()).toBe(type);
     ce.assign('y', ce.box(NESTED as any));
     expect(ce.box(['k', 'y']).evaluate().toString()).toBe('[[3],[7]]');
@@ -114,14 +118,14 @@ describe('CE-489: a recursive alias at a declared point parameter', () => {
     );
     const e = ce.box(['k', 'y']);
     expect(e.type.toString()).toBe(type);
-    expect(e.evaluate().toString()).toMatch(/incompatible-type/);
+    expect(e.evaluate().toString()).toBe('[3,[7]]');
     expect(e.evaluate().type.matches(e.type)).toBe(true);
     expect(
       ce
         .box(['k', ['List', ['Tuple', 1, 2], ['List', ['Tuple', 3, 4]]]])
         .evaluate()
         .toString()
-    ).toMatch(/incompatible-type/);
+    ).toBe('[3,[7]]');
   });
 
   test('a recursive alias with a leaf that is not a point is refused', () => {
@@ -162,22 +166,16 @@ describe('CE-489: a union of point arms of different ranks', () => {
 
   function withY(type: string): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('k', `(${P}) -> number`);
-    ce.assign(
-      'k',
-      ce.box(['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], 'p'])
-    );
+    ce.declare('k', `(broadcastable<${P}>) -> number`);
+    ce.assign('k', ce.box(POINT_SUM as any));
     ce.declare('y', type);
     return ce;
   }
 
   test.each([
-    [`list<${P}> | list<list<${P}>>`, 'list<list<number>> | list<number>'],
-    [
-      `list<${P}> | list<list<list<${P}>>>`,
-      'list<list<list<number>>> | list<number>',
-    ],
-    [`matrix<${P}^(2x2)> | list<${P}>`, 'list<list<number>> | list<number>'],
+    [`list<${P}> | list<list<${P}>>`, 'list<list<any> | number>'],
+    [`list<${P}> | list<list<list<${P}>>>`, 'list<list<any> | number>'],
+    [`matrix<${P}^(2x2)> | list<${P}>`, 'tensor'],
     [`${P} | list<list<${P}>>`, 'list<list<number>> | number'],
   ])('the type of k(y) with y: %s', (type, expected) => {
     const ce = withY(type);
@@ -205,7 +203,7 @@ describe('CE-489: a union of point arms of different ranks', () => {
       ce.parse('k(y)'),
       ce.function('k', [ce.symbol('y')]),
     ]) {
-      expect(e.type.toString()).toBe('list<list<number>> | list<number>');
+      expect(e.type.toString()).toBe('list<list<any> | number>');
       expect(e.evaluate().toString()).toBe(expected);
       expect(valueFits(e)).toBe(true);
     }
@@ -224,7 +222,7 @@ describe('CE-489: a union of point arms of different ranks', () => {
     ce.assign('g', ce.box(['Function', ['k', 'q'], 'q']));
     ce.assign('y', ce.box(NESTED as any));
     const e = ce.box(['g', 'y']);
-    expect(e.type.toString()).toBe('list<list<number>> | list<number>');
+    expect(e.type.toString()).toBe('list<list<any> | number>');
     expect(e.evaluate().toString()).toBe('[[3],[7]]');
     expect(valueFits(e)).toBe(true);
   });
@@ -247,21 +245,18 @@ describe('CE-489: a union of point arms of different ranks', () => {
   });
 
   test('a list whose elements can be a point or a list of points', () => {
-    // The call maps over a value whose lists do not mix points and lists.
-    // A value where one list holds both is refused: a row of a tensor of
-    // points must be a list. The type of the call has an `error` arm for
-    // it (ROADMAP CE-505; before, the type was `error`). The literal is
-    // refused in the same way.
+    // A `broadcastable<…>` parameter maps each element down to a point, so a
+    // list that holds both maps.
     const ce = withY(`list<${P} | list<${P}>>`);
     expect(ce.box(['k', 'y']).type.toString()).toBe(
-      'error | list<list<number> | number>'
+      `list<list<number | ${P}> | number | ${P}>`
     );
     expect(
       ce
         .box(['k', ['List', ['Tuple', 1, 2], ['List', ['Tuple', 3, 4]]]])
         .evaluate()
         .toString()
-    ).toMatch(/incompatible-type/);
+    ).toBe('[3,[7]]');
   });
 });
 
@@ -277,11 +272,8 @@ describe('CE-489: more recursive aliases at a declared point parameter', () => {
   function withY(def: string | undefined, type: string): ComputeEngine {
     const ce = new ComputeEngine();
     if (def !== undefined) ce.declareType('A', def, { alias: true });
-    ce.declare('k', `(${P}) -> number`);
-    ce.assign(
-      'k',
-      ce.box(['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], 'p'])
-    );
+    ce.declare('k', `(broadcastable<${P}>) -> number`);
+    ce.assign('k', ce.box(POINT_SUM as any));
     ce.declare('y', type);
     return ce;
   }
@@ -342,12 +334,12 @@ describe('CE-489: more recursive aliases at a declared point parameter', () => {
     check(def, type, [[EMPTY_ROW, '[[]]']]);
   });
 
-  // An alias with no point anywhere holds only nested empty lists: the
-  // call is refused, as for a leaf that is not a point.
-  test('a recursive alias with no point is refused', () => {
+  // An alias with no point anywhere holds only nested empty lists, which
+  // a `broadcastable<…>` parameter maps to nested empty lists.
+  test('a recursive alias with no point', () => {
     const ce = withY('list<A>', 'A');
-    expect(ce.box(['k', 'y']).type.toString()).toBe('error');
-    expect(ce.parse('k(y)').type.toString()).toBe('error');
+    expect(ce.box(['k', 'y']).type.toString()).toBe('list<list<any> | number>');
+    expect(ce.parse('k(y)').type.toString()).toBe('list<list<any> | number>');
   });
 });
 
@@ -364,17 +356,14 @@ describe('CE-489: more recursive aliases at a declared point parameter', () => {
  */
 describe('CE-505: a recursive alias with a point arm', () => {
   const P = 'tuple<number, number>';
-  const B_TYPE = 'error | list<list<list | number> | number> | number';
+  const B_TYPE = `list<list<list<any> | number | ${P}> | number | ${P}> | number`;
   const MIXED = ['List', ['Tuple', 1, 2], ['List', ['Tuple', 3, 4]]];
 
   function withB(): ComputeEngine {
     const ce = new ComputeEngine();
     ce.declareType('B', `list<B> | ${P}`, { alias: true });
-    ce.declare('k', `(${P}) -> number`);
-    ce.assign(
-      'k',
-      ce.box(['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], 'p'])
-    );
+    ce.declare('k', `(broadcastable<${P}>) -> number`);
+    ce.assign('k', ce.box(POINT_SUM as any));
     ce.declare('y', 'B');
     return ce;
   }
@@ -413,28 +402,31 @@ describe('CE-505: a recursive alias with a point arm', () => {
     ).toBe(expected);
   });
 
+  // A `broadcastable<…>` parameter maps each element down to a point, so a
+  // list that mixes points and lists maps.
   test.each([
-    ['a list that mixes points and lists', MIXED],
+    ['a list that mixes points and lists', MIXED, '[3,[7]]'],
     [
       'a row that mixes points and lists',
       ['List', ['List', ['Tuple', 1, 2]], MIXED],
+      '[[3],[3,[7]]]',
     ],
-  ])('%s is refused', (_, value) => {
+  ])('%s maps', (_, value, expected) => {
     const ce = withB();
     ce.assign('y', ce.box(value as any));
     for (const e of [ce.box(['k', 'y']), ce.parse('k(y)')]) {
       expect(e.type.toString()).toBe(B_TYPE);
       const v = e.evaluate();
-      expect(v.toString()).toMatch(/incompatible-type/);
+      expect(v.toString()).toBe(expected);
       expect(v.type.matches(e.type)).toBe(true);
     }
-    // The literal of the same shape gets the same error.
+    // The literal of the same shape gives the same value.
     expect(
       ce
         .box(['k', value] as any)
         .evaluate()
         .toString()
-    ).toMatch(/incompatible-type/);
+    ).toBe(expected);
   });
 
   test('a function that passes its argument to k', () => {
@@ -474,19 +466,17 @@ describe('CE-505: a recursive alias with a point arm', () => {
     const ce = withB();
     if (def !== undefined) ce.declareType('A', def, { alias: true });
     ce.declare('z', type);
-    expect(ce.box(['k', 'z']).type.toString()).toMatch(/^error \| list</);
+    expect(ce.box(['k', 'z']).type.toString()).toMatch(/^list</);
     for (const [value, expected] of [
       [POINTS, '[3,7]'],
       [NESTED, '[[3],[7]]'],
       [['List'], '[]'],
-      [MIXED, undefined],
+      [MIXED, '[3,[7]]'],
     ] as const) {
       ce.assign('z', ce.box(value as any));
       for (const e of [ce.box(['k', 'z']), ce.parse('k(z)')]) {
         const v = e.evaluate();
-        if (expected === undefined)
-          expect(v.toString()).toMatch(/incompatible-type/);
-        else expect(v.toString()).toBe(expected);
+        expect(v.toString()).toBe(expected);
         expect(v.type.matches(e.type)).toBe(true);
       }
     }
@@ -503,17 +493,14 @@ describe('CE-506: an empty list at a point parameter', () => {
 
   function withK(): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('k', `(${P}) -> number`);
-    ce.assign(
-      'k',
-      ce.box(['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], 'p'])
-    );
+    ce.declare('k', `(broadcastable<${P}>) -> number`);
+    ce.assign('k', ce.box(POINT_SUM as any));
     return ce;
   }
 
   test.each([
     ['k([])', ['List'], 'list<number>', '[]'],
-    ['k([[]])', ['List', ['List']], 'list<list<number>>', '[[]]'],
+    ['k([[]])', ['List', ['List']], 'matrix<1x0>', '[[]]'],
   ])('%s on the box, parse and derived routes', (latex, arg, type, value) => {
     const ce = withK();
     for (const e of [
@@ -539,11 +526,8 @@ describe('CE-505, CE-506: more cases at a point parameter', () => {
 
   function withK(): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('k', `(${P}) -> number`);
-    ce.assign(
-      'k',
-      ce.box(['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], 'p'])
-    );
+    ce.declare('k', `(broadcastable<${P}>) -> number`);
+    ce.assign('k', ce.box(POINT_SUM as any));
     return ce;
   }
 

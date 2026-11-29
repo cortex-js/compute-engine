@@ -458,11 +458,9 @@ describe('A LIST LITERAL IS NOT EQUAL TO A UNION OF TUPLES', () => {
 
 describe('A PARAMETER SLOT WITH AN ALIAS OF A RECORD UNION', () => {
   // A record arm of a slot is not a whole-collection use of the parameter:
-  // `h(xs) = g(xs)` stays unlifted, and a list argument is applied element
-  // by element. An alias of a union of records is a record arm too. Before,
-  // the alias was read as a collection arm, `h` was typed
-  // `(xs: recs | value) -> number`, and `h([1, 2])` was an
-  // `incompatible-type` error.
+  // `h(xs) = g(xs)` stays unlifted. An alias of a union of records is a
+  // record arm too. `xs` binds a list whole, and `g` is strict: `h([1, 2])`
+  // is an `incompatible-type` error.
   test.each([
     ['recs', 'record{a: integer} | record{b: integer}'],
     ['rec1', 'record{a: integer}'],
@@ -478,11 +476,9 @@ describe('A PARAMETER SLOT WITH AN ALIAS OF A RECORD UNION', () => {
     expect(fn.type.toString()).toBe('(xs: unknown) -> number');
     ce.declare('h', 'function');
     ce.assign('h', fn);
-    expect(ce.box(['h', ['List', 1, 2]]).evaluate().json).toEqual([
-      'List',
-      7,
-      7,
-    ]);
+    expect(ce.box(['h', ['List', 1, 2]]).evaluate().toString()).toContain(
+      'incompatible-type'
+    );
   });
 
   test('an alias of a list is a whole-collection arm', () => {

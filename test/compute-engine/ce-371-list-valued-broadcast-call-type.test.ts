@@ -32,10 +32,12 @@ import { compile } from '../../src/compute-engine/compilation/compile-expression
 
 type MathJson = Parameters<ComputeEngine['box']>[0];
 
+/** `h` maps over a list: its parameter is declared `broadcastable<number>`
+ * (a parameter declared `number` is strict, and a list there is an error). */
 function engine(xType: string, body = '[t, 2t]'): ComputeEngine {
   const ce = new ComputeEngine();
-  ce.declare('h', 'function');
-  ce.assign('h', ce.parse(`(t: \\mathrm{number}) \\mapsto ${body}`));
+  ce.declare('h', '(broadcastable<number>) -> unknown');
+  ce.assign('h', ce.parse(`t \\mapsto ${body}`));
   ce.declare('x', { type: xType });
   return ce;
 }

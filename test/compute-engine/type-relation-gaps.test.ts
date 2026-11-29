@@ -957,11 +957,12 @@ describe('A BROADCAST OVER A LIST WHOSE CELLS CAN BE ABSENT', () => {
   const b2 = ['List', 1, 'Missing', 3];
 
   it('reduces the cell of an undeclared function to `any` (box route)', () => {
+    // `Total` has no definition: its call binds the collection whole.
     expect(
       ce
         .box(['Total', ['Map', ['Function', 'x', 'x'], ['Tuple', 1, 'Missing']]])
         .type.toString()
-    ).toBe('list<any>');
+    ).toBe('unknown');
     expectSound(ce.box(['Total', b2] as any));
   });
 

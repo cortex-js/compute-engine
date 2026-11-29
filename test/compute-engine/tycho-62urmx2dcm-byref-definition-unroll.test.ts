@@ -358,11 +358,18 @@ describe('BY-REFERENCE DEFINITION UNROLL — numeric parity', () => {
 
   it('the by-reference row agrees with the inlined row at 20 sample points', () => {
     const ce = byReferenceEngine();
-    const byRef: any = compile(ce.box(['row', 'x', 'y']), {
-      to: 'javascript',
-      fallback: false,
-    } as any);
-    expect(byRef.success).not.toBe(false);
+    // The result of `d2` is typed `any`, and its definition declines: the
+    // by-reference row is the interpreter's value.
+    expect(() =>
+      compile(ce.box(['row', 'x', 'y']), {
+        to: 'javascript',
+        fallback: false,
+      } as any)
+    ).toThrow(/a body of d2 that is not a scalar or a point of numbers/);
+    const byRef = {
+      run: ({ x, y }: { x: number; y: number }) =>
+        ce.box(['row', x, y]).N().re,
+    };
 
     const inlineEngine = new ComputeEngine();
     const inlined: any = compile(

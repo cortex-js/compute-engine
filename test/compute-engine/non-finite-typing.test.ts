@@ -1165,11 +1165,16 @@ describe('NARROW RETURN TYPES', () => {
     expect(c.lookupDefinition('g')!.value!.type.toString()).toBe(
       '(nan | real | signed_infinity) -> nan | real<0..> | signed_infinity'
     );
-    // The stored literal is unchanged: a scalar-declared body still
-    // broadcasts over a tuple argument.
+    // A parameter declared `real` refuses a tuple (parameter-binding model,
+    // P2).
     c.declare('q', '(real) -> unknown');
     c.assign('q', c.parse('x \\mapsto 2x'));
-    expect(c.box(['q', ['Tuple', 1, 2]]).evaluate().toString()).toBe('(2, 4)');
+    expect(
+      c
+        .box(['q', ['Tuple', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toMatch(/incompatible-type/);
   });
 
   test('every declaration route reports the same result', () => {
@@ -1218,18 +1223,17 @@ describe('NARROW RETURN TYPES — COMPLEX RESULTS, TUPLE CALLS, POLE SYMBOLS', (
     expect(ce.box(json as never).type.toString()).toBe(expected);
   });
 
-  test('a tuple argument at a parameter declared as a scalar (a number or a boolean) is typed as the tuple of the results', () => {
-    // The declared signature makes the parameter a number, so the call maps
-    // over the components of the tuple (user decision 2026-10-03), and the
-    // declared result describes each component.
+  test('a tuple argument at a parameter declared as a scalar (a number or a boolean) is an error', () => {
+    // A parameter declared `real` refuses a tuple, at boxing when the static
+    // type of the argument decides (parameter-binding model, P2).
     const ce = new ComputeEngine();
     ce.declare('h', '(real) -> real');
     ce.assign('h', ce.parse('x \\mapsto 2x'));
     ce.declare('T', 'tuple<real, real>');
     const call = ce.box(['h', ['Tuple', 1, 2]]);
-    expect(call.type.toString()).toBe('tuple<real, real>');
-    expect(call.evaluate().toString()).toBe('(2, 4)');
-    expect(ce.box(['h', 'T']).type.toString()).toBe('tuple<real, real>');
+    expect(call.type.toString()).toBe('error');
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+    expect(ce.box(['h', 'T']).type.toString()).toBe('error');
   });
 
   test('a Sum index is typed by its range only when nothing else writes it', () => {

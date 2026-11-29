@@ -291,8 +291,10 @@ let tick = (dt: real) => do { let s = 0; for i in 1..2 { s = s + map((x) => move
       declined(`function moveBall(dt: real) scope { ballX = ballX + dt; ballX }
 let tick = (dt: real) => map((x) => moveBall(x), [dt, dt])[1]`)
     ).toMatch(/in a loop|a lazy collection whose callback/);
+    // Only a `broadcastable<real>` parameter maps over a list
+    // (parameter-binding model, P3).
     expect(
-      declined(`function moveBall(dt: real) scope { ballX = ballX + dt; ballX }
+      declined(`function moveBall(dt: broadcastable<real>) scope { ballX = ballX + dt; ballX }
 let tick = (dt: real) => moveBall([dt, dt])[1]`)
     ).toMatch('a call of moveBall that maps over a list');
   });

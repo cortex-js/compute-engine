@@ -886,7 +886,8 @@ describe('a bounded type variable of a callback is checked against the elements'
 
   test('Map admits a callback whose bound contains the elements', () => {
     const ce = new ComputeEngine();
-    ce.declare('h', '(T) -> T where T: number');
+    // A list element reaches `h` whole: `broadcastable` maps it.
+    ce.declare('h', '(broadcastable<T>) -> T where T: number');
     ce.assign('h', ce.parse('x \\mapsto x'));
     ce.declare('ns', 'list<integer>');
     ce.declare('nr', 'list<list<integer>>');

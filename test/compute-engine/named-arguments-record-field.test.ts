@@ -693,7 +693,9 @@ describe('a positional call through a constant literal field', () => {
     return ce;
   }
 
-  test('a list argument: typed as the mapped list, as its value is', () => {
+  // A parameter declared `real` is strict: a list or a tuple there is an
+  // `incompatible-type` error, typed `error`.
+  test('a list argument: an error, typed as its value is', () => {
     const ce = literalEngine();
     const e = ce.box(['MemberCall', 'lib', "'D'", ['List', 1, 2]] as any);
     const inline = ce.box([
@@ -702,16 +704,16 @@ describe('a positional call through a constant literal field', () => {
       ['List', 1, 2],
     ] as any);
     expect(e.toString()).toContain('Field("lib", "D")');
-    expect(e.evaluate().toString()).toBe('[7,7]');
-    expect(e.type.toString()).toBe('vector<integer^2>');
+    expect(e.evaluate().toString()).toContain('incompatible-type');
+    expect(e.type.toString()).toBe('error');
     expect(e.type.toString()).toBe(inline.type.toString());
   });
 
-  test('a tuple argument at a scalar parameter: typed as a tuple', () => {
+  test('a tuple argument at a scalar parameter: an error', () => {
     const ce = literalEngine();
     const e = ce.box(['MemberCall', 'lib', "'T'", ['Tuple', 'a', 'b']] as any);
-    expect(e.evaluate().toString()).toBe('(2a, 2b)');
-    expect(e.type.toString()).toBe('tuple<real, real>');
+    expect(e.evaluate().toString()).toContain('incompatible-type');
+    expect(e.type.toString()).toBe('error');
   });
 
   test('a scalar argument: typed as the result of the literal', () => {

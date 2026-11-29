@@ -7,8 +7,8 @@
  * - with `k` declared `(tuple<number, number>) -> number`,
  *   the boxed `k(3)` is typed `error`, because the call checks its argument
  *   against the declared signature, but the derived `k(3)` was `number`.
- * - the boxed `k(P)` for a list of points `P` maps over the
- *   points and is a `list<number>`, but the derived `k(P)` was `number`.
+ * - the boxed `k(P)` for a list of points `P` is typed `error`: a
+ *   declared point parameter does not map over a list.
  * - with `h(a, t) := a[1] + a[2] + t`, a partial application
  *   evaluates the body with the given argument. When that body is an error,
  *   the value is the error, and the type is now `error` too, not the
@@ -96,10 +96,10 @@ describe('A DERIVED CALL CHECKS A DECLARED SIGNATURE', () => {
     expect(derived(ce2, 'g', ['boolean'])).toBe('error');
     expect(derived(ce2, 'g', ['list<string>'])).toBe('error');
     expect(derived(ce2, 'g', ['tuple<boolean, boolean>'])).toBe('error');
-    // A number, a list of numbers and a union with a number arm are not
-    // refused.
+    // A declared scalar parameter is strict: it refuses a list of numbers.
+    expect(derived(ce2, 'g', ['list<integer>'])).toBe('error');
+    // A number and a union with a number arm are not refused.
     expect(derived(ce2, 'g', ['complex'])).toBe('real');
-    expect(derived(ce2, 'g', ['list<integer>'])).toBe('list<real>');
     expect(derived(ce2, 'g', ['real | boolean'])).toBe('real');
     expect(ce2.box(['g', 'True']).type.toString()).toBe('error');
   });
@@ -115,30 +115,30 @@ describe('A DERIVED CALL CHECKS A DECLARED SIGNATURE', () => {
   });
 });
 
-describe('A DERIVED CALL MAPS A LIST OF POINTS AT A DECLARED POINT PARAMETER', () => {
+describe('A DERIVED CALL REFUSES A LIST OF POINTS AT A DECLARED POINT PARAMETER', () => {
   const ce = engineWithK();
   ce.declare('P', 'list<tuple<integer, integer>>');
 
   test.each([
-    ['list<tuple<integer, integer>>', 'list<number>'],
-    ['list<list<tuple<integer, integer>>>', 'list<list<number>>'],
-    ['list<tuple<integer, integer> | missing>', 'list<missing | number>'],
-    [
-      'tuple<integer, integer> | list<tuple<integer, integer>>',
-      'list<number> | number',
-    ],
+    ['list<tuple<integer, integer>>', 'error'],
+    ['list<list<tuple<integer, integer>>>', 'error'],
+    ['list<tuple<integer, integer> | missing>', 'error'],
+    // The tuple arm is admitted.
+    ['tuple<integer, integer> | list<tuple<integer, integer>>', 'number'],
   ])('k over %s is %s on the derived route', (t, expected) => {
     expect(derived(ce, 'k', [t])).toBe(expected);
   });
 
   test('the derived route agrees with the box and parse routes', () => {
-    expect(ce.box(['k', 'P']).type.toString()).toBe('list<number>');
+    expect(ce.box(['k', 'P']).type.toString()).toBe('error');
     expect(derived(ce, 'k', ['list<tuple<integer, integer>>'])).toBe(
       ce.box(['k', 'P']).type.toString()
     );
     const call = ce.parse('k([(1, 2), (3, 4)])');
-    expect(call.type.toString()).toBe('list<number>');
-    expect(call.evaluate().toString()).toBe('[3,7]');
+    expect(call.type.toString()).toBe('error');
+    expect(call.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "tuple<number, number>", "list<tuple<integer, integer>^2>"), [(1, 2),(3, 4)])'
+    );
   });
 
   test('with a second parameter', () => {
@@ -146,17 +146,17 @@ describe('A DERIVED CALL MAPS A LIST OF POINTS AT A DECLARED POINT PARAMETER', (
     ce2.declare('m', '(tuple<number, number>, real) -> real');
     ce2.assign('m', ce2.parse('(p, t) \\mapsto p[1] + t'));
     expect(derived(ce2, 'm', ['list<tuple<integer, integer>>', 'real'])).toBe(
-      'list<real>'
+      'error'
     );
     expect(derived(ce2, 'm', ['integer', 'real'])).toBe('error');
     expect(ce2.parse('m([(1, 2), (3, 4)], 10)').evaluate().toString()).toBe(
-      '[11,13]'
+      'Error(ErrorCode("incompatible-type", "tuple<number, number>", "list<tuple<integer, integer>^2>"), [(1, 2),(3, 4)])'
     );
   });
 
   test('a function literal with an annotated point parameter', () => {
     // The literal is held by an operator definition whose signature is not
-    // inferred: the derived route maps over the points, as the boxed one.
+    // inferred: the derived route refuses the points, as the boxed one.
     const ce2 = new ComputeEngine();
     ce2
       .box([
@@ -170,12 +170,12 @@ describe('A DERIVED CALL MAPS A LIST OF POINTS AT A DECLARED POINT PARAMETER', (
       ])
       .evaluate();
     ce2.declare('P', 'list<tuple<integer, integer>>');
-    expect(ce2.box(['w', 'P']).type.toString()).toBe('list<number>');
+    expect(ce2.box(['w', 'P']).type.toString()).toBe('error');
     expect(derived(ce2, 'w', ['list<tuple<integer, integer>>'])).toBe(
-      'list<number>'
+      'error'
     );
     expect(derived(ce2, 'w', ['list<list<tuple<integer, integer>>>'])).toBe(
-      'list<list<number>>'
+      'error'
     );
     expect(derived(ce2, 'w', ['integer'])).toBe('error');
   });

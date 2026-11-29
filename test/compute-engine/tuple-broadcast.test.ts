@@ -332,7 +332,17 @@ describe('tuple broadcast — a list operand still supplies the cells', () => {
 
     test('a user function repeats the tuple in each cell', async () => {
       const engine = new ComputeEngine();
-      engine.assign('f', engine.box(['Function', ['Power', 'a', 'b'], 'a', 'b']));
+      // `b: broadcastable<number>` maps over the list; the untyped `a` binds
+      // the tuple whole (parameter-binding model, P1 and P3).
+      engine.assign(
+        'f',
+        engine.box([
+          'Function',
+          ['Power', 'a', 'b'],
+          'a',
+          ['Typed', 'b', "'broadcastable<number>'"],
+        ])
+      );
       const expr = engine.box(['f', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
       expect(expr.evaluate().toString()).toBe('[(1, 8),(1, 16),(1, 32)]');
       expect((await expr.evaluateAsync()).toString()).toBe(

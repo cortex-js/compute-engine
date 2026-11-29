@@ -4,7 +4,7 @@
  *
  * With `Lu: list<unknown>` and no value, the element read `Lu[1]` is typed
  * `unknown`. Its value can be a number, a ragged list or a point. A call
- * (`k(Lu[1])`, `k: (real) -> real`) and an arithmetic operation (`2·Lu[1]`)
+ * (`k(Lu[1])`, `k: (broadcastable<real>) -> real`) and an arithmetic operation (`2·Lu[1]`)
  * map a ragged list at its leaves and map a point component-wise, so with
  * `Lu := [[[1], [2, 3]]]` the value of `2·Lu[1]` is `[[2], [4, 6]]`, and
  * with `Lu := [(1, 2)]` it is `(2, 4)`. These applications were typed
@@ -39,7 +39,7 @@ const OPEN_REAL = 'list<list<any> | real | tuple> | real | tuple';
 
 function engine(): ComputeEngine {
   const ce = new ComputeEngine();
-  ce.declare('k', '(real) -> real');
+  ce.declare('k', '(broadcastable<real>) -> real');
   ce.assign('k', ce.box(['Function', ['Multiply', 2, 'x'], 'x']));
   ce.declare('Lu', 'list<unknown>');
   return ce;
@@ -73,7 +73,7 @@ function typeAndValues(
 }
 
 describe('CE-502: an application over an operand of type unknown', () => {
-  test('k(Lu[1]) with k: (real) -> real', () => {
+  test('k(Lu[1]) with k: (broadcastable<real>) -> real', () => {
     expect(typeAndValues(['k', EL], [NUMBER, VECTOR, RAGGED, POINT])).toEqual({
       type: OPEN_REAL,
       values: [

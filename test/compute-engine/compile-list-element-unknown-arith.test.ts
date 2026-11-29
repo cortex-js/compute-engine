@@ -277,12 +277,9 @@ describe('CE-360: compiled operators over an element that may be a list', () => 
     const ce = rowEngine('(unknown) -> list<unknown>');
     const expr = ce.box(['Sin', ELEMENT]);
     const type = expr.type;
-    // The absence marker of the read is implicit in the type, so the type
-    // has no `missing` arm. The element can be a point: `g((1, 2))[1]` is
-    // `(1, 2)`.
-    expect(type.toString()).toBe(
-      'list<list<any> | number | tuple> | number | tuple'
-    );
+    // `x: any` at the untyped parameter of `g`: the call, its element and
+    // the `Sin` of the element are typed `any`.
+    expect(type.toString()).toBe('any');
     ce.assign('x', ce.box(['List', 1, 2]));
     expect(expr.evaluate().type.matches(type)).toBe(true);
   });

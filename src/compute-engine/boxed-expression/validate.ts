@@ -3,12 +3,6 @@ import {
   broadcastCellTypeOf,
   couldBeUnkeyedCollectionOperand,
   isFiniteIndexedCollection,
-  isPointListArgumentType,
-  isPointTensorArgumentType,
-  isEmptyListArgumentType,
-  listMixesPointsAndLists,
-  pointArgumentMayMixDepths,
-  isPointParameterType,
   isTupleShapedType,
   isTupleWithListCoordinate,
   typeCouldBeCollection,
@@ -507,8 +501,7 @@ function heldElementsCannotFit(op: Expression, param: Type): boolean {
     // `NaN` and the absent value are accepted at a numeric parameter of a
     // user function, alone (`k(NaN, "a")`) and as an element.
     if (acceptsNaNArgument(x, param, { userFunction: true })) return false;
-    // A tuple at a scalar parameter is mapped over its components
-    // (`isScalarParameterTuple`), and is not judged here.
+    // A tuple element is judged where the call is applied, not here.
     if (isTupleShapedType(t)) return false;
     if (
       collectionElementType(t) !== undefined &&
@@ -4053,17 +4046,10 @@ export interface ValidateArgumentsInternals {
    * broadcast reports a mismatch per cell, with the broadcast context, at
    * evaluation. */
   checkNumericCollections?: boolean;
-  /** The callee is a USER function, whose application maps over a list of
-   * points at a parameter declared as a point (`tuple<real, real>`), see
-   * `isPointListArgumentType`. An argument typed as such a list is admitted
-   * at that parameter; the evaluation binds each point to the parameter and
-   * checks it there. Library operators leave this unset: a tuple parameter
-   * of theirs takes one tuple.
-   *
-   * A tuple at a scalar parameter is admitted as well
-   * (`isScalarParameterTuple`): the application maps over its components
-   * when the parameter is declared as a scalar, and binds it whole when the
-   * type of the parameter is only inferred. */
+  /** The callee is a USER function. A declared parameter type other than
+   * `broadcastable<T>` is strict (P2 of the parameter-binding model): a
+   * list of points at a parameter declared as a point, and a tuple at a
+   * scalar parameter, are checked as any other argument. */
   mapsPointLists?: boolean;
   /** The callee is a USER function (a function literal, a multi-clause
    * definition, a function held as a value). A `NaN` argument is accepted
@@ -4222,31 +4208,6 @@ function isProvisionalCollectionOperand(op: Expression, param: Type): boolean {
   if (def?.inferredType !== true || def.value === undefined) return false;
   if (param === 'any' || param === 'unknown') return false;
   return isSubtype(param, COLLECTION_SHAPE_TYPE) && !op.type.matches(param);
-}
-
-/**
- * Whether an argument of type `t` is a tuple at a SCALAR parameter `param`
- * (a number type or `boolean`) of a user function. Such an argument is not
- * refused when the call is boxed: when the parameter is declared as a
- * scalar, the application maps over the components of the tuple and checks
- * each one where it is applied (`declaredScalarTupleCells`,
- * `boxed-function.ts`, user decision 2026-10-03), and when the type of the
- * parameter is only inferred, the application binds the tuple whole. A
- * tuple with a component that is a collection other than a tuple
- * (`([1, 2], [3, 4])`) is data, not a point, and is checked as usual.
- */
-function isScalarParameterTuple(t: Type, param: Type): boolean {
-  if (param === 'never' || param === 'nothing') return false;
-  if (!isSubtype(param, 'number') && !isSubtype(param, 'boolean')) return false;
-  const r = resolveTypeAlias(t);
-  if (typeof r !== 'object' || r.kind !== 'tuple') return false;
-  return r.elements.every((e) => {
-    const c = resolveTypeAlias(e.type);
-    return (
-      (typeof c === 'object' && c.kind === 'tuple') ||
-      !isSubtype(c, COLLECTION_SHAPE_TYPE)
-    );
-  });
 }
 
 /**
@@ -4903,26 +4864,6 @@ export function validateArguments(
       if (!checked.isValid) isValid = false;
       continue;
     }
-    // A list of points at a parameter declared as a point: the
-    // application maps over the points (`isPointListArgumentType`). A tuple
-    // at a scalar parameter is admitted too (`isScalarParameterTuple`).
-    if (
-      internals?.mapsPointLists &&
-      (isPointListArgumentType(op.type.type, param) ||
-        (isPointTensorArgumentType(op.type.type, param) &&
-          !(
-            pointArgumentMayMixDepths(op.type.type, param) &&
-            listMixesPointsAndLists(op)
-          )) ||
-        (isPointParameterType(param) &&
-          isFunction(op, 'List') &&
-          op.nops === 0) ||
-        isEmptyListArgumentType(op.type.type, param) ||
-        isScalarParameterTuple(op.type.type, param))
-    ) {
-      result.push(op);
-      continue;
-    }
     // D8 provisional admission (see `provisionalIdx`).
     if (provisionalIdx.has(idx)) {
       result.push(op);
@@ -5267,26 +5208,6 @@ export function validateArguments(
       );
       result.push(checked);
       if (!checked.isValid) isValid = false;
-      i += 1;
-      continue;
-    }
-    // A list of points at a parameter declared as a point, and a tuple at a
-    // scalar parameter, as at the required parameters above.
-    if (
-      internals?.mapsPointLists &&
-      (isPointListArgumentType(op.type.type, param) ||
-        (isPointTensorArgumentType(op.type.type, param) &&
-          !(
-            pointArgumentMayMixDepths(op.type.type, param) &&
-            listMixesPointsAndLists(op)
-          )) ||
-        (isPointParameterType(param) &&
-          isFunction(op, 'List') &&
-          op.nops === 0) ||
-        isEmptyListArgumentType(op.type.type, param) ||
-        isScalarParameterTuple(op.type.type, param))
-    ) {
-      result.push(op);
       i += 1;
       continue;
     }

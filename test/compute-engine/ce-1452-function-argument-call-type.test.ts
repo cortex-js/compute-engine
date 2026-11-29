@@ -3,9 +3,7 @@
  * value. `N` is the library function `N`, so `f(j, N)` passes a function.
  * The call binds it, and the body computes with it symbolically: `j[N +
  * [1, 2, 3]]` is a list. The walk of the body typed `N + [1, 2, 3]` as a
- * number and the call as an element of `j`; it now gives no type, and the
- * call keeps the result of the signature (`literalBodyResultType()`,
- * `call-result-type.ts`).
+ * number and the call as an element of `j`; the call is now typed `any`.
  */
 import { ComputeEngine } from '../../src/compute-engine';
 
@@ -31,14 +29,14 @@ describe('CE-1452', () => {
   test('a library function as the argument', () => {
     const ce = engine();
     const call = ce.box(['f', 'j', 'N'] as any);
-    expect(call.type.toString()).toBe('unknown');
+    expect(call.type.toString()).toBe('any');
     expect(call.evaluate().type.toString()).toBe('list<integer>');
   });
 
   test('a declared function as the argument', () => {
     const ce = engine();
     ce.declare('h', '(real) -> real');
-    expect(ce.box(['f', 'j', 'h'] as any).type.toString()).toBe('unknown');
+    expect(ce.box(['f', 'j', 'h'] as any).type.toString()).toBe('any');
   });
 
   test('a number argument is still typed from the body', () => {

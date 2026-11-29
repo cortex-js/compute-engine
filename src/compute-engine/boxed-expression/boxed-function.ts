@@ -589,22 +589,15 @@ import {
   functionLiteralArrowEffects,
   functionLiteralCallSignatureType,
   inferFunctionLiteralEffects,
-  namedLiteralSignatureType,
 } from './effects-inference.js';
 import {
   functionLiteralParameterNames,
-  functionLiteralParameterType,
   isFunctionLiteralParameter,
   isScalarType,
-  isUnknownParameterType,
-  isWideParameterType,
   capturedTypesWidened,
   resultOutsideCallType,
 } from './function-literal.js';
-import {
-  cannotHoldATuple,
-  signatureParamsAreScalar,
-} from './callback-broadcast-admission.js';
+import { cannotHoldATuple } from './callback-broadcast-admission.js';
 import {
   applicationEffects,
   beginEffectsLookups,
@@ -16600,9 +16593,9 @@ function lambdaCallTypeOverDescriptors(
     heldValue === undefined
       ? declaredType
       : isWildcardFunctionType(declaredType)
-        ? namedLiteralSignatureType(operator, heldValue)
+        ? heldValue.type.type
         : binding.value.inferredType
-          ? namedLiteralSignatureType(operator, heldValue, declaredType)
+          ? declaredType
           : declaredType;
   if (overloadArms(sig) !== undefined) return undefined;
   const curried = curriedSignature(sig, heads);
@@ -18189,9 +18182,9 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       heldValue === undefined
         ? declaredType
         : isWildcardFunctionType(declaredType)
-          ? namedLiteralSignatureType(expr.operator, heldValue)
+          ? heldValue.type.type
           : expr.valueDefinition.inferredType
-            ? namedLiteralSignatureType(expr.operator, heldValue, declaredType)
+            ? declaredType
             : declaredType;
     const sig = resolvedArm(expr, sigSource) ?? sigSource;
     // A call with fewer arguments than the literal's fixed parameters is a
@@ -19179,9 +19172,9 @@ function applyFunctionLiteralWith(
   const broadcastGateType =
     typeof declaredType === 'object' && declaredType.kind === 'signature'
       ? def.inferredType
-        ? namedLiteralSignatureType(expr.operator, value, declaredType)
+        ? declaredType
         : declaredType
-      : namedLiteralSignatureType(expr.operator, value);
+      : value.type.type;
   // The check of the evaluated arguments against the scalar parameter types
   // the author declared (`declaredScalarConformance`). Only for a DECLARED
   // signature: an inferred one is a reading of the literal, which checks its
@@ -19872,43 +19865,19 @@ export function isDeclaredScalarType(t: Type | undefined): boolean {
 }
 
 /**
- * For each parameter position of a user function, whether its author
- * DECLARED the parameter as a scalar, a number or a boolean
- * (`isDeclaredScalarType`): the function literal annotates it (`u: real`,
- * `n: integer`, `p: boolean`), or the signature declared for a named
- * function (`ce.declare('k', '(real) -> real')`) gives such a type at that
- * position. `literal` is the function literal, and `declared` is the
- * declared signature, when there is one. The answer is `undefined` when no
- * parameter is declared as a scalar.
- *
- * A TUPLE argument at such a parameter maps over its components
- * (`declaredScalarTupleCells`), as the library functions do: `Sin((a, b))`
- * gives `(sin(a), sin(b))` and `Not((True, False))` gives `(False, True)`.
- * So `Apply((u: real) ↦ 2u, (a, b))` gives `(2a, 2b)` (user decisions
- * 2026-10-03). A parameter whose type is only inferred from the body (`u ↦
- * 2u` infers `u: number`) is not declared, and it binds a tuple argument
- * whole, as before.
+ * For each parameter position of a user function, whether a TUPLE argument
+ * there maps over its components (`declaredScalarTupleCells`): never. A
+ * parameter declared as a scalar is strict, and a tuple there is an
+ * `incompatible-type` error: `Apply((u: real) ↦ 2u, (a, b))` (P2 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`). A parameter declared
+ * `broadcastable<T>` maps a tuple when `T` cannot hold one
+ * (`broadcastableParamSlots`). `undefined` means no parameter maps.
  */
 export function declaredScalarParams(
-  literal: Expression | undefined,
-  declared?: Type
+  _literal: Expression | undefined,
+  _declared?: Type
 ): ((i: number) => boolean) | undefined {
-  const slots: boolean[] = [];
-  if (typeof declared === 'object' && declared.kind === 'signature') {
-    [...(declared.args ?? []), ...(declared.optArgs ?? [])].forEach(
-      (arg, i) => {
-        if (isDeclaredScalarType(arg.type)) slots[i] = true;
-      }
-    );
-  }
-  if (literal !== undefined && isFunction(literal, 'Function')) {
-    literal.ops.slice(1).forEach((param, i) => {
-      if (isDeclaredScalarType(functionLiteralParameterType(param)))
-        slots[i] = true;
-    });
-  }
-  if (!slots.some((x) => x === true)) return undefined;
-  return (i) => slots[i] === true;
+  return undefined;
 }
 
 /**
@@ -20104,32 +20073,20 @@ export function declaredScalarTupleType(
   return result;
 }
 
+/**
+ * Whether a call of the user function of signature `source` maps over a
+ * collection argument at every parameter. Never: a parameter receives its
+ * argument whole, and only a parameter declared `broadcastable<T>` maps
+ * (`broadcastableParamSlots`), P1 and P2 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`. A parameter with no
+ * declaration binds whole, and a parameter declared with another type is
+ * strict: a list where `number` is declared is an `incompatible-type`
+ * error. Every caller asks about a user function.
+ */
 export function paramsAreScalar(
-  source: BoxedOperatorDefinition | Type
+  _source: BoxedOperatorDefinition | Type
 ): boolean {
-  const sigType = isOperatorDefinition(source)
-    ? source.signature?.type
-    : source;
-  if (!sigType) return true;
-  // Every caller of this function asks about a USER function, where a
-  // variadic tail is a rest parameter: it collects its arguments into ONE
-  // tuple, so a call never maps over the arguments of the tail
-  // (`h(...xs) = Length(xs)` gives `1` for `h([1, 2, 3])`, not `[1, 1, 1]`).
-  // Such a signature is therefore not all-scalar. The fixed parameters
-  // before the tail still map a list argument, through the per-slot plan of
-  // `pointListParamSlots`, where the tail binds whole. A library operator
-  // with a variadic signature (`Multiply` as a callback) is read by
-  // `signatureParamsAreScalar` directly, and keeps its reading.
-  if (
-    typeof sigType === 'object' &&
-    sigType.kind === 'signature' &&
-    sigType.variadicArg !== undefined
-  )
-    return false;
-  // The type-only reading lives in a leaf module because the callback
-  // admission in `boxed-expression/validate.ts` needs it too, and that module
-  // cannot import this one (this one imports it).
-  return signatureParamsAreScalar(sigType);
+  return false;
 }
 
 /**
@@ -20235,12 +20192,11 @@ export function broadcastableParamSlots(
     // reading as `paramsAreScalar`'s exemption — it never vetoes the OTHER
     // slots, which per-slot gating gives for free.
     if (isSubtype(s, 'function')) return WHOLE_SLOT;
-    // A plain SCALAR sibling is mapped too (that is what the inferred
-    // all-scalar route does), so it needs an element contract of its own: the
-    // element binds to THIS parameter, so it must satisfy the parameter's own
-    // declared type. Without it `(broadcastable<number>, number)` mapped a
-    // `list<string>` through the second slot unchecked into an untyped body.
-    return isScalarType(s) ? { mappable: true, elements: s } : WHOLE_SLOT;
+    // Every other slot binds its argument whole (P2 of
+    // `docs/plans/2026-11-28-parameter-binding-model.md`): with
+    // `(a: broadcastable<number>, b: number)`, a list at `b` is an
+    // `incompatible-type` error.
+    return WHOLE_SLOT;
   };
 
   const slots = [...(sigType.args ?? []), ...(sigType.optArgs ?? [])].map(
@@ -20261,155 +20217,21 @@ export function broadcastableParamSlots(
 }
 
 /**
- * For a signature with a parameter typed `unknown` (no declaration) and a
- * parameter that binds its argument whole (a collection, a union with a
- * collection arm, `any`, `expression`, `value`): for each fixed parameter,
- * whether a list argument there is mapped, one call per element. A scalar
- * parameter maps, as the parameter of a one-parameter function does, and the
- * other one binds whole (user decision 2026-11-22, CE-1697). `undefined` for
- * any other signature, and for a generic one.
+ * The per-slot plan of the point-list map of `source`: none. A parameter
+ * declared as a point (a bare `tuple<…>`) binds a list of points whole, and
+ * a list there is an `incompatible-type` error (P2 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`); a parameter declared
+ * `broadcastable<tuple<…>>` maps one point per call
+ * (`broadcastableParamSlots`). A parameter with no declaration binds whole
+ * (P1), also beside one that binds whole and before a rest parameter.
  *
- * With `f(P, n) := Which(n = 0, …, f(P, n - 1))` and `P` inferred
- * `collection<any> | tuple`, `f((1, 2), [1, 2])` is one call per count;
- * bound whole, `n = 0` never held for the whole list and the recursion did
- * not end. A built-in such as `Repeat(value, integer)` declares its scalar
- * parameter, and is not such a signature. A function-typed parameter does
- * not count: it never stopped the map (`paramsAreScalar`).
- *
- * The named route reads it through `pointListParamSlots`, and `Apply` of a
- * function literal through `literalMappedParameters` (`library/core.ts`).
- * @internal
- */
-export function unknownBesideWholeParameters(sig: Type): boolean[] | undefined {
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
-  if (isPolymorphicType(sig)) return undefined;
-  const types = [...(sig.args ?? []), ...(sig.optArgs ?? [])].map((arg) =>
-    substituteDeclaredBounds(sig.typeParams, arg.type)
-  );
-  if (!types.some((t) => isUnknownParameterType(t))) return undefined;
-  const maps = types.map((t) => isScalarType(t));
-  if (!types.some((t, i) => !maps[i] && !isSubtype(t, 'function')))
-    return undefined;
-  return maps;
-}
-
-/**
- * The type of `Apply(fn, …args)` for a function literal `fn` of signature
- * `sig` with a parameter typed `unknown` beside one that binds whole
- * (`unknownBesideWholeParameters`): the type of the named call of the same
- * literal (`pointListApplicationType`), so that the two routes agree.
- * `undefined` for another signature, and when no argument is mapped.
- * @internal
- */
-export function unknownBesideWholeCallType(
-  sig: Type,
-  args: ReadonlyArray<OperandDescriptor>
-): Type | undefined {
-  if (unknownBesideWholeParameters(sig) === undefined) return undefined;
-  return pointListApplicationType(
-    pointListParamSlots(sig),
-    args.map(pointListOperandOfDescriptor),
-    functionResult(sig) ?? 'unknown'
-  );
-}
-
-/** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS`. `null`
- * records "no parameter is declared as a point". */
-const POINT_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan | null>();
-
-/**
- * The per-slot plan of the POINT-LIST map of `source`, or `undefined` when no
- * required or optional parameter of its signature is declared as a point (a
- * plain tuple type, see `isPointParameterType`), it has no variadic tail, and
- * it has no parameter typed `unknown` beside one that binds whole
- * (`unknownBesideWholeParameters`). An overload set declines, as in
- * `broadcastableParamSlots`.
- *
- * A user function whose parameter is declared as a point, called with a list
- * of points at that parameter, answers the list of its values at each point
- * (user decision 2026-09-25): `k := P ↦ |P − (4, 0)|` declared
- * `(tuple<real, real>) -> real` and applied to `PointList([1, 2], 3)` is
- * `[k((1, 3)), k((2, 3))]`. A point slot of the plan is `mappable` with the
- * point type as its `elements` contract, so the declared-broadcast machinery
- * (`declaredBroadcast`) binds each point whole and checks it against the
- * parameter. Every other slot binds its argument whole. The operands the map
- * applies to are the ones {@link mapsAsPointList} accepts, never a single
- * point and never a list whose elements are not known to be points.
- *
- * This plan is separate from the `broadcastable<T>` plan on purpose: a
- * signature with a point parameter is not a broadcastable signature, and the
- * consumers of that plan (the threadable validation gate, the compile gate
- * for broadcastable parameters) must not see it.
+ * Kept as the one reader of this question for the routes that still ask it.
  * @internal
  */
 export function pointListParamSlots(
-  source: BoxedOperatorDefinition | Type | undefined
+  _source: BoxedOperatorDefinition | Type | undefined
 ): BroadcastSlotPlan | undefined {
-  if (source === undefined) return undefined;
-  const sigType = isOperatorDefinition(source)
-    ? source.signature?.type
-    : source;
-  if (!sigType || typeof sigType === 'string') return undefined;
-  if (sigType.kind !== 'signature') return undefined;
-
-  const cached = POINT_SLOT_PLANS.get(sigType);
-  if (cached !== undefined) return cached ?? undefined;
-
-  // A SCALAR sibling slot whose type cannot hold a list (`real`, `number`,
-  // `nan | real | signed_infinity`, `boolean`, `string`) maps a list
-  // argument as well, element by element, with the slot's own type as the
-  // element contract. This is what a function whose parameters are all
-  // scalar does: `g := t ↦ t + 1` maps `g([0, 1, 2])`, so
-  // `h := (P, t) ↦ P.x + t` maps `h((1, 2), [0, 1, 2])` to `[1, 2, 3]`
-  // (ROADMAP CE-414.1). Before, a list at such a slot was an
-  // `incompatible-type` error.
-  //
-  // A slot whose type can hold a list but that `isScalarType` accepts
-  // (`unknown`, no annotation) follows the same rule as the
-  // parameter of a one-parameter function: the signature here is the one
-  // refined from the body of the assigned function, so a parameter the body
-  // uses as a collection is typed `collection` and binds a list whole
-  // (`(P, L) ↦ Length(L)`), and a parameter that stays `unknown` maps a
-  // list: `f := (P, t) ↦ (P.x + t, P.y)` declared
-  // `(tuple<number, number>, unknown) -> unknown` gives
-  // `[(1, 2), (2, 2), (3, 2)]` for `f((1, 2), [0, 1, 2])` (user decision
-  // 2026-10-24, ROADMAP CE-414.2). Before, every slot whose type can hold a
-  // list bound its argument whole beside a point parameter. A union with a
-  // list arm is not a scalar type, and still binds whole. So does a slot
-  // declared `any`, `expression` or `value` (user decision 2026-10-30,
-  // GitHub issue #488).
-  const slots = [...(sigType.args ?? []), ...(sigType.optArgs ?? [])].map(
-    (arg): BroadcastSlot => {
-      const t = substituteDeclaredBounds(sigType.typeParams, arg.type);
-      if (isPointParameterType(t)) return { mappable: true, elements: t };
-      if (isScalarType(t)) return { mappable: true, elements: t, cells: true };
-      return isWideParameterType(t)
-        ? { mappable: false, wide: true }
-        : WHOLE_SLOT;
-    }
-  );
-  // Only a POINT slot, a variadic tail or a parameter typed `unknown` beside
-  // one that binds whole (below) puts a signature on this plan: a
-  // signature whose parameters are all scalar keeps the `paramsAreScalar`
-  // route. A variadic tail (a rest parameter) collects its arguments into
-  // one tuple, so `paramsAreScalar` is false for it, and this plan maps the
-  // fixed parameters before the tail while the tail binds whole
-  // (`WHOLE_SLOT` past the fixed slots): with `k(a, ...xs) = (a, xs)`,
-  // `k([1, 2], 3)` is `[(1, (3)), (2, (3))]` and `k(1, [1, 2])` is
-  // `(1, ([1, 2]))`.
-  //
-  // A signature with a parameter typed `unknown` beside one that binds whole
-  // is on this plan too (`unknownBesideWholeParameters`, CE-1697).
-  const plan =
-    sigType.variadicArg !== undefined ||
-    slots.some(
-      (s) => s.elements !== undefined && isPointParameterType(s.elements)
-    ) ||
-    unknownBesideWholeParameters(sigType) !== undefined
-      ? { at: (i: number) => slots[i] ?? WHOLE_SLOT }
-      : null;
-  POINT_SLOT_PLANS.set(sigType, plan);
-  return plan ?? undefined;
+  return undefined;
 }
 
 /** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS`. */

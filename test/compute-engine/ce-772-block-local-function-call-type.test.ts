@@ -66,7 +66,8 @@ describe('A CALL OF A FUNCTION THAT A BLOCK DEFINES, TYPED BEFORE THE BLOCK RUNS
       ['Assign', 'f', ['Function', ['List', 't', 't'], 't']],
       ['f', NESTED],
     ]);
-    expect(value.toString()).toBe('[[[0,0],[0,0]],[5,5]]');
+    // The parameter `t` binds the list whole (parameter-binding model, P1).
+    expect(value.toString()).toBe('[[[0,0],5],[[0,0],5]]');
     expectTypeHoldsValue(type, value);
   });
 
@@ -119,12 +120,12 @@ describe('A CALL OF A FUNCTION THAT A BLOCK DEFINES, TYPED BEFORE THE BLOCK RUNS
 });
 
 describe('A CALL OF A FREE FUNCTION THAT IS NOT DECLARED', () => {
-  test('a call on a list keeps the type of a broadcast', () => {
-    // The exact type is the contract of `docs/BROADCAST-MODEL.md`: with
-    // `L = [1, 3, 5]` and `foo` not declared, `foo(L)` is typed
+  test('a call on a list is typed `unknown`', () => {
+    // With `L = [1, 3, 5]` and `foo` not declared, `foo(L)` binds the list
+    // whole (parameter-binding model, P1), so it is typed `unknown`, not
     // `list<unknown^3>`. A free name is not a local of a block.
     const engine = new ComputeEngine();
     const expr = engine.box(['foo', ['List', 1, 3, 5]]);
-    expect(expr.type.toString()).toBe('list<unknown^3>');
+    expect(expr.type.toString()).toBe('unknown');
   });
 });

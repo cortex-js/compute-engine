@@ -209,14 +209,16 @@ F((1, 0), [1, 2])`
     expect(ce.box(['A', ['Tuple', 1, 0], ['List', 1, 2]]).isValid).toBe(false);
   });
 
-  test('a user function with a point parameter still maps a list at a scalar parameter', () => {
+  test('a user function with a point parameter refuses a list at a scalar parameter', () => {
     const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
       `function k(p: tuple<real, real>, s: real) { s + 1 }
 k((1, 0), [1, 2])`
     );
-    expect(r.value!.toString()).toBe('[2,3]');
+    expect(r.value!.toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "real", "vector<integer^2>"), [1,2])'
+    );
   });
 
   test('a scalar newtype tags and checks', () => {

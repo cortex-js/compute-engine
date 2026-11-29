@@ -548,16 +548,17 @@ f(∞) + 10 * f(-∞) + 100 * f(7)`);
 
 describe('EPSIL MULTI-CLAUSE — broadcast over collections', () => {
   test('a recursive clause set maps over a range through the pipe operator', () => {
-    // The README-style program: an untyped general clause, a numeric range,
-    // auto-mapping (`5..10 |> fib` maps `fib` over the range — it does not
-    // bind the whole range to `n`, which would recurse forever) and a reducer.
+    // The README-style program: a `broadcastable` general clause, a numeric
+    // range, auto-mapping (`5..10 |> fib` maps `fib` over the range — an
+    // untyped `n` would bind the whole range, which recurses forever) and a
+    // reducer.
     const { text, diagnostics } = run(`
 // Fibonacci
 
 // Multi-clause function definition
 fib(0) = 0
 fib(1) = 1
-fib(n) = fib(n - 1) + fib(n - 2)
+fib(n: broadcastable<integer>) = fib(n - 1) + fib(n - 2)
 
 // Numeric range, auto-mapping, and pipe operators to chain operations
 5..10 |> fib |> Sum
@@ -570,7 +571,7 @@ fib(n) = fib(n - 1) + fib(n - 2)
     const { text, diagnostics } = run(`
 fib(0) = 0
 fib(1) = 1
-fib(n) = fib(n - 1) + fib(n - 2)
+fib(n: broadcastable<integer>) = fib(n - 1) + fib(n - 2)
 fib([5, 6])`);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('[5,8]');
@@ -585,7 +586,7 @@ fib([5, 6])`);
     const { text, diagnostics } = run(`
 fib(0) = 0
 fib(1) = 1
-fib(n: integer) = fib(n - 1) + fib(n - 2)
+fib(n: broadcastable<integer>) = fib(n - 1) + fib(n - 2)
 5..10 |> fib |> Sum
 `);
     expect(diagnostics).toEqual([]);
@@ -595,23 +596,22 @@ fib(n: integer) = fib(n - 1) + fib(n - 2)
   test('a typed scalar clause maps over a list argument', () => {
     const { text, diagnostics } = run(`
 h(0) = 0
-h(n: integer) = n + 1
+h(n: broadcastable<integer>) = n + 1
 h([5, 6])`);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('[6,7]');
   });
 
   test('a typed scalar clause still refuses a non-numeric element', () => {
-    // The flag admits the collection at the call; the contract is checked per
-    // element, where the elements exist: the numeric cell maps, the string
-    // cell is refused by clause selection.
+    // The static type of the list does not fit `broadcastable<integer>`, so
+    // the call is refused at boxing.
     const { text, diagnostics } = run(`
 h(0) = 0
-h(n: integer) = n + 1
+h(n: broadcastable<integer>) = n + 1
 h([5, "a"])`);
-    expect(diagnostics).toEqual([]);
+    expect(diagnostics.map((d) => d.code)).toEqual(['incompatible-type']);
     expect(text).toBe(
-      '[6,Error("no-matching-clause", h("a"), "while applying \'h\' element-wise over 2 elements (element 2)")]'
+      'Error(ErrorCode("incompatible-type", "broadcastable<integer>", "list<integer | string>"), [5,"a"])'
     );
   });
 
@@ -622,7 +622,7 @@ h([5, "a"])`);
     // arm, like a function literal does.
     const { text, diagnostics } = run(`
 h(0) = 0
-h(n: integer) = n + 1
+h(n: broadcastable<integer>) = n + 1
 h([])`);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('[]');

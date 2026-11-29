@@ -387,9 +387,8 @@ describe('callee defined after caller', () => {
         'function walk(xs, k) { if k == 0 { 0 } else { walk(xs, k - 1) } }'
       );
       expect(takeProvisionalDependents(ce, 'walk')).toBeUndefined();
-      // Still correct, and still broadcast-friendly: nothing said `xs` is a
-      // collection.
-      expect(executeEpsil(ce, 'walk([1,2],3)').value?.toString()).toBe('[0,0]');
+      // Still correct: `xs` binds the list whole.
+      expect(executeEpsil(ce, 'walk([1,2],3)').value?.toString()).toBe('0');
     });
 
     test('a self-recursive collection scanner still evaluates', () => {
@@ -460,7 +459,7 @@ describe('callee defined after caller', () => {
       const ce = new ComputeEngine();
       assignCaller(ce);
       ce.assign('clean', ce.box(['Function', ['Multiply', 2, 'v'], 'v']));
-      expect(signatureIn(ce, 'process')).toBe('(cs: unknown) -> number');
+      expect(signatureIn(ce, 'process')).toBe('(cs: unknown) -> any');
       assignCallee(ce);
       expect(signatureIn(ce, 'process')).toBe('(cs: list<number>) -> number');
     });
@@ -487,9 +486,7 @@ describe('callee defined after caller', () => {
       executeEpsil(ce, CHAIN3[0]);
       executeEpsil(ce, CHAIN3[1]);
       // Nothing known yet at either level.
-      expect(signatureIn(ce, 'outer')).toBe(
-        '(cs: unknown) any -> list<list<any> | number | tuple> | number | tuple'
-      );
+      expect(signatureIn(ce, 'outer')).toBe('(cs: unknown) any -> any');
       executeEpsil(ce, CHAIN3[2]);
       // `inner` repairs `middle`; `middle`'s rebuild cascades to `outer`.
       expect(signatureIn(ce, 'middle')).toBe('(cs: list<number>) -> number');
@@ -856,10 +853,10 @@ describe('wildcard-declared callees', () => {
     expect(signatureIn(ce, 'nproc')).toBe(
       '(cs: unknown) -> list<list<any> | number | tuple> | number | tuple'
     );
-    // No error, and the vectorization default holds: the call broadcasts and
-    // the unresolved applications surface inert.
+    // No error: `cs` binds the list whole, and the unresolved application
+    // surfaces inert.
     expect(executeEpsil(ce, 'nproc([1,2,3])').value?.toString()).toBe(
-      '[1 + never2(1),1 + never2(2),1 + never2(3)]'
+      '1 + never2([1,2,3])'
     );
     // The caller IS parked on `never2` — exactly as it is for an entirely
     // UNdeclared callee (the no-def channel notes the same way), so the
@@ -887,7 +884,8 @@ describe('a collection passed in a self-call types the parameter', () => {
     // function can pass any elements. Only the parameters are checked: the
     // result type does not include the type of `s`, which the `n == 0`
     // branch returns.
-    expect(signatureOf(F).startsWith('(n: unknown, s: list<any>) ->')).toBe(
+    // A self-call is no evidence: `s` stays untyped, and binds whole.
+    expect(signatureOf(F).startsWith('(n: unknown, s: unknown) ->')).toBe(
       true
     );
   });
@@ -1014,11 +1012,11 @@ describe('a collection passed in a self-call types the parameter', () => {
       ).toBe('[1,2]');
     });
 
-    test('a value-held function with no self-call still broadcasts', () => {
+    test('a value-held function with no self-call binds whole', () => {
       expect(run('m(x) = x * 2\nm([1, 2, 3])')).toBe('[2,4,6]');
       expect(run('let r = (x) => x * 2\nr([1, 2, 3])')).toBe('[2,4,6]');
       expect(run('m(n, s) = s if n == 0 else [1, 2]\nm(1, [0])')).toBe(
-        '[[1,2]]'
+        '[1,2]'
       );
     });
   });
@@ -1045,8 +1043,8 @@ describe('a collection passed in a self-call types the parameter', () => {
       ],
     ])('%s is not a self-call', (_, source) => {
       // The inner `f` returns its second argument, so the call gives the
-      // list `[1, 2]`, and the outer `f` broadcasts over `[0]`.
-      expect(run(source)).toBe('[[1,2]]');
+      // list `[1, 2]`, and the outer `f` binds `[0]` whole.
+      expect(run(source)).toBe('[1,2]');
     });
 
     test.each([
@@ -1086,7 +1084,7 @@ describe('a collection passed in a self-call types the parameter', () => {
 
     test('the bare slot reads the self-call', () => {
       expect(run(G + 'f(1, [0])')).toBe('[1,2]');
-      expect(signatureOf(G).startsWith('(n: number, s: list<any>) ->')).toBe(
+      expect(signatureOf(G).startsWith('(n: number, s: unknown) ->')).toBe(
         true
       );
     });
@@ -1200,14 +1198,14 @@ describe('a collection passed in a self-call types the parameter', () => {
   });
 
   describe('unchanged: no collection in a self-call', () => {
-    test('no self-call: the function still broadcasts', () => {
+    test('no self-call: the list binds whole', () => {
       expect(run('g(n, s) = s if n == 0 else [1, 2]\ng(1, [0])')).toBe(
-        '[[1,2]]'
+        '[1,2]'
       );
     });
 
-    test('a constant body still broadcasts', () => {
-      expect(run('k(s) = 5\nk([1, 2])')).toBe('[5,5]');
+    test('a constant body binds the list whole', () => {
+      expect(run('k(s) = 5\nk([1, 2])')).toBe('5');
     });
 
     test('a scalar body still broadcasts', () => {
@@ -1219,7 +1217,7 @@ describe('a collection passed in a self-call types the parameter', () => {
         run(
           'function walk(xs, k) { if k == 0 { 0 } else { walk(xs, k - 1) } }\nwalk([1,2],3)'
         )
-      ).toBe('[0,0]');
+      ).toBe('0');
     });
 
     test('an accumulator that is already a collection', () => {

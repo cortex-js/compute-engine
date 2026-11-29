@@ -50,7 +50,16 @@ describe('row 421: a bound that could be a number', () => {
     ce.popScope();
     expect(body.isValid).toBe(true);
     ce.declare('sBroad', 'function');
-    ce.assign('sBroad', ce.expr(['Function', body.json, 'a']));
+    // Only a `broadcastable<T>` parameter maps over a list
+    // (parameter-binding model, P3).
+    ce.assign(
+      'sBroad',
+      ce.expr([
+        'Function',
+        body.json,
+        ['Typed', 'a', "'broadcastable<number | tuple>'"],
+      ])
+    );
     expect(ce.expr(['sBroad', 3]).evaluate().re).toBe(6);
     expect(ce.expr(['sBroad', ['List', 1, 2, 3]]).evaluate().json).toEqual([
       'List',

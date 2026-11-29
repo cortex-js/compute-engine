@@ -163,7 +163,7 @@ describe('a user-function application keeps the per-cell broadcast diagnostics',
     const local = new ComputeEngine();
     local.assign(
       'bump',
-      local.box(['Function', ['Add', 'n', 1], ['Typed', 'n', { str: 'integer' }]])
+      local.box(['Function', ['Add', 'n', 1], ['Typed', 'n', { str: 'broadcastable<integer>' }]])
     );
     const call = local.box(['bump', STRINGS] as any);
     expect(call.isValid).toBe(true);
@@ -178,7 +178,10 @@ describe('a user-function application keeps the per-cell broadcast diagnostics',
 
   test('a declared broadcastable<number> function over a list<string> sibling errors per cell', () => {
     const local = new ComputeEngine();
-    local.declare('h', '(broadcastable<number>, number) -> unknown');
+    local.declare(
+      'h',
+      '(broadcastable<number>, broadcastable<number>) -> unknown'
+    );
     local.assign('h', local.box(['Function', ['Tuple', 'x', 'y'], 'x', 'y']));
     const value = local
       .box(['h', ['List', 1, 2], STRINGS] as any)

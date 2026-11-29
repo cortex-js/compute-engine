@@ -313,13 +313,12 @@ describe('the parts of the compiler that read a head by its name', () => {
       2,
     ]);
     const { result } = compiled(expr, 'javascript');
-    // The interpreter maps the user `Rest` over the first two elements of
-    // the range (the value is a lazy `Take` that prints its elements).
-    expect(expr.N().toString()).toBe('[[7,8,9],[7,8,9]]');
-    expect(result.run({})).toEqual([
-      [7, 8, 9],
-      [7, 8, 9],
-    ]);
+    // The user `Rest` binds the range whole: the value is `[7, 8, 9]`, and
+    // `Take` reads its first two elements. The compilation falls back to
+    // the interpreter (the user `Rest` reads the infinite range).
+    expect(expr.N().toString()).toBe('[7,8]');
+    expect(result.success).toBe(false);
+    expect(result.run({})).toEqual([7, 8]);
   });
 
   test('a node bound to a user Gamma whose scope has ended calls it', () => {
@@ -431,7 +430,10 @@ describe('the rename of the shadowing calls', () => {
     const ce = engine();
     ce.precision = 'machine';
     ce.jit = 'auto';
-    ce.assign('f', ce.box(['Function', ['Gamma', 'x'], 'x']));
+    ce.assign(
+      'f',
+      ce.box(['Function', ['Gamma', 'x'], ['Typed', 'x', "'broadcastable<real>'"]])
+    );
     // More than 100 elements: the Map stays lazy and its function is
     // compiled when it is drained.
     const m = ce.box(['f', ['Range', 1, 120]]).evaluate();

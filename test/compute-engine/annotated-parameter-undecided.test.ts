@@ -110,9 +110,11 @@ describe('a parameter annotated in the function is checked when a later value de
   test('an element of a list stays, by the name of the function', () => {
     const list = ['List', ['h', 'm'], 2];
     expect(
-      runWith(['m'], 'function h(k: integer) { 2*k }\nh([m, 1])')
+      runWith(['m'], 'function h(k: broadcastable<integer>) { 2*k }\nh([m, 1])')
     ).toEqual(list);
-    expect(runWith(['m'], 'let h = (k: integer) => 2*k\nh([m, 1])')).toEqual(list);
+    expect(
+      runWith(['m'], 'let h = (k: broadcastable<integer>) => 2*k\nh([m, 1])')
+    ).toEqual(list);
   });
 
   test('a function that calls an annotated function keeps the inner call', () => {
@@ -317,7 +319,7 @@ describe('an annotated parameter and the map of a broadcastable or a point-list 
     expect(
       runWith(
         ['m'],
-        'function f(k: integer, p: tuple<real, real>) { k*PointX(p) }\nf(m, [(1, 2), (3, 4)])'
+        'function f(k: integer, p: broadcastable<tuple<real, real>>) { k*PointX(p) }\nf(m, [(1, 2), (3, 4)])'
       )
     ).toEqual(['List', 'm', ['Multiply', 3, 'm']]);
   });

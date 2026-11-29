@@ -2,7 +2,8 @@
  * ROADMAP CE-485 and CE-488: the static type of a call of a user function
  * must hold the value of the call.
  *
- * CE-485. With `k: (real) -> real` holding `x ↦ 2x`, the call maps over an
+ * CE-485. With `k: (broadcastable<real>) -> real` holding `x ↦ 2x`, the call
+ * maps over an
  * argument that is a list. An operand typed `any` can be a list, so the box
  * route types `k(w)` with `w: any` as `any`. The descriptor route
  * (`deriveApplicationType`) over a descriptor made from the type `any` gave
@@ -14,7 +15,8 @@
  * `B = list<tuple<number, number>>` and `x: B`, the call `k(x)` was typed
  * `list<number>` (the typing read through `B` to its list of points), and its
  * value is an `incompatible-type` error. The typing now keeps the nominal
- * reference, as the evaluation does, and the call is typed `error`.
+ * reference, as the evaluation does, and the call is typed `error`. The
+ * point parameter is strict, so a list of points of any type is an error.
  */
 import { ComputeEngine } from '../../src/compute-engine';
 import { deriveApplicationType } from '../../src/compute-engine/boxed-expression/derive-application-type';
@@ -33,7 +35,7 @@ function derived(ce: ComputeEngine, op: string, types: string[]): string {
 
 describe('AN OPERAND TYPED any AT A DECLARED SCALAR PARAMETER (CE-485)', () => {
   const ce = new ComputeEngine();
-  ce.declare('k', '(real) -> real');
+  ce.declare('k', '(broadcastable<real>) -> real');
   ce.assign('k', ce.box(['Function', ['Multiply', 2, 'x'], 'x']));
   ce.declare('w', 'any');
   ce.declare('L', 'list<any>');
@@ -57,7 +59,7 @@ describe('AN OPERAND TYPED any AT A DECLARED SCALAR PARAMETER (CE-485)', () => {
       'list<indexed_collection<any> | missing | real>'
     );
     const local = new ComputeEngine();
-    local.declare('k', '(real) -> real');
+    local.declare('k', '(broadcastable<real>) -> real');
     local.assign('k', local.box(['Function', ['Multiply', 2, 'x'], 'x']));
     local.declare('L', 'list<any>');
     local.assign('L', local.box(['List', ['List', 1, 2], 3]));
@@ -69,7 +71,7 @@ describe('AN OPERAND TYPED any AT A DECLARED SCALAR PARAMETER (CE-485)', () => {
 
   test('the call over a list value holds its value', () => {
     const local = new ComputeEngine();
-    local.declare('k', '(real) -> real');
+    local.declare('k', '(broadcastable<real>) -> real');
     local.assign('k', local.box(['Function', ['Multiply', 2, 'x'], 'x']));
     local.declare('w', 'any');
     local.assign('w', local.box(['List', 1, 2]));
@@ -101,12 +103,12 @@ describe('A NOMINAL LIST OF POINTS AT A POINT PARAMETER (CE-488)', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('a transparent alias and the plain list type still map', () => {
-    expect(ce.box(['k', 'a']).type.toString()).toBe('list<number>');
-    expect(ce.box(['k', 'y']).type.toString()).toBe('list<number>');
+  test('a transparent alias and the plain list type are errors too', () => {
+    expect(ce.box(['k', 'a']).type.toString()).toBe('error');
+    expect(ce.box(['k', 'y']).type.toString()).toBe('error');
   });
 
-  test('a list of points value maps', () => {
+  test('a list of points value is an incompatible-type error', () => {
     const local = new ComputeEngine();
     local.declare('k', '(tuple<number, number>) -> number');
     local.assign(
@@ -117,7 +119,9 @@ describe('A NOMINAL LIST OF POINTS AT A POINT PARAMETER (CE-488)', () => {
     local.assign('y', local.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
     const call = local.box(['k', 'y']);
     const value = call.evaluate();
-    expect(value.toString()).toBe('[3,7]');
+    expect(value.toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "tuple<number, number>", "list<tuple<number, number>>"), y)'
+    );
     expect(value.type.matches(call.type)).toBe(true);
   });
 });
@@ -128,7 +132,7 @@ describe('AN ELEMENT OF A list<unknown> AT A DECLARED SCALAR PARAMETER', () => {
   // over it to any depth, and the element of `Map(k, L)` is
   // `real | indexed_collection<any>`.
   const ce = new ComputeEngine();
-  ce.declare('k', '(real) -> real');
+  ce.declare('k', '(broadcastable<real>) -> real');
   ce.assign('k', ce.box(['Function', ['Multiply', 2, 'x'], 'x']));
   ce.declare('Lu', 'list<unknown>');
   ce.declare('LLu', 'list<list<unknown>>');
@@ -164,7 +168,7 @@ describe('AN ELEMENT OF A list<unknown> AT A DECLARED SCALAR PARAMETER', () => {
     'the value of Map(k, %s) over nested lists matches the type',
     (name, held, expected) => {
       const local = new ComputeEngine();
-      local.declare('k', '(real) -> real');
+      local.declare('k', '(broadcastable<real>) -> real');
       local.assign('k', local.box(['Function', ['Multiply', 2, 'x'], 'x']));
       local.declare(
         name,
@@ -183,7 +187,7 @@ describe('AN ELEMENT OF A list<unknown> AT A DECLARED SCALAR PARAMETER', () => {
   test('a function over a list<unknown> holds the value of a ragged call', () => {
     // `g([[[1], [2, 3]]])` is a list of lists of lists.
     const local = new ComputeEngine();
-    local.declare('k', '(real) -> real');
+    local.declare('k', '(broadcastable<real>) -> real');
     local.assign('k', local.box(['Function', ['Multiply', 2, 'x'], 'x']));
     local.declare('g', '(list<unknown>) -> unknown');
     local.assign('g', local.box(['Function', ['Map', 'k', 'L'], 'L']));
@@ -198,7 +202,7 @@ describe('AN ELEMENT OF A list<unknown> AT A DECLARED SCALAR PARAMETER', () => {
 
   test('the value of a ragged list matches the type', () => {
     const local = new ComputeEngine();
-    local.declare('k', '(real) -> real');
+    local.declare('k', '(broadcastable<real>) -> real');
     local.assign('k', local.box(['Function', ['Multiply', 2, 'x'], 'x']));
     local.declare('Lu', 'list<unknown>');
     local.assign('Lu', local.box(['List', ['List', 1, 2], 3]));

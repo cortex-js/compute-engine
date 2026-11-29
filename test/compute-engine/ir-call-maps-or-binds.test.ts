@@ -5,10 +5,9 @@ import { compile } from '../../src/compile';
 // where the interpreter maps it, and binds the list whole where the
 // interpreter binds it whole (`listMapsAt()` in `ir/lower-functions.ts`);
 // where it would do the other, it declines (CE-1422). The interpreter maps
-// over a list at a parameter when every parameter is a scalar
-// (`paramsAreScalar()`), and, beside a parameter declared as a point
-// (`pointListParamSlots()`), over a list of points at that parameter and
-// over any list at a parameter of a scalar type or of no stated type.
+// over a list only at a parameter declared `broadcastable<T>`; a parameter
+// of no stated type binds the list whole, and a list or a point at a
+// parameter declared as a scalar or a point is an `incompatible-type` error.
 
 const P = 'tuple<real, real>';
 type Json = unknown;
@@ -58,8 +57,9 @@ const CASES: Case[] = [
     decl: { B: `list<${P}>` },
     expr: ['g', 'B'],
     inputs: { B },
-    interpreted: '[3,7]',
-    js: [3, 7],
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "tuple<real, real>", "list<tuple<real, real>>"), B)',
+    js: undefined,
     glsl: false,
   },
   {
@@ -68,8 +68,9 @@ const CASES: Case[] = [
     decl: { B: `list<${P}>` },
     expr: ['g', 'B'],
     inputs: { B },
-    interpreted: '[3,7]',
-    js: [3, 7],
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "tuple<real, real>", "list<tuple<real, real>>"), B)',
+    js: undefined,
     glsl: false,
   },
   {
@@ -78,8 +79,9 @@ const CASES: Case[] = [
     decl: { B: `list<${P}>` },
     expr: ['Apply', 'g', 'B'],
     inputs: { B },
-    interpreted: '[3,7]',
-    js: [3, 7],
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "tuple<real, real>", "list<tuple<real, real>>"), B)',
+    js: undefined,
     glsl: false,
   },
   {
@@ -92,8 +94,9 @@ const CASES: Case[] = [
       ['Limits', 'i', 1, 2],
     ],
     inputs: { B },
-    interpreted: '17',
-    js: 17,
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "tuple<real, real>", "list<tuple<real, real>>"), B)',
+    js: undefined,
     glsl: false,
   },
   {
@@ -111,16 +114,17 @@ const CASES: Case[] = [
     decl: { B: `list<${P}>` },
     expr: ['h', 'B', ['Tuple', 10, 20]],
     inputs: { B },
-    interpreted: '[21,23]',
-    js: [21, 23],
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "tuple<real, real>", "list<tuple<real, real>>"), B)',
+    js: undefined,
     glsl: false,
   },
   {
     name: 'witness B: a list at an untyped parameter beside a point parameter',
     setup: pointAndX(42),
     expr: ['k', ['Tuple', 1, 2], ['List', 3, 4]],
-    interpreted: '[42,42]',
-    js: [42, 42],
+    interpreted: '42',
+    js: 42,
     glsl: true,
   },
   {
@@ -164,10 +168,11 @@ const CASES: Case[] = [
     decl: { B: `list<${P}>`, L: 'list<real>' },
     expr: ['k', 'B', 'L'],
     inputs: { B, L: [10, 20] },
-    interpreted: '[11,23]',
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "tuple<real, real>", "list<tuple<real, real>>"), B)',
     // The two run-time lengths are compared once (`agree()`), a
     // `RangeError` where they differ; the interval mode compares none.
-    js: [11, 23],
+    js: undefined,
     glsl: false,
     intervalDeclines: true,
   },
@@ -243,7 +248,8 @@ const CASES: Case[] = [
     decl: { B: `list<${P}>` },
     expr: ['g', 'B'],
     inputs: { B },
-    interpreted: '[(2, 4),(6, 8)]',
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "real", "list<tuple<real, real>>"), B)',
     js: undefined,
     glsl: false,
   },
@@ -263,7 +269,8 @@ const CASES: Case[] = [
     decl: { B: `list<${P}>` },
     expr: ['g', 'B'],
     inputs: { B },
-    interpreted: '[(2, 4),(6, 8)]',
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "real", "list<tuple<real, real>>"), B)',
     js: undefined,
     glsl: false,
   },
@@ -316,8 +323,8 @@ const CASES: Case[] = [
 
 // A name declared `function`: the parameters annotated in the literal have
 // the type of their annotation (the interpreter reads them). At a parameter
-// annotated as a scalar, the interpreter maps a tuple over its components:
-// the profile declines.
+// annotated as a scalar, a tuple is an `incompatible-type` error in the
+// interpreter: the profile declines.
 const scalarFn =
   (body: Json, type = 'real', more: Json[] = []) =>
   (ce: ComputeEngine) => {
@@ -335,23 +342,47 @@ const XT = { x: 3, t: -4 };
 const ANNOTATED: Case[] = [
   ...(
     [
-      ['Abs(p)', ['Abs', 'p'], 'real', POINT_XT, '(3, 4)'],
-      ['Max(p, 0)', ['Max', 'p', 0], 'real', POINT_XT, '(3, 0)'],
-      ['a constant body', 7, 'real', POINT_XT, '(7, 7)'],
+      [
+        'Abs(p)',
+        ['Abs', 'p'],
+        'real',
+        POINT_XT,
+        'Error(ErrorCode("incompatible-type", "real", "tuple<real, real>"), (x, t))',
+      ],
+      [
+        'Max(p, 0)',
+        ['Max', 'p', 0],
+        'real',
+        POINT_XT,
+        'Error(ErrorCode("incompatible-type", "real", "tuple<real, real>"), (x, t))',
+      ],
+      [
+        'a constant body',
+        7,
+        'real',
+        POINT_XT,
+        'Error(ErrorCode("incompatible-type", "real", "tuple<real, real>"), (x, t))',
+      ],
       [
         'Abs(p), p: integer',
         ['Abs', 'p'],
         'integer',
         ['Tuple', 3, -4],
-        '(3, 4)',
+        'Error(ErrorCode("incompatible-type", "integer", "tuple<integer, integer>"), (3, -4))',
       ],
-      ['Abs(p), p: number', ['Abs', 'p'], 'number', POINT_XT, '(3, 4)'],
+      [
+        'Abs(p), p: number',
+        ['Abs', 'p'],
+        'number',
+        POINT_XT,
+        'Error(ErrorCode("incompatible-type", "number", "tuple<real, real>"), (x, t))',
+      ],
       [
         'Abs(p), a tuple of three',
         ['Abs', 'p'],
         'real',
         ['Tuple', 'x', 't', 5],
-        '(3, 4, 5)',
+        'Error(ErrorCode("incompatible-type", "real", "tuple<real, real, integer>"), (x, t, 5))',
       ],
     ] as const
   ).map(([name, body, type, arg, interpreted]): Case => ({
@@ -368,7 +399,7 @@ const ANNOTATED: Case[] = [
     setup: scalarFn(['Abs', 'p']),
     expr: ['Apply', 'g', POINT_XT],
     inputs: XT,
-    interpreted: '(3, 4)',
+    interpreted: 'Error(ErrorCode("incompatible-type", "real", "tuple<real, real>"), (x, t))',
     js: undefined,
     glsl: false,
   },
@@ -378,7 +409,7 @@ const ANNOTATED: Case[] = [
     decl: { L: decl },
     expr: ['g', ['Tuple', 3, -4], 'L'],
     inputs: { L: [1, 2, 3] },
-    interpreted: '[(4, 5),(5, 6),(6, 7)]',
+    interpreted: 'Error(ErrorCode("incompatible-type", "real", "tuple<integer, integer>"), (3, -4))',
     js: undefined,
     glsl: false,
   })),

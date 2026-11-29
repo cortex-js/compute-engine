@@ -330,7 +330,8 @@ describe('the refined signature follows the body', () => {
       'list<list<any> | number | tuple> | number | tuple'
     );
     ce.assign('c', ce.parse('(i) \\mapsto 2i'));
-    expect(ce.box(['k', 'x']).type.toString()).toBe('number');
+    // `x` is `unknown` at the untyped parameter of `c`: `any`.
+    expect(ce.box(['k', 'x']).type.toString()).toBe('any');
     // No use narrows `x`, so the signature says `list<unknown>`: a call
     // with a free `x` is a list of two elements of unknown type (ROADMAP
     // CE-25, user decision 2026-10-22).

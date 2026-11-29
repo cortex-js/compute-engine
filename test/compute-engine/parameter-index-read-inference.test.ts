@@ -590,7 +590,9 @@ describe('issue #448: a bare parameter read at literal indices', () => {
     );
   });
 
-  test('a destructuring tuple parameter still maps over a list of points', () => {
+  // A destructuring tuple parameter refuses a list of points
+  // (parameter-binding model, P2).
+  test('a destructuring tuple parameter refuses a list of points', () => {
     const ce = new ComputeEngine();
     expect(
       ce
@@ -599,8 +601,9 @@ describe('issue #448: a bare parameter read at literal indices', () => {
           ['Function', ['Add', 'a', 'b'], ['Tuple', 'a', 'b']],
           ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
         ])
-        .evaluate().json
-    ).toEqual(['List', 3, 7]);
+        .evaluate()
+        .toString()
+    ).toMatch(/incompatible-type/);
   });
 
   test('the parameter is accepted by a collection operator (Drop)', () => {

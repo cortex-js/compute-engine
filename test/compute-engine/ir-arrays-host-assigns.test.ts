@@ -635,7 +635,7 @@ let f = (t: real) => do { g = [[t, 0], [0, t]]; hostDraw(t) }`);
     executeEpsil(
       ce,
       `let s = 0
-function g(k: real) { hostVal(k) }
+function g(k: broadcastable<real>) { hostVal(k) }
 function r(n: integer) { if n <= 0 { hostVal(0) } else { r(n - 1) } }
 function p(n: integer) { if n <= 0 { hostVal(0) } else { q(n - 1) } }
 function q(n: integer) { p(n) }

@@ -564,13 +564,15 @@ describe('DEFINE FUNCTION — route parity (box vs pre-boxed)', () => {
 
 describe('DEFINE FUNCTION — broadcast over an indexed collection', () => {
   // A multi-clause definition is user code exactly like a function literal
-  // (`ce.assign('f', x ↦ …)`): applied to a finite indexed collection with
-  // scalar parameters, the call maps the function element-wise instead of
-  // binding the whole collection to the parameter. Before this, `fib([5, 6])`
+  // (`ce.assign('f', x ↦ …)`): declared `(broadcastable<integer>) -> integer`
+  // and applied to a finite indexed collection, the call maps the function
+  // element-wise instead of binding the whole collection to the parameter
+  // (parameter-binding model, P3). Before this, `fib([5, 6])`
   // bound the LIST to `n`: neither literal clause matched, the general clause
   // recursed on `[4, 5]`, `[3, 4]`, … forever ("Maximum call stack size
   // exceeded").
   beforeEach(() => {
+    ce.declare('fib', '(broadcastable<integer>) -> integer');
     clause('fib', ['Function', 0, p('z', '0')]);
     clause('fib', ['Function', 1, p('o', '1')]);
     clause('fib', [

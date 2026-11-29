@@ -29,11 +29,11 @@ describe('a big op over an untyped symbol infers a collection', () => {
     expect(ce.symbol('y').type.matches('collection')).toBe(false);
   });
 
-  test('a user function over an unannotated scalar parameter still maps', () => {
+  test('a user function over an unannotated parameter binds a list whole', () => {
     const ce = new ComputeEngine();
     ce.parse('h(x) \\coloneq [x, -x]').evaluate();
     expect(ce.symbol('h').type.toString()).toBe('(x: unknown) -> vector<2>');
-    expect(ce.parse('h([1,2])').evaluate().toString()).toBe('[[1,-1],[2,-2]]');
+    expect(ce.parse('h([1,2])').evaluate().toString()).toBe('[[1,2],[-1,-2]]');
   });
 
   test('a global sum with no limits reads its symbol as a collection', () => {

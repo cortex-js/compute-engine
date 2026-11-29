@@ -5806,6 +5806,19 @@ function declaredOrCallElementTypeD(
     }
     const called = callbackCallElementTypeD(fn, sources, engine, derive);
     if (called !== undefined) return called;
+    // A parameter typed `unknown` binds a collection whole (P1 of the
+    // parameter-binding model), and the inferred result then says nothing
+    // about the call: the body can broadcast over the collection. Unless
+    // every element is a number, a boolean or a string, the element of the
+    // result is `any`. With `g := x ↦ x + 10` and `t := ([1, 2], 3)`,
+    // `Map(g, t)` is `[[11, 12], 13]`; it was typed `list<number>`.
+    if (
+      !sources.every((s) => {
+        const e = mappingSourceElementTypeD(s);
+        return e !== undefined && isSubtype(e, 'number | boolean | string');
+      })
+    )
+      return 'any';
     // The call on the element has no known type. When an element can be a
     // collection whose depth the type does not state (the element of a
     // `list<any>`), the body can broadcast over it to any depth, and the

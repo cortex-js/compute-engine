@@ -73,16 +73,13 @@ describe('a provably disjoint declared type is rejected at the call boundary', (
     }
   });
 
-  test('a list of conforming points is not rejected: the call maps over it', () => {
-    // A parameter declared as a point, applied to a list of points whose
-    // element conforms to it, maps over the points (user decision
-    // 2026-09-25): `sx(pt)` with `pt: list<tuple<number, number, number>>`
-    // is the list of `sx` at each point. A list of points of another width
-    // (`list<tuple<number, number>>`, above) is still rejected.
+  test('a list of conforming points is rejected', () => {
+    // A parameter declared as a point is strict: it does not map over a
+    // list of points.
     const ce = engineWith(`list<${TUPLE3}>`);
     const call = ce.box(['sx', 'pt']);
-    expect(call.isValid).toBe(true);
-    expect(call.type.toString()).toBe('list<unknown>');
+    expect(call.isValid).toBe(false);
+    expect(call.type.toString()).toBe('error');
   });
 
   test('a compound operand with free variables is judged on its type', () => {

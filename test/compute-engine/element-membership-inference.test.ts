@@ -79,13 +79,13 @@ describe('Element membership element-type inference (function parameters)', () =
     expect(ce.box(['isDigit', { str: '1' }]).evaluate().toString()).toBe(
       '"True"'
     );
-    // …and elementwise broadcast over a list both still work.
+    // …and a list binds whole: it is not an element of `digits`.
     expect(
       ce
         .box(['isDigit', ['List', { str: '1' }, { str: 'x' }]])
         .evaluate()
         .toString()
-    ).toBe('["True","False"]');
+    ).toBe('"False"');
   });
 
   test('a GLOBAL symbol is never retyped by membership (Solve domain spec)', () => {

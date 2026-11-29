@@ -471,11 +471,11 @@ describe('a user function applied to a restricted list', () => {
     expect(r.absentAsync).toBe('"Missing"');
   });
 
-  test('a scalar parameter maps the list and lifts the condition', async () => {
+  test('a broadcastable parameter maps the list and lifts the condition', async () => {
     const r = await values([
       'Function',
       ['Add', 'x', 1],
-      ['Typed', 'x', "'real'"],
+      ['Typed', 'x', "'broadcastable<real>'"],
     ]);
     expect(r.present).toBe('[2,3]');
     expect(r.absent).toBe('"Missing"');
@@ -483,8 +483,8 @@ describe('a user function applied to a restricted list', () => {
   });
 
   // With the condition undecided, the call keeps the held restriction as
-  // its operand. A two-branch `If(c, f([1, 2]), f(Missing))` would not
-  // present as a collection.
+  // its operand. `xs` binds the restriction whole, and `Coalesce` of it
+  // stays unevaluated.
   test('an undecided condition is not split into a two-branch If', async () => {
     const ce = new ComputeEngine();
     ce.assign('f', [
@@ -495,7 +495,7 @@ describe('a user function applied to a restricted list', () => {
     const e = ce.box(['f', R] as never);
     for (const v of [e.evaluate(), await e.evaluateAsync()]) {
       expect(v.operator === 'If' && v.nops === 3).toBe(false);
-      expect(v.isCollection).toBe(true);
+      expect(v.toString()).toBe('Coalesce(If(0 < t, [1,2]), [0])');
     }
   });
 
@@ -537,7 +537,7 @@ describe('a user function applied to a restricted list', () => {
     ce.assign('g', [
       'Function',
       ['Add', 'x', ['If', ['IsMissing', 'ys'], 100, 0]],
-      ['Typed', 'x', "'real'"],
+      ['Typed', 'x', "'broadcastable<real>'"],
       'ys',
     ] as never);
     const c = ['Less', ['Random'], 0.5];
@@ -576,10 +576,9 @@ describe('a user function applied to a restricted list', () => {
     expect((await e.evaluateAsync()).toString()).toBe('2');
   });
 
-  // A declared function with a string parameter does not propagate an
-  // absent argument: the call receives `Missing` and gives what
-  // `h(Missing)` gives, not a `Missing` lifted over the call.
-  test('a declared function that does not propagate receives Missing', async () => {
+  // A declared function with a string parameter is strict: a restricted
+  // list there is an `incompatible-type` error, whatever the condition.
+  test('a declared function with a string parameter refuses a restricted list', async () => {
     const ce = new ComputeEngine();
     ce.declare('t', 'real');
     ce.declare('h', '(string) -> string');
@@ -590,8 +589,9 @@ describe('a user function applied to a restricted list', () => {
       ['If', ['Less', 0, 't'], ['List', "'a'", "'b'"]],
     ] as never);
     ce.assign('t', -1);
-    expect(e.evaluate().toString()).toBe(direct);
-    expect((await e.evaluateAsync()).toString()).toBe(direct);
+    expect(e.type.toString()).toBe('error');
+    expect(e.evaluate().toString()).toContain('list<string^2>');
+    expect((await e.evaluateAsync()).toString()).toContain('list<string^2>');
     expect(direct).not.toBe('"Missing"');
   });
 });

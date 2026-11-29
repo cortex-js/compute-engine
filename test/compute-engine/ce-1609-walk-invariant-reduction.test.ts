@@ -149,7 +149,9 @@ describe('CE-1609 A KEPT VALUE IS NOT EVALUATED AGAIN IN A BRANCH CONDITION', ()
         'True',
         'k',
       ],
-      'k',
+      // `Apply` binds a list whole at an untyped parameter: the parameter
+      // is `broadcastable` so that the call maps.
+      head === 'Apply' ? ['Typed', 'k', "'broadcastable<integer>'"] : 'k',
     ],
     ['Range', 1, n],
   ];

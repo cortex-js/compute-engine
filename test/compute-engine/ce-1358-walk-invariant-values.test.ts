@@ -310,7 +310,9 @@ describe('CE-1602 EAGER APPLY COLLECTION WALK', () => {
     expect(calls()).toBe(2);
   });
 
-  test('a pure callback sees writes made by the source between cells', () => {
+  test('a callback bound whole reads the state before the source is drained', () => {
+    // `j` binds the lazy `Map` whole: the body reads `L` (`Count([0])`
+    // is 0) before the elements of the `Map` are computed.
     const { ce, calls } = engine();
     const writes: number[] = [];
     ce.assign('L', list(ce, [0]));
@@ -336,8 +338,8 @@ describe('CE-1602 EAGER APPLY COLLECTION WALK', () => {
         ['Range', 1, 3],
       ],
     ]);
-    expect(expr.evaluate().json).toEqual(['List', 11, 22, 33]);
+    expect(expr.evaluate().json).toEqual(['List', 1, 2, 3]);
     expect(writes).toEqual([1, 2, 3]);
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(1);
   });
 });

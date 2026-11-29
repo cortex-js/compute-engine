@@ -1301,7 +1301,14 @@ describe('section 5: a stored body and an inlined body', () => {
 
   test('5b: a call maps over a list argument at another parameter', () => {
     const ce = new ComputeEngine();
-    ce.assign('tri', fn(ce, ['Sum', 'j', ['Limits', 'j', 1, 'n']], 'n'));
+    ce.assign(
+      'tri',
+      ce.box([
+        'Function',
+        ['Sum', 'j', ['Limits', 'j', 1, 'n']],
+        ['Typed', 'n', "'broadcastable<integer>'"],
+      ])
+    );
     expect(ce.box(['tri', ['List', 1, 2, 3]]).evaluate().json).toEqual([
       'List',
       1,

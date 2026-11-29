@@ -76,7 +76,6 @@ import {
   handlerBroadcastPlan,
   paramsAreScalar,
   pointListParamSlots,
-  unknownBesideWholeParameters,
 } from './boxed-function.js';
 import type { CallbackSlot, Threadable } from './generic-instantiation.js';
 import {
@@ -133,7 +132,6 @@ import { typeToString } from '../../common/type/serialize.js';
 import {
   freeTypeVariables,
   groundSkeleton,
-  isPolymorphicType,
   parameterPositions,
   readTypeVariablesAsBounds,
 } from '../../common/type/instantiate.js';
@@ -204,7 +202,6 @@ import {
   rebindToBindings,
   rewriteWithBinders,
 } from './binders.js';
-import { namedLiteralSignatureType } from './effects-inference.js';
 import {
   indexReadTupleExtension,
   isIndexReadTuple,
@@ -3319,21 +3316,12 @@ export function validatedLiteralApplicationOperands(
   );
   if (typeof checkedType === 'string' || checkedType.kind !== 'signature')
     return undefined;
-  // The gate admits a list where the application of the literal maps it
-  // (`literalMappedParameters`, `library/core.ts`), also at a bare parameter
-  // that `checkedType` relaxes to `any`: at every parameter when all are
-  // scalar by the literal's own signature, and at each scalar parameter when
-  // one typed `unknown` is beside one that binds whole. Beside a parameter
-  // that binds whole with none typed `unknown` (`(p, x: real) ↦ p[1] + x`,
-  // `p` typed `tuple<number>`), the application does not map, and the gate
-  // reads `checkedType`, which refuses a list at `x` (CE-1928).
-  const besideWhole = unknownBesideWholeParameters(literalType);
-  const gate: Threadable =
-    paramsAreScalar(literalType) && !isPolymorphicType(literalType)
-      ? true
-      : besideWhole !== undefined
-        ? (i: number) => besideWhole[i] === true
-        : threadableGate(checkedType, paramsAreScalar(checkedType), true);
+  // The gate admits a list only at a parameter declared
+  // `broadcastable<T>`, where the application maps it
+  // (`threadableGate`); `checkedType` refuses a list at a parameter declared
+  // with a scalar type (`(x: real) ↦ 2x` over `[1, 2]`, P2 of
+  // `docs/plans/2026-11-28-parameter-binding-model.md`).
+  const gate: Threadable = threadableGate(checkedType, false, true);
   const invalid = validateArguments(
     ce,
     ops,
@@ -4455,7 +4443,7 @@ function makeCanonicalFunctionCore(
       const assignedType =
         assigned === undefined
           ? undefined
-          : namedLiteralSignatureType(name, assigned);
+          : assigned.type.type;
       if (assignedType !== undefined)
         narrowArgsFromInferredSignature(assignedType, boxedOps);
     }

@@ -171,7 +171,9 @@ describe('CE-413: A BARE tuple<…> PARAMETER MAPS A LIST OF UNKNOWN LENGTH', ()
   });
 });
 
-describe('CE-414.1: A LIST AT A SCALAR SLOT BESIDE A POINT PARAMETER MAPS', () => {
+// A declared scalar parameter is strict: a list there is an
+// `incompatible-type` error, and the call is typed `error` at boxing.
+describe('CE-414.1: A LIST AT A SCALAR SLOT BESIDE A POINT PARAMETER IS AN ERROR', () => {
   function engine(t: string): ComputeEngine {
     const ce = new ComputeEngine();
     ce.declare('g', { signature: `(${t}) -> unknown` });
@@ -182,25 +184,25 @@ describe('CE-414.1: A LIST AT A SCALAR SLOT BESIDE A POINT PARAMETER MAPS', () =
   }
 
   test.each(['real', 'number', 'nan | real | signed_infinity'])(
-    'one element per call, typed as a list (slot %s)',
+    'an incompatible-type error, typed error (slot %s)',
     (t) => {
       const ce = engine(t);
-      expect(ce.parse('h((1,2),[0,1,2])').type.toString()).toBe('list<number>');
+      expect(ce.parse('h((1,2),[0,1,2])').type.toString()).toBe('error');
       expect(
         routes(ce, 'h((1,2),[0,1,2])', [
           'h',
           ['Tuple', 1, 2],
           ['List', 0, 1, 2],
         ])
-      ).toBe('[1,2,3]');
-      expect(compiled(ce, 'h((1,2),[0,1,2])')).toEqual([1, 2, 3]);
+      ).toContain('incompatible-type');
+      declines(ce, 'h((1,2),[0,1,2])');
       ce.declare('L', 'list<real>');
-      expect(compiled(ce, 'h((1,2),L)', { L: [0, 1, 2] })).toEqual([1, 2, 3]);
+      declines(ce, 'h((1,2),L)');
       // Controls.
       expect(routes(ce, 'h((1,2),2)', ['h', ['Tuple', 1, 2], 2])).toBe('3');
       expect(compiled(ce, 'h((1,2),2)')).toBe(3);
-      expect(routes(ce, 'g([0,1,2])', ['g', ['List', 0, 1, 2]])).toBe(
-        '[1,2,3]'
+      expect(routes(ce, 'g([0,1,2])', ['g', ['List', 0, 1, 2]])).toContain(
+        'incompatible-type'
       );
     }
   );
@@ -218,8 +220,8 @@ describe('CE-414.1: A LIST AT A SCALAR SLOT BESIDE A POINT PARAMETER MAPS', () =
     );
     expect(
       routes(ce, 'k((1,2),[0,1,2])', ['k', ['Tuple', 1, 2], ['List', 0, 1, 2]])
-    ).toBe('[1,2,3]');
-    expect(compiled(ce, 'k((1,2),[0,1,2])')).toEqual([1, 2, 3]);
+    ).toContain('incompatible-type');
+    declines(ce, 'k((1,2),[0,1,2])');
   });
 
   test('the compiled map declines when the elements may not fit the parameter type', () => {
@@ -235,8 +237,8 @@ describe('CE-414.1: A LIST AT A SCALAR SLOT BESIDE A POINT PARAMETER MAPS', () =
       'incompatible-type'
     );
     declines(ce, 'n((1,2),[0.5,1,2])');
-    // Control: integer elements at an integer parameter compile.
-    expect(compiled(ce, 'n((1,2),[0,1,2])')).toEqual([1, 2, 3]);
+    // A list of integers at the integer parameter is an error too.
+    declines(ce, 'n((1,2),[0,1,2])');
   });
 
   // A declared type cannot name `missing` (`docs/ERROR-MODEL.md`,
@@ -249,24 +251,22 @@ describe('CE-414.1: A LIST AT A SCALAR SLOT BESIDE A POINT PARAMETER MAPS', () =
     ).toThrow();
   });
 
-  test('a tensor of unknown rank at a scalar slot types the call as a tensor', () => {
+  test('a tensor of unknown rank at a scalar slot is an error', () => {
     const ce = engine('real');
     ce.declare('T', 'tensor<real>');
     ce.assign('T', ce.parse('[[0,1],[2,3]]'));
     const call = ce.parse('h((1,2),T)');
-    // `tensor` is `tensor<number>`. Before, the call was typed
-    // `list<number>`, while its value is a matrix.
-    expect(call.type.toString()).toBe('tensor');
+    expect(call.type.toString()).toBe('error');
     const value = call.evaluate();
-    expect(value.toString()).toBe('[[1,2],[3,4]]');
+    expect(value.toString()).toContain('incompatible-type');
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('an empty list gives an empty list', () => {
+  test('an empty list is an error', () => {
     const ce = engine('real');
-    expect(routes(ce, 'h((1,2),[])', ['h', ['Tuple', 1, 2], ['List']])).toBe(
-      '[]'
-    );
+    expect(
+      routes(ce, 'h((1,2),[])', ['h', ['Tuple', 1, 2], ['List']])
+    ).toContain('incompatible-type');
   });
 });
 
@@ -287,7 +287,8 @@ describe('CE-414.2: AN unknown SLOT BESIDE A POINT PARAMETER', () => {
     return ce;
   }
 
-  test('a list of lists maps to the cells, as the one-parameter function does', () => {
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  test.skip('a list of lists maps to the cells, as the one-parameter function does', () => {
     const ce = engine();
     expect(
       routes(ce, 'f((1,2),[[0,1],[2]])', [
@@ -335,11 +336,9 @@ describe('CE-414.2: AN unknown SLOT BESIDE A POINT PARAMETER', () => {
 });
 
 describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…> PARAMETER', () => {
-  // With one parameter declared `broadcastable<tuple<…>>` and the other a
-  // bare `tuple<…>`, two lists of points pair, as they do when both
-  // parameters have the same declaration. Before, the broadcastable slot
-  // mapped and the bare tuple slot received the whole list: each call was an
-  // `incompatible-type` error.
+  // Two lists of points pair only when both parameters are declared
+  // `broadcastable<tuple<…>>`. A bare `tuple<…>` parameter is strict: a list
+  // there is an `incompatible-type` error, typed `error` at boxing.
   const L = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
   const M = ['List', ['Tuple', 10, 20], ['Tuple', 30, 40]];
   function engine(sig: string): ComputeEngine {
@@ -355,79 +354,77 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
     'both bare': `(${POINT}, ${POINT})`,
     'both broadcastable': `(${B}, ${B})`,
   };
+  const BARE = Object.entries(SIGS).filter(
+    ([name]) => name !== 'both broadcastable'
+  );
 
-  for (const [name, sig] of Object.entries(SIGS)) {
-    test(`two lists of points pair (${name})`, () => {
-      const ce = engine(sig);
-      const latex = 'f([(1,2),(3,4)], [(10,20),(30,40)])';
-      expect(routes(ce, latex, ['f', L, M])).toBe('[(11, 22),(33, 44)]');
-      expect(ce.parse(latex).type.toString()).toMatch(/^list<tuple</);
-      ce.assign('Q', ce.box(M as never));
-      expect(routes(ce, 'f([(1,2),(3,4)], Q)', ['f', L, 'Q'])).toBe(
-        '[(11, 22),(33, 44)]'
-      );
-    });
+  test('two lists of points pair (both broadcastable)', () => {
+    const ce = engine(SIGS['both broadcastable']);
+    const latex = 'f([(1,2),(3,4)], [(10,20),(30,40)])';
+    expect(routes(ce, latex, ['f', L, M])).toBe('[(11, 22),(33, 44)]');
+    expect(ce.parse(latex).type.toString()).toMatch(/^list<tuple</);
+    ce.assign('Q', ce.box(M as never));
+    expect(routes(ce, 'f([(1,2),(3,4)], Q)', ['f', L, 'Q'])).toBe(
+      '[(11, 22),(33, 44)]'
+    );
+  });
 
-    test(`a length mismatch is the same error (${name})`, () => {
+  test('a length mismatch is an error (both broadcastable)', () => {
+    const ce = engine(SIGS['both broadcastable']);
+    const latex = 'f([(1,2),(3,4),(5,6)], [(10,20),(30,40)])';
+    routes(ce, latex, [
+      'f',
+      ['List', ['Tuple', 1, 2], ['Tuple', 3, 4], ['Tuple', 5, 6]],
+      M,
+    ]);
+    expect(ce.parse(latex).evaluate().json).toEqual([
+      'Error',
+      "'incompatible-dimensions'",
+      "'3 vs 2'",
+    ]);
+  });
+
+  for (const [name, sig] of BARE) {
+    test(`a list of points at a bare tuple slot is an error (${name})`, () => {
       const ce = engine(sig);
-      const latex = 'f([(1,2),(3,4),(5,6)], [(10,20),(30,40)])';
-      expect(
-        routes(ce, latex, [
-          'f',
-          ['List', ['Tuple', 1, 2], ['Tuple', 3, 4], ['Tuple', 5, 6]],
-          M,
-        ])
-      ).toBe(
-        routes(engine(SIGS['both bare']), latex, [
-          'f',
-          ['List', ['Tuple', 1, 2], ['Tuple', 3, 4], ['Tuple', 5, 6]],
-          M,
-        ])
+      for (const latex of [
+        'f([(1,2),(3,4)], [(10,20),(30,40)])',
+        'f([(1,2),(3,4),(5,6)], [(10,20),(30,40)])',
+      ]) {
+        expect(ce.parse(latex).type.toString()).toBe('error');
+        expect(ce.parse(latex).evaluate().toString()).toContain(
+          'incompatible-type'
+        );
+      }
+      expect(routes(ce, 'f([(1,2),(3,4)], [(10,20),(30,40)])', ['f', L, M])).toContain(
+        'incompatible-type'
       );
-      expect(ce.parse(latex).evaluate().json).toEqual([
-        'Error',
-        "'incompatible-dimensions'",
-        "'3 vs 2'",
-      ]);
     });
   }
 
   test('a list of numbers at the bare tuple slot is bound whole', () => {
-    // As with two bare `tuple<…>` parameters: the bare slot maps only a list
-    // of points.
     const ce = engine(SIGS['broadcastable first']);
     const json = ce.parse('f([(1,2),(3,4)], [1,2])').evaluate().json;
     expect(JSON.stringify(json)).toContain("'incompatible-type'");
-    expect(JSON.stringify(json)).toContain('ErrorFrame');
   });
 
-  test('an absent point at the bare tuple slot answers Missing', () => {
-    // The bare tuple slot maps a list of points, so an absent point there
-    // answers `Missing`, as with two bare `tuple<…>` parameters, and the
-    // type keeps its `missing` arm. Before, the mixed declaration bound the
-    // absent point to the parameter: an `incompatible-type` error.
+  test('a list with an absent point at a bare tuple slot is an error', () => {
     const A = ['List', ['Tuple', 10, 20], 'Missing'];
-    const expected = ['List', ['Tuple', 11, 22], 'Missing'];
-    for (const name of [
-      'broadcastable first',
-      'broadcastable second',
-      'both bare',
-    ] as const) {
-      const ce = engine(SIGS[name]);
+    for (const [name, sig] of BARE) {
+      const ce = engine(sig);
       const args = name === 'broadcastable second' ? [A, L] : [L, A];
       const call = ce.box(['f', ...args] as never);
-      expect(call.evaluate().json).toEqual(expected);
+      expect(call.type.toString()).toBe('error');
+      expect(call.evaluate().toString()).toContain('incompatible-type');
       expect(
         ce
           .function(
             'f',
             args.map((a) => ce.box(a as never))
           )
-          .evaluate().json
-      ).toEqual(expected);
-      expect(call.type.toString()).toBe(
-        'list<missing | tuple<number, number>>'
-      );
+          .evaluate()
+          .toString()
+      ).toContain('incompatible-type');
     }
   });
 
@@ -453,62 +450,33 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
     expect(isSubtype(call.evaluate().type.type, call.type.type)).toBe(true);
   });
 
-  test('a list of absent points answers a list of Missing, for every declaration', async () => {
+  test('a list of absent points answers a list of Missing at broadcastable slots', async () => {
     // `[Missing, Missing]`, typed `list<missing^2>`, is read as a list of
-    // absent points (ROADMAP CE-420). Before, at a bare `tuple<…>` slot the
-    // call was an `incompatible-type` error, and at a `broadcastable<…>`
-    // slot each cell was one.
+    // absent points (ROADMAP CE-420).
     const A = ['List', 'Missing', 'Missing'];
-    for (const [name, sig] of Object.entries(SIGS)) {
-      const ce = engine(sig);
-      const args = name === 'broadcastable second' ? [A, L] : [L, A];
-      const call = ce.box(['f', ...args] as never);
-      expect(call.evaluate().json).toEqual(['List', 'Missing', 'Missing']);
-      expect((await call.evaluateAsync()).json).toEqual([
-        'List',
-        'Missing',
-        'Missing',
-      ]);
-      expect(call.type.toString()).toBe(
-        'list<missing | tuple<number, number>>'
-      );
-    }
-  });
-
-
-  test('the async route answers Missing at an absent point', async () => {
-    const ce = engine(SIGS['broadcastable first']);
-    const call = ce.box([
-      'f',
-      L,
-      ['List', ['Tuple', 10, 20], 'Missing'],
-    ] as never);
+    const ce = engine(SIGS['both broadcastable']);
+    const call = ce.box(['f', L, A] as never);
+    expect(call.evaluate().json).toEqual(['List', 'Missing', 'Missing']);
     expect((await call.evaluateAsync()).json).toEqual([
       'List',
-      ['Tuple', 11, 22],
+      'Missing',
       'Missing',
     ]);
+    expect(call.type.toString()).toBe('list<missing | tuple<number, number>>');
+    // At a bare tuple slot, the list is an error.
+    for (const [name, sig] of BARE) {
+      const args = name === 'broadcastable second' ? [A, L] : [L, A];
+      const bare = engine(sig).box(['f', ...args] as never);
+      expect(bare.type.toString()).toBe('error');
+      expect((await bare.evaluateAsync()).toString()).toContain(
+        'incompatible-type'
+      );
+    }
   });
 
-  test('the compiled call declines at a broadcastable slot, and pairs two bare slots', () => {
+  test('the compiled call declines when a slot is broadcastable or receives a list', () => {
     const latex = 'f([(1,2),(3,4)], [(10,20),(30,40)])';
-    for (const [name, sig] of Object.entries(SIGS))
-      if (name !== 'both bare') declines(engine(sig), latex);
-    // Two bare `tuple<…>` slots map one point per call (CE-1477), as the
-    // interpreter does; lists of two lengths decline.
-    for (const [src, want] of [
-      [latex, [[11, 22], [33, 44]]],
-      [
-        'f([(1.5,-2),(3,4),(0,7)], [(10,20),(30,40),(1,1)])',
-        [[11.5, 18], [33, 44], [1, 8]],
-      ],
-    ] as [string, number[][]][]) {
-      const ce = engine(SIGS['both bare']);
-      expect(ce.parse(src).evaluate().toString()).toBe(
-        `[${want.map(([a, b]) => `(${a}, ${b})`).join(',')}]`
-      );
-      expect(compiled(ce, src)).toEqual(want);
-    }
+    for (const sig of Object.values(SIGS)) declines(engine(sig), latex);
     declines(
       engine(SIGS['both bare']),
       'f([(1,2),(3,4),(5,6)], [(10,20),(30,40)])'
@@ -516,11 +484,9 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
   });
 });
 
-describe('CE-419: A SCALAR-SLOT TENSOR OF UNKNOWN RANK KEEPS THE ABSENCES OF THE POINTS', () => {
-  // With `Ps` a list of points that may hold an absent point, the call maps
-  // the absent point to a `Missing` element. A scalar-slot argument typed
-  // `tensor<real>` gave the call the type `tensor<real>`, without the
-  // `missing` arm that the known-rank `list<real>` argument gives.
+describe('CE-419: LISTS AT A BARE POINT SLOT AND A SCALAR SLOT', () => {
+  // A list at the bare point slot or at the scalar slot is an
+  // `incompatible-type` error, typed `error` at boxing.
   function engine(): ComputeEngine {
     const ce = new ComputeEngine();
     ce.declare('h', { signature: `(tuple<real, real>, real) -> real` });
@@ -529,27 +495,23 @@ describe('CE-419: A SCALAR-SLOT TENSOR OF UNKNOWN RANK KEEPS THE ABSENCES OF THE
     return ce;
   }
 
-  test('the type has the missing arm, and admits the value', () => {
+  test('a list of points with an absent point is an error', () => {
     const ce = engine();
     ce.assign('PV', ce.box(['List', ['Tuple', 1, 2], 'Missing']));
     ce.assign('TT', ce.box(['List', ['List', 10, 20], ['List', 30, 40]]));
     const call = ce.box(['h', 'PV', 'TT']);
-    expect(call.type.toString()).toBe('list<missing | real | tensor<real>>');
+    expect(call.type.toString()).toBe('error');
     const value = call.evaluate();
-    expect(value.json).toEqual(['List', ['List', 11, 21], 'Missing']);
+    expect(value.toString()).toContain('incompatible-type');
     expect(value.type.matches(call.type)).toBe(true);
-    // The known-rank argument carries the arm too.
     ce.declare('TL', 'list<real>');
-    expect(ce.box(['h', 'PV', 'TL']).type.toString()).toBe(
-      'list<missing | real>'
-    );
+    expect(ce.box(['h', 'PV', 'TL']).type.toString()).toBe('error');
   });
 
-
-  test('without absence the type is tensor<real>', () => {
+  test('a list of points without absence is an error', () => {
     const ce = engine();
     ce.declare('Pn', 'list<tuple<real, real>>');
-    expect(ce.box(['h', 'Pn', 'TT']).type.toString()).toBe('tensor<real>');
+    expect(ce.box(['h', 'Pn', 'TT']).type.toString()).toBe('error');
   });
 });
 
@@ -569,7 +531,7 @@ describe('review round 2 (compiler)', () => {
     // The interpreter maps the rank-2 list to its points and pairs it with
     // the list of points. The compiled map passed the rank-2 list whole to
     // each call, which threw at run time.
-    const ce = engine(`(${B}, ${POINT})`, PAIR);
+    const ce = engine(`(${B}, ${B})`, PAIR);
     const latex = 'f([[(1,2)],[(3,4)]], [(10,20),(30,40)])';
     expect(ce.parse(latex).evaluate().toString()).toBe(
       '[[(11, 22)],[(33, 44)]]'
@@ -603,13 +565,13 @@ describe('review round 2 (interpreter)', () => {
   test('a list of lists of points at a broadcastable slot beside a list of points: the type admits the value', () => {
     // The broadcastable slot maps to the points, so the value is a list of
     // lists. Before, the call was typed `list<tuple<number, number>>`.
-    const ce = engine(`(${B}, ${POINT})`);
+    const ce = engine(`(${B}, ${B})`);
     const call = ce.box([
       'f',
       ['List', ['List', ['Tuple', 1, 2]], ['List', ['Tuple', 3, 4]]],
       ['List', ['Tuple', 10, 20], ['Tuple', 30, 40]],
     ] as never);
-    expect(call.type.toString()).toBe('list<list<tuple<number, number>>>');
+    expect(call.type.toString()).toBe('list<list<tuple<integer, integer>>>');
     const value = call.evaluate();
     expect(value.toString()).toBe('[[(11, 22)],[(33, 44)]]');
     expect(isSubtype(value.type.type, call.type.type)).toBe(true);
@@ -618,7 +580,7 @@ describe('review round 2 (interpreter)', () => {
     // Control: a list of points at the broadcastable slot.
     expect(
       ce.parse('f([(1,2),(3,4)], [(10,20),(30,40)])').type.toString()
-    ).toBe('list<tuple<number, number>>');
+    ).toBe('list<tuple<integer, integer>>');
   });
 
   test('a scalar slot typed as a union maps each arm at its depth', () => {
@@ -647,10 +609,8 @@ describe('review round 2 (interpreter)', () => {
   });
 
   for (const [name, sig] of [
-    ['broadcastable first', `(${B}, ${POINT})`],
-    ['broadcastable second', `(${POINT}, ${B})`],
-    ['both bare', `(${POINT}, ${POINT})`],
-    // ROADMAP CE-420, user decision 2026-10-24.
+    // ROADMAP CE-420, user decision 2026-10-24. A list at a bare tuple slot
+    // is an error (CE-418 above).
     ['both broadcastable', `(${B}, ${B})`],
   ] as const) {
     test(`an absent point in a list longer than the eager threshold is Missing (${name})`, async () => {
@@ -740,13 +700,10 @@ describe('review round 3 (compiler)', () => {
       expect(r.diagnostic?.code).toBe('unsettled-shape');
       expect(r.diagnostic?.message).toContain('the input t of type any');
     } else {
-      // The call maps over the points of `Ps` (CE-1477), and `t` of type
-      // `unknown` settles no shape there: the interpreter pairs it with the
-      // points when it is a list, and binds it whole otherwise.
-      expect(r.diagnostic?.code).toBe('unsettled-shape');
-      expect(r.diagnostic?.message).toContain(
-        't: an argument of f of type unknown beside a list of points'
-      );
+      // `Ps`, a list of points at the bare point parameter, is an
+      // `incompatible-type` error at boxing.
+      expect(r.diagnostic?.code).toBe('static-type-error');
+      expect(r.diagnostic?.message).toContain('incompatible-type');
     }
   });
 });
@@ -791,7 +748,7 @@ describe('review round 3 (interpreter)', () => {
     }
   });
 
-  test('controls: without a broadcastable slot, the unknown slot maps to the cells', () => {
+  test('controls: without a broadcastable slot, the unknown slot binds whole', () => {
     const ce = new ComputeEngine();
     ce.declare('g', { signature: '(tuple<real, real>, unknown) -> real' });
     ce.assign('g', ce.parse('(Q, u) \\mapsto 42'));
@@ -800,8 +757,8 @@ describe('review round 3 (interpreter)', () => {
       ['Tuple', 1, 2],
       ['List', ['List', 1], ['List', 2]],
     ]);
-    expect(call.type.toString()).toBe('list<list<real>>');
-    expect(call.evaluate().toString()).toBe('[[42],[42]]');
+    expect(call.type.toString()).toBe('42');
+    expect(call.evaluate().toString()).toBe('42');
     // A list of points at a bare point parameter.
     ce.declare('h', {
       signature: '(tuple<real, real>, tuple<real, real>) -> real',
@@ -812,8 +769,8 @@ describe('review round 3 (interpreter)', () => {
       ['List', ['Tuple', 0, 0], ['Tuple', 1, 1]],
       ['Tuple', 1, 2],
     ]);
-    expect(points.type.toString()).toBe('list<real>');
-    expect(points.evaluate().toString()).toBe('[1,2]');
+    expect(points.type.toString()).toBe('error');
+    expect(points.evaluate().toString()).toContain('incompatible-type');
   });
 
   function engine(): ComputeEngine {

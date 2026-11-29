@@ -14,9 +14,9 @@
  * list source to zip: the call declined. The specialization now admits a
  * real-number list beside a point argument, and binds it as the
  * interpreter binds it: WHOLE, with its own type, when the definition
- * declares a point or collection parameter (`W` above); BROADCAST at the
- * call boundary otherwise, the helper being the scalar call's and the
- * point held (`f(p, x) := 42` over a two-element list is `[42, 42]`).
+ * declares a point or collection parameter (`W` above). An untyped
+ * parameter binds the list whole too (`f(p, x) := 42` over a two-element
+ * list is `42`).
  */
 
 import { ComputeEngine } from '../../src/compute-engine';
@@ -77,9 +77,9 @@ function interpreted(ce: ComputeEngine, expr: any): number[][] {
 }
 
 describe('A list argument at an untyped parameter is specialized', () => {
-  test('an untyped definition is broadcast at the call boundary', () => {
-    // No declared point or collection parameter: the interpreter maps the
-    // call over the list, and so does the compiled call.
+  test('an untyped definition binds the list whole', () => {
+    // No declared point or collection parameter: the untyped parameter binds
+    // the list whole, in the interpreter and in the compiled call.
     const ce = new ComputeEngine();
     ce.declare('a', 'real');
     ce.declare('b', 'real');
@@ -90,17 +90,13 @@ describe('A list argument at an untyped parameter is specialized', () => {
         .subs({ a: ce.number(3), b: ce.number(4) })
         .evaluate()
         .toString()
-    ).toBe('[42,42]');
+    ).toBe('42');
     const r = compile(expr, { fallback: false });
-    expect(r.run!({ a: 3, b: 4 })).toEqual([42, 42]);
+    expect(r.run!({ a: 3, b: 4 })).toEqual(42);
   });
 
-  test('a declared point parameter maps a list at an untyped parameter', () => {
-    // The untyped parameter `x` follows the rule of a one-parameter
-    // function: it stays `unknown` in the refined signature, so the call
-    // maps over the list (user decision 2026-10-24, ROADMAP CE-414.2).
-    // Before, a declared point parameter made `x` bind the list whole, and
-    // the call gave `42`.
+  test('a declared point parameter beside an untyped parameter bound whole', () => {
+    // The untyped parameter `x` binds the list whole: the call gives `42`.
     const ce = new ComputeEngine();
     ce.assign(
       'k',
@@ -112,9 +108,9 @@ describe('A list argument at an untyped parameter is specialized', () => {
       ] as any)
     );
     const expr = ce.box(['k', ['Tuple', 1, 2], ['List', 3, 4]]);
-    expect(expr.evaluate().toString()).toBe('[42,42]');
+    expect(expr.evaluate().toString()).toBe('42');
     const r = compile(expr, { fallback: false });
-    expect(r.run!({})).toEqual([42, 42]);
+    expect(r.run!({})).toEqual(42);
   });
 
   test('the scalar call', () => {

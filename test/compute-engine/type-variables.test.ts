@@ -1191,11 +1191,11 @@ describe('END TO END — a user-declared generic operator', () => {
     ce.declare('vList', '(T) -> list<T> where T');
     const xs = ['List', 1, 2, 3] as any;
     expect(ce.box(['vEcho', xs]).type.toString()).toBe('vector<integer^3>');
-    // A tuple cell may carry dimensions, so the wrap keeps the operand's length.
+    // An unconstrained `T` binds the list whole (parameter-binding model).
     expect(ce.box(['vTuple', xs]).type.toString()).toBe(
-      'list<tuple<integer>^3>'
+      'tuple<vector<integer^3>>'
     );
-    expect(ce.box(['vList', xs]).type.toString()).toBe('list<list<integer>>');
+    expect(ce.box(['vList', xs]).type.toString()).toBe('list<vector<integer^3>>');
     // A BOUNDED echo is still an echo.
     ce.declare('vBounded', '(T) -> T where T: indexed_collection');
     expect(ce.box(['vBounded', xs]).type.toString()).toBe('vector<integer^3>');

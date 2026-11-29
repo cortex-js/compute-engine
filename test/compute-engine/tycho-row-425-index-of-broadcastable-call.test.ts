@@ -229,10 +229,10 @@ const X_VALUES = [
 describe('Tycho row 425: the instrument', () => {
   test('with x: any, an index into g(x) holds the scalar case', () => {
     const ce = rowEngine();
-    // The box route types `g(x)` and `g(x)[1]` the same way for
-    // `t ↦ [t, 2\cdot t]` (ROADMAP CE-32).
-    expect(ce.parse('g(x)').type.toString()).toBe('list<list<any> | number>');
-    expect(ce.parse('g(x)[1]').type.toString()).toBe('list<any> | number');
+    // `g` binds its argument whole: a call with an argument of type `any`
+    // at its untyped parameter is typed `any`.
+    expect(ce.parse('g(x)').type.toString()).toBe('any');
+    expect(ce.parse('g(x)[1]').type.toString()).toBe('any');
   });
 
   test('with x: any, Repeat(0, g(x)[1]) boxes', () => {
@@ -263,27 +263,26 @@ describe('Tycho row 425: the instrument', () => {
 });
 
 describe('Tycho row 425: the type of a reader of g(x) holds the value', () => {
-  // The types that the box route gives for `t ↦ [t, 2\cdot t]` (ROADMAP
-  // CE-32): an element of `g(x)` is a number or a list.
-  const INDEX = 'list<any> | number';
-  const LIST = 'list<list<any> | number>';
+  // `g` binds its argument whole: `g(x)` with `x: any` is typed `any`, and
+  // `g([1, 2, 3])` is `[[1, 2, 3], [2, 4, 6]]`.
+  const INDEX = 'any';
+  const LIST = 'list<any> | string';
   const readers: [string, unknown, string, string, string][] = [
     // name, expression, static type, value for x = 3, value for x = [1, 2, 3]
-    ['At', ['At', ['g', 'x'], 1], INDEX, '3', '[1,2]'],
-    ['At from the end', ['At', ['g', 'x'], -1], INDEX, '6', '[3,6]'],
-    ['First', ['First', ['g', 'x']], INDEX, '3', '[1,2]'],
-    ['Last', ['Last', ['g', 'x']], INDEX, '6', '[3,6]'],
-    ['Take', ['Take', ['g', 'x'], 1], LIST, '[3]', '[[1,2]]'],
-    ['Rest', ['Rest', ['g', 'x']], LIST, '[6]', '[[2,4],[3,6]]'],
-    ['Most', ['Most', ['g', 'x']], LIST, '[3]', '[[1,2],[2,4]]'],
-    ['Drop', ['Drop', ['g', 'x'], 1], LIST, '[6]', '[[2,4],[3,6]]'],
-    // The collection arm of a reader that does not index is unchanged.
+    ['At', ['At', ['g', 'x'], 1], INDEX, '3', '[1,2,3]'],
+    ['At from the end', ['At', ['g', 'x'], -1], INDEX, '6', '[2,4,6]'],
+    ['First', ['First', ['g', 'x']], INDEX, '3', '[1,2,3]'],
+    ['Last', ['Last', ['g', 'x']], INDEX, '6', '[2,4,6]'],
+    ['Take', ['Take', ['g', 'x'], 1], LIST, '[3]', '[[1,2,3]]'],
+    ['Rest', ['Rest', ['g', 'x']], LIST, '[6]', '[[2,4,6]]'],
+    ['Most', ['Most', ['g', 'x']], LIST, '[3]', '[[1,2,3]]'],
+    ['Drop', ['Drop', ['g', 'x'], 1], LIST, '[6]', '[[2,4,6]]'],
     [
       'Reverse',
       ['Reverse', ['g', 'x']],
-      'list<list<any> | number>',
+      'list | string',
       '[6,3]',
-      '[[3,6],[2,4],[1,2]]',
+      '[[2,4,6],[1,2,3]]',
     ],
   ];
 
@@ -336,8 +335,8 @@ describe('Tycho row 425: the type of a reader of g(x) holds the value', () => {
     const expr = ce.box(['Dot', ['At', ['g', 'x'], 1], ['List', 1, 1]]);
     // `Dot` claims a number only for two operands that are provably rank-1
     // numeric; an operand of unknown type gets the wide `value` of its
-    // signature.
-    expect(staticTypeAndValues(ce, expr, 'x', [LIST_X])).toEqual({
+    // signature. `g([1, 2])[1]` is `[1, 2]`.
+    expect(staticTypeAndValues(ce, expr, 'x', [['List', 1, 2]])).toEqual({
       type: 'value',
       values: [['3', true]],
     });
@@ -378,21 +377,21 @@ describe('Tycho row 425: a restricted list, a union T', () => {
 
   test('the index into h(x) holds a number', () => {
     const ce = whenEngine();
-    expect(ce.box(['h', 'x']).type.toString()).toBe('list<list<any> | number>');
-    expect(
-      staticTypeAndValues(ce, ce.box(['At', ['h', 'x'], 1]), 'x', [
-        NUMBER_X,
-        LIST_X,
-        ['List', ['List', 1, 2], ['List', 3]],
-      ])
-    ).toEqual({
-      type: 'list<any> | number',
-      values: [
-        ['3', true],
-        ['[1,2]', true],
-        ['[[1,2],[2,4]]', true],
-      ],
-    });
+    // `h` binds its argument whole: `h(x)` with `x: any` is typed `any`. A
+    // list `x` makes the condition of `If` a list, which `If` refuses.
+    expect(ce.box(['h', 'x']).type.toString()).toBe('any');
+    const { type, values } = staticTypeAndValues(
+      ce,
+      ce.box(['At', ['h', 'x'], 1]),
+      'x',
+      [NUMBER_X, LIST_X, ['List', ['List', 1, 2], ['List', 3]]]
+    );
+    expect(type).toBe('any');
+    expect(values[0]).toEqual(['3', true]);
+    for (const [value, holds] of values.slice(1)) {
+      expect(value).toMatch(/incompatible-type/);
+      expect(holds).toBe(true);
+    }
   });
 
   test('Repeat(0, h(x)[1]) boxes', () => {
@@ -737,15 +736,12 @@ describe('Tycho row 425: a broadcastable whose cells are matrices', () => {
   // list whose rows differ in length (`[[1], [2, 3]]`), which is not a
   // tensor (user decision 2026-10-25).
   test.each([
-    ['m(x)[1]', '\\operatorname{At}(m(x), 1)', 'list<any>'],
-    ['sqrt(m(x)[1])', '\\sqrt{m(x)[1]}', 'list<list<any> | number>'],
-    ['2 m(x)[1]', '2 m(x)[1]', 'list<any>'],
-    ['sin(m(x)[1])', '\\sin(m(x)[1])', 'list<list<any> | number>'],
-    [
-      'floor(m(x)[1])',
-      '\\lfloor m(x)[1] \\rfloor',
-      'list<infinity | integer | list<any> | nan>',
-    ],
+    // `m` binds its argument whole: with `x: any`, these are typed `any`.
+    ['m(x)[1]', '\\operatorname{At}(m(x), 1)', 'any'],
+    ['sqrt(m(x)[1])', '\\sqrt{m(x)[1]}', 'any'],
+    ['2 m(x)[1]', '2 m(x)[1]', 'any'],
+    ['sin(m(x)[1])', '\\sin(m(x)[1])', 'any'],
+    ['floor(m(x)[1])', '\\lfloor m(x)[1] \\rfloor', 'any'],
   ])('%s', (name, latex, type) => {
     const ce = matrixEngine();
     const expr = ce.parse(latex);

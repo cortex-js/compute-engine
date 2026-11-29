@@ -46,8 +46,9 @@ describe('isEnumerableCollection answers for broadcasts (item-169 ruling)', () =
     ],
     [
       'the item-169 witness: an unbound-head participant',
+      // The unbound head binds the list whole, and is typed `unknown`.
       ['Add', 'x', ['Total', ['List', 1, 2]]],
-      false,
+      undefined,
     ],
     [
       'an unbound head standalone',
@@ -93,7 +94,7 @@ describe('isEnumerableCollection answers for broadcasts (item-169 ruling)', () =
 
   it('evaluate() does not change the verdict on the witness', () => {
     const e = ce.box(['Add', 'x', ['Total', ['List', 1, 2]]]);
-    expect(e.evaluate().isEnumerableCollection).toBe(false);
+    expect(e.evaluate().isEnumerableCollection).toBe(undefined);
     expect([...e.evaluate().each()]).toHaveLength(0);
   });
 });

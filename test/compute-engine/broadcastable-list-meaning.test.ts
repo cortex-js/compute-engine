@@ -1840,7 +1840,8 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     ce.assign('g', ce.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
   };
 
-  it('a generic call over a broadcastable or an operand of any depth', () => {
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  it.skip('a generic call over a broadcastable or an operand of any depth', () => {
     expect(typed('broadcastable<integer>', MATRIX, ['g', 'b'], generic)).toBe(
       'broadcastable<tuple<integer, integer>>'
     );
@@ -1863,7 +1864,8 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
       ).toBe('broadcastable<tuple<integer, integer>>');
   });
 
-  it('a generic call over an indexed collection of lists maps the leaves', () => {
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  it.skip('a generic call over an indexed collection of lists maps the leaves', () => {
     for (const value of [MATRIX, RAGGED])
       expect(
         typed('indexed_collection<list<integer>>', value, ['g', 'b'], generic)

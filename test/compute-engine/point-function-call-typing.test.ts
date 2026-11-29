@@ -64,7 +64,7 @@ function engineF(): ComputeEngine {
 /** `g(p) = p.x + 10 p.y`, declared `(tuple<real, real>) -> real`. */
 function engineG(): ComputeEngine {
   const ce = new ComputeEngine();
-  ce.declare('g', `(${POINT}) -> real`);
+  ce.declare('g', `(broadcastable<${POINT}>) -> real`);
   ce.assign(
     'g',
     ce.box([
@@ -106,7 +106,7 @@ describe('CE-468: a valueless list of points keeps the call', () => {
     ['L', `list<${POINT}>`, 'list<real>'],
     ['T', `tensor<${POINT}>`, 'tensor<real>'],
     ['S', `list<list<${POINT}>>`, 'list<list<real>>'],
-    ['M', `matrix<${POINT}>`, 'list<list<real>>'],
+    ['M', `matrix<${POINT}>`, 'matrix<real>'],
     ['B', `broadcastable<${POINT}>`, 'broadcastable<real>'],
   ])('g(%s) with %s stays symbolic', (name, decl, type) => {
     const ce = engineG();
@@ -114,7 +114,9 @@ describe('CE-468: a valueless list of points keeps the call', () => {
     const call = ce.box(['g', name]);
     expect(call.type.toString()).toBe(type);
     const v = call.evaluate();
-    expect(v.toString()).toBe(`g(${name})`);
+    // `g` maps over a `broadcastable` point parameter; with no value the
+    // body is evaluated on the whole symbol, and `PointX` maps by itself.
+    expect(v.toString()).toBe(`10PointY(${name}) + PointX(${name})`);
     expect(v.type.matches(call.type)).toBe(true);
   });
 
@@ -122,7 +124,7 @@ describe('CE-468: a valueless list of points keeps the call', () => {
     const ce = engineG();
     ce.declare('L', `list<${POINT}>`);
     const call = ce.box(['g', 'L']);
-    expect(call.evaluate().toString()).toBe('g(L)');
+    expect(call.evaluate().toString()).toBe('10PointY(L) + PointX(L)');
     ce.assign('L', ce.box(['List', P(1, 2), P(3, 4)]));
     expect(call.evaluate().toString()).toBe('[21,43]');
   });
@@ -130,7 +132,9 @@ describe('CE-468: a valueless list of points keeps the call', () => {
   test('the asynchronous evaluation keeps the call', async () => {
     const ce = engineG();
     ce.declare('L', `list<${POINT}>`);
-    expect((await ce.box(['g', 'L']).evaluateAsync()).toString()).toBe('g(L)');
+    expect((await ce.box(['g', 'L']).evaluateAsync()).toString()).toBe(
+      '10PointY(L) + PointX(L)'
+    );
   });
 
   test('an Epsil function with an annotated point parameter', () => {
@@ -140,7 +144,7 @@ describe('CE-468: a valueless list of points keeps the call', () => {
     ce.declare('M', 'list<tuple<real, real>>');
     const r = executeEpsil(
       ce,
-      'function h(p: tuple<real, real>) -> real { p.x + 10 * p.y }\nh(M)'
+      'function h(p: broadcastable<tuple<real, real>>) -> real { p.x + 10 * p.y }\nh(M)'
     );
     expect(r.diagnostics).toEqual([]);
     expect(r.value?.toString()).toBe('h(M)');
@@ -153,7 +157,7 @@ describe('CE-468: the held call keeps its binding', () => {
     ce.declare('M', 'list<tuple<real, real>>');
     executeEpsil(
       ce,
-      'function h(p: tuple<real, real>) -> real { p.x + 10 * p.y }'
+      'function h(p: broadcastable<tuple<real, real>>) -> real { p.x + 10 * p.y }'
     );
     const call = ce.box(['h', 'M']);
     ce.pushScope();
@@ -174,8 +178,8 @@ describe('CE-468: the held call keeps its binding', () => {
     ce.declare('g', '(number) -> number');
     const v = call.evaluate();
     ce.popScope();
-    expect(v.toString()).toBe('g(L)');
-    expect(v.baseDefinition).toBe(call.baseDefinition);
+    // The body of the outer `g` was evaluated: the call kept its binding.
+    expect(v.toString()).toBe('10PointY(L) + PointX(L)');
   });
 });
 
@@ -188,7 +192,7 @@ describe('a list of points accepted by the rule for one point', () => {
    * or a list of points, all with `number` components. */
   function engineK(): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('k', `(tuple<${E}, ${E}>) -> unknown`);
+    ce.declare('k', `(broadcastable<tuple<${E}, ${E}>>) -> unknown`);
     ce.assign('k', ce.parse('p \\mapsto p.x + p.y'));
     ce.declare('T', NUMBER_POINT);
     ce.declare('L', `list<${NUMBER_POINT}>`);
@@ -206,7 +210,7 @@ describe('a list of points accepted by the rule for one point', () => {
       'list<nan | real | signed_infinity>'
     );
     expect(ce.box(['k', 'M']).type.toString()).toBe(
-      'list<list<nan | real | signed_infinity>>'
+      'matrix<nan | real | signed_infinity>'
     );
     expect(ce.box(['k', 'U']).type.toString()).toBe(
       'list<nan | real | signed_infinity> | nan | real | signed_infinity'
@@ -238,7 +242,7 @@ describe('CE-1069: a list of points with different tuple types', () => {
   function engineW(): ComputeEngine {
     const ce = new ComputeEngine();
     ce.declare('W', {
-      signature: `(tuple<${X}, ${X}, ${X}>, unknown) -> ${RESULT}`,
+      signature: `(broadcastable<tuple<${X}, ${X}, ${X}>>, unknown) -> ${RESULT}`,
     });
     ce.parse('W(p,s):=(s p.x, p.y, p.z)').evaluate();
     ce.declare('K', {
@@ -336,11 +340,11 @@ describe('CE-1069: each component of a mapped point is checked', () => {
    * component. */
   function engineUBV(): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('U', '(tuple<integer, integer>) -> integer');
+    ce.declare('U', '(broadcastable<tuple<integer, integer>>) -> integer');
     ce.parse('U(p) := p.x').evaluate();
     ce.declare('B', '(broadcastable<tuple<integer, integer>>) -> integer');
     ce.parse('B(p) := p.x').evaluate();
-    ce.declare('V', '(tuple<real<0..1>, real, real>) -> real');
+    ce.declare('V', '(broadcastable<tuple<real<0..1>, real, real>>) -> real');
     ce.parse('V(p) := p.x').evaluate();
     return ce;
   }

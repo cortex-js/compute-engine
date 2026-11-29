@@ -97,11 +97,8 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
     );
     expect(trials.count).toBeGreaterThan(0);
     expect(trials.moved).toBe(0);
-    // A copy into a local is not a use of the parameter: `g` is applied to
-    // each element.
-    expect(value.toString()).toMatch(
-      /^\[Error\(ErrorCode\("incompatible-type"/
-    );
+    // `s` binds the list whole.
+    expect(value.toString()).toBe('[1,2]');
     expect(ce.box('g').type.toString()).toBe(
       '(s: unknown) -> list<any> | string'
     );

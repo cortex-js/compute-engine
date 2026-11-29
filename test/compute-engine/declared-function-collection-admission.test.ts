@@ -2,10 +2,10 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 
 // A declared function admits a collection symbol with no value only when the
-// type of the symbol shares a value with the parameter: the whole operand
-// (the call applies to it) or its elements (the call maps over them, for a
-// scalar parameter). A symbol whose type shares no value with the parameter
-// is refused when the call is boxed, as a string symbol is.
+// type of the symbol shares a value with the parameter. A declared scalar
+// parameter is strict: it refuses every list. A symbol whose type shares no
+// value with the parameter is refused when the call is boxed, as a string
+// symbol is.
 
 describe('a declared function refuses a valueless collection symbol that cannot fit', () => {
   const ce = new ComputeEngine();
@@ -25,10 +25,11 @@ describe('a declared function refuses a valueless collection symbol that cannot 
     expect(valid('g', 'B')).toBe(false);
   });
 
-  test('a scalar parameter admits a list whose elements can fit', () => {
-    expect(valid('g', 'N')).toBe(true);
-    expect(valid('g', 'M')).toBe(true);
-    expect(valid('g', 'X')).toBe(true);
+  test('a scalar parameter refuses a list whose elements can fit', () => {
+    // A declared scalar parameter is strict: it does not map over a list.
+    expect(valid('g', 'N')).toBe(false);
+    expect(valid('g', 'M')).toBe(false);
+    expect(valid('g', 'X')).toBe(false);
   });
 
   test('a matrix parameter refuses a list that cannot be a 2×2 matrix', () => {
@@ -44,13 +45,11 @@ describe('a declared function refuses a valueless collection symbol that cannot 
     expect(valid('h', 'N')).toBe(true);
   });
 
-  test('a literal list keeps the check of each element at evaluation, for a function with a body', () => {
-    // The application maps over the elements of a list that it holds, and
-    // reports an error for each element that does not fit.
+  test('a literal list is refused, for a function with a body', () => {
     const ce = new ComputeEngine();
     ce.declare('g', '(integer) -> integer');
     ce.assign('g', ce.box(['Function', 'n', 'n']));
-    expect(ce.box(['g', ['List', { str: 'a' }]]).isValid).toBe(true);
+    expect(ce.box(['g', ['List', { str: 'a' }]]).isValid).toBe(false);
   });
 });
 
@@ -89,41 +88,39 @@ describe('a declared function with no body refuses a held list that cannot fit',
     expect(ce.box(['k', 1, ['List', 'r']]).isValid).toBe(false);
   });
 
-  test('the elements that a symbol holds are not read', () => {
-    // A later assignment can replace them.
-    expect(ce.box(['k', 1, 'held']).isValid).toBe(true);
-    expect(ce.box(['k', 1, ['List', 'held']]).isValid).toBe(true);
+  test('a symbol that holds a list is refused', () => {
+    expect(ce.box(['k', 1, 'held']).isValid).toBe(false);
+    expect(ce.box(['k', 1, ['List', 'held']]).isValid).toBe(false);
   });
 
   test('`NaN` and `Missing` elements fit a numeric parameter', () => {
     expect(ce.box(['k', 'NaN', str('a')]).isValid).toBe(true);
-    expect(ce.box(['k', ['List', 'NaN'], str('a')]).isValid).toBe(true);
-    expect(ce.box(['k', ['List', 'Missing'], str('a')]).isValid).toBe(true);
+    expect(ce.box(['k', ['List', 'NaN'], str('a')]).isValid).toBe(false);
+    expect(ce.box(['k', ['List', 'Missing'], str('a')]).isValid).toBe(false);
     expect(ce.box(['k', 1, ['List', 'NaN']]).isValid).toBe(false);
   });
 
-  test('a list whose elements can fit is mapped', () => {
+  test('a list whose elements can fit is refused', () => {
     expect(ce.box(['k', 1, ['List', str('a'), str('b')]]).type.toString()).toBe(
-      'vector<real^2>'
+      'error'
     );
-    expect(ce.box(['k', ['List', 1, 2], str('a')]).isValid).toBe(true);
+    expect(ce.box(['k', ['List', 1, 2], str('a')]).isValid).toBe(false);
   });
 
-  test('a list with one element that can fit is not refused', () => {
-    expect(ce.box(['k', 1, ['List', str('a'), 2]]).isValid).toBe(true);
+  test('a list with one element that can fit is refused', () => {
+    expect(ce.box(['k', 1, ['List', str('a'), 2]]).isValid).toBe(false);
     expect(ce.box(['k', 1, ['List', ['List', 1], ['List', str('a')]]]).isValid)
-      .toBe(true);
+      .toBe(false);
   });
 
-  test('an element with no declared type can still fit', () => {
-    // The type of `[v]` is a list of numbers, and `v` can hold a string.
-    expect(ce.box(['k', 1, ['List', 'v']]).isValid).toBe(true);
-    expect(ce.box(['k', 1, ['List', ['List', 'w']]]).isValid).toBe(true);
+  test('a list of elements with no declared type is refused', () => {
+    expect(ce.box(['k', 1, ['List', 'v']]).isValid).toBe(false);
+    expect(ce.box(['k', 1, ['List', ['List', 'w']]]).isValid).toBe(false);
   });
 
-  test('the empty list and a lazy view are not refused', () => {
-    expect(ce.box(['k', 1, ['List']]).isValid).toBe(true);
-    expect(ce.box(['k', 1, ['Range', 1, 3]]).isValid).toBe(true);
+  test('the empty list and a lazy view are refused', () => {
+    expect(ce.box(['k', 1, ['List']]).isValid).toBe(false);
+    expect(ce.box(['k', 1, ['Range', 1, 3]]).isValid).toBe(false);
   });
 
   test('the call is refused also after the function receives a body', () => {
@@ -132,8 +129,8 @@ describe('a declared function with no body refuses a held list that cannot fit',
     const call = ce.box(['k', 1, ['List', 1, 2]]);
     ce.assign('k', ce.box(['Function', 'a', 'a', 's']));
     expect(call.isValid).toBe(false);
-    // A call that is boxed after the assignment maps the list.
-    expect(ce.box(['k', 1, ['List', 1, 2]]).isValid).toBe(true);
+    // A call that is boxed after the assignment is refused too.
+    expect(ce.box(['k', 1, ['List', 1, 2]]).isValid).toBe(false);
   });
 });
 
@@ -148,12 +145,12 @@ describe('the same on the Epsil route', () => {
 
   test('a call of a function that the host declares with no body reports the list', () => {
     expect(staticErrors('k(1, [1, 2])')).toHaveLength(1);
-    expect(staticErrors('k(1, ["a", "b"])')).toHaveLength(0);
+    expect(staticErrors('k(1, ["a", "b"])')).toHaveLength(1);
   });
 
-  test('a variable or a parameter that receives its function when the program runs still reports each element', () => {
-    const perElement =
-      '[Error(ErrorCode("incompatible-type", "string", "1"), 1, "while applying \'k\' element-wise over 2 elements (element 1)"),Error(ErrorCode("incompatible-type", "string", "2"), 2, "while applying \'k\' element-wise over 2 elements (element 2)")]';
+  test('a variable or a parameter that receives its function when the program runs reports the list', () => {
+    const wholeList =
+      'Error(ErrorCode("incompatible-type", "string", "vector<integer^2>"), [1,2])';
     expect(
       executeEpsil(
         new ComputeEngine(),
@@ -161,24 +158,25 @@ describe('the same on the Epsil route', () => {
 if (1 > 0) { k = (a, s) => 7 }
 k(1, [1, 2])`
       ).value!.toString()
-    ).toBe(perElement);
+    ).toBe(wholeList);
+    // The body of `ap` has a static type error, so the call is not applied.
     expect(
       executeEpsil(
         new ComputeEngine(),
         `function ap(k: (real, string) -> real) { k(1, [1, 2]) }
 ap((a, s) => 7)`
       ).value!.toString()
-    ).toBe(perElement);
+    ).toBe('ap((a, s) => 7)');
   });
 
-  test('a function with a body still reports each element', () => {
+  test('a function with a body reports the list', () => {
     const r = executeEpsil(
       new ComputeEngine(),
       `function k(a: real, s: string) { s }
 k(1, [1, 2])`
     );
     expect(r.value!.toString()).toBe(
-      '[Error(ErrorCode("incompatible-type", "string", "1"), 1, "while applying \'k\' element-wise over 2 elements (element 1)"),Error(ErrorCode("incompatible-type", "string", "2"), 2, "while applying \'k\' element-wise over 2 elements (element 2)")]'
+      'Error(ErrorCode("incompatible-type", "string", "vector<integer^2>"), [1,2])'
     );
   });
 });

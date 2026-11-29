@@ -62,9 +62,10 @@ function typesAndValue(step: MathJson): [string, string, string, boolean] {
 
 describe('CE-543: a recursive call as an argument of another function', () => {
   test('R(i − 1) + S(1, R(i − 1))', () => {
+    // `S` has untyped parameters and `R(i − 1)` is `unknown`: `any`.
     expect(typesAndValue(['Add', R_PREV, ['S', 1, R_PREV]])).toEqual([
-      'number',
-      'number',
+      'any',
+      'any',
       '4',
       true,
     ]);
@@ -72,8 +73,8 @@ describe('CE-543: a recursive call as an argument of another function', () => {
 
   test('S(1, R(i − 1)) alone', () => {
     expect(typesAndValue(['S', 1, R_PREV])).toEqual([
-      'number',
-      'number',
+      'any',
+      'any',
       '1',
       true,
     ]);
@@ -105,12 +106,11 @@ describe('CE-543: a recursive call as an argument of another function', () => {
     const point = ce.box(['S', 1, ['Tuple', 2, 3]]);
     expect(point.type.toString()).toBe('number');
     expect(point.evaluate().toString()).toBe('3');
-    expect(ce.box(['S', 1, 'y']).type.toString()).toBe(
-      'list<list<any> | number | tuple> | number'
-    );
-    // Unchanged: a call over an operand of type `unknown` (CE-502).
+    // A value that may be a collection at an untyped parameter: `any`.
+    expect(ce.box(['S', 1, 'y']).type.toString()).toBe('any');
+    // A call over an operand of type `unknown` at an untyped parameter.
     ce.declare('g', 'function');
-    expect(ce.box(['S', 1, ['g', 2]]).type.toString()).toBe(OPEN_NUMBER);
+    expect(ce.box(['S', 1, ['g', 2]]).type.toString()).toBe('any');
   });
 
   test('a Max body that computes on the tuple parameter stays any', () => {
@@ -138,11 +138,12 @@ describe('CE-543: a recursive call as an argument of another function', () => {
     expect(ce.box(['S', 1, 'w']).type.toString()).toBe('number');
   });
 
-  test('a body that is not Max or Min stays any over a bare tuple', () => {
+  test('a body that is not Max or Min is an error over a bare tuple', () => {
     const ce = new ComputeEngine();
     ce.declare('T', 'function');
     ce.assign('T', ce.box(['Function', ['Add', 'a', 1], 'a']));
     ce.declare('y', 'tuple');
-    expect(ce.box(['T', 'y']).type.toString()).toBe('any');
+    // The tuple binds whole, and `a + 1` over a tuple is an error.
+    expect(ce.box(['T', 'y']).type.toString()).toBe('error');
   });
 });

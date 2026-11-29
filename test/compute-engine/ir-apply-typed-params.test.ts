@@ -2,8 +2,8 @@
  * `Apply` of a function literal whose parameters are typed (CE-1469; README
  * of `src/compute-engine/compilation/ir/`, "User functions"). A parameter
  * declared a list or a tuple binds its argument whole, as the interpreter
- * does; a list argument at a typed scalar parameter of a scalar signature is
- * mapped over, as the interpreter maps it; a scalar argument of the
+ * does; a list argument at a `broadcastable` parameter is mapped over, as
+ * the interpreter maps it; a scalar argument of the
  * parameter's lane, or a real at an integer parameter, binds even when its
  * type does not prove the parameter's (CE-1503); an argument of another
  * shape declines. A list argument at an untyped parameter of a signature
@@ -85,19 +85,18 @@ describe('Apply of a function literal with typed parameters', () => {
     // signature is not scalar, so the interpreter binds it whole (CE-1909).
     ['the witness with untyped parameters', ['Apply', ['Function', ['Block', ['Add', ['At', 'H', 1], 'n']], 'H', 'n'], 'L', 5], '7', 7],
     ['a tuple parameter binds the point whole', ['Apply', ['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], typed('p', 'tuple<real, real>')], ['Tuple', 1, 'x']], '1.5', 1.5],
-    // (b) A typed scalar parameter of a scalar signature maps over a list.
-    ['a real parameter over a list', ['Apply', ['Function', ['Multiply', 2, 'k'], typed('k', 'real')], 'L'], '[4,6,8]', [4, 6, 8]],
-    ['a real parameter over a list, an integer beside it', ['Apply', ['Function', ['Add', 'k', 'n'], typed('k', 'real'), typed('n', 'integer')], 'L', 5], '[7,8,9]', [7, 8, 9]],
-    ['a real parameter over a literal list', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'real')], ['List', 1, 'x']], '[2,1.5]', [2, 1.5]],
+    // (b) A `broadcastable` scalar parameter maps over a list.
+    ['a real parameter over a list', ['Apply', ['Function', ['Multiply', 2, 'k'], typed('k', 'broadcastable<real>')], 'L'], '[4,6,8]', [4, 6, 8]],
+    ['a real parameter over a list, an integer beside it', ['Apply', ['Function', ['Add', 'k', 'n'], typed('k', 'broadcastable<real>'), typed('n', 'integer')], 'L', 5], '[7,8,9]', [7, 8, 9]],
+    ['a real parameter over a literal list', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'broadcastable<real>')], ['List', 1, 'x']], '[2,1.5]', [2, 1.5]],
     // (d) An argument whose engine type does not prove the parameter's type
     // binds: a value outside the parameter's type is unspecified in
     // compiled code (user decision 2026-11-19, CE-1503). Inside it, the
     // compiled value is the interpreter's.
     ['a real at an integer parameter', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'integer')], 'x'], '3', 3, { x: 2 }],
-    ['a list of reals mapped at an integer parameter', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'integer')], 'L'], '[3,4,5]', [3, 4, 5]],
+    ['a list of reals mapped at an integer parameter', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'broadcastable<integer>')], 'L'], '[3,4,5]', [3, 4, 5]],
     ['a real at a real<0..1> parameter', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'real<0..1>')], 'x'], '1.5', 1.5],
-    ['a list mapped at a real<0..1> parameter', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'real<0..1>')], 'L'], '[1.25,1.5]', [1.25, 1.5], { L: [0.25, 0.5] }],
-    ['a list of extended reals mapped at a real parameter', ['Apply', ['Function', ['If', ['Greater', 'k', 0], 1, 2], typed('k', 'real')], 'E'], '[1,2]', [1, 2], { E: [2, -1] }],
+    ['a list mapped at a real<0..1> parameter', ['Apply', ['Function', ['Add', 'k', 1], typed('k', 'broadcastable<real<0..1>>')], 'L'], '[1.25,1.5]', [1.25, 1.5], { L: [0.25, 0.5] }],
   ])('%s', (_, json, interpreted, value, inputs = INPUTS) => {
     const ce = engine();
     const e = ce.box(json as never);
@@ -113,10 +112,13 @@ describe('Apply of a function literal with typed parameters', () => {
   // compiles (see (d)); the interpreter does not check a list against the
   // type of its parameter: it reads the list whole.
   // prettier-ignore
-  test.each<[string, Json, string, RegExp, string?]>([
+  test.each<[string, Json, string | undefined, RegExp, string?]>([
     ['a list of no stated length at a list<real^3> parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real^3>')], 'L'], '2.5', /not vector<real\^3>, the type of its parameter H/],
     // The canonical form gives the error, of the static type `error`.
     ['a point at a list parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<real>')], ['Tuple', 'x', 1]], 'Apply((H) => At(H, 1), Error(ErrorCode("incompatible-type", "list<real>", "tuple<real, integer>"), (0.5, 1)))', /static type error/],
+    // A `broadcastable` parameter read by the condition of an `If` is not
+    // point-wise: the map declines.
+    ['a list of extended reals mapped at a real parameter', ['Apply', ['Function', ['If', ['Greater', 'k', 0], 1, 2], typed('k', 'broadcastable<real>')], 'E'], undefined, /a list where a scalar is required/],
     ['a union type', ['Apply', ['Function', ['Add', ['At', 'H', 1], 'k'], typed('H', 'list<real>'), typed('k', 'real | list<real>')], 'L', 1], '3.5', /a parameter of Apply whose type is not a scalar, a list or a tuple of numbers/],
   ])('%s declines', (_, json, interpreted, cause) => {
     const ce = engine();

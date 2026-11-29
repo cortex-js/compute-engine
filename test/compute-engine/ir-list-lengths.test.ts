@@ -21,7 +21,7 @@ ce.declare('K', 'list<real>');
 ce.declare('n', 'integer');
 ce.declare('x', 'real');
 ce.declare('S', 'list<real^3>');
-ce.declare('h', '(real, real) -> real');
+ce.declare('h', '(broadcastable<real>, broadcastable<real>) -> real');
 ce.assign(
   'h',
   ce.box(['Function', ['Add', 'x', ['Multiply', 2, 'y']], 'x', 'y'])

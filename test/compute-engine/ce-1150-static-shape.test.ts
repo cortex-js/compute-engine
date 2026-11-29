@@ -157,9 +157,11 @@ describe('CE-1150: staticShape', () => {
       undefined
     );
     expect(ce.box(['f', 3]).staticShape?.count).toBe(4);
+    // `n` binds the list whole (parameter-binding model, P1): the value is
+    // one list of 4 elements, and the call promises no count.
     ce.assign('L', ce.box(['List', 1, 2]));
     const call = ce.box(['f', 'L']);
-    expect(call.staticShape?.count).toBe(2);
+    expect(call.staticShape?.count).toBe(undefined);
     expectValueAgrees(call);
   });
 
@@ -194,7 +196,7 @@ describe('CE-1150: staticShape', () => {
     const expr = ce.parse(
       '\\operatorname{foo}\\left(\\left[1,2\\right]\\right)'
     );
-    expect(expr.type.toString()).toBe('list<unknown^2>');
+    expect(expr.type.toString()).toBe('unknown');
     expect(expr.staticShape).toBe(undefined);
     expect(expr.isCollection).toBe(false);
     expect(expr.count).toBe(undefined);

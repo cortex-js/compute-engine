@@ -304,7 +304,7 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
         ['mk', 1],
         ['List', 1, 2],
       ])
-    ).toEqual(['list<list<unknown>>', '[[1,1],[2,1]]']));
+    ).toEqual(['list<unknown>', '[[1,2],1]']));
 
   test('the body is not typed with the outer parameter unbound', () => {
     // The inner body reads `n`, which is the argument of the outer call
@@ -312,7 +312,7 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
     const ce = curried(['List', 'x', 'n']);
     expect(
       typeAndValue(ce, ['Apply', ['mk', 1.5], ['List', 1, 2]])[1]
-    ).toEqual('[[1,1.5],[2,1.5]]');
+    ).toEqual('[[1,2],1.5]');
   });
 
   test('a global with the name of the outer parameter says nothing', () => {

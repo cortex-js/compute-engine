@@ -131,14 +131,13 @@ describe('G3 lift — the bound reading agrees with the ground declaration', () 
 });
 
 describe('G3 lift — what a collection bound still declines', () => {
-  test('an UNBOUNDED variable over a `Length` body: no ground reading, no emission', () => {
+  test('an UNBOUNDED variable over a `Length` body binds the list whole', () => {
     const ce = overList('(xs: T) -> number where T', ['Length', 'xs']);
-    expect(() =>
-      compile(ce.box(['g', LIST] as any), {
-        constantFold: false,
-        fallback: false,
-      } as any)
-    ).toThrow(/g/);
+    const r = compile(ce.box(['g', LIST] as any), {
+      constantFold: false,
+      fallback: false,
+    } as any);
+    expect(r.run?.({})).toBe(3);
   });
 
 });
@@ -220,7 +219,8 @@ describe('G3 lift — a BLOCK-LOCAL generic honours a NON-REAL NUMBER bound', ()
   test('a run()-supplied argument takes the runtime dispatch, both shapes', () => {
     const r = buildLocal('(x: T) -> T where T: complex', 'y');
     expect(r.run?.({ y: 3 })).toBe(6);
-    expect(r.run?.({ y: [1, 2, 3] })).toEqual([2, 4, 6]);
+    // A list at `T: complex` is an `incompatible-type` error.
+    expect(r.run?.({ y: [1, 2, 3] })).toBeNaN();
   });
 
   test('the same bound on an inline function LITERAL still computes correctly', () => {

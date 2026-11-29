@@ -796,14 +796,21 @@ function argumentAtWideParameter(
   let result: 'collection' | undefined;
   for (let i = 0; i < args.length; i++) {
     const param = params[i];
-    if (param === undefined) continue;
+    if (
+      param === undefined ||
+      isRestParameter(param) ||
+      isDestructuringParameter(param)
+    )
+      continue;
     let declared = functionLiteralParameterType(param);
     if (declared === undefined) {
       if (signatureTypes === null)
         signatureTypes = declaredParameterTypes(binding, true);
-      declared = signatureTypes?.[i];
+      // A parameter with no declaration is `unknown`, a wide type: it
+      // receives a collection whole (P1 of the parameter-binding model).
+      declared = signatureTypes?.[i] ?? 'unknown';
     }
-    if (declared === undefined || !isWideParameterType(declared)) continue;
+    if (!isWideParameterType(declared)) continue;
     const kind = wideArgumentKind(args[i]);
     if (kind === 'top') return 'top';
     if (kind === 'collection') result = 'collection';

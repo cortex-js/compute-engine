@@ -5,6 +5,10 @@
  * operand of type `unknown` (user decision 2026-11-06). It was typed `any`
  * when the body does not compute a point component by component: the call
  * was typed arm by arm, and its bare `tuple` arm answered `any`.
+ *
+ * An untyped parameter now binds its argument whole, and a call that passes
+ * a value that can be a collection at an untyped parameter is typed `any`
+ * when its body does not type it. The pins below follow that rule.
  */
 import { ComputeEngine } from '../../src/compute-engine';
 import { isSubtype } from '../../src/common/type/subtype';
@@ -13,7 +17,7 @@ import { describeType } from '../../src/compute-engine/boxed-expression/operand-
 import { BoxedType } from '../../src/common/type/boxed-type';
 
 const OPEN = 'number | tuple | list<number | tuple | list<any>>';
-const OPEN_NUMBER = 'list<list<any> | number | tuple> | number | tuple';
+const OPEN_NUMBER = 'any';
 
 function engine(): ComputeEngine {
   const ce = new ComputeEngine();
@@ -36,11 +40,7 @@ describe('CE-545: a call over the open form is typed as a call over unknown', ()
   test.each([
     ['T(y)', ['T', 'Y'], OPEN_NUMBER],
     ['D(y)', ['D', 'Y'], OPEN_NUMBER],
-    [
-      'N(y)',
-      ['N', 'Y'],
-      'list<list<any> | real<0..> | signed_infinity | tuple> | real<0..> | signed_infinity | tuple',
-    ],
+    ['N(y)', ['N', 'Y'], 'any'],
     ['U(1, y)', ['U', 1, 'Y'], OPEN_NUMBER],
     ['U(y, y)', ['U', 'Y', 'Y'], OPEN_NUMBER],
     ['T(2y)', ['T', ['Multiply', 2, 'Y']], OPEN_NUMBER],
@@ -80,13 +80,9 @@ describe('CE-545: a call over the open form is typed as a call over unknown', ()
     expect(ce.parse('F(1)').type.toString()).toBe(OPEN_NUMBER);
   });
 
-  test('unchanged: a Max body keeps the narrower type of its tuple arm', () => {
-    // `Max` reads a number from a point (`componentwiseTupleCallType`), so
-    // the call is typed arm by arm (CE-543).
+  test('a Max body', () => {
     const ce = engine();
-    expect(typeOf(ce, ['S', 1, 'y'])).toBe(
-      'list<list<any> | number | tuple> | number'
-    );
+    expect(typeOf(ce, ['S', 1, 'y'])).toBe('any');
   });
 
   test('unchanged: a list beside the operand keeps the answer any', () => {
@@ -150,11 +146,9 @@ describe('CE-545: a call over the open form is typed as a call over unknown', ()
     expect(typeOf(ce, ['B', 'y'])).toBe('any');
   });
 
-  test('unchanged: the open form of a non-numeric R', () => {
-    // The rule reads only the numeric open form
-    // `number | tuple | list<number | tuple | list<any>>`.
+  test('the open form of a non-numeric R', () => {
     const ce = engine();
     ce.declare('b', 'boolean | tuple | list<boolean | tuple | list<any>>');
-    expect(typeOf(ce, ['T', 'b'])).toBe('error');
+    expect(typeOf(ce, ['T', 'b'])).toBe('any');
   });
 });

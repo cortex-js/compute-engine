@@ -677,11 +677,10 @@ describe('10. MAP OF AN OPERATOR WHOSE DECLARED RESULT IS `any`', () => {
 });
 
 describe('11. MAP OF A FUNCTION LITERAL OVER ELEMENTS THAT MAY BE LISTS', () => {
-  // The type of `x ↦ Sqrt(x)` is computed with a scalar parameter. With
-  // `U: any`, the element type also allows a collection. `U` is typed from
-  // its declaration, not from the list it holds (a static type does not
-  // depend on a value), so the kind of the result is not decided: a
-  // `collection`.
+  // With `U: any`, an element of `U` binds whole to the untyped parameter,
+  // so the type of each result is `any`. `U` is typed from its declaration,
+  // not from the list it holds (a static type does not depend on a value),
+  // so the kind of the result is not decided: a `collection`.
   const engine = new ComputeEngine();
   engine.declare('U', 'any');
   engine.assign('U', engine.box(['List', ['List', 1, 4], ['List', 9]]));
@@ -691,7 +690,7 @@ describe('11. MAP OF A FUNCTION LITERAL OVER ELEMENTS THAT MAY BE LISTS', () => 
       expectTypeHoldsValue(
         engine,
         engine.box(['Map', ['Function', ['Sqrt', 'x'], 'x'], 'U']),
-        'collection<indexed_collection<any> | number>'
+        'collection<any>'
       )
     ).toBe('[[1,2],[3]]');
   });
@@ -701,7 +700,7 @@ describe('11. MAP OF A FUNCTION LITERAL OVER ELEMENTS THAT MAY BE LISTS', () => 
       expectTypeHoldsValue(
         engine,
         engine.parse('\\operatorname{Map}(x \\mapsto \\sqrt{x}, U)'),
-        'collection<indexed_collection<any> | number>'
+        'collection<any>'
       )
     ).toBe('[[1,2],[3]]');
   });
@@ -712,7 +711,7 @@ describe('11. MAP OF A FUNCTION LITERAL OVER ELEMENTS THAT MAY BE LISTS', () => 
     [
       ['Function', 1, 'x'],
       '\\operatorname{Map}(x \\mapsto 1, U)',
-      'collection<number>',
+      'collection<any>',
       '[1,1]',
     ],
     // A parameter whose type the literal states from its use (`collection`,
@@ -1037,9 +1036,8 @@ describe('THE BROADCAST READING OF A CALLBACK OVER ROWS DECLINES', () => {
   });
 
   test('a leaf that can still hold collections is not read as a scalar', () => {
-    // Rows of `list<any>` can hold lists, and the run-time broadcast descends
-    // into them: the value of `Map(f, rows)` is one level deeper than the
-    // declared rows.
+    // Rows of `list<any>` can hold lists. The parameter of `f` is a strict
+    // `number`: a row that holds a list is an `incompatible-type` error.
     const engine = new ComputeEngine();
     engine.declare('f', '(number) -> number');
     engine.assign('f', engine.box(['Function', ['Multiply', 2, 'x'], 'x']));
@@ -1047,7 +1045,9 @@ describe('THE BROADCAST READING OF A CALLBACK OVER ROWS DECLINES', () => {
     engine.assign('rows', engine.box(['List', ['List', ['List', 1, 2]]]));
     const expr = engine.box(['Map', 'f', 'rows']);
     const value = expr.evaluate();
-    expect(value.toString()).toBe('[[[2,4]]]');
+    expect(value.toString()).toBe(
+      '[Error(ErrorCode("incompatible-type", "number", "matrix<integer^(1x2)>"), [[1,2]])]'
+    );
     expect(value.type.matches(expr.type)).toBe(true);
   });
 

@@ -63,17 +63,16 @@ function withDerivationCount<T>(
 }
 
 const POINT = 'tuple<number, number> | list<tuple<number, number>>';
+// The argument of each call may be a list, and binds whole: the calls are
+// typed `any`.
 const E_TYPE =
-  '(list<tuple<number, number>> | tuple<number, number>) -> list<list<any> | number | tuple> | number | tuple';
+  '(list<tuple<number, number>> | tuple<number, number>) -> any';
 const W_TYPE =
   '(unknown, list<tuple<number, number>> | tuple<number, number>) -> unknown';
 // The full body applies the undeclared `b` to a `Sum` whose summand may be a
-// list (the point argument may be a list of points), so the result is read as
-// a value or an array of values. `broadcastable<unknown>` holds every value,
-// as `unknown` does. It was `unknown` while `Sum` over elements that may be
-// lists was typed `number` (ROADMAP CE-361).
+// list (the point argument may be a list of points).
 const W_FULL_TYPE =
-  '(unknown, list<tuple<number, number>> | tuple<number, number>) -> broadcastable<unknown>';
+  '(unknown, list<tuple<number, number>> | tuple<number, number>) -> unknown';
 
 /** The reproduction of Tycho item 336. `W_1` … `W_depth` are declared
  * `(unknown, POINT) -> unknown` and assigned a body that applies the
@@ -161,20 +160,19 @@ describe('TYCHO ITEM 336: NESTED CALLS OF FUNCTIONS DECLARED -> unknown', () => 
     const e = () => ce.box('E').type.toString();
     const w1 = () => ce.box('W_1').type.toString();
     expect(e()).toBe(
-      '(list<tuple<number, number>> | tuple<number, number>) -> unknown'
+      '(list<tuple<number, number>> | tuple<number, number>) -> any'
     );
     expect(w1()).toBe(W_TYPE);
 
     // Declaring the undeclared head in the scope the functions were defined
     // in re-derives their bodies, and the signatures follow.
     ce.declare('b', '(unknown, unknown) -> string');
+    // Each argument binds whole: each call is a string.
     expect(w1()).toBe(
-      '(unknown, list<tuple<number, number>> | tuple<number, number>) -> list<string> | string'
+      '(unknown, list<tuple<number, number>> | tuple<number, number>) -> string'
     );
-    // Each call maps the list that the call inside it can give (CE-1697),
-    // and each result can be a list: the nesting grows by one per call.
     expect(e()).toBe(
-      '(list<tuple<number, number>> | tuple<number, number>) -> list<list<list<list<string> | string> | list<string> | string> | list<list<string> | string> | list<string> | string> | list<list<list<string> | string> | list<string> | string> | list<list<string> | string> | list<string> | string'
+      '(list<tuple<number, number>> | tuple<number, number>) -> string'
     );
 
     // A new body of the outermost callee.
@@ -196,12 +194,12 @@ describe('TYCHO ITEM 336: NESTED CALLS OF FUNCTIONS DECLARED -> unknown', () => 
 
     // Declaring the undeclared `T` that the new body applies.
     ce.declare('T', '(unknown) -> integer');
+    // Each argument binds whole.
     expect(w1()).toBe(
-      '(unknown, list<tuple<number, number>> | tuple<number, number>) -> integer | list<integer>'
+      '(unknown, list<tuple<number, number>> | tuple<number, number>) -> number'
     );
-    // Each call maps the list that the call inside it can give (CE-1697).
     expect(e()).toBe(
-      '(list<tuple<number, number>> | tuple<number, number>) -> integer | list<integer | list<integer | list<integer | list<integer>> | list<integer>> | list<integer | list<integer>> | list<integer>> | list<integer | list<integer | list<integer>> | list<integer>> | list<integer | list<integer>> | list<integer>'
+      '(list<tuple<number, number>> | tuple<number, number>) -> number'
     );
   });
 
@@ -459,13 +457,9 @@ describe('A CHAIN OF FUNCTIONS THAT EACH CALL THE NEXT TWICE', () => {
   });
 
   test.each([
-    [['Add', ['Random'], 'x'], '(y: unknown) random -> number', false],
-    [
-      ['b', 'x'],
-      '(y: unknown) any -> list<list<any> | number | tuple> | number | tuple',
-      false,
-    ],
-    [['Add', 'x', 1], '(y: unknown) -> number', true],
+    [['Add', ['Random'], 'x'], '(y: unknown) random -> any', false],
+    [['b', 'x'], '(y: unknown) any -> any', false],
+    [['Add', 'x', 1], '(y: unknown) -> any', true],
   ])('the effects of %j still reach the first function', (last, type, pure) => {
     const ce = chain(5, last);
     const f = ce.box(['Function', ['Add', ['W_1', 'y'], ['W_2', 'y']], 'y']);

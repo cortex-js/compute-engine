@@ -6,8 +6,8 @@ import {
 } from '../../src/compute-engine/boxed-expression/error-value';
 
 /**
- * A user function with scalar parameters is auto-broadcast over an indexed
- * collection argument (the ratified vectorization default). When that fires
+ * A user function with a parameter declared `broadcastable<T>` maps over an
+ * indexed collection argument. When that fires
  * unexpectedly the elementwise failures are mystifying — the user sees a bare
  * type error, or an inert list, with no hint a broadcast was in flight.
  *
@@ -17,11 +17,16 @@ import {
  * carries.
  */
 
-/** `bump(n: integer) = n + 1` — a scalar-parameter lambda, so it broadcasts. */
+/** `bump(n: broadcastable<integer>) = n + 1`: only a parameter declared
+ * `broadcastable<T>` maps a user function over a list. */
 function withBump(ce: ComputeEngine): void {
   ce.assign(
     'bump',
-    ce.box(['Function', ['Add', 'n', 1], ['Typed', 'n', { str: 'integer' }]])
+    ce.box([
+      'Function',
+      ['Add', 'n', 1],
+      ['Typed', 'n', { str: 'broadcastable<integer>' }],
+    ])
   );
 }
 
@@ -52,6 +57,13 @@ function withBoom(ce: ComputeEngine, only?: number): void {
   });
 }
 
+/** `pick(c: broadcastable<number>) = Boom(c)`, mapped over a list. */
+const PICK: Parameters<ComputeEngine['box']>[0] = [
+  'Function',
+  ['Boom', 'c'],
+  ['Typed', 'c', { str: 'broadcastable<number>' }],
+];
+
 describe('BROADCAST ERROR CONTEXT — box route', () => {
   test('an element error carries an `ErrorBroadcast` breadcrumb entry', () => {
     const ce = new ComputeEngine();
@@ -72,7 +84,12 @@ describe('BROADCAST ERROR CONTEXT — box route', () => {
     // `ErrorBroadcast` head.
     expect(result.ops![1].json).toEqual([
       'Error',
-      ['ErrorCode', "'incompatible-type'", "'integer'", "'string'"],
+      [
+        'ErrorCode',
+        "'incompatible-type'",
+        "'broadcastable<integer>'",
+        "'string'",
+      ],
       "'b'",
       [
         'ErrorTrace',
@@ -91,7 +108,7 @@ describe('BROADCAST ERROR CONTEXT — box route', () => {
         .evaluate()
         .toString()
     ).toBe(
-      `[2,Error(ErrorCode("incompatible-type", "integer", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
+      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
     );
   });
 
@@ -115,7 +132,7 @@ describe('BROADCAST ERROR CONTEXT — box route', () => {
     // cannot carry a breadcrumb operand the way an error VALUE does. The
     // context is appended to the exception's message instead.
     withBoom(ce);
-    ce.assign('pick', ce.box(['Function', ['Boom', 'c'], 'c']));
+    ce.assign('pick', ce.box(PICK));
     expect(() => ce.box(['pick', ['List', 1, 2, 3, 4]]).evaluate()).toThrow(
       /while applying 'pick' element-wise over 4 elements \(element 1\)/
     );
@@ -127,7 +144,14 @@ describe('BROADCAST ERROR CONTEXT — box route', () => {
     // is not an element FAILURE at all: the broadcast runs to completion and
     // each unresolved element keeps its held `If`.
     const ce = new ComputeEngine();
-    ce.assign('pick', ce.box(['Function', ['If', 'c', 1, 2], 'c']));
+    ce.assign(
+      'pick',
+      ce.box([
+        'Function',
+        ['If', 'c', 1, 2],
+        ['Typed', 'c', { str: 'broadcastable<boolean | number>' }],
+      ])
+    );
     const result = ce.box(['pick', ['List', true, false, 3]]).evaluate();
     expect(result.json).toEqual(['List', 1, 2, ['If', 3, 1, 2]]);
     // No element carries a broadcast breadcrumb: nothing failed.
@@ -145,7 +169,11 @@ function withDeclaredBump(ce: ComputeEngine): void {
   ce.declare('bump', 'function');
   ce.assign(
     'bump',
-    ce.box(['Function', ['Add', 'n', 1], ['Typed', 'n', { str: 'integer' }]])
+    ce.box([
+      'Function',
+      ['Add', 'n', 1],
+      ['Typed', 'n', { str: 'broadcastable<integer>' }],
+    ])
   );
 }
 
@@ -172,7 +200,7 @@ describe('BROADCAST ERROR CONTEXT — value-definition route', () => {
       { operator: 'bump', index: 2, length: 3 },
     ]);
     expect(result.toString()).toBe(
-      `[2,Error(ErrorCode("incompatible-type", "integer", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
+      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
     );
   });
 
@@ -180,7 +208,7 @@ describe('BROADCAST ERROR CONTEXT — value-definition route', () => {
     const ce = new ComputeEngine();
     withBoom(ce);
     ce.declare('pick', 'function');
-    ce.assign('pick', ce.box(['Function', ['Boom', 'c'], 'c']));
+    ce.assign('pick', ce.box(PICK));
     expect(() => ce.box(['pick', ['List', 1, 2, 3, 4]]).evaluate()).toThrow(
       /while applying 'pick' element-wise over 4 elements \(element 1\)/
     );
@@ -192,7 +220,7 @@ describe('BROADCAST ERROR CONTEXT — async route', () => {
     const ce = new ComputeEngine();
     // `Boom` raises only on the argument `3`, so elements 1 and 2 succeed.
     withBoom(ce, 3);
-    ce.assign('pick', ce.box(['Function', ['Boom', 'c'], 'c']));
+    ce.assign('pick', ce.box(PICK));
     // `Promise.all` cannot attribute a rejection, but each element's promise
     // is created in a known slot: the third element is the one that fails.
     await expect(
@@ -205,7 +233,7 @@ describe('BROADCAST ERROR CONTEXT — async route', () => {
   test('the context is appended exactly once', async () => {
     const ce = new ComputeEngine();
     withBoom(ce);
-    ce.assign('pick', ce.box(['Function', ['Boom', 'c'], 'c']));
+    ce.assign('pick', ce.box(PICK));
     // The per-element wrapper enriches; the outer `Promise.all` handler must
     // not enrich the same error a second time.
     const message = await ce
@@ -224,10 +252,10 @@ describe('BROADCAST ERROR CONTEXT — Epsil route', () => {
     const ce = new ComputeEngine();
     const { value } = executeEpsil(
       ce,
-      `function bump(n: integer) { n + 1 }\nbump([1, "b", 3])`
+      `function bump(n: broadcastable<integer>) { n + 1 }\nbump([1, "b", 3])`
     );
     expect(value.toString()).toBe(
-      `[2,Error(ErrorCode("incompatible-type", "integer", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
+      `[2,Error(ErrorCode("incompatible-type", "broadcastable<integer>", "string"), "b", "while applying 'bump' element-wise over 3 elements (element 2)"),4]`
     );
   });
 
@@ -235,7 +263,7 @@ describe('BROADCAST ERROR CONTEXT — Epsil route', () => {
     const ce = new ComputeEngine();
     const { diagnostics } = executeEpsil(
       ce,
-      `function bump(n: integer) { n + 1 }\nbump([1, "b", 3])\n99`
+      `function bump(n: broadcastable<integer>) { n + 1 }\nbump([1, "b", 3])\n99`
     );
     const runtime = diagnostics.filter((x) => x.message[0] === 'runtime-error');
     expect(runtime).toHaveLength(1);
@@ -249,7 +277,7 @@ describe('BROADCAST ERROR CONTEXT — Epsil route', () => {
     withBoom(ce);
     const { value } = executeEpsil(
       ce,
-      `function pick(c) { Boom(c) }\npick([1, 2, 3, 4])`
+      `function pick(c: broadcastable<number>) { Boom(c) }\npick([1, 2, 3, 4])`
     );
     expect(value.toString()).toContain(
       `while applying 'pick' element-wise over 4 elements (element 1)`

@@ -294,5 +294,6 @@ test('derived mapping operands retain lazy sign facts when closedness is overrid
     'xs',
     ['Function', ['Sqrt', ['Abs', 'x']], 'x'],
   ]);
-  expect(expr.type.toString()).toBe('list<real>');
+  // `x` binds `xs` whole: the type is that of `Sqrt(Abs(xs))`.
+  expect(expr.type.toString()).toBe('list<number>');
 });

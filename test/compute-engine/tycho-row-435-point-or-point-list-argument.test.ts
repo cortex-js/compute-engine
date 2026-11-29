@@ -15,6 +15,11 @@ import { compile } from '../../src/compute-engine/compilation/compile-expression
  * call of `broadcastable<…>` was typed `list<R>` and compiled to a map, which
  * read a single point as a list.
  *
+ * Only a parameter declared `broadcastable<…>` maps a list
+ * (parameter-binding model, P2 and P3), so `f` is declared
+ * `(broadcastable<tuple<number, number>>) -> tuple<number, number>` in the
+ * tests that map.
+ *
  * ROADMAP CE-407, Tycho row 435
  * (`~/dev/tycho/scripts/repros/2026-10-24-ce435-union-argument-to-tuple-param-compile-repro.mts`).
  */
@@ -54,14 +59,14 @@ function declineOf(ce: ComputeEngine): { code?: string; value?: string } {
 
 describe('A POINT OR A LIST OF POINTS at a point parameter (CE-407)', () => {
   test('the union: the call is typed as a point or a list of points', () => {
-    const ce = engine(UNION);
+    const ce = engine(UNION, BROADCASTABLE);
     expect(ce.parse('f(L)').type.toString()).toBe(
       'list<tuple<number, number>> | tuple<number, number>'
     );
   });
 
   test('the union: the interpreter agrees', () => {
-    const ce = engine(UNION);
+    const ce = engine(UNION, BROADCASTABLE);
     ce.assign('L', ce.parse('[(1,2),(3,4)]'));
     expect(ce.parse('f(L)').evaluate().toString()).toBe('[(2, 3),(4, 5)]');
     ce.assign('L', ce.parse('(1,2)'));
@@ -77,7 +82,7 @@ describe('A POINT OR A LIST OF POINTS at a point parameter (CE-407)', () => {
     // The call maps to the points at every depth, so a value of
     // `broadcastable<P>` gives a value of `broadcastable<R>` (user decision
     // 2026-10-25, ROADMAP CE-448). It was `R | list<R>`.
-    const ce = engine(BROADCASTABLE);
+    const ce = engine(BROADCASTABLE, BROADCASTABLE);
     expect(ce.parse('f(L)').type.toString()).toBe(
       'broadcastable<tuple<number, number>>'
     );
@@ -107,7 +112,7 @@ describe('A POINT OR A LIST OF POINTS at a point parameter (CE-407)', () => {
     // A declared type cannot name `missing`, so `L` is typed from a value
     // that holds an absent point.
     const ce = new ComputeEngine();
-    ce.declare('f', { signature: `(${POINT}) -> ${POINT}` });
+    ce.declare('f', { signature: `(${BROADCASTABLE}) -> ${POINT}` });
     ce.assign('f', ce.parse('a \\mapsto (a.x+1, a.y+1)'));
     ce.assign('L', ce.box(['List', 'Missing', ['Tuple', 3, 4]]));
     expect(ce.parse('f(L)').evaluate().json).toEqual([

@@ -223,8 +223,11 @@ describe('an absent argument at a numeric parameter on the MathJSON routes', () 
     expect(call.isValid).toBe(true);
     expect(call.evaluate().toString()).toBe('"Missing"');
     expect((await call.evaluateAsync()).toString()).toBe('"Missing"');
-    // Each element of a list is mapped the same way.
-    expect(ce.box(['g', ['List', 1, 'Missing']]).evaluate().toString()).toBe(
+    // With a `broadcastable` parameter, each element of a list is mapped
+    // the same way.
+    ce.declare('gb', { signature: '(broadcastable<number>) -> unknown' });
+    ce.assign('gb', ce.box(['Function', 'x', 'x']));
+    expect(ce.box(['gb', ['List', 1, 'Missing']]).evaluate().toString()).toBe(
       '[1,"Missing"]'
     );
   });
@@ -374,7 +377,7 @@ describe('a value typed `never` is no assignment evidence', () => {
 describe('a block-local function called with a list of points', () => {
 
   test('a point that is not found is a NaN point: NaN on both routes', () => {
-    const src = `function f(p: tuple<number, number>) { p[1] + 1 }\nf([(1, 2), ${ABSENT}])`;
+    const src = `function f(p: broadcastable<tuple<number, number>>) { p[1] + 1 }\nf([(1, 2), ${ABSENT}])`;
     const { expr } = box(src);
     expect(expr.evaluate().toString()).toBe('[2,NaN]');
   });

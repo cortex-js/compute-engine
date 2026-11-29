@@ -532,8 +532,8 @@ describe('list parameters of user functions', () => {
       ]
     );
   });
-  test('a scalar parameter maps over a list argument, as the interpreter does', () => {
-    ce.declare('twice', '(real) -> real');
+  test('a broadcastable parameter maps over a list argument, as the interpreter does', () => {
+    ce.declare('twice', '(broadcastable<real>) -> real');
     ce.assign('twice', box(['Function', ['Multiply', 2, 'a'], 'a']));
     check(['twice', 'D'], [{ D: [1, 2, 3] }, { D: [] }]);
   });

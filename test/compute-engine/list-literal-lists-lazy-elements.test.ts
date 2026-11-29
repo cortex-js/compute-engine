@@ -318,7 +318,7 @@ describe('the asynchronous listing uses the context of its evaluation', () => {
       ce.box([
         'Function',
         ['Map', ['Function', ['Random'], 'y'], ['Range', 1, 'x']],
-        'x',
+        ['Typed', 'x', "'broadcastable<integer>'"],
       ])
     );
     expect(await withTwoEntropies(ce, ['rr', ['List', 1, 2]])).toEqual([
@@ -349,14 +349,19 @@ describe('the asynchronous listing uses the context of its evaluation', () => {
     );
   });
 
-  // `r(x) = take(x..x+10, 2)` maps over the list `[k, 2k]`: each cell is a
+  // `r(x: broadcastable<integer>) = take(x..x+10, 2)` maps over the list
+  // `[k, 2k]`: each cell is a
   // `Take` view, listed after the `await` of the broadcast. (A range cell is
   // not listed, so the cell is a `Take`, not a range.)
   test('a broadcast in the term of a sum', async () => {
     const ce = withDelay();
     ce.assign(
       'r',
-      ce.box(['Function', ['Take', ['Range', 'x', ['Add', 'x', 10]], 2], 'x'])
+      ce.box([
+        'Function',
+        ['Take', ['Range', 'x', ['Add', 'x', 10]], 2],
+        ['Typed', 'x', "'broadcastable<integer>'"],
+      ])
     );
     const sum = (last: MathJsonExpression): MathJsonExpression => [
       'Sum',
@@ -400,36 +405,54 @@ describe('a tuple literal lists each finite lazy element', () => {
 
 //
 // The result of an eager broadcast is a value too: each cell that a user
-// function answers with a finite lazy collection is listed, within one
+// function with a `broadcastable<T>` parameter answers with a finite lazy collection is listed, within one
 // budget of `ce.maxCollectionSize` elements for the whole result
 // (`listedBroadcastCells` in
 // `src/compute-engine/boxed-expression/listed-element.ts`).
 //
 describe('a broadcast lists each finite lazy cell', () => {
-  /** `k(x) = Take(Range(1, 10), x)`, a function that answers a lazy
+  /** `k(x: broadcastable<integer>) = Take(Range(1, 10), x)`, a function
+   * that maps over a list and answers a lazy
    * collection that is listed. */
   function withTakeFunction(): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.assign('k', ce.box(['Function', ['Take', ['Range', 1, 10], 'x'], 'x']));
+    ce.assign(
+      'k',
+      ce.box([
+        'Function',
+        ['Take', ['Range', 1, 10], 'x'],
+        ['Typed', 'x', "'broadcastable<integer>'"],
+      ])
+    );
     return ce;
   }
 
-  /** `k(x) = Range(1, x)`, a function that answers a range. A range cell is
+  /** `k(x: broadcastable<integer>) = Range(1, x)`, a function that answers
+   * a range. A range cell is
    * not listed. */
   function withRangeFunction(): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.assign('k', ce.box(['Function', ['Range', 1, 'x'], 'x']));
+    ce.assign(
+      'k',
+      ce.box([
+        'Function',
+        ['Range', 1, 'x'],
+        ['Typed', 'x', "'broadcastable<integer>'"],
+      ])
+    );
     return ce;
   }
 
   test('a user function that answers a comprehension', () => {
-    expect(run('f(s) = [q + 1 for q in [1, 2]]\nf([0, 1])')).toBe(
-      '[[2,3],[2,3]]'
-    );
+    expect(
+      run('f(s: broadcastable<integer>) = [q + 1 for q in [1, 2]]\nf([0, 1])')
+    ).toBe('[[2,3],[2,3]]');
   });
 
   test('a user function that answers a range: each cell stays a range', () => {
-    expect(run('g(s) = 1..s\ng([2, 3])')).toBe('[1..2,1..3]');
+    expect(run('g(s: broadcastable<integer>) = 1..s\ng([2, 3])')).toBe(
+      '[1..2,1..3]'
+    );
     const ce = withRangeFunction();
     expect(ce.box(['k', ['List', 2, 3]]).evaluate().json).toEqual([
       'List',
@@ -439,7 +462,9 @@ describe('a broadcast lists each finite lazy cell', () => {
   });
 
   test('a user function that answers a `take`: each cell is listed', () => {
-    expect(run('g(s) = take(1..10, s)\ng([2, 3])')).toBe('[[1,2],[1,2,3]]');
+    expect(
+      run('g(s: broadcastable<integer>) = take(1..10, s)\ng([2, 3])')
+    ).toBe('[[1,2],[1,2,3]]');
     const ce = withTakeFunction();
     expect(ce.box(['k', ['List', 2, 3]]).evaluate().json).toEqual([
       'List',
@@ -454,7 +479,11 @@ describe('a broadcast lists each finite lazy cell', () => {
       ce
         .box([
           'Apply',
-          ['Function', ['Take', ['Range', 1, 10], 'x'], 'x'],
+          [
+            'Function',
+            ['Take', ['Range', 1, 10], 'x'],
+            ['Typed', 'x', "'broadcastable<integer>'"],
+          ],
           ['List', 2, 3],
         ])
         .evaluate().json
@@ -462,7 +491,15 @@ describe('a broadcast lists each finite lazy cell', () => {
     // A range cell stays a range.
     expect(
       ce
-        .box(['Apply', ['Function', ['Range', 1, 'x'], 'x'], ['List', 2, 3]])
+        .box([
+          'Apply',
+          [
+            'Function',
+            ['Range', 1, 'x'],
+            ['Typed', 'x', "'broadcastable<integer>'"],
+          ],
+          ['List', 2, 3],
+        ])
         .evaluate().json
     ).toEqual(['List', ['Range', 1, 2], ['Range', 1, 3]]);
   });
@@ -474,7 +511,7 @@ describe('a broadcast lists each finite lazy cell', () => {
       ce.box([
         'Function',
         ['Map', ['Function', ['Divide', 'y', 4], 'y'], ['Range', 1, 'x']],
-        'x',
+        ['Typed', 'x', "'broadcastable<integer>'"],
       ])
     );
     expect(ce.box(['h', ['List', 1, 2]]).N().json).toEqual([
@@ -510,8 +547,8 @@ describe('a broadcast lists each finite lazy cell', () => {
 });
 
 //
-// A function with a parameter declared as a scalar maps over the components
-// of a tuple argument, and the result is a tuple of cells. A tuple literal
+// A function with a parameter declared `broadcastable<integer>` maps over
+// the components of a tuple argument, and the result is a tuple of cells. A tuple literal
 // lists its finite lazy elements, so the tuple of cells does too. A range
 // cell is not listed: it stays a range.
 //
@@ -527,8 +564,10 @@ describe('a map over the components of a tuple lists each finite lazy cell', () 
   }
 
   test('a function that answers a range, over a tuple: each cell stays a range', () => {
-    expect(run('g(u: integer) = 1..u\ng((2, 3))')).toBe('(1..2, 1..3)');
-    const ce = withTupleMappedFunction('g(u: integer) = 1..u');
+    expect(run('g(u: broadcastable<integer>) = 1..u\ng((2, 3))')).toBe(
+      '(1..2, 1..3)'
+    );
+    const ce = withTupleMappedFunction('g(u: broadcastable<integer>) = 1..u');
     expect(ce.box(['g', ['Tuple', 2, 3]]).evaluate().json).toEqual([
       'Tuple',
       ['Range', 1, 2, 1],
@@ -537,10 +576,12 @@ describe('a map over the components of a tuple lists each finite lazy cell', () 
   });
 
   test('a function that answers a `take`, over a tuple: each cell is listed', () => {
-    expect(run('g(u: integer) = take(1..10, u)\ng((2, 3))')).toBe(
-      '([1,2], [1,2,3])'
+    expect(
+      run('g(u: broadcastable<integer>) = take(1..10, u)\ng((2, 3))')
+    ).toBe('([1,2], [1,2,3])');
+    const ce = withTupleMappedFunction(
+      'g(u: broadcastable<integer>) = take(1..10, u)'
     );
-    const ce = withTupleMappedFunction('g(u: integer) = take(1..10, u)');
     expect(ce.box(['g', ['Tuple', 2, 3]]).evaluate().json).toEqual([
       'Tuple',
       ['List', 1, 2],
@@ -549,11 +590,15 @@ describe('a map over the components of a tuple lists each finite lazy cell', () 
   });
 
   test('`evaluateAsync` of a function that answers a `take`, over a tuple', async () => {
-    const ce = withTupleMappedFunction('g(u: integer) = take(1..10, u)');
+    const ce = withTupleMappedFunction(
+      'g(u: broadcastable<integer>) = take(1..10, u)'
+    );
     const value = await ce.box(['g', ['Tuple', 2, 3]]).evaluateAsync();
     expect(value.json).toEqual(['Tuple', ['List', 1, 2], ['List', 1, 2, 3]]);
     // A range cell stays a range on the asynchronous route too.
-    const ranges = await withTupleMappedFunction('g(u: integer) = 1..u')
+    const ranges = await withTupleMappedFunction(
+      'g(u: broadcastable<integer>) = 1..u'
+    )
       .box(['g', ['Tuple', 2, 3]])
       .evaluateAsync();
     expect(ranges.json).toEqual([

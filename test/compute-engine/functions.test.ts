@@ -901,11 +901,9 @@ describe('Pipe — stage sugar (box route)', () => {
       ['List', 1, 2, 3],
       ['Function', ['Power', 'x', 2], 'x'],
     ]);
-    // The element tier is derived from the source's: a bare-parameter
-    // mapping over integers squares integers, so the cells say
-    // `integer<0..>` (the even-power range, since the
-    // ranged-results round).
-    expect(pipe.type.toString()).toBe('list<integer<0..>^3>');
+    // The bare parameter binds the list whole: the type is that of
+    // `[1, 2, 3]^2`.
+    expect(pipe.type.toString()).toBe('vector<3>');
     expect(pipe.evaluate().toString()).toBe('[1,4,9]');
 
     // Element type, not just shape: a list of boolean pairs mapped through a
@@ -934,14 +932,14 @@ describe('Pipe — stage sugar (box route)', () => {
     ] as any);
     expect(table.type.toString()).toBe(call.type.toString());
     expect(table.evaluate().toString()).toBe(call.evaluate().toString());
-    // The spelling that maps each pair destructures it: a tuple-pattern
-    // parameter maps over a list of points.
+    // A tuple-pattern parameter is a tuple parameter: a list of points
+    // there is an `incompatible-type` error.
     const pairs = ce.box([
       'Pipe',
       table.op1.json,
       ['Function', ['And', 'a', 'b'], ['Tuple', 'a', 'b']],
     ] as any);
-    expect(pairs.evaluate().toString()).toBe('["True","False","False"]');
+    expect(pairs.evaluate().operator).toBe('Error');
 
     // A chain types through: the inner pipe is the outer one's collection
     // topic, so the outer gate needs the inner pipe's own mapped type.
@@ -950,12 +948,8 @@ describe('Pipe — stage sugar (box route)', () => {
       ['Pipe', ['List', 1, 2, 3], ['Function', ['Power', 'x', 2], 'x']],
       ['Function', ['Add', 'y', 1], 'y'],
     ]);
-    // The outer `+1` stage joins bare tiers (a sum does not keep its
-    // terms' ranges), so the inner stage's `<0..>` cells widen back.
-    // The outer stage's cell type is derived over the inner pipe's element
-    // type, so the inner `<0..>` range survives the `+1` as `<1..>` — the
-    // same answer the equivalent explicit `Map` of a `Map` reports.
-    expect(chained.type.toString()).toBe('list<integer<1..>^3>');
+    // Each stage binds its list whole.
+    expect(chained.type.toString()).toBe('vector<3>');
     // The evaluated value is a plain list, whose own type widens its cells
     // to `integer`.
     expect(chained.evaluate().toString()).toBe('[2,5,10]');

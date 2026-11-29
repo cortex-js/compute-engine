@@ -118,7 +118,7 @@ describe('INDEFINITE INTEGRATION', () => {
 
   test('product', () =>
     expect(evaluate('\\int f(x) g(x) dx')).toMatchInlineSnapshot(
-      `int(g(x) * f(x) dx)`
+      `int(f(x) * g(x) dx)`
     ));
 
   test('product with constants', () =>

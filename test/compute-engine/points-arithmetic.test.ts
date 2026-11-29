@@ -1092,7 +1092,7 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
 
   test('a user lambda over a huge Range maps lazily', () => {
     const ce = new ComputeEngine();
-    ce.assign('f', ce.parse('x \\mapsto x^2 + 1'));
+    ce.assign('f', ce.parse('(x: broadcastable<number>) \\mapsto x^2 + 1'));
     const r = ce.box(['f', ['Range', 1, 1e8]]).evaluate();
     expect(r.operator).toBe('Map');
     expect(r.isLazyCollection).toBe(true);

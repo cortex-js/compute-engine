@@ -103,7 +103,7 @@ describe('a declared parameter type is checked when a later value decides it', (
   });
 
   test('an element of a list that has no value stays, element by element', () => {
-    const ce = engineWith();
+    const ce = engineWith('(broadcastable<integer>) -> integer');
     expect(ce.box(['h', ['List', 'm', 1]]).evaluate().json).toEqual([
       'List',
       ['h', 'm'],
@@ -205,13 +205,14 @@ describe('the body is applied when the type of the argument decides', () => {
       'b',
     ]);
     expect(ce.box(['h', 'm', ['List', 1, 2]]).evaluate().operator).toBe('List');
-    // A lazy collection beside the map has a value, and maps too.
+    // A lazy collection at the `integer` parameter is an error: that
+    // parameter is strict.
     expect(
       ce
         .box(['h', ['Range', 1, 2], ['List', 3, 4]])
         .evaluate()
         .toString()
-    ).toBe('[3,8]');
+    ).toContain('incompatible-type');
   });
 
   test('a length error among mapped arguments is not lost', () => {

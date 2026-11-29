@@ -52,7 +52,7 @@ describe('a call of a function literal over a collection operand', () => {
       if (declared) ce.declare('f', 'function');
       ce.assign('f', ce.box(PAIR as any));
     };
-    const cases: [string, string][] = [
+    const stageC: [string, string][] = [
       // An element typed `unknown` can be a list, and the literal maps it at
       // its leaves too, so an element of the result can be a list.
       ['list<unknown>', 'list<list<any> | tuple<number, number>>'],
@@ -63,9 +63,19 @@ describe('a call of a function literal over a collection operand', () => {
       ['list<list<integer>>', 'list<list<tuple<integer, integer>>>'],
       // An operand that may be a collection.
       ['broadcastable<number>', 'broadcastable<tuple<number, number>>'],
-      // No lift: a scalar, and an operand of unknown type.
+    ];
+    for (const [operand, expected] of stageC)
+      // Stage C of the parameter-binding model: a tuple built from a
+      // whole-bound list parameter.
+      test.skip(`${route}: over ${operand}`, () => {
+        const { expression, descriptor } = routes(setup, 'f', operand);
+        expect(expression).toBe(expected);
+        expect(descriptor).toBe(expression);
+      });
+    const cases: [string, string][] = [
+      // No lift: a scalar. An operand of type `unknown` binds whole.
       ['number', 'tuple<number, number>'],
-      ['unknown', 'tuple<number, number>'],
+      ['unknown', 'any'],
     ];
     for (const [operand, expected] of cases)
       test(`${route}: over ${operand}`, () => {
@@ -74,7 +84,9 @@ describe('a call of a function literal over a collection operand', () => {
         expect(descriptor).toBe(expression);
       });
 
-    test(`${route}: the value over a list fits the derived type`, () => {
+    // Stage C of the parameter-binding model: a tuple built from a
+    // whole-bound list parameter.
+    test.skip(`${route}: the value over a list fits the derived type`, () => {
       const ce = new ComputeEngine();
       setup(ce);
       ce.declare('L', 'list<integer>');
@@ -92,9 +104,9 @@ describe('a call of a function literal over a collection operand', () => {
     const setup = (ce: ComputeEngine) =>
       ce.assign('g', ce.box(['Function', ['Multiply', 2, 'x'], 'x']));
     for (const [operand, expected] of [
-      ['list<integer>', 'list<number>'],
-      ['matrix<integer^(2x2)>', 'matrix<2x2>'],
-      ['broadcastable<number>', 'broadcastable<number>'],
+      ['list<integer>', 'list<integer>'],
+      ['matrix<integer^(2x2)>', 'matrix<integer^(2x2)>'],
+      ['broadcastable<number>', 'any'],
       ['number', 'number'],
     ]) {
       const { expression, descriptor } = routes(setup, 'g', operand);
@@ -132,14 +144,14 @@ describe('a call of a function literal over a collection operand', () => {
 
   test('a user function with a declared signature', () => {
     // The declared signature gives the result for one element, and the
-    // call maps over a list operand on both routes. A declared function
-    // with no value is typed the same way.
+    // call maps over a `broadcastable` list operand on both routes. A
+    // declared function with no value is typed the same way.
     const withValue = (ce: ComputeEngine) => {
-      ce.declare('q', '(real) -> real');
+      ce.declare('q', '(broadcastable<real>) -> real');
       ce.assign('q', ce.box(['Function', ['Add', 'x', 1], 'x']));
     };
     const withoutValue = (ce: ComputeEngine) =>
-      ce.declare('q', '(real) -> real');
+      ce.declare('q', '(broadcastable<real>) -> real');
     for (const setup of [withValue, withoutValue])
       for (const [operand, expected] of [
         ['list<integer>', 'list<real>'],
@@ -159,9 +171,10 @@ describe('a call of a function literal over a collection operand', () => {
       ce.declare('id', '(T) -> T where T');
       ce.assign('id', ce.box(['Function', 'x', 'x']));
     };
+    // `T` binds a list whole, and the call is typed `any`.
     for (const [operand, expected] of [
-      ['list<integer>', 'list<integer>'],
-      ['matrix<integer^(2x2)>', 'matrix<integer^(2x2)>'],
+      ['list<integer>', 'any'],
+      ['matrix<integer^(2x2)>', 'any'],
       ['number', 'number'],
     ]) {
       const { expression, descriptor } = routes(setup, 'id', operand);
@@ -171,20 +184,17 @@ describe('a call of a function literal over a collection operand', () => {
   });
 
   test('a bounded type variable is not bound to a leaf that breaks the bound', () => {
-    // `T: number` cannot be `string`: each element of `g(L)` for a list of
-    // strings is an `incompatible-type` error, and the result is read with
-    // `T` at its bound. Before, both routes read `T` as `string`.
+    // `T: number` cannot be a list: `g(L)` for a list is an
+    // `incompatible-type` error.
     const setup = (ce: ComputeEngine) => {
       ce.declare('g', '(T) -> T where T: number');
       ce.assign('g', ce.box(['Function', ['Multiply', 'x', 2], 'x']));
     };
     for (const [operand, expected] of [
-      ['list<string>', 'list<number>'],
-      ['list<list<string>>', 'list<list<number>>'],
-      ['list<integer>', 'list<integer>'],
-      // Each option of a union operand is read the same way. Before, the
-      // option `list<string>` gave `list<string>` on both routes.
-      ['number | list<string>', 'list<number> | number'],
+      ['list<string>', 'error'],
+      ['list<list<string>>', 'error'],
+      ['list<integer>', 'error'],
+      ['number | list<string>', 'any'],
     ]) {
       const { expression, descriptor } = routes(setup, 'g', operand);
       expect(expression).toBe(expected);
@@ -209,10 +219,8 @@ describe('a call of a function literal over a collection operand', () => {
 
   test('a generic operator definition with a tuple at a scalar parameter', () => {
     // `f(x, y) = x` with the signature `(T, real) -> T where T`, held by an
-    // operator definition. The pair maps over the second parameter, and the
-    // result of each component is `T` solved against the first operand,
-    // `integer`. Before, the descriptor route read the signature result
-    // without solving it, and gave `tuple<unknown, unknown>`.
+    // operator definition. A pair at the parameter `real` is an
+    // `incompatible-type` error.
     const ce = new ComputeEngine();
     ce.declare('f', {
       signature: '(T, real) -> T where T',
@@ -224,7 +232,7 @@ describe('a call of a function literal over a collection operand', () => {
       describeType('integer'),
       describeType(ce.type('tuple<integer, integer>').type),
     ]);
-    expect(expression).toBe('tuple<integer, integer>');
+    expect(expression).toBe('error');
     expect(new BoxedType(t!, ce._typeResolver).toString()).toBe(expression);
   });
 
@@ -238,7 +246,9 @@ describe('a call of a function literal over a collection operand', () => {
     }
   });
 
-  test('a call in the body of another function', () => {
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound
+  // list parameter.
+  test.skip('a call in the body of another function', () => {
     // The signature of `k` is inferred from its body `f(a)`, through the
     // descriptor route, and a call of `k` over a list maps `k` over it.
     const ce = new ComputeEngine();

@@ -50,10 +50,12 @@ describe('Tycho item 188: broadcastable<vector<n>> in numeric operand position',
       ce.parse(src, { strict: false }).evaluate();
   };
 
-  test('the numerator really is broadcastable-wrapped (non-vacuity)', () => {
+  test('the numerator is typed any (non-vacuity)', () => {
+    // `X(t)` is typed `unknown`, and `H` binds it whole: the call is typed
+    // from the body at the call site, else `any`.
     const ce = setUp(false);
     expect(ce.parse('H(X(t), Y(t))', { strict: false }).type.toString()).toBe(
-      'list<list<any> | number>'
+      'any'
     );
   });
 
@@ -130,10 +132,8 @@ describe('Tycho item 188: broadcastable<vector<n>> in numeric operand position',
     // finiteness evidence (before 2026-08-22 this row's components were
     // branded `number` because `isFinite === false` fired for `g(t)`'s
     // non-number TYPE, making the two rows disagree).
-    expect(typeOf('\\frac{H(X(t), Y(t))}{g(t)}')).toBe(
-      'list<any>'
-    );
-    expect(typeOf('\\frac{H(X(t), Y(t))}{s}')).toBe('list<list<any> | number>');
+    expect(typeOf('\\frac{H(X(t), Y(t))}{g(t)}')).toBe('any');
+    expect(typeOf('\\frac{H(X(t), Y(t))}{s}')).toBe('any');
     // Scalar-path parity for the same denominators (the mirror the widening
     // is defined by). Distinct symbols: `s/s` would fold to 1 at
     // canonicalization (the generic-symbol `x/x → 1` convention).
@@ -147,8 +147,8 @@ describe('Tycho item 188: broadcastable<vector<n>> in numeric operand position',
     );
     expect(typeOf('\\frac{s}{w}')).toBe('number');
     // No denominator, no tier movement: the sibling operators echo the shape.
-    expect(typeOf('H(X(t), Y(t)) - g(t)')).toBe('list<any>');
-    expect(typeOf('-H(X(t), Y(t))')).toBe('list<list<any> | number>');
+    expect(typeOf('H(X(t), Y(t)) - g(t)')).toBe('any');
+    expect(typeOf('-H(X(t), Y(t))')).toBe('any');
   });
 
   // The first landing of this fix echoed the numerator's type verbatim and
@@ -256,7 +256,10 @@ describe('Tycho item 188: broadcastable<vector<n>> in numeric operand position',
     // ROADMAP CE-371, and a `list<any>` element may be a number, so the
     // quotient is not refused there.
     ce.declare('u', 'broadcastable<number>');
-    const expr = ce.parse('\\frac{S(u)}{2}', { strict: false });
+    // `S` binds `u` whole, and a call with an argument that may be a list
+    // at an untyped parameter is typed `any`: the quotient is admitted.
+    expect(ce.parse('\\frac{S(u)}{2}', { strict: false }).isValid).toBe(true);
+    const expr = ce.parse('\\frac{S(3)}{2}', { strict: false });
     expect(expr.isValid).toBe(false);
   });
 });

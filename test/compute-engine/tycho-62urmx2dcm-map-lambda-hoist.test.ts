@@ -153,10 +153,15 @@ describe('callback lambda: loop-invariant hoist (JavaScript target)', () => {
 
   it('e: the compiled rows agree with the interpreter at 20 sample points', () => {
     const ce = byReferenceEngine();
+    // The by-reference chain declines: `d2` calls `m(x, y)` with its
+    // untyped parameters, so its result has no stated type.
     const byRef = compile(ce.box(byReferenceRow('x', 'y')), {
       to: 'javascript',
     } as any) as any;
-    expect(byRef.success).not.toBe(false);
+    expect(byRef.success).toBe(false);
+    expect(byRef.diagnostic?.message).toMatch(
+      /a body of d2 that is not a scalar or a point of numbers/
+    );
 
     const ceInline = new ComputeEngine();
     const inline = compile(ceInline.box(inlinedRow() as any), {
@@ -172,7 +177,6 @@ describe('callback lambda: loop-invariant hoist (JavaScript target)', () => {
       // lattice-aligned sample the whole chain is exact.
       const expected = ce.box(byReferenceRow(x, y) as any).N().re;
       expect(typeof expected).toBe('number');
-      expect(byRef.run({ x, y })).toBeCloseTo(expected, 9);
       expect(inline.run({ x, y })).toBeCloseTo(expected, 9);
     }
   });

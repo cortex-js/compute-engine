@@ -73,12 +73,12 @@ describe('effects read from the scope of the literal', () => {
     expect(call.effects).toBe('any');
 
     ce.assign('h', ce.box(['Function', ['Multiply', 't', 2], 't']));
-    expect(literal.type.toString()).toBe('(x: unknown) -> number');
+    expect(literal.type.toString()).toBe('(x: unknown) -> any');
     expect(map.isPure).toBe(true);
     expect(call.isPure).toBe(true);
 
     ce.assign('h', ce.box(['Function', ['Multiply', 't', ['Random']], 't']));
-    expect(literal.type.toString()).toBe('(x: unknown) random -> number');
+    expect(literal.type.toString()).toBe('(x: unknown) random -> any');
     expect(map.isPure).toBe(false);
     expect(call.effects).toEqual(['random']);
   });
@@ -94,23 +94,23 @@ describe('effects read from the scope of the literal', () => {
       'L',
     ]);
     const call = ce.box(['Add', ['h', 2], 1]);
-    expect(literal.type.toString()).toBe('(x: unknown) -> number');
+    expect(literal.type.toString()).toBe('(x: unknown) -> any');
 
     ce.pushScope();
     ce.declare('h', 'function');
     ce.assign('h', ce.box(['Function', ['Multiply', 't', ['Random']], 't']));
     // Read in the pushed scope: the answer of the scope of each node.
-    expect(literal.type.toString()).toBe('(x: unknown) -> number');
+    expect(literal.type.toString()).toBe('(x: unknown) -> any');
     expect(map.isPure).toBe(true);
     expect(call.isPure).toBe(true);
     // A literal boxed in the pushed scope reads the `h` of that scope.
     const inner = ce.box(['Function', ['Add', ['h', 'x'], 1], 'x']);
-    expect(inner.type.toString()).toBe('(x: unknown) random -> number');
+    expect(inner.type.toString()).toBe('(x: unknown) random -> any');
     ce.popScope();
 
     // After the pop, each literal still reads its own scope.
-    expect(literal.type.toString()).toBe('(x: unknown) -> number');
-    expect(inner.type.toString()).toBe('(x: unknown) random -> number');
+    expect(literal.type.toString()).toBe('(x: unknown) -> any');
+    expect(inner.type.toString()).toBe('(x: unknown) random -> any');
   });
 
   test('a block local is read from the literal of its block when it is written once', () => {

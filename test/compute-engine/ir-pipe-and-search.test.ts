@@ -32,7 +32,7 @@ ce.declare('L3', 'list<real^3>');
 // Named user functions: assigned a literal, and defined with `:=`.
 ce.declare('f', 'function');
 ce.assign('f', ce.parse('t \\mapsto t^2+1'));
-ce.declare('h', '(real) -> real');
+ce.declare('h', '(broadcastable<real>) -> real');
 ce.assign('h', ce.box(['Function', ['Multiply', 3, 'u'], 'u']));
 ce.declare('p', '(real) -> boolean');
 ce.assign('p', ce.box(['Function', ['Greater', 'a', 0], 'a']));

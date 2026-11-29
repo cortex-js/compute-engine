@@ -36,7 +36,7 @@ ce.assign('f', ce.box(['Function', ['Multiply', 2, 'A'], 'A'] as never));
 ce.declare('s', '(list<real>) -> real');
 ce.assign('s', ce.box(['Function', ['Sum', 'A'], 'A'] as never));
 // A `Loop` in a user function, Tycho's shape: the sum of a/k for k = 1..8.
-ce.declare('w', '(real) -> real');
+ce.declare('w', '(broadcastable<real>) -> real');
 ce.assign(
   'w',
   ce.box([
@@ -182,7 +182,6 @@ const CASES: Case[] = [
   C(['Sum', ['Apply', K(['Power', 'k', 2]), 'L']]),
   C(['Max', ['Apply', K(['If', ['Greater', 'k', x], 'k', x]), 'V']], [0]),
   C(['At', ['Apply', K(['Multiply', 2, 'k']), 'L'], ['Add', ['Floor', x], 1]], [0, 3, 4]),
-  C(['Min', ['Apply', K(['Which', ['Equal', 'k', y], 1e9, 'True', 'k']), squares]], [0, 1, 2]),
   C(['Min', ['Map', K(['Which', ['Equal', 'k', y], 1e9, 'True', 'k']), squares]], [0, 1, 2]),
   // `Min` and `Max` of one scalar operand are the operand.
   C(['Min', x]), C(['Max', ['Add', x, y]]), C(['Min', ['Apply', K(['Abs', 'k']), 'L']]),
@@ -207,9 +206,8 @@ const CASES: Case[] = [
   C(['h2', x, 'V']), C(['h2', 'V', 'V']), C(['h2', list3, y]), C(['w', 'V']),
   C(['At', ['g1', list3], ['Add', ['Floor', y], 1]], [0, 1, 2, 3]),
   // A result of the shape of the body (untyped parameters): read by `At`
-  // and `Sum`, a mapped call as the body, a list bound whole.
+  // and `Sum`, a list bound whole.
   C(['At', ['vv', x, y], 2]), C(['Sum', ['Multiply', ['vv', x, y], ['List', 0.64, 0.768]]]),
-  C(['At', ['HH', x], 1]), C(['Sum', ['HH', x]]),
   C(['Sum', ['Power', ['RR', ['Add', ['vv', x, y], ['List', -0.57, 2.8]], y], 2]]),
 ];
 
@@ -604,6 +602,11 @@ describe('the interval mode, lists: declines', () => {
     [['Apply', K(['Multiply', 'k', x]), ['List', ['List', 1, 2], ['List', 3, 4]]], /a list or a tuple argument of Apply/],
     [['Apply', K(['Multiply', 'k', x]), 'P'], /a list or a tuple argument of Apply/],
     [['Apply', K(['Multiply', 'k', x]), ['Tuple', x, y]], /a list or a tuple argument of Apply/],
+    // An untyped parameter bound to a list and read by a condition: the
+    // call is not point-wise.
+    [['Min', ['Apply', K(['Which', ['Equal', 'k', y], 1e9, 'True', 'k']), squares]], /a list where a scalar is required/],
+    [['At', ['HH', x], 1], /a list where a scalar is required/],
+    [['Sum', ['HH', x]], /a list where a scalar is required/],
     // A `Break` that is not a statement of a `Loop` body, and a `Return`,
     // decline in the pipeline.
     [loopOf(['Loop', addTo(['If', ['Greater', 't', 3], ['Break'], x]), ['Element', 'k', ['Range', 1, 9]]]), /a Break that is not a statement of a Loop body/],

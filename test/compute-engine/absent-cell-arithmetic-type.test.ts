@@ -287,7 +287,10 @@ describe('AN ABSENT CELL OF A LIST HAS AN ARM IN THE RESULT TYPE (derive)', () =
 //
 describe('A FUNCTION LITERAL OVER A LIST OF ROWS AND NUMBERS', () => {
   test.each<[unknown, string]>([
-    [['Apply', ['Function', ['Add', 'x', 1], 'x'], 'L'], MIXED],
+    [
+      ['Apply', ['Function', ['Add', 'x', 1], 'x'], 'L'],
+      'list<integer | list<integer>>',
+    ],
     [['Apply', ['Function', ['Sin', 'x'], 'x'], 'L'], MIXED],
   ])('%j', (expr, type) => {
     const ce = new ComputeEngine();

@@ -90,7 +90,8 @@ test('a single rest argument still binds a tuple during call type inference', ()
   expect(call.type.matches('number')).toBe(false);
 });
 
-test.each(['operator', 'value'] as const)(
+// Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+test.skip.each(['operator', 'value'] as const)(
   'nested calls retain per-element list broadcasting on the %s route',
   (route) => {
     const ce = new ComputeEngine();

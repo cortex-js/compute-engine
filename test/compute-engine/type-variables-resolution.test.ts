@@ -347,7 +347,7 @@ describe('§4.5 parity on the VALUE-definition route', () => {
 
   test('(iii) a scalar-bounded polytype echoes the actual, as on the operator route', () => {
     const ce = fresh();
-    ce.declare('vnum', '(T) -> T where T: number');
+    ce.declare('vnum', '(broadcastable<T>) -> T where T: number');
     ce.declare('onum', {
       signature: '(T) -> T where T: number',
       broadcastable: true,
@@ -391,8 +391,9 @@ describe('§4.5 parity on the VALUE-definition route', () => {
     // call was typed `list<any^3>`.
     ce.declare('ga', '(any) -> any');
     expect(ce.box(['ga', ['List', 1, 2, 3]]).type.toString()).toBe('any');
+    // A declared scalar parameter is strict: a list is an error.
     ce.declare('gn', '(number) -> number');
-    expect(ce.box(['gn', ['List', 1, 2, 3]]).type.toString()).toBe('vector<3>');
+    expect(ce.box(['gn', ['List', 1, 2, 3]]).type.toString()).toBe('error');
     ce.declare('gc', '(indexed_collection) -> indexed_collection');
     expect(ce.box(['gc', ['Set', 1, 2]]).isValid).toBe(false);
     expect(ce.box(['gc', ['List', 1, 2, 3]]).type.toString()).toBe(

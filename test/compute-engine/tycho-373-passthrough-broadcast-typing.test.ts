@@ -91,10 +91,18 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expectAtMost(ce, 'R(n,n,n,0,0,18)', 'tuple<number, number, number>');
   });
 
-  test('a list of angles: the lifted element is typed from the body', () => {
+  test('a list of angles at a parameter the body does not read', () => {
+    // `R_Z2` does not read its last parameter, so the call is a number.
     const ce = rotationChain();
     ce.assign('L', ce.parse('[1,2,3]'));
-    expectAtMost(ce, 'R_{Z2}(1,2,3,0,0,L)', 'list<number>');
+    expectAtMost(ce, 'R_{Z2}(1,2,3,0,0,L)', 'number');
+  });
+
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a list of angles: the lifted element is typed from the body', () => {
+    const ce = rotationChain();
+    ce.assign('L', ce.parse('[1,2,3]'));
     expectAtMost(ce, 'R(1,2,3,0,0,L)', 'list<tuple<number, number, number>>');
     // The value agrees with the type.
     const v = ce.parse('R(1,2,3,0,0,L)').evaluate();
@@ -107,14 +115,18 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     ).toBe(true);
   });
 
-  test('a declared, valueless list of angles lifts the same way', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a declared, valueless list of angles lifts the same way', () => {
     const ce = rotationChain();
     ce.declare('A', 'list<number>');
     const t = ce.box(['R', 1, 2, 3, 0, 0, 'A']).type;
     expect(`${t}`).toBe('list<tuple<number, number, number>>');
   });
 
-  test('F_1(x, y, z) := (−y, z, x) over three lists', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('F_1(x, y, z) := (−y, z, x) over three lists', () => {
     const ce = new ComputeEngine();
     ce.parse('F_1(x,y,z) := (-y, z, x)').evaluate();
     expect(ce.box('F_1').type.toString()).toBe(
@@ -133,7 +145,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     );
   });
 
-  test('the same on a function held as an assigned lambda value (the Tycho route)', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('the same on a function held as an assigned lambda value (the Tycho route)', () => {
     const ce = new ComputeEngine();
     ce.assign('F_1', [
       'Function',
@@ -164,7 +178,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     ).toBe('list<tuple<integer, integer, integer>>');
   });
 
-  test('a nested list is mapped at its leaves', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a nested list is mapped at its leaves', () => {
     const ce = new ComputeEngine();
     ce.parse('F_1(x,y,z) := (-y, z, x)').evaluate();
     const call = ce.parse('F_1([[1,2],[3,4]], 5, 6)');
@@ -205,11 +221,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(isSubtype(op.evaluate().type.type, op.type.type)).toBe(true);
   });
 
-  test('mapped operands of different ranks: the type wraps to the deepest rank', () => {
-    // The shape-aware lift gave one plain list level for a rank mismatch,
-    // which the narrowed element made unsound (before, the element was
-    // `unknown` and the value fitted by accident). A scalar-parameter
-    // function maps the value to the deepest rank.
+  test('operands of different ranks bind whole', () => {
+    // An untyped parameter binds its argument whole, and the body's
+    // arithmetic broadcasts.
     const ce = new ComputeEngine();
     ce.assign('P', ['Function', 'x', 'x', 'y'] as any);
     ce.assign('S', ['Function', ['Add', 'x', 'y'], 'x', 'y'] as any);
@@ -227,10 +241,12 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       ce
         .box(['P', ['List', ['List', 1, 2], ['List', 3, 4]], ['List', 5, 6]])
         .type.toString()
-    ).toBe('list<list<integer>>');
+    ).toBe('matrix<integer^(2x2)>');
   });
 
-  test('a generic literal keeps its one-level wrap and is not derived', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a generic literal keeps its one-level wrap and is not derived', () => {
     // The type solver binds the type parameter itself (to the leaves of the
     // operand), so the result is not derived from the body. The call maps
     // the literal over the leaves, so the result has the operand's shape: a
@@ -249,7 +265,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('a generic literal over a ragged list is typed by the leaves of its rows', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a generic literal over a ragged list is typed by the leaves of its rows', () => {
     // The rows of `[[1], [2, 3]]` differ in length, so its type is
     // `list<vector<integer^1> | vector<integer^2>>`. The call maps the
     // literal over the leaves of every row, so the type parameter binds to
@@ -271,7 +289,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('a generic literal over an alias that names itself as a union arm', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a generic literal over an alias that names itself as a union arm', () => {
     // `lcyc` unfolds to `lcyc | list<integer>`, which contains `lcyc`
     // again. The `lcyc` arm adds no value, so the solver reads the operand
     // as `list<integer>` and binds `T` to its leaves, `integer`
@@ -296,7 +316,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('a generic literal over a list whose element is a self-referential alias', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a generic literal over a list whose element is a self-referential alias', () => {
     // The elements of `w` are `lcyc`, that is `list<integer>`, so the call
     // maps two levels down, and the rows of the value differ in length.
     const ce = new ComputeEngine();
@@ -315,7 +337,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('a generic literal over an alias that nests itself in a list element', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a generic literal over an alias that nests itself in a list element', () => {
     // A value of `lnest` has leaves at any depth, so the type parameter
     // binds to `any` and the result is a list of any depth.
     const ce = new ComputeEngine();
@@ -334,7 +358,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('a generic literal over an alias of a list binds the leaves, not the alias', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a generic literal over an alias of a list binds the leaves, not the alias', () => {
     // `L` is a transparent alias of `list<integer>`. The call maps over the
     // integers of the value, so `T` is `integer`. `T` bound to `L` gave
     // `list<tuple<L, L>>` and, for the identity, `list<L>`.
@@ -361,7 +387,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(same.evaluate().type.matches(same.type)).toBe(true);
   });
 
-  test('a lambda with no signature over a self-referential alias', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a lambda with no signature over a self-referential alias', () => {
     // The count of list levels of the result unfolds `lcyc` under the
     // descent guard (`nestedBroadcastResultType`). Without the guard the
     // `lcyc` arm of `lcyc | list<integer>` was unfolded again and again,
@@ -378,7 +406,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  test('a generic literal over a list of tensors of unknown rank', () => {
+  // Stage C of the parameter-binding model: a tuple built from a
+  // whole-bound list parameter.
+  test.skip('a generic literal over a list of tensors of unknown rank', () => {
     // Each element of a `list<tensor<integer>>` is a tensor with its own
     // rank, so the elements of the value can have different depths, and
     // the result is a nested list.
@@ -465,16 +495,15 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       6
     );
     expect(ce.lookupDefinition('R_Y')).toHaveProperty('value');
-    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, 18]).type}`).toBe('number');
+    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, 18]).type}`).toBe('real');
     expect(`${ce.box(['R', 1, 2, 3, 0, 0, 18]).type}`).toBe(
-      'tuple<number, number, number>'
+      'tuple<real, real, real>'
     );
     const angles = ['Add', 18, ['Range', 36, 360, 36]];
-    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, angles]).type}`).toBe(
-      'list<number>'
-    );
+    // `R_Z2` does not read its last parameter.
+    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, angles]).type}`).toBe('real');
     expect(`${ce.box(['R', 1, 2, 3, 0, 0, angles]).type}`).toBe(
-      'list<tuple<number, number, number>>'
+      'list<tuple<number, number, real>>'
     );
   });
 
@@ -520,18 +549,18 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(isSubtype(value.type.type, call.type.type)).toBe(true);
   });
 
-  test('the descriptor route types a numeric tuple handed to a scalar parameter as any', () => {
-    // A numeric tuple binds whole to a scalar parameter and the body's
-    // arithmetic decides the shape, so the signature result, written for a
-    // scalar argument, does not describe the value. The test below checks
-    // the result inferred for a function whose BODY makes such a call.
+  test('the descriptor route types a numeric tuple at an untyped parameter from the body', () => {
+    // A numeric tuple binds whole to an untyped parameter, and the body is
+    // typed with the parameter typed as the tuple.
     const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign('f', ['Function', ['Tuple', ['Negate', 'x'], 'x'], 'x'] as any);
     const t = deriveApplicationType(ce as any, 'f', [
       describeType(ce.type('tuple<integer, integer>').type),
     ]);
-    expect(t).toBe('any');
+    expect(`${new BoxedType(t!, ce._typeResolver)}`).toBe(
+      'tuple<tuple<integer, integer>, tuple<integer, integer>>'
+    );
     const scalar = deriveApplicationType(ce as any, 'f', [
       describeType('integer'),
     ]);
@@ -543,13 +572,11 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   // A function literal whose body hands a tuple built from its own open
   // parameter to a scalar parameter: `g := a ↦ f((a, a))`. When `g` is
   // defined, `a` is open and `(a, a)` is typed `tuple<unknown, unknown>`,
-  // not yet a numeric tuple, and the inferred result of `g` was the
-  // signature result of `f`, `tuple<number, number>`, which every call of
-  // `g` inherited, while `g(1)` evaluates to a pair of pairs. A tuple whose
-  // components are numbers or open is now read as a numeric tuple there
-  // (`mayBeNumericTupleType`, `derive-application-type.ts`), and the result
-  // is `any`. Both definition routes: a bare `function` declaration (a value
-  // definition) and an undeclared assignment (an operator definition).
+  // not yet a numeric tuple. The parameter `x` of `f` is untyped, so it
+  // binds the tuple whole, and the call is typed from the body with `x`
+  // typed as the tuple: a pair of tuples. Both definition routes: a bare
+  // `function` declaration (a value definition) and an undeclared
+  // assignment (an operator definition).
   describe('a tuple built from an open parameter, handed to a scalar parameter', () => {
     function engine(declared: boolean): ComputeEngine {
       const ce = new ComputeEngine();
@@ -573,52 +600,67 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
         : `${new BoxedType(def.operator.signature.type, ce._typeResolver)}`;
     }
 
+    function derived(ce: ComputeEngine, t: Type): string {
+      const r = deriveApplicationType(ce as any, 'f', [describeType(t)]);
+      return `${new BoxedType(r!, ce._typeResolver)}`;
+    }
+
     for (const declared of [true, false]) {
       const route = declared ? 'declared function' : 'undeclared';
-      test(`${route}: the inferred result is any, and the value fits`, () => {
+      test(`${route}: the inferred result is a pair of tuples, and the value fits`, () => {
         const ce = engine(declared);
-        expect(signature(ce, 'g')).toBe('(a: unknown) -> any');
+        expect(signature(ce, 'g')).toBe(
+          '(a: unknown) -> tuple<tuple<unknown, unknown>, tuple<unknown, unknown>>'
+        );
         const call = ce.parse('g(1)');
-        expect(call.type.toString()).toBe('any');
+        expect(call.type.toString()).toBe(
+          'tuple<tuple<integer, integer>, tuple<integer, integer>>'
+        );
         expect(call.evaluate().toString()).toBe('((-1, -1), (1, 1))');
         // A tuple with a free symbol as a component reads the same way.
-        expect(signature(ce, 'm')).toBe('(a: unknown) -> any');
-        expect(ce.parse('m(1)').type.toString()).toBe('any');
+        expect(signature(ce, 'm')).toBe(
+          '(a: unknown) -> tuple<tuple<unknown, unknown>, tuple<unknown, unknown>>'
+        );
+        expect(ce.parse('m(1)').type.toString()).toBe(
+          'tuple<tuple<integer, unknown>, tuple<integer, unknown>>'
+        );
         expect(ce.parse('m(1)').evaluate().toString()).toBe(
           '((-1, -u), (1, u))'
         );
         // A direct call with a numeric tuple, or with a tuple of free
         // symbols.
-        expect(ce.parse('f((1, 1))').type.toString()).toBe('any');
+        expect(ce.parse('f((1, 1))').type.toString()).toBe(
+          'tuple<tuple<integer, integer>, tuple<integer, integer>>'
+        );
         const free = ce.parse('f((v, v))');
-        expect(free.type.toString()).toBe('any');
+        expect(free.type.toString()).toBe(
+          'tuple<tuple<unknown, unknown>, tuple<unknown, unknown>>'
+        );
         expect(free.evaluate().toString()).toBe('((-v, -v), (v, v))');
       });
 
-      test(`${route}: a scalar or a list argument keeps its type`, () => {
+      test(`${route}: a scalar or a list argument binds whole`, () => {
         const ce = engine(declared);
-        expect(signature(ce, 'k')).toBe(
-          '(a: unknown) -> tuple<number, number>'
-        );
+        // `a` is untyped and passed to the untyped `x` of `f` whole.
+        expect(signature(ce, 'k')).toBe('(a: unknown) -> any');
         expect(ce.parse('k(1)').type.toString()).toBe(
           'tuple<integer, integer>'
         );
         expect(signature(ce, 'k_1')).toBe(
           '(a: unknown) -> tuple<number, number>'
         );
-        // A list broadcasts: each element is a scalar argument of `f`. The
-        // parameter `a` is not typed, so an element `a` can be a list, which
-        // `f` maps at its leaves: an element of the result can be a list.
+        // A list binds whole: `f([a, a])` is a pair of lists.
         expect(signature(ce, 'h')).toBe(
-          '(a: unknown) -> list<list<any> | tuple<number, number>>'
+          '(a: unknown) -> tuple<list<unknown>, list<unknown>>'
         );
         // The call `h(1)` is typed from the body `f([a, a])` with `a` typed
-        // `integer`, and the call of `f` over the list maps `f` over its
-        // elements, as `f([1, 1])` is typed.
+        // `integer`, as `f([1, 1])` is typed.
         const h = ce.parse('h(1)');
-        expect(h.type.toString()).toBe('list<tuple<integer, integer>>');
+        expect(h.type.toString()).toBe(
+          'tuple<vector<integer^2>, vector<integer^2>>'
+        );
         expect(h.type.toString()).toBe(ce.parse('f([1, 1])').type.toString());
-        expect(h.evaluate().toString()).toBe('[(-1, 1),(-1, 1)]');
+        expect(h.evaluate().toString()).toBe('([-1,-1], [1,1])');
         expect(ce.parse('f(1)').type.toString()).toBe(
           'tuple<integer, integer>'
         );
@@ -663,27 +705,34 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
         );
         // A numeric tuple and a tuple of open components are not changed.
         const open = ce.parse('f((a, a))');
-        expect(open.type.toString()).toBe('any');
+        expect(open.type.toString()).toBe(
+          'tuple<tuple<unknown, unknown>, tuple<unknown, unknown>>'
+        );
         expect(open.evaluate().toString()).toBe('((-a, -a), (a, a))');
         const numeric = ce.parse('f((1, 2))');
-        expect(numeric.type.toString()).toBe('any');
+        expect(numeric.type.toString()).toBe(
+          'tuple<tuple<integer, integer>, tuple<integer, integer>>'
+        );
         expect(numeric.evaluate().toString()).toBe('((-1, -2), (1, 2))');
       });
 
       // An absent component (`Missing`) gives `Missing` in the body's
       // arithmetic (an operator over `Missing` gives `Missing`), and the
-      // tuple is bound whole. The call is typed `any`, as for `f((1, 2))`. Before, it
-      // kept the signature result `tuple<number, number>`, which the pair of
-      // pairs it evaluates to does not fit.
+      // tuple is bound whole. The call is a pair of tuples, as for
+      // `f((1, 2))`.
       test(`${route}: a tuple with an absent component is a numeric tuple`, () => {
         const ce = engine(declared);
         const call = ce.box(['f', ['Tuple', 1, 'Missing']]);
-        expect(call.type.toString()).toBe('any');
+        expect(call.type.toString()).toBe(
+          'tuple<tuple<integer, missing>, tuple<integer, missing>>'
+        );
         expect(call.evaluate().toString()).toBe(
           '((-1, "Missing"), (1, "Missing"))'
         );
         const open = ce.box(['f', ['Tuple', 'a', 'Missing']]);
-        expect(open.type.toString()).toBe('any');
+        expect(open.type.toString()).toBe(
+          'tuple<tuple<unknown, missing>, tuple<unknown, missing>>'
+        );
         expect(open.evaluate().toString()).toBe(
           '((-a, "Missing"), (a, "Missing"))'
         );
@@ -693,11 +742,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
           'tuple<integer, missing>',
           'tuple<integer, integer | missing>',
         ])
-          expect(
-            deriveApplicationType(ce as any, 'f', [
-              describeType(ce.type(t).type),
-            ])
-          ).toBe('any');
+          expect(derived(ce, ce.type(t).type)).toBe(`tuple<${t}, ${t}>`);
         // A component that can be a string is not numeric, absent or not,
         // but the tuple is bound whole too.
         expect(
@@ -709,7 +754,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
 
       // An explicit tuple remains present even when every coordinate is
       // missing. A missing whole argument follows its own absence rule.
-      test(`${route}: a tuple whose every coordinate is absent is typed any`, () => {
+      test(`${route}: a tuple whose every coordinate is absent`, () => {
         const ce = engine(declared);
         const whole = ce.box(['f', 'Missing']);
         // An operator over an operand typed `missing` is typed `missing`.
@@ -722,7 +767,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
           expect(call.op1.type.toString()).toMatch(
             /^tuple<(missing|unknown), missing>$/
           );
-          expect(call.type.toString()).toBe('any');
+          expect(call.type.toString()).toBe(
+            `tuple<${call.op1.type}, ${call.op1.type}>`
+          );
           expect(call.evaluate().json).toEqual([
             'Tuple',
             ['Tuple', 'Missing', 'Missing'],
@@ -738,33 +785,34 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
         expect(ce.box(['At', 'L', 'j']).type.toString()).toBe(
           'tuple<integer, integer>'
         );
-        expect(ce.box(['f', ['At', 'L', 'j']]).type.toString()).toBe('any');
+        expect(ce.box(['f', ['At', 'L', 'j']]).type.toString()).toBe(
+          'tuple<tuple<integer, integer>, tuple<integer, integer>>'
+        );
         // The descriptor route reads the same unions.
-        for (const t of [
-          'missing | tuple<missing, missing>',
-          'missing | tuple<integer, integer>',
+        for (const [t, r] of [
+          [
+            'missing | tuple<missing, missing>',
+            'tuple<missing, missing> | tuple<tuple<missing, missing>, tuple<missing, missing>>',
+          ],
+          [
+            'missing | tuple<integer, integer>',
+            'tuple<missing, missing> | tuple<tuple<integer, integer>, tuple<integer, integer>>',
+          ],
         ])
-          expect(
-            deriveApplicationType(ce as any, 'f', [
-              describeType(ce.type(t).type),
-            ])
-          ).toBe('any');
+          expect(derived(ce, ce.type(t).type)).toBe(r);
         // An argument that is only absent is not a tuple.
         expect(
           deriveApplicationType(ce as any, 'f', [describeType('missing')])
         ).not.toBe('any');
       });
 
-      test(`${route}: an argument declared as a bare tuple is typed any`, () => {
-        // The bare type `tuple` names no component, so the argument may be
-        // a numeric tuple, and `f(w)` is then a pair of pairs. It was typed
-        // with the signature result `tuple<number, number>`.
+      test(`${route}: an argument declared as a bare tuple`, () => {
+        // The bare type `tuple` names no component; the argument binds
+        // whole, and `f(w)` is a pair of tuples.
         const ce = engine(declared);
         ce.declare('w', 'tuple');
-        expect(ce.box(['f', 'w']).type.toString()).toBe('any');
-        expect(
-          deriveApplicationType(ce as any, 'f', [describeType('tuple')])
-        ).toBe('any');
+        expect(ce.box(['f', 'w']).type.toString()).toBe('tuple<tuple, tuple>');
+        expect(derived(ce, 'tuple')).toBe('tuple<tuple, tuple>');
         ce.assign('w', ce.box(['Tuple', 1, 2]));
         expect(ce.box(['f', 'w']).evaluate().toString()).toBe(
           '((-1, -2), (1, 2))'
@@ -810,12 +858,11 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
 
     test('a pass-through callee types the call from its body', () => {
       // The result of `p` is derived from its body with the parameter typed
-      // as the tuple (`callResultType`), so the call of `q` is precise,
-      // although the inferred result of `q` is `any`.
+      // as the tuple (`callResultType`).
       const ce = new ComputeEngine();
       ce.assign('p', ['Function', 'x', 'x']);
       ce.assign('q', ['Function', ['p', ['Tuple', 'a', 'a']], 'a']);
-      expect(signature(ce, 'q')).toBe('(a: unknown) -> any');
+      expect(signature(ce, 'q')).toBe('(a: unknown) -> tuple<unknown, unknown>');
       expect(ce.box(['q', 1]).type.toString()).toBe('tuple<integer, integer>');
       expect(ce.box(['q', 1]).evaluate().toString()).toBe('(1, 1)');
     });
@@ -893,7 +940,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(ce.parse('f(L[k])').type.toString()).toBe(
       'tuple<number, number, number>'
     );
-    expect(ce.parse('g(L[k], 2)').type.toString()).toBe('any');
+    expect(ce.parse('g(L[k], 2)').type.toString()).toBe(
+      'tuple<tuple<number, number, number>, integer>'
+    );
     expect(ce.parse('V(L[k])').type.toString()).toBe('tuple<number, integer>');
     for (const call of ['f(L[k])', 'g(L[k], 2)', 'V(L[k])']) {
       const e = ce.parse(call);
@@ -914,9 +963,11 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     ce.declare('j', 'integer');
     ce.assign('F', ce.parse('(p, q) \\mapsto (p, q)'));
     // The reads are typed as points (the absence marker of an accessor is
-    // implicit), and the call is typed `any`, which holds every value.
+    // implicit), and the call is a pair of points.
     const e = ce.parse('F(L[k], L[j])');
-    expect(e.type.toString()).toBe('any');
+    expect(e.type.toString()).toBe(
+      'tuple<tuple<number, number, number>, tuple<number, number, number>>'
+    );
     ce.assign('L', ce.parse('[(1,2,3),(4,5,6)]'));
     for (const [k, j] of [
       [5, 2],

@@ -12,6 +12,9 @@
  * The binding now derives the signature of such a literal as a binding
  * declared `(unknown) -> unknown` does, with the recursion check
  * (`_wildcardRecursiveSignature`, `boxed-value-definition.ts`).
+ *
+ * Since the parameter-binding model, a call of these recursive literals is
+ * typed `any`, with and without the declarations.
  */
 import { ComputeEngine } from '../../src/compute-engine';
 import { isSubtype } from '../../src/common/type/subtype';
@@ -75,7 +78,7 @@ function typesAndValue(ce: ComputeEngine): [string, string, string, boolean] {
 describe('CE-544: a recursive literal under a bare function declaration', () => {
   test('Tycho row 469: S calls another user function', () => {
     const declared = typesAndValue(engine(S_NESTED, true));
-    expect(declared.slice(0, 2)).toEqual(['number', 'number']);
+    expect(declared.slice(0, 2)).toEqual(['any', 'any']);
     expect(declared[3]).toBe(true);
     // The same answer as without the declarations.
     expect(declared).toEqual(typesAndValue(engine(S_NESTED, false)));
@@ -83,7 +86,7 @@ describe('CE-544: a recursive literal under a bare function declaration', () => 
 
   test('S calls no user function', () => {
     const declared = typesAndValue(engine(S_FLAT, true));
-    expect(declared).toEqual(['number', 'number', '8', true]);
+    expect(declared).toEqual(['any', 'any', '8', true]);
     expect(declared).toEqual(typesAndValue(engine(S_FLAT, false)));
   });
 
@@ -126,7 +129,7 @@ describe('CE-544: a recursive literal under a bare function declaration', () => 
 
   test('a new value that is not recursive is typed by its own type', () => {
     const ce = engine(S_NESTED, true);
-    expect(ce.box(['R', 3]).type.toString()).toBe('number');
+    expect(ce.box(['R', 3]).type.toString()).toBe('any');
     ce.assign('R', ce.box(['Function', ['Tuple', 'i', 'i'], 'i']));
     const call = ce.box(['R', 3]);
     expect(call.type.toString()).toBe('tuple<integer, integer>');
@@ -188,7 +191,7 @@ describe('CE-544: a recursive literal under a bare function declaration', () => 
     );
     // A partial application: its type is the function of the remaining
     // parameter, which draws a random number.
-    expect(ce.box(['h', 1]).type.toString()).toBe('(unknown) random -> number');
+    expect(ce.box(['h', 1]).type.toString()).toBe('(unknown) random -> any');
   });
 
   test('a function that is not recursive is unchanged', () => {

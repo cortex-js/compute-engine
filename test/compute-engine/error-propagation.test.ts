@@ -459,6 +459,13 @@ describe('ERROR PROPAGATION — collection-embedded errors do not bubble', () =>
     // failed cell is that cell's error (rung 2), which the result keeps in
     // place. The list itself does not bubble.
     const { ce, calls } = setup();
+    // Only a `broadcastable<T>` parameter maps over a list
+    // (parameter-binding model, P3).
+    ce.box([
+      'Assign',
+      'f',
+      ['Function', ['probe', 'x'], ['Typed', 'x', "'broadcastable<number>'"]],
+    ]).evaluate();
     const list: MathJsonExpression = ['List', 1, BAD];
     const mapped = ce.box(['f', list]).evaluate();
     expect(mapped.operator).toBe('List');

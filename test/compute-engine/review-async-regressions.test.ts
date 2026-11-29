@@ -14,7 +14,7 @@ function asyncOnly(ce: ComputeEngine) {
   } as never);
 }
 
-function valueFunction(ce: ComputeEngine, body: any, parameter = 'k') {
+function valueFunction(ce: ComputeEngine, body: any, parameter: any = 'k') {
   ce.declare('v', 'function');
   ce.assign('v', ce.box(['Function', body, parameter]));
 }
@@ -126,15 +126,20 @@ describe('asynchronous evaluation regression cases', () => {
   test('a value-backed function awaits each list and tuple cell', async () => {
     const ce = new ComputeEngine();
     asyncOnly(ce);
-    valueFunction(ce, ['AsyncOnly', 'k']);
+    const k = ['Typed', 'k', "'broadcastable<number>'"];
+    valueFunction(ce, ['AsyncOnly', 'k'], k);
     expect((await ce.box(['v', 2]).evaluateAsync()).toString()).toBe('7');
     expect(
       (await ce.box(['v', ['List', 1, 2]]).evaluateAsync()).toString()
     ).toBe('[6,7]');
-    ce.declare('t', '(real) -> number');
+    ce.declare('t', '(broadcastable<real>) -> number');
     ce.assign(
       't',
-      ce.box(['Function', ['AsyncOnly', 'x'], ['Typed', 'x', 'real']])
+      ce.box([
+        'Function',
+        ['AsyncOnly', 'x'],
+        ['Typed', 'x', "'broadcastable<real>'"],
+      ])
     );
     expect(
       (await ce.box(['t', ['Tuple', 1, 2]]).evaluateAsync()).toString()
@@ -243,7 +248,7 @@ describe('asynchronous evaluation regression cases', () => {
 
   test('a value-backed function broadcast honours cancellation', async () => {
     const ce = new ComputeEngine();
-    valueFunction(ce, slowSum);
+    valueFunction(ce, slowSum, ['Typed', 'k', "'broadcastable<number>'"]);
     await aborts(ce.box(['v', ['List', 1]]));
     expect((await ce.box(['v', ['List']]).evaluateAsync()).isValid).toBe(true);
   });

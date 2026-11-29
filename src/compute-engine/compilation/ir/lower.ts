@@ -90,6 +90,7 @@ import {
   pipeStageAsCall,
 } from '../../library/core.js';
 import { fixedListIntegrals } from '../../library/calculus.js';
+import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import {
   Builder,
   elementIndex,
@@ -3933,10 +3934,17 @@ function lowerOnce(
         // tuple argument declines (a nested list maps to its leaves, a tuple
         // is atomic); at another parameter of no stated type, the argument
         // binds whole (below).
-        const maps = literalParamsMap(sig);
-        // The parameters at which the interpreter maps a list argument
-        // (`literalMappedParameters()`); at another, it binds it whole.
-        const mapsAt = literalMappedParameters(sig) ?? (() => false);
+        // The parameters at which a list argument is lowered as a map: a
+        // parameter declared `broadcastable<T>`
+        // (`literalMappedParameters()`), and a parameter of no stated type
+        // whose every use is pointwise (`pointwiseUntypedParameters()`),
+        // where the map gives the interpreter's value. At another
+        // parameter the list binds whole.
+        const declaredMaps = literalMappedParameters(sig);
+        const pointwise = pointwiseUntypedParameters(f, sig);
+        const mapsAt = (i: number): boolean =>
+          declaredMaps?.(i) ?? pointwise[i] === true;
+        const maps = literalParamsMap(sig) || pointwise.some((x) => x);
         const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
         const values = args.map((a, i) => {
           const d = declared[i];

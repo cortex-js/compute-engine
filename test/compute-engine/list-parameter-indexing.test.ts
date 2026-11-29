@@ -378,8 +378,8 @@ describe('(f) a declared NON-SCALAR parameter reaches the compiled body', () => 
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     const stored = (ce.lookupDefinition('g') as any)?.value?.value;
     expect(stored.type.toString()).toBe('(x: unknown) -> number');
-    // and a tuple argument still broadcasts componentwise, staying a Tuple
-    expect(ce.parse('g((1,2))').evaluate().json).toEqual(['Tuple', 2, 4]);
+    // and a tuple argument at the declared `number` is an error
+    expect(ce.parse('g((1,2))').evaluate().operator).toBe('Error');
   });
 });
 

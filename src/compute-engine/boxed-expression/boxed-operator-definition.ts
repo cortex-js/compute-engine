@@ -42,8 +42,6 @@ import {
   inferFunctionLiteralEffects,
   inferredCollectionParameterType,
   joinEarlyReturnTypes,
-  namedLiteralSignatureType,
-  selfCallCollectionParameterTypes,
   wholeCollectionParameterType,
   liftedSlotsResult,
   signatureEffects,
@@ -106,7 +104,6 @@ import {
 } from './function-literal.js';
 import {
   type BroadcastableSlotMask,
-  signatureParamsAreScalar,
   marksEverySlot,
   signatureMapsEveryPositionToCells,
   unwrapBroadcastableParams,
@@ -2744,21 +2741,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
           // not have.
           const restAt = restParameterIndex(params);
           const fixedParams = restAt < 0 ? params : params.slice(0, restAt);
-          // A call of the function to itself that passes a collection at a
-          // parameter's position is evidence that the parameter takes a
-          // whole collection (`selfCallCollectionParameterTypes`). It has
-          // one entry for each parameter in `fixedParams`.
-          const selfCallTypes = selfCallCollectionParameterTypes(
-            this.name,
-            params,
-            body,
-            boxedFn
-          );
           const slots = fixedParams.map((p, i) => {
             const name = inferredSignatureParameterName(p);
             const target = optionalParameterTarget(p);
-            const evidence =
-              inferredCollectionParameterType(target) ?? selfCallTypes[i];
+            const evidence = inferredCollectionParameterType(target);
             const lifted =
               evidence === undefined
                 ? wholeCollectionParameterType(target, body)
@@ -2771,15 +2757,12 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
             kind: 'signature',
             // A parameter slot is `unknown` unless the body's uses inferred a
             // COLLECTION type for it (`v[1]` narrows `v` through `At`'s
-            // signature): surfacing that keeps `paramsAreScalar` false, so a
-            // list argument is applied to the function rather than broadcast
-            // element-wise over it. Same rule, same helper as the literal's
-            // own arrow (`functionLiteralSignatureType`). A parameter the body
-            // consumes WHOLE (`Mean(xs)`) is lifted the same way, although its
-            // type admits a scalar (`wholeCollectionParameterType`). So is a
-            // parameter that a self-call gives a collection to. The literal's
-            // own arrow does not know the function's name, so only this
-            // signature reads the self-calls.
+            // signature). Same rule, same helper as the literal's own arrow
+            // (`functionLiteralSignatureType`). A parameter the body consumes
+            // WHOLE (`Mean(xs)`) is lifted the same way, although its type
+            // admits a scalar (`wholeCollectionParameterType`). These types
+            // type the body only: every parameter with no declaration binds
+            // its argument whole.
             // Each slot keeps the name of its parameter, as in the
             // literal's own arrow, so that a named call to the function can
             // find the slot (`inferredSignatureParameterName`). A parameter
@@ -2811,35 +2794,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
           };
           return new BoxedType(signature, this.engine._typeResolver);
         });
-      } else if (
-        this._derivedSignature &&
-        isFunction(boxedFn) &&
-        boxedFn.operator === 'Function'
-      ) {
-        // The signature was derived from a literal with an annotation
-        // (`f(n: number, s) = …`, see `assignValueAsOperatorDef`). Its bare
-        // parameter slots are `unknown`, so the self-call evidence applies to
-        // them as in the inferred signature above. Without it, a bare `s`
-        // stayed a scalar slot here while the same function held as a value
-        // binds a list argument to `s` whole. An annotated slot keeps the
-        // type its author wrote (`namedLiteralSignatureType`).
-        const derived = this.signature.type;
-        const withEvidence = namedLiteralSignatureType(
-          this.name,
-          boxedFn,
-          derived
-        );
-        if (withEvidence !== derived) {
-          this._setSignature(
-            () => new BoxedType(withEvidence, this.engine._typeResolver)
-          );
-          // The `broadcastable` flag of a derived signature was read from the
-          // literal's own arrow, where `s` is still a scalar slot. A slot
-          // that now takes a collection binds a list argument whole, so the
-          // call must not map over it: `r(1, [0])` gave `[[1, 2]]`.
-          if (!signatureParamsAreScalar(withEvidence))
-            this.broadcastable = false;
-        }
       }
 
       // Mark this operator definition as backed by a user-defined function

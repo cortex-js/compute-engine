@@ -122,12 +122,16 @@ describe('EPSIL STATIC — arguments of a call to a function literal', () => {
     );
   });
 
-  test('a collection argument at a scalar parameter is threadable, not refused', () => {
-    // The lambda-broadcast machinery maps the body over a list at run time.
-    expect(check('let k = (n: integer) => n + 1\nk([1, 2])')).toEqual([]);
+  test('a collection argument at a scalar parameter is refused', () => {
+    // A declared scalar parameter does not map over a list.
+    expect(
+      check('let k = (n: integer) => n + 1\nk([1, 2])').map((d) => d[1])
+    ).toEqual(['incompatible-type']);
     expect(
       run('let k = (n: integer) => n + 1\nk([1, 2])').value.toString()
-    ).toBe('[2,3]');
+    ).toBe(
+      'Error(ErrorCode("incompatible-type", "integer", "vector<integer^2>"), [1,2])'
+    );
   });
 
   test('a parameter that shadows the callee name is not checked against it', () => {

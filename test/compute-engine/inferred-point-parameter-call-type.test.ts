@@ -44,7 +44,7 @@ describe('A call at a parameter whose point type was inferred', () => {
       '(a: tuple<number, number>) -> number'
     );
     const f = ce.parse('x \\mapsto d([x, x])');
-    expect(f.type.toString()).toBe('(x: unknown) -> number');
+    expect(f.type.toString()).toBe('(x: unknown) -> any');
     const value = ce.box(['Apply', f, 3]).evaluate();
     expect(value.json).toBe(6);
     expect(valueFits(value, resultOf(f.type.type))).toBe(true);
@@ -83,7 +83,7 @@ describe('A call at a parameter whose point type was inferred', () => {
     ce.declare('M', 'list<number>');
     expect(ce.parse('d(M)').type.toString()).toBe('number');
     const call = ce.box(['d', ['List', 1, 2]]);
-    expect(call.type.toString()).toBe('number');
+    expect(call.type.toString()).toBe('integer');
     expect(call.evaluate().json).toBe(3);
   });
 
@@ -210,11 +210,11 @@ describe('An argument at an inferred point parameter that may hold lists', () =>
     ce.declare('L', 'list<number | list<number>>');
     ce.assign('L', ce.box(['List', ['List', 1, 2], 3]));
     check(ce, ['h', 'L', 10], '[14,15]');
-    // `t` is of unknown type: a list there maps the call.
+    // `t` is of unknown type: a list there binds whole.
     const f = ce.box(['Function', ['h', 'L', 'y'], 'y']);
     for (const [arg, value] of [
       [1, '[5,6]'],
-      [['List', 1, 2], '[[5,6],[6,7]]'],
+      [['List', 1, 2], '[5,7]'],
     ] as const) {
       const applied = ce.box(['Apply', f, arg as never]).evaluate();
       expect(applied.toString()).toBe(value);
@@ -281,13 +281,11 @@ describe('An argument at an inferred point parameter that may hold lists', () =>
   });
 
   test('a list of lists bound whole while another argument maps', () => {
-    // `h(M, [10, 20])` maps over `[10, 20]` and binds the matrix whole in
-    // each call, so each element of the value is a list. Before, the call
-    // was typed `list<number>`.
+    // `h(M, [10, 20])` binds both lists whole: `[1, 2] + [3, 4] + [10, 20]`.
     const ce = new ComputeEngine();
     ce.parse('h(a, t) := a[1] + a[2] + t').evaluate();
     const m = ['List', ['List', 1, 2], ['List', 3, 4]];
-    check(ce, ['h', m, ['List', 10, 20]], '[[14,16],[24,26]]');
+    check(ce, ['h', m, ['List', 10, 20]], '[14,26]');
     expect(ce.box(['h', m, ['List', 10, 20]]).type.toString()).not.toBe(
       'list<number>'
     );
@@ -295,7 +293,7 @@ describe('An argument at an inferred point parameter that may hold lists', () =>
     check(ce, ['h', ['List', 1, 2], ['List', 10, 20]], '[13,23]');
     expect(
       ce.box(['h', ['List', 1, 2], ['List', 10, 20]]).type.toString()
-    ).toBe('list<number>');
+    ).toBe('vector<integer^2>');
     // A list of points at the indexed parameter is bound whole (user
     // decision 2026-11-14): the sum of the two points plus a number is an
     // error, and the call is typed `error`.
@@ -313,7 +311,7 @@ describe('An argument at an inferred point parameter that may hold lists', () =>
     ce.declare('h', 'function');
     ce.assign('h', ce.parse('(a, t) \\mapsto a[1] + a[2] + t'));
     const m = ['List', ['List', 1, 2], ['List', 3, 4]];
-    check(ce, ['h', m, ['List', 10, 20]], '[[14,16],[24,26]]');
+    check(ce, ['h', m, ['List', 10, 20]], '[14,26]');
   });
 
   test('a function held by a symbol declared `function`: both routes', () => {
@@ -332,7 +330,7 @@ describe('An argument at an inferred point parameter that may hold lists', () =>
       ['True', 'error'],
       ['NaN', 'any'],
       ['Missing', 'any'],
-      [['List', 1, 2], 'number'],
+      [['List', 1, 2], 'integer'],
       [m, 'vector<integer^2>'],
     ] as const) {
       const call = ce.box(['d', arg as never]);
@@ -404,9 +402,9 @@ describe('An inferred signature is not a contract', () => {
         define(ce, how, 'd', D);
         expect(routes(ce, 'd', [['List', 1, 2]])).toEqual({
           value: '3',
-          type: 'number',
+          type: 'integer',
         });
-        expect(routes(ce, 'd', [['Tuple', 1, 2]]).type).toBe('number');
+        expect(routes(ce, 'd', [['Tuple', 1, 2]]).type).toBe('integer');
       });
 
       test('a list of points is bound whole', () => {
@@ -469,17 +467,17 @@ describe('An inferred signature is not a contract', () => {
       test('an argument bound whole while another argument maps', () => {
         const ce = new ComputeEngine();
         define(ce, how, 'h', H);
-        // Before, the derived route typed the call `number`.
+        // Both lists bind whole.
         expect(routes(ce, 'h', [M, ['List', 10, 20]])).toEqual({
-          value: '[[14,16],[24,26]]',
-          type: 'list<vector<integer^2>>',
+          value: '[14,26]',
+          type: 'vector<integer^2>',
         });
         // A function whose body makes such a call. Before, `q` was typed
         // `(unknown) -> number`, and `q(5)` was typed `number`.
         define(ce, how, 'q', ['Function', ['h', M, ['List', 'y', 'y']], 'y']);
         const call = ce.box(['q', 5]);
         const value = call.evaluate();
-        expect(value.toString()).toBe('[[9,11],[9,11]]');
+        expect(value.toString()).toBe('[9,11]');
         expect(isSubtype(value.type.type, call.type.type)).toBe(true);
         expect(call.type.toString()).not.toBe('number');
         const literal = ce.box(['Function', ['h', M, ['List', 'y', 'y']], 'y']);
@@ -495,8 +493,9 @@ describe('An inferred signature is not a contract', () => {
       test('a partial application is typed first', () => {
         const ce = new ComputeEngine();
         define(ce, how, 'h', H);
+        // `t` binds a list whole, so the result is not always a number.
         expect(routes(ce, 'h', [['List', 1, 2]]).type).toBe(
-          '(t: unknown) -> number'
+          '(t: unknown) -> any'
         );
         expect(
           ce.box(['Apply', ['h', ['List', 1, 2]], 10]).evaluate().json
@@ -506,7 +505,7 @@ describe('An inferred signature is not a contract', () => {
         expect(routes(ce, 'h', [P])).toEqual({
           value:
             '(_) => Apply((a, t) => t + At(a, 1) + At(a, 2), [(1, 2),(3, 4)], _)',
-          type: '(t: unknown) -> number',
+          type: '(t: unknown) -> any',
         });
       });
     });

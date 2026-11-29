@@ -55,25 +55,27 @@ describe('CE-1837: a root function literal of an untyped parameter', () => {
     expect(r.diagnostic?.message).toContain(`(${name}: matrix<real>) ↦ …`);
   });
 
-  // The interpreter applies a function of an untyped parameter to each
-  // element of a list argument (`Apply(v ↦ Norm(v), [3, 4])` is `[3, 4]`);
-  // the compiled code gave NaN there.
+  // The interpreter binds a list argument whole to an untyped parameter
+  // (`Apply(v ↦ Norm(v), [3, 4])` is `5`).
   test('with the fallback, the witnesses give the interpreter values', () => {
     const t = withFallback(['Function', ['Transpose', 'A'], 'A']);
     expect(t.success).toBe(false);
     expect(t.unsupported).toEqual(['A']);
-    expect(t.run!(M)).toEqual(M);
+    expect(t.run!(M)).toEqual([
+      [1, 3],
+      [2, 4],
+    ]);
     const n = withFallback(['Function', ['Norm', 'v'], 'v']);
     expect(n.success).toBe(false);
     expect(n.unsupported).toEqual(['v']);
-    expect(n.run!([3, 4])).toEqual([3, 4]);
+    expect(n.run!([3, 4])).toEqual(5);
     // The interpreter's value of the call.
     expect(
       ce
         .box(['Apply', ['Function', ['Norm', 'v'], 'v'], ['List', 3, 4]])
         .evaluate()
         .toString()
-    ).toBe('[3,4]');
+    ).toBe('5');
   });
 
   test('a declared parameter takes the list whole', () => {

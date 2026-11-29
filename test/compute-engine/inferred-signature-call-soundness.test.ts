@@ -81,15 +81,10 @@ describe('CE-503: a numeric use and an index read of one parameter', () => {
       const scalar = ce.box(['f', 5]);
       expect(scalar.type.toString()).toBe('error');
       expect(expectSound(scalar).operator).toBe('Error');
-      // A list argument maps: each element is an error. The type says so;
-      // the value, a list literal whose every cell failed, is typed
-      // `list<unknown>`, which does not match it (a list literal leaves its
-      // failed cells out of its element type).
-      const mapped = ce.box(['f', ['List', 2, 3]]);
-      expect(mapped.type.toString()).toBe('list<error^2>');
-      const value = mapped.evaluate();
-      expect(value.nops).toBe(2);
-      expect(value.ops!.every((x) => x.operator === 'Error')).toBe(true);
+      // A list argument binds whole: the scalar use of the list is an error.
+      const whole = ce.box(['f', ['List', 2, 3]]);
+      expect(whole.type.toString()).toBe('error');
+      expect(expectSound(whole).operator).toBe('Error');
     });
   }
 

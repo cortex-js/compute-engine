@@ -127,7 +127,7 @@ describe('Tycho item 253: Abs over a union-typed point parameter', () => {
   });
 
   test('a point with a list coordinate under an open declaration answers one norm per element', () => {
-    // `P: unknown` and `P: tuple<broadcastable<number>, …>` both admit a
+    // `P: unknown` and `P: broadcastable<tuple<broadcastable<number>, …>>` both admit a
     // list coordinate; the interpreter reads `([1, 2], 3) − (4, 0)` as two
     // points and answers `[|(−3, 3)|, |(−2, 3)|]`. `_SYS.norm` on the nested
     // array flattened it to one number (4.69) behind `success: true`.
@@ -139,7 +139,7 @@ describe('Tycho item 253: Abs over a union-typed point parameter', () => {
     // `docs/plans/2026-10-31-static-shape-compilation.md`).
     for (const type of [
       'unknown',
-      'tuple<broadcastable<number>, broadcastable<number>>',
+      'broadcastable<tuple<broadcastable<number>, broadcastable<number>>>',
     ]) {
       const ce = new ComputeEngine();
       ce.declare('k', { signature: `(${type}) -> number` });

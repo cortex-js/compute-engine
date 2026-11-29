@@ -67,13 +67,8 @@ import {
   readsNoProgramName,
   userBinding,
 } from './lower-context.js';
-import {
-  broadcastableParamSlots,
-  paramsAreScalar,
-  pointListParamSlots,
-} from '../../boxed-expression/boxed-function.js';
-import { isIndexReadTuple } from '../../boxed-expression/index-read-tuple.js';
-import { isPointParameterType } from '../../collection-utils.js';
+import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
+import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import { parameterName, type listLowering } from './lower-lists.js';
 
 /**
@@ -730,7 +725,7 @@ function signatureTypes(
         (rowsElement(r) === 'any' ? 'real' : undefined));
   // Where the interpreter maps a call over a list argument: the signature
   // of the binding, or of the literal for a name declared `function`.
-  const mapsAt = listMapsAt(signature ?? literal.type.type);
+  const mapsAt = listMapsAt(signature ?? literal.type.type, literal);
   const pointsAt = pointsMapAt(signature ?? literal.type.type);
   // A colour result is on the colour lane, of the space of the body; a
   // colour parameter holds the colour of its argument (`held()`).
@@ -780,50 +775,32 @@ function signatureTypes(
   };
 }
 
-/** Whether the interpreter maps a call of a user function of the signature
- *  `sig` over a list argument (not a tuple) at the parameter `i`, a list of
- *  points when `points`. Every parameter scalar (`paramsAreScalar()`): any
- *  list, to its leaves. Otherwise, with a parameter declared as a point
- *  (`pointListParamSlots()`): a list of points at a point parameter that
- *  is not an indexed one (`isIndexReadTuple()`), and any list at a
- *  parameter of a scalar type or of no stated type (user decision
- *  2026-10-24). The same plan holds a signature with a parameter of no
- *  stated type beside one that binds whole (`unknownBesideWholeParameters()`,
- *  CE-1697): a list maps at the first. Every other list binds whole. */
-function listMapsAt(sig: Type): (i: number, points: boolean) => boolean {
-  // A parameter declared `broadcastable<T>` (and a scalar beside it) maps.
+/** Whether a call of the user function `literal` of the signature `sig`
+ *  over a flat list argument (not a tuple) at the parameter `i` is lowered
+ *  as a map, one call per element. A parameter declared `broadcastable<T>`
+ *  maps, as the interpreter does (section 2b of
+ *  `docs/plans/2026-11-28-parameter-binding-model.md`). The interpreter
+ *  binds a list whole at every other parameter; at a parameter of no stated
+ *  type whose every use in the body is pointwise
+ *  (`pointwiseUntypedParameters()`) the map gives the same value, and the
+ *  call is lowered as a map. Every other list binds whole. */
+function listMapsAt(
+  sig: Type,
+  literal: Expression
+): (i: number, points: boolean) => boolean {
   const declared = broadcastableParamSlots(sig);
-  if (declared !== undefined) return (i) => declared.at(i).mappable;
-  if (paramsAreScalar(sig)) return () => true;
-  const plan = pointListParamSlots(sig);
-  if (plan === undefined) return () => false;
-  return (i, points) => {
-    const slot = plan.at(i);
-    if (!slot.mappable || slot.elements === undefined) return false;
-    if (!isPointParameterType(slot.elements)) return true;
-    return points && !isIndexReadTuple(slot.elements);
-  };
+  if (declared !== undefined) return (i) => declared.at(i).declared === true;
+  const pointwise = pointwiseUntypedParameters(literal, sig);
+  return (i) => pointwise[i] === true;
 }
 
-/** Whether the interpreter maps a call of a user function of the signature
- *  `sig` over a list of points at the parameter `i`, one point per call
- *  (`pointListParamSlots()`): a parameter declared as a point, not an
- *  indexed one, in a signature with no parameter `broadcastable<T>` and
- *  not all scalar (`listMapsAt()`). */
-function pointsMapAt(sig: Type): (i: number) => boolean {
-  if (broadcastableParamSlots(sig) !== undefined || paramsAreScalar(sig))
-    return () => false;
-  const plan = pointListParamSlots(sig);
-  if (plan === undefined) return () => false;
-  return (i) => {
-    const slot = plan.at(i);
-    return (
-      slot.mappable &&
-      slot.elements !== undefined &&
-      isPointParameterType(slot.elements) &&
-      !isIndexReadTuple(slot.elements)
-    );
-  };
+/** Whether the interpreter maps a call of a user function over a list of
+ *  points at the parameter `i`, one point per call, at a parameter that is
+ *  not declared `broadcastable<T>`: never (P2 of the parameter-binding
+ *  model; a parameter declared `broadcastable<tuple<…>>` maps through
+ *  `listMapsAt()`). */
+function pointsMapAt(_sig: Type): (i: number) => boolean {
+  return () => false;
 }
 
 /** A user function: the IR function, its parameter types and its result

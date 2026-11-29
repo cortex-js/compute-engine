@@ -223,7 +223,7 @@ describe('evaluateAsync() of overlapping applications of a user function', () =>
       [
         'Function',
         ['Add', ['AsyncOnly', 'n'], 'n'],
-        ['Typed', 'n', { str: 'integer' }],
+        ['Typed', 'n', { str: 'broadcastable<integer>' }],
       ],
     ] as any).evaluate();
     const value = await ce.box(['g', ['List', 1, 2, 3]]).evaluateAsync();

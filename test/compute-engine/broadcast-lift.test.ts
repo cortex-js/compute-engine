@@ -322,11 +322,12 @@ describe('BROADCAST LIFT — broadcastable operand admitted by non-threadable pa
 describe('BROADCAST ELIGIBILITY: function-typed parameters', () => {
   // A nominal constructor body cannot broadcast internally (unlike `n * 2`,
   // where `Multiply` broadcasts on its own and masks the function-level
-  // question), so this isolates function-level broadcast.
+  // question), so this isolates function-level broadcast. Only a parameter
+  // declared `broadcastable<T>` maps a list.
   const prog = (param: string, arg: string) =>
     [
       'type box = tuple<v: any>',
-      `function g(${param}, k) { box(k) }`,
+      `function g(${param}, k: broadcastable<number>) { box(k) }`,
       `g(${arg}, [10, 20])`,
     ].join('\n');
 
@@ -341,11 +342,11 @@ describe('BROADCAST ELIGIBILITY: function-typed parameters', () => {
     return r.value.toString();
   };
 
-  test('a bare parameter broadcasts (baseline)', () => {
+  test('a bare parameter does not veto (baseline)', () => {
     expect(runEpsil(prog('c', '1'))).toBe('[box(10),box(20)]');
   });
 
-  test('a scalar-typed parameter broadcasts', () => {
+  test('a scalar-typed parameter does not veto', () => {
     expect(runEpsil(prog('c: number', '1'))).toBe('[box(10),box(20)]');
     expect(runEpsil(prog('c: string', '"a"'))).toBe('[box(10),box(20)]');
   });
@@ -360,15 +361,12 @@ describe('BROADCAST ELIGIBILITY: function-typed parameters', () => {
   });
 
   test('a collection-typed parameter does not veto', () => {
-    // An untyped parameter beside a parameter that binds whole maps a list
-    // (user decision 2026-11-22, CE-1697). Before, it gave `box([10,20])`.
+    // A `broadcastable` parameter beside a parameter that binds whole maps
+    // a list.
     expect(runEpsil(prog('c: list<number>', '[1]'))).toBe(
       '[box(10),box(20)]'
     );
-    // A parameter declared as a point does not veto: an untyped parameter
-    // beside it follows the rule of a one-parameter function and maps a list
-    // (user decision 2026-10-24, ROADMAP CE-414.2). Before, it gave
-    // `box([10,20])`.
+    // A parameter declared as a point does not veto.
     expect(runEpsil(prog('c: tuple<number, number>', '(0, 1)'))).toBe(
       '[box(10),box(20)]'
     );
@@ -378,18 +376,22 @@ describe('BROADCAST ELIGIBILITY: function-typed parameters', () => {
   });
 
   // The motivating program: a recursive `map` over a nominal tree whose
-  // recursion IS the broadcast over `list<tree>`. Annotating `f` used to make
-  // the whole call go inert.
+  // recursion IS the broadcast over `list<tree>`, at a parameter declared
+  // `broadcastable<tree>`. Annotating `f` used to make the whole call go
+  // inert.
   describe('recursive tree map', () => {
     const tree = 'type tree = tuple<value: any, children: list<tree>>';
     const sample = 'let t = tree(1, [tree(2, [tree(4, [])]), tree(3, [])])';
     const expected = 'tree(10, [tree(20, [tree(40, [])]),tree(30, [])])';
 
     for (const [label, sig] of [
-      ['bare parameters', '(f, t)'],
-      ['generic f', '<A, B>(f: (A) -> B, t)'],
-      ['generic f and typed tree', '<A, B>(f: (A) -> B, t: tree) -> tree'],
-      ['plainly typed f', '(f: (any) -> any, t)'],
+      ['bare f', '(f, t: broadcastable<tree>)'],
+      ['generic f', '<A, B>(f: (A) -> B, t: broadcastable<tree>)'],
+      [
+        'generic f and a tree result',
+        '<A, B>(f: (A) -> B, t: broadcastable<tree>) -> tree',
+      ],
+      ['plainly typed f', '(f: (any) -> any, t: broadcastable<tree>)'],
     ] as const) {
       test(label, () => {
         expect(

@@ -123,7 +123,7 @@ describe('Tycho item 169: count does not outrun the walk', () => {
 
   test('an undeclared head reports no count, matching its empty walk', () => {
     const expr = ce.parse('\\operatorname{Total}\\left(\\left[1,2\\right]\\right)');
-    expect(expr.type.toString()).toBe('list<unknown^2>');
+    expect(expr.type.toString()).toBe('unknown');
     expect(expr.count).toBe(undefined);
     expect(walked(expr)).toBe(0);
   });
@@ -279,8 +279,15 @@ describe('Tycho item 326: count of an un-evaluated broadcast call', () => {
   let ce: ComputeEngine;
   beforeEach(() => {
     ce = new ComputeEngine();
-    ce.declare('S', '(real) -> tuple<number, number>');
-    ce.assign('S', ce.parse('x \\mapsto (x, x^2)'));
+    ce.declare('S', '(broadcastable<real>) -> tuple<number, number>');
+    ce.assign(
+      'S',
+      ce.box([
+        'Function',
+        ['Tuple', 'x', ['Power', 'x', 2]],
+        ['Typed', 'x', "'broadcastable<real>'"],
+      ])
+    );
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     ce.assign('f', ce.box(['Function', ['List', 'x', ['Negate', 'x']], 'x']));
     ce.assign('two', ce.box(['Function', ['Add', 'x', 'y'], 'x', 'y']));
@@ -300,20 +307,23 @@ describe('Tycho item 326: count of an un-evaluated broadcast call', () => {
     ['g(L+1)', 41], // collection-TYPED operand (item 73)
     ['g(2L)', 41],
     ['g(1..99)', 99],
-    ['f(M)', 3], // collection-valued result nests INSIDE the mapped length
+    ['f(M)', 2], // `x` binds `M` whole: `[M, -M]`
   ];
+  // A call of an untyped parameter binds the list whole, and a
+  // `broadcastable<T>` slot maps by its own plan: neither has a count
+  // before evaluation.
   for (const [latex, expected] of answered) {
-    test(`${latex} -> ${expected}, and agrees with evaluate().count`, () => {
+    test(`${latex} -> undefined, and evaluate().count is ${expected}`, () => {
       const e = ce.parse(latex);
-      expect(e.count).toBe(expected);
+      expect(e.count).toBeUndefined();
       expect(e.evaluate().count).toBe(expected);
     });
   }
 
-  test('the count is read without walking: a call over two million elements', () => {
+  test('no count before evaluation: a call over two million elements', () => {
     ce.assign('B', ce.parse('[0..2000000]'));
     const t0 = performance.now();
-    expect(ce.parse('S(B)').count).toBe(2000001);
+    expect(ce.parse('S(B)').count).toBeUndefined();
     // The time depends on the load of the machine, so the limit is asserted
     // only in a `CE_PERF=1` run. The count above does not depend on time.
     if (process.env.CE_PERF === '1')
@@ -352,9 +362,12 @@ describe('Tycho item 326: count of an un-evaluated broadcast call', () => {
       ce.declare('ov', '(number) -> number & (string) -> string');
       ce.assign('ov', ce.parse('x \\mapsto x'));
       return [
-        ['a bare `function` wildcard declaration', ['wild', 'M'], 3],
-        ['a multi-clause definition (the lifted-operator arm)', ['mc', 'M'], 3],
-        ['an overload set, read through its resolved arm', ['ov', 'M'], 3],
+        // Binds `M` whole.
+        ['a bare `function` wildcard declaration', ['wild', 'M'], undefined],
+        // `M` at a parameter declared `number`: an `incompatible-type`
+        // error.
+        ['a multi-clause definition', ['mc', 'M'], undefined],
+        ['an overload set', ['ov', 'M'], undefined],
         ['a generic signature', ['gen', 'M'], undefined],
         ['a point-typed parameter over a point list', ['pt', 'PL'], undefined],
         ['more arguments than the signature admits', ['wild', 'M', 'M'], undefined],
@@ -386,20 +399,21 @@ describe('Tycho item 326: count of an un-evaluated broadcast call', () => {
       expect(call.count).toBeUndefined();
       expect(call.evaluate().toString()).toBe('7');
     }
-    // Beside a list, the list supplies the cells.
+    // Beside a list, each argument binds whole.
     const call = ce.box(['k7b', 'q', ['List', 1, 2]]);
-    expect(call.count).toBe(2);
-    expect(call.evaluate().toString()).toBe('[7,7]');
-    // Holding a list, the symbol supplies the cells.
+    expect(call.count).toBeUndefined();
+    expect(call.evaluate().toString()).toBe('7');
+    // Holding a list, the symbol binds whole.
     ce.assign('q', ce.box(['List', 1, 2, 3]));
-    expect(ce.box(['k7', 'q']).count).toBe(3);
+    expect(ce.box(['k7', 'q']).count).toBeUndefined();
   });
 
   test('a call parsed before its function is reassigned follows the new value', () => {
     ce.declare('h', 'function');
     ce.assign('h', ce.parse('x \\mapsto 2x'));
     const call = ce.parse('h(M)');
-    expect(call.count).toBe(3);
+    expect(call.count).toBeUndefined();
+    expect(call.evaluate().count).toBe(3);
     ce.assign('h', ce.box(['Function', ['Length', 'q'], 'q']));
     expect(call.count).toBeUndefined();
     expect(call.evaluate().count).toBeUndefined();

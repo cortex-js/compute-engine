@@ -2,8 +2,9 @@
  * `Apply` of a function literal of several parameters to list arguments in
  * the profile `ir` (batch G32; README of
  * `src/compute-engine/compilation/ir/`, "User functions"). A literal whose signature
- * is scalar (`literalParamsMap()`) maps over its flat list arguments, as the
- * interpreter's `applyLiteralMapped()`: the lists are zipped and a scalar
+ * is scalar (`literalParamsMap()`) maps over its flat list arguments where
+ * every use of a parameter is point-wise (the interpreter binds each list
+ * whole, and the body broadcasts): the lists are zipped and a scalar
  * argument is bound whole in every cell, each argument evaluated once, in
  * order, and the body once per cell. Lists of different stated lengths
  * (the interpreter's `incompatible-dimensions`), a tuple, a nested list and
@@ -90,7 +91,7 @@ const PROGRAMS: [string, Json][] = [
   ['2a + b, a list and a scalar', apply(F(twoAB, 'a', 'b'), 'P', 't')],
   ['2a + b, a scalar and a list', apply(F(twoAB, 'a', 'b'), 't', 'P')],
   [
-    'Max(0, a - b): mapped, not the maximum of the list',
+    'Max(0, a - b): a bound whole, the maximum of the list',
     apply(F(['Max', 0, ['Subtract', 'a', 'b']], 'a', 'b'), 'P', 't'),
   ],
   [
@@ -145,10 +146,6 @@ const PROGRAMS: [string, Json][] = [
       'P',
       't'
     ),
-  ],
-  [
-    'a body that calls a user function',
-    apply(F(['f', 'a', 'b'], 'a', 'b'), 'P', 't'),
   ],
   ['Sum of the mapped Apply', ['Sum', apply(F(twoAB, 'a', 'b'), 'P', 't')]],
   [
@@ -206,7 +203,7 @@ describe('Apply of a literal to lists on JavaScript: the interpreter values', ()
       js(apply(F(['Max', 0, ['Subtract', 'a', 'b']], 'a', 'b'), 'P', 't')).run(
         p
       )
-    ).toEqual([0, 1, 4]);
+    ).toEqual(4);
     expect(js(apply(F(['Add', 'a', 'b'], 'a', 'b'), 'P', 'R')).run(p)).toEqual([
       9, 22, 35,
     ]);
@@ -285,20 +282,31 @@ describe('the declines', () => {
     /a list or a tuple argument of Apply \(the interpreter may map the function over it\)/;
 
   test('a tuple, a nested list, a list of booleans', () => {
-    for (const arg of [
-      ['Tuple', 1, 2],
-      'Q',
-      ['List', ['Greater', 'x', 0], ['Less', 'x', 1]],
-    ])
+    // A tuple or a list of booleans bound whole makes the body `a + b` an
+    // error of the static type.
+    for (const [arg, message] of [
+      [['Tuple', 1, 2], /static type error/],
+      ['Q', MESSAGE],
+      [['List', ['Greater', 'x', 0], ['Less', 'x', 1]], /static type error/],
+    ] as [Json, RegExp][])
       expect(
         failure(() => js(apply(F(['Add', 'a', 'b'], 'a', 'b'), arg, 't')))
-      ).toMatch(MESSAGE);
+      ).toMatch(message);
   });
 
   test('a literal whose signature takes a collection: the list bound whole', () => {
     const json = apply(F(['Add', ['Length', 'a'], 'b'], 'a', 'b'), 'P', 't');
     expect(interpret(ce, box(json), { P: [-1, 2, 5], t: 1 })).toBe(4);
     expect(js(json).run!({ P: [-1, 2, 5], t: 1 } as never)).toBe(4);
+  });
+
+  test('a body that calls a user function with declared scalar parameters', () => {
+    // `f` is declared `(real, real) -> real`, a strict type (P2): the
+    // interpreter refuses the list that `a` binds whole, so the compilation
+    // declines rather than map.
+    expect(
+      failure(() => js(apply(F(['f', 'a', 'b'], 'a', 'b'), 'P', 't')))
+    ).toMatch(/the interpreter binds the list whole/);
   });
 
   test('on GLSL, a list of a run-time length', () => {
@@ -442,7 +450,7 @@ function shader(r: ReturnType<typeof glsl>): string {
 const ABC = ['List', 'x', 2, -3];
 const GLSL_PROGRAMS: Json[] = [
   ['Sum', apply(F(twoAB, 'a', 'b'), ABC, 'x')],
-  ['At', apply(F(['Max', 0, ['Subtract', 'a', 'b']], 'a', 'b'), ABC, 1), 2],
+  apply(F(['Max', 0, ['Subtract', 'a', 'b']], 'a', 'b'), ABC, 1),
   ['Sum', apply(F(['Multiply', 'a', 'b'], 'a', 'b'), ABC, ['List', 1, 'x', 3])],
   [
     'Sum',

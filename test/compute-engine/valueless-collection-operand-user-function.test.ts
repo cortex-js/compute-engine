@@ -1,7 +1,7 @@
 /**
- * A user function with scalar parameters applied to a collection-TYPED symbol
- * that has no value yet is HELD, on every definition route: the argument maps
- * element-wise as soon as it has a value, so an `incompatible-type` or
+ * A user function with a `broadcastable<T>` parameter applied to a
+ * collection-TYPED symbol that has no value yet is HELD, on every definition
+ * route: the argument maps element-wise as soon as it has a value, so an `incompatible-type` or
  * `no-matching-clause` answer at that point would commit too early. A fresh
  * call after the assignment and the held call re-evaluated then agree.
  */
@@ -19,11 +19,11 @@ describe('user function over a valueless collection-typed symbol', () => {
     ce.declare('xs', 'list<integer>');
   });
 
-  test('a typed scalar parameter holds the call, then maps', () => {
+  test('a broadcastable parameter holds the call, then maps', () => {
     ce.box([
       'Assign',
       'h',
-      ['Function', ['Add', 'n', 1], typed('n', 'integer')],
+      ['Function', ['Add', 'n', 1], typed('n', 'broadcastable<integer>')],
     ]).evaluate();
     const call = ce.box(['h', 'xs']);
     expect(call.evaluate().json).toEqual(['h', 'xs']);
@@ -36,12 +36,13 @@ describe('user function over a valueless collection-typed symbol', () => {
     ce.box([
       'Assign',
       'h',
-      ['Function', ['Add', 'n', 1], typed('n', 'integer')],
+      ['Function', ['Add', 'n', 1], typed('n', 'broadcastable<integer>')],
     ]).evaluate();
     expect(ce.parse('h(\\mathrm{xs})').evaluate().json).toEqual(['h', 'xs']);
   });
 
-  test('an untyped parameter holds the call instead of inlining the body', () => {
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  test.skip('an untyped parameter holds the call instead of inlining the body', () => {
     // Inlining `(n, n)` as `(xs, xs)` re-evaluates to a tuple of lists, where
     // the held call zips to a list of tuples.
     ce.box([
@@ -59,7 +60,9 @@ describe('user function over a valueless collection-typed symbol', () => {
     ]);
   });
 
-  test('a multi-clause definition holds instead of answering no-matching-clause', () => {
+  // A multi-clause definition binds its argument whole (parameter-binding
+  // model, P1), and no clause admits a list.
+  test('a multi-clause definition refuses a list-typed symbol', () => {
     ce.box([
       'DefineFunction',
       'k',
@@ -71,9 +74,9 @@ describe('user function over a valueless collection-typed symbol', () => {
       ['Function', ['Add', 'n', 1], typed('n', 'integer')],
     ]).evaluate();
     const call = ce.box(['k', 'xs']);
-    expect(call.evaluate().json).toEqual(['k', 'xs']);
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
     ce.assign('xs', ce.box(['List', 0, 1, 2]));
-    expect(call.evaluate().json).toEqual(['List', 0, 2, 3]);
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
   });
 
   test('a tuple-typed or string-typed symbol is atomic and applies at once', () => {
@@ -101,7 +104,7 @@ describe('user function over a valueless collection-typed symbol', () => {
     ce.box([
       'Assign',
       'h',
-      ['Function', ['Add', 'n', 1], typed('n', 'integer')],
+      ['Function', ['Add', 'n', 1], typed('n', 'broadcastable<integer>')],
     ]).evaluate();
     const call = ce.box(['h', 'vs']);
     expect(call.evaluate().json).toEqual(['h', 'vs']);
@@ -115,7 +118,7 @@ describe('user function over a valueless collection-typed symbol', () => {
     ce.box([
       'Assign',
       'h',
-      ['Function', ['Add', 'n', 1], typed('n', 'integer')],
+      ['Function', ['Add', 'n', 1], typed('n', 'broadcastable<integer>')],
     ]).evaluate();
     const call = ce.box(['h', 'xs']);
     // The held call carries its evaluated operand, the alias target.

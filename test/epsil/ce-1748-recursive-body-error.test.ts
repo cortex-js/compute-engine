@@ -93,9 +93,10 @@ f(1)`,
       '"6"',
     ],
     [
-      // The self-call over a list broadcasts, and gives a list.
+      // The self-call over a list maps over a `broadcastable<integer>`
+      // parameter, and gives a list.
       'a self-call that broadcasts',
-      `function fib(n: integer) -> number { if n <= 1 { n } else { let ys = fib([n - 1, n - 2])
+      `function fib(n: broadcastable<integer>) -> number { if n <= 1 { n } else { let ys = fib([n - 1, n - 2])
   ys[1] + ys[2] } }
 fib(5)`,
       '5',

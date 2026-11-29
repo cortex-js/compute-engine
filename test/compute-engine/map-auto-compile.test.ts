@@ -37,10 +37,12 @@ beforeEach(() => {
   ce.jit = 'auto';
 });
 
-/** Broadcast a user function over `Range(1, n)` (n > 100 → lazy `Map`),
- * evaluate, and return the evaluated lazy Map. */
+/** Map a user function over `Range(1, n)` (n > 100 → lazy `Map`),
+ * evaluate, and return the evaluated lazy Map. A call `f(Range(1, n))` of a
+ * function with an untyped parameter binds the range whole, so the map is
+ * explicit. */
 function broadcast(fnName: string, n: number) {
-  return ce.box([fnName, ['Range', 1, n]]).evaluate();
+  return ce.box(['Map', fnName, ['Range', 1, n]]).evaluate();
 }
 
 /** Drain a collection's elements as machine floats. */

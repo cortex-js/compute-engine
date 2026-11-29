@@ -1646,8 +1646,10 @@ describe('Document type policy', () => {
       { id: 'v', latex: 'v=f([1,2])' },
     ];
     try {
+      // Only a `broadcastable<T>` parameter maps (parameter-binding model,
+      // P3); a parameter declared `real` refuses a list (P2).
       for (const [type, value] of [
-        ['real', ['List', ['List', 1, 1], ['List', 2, 2]]],
+        ['broadcastable<real>', ['List', ['List', 1, 1], ['List', 2, 2]]],
         ['list<real>', ['List', ['List', 1, 2], ['List', 1, 2]]],
       ] as const) {
         const revision = doc.prepare(rows, ({ definitions }) => {
@@ -2276,19 +2278,23 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
 
     test('a list at the other parameter is mapped over (CE-1697)', () => {
       // The narrowed `P` admits a list and binds its argument whole; the list
-      // at the untyped `n` is mapped, one call per count. Bound whole, `n = 0`
-      // never held for the whole list and the recursion did not end.
-      const revision = prepare({
-        g: [['P'], ['Multiply', ['PointX', 'P'], ['Tuple', 1, 0]]],
-        f: [
-          ['P', 'n'],
-          cases(
-            ['Tuple', 0, 0],
-            ['Add', ['g', 'P'], ['f', 'P', ['Subtract', 'n', 1]]]
-          ),
-        ],
-        K: [['n', 'q'], cases(['Mean', 'q'], n1('K', 'q'))],
-      });
+      // at `n: broadcastable<integer>` is mapped, one call per count. Bound
+      // whole, as an untyped `n` is, `n = 0` never holds for the whole list
+      // and the recursion does not end.
+      const revision = prepare(
+        {
+          g: [['P'], ['Multiply', ['PointX', 'P'], ['Tuple', 1, 0]]],
+          f: [
+            ['P', 'n'],
+            cases(
+              ['Tuple', 0, 0],
+              ['Add', ['g', 'P'], ['f', 'P', ['Subtract', 'n', 1]]]
+            ),
+          ],
+          K: [['n', 'q'], cases(['Mean', 'q'], n1('K', 'q'))],
+        },
+        { formalTypes: { n: 'broadcastable<integer>' } }
+      );
       expect(errors(revision)).toBe('[]');
       expect(value(revision, ['f', ['Tuple', 1, 2], ['List', 1, 2]])).toBe(
         '["List",["Tuple",1,0],["Tuple",2,0]]'

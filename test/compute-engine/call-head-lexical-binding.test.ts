@@ -220,12 +220,6 @@ describe('call-head inference follows lexical bindings', () => {
     ['(h: (real) -> real) ↦ [h(k) for k in 1..3]', 'list<real>'],
     ['(h: (real) -> real) ↦ [1,2] |> (x ↦ h(x))', 'vector<real^2>'],
     ['(h: (real) -> real) ↦ (x ↦ h(x))([1,2])', 'vector<real^2>'],
-    // The shape of a tensor is spelled in one place: two rows of two reals
-    // are a `matrix<real^(2x2)>`, not a `list<vector<real^2>^2>`.
-    [
-      '(h: (real) -> real) ↦ map(x ↦ h(x), [[1,2],[3,4]])',
-      'matrix<real^(2x2)>',
-    ],
   ])('structural derivation retains the callee in %s', (source, result) => {
     const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', 7, 'u']));
@@ -233,6 +227,19 @@ describe('call-head inference follows lexical bindings', () => {
     expect(diagnostics).toEqual([]);
     const fn = ce.box(resolveLibraryNames(program, source, ce));
     expect(fn.type.toString()).toBe(`(h: (real) -> real) -> ${result}`);
+  });
+
+  // A row `[1, 2]` at the parameter of `h: (real) -> real` is an
+  // `incompatible-type` error (parameter-binding model, P2), and the static
+  // type decides it.
+  test('a map of a declared scalar callee over rows is an error', () => {
+    const source = '(h: (real) -> real) ↦ map(x ↦ h(x), [[1,2],[3,4]])';
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', 7, 'u']));
+    const [program, diagnostics] = parseEpsil(source);
+    expect(diagnostics).toEqual([]);
+    const fn = ce.box(resolveLibraryNames(program, source, ce));
+    expect(fn.type.toString()).toBe('error');
   });
 
   test('descriptor calls preserve scalar-contract broadcasting and never', () => {
@@ -264,7 +271,9 @@ describe('call-head inference follows lexical bindings', () => {
     expect(ce.box(['f', 2]).type.toString()).toBe('tuple<integer, integer>');
     for (const fn of ['f', literal]) {
       const map = ce.box(['Map', fn, ['List', 1, 2]]);
-      expect(map.type.toString()).toBe('list<tuple<integer, integer>^2>');
+      expect(map.type.toString()).toBe(
+        'list<(nothing | tuple<integer, integer>)^2>'
+      );
       expect(ce.box(['ListFrom', map]).evaluate().json).toEqual([
         'List',
         ['Tuple', 1, 1],

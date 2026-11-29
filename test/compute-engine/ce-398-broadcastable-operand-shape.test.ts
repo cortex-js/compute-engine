@@ -85,7 +85,7 @@ describe('CE-398: A LIST WHOSE ELEMENTS ARE TENSORS OF UNKNOWN RANK', () => {
     // `[[1, [2, 3]]]`: an element of the value is a nested list whose rows
     // differ in length, which no `broadcastable<number>` holds.
     const ce = engine();
-    ce.declare('f', '(number) -> broadcastable<number>');
+    ce.declare('f', '(broadcastable<number>) -> broadcastable<number>');
     expect(ce.box(['f', 'T']).type.toString()).toBe(
       'list<broadcastable<number> | list<any>>'
     );

@@ -166,14 +166,15 @@ test('a deferred slot keeps its initialized state under a value shield', () => {
 });
 
 
-test('a mapped partial application does not acquire a scalar callable contract', () => {
+test('a partial application of a list does not acquire a scalar callable contract', () => {
+  // `x` binds the list whole: the value is one function of `y`.
   const ce = new ComputeEngine();
   const value = ce.box(['Block',
     ['Declare', 'fs', "'unknown'", ['Apply', ['Function', ['Add','x','y'],'x','y'], ['List',1,2]]],
     'fs']);
-  const functions = [...value.evaluate().each()];
-  expect(functions).toHaveLength(2);
-  expect(functions.map((fn) => ce.function('Apply', [fn, ce.number(3)]).evaluate().json)).toEqual([4,5]);
+  const fn = value.evaluate();
+  expect(fn.operator).toBe('Function');
+  expect(ce.function('Apply', [fn, ce.number(3)]).evaluate().json).toEqual(['List', 4, 5]);
 });
 
 

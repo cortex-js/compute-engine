@@ -622,10 +622,10 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     expect(engine.box(['all', cells]).evaluate().json).toEqual(expected);
   });
 
-  test('a user function declared with a signature and no value maps a list at a scalar sibling', () => {
+  test('a user function declared with a signature and no value refuses a list at a scalar sibling', () => {
     const engine = new ComputeEngine();
     engine.declare('f', '(x: broadcastable<number>, n: number) -> number');
-    expect(engine.box(['f', 1, ['List', 1, 2]]).isValid).toBe(true);
+    expect(engine.box(['f', 1, ['List', 1, 2]]).isValid).toBe(false);
   });
 });
 
@@ -691,8 +691,10 @@ describe('STAGE A: tuples', () => {
     ).toBe('[(2, 3),(4, 5)]');
   });
 
-  test('an untyped and a scalar parameter are unchanged', () => {
-    expect(epsil('function u(x: number) { x + 1 }\nu((1, 2))')).toBe('(2, 3)');
+  test('an untyped and a scalar parameter refuse a tuple', () => {
+    expect(epsil('function u(x: number) { x + 1 }\nu((1, 2))')).toBe(
+      'Error(ErrorCode("incompatible-type", "number", "tuple<integer, integer>"), (1, 2))'
+    );
     expect(epsil('function u(x) { x + 1 }\nu((1, 2))')).toBe(
       'Error(ErrorCode("incompatible-type", "tuple", "number"))'
     );

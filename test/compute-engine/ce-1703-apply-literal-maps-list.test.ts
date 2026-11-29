@@ -1,6 +1,7 @@
 /**
  * CE-1703: a function literal applied in place maps a list at a parameter
- * declared as a scalar, as the call of a name that holds the literal does.
+ * declared `broadcastable<real>`, as the call of a name that holds the
+ * literal does. The untyped parameter `k` binds its list whole.
  * The check of the arguments read the signature in which a bare parameter is
  * relaxed to `any`, so it did not see a mapped slot, and it checked the whole
  * list against the declared type.
@@ -8,7 +9,12 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 
-const lit = ['Function', ['Add', 'k', 'x'], 'k', ['Typed', 'x', "'real'"]];
+const lit = [
+  'Function',
+  ['Add', 'k', 'x'],
+  'k',
+  ['Typed', 'x', "'broadcastable<real>'"],
+];
 
 describe('a list at a declared scalar parameter of a literal', () => {
   const ce = new ComputeEngine();
@@ -18,10 +24,10 @@ describe('a list at a declared scalar parameter of a literal', () => {
   test('the witness: Apply of the literal maps as the named call does', () => {
     ce.assign('kx', lit as never);
     expect(run(['kx', ['List', 1, 2], ['List', 10, 20]])).toBe(
-      '["List",11,22]'
+      '["List",["List",11,12],["List",21,22]]'
     );
     expect(run(['Apply', lit, ['List', 1, 2], ['List', 10, 20]])).toBe(
-      '["List",11,22]'
+      '["List",["List",11,12],["List",21,22]]'
     );
     expect(run(['Apply', lit, 1, ['List', 10, 20]])).toBe('["List",11,21]');
   });
@@ -30,7 +36,7 @@ describe('a list at a declared scalar parameter of a literal', () => {
     ce.declare('kf', 'function');
     ce.assign('kf', lit as never);
     expect(run(['kf', ['List', 1, 2], ['List', 10, 20]])).toBe(
-      '["List",11,22]'
+      '["List",["List",11,12],["List",21,22]]'
     );
     expect(run(['kf', 1, ['List', 10, 20]])).toBe('["List",11,21]');
   });
@@ -41,11 +47,11 @@ describe('a list at a declared scalar parameter of a literal', () => {
       ['Add', ['Length', 'L'], 'k', 'x'],
       'L',
       'k',
-      ['Typed', 'x', "'real'"],
+      ['Typed', 'x', "'broadcastable<real>'"],
     ];
     expect(
       run(['Apply', three, ['List', 1, 2, 6], ['List', 1, 2], ['List', 10, 20]])
-    ).toBe('["List",14,25]');
+    ).toBe('["List",["List",14,15],["List",24,25]]');
   });
 
   test('beside a parameter typed by its use as a tuple, the list is refused', () => {
@@ -75,7 +81,7 @@ describe('a list at a declared scalar parameter of a literal', () => {
       'Function',
       ['Add', 'k', 'x', 'y'],
       'k',
-      ['Typed', 'x', "'real'"],
+      ['Typed', 'x', "'broadcastable<real>'"],
       'y',
     ];
     const call = ce.box([
@@ -123,21 +129,27 @@ describe('the Epsil static check of the same calls', () => {
   };
 
   test('a literal applied in place gives no diagnostic', () => {
-    expect(check('((k, x: real) => k + x)([1, 2], [10, 20])')).toEqual({
+    expect(
+      check('((k, x: broadcastable<real>) => k + x)([1, 2], [10, 20])')
+    ).toEqual({
       codes: [],
-      value: '[11,22]',
+      value: '[[11,12],[21,22]]',
     });
-    expect(check('((k, x: real) => k + x)(1, "a")').codes).toEqual([
+    expect(
+      check('((k, x: broadcastable<real>) => k + x)(1, "a")').codes
+    ).toEqual([
       'incompatible-type',
     ]);
   });
 
   test('a `let` that holds the literal gives no diagnostic', () => {
     expect(
-      check('let kx = (k, x: real) => k + x\nkx([1, 2], [10, 20])')
-    ).toEqual({ codes: [], value: '[11,22]' });
-    expect(check('let kx = (k, x: real) => k + x\nkx(1, [10, 20])')).toEqual(
-      { codes: [], value: '[11,21]' }
-    );
+      check(
+        'let kx = (k, x: broadcastable<real>) => k + x\nkx([1, 2], [10, 20])'
+      )
+    ).toEqual({ codes: [], value: '[[11,12],[21,22]]' });
+    expect(
+      check('let kx = (k, x: broadcastable<real>) => k + x\nkx(1, [10, 20])')
+    ).toEqual({ codes: [], value: '[11,21]' });
   });
 });

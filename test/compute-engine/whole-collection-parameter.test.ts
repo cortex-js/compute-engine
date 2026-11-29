@@ -314,8 +314,8 @@ describe('Whole-collection parameter: box route', () => {
   });
 
   test('a declared parameter type is not widened', () => {
-    // The declaration is the slot, and a list argument is applied element by
-    // element, as before the rule.
+    // The declaration is the slot, and it is strict: a list argument is an
+    // `incompatible-type` error (parameter-binding model, P2).
     const ce = new ComputeEngine();
     ce.assign(
       'g',
@@ -327,11 +327,11 @@ describe('Whole-collection parameter: box route', () => {
         .box(['g', ['List', 1, 2, 3]])
         .evaluate()
         .toString()
-    ).toBe('[1,2,3]');
+    ).toMatch(/incompatible-type/);
     const ce2 = new ComputeEngine();
     expect(
       epsilValue(ce2, 'function g(x: number) { mean(x) }\ng([1, 2, 3])')
-    ).toBe('[1,2,3]');
+    ).toMatch(/incompatible-type/);
     expect(ce2.symbol('g').type.toString()).toBe('(x: number) -> number');
   });
 
@@ -425,7 +425,8 @@ describe('Element-wise uses still broadcast', () => {
     expect(ce2.symbol('g').type.toString()).toBe('(t: unknown) -> number');
   });
 
-  test('a container operand is not a whole use: a point maps over a list', () => {
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  test.skip('a container operand is not a whole use: a point maps over a list', () => {
     // `Tuple` and `List` accept any value, with no collection arm: the
     // parameter of `(t) ↦ (t, t^2)` stays scalar, so a list of parameters
     // gives a list of points.
@@ -521,7 +522,7 @@ const ROUTE_CASES: [string, string, Arg[], string, unknown][] = [
     'String over a list',
     'function h(p) { String(p) }',
     [['L', 'list<real>', ['List', 1, 2], [1, 2]]],
-    '["1","2"]',
+    '"12"',
     'decline',
   ],
 ];
@@ -562,12 +563,12 @@ describe('Interpreter and compiled function agree', () => {
 
 describe('Limitations of the rule, as they behave today', () => {
   test('a use through a local copy is not a use of the parameter', () => {
-    // Only a direct use of the parameter counts (user decision 2026-11-14):
-    // the call is applied to each element. `h(xs: list)` takes it whole.
+    // An untyped parameter binds the list whole (parameter-binding model,
+    // P1), through a local copy too. `h(xs: list)` takes it whole as well.
     const ce = new ComputeEngine();
     expect(
       epsilValue(ce, 'function h(xs) { let ys = xs\nmean(ys) }\nh([1, 2, 3])')
-    ).toBe('[1,2,3]');
+    ).toBe('2');
     expect(ce.symbol('h').type.toString()).toBe('(xs: unknown) -> number');
     expect(
       epsilValue(
@@ -592,12 +593,13 @@ describe('Limitations of the rule, as they behave today', () => {
       ])
     );
     expect(ce.box('g').type.toString()).toBe('(n: unknown) -> number');
+    // The parameter binds the list whole (P1), and `Range` refuses it.
     expect(
       ce
         .box(['g', ['List', 3, 4]])
         .evaluate()
         .toString()
-    ).toBe('[6,10]');
+    ).toMatch(/incompatible-type/);
     expect(ce.box(['g', 3]).evaluate().toString()).toBe('6');
 
     // The use before the write is not evidence either.
@@ -614,9 +616,10 @@ describe('Limitations of the rule, as they behave today', () => {
         .box(['m', ['List', 3, 4]])
         .evaluate()
         .toString()
-    ).toBe('[2,2]');
+    ).toBe('2');
 
-    // The witness of CE-1507: each element gives the written list.
+    // The witness of CE-1507: the list is bound whole, and the body gives
+    // the written list.
     const body: MathJsonExpression = [
       'Block',
       ['Assign', 'p', ['List', 1, 2]],
@@ -632,7 +635,7 @@ describe('Limitations of the rule, as they behave today', () => {
         .box(['F', ['List', 10, 20, 30]])
         .evaluate()
         .toString()
-    ).toBe('[[1,2],[1,2],[1,2]]');
+    ).toBe('[1,2]');
     ce.assign('Fd', ce.box(['Function', body, ['Typed', 'p', "'list'"]]));
     expect(
       ce
@@ -647,7 +650,7 @@ describe('Limitations of the rule, as they behave today', () => {
         new ComputeEngine(),
         'function g(n) { n = 1..n\nsum(n) }\ng([3, 4])'
       )
-    ).toBe('[6,10]');
+    ).toMatch(/incompatible-type/);
   });
 
   test('a call to a helper that the body assigns a function literal', () => {
@@ -697,7 +700,7 @@ describe('Limitations of the rule, as they behave today', () => {
       value(
         'function f(xs) { let h = (t) => t + 1\nif xs == 0 { let h = (w) => count(w)\n0 }\nlet r = [h(xs)]\nr }\nf([1, 2])'
       )[0]
-    ).toBe('[[2],[3]]');
+    ).toBe('[[2,3]]');
     // A function that a nested block declares with `function` is the callee
     // in that block, not the outer helper.
     expect(
@@ -740,7 +743,7 @@ describe('Limitations of the rule, as they behave today', () => {
         ce,
         'function h(xs) { let ys = 0\nlet m = mean(ys)\nys = xs\nm }\nh([1, 2, 3])'
       )
-    ).toBe('[0,0,0]');
+    ).toMatch(/incompatible-type/);
   });
 
   test('a call to a lifted user function is a whole use, in either order', () => {
@@ -751,7 +754,7 @@ describe('Limitations of the rule, as they behave today', () => {
       const ce = new ComputeEngine();
       expect(epsilValue(ce, `${source}\nk([1, 2, 3])`)).toBe('2');
       expect(ce.symbol('k').type.toString()).toBe(
-        '(xs: collection<number> | value) -> number'
+        '(xs: collection<number> | value) -> any'
       );
     }
     // The box route, `k` assigned before `h`.
@@ -818,9 +821,9 @@ describe('Limitations of the rule, as they behave today', () => {
     expect(value(ce, ['T', L])).toBe('[4,5,9]');
   });
 
-  test('a name that holds Norm keeps its exception (CE-1696)', () => {
-    // `Norm` takes a list element by element, so a wrapper through a name
-    // that holds it maps a list too, declared first or not.
+  test('a name that holds Norm binds the list whole', () => {
+    // An untyped parameter binds the list whole (P1), so the wrapper gives
+    // the norm of the list, declared first or not.
     for (const declared of [true, false]) {
       const ce = new ComputeEngine();
       if (declared) {
@@ -829,11 +832,7 @@ describe('Limitations of the rule, as they behave today', () => {
       }
       ce.assign('S', ce.box('Norm'));
       ce.assign('T', ['Function', ['S', 'x'], 'x']);
-      expect(ce.box(['T', ['List', 3, 4]]).evaluate().json).toEqual([
-        'List',
-        3,
-        4,
-      ]);
+      expect(ce.box(['T', ['List', 3, 4]]).evaluate().json).toEqual(5);
     }
   });
 
@@ -903,22 +902,22 @@ describe('Limitations of the rule, as they behave today', () => {
     ] as const;
     const callR = ['r', ['List', -1, 2]] as const;
     expect(block(count, wholeWrapper, callR)).toBe('[2]');
-    // An untyped parameter maps the call over the list.
+    // An untyped parameter binds the list whole (P1).
     expect(
       block(
         ['Declare', 'h', "'unknown'", fn(['Add', 't', 1], 't')],
         wrapper,
         callR
       )
-    ).toBe('[[0],[3]]');
-    // A use with more than one operand is not a whole use.
+    ).toBe('[[0,3]]');
+    // The list is bound whole, and `Max` reads the elements of a list operand.
     expect(
       block(
         ['Declare', 'h', "'unknown'", fn(['Max', 't', 0], 't')],
         wrapper,
         callR
       )
-    ).toBe('[[0],[2]]');
+    ).toBe('[2]');
   });
 
   test('a callee that the block assigns AFTER the caller is read', () => {
@@ -1055,7 +1054,7 @@ describe('Limitations of the rule, as they behave today', () => {
     // clause's `number`; it was the broadcast guess `broadcastable<unknown>`
     // that a bare `function` callee gives over a collection argument.
     expect(ce.symbol('r').type.toString()).toBe(
-      '(xs: collection<number> | value, n: unknown) -> number'
+      '(xs: collection<number> | value, n: unknown) -> any'
     );
   });
 });

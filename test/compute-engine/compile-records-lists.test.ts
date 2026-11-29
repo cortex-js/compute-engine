@@ -37,7 +37,7 @@ const PRELUDE = `
   function Fig(kind: string, g: list<real>) { {__tag -> "Figure", kind -> kind, geom -> g} }
   function circle(p: real, r: real) { Fig("circle", [p, r]) }
   function poly(g: list<real>) { Fig("polygon", g) }
-  function area(f: Fig) { f.geom[1] * length(f.geom) }
+  function area(f: broadcastable<Fig>) { f.geom[1] * length(f.geom) }
 
   function figs(t: real) { [P(k, t * k) for k in 1..3] }
   function figsN(n: integer) { [P(k, k / 2) for k in 1..n] }
@@ -284,7 +284,7 @@ describe('figures (the witness of the plan)', () => {
     expectAgrees(ce, ['areas', 'g'], G);
   });
 
-  test('area(figs) with area(f: Fig) maps over the list', () => {
+  test('area(figs) with area(f: broadcastable<Fig>) maps over the list', () => {
     expectAgrees(ce, ['areaAll', 'g'], G);
   });
 

@@ -507,10 +507,11 @@ export function declaredParamType(p: Expression): Type | undefined {
   }
 }
 
-/** True for the wide types `any`, `expression` and `value`. Each of them
- * admits a collection, and a parameter DECLARED with one of them receives
- * a collection argument whole (see {@link isScalarType}). `unknown` is not
- * one of them: it is the type of a parameter with no declaration.
+/** True for the wide types `any`, `expression`, `value` and `unknown`. Each
+ * of them admits a collection, and a parameter with one of them receives a
+ * collection argument whole (see {@link isScalarType}). `unknown` is the type
+ * of a parameter with no declaration, which binds its argument whole (P1 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`).
  *
  * A transparent alias is unfolded first, as {@link isScalarType} unfolds it:
  * with `type alias A = expression`, `A` is a wide type. A nominal reference
@@ -522,7 +523,9 @@ export function isWideParameterType(
   seen?: Set<TypeReference>
 ): boolean {
   if (typeof t === 'string')
-    return t === 'any' || t === 'expression' || t === 'value';
+    return (
+      t === 'any' || t === 'expression' || t === 'value' || t === 'unknown'
+    );
   if (t.kind !== 'reference' || t.alias !== true || t.def === undefined)
     return false;
   // Cycle guard, as in `isScalarType`: a pure reference cycle is not a wide
@@ -576,23 +579,19 @@ export function isUnknownTypedParameter(
   return t !== undefined && isUnknownParameterType(t);
 }
 
-/** A type is "scalar" for broadcasting purposes if a function whose
- * parameter has this type is mapped over the elements of a collection
- * argument at that parameter, instead of receiving the collection whole.
+/** A type is "scalar" when it cannot hold a collection: an operator with
+ * such a parameter maps over a collection argument at a position declared
+ * `broadcastable<T>` with `T` scalar (the 2026-10-24 amendment: to the cells
+ * at every rank), and a library operator flagged `broadcastable` maps there.
  *
  * A known collection-like type is not scalar. The wide types `any`,
- * `expression` and `value` are not scalar either: a parameter declared with
- * one of them accepts a collection, so it receives the collection whole
- * (user decision 2026-10-30, GitHub issue #488). With
- * `f := (t: any) ↦ (0 if t ∈ ℤ else 1)`, `f([[0, 0], 5])` is `1`, not
- * `[[0, 0], 0]`.
- *
- * `unknown`, the type of a parameter with no declaration, stays scalar, so
- * an untyped parameter is mapped: with `g := t ↦ (0 if t ∈ ℤ else 1)`,
- * `g([[0, 0], 5])` is `[[0, 0], 0]` (user decision 2026-10-15,
- * `docs/BROADCAST-MODEL.md`). An explicit `unknown` declaration is read as
- * no declaration, and other types that are not collection-like (`number`,
- * `integer`, `boolean`, …) are scalar.
+ * `expression`, `value` and `unknown` are not scalar either: a parameter with
+ * one of them accepts a collection whole (user decision 2026-10-30, GitHub
+ * issue #488; P1 of `docs/plans/2026-11-28-parameter-binding-model.md` for
+ * `unknown`, the type of a parameter with no declaration). With
+ * `g := t ↦ (0 if t ∈ ℤ else 1)`, `g([[0, 0], 5])` is `1`, not `[[0, 0], 0]`.
+ * Other types that are not collection-like (`number`, `integer`, `boolean`,
+ * …) are scalar.
  * @internal
  */
 export function isScalarType(t: Type, seen?: Set<TypeReference>): boolean {

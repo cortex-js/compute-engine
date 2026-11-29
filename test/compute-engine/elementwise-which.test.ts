@@ -1483,8 +1483,11 @@ describe('the selection rule of 2026-11-02: values', () => {
     expect(e.evaluate().toString()).toBe('[(NaN, NaN),(1, 2),(1, 2)]');
   });
 
+  // `foo` is declared `broadcastable`, so `foo(L)` maps over `L`: a list
+  // whose cells have no value yet.
   test('a selected arm typed as a list with no elements to read stays held', () => {
     const ce = engine();
+    ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const mask = ['Less', 'L', 2];
     const heldMask = ['List', 'True', 'False', 'False'];
@@ -1514,6 +1517,7 @@ describe('the selection rule of 2026-11-02: values', () => {
 
   test('a held selection gives the same form on the asynchronous route', async () => {
     const ce = engine();
+    ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const mask = ['Less', 'L', 2];
     const heldMask = ['List', 'True', 'False', 'False'];
@@ -1555,6 +1559,7 @@ describe('the selection rule of 2026-11-02: values', () => {
 
   test('each arm of a held selection keeps its own value', () => {
     const ce = engine();
+    ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 2, 3]));
     ce.assign('count', 0);
     // One expression object in two clauses: each clause keeps its own draw.
@@ -1574,6 +1579,7 @@ describe('the selection rule of 2026-11-02: values', () => {
 
   test('an operator that reads the whole list stays around a held selection', () => {
     const ce = engine();
+    ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     ce.declare('M', 'list<number>');
     const mask = ['Less', 'L', 2];
@@ -1625,16 +1631,14 @@ describe('the selection rule of 2026-11-02: values', () => {
     // The value of the operator is read when the selection can be made.
     ce.assign('M', ce.box(['List', 1, 3, 5]));
     expect(distance.evaluate().toString()).toBe('[sqrt(5),5,5]');
-    ce.declare('foo', {
-      signature: '(list<number>) -> list<number>',
-      evaluate: () => ce.box(['List', 10, 30, 50]),
-    });
+    ce.assign('foo', ce.box(['Function', ['Multiply', 10, 'u'], 'u']));
     expect(ce.box(['Length', selection] as any).evaluate().json).toBe(3);
     expect(ce.box(['At', selection, 2] as any).evaluate().json).toBe(0);
   });
 
   test('an operator that maps over a list moves into a held selection', () => {
     const ce = engine();
+    ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     expect(
       ce
@@ -1651,20 +1655,19 @@ describe('the selection rule of 2026-11-02: values', () => {
 
   test('a held selection is a fixed point and selects when the arm has a value', () => {
     const ce = engine();
+    ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const held = ce
       .box(['Which', ['Less', 'L', 2], ['foo', 'L'], 'True', 0] as any)
       .evaluate();
     expect(held.evaluate().json).toEqual(held.json);
-    ce.declare('foo', {
-      signature: '(list<number>) -> list<number>',
-      evaluate: () => ce.box(['List', 10, 30, 50]),
-    });
+    ce.assign('foo', ce.box(['Function', ['Multiply', 10, 'u'], 'u']));
     expect(held.evaluate().toString()).toBe('[10,0,0]');
   });
 
   test('a held If keeps the evaluated condition, so an index does not leak', () => {
     const ce = engine();
+    ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     // The bound variable `k` has a value only during the iteration: a held
     // node that kept the condition as written would give a term in `k`.
@@ -1716,6 +1719,7 @@ describe('the selection rule of 2026-11-02: values', () => {
     // 4 × 400 × 400 cells.
     const size = (n: number): number => {
       const ce = engine();
+      ce.declare('foo', '(broadcastable<number>) -> unknown');
       ce.assign(
         'L',
         ce.box(['List', ...Array.from({ length: n }, (_, i) => i - 1)])
@@ -1758,7 +1762,9 @@ describe('an arm whose cells have an unknown type (CE-828)', () => {
 
   test('a call of a function that is not declared keeps the cell unknown', () => {
     const ce = withList();
-    expect(ce.box(['foo', 'L']).type.toString()).toBe('list<unknown^3>');
+    // `foo` has no definition and binds its argument whole: `foo(L)` is not
+    // known to be a list.
+    expect(ce.box(['foo', 'L']).type.toString()).toBe('unknown');
     const json = ['Which', ['Less', 'L', 2], ['foo', 'L'], 'True', 0] as const;
     const before = ce.box(json as any).type;
     expect(before.toString()).toBe('list<unknown^3>');
@@ -1791,10 +1797,16 @@ describe('an arm whose cells have an unknown type (CE-828)', () => {
   test('a symbol that is not declared, or a library operator over one', () => {
     const ce = withList();
     ce.declare('v', 'list<unknown>');
-    for (const arm of ['bar', 'v', ['At', 'v', 1], ['Add', ['foo', 'L'], 1]])
+    for (const arm of ['bar', 'v', ['At', 'v', 1]])
       expect(
         ce.box(['Which', ['Less', 'L', 2], arm, 'True', 0] as any).type.toString()
       ).toBe('list<unknown^3>');
+    // `foo(L)` is `unknown`, so `foo(L) + 1` may be a list.
+    expect(
+      ce
+        .box(['Which', ['Less', 'L', 2], ['Add', ['foo', 'L'], 1], 'True', 0])
+        .type.toString()
+    ).toBe('list<list<any> | number | tuple>');
   });
 
   test('a collection type whose elements are unknown', () => {
@@ -1870,7 +1882,7 @@ describe('an arm whose cells have an unknown type (CE-828)', () => {
     ce.declare('m', 'boolean | list<boolean>');
     expect(
       ce.box(['Which', 'm', ['foo', 'L'], 'True', 0]).type.toString()
-    ).toBe('integer | list<unknown>');
+    ).toBe('unknown');
   });
 
   test('an arm of a known type is typed as before', () => {

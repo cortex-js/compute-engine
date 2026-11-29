@@ -13,6 +13,10 @@ import { ComputeEngine } from '../../src/compute-engine';
  * broadcast arm was an unconditional eager zip — the one broadcast site that
  * never received the 0.84.0 hybrid-laziness gate (`lazyBroadcastMapIfNeeded`).
  * Not a 0.89.0 regression: eager on every release since the gate shipped.
+ *
+ * Only a parameter declared `broadcastable<T>` maps the function: the
+ * declarations below say so. An untyped or `unknown` parameter binds the
+ * list whole, and the body's arithmetic broadcasts lazily.
  */
 
 function engineWith(
@@ -31,8 +35,8 @@ function engineWith(
 }
 
 describe('declared-signature lazy broadcast (Tycho item 78)', () => {
-  test('declared (number) -> number: lazy Map, correct elements', () => {
-    const ce = engineWith('(number) -> number');
+  test('declared (broadcastable<number>) -> number: lazy Map, correct elements', () => {
+    const ce = engineWith('(broadcastable<number>) -> number');
     const v = ce.parse('g(X)').evaluate();
     expect(v.operator).toBe('Map');
     expect(v.count).toBe(300);
@@ -40,38 +44,44 @@ describe('declared-signature lazy broadcast (Tycho item 78)', () => {
     expect(v.at(300)?.json).toBe(601);
   });
 
-  test('declared (unknown) -> unknown: lazy Map, correct elements', () => {
+  test('declared (unknown) -> unknown: bound whole, lazy, correct elements', () => {
     const ce = engineWith('(unknown) -> unknown');
     const v = ce.parse('g(X)').evaluate();
-    expect(v.operator).toBe('Map');
+    expect(v.operator).toBe('Add');
     expect(v.count).toBe(300);
     expect(v.at(42)?.json).toBe(85);
   });
 
-  test('parse-assigned form is unchanged (still lazy)', () => {
+  test('parse-assigned form: bound whole, still lazy', () => {
     const ce = engineWith(null);
     const v = ce.parse('g(X)').evaluate();
-    expect(v.operator).toBe('Map');
+    expect(v.operator).toBe('Add');
     expect(v.count).toBe(300);
     expect(v.at(1)?.json).toBe(3);
   });
 
   test('at or below the eager threshold the eager List path is unchanged', () => {
-    const ce = engineWith('(number) -> number');
+    const ce = engineWith('(broadcastable<number>) -> number');
     const v = ce.parse('g([1,2,3])').evaluate();
     expect(v.operator).toBe('List');
     expect(v.json).toEqual(['List', 3, 5, 7]);
   });
 
   test('.N() threads numericApproximation into the lazy elements', () => {
-    const ce = engineWith('(number) -> number', 'x \\mapsto \\sqrt{x}');
+    const ce = engineWith(
+      '(broadcastable<number>) -> number',
+      'x \\mapsto \\sqrt{x}'
+    );
     const v = ce.parse('g(X)').N();
     expect(v.operator).toBe('Map');
     expect(v.at(2)?.re).toBeCloseTo(Math.SQRT2, 12);
   });
 
   test('x.evaluate().N() ≡ x.N() on the lazy form (item-39 contract)', () => {
-    const ce = engineWith('(number) -> number', 'x \\mapsto \\sqrt{x}');
+    const ce = engineWith(
+      '(broadcastable<number>) -> number',
+      'x \\mapsto \\sqrt{x}'
+    );
     const late = ce.parse('g(X)').evaluate().N();
     expect(late.operator).toBe('Map');
     expect(late.at(2)?.re).toBeCloseTo(Math.SQRT2, 12);
@@ -87,7 +97,7 @@ describe('declared-signature lazy broadcast (Tycho item 78)', () => {
 
   test('a tuple argument stays atomic (bound whole, never mapped)', () => {
     const ce = new ComputeEngine();
-    ce.declare('g', '(number) -> number');
+    ce.declare('g', '(broadcastable<number>) -> number');
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     const v = ce.parse('g((1,2))').evaluate();
     expect(v.operator).toBe('Tuple');

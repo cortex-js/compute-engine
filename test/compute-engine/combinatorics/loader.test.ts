@@ -182,11 +182,14 @@ describe('group-theory Permutation values', () => {
     ).toBe(1);
   });
 
-  test('are a type error when group theory is not loaded (no such head)', () => {
+  // A call of the undeclared head `Permutation` binds its list whole and is
+  // typed `unknown` (parameter-binding model, P1), which `MajorIndex`
+  // admits at boxing.
+  test('are admitted when group theory is not loaded (no such head)', () => {
     const ce = new ComputeEngine();
     loadCombinatorics(ce);
     expect(
       ce.box(['MajorIndex', ['Permutation', ['List', 3, 1, 2]]]).isValid
-    ).toBe(false);
+    ).toBe(true);
   });
 });

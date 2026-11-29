@@ -192,10 +192,10 @@ describe('CE-712.2: a parameter declared with a union of shapes', () => {
 });
 
 describe('CE-712.2: absent values and deeper lists at a declared union', () => {
-  // `f: (real) -> real`, so the interpreter maps the call over a list.
+  // `f: (broadcastable<real>) -> real`, so the interpreter maps the call over a list.
   function absentEngine(type: string): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('f', { signature: '(real) -> real' });
+    ce.declare('f', { signature: '(broadcastable<real>) -> real' });
     ce.assign('f', ce.parse('t \\mapsto 2t+1'));
     ce.declare('L', type);
     return ce;

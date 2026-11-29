@@ -12,6 +12,9 @@ import { ComputeEngine, compile } from '../../src/compute-engine';
  * `incompatible-type` error, `g(P)` with `P: broadcastable<tuple<…>>` was
  * typed `list<real> | real`, and `g(T)` with `T: tensor<tuple<…>>` was typed
  * `error`.
+ *
+ * A bare `tuple<…>` parameter is strict: only a parameter declared
+ * `broadcastable<tuple<…>>` maps, so `g` is declared that way.
  */
 
 const POINT = 'tuple<real, real>';
@@ -21,11 +24,11 @@ const MATRIX = [
   ['List', ['Tuple', 5, 6], ['Tuple', 7, 8]],
 ];
 
-/** An engine with `g(p) = p.x + 10 p.y`, declared `(tuple<real, real>) ->
- * real`. */
+/** An engine with `g(p) = p.x + 10 p.y`, declared
+ * `(broadcastable<tuple<real, real>>) -> real`. */
 function engine(): ComputeEngine {
   const ce = new ComputeEngine();
-  ce.declare('g', `(${POINT}) -> real`);
+  ce.declare('g', `(broadcastable<${POINT}>) -> real`);
   ce.assign(
     'g',
     ce.box([
@@ -102,16 +105,16 @@ describe('CE-448: a function of a point maps over a tensor of points', () => {
     expect(valueOf(`tensor<${POINT}>`, MATRIX)).toBe('[[21,43],[65,87]]');
   });
 
-  test('list<list<P>> and matrix<P^(2x2)> type the call list<list<R>>', () => {
+  test('list<list<P>> and matrix<P^(2x2)> type the call list<list<R>> and matrix<R^(2x2)>', () => {
     expect(staticType(`list<list<${POINT}>>`)).toBe('list<list<real>>');
-    expect(staticType(`matrix<${POINT}^(2x2)>`)).toBe('list<list<real>>');
+    expect(staticType(`matrix<${POINT}^(2x2)>`)).toBe('matrix<real^(2x2)>');
     expect(valueOf(`list<list<${POINT}>>`, MATRIX)).toBe('[[21,43],[65,87]]');
   });
 
   test('a literal matrix of points maps, on the box, function and parse routes', () => {
     const ce = engine();
     const boxed = ce.box(['g', MATRIX] as any);
-    expect(boxed.type.toString()).toBe('list<list<real>>');
+    expect(boxed.type.toString()).toBe('matrix<real^(2x2)>');
     const v = boxed.evaluate();
     expect(v.toString()).toBe('[[21,43],[65,87]]');
     expect(v.type.matches(boxed.type)).toBe(true);
@@ -120,7 +123,7 @@ describe('CE-448: a function of a point maps over a tensor of points', () => {
     expect(fn.evaluate().toString()).toBe('[[21,43],[65,87]]');
 
     const parsed = ce.parse('g([[(1,2),(3,4)],[(5,6),(7,8)]])');
-    expect(parsed.type.toString()).toBe('list<list<real>>');
+    expect(parsed.type.toString()).toBe('matrix<real^(2x2)>');
     expect(parsed.evaluate().toString()).toBe('[[21,43],[65,87]]');
   });
 
@@ -149,7 +152,7 @@ describe('CE-448: a function of a point maps over a tensor of points', () => {
       ['List', ['Tuple', 5, 6], ['Tuple', 7, 8]],
     ];
     expect(literal(value)).toEqual([
-      'list<list<missing | real>>',
+      'matrix<missing | real^(2x2)>',
       '[[21,"Missing"],[65,87]]',
     ]);
   });
@@ -191,7 +194,7 @@ describe('CE-448: a function of a point maps over a tensor of points', () => {
 
   test('another parameter is passed to each point, or paired by rows', () => {
     const ce = new ComputeEngine();
-    ce.declare('h', `(${POINT}, real) -> real`);
+    ce.declare('h', `(broadcastable<${POINT}>, broadcastable<real>) -> real`);
     ce.assign(
       'h',
       ce.box([
@@ -224,8 +227,8 @@ describe('CE-448: a compiled call that maps one level only fails closed', () => 
         ce.box([
           'Function',
           ['Add', ['At', 'p', 1], 's'],
-          ['Typed', 'p', `'${POINT}'`],
-          's',
+          ['Typed', 'p', `'broadcastable<${POINT}>'`],
+          ['Typed', 's', "'broadcastable<real>'"],
         ])
       );
       return ce;

@@ -246,7 +246,7 @@ describe('a call typed from the body of a recursive function', () => {
     const call = ce.box(['m', 1, ['List', 0]]);
     expect(call.evaluate().toString()).toBe('[1,2]');
     expect(call.type.toString()).not.toBe('vector<integer^1>');
-    expect(call.type.isUnknown).toBe(true);
+    expect(call.type.toString()).toBe('any');
   });
 
   // Declared `function`, the recursive literal is typed by the signature the

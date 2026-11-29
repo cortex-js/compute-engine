@@ -2,16 +2,15 @@
  * The static type of a call holds the value of the call:
  *
  * - CE-38: a mutually recursive pair that builds a list, assigned to names
- *   that are not declared, is typed `-> list<number>` in either order of
- *   assignment, also when the literals are boxed before the names have a
+ *   that are not declared, has a type that holds its value in either order
+ *   of assignment, also when the literals are boxed before the names have a
  *   value. A call boxed before its name had a value is typed from the
  *   definition that the name holds now, as its value is.
  * - CE-30: a polymorphic callback with a callback parameter, applied to the
  *   rows of a matrix of functions, is typed by its type variable solved
  *   against the functions of the rows.
- * - CE-47: a tuple argument at a scalar parameter of a function literal is
- *   typed `tuple<number, …>` for a body that computes the tuple component
- *   by component, and `any` for every other body; a whole read of an
+ * - CE-47: a tuple argument at an untyped parameter of a function literal
+ *   binds whole, and the call is typed from the body; a whole read of an
  *   inferred point parameter is typed from the body.
  */
 import type { Expression } from '../../src/compute-engine';
@@ -51,17 +50,14 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
   ];
   const G = ['Function', ['F', 'n', 'K'], 'n', 'K'];
 
-  // When `G` is assigned before `F` is boxed, the body of `F` reads the
-  // call of `G` as `-> unknown`, and an `unknown` operand of `Join` gives
-  // elements of type `any`. The pair was typed `list<any>`, which holds the
-  // values, but is not as precise as `list<number>`. A pass that starts
-  // below the result (`list<never>`) now proposes `list<number>`, which the
-  // bodies verify.
+  // The call of `F` in the body of `G` passes untyped parameters, so the
+  // result of `G` is `any`. The result of `F` depends on the order of
+  // assignment.
   test.each([
-    ['F then G, each boxed before it is assigned', 'FG', false, 'list<number>'],
+    ['F then G, each boxed before it is assigned', 'FG', false, 'collection<any>'],
     ['G then F, each boxed before it is assigned', 'GF', false, 'list<number>'],
-    ['F then G, both boxed first', 'FG', true, 'list<number>'],
-    ['G then F, both boxed first', 'GF', true, 'list<number>'],
+    ['F then G, both boxed first', 'FG', true, 'collection<any>'],
+    ['G then F, both boxed first', 'GF', true, 'collection<any>'],
   ])('%s', (_label, order, boxFirst, result) => {
     const ce = new ComputeEngine();
     const literals: Record<string, Expression> = {};
@@ -73,11 +69,11 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
       `(n: unknown, K: unknown) any -> ${result}`
     );
     expect(ce.box('G').type.toString()).toBe(
-      `(n: unknown, K: unknown) any -> ${result}`
+      '(n: unknown, K: unknown) any -> any'
     );
     const call = ce.box(['G', 0, 4]);
     expect(call.evaluate().toString()).toBe('[0,1,2,3]');
-    expect(checkedType(ce, call)).toBe(result);
+    expect(checkedType(ce, call)).toBe('collection<any>');
   });
 
   test('the result does not hide the elements a caller joins (G then F)', () => {
@@ -119,9 +115,10 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
       for (const name of order) ce.assign(name, literals[name as 'F' | 'G']);
       // Both orders give the same type. The recursive operand of `Join` is
       // typed `any`, which can hold an absent element, so the joined set
-      // states its elements: `set<any>` (`joinResultTypeD`).
+      // states its elements: `set<any>` (`joinResultTypeD`). The result of
+      // `G`, which calls `F` with untyped parameters, is `any`.
       expect(ce.box('G').type.toString()).toBe(
-        '(n: unknown, K: unknown) any -> set<any>'
+        '(n: unknown, K: unknown) any -> any'
       );
       expect(ce.box(['G', 0, 4]).evaluate().toString()).toBe('Set(0, 1, 2, 3)');
     }
@@ -131,13 +128,12 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
     const ce = new ComputeEngine();
     const g = ce.box(['Function', ['f', 'n', 'K'], 'n', 'K']);
     ce.assign('f', ce.box(['Function', ['Add', 'n', 'K'], 'n', 'K']));
-    // Before the change, the call `f(n, K)` in the body of `g` read the
-    // empty definition made for `f` when `g` was boxed, and was `unknown`.
-    expect(g.type.toString()).toBe('(n: unknown, K: unknown) -> number');
+    // The call `f(n, K)` passes untyped parameters at untyped parameters,
+    // so the result of `g` is `any`; a call with numbers is typed from the
+    // body.
+    expect(g.type.toString()).toBe('(n: unknown, K: unknown) -> any');
     ce.assign('g', g);
-    expect(ce.box('g').type.toString()).toBe(
-      '(n: unknown, K: unknown) -> number'
-    );
+    expect(ce.box('g').type.toString()).toBe('(n: unknown, K: unknown) -> any');
     expect(checkedType(ce, ce.box(['g', 1, 2]))).toBe('number');
   });
 });
@@ -145,7 +141,8 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
 describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
   function engine(): ComputeEngine {
     const ce = new ComputeEngine();
-    ce.declare('k', '((integer) -> T) -> T where T');
+    // The parameter maps over a row of functions.
+    ce.declare('k', '(broadcastable<(integer) -> T>) -> T where T');
     ce.assign('k', ce.box(['Function', ['Apply', 'f', 1], 'f']));
     return ce;
   }
@@ -165,7 +162,7 @@ describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
     [
       'a ragged list',
       ['List', ['List', inc], ['List', inc, twice]],
-      'list<list<number>>',
+      'list<unknown>',
       '[[2],[2,2]]',
     ],
     [
@@ -187,8 +184,7 @@ describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
     ce.assign('fs', ce.box(['List', ['List', inc]] as any));
     const call = ce.box(['k', 'fs']);
     expect(call.evaluate().toString()).toBe('[[2]]');
-    // It was `matrix<unknown^(1x1)>`.
-    expect(checkedType(ce, call)).toBe('matrix<1x1>');
+    expect(checkedType(ce, call)).toBe('matrix<unknown^(1x1)>');
   });
 });
 
@@ -199,7 +195,7 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       '2x',
       ['Multiply', 2, 'x'],
       ['Tuple', 1, 2],
-      'tuple<number, number>',
+      'tuple<integer, integer>',
       '(2, 4)',
     ],
     [
@@ -220,7 +216,7 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       'x/2 + x',
       ['Add', ['Divide', 'x', 2], 'x'],
       ['Tuple', 1, 2, 4],
-      'tuple<number, number, number>',
+      'tuple<rational, rational, rational>',
       '(3/2, 3, 6)',
     ],
     [
@@ -238,34 +234,34 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       '(~oo, ~oo)',
     ],
     // Another body: the value is a scalar, an error or a tuple of tuples.
-    ['|x|', ['Abs', 'x'], ['Tuple', 3, 4], 'any', '5'],
+    ['|x|', ['Abs', 'x'], ['Tuple', 3, 4], 'number', '5'],
     [
       'x + 1',
       ['Add', 'x', 1],
       ['Tuple', 1, 2],
-      'any',
+      'error',
       'Error(ErrorCode("incompatible-type", "tuple", "number"))',
     ],
     [
       'x^(-1)',
       ['Power', 'x', -1],
       ['Tuple', 1, 2],
-      'any',
+      'error',
       'Error(ErrorCode("no-division-by-point"))',
     ],
     [
       'x·|x|',
       ['Multiply', 'x', ['Abs', 'x']],
       ['Tuple', 3, 4],
-      'any',
+      'tuple<number, number>',
       '(15, 20)',
     ],
-    // A tuple with a tuple component: it was typed `number`.
+    // A tuple with a tuple component.
     [
       '2x of a nested tuple',
       ['Multiply', 2, 'x'],
       ['Tuple', ['Tuple', 1, 2], 3],
-      'any',
+      'tuple<tuple<integer, integer>, integer>',
       '((2, 4), 6)',
     ],
   ];
@@ -285,7 +281,7 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
     );
     const call = ce.box(['h', ['Tuple', 1, 2], 3] as any);
     expect(call.evaluate().toString()).toBe('(3, 6)');
-    expect(checkedType(ce, call)).toBe('tuple<number, number>');
+    expect(checkedType(ce, call)).toBe('tuple<integer, integer>');
   });
 
   test('Apply of a literal written in place', () => {
@@ -296,7 +292,7 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       ['Tuple', 1, 2],
     ] as any);
     expect(call.evaluate().toString()).toBe('(2, 4)');
-    expect(checkedType(ce, call)).toBe('tuple<number, number>');
+    expect(checkedType(ce, call)).toBe('tuple<integer, integer>');
   });
 
   test.each([

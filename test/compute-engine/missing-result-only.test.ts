@@ -920,13 +920,13 @@ describe('A PARTIAL APPLICATION OVER MISSING', () => {
   });
 });
 
-// A call that maps a function with a point parameter over a list of points:
-// a `NaN` point of the list reaches the body, and a default fills only an
-// argument that the call leaves out (item 3.4.5 of the CE language release,
+// A call that maps a function with a broadcastable point parameter over a
+// list of points: a `NaN` point of the list reaches the body, and a default
+// fills only an argument that the call leaves out (item 3.4.5 of the CE language release,
 // user decision 2026-11-02).
 describe('A CALL THAT MAPS OVER POINTS WITH A NAN POINT', () => {
   const f = new ComputeEngine();
-  const P = ['Typed', 'p', "'tuple<number, number>'"];
+  const P = ['Typed', 'p', "'broadcastable<tuple<number, number>>'"];
   f.declare('g', { value: ['Function', ['PointX', 'p'], P] } as any);
   f.declare('g2', {
     value: [

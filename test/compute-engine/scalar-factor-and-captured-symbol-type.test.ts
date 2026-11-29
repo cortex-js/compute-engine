@@ -157,17 +157,17 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
     const call = ce.box(['g', 'y']);
     expect(call.type.toString()).toBe('number');
     ce.assign('y', ce.box(['List', 1, 2, 3]));
-    expect(call.type.toString()).toBe('vector<3>');
+    expect(call.type.toString()).toBe('vector<integer^3>');
     expect(expectValueWithinType(call).toString()).toBe('[2,4,6]');
   });
 
-  test('a parameter of the enclosing literal keeps the scalar signature', () => {
+  test('a parameter of the enclosing literal passed to a user function', () => {
     // A call of the enclosing literal types its body again, with the
     // parameter typed by the argument of the call.
     const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 2, 's'], 's']));
     ce.assign('f', ce.box(['Function', ['g', 't'], 't']));
-    expect(ce.symbol('f').type.toString()).toBe('(t: unknown) -> number');
+    expect(ce.symbol('f').type.toString()).toBe('(t: unknown) -> any');
     const call = ce.box(['f', ['List', 1, 2]]);
     expect(expectValueWithinType(call).toString()).toBe('[2,4]');
   });

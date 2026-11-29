@@ -139,13 +139,14 @@ describe('a POINT bound to an untyped parameter specializes a shared helper', ()
     // `P·P` is `no-product-between-points` and `2P + 1` is
     // `incompatible-type` on the interpreter; the by-reference emission used
     // to answer `[9, 16]` and `[7, 9]` for them.
+    // The call is typed `error` at boxing, so the compilation declines.
     for (const body of [
       ['Multiply', 'P', 'P'],
       ['Add', ['Multiply', 2, 'P'], 1],
     ]) {
       const ce = chainEngine(body);
       expect(() => strict(ce, ['p', ['Tuple', 'a', 'b']])).toThrow(
-        /of a tuple: its value on a tuple is not its value on a list/
+        /of the static type error/
       );
       // The fallback route reports the decline and answers through the
       // interpreter, which has no number for an error expression.
@@ -154,7 +155,7 @@ describe('a POINT bound to an untyped parameter specializes a shared helper', ()
       } as any);
       expect(fallback.success).toBe(false);
       expect(fallback.error).toMatch(
-        /of a tuple: its value on a tuple is not its value on a list/
+        /of the static type error/
       );
       expect(fallback.run({ a: 3, b: 4 })).toBeNaN();
     }

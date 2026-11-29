@@ -1322,8 +1322,8 @@ describe('IR slice: decisions by binding', () => {
         if (!(d instanceof Decline)) throw d;
         v = 'declined';
       }
-      // The user At of a list maps over it, as the interpreter does.
-      const value = head === 'At' ? [99, 99, 99] : 99;
+      // The user At binds the list whole, as the interpreter does.
+      const value = 99;
       expect([
         head,
         JSON.stringify(v) === JSON.stringify(value) || v === 'declined',

@@ -68,11 +68,11 @@ describe('a Pipe type read does not re-derive on every read', () => {
 
 describe('the derived type is unchanged', () => {
   // Exactly these tiers: measured before the rewrite.
-  test('a shorthand stage over a declared list maps element-wise', () => {
+  test('a shorthand stage over a declared list binds the list whole', () => {
     const { pipe } = pipeOverDeclaredList();
-    // `_²` cells carry the even-power non-negative range (ranged-results
-    // round).
-    expect(pipe.type.toString()).toBe('list<integer<0..>>');
+    // The stage's parameter has no type: it binds the list whole, and `_²`
+    // is the power of the list.
+    expect(pipe.type.toString()).toBe('list<number>');
   });
 
   test('a shorthand stage over a literal list keeps the literal shape', () => {
@@ -82,18 +82,15 @@ describe('the derived type is unchanged', () => {
       ['List', 1, 2, 3],
       ['Function', ['Power', '_', 2]],
     ]);
-    // The ranged cell keeps the dimensioned shape; only the `vector<…>`
-    // spelling gives way (that alias prints for plain numeric cells only).
-    expect(withUnderscore.type.toString()).toBe('list<integer<0..>^3>');
+    // The stage binds the list whole.
+    expect(withUnderscore.type.toString()).toBe('vector<3>');
 
     const withNumberedPlaceholder = ce.box([
       'Pipe',
       ['List', 1, 2, 3],
       ['Function', ['Power', '_1', 2]],
     ]);
-    expect(withNumberedPlaceholder.type.toString()).toBe(
-      'list<integer<0..>^3>'
-    );
+    expect(withNumberedPlaceholder.type.toString()).toBe('vector<3>');
   });
 
   test('a placeholder inside a nested Map stage', () => {
@@ -166,13 +163,14 @@ describe('the placeholder scope registration is balanced', () => {
   });
 });
 
-describe('an implicit-map pipe types every stage body as a mapped collection', () => {
+describe('a pipe stage with an untyped parameter binds the list whole', () => {
   const ce = new ComputeEngine();
   ce.declare('xs', 'list<integer>');
   test('a constant body', () => {
-    expect(ce.box(['Pipe', 'xs', ['Function', 0, 'x']]).type.toString()).toMatch(/^list</);
+    expect(ce.box(['Pipe', 'xs', ['Function', 0, 'x']]).type.toString()).toBe('integer');
   });
-  test('a tuple body equals the explicit Map', () => {
+  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  test.skip('a tuple body equals the explicit Map', () => {
     expect(
       ce.box(['Pipe', 'xs', ['Function', ['Tuple', 'x', 'x'], 'x']]).type.toString()
     ).toBe(

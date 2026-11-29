@@ -550,7 +550,7 @@ function opaque() -> Pixel { (1, 2, 3, 4) }
     [
       'a tuple for a parameter declared Pixel (an error in the interpreter)',
       ['invert', ['Tuple', 1, 2, 3, 4]],
-      'Field(p, "r"): Field of a value that is not a record',
+      'a sub-expression of the static type error (an error of the canonical form)',
     ],
     [
       'a tuple returned where Pixel is declared (an error in the interpreter)',

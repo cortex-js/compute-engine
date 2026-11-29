@@ -95,12 +95,13 @@ describe('CE-361: the sum of elements that may be lists', () => {
     ).toEqual({ type: 'any', values: [['[2,4]', true]] });
   });
 
-  test('Sum(g(x)): the operand is a broadcastable<list<unknown>>', () => {
+  test('Sum(g(x)): the operand is typed any', () => {
+    // `x: any` at the untyped parameter of `g`: the call is typed `any`.
     const ce = engineWithG('(unknown) -> list<unknown>');
     expect(
       typeAndValues(ce, ['Sum', ['g', 'x']], 'x', [3, ['List', 1, 2]])
     ).toEqual({
-      type: 'broadcastable<number>',
+      type: 'any',
       values: [
         ['9', true],
         ['[3,6]', true],
@@ -163,10 +164,8 @@ describe('CE-361: the sum of elements that may be lists', () => {
   });
 
   test('Sum(h(x)) and Sum(h(x)[k], k): h is not declared', () => {
-    // The signature inferred from the body, `(unknown) -> vector<2>`, makes
-    // `h(x)` a `vector<2>` or a list of any depth (ROADMAP CE-371, user
-    // decision 2026-10-25: `R | list<R | list<any>>`), so the sum is a
-    // number or a list.
+    // `x: any` at the untyped parameter of `h`: the call is typed `any`,
+    // and so is the sum.
     const engineWithH = (): ComputeEngine => {
       const ce = new ComputeEngine();
       ce.assign(
@@ -182,7 +181,7 @@ describe('CE-361: the sum of elements that may be lists', () => {
         ['List', 1, 2],
       ])
     ).toEqual({
-      type: 'list<any> | number',
+      type: 'any',
       values: [
         ['9', true],
         ['[3,6]', true],
@@ -196,7 +195,7 @@ describe('CE-361: the sum of elements that may be lists', () => {
         [3, ['List', 1, 2]]
       )
     ).toEqual({
-      type: 'list<any> | number',
+      type: 'any',
       values: [
         ['9', true],
         ['[3,6]', true],

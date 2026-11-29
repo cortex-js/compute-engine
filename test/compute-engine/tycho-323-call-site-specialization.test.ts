@@ -95,15 +95,13 @@ describe('TYCHO ITEM 323: CALL-SITE SPECIALIZATION OF A WHOLE-LIST FUNCTION', ()
     });
   }
 
-  test('a scalar-parameter function still maps over a list argument', () => {
-    // The whole-binding typing applies only to a function with a
-    // collection parameter. A function whose parameters are all scalar is
-    // mapped over the list, and keeps the broadcast type it had before.
+  test('a function with an untyped parameter binds a list argument whole', () => {
+    // The call is typed from the body at the call site: `2L + 1`.
     const ce = new ComputeEngine();
     ce.declare('L', 'list<real>');
     ce.declare('g', 'function');
     ce.assign('g', ce.parse('x \\mapsto 2x + 1'));
-    expect(ce.parse('g(L)').type.toString()).toBe('list<number>');
+    expect(ce.parse('g(L)').type.toString()).toBe('list<real>');
   });
 });
 
