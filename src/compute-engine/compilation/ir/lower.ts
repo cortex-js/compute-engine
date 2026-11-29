@@ -72,6 +72,14 @@ import {
   resolvedValueDefinition,
 } from '../../boxed-expression/type-guards.js';
 import {
+  activationValuesOf,
+  callFrameBodyOf,
+  functionValueTemplateOf,
+  scopeActivationTemplate,
+} from '../../boxed-expression/ambient-chain.js';
+import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.js';
+import { readsActivationHalf } from '../../boxed-expression/binders.js';
+import {
   isLibraryLowering,
   isShadowedSymbol,
   shadowsLibraryName,
@@ -195,7 +203,11 @@ import {
 } from '../interval-quadrature.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
 import { logSpaceProduct } from '../../symbolic/log-space-product.js';
-import { hasTypedCompileInput, withVarsValuesHidden } from '../vars-inputs.js';
+import {
+  hasTypedCompileInput,
+  isSymbolicCompileInput,
+  withVarsValuesHidden,
+} from '../vars-inputs.js';
 import { prefersJetDerivative } from '../jet-derivative.js';
 import {
   COLOR_INPUT,
@@ -4694,6 +4706,60 @@ function lowerOnce(
       : undefined;
   };
 
+  /** Whether `e`, read at the entry, is an occurrence of a variable that
+   *  the root function value reads in the activation that it keeps
+   *  (`captureNestedLocals()` of `function-utils.ts`): a local of the block
+   *  that made the value, or the variable of a binder around it. The
+   *  engine has no binding of such a variable outside a run of its block,
+   *  and a binding of the engine of the same name is another variable. */
+  const readsKeptActivation = (e: Expression & { symbol: string }): boolean => {
+    if (cx.inFunction !== undefined || !isFunction(root, 'Function'))
+      return false;
+    const body = root.ops[0].localScope;
+    if (body === undefined || functionValueTemplateOf(body) === undefined)
+      return false;
+    const def = e.valueDefinition;
+    return (
+      def !== undefined &&
+      readsActivationHalf(def) &&
+      held(e.symbol)?.definition !== def
+    );
+  };
+
+  /** The value of the local of a block that `e` reads at the entry, when
+   *  the root is a function value (`readsKeptActivation()`): the value that
+   *  the activation which the function value keeps holds for the local, as
+   *  a call of the interpreter reads it. Only for a
+   *  local that the text of its block writes once, by its declaration
+   *  (`blockLocalWrittenOnce()`): no later statement of the block and no
+   *  other function value made in it can change the value that the code
+   *  holds. `undefined` for any other name, for a name of the options
+   *  `inputs` or `symbolic`, for a local with no value yet, and for a
+   *  mutable array, whose cells change. */
+  const capturedLocal = (
+    e: Expression & { symbol: string }
+  ): Expression | undefined => {
+    // A name that the host gave as an input is read from the inputs.
+    if (isSymbolicCompileInput(e.symbol)) return undefined;
+    const def = e.valueDefinition;
+    if (def === undefined || def._blockLocal !== true || def._programVariable)
+      return undefined;
+    const body = isFunction(root) ? root.ops[0].localScope : undefined;
+    for (let s = body?.parent; s; s = s.parent) {
+      const values = activationValuesOf(s);
+      if (values === undefined || !values.has(def)) continue;
+      const v = values.get(def) as Expression | undefined;
+      // The block of the activation, or of the frame of a call.
+      const block = scopeActivationTemplate(s) ?? callFrameBodyOf(s) ?? s;
+      return v !== undefined &&
+        !isMutableArray(v) &&
+        blockLocalWrittenOnce(e.symbol, block)
+        ? v
+        : undefined;
+    }
+    return undefined;
+  };
+
   // The names whose held value is being lowered (`expression()`).
   const expanding = new Set<string>();
 
@@ -4825,8 +4891,16 @@ function lowerOnce(
    *  optional alpha (`Hsv(270, 0.4, 0.95)`); any other value is its
    *  expression (`expression()`), but for a name of the library, which
    *  declines. The
-   *  name is a capture (`symbolDeps`) unless its binding is the library's. */
-  const captured = (e: Expression, name: string, v: Expression): V => {
+   *  name is a capture (`symbolDeps`) unless its binding is the library's.
+   *  With `local`, `v` is the value of a local of a block that a root
+   *  function value keeps (`capturedLocal()`): the engine has no binding of
+   *  the name, and the name is not a capture, since no host can watch it. */
+  const captured = (
+    e: Expression,
+    name: string,
+    v: Expression,
+    local = false
+  ): V => {
     const numbers = (x: Expression): boolean =>
       isNumber(x) ||
       (isFunction(x) &&
@@ -4840,7 +4914,7 @@ function lowerOnce(
         (v.nops === 3 || v.nops === 4) &&
         v.ops.every((x) => isNumber(x) && x.im === 0)
       : numbers(v);
-    const library = held(name)!.library;
+    const library = !local && held(name)!.library;
     if (!literal && library)
       decline(
         e,
@@ -4854,7 +4928,7 @@ function lowerOnce(
     const x = literal
       ? undefined
       : withPlacedEmptyLists(v, e.type.type, () => expression(e, name, v));
-    if (!library) b.captures.add(name);
+    if (!library && !local) b.captures.add(name);
     if (x !== undefined) return x;
     // The interval mode: a constant of the library whose value is not exact
     // (`EulerGamma`, `CatalanConstant`) holds the double nearest to a number
@@ -5020,9 +5094,15 @@ function lowerOnce(
     // (`compile()` chooses a scope where it is, `compilationScope()`);
     // another name with a value declines; an input is a parameter that
     // each call passes.
-    const v = own(e);
+    // A variable of the activation that a root function value keeps is
+    // not the name of the engine, also when a variable of the engine has
+    // its name (`let k = 6` around `do { let k = 2; (x) => x + k }`).
+    const kept = readsKeptActivation(e);
+    const v = kept ? undefined : own(e);
     if (isMutableArray(v)) return namedArray(e, name);
     if (v !== undefined) return captured(e, name, v);
+    const local = kept ? capturedLocal(e) : undefined;
+    if (local !== undefined) return captured(e, name, local, true);
     if (cx.inFunction === undefined) return input(e, name, e.type.type);
     if (
       held(name)?.value !== undefined ||

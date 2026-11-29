@@ -329,23 +329,36 @@ export function addSymbolDeps(p: Program, deps: Set<string> | undefined) {
 /** The inputs of the inputs object of the entry of `p` (the parameters
  *  after the positional ones, at the indices that `keep` keeps), added to
  *  `varsObjectRefs` also when the compilation declines here; then the
- *  symbol deps (`addSymbolDeps()`). */
+ *  symbol deps (`addSymbolDeps()`).
+ *
+ *  A root `Function` literal declines for a free name of its body: the
+ *  engine calls its code with its arguments only (`implicitCompile()`), and
+ *  has no object for the name. With `hostInputs`, a name that the host gave
+ *  as an input (a name of the options `inputs` or `symbolic`, which
+ *  `compile()` passes on as `symbolic`) does not decline: that host calls
+ *  `run()` with the inputs object after the arguments. */
 export function entryInputs(
   p: Program,
   options: IrOptions | undefined,
-  keep: (k: number) => boolean = () => true
+  keep: (k: number) => boolean = () => true,
+  hostInputs = false
 ): string[] {
   const entry = entryOf(p);
   const positional = entry.positional ?? 0;
   const inputs = entry.paramNames.filter((_, k) => k >= positional && keep(k));
   for (const name of inputs) options?.varsObjectRefs?.add(name);
-  // The engine calls a compiled `Function` literal with its arguments only
-  // (`implicitCompile()`): it has no object for the free names of the body.
-  if (entry.literal === true && inputs.length > 0)
-    throw decline(
-      `a Function literal that reads the free name \`${inputs[0]}\`: its code is called with its arguments only`,
-      { binding: inputs[0] }
-    );
+  if (entry.literal === true) {
+    const given =
+      hostInputs && Array.isArray(options?.symbolic)
+        ? (options.symbolic as readonly unknown[])
+        : [];
+    const free = inputs.find((name) => !given.includes(name));
+    if (free !== undefined)
+      throw decline(
+        `a Function literal that reads the free name \`${free}\`: its code is called with its arguments only${hostInputs ? '. Give the name in the option `inputs` to pass its value in an object after the arguments' : ''}`,
+        { binding: free }
+      );
+  }
   addSymbolDeps(p, options?.symbolDeps);
   return inputs;
 }
@@ -405,6 +418,9 @@ function assigningRun(
       const r = call([
         ...given,
         ...assigns.map((x) => readAssigned(ce, x)),
+        // The inputs object of the host, when it gives one after the
+        // arguments (`entryInputs()`).
+        ...args.slice(arity, arity + 1),
       ]) as unknown[];
       // A name that the code only reads is not written back.
       if (!stagedAssignments)
@@ -510,7 +526,8 @@ function compileIr(
     (k) =>
       !entry.lengthOf[k] &&
       (entry.partOf?.[k] ?? 0) === 0 &&
-      !arrayNames.has(entry.paramNames[k])
+      !arrayNames.has(entry.paramNames[k]),
+    true
   );
 
   // The entry plan of a loader of stored code (`checkEntry()` of
@@ -520,8 +537,8 @@ function compileIr(
   // throws, and the `number` cells of a list of integers are converted
   // (`bigints`, `bigintLists`); the code converts a scalar (`JS_BIGINT.read`).
   type Key = string | number;
-  const plan = {
-    kind: literal ? 'args' : 'vars',
+  const newPlan = (kind: 'args' | 'vars') => ({
+    kind,
     real: [] as Key[],
     complex: [] as Key[],
     lists: [] as Key[],
@@ -535,7 +552,12 @@ function compileIr(
     // (`arrayEntryCheck()`). The stored plan of code that uses an array
     // (`arrays: true` below) is not loaded.
     kinds: new Map<Key, { label: string; check: (x: unknown) => boolean }>(),
-  };
+  });
+  const plan = newPlan(literal ? 'args' : 'vars');
+  // The plan of the inputs that are read by name: of a function literal,
+  // those of the inputs object that the host gives after the arguments
+  // (`entryInputs()`), checked as the inputs of an expression are.
+  const byName = literal ? newPlan('vars') : plan;
   const bigint = mode === 'bigint';
   const checks = options?.entryChecks !== false;
   // The list inputs that a batch shares between its cells, also with the
@@ -551,7 +573,12 @@ function compileIr(
   entry.paramNames.forEach((name, k) => {
     const t = p.types[entry.body.params[k]];
     const i = argumentIndex(entry, k);
-    const key = literal ? i : name;
+    // An argument of a function literal is checked by its index, any other
+    // input by its name.
+    const argument = literal && k < (entry.positional ?? 0);
+    const to = argument ? plan : byName;
+    const key = argument ? i : name;
+    const label = argument ? `argument ${i + 1}` : `"${name}"`;
     if (entry.lengthOf[k]) return;
     // A colour input is checked by its read (`color.in`), and is not a
     // number of a batch either.
@@ -566,8 +593,7 @@ function compileIr(
         ((!literal || i >= positional) && arrayNames.has(name))
       )
         return;
-      const label = literal ? `argument ${i + 1}` : `"${name}"`;
-      plan.kinds.set(key, {
+      to.kinds.set(key, {
         label,
         check: arrayEntryCheck(expr.engine, t.array!, label),
       });
@@ -581,8 +607,8 @@ function compileIr(
       if (part > 0) return;
       shared.push(key);
       if (!checks) return;
-      plan.lists.push(key);
-      plan.strings.set(key, `"${name}"`);
+      to.lists.push(key);
+      to.strings.set(key, `"${name}"`);
       return;
     }
     // A list of rows whose lengths can differ is a list input too.
@@ -590,31 +616,38 @@ function compileIr(
       shared.push(key);
       if (t.lane === 'string') strings = true;
       if (!checks) return;
-      plan.lists.push(key);
-      plan.strings.set(key, literal ? `argument ${i + 1}` : `"${name}"`);
-      if (bigint && t.lane === 'integer') plan.bigintLists.push(key);
-    } else if (t.lane === 'complex') plan.complex.push(key);
+      to.lists.push(key);
+      to.strings.set(key, label);
+      if (bigint && t.lane === 'integer') to.bigintLists.push(key);
+    } else if (t.lane === 'complex') to.complex.push(key);
     // A string is checked by its read (`text.in`).
     else if (t.lane === 'string') strings = true;
     else if (bigint && t.lane === 'integer') {
-      if (checks) plan.bigints.push(key);
+      if (checks) to.bigints.push(key);
     } else if (checks) {
-      plan.real.push(key);
-      if (t.lane === 'boolean' && !literal) plan.booleans.push(key);
+      to.real.push(key);
+      if (t.lane === 'boolean' && !literal) to.booleans.push(key);
     }
   });
-  const entryPlan = plan as EntryPlan;
+  const checked = (x: typeof plan): boolean =>
+    x.real.length +
+      x.complex.length +
+      x.lists.length +
+      x.bigints.length +
+      x.kinds.size >
+    0;
+  // The inputs object of a function literal is the argument after the
+  // positional ones (`EntryPlan`, `inputs`).
+  const entryPlan = (
+    literal && checked(byName)
+      ? { ...plan, inputs: { at: positional, plan: byName } }
+      : plan
+  ) as EntryPlan;
   const batchPlan = { ...plan, lists: shared } as EntryPlan;
   // The construction of `load()`: the entry plan, then the result
   // convention of every stored kernel (`normalizeRunResult()`). A call
   // with no input to check skips the check.
-  const unchecked =
-    plan.real.length +
-      plan.complex.length +
-      plan.lists.length +
-      plan.bigints.length +
-      plan.kinds.size ===
-    0;
+  const unchecked = !checked(plan) && !checked(byName);
   const raw = slice.run as (...args: unknown[]) => unknown;
   // The arrays of the program (`ArrayUse`): the array that each name holds
   // now, read from its definition at each call and checked as an input of
@@ -638,15 +671,14 @@ function compileIr(
               x.check(v);
               given[x.name] = v;
             }
-            if (literal) {
-              return raw(...args.slice(0, positional), given);
-            }
-            const vars = args[0];
-            return raw(
+            // The inputs object of the host: the one argument of an
+            // expression, the argument after those of a function literal.
+            const vars = args[literal ? positional : 0];
+            const all =
               typeof vars === 'object' && vars !== null
                 ? { ...vars, ...given }
-                : given
-            );
+                : given;
+            return literal ? raw(...args.slice(0, positional), all) : raw(all);
           } finally {
             note?.();
           }

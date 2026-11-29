@@ -88,6 +88,11 @@ export type CompileExpressionOptions<T extends string = string> = {
    * When that body was written with a declaration of the name, it keeps the
    * type of that declaration.
    *
+   * On the `javascript` target, a function (`calling: 'lambda'`) takes the
+   * values of its inputs in an object after its arguments:
+   * `compile(f, { inputs: { k: 'real' } }).run(1, { k: 10 })`. Without the
+   * option, a function that reads a name with no value declines.
+   *
    * The rules of a declared input apply to the given type
    * (`docs/COMPILATION-MODEL.md`). A type string that is not a type throws.
    */

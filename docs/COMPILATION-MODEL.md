@@ -3051,6 +3051,51 @@ interpreter. Without the signature the parameter `t` has the type
 not a scalar"). A recursion into a tree whose depth is not stated (a list of
 lists of lists...) has no settled shape and declines in either form.
 
+A function value that a host compiles as the root (CE-1954) is called with
+its arguments, `run(a0, a1, …)` (`calling: 'lambda'`). The names that its
+body reads from outside itself are of three kinds:
+
+- A name of the engine with a value is that value in the code, as in an
+  expression, and the name is in `symbolDeps`: with `k = 6`, `(x) => x + k`
+  compiles to `6 + a0`.
+- A local of the block that made the function value is the value that the
+  run of the block gave it, when the text of the block writes the local only
+  by its declaration. After `let f = do { let k = 2 * t; (x) => x + k }` with
+  `t = 3`, `compile(f)` gives `6 + a0`. The same holds for a local of the
+  body of a function that returns the value
+  (`function mk(a) { let k = 2 * a; (x) => x + k }`: `mk(3)` and `mk(10)`
+  compile with 6 and 20). The name is not in `symbolDeps`. A local that the
+  block writes again declines, whatever the order of the statements: an
+  `Assign` or an `AddTo` of the name after the function is made
+  (`do { let k = 2; let g = (x) => x + k; k = 5; g }`), or in another
+  function value of the block (`let inc = () => do { k = k + 1 }`), which can
+  run after the compilation; the interpreter's function reads the last value.
+  The variable of a loop declines too
+  (`for d in [3, 6] { if d == 3 { f = (x) => x + d } }`), and so does a local
+  that holds a mutable array. The check reads the names in the text of the
+  block, so a local of an inner block with the same name counts as a write.
+  A variable of the engine with the name of the local is another variable:
+  with `let k = 6` around `do { let k = 2; (x) => x + k }`, the code holds 2,
+  and a user function of the body that reads the outer `k` holds 6.
+- A name that the host gives in `inputs` (or in `symbolic`) is an input, on
+  JavaScript: the host passes an object of the inputs after the arguments,
+  `compile(f, { inputs: { k: 'real' } }).run(1, { k: 10 })`, also for a name
+  that a user function of the body reads and for a captured local. The
+  object is checked as the inputs object of an expression is (a complex
+  number for a `real` input throws a `TypeError` that names the input), and
+  code that is stored and loaded takes the same arguments. A call that
+  leaves the object out reads no value for the input, and the result is
+  unspecified. The interpreter fallback of a function that declines takes
+  the same arguments, and gives a captured local that is an input its value
+  for every function of the block that reads it, for the time of the run.
+  For a function with a rest parameter, the fallback reads the last argument
+  as the inputs object when it is an object that is not a list, a complex
+  number or a color. On interval-js a function that reads an input declines.
+
+Any other name that the body reads (a name with no value that is not in
+`inputs`) declines, with the name in `diagnostic.binding`: the engine itself
+calls a compiled function with its arguments only.
+
 The interpreter keeps first-class functions: lambdas, closures, currying,
 partial application and function values.
 

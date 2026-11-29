@@ -848,6 +848,10 @@ export type StoredEntryPlan = {
    * a default value (`args` plans only). A call that leaves out one of them
    * does not check it: the compiled code fills the default value. */
   bigintDefaults?: number[];
+  /** The inputs that a function literal reads by name (`args` plans only):
+   * the argument at the index `at`, after the positional ones, is the inputs
+   * object, and `plan` is its `vars` plan. */
+  inputs?: { at: number; plan: StoredEntryPlan };
 };
 
 /**
@@ -1498,7 +1502,10 @@ export type CompilationResult<
   /**
    * How `run` should be called (present only for executable targets).
    * - `'expression'` — call with a vars object: `run({ x: 0.5 })`
-   * - `'lambda'` — call with positional args: `run(0.5, 1.0)`
+   * - `'lambda'` — call with positional args: `run(0.5, 1.0)`. On the
+   *   `javascript` target, a function compiled with names in the `inputs`
+   *   option takes their values in an object after the arguments:
+   *   `run(0.5, 1.0, { k: 2 })`.
    */
   calling?: 'expression' | 'lambda';
 

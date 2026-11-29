@@ -113,6 +113,20 @@
 
 ### Improvements
 
+- **A function compiled to JavaScript takes inputs, and holds the value of
+  a variable of the block that made it.** `compile()` of a function with a
+  name in the `inputs` option declined (`success: false`); it now compiles,
+  and `run()` takes the values of the inputs in an object after the
+  arguments: with `f` the function `x ↦ x + k`,
+  `compile(f, { inputs: { k: 'real' } }).run(1, { k: 10 })` is `11`. A
+  function that was made in a block and that reads a variable of the block
+  also declined when it was compiled after the block. It now compiles, with
+  the value of the variable in the code, when the block assigns the variable
+  only where it declares it: in Epsil, after `let t = 3` and
+  `let f = do { let k = 2 * t; (x) => x + k }`, `compile(f).run(1)` is `7`
+  from compiled code. A variable that the block assigns again and the
+  variable of a loop still decline; give them in `inputs`.
+
 - **Compiled color code allocates nothing inside a function and is
   faster.** The conversions among sRGB, OKLab and OKLCh, `ColorMix` and
   `ColorDelta` compile to arithmetic on the channels, with no object for a
@@ -206,6 +220,14 @@
 
 ### Bug Fixes
 
+- **A compiled function that reads a variable of the block that made it no
+  longer takes the value of another variable of the same name.** In Epsil,
+  after `let k = 6` and `let f = do { let k = 2; (x) => x + k }`,
+  `compile(f).run(1)` was `7`, from compiled code that held the outer `k`;
+  it is now `3`, as `f(1)` is. When the block assigns its `k` again, or `k`
+  is the variable of a loop, the function now declines and `run()` gives the
+  interpreter's value, where it gave a value computed with the outer
+  variable.
 - **A non-integer degree leaves `ChebyshevT`, `ChebyshevU`, `LegendreP`,
   `HermiteH` and `LaguerreL` unevaluated,** as documented (CE-1592, #668,
   contributed by [enumeratio](https://github.com/enumeratio)).

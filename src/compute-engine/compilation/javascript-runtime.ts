@@ -2444,6 +2444,10 @@ export type EntryPlan =
        * after the check. The default value is a `bigint`, so both give the
        * same result. */
       bigintDefaults?: number[];
+      /** The inputs that a function literal reads by name: the argument at
+       * the index `at`, after the positional ones, is the inputs object,
+       * checked with `plan` as the inputs object of an expression is. */
+      inputs?: { at: number; plan: Extract<EntryPlan, { kind: 'vars' }> };
     };
 
 /**
@@ -2684,6 +2688,17 @@ export function checkEntry(
     else if (isNumericTypedArray(x))
       refuseTypedArrayEntry(plan.strings.get(i) ?? `argument ${i + 1}`);
   }
+  // The inputs object after the arguments, checked as that of an
+  // expression: a converted copy replaces it in a copy of the arguments.
+  if (plan.inputs !== undefined) {
+    const { at, plan: byName } = plan.inputs;
+    const vars = (lifted ?? argumentsList)[at];
+    const [checked] = checkEntry(byName, [vars]);
+    if (checked !== vars) {
+      lifted ??= [...argumentsList];
+      lifted[at] = checked;
+    }
+  }
   return lifted ?? argumentsList;
 }
 
@@ -2717,6 +2732,14 @@ export function storeEntryPlan(plan: EntryPlan): StoredEntryPlan {
     plan.bigintDefaults !== undefined &&
     plan.bigintDefaults.length > 0
       ? { bigintDefaults: [...plan.bigintDefaults] }
+      : {}),
+    ...(plan.kind === 'args' && plan.inputs !== undefined
+      ? {
+          inputs: {
+            at: plan.inputs.at,
+            plan: storeEntryPlan(plan.inputs.plan),
+          },
+        }
       : {}),
   };
 }
@@ -2753,6 +2776,15 @@ function restoreEntryPlan(stored: StoredEntryPlan): EntryPlan {
       : {}),
     ...(stored.bigintDefaults !== undefined
       ? { bigintDefaults: [...stored.bigintDefaults] }
+      : {}),
+    // The nested plan refuses a value kind as the plan itself does.
+    ...(stored.inputs !== undefined
+      ? {
+          inputs: {
+            at: stored.inputs.at,
+            plan: restoreEntryPlan(stored.inputs.plan),
+          },
+        }
       : {}),
   } as EntryPlan;
 }
