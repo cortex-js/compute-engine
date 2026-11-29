@@ -3449,8 +3449,12 @@ export class BoxedFunction
       // has index 2 — that becomes Sqrt — so the Sqrt-style imaginary
       // extraction is not needed here.) This must run before the exactness
       // check below: NumericValue.root returns NaN here, and NaN reports as
-      // exact.
-      if (exp % 2 === 0 && coef.sgn() === -1)
+      // exact. An odd root keeps the sign only for a real rest: for a rest
+      // declared `complex`, `∛(−z)` is not `−∛z`.
+      if (
+        coef.sgn() === -1 &&
+        (exp % 2 === 0 || !isEligibleRealRewrite(rest))
+      )
         return [ce._numericValue(1), this];
 
       // With no coefficient to extract, return this node (see `Sqrt` above).
@@ -4566,18 +4570,24 @@ export class BoxedFunction
     if (e === 2) return this.engine.function('Sqrt', [this]);
 
     // The rewrites below keep the value of the root only for some operands.
-    // An odd integer index is the real root (`Root(-8, 3)` is -2), which is
-    // multiplicative. An even or non-integer index is the principal complex
-    // value: `(1/x)^(1/4)` is not `1/x^(1/4)` and `(x·y)^(1/4)` is not
-    // `x^(1/4)·y^(1/4)` when `x` and `y` are negative.
+    // An odd integer index of a real radicand is the real root (`Root(-8, 3)`
+    // is -2), which is multiplicative. Any other root is the principal
+    // complex value: `(1/x)^(1/4)` is not `1/x^(1/4)` and `(x·y)^(1/4)` is
+    // not `x^(1/4)·y^(1/4)` when `x` and `y` are negative, and for a complex
+    // `z`, `(z·w)^(1/3)` is not `z^(1/3)·w^(1/3)` and `(z³)^(1/3)` is not `z`.
+    // An operand declared `complex` or `imaginary` is not read as real; an
+    // unconstrained one is a generic real (`isEligibleRealRewrite()`,
+    // `docs/SIMPLIFY.md`).
     const isOdd = (n: number) => Number.isInteger(n) && n % 2 !== 0;
-    const indexIsOdd = e !== undefined && isOdd(e);
+    const isReal = (x: Expression) => isEligibleRealRewrite(x);
+    const indexIsOdd =
+      e !== undefined && isOdd(e) && this.ops.every((x) => isReal(x));
 
-    // root(a^n, c) -> a^(n/c) when the base is non-negative, or when `n` is
-    // an odd integer and `c` is odd or `(n - 1)/c` is an even integer: for
-    // x < 0, `(x^n)^s` is `x^(n·s)·e^(iπ·s·(1 - n))` (the rule of the
-    // power-of-power fold in `Product.mul()`). `(x³)^(1/4)` is not `x^(3/4)`,
-    // and `(x²)^(1/4)` is `|x|^(1/2)`, not `x^(1/2)`.
+    // root(a^n, c) -> a^(n/c) when the base is non-negative, or when the base
+    // is real, `n` is an odd integer and `c` is odd or `(n - 1)/c` is an even
+    // integer: for x < 0, `(x^n)^s` is `x^(n·s)·e^(iπ·s·(1 - n))` (the rule
+    // of the power-of-power fold in `Product.mul()`). `(x³)^(1/4)` is not
+    // `x^(3/4)`, and `(x²)^(1/4)` is `|x|^(1/2)`, not `x^(1/2)`.
     if (this.operator === 'Power' && e !== undefined) {
       const [base, power] = this.ops;
       const n = asSmallInteger(power);
@@ -4585,6 +4595,7 @@ export class BoxedFunction
         base.isNonNegative === true ||
         (n !== null &&
           isOdd(n) &&
+          isReal(base) &&
           (indexIsOdd || (Number.isInteger(e) && (n - 1) % (2 * e) === 0)))
       )
         return base.pow(power.div(e));
@@ -4603,10 +4614,8 @@ export class BoxedFunction
     // An odd root of a negation is the negation of the root:
     // ∛(−x) = −∛x. An even root is not reduced: ∜(−x) is not ∜x (for
     // x = 16 the first is √2 + √2·i and the second is 2).
-    if (this.operator === 'Negate') {
-      if (e !== undefined && Number.isInteger(e) && e % 2 !== 0)
-        return this.op1.root(exp).neg();
-    }
+    if (this.operator === 'Negate' && indexIsOdd)
+      return this.op1.root(exp).neg();
 
     // root(sqrt(a), c) -> root(a, 2*c)
     if (this.operator === 'Sqrt') {

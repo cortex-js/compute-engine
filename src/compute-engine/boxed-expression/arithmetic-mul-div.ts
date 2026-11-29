@@ -1,3 +1,4 @@
+import { isEligibleRealRewrite } from '../function-properties/index.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -680,16 +681,18 @@ export class Product {
           // and NumericValue.pow would apply the real-root convention,
           // silently turning (−u)^(1/4) into −u^(1/4)
           const e = exp ? reducedRational(exp) : ([1, 1] as Rational);
-          const evenRootOfNegative =
+          // An odd root keeps the sign only when the rest is real: for a
+          // base declared `complex`, `(−z)^(1/3)` is not `−z^(1/3)`.
+          const keepNegativeUnderRoot =
             !isIntegerRational(e) &&
-            Number(e[1]) % 2 === 0 &&
-            coef.sgn() === -1;
+            coef.sgn() === -1 &&
+            (Number(e[1]) % 2 === 0 || !isEligibleRealRewrite(rest));
           const power =
             exp && !isOne(exp)
               ? coef.pow(this.engine._numericValue(exp), this.engine.precision)
               : coef;
           if (
-            !evenRootOfNegative &&
+            !keepNegativeUnderRoot &&
             coef.isExact &&
             !power.isExact &&
             !isIntegerRational(e)
@@ -702,7 +705,7 @@ export class Product {
               this.tallyNumericPower(this.engine.number(coef), e);
               term = rest;
             }
-          } else if (!evenRootOfNegative && this.foldIntoCoefficient(power))
+          } else if (!keepNegativeUnderRoot && this.foldIntoCoefficient(power))
             term = rest;
         }
       }
@@ -813,11 +816,14 @@ export class Product {
         //   `x^(n·s)·e^(iπ·s·(1 - n))`. So `(x⁵)^(1/2)` is `x^(5/2)`, but
         //   `(x³)^(1/2)` is not `x^(3/2)`: at x = -2, `(x³)^(1/2)` is 2.83i
         //   and `x^(3/2)` is -2.83i.
+        // Both hold for a real base only: for a base declared `complex`,
+        // `(z³)^(2/3)` is not `z²` (`isEligibleRealRewrite()`).
         const outer = reducedRational(exponent);
         const isOdd = (n: number | bigint) =>
           typeof n === 'bigint' ? n % 2n !== 0n : n % 2 !== 0;
         const oddInnerFoldIsSound = (): boolean => {
           if (!expIsInteger || !isOdd(r[0])) return false;
+          if (!isEligibleRealRewrite(term.op1)) return false;
           if (isOdd(outer[1])) return true;
           const n = BigInt(r[0]) * BigInt(r[1]); // r[1] is ±1
           const [p, q] = [BigInt(outer[0]), BigInt(outer[1])];

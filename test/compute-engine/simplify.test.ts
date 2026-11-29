@@ -1867,6 +1867,40 @@ describe('the reciprocal of a root keeps the value (CE-2006)', () => {
     ).toBe('["Divide",1,"x"]'));
 });
 
+// An odd root is the real root only for a real radicand. For a symbol declared
+// `complex` it is the principal value, so `∛(z³)` is not `z`, `∛(zw)` is not
+// `∛z·∛w` and `∛(−z)` is not `−∛z`. The values are compared at
+// z = w = −1 + i with the same expression boxed in the raw form.
+describe('an odd root of a complex value keeps the value (CE-2012)', () => {
+  const ce = new ComputeEngine();
+  ce.declare('z', 'complex');
+  ce.declare('w', 'complex');
+  const at = { z: ce.parse('-1+i'), w: ce.parse('-1+i') };
+  const third = ['Rational', 1, 3];
+  const minusThird = ['Rational', -1, 3];
+  test.each([
+    ['Power', ['Multiply', 'z', 'w'], minusThird],
+    ['Power', ['Power', 'z', 3], minusThird],
+    ['Power', ['Power', 'z', 3], third],
+    ['Power', ['Negate', 'z'], minusThird],
+    ['Power', ['Multiply', -2, 'z'], third],
+    ['Multiply', 'z', ['Power', ['Power', 'z', 3], ['Rational', 2, 3]]],
+    ['Divide', -1, ['Root', ['Negate', 'z'], 3]],
+    ['Root', ['Power', 'z', 6], 3],
+  ])('%j', (...input) => {
+    const raw = ce.box(input as any, { form: 'raw' }).subs(at).N();
+    const e = ce.box(input as any);
+    for (const expr of [e, e.simplify()]) {
+      const v = expr.subs(at).N();
+      expect(v.re).toBeCloseTo(raw.re, 10);
+      expect(v.im).toBeCloseTo(raw.im, 10);
+    }
+  });
+
+  test('an unconstrained symbol is a generic real: ∛(x³) is x', () =>
+    expect(simplify('\\sqrt[3]{x^3}')).toMatchInlineSnapshot(`x`));
+});
+
 describe('POWER DISTRIBUTION GUARDS', () => {
   test('(x^{-2})^2 = x^{-4}', () =>
     expect(simplify('(x^{-2})^2')).toMatchInlineSnapshot(

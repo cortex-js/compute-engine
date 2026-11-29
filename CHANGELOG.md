@@ -50,6 +50,14 @@
   `(xy)^{-1/4}` was split into the roots of `x` and `y`. They now stay
   `\frac{1}{\sqrt[4]{\ldots}}`. A rewrite that keeps the value is still made:
   `(x^3)^{-1/3}` is `\frac{1}{x}`.
+- **An odd root of a value declared `complex` is its principal value.** With
+  `z` and `w` declared `complex`, `\sqrt[3]{z^3}` simplified to `z`,
+  `z(z^3)^{2/3}` to `z^3`, `(zw)^{-1/3}` to `\frac{1}{\sqrt[3]{z}\sqrt[3]{w}}`
+  and `(-z)^{-1/3}` to `-\frac{1}{\sqrt[3]{z}}`: these rewrites read an odd
+  root as the real root, which is right only for a real radicand. At
+  `z = -1 + i`, `\sqrt[3]{z^3}` is `1.366 + 0.366i`, not `-1 + i`. They now
+  stay as written. For an unconstrained symbol they are still made, as the
+  generic-real convention says: `\sqrt[3]{x^3}` is `x`.
 - **A call of `AddTo` on a cell of an array that a constant list holds is no
   longer reported.** With `const m = [arrayFrom([1, 2])]`, `epsil check`
   reported `AddTo(m[1][2], 1)` as an assignment to the constant `m`, although

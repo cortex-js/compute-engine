@@ -769,8 +769,13 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
             because: 'root(x^n, n) -> |x| when n even',
           };
         }
-        // Odd root or x >= 0: return x
-        if (rootIndex.isOdd === true || base.isNonNegative === true) {
+        // Odd root of a real or x >= 0: return x. An odd root of a
+        // declared-complex base is the principal value: `∛(z³)` is not `z`
+        // at z = -1 + i.
+        if (
+          (rootIndex.isOdd === true && isEligibleRealRewrite(base)) ||
+          base.isNonNegative === true
+        ) {
           return { value: base, because: 'root(x^n, n) -> x when n odd' };
         }
       }
@@ -823,8 +828,13 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
         }
 
         // For odd root index: root(x^m, n) -> x^{m/n}
-        // Odd roots are single-valued for all real numbers, so this is always valid
-        if (rootIndex.isOdd === true && exp.isInteger === true) {
+        // Odd roots are single-valued for all real numbers, so this is valid
+        // for a real base, not for a declared-complex one
+        if (
+          rootIndex.isOdd === true &&
+          exp.isInteger === true &&
+          isEligibleRealRewrite(base)
+        ) {
           return {
             value: base.pow(resultExp),
             because: 'root(x^m, n) -> x^{m/n} when n is odd',
@@ -1175,7 +1185,13 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
         const numIsOdd = numN % 2 !== 0;
         const denomIsOdd = denomN % 2 !== 0;
 
-        if (numIsOdd && denomIsOdd) {
+        // Only for real factors: for a declared-complex `z`, `(-2z)^{1/3}`
+        // is the principal value, not `-(2z)^{1/3}`
+        if (
+          numIsOdd &&
+          denomIsOdd &&
+          base.ops.every((f) => isEligibleRealRewrite(f))
+        ) {
           // Find if there's a negative numeric coefficient
           let negativeIndex = -1;
           for (let i = 0; i < base.ops.length; i++) {
@@ -1266,8 +1282,10 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
       }
 
       // Handle rational exponents n/m where we can determine parity
-      // Rational exponents may be stored as Number with rational numericValue
-      const rat = asRational(exp);
+      // Rational exponents may be stored as Number with rational numericValue.
+      // An odd root is the real root only for a real base: for a
+      // declared-complex `z`, `(-z)^{1/3}` is not `-z^{1/3}`.
+      const rat = isEligibleRealRewrite(innerBase) ? asRational(exp) : undefined;
       if (rat) {
         const [num, denom] = rat;
         // Convert to Number for modulo operation (safe for small integers)
