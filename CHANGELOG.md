@@ -547,6 +547,13 @@
   the piped value is the receiver: after `g |> tint(` with `g` a `Grid`, it
   gives `tint(self: Grid, c: integer) -> integer` with the active parameter
   `c` (CE-1960).
+- **The static check of Epsil offers the exchange of the arguments of a
+  library function when a protocol has a member of the same name.** With a
+  protocol member `function map(self: Self, f: any) -> integer`,
+  `map(1..5, k => k^2)` gave the `incompatible-type` error on the whole call,
+  with no note "arguments 1 and 2 look exchanged" and no fixit. The error is
+  now on `1..5`, with the note and the fixit that gives
+  `map(k => k^2, 1..5)`, as it is without the member (CE-1964).
 
 ## 0.204.5 _2026-11-28_
 

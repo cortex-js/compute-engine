@@ -450,16 +450,33 @@ function sourceOffsetsOfBoxed(
     : undefined;
 }
 
+/** The source range of the argument at fault of a boxed error: the second
+ * operand of the `Error`, which the engine attaches with the source range of
+ * the written argument. `undefined` when it has none. */
+function faultedArgumentRange(
+  error: ReturnType<ComputeEngine['box']> | undefined
+): [number, number] | undefined {
+  return error !== undefined &&
+    isFunction(error) &&
+    error.operator === 'Error' &&
+    error.nops >= 2
+    ? sourceOffsetsOfBoxed(error.ops[1])
+    : undefined;
+}
+
 /**
  * The note and the fixit of a call whose two arguments are exchanged:
  * `map([1, 2, 3], x => x^2)` for `map(x => x^2, [1, 2, 3])`.
  *
  * `twin` is the boxed `incompatible-type` error, `call` the call as written
  * and `frame` the operator and the position of the argument at fault in
- * `call`. The types of the arguments are read from the canonical call, the
- * expression of `root` that has `twin` as an operand. The fixit replaces the
- * text from the start of the first of the two arguments to the end of the
- * second, and keeps the text between them.
+ * `call`. With `renamed`, `frame` names the canonical call, a call of another
+ * function with the operands of `call` at the same positions (see
+ * `calleeFrame`): `map(1..5, k => k^2)` sent to the library `Map`. The
+ * types of the arguments are read from the canonical call, the expression of
+ * `root` that has `twin` as an operand. The fixit replaces the text from the
+ * start of the first of the two arguments to the end of the second, and keeps
+ * the text between them.
  *
  * `undefined` when the exchange of two arguments does not fit the signature
  * (`swappedArgument`), and when the canonical call cannot be compared with
@@ -474,6 +491,7 @@ function swappedArgumentsFixit(
   twin: ReturnType<ComputeEngine['box']> | undefined,
   call: MathJsonExpression | undefined,
   frame: ErrorFrameRef,
+  renamed: boolean,
   source: string,
   calleeTypeAtUse: Type | undefined
 ): { message: string; fixit: Fixit } | undefined {
@@ -481,7 +499,7 @@ function swappedArgumentsFixit(
     return undefined;
   const written = [...operands(call)];
   if (
-    operator(call) !== frame.name ||
+    (!renamed && operator(call) !== frame.name) ||
     written.some((op) => operator(op) === 'NamedArgument')
   )
     return undefined;
@@ -1146,7 +1164,12 @@ function canonicalizationDiagnostics(
         // notes explain.
         const frame = pipeStageFrames.has(error)
           ? pipeStageFrames.get(error)
-          : writtenFrame(canonical, error, statement);
+          : writtenFrame(
+              canonical,
+              error,
+              statement,
+              faultedArgumentRange(firstTwin(error))
+            );
         const located = locateError(
           frame === undefined ? [] : [frame],
           statement,
@@ -1214,11 +1237,14 @@ function canonicalizationDiagnostics(
           code,
           range: [from, to, from],
         };
+        const callee = pipeStageFrames.has(error)
+          ? { frame, renamed: false }
+          : calleeFrame(canonical, error, frame, located.call);
         const notes = signatureNotes(ce, error, {
           calleeType: flow.calleeType(firstTwin(error)),
           definitionSites: defSites,
           primaryRange: [from, to],
-          enclosingFrame: frame,
+          enclosingFrame: callee.frame,
           call: located.call,
           boxedError: firstTwin(error),
         });
@@ -1231,13 +1257,14 @@ function canonicalizationDiagnostics(
             message: 'first declared here',
             range: [...firstDeclaration],
           });
-        if (code === 'incompatible-type' && frame !== undefined) {
+        if (code === 'incompatible-type' && callee.frame !== undefined) {
           const swap = swappedArgumentsFixit(
             ce,
             boxed,
             firstTwin(error),
             located.call,
-            frame,
+            callee.frame,
+            callee.renamed,
             source,
             flow.calleeType(firstTwin(error))
           );
@@ -3488,7 +3515,10 @@ function writtenPositions(
 function writtenFrame(
   canonical: MathJsonExpression,
   error: MathJsonExpression,
-  statement: MathJsonExpression
+  statement: MathJsonExpression,
+  /** The source range of the argument at fault, as the engine recorded it
+   * on the boxed error, when it is known. */
+  site: [number, number] | undefined
 ): ErrorFrameRef | undefined {
   const frame = enclosingFrame(canonical, error);
   if (frame === undefined) return undefined;
@@ -3496,41 +3526,118 @@ function writtenFrame(
   const call = enclosingCall(canonical, error);
   if (call === undefined) return frame;
   const callOps = [...operands(call)];
-  const callKeys = callOps.map(operandKey);
-  let found: ErrorFrameRef | undefined;
-  let count = 0;
-  const visit = (node: MathJsonExpression): void => {
-    const head = operator(node);
-    if (head === '' || count > 1) return;
-    const ops = [...operands(node)];
-    // A call with a named argument was permuted into declaration order
-    // before canonicalization, and its written order is read by the
-    // locator from the declared slot names. It is not mapped here.
-    if (
-      head !== frame.name &&
-      ops.length === callOps.length &&
-      !ops.some((op) => operator(op) === 'NamedArgument')
-    ) {
-      const at = writtenCallPositions(callKeys, ops.map(operandKey));
-      const position = at?.[frame.index - 1];
-      if (position !== undefined) {
-        count += 1;
-        found = { name: head, index: position + 1 };
+  const pair = (
+    callKeys: ReadonlyArray<string | undefined>,
+    accepts: (written: MathJsonExpression) => boolean
+  ): ErrorFrameRef | undefined => {
+    let found: ErrorFrameRef | undefined;
+    let count = 0;
+    const visit = (node: MathJsonExpression): void => {
+      const head = operator(node);
+      if (head === '' || count > 1) return;
+      const ops = [...operands(node)];
+      // A call with a named argument was permuted into declaration order
+      // before canonicalization, and its written order is read by the
+      // locator from the declared slot names. It is not mapped here.
+      if (
+        head !== frame.name &&
+        ops.length === callOps.length &&
+        !ops.some((op) => operator(op) === 'NamedArgument')
+      ) {
+        const at = writtenCallPositions(callKeys, ops.map(operandKey));
+        const position = at?.[frame.index - 1];
+        if (position !== undefined && accepts(ops[position])) {
+          count += 1;
+          found = { name: head, index: position + 1 };
+        }
       }
-    }
-    for (const op of ops) visit(op);
+      for (const op of ops) visit(op);
+    };
+    visit(statement);
+    return count === 1 ? found : undefined;
   };
-  visit(statement);
-  return count === 1 ? found : frame;
+  const found = pair(callOps.map(operandKey), () => true);
+  if (found !== undefined || site === undefined) return found ?? frame;
+  // The argument at fault is keyed by the argument that its `Error` holds
+  // (`canonicalOperandKey`): `map(1..5, k => k^2)`, sent to the library
+  // `Map`, pairs with no other operand by its key. A written call with the
+  // same argument elsewhere in the statement (`length(s)` in
+  // `length(s) + (y - s)`) would pair too, so the written argument must
+  // contain the source range that the engine recorded for the argument.
+  return (
+    pair(callOps.map(canonicalOperandKey), (written) => {
+      const o = sourceRangeOf(written);
+      return o !== undefined && o[0] <= site[0] && site[1] <= o[1];
+    }) ?? frame
+  );
+}
+
+/** The key (`operandKey`) of an operand of a canonical call. An argument at
+ * fault is an `Error` whose second operand is the argument: its key is the
+ * key of the argument, so that it pairs with the written argument. */
+function canonicalOperandKey(op: MathJsonExpression): string | undefined {
+  return operandKey(operator(op) === 'Error' ? (operand(op, 2) ?? op) : op);
+}
+
+/**
+ * The frame of the function that refused the argument, for the signature
+ * note and the fixit of exchanged arguments, and whether `call`, the written
+ * call that `frame` names, is a call of another function.
+ *
+ * `writtenFrame` changes the frame of a canonical call into the frame of the
+ * written call, so that the locator finds the call. When each operand of the
+ * canonical call is made from the written operand at the same position, the
+ * canonical call is the written call sent to another function: with a
+ * protocol function member `map`, the parser writes `map(1..5, k => k^2)`
+ * as a call of the member's name, and canonicalization sends it to the
+ * library `Map` because its first argument conforms to no protocol. The
+ * signature of `Map` refused the argument, so the frame of the canonical
+ * call is the result. In every other case the result is `frame`: the
+ * canonical `Reduce` of `Fold(a => a, "0", xs)` does not keep the positions
+ * of the written operands, and its signature does not describe the call that
+ * the author wrote.
+ */
+function calleeFrame(
+  canonical: MathJsonExpression,
+  error: MathJsonExpression,
+  frame: ErrorFrameRef | undefined,
+  call: MathJsonExpression | undefined
+): { frame: ErrorFrameRef | undefined; renamed: boolean } {
+  const kept = { frame, renamed: false };
+  if (frame === undefined || call === undefined) return kept;
+  if (operator(call) !== frame.name) return kept;
+  const canonicalFrame = enclosingFrame(canonical, error);
+  const canonicalCall = enclosingCall(canonical, error);
+  if (
+    canonicalFrame === undefined ||
+    canonicalCall === undefined ||
+    canonicalFrame.name === frame.name ||
+    canonicalFrame.index !== frame.index
+  )
+    return kept;
+  const written = [...operands(call)];
+  if (written.some((op) => operator(op) === 'NamedArgument')) return kept;
+  const at = writtenCallPositions(
+    [...operands(canonicalCall)].map(canonicalOperandKey),
+    written.map(operandKey)
+  );
+  if (
+    at === undefined ||
+    at.length !== written.length ||
+    at.some((position, i) => position !== i)
+  )
+    return kept;
+  return { frame: canonicalFrame, renamed: true };
 }
 
 /**
  * For each operand of a canonical call, its 0-based position among the
  * operands of a written call, or `undefined` when the two calls do not
- * correspond. The operands are compared by their key (`operandKey`). Each
- * canonical operand takes the first written operand with the same key that
- * no other operand took. Canonicalization changes some operands (an
- * argument that became an `Error`, a function literal that got a `Block`):
+ * correspond. The operands are compared by their key (`operandKey`; the
+ * caller keys an argument at fault by the argument that its `Error` holds).
+ * Each canonical operand takes the first written operand with the same key
+ * that no other operand took. Canonicalization changes some operands (a
+ * function literal that got a `Block`):
  * when exactly one canonical operand and one written operand are left, and
  * at least one other operand matched by its key, they are the same operand.
  * Otherwise the calls do not correspond with certainty.

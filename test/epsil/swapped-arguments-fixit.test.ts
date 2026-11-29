@@ -80,6 +80,48 @@ describe('EPSIL EXCHANGED ARGUMENTS', () => {
     ]);
   });
 
+  test('the library `map` when a protocol has a member `map`', () => {
+    // The parser writes the call with the name of the protocol function, and
+    // canonicalization sends it to the library `Map`: the error is still on
+    // the argument, with the signature of `Map` and the fixit (CE-1964).
+    const library = [
+      'protocol GridOps {',
+      '  function map(self: Self, f: any) -> integer',
+      '}',
+      'type Grid = tuple<width: integer> is GridOps {',
+      '  function map(self: Grid, f: any) -> integer { 0 }',
+      '}',
+      '',
+    ].join('\n');
+    const source = `${library}map(1..5, k => k^2)`;
+    expect(exchanged(source)).toEqual({
+      fixed: [`${library}map(k => k^2, 1..5)`],
+      notes: ['arguments 1 and 2 look exchanged'],
+    });
+    const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.range.slice(0, 2))).toEqual([
+      [library.length + 4, library.length + 8],
+    ]);
+    expect(diagnostics[0].notes?.[0].message).toMatch(/^`Map` has signature/);
+    const corrected = executeEpsil(
+      new ComputeEngine(),
+      `${library}map(k => k^2, 1..5)`
+    );
+    expect(corrected.diagnostics).toEqual([]);
+    expect(corrected.value.json).toEqual(['List', 1, 4, 9, 16, 25]);
+  });
+
+  test('an argument at fault that another call of the statement has', () => {
+    // The frame `Negate argument 1` of `y - s` names no written call, and
+    // the written `length(s)` has the same argument: the error stays on the
+    // `s` of `y - s`.
+    const source = 'let s = "ab"\nlet y = 2\nlet n = length(s) + (y - s)';
+    const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.range.slice(0, 2))).toEqual([
+      [source.length - 2, source.length - 1],
+    ]);
+  });
+
   test('in the initializer of a declaration', () => {
     expect(exchanged('let squares = map([1, 2, 3], x => x^2)').fixed).toEqual([
       'let squares = map(x => x^2, [1, 2, 3])',
