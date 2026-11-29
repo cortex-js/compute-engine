@@ -227,6 +227,140 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
     ]);
     expect(appliedK.type.toString()).toBe('list<value^2>');
     expect(appliedK.evaluate().json).toEqual(['List', 2, 2]);
+    // A nested list at a `broadcastable<T>` parameter whose `T` can hold a
+    // list is mapped one rank: the handler receives each row whole, and the
+    // type has one list level around the result for one row. On each route:
+    // the call, the call as an operand of `Add`, and the call in the body
+    // of a function literal.
+    const M = ['List', ['List', 1, 2], ['List', 3, 4]];
+    const T3 = ['List', M, ['List', ['List', 5, 6], ['List', 7, 8]]];
+    const ragged = ['List', ['List', 1, 2], ['List', 3, 4, 5]];
+    const routes = (
+      head: string,
+      arg: any,
+      value: any,
+      type: string,
+      plusValue: any
+    ) => {
+      const call = engine.box([head, arg]);
+      expect(call.type.toString()).toBe(type);
+      expect(call.evaluate().json).toEqual(value);
+      const plus = engine.box(['Add', [head, arg], 1]);
+      expect(plus.type.toString()).toBe(type);
+      expect(plus.evaluate().json).toEqual(plusValue);
+      const inLiteral = engine.box([
+        'Apply',
+        ['Function', [head, 'x'], 'x'],
+        arg,
+      ]);
+      expect(inLiteral.type.toString()).toBe(type);
+      expect(inLiteral.evaluate().json).toEqual(value);
+    };
+    routes('k', M, ['List', 2, 2], 'list<value>', ['List', 3, 3]);
+    routes('k', T3, ['List', 2, 2], 'list<value>', ['List', 3, 3]);
+    routes('k', ragged, ['List', 2, 2], 'list<value>', ['List', 3, 3]);
+    routes('g', M, M, 'list<vector<integer^2>>', [
+      'List',
+      ['List', 2, 3],
+      ['List', 4, 5],
+    ]);
+    routes('g', T3, T3, 'list<matrix<integer^(2x2)>>', [
+      'List',
+      ['List', ['List', 2, 3], ['List', 4, 5]],
+      ['List', ['List', 6, 7], ['List', 8, 9]],
+    ]);
+    routes('g', ragged, ragged, 'list<vector<integer^2> | vector<integer^3>>', [
+      'List',
+      ['List', 2, 3],
+      ['List', 4, 5, 6],
+    ]);
+    // A tuple and a scalar bind whole: `T` can hold them.
+    const gTuple = engine.box(['g', ['Tuple', 1, 2]]);
+    expect(gTuple.type.toString()).toBe('tuple<integer, integer>');
+    expect(gTuple.evaluate().json).toEqual(['Tuple', 1, 2]);
+    const kTuple = engine.box(['k', ['Tuple', 1, 2]]);
+    expect(kTuple.type.toString()).toBe('value');
+    expect(kTuple.evaluate().json).toBe(2);
+    const kScalar = engine.box(['k', 5]);
+    expect(kScalar.type.toString()).toBe('value');
+    expect(kScalar.evaluate().json).toBe(2);
+    // A symbol declared a list of lists, with no value: one rank too. The
+    // call is held (below).
+    engine.declare('S', 'list<list<number>>');
+    const gS = engine.box(['g', 'S']);
+    expect(gS.type.toString()).toBe('list<list<number>>');
+    expect(gS.evaluate().json).toEqual(['g', 'S']);
+    // A symbol that can hold a list and has no value, at a mapped position:
+    // the call is held, as a user function holds it, and the handler does
+    // not receive the symbol whole. Once the symbol has a value, the call
+    // maps. So with `kn`, whose flag the engine derives from its signature,
+    // and for a tuple at a position that maps tuples.
+    engine.declare('kn', {
+      signature: '(a: broadcastable<number>) -> number',
+      evaluate: (_, { engine }) => engine.number(2),
+    });
+    engine.declare('S1', 'list<number>');
+    engine.declare('p', 'tuple<real, real>');
+    engine.declare('y', 'number');
+    const held = (expr: any, type: string) => {
+      const e = engine.box(expr);
+      expect(e.type.toString()).toBe(type);
+      expect(e.evaluate().json).toEqual(expr);
+      expect(e.N().json).toEqual(expr);
+    };
+    held(['k', 'S'], 'list<value>');
+    held(['k', 'S1'], 'list<value>');
+    held(['kn', 'S'], 'list<list<number>>');
+    held(['kn', 'S1'], 'list<number>');
+    held(['kn', 'p'], 'tuple<number, number>');
+    held(['h', 'S1', ['List', 1, 2, 3]], 'list<number>');
+    // At the position `L`, which binds whole, the handler runs.
+    const hS1 = engine.box(['h', 1, 'S1']);
+    expect(hS1.type.toString()).toBe('number');
+    expect(hS1.evaluate().json).toBe(101);
+    // A number symbol with no value, and a tuple at a position whose `T`
+    // can hold a tuple, bind whole: the handler runs.
+    expect(engine.box(['k', 'y']).evaluate().json).toBe(2);
+    expect(engine.box(['kn', 'y']).evaluate().json).toBe(2);
+    expect(engine.box(['k', 'p']).evaluate().json).toBe(2);
+    // A range maps lazily.
+    const kRange = engine.box(['k', ['Range', 1, 1000000]]);
+    expect(kRange.type.toString()).toBe('list<value>');
+    expect(kRange.evaluate().operator).toBe('Map');
+    const knRange = engine.box(['kn', ['Range', 1, 1000000]]);
+    expect(knRange.type.toString()).toBe('list<number>');
+    expect(knRange.evaluate().operator).toBe('Map');
+    engine.assign('S', engine.box(M));
+    engine.assign('S1', engine.box(['List', 1, 2]));
+    engine.assign('p', engine.box(['Tuple', 1, 2]));
+    const kSv = engine.box(['k', 'S']);
+    expect(kSv.type.toString()).toBe('list<value>');
+    expect(kSv.evaluate().json).toEqual(['List', 2, 2]);
+    expect(engine.box(['k', 'S1']).evaluate().json).toEqual(['List', 2, 2]);
+    expect(engine.box(['kn', 'S']).evaluate().json).toEqual([
+      'List',
+      ['List', 2, 2],
+      ['List', 2, 2],
+    ]);
+    expect(engine.box(['kn', 'S1']).evaluate().json).toEqual(['List', 2, 2]);
+    expect(engine.box(['kn', 'p']).evaluate().json).toEqual(['Tuple', 2, 2]);
+    expect(engine.box(['h', 'S1', ['List', 1, 2, 3]]).evaluate().json).toEqual([
+      'List',
+      104,
+      105,
+    ]);
+    // Two mapped parameters: the rows are paired.
+    engine.declare('k2', {
+      signature: '(a: broadcastable<value>, b: broadcastable<value>) -> value',
+      evaluate: ([a, b], { engine }) => engine.tuple(a, b),
+    });
+    const k2 = engine.box(['k2', M, ['List', 5, 6]]);
+    expect(k2.type.toString()).toBe('list<value>');
+    expect(k2.evaluate().json).toEqual([
+      'List',
+      ['Tuple', ['List', 1, 2], 5],
+      ['Tuple', ['List', 3, 4], 6],
+    ]);
     // With the flag, the call maps and its type is lifted.
     engine.declare('m', {
       signature: '(a: broadcastable<number>) -> number',
@@ -236,6 +370,30 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
     const m = engine.box(['m', ['List', 1, 2]]);
     expect(m.type.toString()).toBe('vector<2>');
     expect(m.evaluate().json).toEqual(['List', 2, 4]);
+  });
+
+  test('an external definition holds a call with a valueless list at a `broadcastable<T>` parameter on the asynchronous route (CE-1966)', async () => {
+    const engine = new ComputeEngine();
+    let calls = 0;
+    engine.declare('k', {
+      signature: '(a: broadcastable<value>) -> value',
+      evaluate: (_, { engine }) => {
+        calls += 1;
+        return engine.number(2);
+      },
+    });
+    engine.declare('S', 'list<list<number>>');
+    const k = engine.box(['k', 'S']);
+    expect(k.type.toString()).toBe('list<value>');
+    expect((await k.evaluateAsync()).json).toEqual(['k', 'S']);
+    expect(calls).toBe(0);
+    engine.assign('S', engine.box(['List', ['List', 1, 2], ['List', 3, 4]]));
+    expect((await engine.box(['k', 'S']).evaluateAsync()).json).toEqual([
+      'List',
+      2,
+      2,
+    ]);
+    expect(calls).toBe(2);
   });
 });
 
