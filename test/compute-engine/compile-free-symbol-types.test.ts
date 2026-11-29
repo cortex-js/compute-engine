@@ -68,8 +68,9 @@ describe('freeSymbolTypes', () => {
       [6, 8],
     ]);
     expect(
-      ce.box(['Multiply', ['List', ['List', 1, 2], ['List', 3, 4]], 2]).evaluate()
-        .json
+      ce
+        .box(['Multiply', ['List', ['List', 1, 2], ['List', 3, 4]], 2])
+        .evaluate().json
     ).toEqual(['List', ['List', 2, 4], ['List', 6, 8]]);
     expect(run(ce, 'glsl', ['At', 'L', 2]).freeSymbolTypes.L.lowered).toBe(
       'float[5]'
@@ -119,7 +120,12 @@ describe('freeSymbolTypes', () => {
       const ce = new ComputeEngine();
       ce.declare('P', 'list<tuple<real, real>^3>');
       ce.declare('k', 'integer');
-      const points = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4], ['Tuple', 5, 6]];
+      const points = [
+        'List',
+        ['Tuple', 1, 2],
+        ['Tuple', 3, 4],
+        ['Tuple', 5, 6],
+      ];
       expect(() =>
         run(ce, to, ['Block', ['Assign', 'P', points], ['At', 'P', 'k']])
       ).toThrow(/a write to a name that is not a local/);
@@ -164,6 +170,33 @@ describe('freeSymbolTypes', () => {
     ).toBeCloseTo(Math.PI, 12);
   });
 
+  it('JavaScript: a list of lists is an array, as a list and a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', 'list<list<real>>');
+    ce.declare('v', 'list<real>');
+    ce.declare('K', 'matrix<real^2x3>');
+    const r = run(ce, 'javascript', [
+      'Add',
+      ['Length', 'g'],
+      ['Length', 'v'],
+      ['Length', 'K'],
+    ]);
+    expect(r.success).toBe(true);
+    expect(r.freeSymbolTypes.g.lowered).toBe('array');
+    expect(r.freeSymbolTypes.v.lowered).toBe('array');
+    expect(r.freeSymbolTypes.K.lowered).toBe('array');
+    expect(
+      r.run({
+        g: [[1], [2, 3]],
+        v: [1, 2, 3],
+        K: [
+          [1, 2, 3],
+          [4, 5, 6],
+        ],
+      })
+    ).toBe(7);
+  });
+
   it('interval-js: a real number is an interval', () => {
     const ce = new ComputeEngine();
     ce.declare('t', 'real');
@@ -180,10 +213,7 @@ describe('Tycho item 308: a complex argument of a user function on GLSL', () => 
   const ce = new ComputeEngine();
   ce.declare('f', { signature: '(unknown) -> unknown' });
   ce.assign('f', ce.parse('z \\mapsto z^2'));
-  for (const latex of [
-    '\\arg((x+iy)^2)',
-    '|(x+iy)^2|',
-  ])
+  for (const latex of ['\\arg((x+iy)^2)', '|(x+iy)^2|'])
     it(latex, () => {
       expect(run(ce, 'glsl', latex).success).toBe(true);
     });
@@ -210,5 +240,4 @@ describe('a bound occurrence of a free name', () => {
       provenance: 'declared',
     });
   });
-
 });

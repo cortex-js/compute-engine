@@ -293,7 +293,7 @@ function recordBroadcastError(): Error {
  *  the entry parameter of the name, or the lane of its `vars` read
  *  (`reads`): `number` (`interval` on interval-js), `boolean`, `complex`,
  *  `color`, `string`, `point` for a plain tuple, `record` for a named
- *  tuple, and `array` for a list. */
+ *  tuple, and `array` for a list, also a list of lists (the lane `rows`). */
 export function runnerLowered(
   p: Program,
   reads: ReadonlyMap<string, Lane>,
@@ -311,6 +311,8 @@ export function runnerLowered(
         ? p.types[entry.body.params[k]]
         : scalarType(reads.get(name) ?? 'real');
     if (t.shape.length > 0) return isTupleShapedType(type) ? 'point' : 'array';
+    // A list of lists of run-time lengths: the host gives an array of arrays.
+    if (t.lane === 'rows') return 'array';
     // The engine's array (`lower-arrays.ts`), not the array of a list.
     if (t.lane === 'array') return 'mutable-array';
     if (t.lane === 'real' || t.lane === 'integer')

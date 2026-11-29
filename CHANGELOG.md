@@ -259,6 +259,12 @@
 
 ### Bug Fixes
 
+- **The report of the inputs of compiled JavaScript gives `array` for a list
+  of lists.** For an input declared `list<list<real>>`,
+  `freeSymbolTypes.g.lowered` was `rows`, a value that the reference of
+  `FreeSymbolType.lowered` does not list. It is now `array`, as for a
+  `list<real>` or a `matrix<real^2x3>`: the host gives an array of arrays.
+
 - **A congruence with a side that is not an integer stays unevaluated.**
   `Congruent(Sqrt(2), 0, 3)` and `Congruent(1/2, 2, 3)` gave `False`, because
   each side was rounded to an integer, and `Congruent(2.5, 0.5, 2)` gave `True`.
