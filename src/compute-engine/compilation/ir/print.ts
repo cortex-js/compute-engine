@@ -254,7 +254,11 @@ function inlinedValues(
     r.body.forEach((i, at) => {
       regionsOf(i).forEach(walk);
       if (i.k === 'const') return void inlined.add(i.out);
-      if ((i.k !== 'op' && i.k !== 'list') || !fx.speculatable(i)) return;
+      if (
+        (i.k !== 'op' && i.k !== 'list' && i.k !== 'numbers') ||
+        !fx.speculatable(i)
+      )
+        return;
       if (index.uses.get(i.out) !== 1) return;
       const user = firstUse.get(i.out) ?? -1;
       if (user < 0 && !r.yields.includes(i.out)) return;
@@ -547,6 +551,19 @@ export function printProgram(
         return syntax.constant(i.value);
       case 'list':
         return syntax.list(i.args.map(use), type(i.out));
+      case 'numbers':
+        // Each element as the constant that the lowering of the number
+        // gives (`number()` of `lower.ts`).
+        return syntax.list(
+          i.values.map((value) =>
+            syntax.constant(
+              Number.isSafeInteger(value)
+                ? { lane: 'integer', value }
+                : { lane: 'real', value }
+            )
+          ),
+          type(i.out)
+        );
       case 'call':
         return syntax.call(i.fn, i.args.map(use), i.args.map(type));
       case 'op': {
@@ -750,6 +767,7 @@ export function printProgram(
             !r.body.includes(initial) ||
             !(
               initial.k === 'list' ||
+              initial.k === 'numbers' ||
               (initial.k === 'region' && initial.op === 'build')
             ));
         // A carried value has one variable: the result of the loop, which

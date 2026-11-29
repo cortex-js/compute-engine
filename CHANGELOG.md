@@ -235,6 +235,15 @@
     compiled code. The row as the result, or carried by a loop, still
     declines.
 
+- **A long list of numbers compiles faster.** A `List` of at least 128 number
+  literals is now one value of the compiler, not one constant per element.
+  The compilation of `T[⌊99x⌋ + 99⌊99y⌋] − 3`, with `T` a list of 9,801
+  numbers, took about 80 ms on JavaScript and 68 ms on GLSL; it now takes
+  about 23 ms and 21 ms. The cost of each element went from about 6 µs to
+  under 1 µs. The compiled code is the same. A list of more than 50,000
+  numbers, which declined ("more than 50000 nodes to lower"), now compiles
+  on JavaScript and on GLSL.
+
 ### Bug Fixes
 
 - **`c.update(…)` and `c.matches(…)` reach a color when the receiver has no

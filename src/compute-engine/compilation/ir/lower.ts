@@ -406,6 +406,16 @@ type Facts = {
   answered: boolean;
 };
 
+/** The facts of a number literal; no code changes them. */
+const NUMBER_FACTS: Facts = Object.freeze({
+  names: new Set<string>(),
+  writes: new Set<string>(),
+  loop: false,
+  slice: true,
+  size: 1,
+  answered: false,
+});
+
 /** The largest closed node, counted on every path, that the walk evaluates
  *  with `N()`: the interpreter walks every path of a shared node, so a
  *  closed tower of shared nodes would take a time exponential in its
@@ -509,6 +519,19 @@ export const isHostCallOp = (op: string): boolean => /^call\.host\d+$/.test(op);
 /** At most this many arguments in a call of a function of the host: the
  *  largest arity of an IR operation. */
 const MAX_HOST_ARGUMENTS = 4;
+
+/** A `List` of at least this many real number literals is one `numbers`
+ *  instruction, not one constant per element (`numbersLiteral()`;
+ *  CE-1946). It is above the lists that the passes write out element by
+ *  element (`SCALARIZE_LIMIT`, a sum of up to 100 terms), which read the
+ *  elements of a `list`. */
+const PACKED_LIST = 128;
+
+/** `e` is a `List` of at least `PACKED_LIST` real number literals. */
+const isNumbersList = (e: Expression): boolean =>
+  isFunction(e, 'List') &&
+  e.nops >= PACKED_LIST &&
+  e.ops.every((x) => isNumber(x) && x.im === 0);
 
 /** A definition that the host gave with `ce.declare()` and an `evaluate`
  *  function: not of the library, not a function literal (`userBinding()`),
@@ -748,11 +771,47 @@ function lowerOnce(
       free?.operator;
     return d === undefined ? `t${e.type.toString()}` : `d${objectId(d)}`;
   };
+  // The numbers of each list of number literals held whole, one array for
+  // each content: two lists of the same numbers (by `Object.is`) share it,
+  // and `cse` makes them one value, as it does two lists of the same
+  // constants. An array is found by a hash of the bits of its numbers.
+  const numberArrays = new Map<number, (readonly number[])[]>();
+  const nodeNumbers = new WeakMap<Expression, readonly number[]>();
+  const numbersOf = (e: Fn): readonly number[] => {
+    const known = nodeNumbers.get(e);
+    if (known !== undefined) return known;
+    const values = e.ops.map((x) => x.re);
+    const bits = new Uint32Array(new Float64Array(values).buffer);
+    let h = values.length;
+    for (let i = 0; i < bits.length; i++)
+      h = Math.imul(h ^ bits[i], 0x01000193);
+    let bucket = numberArrays.get(h);
+    if (bucket === undefined) numberArrays.set(h, (bucket = []));
+    let shared = bucket.find(
+      (xs) =>
+        xs.length === values.length &&
+        xs.every((x, i) => Object.is(x, values[i]))
+    );
+    if (shared === undefined) {
+      shared = values;
+      bucket.push(shared);
+    }
+    nodeNumbers.set(e, shared);
+    return shared;
+  };
   const idOf = (e: Expression): number => {
     let k = ids.get(e);
     if (k !== undefined) return k;
+    // A list of number literals held whole (`numbersLiteral()`) is keyed
+    // by its node, not by the key of each number, which would cost as much
+    // as the list of constants that it replaces (CE-1946). Not by its
+    // doubles either: a closed node above it is evaluated from its exact
+    // numbers, and two numbers of one double differ there. Two lists of
+    // the same doubles are one value after `cse` (`numbersOf()`).
     const key = isFunction(e)
-      ? `${created.has(e) ? 'c' : 'f'}${e.operator}\u001f${definitionKey(e)}\u001f${e.ops.map(idOf).join()}`
+      ? !bigint && !interval && isNumbersList(e)
+        ? undefined
+        : `${created.has(e) ? 'c' : 'f'}${e.operator}\u001f${definitionKey(e)}\u001f${e.ops.map(idOf).join()}`
       : isSymbol(e)
         ? `s${e.symbol}\u001f${definitionKey(e)}`
         : isNumber(e)
@@ -1075,7 +1134,25 @@ function lowerOnce(
    *  `ListJoin` of such lists (`knownJoin()`), and the value of a local
    *  that holds such a list (`Binding.known`). `DictionaryFrom` reads a
    *  list of pairs from it (`dictionaryFrom()`). */
-  const knownElements = new Map<V, readonly V[]>();
+  const knownLists = new Map<V, readonly V[]>();
+  /** The numbers of each list of number literals held whole
+   *  (`numbersLiteral()`). */
+  const packedLists = new Map<V, readonly number[]>();
+  const knownElements = {
+    has: (v: V): boolean => knownLists.has(v) || packedLists.has(v),
+    /** The elements of a list of number literals held whole are its
+     *  constants, made where they are read: no element value outlives the
+     *  region of the read. */
+    get: (v: V): readonly V[] | undefined =>
+      knownLists.get(v) ??
+      packedLists
+        .get(v)
+        ?.map((x) =>
+          b.constant(x, Number.isSafeInteger(x) ? 'integer' : 'real')
+        ),
+    set: (v: V, elements: readonly V[]): void =>
+      void knownLists.set(v, elements),
+  };
   /** The values of the lane `rows` (a list of lists of two lengths not
    *  stated, `rowsElementLane()`): the inputs, the parameters and the
    *  values that the program makes (CE-1736). `rowsRead` is the occurrence
@@ -1358,6 +1435,9 @@ function lowerOnce(
         : [];
 
   const facts = (e: Expression): Facts => {
+    // One object for every number: the facts of a node are not changed
+    // (CE-1946: the cost of a long list of numbers).
+    if (isNumber(e)) return NUMBER_FACTS;
     const none = new Set<string>();
     const leaf = (names: Set<string>, slice: boolean): Facts => ({
       names,
@@ -2776,6 +2856,9 @@ function lowerOnce(
                 ? 'integer'
                 : undefined));
         if (empty != null) return literalListed(e, [], emptyList(e, empty));
+        // A long list of numbers: each element is listed.
+        const packed = numbersLiteral(e);
+        if (packed !== undefined) return literalListed(e, [], packed);
         const elements = oneSpace(
           e,
           e.ops.map((op) => value(op)!)
@@ -6616,6 +6699,24 @@ function lowerOnce(
       );
     else if (elements.every((x) => listedOf(cx, x) === true))
       cx.listed.set(v, true);
+    return v;
+  };
+
+  /** The `List` `e` of at least `PACKED_LIST` real number literals, as one
+   *  `numbers` instruction: the list that `list()` makes of the constants
+   *  that `number()` gives for them (an integer lane when each is a safe
+   *  integer), with no constant per element (CE-1946: the cost of lowering
+   *  a large literal list, and of every pass over its constants). Not in
+   *  the bigint and interval modes, where a number is lowered another
+   *  way. */
+  const numbersLiteral = (e: Fn): V | undefined => {
+    if (bigint || interval || !isNumbersList(e)) return undefined;
+    const values = numbersOf(e);
+    const v = b.numbers(
+      values,
+      values.every(Number.isSafeInteger) ? 'integer' : 'real'
+    );
+    packedLists.set(v, values);
     return v;
   };
 
