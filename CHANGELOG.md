@@ -259,6 +259,12 @@
 
 ### Bug Fixes
 
+- **The signature of `CanonicalForm` admits a form given as a string.** It
+  was `(any, symbol*) -> any`, but the examples and the calls give a form as a
+  string: `canonicalForm(Hold(1 + x), "Order")`. It is now
+  `(any, (string | symbol)*) -> any`, and the documentation of the parameter
+  has the sample `"Order"`. The value of a call does not change.
+
 - **`c.update(…)` and `c.matches(…)` reach a color when the receiver has no
   type and a protocol declares a function of that name.** With
   `protocol Drawable { function update(self: Self, opts: dictionary) -> Self }`

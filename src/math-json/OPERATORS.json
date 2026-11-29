@@ -1211,7 +1211,7 @@
       "name": "CanonicalForm",
       "category": "Core",
       "arity": "variadic",
-      "signature": "(any, symbol*) -> any",
+      "signature": "(any, (string | symbol)*) -> any",
       "associative": false,
       "commutative": false,
       "idempotent": false,
