@@ -935,6 +935,11 @@ export const SIMPLIFY_RULES: Rule[] = [
   (x): RuleStep | undefined => {
     if (!isFunction(x, 'Congruent')) return undefined;
     if (x.nops < 3) return undefined;
+    // A congruence is a relation between integers: an operand that is known
+    // not to be an integer leaves it as it is, as `evaluate` does. The real
+    // residues of `Mod` would otherwise decide it (`Congruent(1/2, 2, 3)`
+    // became `Equal(1/2, 2)`, `False`).
+    if (x.ops.some((op) => op.isInteger === false)) return undefined;
     const ce = x.engine;
     // Sanctioned `.simplify()` (see the file header note): recurses only into
     // the Mod of the congruence operands and the resulting Equal, never the

@@ -259,6 +259,12 @@
 
 ### Bug Fixes
 
+- **A congruence with a side that is not an integer stays unevaluated.**
+  `Congruent(Sqrt(2), 0, 3)` and `Congruent(1/2, 2, 3)` gave `False`, because
+  each side was rounded to an integer, and `Congruent(2.5, 0.5, 2)` gave `True`.
+  A side or a modulus that is not an integer now leaves the call unevaluated,
+  with `evaluate()` and with `simplify()`.
+
 - **The numeric inverse of a matrix of real numbers that is close to a
   singular matrix is the inverse of that matrix.** For `d = 2⁻⁴⁴`,
   `Inverse([[1, 1, 0], [1, 1 + d, 1], [0, d, 2]]).N()` and `Inverse` in

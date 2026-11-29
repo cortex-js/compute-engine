@@ -1357,13 +1357,13 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     parameters: [
       {
         description:
-          'One side of the congruence, an integer, or an integer expression such as `2^(3^20)` that is reduced without being computed; a symbolic side leaves the call unevaluated.',
+          'One side of the congruence, an integer, or an integer expression such as `2^(3^20)` that is reduced without being computed; a symbolic side, or a side that is not an integer such as `1/2`, leaves the call unevaluated.',
         sample: '17',
       },
       { description: 'The other side of the congruence.', sample: '5' },
       {
         description:
-          'The modulus; its sign does not count, and 0 leaves the call unevaluated.',
+          'The modulus; its sign does not count, and 0 or a value that is not an integer leaves the call unevaluated.',
         sample: '3',
       },
     ],
@@ -1372,7 +1372,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     // such as `p^{k+1}` (statically typed `number`, not `integer`) is
     // accepted and the congruence stays symbolic instead of erroring. The
     // `evaluate` handler only reduces when all three operands are concrete
-    // integers (`toBigint`), so a non-integer modulus simply stays unevaluated.
+    // integers, so a non-integer operand simply stays unevaluated.
     signature: '(number, number, modulo: number) -> boolean',
     evaluate: (ops, { engine: ce }) => {
       if (ops.length < 3) return undefined;
@@ -1381,7 +1381,10 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       // bignum-preferred default precision (where `.value` is not a JS
       // number), and reduce with a floored modulo so negatives are handled
       // correctly (JS `%` is a remainder: `-1 % 7 === -1`, not `6`).
-      // A symbolic (non-integer) modulus stays unevaluated.
+      // A symbolic or non-integer operand leaves the call unevaluated. The
+      // gate is needed because `toBigint` rounds a non-integer: without it
+      // `Congruent(Sqrt(2), 0, 3)` read `Sqrt(2)` as `1` and gave `False`.
+      if (ops.some((x) => x.isInteger !== true)) return undefined;
       const m = toBigint(modulo);
       if (m === null || m === 0n) return undefined;
       const mAbs = m < 0n ? -m : m;

@@ -43,9 +43,9 @@ Approximately-not-equal relation.
 
 MathJSON `Congruent` · `(number, number, modulo: number) -> boolean`
 
-- argument 1 — One side of the congruence, an integer, or an integer expression such as `2^(3^20)` that is reduced without being computed; a symbolic side leaves the call unevaluated. Sample: `17`.
+- argument 1 — One side of the congruence, an integer, or an integer expression such as `2^(3^20)` that is reduced without being computed; a symbolic side, or a side that is not an integer such as `1/2`, leaves the call unevaluated. Sample: `17`.
 - argument 2 — The other side of the congruence. Sample: `5`.
-- `modulo` — The modulus; its sign does not count, and 0 leaves the call unevaluated. Sample: `3`.
+- `modulo` — The modulus; its sign does not count, and 0 or a value that is not an integer leaves the call unevaluated. Sample: `3`.
 
 Indicate that two expressions are congruent modulo a number
 
