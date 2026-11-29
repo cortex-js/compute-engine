@@ -5,6 +5,7 @@ import { CompileDeclineError } from './diagnostics.js';
 import {
   isDictionary,
   isFunction,
+  isNumber,
   isObject,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
@@ -378,7 +379,9 @@ function reachedInputDefinitions(
       push(op._lambdaLiteral);
     }
     followValue(e.operator, e.valueDefinition);
-    for (const x of e.ops) push(x);
+    // A number reads no name: it is not visited (CE-1946: the cost of a
+    // long list of numbers).
+    for (const x of e.ops) if (!isNumber(x)) push(x);
   }
   return result;
 }

@@ -248,7 +248,28 @@
     compiled code. The row as the result, or carried by a loop, still
     declines.
 
+- **A long list of numbers compiles faster.** A `List` of at least 128 number
+  literals is now one value of the compiler, not one constant per element.
+  The compilation of `T[⌊99x⌋ + 99⌊99y⌋] − 3`, with `T` a list of 9,801
+  numbers, took about 80 ms on JavaScript and 68 ms on GLSL; it now takes
+  about 23 ms and 21 ms. The cost of each element went from about 6 µs to
+  under 1 µs. The compiled code is the same. A list of more than 50,000
+  numbers, which declined ("more than 50000 nodes to lower"), now compiles
+  on JavaScript and on GLSL.
+
 ### Bug Fixes
+
+- **`c.update(…)` and `c.matches(…)` reach a color when the receiver has no
+  type and a protocol declares a function of that name.** With
+  `protocol Drawable { function update(self: Self, opts: dictionary) -> Self }`
+  declared for the types of a program, `v => v.update({alpha -> 0.5})` called
+  with a color gave `protocol-implementation-missing`, and
+  `v => v.matches(rgb(1, 0, 0), 0.1)` was refused when the function was read.
+  Such a call is now decided when it runs: the member of a color for a
+  color, the protocol function for another value. Its type is `unknown`
+  where it was the result type of the protocol function, and the count of
+  its arguments is checked when it runs. A receiver of a declared type and a
+  call with no dot are not changed.
 
 - **A compiled function that reads a variable of the block that made it no
   longer takes the value of another variable of the same name.** In Epsil,

@@ -617,6 +617,7 @@ function zeros(
       return zero(x) && q !== undefined && q !== 0;
     const list = defs.get(x);
     const k = constants.get(y) as number;
+    if (d.op === 'elem' && list?.k === 'numbers') return list.values[k] === 0;
     return d.op === 'elem' && list?.k === 'list' && zero(list.args[k]);
   };
   if (i.k !== 'op' || (i.op !== 'add' && i.op !== 'add.int')) return undefined;
@@ -668,6 +669,12 @@ const fold = (
         subst.set(i.out, list.args[k]);
         return [];
       }
+      // A list of number literals: the constant of its element, of the lane
+      // that the lowering gives the number (`number()` of `lower.ts`).
+      const x = list?.k === 'numbers' ? list.values[k] : undefined;
+      const lane = Number.isSafeInteger(x) ? 'integer' : 'real';
+      if (x !== undefined && p.types[i.out].lane === lane)
+        return [{ k: 'const', out: i.out, value: { lane, value: x } }];
       if (list?.k === 'op' && fx.speculatable(list) && threads(rows, list.op)) {
         const key = `${a},${k}`;
         const known = seen.get(key);
@@ -910,6 +917,17 @@ const KEYED_SIZE = 1000;
 
 const cse: Pass = (p, rows) => {
   const fx = effects(p, rows);
+  // A list of number literals is keyed by its array of numbers, which the
+  // lowering shares between two lists of the same numbers
+  // (`numbersOf()` of `lower.ts`), not by the text of its numbers, which
+  // would cost as much as the constants of the `list` that it replaces
+  // (CE-1946).
+  const arrays = new Map<readonly number[], number>();
+  const numbersKey = (i: Instr & { k: 'numbers' }): string => {
+    let id = arrays.get(i.values);
+    if (id === undefined) arrays.set(i.values, (id = arrays.size));
+    return `n ${p.types[i.out].lane} ${id}`;
+  };
   const key = (i: Instr, resolve: (v: V) => V): string | undefined => {
     // A call of a function with no effect: a `may-fail` one too (a function
     // on a cycle of calls), since the visible call failed if this one would.
@@ -920,6 +938,7 @@ const cse: Pass = (p, rows) => {
     if (regionsOf(i).length > 0) return regionKey(i, resolve);
     if (!fx.mergeable(i)) return undefined;
     if (i.k === 'const') return literalKey(i.value);
+    if (i.k === 'numbers') return numbersKey(i);
     if (i.k === 'op') return `o ${i.op} ${i.args.join(',')}`;
     // A record by its whole type: its nominal name, the names and the
     // types of its fields.
@@ -959,15 +978,17 @@ const cse: Pass = (p, rows) => {
       const head =
         x.k === 'const'
           ? literalKey(x.value)
-          : x.k === 'op'
-            ? `op ${x.op}`
-            : x.k === 'region'
-              ? `region ${x.op} ${x.pieces}`
-              : x.k === 'call'
-                ? `call ${x.fn}`
-                : x.k === 'loop'
-                  ? `loop ${x.passes} ${x.exit} ${x.parallel}`
-                  : x.k;
+          : x.k === 'numbers'
+            ? numbersKey(x)
+            : x.k === 'op'
+              ? `op ${x.op}`
+              : x.k === 'region'
+                ? `region ${x.op} ${x.pieces}`
+                : x.k === 'call'
+                  ? `call ${x.fn}`
+                  : x.k === 'loop'
+                    ? `loop ${x.passes} ${x.exit} ${x.parallel}`
+                    : x.k;
       parts.push(`(${head}`, ...argsOf(x).map(name));
       for (const r of regionsOf(x)) {
         parts.push('{', ...r.params.map(def));
@@ -1462,6 +1483,7 @@ const forwardable = (
     x.k === 'op' ||
     x.k === 'const' ||
     x.k === 'list' ||
+    x.k === 'numbers' ||
     x.k === 'call' ||
     (x.k === 'if' && regionsOf(x).every((y) => y.body.every(flat)));
   return (

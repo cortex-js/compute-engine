@@ -230,7 +230,7 @@ export function plain(p: Program): string | undefined {
           i.body.params[0],
           Math.max(INDEX, magnitude(i.lo), magnitude(i.hi))
         );
-      } else if (i.k !== 'const' && i.k !== 'if')
+      } else if (i.k !== 'const' && i.k !== 'numbers' && i.k !== 'if')
         i.args = i.args.map((a) => asInterval(a, body));
       // A length that is a constant is its plain twin.
       for (const v of [

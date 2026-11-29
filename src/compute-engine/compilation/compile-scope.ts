@@ -10,6 +10,7 @@ import {
   isDictionary,
   isFreeCallHead,
   isFunction,
+  isNumber,
   isObject,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
@@ -217,7 +218,7 @@ export function compilationScope(
         follow(op, () => op?._lambdaLiteral);
         followValue(name, 'value' in free ? free.value : undefined);
       }
-      for (const x of e.ops) stack.push([x, inner]);
+      for (const x of e.ops) if (!isNumber(x)) stack.push([x, inner]);
       continue;
     }
     const def = e.operatorDefinition ?? e.valueDefinition;
@@ -237,7 +238,9 @@ export function compilationScope(
     const op = e.operatorDefinition;
     follow(op, () => op?._lambdaLiteral);
     followValue(name, e.valueDefinition);
-    for (const x of e.ops) stack.push([x, inner]);
+    // A number reads no name: it is not visited (CE-1946: the cost of a
+    // long list of numbers).
+    for (const x of e.ops) if (!isNumber(x)) stack.push([x, inner]);
   }
 
   // A scope that holds the definition an occurrence reads, other than a

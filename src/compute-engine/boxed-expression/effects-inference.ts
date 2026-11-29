@@ -72,7 +72,10 @@ import {
   sym,
 } from './type-guards.js';
 import { restrictionParts } from './conditional-value.js';
-import { protocolDispatcherMarks } from './definition-guards.js';
+import {
+  protocolDispatcherMarks,
+  waitingMemberDispatcher,
+} from './definition-guards.js';
 import {
   cellStoreLabels,
   homeValueType,
@@ -3416,6 +3419,29 @@ class Walker {
       // this same body projects them through the `localLiterals` entry
       // `Walker.sequence` records for the statement.
       return;
+    }
+
+    // A member call that waits for the value of its receiver
+    // (`canonicalMemberCall()` of `library/collections.ts`) does what the
+    // function of its name does, as `mutationEffects()` of `effects-of.ts`
+    // reads it: the call it was before it waited.
+    // Its operands are those of that call, the receiver first: an argument
+    // that is a function is invoked where the dispatcher invokes it.
+    if (head === 'MemberCall') {
+      const member = expr.ops[1];
+      if (
+        isString(member) &&
+        waitingMemberDispatcher(
+          member.string,
+          operatorDefinitionOf(this.ce, member.string)
+        )
+      ) {
+        const ops = [expr.ops[0], ...expr.ops.slice(2)];
+        this.applyNamed(member.string);
+        this.projectOperands(member.string, ops, 0);
+        for (const op of ops) this.visit(op, ctx);
+        return;
+      }
     }
 
     this.applyNamed(head);

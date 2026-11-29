@@ -352,6 +352,7 @@ import {
   isFreeCallHead,
   freeBinding,
 } from '../boxed-expression/type-guards.js';
+import { BUILT_IN_FUNCTION_MEMBERS } from '../boxed-expression/definition-guards.js';
 import type { BoxedArray } from '../boxed-expression/boxed-array.js';
 import { isRecordKey } from '../boxed-expression/boxed-dictionary.js';
 import { widenValueTypes } from '../../common/type/widen-value.js';
@@ -9413,6 +9414,57 @@ function isUnknownProtocolName(
 }
 
 /**
+ * The name and the library operator of the member of a member call `ops`
+ * (receiver, member, arguments) that waits for the value of its receiver:
+ * a built-in function member of a colour whose name is also the dispatcher
+ * of a protocol function member (`canonicalMemberCall`, CE-1956).
+ * `undefined` for a node that keeps its head for another reason.
+ */
+function waitingMember(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): { name: string; operator: string } | undefined {
+  const member = ops[1];
+  const name =
+    member === undefined
+      ? undefined
+      : isString(member)
+        ? member.string
+        : sym(member);
+  const built = name === undefined ? undefined : COLOR_MEMBERS.get(name);
+  if (built?.kind !== 'function' || !BUILT_IN_FUNCTION_MEMBERS.has(name!))
+    return undefined;
+  const def = lookupApplicable(name!, ce.context.lexicalScope, ce);
+  return isProtocolDispatcher(def) && ce.lookupDefinition(name!) === def
+    ? { name: name!, operator: built.operator }
+    : undefined;
+}
+
+/**
+ * The member call `ops` that waits for the value of its receiver
+ * (`waitingMember()`), resolved with that value: the built-in member for a
+ * colour, and for a value of another type the call of the dispatcher, the
+ * call that the node was before it waited. No other rule of
+ * `canonicalMemberCall` is applied to the value: a field of the value that
+ * holds a function does not hide the protocol function, as for any other
+ * receiver with no static type. A value whose type still admits a colour (a
+ * name with no value) gives the node as written.
+ */
+function memberCallOfValue(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  waiting: { name: string; operator: string },
+  value: Expression
+): Expression {
+  const t = value.type.type;
+  const args = ops.slice(2);
+  if (isColorType(t))
+    return libraryFunction(ce, waiting.operator, [value, ...args]);
+  if (isSubtype('color', t)) return ce._fn('MemberCall', [...ops]);
+  return ce.function(waiting.name, [value, ...args]);
+}
+
+/**
  * The canonical form of a member call, `receiver.name(args)` in Epsil and
  * `MemberCall(receiver, "name", args…)` in MathJSON. The operands arrive as
  * WRITTEN (the operator holds them), and the result is one of the shapes the
@@ -9443,7 +9495,11 @@ function isUnknownProtocolName(
  * The field-versus-member choice (rule 2 against rule 3) reads the receiver's
  * STATIC type. An undecided type (an unannotated parameter) takes rule 3; the
  * design note (`docs/plans/2026-09-04-protocol-member-dot-call.md`) records
- * that as an accepted limit.
+ * that as an accepted limit. One case is not decided here: a name that is
+ * also a built-in function member of a colour, on a receiver that can be a
+ * colour, keeps the `MemberCall` head until the receiver has a value
+ * (`memberCallOfValue()`), and is then the built-in member for a colour and
+ * the call of rule 3 for another value.
  */
 function canonicalMemberCall(
   ce: ComputeEngine,
@@ -9531,6 +9587,26 @@ function canonicalMemberCall(
       ],
       sym(base) ?? base.toString()
     );
+  // A name that is both a protocol function member and a built-in function
+  // member of a colour (`update`, `matches`), on a receiver whose static
+  // type admits a colour without being `color` (a parameter with no type,
+  // `color | string`): the choice of rule 3 would refuse a colour when the
+  // call runs. The node keeps its head, and the `evaluate` handler chooses
+  // from the value of the receiver, as a call of a name that no protocol
+  // declares is chosen (rule 4). Its type is `unknown`, and its effects are
+  // those of the dispatcher, which the effects analyses read by the name
+  // (`mutationEffects()` of `effects-of.ts`): so the node waits only where
+  // the bare name is the dispatcher, not a definition of the author that
+  // hides it, a value of that name in an inner scope included (the analyses
+  // read the definition of the name, not the applicable one). (CE-1956)
+  if (
+    isProtocolDispatcher(def) &&
+    ce.lookupDefinition(name) === def &&
+    COLOR_MEMBERS.get(name)?.kind === 'function' &&
+    BUILT_IN_FUNCTION_MEMBERS.has(name) &&
+    isSubtype('color', t)
+  )
+    return ce._fn('MemberCall', [base, ce.string(name), ...args]);
   if (isProtocolDispatcher(def)) return ce.function(name, [base, ...args]);
   // The bare name may be TAKEN by a definition of the author's own, which
   // shadows the dispatcher for the bare call (`area(c)` runs the author's
@@ -18121,14 +18197,44 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // the rewrite could not resolve (a malformed one, see
     // `canonicalMemberCall`) keeps its head and is returned as it is —
     // evaluating it again would loop.
+    //
+    // A node that waits for the value of its receiver (a name that is a
+    // protocol function member and a built-in member of a colour, see
+    // `canonicalMemberCall`) is resolved with that value.
     evaluate: (ops, options) => {
-      const resolved = canonicalMemberCall(options.engine, ops);
+      const ce = options.engine;
+      let resolved = canonicalMemberCall(ce, ops);
+      if (resolved.operator !== 'MemberCall') return resolved.evaluate(options);
+      const waiting = waitingMember(ce, ops);
+      if (waiting === undefined) return resolved;
+      resolved = memberCallOfValue(
+        ce,
+        ops,
+        waiting,
+        ops[0].evaluate(options)
+      );
       if (resolved.operator === 'MemberCall') return resolved;
       return resolved.evaluate(options);
     },
     // The resolved call is evaluated with `evaluateAsync`.
     evaluateAsync: async (ops, options) => {
-      const resolved = canonicalMemberCall(options.engine, ops);
+      const ce = options.engine;
+      let resolved = canonicalMemberCall(ce, ops);
+      if (resolved.operator !== 'MemberCall')
+        return resolved.evaluateAsync(awaitedOperandOptions(options));
+      const waiting = waitingMember(ce, ops);
+      if (waiting === undefined) return resolved;
+      const value = await ops[0].evaluateAsync(awaitedOperandOptions(options));
+      // After the `await` this runs in a later task: the call is built, and
+      // its held arguments are bound, inside the effects, the context stack
+      // and the precision window of this evaluation.
+      resolved = runWithEvaluationEffects(
+        ce,
+        options.effects,
+        () => memberCallOfValue(ce, ops, waiting, value),
+        options._contextStack,
+        options._precisionWindow
+      );
       if (resolved.operator === 'MemberCall') return resolved;
       return resolved.evaluateAsync(awaitedOperandOptions(options));
     },

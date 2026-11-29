@@ -260,6 +260,10 @@ export type Instr =
   | { k: 'const'; out: V; value: Literal }
   | { k: 'op'; out: V; op: string; args: V[] }
   | { k: 'list'; out: V; args: V[] }
+  /** A list of number literals, held whole (`PACKED_LIST`): its type is a
+   *  list of `values.length` reals or integers. It reads no value, and is
+   *  printed as the `list` of the constants of `values` would be. */
+  | { k: 'numbers'; out: V; values: readonly number[] }
   | { k: 'if'; outs: V[]; cond: V; then: Region; else: Region }
   /** `passes`: each pass is a pass of a `Loop`, which the iteration
    *  budget counts. `exit`: the position of a boolean carried value (the
@@ -514,6 +518,7 @@ export function outsOf(i: Instr): V[] {
 export function argsOf(i: Instr): V[] {
   switch (i.k) {
     case 'const':
+    case 'numbers':
       return [];
     case 'if':
       return [i.cond];
@@ -538,7 +543,7 @@ export function mapDirectArgs(i: Instr, f: (v: V) => V): void {
     i.hi = f(i.hi);
     i.init = i.init.map(f);
     if (i.window !== undefined) i.window = [f(i.window[0]), f(i.window[1])];
-  } else if (i.k !== 'const') i.args = i.args.map(f);
+  } else if (i.k !== 'const' && i.k !== 'numbers') i.args = i.args.map(f);
 }
 
 /** A carried length (`FieldLength`) is only in the field types of a
@@ -1273,6 +1278,14 @@ export class Builder {
   list(args: V[], type: IRType): V {
     const out = this.newValue(type);
     this.emit({ k: 'list', out, args });
+    return out;
+  }
+
+  /** The list of the number literals `values` (`Instr` `numbers`), of the
+   *  lane `lane`. */
+  numbers(values: readonly number[], lane: 'real' | 'integer'): V {
+    const out = this.newValue({ lane, shape: [values.length] });
+    this.emit({ k: 'numbers', out, values });
     return out;
   }
 }

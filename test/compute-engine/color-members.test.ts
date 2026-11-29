@@ -9,7 +9,8 @@ import {
 } from '../../src/compute-engine/library/colors';
 import { epsilCompletions } from '../../src/epsil/completion';
 import { checkEpsil } from '../../src/epsil/check-epsil';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { BUILT_IN_FUNCTION_MEMBERS } from '../../src/compute-engine/boxed-expression/definition-guards';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { expectTypeBetween } from '../utils';
 
 //
@@ -544,10 +545,144 @@ let c: color = rgb(1, 0, 0)
     ).toBe('("figure", "figure", Rgb(1, 0, 0, 0.5), Rgb(1, 1, 0))');
   });
 
-  // A host whose protocol declares `update` can make `color` conform with
-  // the library operator. A member call on a receiver with no static type
-  // is the call of the protocol function, which then reaches a color and a
-  // figure alike.
+  // A member call on a receiver with no static type, of a name that is a
+  // protocol function member and a built-in member of a color, is decided
+  // when the receiver has a value: the built-in member for a color, the
+  // protocol function for another value (CE-1956).
+  describe('a receiver with no static type and a protocol member of the name', () => {
+    const DRAWABLE = `protocol Drawable { function update(self: Self, opts: dictionary) -> Self }
+type Fig = tuple<n: integer> is Drawable {
+  function update(self: Fig, opts: dictionary) -> Fig { Fig(self.n + 1) }
+}
+`;
+    test('update reaches a figure and a color', () => {
+      expect(
+        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5})
+(f(Fig(1)), f(rgb(1, 0, 0)))`)
+      ).toBe('(Fig(2), Rgb(1, 0, 0, 0.5))');
+      expect(
+        run(`${DRAWABLE}map(v => v.update({alpha -> 0.5}), [Fig(1), rgb(0, 1, 0)])`)
+      ).toBe('[Fig(2),Rgb(0, 1, 0, 0.5)]');
+      expect(
+        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5}).update({r -> 0})
+f(rgb(1, 0, 0))`)
+      ).toBe('Rgb(0, 0, 0, 0.5)');
+    });
+
+    test('a receiver of a union type or of the type any', () => {
+      for (const t of ['color | Fig', 'any'])
+        expect(
+          run(`${DRAWABLE}let f = (v: ${t}) => v.update({alpha -> 0.5})
+(f(Fig(1)), f(rgb(1, 0, 0)))`)
+        ).toBe('(Fig(2), Rgb(1, 0, 0, 0.5))');
+    });
+
+    test('matches, with a protocol function of another arity', () => {
+      const M = `protocol M { function matches(self: Self, other: string) -> boolean }
+type W = tuple<s: string> is M {
+  function matches(self: W, other: string) -> boolean { self.s == other }
+}
+`;
+      expect(
+        run(`${M}let g = v => v.matches(rgb(1, 0, 0), 0.1)
+(g(rgb(1, 0, 0)), g(rgb(0, 1, 0)))`)
+      ).toBe('("True", "False")');
+      expect(run(`${M}let g = v => v.matches("a")
+(g(W("a")), g(W("b")))`)).toBe(
+        '("True", "False")'
+      );
+    });
+
+    test('another value is refused by the protocol function, as before', () => {
+      expect(
+        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5})
+f(3)`)
+      ).toMatch(/protocol-implementation-missing.*`integer`/);
+      // A value with a field of the name that holds a function: the
+      // protocol function, as for any receiver with no static type.
+      expect(
+        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5})\nf({"update" -> (k => 7)})`)
+      ).toMatch(/protocol-implementation-missing/);
+      // The call with no dot is the protocol function, which has no
+      // implementation for a color.
+      expect(run(`${DRAWABLE}update(rgb(1, 0, 0), {alpha -> 0.5})`)).toMatch(
+        /protocol-implementation-missing.*`color`/
+      );
+    });
+
+    test('a receiver of a decided type keeps the call of the protocol function', () => {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, DRAWABLE);
+      const typed = executeEpsil(
+        ce,
+        'let f = (v: Fig) => v.update({alpha -> 0.5})\nf'
+      ).value!;
+      expect(typed.toString()).toBe('(v) => update(v, {"alpha" -> 0.5})');
+      expect(typeToString(typed.type.type)).toBe('(v: Fig) -> Fig');
+      // With no type, the call waits for the value, and its type is unknown.
+      const untyped = executeEpsil(
+        ce,
+        'let g = v => v.update({alpha -> 0.5})\ng'
+      ).value!;
+      expect(JSON.stringify(untyped.json)).toContain('["MemberCall","v","\'update\'"');
+      expect(typeToString(untyped.type.type)).toBe('(v: unknown) -> unknown');
+      // A name with no value: the call stays as written.
+      expect(run(`${DRAWABLE}x.update({alpha -> 0.5})`)).toBe(
+        'MemberCall(x, "update", {"alpha" -> 0.5})'
+      );
+    });
+
+    test('the asynchronous route gives the same values', async () => {
+      const ce = new ComputeEngine();
+      // A global `k`: the argument of the call must read the parameter.
+      executeEpsil(ce, `${DRAWABLE}let f = (v, k) => v.update({alpha -> k})\nlet k = 0.9`);
+      for (const [call, expected] of [
+        ['f(rgb(1, 0, 0), 0.25)', 'Rgb(1, 0, 0, 0.25)'],
+        ['f(Fig(1), 0.25)', 'Fig(2)'],
+        ['map(v => f(v, 0.5), [Fig(1), rgb(0, 1, 0)])', '[Fig(2),Rgb(0, 1, 0, 0.5)]'],
+      ]) {
+        const r = await executeEpsilAsync(ce, call);
+        expect([call, r.value?.toString()]).toEqual([call, expected]);
+      }
+    });
+
+    test('the names that wait are the function members of a color', () => {
+      expect([...BUILT_IN_FUNCTION_MEMBERS].sort()).toEqual(
+        [...COLOR_MEMBERS]
+          .filter(([, member]) => member.kind === 'function')
+          .map(([name]) => name)
+          .sort()
+      );
+    });
+
+    test('the call has the effects of the protocol function', () => {
+      const WRITER = `let count = 0
+protocol Drawable { function update(self: Self, opts: dictionary) scope -> Self }
+type Fig = tuple<n: integer> is Drawable {
+  function update(self: Fig, opts: dictionary) scope -> Fig { count = count + 1; Fig(self.n + 1) }
+}
+`;
+      // A function that calls it must declare the effect `scope`.
+      const ce = new ComputeEngine();
+      const refused = executeEpsil(
+        ce,
+        `${WRITER}function f(v) { v.update({alpha -> 0.5}) }
+f(Fig(1))`
+      );
+      expect(
+        refused.diagnostics.some((d) => /scope/.test(String(d.message)))
+      ).toBe(true);
+      expect(
+        run(`${WRITER}function f(v) scope { v.update({alpha -> 0.5}) }
+let a = f(Fig(1))
+let b = f(rgb(1, 0, 0))
+(a, b, count)`)
+      ).toBe('(Fig(2), Rgb(1, 0, 0, 0.5), 1)');
+    });
+  });
+
+  // A host whose protocol declares `update` can also make `color` conform
+  // with the library operator: the call with no dot then reaches a color.
   test('a protocol that color conforms to with the library operator', () => {
     expect(
       run(`protocol Drawable { function update(self: Self, opts: dictionary) -> Self }
