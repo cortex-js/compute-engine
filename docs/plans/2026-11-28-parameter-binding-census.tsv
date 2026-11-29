@@ -1,0 +1,233 @@
+library	operator	signature	broadcastExemptions	lazy
+core	Symbol	function		true
+core	String	(any*) -> string	single-collection-join	false
+core	IntegerString	(n: integer, base: integer?, length: integer?) -> string		false
+logic	And	(boolean+) -> boolean		true
+logic	Or	(boolean+) -> boolean		true
+logic	Not	(boolean) -> boolean		false
+logic	Equivalent	(boolean, boolean) -> boolean		false
+logic	Implies	(antecedent: boolean, consequent: boolean) -> boolean		true
+logic	Xor	(boolean+) -> boolean		false
+logic	Nand	(boolean+) -> boolean		true
+logic	Nor	(boolean+) -> boolean		true
+logic	Boole	(boolean) -> integer		false
+colors	Rgb	(r: number, g: number, b: number, alpha: number?) -> color		false
+colors	Hsv	(h: number, s: number, v: number, alpha: number?) -> color		false
+colors	Hsl	(h: number, s: number, l: number, alpha: number?) -> color		false
+colors	Oklab	(l: number, a: number, b: number, alpha: number?) -> color		false
+colors	Oklch	(l: number, c: number, h: number, alpha: number?) -> color		false
+colors	AsRgb	(color | string | tuple) -> color	tuples	false
+colors	AsHsv	(color | string | tuple) -> color	tuples	false
+colors	AsHsl	(color | string | tuple) -> color	tuples	false
+colors	AsOklab	(color | string | tuple) -> color	tuples	false
+colors	AsOklch	(color | string | tuple) -> color	tuples	false
+relop	Equal	(any, any) -> boolean	whole-collection-compare	true
+relop	NotEqual	(any, any*) -> boolean	whole-collection-compare	true
+relop	Less	(any, any*) -> boolean		true
+relop	Greater	(any, any*) -> boolean		true
+relop	LessEqual	(any, any*) -> boolean		true
+relop	GreaterEqual	(any, any*) -> boolean		true
+arithmetic	Abs	(complex | infinity | quantity) -> number		false
+arithmetic	Add	(value+) -> value	tensors+tuples+collection-result+evaluated-operands	true
+arithmetic	Ceil	(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo		false
+arithmetic	Chop	(x: T, tolerance: real<0..>?) -> T where T: number		false
+arithmetic	Divide	(complex | infinity, (complex | infinity)+) -> number	tuples	false
+arithmetic	Exp	(number) -> number		false
+arithmetic	Exp2	(number) -> number		false
+arithmetic	Factorial	(complex | infinity) -> number		false
+arithmetic	Factorial2	(complex | infinity) -> number		false
+arithmetic	Floor	(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo		false
+arithmetic	Fract	(real | signed_infinity | ~oo) -> real<0..1>		false
+arithmetic	Gamma	(complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number		false
+arithmetic	GammaLn	(complex | infinity) -> number		false
+arithmetic	Digamma	(complex | infinity) -> number		false
+arithmetic	Trigamma	(complex | infinity) -> number		false
+arithmetic	PolyGamma	(order: integer, complex | infinity) -> number		false
+arithmetic	Zeta	(s: complex | infinity, a: (complex | infinity)?) -> number		false
+arithmetic	HurwitzZeta	(complex | infinity, complex | infinity, integer?) -> number		false
+arithmetic	HarmonicNumber	(complex | infinity, (complex | infinity)?) -> number		false
+arithmetic	DirichletEta	(complex | infinity) -> number		false
+arithmetic	DirichletBeta	(complex | infinity) -> number		false
+arithmetic	LerchPhi	(z: complex, s: complex, a: complex) -> number		false
+arithmetic	Beta	(complex | infinity, complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number		false
+arithmetic	LambertW	(z: complex | infinity, branch: integer?) -> number		false
+arithmetic	BesselJ	(order: complex, z: complex | infinity) -> number		false
+arithmetic	BesselY	(order: complex, z: complex | infinity) -> number		false
+arithmetic	BesselI	(order: complex, z: complex | infinity) -> number		false
+arithmetic	BesselK	(order: complex, z: complex | infinity) -> number		false
+arithmetic	AiryAi	(complex | infinity) -> number		false
+arithmetic	AiryBi	(complex | infinity) -> number		false
+arithmetic	AiryAiPrime	(complex | infinity) -> number		false
+arithmetic	AiryBiPrime	(complex | infinity) -> number		false
+arithmetic	Ln	(complex | infinity, base: complex | infinity?) -> complex | infinity		false
+arithmetic	Log	(complex | infinity, base: complex | infinity?) -> number		false
+arithmetic	Lb	(number) -> number		false
+arithmetic	Lg	(number) -> number		false
+arithmetic	Log10	(number) -> number		false
+arithmetic	Log2	(number) -> number		false
+arithmetic	Mod	(real, real, real?) -> real		false
+arithmetic	Multiply	(number*) -> number	tensors+tuples+collection-result+evaluated-operands	true
+arithmetic	Negate	(complex | infinity) -> number	tuples+collection-result	false
+arithmetic	Power	(complex | infinity, complex | signed_infinity) -> number		false
+arithmetic	Rationalize	(x: real, tolerance: real<0..>?) -> rational		false
+arithmetic	Root	(complex | infinity, complex | infinity) -> number		false
+arithmetic	Remainder	(T, T) -> T where T: number		false
+arithmetic	Round	(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo		false
+arithmetic	Heaviside	(real | signed_infinity) -> rational<0..1>		false
+arithmetic	Sign	(complex | signed_infinity | ~oo) -> complex		false
+arithmetic	Sqrt	(complex | infinity) -> complex | infinity		false
+arithmetic	Square	(number) -> number		false
+arithmetic	Subtract	(number+) -> number	tuples+collection-result	false
+arithmetic	Truncate	(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo		false
+arithmetic	PreIncrement	(number) -> number		false
+arithmetic	PreDecrement	(number) -> number		false
+arithmetic	IsPrime	(number) -> boolean		false
+arithmetic	IsComposite	(number) -> boolean		false
+arithmetic	IsOdd	(number) -> boolean		false
+arithmetic	IsEven	(number) -> boolean		false
+arithmetic	Numerator	(number) -> number | nothing	surplus-operands	true
+arithmetic	Denominator	(number) -> number | nothing	surplus-operands	true
+arithmetic	NumeratorDenominator	(number) -> tuple<number, number> | nothing	surplus-operands	true
+arithmetic	ElementMax	(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity		false
+arithmetic	ElementMin	(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity		false
+arithmetic	Clamp	(x: real | signed_infinity, lower: real | signed_infinity, upper: real | signed_infinity) -> real | signed_infinity		false
+arithmetic	Smoothstep	(edge0: real | signed_infinity, edge1: real | signed_infinity, x: real | signed_infinity) -> real | nan		false
+arithmetic	Real	(complex | infinity) -> number		false
+arithmetic	Imaginary	(complex | infinity) -> number		false
+arithmetic	Re	(complex | infinity) -> number		false
+arithmetic	Im	(complex | infinity) -> number		false
+arithmetic	Argument	(complex | infinity) -> number		false
+arithmetic	Arg	(complex | infinity) -> number		false
+arithmetic	AbsArg	(complex | infinity) -> tuple<real | +oo, real>		false
+arithmetic	Conjugate	(T) -> T where T: number		false
+arithmetic	ComplexRoots	(complex, integer) -> list<number>		false
+fractals	Mandelbrot	(c: complex, maxIterations: integer) -> real		false
+fractals	Julia	(z: complex, c: complex, maxIterations: integer) -> real		false
+trigonometry	Degrees	(real) -> real		false
+trigonometry	DMS	(degrees: number, minutes: number?, seconds: number?) -> number		false
+trigonometry	Hypot	(real | infinity, real | infinity) -> real | +oo | nan		false
+trigonometry	Sin	(complex | quantity) -> number		false
+trigonometry	Arctan	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Arctan2	(y: real | signed_infinity, x: real | signed_infinity) -> real		false
+trigonometry	Cos	(complex | quantity) -> number		false
+trigonometry	Tan	(complex | quantity) -> number		false
+trigonometry	Arcosh	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Arcsin	(complex | quantity) -> number		false
+trigonometry	Arsinh	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Artanh	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Cosh	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Cot	(complex | quantity) -> number		false
+trigonometry	Csc	(complex | quantity) -> number		false
+trigonometry	Sec	(complex | quantity) -> number		false
+trigonometry	Sinh	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Haversine	(real) -> number		false
+trigonometry	InverseHaversine	(real) -> number		false
+trigonometry	Csch	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Sech	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Tanh	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Arccos	(complex | quantity) -> number		false
+trigonometry	Arccot	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Arcoth	(complex | infinity | quantity) -> number		false
+trigonometry	Arcsch	(complex | infinity | quantity) -> number		false
+trigonometry	Arcsec	(complex | infinity | quantity) -> number		false
+trigonometry	Arsech	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Arccsc	(complex | infinity | quantity) -> number		false
+trigonometry	Coth	(complex | signed_infinity | quantity) -> number		false
+trigonometry	Sinc	(complex | signed_infinity) -> complex		false
+trigonometry	FresnelS	(complex | signed_infinity) -> complex		false
+trigonometry	FresnelC	(complex | signed_infinity) -> complex		false
+trigonometry	SinIntegral	(complex | infinity) -> number		false
+trigonometry	CosIntegral	(complex | infinity) -> number		false
+trigonometry	SinhIntegral	(complex | infinity) -> number		false
+trigonometry	CoshIntegral	(complex | infinity) -> number		false
+combinatorics	Choose	(n:complex | infinity, m:complex | infinity) -> number		false
+combinatorics	Fibonacci	(n: integer, x: number?) -> number		false
+combinatorics	Binomial	(n: complex | infinity, k: complex | infinity) -> number		false
+combinatorics	Pochhammer	(x: complex | infinity, n: complex | infinity) -> number		false
+combinatorics	Subfactorial	(integer) -> integer		false
+combinatorics	BellNumber	(n: integer, x: number?) -> number		false
+number-theory	FactorInteger	(rational) -> list<tuple<integer, integer>>		false
+number-theory	Divides	(integer, integer) -> boolean		false
+number-theory	NotDivides	(integer, integer) -> boolean		false
+number-theory	Divisors	(integer) -> list<integer>		false
+number-theory	NthPrime	(integer) -> integer		false
+number-theory	NextPrime	(n: real, k: integer?) -> integer		false
+number-theory	PrimeFactors	(integer) -> list<integer>		false
+number-theory	PrimeNu	(integer) -> integer		false
+number-theory	PrimeOmega	(integer) -> integer		false
+number-theory	MoebiusMu	(integer) -> integer		false
+number-theory	IsSquareFree	(rational) -> boolean		false
+number-theory	Radical	(integer) -> integer		false
+number-theory	ModularInverse	(a: integer, modulus: integer) -> integer		false
+number-theory	ExtendedGCD	(integer, integer, integer*) -> tuple		false
+number-theory	IntegerSqrt	(integer) -> integer		false
+number-theory	CarmichaelLambda	(integer) -> integer		false
+number-theory	LucasL	(integer) -> integer		false
+number-theory	Lucas	(integer) -> integer		false
+number-theory	CatalanNumber	(real) -> number		false
+number-theory	IsPerfectPower	(integer) -> boolean		false
+number-theory	ContinuedFraction	(x: real, count: integer?) -> list<integer | list<integer>>		false
+number-theory	IntegerDigits	(n: integer, base: integer?, length: integer?) -> list<integer>		false
+number-theory	DigitCount	(n: integer, base: integer?, digit: integer?, length: integer?) -> integer | list<integer>		false
+number-theory	PrimePi	(real) -> integer		false
+number-theory	BernoulliB	(integer) -> rational		false
+number-theory	EulerE	(n: integer, x: number?) -> number		false
+number-theory	DigitSum	(n: integer, base: integer?, count: integer?) -> integer		false
+number-theory	DivisorSigma	(k: integer, n: integer) -> rational		false
+number-theory	JacobiSymbol	(a: integer, n: integer) -> integer		false
+number-theory	LegendreSymbol	(a: integer, p: integer) -> integer		false
+number-theory	PrimitiveRoot	(integer) -> integer		false
+number-theory	PrimitiveRootList	(integer) -> list<integer>		false
+number-theory	RationalReconstruction	(a: integer, modulus: integer) -> rational		false
+number-theory	DirichletCharacter	(k: integer, j: integer, n: integer) -> number		false
+number-theory	DirichletL	(k: integer, j: integer, s: number) -> number		false
+number-theory	PrimeNumber	(integer) -> integer		false
+number-theory	Totient	(integer) -> integer		false
+number-theory	EulerPhi	(integer) -> integer		false
+number-theory	Sigma0	(integer) -> integer		false
+number-theory	Sigma1	(integer) -> integer		false
+number-theory	SigmaMinus1	(integer) -> rational		false
+number-theory	IsPerfect	(integer) -> boolean		false
+number-theory	Eulerian	(n: integer, m: integer) -> integer		false
+number-theory	Stirling	(n: integer, m: integer) -> integer		false
+number-theory	StirlingS2	(n: integer, m: integer) -> integer		false
+number-theory	StirlingS1	(n: integer, m: integer) -> integer		false
+number-theory	NPartition	(integer) -> integer		false
+number-theory	PartitionsQ	(integer) -> integer		false
+number-theory	PartitionsP	(integer) -> integer		false
+number-theory	IsTriangular	(integer) -> boolean		false
+number-theory	IsSquare	(integer) -> boolean		false
+number-theory	IsOctahedral	(integer) -> boolean		false
+number-theory	IsCenteredSquare	(integer) -> boolean		false
+number-theory	IsHappy	(integer) -> boolean		false
+number-theory	IsAbundant	(integer) -> boolean		false
+special-functions	LogGamma	(complex | infinity) -> number		false
+special-functions	BarnesG	(complex | infinity) -> number		false
+special-functions	LogBarnesG	(complex | infinity) -> number		false
+special-functions	EllipticK	(complex | infinity) -> number		false
+special-functions	EllipticE	(complex | infinity, (complex | infinity)?) -> number		false
+special-functions	EllipticF	(phi: complex | infinity, m: complex | infinity) -> number		false
+special-functions	EllipticPi	(complex | infinity, complex | infinity, (complex | infinity)?) -> number		false
+special-functions	AGM	(complex | infinity, (complex | infinity)?) -> number		false
+special-functions	Hypergeometric2F1	(a: complex | infinity, b: complex | infinity, c: complex | infinity, z: complex | infinity) -> number		false
+special-functions	AppellF1	(a: complex | infinity, b1: complex | infinity, b2: complex | infinity, c: complex | infinity, x: complex | infinity, y: complex | infinity) -> number		false
+special-functions	PolyLog	(s: complex | infinity, z: complex | infinity) -> number		false
+special-functions	StieltjesGamma	(n: integer, a: number?) -> number		false
+special-functions	ClausenCl	(n: integer, theta: real) -> number		false
+special-functions	Hypergeometric1F1	(a: complex | infinity, b: complex | infinity, z: complex | infinity) -> number		false
+special-functions	JacobiTheta	(j: number, z: complex | infinity, tau: complex | infinity, r: number?) -> number		false
+special-functions	DedekindEta	(complex | infinity) -> number		false
+special-functions	EisensteinE	(s: number, tau: complex | infinity) -> number		false
+special-functions	ExpIntegralEi	(complex | infinity) -> number		false
+special-functions	LogIntegral	(complex | infinity) -> number		false
+special-functions	ChebyshevT	(degree: real, x: complex) -> number		false
+special-functions	ChebyshevU	(degree: real, x: complex) -> number		false
+special-functions	LegendreP	(degree: real, x: complex) -> number		false
+special-functions	HermiteH	(degree: real, x: complex) -> number		false
+special-functions	LaguerreL	(degree: real, complex, complex?) -> number		false
+statistics	Erf	(complex | signed_infinity, (complex | signed_infinity)?) -> complex		false
+statistics	Erfc	(complex | signed_infinity) -> complex		false
+statistics	ErfInv	(complex | infinity, (complex | infinity)?) -> number		false
+statistics	Erfi	(complex | signed_infinity) -> complex | signed_infinity		false
+statistics	GammaRegularized	(complex | infinity, complex | infinity, (complex | infinity)?) -> number		false
+statistics	BetaRegularized	(complex | infinity, complex | infinity, complex | infinity, (complex | infinity)?) -> number		false
