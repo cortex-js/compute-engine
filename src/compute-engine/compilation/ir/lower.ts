@@ -102,6 +102,7 @@ import {
   withShape,
   isSubLane,
   isSubType,
+  integerAsReal,
   looseRecord,
   joinType,
   widensTo,
@@ -6898,6 +6899,59 @@ function lowerOnce(
     return xs.some(power) ? 'real' : t;
   };
 
+  /** The record `v` at the record type `t`, of the same nominal type and
+   *  fields, where `t` holds a real at a field (at any depth) that is an
+   *  integer in `v` (`looseRecord()` of a widened local, CE-1953): `v`
+   *  itself when it is of a subtype of `t`, else the record of its fields,
+   *  each at the type of its field in `t`. No code converts a field: on
+   *  JavaScript, the one target of record locals, an integer is a number.
+   *  `s` is the site of a decline. */
+  const asRecordType = (s: Expression, v: V, t: FieldType): V => {
+    if (isSubType(type(v), t, constant)) return v;
+    const u = type(v);
+    if (
+      !isRecord(u) ||
+      t.lane !== 'record' ||
+      u.fields!.length !== t.fields?.length
+    )
+      decline(
+        s,
+        `a value of type ${typeToString(u)} where a record of type ${typeToString(t as IRType)} is read`,
+        LANE_MISMATCH
+      );
+    // An opaque field is copied as it is: its type is not its value's.
+    const values = u.fields!.map((f, k) => {
+      const x = records.copying(s, () => records.field(s, v, k));
+      return f.opaque !== undefined || t.fields![k].opaque !== undefined
+        ? x
+        : asRecordType(s, x, t.fields![k]);
+    });
+    // An opaque field stays opaque (the read of a field whose value is
+    // known is that value, of its own type).
+    const fields = values.map((x, k): IRType | undefined => {
+      const f = type(x);
+      const opaque = u.fields![k].opaque;
+      if (opaque !== undefined) return { ...f, opaque };
+      return f.lane === 'integer' && t.fields![k].lane === 'real'
+        ? { ...f, lane: 'real' }
+        : undefined;
+    });
+    const out = records.make(
+      s,
+      values,
+      { nominal: u.nominal, names: u.names },
+      fields,
+      u.head
+    );
+    if (!isSubType(type(out), t, constant))
+      decline(
+        s,
+        `a value of type ${typeToString(u)} where a record of type ${typeToString(t as IRType)} is read`,
+        LANE_MISMATCH
+      );
+    return out;
+  };
+
   const block = (e: Fn, want: boolean, entryResult: boolean): V | undefined => {
     // The value of the block, admitted whole where the block is.
     const wholeValue = passesWhole(e);
@@ -6943,14 +6997,19 @@ function lowerOnce(
               s,
               `a record in the local ${n}, which a statement writes other than with a whole value`
             );
+          const record = looseRecord(type(v), wide.has(s));
+          // A first value with an integer field where the local holds a
+          // real (CE-1953): the record of the same fields at the local's
+          // type, as a loop takes a value of a subtype of its type only.
+          const first = asRecordType(s, v, record);
           frame.names.set(n, {
-            v,
+            v: first,
             lane: 'record',
             role: 'local',
-            record: looseRecord(type(v), wide.has(s)),
+            record,
             recordDeclaration: s,
           });
-          return void (result = v);
+          return void (result = first);
         }
         if (type(v).lane === 'record' || type(v).lane === 'nothing') {
           if (e.ops.some((y) => facts(y).writes.has(n)))
@@ -8318,15 +8377,17 @@ function lowerOnce(
     // type that a loop carries, of the same nominal type and fields.
     if (binding.record !== undefined) {
       const x = value(e.ops[1]);
-      // A string field of another value: the lowering again drops the
-      // constants of the local's string fields from its declaration.
+      // A string field of another value, or a real where the local holds an
+      // integer (CE-1953): the lowering again drops the constants of the
+      // local's string fields and puts its integer fields on the real lane
+      // from its declaration (`looseRecord()`).
       if (
         x !== undefined &&
         binding.recordDeclaration !== undefined &&
         !wide.has(binding.recordDeclaration) &&
         !isSubType(type(x), binding.record, constant) &&
         isSubType(
-          type(x),
+          integerAsReal(type(x)),
           looseRecord(binding.record, true) as FieldType,
           constant
         )
@@ -8334,19 +8395,25 @@ function lowerOnce(
         try {
           decline(
             e,
-            'a record of another string field written to a local that holds a record'
+            'a record of another string field, or of a real field where the local holds an integer, written to a local that holds a record'
           );
         } catch (d) {
           throw new WidenList(d as Decline, binding.recordDeclaration);
         }
-      if (x === undefined || !isSubType(type(x), binding.record, constant))
+      if (
+        x === undefined ||
+        (!isSubType(type(x), binding.record, constant) &&
+          !isSubType(integerAsReal(type(x)), binding.record, constant))
+      )
         decline(
           e,
           `a value of type ${x === undefined ? 'nothing' : typeToString(type(x))} written to a local that holds a record of type ${typeToString(binding.record as IRType)}`,
           LANE_MISMATCH
         );
-      binding.v = x;
-      return x;
+      // An integer field where the widened local holds a real (CE-1953).
+      const y = asRecordType(e, x, binding.record);
+      binding.v = y;
+      return y;
     }
     // A local that holds an array: another array of the same cells.
     if (binding.lane === 'array') {

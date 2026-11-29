@@ -767,27 +767,56 @@ function sameOpaque(
   );
 }
 
+/** The record type `t` with each field of the lane `integer` that is not
+ *  opaque on the lane `real`, at every depth (CE-1953): the type at which
+ *  a record local widened by `looseRecord()` reads a value of type `t`. A
+ *  type that is not a record is `t`. */
+export function integerAsReal(t: FieldType): FieldType {
+  if (t.fields === undefined) return t;
+  return {
+    ...t,
+    fields: t.fields.map((f) =>
+      f.opaque !== undefined
+        ? f
+        : f.fields !== undefined
+          ? integerAsReal(f)
+          : f.lane === 'integer'
+            ? { ...f, lane: 'real' }
+            : f
+    ),
+  };
+}
+
 /** The type of a record local that statements write with whole values
  *  (CE-1919): `t`, the type of its first value, with a carried first axis
  *  for each list field that can carry one (no tuple mark at that axis,
  *  `widens()` of `ir.ts`), at every depth. A value written is of a subtype
  *  of it (`isSubType()`), whose list fields can have other lengths. The
  *  constant of a string field (the `kind` of a figure, which each write
- *  copies) stays, unless `strings` is set: a write of another value then
- *  lowers the program again with it set (`WidenList`). */
-export function looseRecord(t: FieldType, strings: boolean): FieldType {
+ *  copies) and the lane `integer` of a field stay, unless `wide` is set: a
+ *  write of another string, or of a real where the first value holds an
+ *  integer (a figure made of `[0, 1]` and written with the result of a
+ *  function whose parameter is a `list`, CE-1953), then lowers the program
+ *  again with it set (`WidenList`). With `wide`, every integer field that
+ *  is not opaque is on the real lane, at every depth: the first value and
+ *  each value written with an integer there are read at the real lane
+ *  (`integerAsReal()`), which on JavaScript, the one target of record
+ *  locals, holds the same number. */
+export function looseRecord(t: FieldType, wide: boolean): FieldType {
   // A statement can write a value of another type there; a value of
   // another static type too (`IRType.proven`, CE-1924).
   if (t.opaque !== undefined) return mixedField(t);
   const { constant: _, proven: _q, ...rest } = t;
-  if (t.fields === undefined)
-    return strings || t.constant === undefined
+  if (t.fields === undefined) {
+    if (wide && rest.lane === 'integer') return { ...rest, lane: 'real' };
+    return wide || t.constant === undefined
       ? rest
       : { ...rest, constant: t.constant };
+  }
   return {
     ...rest,
     fields: t.fields.map((f, k) => {
-      const g = looseRecord(f, strings);
+      const g = looseRecord(f, wide);
       return f.shape.length > 0 && t.marks?.[k] !== 0 && g.opaque !== 'mixed'
         ? { ...g, shape: ['carried', ...f.shape.slice(1)] }
         : g;

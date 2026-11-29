@@ -3514,7 +3514,11 @@ A block local that holds a record can be written with whole values
 }; out` compiles, with or without the stated type, also in an `if` and in
 a loop that the local crosses. Each value written is of the record type of
 the first value, where a list field can have another length (it is
-carried) and a string field another value. A string field that every
+carried), a string field another value, and a field that is an integer
+in the first value a real (CE-1953: with `let c = R([0, 1], nothing)`, a
+loop that writes `out = R(out.geom, "blue")` through a parameter
+`geom: list` compiles; the local then holds every integer field as a
+real). A string field that every
 write copies (`out.kind` above) keeps its value at compile time, so a
 `match` or an `if` on it compiles only the arm it selects. These decline:
 
@@ -3527,6 +3531,11 @@ write copies (`out.kind` above) keeps its value at compile time, so a
 - a whole value written to a record local whose fields have other lanes or
   ranks than its first value (`let out = V("c", Nothing); out = V("c",
   "red")` of a field `fill: any`): the local would hold two shapes (R3);
+- an integer field of such a local, once a write has put the local's
+  integer fields on the real lane, read where an integer is required
+  (`let out: N = m; for k in keys(o) { out = N(out.geom, out.n + 1,
+  o[k]) }` with `n: integer`, where `m` holds `[0, 1]`): `out.n + 1` is a
+  real at the parameter `n: integer`;
 - a held list that the declared list type does not admit, and a `Length`
   of a list of several lanes (`length(geom)` of `geom` given `[t, 2, "a"]`);
 - a recursive function whose parameter or result is a record.

@@ -4283,8 +4283,13 @@ tuple, the discharges of `absent()`.
   which the later statements write with whole values only (`rebuiltOnly()`), is
   a local of the lane `record` (`Binding.record`): a loop carries it as a value
   of `looseRecord()` of the type of its first value (a carried first length for
-  each list field; the constant of a string field stays, and a write of another
-  value lowers the program again without it, `WidenList`), and `assign()` takes
+  each list field; the constant of a string field and the lane `integer` of a
+  field stay, and a write of another string, or of a real where the first value
+  holds an integer (CE-1953), lowers the program again without them,
+  `WidenList`; every integer field is then on the real lane, and the first
+  value and a value written with an integer there are the record of their
+  fields at that lane, `asRecordType()`, with no conversion, as both lanes are
+  numbers on JavaScript), and `assign()` takes
   a value of a subtype of that type (`isSubType()`); `branch()` joins two arms
   as it joins two records (`joinType()`). A write of a field, a parallel write,
   and a value whose fields have other lanes or ranks decline. A stated nominal

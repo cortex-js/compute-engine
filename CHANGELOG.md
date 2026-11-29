@@ -154,6 +154,15 @@
 
 ### Improvements
 
+- **A record of the program restyled in a loop compiles to JavaScript**
+  (CE-1953). With `let c = R([0, 1], nothing)`, a value of a declared record
+  type, a function whose local `let out: R = c` a loop writes with
+  `R(out.geom, "blue")` declined, so an animation that restyles a figure
+  made before it ran interpreted at each frame. The local took the integer
+  list `[0, 1]` of `c`, and the loop wrote a list of reals there. The local
+  now holds reals at such a field, as it did for a figure made in the frame
+  or for a named tuple.
+
 - **`ArrayFrom(a)` of a mutable array copies its storage when the cells
   already fit the new cell type.** A copy of an array of 1,048,576 `Pixel`
   cells (`arrayFrom(a, "Pixel")`) took about 1.5 s, because each cell was
