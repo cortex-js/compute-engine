@@ -508,8 +508,9 @@ describe('a number or a point at a parameter of type any', () => {
     );
   });
 
-  test('a boolean declines as before', () => {
-    expect(compileTo(ce, '(t: real) => keep(t > 0)').ok).toBe(false);
+  test('a boolean has its lane (CE-1969)', () => {
+    expect(expectAgrees(ce, '(t: real) => keep(t > 0)').run(1)).toBe(1);
+    expect(expectAgrees(ce, '(t: real) => keep(t > 0)').run(-1)).toBe(2);
   });
 });
 

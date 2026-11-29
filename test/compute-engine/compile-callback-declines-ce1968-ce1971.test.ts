@@ -1,5 +1,5 @@
 /**
- * Three constructs of Tycho's drawing prelude that declined in compiled
+ * Four constructs of Tycho's drawing prelude that declined in compiled
  * JavaScript, so a timer callback that reached one ran in the interpreter:
  *
  * - CE-1968: `b is tuple<real, real>` of a parameter `b: any` that takes a
@@ -10,6 +10,8 @@
  * - CE-1970: `N(options, 15)` of a dictionary literal whose values are
  *   tuples, lists, strings and booleans (`numeric()` of `lower-match.ts`).
  * - CE-1971: `length(listFrom(parts))` of a rest parameter `...parts`.
+ * - CE-1969: a boolean at a parameter of type `any`, also as the value of
+ *   a dictionary that a loop over its keys reads (`heldOf()`).
  *
  * Each program is compiled and run, and its value is compared with the
  * interpreter's.
@@ -37,6 +39,14 @@ function rounded(options: any) -> R { R("canvas", [N(options, 15)]) }
 function numeric(options: any) { N(options, 15) }
 function variadic(...parts) -> real { length(listFrom(parts)) }
 function counted(...parts) { length(listFrom(parts)) }
+function one(v: any) -> real {
+  if v is real { 1 } else if v is string { 10 } else if v is boolean { if v { 100 } else { 1000 } } else { 0 }
+}
+function kind(opts: dictionary) -> real {
+  let n: real = 0
+  for k in keys(opts) { n = n + one(opts[k]) }
+  n
+}
 `;
 
 /** The interpreter's value `x` as the compiled code gives it: a number as
@@ -143,5 +153,17 @@ describe('CE-1971: listFrom of the arguments of a rest parameter', () => {
     same('variadic(t)');
     same('variadic()');
     same('variadic(t, "a", [1, 2])');
+  });
+});
+
+describe("CE-1969: a boolean at a parameter of type any", () => {
+  test("a boolean value of a dictionary read in a loop over its keys", () => {
+    same("kind({smooth -> true, opacity -> t})");
+    same("kind({smooth -> false, opacity -> t, name -> \"a\"})");
+  });
+  test("a boolean argument, of a known or a computed value", () => {
+    same("one(true) + t");
+    same("one(t > 1) + one(t)", 2);
+    same("one(t > 1) + one(t)", 0);
   });
 });

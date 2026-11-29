@@ -9,6 +9,13 @@
   tuple<real, real>"); it now compiles and gives `2` at `t = 2`, as the
   interpreter does. An argument whose type does not prove the test, such as
   `(t, sqrt(t - 5))`, still declines.
+- **A boolean given to a parameter of type `any` compiles to JavaScript.**
+  With `function one(v: any) -> real { if v is boolean { 1 } else { 2 } }`,
+  `(t: real) => one(t > 1)` declined ("the parameter v of one is not a
+  scalar (any)"), as did a boolean value of a dictionary read in
+  `for k in keys(opts) { … one(opts[k]) … }`; a string, a color, a list or
+  `nothing` there compiled. It now compiles and gives `1` at `t = 2`, as the
+  interpreter does.
 - **`N` of a dictionary of tuples and lists compiles to JavaScript.**
   `N(options, 15)` of `{bounds -> ((0, 0), (t, 1)), grid -> true}` declined;
   it now gives the dictionary, as the interpreter does. Before, only a

@@ -4247,7 +4247,8 @@ tuple, the discharges of `absent()`.
   no stated type, of type `any` or of a nominal tuple type holds the type of a
   record argument (`held()` of `lower-functions.ts`; CE-1652, step 3), and one
   of no stated type or `any` also the type of a string (JavaScript only) or a
-  colour: the parameter has the IR type of the argument, with its fields, and
+  colour, and one of type `any` the lane of a boolean (JavaScript only;
+  CE-1969): the parameter has the IR type of the argument, with its fields, and
   the lane key (`laneKey()`) holds that type (`typeToString()`: the nominal
   type, the field names, and the IR type and the tuple mark of each field), so
   two calls of records of one IR type call one function and two calls of records

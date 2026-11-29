@@ -1205,6 +1205,10 @@ export function functionLowering(
         : { lane: 'string', shape: [], constant: known };
     }
     if (t.lane === 'nothing') return { lane: t.lane, shape: [] };
+    // A boolean at `any`: its lane, which proves its type, as a string's
+    // does (CE-1969).
+    if (t.lane === 'boolean' && 'any' in p && p.any)
+      return { lane: t.lane, shape: [] };
     // A number at `any`: the lane that its static type proves, or that a
     // parameter of this kind holds, so that a test of its type in the body
     // is decided by the lane (`matchesType()` of `lower-match.ts`). A

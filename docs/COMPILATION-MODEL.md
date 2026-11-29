@@ -3743,7 +3743,7 @@ record, and a record of no named type decline.
 **Tests decided from types.** A function is compiled once for each type of
 its arguments, so inside one copy a parameter of no stated type or of type
 `any` that holds a record, a string or a colour (and, of type `any`, a real
-or an integer whose static type proves it, or `Nothing`; and a point, a list
+or an integer whose static type proves it, a boolean, or `Nothing`; and a point, a list
 of points or a flat list at a parameter that takes the shape of its argument)
 has a settled type: `x is T` of it is `true` or `false` when that type
 decides it (`x is Figure` of a `Figure`, `c is string` of a colour,
@@ -4025,8 +4025,8 @@ an index that is not a constant key (`d[1]`), and every other reader
 that key, so `d[k]` reads its field (Tycho's `figureStyled`). `{->}` has no
 pass. With a `break` or a `continue` in the body, or in a `parallel for`,
 `Keys` declines. A number read from a dictionary in this way, given to a
-parameter of type `any`, keeps its lane, so `v is real` and `v is string`
-are decided; `v is integer` of a real declines. A string in a list literal
+parameter of type `any`, keeps its lane, as a boolean does, so `v is real`,
+`v is string` and `v is boolean` are decided; `v is integer` of a real declines. A string in a list literal
 of strings (`k in ["range", "smooth"]`) compiles too. As the result of the code,
 `run()` gives an object of the keys (`{a -> x + 1}` at `x = 1`:
 `{ a: 2 }`); a function of the host receives the dictionary. A value of the
