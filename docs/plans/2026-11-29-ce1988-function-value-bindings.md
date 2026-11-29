@@ -1,8 +1,8 @@
 # A function value that reads a local of compiled code (CE-1988)
 
-**Status: PROPOSED, revision 2 (2026-11-29), waits for user approval of the
-decisions in section 10.** Issue `issues/CE-1988.md` (`needs-design`). No
-code is written. Revision 2 answers the dual review of the first revision
+**Status: APPROVED by the user 2026-11-29 (revision 2), with the recommended
+choice of each decision of section 10.** Issue `issues/CE-1988.md`
+(`in-progress`). Revision 2 answers the dual review of the first revision
 and the user's request for a binding that allocates no memory at a run.
 
 This note settles the five points of the issue's Decision section: how the
@@ -183,8 +183,10 @@ definition, beside `invokes` and with its form
 
 ```ts
 /** Whether the operator can apply a function value that it received at
- *  this position, or run code compiled from it, after it returned.
- *  Default: true. */
+ *  this position after it returned. Default: true. Code that the operator
+ *  compiled from the function value with the option `references`, and that
+ *  it runs at a later call with the references of the function value of
+ *  that call, does not count. */
 keeps: boolean | { readonly [operandIndex: number]: boolean };
 ```
 
@@ -192,6 +194,9 @@ For a function literal given at a position declared `keeps: false`, the
 record, its activation and the function value are made **once, when the code
 is compiled**. A run allocates nothing: it stores each captured name in its
 slot before the call. The function value is the same object at each call.
+
+The flag at a position covers a function value anywhere inside the value
+given there (Tycho's `curve` gives its function inside a list).
 
 This is sound because the function runs only inside the call, and the code
 stores every captured name before each call:
@@ -205,8 +210,9 @@ stores every captured name before each call:
   interpreter. `run()` keeps one flag for this.
 
 A function value that reaches the host through a parameter of a user
-function (`function apply(self: Box, f: any) { hostApply(self.cells, f) }`)
-has a record for the program only when every position of the host that it
+function or of a protocol member
+(`function fill(self: Bitmap, c: any) { figureFillRaster(self, c) }`, called
+as `picture.fill(…)`) has a record for the program only when every position of the host that it
 can reach is declared `keeps: false`. A wrong declaration gives wrong
 values, as a wrong type of an input does.
 
@@ -214,8 +220,9 @@ values, as a wrong type of an input does.
 for each run (rows 4 and 6), and for each pass of a loop when a captured name
 is declared in the loop (row 5). The record, its activation and the function
 value are made at each run, at the first evaluation of a capturing literal.
-Section 3.6 gives the cost. This is stage E (section 8): until then a
-capturing literal given at a position that can keep declines, as today.
+Section 3.6 gives the cost. This is stage E (section 8), built after stages
+A to D: until then a capturing literal given at a position that can keep
+declines, as today.
 
 ### 3.4 The compiled code reads and writes the record at each call of the host
 
@@ -310,7 +317,7 @@ the user to sort.
 
 | Case | Example | Witness |
 | --- | --- | --- |
-| A capturing literal given at a position that can keep, until stage E | `after(1000, () => print(turn))` | `plausible?` |
+| A capturing literal given at a position that can keep, until stage E | `timer(16, t => draw(circle((t, 0), 1).on("click", e => print(t))))` (Tycho's `on` and `timer` keep) | plausible |
 | With stage E: a captured name declared in a loop, at a position that can keep | `for i in 1..3 { later(() => i) }` | `plausible?` |
 | A capturing literal in a callback of `Map` or `Filter` or in the body of a `Sum` | `Map(i => hostApply((x) => x + i), L)` | crafted |
 | A function that writes a parameter of the compiled function | row 3 | crafted |
@@ -346,7 +353,8 @@ functionLiteralKey(value: Expression): object | undefined
 
 It returns the body scope that the value stands for
 (`functionValueTemplateOf()`), or the body scope of a literal that is its own
-value. It costs a property read and one `WeakMap` lookup, where the `json`
+value. For a symbol that holds a function value or a function literal, it
+returns the key of that value. It costs a property read and one `WeakMap` lookup, where the `json`
 text costs a walk of the function.
 
 ## 5. The references of a compile result
@@ -361,9 +369,15 @@ the value is put in the code. There are two kinds:
 
 - `local`: a local of a record that a function value keeps, read through a
   function value that the compilation reads: the root, or the value of a
-  name that the code calls (Tycho's `kernelFn`).
+  name that the code calls (Tycho's `kernelFn`). A root that is a copy of a
+  function value, boxed in the body scope of that value (Tycho's
+  `typedKernel`), reads the same locals: the chain of its scopes reaches
+  the same record.
 - `variable`: a variable of the engine that has a value, is not a constant,
   and whose definition is not held by an activation (stage D, section 8).
+  It is found in every function body that the code calls. Its type is its
+  declared type, or `real` when its numeric type is inferred (`let turn = 0`
+  then `turn = t / 10` is one reference of type `real`).
 
 A name is a reference when its type is one that the target reads as an
 input of the lane `real`, `integer`, `boolean` or `color`. A `variable` of
@@ -448,10 +462,13 @@ result.readReferences(functionValue?): Record<string, unknown>
 ```
 
 It returns the checked values, by name, as `run()` reads them. With a
-function value, each `local` is read from the record that this value keeps.
-The value must be of the literal that was compiled (`functionLiteralKey()`);
-otherwise the call throws `StaleReferenceError`. With a function value that
-keeps no record, or for a result with no `local`, the argument is not read.
+function value, each `local` is read from the first record, on the chain of
+the scopes that this value keeps, that holds the definition of the local.
+When no record there holds it, the call throws `StaleReferenceError`. The
+check is by definition, not by literal: two function values of one block
+read the same locals, and a host can compile a copy of a function value and
+give the value itself here. For a result with no `local`, the argument is
+not read.
 
 `run()` does not read a reference that its inputs object gives. So a host
 that keeps the code:
@@ -508,9 +525,17 @@ section 3 is on JavaScript: a shader does not call the host.
 ## 7. What changes for Tycho
 
 - Tycho declares `keeps: false` on each function of the host that applies a
-  function argument only before it returns (`fill` and `map` of a raster, if
-  no row is computed after the call returned). The timer callback of the
-  witness then compiles (section 3), with no allocation at a tick.
+  function argument only before it returns: `figureFillRaster` and
+  `figureMapRaster` (the function at operand 1), `figureCurveLines` and
+  `figureBitmapRaster` (the function inside a list at operand 0). They
+  compute every row before they return (tycho-e5, 2026-11-29); the row and
+  the shader that Tycho keeps are compiled code, run at the next call with
+  the references of that call. The timer callback of the witness then
+  compiles whole (section 3), with no allocation at a tick; today Tycho's
+  `splitCallback` gives up on it and it runs interpreted.
+- Tycho's `fill` and `map` refuse a pixel function whose type declares an
+  effect (`assertRasterKernel`), so the function value of compiled code has
+  the type of the interpreter's value.
 - `fill` compiles its pixel loop with `references: true`, keys the row with
   `functionLiteralKey(callback)` and calls `readReferences(callback)` at
   each call. The second compile with `inputs`, `rowInputOf()`,
@@ -518,14 +543,18 @@ section 3 is on JavaScript: a shader does not call the host.
   in `references`.
 - Without that change, the row of a callback of compiled code declines
   (section 5.4), and Tycho runs the pixel function on the interpreter: right
-  pixels, more time. So Tycho adopts the option in the change that takes the
-  release.
+  pixels, and seconds for a tick where a compile at each tick costs about
+  10 ms today. So the Tycho change is a blocking item of the adoption of the
+  release, and the CHANGELOG entry says so.
+- Tycho compiles the row on JavaScript and the kernel on GLSL. The two lists
+  of references are not guaranteed to be the same: it calls
+  `readReferences()` on each result.
 - CE does not make the record the current scope during a call of the host.
   Compiled code never did this for a local, and
   `ce.lookupDefinition('turn')` finds nothing there.
-- A question for Tycho, which decides stage E: which functions of the host
-  that a timer callback calls keep a function argument (a figure that
-  samples its function when it is drawn, a handler)?
+- Two functions of Tycho's host keep a function argument: `figureTimer`
+  (`timer(ms, f)`) and `figureOn` (`shape.on(name, handler)`), which a tick
+  can call. They are the hosts of stage E (tycho-e5, 2026-11-29).
 
 ## 8. Stages
 
@@ -600,7 +629,8 @@ Each line gives the choice of this note first.
    flag, and a record for each run for every host (1.2 µs a run, measured by
    hand).
 3. **A host that can keep is stage E, built when Tycho names such a host**
-   (section 7); until then the case declines. Alternatives: build stage E
+   (section 7); until then the case declines. Tycho named `timer` and `on`
+   on 2026-11-29, so stage E is built, after stages A to D. Alternatives: build stage E
    with stage B; or with stage E, also a record for each pass of a loop.
 4. **Another function value is given to `readReferences()`, and an input of
    `run()` wins over a reference** (section 5.3). Alternatives: a method that
