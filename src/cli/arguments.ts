@@ -1,4 +1,4 @@
-import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { parseArgs, type ParseArgsConfig } from 'node:util';
 
 import { defaultPoolSize } from '../compute-engine/kernel-pool.js';
 
@@ -11,6 +11,13 @@ import type {
   McpOptions,
   OutputMode,
 } from './types.js';
+
+/**
+ * The option table of `parseArgs`. `@types/node` 20, which the VS Code
+ * extension uses for its own type check, does not export
+ * `ParseArgsOptionsConfig`, so the type is read from `ParseArgsConfig`.
+ */
+type ParseArgsOptionsConfig = NonNullable<ParseArgsConfig['options']>;
 
 export class CliUsageError extends Error {}
 
