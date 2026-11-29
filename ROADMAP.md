@@ -21,10 +21,9 @@ comments, plans and replies, for example "CE-42.3".
 
 - A reference does not change. Do not renumber entries, and do not give the
   number of a removed entry to a new entry.
-- A new entry takes the number in `issues/NEXT.md`, the counter that issue files
-  and this file share, and increases that file in the same edit.
-  `node scripts/issues.mjs lint` fails when the counter is not above every
-  `CE-<n>` here.
+- A new entry takes its number from `node scripts/issues.mjs id`, which issue
+  files share with this file (`docs/ISSUE_TRACKING.md`). Do not take a number
+  by hand.
 - Put a new entry in the section of its topic. In a section, entries are not in
   number order.
 

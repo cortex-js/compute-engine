@@ -142,7 +142,7 @@ is still going without the lock competes with the next holder.
    user's commit, and `stage` takes a markdown file whole, with the hunks of
    other sessions. `--patch` names a patch of your own hunks, for each file
    that also holds hunks of other sessions (CHANGELOG.md,
-   docs/COMPILATION-MODEL.md, issues/NEXT.md): write
+   docs/COMPILATION-MODEL.md, issues/NEXT-<machine>.md): write
    `git diff --binary HEAD -- <those files>` of the main tree to
    `/tmp/{{NAME}}.own.patch` and delete the hunks that are not yours with the
    Edit tool. On exit 3 (the index lock is held), run `commit` again; on exit
