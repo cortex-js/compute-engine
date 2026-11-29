@@ -1,0 +1,81 @@
+# Phase 2 of the parameter-binding model: implementation stages
+
+**Status: IN PROGRESS on branch `binding-model-phase2`** (worktree
+`../ce-binding-phase2`). Implements phase 2 of
+`2026-11-28-parameter-binding-model.md`, approved by the user on
+2026-11-28 (`issues/CE-1962.md`, "Decision"). The branch merges to `main`
+after phase 1 has shipped and Tycho's corpus run has passed against it.
+
+Each stage is one commit on the branch, with a dual review, the type check
+and the tests of its area; the full suite runs at the end of each stage
+under the box lock. A stage that finds its approach does not work stops and
+reports.
+
+## Stage A — one meaning of `broadcastable<T>`, per position
+
+The meaning of section 2b at every function: built-ins, operators with a
+JavaScript handler, user functions.
+
+- A per-position plan built from the declared signature (which positions
+  map, at which rank, tuples) is read by validation, eager and lazy
+  mapping, the length check (`broadcastLengthMismatch` on the mapped
+  positions only), result typing and compilation. `threadableGate`
+  (`box.ts`) reads the plan; the flag no longer overrides it.
+- The phase 1 working signature goes: library definitions validate and type
+  with `broadcastable<T>`. The readers that the phase 1 probe found
+  (`validate.ts` numeric check, `And`'s result type, error texts) learn the
+  wrapper.
+- An operator with a JavaScript handler maps at its `broadcastable<T>`
+  positions without the flag (fixes `issues/CE-1966.md`).
+- Tuples: a `broadcastable<T>` position maps a tuple when `T` cannot hold
+  one, at every function (the 2026-08-08 rule 4 is superseded).
+- Conditional threading (`Sin(If(c, 3))`, `liftsConditionalOperands`) gets
+  its own condition: the operator has a `broadcastable<T>` position.
+- `broadcastable: true` on an external definition warns once that it is
+  deprecated; the flag keeps working.
+- The library review: `Mandelbrot` and `Julia` stop mapping (their
+  positions lose `broadcastable<…>`); each of the 12 definitions that kept
+  the flag narrows its parameter type or keeps its handler, decided per
+  definition and listed in the commit.
+- Acceptance: a mixed built-in (a mapped and a whole position) on the eager
+  and the lazy path; `Sin((1, 2))`, `Power((1, 2), [3, 4])`; the CE-1966
+  programs; the overload-set exception unchanged.
+
+Stage A changes no value of a user function with an untyped or scalar
+parameter: those rules are stage B.
+
+## Stage B — P1 and P2
+
+- P1: an untyped (or `unknown`) parameter binds its argument whole
+  (variant B of the measurement: `unknown` is a wide type in
+  `isWideParameterType()`), and R1, R6, R9, R10, R11 go. The inferred type
+  of a parameter types the body only.
+- P2: a declared type other than `broadcastable<T>` is strict, with the
+  checks of section 2c. R2 and R5 go.
+- The lazy-map defect of the prototype: `f := x ↦ x^2 + 1`,
+  `f(Range(1, 1e8))` is a lazy collection, `count` `1e8`, `at(3)` `10`, on
+  the named, `Apply` and `DefineFunction` routes.
+- Every test that fails is classified (accepted change, defect, needs
+  `broadcastable<T>`), with the count per class in the commit message.
+  `Element`, `Range`, `Take`, `Mean(L) + L·k` are decided per operator.
+- Acceptance: the rows of sections 2a, 2d and 3 as named tests.
+
+## Stage C — points built from a parameter
+
+Section 6: the parse rule for a LaTeX point in a function body, the type of
+`PointList` computed per call site, the serializer boundary, the round-trip
+test, and a measurement of the blast radius (suite) before the rule lands.
+
+## Stage D — compiled code
+
+Section 6a: a list call at an untyped callee compiles with the body typed
+per call site; P2 declines; P3 drives `_SYS.bcastFn` from the per-position
+plan. The COMPILATION-MODEL passages are rewritten in this stage.
+
+## Stage E — documentation and release note
+
+`docs/BROADCAST-MODEL.md` item 1, the 2026-08-08 plan marked superseded,
+`src/epsil/docs/`, the cortexjs.io guides on functions and broadcasting,
+`CHANGELOG.md` (the breaking change and the migration note), the
+regenerated `OPERATORS.json` and Epsil reference pages, and Tycho's request
+row answered.
