@@ -622,6 +622,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
     row(undefined,    4,          [[[R, R, R, R], K, `color.${s}`]], {})),
   ...['c0', 'c1', 'c2', 'alpha'].map((part) =>
     row(undefined,    1,          [[[K], R, `color.${part}`]],   {})),
+  // The read of a colour input on JavaScript (`input()` of `lower.ts`): the
+  // host's colour object of any space, as an sRGB colour; it throws on
+  // another value.
+  row(undefined,      1,          [[[K], K, 'color.in']],        { effect: 'may-fail' }),
   // `select(c, a, b)`: `a` where `c` holds, else `b`, both computed (the
   // `select` of the kernels).
   row(undefined,      3,          [[[B, R, R], R, 'select']],    { fold: (c: boolean, a: number, b: number) => (c ? a : b) }),

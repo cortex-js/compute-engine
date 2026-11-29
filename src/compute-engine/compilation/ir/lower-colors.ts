@@ -255,9 +255,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
    *  fields of a record) has the alpha 1, as the code proves it: a colour
    *  made of the constant alpha 1, a colour of a kernel of the runtime, and
    *  a value made of such colours (a list, a join of an `if` or a `loop`, an
-   *  element or a field read of them). A parameter (also the carried value
-   *  of a loop), the result of a call or of a region and an input are not
-   *  proved. */
+   *  element or a field read of them, the result of a call of a function
+   *  whose value is such a colour). A parameter (also the carried value of
+   *  a loop), the result of a region and an input are not proved: their
+   *  alpha is known at run time only. */
   const opaqueColors = (v: V): boolean => {
     const known = proved.get(v);
     if (known !== undefined) return known;
@@ -299,6 +300,15 @@ export function colorLowering(cx: Lowering): ColorLowering {
       case 'loop': {
         const k = p.outs.indexOf(v);
         return opaqueColors(p.init[k]) && opaqueColors(p.body.yields[k]);
+      }
+      // A result of a call of a user function: its value in the body of
+      // the function, which is lowered before the call (a function being
+      // lowered has no value yet, and is not proved).
+      case 'call': {
+        const k = p.outs.indexOf(v);
+        const f = b.functions.find((g) => g.name === p.fn);
+        const y = f?.body.yields[k];
+        return y !== undefined && opaqueColors(y);
       }
       default:
         return false;
@@ -445,9 +455,13 @@ export function colorLowering(cx: Lowering): ColorLowering {
    *  read as the interpreter reads it (`opaque()`). */
   const convert = (e: Fn, c: Color, space: ColorSpace): V => {
     const alpha = opaque(e, c.parts[3]);
+    // A colour already in the space is the value itself. Not a `mixed`
+    // one: the head of the result of a conversion is known, so the result
+    // is a new value of the same parts with no flag.
     if (
       c.space === space &&
       c.v !== undefined &&
+      !c.mixed &&
       space !== 'hsv' &&
       space !== 'hsl' &&
       same(alpha, c.parts[3])
@@ -973,16 +987,19 @@ export function colorLowering(cx: Lowering): ColorLowering {
     return make(node, 'oklch', [...lch(node, c), c.parts[3]]);
   };
 
-  /** The OKLCh colour `v` marked `mixed`: a new value, so that the colour
-   *  of the same parts that is not mixed keeps its type. */
+  /** The colour `v` marked `mixed`, in its space (OKLCh for a colour of
+   *  several spaces, sRGB for a colour made from a colour input): a new
+   *  value, so that the colour of the same parts that is not mixed keeps
+   *  its type. */
   const mixedColor = (node: Expression, v: V): V => {
+    const op = `color.${type(v).space ?? 'oklch'}`;
     const i = b.defs.get(v);
     const args =
-      i?.op === 'color.oklch' && i.args.length === 4
+      i?.op === op && i.args.length === 4
         ? [...i.args]
         : [0, 1, 2, 3].map((k) => part(node, v, k));
     const out = b.newValue({ ...type(v), mixed: true });
-    b.emit({ k: 'op', out, op: 'color.oklch', args });
+    b.emit({ k: 'op', out, op, args });
     return out;
   };
 
@@ -1015,7 +1032,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       if (a === undefined)
         decline(
           e,
-          'ColorToColorspace of a colour whose alpha is not a constant (the tuple has a fourth element, the alpha, when the colour is not opaque)',
+          'ColorToColorspace of a colour whose alpha is not a constant, such as a colour parameter or a colour input, whose alpha is known at run time only (the tuple has a fourth element, the alpha, when the colour is not opaque)',
           UNSETTLED_SHAPE
         );
       const m = arithmetic(e);

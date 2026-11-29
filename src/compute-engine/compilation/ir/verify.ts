@@ -118,10 +118,11 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
       // an element of a list.
       if (t.lane === 'record' && t.shape.length > 1)
         fail(`v${v}: a list of lists of records`);
-      // A space is of a colour; a colour of several spaces is in OKLCh.
+      // A space is of a colour; a colour whose head is not known
+      // (`IRType.mixed`) is a join in OKLCh or an input in sRGB.
       if (
         (t.space !== undefined && t.lane !== 'color') ||
-        (t.mixed === true && t.space !== 'oklch')
+        (t.mixed === true && t.space !== 'oklch' && t.space !== 'rgb')
       )
         fail(`v${v}: a space of ${typeToString(t)}`);
       if (

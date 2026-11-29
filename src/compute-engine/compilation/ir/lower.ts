@@ -197,6 +197,7 @@ import { logSpaceProduct } from '../../symbolic/log-space-product.js';
 import { hasTypedCompileInput, withVarsValuesHidden } from '../vars-inputs.js';
 import { prefersJetDerivative } from '../jet-derivative.js';
 import {
+  COLOR_INPUT,
   functionLowering,
   inputType,
   isFreeMatrix,
@@ -5193,7 +5194,14 @@ function lowerOnce(
   const inputIR = (t: Type) =>
     (interval ? enclosureInput(t) : undefined) ??
     textInput(t) ??
+    colorInput(t) ??
     tupleOrInputType(isUntyped(t) ? 'unknown' : t, cx.wide);
+
+  /** A colour input (CE-1952): a colour in sRGB, the space of a cell and of
+   *  a framebuffer, which `input()` makes of the host's value. The bigint
+   *  and the interval modes decline it. */
+  const colorInput = (t: Type): IRType | undefined =>
+    t === 'color' && !bigint && !interval ? COLOR_INPUT : undefined;
 
   /** A list of lists of two lengths not stated, on JavaScript: the host's
    *  array of arrays, read on the lane `rows` (`rowsElementLane()`). The
@@ -5299,7 +5307,10 @@ function lowerOnce(
       }
     }
     const ir = positional
-      ? (textInput(t) ?? tupleOrInputType(t, cx.wide) ?? rowsInput(t))
+      ? (textInput(t) ??
+        colorInput(t) ??
+        tupleOrInputType(t, cx.wide) ??
+        rowsInput(t))
       : (inputIR(readAs(t, def)) ?? rowsInput(t));
     if (ir === undefined && interval && isEnclosureCollection(t))
       decline(e, COLLECTION);
@@ -5386,7 +5397,20 @@ function lowerOnce(
       rowsFrom.set(matrix, param);
       rowCounts.set(param, rows);
       rowWidths.set(param, columns);
-    } else param = b.param(name, { lane: ir.lane, shape });
+    } else if (ir.lane === 'color' && options.javascript)
+      // A colour input on JavaScript: the host's colour object of any space
+      // (the form of a result), read once in sRGB (`color.in`). On GLSL,
+      // one `vec4` of the sRGB channels and the alpha, as the host binds it.
+      param = b.entryOp(
+        'color.in',
+        [b.param(name, { lane: 'color', shape: [] })],
+        COLOR_INPUT
+      );
+    else
+      param = b.param(
+        name,
+        ir.lane === 'color' ? COLOR_INPUT : { lane: ir.lane, shape }
+      );
     if (ir.lane === 'rows') {
       rowsParams.add(param);
       rowsElements.set(param, rowsElementLane(t, cx.wide)!);
@@ -9408,7 +9432,8 @@ function lowerOnce(
    *  the lane `real`, `integer`, `boolean` or `string`; on JavaScript with
    *  records also a list or a tuple of such scalars, and a record of a
    *  named tuple type or of the arguments of a rest parameter whose fields
-   *  are such values or `Nothing` (CE-1652, step 5). The code makes
+   *  are such values or `Nothing` (CE-1652, step 5), and a colour of one
+   *  space (CE-1952). The code makes
    *  the engine's value of each one before the call (`boxValue()` of
    *  `print-js.ts`). A record of no names made by a `Tuple` or a `List`
    *  literal declines: its type does not say which one made it, so the
@@ -9434,10 +9459,19 @@ function lowerOnce(
         )
         .find((x) => x !== undefined);
     }
-    // A colour: the code holds its four parts (`lower-colors.ts`), not the
-    // expression that the interpreter passes.
+    // A colour: its object has the space of the interpreter's value, whose
+    // head the code makes of it (CE-1952). A colour that can be of several
+    // spaces at run time is in OKLCh, where the interpreter's head is the
+    // space of the arm taken; a list of colours is not passed either.
     if (t.lane === 'color')
-      return 'a colour (the code passes no colour to a function of the host)';
+      return t.shape.length === 0 &&
+        mark === undefined &&
+        t.space !== undefined &&
+        t.mixed !== true
+        ? undefined
+        : t.mixed === true
+          ? 'a colour that can be of several spaces at run time (an If or a loop of colours of two spaces), whose head the code does not know'
+          : 'a list of colours or a colour of no known space';
     if (!scalars.includes(t.lane))
       return `a value of the lane ${t.lane}, not a real, an integer, a boolean, a string, a list, a tuple or a record`;
     return undefined;

@@ -52,7 +52,7 @@ export type ColorSpace = 'rgb' | 'hsl' | 'hsv' | 'oklab' | 'oklch';
 export function colorSpaceOfOp(op: string): ColorSpace | undefined {
   const m = /^color\.(?:to\.|via\.)?(rgb|hsl|hsv|oklab|oklch)\b/.exec(op);
   if (m !== null) return m[1] as ColorSpace;
-  if (op.startsWith('color.gamut.')) return 'rgb';
+  if (op.startsWith('color.gamut.') || op === 'color.in') return 'rgb';
   if (op === 'colormap') return 'oklch';
   return undefined;
 }
@@ -146,9 +146,13 @@ export type IRType = {
   readonly opaque?: 'exact' | 'mixed';
   /** Of the lane `color`: the space of the four parts of the value (three
    *  channels and the alpha; `lower-colors.ts`), the head of the
-   *  interpreter's value. `mixed`: the interpreter's value can be of
-   *  several spaces (an `If` of an `Rgb` and an `Oklch`), and this one is
-   *  the same colour in OKLCh. */
+   *  interpreter's value. `mixed`: the head of the interpreter's value is
+   *  not known when the code is compiled, and this value is the same colour
+   *  in `space`: a colour that can be of several spaces (an `If` of an
+   *  `Rgb` and an `Oklch`), held in OKLCh, or a colour input, which the
+   *  host gives in a space of its choice, held in sRGB. An operator whose
+   *  value depends on the head (`AsHsv`, `ColorToString`, `GamutMap`, a
+   *  function of the host) declines such a value. */
   readonly space?: ColorSpace;
   readonly mixed?: true;
   readonly storage?: 'sampler2D' | 'isampler2D';

@@ -462,8 +462,6 @@ const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], 
   ['a list of tuples of components on GLSL', ['AsOklab', ['List', ['Tuple', 'x', 0, 0], ['Tuple', 0, 'x', 0]]], ['glsl'], /a list of colours/],
   ['a tuple of two components',['AsOklab', ['Tuple', 'x', 0.2]], ['javascript', 'glsl'], /AsOklab of a tuple that is not three real numbers/],
   ['a colour string', ['AsOklab', { str: 'red' }], ['javascript', 'glsl'], /./],
-  ['a colour input', ['AsOklab', 'c'], ['javascript', 'glsl'], /./],
-  ['a colour parameter of a user function', ['AsOklab', ['fk', ['fc', 'x']]], ['javascript', 'glsl'], /the parameter q of fk is not a scalar \(color\)/],
   ['a Which with no True clause', ['Which', ['Less', 'x', 0], ['Rgb', 'x', 0, 0], ['Less', 'x', 1], ['Oklch', 'x', 0.1, 250]], ['javascript', 'glsl'], /arms of two types/],
   ['ColorMix of a tuple with an alpha', ['ColorMix', ['Tuple', 1, 0, 0, 0.5], ['Rgb', 'x', 0, 0], 0.5], ['javascript', 'glsl'], /ColorMix of a tuple that is not three real numbers/],
   ['an operator of colours not in the slice', ['ColorFromColorspace', ['Tuple', 'x', 0, 0], { str: 'hsl' }], ['javascript', 'glsl'], /ColorFromColorspace/],
@@ -476,6 +474,28 @@ describe('IR profile, colours: the declines', () => {
       expect(d?.code).toBe('outside-profile');
       expect(d?.message).toMatch(cause);
     }
+  });
+
+  // CE-1952 item D: a colour input and a colour parameter compile
+  // (`ir-color-inputs.test.ts`).
+  test('a colour input, and a colour parameter of a user function, compile', () => {
+    const input = js(['AsOklab', 'c']).run!({
+      c: { space: 'oklch', c0: 0.6, c1: 0.1, c2: 250, alpha: undefined },
+    } as never) as { space: string; c0: number; c1: number; c2: number };
+    const lab = interpreted(['Oklch', 0.6, 0.1, 250], {}, 'oklab');
+    expect(input.space).toBe('oklab');
+    [input.c0, input.c1, input.c2].forEach((x, k) =>
+      expect(near(x, lab[k], 1e-12)).toBe(true)
+    );
+    const param = js(['AsOklab', ['fk', ['fc', 'x']]]).run!({ x: 0.4 } as never) as {
+      c0: number;
+      c1: number;
+      c2: number;
+    };
+    const want = interpreted(['AsOklab', ['fk', ['fc', 'x']]], { x: 0.4 }, 'oklab');
+    [param.c0, param.c1, param.c2].forEach((x, k) => expect(x).toBe(want[k]));
+    expect(glsl(['AsOklab', 'c']).freeSymbolTypes!.c.lowered).toBe('vec4');
+    expect(glsl(['AsOklab', ['fk', ['fc', 'x']]]).success).toBe(true);
   });
 
   test('the bigint mode declines the lane', () => {

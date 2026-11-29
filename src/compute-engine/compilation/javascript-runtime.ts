@@ -361,6 +361,37 @@ const nanColor = (space: CompiledColorSpace): CompiledColor => ({
  *  `ir/lower-colors.ts`). */
 export const colorHelpers = {
   color,
+  // A colour input (`color.in` of `ir/lower.ts`): the host's object
+  // `{space, c0, c1, c2, alpha}` of any of the five spaces, the form of a
+  // result, as an sRGB colour, converted as the interpreter converts the
+  // colour to sRGB (`colorTo()` of `rgb`); an sRGB object is not converted,
+  // and no channel is clipped. The alpha is kept as written (`undefined` is
+  // 1). Another value is a `TypeError`.
+  colorIn(x: unknown): CompiledColor {
+    const c = x as Partial<Record<keyof CompiledColor, unknown>> | null;
+    if (
+      typeof c !== 'object' ||
+      c === null ||
+      !['rgb', 'hsl', 'hsv', 'oklab', 'oklch'].includes(c.space as string) ||
+      typeof c.c0 !== 'number' ||
+      typeof c.c1 !== 'number' ||
+      typeof c.c2 !== 'number' ||
+      (c.alpha !== undefined && typeof c.alpha !== 'number')
+    )
+      throw new TypeError(
+        'A colour input must be an object {space, c0, c1, c2, alpha} of the space rgb, hsl, hsv, oklab or oklch'
+      );
+    const space = c.space as CompiledColorSpace;
+    const alpha = c.alpha as number | undefined;
+    if (space === 'rgb')
+      return { space, c0: c.c0, c1: c.c1, c2: c.c2, alpha };
+    const ch = readColorChannels(space, c.c0, c.c1, c.c2);
+    const { c0, c1, c2 } =
+      ch === undefined
+        ? nanColor('rgb')
+        : color('rgb', ...channelsToSrgb(space, ch), undefined);
+    return { space: 'rgb', c0, c1, c2, alpha };
+  },
   // `AsHsv` and `AsHsl` (`to` of `hsv`, `hsl`): of a colour of that space,
   // its channels read (the hue reduced, the others clamped); of another, the
   // HSV or the HSL of its 8-bit sRGB (`rgb255ToHsv`, which maps it into the

@@ -284,7 +284,7 @@ function arrayBroadcastError(): Error {
 /** A batch reads and writes numeric values only (README, "Records"). */
 function recordBroadcastError(): Error {
   return new TypeError(
-    'Code whose input or result is a record cannot be broadcast. Call `run()` for each value.'
+    'Code whose input or result is a record, or whose input is a colour, cannot be broadcast. Call `run()` for each value.'
   );
 }
 
@@ -553,7 +553,9 @@ function compileIr(
     const i = argumentIndex(entry, k);
     const key = literal ? i : name;
     if (entry.lengthOf[k]) return;
-    if (t.lane === 'record') {
+    // A colour input is checked by its read (`color.in`), and is not a
+    // number of a batch either.
+    if (t.lane === 'record' || t.lane === 'color') {
       records = true;
       return;
     }

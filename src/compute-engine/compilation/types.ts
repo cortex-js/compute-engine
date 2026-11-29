@@ -513,7 +513,8 @@ export type FreeSymbolType = {
    *
    * - `glsl`: the shader type the host must give the uniform: `float`,
    *   `bool`, `vec2` for a complex value or a two-component point, `vec3`
-   *   for a colour or a three-component point, `vec4`, or an array
+   *   for a three-component point, `vec4` (for a colour, its sRGB channels
+   *   and its alpha), or an array
    *   (`float[5]`; for a list of tuples of 2 to 4 real numbers an array of
    *   points, `vec2[3]`). A matrix of 2 to 4 columns is the array of its
    *   rows (`vec2[3]` for 3 rows of 2 numbers, `M[0]` its first row); no
@@ -527,7 +528,8 @@ export type FreeSymbolType = {
    * - `javascript`: the runner value convention: `number`, `complex` (a
    *   `{ re, im }` object), `boolean`, `string`, `point` (an array of
    *   numbers of a fixed width), `record` (an object keyed by the fields
-   *   of a named numeric tuple), `color`, `array` (a list), `mutable-array`
+   *   of a named numeric tuple), `color` (a colour object `{space, c0, c1,
+   *   c2, alpha}` of any space), `array` (a list), `mutable-array`
    *   (the engine's array of an `array<T>` input, a `BoxedArray`), or
    *   `function`.
    * - `interval-js`: `interval` for a real number (a number or a

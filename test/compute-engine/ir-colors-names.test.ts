@@ -289,7 +289,7 @@ describe('IR profile, batch G9: colours on JavaScript', () => {
 });
 
 describe('IR profile, batch G9: a colour name of a popped scope', () => {
-  test('compile() reads the scope of the boxing; a direct compilation in the outer scope declines', () => {
+  test('compile() reads the scope of the boxing; a direct compilation in the outer scope declines in a body, and reads an input at the root', () => {
     const e = new ComputeEngine();
     e.declare('x', 'real');
     e.pushScope();
@@ -313,8 +313,9 @@ describe('IR profile, batch G9: a colour name of a popped scope', () => {
       expect(() => compileSlice(inBody, { target })).toThrow(
         /the function fp reads Cp, which is not a parameter/
       );
-      expect(() => compileSlice(atRoot, { target })).toThrow(
-        /the input Cp of type color/
+      // A colour input, as a number of the popped scope is (CE-1952 item D).
+      expect(compileSlice(atRoot, { target }).code).toMatch(
+        target === 'javascript' ? /_SYS\.colorIn\(_\.Cp\)/ : /vec4/
       );
     }
   });
@@ -475,11 +476,6 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
 // Declines
 //
 
-// prettier-ignore
-const DECLINES: [label: string, json: Json, cause: RegExp][] = [
-  ['a colour parameter', ['AsOklab', ['fk', ['Rgb', 'x', 0, 0]]], /the parameter q of fk is not a scalar \(color\)/],
-];
-
 describe('IR profile, batch G9: a colour name with an alpha (CE-1952)', () => {
   test('compiles, with the alpha of its value', () => {
     for (const to of ['javascript', 'glsl'] as const)
@@ -502,12 +498,13 @@ describe('IR profile, batch G9: a colour name with an alpha (CE-1952)', () => {
 });
 
 describe('IR profile, batch G9: the declines', () => {
-  test.each(DECLINES)('%s', (_, json, cause) => {
-    for (const to of ['javascript', 'glsl'] as const) {
-      const d = failure(() => compile(ce.box(json as never), { ...IR, to }));
-      expect(d?.code).toBe('outside-profile');
-      expect(d?.message).toMatch(cause);
-    }
+  // CE-1952 item D: a colour parameter holds the colour of its argument.
+  test('a colour parameter compiles', () => {
+    const json = ['AsOklab', ['fk', ['Rgb', 'x', 0, 0]]];
+    againstInterpreter(js(json), ce.box(json as never), [{ x: 0.3 }, { x: 0.8 }]);
+    expect(
+      failure(() => compile(ce.box(json as never), { ...IR, to: 'glsl' }))
+    ).toBeUndefined();
   });
 
   test('a colour name of another value declines with the cause on GLSL', () => {

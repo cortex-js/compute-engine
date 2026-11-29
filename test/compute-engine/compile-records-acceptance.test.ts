@@ -480,8 +480,7 @@ describe('CE-1652 acceptance: declines', () => {
   // Plan section 7 expected `draw(circle(…), label(…))` and
   // `fill(rgb(…))` through `draw` to compile. A label compiles since
   // CE-1921 (its geometry `[x, y, text]`, a list of two types, at the
-  // parameter `geom: list` of `figureOf`); the code passes no colour to a
-  // function of the host (step 5).
+  // parameter `geom: list` of `figureOf`).
   test('a label: its geometry is a list of two types (CE-1921)', () => {
     expectHostAgrees(
       '(t: real) => draw(circle((0, 0), 1), label((0, 1), "a"))'
@@ -489,11 +488,10 @@ describe('CE-1652 acceptance: declines', () => {
     expectHostAgrees('(t: real) => draw(label((t, 0), "a"))');
   });
 
+  // The colour object has the space of the interpreter's value, whose head
+  // the code passes (CE-1952 item D).
   test('a colour given to the host', () => {
-    expectDeclines(
-      '(t: real) => draw(circle((0, 0), t).fill(rgb(t, 0, 0)))',
-      /a colour \(the code passes no colour to a function of the host\)/
-    );
+    expectHostAgrees('(t: real) => draw(circle((0, 0), t).fill(rgb(t, 0, 0)))');
   });
 
   test('an if with a run-time condition whose arms give two figure types', () => {

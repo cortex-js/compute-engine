@@ -26,6 +26,7 @@ import type {
   Expression,
 } from '../../global-types.js';
 import { isCancellationError } from '../../interval/run-support.js';
+import type { CompiledColor } from '../types.js';
 import {
   isMutableArray,
   isNumber,
@@ -464,6 +465,7 @@ export const JS: Syntax = deepFreeze({
     'color.c1': '$0.c1',
     'color.c2': '$0.c2',
     'color.alpha': '($0.alpha ?? 1)',
+    'color.in': '_SYS.colorIn($0)',
     'select': '($0 ? $1 : $2)',
     'cbrt': 'Math.cbrt($0)',
     'rem': '($0 % $1)',
@@ -1122,8 +1124,9 @@ function arrayMaker(
  * `ListFrom` of it their `List` (`IRType.head`), a list a `List` and a
  * tuple (the axis of its mark) a `Tuple` of its elements, a field of the
  * lane `nothing` the symbol `Nothing`, a string a string, a boolean `True`
- * or `False`, and a number a number. `unboxable()` of `lower.ts` admits no
- * other type (a record of no names, a colour, a complex number).
+ * or `False`, a colour the head of its space, and a number a number.
+ * `unboxable()` of `lower.ts` admits no other type (a record of no names, a
+ * colour that can be of several spaces, a complex number).
  */
 function boxOpaque(ce: ComputeEngine, x: unknown): Expression {
   if (x === null || x === undefined) return ce.symbol('Nothing');
@@ -1177,6 +1180,19 @@ function boxValue(
   switch (t.lane) {
     case 'nothing':
       return ce.symbol('Nothing');
+    case 'color': {
+      // The colour object of the space of the interpreter's value
+      // (`_SYS.color()`): the head of that space of its channels, and of its
+      // alpha when it has one (CE-1952).
+      const c = x as CompiledColor;
+      const head = { rgb: 'Rgb', hsl: 'Hsl', hsv: 'Hsv', oklab: 'Oklab' };
+      return ce.function(head[c.space as keyof typeof head] ?? 'Oklch', [
+        ce.number(c.c0),
+        ce.number(c.c1),
+        ce.number(c.c2),
+        ...(c.alpha === undefined ? [] : [ce.number(c.alpha)]),
+      ]);
+    }
     case 'boolean':
       return x ? ce.True : ce.False;
     case 'string':
@@ -1221,7 +1237,8 @@ function hostCaller(
         : h.types[k].shape.length > 0 ||
             h.marks[k] !== undefined ||
             h.types[k].lane === 'record' ||
-            h.types[k].lane === 'array'
+            h.types[k].lane === 'array' ||
+            h.types[k].lane === 'color'
           ? boxValue(ce, h.types[k], h.marks[k], x)
           : h.args[k] === 'boolean'
             ? x

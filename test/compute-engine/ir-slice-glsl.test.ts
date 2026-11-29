@@ -87,6 +87,8 @@ describe('IR slice: GLSL text', () => {
       // The `Nothing` field of a record (CE-1652); a `field` is spelled on
       // GLSL for the record of a pixel, a `vec4`.
       'nothing',
+      // The read of a colour input (CE-1952): GLSL binds a `vec4` of sRGB.
+      'color.in',
       // The array lane: the cells of a mutable array are written on
       // JavaScript only; GLSL reads a cell and the count of an input.
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('arr.') &&

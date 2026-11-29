@@ -1,10 +1,11 @@
 # The compiled color (CE-1952, stage 2): implementation plan
 
 Status: written by session `compute-engine-a4` on 2026-11-28 at
-`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Items A, B and C are done (A:
+`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Items A to D are done (A:
 `4bf60434914276f9e08b7df255f11d9264345410`; B:
-`97b9e6d3a9b42cb0df0837b27337bd7791bb3d82`, section 8; C: section 9); items
-D and E are not started. It
+`97b9e6d3a9b42cb0df0837b27337bd7791bb3d82`, section 8; C:
+`088fa81c956dc46c5f64934ee2c9771d88218065`, section 9; D: section 10); item
+E, the documents, is in progress. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -448,3 +449,51 @@ Where item B differs from sections 2 to 4, and what it measured.
 - **Tests:** 5 test files changed (declines that became compiles), 1 added
   (`ir-color-members.test.ts`). Tycho's instrument, run against the tree,
   reads READY: its three compiled cases pass.
+
+## 10. Item D as implemented
+
+- **A color input is a value whose head is not known.** The host gives it
+  in a space of its choice, the head of the interpreter's value, and the
+  code holds its sRGB form (C9). Its type has the flag `mixed`, with the
+  space `rgb` (`COLOR_INPUT` of `lower-functions.ts`; a join of two spaces
+  is `mixed` with the space `oklch`). So the operators that decline a value
+  of several spaces decline an input, and a parameter that holds one:
+  `AsHsv`, `AsHsl`, `ColorToString`, the field `hex`, `GamutMap`,
+  `ColorUpdate` of `l`, `c` or `h` with a channel not replaced, and a
+  function of the host. The witness (`plausible`): `AsHsv(c)` of the input
+  `Hsv(270, 1, 0)` is that color for the interpreter and `Hsv(0, 0, 0)`
+  from its sRGB form; `tint.hex` of an OKLCh tint outside the gamut is
+  mapped by another algorithm. The fields other than `hex`, the conversions
+  to sRGB, OKLab and OKLCh, `ColorMix`, `ColorDelta`, the contrast,
+  `ColorMatches`, `==` and `ColorUpdate` of `r`, `g`, `b` or of the alpha
+  compile on an input.
+- **The result of an explicit conversion has a known head**: `AsRgb(tint)`
+  is an `Rgb` color for the interpreter too, so it is a value with no flag,
+  and `ColorToString(AsRgb(tint))` compiles. This is the remedy for each
+  decline of a `mixed` value.
+- **The input type** is given by `input()` of `lower.ts` and by `capture()`
+  of `lower-functions.ts`, not by `inputType()`, which the fields of a
+  record declared `color` also read.
+- **A parameter** declared `color`, of no stated type or `any` holds the
+  color of its argument with its space and its flag, on both targets: one
+  copy for each.
+- **The alpha through a call**: `opaqueColors()` follows a call to the
+  result of its function. `ColorToColorspace` of a color input or of a
+  color parameter declines (the alpha is known at run time only).
+- **The host call**: `boxValue()` and `hostCaller()` of `print-js.ts` make
+  the engine's color head from the object, for a color whose head is known.
+- **Code with a color input** has no batch and no `broadcast`, and is not
+  sent to a worker (`adapter.ts`).
+- **A conversion of an input inside a loop** (2.8). With the operator in
+  the loop body, the pass `invariants` moves the conversion of the input
+  before the loop (a test reads the emitted code). Through a user function
+  that the pass `inline` does not copy, the conversion runs at each call,
+  and the cell crosses the call as a color object: measured on 64,000
+  cells, the median of 41 runs, 26.8 ms through `shade(c, t) :=
+  colorMix(c, tint, t)` against 15.7 ms with `ColorMix` in the loop. The
+  parent plan (5.6) leaves this cost to the user. Options: (a) accept it;
+  (b) raise the size up to which `inline` copies a function called in a
+  loop; (c) pass a color to a user function as four numbers, which removes
+  the object and not the conversion.
+- **Tests:** 5 test files changed (declines that became compiles), 1 added
+  (`ir-color-inputs.test.ts`).
