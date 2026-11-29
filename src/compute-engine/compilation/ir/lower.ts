@@ -78,6 +78,7 @@ import {
   scopeActivationTemplate,
 } from '../../boxed-expression/ambient-chain.js';
 import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.js';
+import { referenceTypeOf } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
 import {
   isLibraryLowering,
@@ -5193,6 +5194,18 @@ function lowerOnce(
     // (`compile()` chooses a scope where it is, `compilationScope()`);
     // another name with a value declines; an input is a parameter that
     // each call passes.
+    // A `local` reference (the option `references`, `referenceTypeOf()`)
+    // read in the body of a function that the code calls: an input of the
+    // type of the reference, which each call passes from the entry, never
+    // the value that the record holds now (CE-1988).
+    const reference =
+      cx.inFunction !== undefined
+        ? referenceTypeOf(resolvedValueDefinition(e) ?? e.valueDefinition)
+        : undefined;
+    if (reference !== undefined) {
+      note(name, reference);
+      return fns.capture(e, name, reference, reference, held(name)?.definition);
+    }
     // A variable of the activation that a root function value keeps is
     // not the name of the engine, also when a variable of the engine has
     // its name (`let k = 6` around `do { let k = 2; (x) => x + k }`).

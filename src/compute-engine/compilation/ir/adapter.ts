@@ -101,6 +101,8 @@ export const IR_OPTIONS = {
   vars: 'mapped',
   symbolic: 'mapped',
   inputs: 'mapped',
+  // Applied by `compile()` (`compileWithReferences()`).
+  references: 'mapped',
 } as const;
 
 type IrOptionName = keyof typeof IR_OPTIONS;

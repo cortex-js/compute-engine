@@ -1125,6 +1125,60 @@ the expression calls read that value too (with `a` holding 4 and
 3). `canCompile()` takes the option, and gives `ok: false` for a type
 string that is not a type, where `compile()` throws.
 
+The option `references` (the `javascript` target, CE-1988,
+`docs/plans/2026-11-29-ce1988-function-value-bindings.md`, section 5)
+reads a local of a function value at each run. A function value keeps the
+record of the locals of the block that made it (`captureNestedLocals()`):
+without the option, a compilation that reads such a local through the
+function value puts its value in the code (the root `compile(g)`, or the
+value of a name that the code calls, `kernelFn(x, y)` in a host loop), so a
+new value of the local needs a new compilation. With
+`references: true`, a local whose definition a record on the chain of the
+scopes of the function body holds, of the type `real`, `integer`,
+`boolean` or `color`, is a `local` reference: the code reads it as an input
+of that type (`_.turn`), as a name of `inputs` (`compileWithReferences()`,
+`compilation/compile-expression.ts`; `localReferences()`,
+`compilation/references.ts`). A local of a wider numeric type that holds a
+real number (`let turn = t / 10` is a `number`) is a `real` reference. The
+result lists the references in `references`; a reference is not in
+`freeSymbols` nor in `symbolDeps`. `readReferences(functionValue)` reads
+each one from the record of the function value that the host received at
+this call (the definition of the local, not the literal, is the key: a copy
+of the function value compiled in its stead reads the same records), and
+converts and checks it as `run()` reads a variable of `assigns`; `run()`
+throws a `StaleReferenceError` (a `TypeError` with the field `reference`)
+when its inputs object does not give a reference, and `readReferences()`
+throws it when no record of the function value holds the local, or when a
+value is not of the type of the reference. `functionLiteralKey(value)` is
+an object that is the same for every function value of one literal, to key
+the compiled code of a host:
+
+```js
+const key = functionLiteralKey(callback);       // a WeakMap key
+let row = rows.get(key);
+row ??= compile(loop, { references: true, inputs: { y: 'integer' } });
+const refs = row.readReferences(callback);
+for (let y = 0; y < height; y++) row.run({ ...refs, y });
+```
+
+The function values are those that the compilation reaches, through the
+graph that `inputs` follows (the values of names, the bodies of the user
+functions called). The compilation declines when the references belong to
+the records of more than one function value (the locals of one function
+value can be in several records: a local of a block and a variable of a
+loop inside it), when one local is read in the records of two function
+values of one literal, when two references have one name and two
+definitions, when the name of a reference is also read as another
+variable, when a reference has the name of a name of `inputs`, `symbolic`
+or `vars`, when the code writes a reference, and on another target. A
+result with references has `run` and `readReferences` only: no
+`broadcast`, `broadcastAsync`, `runAsync`, `batch`, `willUsePool` or
+`entryPlan`, and it is not `shippable`. A local of another type keeps the
+rule without the option (its value is in the code, and its name in
+`symbolDeps`), except when the function that reads it is the expression
+compiled: the compilation then declines, since no name would tell a host
+that reuses the code that the value changed.
+
 The value of a `Declare` that reads the name of its own local reads the
 enclosing binding of that name, as in the interpreter: with an outer `k`,
 `Block(Declare(k, 'real', k + 1), 2k)` gives 8 for `k = 3`. The value is

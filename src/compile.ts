@@ -10,6 +10,13 @@ export {
 } from './compute-engine/compilation/compile-expression.js';
 export type { CanCompileResult } from './compute-engine/compilation/compile-expression.js';
 
+// The references of a compile result (the option `references`): the key of
+// the literal of a function value, and the error of a stale reference.
+export {
+  functionLiteralKey,
+  StaleReferenceError,
+} from './compute-engine/compilation/references.js';
+
 // Types
 export type {
   CompilationOptions,
@@ -18,6 +25,7 @@ export type {
   RunnerListInput,
   CompiledColor,
   CompiledColorSpace,
+  CompiledReference,
   CompiledValue,
   CompiledRunner,
   ExpressionRunner,

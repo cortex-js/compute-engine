@@ -5,10 +5,14 @@ import type {
   CompileMode,
   CompileDiagnostic,
   CompilationResult,
+  CompiledReference,
   DefaultRunnerResult,
   StorageHint,
 } from './types.js';
-import { throwIfCallerCancellation } from '../../common/interruptible.js';
+import {
+  CancellationError,
+  throwIfCallerCancellation,
+} from '../../common/interruptible.js';
 import { resolveStorageHintsOfInputs } from './storage-hints.js';
 import { interpreterFallback } from './interpreter-fallback.js';
 import {
@@ -38,6 +42,16 @@ import { fieldRecordInput } from './ir/lower-records.js';
 import { compileWithIrProfileInterval } from './ir/adapter-interval.js';
 import { BUILT_IN_TARGETS } from './targets.js';
 import { isLibraryLowering } from '../library-shadowing.js';
+import {
+  checkedReferenceValue,
+  localReferences,
+  recordOfFunctionValue,
+  referenceTypeString,
+  StaleReferenceError,
+  withReferenceDefinitions,
+  type LocalReference,
+} from './references.js';
+import { readAssigned } from './ir/print-js.js';
 
 /** The answer of `canCompile()`. A positive answer also carries the
  *  `shippable` field of the result that `compile()` gives
@@ -110,6 +124,24 @@ export type CompileExpressionOptions<T extends string = string> = {
   /** Accepted for the hosts that set it: every compilation uses the
    *  profile `ir`. */
   profile?: 'ir';
+  /**
+   * The `javascript` target only. A local of the record of locals that a
+   * function value keeps, of the type `real`, `integer`, `boolean` or
+   * `color`, read through a function value that the compilation reads (the
+   * root, or the value of a name that the code calls), is a reference: the
+   * code reads it as an input, where a compilation without the option puts
+   * its value in the code. The result lists the references
+   * (`CompilationResult.references`), and `readReferences(functionValue)`
+   * gives their values for the inputs object of `run()`. A new value of a
+   * reference needs no new compilation.
+   *
+   * A local of another type is put in the code, as without the option, and
+   * its name is in `symbolDeps` when the function that reads it is the value
+   * of a name that the code calls. When the function is the expression
+   * compiled (the root), the compilation declines instead: no name would
+   * tell a host that reuses the code that the value changed.
+   */
+  references?: boolean;
 };
 
 /**
@@ -189,7 +221,261 @@ export function compile<
   // A user function named `Program` is a user call.
   if (isFunction(expr, 'Program') && isLibraryLowering(expr))
     expr = ce._fn('Block', expr.ops);
+  if (options?.references === true)
+    return compileWithReferences<T, R>(expr, options);
   return compileExpression(expr, options);
+}
+
+/**
+ * `compile()` with the option `references` (CE-1988,
+ * `docs/plans/2026-11-29-ce1988-function-value-bindings.md`, section 5):
+ * each `local` reference (`localReferences()`) is compiled as an input of
+ * the type of its local, read only for the definition of that local
+ * (`withReferenceDefinitions()`), and the result gets `references` and
+ * `readReferences()`. Its `run()` throws a `StaleReferenceError` when the
+ * inputs object does not give a reference. A decline is the fallback of
+ * `expr` with the options of the caller.
+ */
+function compileWithReferences<T extends string, R>(
+  expr: Expression,
+  options: CompileExpressionOptions<T>
+): CompilationResult<T, R> {
+  const ce = expr.engine;
+  const rest: CompileExpressionOptions<T> = {
+    ...options,
+    references: undefined,
+  };
+  const declined = (message: string): CompilationResult<T, R> =>
+    declinedResult<T, R>(
+      expr,
+      rest,
+      new CompileDeclineError({
+        code: 'outside-profile',
+        kind: 'capability',
+        message: `Could not compile: ${message}`,
+      })
+    );
+  const found = localReferences(expr);
+  if (!Array.isArray(found)) return declined(found.decline);
+  if (found.length === 0) {
+    const result = compileExpression<T, R>(expr, rest);
+    if (result.success === false) return result;
+    return {
+      ...result,
+      references: [],
+      readReferences: () => ({}),
+    };
+  }
+  const names = found.map((r) => r.name).join(', ');
+  const target = options.to ?? 'javascript';
+  if (target !== 'javascript' || options.mode === 'bigint')
+    return declined(
+      `the option \`references\` on the target ${target}${options.mode === 'bigint' ? " in the mode 'bigint'" : ''} (the locals ${names})`
+    );
+  // A local with the name of an input of the options: the code reads both
+  // by that name.
+  const given = new Set([
+    ...Object.keys(options.inputs ?? {}),
+    ...(options.symbolic ?? []),
+    ...Object.keys(options.vars ?? {}),
+  ]);
+  const clash = found.find((r) => given.has(r.name));
+  if (clash !== undefined)
+    return declined(
+      `the local ${clash.name} of a function value has the name of an input of the options \`inputs\`, \`symbolic\` or \`vars\``
+    );
+  const inputs: Record<string, string> = { ...options.inputs };
+  for (const r of found) inputs[r.name] = referenceTypeString(r.type);
+  const deps = new Set<string>();
+  let result: CompilationResult<T, R>;
+  try {
+    result = withReferenceDefinitions(
+      new Map(found.map((r) => [r.definition, r.type])),
+      () =>
+        compileExpression<T, R>(expr, {
+          ...rest,
+          inputs,
+          symbolDeps: deps,
+          fallback: false,
+        })
+    );
+  } catch (e) {
+    throwIfCallerCancellation(e, ce._deadlineFrame);
+    if (options.fallback === false) throw e;
+    return declinedResult<T, R>(
+      expr,
+      rest,
+      isCompileDeclineError(e)
+        ? e
+        : new CompileDeclineError({
+            code: 'compile-error',
+            kind: 'capability',
+            message: (e as Error).message,
+          })
+    );
+  }
+  const own = new Set(found.map((r) => r.name));
+  for (const n of deps) if (!own.has(n)) options.symbolDeps?.add(n);
+  return withReferences(expr, result, found);
+}
+
+/**
+ * The result `result` of a compilation with the `local` references `refs`
+ * (`compileWithReferences()`): the references are not free symbols, `run()`
+ * checks that the inputs object gives each one, and the result has
+ * `readReferences()` and no batch or asynchronous member (section 5.5).
+ */
+function withReferences<T extends string, R>(
+  expr: Expression,
+  result: CompilationResult<T, R>,
+  refs: readonly LocalReference[]
+): CompilationResult<T, R> {
+  const ce = expr.engine;
+  const own = new Set(refs.map((r) => r.name));
+  const types = { ...result.freeSymbolTypes };
+  const references: CompiledReference[] = refs.map((r) => ({
+    name: r.name,
+    kind: 'local',
+    type: referenceTypeString(r.type),
+    lowered:
+      types[r.name]?.lowered ??
+      (r.lane === 'boolean'
+        ? 'boolean'
+        : r.lane === 'color'
+          ? 'color'
+          : 'number'),
+  }));
+  for (const n of own) delete types[n];
+  // The definition, the lane and the type of each reference: the result
+  // keeps no record and no function value.
+  const reads = refs.map((r) => ({
+    name: r.name,
+    definition: r.definition,
+    lane: r.lane,
+    typeOf: r.type,
+  }));
+  const readReferences = (functionValue?: Expression) => {
+    const values: Record<string, unknown> = {};
+    for (const r of reads) {
+      const record =
+        functionValue === undefined
+          ? undefined
+          : recordOfFunctionValue(functionValue, r.definition);
+      if (record === undefined)
+        throw new StaleReferenceError(
+          r.name,
+          functionValue === undefined
+            ? `The reference "${r.name}" is a local of a function value: give the function value to readReferences().`
+            : `The reference "${r.name}": no record of the function value holds the local that the code was compiled for.`
+        );
+      const v = record.get(r.definition) as Expression | undefined;
+      let x: unknown;
+      try {
+        x =
+          v === undefined
+            ? undefined
+            : readAssigned(
+                ce,
+                {
+                  name: r.name,
+                  definition: { value: v } as never,
+                  lane: r.lane,
+                },
+                false
+              );
+      } catch (e) {
+        // A cancellation (an abort, a deadline) belongs to the caller.
+        if (e instanceof CancellationError) throw e;
+        x = undefined;
+      }
+      if (x === undefined || !checkedReferenceValue(r, x))
+        throw new StaleReferenceError(
+          r.name,
+          `The reference "${r.name}" holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type ${referenceTypeString(r.typeOf)}.`
+        );
+      values[r.name] = x;
+    }
+    return values;
+  };
+  // The inputs object of a function literal is the argument after its
+  // parameters; the one argument of an expression.
+  const arity =
+    result.calling === 'lambda' && isFunction(expr, 'Function')
+      ? expr.nops - 1
+      : 0;
+  const run = result.run as ((...args: unknown[]) => unknown) | undefined;
+  const checkedRun =
+    run === undefined
+      ? undefined
+      : (...args: unknown[]) => {
+          const vars = args[arity];
+          for (const r of reads)
+            if (
+              typeof vars !== 'object' ||
+              vars === null ||
+              !Object.hasOwn(vars, r.name)
+            )
+              throw new StaleReferenceError(
+                r.name,
+                `The reference "${r.name}" is not given: run() takes it in its inputs object, from readReferences(functionValue).`
+              );
+          return run(...args);
+        };
+  const {
+    broadcast: _broadcast,
+    broadcastAsync: _broadcastAsync,
+    broadcastOutputs: _broadcastOutputs,
+    runAsync: _runAsync,
+    willParallelize: _willParallelize,
+    willUsePool: _willUsePool,
+    batch: _batch,
+    entryPlan: _entryPlan,
+    ...kept
+  } = result;
+  return {
+    ...kept,
+    run: checkedRun as never,
+    freeSymbols: result.freeSymbols?.filter((n) => !own.has(n)),
+    freeSymbolTypes: types,
+    shippable: false,
+    references,
+    readReferences,
+  } as unknown as CompilationResult<T, R>;
+}
+
+/** The fallback result of `expr` for the decline `decline`, with the
+ *  options `options`, as `compileExpression()` gives it. */
+function declinedResult<T extends string, R>(
+  expr: Expression,
+  options: CompileExpressionOptions<T>,
+  decline: CompileDeclineError
+): CompilationResult<T, R> {
+  if (options.inputs !== undefined && Object.keys(options.inputs).length > 0)
+    return inputsFallback<T, R>(expr, options, decline);
+  return inCallerScope(expr, () =>
+    compileInScope<T, R>(expr, options, decline)
+  );
+}
+
+/** The interpreter fallback of `expr` compiled with the option `inputs`
+ *  (`compileExpression()`). */
+function inputsFallback<T extends string, R>(
+  expr: Expression,
+  options: CompileExpressionOptions<T>,
+  decline: CompileDeclineError
+): CompilationResult<T, R> {
+  const inputs = options.inputs!;
+  return inCallerScope(expr, () => {
+    const result = compileInScope<T, R>(expr, options, decline);
+    const rows = sealedInputDefinitions(expr, inputs);
+    const run = result.run as ((...args: unknown[]) => unknown) | undefined;
+    if (rows.size === 0 || run === undefined) return result;
+    return {
+      ...result,
+      run: ((...args: unknown[]) =>
+        withAdmittedValueWrites(rows, () => run(...args))) as never,
+    };
+  });
 }
 
 /** The compilation of `compile()`. */
@@ -223,19 +509,8 @@ function compileExpression<
     // the run's value on the row and its restore (`withAdmittedValueWrites()`),
     // as the compiled code reads the input in place of the row (CE-1707),
     // when the row's type holds the given type (`sealedInputDefinitions()`).
-    const inputs = options.inputs;
     const fallback = (decline: CompileDeclineError): CompilationResult<T, R> =>
-      inCallerScope(expr, () => {
-        const result = compileInScope<T, R>(expr, options, decline);
-        const rows = sealedInputDefinitions(expr, inputs);
-        const run = result.run as ((...args: unknown[]) => unknown) | undefined;
-        if (rows.size === 0 || run === undefined) return result;
-        return {
-          ...result,
-          run: ((...args: unknown[]) =>
-            withAdmittedValueWrites(rows, () => run(...args))) as never,
-        };
-      });
+      inputsFallback<T, R>(expr, options, decline);
     const result = withCompileInputs(expr, options, (bound, rest) =>
       compileExpression<T, R>(bound, rest)
     );
