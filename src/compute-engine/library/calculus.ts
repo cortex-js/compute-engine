@@ -10816,8 +10816,10 @@ volumes
         if (isFunction(f)) {
           const varName = sym(f.op2);
           if (varName) {
+            // The sign of the direction is read, as on the numeric path: a
+            // direction of -2 is the limit from below.
             const direction =
-              dir && Number.isFinite(dir.re) ? dir.re : undefined;
+              dir && !Number.isNaN(dir.re) ? Math.sign(dir.re) : undefined;
             const symbolic = symbolicLimit(
               f.op1,
               varName,

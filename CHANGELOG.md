@@ -259,6 +259,11 @@
 
 ### Bug Fixes
 
+- **A `Limit` with a negative direction other than -1 is the limit from
+  below.** `Limit(Abs(x)/x, 0, -2)` gave `1`, the limit from above, while
+  `NLimit(Abs(x)/x, 0, -2)` gave `-1`. `Limit` now reads the sign of the
+  direction, as `NLimit` does: the value is `-1`.
+
 - **The report of the inputs of compiled JavaScript gives `array` for a list
   of lists.** For an input declared `list<list<real>>`,
   `freeSymbolTypes.g.lowered` was `rows`, a value that the reference of
