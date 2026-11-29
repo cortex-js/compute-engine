@@ -1385,9 +1385,10 @@ export function listLowering(cx: Lowering) {
   /** The lane of the elements of the row `v` of a list of lists of the
    *  lane `rows` that `e` makes, or a decline: on JavaScript only, outside
    *  the interval and the bigint modes, of reals or integers (not of
-   *  points, booleans, complex numbers or strings), and not a row at an
-   *  index known at run time, which can be absent where the interpreter
-   *  gives `Missing`. */
+   *  points, booleans, complex numbers or strings). A row at an index known
+   *  at run time (`rowLengths`) that is absent is the empty row there, where
+   *  the interpreter keeps `Missing`: no compiled list is absent (a caveat,
+   *  user decision of 2026-11-28, #638). */
   const rowLane = (e: Fn, v: V): 'integer' | 'real' => {
     if (!cx.runtimeLengths || cx.interval || cx.bigint)
       decline(
@@ -1401,12 +1402,6 @@ export function listLowering(cx: Lowering) {
       decline(
         e,
         `a list of lists of run-time length of ${t.lane === 'boolean' ? 'booleans' : t.lane === 'complex' ? 'complex numbers' : t.lane === 'string' ? 'strings' : `values of the lane ${t.lane}`}`
-      );
-    const n = t.shape[0];
-    if (typeof n !== 'number' && cx.rowLengths.has(n.v))
-      decline(
-        e,
-        'a row at an index known at run time as an element of a list (the interpreter gives Missing where it is absent)'
       );
     return t.lane;
   };

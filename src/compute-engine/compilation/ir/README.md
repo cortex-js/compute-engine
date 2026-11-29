@@ -1081,9 +1081,10 @@ in `rowCounts`; `rowsOf()` reads both, so a `Map` of each element of such a
 value, a `Filter` of it and a local that holds it keep the fact. A join of two
 arms, a value that a loop carries, a call, a parameter of a type other than a
 matrix type (above), a join of lists and a literal have none. The matrix
-operators read the fact ("Matrices"). Declined: a row of the lane at an index
-known at run time as an element of a list (`Map(i ↦ At(g, i), Range(1, n))`: the
-interpreter gives `Missing` where the row is absent), elements that are
+operators read the fact ("Matrices"). A row of the lane at an index known at
+run time is an element of such a list (`Map(i ↦ At(g, i), Range(1, n))`), the
+empty build that `row()` gives out of range where the interpreter keeps
+`Missing` (a caveat, #638). Declined: elements that are
 booleans, complex numbers, points or strings, a list of such lists (rank 3), a
 step of a `Reduce` from one that gives another value, `Scan` of one, a `List`
 literal of a row and a scalar (a record), a `Join` of such a list and a flat

@@ -323,7 +323,6 @@ describe('CE-1736: what declines', () => {
     ['a Fold from the rows whose step is not rows', ['Fold', F(['Length', 'a'], 'a', 'i'), 'g', count], /Reduce from a list of lists of run-time length by a function whose value is not one/],
     ['Scan of the rows', ['Scan', count, F(['Map', F('r', 'r'), 'a'], 'a', 'i'), 'g'], /g of type list<list<integer>> other than/],
     ['a List literal of rows of booleans', ['List', count, ['List', 'c']], /a list of lists of run-time length of booleans/],
-    ['a List literal of an absent row', ['List', ['At', 'g', 'n'], ['List', 1]], /a row at an index known at run time as an element of a list/],
     ['a Join of the rows and a flat list', ['Join', 'g', 'P'], /an operand of Join of a list of lists of run-time length that is not a list of lists of numbers/],
     ['an Append of a scalar to the rows', ['Append', 'g', 'n'], /an element of Append of a list of lists of run-time length that is not a flat list of numbers/],
     ['a parallel write of a local of the rows', ['Block', ['Declare', 't', "'unknown'", 'g'], ['Declare', 'm', "'unknown'", 0], ['Assign', ['Tuple', 't', 'm'], ['Tuple', step('t'), 1]], 't'], /a parallel write of t, a local that holds a list of lists of run-time length/],
@@ -337,7 +336,6 @@ describe('CE-1736: what declines', () => {
     ['an arithmetic operand', ['Add', tri, 1], /a list of lists of run-time length read whole other than by a reader of its rows/],
     ['Sort', ['Sort', tri], /a list of lists of run-time length read whole/],
     ['a Tuple', ['Tuple', tri, 'n'], /a list of lists of run-time length read whole/],
-    ['a row at a run-time index as an element', ['Map', F(['At', 'g', 'i']), count], /a row at an index known at run time as an element of a list/],
   ])('%s', (_, json, cause) => {
     expect(declines(json)).toMatch(cause);
   });

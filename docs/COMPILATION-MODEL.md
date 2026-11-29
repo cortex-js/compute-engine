@@ -67,7 +67,14 @@ when it compiles. A difference that this list does not name is a defect.
   value as present. The one exception is the row `g[i]` of a
   `list<list<integer>>` or `list<list<real>>` input (or of such a list that
   the program makes) at an index known at run time, whose `Length` is `NaN` out of range, the absent value that the
-  discharges test (see "Lists of two run-time lengths"). A row of a list of
+  discharges test (see "Lists of two run-time lengths"). Such a row as an
+  element of a list of rows that the program makes (a `List` literal, a
+  `Map` whose value is the row, `Append`, `Join`) is the row there, and
+  where it is absent it is the empty row, where the interpreter keeps
+  `Missing` (user decision of 2026-11-28, #638): with `L = [[1, 2], [3]]`,
+  `List(L[k], [1])` at `k = 5` is `[[], [1]]`, `IsMissing` of its first
+  element is `False` and `Length(Flatten(…))` is 1, where the interpreter
+  gives `[Missing, [1]]`, `True` and 2. A row of a list of
   lists of numbers of stated lengths (`P: list<list<real^2>>`) at an index
   that can be out of range compiles on `javascript` only when the `At` is
   the whole program (`At(P, i)`, `First(P)`, `Last(P)`, or the body of a
@@ -1874,9 +1881,9 @@ gives `[[1, 2, 3]]`, and with
 `step(step(g))` gives `[[3, 4, 5], [6]]`; `Map(i ↦ Range(1, i), Range(1, n))`
 at `n = 3` gives `[[1], [1, 2], [1, 2, 3]]`. It is read as an input is read,
 and as the result of the program `run()` returns the array of arrays with
-`rows: true`. A row at an index known at run time as an element of such a
-list (`Map(i ↦ g[i], Range(1, n))`, where the interpreter gives `Missing` for
-an absent row), elements of another type (booleans, complex numbers, points),
+`rows: true`. A row at an index known at run time is an element of such a
+list (`Map(i ↦ g[i], Range(1, n))`), the empty row where it is absent (see
+"Caveats of compiled code"). Elements of another type (booleans, complex numbers, points),
 a list of such lists, `Scan` of one, a `List` literal of a row and a scalar,
 and a `Join` of such a list and a flat list decline with `outside-profile`,
 so the interpreter evaluates them. A `List` literal of flat lists of numbers, one of

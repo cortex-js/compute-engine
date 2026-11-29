@@ -12,6 +12,9 @@
  *   an index known at run time: out of range the row is absent (its
  *   `Length` is NaN, `IsMissing` of it is true).
  * - `Fold` from a tuple of a number and a list (a record accumulator).
+ * - A row at an index known at run time as an element of a list of rows:
+ *   in range the interpreter's row; absent, the empty row (a caveat: no
+ *   compiled list is absent).
  */
 
 import { compile } from '../../src/compile';
@@ -237,5 +240,53 @@ describe('#638: Fold from a tuple of a number and a list', () => {
         fallback: false,
       })
     ).toThrow(/not a record of its type/);
+  });
+});
+
+describe('#638: a row at a run-time index as an element of a list of rows', () => {
+  const engine = new ComputeEngine();
+  engine.declare('L', 'list<list<integer>>');
+  engine.declare('k', 'integer');
+  engine.declare('n', 'integer');
+  const L = [[1, 2], [3], [4, 5, 6]];
+  const run = (json: unknown, args: Record<string, number>) => {
+    const r = compile(engine.box(json as never), { fallback: false });
+    expect(r.success).toBe(true);
+    return r.run!({ L, ...args } as never);
+  };
+  const block = [
+    'At',
+    'L',
+    ['IndexWhere', 'L', ['Function', ['Equal', ['At', 'b', 1], 'k'], 'b']],
+  ];
+
+  test('the corpus form: the block that holds k, in a list', () => {
+    const json = ['List', block, ['List', 1]];
+    expect(run(json, { k: 3 })).toEqual([[3], [1]]);
+    expect(run(json, { k: 4 })).toEqual([[4, 5, 6], [1]]);
+  });
+
+  test.each([
+    [['List', ['At', 'L', 'k'], ['List', 1]], { k: -1 }, [[4, 5, 6], [1]]],
+    [['Map', ['Function', ['At', 'L', 'i'], 'i'], ['Range', 1, 'n']], { n: 2 }, [[1, 2], [3]]],
+    [['Append', 'L', ['At', 'L', 'k']], { k: 2 }, [[1, 2], [3], [4, 5, 6], [3]]],
+  ])('%j in range at %j', (json, args, value) => {
+    expect(run(json, args)).toEqual(value);
+  });
+
+  test.each([
+    [['List', ['At', 'L', 'k'], ['List', 1]], { k: 4 }, [[], [1]]],
+    [['List', block, ['List', 1]], { k: 9 }, [[], [1]]],
+    [['Map', ['Function', ['At', 'L', 'i'], 'i'], ['Range', 1, 'n']], { n: 4 }, [[1, 2], [3], [4, 5, 6], []]],
+    [['IsMissing', ['At', ['List', ['At', 'L', 'k'], ['List', 1]], 1]], { k: 4 }, false],
+  ])('%j absent at %j is the empty row', (json, args, value) => {
+    expect(run(json, args)).toEqual(value);
+  });
+
+  test.each([
+    ['as the result', ['At', 'L', 'k']],
+    ['carried by a Fold', ['Fold', ['Function', ['At', 'L', 'k'], 'a', 'b'], ['List', 1], ['Range', 1, 'n']]],
+  ])('the row %s still declines', (_, json) => {
+    expect(() => compile(engine.box(json as never), { fallback: false })).toThrow();
   });
 });

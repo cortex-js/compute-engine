@@ -16,7 +16,7 @@
   sum for `a < −1`, within 1e-14); GLSL and interval-js decline, as the
   recurrence there is not reliable in single precision.
 
-- **JavaScript compiles five more forms that a combinatorics corpus uses
+- **JavaScript compiles six more forms that a combinatorics corpus uses
   (#638).** Each gave the decline in parentheses and now gives the
   interpreter's value:
   - an empty list that nothing types, such as `First(Tuple(List(), n))`
@@ -36,7 +36,14 @@
   - a `Fold` or a `Reduce` from a tuple of a number and a list, such as
     `Fold((a, b) ↦ (a[1] + b, Append(a[2], b)), (0, P), Range(1, n))`
     ("Reduce from a value that is not a real number, a Boolean, or a flat list
-    or tuple of them"). A step that changes the lane of a part declines.
+    or tuple of them"). A step that changes the lane of a part declines;
+  - a row at an index known only at run time as an element of a list of
+    rows, such as `List(At(L, IndexWhere(L, …)), [1])` or
+    `Map(i ↦ L[i], Range(1, n))` ("a row at an index known at run time as an
+    element of a list"). Where the row is absent, it is an empty row in
+    compiled code, where the interpreter keeps `Missing`: a new caveat of
+    compiled code. The row as the result, or carried by a loop, still
+    declines.
 
 ### Bug Fixes
 
