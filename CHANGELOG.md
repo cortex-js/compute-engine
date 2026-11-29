@@ -53,6 +53,16 @@
   falls back to the interpreter; an `oklch()` or `oklab()` string still
   compiles.
 
+- **The last digits of some color conversions change.** The conversions
+  among sRGB, OKLab and OKLCh now compute on the scale of 0 to 1, where an
+  sRGB channel went through the scale of 0 to 255 and back. About 2% of the
+  results of a test corpus change, by a relative difference of at most
+  3.3e-15.
+  `AsRgb(Oklch(0.7, 0.15, 30))` was
+  `Rgb(0.9285976515499296, 0.4631929689711924, 0.3942510749698917)`; it is
+  now `Rgb(0.9285976515499293, 0.4631929689711925, 0.39425107496989165)`.
+  Exact values and `NaN` results do not change.
+
 ### Improvements
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**

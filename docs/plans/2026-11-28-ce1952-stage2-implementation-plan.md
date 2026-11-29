@@ -1,7 +1,8 @@
 # The compiled color (CE-1952, stage 2): implementation plan
 
 Status: written by session `compute-engine-a4` on 2026-11-28 at
-`0534102570cd4eebc3ca1161c13d7e37657df3e7`. No code of stage 2 is written. It
+`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Item A is done (the kernels of
+2.4 and their use by the interpreter); items B to E are not started. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -135,11 +136,25 @@ fold a conversion of constants in doubles on both targets (C4).
   power of a literal exponent as products. A cube root is a new operation
   `cbrt` (`Math.cbrt`; `sign(x) * pow(abs(x), 1.0 / 3.0)` on GLSL) unless a
   row already gives `Math.cbrt`: the implementer checks `Root`.
-- The interpreter converts an `Rgb` channel through the scale of 0 to 255
-  today (`c * 255`, then `/ 255` in `rgbToOklab`). On the scale of 0 to 1
-  some results change in the last digit. `CODING-STYLEGUIDE.md` allows it;
-  the implementer measures which results change on the test corpus and the
-  change goes in `CHANGELOG.md`.
+- The interpreter converted an `Rgb` channel through the scale of 0 to 255
+  (`c * 255`, then `/ 255` in `rgbToOklab`). On the scale of 0 to 1 some
+  results change in the last digit, which `CODING-STYLEGUIDE.md` allows.
+  Measured in item A: of 7,697 results on a corpus of colors of the five
+  spaces, 136 change, by a relative difference of at most 3.3e-15; no exact
+  value, `NaN` or error changes. It is in `CHANGELOG.md`.
+- Three facts that item A found, which item B keeps. The interface has two
+  type parameters, `Arithmetic<T, C>`, a real and the result of a
+  comparison. A `NaN` hue is read as 0, as `oklabToOklch` of
+  `@arnog/colors` reads it (`H || 0`): `Rgb(1e300, 0, 0)` reaches it, so the
+  kernel has a `select` for it, written with no comparison of a value with
+  itself. The hue is 360 for an angle a little under 0 (the library adds 360
+  to a negative angle and does not reduce the sum); the field `h` reduces
+  it.
+- Not through the kernels yet: the gamut mapping keeps its own text of the
+  OKLab matrices (`oklabToLinearSrgb`, `linearSrgbToOklab` of
+  `numerics/color-conversion.ts`), and HSL and HSV from an `Rgb` color still
+  go through the scale of 0 to 255 (`rgb255ToHsl`, `rgb255ToHsv`). Both are
+  runtime kernels in 2.6, so the compiled code calls the same functions.
 
 HSL and HSV stay calls of the runtime that give a color object (`hsl.rgb`,
 `hsv.rgb`, `rgb.hsl`, `rgb.hsv`: three reals, a color; on GLSL the helpers

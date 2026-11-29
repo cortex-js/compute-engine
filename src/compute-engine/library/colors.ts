@@ -7,13 +7,7 @@ import type {
 import {
   parseColor,
   apca,
-  oklabDeltaE,
-  asOklch,
-  rgbToOklch,
-  oklchToOklab,
-  oklabToOklch,
   hsvToRgb,
-  rgbToOklab,
   CATEGORICAL_PALETTES,
 } from '@arnog/colors';
 import type { OklchColor, RgbColor } from '@arnog/colors';
@@ -31,6 +25,7 @@ import {
   readColorChannels,
   hslToRgb255,
   channelsToRgb255,
+  channelsToSrgb,
   formatColorString,
   rgb255ToHsl,
   rgb255ToHsv,
@@ -50,6 +45,13 @@ import {
   colormapColor,
   ACHROMATIC_CHROMA,
 } from '../numerics/color-conversion.js';
+import {
+  deltaOklabDoubles,
+  oklabToOklchDoubles,
+  oklchToOklabDoubles,
+  srgbToOklabDoubles,
+  srgbToOklchDoubles,
+} from '../numerics/color-kernels.js';
 import type {
   ColorChannelSpace,
   ColorGamut,
@@ -212,11 +214,11 @@ export function colorStringToOklch(s: string): OklchColor | null {
     const color = parseColorString(s);
     return color === null ? null : colorNumberToOklchColor(color);
   }
-  const c =
+  const [L, C, H] =
     ok.space === 'oklch'
-      ? { L: ok.c0, C: ok.c1, H: ok.c2 }
-      : oklabToOklch({ L: ok.c0, a: ok.c1, b: ok.c2 });
-  return ok.alpha !== undefined ? { ...c, alpha: ok.alpha } : c;
+      ? [ok.c0, ok.c1, ok.c2]
+      : oklabToOklchDoubles(ok.c0, ok.c1, ok.c2);
+  return oklchColor(L, C, H, ok.alpha);
 }
 
 /** Convert a 0xRRGGBBAA packed integer to an `OklchColor`. */
@@ -316,29 +318,50 @@ function colorExprToRgb(arg: any): RgbColor | null {
 function colorExprToOklch(arg: any): OklchColor | null {
   const c = readColorExpr(arg);
   if (!c) return null;
+  // The kernels of `numerics/color-kernels.ts`, on the scale of 0 to 1.
+  // HSV and HSL convert to sRGB on the scale of 0 to 255.
   switch (c.space) {
     case 'Oklch':
-      return asOklch({ L: c.c0, C: c.c1, H: c.c2, alpha: c.alpha });
+      return oklchColor(c.c0, c.c1, c.c2, c.alpha);
     case 'Oklab':
-      return asOklch({ L: c.c0, a: c.c1, b: c.c2, alpha: c.alpha });
+      return oklchColor(...oklabToOklchDoubles(c.c0, c.c1, c.c2), c.alpha);
     case 'Rgb':
-      // Rgb head components are 0-1 sRGB; `asOklch`'s RgbColor is 0-255.
-      return asOklch({
-        r: c.c0 * 255,
-        g: c.c1 * 255,
-        b: c.c2 * 255,
-        alpha: c.alpha,
-      });
+      return srgbToOklchColor([c.c0, c.c1, c.c2], c.alpha);
     case 'Hsv': {
       const rgb = hsvToRgb(c.c0, c.c1, c.c2);
-      return asOklch({ ...rgb, alpha: c.alpha });
+      return srgbToOklchColor(
+        [rgb.r / 255, rgb.g / 255, rgb.b / 255],
+        c.alpha
+      );
     }
     case 'Hsl': {
       const rgb = hslToRgb255(c.c0, c.c1, c.c2);
-      return asOklch({ r: rgb.r, g: rgb.g, b: rgb.b, alpha: c.alpha });
+      return srgbToOklchColor(
+        [rgb.r / 255, rgb.g / 255, rgb.b / 255],
+        c.alpha
+      );
     }
   }
   return null;
+}
+
+/** The `OklchColor` of the channels `L`, `C`, `H`, with `alpha` when it is
+ * defined. */
+function oklchColor(
+  L: number,
+  C: number,
+  H: number,
+  alpha: number | undefined
+): OklchColor {
+  return alpha !== undefined ? { L, C, H, alpha } : { L, C, H };
+}
+
+/** The `OklchColor` of the extended sRGB channels `rgb` (0-1 scale). */
+function srgbToOklchColor(
+  rgb: readonly [number, number, number],
+  alpha: number | undefined
+): OklchColor {
+  return oklchColor(...srgbToOklchDoubles(rgb[0], rgb[1], rgb[2]), alpha);
 }
 
 /**
@@ -350,8 +373,8 @@ function colorExprToOklch(arg: any): OklchColor | null {
 function toOklch(ce: any, arg: any): OklchColor | null {
   const direct = colorExprToOklch(arg);
   if (direct) return direct;
-  const rgb = extractRgb(ce, arg);
-  return rgb ? asOklch(rgb) : null;
+  const srgb = extractSrgb(ce, arg);
+  return srgb ? srgbToOklchColor(srgb.rgb, srgb.alpha) : null;
 }
 
 /**
@@ -470,6 +493,59 @@ function extractRgb(ce: any, arg: any): RgbColor | undefined {
       if (alpha !== undefined) rgb.alpha = alpha;
     }
     return rgb;
+  }
+  return undefined;
+}
+
+/**
+ * The extended sRGB channels, on the scale of 0 to 1, and the alpha of the
+ * color `arg`, read as `extractRgb` reads it (a color head, a color string,
+ * a tuple of sRGB channels), or `undefined` when `arg` is not a color.
+ *
+ * The channels of an `Rgb` head and of a tuple are answered as they are,
+ * with no round trip through the scale of 0 to 255, and OKLab and OKLCh
+ * convert with the kernels of `numerics/color-kernels.ts`. The alpha is
+ * absent when the color is opaque.
+ */
+function extractSrgb(
+  ce: any,
+  arg: any
+): { rgb: [number, number, number]; alpha?: number } | undefined {
+  const c = readColorExpr(arg);
+  if (c) {
+    const rgb = channelsToSrgb(c.space.toLowerCase() as ColorChannelSpace, [
+      c.c0,
+      c.c1,
+      c.c2,
+    ]);
+    return c.alpha !== undefined ? { rgb, alpha: c.alpha } : { rgb };
+  }
+  if (isString(arg)) {
+    const color = parseColorString(arg.string);
+    if (color === null) return undefined;
+    const rgb: [number, number, number] = [
+      ((color >>> 24) & 0xff) / 255,
+      ((color >>> 16) & 0xff) / 255,
+      ((color >>> 8) & 0xff) / 255,
+    ];
+    const alpha = normalizeAlpha((color & 0xff) / 255);
+    return alpha !== undefined ? { rgb, alpha } : { rgb };
+  }
+  if (
+    arg.operator === 'Tuple' &&
+    arg.ops &&
+    (arg.ops.length === 3 || arg.ops.length === 4)
+  ) {
+    const rgb = readColorChannels(
+      'rgb',
+      arg.ops[0].re,
+      arg.ops[1].re,
+      arg.ops[2].re
+    );
+    if (rgb === undefined) return undefined;
+    const alpha =
+      arg.ops.length >= 4 ? normalizeAlpha(arg.ops[3].re) : undefined;
+    return alpha !== undefined ? { rgb, alpha } : { rgb };
   }
   return undefined;
 }
@@ -816,9 +892,7 @@ function srgbChannelsOf(
   space: ColorChannelSpace,
   channels: [number, number, number]
 ): [number, number, number] {
-  if (space === 'rgb') return channels;
-  const { r, g, b } = channelsToRgb255(space, channels);
-  return [r / 255, g / 255, b / 255];
+  return channelsToSrgb(space, channels);
 }
 
 /**
@@ -1340,44 +1414,43 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
               [oklch.L, oklch.C, oklch.H],
               oklch.alpha
             );
-          const lab = oklchToOklab(oklch);
-          return componentsTuple(ce, [lab.L, lab.a, lab.b], lab.alpha);
+          return componentsTuple(
+            ce,
+            oklchToOklabDoubles(oklch.L, oklch.C, oklch.H),
+            oklch.alpha
+          );
         }
       }
 
-      const rgb = extractRgb(ce, ops[0]);
-      if (!rgb) return notAColor(ce, ops[0]);
+      const srgb = extractSrgb(ce, ops[0]);
+      if (!srgb) return notAColor(ce, ops[0]);
 
-      const alpha = rgb.alpha;
+      const alpha = srgb.alpha;
+      const [r, g, b] = srgb.rgb;
 
       switch (space) {
         case 'rgb':
-          return componentsTuple(
-            ce,
-            [rgb.r / 255, rgb.g / 255, rgb.b / 255],
-            alpha
-          );
+          return componentsTuple(ce, [r, g, b], alpha);
 
+        // HSV and HSL convert from sRGB on the scale of 0 to 255.
         case 'hsl': {
+          const rgb = extractRgb(ce, ops[0])!;
           const hsl = rgb255ToHsl(rgb.r, rgb.g, rgb.b);
           return componentsTuple(ce, [hsl.h, hsl.s, hsl.l], alpha);
         }
 
         case 'hsv': {
+          const rgb = extractRgb(ce, ops[0])!;
           const hsv = rgb255ToHsv(rgb.r, rgb.g, rgb.b);
           return componentsTuple(ce, [hsv.h, hsv.s, hsv.v], alpha);
         }
 
-        case 'oklch': {
-          const c = rgbToOklch(rgb);
-          return componentsTuple(ce, [c.L, c.C, c.H], alpha);
-        }
+        case 'oklch':
+          return componentsTuple(ce, srgbToOklchDoubles(r, g, b), alpha);
 
         case 'oklab':
-        case 'lab': {
-          const lab = rgbToOklab(rgb);
-          return componentsTuple(ce, [lab.L, lab.a, lab.b], alpha);
-        }
+        case 'lab':
+          return componentsTuple(ce, srgbToOklabDoubles(r, g, b), alpha);
 
         default:
           return ce.error('expected-value');
@@ -1821,16 +1894,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       const arg = ops[0];
       if (isFunction(arg) && arg.operator === 'Rgb')
         return normalizeColorHead(ce, arg);
-      const rgb = extractRgb(ce, arg);
-      if (!rgb) return notAColor(ce, ops[0]);
-      // `extractRgb` returns 0-255 channels (the `@arnog/colors` internal
-      // form); divide to bring back to the Rgb head's 0-1 convention.
-      const args = [
-        ce.number(rgb.r / 255),
-        ce.number(rgb.g / 255),
-        ce.number(rgb.b / 255),
-      ];
-      if (rgb.alpha !== undefined) args.push(ce.number(rgb.alpha));
+      const srgb = extractSrgb(ce, arg);
+      if (!srgb) return notAColor(ce, ops[0]);
+      const args = srgb.rgb.map((x) => ce.number(x));
+      if (srgb.alpha !== undefined) args.push(ce.number(srgb.alpha));
       return ce.function('Rgb', args);
     },
   },
@@ -1914,16 +1981,16 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       if (isFunction(arg) && arg.operator === 'Oklch') {
         const c = readColorExpr(arg);
         if (!c) return notAColor(ce, ops[0]);
-        const lab = oklchToOklab({ L: c.c0, C: c.c1, H: c.c2, alpha: c.alpha });
-        const args = [ce.number(lab.L), ce.number(lab.a), ce.number(lab.b)];
-        if (lab.alpha !== undefined) args.push(ce.number(lab.alpha));
+        const lab = oklchToOklabDoubles(c.c0, c.c1, c.c2);
+        const args = lab.map((x) => ce.number(x));
+        if (c.alpha !== undefined) args.push(ce.number(c.alpha));
         return ce.function('Oklab', args);
       }
-      const rgb = extractRgb(ce, arg);
-      if (!rgb) return notAColor(ce, ops[0]);
-      const lab = rgbToOklab(rgb);
-      const args = [ce.number(lab.L), ce.number(lab.a), ce.number(lab.b)];
-      if (rgb.alpha !== undefined) args.push(ce.number(rgb.alpha));
+      const srgb = extractSrgb(ce, arg);
+      if (!srgb) return notAColor(ce, ops[0]);
+      const lab = srgbToOklabDoubles(...srgb.rgb);
+      const args = lab.map((x) => ce.number(x));
+      if (srgb.alpha !== undefined) args.push(ce.number(srgb.alpha));
       return ce.function('Oklab', args);
     },
   },
@@ -1951,25 +2018,16 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       if (isFunction(arg) && arg.operator === 'Oklab') {
         const c = readColorExpr(arg);
         if (!c) return notAColor(ce, ops[0]);
-        const oklch = oklabToOklch({
-          L: c.c0,
-          a: c.c1,
-          b: c.c2,
-          alpha: c.alpha,
-        });
-        const args = [
-          ce.number(oklch.L),
-          ce.number(oklch.C),
-          ce.number(oklch.H),
-        ];
-        if (oklch.alpha !== undefined) args.push(ce.number(oklch.alpha));
+        const oklch = oklabToOklchDoubles(c.c0, c.c1, c.c2);
+        const args = oklch.map((x) => ce.number(x));
+        if (c.alpha !== undefined) args.push(ce.number(c.alpha));
         return ce.function('Oklch', args);
       }
-      const rgb = extractRgb(ce, arg);
-      if (!rgb) return notAColor(ce, ops[0]);
-      const c = rgbToOklch(rgb);
-      const args = [ce.number(c.L), ce.number(c.C), ce.number(c.H)];
-      if (rgb.alpha !== undefined) args.push(ce.number(rgb.alpha));
+      const srgb = extractSrgb(ce, arg);
+      if (!srgb) return notAColor(ce, ops[0]);
+      const oklch = srgbToOklchDoubles(...srgb.rgb);
+      const args = oklch.map((x) => ce.number(x));
+      if (srgb.alpha !== undefined) args.push(ce.number(srgb.alpha));
       return ce.function('Oklch', args);
     },
   },
@@ -2007,7 +2065,12 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       const b = toOklch(ce, ops[1]);
       if (!a) return notAColor(ce, ops[0]);
       if (!b) return notAColor(ce, ops[1]);
-      return ce.number(oklabDeltaE(oklchToOklab(a), oklchToOklab(b)));
+      return ce.number(
+        deltaOklabDoubles(
+          oklchToOklabDoubles(a.L, a.C, a.H),
+          oklchToOklabDoubles(b.L, b.C, b.H)
+        )
+      );
     },
   },
 };
