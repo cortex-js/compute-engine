@@ -34,6 +34,16 @@
   1.5 s, a 60-digit one about 13 s. An integer whose two largest prime
   factors both have more than about 15 digits, and which has more than 60
   digits, still throws, after about 3 s with no time limit.
+- **The sine or cosine of a quadratic has an antiderivative when the sign of
+  its leading coefficient is known.** Only
+  `\int\sin(ax^2)\,dx` and `\int\cos(ax^2)\,dx` with a number `a` had one.
+  Now `\int\sin(ax^2+bx+c)\,dx` and `\int\cos(ax^2+bx+c)\,dx` give a closed
+  form with `FresnelS` and `FresnelC` of `\sqrt{2|a|/\pi}\,(x+\frac{b}{2a})`:
+  `\int\sin(x^2+1)\,dx` is
+  `\sqrt{\frac{\pi}{2}}\left(\cos(1)\,\mathrm{FresnelS}(\sqrt{2/\pi}\,x)+\sin(1)\,\mathrm{FresnelC}(\sqrt{2/\pi}\,x)\right)`.
+  The coefficients may be symbolic when the sign of `a` is known, as for the
+  integral of `e^{ax^2+bx+c}`: `\int\sin(kx^2+x)\,dx` has a closed form for
+  `k` declared positive, and stays unevaluated for a `k` of unknown sign.
 
 ### Behavior Changes
 
@@ -59,6 +69,14 @@
 
 ### Resolved Issues
 
+- **With the integration rules loaded, more antiderivatives have the
+  integrand as their derivative.** `\int(dx)^m\arctan(cx^n)\,dx` gave an
+  answer with `\arctan(cx)`, the antiderivative for `n = 1`; the answer now
+  has `\arctan(cx^n)`. `\int\frac{(ex)^m(A+Bx^2)}{(a+bx^2)(c+dx^2)}\,dx` had
+  a factor `\frac{1}{A^2}` where `\frac{1}{e^2}` is right. Some integrals of
+  `\cot(d+ex)^m` over a trinomial in `\tan(d+ex)` gave the negative of the
+  antiderivative, and some with `(d+ex)^q\arctan(cx)` or with square roots of
+  linear factors had a wrong sign or a complex value.
 - **With the integration rules loaded, an integrand with a written-out zero
   coefficient no longer prints `Assertion failed`.** Integrating
   `\frac{1}{-3\sin(0x)-3}` printed it on the console and stayed unevaluated;
@@ -66,9 +84,9 @@
 - **The antiderivative of the sine or cosine of a quadratic is no longer
   wrong.** `\int\sin(a+bx+cx^2)\,dx` gave `-\frac{\cos(cx^2+bx+a)}{b}`, as if
   the argument were linear, and `\int\cos(3x^2+x)\,dx` gave `\sin(3x^2+x)`.
-  These integrals now stay unevaluated. `\int\sin(x^2)\,dx` still gives its
-  `FresnelS` form, and a linear argument (`\int\sin(2x+1)\,dx`) still gives
-  its closed form.
+  The first now stays unevaluated, because the sign of `c` is not known; the
+  second gives a closed form with `FresnelS` and `FresnelC`. A linear
+  argument (`\int\sin(2x+1)\,dx`) still gives its closed form.
 - **A product with the square root of an odd power keeps its value for a
   negative base.** `x\sqrt{x^3}` simplified to `x^{5/2}`, which has the
   opposite sign for every `x < 0` (at `x = -2`, `-5.66i` against `5.66i`);
