@@ -1,0 +1,74 @@
+/**
+ * CE-1951: the first operand of `Limit` can denote a function without being
+ * a `Function` literal: `InverseFunction(Sin)`, `Composition(Sin, Cos)`,
+ * `Derivative(Sin, 1)`. The evaluate handler and the LaTeX serializer read
+ * the operands of such an operand as the body and the variable of a
+ * literal: `Limit(InverseFunction(Sin), 0)` was the function name `Sin`.
+ * Now the symbolic route takes only a literal, and the numeric route samples
+ * the function: its samples are numeric values, also at an integer argument.
+ */
+import { ComputeEngine } from '../../src/compute-engine';
+
+const ce = new ComputeEngine();
+
+const arcsin: any = ['InverseFunction', 'Sin'];
+const sinCos: any = ['Composition', 'Sin', 'Cos'];
+const cosine: any = ['Derivative', 'Sin', 1];
+
+function numeric(json: unknown): number {
+  return ce.box(json as any).N().re;
+}
+
+describe('CE-1951: limit of an operand that denotes a function', () => {
+  test('the witness: the exact limit stays unevaluated', () => {
+    for (const f of [arcsin, sinCos, cosine])
+      expect(ce.box(['Limit', f, 0]).evaluate().operator).toBe('Limit');
+  });
+
+  test('the numeric value is the limit of the function', () => {
+    expect(numeric(['Limit', arcsin, 0])).toBeCloseTo(0, 10);
+    expect(numeric(['Limit', sinCos, 0])).toBeCloseTo(Math.sin(1), 10);
+    expect(numeric(['Limit', cosine, 0])).toBeCloseTo(1, 10);
+    expect(numeric(['NLimit', sinCos, 0])).toBeCloseTo(Math.sin(1), 10);
+    expect(numeric(['NLimit', sinCos, 1])).toBeCloseTo(
+      Math.sin(Math.cos(1)),
+      10
+    );
+  });
+
+  test('a sample that is not real is not read as its real part', () => {
+    // arcsin(t) for t > 1 is π/2 − i·arccosh(t): the limit at ∞ is not π/2.
+    expect(ce.box(['NLimit', arcsin, 'Infinity']).N().isNaN).toBe(true);
+    expect(
+      ce.box(['NLimit', ['InverseFunction', 'Cos'], 'Infinity']).N().isNaN
+    ).toBe(true);
+  });
+
+  test('a bare function name keeps its value', () => {
+    expect(ce.box(['Limit', 'Sin', 0]).N().re).toBe(0);
+  });
+
+  test('the LaTeX form is a call of Limit that reads back as the same limit', () => {
+    // Only a `Function` literal has a body and a variable for the
+    // `\lim_{x\to a}` notation. A symbol names a function or holds a
+    // formula: the serializer cannot tell, and the call keeps it as it is.
+    expect(ce.box(['Limit', arcsin, 0]).latex).toBe(
+      '\\mathrm{Limit}(\\sin^{-1}, 0)'
+    );
+    expect(ce.box(['Limit', 'Sin', 0]).latex).toBe('\\mathrm{Limit}(\\sin, 0)');
+    for (const json of [
+      ['Limit', arcsin, 0],
+      ['Limit', sinCos, 0, -1],
+      ['Limit', 'Sin', 0],
+      ['NLimit', arcsin, 0],
+    ]) {
+      const e = ce.box(json as any);
+      expect(ce.parse(e.latex).isSame(e)).toBe(true);
+    }
+    const scoped = new ComputeEngine();
+    scoped.assign('G', scoped.parse('\\sin(x)'));
+    const latex = scoped.box(['Limit', 'G', 2]).latex;
+    expect(latex).toBe('\\mathrm{Limit}(G, 2)');
+    expect(scoped.parse(latex).N().re).toBeCloseTo(Math.sin(2), 10);
+  });
+});

@@ -10446,9 +10446,16 @@ export function applicableN1(fn: Expression): (x: number) => number {
   const lambda = makeLambda(fn);
   const ce = fn.engine;
 
-  if (lambda) return (x) => lambda([ce.number(x)])?.re ?? NaN;
+  // The numeric value of the call: at an integer argument, an evaluation
+  // keeps an exact form (`Sin(Cos(1))` for `Composition(Sin, Cos)` at 1),
+  // whose `re` is NaN. A value that is not real is NaN, as in compiled code:
+  // its real part alone would be a wrong value (`InverseFunction(Sin)` at 2
+  // is π/2 − 1.317i, not π/2).
+  const real = (y: Expression | undefined): number =>
+    y === undefined || y.im !== 0 ? NaN : y.re;
+  if (lambda) return (x) => real(lambda([ce.number(x)])?.N());
 
-  return (x) => ce.function('Apply', [fn, ce.number(x)]).evaluate().re;
+  return (x) => real(ce.function('Apply', [fn, ce.number(x)]).N());
 }
 
 /**

@@ -10813,7 +10813,10 @@ volumes
         // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
         // `evaluate()`. It returns `undefined` when it can't determine the
         // limit, so the numeric machinery below still covers everything it did.
-        if (isFunction(f)) {
+        // Only a `Function` literal has a body and a variable: an operand that
+        // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
+        // has neither, and takes the numeric route.
+        if (isFunction(f, 'Function')) {
           const varName = sym(f.op2);
           if (varName) {
             // The sign of the direction is read, as on the numeric path: a

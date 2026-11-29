@@ -273,6 +273,20 @@
 
 ### Bug Fixes
 
+- **The limit of an inverse function, a composition or a derivative given by
+  its name is a number** (CE-1951). `["Limit", ["InverseFunction", "Sin"], 0]`
+  and `["Limit", ["Composition", "Sin", "Cos"], 0]` evaluated to the function
+  name `"Sin"`, and `["Limit", ["Derivative", "Sin", 1], 0]` had the numeric
+  value `NaN`. The exact limit now stays unevaluated, and the numeric value
+  is the limit of the function: `0`, `0.8414…` (sin 1) and `1`. A numeric
+  limit samples such a function with its numeric value, and a sample that is
+  not real is `NaN`: the limit of `["InverseFunction", "Sin"]` at `Infinity`
+  is `NaN`, not the real part `1.5707…`. The LaTeX form of a limit whose
+  function is not a function literal is a call of `Limit`, which reads back as
+  the same expression: `\mathrm{Limit}(\sin^{-1}, 0)`, where it was
+  `\lim_{\to0}\sin`, and `\mathrm{Limit}(\sin, 0)` for `["Limit", "Sin", 0]`,
+  where it was `\lim_{\to0}`, which lost the function.
+
 - **A `+=` to a constant is reported before an Epsil program runs.** With
   `const c = 1`, the assignment `c = c + 1` is reported by the static check
   (`epsil check`, the editor) as `constant-assignment`, but `c += 1` was

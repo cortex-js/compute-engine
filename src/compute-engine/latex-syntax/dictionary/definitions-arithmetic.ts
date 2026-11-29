@@ -4249,6 +4249,13 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     },
     serialize: (serializer, expr) => {
       const fn = operand(expr, 1);
+      // Only a `Function` literal has a body and a variable for the
+      // `\lim_{x\to a}` notation. Another operand (a symbol, which names a
+      // function or holds a formula, `InverseFunction(Sin)`, the body of a
+      // `Limit` that is not canonical) is written as a call of `Limit`, which
+      // reads back as the same operand: `\mathrm{Limit}(\sin, 0)`.
+      if (operator(fn) !== 'Function')
+        return serializer.serializeFunction(expr);
       const fnVar = operand(fn, 2);
       const to = operand(expr, 2);
       // A direction operand (1 / -1) serializes as a `^{+}` / `^{-}` marker
