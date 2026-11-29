@@ -326,7 +326,7 @@ cmd_run() {
   log="$STATE_DIR/logs/$(date +%Y%m%d-%H%M%S)-$$.log"
   start_epoch="$(date +%s)"
   locked_epoch="$start_epoch"
-  echo "ci-nightly: $(clock) started: full suite${remote:+ on $remote}; log $log"
+  echo "ci-nightly: $(clock) started: full suite, $TIER tier${remote:+, on $remote}; log $log"
   RUN_SHA="$sha" RUN_STARTED="$started" RUN_LOG="$log"
   trap on_interrupt INT TERM HUP
   # A remote run takes no box lock and makes no worktree here.
@@ -342,9 +342,9 @@ cmd_run() {
   # that launchd.log does not repeat them.
   echo "ci-nightly: $(clock) waiting for the box lock (at most $WAIT_MINUTES min)"
   if [ -t 1 ]; then
-    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine nightly full suite" --pid="$$" --wait="$WAIT_MINUTES" ${priority[@]+"${priority[@]}"} > >(tee -a "$log") 2>&1 &
+    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$WAIT_MINUTES" ${priority[@]+"${priority[@]}"} > >(tee -a "$log") 2>&1 &
   else
-    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine nightly full suite" --pid="$$" --wait="$WAIT_MINUTES" ${priority[@]+"${priority[@]}"} >> "$log" 2>&1 &
+    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$WAIT_MINUTES" ${priority[@]+"${priority[@]}"} >> "$log" 2>&1 &
   fi
   RUN_CHILD=$!
   wait "$RUN_CHILD"
