@@ -83,6 +83,13 @@
   `z = -1 + i`, `\sqrt[3]{z^3}` is `1.366 + 0.366i`, not `-1 + i`. They now
   stay as written. For an unconstrained symbol they are still made, as the
   generic-real convention says: `\sqrt[3]{x^3}` is `x`.
+- **With the integration rules loaded, an integral of a product of three
+  square roots of linear factors no longer gives the negative of the
+  antiderivative.** `\int\frac{\sqrt{c+dx}}{\sqrt{a+bx}\sqrt{g+hx}}\,dx` had
+  the wrong sign when `bg < ah`: at `a = 0.7`, `b = 1.3`, `c = 2.3`,
+  `d = 1.1`, `g = 0.9`, `h = 1.9` and `x = 0.21`, its derivative was
+  `-1.415` where the integrand is `1.415`. `\sqrt{c+dx}\sqrt{a+bx}\sqrt{g+hx}`
+  and `\frac{\sqrt{a+bx}\sqrt{g+hx}}{\sqrt{c+dx}}` were wrong the same way.
 - **A call of `AddTo` on a cell of an array that a constant list holds is no
   longer reported.** With `const m = [arrayFrom([1, 2])]`, `epsil check`
   reported `AddTo(m[1][2], 1)` as an assignment to the constant `m`, although

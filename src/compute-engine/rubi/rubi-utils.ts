@@ -17,6 +17,7 @@ import { throwIfCallerCancellation } from '../../common/interruptible.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 
 import { expand } from '../boxed-expression/expand.js';
+import { togetherReduced } from '../boxed-expression/factor.js';
 
 import type { Env } from './match.js';
 import { toTimesPower, recanonicalize } from './normal-form.js';
@@ -1403,10 +1404,51 @@ function rtExpr(u: Expression, n: number | Expression): Expression {
   const ce = u.engine;
   const nn = typeof n === 'number' ? ce.number(n) : n;
   const nv = realNum(nn);
-  const v = safeSimplify(u); // ≈ TogetherSimplify
+  // ≈ TogetherSimplify. The cancellation runs after the simplification, and
+  // only on a product or a quotient: put back over a common denominator, a
+  // sum that `simplify` spread out would be split into more roots and the
+  // answer would grow (1.2.1.3 #1475 went from 6,562 to 17,264 leaves).
+  const s = safeSimplify(u);
+  const v = rtFactors(s).length > 1 ? togetherCancel(s) : s;
   if (nv === null || !Number.isInteger(nv) || nv < 1)
     return v.pow(ce.One.div(nn)).evaluate();
   return rtAux(v, nv);
+}
+
+/** Mathematica `Together`: put each sum over a common denominator and cancel
+ * the common factors of the numerator and the denominator, at every level of
+ * products, quotients and integer powers. `RtAux` splits the root over the
+ * factors of the result, so a factor that cancels must be gone first: the
+ * argument `−((c·f² − d·f·p)/(c·f − d·p))·(f·g − h·p)/(f·h)` of a rule-#42
+ * root is `(h·p − f·g)/h`, and split without the cancellation it gave the
+ * product `√(f·g − h·p)·√(−f)/(√f·√h)`, the negative of the root when
+ * `f·g − h·p < 0` (CE-2018). */
+function togetherCancel(u: Expression): Expression {
+  if (leafCount(u) > SIMPLIFY_LEAF_CAP) return u;
+  const deep = (e: Expression): Expression => {
+    const ops = e.ops;
+    if (!ops) return e;
+    switch (e.operator) {
+      case 'Add':
+        return togetherReduced(e.engine.function('Add', ops.map(deep)));
+      case 'Multiply':
+        return ops.map(deep).reduce((a, b) => a.mul(b));
+      case 'Divide':
+        return deep(ops[0]).div(deep(ops[1]));
+      case 'Negate':
+        return deep(ops[0]).neg();
+      case 'Power':
+        return ops[1].isInteger === true ? deep(ops[0]).pow(ops[1]) : e;
+      default:
+        return e;
+    }
+  };
+  try {
+    return togetherReduced(deep(u));
+  } catch (err) {
+    if (err instanceof Error && err.name === 'CancellationError') throw err;
+    return u;
+  }
 }
 
 /** literal principal root u^(1/n) (Rubi NthRoot) */
