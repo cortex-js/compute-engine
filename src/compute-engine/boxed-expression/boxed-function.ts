@@ -602,7 +602,10 @@ import {
   capturedTypesWidened,
   resultOutsideCallType,
 } from './function-literal.js';
-import { signatureParamsAreScalar } from './callback-broadcast-admission.js';
+import {
+  signatureParamsAreScalar,
+  unwrapBroadcastableParams,
+} from './callback-broadcast-admission.js';
 import {
   applicationEffects,
   beginEffectsLookups,
@@ -17174,12 +17177,26 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // kind answers in place of the operator's handler.
     const applySiteType = applySiteResultType(expr);
     if (applySiteType !== undefined) return applySiteType;
-    const sig =
+    const declaredSig =
       def.signature instanceof BoxedType
         ? def.signature.type
         : typeof def.signature === 'string'
           ? parseType(def.signature, expr.engine._typeResolver)
           : def.signature;
+    // The DECLARED `broadcastable<T>` slot plan of this definition (Option A,
+    // ratified 2026-08-08 — see `broadcastableParamSlots`). `undefined` for
+    // every built-in and every inferred lambda, and for an OVERLOAD set, whose
+    // evaluation and typing both stay on the pre-declaration path (a known gap,
+    // recorded in the plan doc's open rulings). `undefined` also for an
+    // operator with a JavaScript handler and no `broadcastable` flag, which
+    // receives its arguments whole (`evaluatedSlotPlan`): its signature is
+    // then solved with each `broadcastable<T>` parameter read as `T`
+    // (`solvedSignature`).
+    const declaredSlots = evaluatedSlotPlan(def);
+    const sig =
+      declaredSig === undefined
+        ? declaredSig
+        : solvedSignature(def, declaredSig);
 
     // An overload set resolves to its most-specific viable arm, and the result
     // type is read off THAT arm (`docs/TYPE-SYSTEM.md`). Note the asymmetry
@@ -17207,13 +17224,6 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       return resolvedMemo;
     };
     let sigResult: Type = 'unknown';
-
-    // The DECLARED `broadcastable<T>` slot plan of this definition (Option A,
-    // ratified 2026-08-08 — see `broadcastableParamSlots`). `undefined` for
-    // every built-in and every inferred lambda, and for an OVERLOAD set, whose
-    // evaluation and typing both stay on the pre-declaration path (a known gap,
-    // recorded in the plan doc's open rulings).
-    const declaredSlots = broadcastableParamSlots(def);
 
     // A polytype arm's declared result is OPEN (`functionResult` hands back
     // the pattern), and an open type must never escape as an expression's
@@ -17258,7 +17268,12 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       const ctx: ArmInferenceContext = {
         // The SAME gate `box.ts` hands `validateArguments` (§4.5: validation
         // and result typing solve one constraint problem) — per position when
-        // the signature declares `broadcastable<T>` slots.
+        // the signature declares `broadcastable<T>` slots. One exception: an
+        // operator with a JavaScript handler and no `broadcastable` flag is
+        // validated per element at a `broadcastable<T>` slot, but its handler
+        // receives the argument whole, so its result is solved whole
+        // (`evaluatedSlotPlan`, the working `sig` above). Phase 2 of
+        // `docs/plans/2026-11-28-parameter-binding-model.md` maps such a call.
         threadable:
           declaredSlots === undefined || def.broadcastable === true
             ? def.broadcastable
@@ -20165,6 +20180,46 @@ export function broadcastableParamSlots(
       : null;
   BROADCAST_SLOT_PLANS.set(sigType, plan);
   return plan ?? undefined;
+}
+
+/**
+ * The declared `broadcastable<T>` slot plan of `def` (`broadcastableParamSlots`)
+ * when the evaluation of a call of `def` maps at those slots, and `undefined`
+ * otherwise. The type of a call reads this plan, so that it lifts only where
+ * the value is mapped.
+ *
+ * A user function (`isUserFunctionDef`) maps at a declared slot, and so does
+ * an operator with the `broadcastable` flag. An operator with a JavaScript
+ * `evaluate` handler and no flag receives its arguments whole (R12 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`; the map at its
+ * declared slots is phase 2, `issues/CE-1962.md`): with `k` declared
+ * `(a: broadcastable<value>) -> value`, `k([1, 2])` calls the handler once
+ * with the list, so its type is `value`, not `list<value>`.
+ * @internal
+ */
+function evaluatedSlotPlan(
+  def: BoxedOperatorDefinition
+): BroadcastSlotPlan | undefined {
+  if (!def.broadcastable && !isUserFunctionDef(def)) return undefined;
+  return broadcastableParamSlots(def);
+}
+
+/**
+ * The signature that the result of a call of `def` is solved with: `sig`
+ * with each `broadcastable<T>` parameter read as `T` when `def` declares such
+ * a parameter but its evaluation does not map there (`evaluatedSlotPlan`), so
+ * that a list binds a type variable whole, and `sig` otherwise. With `g`
+ * declared `(a: broadcastable<T>) -> T where T` and a handler that returns
+ * `a`, `g([1, 2])` is typed as the list, not as an element.
+ * @internal
+ */
+function solvedSignature(def: BoxedOperatorDefinition, sig: Type): Type {
+  if (
+    evaluatedSlotPlan(def) !== undefined ||
+    broadcastableParamSlots(def) === undefined
+  )
+    return sig;
+  return unwrapBroadcastableParams(sig)?.working ?? sig;
 }
 
 /**
@@ -25229,7 +25284,7 @@ function abstractSourcesHoldIndexedValues(expr: BoxedFunction): boolean {
 // imported).
 installBroadcastLiftHooks({
   mappableSlot: (def) => {
-    const slots = broadcastableParamSlots(def);
+    const slots = evaluatedSlotPlan(def);
     return slots === undefined ? 'no-plan' : (i) => slots.at(i).mappable;
   },
   broadcastsOverTuples,
@@ -25239,6 +25294,7 @@ installBroadcastLiftHooks({
   // there); a user-defined operator goes through them.
   isLambda: (def) => isLambdaDef(def),
   lambdaCallType: lambdaCallTypeOverDescriptors,
+  solvedSignature,
 });
 
 /**

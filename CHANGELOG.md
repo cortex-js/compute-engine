@@ -296,6 +296,15 @@
 
 ### Bug Fixes
 
+- **The type of a call of a custom operator with a JavaScript `evaluate`
+  handler and a `broadcastable<T>` parameter agrees with its value**
+  (CE-1966). Such an operator receives a list argument whole, unless its
+  definition sets `broadcastable: true`, but the type of the call was the
+  type of a mapped call. With `k` declared
+  `(a: broadcastable<value>) -> value`, `k([1, 2])` was typed
+  `list<value^2>` and evaluated to the single value of the handler; it is
+  now typed `value`. Set `broadcastable: true` to map the call over the list.
+
 - **A test or a count over a reversed sorted list that cannot be sorted stays
   unevaluated** (CE-1938). With `x` declared `real`, `Sort([3, x, 1])` cannot
   order its elements and stays unevaluated, and a `Reverse` over it has no

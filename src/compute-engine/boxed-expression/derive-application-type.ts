@@ -124,7 +124,7 @@ import {
 } from './broadcast-lift-type.js';
 
 /**
- * The three readings of an operator definition the broadcast lift needs,
+ * The readings of an operator definition the broadcast lift needs,
  * installed by `boxed-function.ts` at module load
  * (`installBroadcastLiftHooks`). They live there, next to the value-path
  * code that shares their private helpers, and `boxed-function.ts` already
@@ -151,6 +151,11 @@ export interface BroadcastLiftHooks {
   ) => boolean;
   /** A lambda-literal definition, typed by its own broadcast arm. */
   readonly isLambda: (def: BoxedOperatorDefinition) => boolean;
+  /** The signature that the result of a call of `def` is solved with
+   * (`solvedSignature`, `boxed-function.ts`): `sig` with each
+   * `broadcastable<T>` parameter read as `T` when the evaluation of `def`
+   * does not map at those parameters, and `sig` otherwise. */
+  readonly solvedSignature: (def: BoxedOperatorDefinition, sig: Type) => Type;
   /** The type of a call of a user function literal, from the steps of the
    * expression route that type such a call before the derivation from the
    * body: a tuple at a declared scalar parameter, a partial application,
@@ -1120,7 +1125,11 @@ export function deriveApplicationType(
     operands
   );
   if (lambdaCall !== undefined) return lambdaCall;
-  const sig = def.signature.type;
+  // The signature the result is solved with, as on the expression route
+  // (`solvedSignature`, `boxed-function.ts`).
+  const sig =
+    broadcastLiftHooks?.solvedSignature(def, def.signature.type) ??
+    def.signature.type;
   const inferred = callResultType(
     engine,
     operator,

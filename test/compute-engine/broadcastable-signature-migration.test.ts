@@ -127,6 +127,75 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
     // `L` binds whole, as before the migration.
     expect(engine.box(['h', 1, ['List', 1, 2, 3]]).evaluate().json).toBe(103);
   });
+
+  test('an external definition with no flag is typed as its handler binds a list (CE-1966)', () => {
+    // The handler receives the list whole at a `broadcastable<T>` parameter
+    // until phase 2 maps it, so the type of the call is not lifted.
+    const engine = new ComputeEngine();
+    engine.declare('k', {
+      signature: '(a: broadcastable<value>) -> value',
+      evaluate: (_, { engine }) => engine.number(2),
+    });
+    engine.declare('h', {
+      signature: '(a: broadcastable<number>, L: list<number>) -> number',
+      evaluate: ([a, L], { engine }) =>
+        engine.number(100 + (a.re ?? 0) + (L.count ?? 0)),
+    });
+    const k = engine.box(['k', ['List', 1, 2]]);
+    expect(k.type.toString()).toBe('value');
+    expect(k.evaluate().json).toBe(2);
+    const h = engine.box(['h', ['List', 1, 2], ['List', 1, 2, 3]]);
+    expect(h.type.toString()).toBe('number');
+    expect(h.evaluate().type.matches('number')).toBe(true);
+    expect(engine.box(['h', 1, ['List', 1, 2, 3]]).type.toString()).toBe(
+      'number'
+    );
+    // The descriptor route: the call as an operand of another call.
+    expect(
+      engine
+        .box(['Add', ['h', ['List', 1, 2], ['List', 1, 2, 3]], 1])
+        .type.toString()
+    ).toBe('number');
+    // A type variable binds the list whole, as the handler receives it.
+    engine.declare('g', {
+      signature: '(a: broadcastable<T>) -> T where T',
+      evaluate: ([a]) => a,
+    });
+    const g = engine.box(['g', ['List', 1, 2]]);
+    expect(g.type.toString()).toBe('vector<integer^2>');
+    expect(g.evaluate().json).toEqual(['List', 1, 2]);
+    const gPlus = engine.box(['Add', ['g', ['List', 1, 2]], 1]);
+    expect(gPlus.type.toString()).toBe('vector<integer^2>');
+    expect(gPlus.evaluate().json).toEqual(['List', 2, 3]);
+    expect(
+      engine
+        .box(['g', ['List', ['List', 1, 2], ['List', 3, 4]]])
+        .type.toString()
+    ).toBe('matrix<integer^(2x2)>');
+    expect(engine.box(['g', 3]).type.toString()).toBe('integer');
+    // The descriptor route: the call in the body of a function literal.
+    const applied = engine.box([
+      'Apply',
+      ['Function', ['g', 'x'], 'x'],
+      ['List', 1, 2],
+    ]);
+    expect(applied.type.toString()).toBe('vector<integer^2>');
+    expect(applied.evaluate().json).toEqual(['List', 1, 2]);
+    expect(
+      engine
+        .box(['Apply', ['Function', ['k', 'x'], 'x'], ['List', 1, 2]])
+        .type.toString()
+    ).toBe('value');
+    // With the flag, the call maps and its type is lifted.
+    engine.declare('m', {
+      signature: '(a: broadcastable<number>) -> number',
+      broadcastable: true,
+      evaluate: ([a], { engine }) => engine.number((a.re ?? 0) * 2),
+    });
+    const m = engine.box(['m', ['List', 1, 2]]);
+    expect(m.type.toString()).toBe('vector<2>');
+    expect(m.evaluate().json).toEqual(['List', 2, 4]);
+  });
 });
 
 describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
