@@ -118,7 +118,11 @@ class NamedArrayTuple extends BoxedFunction {
  * - `adopt`: the storage itself, with no pass over it. It must be of the
  *   storage kind of the cell type, with four bytes for each tuple cell. The
  *   cells are not checked: the caller guarantees that each holds a value of
- *   the cell type.
+ *   the cell type;
+ * - `copy`: one cell for each cell of the array `copy`, in order, as
+ *   `elements` with the cells read from `copy`. When those cells are
+ *   already cells of the cell type (`sameMachineCells()`), a copy of the
+ *   storage, with no pass over the cells.
  *
  * The value of `fill` is evaluated once, and each element of `elements`
  * once; the evaluated value is checked and converted as the value of a store
@@ -127,7 +131,8 @@ class NamedArrayTuple extends BoxedFunction {
 export type ArraySource =
   | { readonly fill: Expression; readonly count: number }
   | { readonly elements: ReadonlyArray<Expression> }
-  | { readonly adopt: ArrayCells };
+  | { readonly adopt: ArrayCells }
+  | { readonly copy: Expression & ArrayInterface };
 
 /**
  * BoxedArray — a mutable array, the second mutable value kind beside
@@ -794,6 +799,21 @@ export function makeArray(
     return new BoxedArray(ce, spec, cells, count, type);
   }
 
+  if ('copy' in source) {
+    const from = source.copy;
+    if (from instanceof BoxedArray && sameMachineCells(from._spec, spec)) {
+      // `cells` runs a pending fetch first. New storage and `set()`, not
+      // `slice()`: the `slice()` of an adopted Node `Buffer` shares its bytes.
+      const source = from.cells as MachineCells;
+      const cells = allocate(spec, from._count) as MachineCells;
+      (cells as Uint8Array).set(source as Uint8Array);
+      return new BoxedArray(ce, spec, cells, from._count, type);
+    }
+    const elements: Expression[] = [];
+    for (let k = 1; k <= from.count; k++) elements.push(from._read(k));
+    return makeArray(ce, cellType, { elements });
+  }
+
   if ('fill' in source) {
     const count = source.count;
     if (!Number.isInteger(count) || count < 0)
@@ -892,6 +912,38 @@ function cellSpec(cellType: BoxedType): CellSpec {
     layout: arrayTupleLayout(cellType.type),
     absentTupleType,
   };
+}
+
+/**
+ * True when each cell of an array of the spec `from` is, byte for byte, a
+ * cell of an array of the spec `to`, so that a copy of the storage is the
+ * copy that the `elements` source would make from the cells it reads: both
+ * are machine cells of one storage kind, and
+ *
+ * - for a `color` cell, both are `color` cells;
+ * - for a tuple cell, both have the same head and the same layout (the
+ *   fields, with their names and their ranges);
+ * - for a scalar cell, the cell type of `from` is a subtype of the cell type
+ *   of `to`, so that each number of a cell of `from` is in the range of `to`.
+ *
+ * The cells of `from` are not checked: as for the `adopt` source, a cell
+ * that a host made outside its cell type (`200` in the storage of an
+ * `array<integer<0..100>>`) is copied, where a read and a store of it would
+ * fail.
+ */
+function sameMachineCells(from: CellSpec, to: CellSpec): boolean {
+  if (from.storage === 'expression' || from.storage !== to.storage)
+    return false;
+  if (from.color || to.color) return from.color && to.color;
+  if (from.tuple || to.tuple)
+    return (
+      from.tuple &&
+      to.tuple &&
+      from.tag === to.tag &&
+      from.layout !== undefined &&
+      from.layout === to.layout
+    );
+  return isSubtype(from.cellType.type, to.cellType.type);
 }
 
 /** The head of the value of a tuple cell: the name of the nominal type that

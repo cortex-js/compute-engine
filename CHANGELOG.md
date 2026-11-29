@@ -113,6 +113,14 @@
 
 ### Improvements
 
+- **`ArrayFrom(a)` of a mutable array copies its storage when the cells
+  already fit the new cell type.** A copy of an array of 1,048,576 `Pixel`
+  cells (`arrayFrom(a, "Pixel")`) took about 1.5 s, because each cell was
+  read as a tuple and stored again; it now takes about 1 ms. The copy is
+  made this way when the two cell types are the same tuple of four bytes,
+  are both `color`, or are numeric cells of one storage where the cell type
+  of `a` is in the new cell type. Every other copy still checks each cell.
+
 - **A function compiled to JavaScript takes inputs, and holds the value of
   a variable of the block that made it.** `compile()` of a function with a
   name in the `inputs` option declined (`success: false`); it now compiles,

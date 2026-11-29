@@ -118,6 +118,87 @@ describe('CONSTRUCTION', () => {
     expect([...(b.cells as Uint8Array)]).toEqual([1, 2, 3]);
   });
 
+  // CE-1955: a copy of tuple cells of the same type copies the storage.
+  test('a copy of an array of tuple cells is a new storage of the same bytes', () => {
+    ce.declareType(
+      'Pixel',
+      'tuple<r: integer<0..255>, g: integer<0..255>, b: integer<0..255>, a: integer<0..255>>'
+    );
+    const v = run(`let a = arrayFrom(repeat(Pixel(1, 2, 3, 4), 2), "Pixel")
+let b = arrayFrom(a, "Pixel")
+b[2] = Pixel(1, 9, 3, 4)
+[a[2], b[2], b[1]]`);
+    expect(v.toString()).toBe(
+      '[Pixel(1, 2, 3, 4),Pixel(1, 9, 3, 4),Pixel(1, 2, 3, 4)]'
+    );
+  });
+
+  test('a copy into a wider cell type of the same storage, and a copy of colors', () => {
+    const v = run(`let a = arrayFrom([1, 50], "integer<0..100>")
+let b = arrayFrom(a, "integer<0..255>")
+b[1] = 200
+let c = arrayFrom([rgb(1, 0, 0)], "color")
+let d = arrayFrom(c, "color")
+d[1] = rgb(0, 0, 1)
+[a[1], b[1], b[2], c[1], d[1]]`);
+    expect(v.toString()).toBe('[1,200,50,Rgb(1, 0, 0),Rgb(0, 0, 1)]');
+  });
+
+  test('a copy of a Node Buffer is a storage of its own', () => {
+    const buffer = Buffer.from([1, 2, 3]);
+    ce.assign('h', ce.array(buffer));
+    const h = asArray(evaluate(['ArrayFrom', 'h']));
+    buffer[0] = 9;
+    expect([...(h.cells as Uint8Array)]).toEqual([1, 2, 3]);
+  });
+
+  test('a source whose count changes while the host permits the copy makes no array', () => {
+    ce.assign('h', ce.array(new Uint8Array([1])));
+    ce.assign('g', ce.array(new Uint8Array(1000)));
+    const asked: number[] = [];
+    ce.arrayAllocation = (count) => {
+      asked.push(count);
+      ce.box(['Swap', 'h', 'g']).evaluate();
+      return true;
+    };
+    expect(errorCode(evaluate(['ArrayFrom', 'h']))).toBe(
+      'array-allocation-refused'
+    );
+    expect(asked).toEqual([1]);
+  });
+
+  test('a copy into a narrower cell type checks each cell', () => {
+    expect(
+      errorCode(
+        run(
+          'arrayFrom(arrayFrom([1, 200], "integer<0..255>"), "integer<0..100>")'
+        )
+      )
+    ).toBe('incompatible-type');
+    expect(
+      errorCode(
+        run(`let a = arrayFrom([(1, 200, 3, 4)], "tuple<integer<0..255>, integer<0..255>, integer<0..255>, integer<0..255>>")
+arrayFrom(a, "tuple<integer<0..255>, integer<0..100>, integer<0..255>, integer<0..255>>")`)
+      )
+    ).toBe('incompatible-type');
+  });
+
+  test('a copy of a view and of a stale array has the current cells', () => {
+    const view = new Uint8Array(new Uint8Array([9, 9, 1, 2, 3]).buffer, 2, 3);
+    ce.assign('h', ce.array(view));
+    const h = asArray(evaluate(['ArrayFrom', 'h']));
+    expect([...(h.cells as Uint8Array)]).toEqual([1, 2, 3]);
+    expect((h.cells as Uint8Array).byteOffset).toBe(0);
+
+    const s = ce.array(new Uint8Array([1, 2, 3]));
+    s.markStale((x) => {
+      (x.cells as Uint8Array)[0] = 42;
+    });
+    ce.assign('s', s);
+    const c = asArray(evaluate(['ArrayFrom', 's']));
+    expect([...(c.cells as Uint8Array)]).toEqual([42, 2, 3]);
+  });
+
   test('each evaluation makes a new array, and ArrayFrom is state', () => {
     const expr = ce.box(['ArrayFrom', ['List', 1]]);
     expect(expr.effects).toEqual(['state']);
