@@ -195,7 +195,7 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
           args,
           signature,
           undefined,
-          threadableGate(signature, false, true),
+          threadableGate(signature, false),
           undefined,
           {
             noInference: true,

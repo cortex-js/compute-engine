@@ -2017,7 +2017,7 @@ describe('a list argument of a user function of scalar parameters: the function 
     ['a tuple, bound whole', ['twice', ['Tuple', 1.5, 'x']], /a list argument of twice \(the interpreter maps the function over the list\)/],
     ['a list of points', ['twice', ['List', ['Tuple', 1, 'x'], ['Tuple', 3, 4]]], /a list argument of twice \(the interpreter maps the function over the list\)/],
     ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a body of two that is not vector<2>/],
-    ['a recursive call', ['rec', 'x'], /an argument of rec of type list<broadcastable<real>> beside a list that the call maps over/],
+    ['a recursive call', ['rec', 'x'], /a list argument of a recursive call of rec/],
     ['a list of booleans bound whole (the interpreter: an error)', ['f', ['List', 'True', ['Less', 'x', 0]]], /a sub-expression of the static type error/],
   ])('%s declines', (_, json, cause) => {
     expect(message(json)).toMatch(cause);

@@ -74,7 +74,6 @@ import {
   BoxedFunction,
   broadcastableParamSlots,
   handlerBroadcastPlan,
-  pointListParamSlots,
 } from './boxed-function.js';
 import type { CallbackSlot, Threadable } from './generic-instantiation.js';
 import {
@@ -145,7 +144,6 @@ import { isOperatorDef, isValueDef, withOwnHead } from './utils.js';
 import {
   broadcastCellTypeOf,
   isCardinalityOperand,
-  isPointParameterType,
 } from '../collection-utils.js';
 import {
   annotateFunctionLiteralParams,
@@ -2626,37 +2624,14 @@ function candidateParamsAt(valueType: Type, idx: number): Type[] {
  * binds its argument WHOLE (`list<…>`, `tuple<…>`, a callback) is validated
  * exactly as it would be without the declaration. A signature-wide `true`
  * there admitted a collection at every slot unchecked.
- *
- * `mapsPointLists` is `true` when the callee is a user function, whose
- * application maps a list at a scalar sibling of a point parameter. Any other
- * operator with a point parameter (the constructor of a named tuple type
- * `tuple<m: tuple<real, real>, q: string>`) binds each argument whole, so a
- * list at its `q` slot is checked against `string` (CE-1745).
  */
 export function threadableGate(
   sig: Type,
   whenUndeclared: boolean,
-  mapsPointLists: boolean,
   declaredOnly = false
 ): Threadable {
   const plan = broadcastableParamSlots(sig);
-  if (plan === undefined) {
-    // A user function (`mapsPointLists`) with a point parameter maps a list
-    // at a scalar sibling slot (`pointListParamSlots`, ROADMAP CE-414), so such a slot is
-    // threadable. A point slot is not: its list of points is admitted by
-    // `mapsPointLists`, which checks that the elements are points.
-    const points =
-      whenUndeclared || !mapsPointLists ? undefined : pointListParamSlots(sig);
-    if (points === undefined) return whenUndeclared;
-    return (i: number) => {
-      const slot = points.at(i);
-      return (
-        slot.mappable &&
-        slot.elements !== undefined &&
-        !isPointParameterType(slot.elements)
-      );
-    };
-  }
+  if (plan === undefined) return whenUndeclared;
   // A `broadcastable` operator maps every position: a definition that sets
   // the deprecated flag, and one whose every parameter is declared
   // `broadcastable<T>` (the flag is then derived from the plan).
@@ -3322,7 +3297,7 @@ export function validatedLiteralApplicationOperands(
   // (`threadableGate`); `checkedType` refuses a list at a parameter declared
   // with a scalar type (`(x: real) ↦ 2x` over `[1, 2]`, P2 of
   // `docs/plans/2026-11-28-parameter-binding-model.md`).
-  const gate: Threadable = threadableGate(checkedType, false, true);
+  const gate: Threadable = threadableGate(checkedType, false);
   const invalid = validateArguments(
     ce,
     ops,
@@ -3365,29 +3340,6 @@ export function validatedLiteralApplicationOperands(
 }
 
 /**
- * The operands of a call after `validateArguments` gave `invalid` for the
- * operands `ops`. Only a CLOSED operand (a literal or a constant expression,
- * whose type is definite: `0.5`, `"a"`) stays rejected. An operand with free
- * variables (a bare symbol `x`, a pattern variable `_q`, or `x+1`) has a
- * provisional type and may satisfy the parameter at run time, so its
- * rejection is undone, unless its own type refutes the parameter.
- *
- * "Has free variables" is a proxy for "provisional type", and it is only a
- * valid proxy while the type could still turn out compatible: a symbol
- * declared `string` can never denote a `tuple<…>`, so the error is
- * definite, not provisional. Refute only on PROVABLE disjointness
- * (`isDisjointFrom`, conservative by construction), so union-declared,
- * `unknown`-typed and same-category-composite operands (`list<integer>` vs
- * `list<string>` — the empty list inhabits both) keep deferring. A symbol
- * the Epsil static pre-pass recorded ASSIGNMENT EVIDENCE for is not
- * provisional either: the pass established its type from an actual
- * assignment (`x = g()` ⇒ `x: number`), so a rejection against that type is
- * as definite as one against a held value. An argument refused because it
- * is absent is refused by its `missing` member, which the type states
- * whatever value the free variables take (`refusesAbsentArgument`,
- * `validate.ts`), when `enforcesAnnotations` is true.
- */
-/**
  * True when no value of the type `t` can be an argument at a parameter
  * declared `broadcastable<T>`, with `elements` the `T`: the type shares no
  * value with `T`, its elements at every depth share none, and its cells
@@ -3412,6 +3364,29 @@ function mappedOperandCannotFit(t: Type, elements: Type): boolean {
   return true;
 }
 
+/**
+ * The operands of a call after `validateArguments` gave `invalid` for the
+ * operands `ops`. Only a CLOSED operand (a literal or a constant expression,
+ * whose type is definite: `0.5`, `"a"`) stays rejected. An operand with free
+ * variables (a bare symbol `x`, a pattern variable `_q`, or `x+1`) has a
+ * provisional type and may satisfy the parameter at run time, so its
+ * rejection is undone, unless its own type refutes the parameter.
+ *
+ * "Has free variables" is a proxy for "provisional type", and it is only a
+ * valid proxy while the type could still turn out compatible: a symbol
+ * declared `string` can never denote a `tuple<…>`, so the error is
+ * definite, not provisional. Refute only on PROVABLE disjointness
+ * (`isDisjointFrom`, conservative by construction), so union-declared,
+ * `unknown`-typed and same-category-composite operands (`list<integer>` vs
+ * `list<string>` — the empty list inhabits both) keep deferring. A symbol
+ * the Epsil static pre-pass recorded ASSIGNMENT EVIDENCE for is not
+ * provisional either: the pass established its type from an actual
+ * assignment (`x = g()` ⇒ `x: number`), so a rejection against that type is
+ * as definite as one against a held value. An argument refused because it
+ * is absent is refused by its `missing` member, which the type states
+ * whatever value the free variables take (`refusesAbsentArgument`,
+ * `validate.ts`), when `enforcesAnnotations` is true.
+ */
 function keepProvisionalOperands(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
@@ -3708,7 +3683,6 @@ function declinedCallOperands(
       threadableGate(
         opDef.signature.type,
         opDef.broadcastable === true,
-        opDef.isUserFunctionDefinition,
         handlerBroadcastPlan(opDef) !== undefined
       ),
       undefined,
@@ -4590,7 +4564,7 @@ function makeCanonicalFunctionCore(
         // as `any` for validation is still a scalar slot for threading when
         // its refined type is one, and so is a bare parameter of a pinned
         // literal, which `pinnedValidationSignature` relaxes to `any`.
-        threadableGate(valueType, false, true),
+        threadableGate(valueType, false),
         undefined,
         {
           resolutionOut: valueResolutionOut,
@@ -5395,7 +5369,6 @@ function applyOperatorDefinition(
             threadableGate(
               opDef.signature.type,
               opDef.broadcastable === true,
-              opDef.isUserFunctionDefinition,
               handlerBroadcastPlan(opDef) !== undefined
             ),
             undefined,
@@ -5586,7 +5559,6 @@ function applyOperatorDefinition(
             threadableGate(
               opDef.signature.type,
               opDef.broadcastable === true,
-              opDef.isUserFunctionDefinition,
               handlerBroadcastPlan(opDef) !== undefined
             ),
             (i) => opDef.stripsMissingAt(i),
@@ -5733,7 +5705,6 @@ function applyOperatorDefinition(
         threadableGate(
           opDef.signature.type,
           opDef.broadcastable === true,
-          opDef.isUserFunctionDefinition,
           handlerBroadcastPlan(opDef) !== undefined
         ),
         // Strip-before-validate (§3.B): a `propagate`/`handle` operator admits

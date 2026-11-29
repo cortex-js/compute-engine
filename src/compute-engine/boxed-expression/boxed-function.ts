@@ -2,7 +2,6 @@ import { typeWithFacts } from './constraint-subject.js';
 import { modHookAnswer } from './evaluate-mod.js';
 import { programSourceOrder } from '../statement-position.js';
 import { provedAbsentDomainOf } from './proved-absent-domain.js';
-import { isIndexReadTuple } from './index-read-tuple.js';
 import { isCapturedValuelessSymbol } from './canonical-utils.js';
 import {
   UnitEnvironment,
@@ -197,7 +196,6 @@ import {
   isBroadcastablePointArgumentType,
   pointArgumentMayMixDepths,
   isEmptyListArgumentType,
-  listMixesPointsAndLists,
   isPointParameterType,
   isKnownFinitenessBroadcast,
   isTextAtom,
@@ -10287,28 +10285,6 @@ export class BoxedFunction
       }
 
       //
-      // 4b-point/ A list of points at a parameter declared as a point maps
-      // over the points (`pointListParamSlots`, user decision 2026-09-25).
-      // Decided on the evaluated `tail`, so a `PointList` or a symbol holding
-      // a list of points is seen as the list it evaluates to.
-      //
-      const pointPlan = pointListParamSlots(def);
-      const pointLiteral = pointPlan && lambdaLiteralOf(def);
-      if (pointPlan && pointLiteral) {
-        const mapped = pointListBroadcast(
-          this.engine,
-          this.operator,
-          pointLiteral,
-          pointPlan,
-          tail,
-          tail.length === this.ops.length ? this.ops : undefined,
-          options
-        );
-        if (mapped === 'hold') return this._withSameBinding(tail);
-        if (mapped) return mapped;
-      }
-
-      //
       // 4c/ Thread over conditional values (`If`/`Which`) — lift the
       // conditional outward so arithmetic and function application flow
       // through it (design: docs/plans/2026-07-12-conditional-values-design.md,
@@ -11643,25 +11619,6 @@ export class BoxedFunction
       }
 
       //
-      // 3b-point/ The async twin of the sync step 4b-point.
-      //
-      const pointPlan = pointListParamSlots(def);
-      const pointLiteral = pointPlan && lambdaLiteralOf(def);
-      if (pointPlan && pointLiteral) {
-        const mapped = await pointListBroadcastAsync(
-          this.engine,
-          this.operator,
-          pointLiteral,
-          pointPlan,
-          tail,
-          tail.length === this.ops.length ? this.ops : undefined,
-          options
-        );
-        if (mapped === 'hold') return this._withSameBinding(tail);
-        if (mapped) return mapped;
-      }
-
-      //
       // 3b-cond/ Thread over conditional values (a restriction `If(c, v)`,
       // `Which`) — the async twin of the sync step 4c, with the same rules
       // (`threadConditionalOperands`): `Sin(If(c, 3))` is `If(c, Sin(3))`
@@ -12404,6 +12361,21 @@ function pointIsOneLegOf(
 }
 
 /**
+ * The `incompatible-dimensions` error of a broadcast of `operator` over
+ * `ops` that lifts two tuples of different lengths beside a list, when the
+ * head maps over the components of a tuple (`broadcastsOverTuples`), or
+ * `undefined` (`liftedTupleArityMismatch`, `collection-utils.ts`).
+ */
+function tupleLiftMismatch(
+  operator: string,
+  def: BoxedOperatorDefinition,
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!broadcastsOverTuples(operator, def)) return undefined;
+  return liftedTupleArityMismatch(ops[0].engine, ops);
+}
+
+/**
  * Does an application of `operator` map a TUPLE operand component-wise?
  *
  * A tuple is an atomic value (a point, a vector) almost everywhere, but a
@@ -12425,21 +12397,6 @@ function pointIsOneLegOf(
  *   point to `f`; a tuple maps only at a `broadcastable<T>` parameter whose
  *   `T` cannot hold one (`slotMapsTuples`).
  */
-/**
- * The `incompatible-dimensions` error of a broadcast of `operator` over
- * `ops` that lifts two tuples of different lengths beside a list, when the
- * head maps over the components of a tuple (`broadcastsOverTuples`), or
- * `undefined` (`liftedTupleArityMismatch`, `collection-utils.ts`).
- */
-function tupleLiftMismatch(
-  operator: string,
-  def: BoxedOperatorDefinition,
-  ops: ReadonlyArray<Expression>
-): Expression | undefined {
-  if (!broadcastsOverTuples(operator, def)) return undefined;
-  return liftedTupleArityMismatch(ops[0].engine, ops);
-}
-
 export function broadcastsOverTuples(
   operator: string,
   def: BoxedOperatorDefinition
@@ -16059,13 +16016,16 @@ function lambdaCallTypeOverDescriptors(
     // components, as on the expression route (`tupleMappingParams`).
     const declaredSlots = broadcastableParamSlots(def);
     const isScalarParam = tupleMappingParams(declaredSlots);
+    // A declared plan says which positions map a list beside a tuple, as on
+    // the expression route.
     const tupleType =
       isScalarParam &&
+      declaredSlots !== undefined &&
       declaredScalarTupleType(
         isScalarParam,
         operands.map((d) => d.type),
         instantiated ?? sigResult,
-        false
+        (i) => declaredSlots.at(i).mappable === true
       );
     if (tupleType) return tupleType;
     if (hasNumericTupleOperand) return undefined;
@@ -16152,11 +16112,12 @@ function lambdaCallTypeOverDescriptors(
   const isScalarParam = tupleMappingParams(valueSlots);
   const tupleType =
     isScalarParam &&
+    valueSlots !== undefined &&
     declaredScalarTupleType(
       isScalarParam,
       operands.map((d) => d.type),
       sigResult,
-      threadable
+      (i) => valueSlots.at(i).mappable === true
     );
   if (tupleType) return tupleType;
   if (!threadable || hasNumericTupleOperand) return undefined;
@@ -17467,8 +17428,9 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         );
     }
 
-    // A list of points at a parameter declared as a point: the application
-    // maps over the points and answers `list<R>` (`pointListParamSlots`).
+    // A list with an absent row at a parameter declared
+    // `broadcastable<P>`, `P` a point type: the absences are read at each
+    // depth (`pointTypingPlan`, `pointListApplicationType`).
     if (def instanceof _BoxedOperatorDefinition && def._isLambda) {
       const plan = pointTypingPlan(
         def,
@@ -17716,8 +17678,9 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       instantiatedResultType(sig, expr.ops, solveContext) ??
       functionResult(sig) ??
       'unknown';
-    // A list of points at a parameter declared as a point: the application
-    // maps over the points and answers `list<R>` (`pointListParamSlots`).
+    // A list with an absent row at a parameter declared
+    // `broadcastable<P>`, `P` a point type (`pointTypingPlan`), as on the
+    // operator-definition route.
     const plan = pointTypingPlan(
       sig,
       expr.ops.map((x) => x.type.type)
@@ -18710,18 +18673,17 @@ function applyFunctionLiteralWith(
     // the same name in the current scope does not take it.
     return expr._withSameBinding(ops);
   }
-  // The two maps below (the declared-`broadcastable<T>` map and the map
-  // over a list of points) apply the function once per element, and check
-  // the elements of each mapped argument, and of the collections beside it,
-  // in the cell where they are applied. A SCALAR argument beside them is not
-  // checked by the maps, so it is checked here: the verdict for a scalar
-  // slot must not depend on the shape of the other arguments. Collection
-  // arguments are left to the maps (`mapsCollections`).
+  // The declared-`broadcastable<T>` map below applies the function once per
+  // element, and checks the elements of each mapped argument, and of the
+  // collections beside it, in the cell where they are applied. A SCALAR
+  // argument beside them is not checked by the map, so it is checked here:
+  // the verdict for a scalar slot must not depend on the shape of the other
+  // arguments. Collection arguments are left to the map (`mapsCollections`).
   //
   // An argument absent as a whole at a `broadcastable<tuple<…>>` slot that
   // stands for a list of points answers `Missing` (`declaredWholeAbsence`,
   // ROADMAP CE-420); the check of the scalars would refuse it first.
-  const wholePlan = declaredPlanWithPointSlots(broadcastGateType);
+  const wholePlan = broadcastableParamSlots(broadcastGateType);
   if (
     wholePlan &&
     declaredWholeAbsence(
@@ -18768,45 +18730,7 @@ function applyFunctionLiteralWith(
       expr._withParseScope(() => expr.engine.function(expr.operator, ops))
     );
   };
-  const pointPlan = pointListParamSlots(broadcastGateType);
-  // The call over the evaluated arguments, unevaluated: the answer when an
-  // argument at a point slot has no value yet (`holdsForValuelessPointList`).
-  // Rebuilt with the binding of `expr`, not looked up again in the current
-  // scope: a binding of the same name there would take the held call.
-  const held = (): Expression => expr._withSameBinding(ops);
-  const applyPointOrWhole = (): Expression | Promise<Expression> => {
-    if (pointPlan) {
-      const canonicalOps =
-        ops.length === expr.ops.length ? expr.ops : undefined;
-      if (awaitBody)
-        return pointListBroadcastAsync(
-          expr.engine,
-          expr.operator,
-          value,
-          pointPlan,
-          ops,
-          canonicalOps,
-          options
-        ).then((mapped) =>
-          mapped === 'hold'
-            ? held()
-            : (mapped ?? expr.engine.withEvaluationContext(options, applyWhole))
-        );
-      const mapped = pointListBroadcast(
-        expr.engine,
-        expr.operator,
-        value,
-        pointPlan,
-        ops,
-        canonicalOps,
-        options
-      );
-      if (mapped === 'hold') return held();
-      if (mapped) return mapped;
-    }
-    return applyWhole();
-  };
-  const declaredPlan = declaredPlanWithPointSlots(broadcastGateType);
+  const declaredPlan = broadcastableParamSlots(broadcastGateType);
   if (declaredPlan) {
     if (awaitBody)
       return declaredBroadcastAsync(
@@ -18820,8 +18744,7 @@ function applyFunctionLiteralWith(
         ops.length === expr.ops.length ? expr.ops : undefined
       ).then(
         (mapped) =>
-          mapped ??
-          expr.engine.withEvaluationContext(options, applyPointOrWhole)
+          mapped ?? expr.engine.withEvaluationContext(options, applyWhole)
       );
     const mapped = declaredBroadcast(
       expr.engine,
@@ -18835,7 +18758,7 @@ function applyFunctionLiteralWith(
     );
     if (mapped) return mapped;
   }
-  return applyPointOrWhole();
+  return applyWhole();
 }
 
 /**
@@ -19013,6 +18936,40 @@ function operandRequirement(t: Type): Type | undefined {
 }
 
 /**
+ * Whether a call of the user function `def` has, at a parameter declared
+ * `broadcastable<T>`, a symbol with no value whose type is a collection
+ * that is not a `T` (`isValuelessCollectionSymbol`). The argument maps as
+ * soon as it has a value, so the call is held: with `h(n:
+ * broadcastable<integer>) = n + 1` and `xs: list<integer>` with no value,
+ * `h(xs)` stays `h(xs)`, and maps once `xs` is assigned. A parameter that is
+ * not `broadcastable<T>` binds its argument whole (P1 and P2 of the
+ * parameter-binding model), so it holds nothing.
+ */
+function valuelessAtMappedSlot(
+  def: BoxedOperatorDefinition,
+  ops: ReadonlyArray<Expression>
+): boolean {
+  if (!isUserFunctionDef(def)) return false;
+  return valuelessAtMappedPosition(broadcastableParamSlots(def), ops);
+}
+
+/** The test of `valuelessAtMappedSlot` for the declared plan `plan`
+ * (`broadcastableParamSlots`). The value-definition route
+ * (`applyFunctionLiteral`) reads it too, so the two routes hold the same
+ * calls. */
+function valuelessAtMappedPosition(
+  plan: BroadcastSlotPlan | undefined,
+  ops: ReadonlyArray<Expression>
+): boolean {
+  if (plan === undefined) return false;
+  return ops.some((x, i) => {
+    const slot = plan.at(i);
+    if (!slot.mappable || !isValuelessCollectionSymbol(x)) return false;
+    return slot.elements === undefined || !x.type.matches(slot.elements);
+  });
+}
+
+/**
  * A symbol that can hold a collection but has no collection value yet, such
  * as `xs` after `ce.declare('xs', 'list<integer>')`, or `q` after
  * `ce.declare('q', 'real | list<real>')`. A user function with scalar
@@ -19047,40 +19004,6 @@ function operandRequirement(t: Type): Type | undefined {
  * under a `real | list<real>` declaration. The function-literal routes do
  * not need this check, because they test the arguments after evaluation.
  */
-/**
- * Whether a call of the user function `def` has, at a parameter declared
- * `broadcastable<T>`, a symbol with no value whose type is a collection
- * that is not a `T` (`isValuelessCollectionSymbol`). The argument maps as
- * soon as it has a value, so the call is held: with `h(n:
- * broadcastable<integer>) = n + 1` and `xs: list<integer>` with no value,
- * `h(xs)` stays `h(xs)`, and maps once `xs` is assigned. A parameter that is
- * not `broadcastable<T>` binds its argument whole (P1 and P2 of the
- * parameter-binding model), so it holds nothing.
- */
-function valuelessAtMappedSlot(
-  def: BoxedOperatorDefinition,
-  ops: ReadonlyArray<Expression>
-): boolean {
-  if (!isUserFunctionDef(def)) return false;
-  return valuelessAtMappedPosition(broadcastableParamSlots(def), ops);
-}
-
-/** The test of `valuelessAtMappedSlot` for the declared plan `plan`
- * (`broadcastableParamSlots`). The value-definition route
- * (`applyFunctionLiteral`) reads it too, so the two routes hold the same
- * calls. */
-function valuelessAtMappedPosition(
-  plan: BroadcastSlotPlan | undefined,
-  ops: ReadonlyArray<Expression>
-): boolean {
-  if (plan === undefined) return false;
-  return ops.some((x, i) => {
-    const slot = plan.at(i);
-    if (!slot.mappable || !isValuelessCollectionSymbol(x)) return false;
-    return slot.elements === undefined || !x.type.matches(slot.elements);
-  });
-}
-
 function isValuelessCollectionSymbol(x: Expression): boolean {
   if (!isSymbol(x)) return false;
   const v = x.value;
@@ -19313,21 +19236,11 @@ type BroadcastSlot = {
   mappable: boolean;
   elements?: Type;
   declared?: boolean;
-  /** This slot is a parameter declared as a point (a bare `tuple<…>`) in a
-   * signature that also declares a `broadcastable<T>` parameter
-   * (`declaredPlanWithPointSlots`). It maps only a list of points
-   * (`mapsAsPointList`); any other argument binds whole. */
-  pointList?: boolean;
   /** This slot binds whole and is declared `any`, `expression` or `value`
    * (`isWideParameterType`): a collection there can change the shape of
    * each cell, so the result of the signature does not describe a cell
    * (`pointListApplicationType`). */
   wide?: boolean;
-  /** This slot maps to the cells even when its element type can hold a
-   * list: a scalar slot of the point-list plan (`pointListParamSlots`)
-   * typed `unknown` maps a list of lists at every depth, as the parameter of
-   * a one-parameter function does (see `slotMapsOneRank`). */
-  cells?: boolean;
 };
 
 /** The per-slot broadcast plan of a signature: `at(i)` describes argument
@@ -19409,34 +19322,6 @@ export function broadcastableParamSlots(
   return plan ?? undefined;
 }
 
-/**
- * The per-slot plan of the point-list map of `source`: none. A parameter
- * declared as a point (a bare `tuple<…>`) binds a list of points whole, and
- * a list there is an `incompatible-type` error (P2 of
- * `docs/plans/2026-11-28-parameter-binding-model.md`); a parameter declared
- * `broadcastable<tuple<…>>` maps one point per call
- * (`broadcastableParamSlots`). A parameter with no declaration binds whole
- * (P1), also beside one that binds whole and before a rest parameter.
- *
- * Kept as the one reader of this question for the routes that still ask it.
- * @internal
- */
-export function pointListParamSlots(
-  _source: BoxedOperatorDefinition | Type | undefined
-): BroadcastSlotPlan | undefined {
-  return undefined;
-}
-
-/**
- * The plan that types a call that maps a list of points: the point-list plan
- * (`pointListParamSlots`) or, when a parameter is declared
- * `broadcastable<P>` with a point type `P` and an operand can hold an absent
- * row (`hasAbsentRow`), the declared plan (`broadcastableParamSlots`).
- * `pointListApplicationType` reads the absences of such an operand at each
- * depth: with `g: (broadcastable<tuple<real, real>>) -> real`,
- * `g([Missing, [(1, 2)]])` is `list<list<real> | missing>`. Other calls keep
- * the typing of the declared map, which keeps the dimensions of a matrix.
- */
 /** Whether the type `t` is a list with an element, at some depth, that
  * can be `Missing` or a list: an absent row. */
 function hasAbsentRow(t: Type, depth: number): boolean {
@@ -19455,12 +19340,20 @@ function hasAbsentRow(t: Type, depth: number): boolean {
   return hasAbsentRow(e, depth + 1);
 }
 
+/**
+ * The plan that types a call that maps a list of points: when a parameter is
+ * declared `broadcastable<P>` with a point type `P` and an operand can hold
+ * an absent row (`hasAbsentRow`), the declared plan
+ * (`broadcastableParamSlots`). `pointListApplicationType` reads the absences
+ * of such an operand at each depth: with
+ * `g: (broadcastable<tuple<real, real>>) -> real`,
+ * `g([Missing, [(1, 2)]])` is `list<list<real> | missing>`. Other calls keep
+ * the typing of the declared map, which keeps the dimensions of a matrix.
+ */
 function pointTypingPlan(
   source: BoxedOperatorDefinition | Type | undefined,
   operandTypes: ReadonlyArray<Type>
 ): BroadcastSlotPlan | undefined {
-  const points = pointListParamSlots(source);
-  if (points !== undefined) return points;
   if (!operandTypes.some((t) => hasAbsentRow(t, 0))) return undefined;
   const declared = broadcastableParamSlots(source);
   if (declared === undefined || source === undefined) return undefined;
@@ -19476,117 +19369,6 @@ function pointTypingPlan(
       return declared;
   }
   return undefined;
-}
-
-/** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS`. */
-const DECLARED_POINT_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan>();
-
-/**
- * The plan of the evaluation of a DECLARED-`broadcastable<T>` application
- * (`broadcastableParamSlots`), with each parameter declared as a point (a
- * bare `tuple<…>`) made a `pointList` slot: that slot maps a list of points,
- * one point per call, and binds any other argument whole.
- *
- * Without this, a signature such as
- * `(broadcastable<tuple<number, number>>, tuple<number, number>)` mapped the
- * first slot and bound a list of points at the second slot whole, which is
- * an `incompatible-type` error. With both parameters bare `tuple<…>` (the
- * point-list plan, `pointListParamSlots`) or both `broadcastable<…>`, the
- * same call pairs the two lists (ROADMAP CE-418). The two plans can not be
- * run one after the other: the declared map runs first and binds the second
- * list whole in each call.
- *
- * Only the evaluation reads this plan. The typing reads the point-list plan
- * and, for the operand of each declared `broadcastable<P>` slot, the same
- * map to the cells (`pointListApplicationType` with `broadcastableParamSlots`
- * as `declared`): a list of points there types the call `list<R>`, and a
- * list of lists of points `list<list<R>>`. The other consumers of
- * `broadcastableParamSlots` (the argument check, the compile gate) keep
- * reading a point slot as whole.
- */
-function declaredPlanWithPointSlots(
-  source: BoxedOperatorDefinition | Type | undefined
-): BroadcastSlotPlan | undefined {
-  const declared = broadcastableParamSlots(source);
-  if (declared === undefined) return undefined;
-  const points = pointListParamSlots(source);
-  if (source === undefined) return declared;
-  const sigType = isOperatorDefinition(source)
-    ? source.signature?.type
-    : source;
-  if (points === undefined || !sigType || typeof sigType === 'string')
-    return declared;
-  const cached = DECLARED_POINT_SLOT_PLANS.get(sigType);
-  if (cached !== undefined) return cached;
-  const plan: BroadcastSlotPlan = {
-    at: (i: number) => {
-      const slot = declared.at(i);
-      if (slot.mappable) return slot;
-      const point = points.at(i);
-      return point.elements !== undefined &&
-        isPointParameterType(point.elements)
-        ? { mappable: true, elements: point.elements, pointList: true }
-        : slot;
-    },
-  };
-  DECLARED_POINT_SLOT_PLANS.set(sigType, plan);
-  return plan;
-}
-
-/**
- * Whether operand `x`, at a slot of the point-list plan `plan`
- * (`pointListParamSlots`), is a list of points the application maps over:
- * the slot is a point slot, and `x` is a list (not a tuple) whose type says
- * its elements are points of the parameter's type
- * (`isPointListArgumentType`). `finite` additionally requires a value the
- * map can enumerate now (`isFiniteBroadcastParticipant`); the typing reads
- * the type alone.
- *
- * With `finite`, an EMPTY list is mapped too, and answers the empty list.
- * `PointList(x, y)` with `x = []` is typed `list<tuple<real, real>>` when the
- * call is canonicalized, so the call is typed as a map (`list<R>`), but its
- * value `[]` is typed `list<never>`, which does not say its elements are
- * points. The compiled map answers `[]` for it, and the interpreter agrees.
- */
-function mapsAsPointList(
-  plan: BroadcastSlotPlan,
-  i: number,
-  x: Expression,
-  finite: boolean
-): boolean {
-  if (!finite) return mapsAsPointListByType(plan, i, pointListOperandOf(x));
-  const slot = plan.at(i);
-  if (!slot.mappable || slot.elements === undefined) return false;
-  if (isTuple(x)) return false;
-  // An indexed parameter (`isIndexReadTuple()`) takes the empty list whole.
-  if (isFunction(x, 'List') && x.nops === 0)
-    return !isIndexReadTuple(slot.elements);
-  // A collection whose length is not known yet (a lazy `Map` over
-  // `Range(0, n)` with `n` unbound) is mapped too: the map is then lazy
-  // (`lazyBroadcastMapIfNeeded` in `setupDeclaredBroadcast`), as for a
-  // declared `broadcastable<tuple<…>>` parameter. Before, the call fell
-  // through to the argument check, which refused the list (ROADMAP CE-413).
-  if (!isFiniteBroadcastParticipant(x) && !isUnknownLengthBroadcast(x))
-    return false;
-  // A scalar slot (see `pointListParamSlots`) maps any list, as a function
-  // whose parameters are all scalar does; each element is checked against
-  // the slot's type where it is bound. A string is not mapped.
-  if (!isPointParameterType(slot.elements))
-    return !isSubtype(x.type.type, 'string');
-  // A tensor of points of rank 2 or more maps too, to the points at every
-  // depth (`isPointTensorArgumentType`): each row is a list of points that
-  // the map enters again (`mapsToCells`). A value where one list holds both
-  // a point and a list is not mapped, and the argument check refuses it
-  // with an `incompatible-type` error, as for a literal of that shape
-  // (`listMixesPointsAndLists`, ROADMAP CE-505).
-  return (
-    isPointListArgumentType(x.type.type, slot.elements) ||
-    (isPointTensorArgumentType(x.type.type, slot.elements) &&
-      !(
-        pointArgumentMayMixDepths(x.type.type, slot.elements) &&
-        listMixesPointsAndLists(x)
-      ))
-  );
 }
 
 /**
@@ -19621,7 +19403,7 @@ function pointListOperandOfDescriptor(d: OperandDescriptor): PointListOperand {
 
 /**
  * Whether the descriptor route must decline the call of a function with a
- * point parameter (`pointListParamSlots`) over `operands`, so that
+ * point parameter over `operands`, so that
  * `callResultType` types it from the body. That is the case when the
  * engine inferred the signature (`inferredPointSignature`) and an operand
  * at a point parameter is not a point or a list of points and is bound
@@ -19664,9 +19446,9 @@ function inferredPointCallBindsWhole(
 }
 
 /**
- * `mapsAsPointList` without `finite`, read from the type of the operand
- * alone: the slot `i` of `plan` maps, `x` is not a tuple, and its type says
- * that the map enters it. At a scalar slot, that is a type that is surely a
+ * Whether the map enters operand `x` at slot `i` of `plan`, read from the
+ * type of the operand alone: the slot maps, `x` is not a tuple, and its type
+ * says that the map enters it. At a scalar slot, that is a type that is surely a
  * list (not a tuple, not a string). At a point slot, that is a list of
  * points or a tensor of points.
  */
@@ -19679,7 +19461,7 @@ function mapsAsPointListByType(
   if (!slot.mappable || slot.elements === undefined) return false;
   if (x.tuple) return false;
   const t = x.type;
-  // A scalar slot maps any list (see `mapsAsPointList`). The type alone
+  // A scalar slot maps any list. The type alone
   // must say that the operand is surely a list: not a tuple and not a
   // string. A string is not mapped.
   if (!isPointParameterType(slot.elements))
@@ -19745,7 +19527,7 @@ function wholeBoundPointArgumentResult(
     if (isPointParameterType(slot.elements)) {
       if (
         mapsAsPointOrPointList(plan, i, pointListOperandOf(x)) ||
-        mapsAsPointList(plan, i, x, false)
+        mapsAsPointListByType(plan, i, pointListOperandOf(x))
       )
         operandTypes[i] = slot.elements;
       else if (
@@ -19775,12 +19557,12 @@ function wholeBoundPointArgumentResult(
 }
 
 /**
- * The type of an application whose point-list map applies
- * (`pointListParamSlots`): `list<R>` for the declared result `R`, when an
+ * The type of an application that maps a list of points
+ * (`pointTypingPlan`): `list<R>` for the declared result `R`, when an
  * operand at a point slot is typed as a list of points. `undefined` when no
  * operand is.
  *
- * The absences the map absorbs (`pointListAbsence`) are in the type: an
+ * The absences the map absorbs are in the type: an
  * operand that may be absent as a whole (`list<tuple<…>> | missing`) adds
  * `missing` to the result, and one whose points may be absent
  * (`list<missing | tuple<…>>`) adds `missing` to the result's element type.
@@ -19918,11 +19700,7 @@ function pointListApplicationType(
   )
     return result;
   // A DECLARED `broadcastable<P>` slot whose `P` cannot hold a list (a
-  // point, a number) maps its argument to the cells too, paired with the
-  // point-list map (`declaredPlanWithPointSlots`): with
-  // `(broadcastable<tuple<…>>, tuple<…>)`, `f([[(1,2)],[(3,4)]],
-  // [(10,20),(30,40)])` is `[[(11,22)],[(33,44)]]`, a `list<list<R>>`.
-  // Before, only the point slot was read and the call was typed `list<R>`.
+  // point, a number) maps its argument to the cells too.
   //
   // An absent point at such a slot, or an operand there that is absent as a
   // whole, is a `Missing` element at its depth, or the value of the call
@@ -19975,9 +19753,9 @@ function pointListApplicationType(
     if (surely) shape = oneRankMapShape(shape);
     else if (maybe) shape = mapShapeUnion([shape, oneRankMapShape(shape)]);
   }
-  // Only an operand at a POINT slot adds its absences to the type (see
-  // `pointListAbsence`): an absent element at a scalar slot is bound to the
-  // parameter, and the function's value is kept.
+  // Only an operand at a POINT slot adds its absences to the type: an absent
+  // element at a scalar slot is bound to the parameter, and the function's
+  // value is kept.
   const pointOps = ops.filter((x, i) => {
     const slot = plan.at(i);
     return (
@@ -20373,225 +20151,6 @@ function withoutTopLevelMissing(t: Type): Type {
 }
 
 /**
- * The absences the point-list map absorbs (see `pointListParamSlots`), for
- * one application with the EVALUATED operands `ops` and the canonical
- * operands `canonicalOps`:
- *
- * - `whole`: an operand at a point slot is absent (`Missing`) and its
- *   canonical type, without its `missing` arm, is a list of points
- *   (`(A, B)\{0 < t\}` with `t < 0`). There is no list to map over, so the
- *   call answers `Missing`, the absence of the whole argument.
- * - `cells`: the positions of the absent points of a mapped list
- *   (`[(3, 4)\{0 < t\}, (6, 8)]` with `t < 0` has an absent point at 0).
- *   The function applied to `Missing` there is an `incompatible-type` error
- *   (a point parameter does not admit `Missing`), so that cell of the result
- *   is replaced by `Missing` (`markAbsentPointListCells`).
- */
-function pointListAbsence(
-  plan: BroadcastSlotPlan,
-  ops: ReadonlyArray<Expression>,
-  canonicalOps: ReadonlyArray<Expression> | undefined
-): { whole: boolean; cells: Set<number> } {
-  const cells = new Set<number>();
-  let whole = false;
-  ops.forEach((x, i) => {
-    const slot = plan.at(i);
-    if (!slot.mappable || slot.elements === undefined) return;
-    // Only a POINT slot absorbs absences. A scalar slot binds each element,
-    // an absent one included, to its parameter, which may admit `Missing`
-    // (`real | missing`): the function runs, and its value is kept.
-    if (!isPointParameterType(slot.elements)) return;
-    if (isAbsentScalarSymbol(x)) {
-      const c = canonicalOps?.[i];
-      // An absent operand typed as one point or a list of points
-      // (`tuple<…> | list<tuple<…>> | missing`) answers `Missing` too:
-      // `isPointListArgumentType` covers that case for `broadcastable<…>`
-      // only, and the call is typed with the `missing` arm either way
-      // (`pointListApplicationType`).
-      if (
-        c !== undefined &&
-        !isTuple(c) &&
-        (isPointListArgumentType(c.type.type, slot.elements) ||
-          isPointTensorArgumentType(c.type.type, slot.elements) ||
-          isPointOrPointListArgumentType(c.type.type, slot.elements) ||
-          isEmptyListAtPointSlot(plan, i, c))
-      )
-        whole = true;
-      return;
-    }
-    if (
-      !isFunction(x, 'List') ||
-      !mapsAsEvaluatedPointList(plan, i, x, canonicalOps)
-    )
-      return;
-    x.ops.forEach((cell, j) => {
-      if (isAbsentScalarSymbol(cell)) cells.add(j);
-    });
-  });
-  return { whole, cells };
-}
-
-/** `result` with the cells at `cells` replaced by `Missing`, when `result`
- * is a `List` (see `pointListAbsence`). */
-function markAbsentPointListCells(
-  ce: Expression['engine'],
-  result: Expression | undefined,
-  cells: Set<number>
-): Expression | undefined {
-  if (result === undefined || cells.size === 0) return result;
-  if (!isFunction(result, 'List')) return result;
-  return ce._fn(
-    'List',
-    result.ops.map((x, j) => (cells.has(j) ? ce.Missing : x))
-  );
-}
-
-/**
- * Whether the EVALUATED operand `x` at slot `i` is a list of points the map
- * applies to. This is `mapsAsPointList`, with one more case: a non-empty
- * `List` whose cells are ALL absent (`Missing`), when the
- * canonical operand `canonicalOps[i]` is typed as a list of points. The
- * evaluated type of such a list (`list<missing>`) does not say that its
- * elements are points, but the canonical operand does:
- * `k([(3, 4)\{0 < t\}])` with `t < 0` evaluates its argument to
- * `[Missing]`, and the call answers `[Missing]`, as it does when only some
- * of the points are absent.
- */
-function mapsAsEvaluatedPointList(
-  plan: BroadcastSlotPlan,
-  i: number,
-  x: Expression,
-  canonicalOps: ReadonlyArray<Expression> | undefined
-): boolean {
-  if (mapsAsPointList(plan, i, x, true)) return true;
-  const slot = plan.at(i);
-  if (!slot.mappable || slot.elements === undefined) return false;
-  if (!isFunction(x, 'List') || x.nops === 0) return false;
-  if (!x.ops.every((cell) => isAbsentScalarSymbol(cell))) return false;
-  const c = canonicalOps?.[i];
-  return (
-    c !== undefined &&
-    !isTuple(c) &&
-    isPointListArgumentType(c.type.type, slot.elements)
-  );
-}
-
-/**
- * Whether an operand at a slot of the point-list plan `plan` is a symbol with
- * no value yet (`isValuelessCollectionSymbol`) whose type says that the call
- * maps over it: a list of points, a tensor of points, a
- * `broadcastable<P>`, or a list at a scalar slot. The call is then HELD, as
- * the call of a function with scalar parameters is held for a valueless list
- * symbol: binding the symbol whole to the point parameter is an
- * `incompatible-type` error, but the call maps over the points once the
- * symbol has a value. With `g: (tuple<real, real>) -> real` and a valueless
- * `L: list<tuple<real, real>>`, `g(L)` stays `g(L)`.
- */
-function holdsForValuelessPointList(
-  plan: BroadcastSlotPlan,
-  ops: ReadonlyArray<Expression>
-): boolean {
-  return ops.some(
-    (x, i) =>
-      isValuelessCollectionSymbol(x) &&
-      (mapsAsPointList(plan, i, x, false) ||
-        isDeepPointOperand(plan, i, pointListOperandOf(x)) ||
-        isEmptyListAtPointSlot(plan, i, x))
-  );
-}
-
-/**
- * Whether operand `x`, at slot `i` of the point-list plan `plan`, is typed
- * as the empty list (`isEmptyListArgumentType`) at a point slot. The call
- * maps such an operand to `[]` once it has a value, so a symbol with no
- * value yet holds the call (`holdsForValuelessPointList`), and an absent
- * value makes the call `Missing` (`pointListAbsence`), as for a symbol
- * declared as a list of points (ROADMAP CE-506).
- */
-function isEmptyListAtPointSlot(
-  plan: BroadcastSlotPlan,
-  i: number,
-  x: Expression
-): boolean {
-  const slot = plan.at(i);
-  return (
-    slot.mappable &&
-    slot.elements !== undefined &&
-    !isTuple(x) &&
-    isEmptyListArgumentType(x.type.type, slot.elements)
-  );
-}
-
-/**
- * Run the point-list map for one application (see `pointListParamSlots`), or
- * return `undefined` when no operand at a point slot is a list of points. The
- * operands `ops` must already be evaluated; `canonicalOps` are the operands
- * of the canonical application, whose types decide whether an absent operand
- * stood for a list of points (`pointListAbsence`). The answer is `'hold'`
- * when the call must stay unevaluated until an operand has a value
- * (`holdsForValuelessPointList`): the caller then returns the call over the
- * evaluated operands.
- */
-function pointListBroadcast(
-  ce: Expression['engine'],
-  operator: string,
-  literal: Expression,
-  plan: BroadcastSlotPlan,
-  ops: ReadonlyArray<Expression>,
-  canonicalOps: ReadonlyArray<Expression> | undefined,
-  options: Partial<EvaluateOptions> | undefined
-): Expression | 'hold' | undefined {
-  const absence = pointListAbsence(plan, ops, canonicalOps);
-  if (absence.whole) return ce.Missing;
-  if (holdsForValuelessPointList(plan, ops)) return 'hold';
-  if (!ops.some((x, i) => mapsAsEvaluatedPointList(plan, i, x, canonicalOps)))
-    return undefined;
-  return markAbsentPointListCells(
-    ce,
-    declaredBroadcast(
-      ce,
-      operator,
-      literal,
-      plan,
-      ops,
-      (x, i) => mapsAsEvaluatedPointList(plan, i, x, canonicalOps),
-      options
-    ),
-    absence.cells
-  );
-}
-
-/** The asynchronous twin of {@link pointListBroadcast}. */
-async function pointListBroadcastAsync(
-  ce: Expression['engine'],
-  operator: string,
-  literal: Expression,
-  plan: BroadcastSlotPlan,
-  ops: ReadonlyArray<Expression>,
-  canonicalOps: ReadonlyArray<Expression> | undefined,
-  options: Partial<EvaluateOptions> | undefined
-): Promise<Expression | 'hold' | undefined> {
-  const absence = pointListAbsence(plan, ops, canonicalOps);
-  if (absence.whole) return ce.Missing;
-  if (holdsForValuelessPointList(plan, ops)) return 'hold';
-  if (!ops.some((x, i) => mapsAsEvaluatedPointList(plan, i, x, canonicalOps)))
-    return undefined;
-  return markAbsentPointListCells(
-    ce,
-    await declaredBroadcastAsync(
-      ce,
-      operator,
-      literal,
-      plan,
-      ops,
-      (x, i) => mapsAsEvaluatedPointList(plan, i, x, canonicalOps),
-      options
-    ),
-    absence.cells
-  );
-}
-
-/**
  * Does a MAPPABLE slot of `plan` hold a collection operand? The entry gate of
  * the declared-broadcast arms: entering when only a WHOLE-bound slot holds one
  * would evaluate the arms' scalar lifts for a map that then declines, and the
@@ -20606,8 +20165,7 @@ function someMappableCollection(
   return ops.some(
     (x, i) =>
       plan.at(i).mappable &&
-      ((isCollection(x) && !isTuple(x)) || mapsTupleAt(plan, i, x)) &&
-      (!plan.at(i).pointList || mapsAsPointList(plan, i, x, true))
+      ((isCollection(x) && !isTuple(x)) || mapsTupleAt(plan, i, x))
   );
 }
 
@@ -20634,7 +20192,6 @@ function mapsTupleAt(
 function slotMapsTuples(slot: ReturnType<BroadcastSlotPlan['at']>): boolean {
   return (
     slot.declared === true &&
-    slot.pointList !== true &&
     slot.elements !== undefined &&
     cannotHoldATuple(slot.elements)
   );
@@ -20708,13 +20265,8 @@ function setupDeclaredBroadcast(
       mask: boolean[];
     }
   | undefined {
-  // A `pointList` slot (`declaredPlanWithPointSlots`) maps a list of points
-  // only; any other argument there binds whole.
   const mask = ops.map(
-    (x, i) =>
-      plan.at(i).mappable &&
-      isBroadcastOperand(x, i) &&
-      (!plan.at(i).pointList || mapsAsPointList(plan, i, x, true))
+    (x, i) => plan.at(i).mappable && isBroadcastOperand(x, i)
   );
   if (!mask.some((m) => m)) return undefined;
 
@@ -21002,13 +20554,10 @@ function declaredBroadcast(
 /**
  * Whether slot `i` of `plan` answers `Missing` for an absent point
  * (`Missing`) of the list of points it maps, without calling
- * the function: a point slot of the point-list plan (`pointListParamSlots`),
- * a `pointList` slot of the declared plan (`declaredPlanWithPointSlots`),
- * and a slot declared `broadcastable<tuple<…>>`. A parameter declared
- * `tuple<…>` and one declared `broadcastable<tuple<…>>` both take one point
- * per call, so both answer `Missing` for an absent point (user decision
- * 2026-10-24, ROADMAP CE-420). Before, the `broadcastable<…>` slot bound the
- * absent point to the parameter, which is an `incompatible-type` error.
+ * the function: a slot declared `broadcastable<tuple<…>>`, which takes one
+ * point per call (user decision 2026-10-24, ROADMAP CE-420). Before, the
+ * slot bound the absent point to the parameter, which is an
+ * `incompatible-type` error.
  */
 function absorbsAbsentPoint(plan: BroadcastSlotPlan, i: number): boolean {
   const slot = plan.at(i);
@@ -21022,10 +20571,7 @@ function absorbsAbsentPoint(plan: BroadcastSlotPlan, i: number): boolean {
 /**
  * Whether the row `row` of a map over the slots `mask` holds an absent
  * point at a slot that answers `Missing` for it (`absorbsAbsentPoint`).
- * The cell of the row is then `Missing`, as the point-list map answers for
- * a parameter declared as a point (`pointListAbsence`): with
- * `(broadcastable<tuple<…>>, tuple<…>)`, `f([(1,2),(3,4)], [(10,20), Missing])`
- * is `[(11,22), Missing]`, as with two bare `tuple<…>` parameters. The eager
+ * The cell of the row is then `Missing`. The eager
  * loops test each row, and the lazy map applies the same test in its
  * element function (`absentPointGuard`), so the answer does not depend on
  * the length of the lists. Before, a list longer than the eager threshold,
@@ -21049,9 +20595,8 @@ function hasAbsentPoint(
  * `Missing` for an absent point (`absorbsAbsentPoint`), when the canonical
  * operand `canonicalOps[i]` is typed as a list of points or as a point or a
  * list of points (`list<tuple<…>> | missing`, `broadcastable<tuple<…>> |
- * missing`). There is no list to map over, and the call answers `Missing`,
- * as the point-list map does for a parameter declared `tuple<…>`
- * (`pointListAbsence`): user decision 2026-10-24, ROADMAP CE-420. Before, a
+ * missing`). There is no list to map over, and the call answers `Missing`
+ * (user decision 2026-10-24, ROADMAP CE-420). Before, a
  * parameter declared `broadcastable<tuple<…>>` was bound to the absent
  * value, which is an `incompatible-type` error. An operand typed as one
  * point that may be absent (`tuple<…> | missing`) is not read here, at
@@ -21398,16 +20943,13 @@ async function declaredBroadcastAsync(
  * element type can hold a list (`broadcastable<value>`), so an element binds
  * whole (rule 2 of the 2026-08-08 decision). A slot whose element type
  * cannot hold a list maps to the cells (`mapsToCells`), and so does every
- * slot of a call with no declared plan, and a scalar slot of the point-list
- * plan (`cells`). */
+ * slot of a call with no declared plan. */
 function slotMapsOneRank(
   slots: BroadcastSlotPlan | undefined,
   i: number
 ): boolean {
   if (slots === undefined) return false;
-  const slot = slots.at(i);
-  if (slot.cells === true) return false;
-  const t = slot.elements;
+  const t = slots.at(i).elements;
   return t !== undefined && !cannotHoldAList(t);
 }
 
@@ -21684,7 +21226,7 @@ const WHOLE_BOUND_CALLS = new WeakSet<object>();
 /**
  * The declared map of the application `expr` of the definition `def`: the
  * per-position plan, and the function each element is applied to. For a
- * user function, its declared plan (`declaredPlanWithPointSlots`) and its
+ * user function, its declared plan (`broadcastableParamSlots`) and its
  * literal; for an operator with a handler plan (`handlerBroadcastPlan`),
  * that plan and the operator's name, which `ApplyWhole` applies with each
  * argument bound whole (`applyOperatorWhole`). `{}` when there is no map,
@@ -21694,7 +21236,7 @@ function declaredMapOf(
   expr: Expression,
   def: BoxedOperatorDefinition
 ): { plan?: BroadcastSlotPlan; literal?: Expression } {
-  const plan = declaredPlanWithPointSlots(def);
+  const plan = broadcastableParamSlots(def);
   const literal = plan && lambdaLiteralOf(def);
   if (plan && literal) return { plan, literal };
   if (WHOLE_BOUND_CALLS.has(expr)) return {};

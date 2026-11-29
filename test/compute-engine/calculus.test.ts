@@ -116,9 +116,13 @@ describe('INDEFINITE INTEGRATION', () => {
       `int(h(x) dx) + int(g(x) dx)`
     ));
 
+  // The canonical order of two calls typed as scalars is the descending
+  // order of their operators (`order()`, `boxed-expression/order.ts`), as
+  // for `f(x) g(x)` outside the integral: `x`, the variable of the
+  // integral, takes one scalar value at a time.
   test('product', () =>
     expect(evaluate('\\int f(x) g(x) dx')).toMatchInlineSnapshot(
-      `int(f(x) * g(x) dx)`
+      `int(g(x) * f(x) dx)`
     ));
 
   test('product with constants', () =>

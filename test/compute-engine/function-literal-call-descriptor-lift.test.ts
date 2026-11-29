@@ -271,3 +271,56 @@ describe('a call of a function literal over a collection operand', () => {
     expect(isSubtype(value.type.type, call.type.type)).toBe(true);
   });
 });
+
+describe('a tuple beside a list at a broadcastable<T> parameter', () => {
+  // Section 2b of the parameter-binding model: beside a list, a tuple at a
+  // `broadcastable<T>` parameter is repeated whole in each cell of the map
+  // over the list; a list at a parameter that binds whole is bound whole in
+  // each component of the map over the tuple. The descriptor route types
+  // each call as the expression route does, on the operator-definition
+  // route (an undeclared name) and on the value-definition route (a name
+  // declared `function`).
+  const programs: [string, any, string][] = [
+    [
+      '(a: broadcastable<number>, b: broadcastable<number>) ↦ a + b',
+      [
+        'Function',
+        ['Add', 'a', 'b'],
+        ['Typed', 'a', { str: 'broadcastable<number>' }],
+        ['Typed', 'b', { str: 'broadcastable<number>' }],
+      ],
+      '[(4, 5),(5, 6)]',
+    ],
+    [
+      '(u: broadcastable<number>, w: list<real>) ↦ u + Length(w)',
+      [
+        'Function',
+        ['Add', 'u', ['Length', 'w']],
+        ['Typed', 'u', { str: 'broadcastable<number>' }],
+        ['Typed', 'w', { str: 'list<real>' }],
+      ],
+      '(3, 4)',
+    ],
+  ];
+  for (const declared of [false, true])
+    for (const [name, literal, value] of programs)
+      test(`${declared ? 'declared function' : 'undeclared'}: ${name}`, () => {
+        const ce = new ComputeEngine();
+        if (declared) ce.declare('f', 'function');
+        ce.assign('f', ce.box(literal));
+        ce.declare('L', 'list<integer>');
+        ce.assign('L', ce.box(['List', 3, 4]));
+        const call = ce.box(['f', ['Tuple', 1, 2], 'L']);
+        const t = deriveApplicationType(ce, 'f', [
+          describeType(ce.type('tuple<integer, integer>').type),
+          describeType(ce.type('list<integer>').type),
+        ]);
+        expect(t).toBeDefined();
+        expect(new BoxedType(t!, ce._typeResolver).toString()).toBe(
+          call.type.toString()
+        );
+        const result = call.evaluate();
+        expect(result.toString()).toBe(value);
+        expect(isSubtype(result.type.type, t!)).toBe(true);
+      });
+});

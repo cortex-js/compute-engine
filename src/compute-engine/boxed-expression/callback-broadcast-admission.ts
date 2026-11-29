@@ -204,7 +204,6 @@ export function wrapBroadcastableParams(
  * Does every parameter of the signature `sigType` bind a SCALAR — so that an
  * application over a collection argument broadcasts element-wise instead of
  * binding the collection whole?
-
  */
 export function signatureParamsAreScalar(sigType: Type): boolean {
   if (typeof sigType === 'string') return true;

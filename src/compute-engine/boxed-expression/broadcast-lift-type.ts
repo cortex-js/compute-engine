@@ -1950,7 +1950,10 @@ function liftedTupleCell(
   // A lifted tuple beside a list of points of another arity: each cell
   // pairs the components of the tuple and of one point, which fails in
   // every cell (`liftedTupleArityMismatch`, `collection-utils.ts`), so
-  // `Power((1, 2), [(3, 4, 5)])` is typed `error`.
+  // `Power((1, 2), [(3, 4, 5)])` is typed `error`. Only a list whose own
+  // elements are points is read, as the evaluation reads it: deeper, each
+  // cell is a list again and maps once more, so
+  // `Power((1, 2), [[(3, 4, 5)]])` is `[Error]`, a list.
   const arities = new Set<number>();
   for (let i = 0; i < views.length; i++) {
     const v = views[i];
@@ -1961,8 +1964,16 @@ function liftedTupleCell(
         arities.add(t.elements.length);
       continue;
     }
-    const point = pointLeafType(v.type);
-    if (point !== undefined) arities.add(point.elements.length);
+    // A list of rank 1: the elements of a matrix type (`dimensions` of
+    // length 2) are its cells, not its rows.
+    const element =
+      typeof t === 'object' &&
+      t.kind === 'list' &&
+      (t.dimensions === undefined || t.dimensions?.length === 1)
+        ? resolveTypeAlias(t.elements)
+        : undefined;
+    if (typeof element === 'object' && element.kind === 'tuple')
+      arities.add(element.elements.length);
   }
   if (arities.size > 1) return 'error';
   const cells = views.map((v) =>
@@ -1990,6 +2001,46 @@ function liftedTupleCell(
       return cell === undefined ? v : cellView(cell);
     }),
   });
+}
+
+/**
+ * The type of the lifted tuple map over `views` when a list of points of
+ * rank 2 or more has points of another arity than the lifted tuple: each
+ * cell is a list again and maps once more, and the call over the list of
+ * rank 1 is the error (`liftedTupleArityMismatch`, `collection-utils.ts`).
+ * With a list of rank `r` of such points, the value is a list of rank
+ * `r - 1` of errors: `Power((1, 2), [[(3, 4, 5)]])` is `[Error]`, typed
+ * `list<error>`. `undefined` in every other case.
+ */
+function deepLiftedArityMismatch(
+  views: ReadonlyArray<BroadcastOperandView>,
+  broadcasting: ReadonlyArray<BroadcastOperandView>,
+  mappable: (i: number) => boolean
+): Type | undefined {
+  let arity: number | undefined;
+  for (let i = 0; i < views.length; i++) {
+    const v = views[i];
+    if (!mappable(i) || !v.tuple || broadcasting.includes(v)) continue;
+    const t = resolveTypeAlias(v.type);
+    if (typeof t !== 'object' || t.kind !== 'tuple') continue;
+    if (arity !== undefined && arity !== t.elements.length) return undefined;
+    arity = t.elements.length;
+  }
+  if (arity === undefined) return undefined;
+  let rank: number | undefined;
+  for (let i = 0; i < views.length; i++) {
+    const v = views[i];
+    if (!mappable(i) || !broadcasting.includes(v)) continue;
+    const leaf = pointLeafArity(v.type, 0);
+    if (leaf === null || leaf.arity === undefined || leaf.rank < 2) continue;
+    if (leaf.arity === arity) continue;
+    if (rank !== undefined && rank !== leaf.rank) return undefined;
+    rank = leaf.rank;
+  }
+  if (rank === undefined) return undefined;
+  let t: Type = 'error';
+  for (let k = 1; k < rank; k++) t = { kind: 'list', elements: t };
+  return t;
 }
 
 /** A view of one cell of a list, of type `type`: a scalar, or a point. */
@@ -2890,6 +2941,8 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // `[(1, 8), (1, 16)]`. The result has the shape of the lists, and its
     // cell is the tuple that arm 0 gives for one cell (`liftedTupleCell`).
     if (input.broadcastsOverTuples) {
+      const deep = deepLiftedArityMismatch(views, broadcasting, mappable);
+      if (deep !== undefined) return deep;
       const cell = liftedTupleCell(input, views, broadcasting, mappable);
       if (cell !== undefined) {
         if (cell === 'error' || cell === 'never') return cell;

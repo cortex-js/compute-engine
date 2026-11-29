@@ -726,7 +726,6 @@ function signatureTypes(
   // Where the interpreter maps a call over a list argument: the signature
   // of the binding, or of the literal for a name declared `function`.
   const mapsAt = listMapsAt(signature ?? literal.type.type, literal);
-  const pointsAt = pointsMapAt(signature ?? literal.type.type);
   // A colour result is on the colour lane, of the space of the body; a
   // colour parameter holds the colour of its argument (`held()`).
   // Another result that is not a scalar (a named tuple type, a list of
@@ -771,7 +770,6 @@ function signatureTypes(
     shaped,
     grid,
     mapsAt,
-    pointsAt,
   };
 }
 
@@ -792,15 +790,6 @@ function listMapsAt(
   if (declared !== undefined) return (i) => declared.at(i).declared === true;
   const pointwise = pointwiseUntypedParameters(literal, sig);
   return (i) => pointwise[i] === true;
-}
-
-/** Whether the interpreter maps a call of a user function over a list of
- *  points at the parameter `i`, one point per call, at a parameter that is
- *  not declared `broadcastable<T>`: never (P2 of the parameter-binding
- *  model; a parameter declared `broadcastable<tuple<…>>` maps through
- *  `listMapsAt()`). */
-function pointsMapAt(_sig: Type): (i: number) => boolean {
-  return () => false;
 }
 
 /** A user function: the IR function, its parameter types and its result
@@ -2002,34 +1991,30 @@ export function functionLowering(
         ];
         ops = [e];
       }
-      // A parameter declared as a point maps a list of points
-      // (`pointsMapAt()`): its arguments are lowered first to tell.
-      const pointsAt = sig.params.some((_, i) => sig.pointsAt(i));
       if (
         early === undefined &&
-        (pointsAt ||
-          sig.params.some(
-            (p) =>
-              ('open' in p && p.open) ||
-              ('whole' in p && p.whole) ||
-              // A parameter that can hold a record (`held()`).
-              ('record' in p && p.record !== undefined) ||
-              // A parameter of an array type, which takes the IR type of
-              // its argument, an array of its cells (`held()`).
-              ('array' in p && p.array !== undefined) ||
-              // A parameter that takes the shape of its argument, one
-              // function per shape (`laneKey()`; CE-1652, step 4b).
-              ('point' in p && p.point !== undefined) ||
-              // A parameter of type `string`, one function per known
-              // value (`held()`; CE-1652, step 4c), where the lowering
-              // keeps the constants.
-              (cx.keepsStrings &&
-                p.lane === 'string' &&
-                p.shape.length === 0) ||
-              (!functions.has(binding.key) &&
-                !cx.runtimeLengths &&
-                p.shape[0] === 'run-time')
-          ))
+        sig.params.some(
+          (p) =>
+            ('open' in p && p.open) ||
+            ('whole' in p && p.whole) ||
+            // A parameter that can hold a record (`held()`).
+            ('record' in p && p.record !== undefined) ||
+            // A parameter of an array type, which takes the IR type of
+            // its argument, an array of its cells (`held()`).
+            ('array' in p && p.array !== undefined) ||
+            // A parameter that takes the shape of its argument, one
+            // function per shape (`laneKey()`; CE-1652, step 4b).
+            ('point' in p && p.point !== undefined) ||
+            // A parameter of type `string`, one function per known
+            // value (`held()`; CE-1652, step 4c), where the lowering
+            // keeps the constants.
+            (cx.keepsStrings &&
+              p.lane === 'string' &&
+              p.shape.length === 0) ||
+            (!functions.has(binding.key) &&
+              !cx.runtimeLengths &&
+              p.shape[0] === 'run-time')
+        )
       )
         early = e.ops.map((op, i) => {
           // `Nothing` at a parameter of no stated type or of type `any`: a
@@ -2058,48 +2043,7 @@ export function functionLowering(
             ? records.copying(op, lowered)
             : lowered();
         });
-      // A list of points there: the call maps, one point per call, each
-      // other argument as at any mapped call (`mapOver()`).
       const lowered = early;
-      if (
-        given === undefined &&
-        pointsAt &&
-        lowered !== undefined &&
-        lowered.some((v, i) => sig.pointsAt(i) && cx.tuples.get(v) === 1)
-      ) {
-        // An argument whose static type settles no shape (`unknown`) where
-        // the call maps: the interpreter pairs it with the points when it
-        // is a list and binds it whole otherwise (R3).
-        e.ops.forEach((op, i) => {
-          if (
-            (sig.pointsAt(i) || sig.mapsAt(i, false)) &&
-            hasUnsettledShape(op.type.type)
-          )
-            decline(
-              op,
-              `an argument of ${e.operator} of type ${engineTypeToString(op.type.type)} beside a list of points (the interpreter pairs it with the points when it is a list)`,
-              UNSETTLED_SHAPE
-            );
-        });
-        return mapOver(
-          e,
-          binding,
-          [...(functions.get(binding.key)?.values() ?? [])].some((f) =>
-            lowering.has(f)
-          ),
-          lowered,
-          (i) => {
-            const v = lowered[i];
-            const t = type(v);
-            if (sig.pointsAt(i) && cx.tuples.get(v) === 1) return 'points';
-            return t.shape.length > 0 &&
-              !cx.tuples.has(v) &&
-              sig.mapsAt(i, false)
-              ? 'list'
-              : undefined;
-          }
-        );
-      }
       // A list of elements of two lanes (a record, `lower.ts`) at a
       // parameter that the interpreter maps over a list: the interpreter
       // maps the function over the elements, the parameter would hold the

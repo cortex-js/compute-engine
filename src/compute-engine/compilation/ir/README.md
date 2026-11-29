@@ -3555,24 +3555,16 @@ the parameter. A call maps over a list argument, binds it whole or declines as
 the interpreter decides for that parameter (`listMapsAt()`, read from the
 signature of the binding, or of the literal for a name declared with the bare
 type `function`, whose annotated parameters then have the type of their
-annotation): with a parameter declared `broadcastable<T>`
-(`broadcastableParamSlots()`), the interpreter maps a list at that parameter and
-at a scalar one, and the parameter takes a `T` (`broadcastable<real>` of a flat
-list is mapped, `broadcastable<tuple<real, real>>` of a list of points
-declines); it maps a list at every parameter when all are scalar
-(`paramsAreScalar()`); beside a parameter declared as a point
-(`pointListParamSlots()`), a list of points at that parameter (not at an indexed
-one, `p ↦ p[1] + p[2]`) and any list at a parameter of a scalar type or of no
-stated type (user decision 2026-10-24); beside a parameter that binds whole, a
-list at a parameter of no stated type (`unknownBesideWholeParameters()`,
-CE-1697); every other list binds whole. The profile maps a flat list at a scalar
-parameter, and a list of points at a parameter declared as a point that the
-interpreter maps (`pointsMapAt()`, CE-1477), one point per call, the other
-arguments bound whole in each cell (`mapOver()`):
-`k := (p: tuple<number, number>, x) ↦ 42` of `k((1, 2), [3, 4])` is `[42, 42]`,
-and `g(B)` of a list of points `B` with
-`g := (p: tuple<real, real>) ↦ p[1] + p[2]`, declared `function` or not, is
-`[3, 7]` at `B = [(1, 2), (3, 4)]`. A list that the interpreter maps where the
+annotation): the interpreter maps a list only at a parameter declared
+`broadcastable<T>` (`broadcastableParamSlots()`), and the parameter takes a `T`
+(`broadcastable<real>` of a flat list is mapped,
+`broadcastable<tuple<real, real>>` of a list of points declines); every other
+parameter binds its argument whole (P1 and P2 of
+`docs/plans/2026-11-28-parameter-binding-model.md`). In a signature with no
+parameter declared `broadcastable<T>`, a flat list at a parameter of no stated
+type whose every use in the body is pointwise (`pointwiseUntypedParameters()`)
+is lowered as a map, which gives the value of the whole binding. The map binds
+the other arguments whole in each cell (`mapOver()`). A list that the interpreter maps where the
 parameter is a list or took a point or a list of points at the first call
 declines, as does a list of points or a nested list that the interpreter maps to
 the leaves (`g(B)` with `g := x ↦ 2x`), and a list of points at a parameter
@@ -3643,11 +3635,11 @@ binding, and stays as a defense. `Apply(Function(body, p1, …), a1, …)` with 
 parameter per argument, each a name or a typed name (`Typed(H, 'list<real>')`),
 is the body with each parameter bound to its argument, the arguments lowered
 once, in order, before the body (as a `Block` of locals); a parameter shadows an
-input or a local of its name, and an argument reads the names outside. A literal
-whose signature is scalar (`literalParamsMap()`, the test of the interpreter's
-`applyLiteralMaps()`: every parameter scalar, or a tuple) maps over its flat
-list arguments of numbers, as the interpreter's `applyLiteralMapped()` in
-`library/core.ts`: one cell per index, the lists zipped, each scalar argument
+input or a local of its name, and an argument reads the names outside. At a
+parameter of no stated type whose every use in the body is pointwise
+(`pointwiseUntypedParameters()`), a literal lowers its flat list arguments of
+numbers as a map, which gives the value of the interpreter's whole binding:
+one cell per index, the lists zipped, each scalar argument
 bound whole in every cell, the arguments evaluated once, in order, before the
 cells, and the body once per cell, in order. So one parameter is
 `Map(literal, list)`
@@ -3665,10 +3657,8 @@ where the code builds the argument first: the frame has several draw sites and
 carries the `seeded-draw-order` warning (as for one parameter before). Another
 list or tuple argument of such a literal declines: a nested list (the
 interpreter maps to the leaves), a tuple and a list of points (atomic), a list
-of booleans or of complex numbers. A literal whose signature is not scalar binds
-a list or a tuple argument at a parameter of no stated type where the
-interpreter does not map (`literalMappedParameters()`) whole, with the shape of
-the argument, as the interpreter does (CE-1909); at an `unknown` parameter
+of booleans or of complex numbers. A literal binds a list or a tuple argument
+at another parameter of no stated type whole, with the shape of the argument, as the interpreter does (CE-1909); at an `unknown` parameter
 beside one that binds whole, a list argument still declines:
 `Apply((a, b) ↦ Length(a) + b, P, t)` is `4` at `P = [-1, 2, 5]`, `t = 1`, and
 `Apply(v ↦ PointList(v.x + 1, 2 v.y), PointList(p, q))` is a list of points. A
@@ -3780,10 +3770,8 @@ list as above; of a name `f(x)` (`x |> Sin`, a user function); of a call that
 takes the topic as an implicit argument (`L |> Take(2)`, `L |> Map(g)`) the
 completed call of `pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the
 inner pipe as the topic. Any other stage declines (a composition, a call with a
-free slot `_`). A list argument of a call of a function whose parameters are all
-scalars (`paramsAreScalar()`, the interpreter's test: an untyped parameter is a
-scalar, a variadic signature is not) is mapped as the interpreter maps it
-(`mapOver()`): the arguments are lowered once, in order, then a build over the
+free slot `_`). A list argument of a call of a function at a parameter where
+the call is lowered as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the arguments are lowered once, in order, then a build over the
 length of the lists (on GLSL the list of its elements, as `Map`) calls the
 function with the element of each list at the index and with each scalar
 argument, so a draw in an argument runs once and a draw in the body once per
@@ -3798,19 +3786,10 @@ interval modes, lengths that are not proved equal (`h(D, G)`, `h(V, D)` of
 "Lists"), a `RangeError` where they differ; elsewhere they decline. So do a
 nested list (the interpreter maps to the leaves), a list of points at a scalar
 parameter, a function whose result is not a scalar or a point (a list of lists),
-and a list argument of a recursive call. A list of points at a parameter
-declared as a point (a tuple type, not one that only the index reads of the body
-inferred, `isIndexReadTuple()`), in a signature that is not all scalar and has
-no parameter `broadcastable<T>` (`pointsMapAt()`, the test of the interpreter's
-`pointListParamSlots()`), is mapped the same way, one point per call (CE-1477):
-the arguments of each call of such a function are lowered before the function, a
-list of points at such a parameter is zipped with the other lists of points
-there and with the flat lists at scalar parameters (of one length, as above),
-and a point or a scalar elsewhere is bound whole. An argument of such a call
-whose static type at the call settles no shape (`unknown`), at a slot where the
-call maps, declines with `unsettled-shape`, and so does one beside a flat list
-that a call maps over: the interpreter pairs it with the points or zips it with
-the list when it is a list and binds it whole otherwise. An occurrence that the
+and a list argument of a recursive call. An argument of such a call
+whose static type at the call settles no shape (`unknown`), beside a flat list
+that the call maps over, declines with `unsettled-shape`: the interpreter zips
+it with the list when it is a list and binds it whole otherwise. An occurrence that the
 engine narrows at the call (`t` at a `real` slot) is read by its narrowed type:
 a list passed to an untyped parameter of a function literal is a value outside
 the type that the body implies, and the result is unspecified

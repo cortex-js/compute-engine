@@ -760,3 +760,80 @@ describe('tuple broadcast — every entry route', () => {
     expect(v.toString()).toBe('(2, 3)');
   });
 });
+
+describe('tuple broadcast — a lifted tuple beside a nested list of points', () => {
+  // Only a list whose own elements are points of another arity makes the
+  // call fail; deeper, each cell is a list and maps once more, so the value
+  // is a list of errors, typed `list<error>`, not `error`. (The type of the
+  // value itself is `list<unknown>`: the element type of a `List` skips its
+  // `Error` elements.)
+  test('Power((1, 2), [[(3, 4, 5)]]) is a list of errors', () => {
+    const e = ce.box([
+      'Power',
+      ['Tuple', 1, 2],
+      ['List', ['List', ['Tuple', 3, 4, 5]]],
+    ]);
+    expect(e.type.toString()).toBe('list<error>');
+    const v = e.evaluate();
+    expect(v.toString()).toBe('[Error("incompatible-dimensions", "2 vs 3")]');
+  });
+
+  test('a list of rank 1 of such points is still the error', () => {
+    const e = ce.box(['Power', ['Tuple', 1, 2], ['List', ['Tuple', 3, 4, 5]]]);
+    expect(e.type.toString()).toBe('error');
+    expect(e.evaluate().operator).toBe('Error');
+  });
+});
+
+describe('tuple broadcast — a function literal applied directly', () => {
+  // Section 2b of the parameter-binding model: a tuple at a parameter
+  // declared `broadcastable<T>`, with a `T` that cannot hold a tuple, maps
+  // over its components on every route. The direct and the `Apply` routes
+  // give what the named route gives.
+  const lit = [
+    'Function',
+    ['Multiply', 2, 'u'],
+    ['Typed', 'u', "'broadcastable<real>'"],
+  ];
+  const cases: [string, any, string, string][] = [
+    ['a tuple', ['Tuple', 1, 2], 'tuple<real, real>', '(2, 4)'],
+    [
+      'a list of tuples',
+      ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+      'list<tuple<real, real>^2>',
+      '[(2, 4),(6, 8)]',
+    ],
+  ];
+  for (const [label, arg, type, value] of cases)
+    for (const route of ['direct', 'Apply'] as const)
+      test(`${route}: ${label}`, () => {
+        const engine = new ComputeEngine();
+        const e = engine.box(
+          (route === 'direct' ? [lit, arg] : ['Apply', lit, arg]) as any
+        );
+        expect(e.type.toString()).toBe(type);
+        expect(e.evaluate().toString()).toBe(value);
+        expect(isSubtype(e.evaluate().type.type, e.type.type)).toBe(true);
+        // The named route.
+        engine.assign('g', engine.box(lit as any));
+        const named = engine.box(['g', arg] as any);
+        expect(named.type.toString()).toBe(type);
+        expect(named.evaluate().toString()).toBe(value);
+      });
+
+  test('Apply of a named function to a tuple', () => {
+    const engine = new ComputeEngine();
+    engine.assign('g', engine.box(lit as any));
+    const e = engine.box(['Apply', 'g', ['Tuple', 1, 2]]);
+    expect(e.evaluate().toString()).toBe('(2, 4)');
+    expect(isSubtype(e.evaluate().type.type, e.type.type)).toBe(true);
+  });
+
+  test('the asynchronous route', async () => {
+    const engine = new ComputeEngine();
+    const v = await engine
+      .box(['Apply', lit, ['Tuple', 1, 2]] as any)
+      .evaluateAsync();
+    expect(v.toString()).toBe('(2, 4)');
+  });
+});

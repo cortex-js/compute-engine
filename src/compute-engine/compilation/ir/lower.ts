@@ -84,7 +84,7 @@ import {
   isShadowedSymbol,
   shadowsLibraryName,
 } from '../../library-shadowing.js';
-import { literalParamsMap, pipeStageAsCall } from '../../library/core.js';
+import { pipeStageAsCall } from '../../library/core.js';
 import { fixedListIntegrals } from '../../library/calculus.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import {
@@ -3920,25 +3920,23 @@ function lowerOnce(
             );
           return { ...ir, tuple: tupleAxis(t), t };
         });
-        // A list argument of a literal whose signature is scalar is mapped
-        // over, the interpreter's route (`applyLiteralMaps()`) for flat lists
-        // of numbers: `Map(f, list)` of one parameter, and of several the
-        // lists zipped and each scalar bound whole in every cell. A
-        // parameter declared a list or a tuple binds its argument whole, as
-        // the interpreter does: the argument must have that type. At a
-        // parameter where the interpreter maps (`mapsAt`), another list or
-        // tuple argument declines (a nested list maps to its leaves, a tuple
-        // is atomic); at another parameter of no stated type, the argument
-        // binds whole (below).
-        // The parameters at which a list argument is lowered as a map: a
-        // parameter of no stated type or declared `broadcastable<T>` whose
-        // every use is pointwise (`pointwiseUntypedParameters()`), where
-        // the map gives the interpreter's value. At another parameter the
-        // list binds whole, and a list there declines when the interpreter
-        // maps it (`literalMappedParameters()`).
+        // A list argument of a literal is lowered as a map only at a
+        // parameter of no stated type whose every use in the body is
+        // pointwise (`pointwiseUntypedParameters()`): the interpreter binds
+        // the list whole there (P1 of the parameter-binding model), and the
+        // map gives the same value. Of one parameter this is `Map(f, list)`;
+        // of several, the lists are zipped and each scalar is bound whole in
+        // every cell. At such a parameter (`mapsAt`), a nested list or a
+        // tuple argument declines. Every other parameter binds its argument
+        // whole, as the interpreter does: a parameter declared a list or a
+        // tuple needs an argument of that type, and at another parameter of
+        // no stated type the argument binds whole (below). An `Apply` of a
+        // literal with a parameter declared `broadcastable<T>`, which the
+        // interpreter maps (`applyLiteralMaps()`), declines above: its
+        // `Typed` declaration is not a scalar, a list or a tuple of numbers.
         const pointwise = pointwiseUntypedParameters(f, sig);
         const mapsAt = (i: number): boolean => pointwise[i] === true;
-        const maps = literalParamsMap(sig) || pointwise.some((x) => x);
+        const maps = pointwise.some((x) => x);
         const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
         const values = args.map((a, i) => {
           const d = declared[i];

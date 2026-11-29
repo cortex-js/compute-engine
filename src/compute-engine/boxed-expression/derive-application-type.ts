@@ -85,9 +85,11 @@ import {
 } from './validate.js';
 import {
   functionLiteralParameterName,
+  functionLiteralParameters,
   isDestructuringParameter,
   isRestParameter,
 } from './function-literal.js';
+import { isIndexReadTuple } from './index-read-tuple.js';
 import { isFunction } from './type-guards.js';
 import { shadowsLibraryName } from '../library-shadowing.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
@@ -235,6 +237,18 @@ const CANONICAL_HEAD_OF_KIND_CARRIER_CALL: Readonly<
  * such a call is derived from the body (`inferredPointCallType`,
  * `call-result-type.ts`).
  */
+/** Whether parameter `i` of the function literal that `def` holds has no
+ * annotation. `false` when `def` holds no literal. */
+function isUnannotatedParameter(
+  def: BoxedOperatorDefinition,
+  i: number
+): boolean {
+  const literal = (def as { _lambdaLiteral?: Expression })._lambdaLiteral;
+  if (literal === undefined) return false;
+  const params = functionLiteralParameters(literal);
+  return i < params.length && params[i].type === undefined;
+}
+
 function signatureRefusesOperandType(
   engine: ComputeEngine,
   def: BoxedOperatorDefinition,
@@ -277,8 +291,17 @@ function signatureRefusesOperandType(
     // `docs/plans/2026-11-28-parameter-binding-model.md`): a list of points
     // at a point parameter, and a tuple or a collection at a scalar one, are
     // refused (`operandTypeRefusedAt`), as on the boxed route.
+    //
+    // A parameter with no annotation binds its argument whole (P1), also in
+    // a literal that annotates another parameter: the type that its uses
+    // in the body give it (the index-read tuple of `p` in
+    // `(n: number, p) ↦ p[1] + n`) is not a contract.
     if (def.isUserFunctionDefinition && !def.inferredSignature)
-      return operandTypeRefusedAt(t, param);
+      return (
+        !isIndexReadTuple(param) &&
+        !isUnannotatedParameter(def, i) &&
+        operandTypeRefusedAt(t, param)
+      );
     // A tuple at a scalar parameter of an operator is judged where the
     // operator is applied.
     if (isTupleShapedType(t)) return false;

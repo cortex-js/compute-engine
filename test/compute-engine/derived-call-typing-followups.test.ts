@@ -27,6 +27,7 @@ import { describeType } from '../../src/compute-engine/boxed-expression/operand-
 import { parseType } from '../../src/common/type/parse';
 import { typeToString } from '../../src/common/type/serialize';
 import { isSubtype } from '../../src/common/type/subtype';
+import { executeEpsil } from '../../src/epsil';
 
 function derived(ce: ComputeEngine, op: string, types: string[]): string {
   const t = deriveApplicationType(
@@ -449,5 +450,37 @@ describe('AN APPLIED LITERAL WITH AN ARGUMENT OUTSIDE ITS PARAMETER', () => {
       'Error(ErrorCode("incompatible-type", "tuple<number, number>", "list<tuple<integer, integer>^2>"), [(1, 2),(3, 4)])'
     );
     expect(valueFits(e)).toBe(true);
+  });
+});
+
+describe('AN UNANNOTATED PARAMETER BESIDE AN ANNOTATED ONE', () => {
+  // `f(n: number, p) = p[1] + n`: `p` has no annotation, so it binds a
+  // list whole (P1 of the parameter-binding model), and the tuple type
+  // that the index read in the body gives it does not refuse a list.
+  const src = 'function f(n: number, p) { p[1] + n }';
+
+  test('the Epsil program', () => {
+    const result: any = executeEpsil(
+      new ComputeEngine(),
+      `${src}\nf(1, [5, 7])`
+    );
+    expect(String(result.value ?? result.result)).toBe('6');
+  });
+
+  test('the call, the derived route and a map over the call', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, src);
+    const call = ce.box(['f', 1, ['List', 5, 7]]);
+    expect(call.type.toString()).toBe('number');
+    expect(call.evaluate().toString()).toBe('6');
+    expect(derived(ce, 'f', ['integer', 'list<integer>'])).toBe('number');
+    const map = ce.box([
+      'Map',
+      ['Function', ['f', 1, 'q'], 'q'],
+      ['List', ['List', 5, 7]],
+    ]);
+    expect(map.type.toString()).toBe('vector<1>');
+    expect(map.evaluate().toString()).toBe('[6]');
+    expect(valueFits(map)).toBe(true);
   });
 });

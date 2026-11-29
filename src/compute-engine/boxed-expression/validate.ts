@@ -1020,8 +1020,8 @@ export function isOptimumFunctionOperand(op: Expression): boolean {
  * The domain of the form is a set, and the collection form `ArgMax(xs, key)`
  * reads a list there: either way the operand is a collection, never a
  * scalar. Left `unknown`, the parameter made the function literal map over a
- * list argument element by element (an `unknown` parameter is scalar for
- * that rule, `literalParamsMap()` in `library/core.ts`), so
+ * list argument element by element (an `unknown` parameter was scalar for
+ * that rule), so
  * `Apply(xs ↦ 1 + ArgMax(f, xs), [1, 4])` gave one error per element where
  * `1 + ArgMax(f, [1, 4])` gives one error.
  *

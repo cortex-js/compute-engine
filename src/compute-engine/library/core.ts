@@ -56,13 +56,11 @@ import {
   appliedLiteralResultType,
   curriedSignature,
   inferredArgumentMaps,
-  componentwiseTupleCallType,
 } from '../boxed-expression/call-result-type.js';
 import {
   deriveApplicationOf,
   describe,
   describeBoundSymbol,
-  describedFunctionLiteral,
   describeType,
   namesBoundAt,
   resolvesToSystemBinding,
@@ -180,7 +178,6 @@ import {
   isGroupedTypeText,
   resolveTypeAlias,
   stripNumericRanges,
-  broadcastResultType,
   nestedBroadcastResultType,
   descendIntoConstructor,
   isBareCutOnDescent,
@@ -194,7 +191,10 @@ import {
   COLLECTION_SHAPE_TYPE,
   INDEXED_COLLECTION_SHAPE_TYPE,
 } from '../../common/type/primitive.js';
-import { signatureParamsAreScalar } from '../boxed-expression/callback-broadcast-admission.js';
+import {
+  cannotHoldATuple,
+  signatureParamsAreScalar,
+} from '../boxed-expression/callback-broadcast-admission.js';
 import {
   parseType,
   parseTypeParameterClause,
@@ -373,6 +373,7 @@ import {
   isTupleShapedType,
   broadcastLengthMismatch,
   isBroadcastableCollection,
+  isTupleBroadcastParticipant,
   lazyBroadcastMapIfNeeded,
   zipBroadcast,
   isWalkableFiniteCollection,
@@ -381,17 +382,11 @@ import {
   typeCouldBeCollection,
   withApproximatedInferredParams,
 } from '../collection-utils.js';
-import {
-  abstractCollectionCell,
-  descriptorMayBeOpenCollection,
-  openTriggerBroadcastType,
-  topTypeOfTriggers,
-} from '../boxed-expression/broadcast-lift-type.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import {
   annotateBroadcastErrors,
+  declaredScalarTupleType,
   operatorWholeCall,
-  isDeclaredScalarType,
   isUnresolvedMappableOperand,
   refusedLiteralArgumentError,
 } from '../boxed-expression/boxed-function.js';
@@ -1332,37 +1327,6 @@ export function pipeStageAsCall(
 }
 
 /**
- * Does every parameter of the function-literal signature `sig` map over a
- * collection argument? No: a parameter receives its argument whole, and only
- * a parameter declared `broadcastable<T>` maps (P1 and P2 of
- * `docs/plans/2026-11-28-parameter-binding-model.md`).
- */
-export function literalParamsMap(_sig: Type): boolean {
-  return false;
-}
-
-/**
- * Does `Apply(fn, …args)` map element by element over its collection
- * arguments, as a call of a named user function with the same body does?
- * True when `fn` is a function literal whose parameters are all scalar by
- * its signature (`signatureParamsAreScalar`) and at least one argument is an indexed
- * collection that is not a tuple (a point stays atomic) nor a string. A
- * known-infinite source (`Range(1, +∞)`, `Cycle`), a large one, or one of
- * unknown length maps lazily (`applyLiteralMapped`), as on the named route:
- * `Apply(x ↦ (x, x), Range(1, +∞))` is the infinite list `[(1, 1), (2, 2),
- * …]`, the value the type handler (`applyLiteralMapType`) describes. An
- * infinite source used to be bound whole, which gave the tuple
- * `(Range(1, +∞), Range(1, +∞))` under a `list<tuple<…>>` type.
- *
- * User decision 2026-09-26 (Tycho item 327): a function literal applied to a
- * list maps like a named user function, on every route. It used to bind each
- * argument whole, so `Apply(i ↦ Sum(Cos(n), Limits(n, 1, i)), [1, 2, 3])`
- * was an `incompatible-type` error while `X([1, 2, 3])` with
- * `X := i ↦ …` mapped, and the compiled code of the literal mapped as well.
- * A literal whose parameter is a collection by its signature
- * (`x ↦ Length(x)` infers `x: collection`) still binds the argument whole.
- */
-/**
  * The number of leading arguments of a call of a function of signature
  * `sig` that a map can go over: the fixed parameters when the signature has
  * a variadic tail, and all the arguments otherwise. A variadic tail (the
@@ -1378,16 +1342,27 @@ export function mappedArgumentCount(sig: Type): number {
   return (sig.args?.length ?? 0) + (sig.optArgs?.length ?? 0);
 }
 
+/**
+ * Does `Apply(fn, …args)` map element by element over its arguments, as a
+ * call of a named user function with the same body does? True when `fn` is
+ * a function literal with a parameter declared `broadcastable<T>` (P3 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`,
+ * `literalMappedParameters`) that receives an indexed collection that is
+ * not a `T` (`literalArgumentMaps`), a tuple when `T` cannot hold one
+ * (`literalTupleMaps`), or a collection with no value yet. Every other
+ * parameter binds its argument whole (P1 and P2). A known-infinite source
+ * (`Range(1, +∞)`, `Cycle`), a large one, or one of unknown length maps
+ * lazily (`applyLiteralMapped`), as on the named route.
+ */
 function applyLiteralMaps(
   fn: Expression,
   args: ReadonlyArray<Expression>
 ): boolean {
   if (!isFunction(fn, 'Function')) return false;
-  // A generic literal (`(x: T) -> T where T`) binds its argument whole, as
-  // on the named route: its type parameter is solved against the whole
-  // argument (`literalParamsMap`). A literal with a parameter typed
-  // `unknown` beside one that binds whole maps at the first only
-  // (`literalMappedParameters`).
+  // Only a parameter declared `broadcastable<T>` maps
+  // (`literalMappedParameters`). A generic literal (`(x: T) -> T where T`)
+  // binds its argument whole, as on the named route: its type parameter is
+  // solved against the whole argument.
   const maps = literalMappedParameters(fn.type.type);
   if (maps === undefined) return false;
   // A collection argument with no value yet (a symbol declared
@@ -1403,6 +1378,7 @@ function applyLiteralMaps(
       (a, i) =>
         maps(i) &&
         (literalArgumentMaps(fn.type.type, a, i) ||
+          literalTupleMaps(fn.type.type, a, i) ||
           isUnresolvedMappableOperand(a))
     );
 }
@@ -1447,80 +1423,22 @@ function literalArgumentMaps(sig: Type, x: Expression, i: number): boolean {
   return isBroadcastableCollection(x) && !x.type.matches(t);
 }
 
-/**
- * The type of one cell of a mapped application of a one-parameter function
- * literal `fn` over one collection argument: the literal's body typed with
- * the parameter bound to the collection's leaf element type (a broadcast of
- * a scalar-parameter function binds its parameter to the leaves), through
- * `pipeStageBodyType`. `undefined` when there is no handler context, more
- * than one argument, a leaf that is not a single element type (a ragged
- * union), or a body the derivation cannot type.
- */
-function literalCellType(
-  fn: OperandDescriptor,
-  collections: ReadonlyArray<OperandDescriptor>,
-  args: ReadonlyArray<OperandDescriptor>,
-  context: TypeHandlerContext | undefined
-): Type | undefined {
-  if (context === undefined || args.length !== 1 || collections.length !== 1)
-    return undefined;
-  const st = fn.structureOf?.();
-  if (st?.kind !== 'function-literal') return undefined;
-  const param = pipeStageParameter(st);
-  if (param === undefined) return undefined;
-  let leaf: Type | undefined = collections[0].type;
-  for (let k = 0; k < 8; k++) {
-    const r = resolveTypeAlias(leaf);
-    if (typeof r === 'object' && r.kind === 'tuple') break;
-    if (isSubtype(r, 'string')) break;
-    if (!isSubtype(r, INDEXED_COLLECTION_SHAPE_TYPE)) break;
-    leaf = collectionElementType(r);
-    if (leaf === undefined) return undefined;
-  }
-  const r = resolveTypeAlias(leaf);
-  if (typeof r === 'object' && r.kind === 'union') return undefined;
-  // A parameter with a declared type is bound to that type, as the named
-  // routes type each cell with the signature of the function: with
-  // `(u: integer) ↦ u + 1` over a list of reals, each cell is `integer` (or
-  // the error that a non-integer element gives).
-  return pipeStageBodyType(
-    context,
-    st.body,
-    param.name,
-    param.annotated ?? leaf
+/** Whether the argument `x` at position `i` of a literal of signature
+ * `sig` is a tuple mapped component by component: a tuple at a parameter
+ * declared `broadcastable<T>` with a `T` that cannot hold a tuple
+ * (`cannotHoldATuple`), as on the named route (`slotMapsTuples` in
+ * `boxed-function.ts`). Beside a mapped list, the tuple is repeated whole
+ * in each cell instead (`applyLiteralMapped`). */
+function literalTupleMaps(sig: Type, x: Expression, i: number): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  const p = params[i]?.type;
+  const t = p === undefined ? undefined : literalBroadcastElements(p);
+  return (
+    t !== undefined && cannotHoldATuple(t) && isTupleBroadcastParticipant(x)
   );
 }
 
-/**
- * The static type of `Apply(fn, …args)` when the callee `fn` is a
- * `Derivative` application, such as `Derivative(x ↦ x^2)` or
- * `Derivative(Sin)`, whose signature has scalar parameters
- * (`literalParamsMap`), and an argument can hold a list or a tuple.
- *
- * The callee is evaluated before it is applied, and its value is the
- * derivative as a whole function: a function literal with the parameters of
- * the derived function, which maps over a list argument
- * (`applyLiteralMaps`), or an operator, which maps over it too. So
- * `Apply(Derivative(x ↦ x^2), [1, 2])` is `[2, 4]`, and the call is typed as
- * a list of the result of the signature of `fn` (`list<number>`), with the
- * depth of the list argument. An argument that can hold a scalar or a list
- * (`number | list<list<number>>`) gives the union of the types for each of
- * its members. Before, the call was typed as the scalar result (`number`)
- * for a list value.
- *
- * A tuple argument is bound whole, and the body of the derivative decides
- * the shape of the value (`Apply(Derivative(x ↦ x^2), (1, 2))` is
- * `(2, 4)`). The body is not known here, so the call is typed `any`. So is a
- * call with more than one argument that can hold a scalar or a list.
- *
- * Other application callees are not typed by this rule, because their
- * application does not always map the whole function over a list: a
- * `Composition` applies its steps one after another, and
- * `Apply(Composition(Length, (x: real) ↦ [x, x]), [1, 2])` is the scalar
- * `2`. The answer is `undefined` for them, and when no argument can hold a
- * list or a tuple: the call is then typed by `functionResult` of the
- * signature.
- */
 /**
  * Whether the value of a `Derivative` callee of signature `sig` maps over
  * a list argument: every parameter has no declaration or a scalar type. The
@@ -1611,6 +1529,36 @@ function compositionRefusesArgument(
   });
 }
 
+/**
+ * The static type of `Apply(fn, …args)` when the callee `fn` is a
+ * `Derivative` application, such as `Derivative(x ↦ x^2)` or
+ * `Derivative(Sin)`, whose parameters have no declaration or a scalar type
+ * (`derivativeMapsOver`), and an argument can hold a list or a tuple.
+ *
+ * The callee is evaluated before it is applied, and its value is the
+ * derivative as a whole function: a function literal with the parameters of
+ * the derived function, whose body receives a list argument whole and whose
+ * operators compute element by element, or an operator, which maps over it.
+ * So `Apply(Derivative(x ↦ x^2), [1, 2])` is `[2, 4]`, and the call is
+ * typed as a list of the result of the signature of `fn` (`list<number>`), with the
+ * depth of the list argument. An argument that can hold a scalar or a list
+ * (`number | list<list<number>>`) gives the union of the types for each of
+ * its members. Before, the call was typed as the scalar result (`number`)
+ * for a list value.
+ *
+ * A tuple argument is bound whole, and the body of the derivative decides
+ * the shape of the value (`Apply(Derivative(x ↦ x^2), (1, 2))` is
+ * `(2, 4)`). The body is not known here, so the call is typed `any`. So is a
+ * call with more than one argument that can hold a scalar or a list.
+ *
+ * Other application callees are not typed by this rule, because their
+ * application does not always map the whole function over a list: a
+ * `Composition` applies its steps one after another, and
+ * `Apply(Composition(Length, (x: real) ↦ [x, x]), [1, 2])` is the scalar
+ * `2`. The answer is `undefined` for them, and when no argument can hold a
+ * list or a tuple: the call is then typed by `functionResult` of the
+ * signature.
+ */
 function appliedCalleeMapType(
   fn: OperandDescriptor,
   args: ReadonlyArray<OperandDescriptor>
@@ -1656,27 +1604,6 @@ function appliedCalleeMapType(
     });
   if (collections.length === 0) return undefined;
   return mapped(collections);
-}
-
-/**
- * Whether the leaves of the collection type `t` are numbers: the element
- * type, read through nested indexed collections and through each member of
- * a union, is a subtype of `number`. False for a leaf that is a tuple, a
- * string, or a type that is not known. `depth` bounds the walk.
- */
-function hasNumberLeaves(t: Type, depth = 8): boolean {
-  const r = resolveTypeAlias(t);
-  if (typeof r === 'object' && r.kind === 'union')
-    return r.types.every((m) => hasNumberLeaves(m, depth));
-  if (typeof r === 'object' && r.kind === 'tuple') return false;
-  if (isSubtype(r, 'string')) return false;
-  if (isSubtype(r, INDEXED_COLLECTION_SHAPE_TYPE)) {
-    const element = collectionElementType(r);
-    return (
-      depth > 0 && element !== undefined && hasNumberLeaves(element, depth - 1)
-    );
-  }
-  return isSubtype(r, 'number');
 }
 
 /**
@@ -1740,196 +1667,30 @@ function curriedLiteralValue(
 }
 
 /**
- * The static type of `Apply(fn, …args)` when it maps (`applyLiteralMaps`),
- * read from operand descriptors; `undefined` otherwise. The gate is the
- * evaluate-time one: a function-literal callee whose parameters are scalar
- * by its signature, and an argument typed as an indexed collection that is
- * neither a tuple nor a string.
- *
- * `readBody` is false when `fn` is the value of a call of a curried user
- * function (`curriedLiteralValue`): the body of that literal reads the
- * parameters of the outer function (`n` in `x ↦ [x, n]`), and their types
- * are not known here, so the body is not typed. Each cell is then the
- * result of the signature of `fn`, which is typed with the arguments of
- * the outer call.
+ * The static type of `Apply(fn, …args)` when the callee `fn` is an
+ * application that evaluates to a function before the call, read from
+ * operand descriptors; `undefined` otherwise. A `Derivative` application
+ * (`Derivative(x ↦ x^2)`) is typed by `appliedCalleeMapType`. A call of a
+ * curried user function (`mk(1)` with `mk := n ↦ (x ↦ x + n)`) evaluates to
+ * the inner function literal, whose parameters bind their arguments whole
+ * (P1 and P2 of `docs/plans/2026-11-28-parameter-binding-model.md`): the
+ * call is `any` when a collection reaches a parameter of no declaration or
+ * of a wide type (`collectionAtWideParameter`), and keeps the type of its
+ * signature otherwise. A function literal callee maps only at a parameter
+ * declared `broadcastable<T>` (`broadcastLiteralApplicationType`).
  */
 function applyLiteralMapType(
   fn: OperandDescriptor,
   args: ReadonlyArray<OperandDescriptor>,
-  context?: TypeHandlerContext,
-  readBody = true
+  context?: TypeHandlerContext
 ): Type | undefined {
   const st = fn.structureOf?.();
-  const signature = fn.type;
-  // A callee that is a `Derivative` application (`Derivative(x ↦ x^2)`) is
-  // evaluated to a function before the call: `appliedCalleeMapType` types
-  // the call. A call of a curried user function (`mk(1)` with
-  // `mk := n ↦ (x ↦ x + n)`) evaluates to the inner function literal, and
-  // the call is typed as a call of that literal. Any other application
-  // keeps the type of its signature.
-  if (st?.kind === 'application') {
-    const derivative = appliedCalleeMapType(fn, args);
-    if (derivative !== undefined) return derivative;
-    const value = curriedLiteralValue(st, fn, context);
-    if (value === undefined) return undefined;
-    return (
-      applyLiteralMapType(value, args, context, false) ??
-      (collectionAtWideParameter(value.type, args) ? 'any' : undefined)
-    );
-  }
-  if (st?.kind !== 'function-literal') {
-    // Operator symbols keep their own policy; a type-only signature goes on
-    // to the all-scalar list-broadcast gate below.
-    if (
-      st !== undefined ||
-      typeof signature !== 'object' ||
-      signature.kind !== 'signature'
-    )
-      return undefined;
-  }
-  if (
-    st?.kind !== 'function-literal' &&
-    typeof signature === 'object' &&
-    signature.kind === 'signature' &&
-    ![
-      ...(signature.args ?? []),
-      ...(signature.optArgs ?? []),
-      ...(signature.variadicArg ? [signature.variadicArg] : []),
-    ].every((p) => isDeclaredScalarType(p.type))
-  )
-    return undefined;
-  // The signature of a curried literal (`readBody` false) is typed with the
-  // arguments of the outer call, so it describes the cell too.
-  if (!literalParamsMap(fn.type)) return undefined;
-  const mapsOver = (t: Type): boolean =>
-    isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) &&
-    !isSubtype(t, 'string') &&
-    !(typeof t === 'object' && t.kind === 'tuple');
-  // A tuple binds whole (in every cell, beside a collection), and the body
-  // decides the shape (`x·y` with a point `y` gives a point, `2x` with
-  // `x = ((1, 2), 3)` gives `((2, 4), 6)`), so a scalar result does not
-  // describe the cell: `any`, as on the named route (`lambdaBroadcastType`).
-  // A body that computes a numeric tuple component by component gives a
-  // tuple of numbers of the same length (`componentwiseTupleCallType`).
-  const perElement0 = functionResult(fn.type) ?? 'unknown';
-  if (
-    args.some((a) => isTupleShapedType(resolveTypeAlias(a.type))) &&
-    (perElement0 === 'unknown' || isSubtype(perElement0, 'number'))
-  )
-    return (
-      (readBody
-        ? componentwiseTupleCallType(
-            describedFunctionLiteral(fn),
-            args.map((a) => a.type)
-          )
-        : undefined) ?? 'any'
-    );
-  // A rest parameter takes its arguments whole (`mappedArgumentCount`).
-  args = args.slice(0, mappedArgumentCount(fn.type));
-  const collections = args.filter((a) => mapsOver(a.type));
-  // When the body is not read, the result of the signature describes a
-  // cell only when each cell binds a number. A list of tuples binds each
-  // tuple whole, and the body decides the shape of the cell
-  // (`x ↦ x·n` over `[(1, 2), (3, 4)]` gives `[(2, 4), (6, 8)]`), so the
-  // call is typed `any`. A call with no argument that is a collection by
-  // its type (`u: number | list<number>`) keeps the type of its signature.
-  if (!readBody) {
-    if (collections.length === 0) return undefined;
-    if (collections.some((a) => !hasNumberLeaves(a.type))) return 'any';
-  }
-  if (collections.length === 0) {
-    // A scalar-or-list argument (`u: number | list<number>`) maps when it
-    // holds a list and binds when it holds a scalar: the call is either
-    // shape, as on the named route (`loneUnionBroadcastResultType` in
-    // `boxed-function.ts`).
-    const union = args.find((a) => {
-      const t = resolveTypeAlias(a.type);
-      return (
-        typeof t === 'object' &&
-        t.kind === 'union' &&
-        t.types.some((m) => mapsOver(m))
-      );
-    });
-    if (union === undefined) {
-      // An argument of an abstract collection type (`collection<real>`) or
-      // of a `broadcastable<T>` type can hold a list, which the call maps
-      // over, or a value it does not map over (a set, a scalar). The call
-      // is typed `broadcastable<R>`, as on the named routes
-      // (`lambdaBroadcastType` in `boxed-function.ts`).
-      const maybeMapped = args.some((a) => {
-        const t = resolveTypeAlias(a.type);
-        const broadcastable = (x: Type) => {
-          const r = resolveTypeAlias(x);
-          return typeof r === 'object' && r.kind === 'broadcastable';
-        };
-        return (
-          broadcastable(t) ||
-          (typeof t === 'object' &&
-            t.kind === 'union' &&
-            t.types.some(broadcastable)) ||
-          abstractCollectionCell(t) !== undefined
-        );
-      });
-      if (!maybeMapped) {
-        // An argument whose type says nothing about its value can hold a
-        // list of any depth, which the call maps at its leaves, or a point,
-        // which binds whole to the parameter and which a numeric body maps:
-        // an application typed `unknown` (`L[1]` with `L` declared
-        // `list<unknown>`), or an application or a declared symbol typed
-        // `any` or `value` (`isPossiblyCollectionTypedView`). With
-        // `L := [[1, 2]]`, `(t ↦ 2t)(L[1])` is `[2, 4]`. The call is typed
-        // as the named route types a call of the same literal
-        // (`lambdaBroadcastType` in `boxed-function.ts`): the top type for
-        // a top-typed argument and a numeric result, else the open form
-        // `R | tuple | list<R | tuple | list<any>>`. As on the named route
-        // (`lambdaCallOperandOfDescriptor`), a symbol of type `unknown` with
-        // no value that the body of an enclosing literal reads from outside
-        // it (the `captured` fact) is such an argument too, and so is a
-        // descriptor typed `any` or `value` with no structure. A free
-        // symbol, and a symbol declared `unknown` at the top level, are read
-        // as scalars.
-        const open = args.filter((a) => descriptorMayBeOpenCollection(a));
-        if (open.length === 0) return undefined;
-        const cell = functionResult(fn.type) ?? 'unknown';
-        return (
-          topTypeOfTriggers(open, cell) ?? openTriggerBroadcastType(cell, true)
-        );
-      }
-      return {
-        kind: 'broadcastable',
-        elements: functionResult(fn.type) ?? 'unknown',
-      };
-    }
-    const cell = functionResult(fn.type) ?? 'unknown';
-    return reduceType({
-      kind: 'union',
-      types: [cell, broadcastResultType(cell)],
-    });
-  }
-  // As the named route types a lambda broadcast (`lambdaBroadcastType` in
-  // `boxed-function.ts`): a collection-valued per-element result nests
-  // (`x ↦ (x, x)` over a list is a list of tuples), a scalar one takes the
-  // source's shape. The per-element result is the literal's body typed with
-  // its parameter bound to the collection's LEAF element type, when there is
-  // one parameter and one collection (`x ↦ x^2` over integers gives
-  // `integer<0..>` cells), and the literal's signature result otherwise.
-  const perElement =
-    (readBody ? literalCellType(fn, collections, args, context) : undefined) ??
-    functionResult(fn.type) ??
-    'unknown';
-  if (isSubtype(perElement, COLLECTION_SHAPE_TYPE))
-    return nestedBroadcastResultType(
-      collections.map((a) => a.type),
-      perElement
-    );
-  // The source's shape is kept when the per-element result may carry
-  // dimensions (a result that cannot be a list: a number, a boolean, a
-  // tuple), and spelled as nested plain lists otherwise
-  // (`shapedBroadcastResultType`).
-  return shapedBroadcastResultType(
-    collections.map((a) => a.type),
-    perElement
-  );
+  if (st?.kind !== 'application') return undefined;
+  const derivative = appliedCalleeMapType(fn, args);
+  if (derivative !== undefined) return derivative;
+  const value = curriedLiteralValue(st, fn, context);
+  if (value === undefined) return undefined;
+  return collectionAtWideParameter(value.type, args) ? 'any' : undefined;
 }
 
 /**
@@ -1956,16 +1717,22 @@ function applyLiteralMapped(
   args: ReadonlyArray<Expression>,
   numericApproximation: boolean | undefined
 ): Expression | ApplyCells | undefined {
-  // A parameter that binds whole beside a parameter typed `unknown` takes
-  // its argument whole in every cell (`literalMappedParameters`).
+  // A parameter not declared `broadcastable<T>` takes its argument whole in
+  // every cell (`literalMappedParameters`).
   const sig = fn.type.type;
-  const mapped = (x: Expression, i: number) => literalArgumentMaps(sig, x, i);
   const maps = literalMappedParameters(sig) ?? (() => false);
   // The arguments of a rest parameter are bound whole, after the mapped
   // ones, in every cell (`mappedArgumentCount`).
   const fixed = Math.min(args.length, mappedArgumentCount(fn.type.type));
   const rest = args.slice(fixed);
   args = args.slice(0, fixed);
+  // A tuple maps component by component only when no list maps beside it
+  // (`literalTupleMaps`); the value is then a tuple, as on the named route
+  // (`declaredMapHead` in `boxed-function.ts`).
+  const listMaps = args.some((x, i) => literalArgumentMaps(sig, x, i));
+  const mapped = (x: Expression, i: number) =>
+    literalArgumentMaps(sig, x, i) ||
+    (!listMaps && literalTupleMaps(sig, x, i));
   const mismatch = broadcastLengthMismatch(ce, args.filter(mapped));
   if (mismatch) return mismatch;
   // A collection argument with no value yet (a symbol declared `list<…>`)
@@ -1991,7 +1758,7 @@ function applyLiteralMapped(
   if (lazy) return lazy;
   const rows = zipBroadcast(args, mapped);
   return {
-    collection: 'List',
+    collection: listMaps ? 'List' : 'Tuple',
     nextCall: () => {
       const { done, value } = rows.next();
       return done ? undefined : ce._fn('Apply', [fn, ...value, ...rest]);
@@ -2004,10 +1771,11 @@ function applyLiteralMapped(
  * evaluated: each call of `nextCall` reads the next row and gives its
  * `Apply`, and `undefined` after the last row. A handler evaluates each
  * `Apply` before it asks for the next one. `collection` is the head of the
- * value, `List` for a map over collections (`applyLiteralMapped`).
+ * value, `List` for a map over collections, `Tuple` for a map over the
+ * components of tuples (`applyLiteralMapped`).
  */
 type ApplyCells = {
-  collection: 'List';
+  collection: 'List' | 'Tuple';
   nextCall: () => Expression | undefined;
 };
 
@@ -5822,9 +5590,9 @@ function anonymousApplicationType(
   // over a collection argument there (`applyLiteralMapped`).
   const declaredMap = broadcastLiteralApplicationType(fn, args, context, 0);
   if (declaredMap !== undefined) return declaredMap;
-  // A function literal with scalar parameters maps over a collection
-  // argument (`applyLiteralMaps`): the call is typed as the mapped
-  // collection (`applyLiteralMapType`).
+  // A callee that evaluates to a function before the call (a `Derivative`
+  // application, a call of a curried user function) is typed by
+  // `applyLiteralMapType`.
   const mapped = applyLiteralMapType(fn, args, context);
   if (mapped !== undefined) return mapped;
   if (compositionRefusesArgument(fn, args)) return 'error';
@@ -5870,6 +5638,27 @@ function broadcastLiteralApplicationType(
   if (depth > 4) return 'any';
   const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
   const count = Math.min(args.length, mappedArgumentCount(sig));
+  // A tuple at a parameter declared `broadcastable<T>` with a `T` that
+  // cannot hold a tuple maps component by component, and beside a mapped
+  // list it is repeated whole in each cell (`applyLiteralMapped`), as on
+  // the named route (`declaredScalarTupleType`).
+  const tupleAt = (i: number): boolean => {
+    const p = params[i]?.type;
+    return (
+      i < count &&
+      maps(i) &&
+      typeof p === 'object' &&
+      p.kind === 'broadcastable' &&
+      cannotHoldATuple(p.elements)
+    );
+  };
+  const tupleType = declaredScalarTupleType(
+    tupleAt,
+    args.map((a) => a.type),
+    functionResult(sig) ?? 'unknown',
+    (i) => i < count && maps(i)
+  );
+  if (tupleType !== undefined) return tupleType;
   let mapped = false;
   const cells: OperandDescriptor[] = [];
   for (let i = 0; i < args.length; i++) {

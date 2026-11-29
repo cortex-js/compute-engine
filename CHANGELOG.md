@@ -2,6 +2,39 @@
 
 ### Breaking Changes
 
+- **A function maps over a list only at a parameter declared
+  `broadcastable<T>`.** A function called with a list used to be applied to
+  each element unless one of several rules said otherwise. Now the declared
+  type of each parameter decides ([#665](https://github.com/cortex-js/compute-engine/issues/665)):
+  - A parameter with no declared type takes its argument whole. With
+    `g(A) := A^2`, `g([[1, 2], [3, 4]])` was `[[1, 4], [9, 16]]` and is now
+    the matrix power `[[7, 10], [15, 22]]`.
+    `Apply(Function(s, s, r), [1, 2, 3], [])` was an
+    `incompatible-dimensions` error and is now `[1, 2, 3]`. A body whose
+    operators work element by element gives the same value as before:
+    `f(x) := x^2 + 1` gives `[2, 5, 10]` for `f([1, 2, 3])`.
+  - A parameter declared with a type other than `broadcastable<T>` accepts
+    only that type. `((u: real) ↦ 2u)([1, 2])` was `[2, 4]` and
+    `((u: real) ↦ 2u)((1, 2))` was `(2, 4)`; both are now
+    `incompatible-type` errors. A parameter declared as a point,
+    `tuple<number, number>`, no longer maps over a list of points.
+  - A parameter declared `broadcastable<T>` maps: over the cells of a list
+    at every depth when `T` cannot hold a list, over the components of a
+    tuple when `T` cannot hold a tuple, and one point per call for a list
+    of points at `broadcastable<tuple<number, number>>`. The other
+    parameters of the function are passed whole to each call. Two lists at
+    mapped parameters must have the same length.
+  - A function defined by several clauses takes its arguments whole, also
+    when a clause declares `broadcastable<T>`.
+
+  To keep the old result, declare the parameter: `g(A: broadcastable<number>)
+  := A^2`, or map explicitly with `Map(g, L)`. In Epsil, a lambda stage of a
+  pipe takes the whole list: `[1, 2, 3] |> (x => length(x))` is `3`, and
+  `[[1], [2, 3]] |> map(x => length(x))` is `[1, 2]`. An operator defined with a
+  JavaScript `evaluate` handler maps at the parameters that its signature
+  declares `broadcastable<T>`; the `broadcastable: true` flag still works and
+  is deprecated.
+
 - **A tuple beside a list is repeated whole in each element of the result.**
   An element-wise operator applied to a tuple and a list no longer pairs the
   components of the tuple with the elements of the list: each element of the

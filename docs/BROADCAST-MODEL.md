@@ -15,44 +15,58 @@ wrote**, not by the operand shapes:
 1. **An operator LIFTED over collections requires length agreement.** When an
    operator is implicitly broadcast over collection operands — `Add`,
    `Multiply`, `Divide`/`Power`/`Mod`, the ordering relations, the logical
-   connectives, `ElementMax`/`ElementMin`/`Clamp`, and a user function with
-   scalar parameters called over lists (on every route: `DefineFunction`,
-   `:=`, a function declared `function` and assigned, and a function literal
-   applied with `Apply`; user decision 2026-09-26) — a length mismatch is
+   connectives, `ElementMax`/`ElementMin`/`Clamp`, and a user function
+   called with lists at two or more `broadcastable<T>` parameters (on every
+   route: `DefineFunction`, `:=`, a function declared `function` and
+   assigned, and a function literal applied with `Apply`) — a length mismatch is
    `incompatible-dimensions`, never a silent zip-to-shortest. The user asked
    for `a + b`, not for a pairing; truncation would return a plausible answer
    that silently discards data.
 
-   A parameter with no declared type counts as a scalar parameter here, and
-   the function is mapped over the leaves of a nested list before its body
-   runs. So `g(A) := A^2` applied to `[[1, 2], [3, 4]]` gives the cells
-   squared, `[[1, 4], [9, 16]]`, while `[[1, 2], [3, 4]]^2` written directly
-   is the matrix power `[[7, 10], [15, 22]]`. A body that takes the whole
-   matrix needs a declared parameter: `g(A: matrix) := A^2`. The user decided
-   (2026-10-15) to keep this mapping instead of passing a square matrix whole,
-   because the alternative gives `f(x) := \sin x` the matrix sine instead of
-   the sines of the cells.
+   Which parameters of a user function map is decided by their declared
+   types (`docs/plans/2026-11-28-parameter-binding-model.md`):
 
-   A parameter declared with one of the wide types `any`, `expression` or
-   `value` is not a scalar parameter. These types admit a collection, so the
-   parameter receives a collection argument whole (user decision 2026-10-30,
-   GitHub issue #488). With `f := (t: any) ↦ (0 if t ∈ ℤ else 1)`,
-   `f([[0, 0], 5])` is `1`; with no declaration, `t ↦ (0 if t ∈ ℤ else 1)`
-   gives `[[0, 0], 0]`. A recursive function that descends into a nested
-   list works with a wide declaration too: with
-   `leaves := (t: any) ↦ (1 if t ∈ ℤ else leaves(t[1]) + leaves(t[2]))`,
-   `leaves([[0, 0], 0])` is `3`, not `[[1, 1], 1]`. A transparent alias of
-   a wide type is a wide type; a nominal type is not. A parameter declared
-   `unknown`, or with a transparent alias of it, is the same as a parameter
-   with no declaration, also for the reading of the body: the canonical
-   literal does not keep the annotation, so `(t: unknown) ↦ …` is `t ↦ …`,
-   and the `leaves` function above with `t: unknown` also gives `3`. This
-   is tested for a function literal, `Apply`, `:=`, `DefineFunction`, a
-   function declared `function` or `(unknown) -> unknown` and then
-   assigned, a declared callback slot, a value-kind declaration, a clause
-   and a block-local function. The test is
-   `isScalarType()`
-   (`boxed-expression/function-literal.ts`).
+   - **A parameter with no declared type binds its argument whole.** So does
+     a parameter declared `unknown`, `any`, `expression` or `value`, or with
+     a transparent alias of one of them. With `g(A) := A^2`,
+     `g([[1, 2], [3, 4]])` is the matrix power `[[7, 10], [15, 22]]`, the
+     value of the body with `A` replaced by the argument.
+     `(u ↦ Length(u))((3, 4))` is `2`, and `Apply(s ↦ s, [1, 2, 3])` is
+     `[1, 2, 3]`. The type that the body gives such a parameter (a number
+     from `A^2`, a tuple from `v[1] + v[2]`) is the printed signature and
+     the type that compilation reads; it never refuses an argument: with
+     `h := v ↦ v[1] + v[2]`, typed `(v: tuple<number, number>) -> number`,
+     `h([(1, 2), (3, 4)])` is `(4, 6)`, the first point plus the second.
+   - **A declared type other than `broadcastable<T>` is strict.** An
+     argument that is not of the type is `incompatible-type`:
+     `((u: real) ↦ 2u)([1, 2])` and `((u: real) ↦ 2u)((1, 2))` are errors,
+     and so is a list of points at a parameter declared
+     `tuple<number, number>`. The error is static when the type of the
+     argument decides it, and raised at evaluation otherwise.
+   - **A parameter declared `broadcastable<T>` maps.** An argument that is
+     a `T` is bound whole. A list, a tensor or a lazy collection is mapped,
+     to its cells at every rank when `T` cannot hold a list
+     (`((A: broadcastable<number>) ↦ A^2)([[1, 2], [3, 4]])` is
+     `[[1, 4], [9, 16]]`) and one rank when it can. A tuple is mapped over
+     its components when `T` cannot hold a tuple, and the result is a tuple
+     (`g((1, 2))` is `(2, 4)` for `g := (u: broadcastable<real>) ↦ 2u`). A
+     list of points at `broadcastable<tuple<number, number>>` maps one point
+     per call: with `h2 := (v: broadcastable<tuple<number, number>>) ↦
+     v[1] + v[2]`, `h2([(1, 2), (3, 4)])` is `[3, 7]`. Inside the body the
+     parameter is a `T`, since each call receives one element. A parameter
+     that is not `broadcastable<T>` is not part of the map, and its argument
+     is passed whole to each call: with
+     `k := (L: list<number>, n: broadcastable<integer>) ↦ Mean(L) + n`,
+     `k([1, 2, 6], [1, 2])` is `[4, 5]`.
+   - **The clauses of one name bind whole**, also when a clause declares
+     `broadcastable<T>`: the argument selects the clause, so it cannot be
+     split before the selection. `Map(f, L)` applies such a function to
+     each element.
+
+   A built-in operator follows the same rule: it maps at the parameters
+   that its signature declares `broadcastable<T>`. `[[1, 2], [3, 4]]^2`
+   written directly is the matrix power `[[7, 10], [15, 22]]`, because
+   `Power` reads a square matrix at its base before it maps.
 
    Compiled code does not test the shape of a value at run time. It
    declines (falls back to the interpreter) arithmetic over a parameter
@@ -74,84 +88,24 @@ wrote**, not by the operand shapes:
    `list<real>`, and `Map(h, rows)` declines when `rows` is declared
    `list<list<real>>`.
 
-   A call where a collection is bound whole at such a parameter is not
-   typed by the result of the signature, scalar or not: `(t: expression) ↦
-   2t` has the result `number`, and its value for `[1, 2]` is `[2, 4]`.
-   When the argument is certainly a collection, the call is typed from the
-   body with the parameter typed as the argument (`list<integer>` for a
-   `list<integer>` argument). When the argument can be a collection but is
-   not certainly one (`L` declared `any`, or `list<integer> | integer`), the
-   call is typed `any`. The test is `wideParameterArgument()`
-   (`boxed-expression/call-result-type.ts`).
+   A call where a collection is bound whole at a parameter with no declared
+   type or with a wide type is not typed by the result of the signature,
+   scalar or not: `t ↦ 2t` has the result `number`, and its value for
+   `[1, 2]` is `[2, 4]`. When the argument is certainly a collection, the
+   call is typed from the body with the parameter typed as the argument
+   (`list<integer>` for a `list<integer>` argument). When the argument can
+   be a collection but is not certainly one (`L` declared `any`, or
+   `list<integer> | integer`), the call is typed `any`. The test is
+   `wideParameterArgument()` (`boxed-expression/call-result-type.ts`). The
+   variable of `D`, `Integrate`, `Limit`, `Series`, `Sum` or `Product` is
+   read as a scalar there. A call of a name with no definition is typed
+   `unknown`: `foo(L)` is one value, whatever `L` is.
 
-   A tuple argument is mapped at a parameter declared with a scalar type
-   (`real`, `number`, …), on every route: a built-in scalar function
-   (`Sin((1, 2))` is `(sin 1, sin 2)`), a declared named function, and a
-   function literal whose parameter is typed in place (`((u: real) ↦ 7)((3,
-   4))` is `(7, 7)`). The result is a tuple. A parameter with no declared type
-   binds the tuple whole: `(u ↦ Length(u))((3, 4))` is `2`. So does a
-   parameter declared `any`, `expression` or `value`. Compiled code
-   computes the same tuple (user decision 2026-10-03).
-
-   A parameter declared as a point (a tuple type) maps over a list of
-   points, one call per point: with `h2 := (v: tuple<number, number>) ↦
-   v[1] + v[2]`, `h2([(1, 2), (3, 4)])` is `[3, 7]`
-   (`pointListParamSlots()`, `boxed-expression/boxed-function.ts`). A
-   parameter with no declared type that the body reads by index takes its
-   argument whole, on every route (user decision 2026-11-14): `h := v ↦
-   v[1] + v[2]` is typed `(v: tuple<number, number>) -> number`, and
-   `h([(1, 2), (3, 4)])` and `Apply(h, [(1, 2), (3, 4)])` are both
-   `(4, 6)`, the first point plus the second. A list at a scalar sibling
-   parameter is still mapped on the named route: with `h(a, t) := a[1] +
-   a[2] + t`, `h((1, 2), [10, 20])` is `[13, 23]`. The tuple that the index
-   reads give does not map over a list of points (`mapsOverPoints()`,
-   `collection-utils.ts`); it is the printed signature, the type of the
-   parameter in a static error of the body, and the type that compilation
-   reads.
-
-   A parameter with no declared type that the body writes (`Assign(p, …)`
-   at any depth) is a scalar parameter: no use of it makes it take a
-   collection whole, because a use no longer describes the argument (user
-   decision 2026-11-22, CE-1507). A self-call that passes it a collection
-   is still evidence (the self-call rule below). So with
-   `F(p) := Block(Assign(p, [1, 2]), [p[k] for k in 1..Length(p)])`,
-   `F([10, 20, 30])` is `[[1, 2], [1, 2], [1, 2]]`, one call per element,
-   and with `g(n) := Block(Assign(n, Range(1, n)), Sum(n))`, `g([3, 4])` is
-   `[6, 10]`. A body that takes the list whole declares its parameter:
-   `F(p: list)` gives `[1, 2]`.
-
-   A list at a parameter with no declared type is mapped, one call per
-   element, also when another parameter binds its argument whole: a
-   parameter typed as a collection, as a union with a collection arm, or
-   declared `any`, `expression` or `value` (user decision 2026-11-22,
-   CE-1697). The parameter that binds whole is not part of the map, and its
-   argument is passed whole to each call. With
-   `f(L, n) := Which(n = 0, 0, True, Mean(L) + f(L, n - 1))`,
-   `f([1, 2, 6], [1, 2])` is `[3, 6]`; bound whole, `n = 0` never held for
-   the whole list and the recursion did not end. A body that combines the
-   whole list with the element gives one value per element:
-   `g(L, k) := Mean(L) + L·k` gives `[[4, 5, 9], [5, 7, 15]]` for
-   `g([1, 2, 6], [1, 2])`, not the pairing `[4, 7]`. A function-typed
-   parameter does not count, and neither does a built-in whose scalar
-   parameter is declared (`Repeat(value, integer)`). `Apply` of a function
-   literal maps the same way, with the same type
-   (`literalMappedParameters()`, `library/core.ts`). The test is
-   `unknownBesideWholeParameters()` (`boxed-expression/boxed-function.ts`),
-   read by the plan `pointListParamSlots()`, which compiled code reads too.
-   A compiled `Apply` of such a literal with a list at the mapped parameter
-   declines.
-
-   A function that passes a collection to itself at a parameter position (a
-   list literal, a range, a comprehension, any collection-typed argument)
-   makes that parameter a collection, so a list argument is passed whole, not
-   mapped (user decision 2026-10-08). With
-   `f(n, s) := s if n = 0 else f(n - 1, [1, 2])`, `s` is inferred `list<any>`
-   and `f(1, [0])` is `[1, 2]`; mapping would add one level of nesting per
-   recursion step. Forwarding the bare parameter (`f(n - 1, s)`) is not
-   evidence, and a function that does not call itself
-   (`g(s) := 5; g([1, 2])` gives `[5, 5]`) still maps. The evidence is
-   collected in `inferredCollectionParameterType()`
-   (`boxed-expression/effects-inference.ts`).
+   Compiled code lowers a list at a parameter with no declared type as a
+   loop when every use of the parameter in the body works element by
+   element, and declines otherwise
+   (`compilation/ir/pointwise-parameters.ts`). It declines a list at a
+   strict parameter, where the interpreter gives the error.
 
 2. **An explicit PAIRING constructor defines its length as the shortest
    input.** `Zip`, the variadic `Map`, and `PointList` are operations whose
@@ -319,14 +273,17 @@ Corollary rules for the strict regime:
     the selection is evaluated. An arm that is selected at some position, whose
     value has a list type and has no elements to read, keeps the selection
     held around the value of its first list condition and its evaluated arms: with
-    `L = [1, 3, 5]` and `foo` undeclared, `foo(L)` has the type
-    `list<unknown^3>`, and `Which(L < 2, foo(L), True, 0)` is
-    `Which([True, False, False], foo([1, 3, 5]), True, 0)`. A copy of that value
+    `L = [1, 3, 5]` and `F` declared `(list<number>) -> list<number>` with
+    no value, `Which(L < 2, F(L), True, 0)` is
+    `Which([True, False, False], F([1, 3, 5]), True, 0)`. A copy of that value
     at each position would put a list in a cell, and N copies of a list of N
     elements. A broadcastable operator moves into the arms of the held
-    selection (`1 + Which(c, foo(L), True, 0)`). An operator that reads the
-    whole list stays around it: `Length(Which([True, False, False], foo(L),
-    True, 0))` is held, and `Distance` holds in the same way. The result type is `list<T>` from the static types of the arms.
+    selection (`1 + Which(c, F(L), True, 0)`). An operator that reads the
+    whole list stays around it: `Length(Which([True, False, False], F(L),
+    True, 0))` is held, and `Distance` holds in the same way. The result type is `list<T>` from the static types of the arms. A call of a name with no
+    definition has the type `unknown` and is one value, so it is a scalar
+    arm: with `foo` undeclared, `Which(L < 2, foo(L), True, 0)` is
+    `[foo([1, 3, 5]), 0, 0]`.
   - A relation (a boolean arm) and a statement (an `Assign`, a definition,
     a drawing head) are accepted under a list condition, as before:
     `1 > 0 \text{ where } (x+2)^2 + y^2 \le (0..0.2..1.6)^2` is
