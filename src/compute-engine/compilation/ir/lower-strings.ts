@@ -163,8 +163,9 @@ export function characters(e: Fn, cx: Lowering): V {
 
 /** `ColorToString(c, f)` of a format `f` that is absent (`hex`) or a
  *  string literal of `COLOR_STRING_FORMATS`, read without case, and a
- *  colour `c` of which `channels()` gives the space and the three channels
- *  that the interpreter formats: the row `colortostring.<space>.<f>`. A
+ *  colour `c` of which `channels()` gives the space, the three channels
+ *  and the alpha that the interpreter formats: the row
+ *  `colortostring.<space>.<f>`. A
  *  string operand, another format and another colour decline. */
 export function colorToString(
   e: Fn,

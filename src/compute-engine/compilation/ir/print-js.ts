@@ -466,6 +466,7 @@ export const JS: Syntax = deepFreeze({
     'color.alpha': '($0.alpha ?? 1)',
     'select': '($0 ? $1 : $2)',
     'cbrt': 'Math.cbrt($0)',
+    'rem': '($0 % $1)',
     ...Object.fromEntries(
       COLOR_SPACES.flatMap((from) => [
         [`color.to.hsv.${from}`, `_SYS.colorTo('hsv', '${from}', $0, $1, $2)`],

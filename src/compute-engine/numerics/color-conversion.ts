@@ -1039,26 +1039,35 @@ export function formatColorString(
 }
 
 /**
- * `ColorToString` of the opaque colour of `space` of the three channels
- * `c0, c1, c2` (the operands of its constructor), in `format`: the steps of
- * the interpreter, which reads the channels with `readColorChannels()` and
- * formats with `formatColorString()`. `undefined` where the channels do not
- * make a colour (a `NaN` channel, an infinite channel that is not clamped).
+ * `ColorToString` of the colour of `space` of the three channels `c0, c1,
+ * c2` and the alpha `alpha` (the operands of its constructor), in
+ * `format`: the steps of the interpreter, which reads the channels with
+ * `readColorChannels()` and the alpha with `normalizeAlpha()`, and formats
+ * with `formatColorString()`. `undefined` where the channels do not make a
+ * colour (a `NaN` channel, an infinite channel that is not clamped).
  */
 export function channelsColorString(
   space: ColorChannelSpace,
   c0: number,
   c1: number,
   c2: number,
-  format: string
+  format: string,
+  alpha?: number
 ): string | undefined {
   const ch = readColorChannels(space, c0, c1, c2);
   if (ch === undefined) return undefined;
+  const a = normalizeAlpha(alpha);
   const ok =
     space === 'oklch'
       ? asOklch({ L: ch[0], C: ch[1], H: ch[2] })
       : space === 'oklab'
         ? asOklch({ L: ch[0], a: ch[1], b: ch[2] })
         : undefined;
-  return formatColorString(channelsToRgb255(space, ch), ok, format);
+  const rgb = channelsToRgb255(space, ch);
+  if (a === undefined) return formatColorString(rgb, ok, format);
+  return formatColorString(
+    { ...rgb, alpha: a },
+    ok === undefined ? undefined : { ...ok, alpha: a },
+    format
+  );
 }

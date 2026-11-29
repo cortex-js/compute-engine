@@ -626,6 +626,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `select` of the kernels).
   row(undefined,      3,          [[[B, R, R], R, 'select']],    { fold: (c: boolean, a: number, b: number) => (c ? a : b) }),
   row(undefined,      1,          [[[R], R, 'cbrt']],            { fold: Math.cbrt }),
+  // The remainder `x % y` of JavaScript, of the sign of `x`: the hue of a
+  // colour reduced into [0, 360) as the interpreter reduces it.
+  row(undefined,      2,          [[[R, R], R, 'rem']],          { fold: (x: number, y: number) => x % y }),
   // The kernels of the runtime, each the interpreter's computation of the
   // channels of a colour of the space `from`: `color.to.hsv.<from>` and
   // `color.to.hsl.<from>` are `AsHsv` and `AsHsl` (of the own space, the
@@ -666,9 +669,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `adapter-glsl.ts`).
   ...['AsRgb', 'AsHsl', 'AsHsv', 'AsOklab', 'AsOklch', 'ContrastingColor', 'GamutMap'].map((h) =>
     row(h,            1,          [],                            {})),
-  ...['Rgb', 'Hsl', 'Hsv', 'Oklab', 'Oklch', 'ColorMix', 'ContrastingColor'].map((h) =>
+  ...['Rgb', 'Hsl', 'Hsv', 'Oklab', 'Oklch', 'Rgb255', 'ColorMix', 'ContrastingColor', 'ColorMatches'].map((h) =>
     row(h,            3,          [],                            {})),
-  ...['ColorContrast', 'ColorDelta', 'Colormap'].map((h) =>
+  ...['ColorContrast', 'ColorDelta', 'Colormap', 'ColorUpdate'].map((h) =>
     row(h,            2,          [],                            {})),
   // Strings (README, "The string lane"; JavaScript only): the read of a
   // string input, which throws on another value, and the text operators.
@@ -708,12 +711,13 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // list of strings is a string.
   row('StringJoin',   1,          [[[S], S, 'text.string'], [['list'], 'element', 'text.joinl']], list),
   row('StringJoin',   2,          [[[S, S], S, 'text.join'], [['list', S], 'element', 'text.joinl.sep']], list),
-  // `ColorToString(c, f)` of the three channels of a colour of `space`, read
-  // from the operation that makes it (`lower.ts`), for each format: the
-  // interpreter's string, which throws where its value is an error.
+  // `ColorToString(c, f)` of the three channels and the alpha of a colour
+  // of `space`, read from the operation that makes it (`lower.ts`), for
+  // each format: the interpreter's string, which throws where its value is
+  // an error.
   ...COLOR_CHANNEL_SPACES.flatMap((space) =>
     COLOR_STRING_FORMATS.map((f) =>
-      row(undefined,  3,          [[[R, R, R], S, `colortostring.${space}.${f}`]], { ...list, effect: 'may-fail' }))),
+      row(undefined,  4,          [[[R, R, R, R], S, `colortostring.${space}.${f}`]], { ...list, effect: 'may-fail' }))),
 ].map((r) => deepFreeze(r)));
 
 /**

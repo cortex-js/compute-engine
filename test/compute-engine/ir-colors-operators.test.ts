@@ -328,7 +328,6 @@ const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], 
   // On JavaScript it compiles (CE-1548, compile-ir-list-of-strings.test.ts).
   ['ColorToString (a string value)', ['ColorToString', ['Rgb', 'x', 0.4, 0.6]], ['glsl'], /string/],
   ['Color of a string that is not a colour', ['Color', { str: 'nosuchcolor' }], ['javascript', 'glsl'], /Color of an operand that is not a literal colour string/],
-  ['Color of a colour with an alpha', ['Color', { str: '#ff000080' }], ['javascript', 'glsl'], /Color of a colour string with an alpha/],
   ['Colormap of a real position', ['Colormap', { str: 'viridis' }, 'x'], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
   ['Colormap of a literal integer of 2 or more', ['Colormap', { str: 'viridis' }, 5], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
   ['Colormap of an unknown palette', ['Colormap', { str: 'nosuchpalette' }, 't'], ['javascript', 'glsl'], /Colormap of a name that is not a literal palette name/],

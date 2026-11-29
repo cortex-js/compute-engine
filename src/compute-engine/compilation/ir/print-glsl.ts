@@ -250,6 +250,7 @@ const COLOR_SPELLINGS: Record<string, Spelling> = {
   'color.alpha': '($0).w',
   'select': '($0 ? $1 : $2)',
   'cbrt': '(sign($0) * pow(abs($0), 1.0 / 3.0))',
+  'rem': '(($0) - ($1) * trunc(($0) / ($1)))',
   ...Object.fromEntries(
     COLOR_SPACES.map((from) => [
       `color.oklch.${from}`,

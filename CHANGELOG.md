@@ -48,10 +48,7 @@
   `Oklch(0.7319…, 0.1858…, 52.98…)`; it is now `Rgb(1, 0.50196…, 0)`, whose
   green channel is exactly 128/255. The color is the same; a program that
   reads the head or the operands of the result must convert it first, with
-  `AsOklch`. Compiled code still holds this color in OKLCh, so
-  `ColorToString(Color("#ff8000"))` no longer compiles on JavaScript and
-  falls back to the interpreter; an `oklch()` or `oklab()` string still
-  compiles.
+  `AsOklch`. Compiled code holds the same color in the same space.
 
 - **A compiled color has the color space of the interpreter's value.**
   Compiled JavaScript gave every color as an object in OKLCh; it now gives
@@ -88,6 +85,18 @@
   `AsHsl` now compile anywhere in a GLSL program (they compiled only as its
   result), and `ColorToString` compiles for every color whose space is
   known when the code is compiled.
+
+- **The fields of a color, `ColorMatches`, `==`, `ColorUpdate`, `Rgb255` and
+  an alpha compile.** On JavaScript and GLSL, `Field(c, "r")` and the other
+  fields of a color (`hex` on JavaScript only), `ColorMatches`, `Equal` and
+  `NotEqual` of two colors, `ColorUpdate` with a dictionary literal and
+  `Rgb255` compile, and a color can have an alpha: `Rgb(r, g, b, a)` and a
+  color string with an alpha compiled to a decline. A field, a comparison or
+  an update of a color made in the same function makes no object:
+  `(x, y) ↦ Rgb(x, y, 0).l` and `(x, y) ↦ Rgb(x, y, 0) == Hsl(0, 1, 0.5)`
+  compile to arithmetic on `x` and `y`. `ColorToColorspace` of a color whose
+  alpha is not known when the code is compiled declines, because its result
+  has three or four elements.
 
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**
@@ -143,6 +152,22 @@
   were `HermiteH(5/2, x)` and `HermiteH(π, x)`; they are now the call, for
   `evaluate()`, `N()` and the parse route. Compiled code is NaN there, as for a
   negative degree of `HermiteH`.
+- **The Epsil editor functions describe a call of a library function as that
+  function when a protocol has a member of the same name.** With a protocol
+  that declares `function fill(self: Self, c: any) -> integer` and a type
+  `Grid` that conforms to it, a program calls the member for a first argument
+  that is a `Grid` and the library function `fill` otherwise. The editor
+  functions described every call by the member: `epsilSignatureHelp()` at the
+  end of `fill(7, ` gave `fill(self: integer, c: any) -> integer`,
+  `epsilHover()` gave the member, and `epsilCompletions()` listed `fill` with
+  the signature of the member. `fill(7, ` now gives
+  `fill(value: any, integer+) -> list`, `fill(g, ` with `g` a `Grid` gives
+  `fill(self: Grid, c: any) -> integer`, and `fill(`, where no first argument
+  tells, gives the library signature followed by the member's. The hover
+  follows the same rule, and the completion list keeps the library function;
+  the member is listed after `g.`. When two protocols declare a function of
+  one name, signature help gives the signature of the protocol of the first
+  argument, or one signature per protocol (CE-1959).
 
 ## 0.204.5 _2026-11-28_
 

@@ -1555,8 +1555,9 @@ function lowerOnce(
           return b.constant(verdict, 'boolean');
         }
       }
-      // Two booleans, and two lists or two tuples of real numbers, have one
-      // equality (`equality()`); `NotEqual` is its negation.
+      // Two booleans, two lists or two tuples of real numbers, and two
+      // colours, have one equality (`equality()`); `NotEqual` is its
+      // negation.
       if ((r.head === 'Equal' || r.head === 'NotEqual') && given.length === 2) {
         // A string and a value that is never a string: the interpreter's
         // constant (CE-1652, step 4b). The node is lowered again in each
@@ -1819,9 +1820,20 @@ function lowerOnce(
    *  equality of two numbers (no tolerance, and NaN equals nothing). Not
    *  compared here: a tuple and a list (the interpreter gives `False`,
    *  whatever the elements), lists of lists or of tuples, and elements
-   *  that are booleans, complex numbers, strings or colours. */
+   *  that are booleans, complex numbers, strings or colours.
+   *
+   *  Two colours are compared as the interpreter's `eq` of the colour
+   *  heads compares them (`colors.equal()`). */
   const equality = (node: Expression, x: V, y: V): V | undefined => {
     const [s, t] = [type(x), type(y)];
+    // Two colours: the same colour within 1e-6 (`colors.equal()`).
+    if (
+      s.lane === 'color' &&
+      t.lane === 'color' &&
+      s.shape.length === 0 &&
+      t.shape.length === 0
+    )
+      return colors.equal(node, x, y);
     // Two values of one named tuple type whose fields are numbers (a pixel,
     // the read of a tuple cell of an array): the equality of each field.
     if (
@@ -4053,11 +4065,16 @@ function lowerOnce(
           isString(e.ops[1]) ? e.ops[1].string : undefined
         );
         if (element !== undefined) return element;
-        return records.named(
-          e,
-          value(e.ops[0])!,
-          isString(e.ops[1]) ? e.ops[1].string : undefined
-        );
+        const v = value(e.ops[0])!;
+        const name = isString(e.ops[1]) ? e.ops[1].string : undefined;
+        // A field of a colour (`lower-colors.ts`).
+        if (
+          type(v).lane === 'color' &&
+          type(v).shape.length === 0 &&
+          !tuples.has(v)
+        )
+          return colors.field(e, v, name);
+        return records.named(e, v, name);
       }
       // The mutable arrays (`lower-arrays.ts`): the exchange of the cells of
       // two arrays, whose value `Nothing` the code does not read, and a
@@ -4791,9 +4808,10 @@ function lowerOnce(
 
   /** The value of the free name `e`, which holds `v` in the engine: a
    *  literal when `v` is a number, a list, a tuple or a `PointList` of
-   *  numbers, or a colour constructor of three real numbers
-   *  (`Hsv(270, 0.4, 0.95)`); any other value is its expression
-   *  (`expression()`), but for a name of the library, which declines. The
+   *  numbers, or a colour constructor of three real numbers and an
+   *  optional alpha (`Hsv(270, 0.4, 0.95)`); any other value is its
+   *  expression (`expression()`), but for a name of the library, which
+   *  declines. The
    *  name is a capture (`symbolDeps`) unless its binding is the library's. */
   const captured = (e: Expression, name: string, v: Expression): V => {
     const numbers = (x: Expression): boolean =>
@@ -4806,7 +4824,7 @@ function lowerOnce(
     const color = isFunction(v) && COLOR_CONSTRUCTORS[v.operator] !== undefined;
     const literal = color
       ? isFunction(v) &&
-        v.nops === 3 &&
+        (v.nops === 3 || v.nops === 4) &&
         v.ops.every((x) => isNumber(x) && x.im === 0)
       : numbers(v);
     const library = held(name)!.library;
@@ -4814,7 +4832,7 @@ function lowerOnce(
       decline(
         e,
         color
-          ? `a symbol whose colour value is not ${(v as Fn).operator} of three real numbers`
+          ? `a symbol whose colour value is not ${(v as Fn).operator} of three real numbers and an optional alpha`
           : 'a symbol with a value that is not a number or a list of numbers (or a tuple of numbers), or a colour of three numbers'
       );
     // After `expression()`: a decline in it leaves no capture behind. A

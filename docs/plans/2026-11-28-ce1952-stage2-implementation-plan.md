@@ -1,9 +1,10 @@
 # The compiled color (CE-1952, stage 2): implementation plan
 
 Status: written by session `compute-engine-a4` on 2026-11-28 at
-`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Items A and B are done (A:
-`4bf60434914276f9e08b7df255f11d9264345410`; B: section 8 says what it does
-differently from sections 2 to 4); items C to E are not started. It
+`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Items A, B and C are done (A:
+`4bf60434914276f9e08b7df255f11d9264345410`; B:
+`97b9e6d3a9b42cb0df0837b27337bd7791bb3d82`, section 8; C: section 9); items
+D and E are not started. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -409,3 +410,41 @@ Where item B differs from sections 2 to 4, and what it measured.
   2,050 to 4,500.
 - **Tests:** 14 test files changed, 1 added (`ir-color-spaces.test.ts`), no
   snapshot changed, about 12 pinned emissions changed.
+
+## 9. Item C as implemented
+
+- **Two readings of an alpha.** The interpreter's field `alpha`,
+  `ColorMatches` and `==` read the fourth operand as written; every other
+  operator reads it through `normalizeAlpha()` (within 1e-9 of 1, or not
+  finite, is no alpha). The lowering does the same (`opaque()` of
+  `lower-colors.ts`).
+- **`ColorToColorspace`** needs the alpha when the code is compiled, because
+  the interpreter's tuple has three or four elements. A proof finds an alpha
+  of 1 through the kernels of the runtime, a list, a field, an `if` and a
+  `loop` (`opaqueColors()`, on `Builder.producers` of `ir.ts`). A constant
+  alpha other than 1 gives four elements. A color of a parameter, of a call
+  or of an input is not proved, and declines there: item D follows a call
+  to the result of its function.
+- **`ColorToString`** passes the alpha to the runtime
+  (`channelsColorString()` of `numerics/color-conversion.ts`), so the string
+  is the interpreter's for every alpha. The field `hex` takes the same path.
+- **The hue rule** needed a truncated remainder: the new operation `rem`
+  (`%` on JavaScript, `a - b * trunc(a / b)` on GLSL).
+- **Limits of item C**, each with a `crafted` witness, for the
+  known-limitations list (item E):
+  - the alpha of a color read back from an object (the result of a call, an
+    element of a list, a field of a record) is the alpha of the object: 1
+    for an alpha within 1e-9 of 1 or not finite, where the interpreter's
+    field `alpha`, `ColorMatches` and `==` read the operand as written.
+    `f(t) := Rgb(t, 0, 0, 0.9999999995)`, then `Field(f(x), "alpha")`, is 1;
+  - in the complex mode, a field that is a channel as written (`r` of an
+    `Rgb` color, `h` of an `Oklch` color) declines when the channel is
+    computed from a real part or when the constructor is not in sight (a
+    color of a call, of an `If`, of a list): the interpreter's field is the
+    complex operand;
+  - the field `hex` of a `mixed` value, and `ColorUpdate` of `l`, `c` or
+    `h` of a `mixed` value with a channel that is not replaced;
+  - `ColorUpdate` of an operand that is not a dictionary literal.
+- **Tests:** 5 test files changed (declines that became compiles), 1 added
+  (`ir-color-members.test.ts`). Tycho's instrument, run against the tree,
+  reads READY: its three compiled cases pass.

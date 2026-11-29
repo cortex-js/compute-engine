@@ -41,8 +41,8 @@ for (const name of ['x', 'y', 'z']) ce.declare(name, 'real');
 ce.declare('Cv', { type: 'color', value: ce.box(['Hsv', 270, 0.4, 0.95]) });
 ce.assign('Cr', ce.box(['Rgb', 0.2, 0.4, 0.6]));
 ce.assign('Cl', ce.box(['Oklab', 0.6, 0.1, -0.05]));
-// A value that declines (an alpha), and a value with a channel that is a
-// name, which is that expression where the name is read.
+// A value with an alpha, and a value with a channel that is a name, which
+// is that expression where the name is read.
 ce.declare('Ca', {
   type: 'color',
   value: ce.box(['Hsv', 270, 0.4, 0.95, 0.5]),
@@ -477,9 +477,29 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
 
 // prettier-ignore
 const DECLINES: [label: string, json: Json, cause: RegExp][] = [
-  ['a colour name with an alpha', ['AsOklab', 'Ca'], /Hsv with an alpha \(a colour compiles with no alpha\)/],
   ['a colour parameter', ['AsOklab', ['fk', ['Rgb', 'x', 0, 0]]], /the parameter q of fk is not a scalar \(color\)/],
 ];
+
+describe('IR profile, batch G9: a colour name with an alpha (CE-1952)', () => {
+  test('compiles, with the alpha of its value', () => {
+    for (const to of ['javascript', 'glsl'] as const)
+      expect(
+        failure(() => compile(ce.box(['AsOklab', 'Ca'] as never), { ...IR, to }))
+      ).toBeUndefined();
+    const v = js(['AsOklab', 'Ca']).run!({} as never) as unknown as {
+      space: string;
+      c0: number;
+      c1: number;
+      c2: number;
+      alpha: number | undefined;
+    };
+    const want = ce.box(['AsOklab', 'Ca']).evaluate();
+    expect(v.space).toBe('oklab');
+    expect([v.c0, v.c1, v.c2, v.alpha]).toEqual(
+      (want as unknown as { ops: { re: number }[] }).ops.map((x) => x.re)
+    );
+  });
+});
 
 describe('IR profile, batch G9: the declines', () => {
   test.each(DECLINES)('%s', (_, json, cause) => {

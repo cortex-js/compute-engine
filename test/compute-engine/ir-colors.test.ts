@@ -315,10 +315,10 @@ describe('IR profile, colours on GLSL: the text', () => {
     });
     expect(r.success).toBe(true);
     // The arms are of two spaces, so the value is held in OKLCh; the result
-    // is its OKLab conversion, inline.
+    // is its OKLab conversion, inline, of the alpha 1 that every arm has.
     expect(r.resultColorSpace).toBe('oklab');
     expect(r.code).toMatch(
-      /return vec4\(v\d+, \(v\d+ \* cos\(v\d+\)\), \(v\d+ \* sin\(v\d+\)\), v\d+\);$/
+      /return vec4\(v\d+, \(v\d+ \* cos\(v\d+\)\), \(v\d+ \* sin\(v\d+\)\), 1\.0\);$/
     );
     const j = js(WITNESS, {
       inputs: { x: 'real', n: 'real<-10..10>' },
@@ -456,7 +456,6 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
 // prettier-ignore
 const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], cause: RegExp][] = [
   ['a local declared color', ['Block', ['Declare', 'k', { str: 'color' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], ['javascript', 'glsl'], /a local of type color/],
-  ['an alpha', ['Oklch', 'x', 0.1, 250, 0.5], ['javascript', 'glsl'], /Oklch with an alpha \(a colour compiles with no alpha\)/],
   ['a list of colours on GLSL', ['List', ['Oklch', 'x', 0.1, 250], ['Rgb', 'x', 0, 0]], ['glsl'], /a list of colours/],
   ['a constructor of a list on GLSL', ['Rgb', ['List', 1, 2], 0, 0], ['glsl'], /a list of colours/],
   ['a tuple of components with an alpha', ['AsOklab', ['Tuple', 'x', 0.2, 0.3, 0.5]], ['javascript', 'glsl'], /AsOklab of a tuple that is not three real numbers/],

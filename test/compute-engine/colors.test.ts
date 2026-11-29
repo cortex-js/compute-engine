@@ -756,25 +756,18 @@ describe('GPU compile: typed color heads', () => {
     expect(compiled.code).toMatch(/^vec4\(/);
   });
 
-  // A compiled colour carries no alpha (its fourth GLSL component is 1), so a
-  // 4th operand has nowhere to go. Emitting the opaque form would SILENTLY
-  // drop the alpha the interpreter keeps, so decline instead.
+  // The fourth GLSL component of a compiled colour is its alpha (CE-1952).
   test.each([
-    ['Rgb', ['Rgb', 1, 0, 0, 0.5]],
-    ['Hsv', ['Hsv', 0, 1, 1, 0.5]],
-    ['Hsl', ['Hsl', 0, 1, 0.5, 0.25]],
-    ['Oklab', ['Oklab', 0.628, 0.225, 0.126, 0.5]],
-    ['Oklch', ['Oklch', 0.628, 0.258, 29.23, 0.5]],
-  ] as const)('%s with alpha fails closed on GLSL', (head, json) => {
-    for (const to of ['glsl'] as const) {
-      const compiled = compile(ce.expr(json as any), { to });
-      expect(compiled.success).toBe(false);
-      // A colour compiles with no alpha.
-      expect(compiled.diagnostic?.code).toBe('outside-profile');
-      expect(compiled.error).toMatch(
-        new RegExp(`${head} with an alpha \\(a colour compiles with no alpha\\)`)
-      );
-    }
+    ['Rgb', ['Rgb', 1, 0, 0, 0.5], '0.5'],
+    ['Hsv', ['Hsv', 0, 1, 1, 0.5], '0.5'],
+    ['Hsl', ['Hsl', 0, 1, 0.5, 0.25], '0.25'],
+    ['Oklab', ['Oklab', 0.628, 0.225, 0.126, 0.5], '0.5'],
+    ['Oklch', ['Oklch', 0.628, 0.258, 29.23, 0.5], '0.5'],
+  ] as const)('%s with alpha compiles on GLSL', (head, json, alpha) => {
+    const compiled = compile(ce.expr(json as any), { to: 'glsl' });
+    expect(compiled.success).toBe(true);
+    expect(compiled.resultColorSpace).toBe(head.toLowerCase());
+    expect(compiled.code).toMatch(new RegExp(`, ${alpha.replace('.', '\\.')}\\)$`));
   });
 
   // Same fail-closed policy through the two routes that used to bypass it:
@@ -798,15 +791,10 @@ describe('GPU compile: typed color heads', () => {
     }
   });
 
-  test('Color(literal) with a non-opaque alpha fails closed', () => {
-    for (const to of ['glsl'] as const) {
-      const compiled = compile(ce.expr(['Color', "'#ff000080'"]), { to });
-      expect(compiled.success).toBe(false);
-      expect(compiled.diagnostic?.code).toBe('outside-profile');
-      expect(compiled.error).toMatch(
-        /Color of a colour string with an alpha/
-      );
-    }
+  test('Color(literal) with a non-opaque alpha compiles', () => {
+    const compiled = compile(ce.expr(['Color', "'#ff000080'"]), { to: 'glsl' });
+    expect(compiled.success).toBe(true);
+    expect(compiled.code).toBe('vec4(1.0, 0.0, 0.0, 0.5019608)');
   });
 
 });

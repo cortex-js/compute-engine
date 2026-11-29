@@ -12,12 +12,13 @@ const ce = new ComputeEngine();
 
 describe('CE-1415 oklch and oklab color strings', () => {
 
-  test('a GLSL Color of an oklch string with an alpha declines', () => {
+  test('a GLSL Color of an oklch string with an alpha compiles', () => {
     const r = compile(
       ce.expr(['Color', { str: 'oklch(0.5 0.3 240 / 0.5)' }]),
       { to: 'glsl' }
     );
-    expect(r.success).toBe(false);
+    expect(r.success).toBe(true);
+    expect(r.code).toMatch(/, 0\.5\)$/);
   });
 });
 

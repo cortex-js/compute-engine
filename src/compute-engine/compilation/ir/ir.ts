@@ -1026,6 +1026,9 @@ export class Builder {
   readonly captures = new Set<string>();
   /** The instruction of each `op` value. */
   readonly defs = new Map<V, Instr & { k: 'op' }>();
+  /** The instruction of each value of an instruction that is not an `op`
+   *  (`list`, `if`, `loop`, `call`, `region`, `const`). */
+  readonly producers = new Map<V, Instr>();
   /** The sign of each input that its declared type proves (`Program`). */
   readonly signs = new Map<V, Sign>();
   readonly functions: IRFunction[] = [];
@@ -1179,6 +1182,7 @@ export class Builder {
     }
     if (this.notPure(i)) this.impure.push(i);
     if (i.k === 'op') this.defs.set(i.out, i);
+    else for (const o of outsOf(i)) this.producers.set(o, i);
     this.current().body.push(i);
   }
 
