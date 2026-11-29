@@ -77,6 +77,10 @@ import { isNumber } from '../boxed-expression/type-guards.js';
 import { simplifyTrig } from '../symbolic/simplify-trig.js';
 import { toTimesPower, recanonicalize } from './normal-form.js';
 import {
+  hasBranchCutFunction,
+  principalBranchPowers,
+} from './principal-powers.js';
+import {
   logarithmicSubstitution,
   polynomialExponentialTrig,
 } from './substitution-integrals.js';
@@ -229,6 +233,10 @@ const NO_R31 = process.env.RUBI_NO_R31 !== undefined;
 // stops admitting the Euler-nested shape (clean A/B); structurally inert
 // off-family. A/B measures its Bondarenko effect.
 const NO_R32 = process.env.RUBI_NO_R32 !== undefined;
+// RUBI_NO_PRINCIPAL_POWERS: keep the powers next to an incomplete gamma or a
+// hypergeometric function as the rules write them (see `principalBranchPowers`),
+// to measure the effect of the rewrite on the benchmark.
+const NO_PRINCIPAL_POWERS = process.env.RUBI_NO_PRINCIPAL_POWERS !== undefined;
 function hasInexactFloat(e: Expression): boolean {
   if (e.isNumberLiteral) return (e as any).isExact === false;
   return e.ops?.some(hasInexactFloat) ?? false;
@@ -397,6 +405,9 @@ export class RubiDriver {
   // that re-entrant `int()` bail immediately so it cannot clobber the outer
   // call's deadline/memo.
   private templateBuilding = false;
+  // The result of the last top-level `int()` call when `principalBranchPowers`
+  // changed it, or null. `replayTrace` shows it as the last step.
+  private principalPowersResult: Expression | null = null;
   readonly stats: DriverStats = {
     calls: 0,
     ruleFirings: {},
@@ -474,7 +485,14 @@ export class RubiDriver {
       const a = trigActive ? cleanTrig(ce, activateTrig(ce, e)) : e;
       return foldLnExponentialE(ce, a);
     };
-    return replayIntRecords(ce, records, activate);
+    const steps = replayIntRecords(ce, records, activate);
+    // The records end at the result as the rules write it.
+    if (this.principalPowersResult !== null)
+      steps.push({
+        value: this.principalPowersResult,
+        because: 'integrate.principal-powers',
+      });
+    return steps;
   }
 
   /** Integrate `integrand` with respect to `variable`. Returns null when
@@ -586,7 +604,8 @@ export class RubiDriver {
       // Rubi's own spent budget from a caller's.
       if (reentrant) return body();
       this.stats.hangs = [];
-      return this.ce._withBudget(
+      this.principalPowersResult = null;
+      const result = this.ce._withBudget(
         {
           ms: this.options.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS,
           steps: this.options.stepBudget ?? RUBI_STEP_BUDGET,
@@ -602,6 +621,26 @@ export class RubiDriver {
           }
         }
       );
+      // The rules write `z^s` for the principal value. Next to an incomplete
+      // gamma or a hypergeometric function the engine's real root of a
+      // negative `z` gives another function, so these powers become
+      // `e^(s·ln z)`. Only the result of a top-level call is rewritten: a
+      // re-entrant result goes back into rules that match on powers. The
+      // rewrite runs outside the `rubi:integrate` span, so a spent step
+      // budget does not discard an antiderivative that was found.
+      //
+      // An integrand that holds such a function is left as the rules give
+      // it: a power next to that function can come from the integrand, with
+      // the convention of the integrand.
+      if (
+        result === null ||
+        NO_PRINCIPAL_POWERS ||
+        hasBranchCutFunction(integrand)
+      )
+        return result;
+      const rewritten = principalBranchPowers(this.ce, result);
+      if (rewritten !== result) this.principalPowersResult = rewritten;
+      return rewritten;
     } catch (e) {
       // An engine deadline firing inside evaluate()/simplify(), or the
       // matcher's own deadline (see match.ts), surfaces as a
