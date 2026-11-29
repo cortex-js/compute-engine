@@ -24,6 +24,16 @@
   `Rgb(0.0098…, 0.039…, 0.078…)`, the color that the interpreter writes, with
   machine numbers. A write of a value that can be the color read at the start
   of the call (`if (t > 1) { tint = rgb255(t, 10, 20) }`) still declines.
+- **`PrimeFactors`, `FactorInteger` and the functions that use a prime
+  factorization (`Totient`, `Divisors`, …) factor integers of up to 60
+  digits whose prime factors are all large.**
+  `["PrimeFactors", {num: "210000000024964400000672351479"}]` threw a
+  `CancellationError` (`iteration-limit-exceeded`) after about 1.3 s; it now
+  gives `[300000000012371, 700000000054349]` in about 0.05 s. A 40-digit
+  product of two 20-digit primes takes about 0.2 s, a 50-digit one about
+  1.5 s, a 60-digit one about 13 s. An integer whose two largest prime
+  factors both have more than about 15 digits, and which has more than 60
+  digits, still throws, after about 3 s with no time limit.
 
 ### Behavior Changes
 

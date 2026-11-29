@@ -4,22 +4,85 @@ import {
   checkDeadline,
   type DeadlineFrame,
 } from '../../common/interruptible.js';
+import { ecmStage1 } from './ecm.js';
+import { gcd, modPow } from './factoring-arithmetic.js';
+import { SIQS_MAX_DIGITS, siqs } from './siqs.js';
+
+export { modPow };
 
 /**
- * Iteration budget for a single Pollard-rho invocation, a backstop for the
- * no-deadline case (a caller with no `withTimeLimit` span armed): the
- * rho inner loop is otherwise bounded only by the evaluation deadline, so a
- * hard semiprime with no deadline armed would spin forever.
+ * Iteration budget for a Pollard-rho invocation on a composite below
+ * `RHO_ONLY_BOUND` or with more than `SIQS_MAX_DIGITS` digits (see
+ * `factoringEffort`), and for the last attempt of `splitComposite` when the
+ * sieve finds no factor: a backstop for the no-deadline case (a caller with no
+ * `withTimeLimit` span armed): the rho inner loop is otherwise bounded only
+ * by the evaluation deadline.
  *
  * Sized empirically: a legitimate 18–20-digit composite splits in at most
  * ~2.2·10⁵ rho iterations (measured over random 20-digit semiprimes), so 10⁷
- * leaves a ~45× margin while still firing in single-digit seconds (~2.8s at
- * the measured ~3.6M iter/s) on a hard 37-digit semiprime like (2⁶¹−1)². This
- * is deliberately a dedicated constant and NOT `engine.iterationLimit` (which
+ * leaves a ~45× margin. Each budget of the factorization (this one,
+ * `factoringEffort`, `SIQS_MAX_POLYNOMIALS`) is
+ * deliberately a dedicated constant and NOT `engine.iterationLimit` (which
  * governs collection/iterator length) — same convention as
  * `MAX_VALUE_SCALED_ITERATIONS` in `library/number-theory.ts`.
  */
 const POLLARD_RHO_MAX_ITERATIONS = 10_000_000;
+
+/**
+ * Below this bound a composite has a prime factor below 10¹⁰, which Pollard
+ * rho finds within `POLLARD_RHO_MAX_ITERATIONS` in a few milliseconds, so
+ * rho alone splits it.
+ */
+const RHO_ONLY_BOUND = 10n ** 20n;
+
+/**
+ * Budget of the quadratic sieve (`siqs`) in sieved polynomials, a backstop
+ * for the no-deadline case. A 50-digit semiprime needs about 2,500
+ * polynomials (about 1 s), a 60-digit one about 15,000 (about 13 s), so
+ * 30,000 leaves a margin of 2 at the largest size the sieve accepts
+ * (`SIQS_MAX_DIGITS`) and bounds a call at about 30 s.
+ */
+const SIQS_MAX_POLYNOMIALS = 30_000;
+
+/**
+ * The effort spent on a composite of `digits` digits above `RHO_ONLY_BOUND`
+ * before the quadratic sieve: the iteration budget of Pollard rho, then the
+ * stage 1 bound and the number of curves of the elliptic curve method.
+ *
+ * Both methods find a small prime factor faster than the sieve, whose cost
+ * depends only on the size of `n`: about 0.05 s at 30 digits, 0.15 s at 40,
+ * 1 s at 50 and 13 s at 60. Their budgets grow with that cost, so a factor
+ * they miss adds a fraction of it. Rho runs about 7,000 iterations per ms and
+ * needs about √p of them for a prime factor `p`. A curve costs about 4 ms
+ * with bound 2,000 and 20 to 70 ms with bound 11,000 (40 to 200 digits); 40
+ * curves with bound 11,000 usually find a prime factor of up to 15 digits.
+ * Above `SIQS_MAX_DIGITS` these methods are the last ones, and their budgets
+ * bound a call at a few seconds.
+ */
+function factoringEffort(digits: number): {
+  rhoIterations: number;
+  ecmBound: number;
+  ecmCurves: number;
+} {
+  if (digits <= 30)
+    return { rhoIterations: 131_072, ecmBound: 2000, ecmCurves: 0 };
+  if (digits <= 40)
+    return { rhoIterations: 262_144, ecmBound: 2000, ecmCurves: 0 };
+  if (digits <= 50)
+    return { rhoIterations: 524_288, ecmBound: 2000, ecmCurves: 25 };
+  if (digits <= 55)
+    return { rhoIterations: 1_048_576, ecmBound: 11000, ecmCurves: 25 };
+  if (digits <= SIQS_MAX_DIGITS)
+    return { rhoIterations: 2_097_152, ecmBound: 11000, ecmCurves: 60 };
+  // No sieve follows: rho keeps the full budget it has below
+  // `RHO_ONLY_BOUND`, so it finds every factor it found before the other
+  // methods existed, at the same cost.
+  return {
+    rhoIterations: POLLARD_RHO_MAX_ITERATIONS,
+    ecmBound: 11000,
+    ecmCurves: 40,
+  };
+}
 
 // prettier-ignore
 const SMALL_PRIMES = new Set<number>([
@@ -205,19 +268,6 @@ export function isPrimeBigint(n: bigint): boolean {
   return millerRabin(n);
 }
 
-/** Modular exponentiation `base^exp mod mod` for `exp ≥ 0`, `mod ≥ 1`. */
-export function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
-  if (mod === 1n) return 0n;
-  let result = 1n;
-  base = ((base % mod) + mod) % mod;
-  while (exp > 0n) {
-    if (exp & 1n) result = (result * base) % mod;
-    base = (base * base) % mod;
-    exp >>= 1n;
-  }
-  return result;
-}
-
 /**
  * Deterministic Miller–Rabin primality test (exact for n < 3.3·10²⁴; see
  * `MILLER_RABIN_BASES`). This is the single Miller–Rabin implementation used
@@ -245,15 +295,6 @@ function millerRabin(n: bigint): boolean {
   return true;
 }
 
-function bigGcd(a: bigint, b: bigint): bigint {
-  while (b !== 0n) {
-    const t = a % b;
-    a = b;
-    b = t;
-  }
-  return a;
-}
-
 /**
  * Brent's variant of Pollard's rho: a non-trivial (not necessarily prime)
  * factor of `n`. Requires `n` odd, composite and > 1. Deterministic: iterates
@@ -263,23 +304,26 @@ function bigGcd(a: bigint, b: bigint): bigint {
  * Expected cost is O(√p) modular multiplications where p is the smallest
  * prime factor — a 20-digit semiprime splits in milliseconds where trial
  * division needs ~10⁹ candidates.
+ *
+ * Returns `undefined` when no factor is found within about `maxIterations`
+ * iterations.
  */
-function pollardRho(n: bigint, deadline?: number | DeadlineFrame): bigint {
+function pollardRho(
+  n: bigint,
+  maxIterations: number,
+  deadline?: number | DeadlineFrame
+): bigint | undefined {
   const m = 128n;
   // Guard the inner loops against both an evaluation deadline and — for the
-  // no-deadline case — a hard iteration budget. Checked on a stride so the
+  // no-deadline case — the iteration budget. Checked on a stride so the
   // `Date.now()` cost (and the budget comparison) are amortized; the budget
-  // may overshoot by up to one stride, which is negligible.
+  // may overshoot by up to one stride, which is negligible. `guard()` is
+  // true when the budget is spent.
   let iter = 0;
-  const guard = () => {
-    if ((++iter & 0x3ff) === 0) {
-      checkDeadline(deadline);
-      if (iter > POLLARD_RHO_MAX_ITERATIONS)
-        throw new CancellationError({
-          cause: 'iteration-limit-exceeded',
-          message: `Pollard rho: exceeded ${POLLARD_RHO_MAX_ITERATIONS} iterations`,
-        });
-    }
+  const guard = (): boolean => {
+    if ((++iter & 0x3ff) !== 0) return false;
+    checkDeadline(deadline);
+    return iter > maxIterations;
   };
   for (let c = 1n; ; c++) {
     let x = 2n;
@@ -292,7 +336,7 @@ function pollardRho(n: bigint, deadline?: number | DeadlineFrame): bigint {
       x = y;
       for (let i = 0n; i < r; i++) {
         y = (y * y + c) % n;
-        guard();
+        if (guard()) return undefined;
       }
       for (let k = 0n; k < r && g === 1n; k += m) {
         ys = y;
@@ -300,9 +344,9 @@ function pollardRho(n: bigint, deadline?: number | DeadlineFrame): bigint {
         for (let i = 0n; i < lim; i++) {
           y = (y * y + c) % n;
           q = (q * (x > y ? x - y : y - x)) % n;
-          guard();
+          if (guard()) return undefined;
         }
-        g = bigGcd(q, n);
+        g = gcd(q, n);
       }
       r <<= 1n;
     }
@@ -312,8 +356,8 @@ function pollardRho(n: bigint, deadline?: number | DeadlineFrame): bigint {
       g = 1n;
       while (g === 1n) {
         ys = (ys * ys + c) % n;
-        g = bigGcd(x > ys ? x - ys : ys - x, n);
-        guard();
+        g = gcd(x > ys ? x - ys : ys - x, n);
+        if (guard()) return undefined;
       }
     }
     if (g !== n) return g;
@@ -322,10 +366,57 @@ function pollardRho(n: bigint, deadline?: number | DeadlineFrame): bigint {
 }
 
 /**
+ * A proper divisor of `n`, which is odd, composite and not a perfect power.
+ *
+ * Below `RHO_ONLY_BOUND`, Pollard rho alone splits `n`. Above it, Pollard rho
+ * and stage 1 of the elliptic curve method run with the budgets of
+ * `factoringEffort`, then the quadratic sieve, whose cost depends on the size
+ * of `n` and not on the size of its factors.
+ *
+ * Throws a `CancellationError` (`iteration-limit-exceeded`) when every method
+ * spends its budget without finding a factor, which is the usual result for
+ * a product of two primes of more than 15 digits each when `n` has more
+ * than `SIQS_MAX_DIGITS` digits.
+ */
+function splitComposite(
+  n: bigint,
+  deadline?: number | DeadlineFrame
+): bigint {
+  // Each result is checked, so a defect in a method gives no factor rather
+  // than a wrong factorization.
+  const proper = (d: bigint | undefined): bigint | undefined =>
+    d !== undefined && d > 1n && d < n && n % d === 0n ? d : undefined;
+  let d: bigint | undefined;
+  const digits = n.toString().length;
+  if (n < RHO_ONLY_BOUND) {
+    d = proper(pollardRho(n, POLLARD_RHO_MAX_ITERATIONS, deadline));
+  } else {
+    const effort = factoringEffort(digits);
+    // At its smallest parameters (21 to 25 digits) the sieve can run out of
+    // polynomials before it has enough relations. Rho with the full budget is
+    // then the last method, so every composite that rho alone split before
+    // the other methods existed is still split.
+    d =
+      proper(pollardRho(n, effort.rhoIterations, deadline)) ??
+      proper(ecmStage1(n, effort.ecmBound, effort.ecmCurves, deadline)) ??
+      proper(siqs(n, SIQS_MAX_POLYNOMIALS, deadline)) ??
+      (effort.rhoIterations < POLLARD_RHO_MAX_ITERATIONS
+        ? proper(pollardRho(n, POLLARD_RHO_MAX_ITERATIONS, deadline))
+        : undefined);
+  }
+  if (d === undefined)
+    throw new CancellationError({
+      cause: 'iteration-limit-exceeded',
+      message: `Integer factorization: no factor found for a ${digits}-digit composite`,
+    });
+  return d;
+}
+
+/**
  * Complete the factorization of an odd `n ≥ 1` into `result`, using
  * Miller–Rabin to recognize prime cofactors, an exact root to recognize a
- * perfect power, and Pollard rho to split the rest. Callers strip the small
- * factors first. `multiplicity` scales every exponent found for `n`.
+ * perfect power, and `splitComposite` to split the rest. Callers strip the
+ * small factors first. `multiplicity` scales every exponent found for `n`.
  *
  * Rho's cost is set by the smallest prime factor, which for `p^k` is `p`
  * itself, so a perfect power is reduced to its base first.
@@ -351,8 +442,8 @@ function factorWithRho(
       );
       return;
     }
-    const d = pollardRho(n, deadline);
-    // The factor rho returns may itself be composite.
+    const d = splitComposite(n, deadline);
+    // The factor may itself be composite.
     factorWithRho(d, result, deadline, multiplicity);
     n /= d;
   }

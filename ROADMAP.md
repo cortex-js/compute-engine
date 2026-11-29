@@ -591,6 +591,67 @@ Open items, in priority order:
     the ₚFq row #518, and the `√(Sinh·Tanh)`/`√(Cosh·Coth)` quarter-power rows
     (6.7.1 #560/#563).
 
+### CE-2022. Gröbner bases over Q and prime fields
+
+**Status:** ready; capability, L. Approved 2026-11-29.
+**Witness:** corpus; casbench bench G (`G_groebner`, 37 systems), where CE has
+no entry point.
+
+The engine has no Gröbner basis. `solvePolynomialSystem`
+(`src/compute-engine/boxed-expression/solve-linear-system.ts`) solves a
+nonlinear system only in two patterns: `xy = p, x + y = s`, and a system where
+one equation is linear in one variable. A starting point
+is `~/dev/seb-contrib/cas/groebner.ts` (MIT, about 390 lines): Buchberger's
+algorithm over Q or GF(p), grevlex order only, the product criterion, a budget
+of term operations, and a separate verifier that reduces each input polynomial
+to zero and each S-pair to zero. It runs on its own sparse rational polynomial
+(`cas/sparse.ts`). The work is a rewrite on `multivariate-poly.ts`, not a
+copy, and adds what that code lacks: the chain criterion, lex order for
+elimination, and a reduced basis.
+
+- **CE-2022.1** Buchberger over Q and GF(p) with grevlex and lex, the budget
+  raised as a `CancellationError` under the evaluation deadline, and tests on
+  the casbench G systems that finish under the budget.
+- **CE-2022.2** Use a lex basis in `Solve` for a system of polynomial
+  equations (elimination, then back-substitution through the univariate
+  solver).
+
+### CE-2024. Guided integration: check the steps a learner proposes
+
+**Status:** waits for user (design); capability, M.
+**Witness:** plausible; a learner studying an integral by substitution or by
+parts.
+
+`expr.explain('Integrate')` shows the engine's path from the Rubi trace
+(`src/compute-engine/rubi/explain-trace.ts`). Guided integration goes the other
+way: the learner proposes a move (a substitution with its differential, an
+integration by parts, a rewrite of the integrand, or a final antiderivative),
+the engine checks it, and a wrong move gets an exact counterexample point.
+A hint names the next move, taken from the Rubi trace. A model is
+`~/dev/seb-contrib/prototypes/guided-integration/` (`study.ts`, `check.ts`,
+MIT), which works on its own expression type. The design note decides the API
+(a stateful study object, or a stateless `checkIntegrationStep(state, move)`),
+how a move is checked (differentiation and an exact or interval comparison at
+rational points), and how a hint is read from the trace.
+
+### CE-2026. An on-demand check of the integrator on the casbench H cases
+
+**Status:** ready; task, S. Approved 2026-11-29.
+**Witness:** corpus; casbench bench H (`H_osr/rules.tsv`, 641 cases from the
+OpenSymbolicRules integration rules), which reports wrong CE antiderivatives
+(CE-1984, CE-2014).
+
+A script, `npm run check:integration`, outside the Jest suite: it reads the H
+inputs from a local clone of https://github.com/casbench/casbench.github.io,
+integrates each case on the current source, checks the result by numeric
+differentiation at real points (the parameter values of casbench's
+`FPARAMS`), and prints the counts of checked, wrong, unanswered and timed-out
+cases, with the wrong ones listed. casbench's own check is a Julia script
+(`lib/integration_check.jl`); this script is a regression signal between its
+runs, not a copy of it. The F set is left out: it is a sample of the Rubi test
+suites, which `scripts/rubi/` already scores. Each wrong answer becomes an
+issue file.
+
 ## Numeric evaluation and special functions
 
 ### CE-186. Oscillatory integrals whose lobe sums have no period or converge slowly are `NaN`
