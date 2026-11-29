@@ -454,9 +454,7 @@ describe('ONE REPORT FOR EACH ASSIGNMENT', () => {
     // constant contract. The refused write leaves its value unchanged.
     const source =
       'function f() scope -> integer { c = 2; 0 }\nconst c = 1\nf()\nc';
-    const expected = [
-      ['static-type-error', 'constant-assignment', 1, 'c = 2'],
-    ];
+    const expected = [['static-type-error', 'constant-assignment', 1, 'c = 2']];
     expect(CHECK(source)).toEqual(expected);
     expect(RUN(source)).toEqual({ value: '1', diagnostics: expected });
   });
@@ -553,7 +551,9 @@ describe('EPSIL CHECK: A FUNCTION DEFINED BEFORE THE CONST', () => {
   ])('the top-level const is not written: %j', (source, value, at) => {
     const expected = (Array.isArray(at) ? at : [at]).map((site) => [
       'static-type-error',
-      source.startsWith('do {') ? 'read-before-declaration' : 'constant-assignment',
+      source.startsWith('do {')
+        ? 'read-before-declaration'
+        : 'constant-assignment',
       1,
       source.startsWith('do {') ? 'c' : site,
     ]);
@@ -590,11 +590,109 @@ describe('EPSIL CHECK: A FUNCTION DEFINED BEFORE THE CONST', () => {
     // a static error of the body, not a write of the constant.
     const source =
       'function f() scope -> integer { c = 2; let c = 0; 0 }\nconst c = 1\nf()\n4';
-    const expected = [
-      ['static-type-error', 'read-before-declaration', 1, 'c'],
-    ];
+    const expected = [['static-type-error', 'read-before-declaration', 1, 'c']];
     expect(CHECK(source)).toEqual(expected);
     expect(RUN(source).diagnostics).toEqual(expected);
+  });
+});
+
+describe('A COMPOUND ASSIGNMENT (`+=`) TO A CONSTANT', () => {
+  test('at the top level: reported before the run, once', () => {
+    const source = 'const c = 1\nc += 1\nc';
+    expect(check(source)).toEqual([
+      {
+        message: [
+          'static-type-error',
+          DESCRIPTION('c'),
+          'c += 1',
+          'constant-assignment',
+        ],
+        at: 'c += 1',
+        notes: [
+          { message: '`c` is declared constant here', at: 'const c = 1' },
+        ],
+      },
+    ]);
+    const r = run(source);
+    expect(r.value.toString()).toBe('1');
+    expect(r.diagnostics.map((d) => [d.message[0], d.message[3]])).toEqual([
+      ['static-type-error', 'constant-assignment'],
+    ]);
+  });
+
+  test('an element of a constant that holds a list', () => {
+    const source = 'const c = [1, 2]\nc[1] += 1\nc';
+    expect(check(source).map((d) => [d.message[3], d.at])).toEqual([
+      ['constant-assignment', 'c[1] += 1'],
+    ]);
+    expect(
+      run(source).diagnostics.map((d) => [d.message[0], d.message[3]])
+    ).toEqual([['static-type-error', 'constant-assignment']]);
+  });
+
+  test('a cell of a constant that holds an array is a store', () => {
+    const source = 'const a = arrayFrom([1, 2])\na[1] += 1\na[1]';
+    expect(check(source)).toEqual([]);
+    const r = run(source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('2');
+  });
+
+  test('in a block, a function body, and a local const', () => {
+    expect(
+      check('const c = 1\nif true { c += 1 }\nc').map((d) => d.at)
+    ).toEqual(['c += 1']);
+    expect(
+      check('const c = 1\nfunction f() scope -> integer { c += 1; c }\nf()')
+        .filter((d) => d.message[3] === 'constant-assignment')
+        .map((d) => d.at)
+    ).toEqual(['c += 1']);
+    expect(
+      check('function g() { const c = 1; c += 2; c }\ng()').map((d) => d.at)
+    ).toEqual(['c += 2']);
+  });
+
+  test('an element of a local constant that holds a list', () => {
+    expect(
+      check('function g() { const c = [1, 2]; c[1] += 1; c }\ng()').map((d) => [
+        d.message[3],
+        d.at,
+      ])
+    ).toEqual([['constant-assignment', 'c[1] += 1']]);
+    expect(
+      check('function g() { const (c, d) = ([1, 2], 3); c[1] += 1; c }\ng()')
+        .filter((d) => d.message[3] === 'constant-assignment')
+        .map((d) => d.at)
+    ).toEqual(['c[1] += 1']);
+  });
+
+  test('a cell of a local constant that holds an array is a store', () => {
+    const source =
+      'function g() { const a = arrayFrom([1, 2]); a[1] += 1; a[1] }\ng()';
+    expect(check(source)).toEqual([]);
+    expect(run(source).value.toString()).toBe('2');
+  });
+
+  test('a `let` of the same name shadows the constant', () => {
+    const source = 'const c = 1\nfunction f() { let c = 2; c += 1; c }\nf()';
+    expect(check(source)).toEqual([]);
+    expect(run(source).value.toString()).toBe('3');
+  });
+
+  test('a call of a user function or a parameter named `AddTo` reads', () => {
+    const defined = 'function AddTo(x, y) { x + y }\nconst c = 1\nAddTo(c, 2)';
+    expect(check(defined)).toEqual([]);
+    expect(run(defined).value.toString()).toBe('3');
+    const parameter =
+      'const c = 1\nlet g = (AddTo) => AddTo(c, 1)\ng((a, b) => a + b)';
+    expect(check(parameter)).toEqual([]);
+    expect(run(parameter).value.toString()).toBe('2');
+  });
+
+  test('a call of the library `AddTo` is a write', () => {
+    expect(check('const c = 1\nAddTo(c, 2)\nc').map((d) => d.at)).toEqual([
+      'AddTo(c, 2)',
+    ]);
   });
 });
 
@@ -610,6 +708,20 @@ describe('ENGINE: THE ERROR CARRIES THE SITE OF THE ASSIGNMENT', () => {
     }
     expect((thrown as { sourceOffsets?: unknown }).sourceOffsets).toEqual([
       10, 15,
+    ]);
+  });
+
+  test('an `AddTo` with source offsets', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { value: 5, isConstant: true });
+    let thrown: unknown;
+    try {
+      ce.box({ fn: ['AddTo', 'c', 6], sourceOffsets: [10, 16] }).evaluate();
+    } catch (e) {
+      thrown = e;
+    }
+    expect((thrown as { sourceOffsets?: unknown }).sourceOffsets).toEqual([
+      10, 16,
     ]);
   });
 

@@ -10810,8 +10810,8 @@ export class BoxedFunction
         }
       } catch (e) {
         // An assignment to a constant keeps the source range of the
-        // `Assign` node that made it, so that Epsil can match it to the
-        // static report of the same assignment.
+        // `Assign` or `AddTo` node that made it, so that Epsil can match it
+        // to the static report of the same assignment.
         noteConstantAssignmentSite(e, this._operator, this.sourceOffsets);
         evalResult = handlerThrowToErrorValue(
           this.engine,
@@ -12606,7 +12606,7 @@ export class BoxedFunction
           value = engine._fn(this._operator, [...handlerOps]);
       } catch (e) {
         // As on the synchronous route: keep the source range of the `Assign`
-        // node that made an assignment to a constant.
+        // or `AddTo` node that made an assignment to a constant.
         noteConstantAssignmentSite(e, this._operator, this.sourceOffsets);
         value = handlerThrowToErrorValue(this.engine, e, def, this._operator);
         // An error that a handler throws after it read a walk that missed

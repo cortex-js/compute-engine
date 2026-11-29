@@ -2062,6 +2062,9 @@ type ConstantWrites = {
   /** The source start of the name of each element write that is the store
    * of a cell (`cellStoreSites()`), with the number of its positions. */
   cellStores: Map<number, number>;
+  /** The source start of the name that each compound assignment writes
+   * (`compoundTargetSites()`). */
+  compoundTargets: Set<number>;
 };
 
 function constantWritesOf(
@@ -2092,7 +2095,54 @@ function constantWritesOf(
     functionRanges: undefined,
     pending: new Map(),
     cellStores: cellStoreSites(program),
+    compoundTargets: compoundTargetSites(program),
   };
+}
+
+/**
+ * The source start of the name that the raw compound assignment `node`,
+ * `AddTo(target, v)`, writes: the target when it is a name, or the root
+ * name of an element target `At(…At(a, i)…, j)`. Else `undefined`.
+ */
+function compoundTargetStart(node: MathJsonExpression): number | undefined {
+  let target = operand(node, 1);
+  while (target !== null && operator(target) === 'At')
+    target = operand(target, 1);
+  if (target === null || symbol(target) === null) return undefined;
+  return typeof target === 'object' && !Array.isArray(target)
+    ? (target as { sourceOffsets?: [number, number] }).sourceOffsets?.[0]
+    : undefined;
+}
+
+/**
+ * The source start of the name that each compound assignment of the boxed
+ * program `program` writes: `c` in `c += 1`, `AddTo(c, 1)`, and in
+ * `c[i] += 1`, `AddTo(At(c, i), 1)`. The scope-aware walk of the program
+ * (`documentBindings()`) records this name as a `read` of its binding, but
+ * at run time the compound assignment writes the binding as an `Assign`
+ * does. A call of a user function or a parameter named `AddTo` is not the
+ * library operator (`isLibraryOperator()`), and only reads its arguments.
+ */
+function compoundTargetSites(
+  program: ReturnType<ComputeEngine['box']>
+): Set<number> {
+  const result = new Set<number>();
+  const stack = [program];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (isFunction(node, 'AddTo') && isLibraryOperator(node)) {
+      let root = node.op1;
+      while (isFunction(root, 'At')) root = root.op1;
+      const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
+      if (start !== undefined) result.add(start);
+    }
+    // Read structurally, as `cellStoreSites()` reads the program.
+    const values = (node as { values?: readonly (typeof node)[] }).values;
+    if (Array.isArray(values)) stack.push(...values);
+    const ops = (node as { ops?: readonly (typeof node)[] }).ops;
+    if (ops !== undefined) stack.push(...ops);
+  }
+  return result;
 }
 
 /**
@@ -2113,10 +2163,23 @@ function cellStoreSites(
   const stack = [program];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    if (isFunction(node, 'Assign') && isFunction(node.op1, 'At')) {
+    if (
+      (isFunction(node, 'Assign') || isFunction(node, 'AddTo')) &&
+      isFunction(node.op1, 'At')
+    ) {
       const root = node.op1.op1;
       const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
-      if (start !== undefined) result.set(start, node.op1.nops - 1);
+      const depth = node.op1.nops - 1;
+      // The canonical `AddTo` keeps its `At` target also for a list, which
+      // it writes back to the name: it is a store only when the type of the
+      // name at the write can be an array. This also covers a local constant,
+      // which `registerConstant()` receives with no type.
+      if (
+        start !== undefined &&
+        (isFunction(node, 'Assign') ||
+          cellStoreMayMeetArray(root.type.type, depth))
+      )
+        result.set(start, depth);
     }
     // `ops` (functions) and `values` (dictionaries, the shape of a `let`
     // initializer), read structurally as `indexBoxedErrors()` reads them.
@@ -2186,13 +2249,15 @@ function statementHolding(
  * assignment to a visible binding as a `write` occurrence of the group of
  * that binding. So a write anywhere is found: at the top level (`c = 2`), in
  * a block or a loop body (`if t { c = 2 }`), in a function body, and in each
- * leaf of a destructuring assignment (`(a, c) := (3, 4)`). An assignment to
+ * leaf of a destructuring assignment (`(a, c) := (3, 4)`). The walk records
+ * the target of a compound assignment (`c += 1`, `c[1] += 1`) as a `read`;
+ * such a `read` is a write too (`compoundTargetSites()`). An assignment to
  * a binding that shadows the constant (a `let c`, a parameter `c`, a loop
  * variable `c`) is in the group of that binding, and is not reported. An
  * indexed assignment (`c[1] = 2`) is a `write` of `c` and is reported too,
  * except when its canonical form is the store of a cell,
- * `Assign(At(c, …), v)` (`cellStoreSites()`), which does not change the
- * binding. When `type` is given, the type of the constant once its
+ * `Assign(At(c, …), v)` or `AddTo(At(c, …), v)` (`cellStoreSites()`), which
+ * does not change the binding. When `type` is given, the type of the constant once its
  * declaration is canonicalized, a store of a cell that this type rules out
  * is reported (`cellStoreMayMeetArray()`).
  *
@@ -2211,7 +2276,7 @@ function statementHolding(
  * declaration. The description is the one the run time gives for the error
  * value (`constantAssignmentError()`). `executeEpsil()` does not report the
  * run-time error a second time when the engine reports the same
- * assignment: the same source range of the `Assign` node.
+ * assignment: the same source range of the `Assign` or `AddTo` node.
  *
  * The cost is in proportion to the number of bindings with the name of the
  * constant, not to the size of the program: a program of many constants is
@@ -2228,7 +2293,14 @@ function registerConstant(
   writes.registered.add(group);
   const named = writes.byName.get(group.name) ?? [];
   const occurrences = group.occurrences.filter((occurrence) => {
-    if (occurrence.role !== 'write') return false;
+    if (
+      occurrence.role !== 'write' &&
+      !(
+        occurrence.role === 'read' &&
+        writes.compoundTargets.has(occurrence.start)
+      )
+    )
+      return false;
     const shadowed = named.some(
       (other) =>
         other !== group &&
@@ -2489,9 +2561,9 @@ function isRefusedLocalConstant(
   );
 }
 
-/** The innermost `Assign` node in `expr` whose target (or a leaf of a
- * destructuring target) is the symbol written at the source offset
- * `offset`. */
+/** The innermost `Assign` or `AddTo` node in `expr` whose target (or a leaf
+ * of a destructuring target, or the root name of the element target of an
+ * `AddTo`) is the symbol written at the source offset `offset`. */
 function assignmentWriting(
   expr: MathJsonExpression,
   offset: number
@@ -2501,6 +2573,8 @@ function assignmentWriting(
     const nested = assignmentWriting(op, offset);
     if (nested !== undefined) return nested;
   }
+  if (operator(expr) === 'AddTo')
+    return compoundTargetStart(expr) === offset ? expr : undefined;
   if (operator(expr) !== 'Assign') return undefined;
   const writes = (target: MathJsonExpression | null): boolean => {
     if (target === null) return false;

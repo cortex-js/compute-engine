@@ -273,6 +273,14 @@
 
 ### Bug Fixes
 
+- **A `+=` to a constant is reported before an Epsil program runs.** With
+  `const c = 1`, the assignment `c = c + 1` is reported by the static check
+  (`epsil check`, the editor) as `constant-assignment`, but `c += 1` was
+  reported only when the program ran, as a `runtime-error`. The static check
+  now reports `c += 1` and `c[1] += 1` the same way, and the run does not
+  report it a second time. A `+=` to a cell of an array that a constant holds
+  (`const a = arrayFrom([1, 2])`, then `a[1] += 1`) stays valid.
+
 - **A written list of two bounds is a range also when a bound is a variable.**
   In an `Element` clause, the list `["List", a, b]` of two integers is the range
   from `a` to `b`. With `n` assigned `3`,
