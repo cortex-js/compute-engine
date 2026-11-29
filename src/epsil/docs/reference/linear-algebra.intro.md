@@ -157,11 +157,15 @@ A scalar is **broadcast**: it combines with every element.
 ```
 
 A vector is not broadcast along the rows of a matrix. Operands whose shapes
-do not agree give an `incompatible-dimensions` error:
+do not agree give an `incompatible-dimensions` error. When the types of the
+operands state their shapes, as here, the error is a diagnostic before the
+program runs:
+
+<!-- epsil-test: expect-diagnostics -->
 
 ```epsil
 [[1, 2], [3, 4]] + [[1, 2, 3], [4, 5, 6]]
-// ➔ Error("incompatible-dimensions", "2x2 vs 2x3")
+// incompatible dimensions at `2x2 vs 2x3`
 ```
 
 Functions of one number, such as `sqrt` or `cos`, apply to each element:
