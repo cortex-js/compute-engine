@@ -267,6 +267,11 @@
 
 ### Bug Fixes
 
+- **The differences of an empty list are the empty list.** `Differences([])`
+  was an `incompatible-type` error, while `Differences([1])` gave `[]`. It now
+  gives `[]`. A source whose elements are not numbers, such as a string, is
+  still refused.
+
 - **A `Limit` with a negative direction other than -1 is the limit from
   below.** `Limit(Abs(x)/x, 0, -2)` gave `1`, the limit from above, while
   `NLimit(Abs(x)/x, 0, -2)` gave `-1`. `Limit` now reads the sign of the

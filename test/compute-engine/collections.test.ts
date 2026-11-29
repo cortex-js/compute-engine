@@ -2632,6 +2632,13 @@ describe('SCAN / DIFFERENCES / TAKEWHILE / DROPWHILE / FLATMAP', () => {
   test('Differences of a single-element list is empty', () =>
     expect(str(['Differences', ['List', 'x']])).toEqual('[]'));
 
+  test('Differences of an empty list is empty', () => {
+    const expr = engine.box(['Differences', ['List']]);
+    expect(expr.isValid).toBe(true);
+    expect(expr.type.toString()).toEqual('list<never>');
+    expect(str(['Differences', ['List']])).toEqual('[]');
+  });
+
   // As with Scan above: returning a count at all proves the 10⁹-element source
   // was not walked, since walking it does not terminate. The jest per-test
   // timeout is the backstop.

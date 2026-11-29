@@ -16699,9 +16699,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // Refuse the whole call with one typed error at the operand instead of
       // building a lazy view that manufactures an error per element. Sources
       // whose element type is unknown or merely wider than `number` are left
-      // alone — they may well hold numbers at run time.
+      // alone — they may well hold numbers at run time. An empty source, with
+      // elements of type `never`, has no element to refuse: `[]` gives `[]`.
       const elt = collectionElementType(collection.type.type);
-      if (elt !== undefined && engine.type(elt).isDisjointFrom('number'))
+      if (
+        elt !== undefined &&
+        elt !== 'never' &&
+        engine.type(elt).isDisjointFrom('number')
+      )
         return engine._fn('Differences', [
           engine.typeError(
             parseType('collection<number>'),
