@@ -273,6 +273,13 @@
 
 ### Bug Fixes
 
+- **A sum whose index has the name of a variable in its bound is computed.** In
+  an Epsil program, `let n = 3` followed by the statement `sum(n, n in 1..n)`
+  gave the unevaluated `Sum(n, Element(n, Range(1, n)))`, while
+  `let r = sum(n, n in 1..n)` gave `6`. The bound read the index, which has no
+  value, and not the variable `n`. The statement now gives `6`, as do
+  `product(n, n in 1..n)` and `Sum(n, Limits(n, 1, n))`.
+
 - **The numeric value of `GCD` and `LCM` of a list that a variable holds is
   exact for large integers.** With `L` assigned `[2^100, 6^50]`,
   `GCD(L).N()` and `LCM(L).N()` gave `NaN`, while `GCD([2^100, 6^50]).N()`
