@@ -24,6 +24,10 @@
 
 ### Resolved Issues
 
+- **With the integration rules loaded, an integrand with a written-out zero
+  coefficient no longer prints `Assertion failed`.** Integrating
+  `\frac{1}{-3\sin(0x)-3}` printed it on the console and stayed unevaluated;
+  it now gives `-\frac{x}{3}`. Integrands with `\tan(0x)` printed it too.
 - **The antiderivative of the sine or cosine of a quadratic is no longer
   wrong.** `\int\sin(a+bx+cx^2)\,dx` gave `-\frac{\cos(cx^2+bx+a)}{b}`, as if
   the argument were linear, and `\int\cos(3x^2+x)\,dx` gave `\sin(3x^2+x)`.
