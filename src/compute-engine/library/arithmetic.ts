@@ -542,7 +542,9 @@ import {
 import {
   isExactRealLiteral,
   exactRealValueOf,
+  readsRecordedParameter,
 } from '../boxed-expression/constraint-subject.js';
+import { exactArgumentSourceOf } from '../boxed-expression/exact-argument-source.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import { expand } from '../boxed-expression/expand.js';
 import {
@@ -19761,8 +19763,12 @@ async function evaluateMinMaxAsync(
  * (`GCD(4.0, 6)`) is not exact and is kept, so the float lane still answers
  * the float `2`. A `List` operand as written (`GCD([2^100, 6^50])`, whose
  * elements `evaluateGcdLcm()` takes as operands) has its elements replaced
- * in the same way, one level deep. Outside `.N()`, or without the written
- * operands, `xs` is returned as it is.
+ * in the same way, one level deep. A written operand that is not a literal
+ * `List` but whose float is a finite indexed collection (a symbol `L` that
+ * holds `[2^100, 6^50]`, `Reverse(L)`, a list parameter of a user
+ * function) is evaluated exactly, as `exactRealValueOf()` does for one
+ * number, and the elements of its value are read in its place. Outside
+ * `.N()`, or without the written operands, `xs` is returned as it is.
  */
 function exactIntegerOriginals(
   xs: ReadonlyArray<Expression>,
@@ -19781,19 +19787,78 @@ function exactIntegerOriginals(
     const exact = exactRealValueOf(written);
     return exact !== undefined && exact.isInteger === true ? exact : undefined;
   };
+  const isFloat = (el: Expression) => isNumber(el) && !el.isExact;
+  // The elements of `x` when it is a finite indexed collection: the
+  // operands of a `List`, else the elements in order of a lazy collection
+  // (`Reverse(L)`, whose numeric value keeps its head).
+  const elementsOf = (x: Expression): ReadonlyArray<Expression> | undefined => {
+    if (isFunction(x, 'List')) return x.ops;
+    if (!isFunction(x) || x.isFiniteCollection !== true) return undefined;
+    if (x.isIndexedCollection !== true) return undefined;
+    return [...x.each()];
+  };
+  // The exact evaluation of a written operand that is not a literal `List`,
+  // or `undefined`. As in `exactRealValueOf()`, a parameter bound to the
+  // floats of its argument is read from the argument the caller wrote, and
+  // any other operand is evaluated only when it is pure. The evaluation is
+  // returned as a function, so that it runs only when there is a float to
+  // replace.
+  const exactEvaluation = (
+    written: Expression
+  ): (() => Expression) | undefined => {
+    if (isSymbol(written)) {
+      const ce = written.engine;
+      const def = ce.lookupDefinition(written.symbol);
+      const source =
+        def !== undefined && 'value' in def
+          ? exactArgumentSourceOf(def.value, ce.context.lexicalScope)
+          : undefined;
+      if (source !== undefined) return () => source.evaluate();
+    }
+    if (!isTransitivelyPure(written) || readsRecordedParameter(written))
+      return undefined;
+    return () => written.evaluate();
+  };
   let replaced: Expression[] | undefined;
   xs.forEach((x, i) => {
     const written = expression.ops[i];
-    if (
-      isFunction(x, 'List') &&
-      isFunction(written, 'List') &&
-      x.nops === written.nops
+    let els: ReadonlyArray<Expression> | undefined;
+    let writtenEls: ReadonlyArray<Expression> | undefined;
+    if (isFunction(x, 'List') && isFunction(written, 'List')) {
+      // The operands of a literal `List` are in the order of `x`.
+      els = x.ops;
+      writtenEls = written.ops;
+    } else if (
+      isFunction(x) &&
+      x.isFiniteCollection === true &&
+      x.isIndexedCollection === true
     ) {
+      // A list held by a symbol, or a lazy collection: the elements of the
+      // exact value of the written operand. The checks that cost no walk
+      // and no evaluation come first.
+      const evaluate = exactEvaluation(written);
+      if (evaluate === undefined) return;
+      els = elementsOf(x);
+      if (els === undefined || !els.some(isFloat)) return;
+      writtenEls = elementsOf(evaluate());
+      if (writtenEls === undefined || writtenEls.length !== els.length) return;
+      // A walk that the collection declined gives no element, so it has
+      // no float and is not replaced.
+      // The elements correspond by position only when each element that is
+      // not a float is the same in both: a `Sort` can order the floats
+      // differently.
+      const w = writtenEls;
+      if (els.some((el, j) => !isFloat(el) && !el.isSame(w[j]))) return;
+    }
+    if (els !== undefined && writtenEls !== undefined) {
+      if (els.length !== writtenEls.length) return;
+      const xEls = els;
+      const wEls = writtenEls;
       let elements: Expression[] | undefined;
-      x.ops.forEach((el, j) => {
-        const exact = exactInteger(el, written.ops[j]);
+      xEls.forEach((el, j) => {
+        const exact = exactInteger(el, wEls[j]);
         if (exact === undefined) return;
-        elements ??= [...x.ops];
+        elements ??= [...xEls];
         elements[j] = exact;
       });
       if (elements === undefined) return;

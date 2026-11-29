@@ -273,6 +273,14 @@
 
 ### Bug Fixes
 
+- **The numeric value of `GCD` and `LCM` of a list that a variable holds is
+  exact for large integers.** With `L` assigned `[2^100, 6^50]`,
+  `GCD(L).N()` and `LCM(L).N()` gave `NaN`, while `GCD([2^100, 6^50]).N()`
+  gave `2^50`. The elements are now read from the exact value of `L`:
+  `GCD(L).N()` is `1125899906842624` and `LCM(L).N()` is `2^100·3^50`. This
+  applies also to a lazy collection such as `Reverse(L)` and to a list
+  parameter of a user function.
+
 - **The LaTeX of a sum with a power in its lower bound and an upper bound
   reads back.** `Sum(x, Limits(k, a^2, 5))` was written `{\sum_{k=a^2}}^5x`,
   which reads as an error. It is now written `\sum_{k=a^2}^5x`.
