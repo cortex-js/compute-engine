@@ -42,21 +42,31 @@ export function determinant(matrix: number[][]): number {
  *  A test of a pivot for an exact 0 does not see a singular matrix whose
  *  elimination in doubles leaves a rounding residue
  *  (`[[3, 2, 1], [1, 1, 1], [4, 3, 2]]` gives entries of about 1e15). Here
- *  an entry of the elimination is 0 when it is at most `1024ε` times its
- *  running bound (`bound`: the sum of the magnitudes of the terms that made
- *  it), and the matrix is singular when a pivot is: a residue was at most
- *  `261ε` of its bound over 9,000 random singular integer matrices of
- *  orders 3 to 6, where the pivots of the regular ones were at least
- *  `1.8e11·ε` of theirs. For `2 × 2` the determinant is 0 when it is at
- *  most `1024ε` times the larger of its two products. So a regular matrix
- *  as ill-conditioned as the Hilbert matrix of order 11 is singular here.
+ *  an entry of the elimination is a residue when it is at most `1024ε`
+ *  times its running scale (`bound`, which tracks the magnitudes of the
+ *  terms that made it). A residue is not a pivot, and the matrix is
+ *  singular when every candidate for a pivot is a residue: a residue pivot
+ *  was at most `139ε` of its bound over 9,000 random singular integer
+ *  matrices of orders 3 to 6, where the pivots of the regular ones were at
+ *  least `3.7e11·ε` of theirs. For `2 × 2` the determinant is 0 when it is
+ *  at most `1024ε` times the larger of its two products. So a regular
+ *  matrix as ill-conditioned as the Hilbert matrix of order 11 is singular
+ *  here.
+ *
+ *  A residue keeps its value: set to 0, a small entry that is not a residue
+ *  in its own row would change the matrix (for `d = 2⁻⁴⁴`,
+ *  `[[1, 1, 0], [1, 1 + d, 1], [0, d, 2]]` gave the inverse of the matrix
+ *  with a 0 in place of the `d` of row 2, CE-1825). This is the rule of
+ *  `complexMatrixInverse()` of `linear-algebra-complex.ts`.
  *
  *  The result is also `undefined` when an entry of `m` is infinite: such a
  *  matrix has no inverse, and the test of a residue is true for every finite
  *  entry once its bound is infinite, so the elimination would give a matrix
  *  of finite numbers (`[[1.5, ∞, 1], [1, 1, 1], [4, 3, 2]]` gave
  *  `[[4, -3, -0.5], [-8, 4, 2], [4, 0, -1.5]]`). A NaN entry gives a matrix
- *  with NaN entries. */
+ *  of NaN: the test of a candidate for a pivot is false for NaN, so the
+ *  elimination would otherwise give `undefined`, the result of a singular
+ *  matrix. */
 export function numberMatrixInverse(
   m: readonly (readonly number[])[]
 ): number[][] | undefined {
@@ -64,6 +74,8 @@ export function numberMatrixInverse(
   const tiny = 1024 * Number.EPSILON;
   if (m.some((row) => row.some((x) => x === Infinity || x === -Infinity)))
     return undefined;
+  if (m.some((row) => row.some(Number.isNaN)))
+    return m.map((row) => row.map(() => NaN));
   if (n === 2) {
     const [[a, b], [c, d]] = m;
     const det = a * d + -(b * c);
@@ -80,29 +92,42 @@ export function numberMatrixInverse(
   ]);
   const bound = m.map((row) => row.map(Math.abs));
   for (let k = 0; k < n; k++) {
-    let pivotRow = k;
-    for (let r = k + 1; r < n; r++)
-      if (Math.abs(aug[r][k]) > Math.abs(aug[pivotRow][k])) pivotRow = r;
+    // The pivot: the largest candidate that is not a residue.
+    let pivotRow = -1;
+    let pivotSize = 0;
+    for (let r = k; r < n; r++) {
+      const size = Math.abs(aug[r][k]);
+      if (size > pivotSize && size > tiny * bound[r][k]) {
+        pivotRow = r;
+        pivotSize = size;
+      }
+    }
+    if (pivotRow === -1) return undefined;
     if (pivotRow !== k) {
       [aug[k], aug[pivotRow]] = [aug[pivotRow], aug[k]];
       [bound[k], bound[pivotRow]] = [bound[pivotRow], bound[k]];
     }
     const pivot = aug[k][k];
-    if (Math.abs(pivot) <= tiny * bound[k][k]) return undefined;
     for (let j = 0; j < 2 * n; j++) aug[k][j] = aug[k][j] / pivot;
-    for (let j = 0; j < n; j++) bound[k][j] = bound[k][j] / Math.abs(pivot);
+    for (let j = 0; j < n; j++) bound[k][j] = bound[k][j] / pivotSize;
     for (let i = 0; i < n; i++) {
       if (i === k) continue;
       const factor = aug[i][k];
       if (factor === 0) continue;
+      const factorSize = Math.abs(factor);
+      const factorBound = bound[i][k];
+      const factorIsResidue = factorSize <= tiny * factorBound;
+      for (let j = k + 1; j < n; j++) {
+        // A residue cannot create a pivot in a cell that was zero or
+        // already a residue. A significant entry keeps its own scale.
+        const scale =
+          factorIsResidue && Math.abs(aug[i][j]) <= tiny * bound[i][j]
+            ? factorBound
+            : factorSize;
+        bound[i][j] = bound[i][j] + scale * bound[k][j];
+      }
       for (let j = 0; j < 2 * n; j++)
         aug[i][j] = aug[i][j] - factor * aug[k][j];
-      for (let j = 0; j < n; j++) {
-        bound[i][j] = bound[i][j] + Math.abs(factor) * bound[k][j];
-        // A residue of the rounding is 0: a column whose remaining
-        // entries are all residues gives a pivot of 0.
-        if (Math.abs(aug[i][j]) <= tiny * bound[i][j]) aug[i][j] = 0;
-      }
     }
   }
   return aug.map((row) => row.slice(n));

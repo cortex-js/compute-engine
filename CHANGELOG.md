@@ -259,6 +259,15 @@
 
 ### Bug Fixes
 
+- **The numeric inverse of a matrix of real numbers that is close to a
+  singular matrix is the inverse of that matrix.** For `d = 2⁻⁴⁴`,
+  `Inverse([[1, 1, 0], [1, 1 + d, 1], [0, d, 2]]).N()` and `Inverse` in
+  compiled JavaScript gave `[-1, 1, 0]` as the last row, the inverse of the
+  matrix with a 0 in place of the `d` of row 2; it is now `[1, -1, 1]`. A
+  small entry of the elimination keeps its value, and it is not a pivot
+  when it is a rounding residue. A singular matrix still has no inverse, as
+  before.
+
 - **The signature of `CanonicalForm` admits a form given as a string.** It
   was `(any, symbol*) -> any`, but the examples and the calls give a form as a
   string: `canonicalForm(Hold(1 + x), "Order")`. It is now
