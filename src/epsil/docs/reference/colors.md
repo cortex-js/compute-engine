@@ -348,12 +348,12 @@ colorToString(oklch(0.7, 0.15, 30), "oklch")
 
 ### colorUpdate
 
-MathJSON `ColorUpdate` · `(color: color, channels: dictionary<number>) -> color`
+MathJSON `ColorUpdate` · `(color: color, channels: dictionary) -> color`
 
 - `color` — The color to copy. Sample: `rgb(1, 0, 0)`.
 - `channels` — The channels to replace and their values: `{l -> 0.8}`, `{r -> 0, b -> 1}`, `{alpha -> 0.5}`. Sample: `{l -> 0.8}`.
 
-A copy of a color with some channels replaced. The keys of the dictionary are of one model: `r`, `g`, `b` (sRGB, the result is an Rgb color) or `l`, `c`, `h` (OKLCh, the result is an Oklch color); `alpha` goes with either, or alone, and then the result is in the color space of the color. Keys of the two models together are an `expected-value` error, and a key that is not a channel is an `unknown-field` error
+A copy of a color with some channels replaced. The keys of the dictionary are of one model: `r`, `g`, `b` (sRGB, the result is an Rgb color) or `l`, `c`, `h` (OKLCh, the result is an Oklch color); `alpha` goes with either, or alone, and then the result is in the color space of the color. Keys of the two models together are an `expected-value` error, a key that is not a channel is an `unknown-field` error, and a value that is not a number is an `incompatible-type` error
 
 ```epsil
 colorUpdate(rgb(1, 0, 0), {l -> 0.8})

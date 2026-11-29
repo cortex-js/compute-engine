@@ -226,6 +226,10 @@ sections above left open, each with the alternative:
 - **`ColorMatches` and `ColorUpdate` take a color** (4.4), not a color string
   or a tuple of channels, which the other color operators take: a string is
   not equal to a color either (4.3). Alternative: `color | string | tuple`.
+  The second parameter of `ColorUpdate` is a `dictionary`, not a
+  `dictionary<number>`: a function that passes on its own `opts: dictionary`
+  must be able to call it, and a value that is not a number is an
+  `incompatible-type` error when the update is evaluated.
 - **`hex`, `matches`, `update` and an unknown name.** A read of a name that
   is not a member is `unknown-field`, refused when the expression is boxed
   for a receiver of the static type `color`. An unknown key of `update` is
@@ -235,7 +239,9 @@ sections above left open, each with the alternative:
   member of a color value is a function of its other arguments, so the call
   works. When the program declares a protocol function of the same name, the
   call is the call of the protocol function, as for a field of a record that
-  holds a function: `issues/CE-1956.md`.
+  holds a function: `issues/CE-1956.md`. A host can make `color` conform to
+  its protocol with `colorUpdate(self, opts)` as the implementation; the
+  call then reaches a color too.
 - **Compiled code** still holds `Color` of a string in OKLCh. With 4.6 the
   interpreter holds it in sRGB or in HSL, so a compiled `ColorToString` of it
   could print another digit at a rounding boundary

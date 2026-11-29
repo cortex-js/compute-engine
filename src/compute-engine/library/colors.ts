@@ -629,8 +629,11 @@ export type ColorMember =
 /** The signatures of the operators of the function members of a color. */
 const COLOR_MATCHES_SIGNATURE =
   '(color: color, other: color, tolerance: number) -> boolean';
-const COLOR_UPDATE_SIGNATURE =
-  '(color: color, channels: dictionary<number>) -> color';
+// The channels are a `dictionary` of any values, not a `dictionary<number>`:
+// a dictionary whose static type does not state its values (a parameter
+// `opts: dictionary` of a function that passes it on) is accepted, and each
+// value is checked when the update is evaluated (`colorUpdate`).
+const COLOR_UPDATE_SIGNATURE = '(color: color, channels: dictionary) -> color';
 
 /**
  * The built-in members of the type `color`, by name.
@@ -914,8 +917,8 @@ function colorEq(a: Expression, b: Expression): boolean | undefined {
  *
  * The keys are of one model: `r`, `g`, `b` (the result is an `Rgb` color),
  * or `l`, `c`, `h` (an `Oklch` color). `alpha` goes with either, or alone,
- * and then the result keeps the head of `color`. Keys of two models, and a
- * key that is not a channel, are errors.
+ * and then the result keeps the head of `color`. Keys of two models, a key
+ * that is not a channel, and a value that is not a number, are errors.
  *
  * A channel that is not replaced is the operand of `color` when the result
  * has the head of `color`, and otherwise the field of that name
@@ -946,6 +949,13 @@ function colorUpdate(
       ],
       changes.toString()
     );
+  // A channel is a number. A value of another type is refused here: the
+  // type of the dictionary does not state its values.
+  for (const key of keys) {
+    const given = changes.get(key)!;
+    if (!given.type.matches('number') && given.type.type !== 'unknown')
+      return ce.typeError('number', given.type, given);
+  }
   const srgb = keys.some((key) => SRGB_FIELDS.includes(key));
   const oklch = keys.some((key) => OKLCH_FIELDS.includes(key));
   if (srgb && oklch)
@@ -1755,8 +1765,9 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       'Rgb color) or `l`, `c`, `h` (OKLCh, the result is an Oklch color); ' +
       '`alpha` goes with either, or alone, and then the result is in the ' +
       'color space of the color. Keys of the two models together are an ' +
-      '`expected-value` error, and a key that is not a channel is an ' +
-      '`unknown-field` error',
+      '`expected-value` error, a key that is not a channel is an ' +
+      '`unknown-field` error, and a value that is not a number is an ' +
+      '`incompatible-type` error',
     examples: [
       'ColorUpdate(Rgb(1, 0, 0), {l -> 0.8})',
       'ColorUpdate(Rgb(1, 0, 0), {alpha -> 0.5})',

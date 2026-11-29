@@ -301,10 +301,24 @@ describe('UPDATE OF A COLOR', () => {
     ]);
   });
 
-  test('a value that is not a number is refused before the program runs', () => {
-    expect(staticCodes('rgb(1, 0, 0).update({l -> "a"})')).toEqual([
-      'incompatible-type',
-    ]);
+  test('a value that is not a number is an error', () => {
+    expect(run('rgb(1, 0, 0).update({l -> "a"})')).toBe(
+      'Error(ErrorCode("incompatible-type", "number", "string"), "a")'
+    );
+    // A value with no value yet is kept.
+    expect(value('rgb(1, 0, 0).update({l -> x})').ops![0].toString()).toBe('x');
+    // An argument that is not a dictionary is refused before the program
+    // runs.
+    expect(staticCodes('rgb(1, 0, 0).update(3)')).toEqual(['incompatible-type']);
+  });
+
+  // The type of the dictionary need not state its values: a function that
+  // passes on its own `opts: dictionary` calls the member.
+  test('a dictionary of no stated value type is accepted', () => {
+    expect(
+      run(`function recolor(c: color, opts: dictionary) { c.update(opts) }
+recolor(rgb(1, 0, 0), {g -> 1})`)
+    ).toBe('Rgb(1, 1, 0)');
   });
 
   test('the update of a color with no value stays unevaluated', () => {
@@ -528,6 +542,24 @@ let fig = Fig(1)
 let c: color = rgb(1, 0, 0)
 (update(fig, {a -> 1}), fig.update({a -> 1}), c.update({alpha -> 0.5}), rgb(1, 0, 0).update({g -> 1}))`)
     ).toBe('("figure", "figure", Rgb(1, 0, 0, 0.5), Rgb(1, 1, 0))');
+  });
+
+  // A host whose protocol declares `update` can make `color` conform with
+  // the library operator. A member call on a receiver with no static type
+  // is the call of the protocol function, which then reaches a color and a
+  // figure alike.
+  test('a protocol that color conforms to with the library operator', () => {
+    expect(
+      run(`protocol Drawable { function update(self: Self, opts: dictionary) -> Self }
+type Fig = tuple<n: integer> is Drawable {
+  function update(self: Fig, opts: dictionary) -> Fig { Fig(self.n + 1) }
+}
+type color is Drawable {
+  function update(self: color, opts: dictionary) -> color { colorUpdate(self, opts) }
+}
+let f = v => v.update({alpha -> 0.5})
+(f(Fig(1)), f(rgb(1, 0, 0)), update(rgb(1, 0, 0), {g -> 1}))`)
+    ).toBe('(Fig(2), Rgb(1, 0, 0, 0.5), Rgb(1, 1, 0))');
   });
 
   test('a built-in member wins over a protocol member declared on color', () => {
