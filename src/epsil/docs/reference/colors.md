@@ -120,7 +120,7 @@ category.
 
 ### asHsl
 
-MathJSON `AsHsl` · `(color | string | tuple) -> color`
+MathJSON `AsHsl` · `(broadcastable<color | string | tuple>) -> color`
 
 - argument 1 — The color: a color head, a CSS color string or a tuple of sRGB channels in [0, 1]; a list of colors gives a list. Sample: `rgb(1, 0.5, 0)`.
 
@@ -133,7 +133,7 @@ asHsl(rgb(1, 0.5, 0))
 
 ### asHsv
 
-MathJSON `AsHsv` · `(color | string | tuple) -> color`
+MathJSON `AsHsv` · `(broadcastable<color | string | tuple>) -> color`
 
 - argument 1 — The color: a color head, a CSS color string or a tuple of sRGB channels in [0, 1]; a list of colors gives a list. Sample: `rgb(1, 0.5, 0)`.
 
@@ -146,7 +146,7 @@ asHsv(rgb(1, 0.5, 0))
 
 ### asOklab
 
-MathJSON `AsOklab` · `(color | string | tuple) -> color`
+MathJSON `AsOklab` · `(broadcastable<color | string | tuple>) -> color`
 
 - argument 1 — The color: a color head, a CSS color string or a tuple of sRGB channels in [0, 1]; a list of colors gives a list. Sample: `oklch(0.7, 0.15, 30)`.
 
@@ -159,7 +159,7 @@ asOklab(oklch(0.7, 0.15, 30))
 
 ### asOklch
 
-MathJSON `AsOklch` · `(color | string | tuple) -> color`
+MathJSON `AsOklch` · `(broadcastable<color | string | tuple>) -> color`
 
 - argument 1 — The color: a color head, a CSS color string or a tuple of sRGB channels in [0, 1]; a list of colors gives a list. Sample: `oklab(0.7, 0.1, 0.1)`.
 
@@ -177,7 +177,7 @@ asOklch(rgb(1, 0, 0))
 
 ### asRgb
 
-MathJSON `AsRgb` · `(color | string | tuple) -> color`
+MathJSON `AsRgb` · `(broadcastable<color | string | tuple>) -> color`
 
 - argument 1 — The color: a color head, a CSS color string or a tuple of sRGB channels in [0, 1]; a list of colors gives a list. Sample: `hsl(120, 1, 0.5)`.
 
@@ -425,7 +425,7 @@ gamutMap(oklch(0.7, 0.4, 30), "display-p3")
 
 ### hsl
 
-MathJSON `Hsl` · `(h: number, s: number, l: number, alpha: number?) -> color`
+MathJSON `Hsl` · `(h: broadcastable<number>, s: broadcastable<number>, l: broadcastable<number>, alpha: broadcastable<number>?) -> color`
 
 - `h` — The hue, in degrees, read modulo 360. Sample: `120`.
 - `s` — The saturation, from 0 to 1; a value outside is clamped. Sample: `1`.
@@ -441,7 +441,7 @@ asRgb(hsl(120, 1, 0.5))
 
 ### hsv
 
-MathJSON `Hsv` · `(h: number, s: number, v: number, alpha: number?) -> color`
+MathJSON `Hsv` · `(h: broadcastable<number>, s: broadcastable<number>, v: broadcastable<number>, alpha: broadcastable<number>?) -> color`
 
 - `h` — The hue, in degrees, read modulo 360. Sample: `30`.
 - `s` — The saturation, from 0 to 1; a value outside is clamped. Sample: `1`.
@@ -457,7 +457,7 @@ asRgb(hsv(30, 1, 1))
 
 ### oklab
 
-MathJSON `Oklab` · `(l: number, a: number, b: number, alpha: number?) -> color`
+MathJSON `Oklab` · `(l: broadcastable<number>, a: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color`
 
 - `l` — The perceptual lightness, from 0 (black) to 1 (white). Sample: `0.7`.
 - `a` — The green-red axis, about -0.4 (green) to 0.4 (red). Sample: `0.1`.
@@ -473,7 +473,7 @@ asOklch(oklab(0.7, 0.1, 0.1))
 
 ### oklch
 
-MathJSON `Oklch` · `(l: number, c: number, h: number, alpha: number?) -> color`
+MathJSON `Oklch` · `(l: broadcastable<number>, c: broadcastable<number>, h: broadcastable<number>, alpha: broadcastable<number>?) -> color`
 
 - `l` — The perceptual lightness, from 0 (black) to 1 (white). Sample: `0.7`.
 - `c` — The chroma, from 0 (gray) to about 0.4. Sample: `0.15`.
@@ -489,7 +489,7 @@ colorToString(oklch(0.7, 0.15, 30))
 
 ### rgb
 
-MathJSON `Rgb` · `(r: number, g: number, b: number, alpha: number?) -> color`
+MathJSON `Rgb` · `(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color`
 
 - `r` — The red channel, from 0 to 1; a value outside [0, 1] is extended sRGB and is kept. Sample: `1`.
 - `g` — The green channel, from 0 to 1. Sample: `0.5`.
@@ -510,7 +510,7 @@ colorToString(rgb(1, 0.5, 0, 0.5))
 
 ### rgb255
 
-MathJSON `Rgb255` · `(r: number, g: number, b: number, alpha: number?) -> color`
+MathJSON `Rgb255` · `(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color`
 
 - `r` — The red channel, from 0 to 255; a value outside [0, 255] is extended sRGB and is kept. Sample: `255`.
 - `g` — The green channel, from 0 to 255. Sample: `128`.

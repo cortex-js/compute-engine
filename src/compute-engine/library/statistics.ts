@@ -441,7 +441,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       complexity: 7500,
       // The error functions apply to each element of a list, as the other
       // special functions of one argument (`Gamma`, `Zeta`, …) do.
-      broadcastable: true,
       // The carrier is every point where erf has a value: the finite
       // complex numbers (erf is entire) and the signed infinities
       // (`Erf(±∞) = ±1` — which is also why the RESULT is plain
@@ -452,7 +451,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       // carrier is not a subtype of `complex`, so the derived default
       // would be `reject`).
       signature:
-        '(complex | signed_infinity, (complex | signed_infinity)?) -> complex',
+        '(broadcastable<complex | signed_infinity>, broadcastable<complex | signed_infinity>?) -> complex',
       nanBehavior: 'propagate',
       // Erf is entire and bounded on the reals (Erf(±∞) = ±1); a finite
       // complex argument gives a finite complex value. An operand of unproven
@@ -515,7 +514,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       examples: ['Erfc(0.5)', 'Erfc(-oo)'],
       parameters: [{ description: 'The point x.', sample: '1/2' }],
       complexity: 7500,
-      broadcastable: true,
       // The same carrier as `Erf` (erfc = 1 − erf): the finite complex
       // numbers plus the signed infinities, where the values are genuine
       // (`Erfc(+∞) = 0`, `Erfc(−∞) = 2`) — and finite, which is why the
@@ -524,7 +522,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       // bypasses validation here); it used to stay inert. `NaN`
       // propagates (explicit: this carrier is not a subtype of
       // `complex`, so the derived default would be `reject`).
-      signature: '(complex | signed_infinity) -> complex',
+      signature: '(broadcastable<complex | signed_infinity>) -> complex',
       nanBehavior: 'propagate',
       // Same shape as Erf: entire, bounded on the reals (Erfc(±∞) = 2, 0).
       type: ([x], context) => {
@@ -584,7 +582,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       complexity: 7500,
-      broadcastable: true,
       // The engine has a REAL kernel only. On the real segment (−1, 1) the
       // value is a finite real, ±1 are the ±∞ poles, and everywhere else on
       // the carrier the application has a value the engine cannot compute
@@ -595,7 +592,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       // infinity is decided: erfinv has no limit there, so `±∞` and `~oo`
       // answer NaN. `NaN` propagates (explicit: the
       // carrier is not below `complex`).
-      signature: '(complex | infinity, (complex | infinity)?) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number',
       nanBehavior: 'propagate',
       type: ([x, z], context) => {
         // A proven-NaN operand declines, so the framework's proven-NaN arm
@@ -676,7 +674,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       examples: ['Erfi(0.5)'],
       parameters: [{ description: 'The point x.', sample: '1/2' }],
       complexity: 7500,
-      broadcastable: true,
       // The carrier is every point where erfi has a value: the finite
       // complex numbers (erfi is entire) and the signed infinities
       // (`Erfi(±∞) = ±∞`). `~oo` is off-carrier — an `incompatible-type`
@@ -685,7 +682,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       // bound on the real axis, so it has no limit at complex infinity (it
       // used to answer `~oo`, a value erfi does not have). `NaN` propagates
       // (explicit: the carrier is not below `complex`).
-      signature: '(complex | signed_infinity) -> complex | signed_infinity',
+      signature:
+        '(broadcastable<complex | signed_infinity>) -> complex | signed_infinity',
       nanBehavior: 'propagate',
       // Erfi is entire and odd: a finite real → finite real, but Erfi(±∞) =
       // ±∞, so an argument only known to be on the EXTENDED real line needs

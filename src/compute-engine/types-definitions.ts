@@ -2893,9 +2893,19 @@ export type OperatorDefinitionFlags = {
    */
   scoped: boolean;
 
-  /**  If `true`, the operator is applied element by element to lists, matrices
-   * (`["List"]` or `["Tuple"]` expressions) and equations (relational
-   * operators).
+  /** If `true`, the operator is applied element by element to a collection
+   * operand (a list, a matrix, a tuple): each cell of the collection is an
+   * operand of one application. An equation is not mapped (`Sin(x = 1)` is
+   * an `incompatible-type` error).
+   *
+   * The standard library declares the parameters that map as
+   * `broadcastable<T>` in the signature instead. An operator definition
+   * that you declare with an `evaluate` handler still needs the flag to map:
+   * a `broadcastable<T>` parameter alone does not map it yet. The
+   * flag will be deprecated when it does.
+   *
+   * On a boxed definition the flag is derived: a standard-library operator
+   * whose signature declares a `broadcastable<T>` parameter has it set.
    *
    * **Default**: `false`
    */

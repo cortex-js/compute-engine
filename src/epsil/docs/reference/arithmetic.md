@@ -312,7 +312,7 @@ category.
 
 ### abs
 
-MathJSON `Abs` · `(complex | infinity | quantity) -> number`
+MathJSON `Abs` · `(broadcastable<complex | infinity | quantity>) -> number`
 
 - argument 1 — The number; a complex number gives its modulus. Sample: `-3`.
 
@@ -325,7 +325,7 @@ Absolute value (magnitude) of a number.
 
 ### absArg
 
-MathJSON `AbsArg` · `(complex | infinity) -> tuple<+oo | real, real>`
+MathJSON `AbsArg` · `(broadcastable<complex | infinity>) -> tuple<+oo | real, real>`
 
 - argument 1 — The complex number to write in polar form. Sample: `1 + i`.
 
@@ -349,7 +349,7 @@ Sum of two or more values.
 
 ### airyAi
 
-MathJSON `AiryAi` · `(complex | infinity) -> number`
+MathJSON `AiryAi` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point at which the function is evaluated. Sample: `1`.
 
@@ -362,7 +362,7 @@ N(airyAi(1))
 
 ### airyAiPrime
 
-MathJSON `AiryAiPrime` · `(complex | infinity) -> number`
+MathJSON `AiryAiPrime` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point at which the function is evaluated. Sample: `1`.
 
@@ -375,7 +375,7 @@ N(airyAiPrime(0))
 
 ### airyBi
 
-MathJSON `AiryBi` · `(complex | infinity) -> number`
+MathJSON `AiryBi` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point at which the function is evaluated. Sample: `1`.
 
@@ -388,7 +388,7 @@ N(airyBi(0))
 
 ### airyBiPrime
 
-MathJSON `AiryBiPrime` · `(complex | infinity) -> number`
+MathJSON `AiryBiPrime` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point at which the function is evaluated. Sample: `1`.
 
@@ -401,7 +401,7 @@ N(airyBiPrime(0))
 
 ### arg
 
-MathJSON `Arg` · `(complex | infinity) -> number`
+MathJSON `Arg` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The complex number; a negative real number gives π, and 0 gives 0. Sample: `1 + i`.
 
@@ -414,7 +414,7 @@ MathJSON `Arg` · `(complex | infinity) -> number`
 
 ### argument
 
-MathJSON `Argument` · `(complex | infinity) -> number`
+MathJSON `Argument` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The complex number; a negative real number gives π, and 0 gives 0. Sample: `1 + i`.
 
@@ -427,7 +427,7 @@ Complex argument (phase angle) of a number, in the engine's angular unit.
 
 ### besselI
 
-MathJSON `BesselI` · `(order: complex, z: complex | infinity) -> number`
+MathJSON `BesselI` · `(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number`
 
 - `order` — The order ν of the function. Sample: `0`.
 - `z` — The point at which the function is evaluated. Sample: `1`.
@@ -441,7 +441,7 @@ N(besselI(0, 1))
 
 ### besselJ
 
-MathJSON `BesselJ` · `(order: complex, z: complex | infinity) -> number`
+MathJSON `BesselJ` · `(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number`
 
 - `order` — The order ν of the function. Sample: `0`.
 - `z` — The point at which the function is evaluated. Sample: `1`.
@@ -455,7 +455,7 @@ N(besselJ(0, 1))
 
 ### besselK
 
-MathJSON `BesselK` · `(order: complex, z: complex | infinity) -> number`
+MathJSON `BesselK` · `(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number`
 
 - `order` — The order ν of the function. Sample: `0`.
 - `z` — The point at which the function is evaluated; at 0 the function is infinite, or stays unevaluated for some orders. Sample: `1`.
@@ -469,7 +469,7 @@ N(besselK(0, 1))
 
 ### besselY
 
-MathJSON `BesselY` · `(order: complex, z: complex | infinity) -> number`
+MathJSON `BesselY` · `(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number`
 
 - `order` — The order ν of the function. Sample: `0`.
 - `z` — The point at which the function is evaluated; at 0 the function is infinite, or stays unevaluated for some orders. Sample: `1`.
@@ -483,7 +483,7 @@ N(besselY(0, 1))
 
 ### beta
 
-MathJSON `Beta` · `(complex | infinity, complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number`
+MathJSON `Beta` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<complex | infinity>?, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — With two arguments, the parameter a; with three, the upper limit z of the incomplete beta function B_z(a, b); with four, the lower limit z0. Sample: `2`.
 - argument 2 — With two arguments, the parameter b; with three, the parameter a; with four, the upper limit z1 of B_z1(a, b) − B_z0(a, b). Sample: `3`.
@@ -520,7 +520,7 @@ N(catalanConstant)
 
 ### ceil
 
-MathJSON `Ceil` · `(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo`
+MathJSON `Ceil` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to round up. Sample: `2.3`.
 - `step` — The step whose multiple is the result, 1 by default; a negative step acts as its magnitude, and 0 gives NaN. Sample: `10`.
@@ -553,7 +553,7 @@ chop([0.004, 0.5, 3 + 0.002i], 0.01)
 
 ### clamp
 
-MathJSON `Clamp` · `(x: real | signed_infinity, lower: real | signed_infinity, upper: real | signed_infinity) -> real | signed_infinity`
+MathJSON `Clamp` · `(x: broadcastable<real | signed_infinity>, lower: broadcastable<real | signed_infinity>, upper: broadcastable<real | signed_infinity>) -> real | signed_infinity`
 
 - `x` — The value to clamp. Sample: `12`.
 - `lower` — The lower bound. Sample: `0`.
@@ -593,7 +593,7 @@ Complex infinity, a single unsigned infinity in the complex plane.
 
 ### complexRoots
 
-MathJSON `ComplexRoots` · `(complex, integer) -> list<number>`
+MathJSON `ComplexRoots` · `(broadcastable<complex>, broadcastable<integer>) -> list<number>`
 
 - argument 1 — The number whose roots are returned. Sample: `8`.
 - argument 2 — The number of roots, a positive integer; the list starts at the principal root and goes counterclockwise. Sample: `3`.
@@ -636,7 +636,7 @@ This symbol indicates that some elements in a collection have been omitted, for 
 
 ### denominator
 
-MathJSON `Denominator` · `(number) -> nothing | number`
+MathJSON `Denominator` · `(broadcastable<number>) -> nothing | number`
 
 - argument 1 — The fraction or expression, read as written: `Denominator(6/8)` is 8. Sample: `3/4`.
 
@@ -649,7 +649,7 @@ Denominator of an expression
 
 ### digamma
 
-MathJSON `Digamma` · `(complex | infinity) -> number`
+MathJSON `Digamma` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point; 0 and the negative integers are poles. Sample: `1`.
 
@@ -662,7 +662,7 @@ Digamma function, the logarithmic derivative of the gamma function
 
 ### dirichletBeta
 
-MathJSON `DirichletBeta` · `(complex | infinity) -> number`
+MathJSON `DirichletBeta` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point s; the function is entire. Sample: `2`.
 
@@ -675,7 +675,7 @@ Dirichlet beta function β(s) = Σ_&#123;n≥0&#125; (−1)^n/(2n+1)^s = 4^(−s
 
 ### dirichletEta
 
-MathJSON `DirichletEta` · `(complex | infinity) -> number`
+MathJSON `DirichletEta` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point s; the function is entire. Sample: `2`.
 
@@ -702,7 +702,7 @@ Euclidean distance between two points, broadcasting over a list of points.
 
 ### Divide
 
-`(complex | infinity, (complex | infinity)+) -> number`
+`(broadcastable<complex | infinity>, broadcastable<complex | infinity>+) -> number`
 
 Quotient of a numerator and one or more denominators.
 
@@ -713,7 +713,7 @@ Quotient of a numerator and one or more denominators.
 
 ### elementMax
 
-MathJSON `ElementMax` · `(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity`
+MathJSON `ElementMax` · `(broadcastable<real | signed_infinity>, broadcastable<real | signed_infinity>+) -> real | signed_infinity`
 
 - argument 1 — A number, or a collection of numbers. Sample: `3`.
 - arguments 2, … — More numbers or collections; two collections are compared element by element and must have the same length. Sample: `5`.
@@ -727,7 +727,7 @@ elementMax([1, 5, 3], [4, 2, 6])
 
 ### elementMin
 
-MathJSON `ElementMin` · `(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity`
+MathJSON `ElementMin` · `(broadcastable<real | signed_infinity>, broadcastable<real | signed_infinity>+) -> real | signed_infinity`
 
 - argument 1 — A number, or a collection of numbers. Sample: `3`.
 - arguments 2, … — More numbers or collections; two collections are compared element by element and must have the same length. Sample: `5`.
@@ -776,7 +776,7 @@ N(eulerGamma)
 
 ### exp
 
-MathJSON `Exp` · `(number) -> number`
+MathJSON `Exp` · `(broadcastable<number>) -> number`
 
 - argument 1 — The exponent; a collection is mapped element by element. Sample: `1`.
 
@@ -789,7 +789,7 @@ Natural exponential function: e^x. Applied to a matrix (or any collection), it b
 
 ### exp2
 
-MathJSON `Exp2` · `(number) -> number`
+MathJSON `Exp2` · `(broadcastable<number>) -> number`
 
 - argument 1 — The exponent. Sample: `10`.
 
@@ -813,7 +813,7 @@ Euler's number e ≈ 2.71828, the base of the natural logarithm.
 
 ### Factorial
 
-`(complex | infinity) -> number`
+`(broadcastable<complex | infinity>) -> number`
 
 Factorial function: the product of all positive integers less than or equal to n
 
@@ -824,7 +824,7 @@ Factorial function: the product of all positive integers less than or equal to n
 
 ### factorial2
 
-MathJSON `Factorial2` · `(complex | infinity) -> number`
+MathJSON `Factorial2` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The number n; a negative odd integer has a finite value, and a negative even integer is a pole. Sample: `7`.
 
@@ -837,7 +837,7 @@ Double Factorial Function
 
 ### floor
 
-MathJSON `Floor` · `(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo`
+MathJSON `Floor` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to round down. Sample: `2.7`.
 - `step` — The step whose multiple is the result, 1 by default; a negative step acts as its magnitude, and 0 gives NaN. Sample: `10`.
@@ -851,7 +851,7 @@ Rounds a number down to the nearest integer, or with a step to the greatest mult
 
 ### fract
 
-MathJSON `Fract` · `(real | signed_infinity | ~oo) -> real<0..1>`
+MathJSON `Fract` · `(broadcastable<real | signed_infinity | ~oo>) -> real<0..1>`
 
 - argument 1 — The number; the result is in [0, 1), also for a negative number. Sample: `3.75`.
 
@@ -877,7 +877,7 @@ Greatest Common Divisor
 
 ### gamma
 
-MathJSON `Gamma` · `(complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number`
+MathJSON `Gamma` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>?, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The point z; with two or three arguments, the parameter s of the incomplete gamma function. Sample: `5`.
 - argument 2 — The lower limit z of the upper incomplete gamma function Γ(s, z); with three arguments, the lower limit z0. Sample: `1`.
@@ -902,7 +902,7 @@ N(gamma(2, 1, 3))
 
 ### gammaLn
 
-MathJSON `GammaLn` · `(complex | infinity) -> number`
+MathJSON `GammaLn` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point; at a pole of Γ, 0 or a negative integer, the result is +∞. Sample: `10`.
 
@@ -937,7 +937,7 @@ The rational number one half (1/2).
 
 ### harmonicNumber
 
-MathJSON `HarmonicNumber` · `(complex | infinity, (complex | infinity)?) -> number`
+MathJSON `HarmonicNumber` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The index n; a negative integer is a pole. Sample: `10`.
 - argument 2 — The order r of the generalized harmonic number, 1 by default. Sample: `2`.
@@ -951,7 +951,7 @@ Harmonic number H_n = Σ_&#123;k=1&#125;^n 1/k, exact at a non-negative integer 
 
 ### heaviside
 
-MathJSON `Heaviside` · `(real | signed_infinity) -> rational<0..1>`
+MathJSON `Heaviside` · `(broadcastable<real | signed_infinity>) -> rational<0..1>`
 
 - argument 1 — The real number; the result is 1/2 at 0. Sample: `3`.
 
@@ -964,7 +964,7 @@ Heaviside step function.
 
 ### hurwitzZeta
 
-MathJSON `HurwitzZeta` · `(complex | infinity, complex | infinity, integer?) -> number`
+MathJSON `HurwitzZeta` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<integer>?) -> number`
 
 - argument 1 — The exponent s; s = 1 is a pole. Sample: `2`.
 - argument 2 — The shift a; 0 or a negative integer is a pole when the real part of s is positive. Sample: `2`.
@@ -979,7 +979,7 @@ hurwitzZeta(2, 2)
 
 ### im
 
-MathJSON `Im` · `(complex | infinity) -> number`
+MathJSON `Im` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The complex number; a real number gives 0. Sample: `3 + 4i`.
 
@@ -992,7 +992,7 @@ im(3 + 4i)
 
 ### imaginary
 
-MathJSON `Imaginary` · `(complex | infinity) -> number`
+MathJSON `Imaginary` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The number whose imaginary part is taken. Sample: `3 + 4i`.
 
@@ -1053,7 +1053,7 @@ interpret(1 + 2 + ContinuationPlaceholder + n)
 
 ### isComposite
 
-MathJSON `IsComposite` · `(number) -> boolean`
+MathJSON `IsComposite` · `(broadcastable<number>) -> boolean`
 
 - argument 1 — The number to test; a non-integer or an integer below 4 is not composite. Sample: `21`.
 
@@ -1066,7 +1066,7 @@ MathJSON `IsComposite` · `(number) -> boolean`
 
 ### isEven
 
-MathJSON `IsEven` · `(number) -> boolean`
+MathJSON `IsEven` · `(broadcastable<number>) -> boolean`
 
 - argument 1 — The number to test; a non-integer is not even. Sample: `8`.
 
@@ -1079,7 +1079,7 @@ MathJSON `IsEven` · `(number) -> boolean`
 
 ### isOdd
 
-MathJSON `IsOdd` · `(number) -> boolean`
+MathJSON `IsOdd` · `(broadcastable<number>) -> boolean`
 
 - argument 1 — The number to test; a non-integer is not odd. Sample: `7`.
 
@@ -1092,7 +1092,7 @@ MathJSON `IsOdd` · `(number) -> boolean`
 
 ### isPrime
 
-MathJSON `IsPrime` · `(number) -> boolean`
+MathJSON `IsPrime` · `(broadcastable<number>) -> boolean`
 
 - argument 1 — The number to test; a non-integer or an integer below 2 is not prime. Sample: `17`.
 
@@ -1118,7 +1118,7 @@ Least Common Multiple
 
 ### lambertW
 
-MathJSON `LambertW` · `(z: complex | infinity, branch: integer?) -> number`
+MathJSON `LambertW` · `(z: broadcastable<complex | infinity>, branch: broadcastable<integer>?) -> number`
 
 - `z` — The argument; on the principal branch the value is real for z ≥ -1/e. Sample: `1`.
 - `branch` — The branch: 0, the default, is the principal branch, and -1 the other real branch, for -1/e ≤ z &lt; 0. Sample: `-1`.
@@ -1137,7 +1137,7 @@ N(lambertW(-0.1, branch: -1))
 
 ### lb
 
-MathJSON `Lb` · `(number) -> number`
+MathJSON `Lb` · `(broadcastable<number>) -> number`
 
 - argument 1 — The number whose base-2 logarithm is taken. Sample: `8`.
 
@@ -1150,7 +1150,7 @@ Base-2 Logarithm
 
 ### lerchPhi
 
-MathJSON `LerchPhi` · `(z: complex, s: complex, a: complex) -> number`
+MathJSON `LerchPhi` · `(z: broadcastable<complex>, s: broadcastable<complex>, a: broadcastable<complex>) -> number`
 
 - `z` — The base of the powers zᵏ in the numerators. Sample: `1/2`.
 - `s` — The exponent of the denominators (k + a)^s. Sample: `2`.
@@ -1170,7 +1170,7 @@ N(lerchPhi(1/2, 1, 1))
 
 ### lg
 
-MathJSON `Lg` · `(number) -> number`
+MathJSON `Lg` · `(broadcastable<number>) -> number`
 
 - argument 1 — The number whose base-10 logarithm is taken. Sample: `100`.
 
@@ -1183,7 +1183,7 @@ Base-10 Logarithm
 
 ### ln
 
-MathJSON `Ln` · `(complex | infinity, base: (complex | infinity)?) -> complex | infinity`
+MathJSON `Ln` · `(broadcastable<complex | infinity>, base: broadcastable<complex | infinity>?) -> complex | infinity`
 
 - argument 1 — The number whose logarithm is taken; the logarithm of 0 is -oo. Sample: `2`.
 - `base` — The base of the logarithm; by default e. Sample: `2`.
@@ -1202,7 +1202,7 @@ ln(8, 2)
 
 ### log
 
-MathJSON `Log` · `(complex | infinity, base: (complex | infinity)?) -> number`
+MathJSON `Log` · `(broadcastable<complex | infinity>, base: broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The number whose logarithm is taken; the logarithm of 0 is -oo. Sample: `1000`.
 - `base` — The base of the logarithm; by default 10. Sample: `2`.
@@ -1216,7 +1216,7 @@ Log(z, b = 10) = Logarithm of base b
 
 ### log10
 
-MathJSON `Log10` · `(number) -> number`
+MathJSON `Log10` · `(broadcastable<number>) -> number`
 
 - argument 1 — The number whose base-10 logarithm is taken. Sample: `1000`.
 
@@ -1229,7 +1229,7 @@ Base-10 Logarithm
 
 ### log2
 
-MathJSON `Log2` · `(number) -> number`
+MathJSON `Log2` · `(broadcastable<number>) -> number`
 
 - argument 1 — The number whose base-2 logarithm is taken. Sample: `32`.
 
@@ -1298,7 +1298,7 @@ Minimum of two or more numbers.
 
 ### Mod
 
-`(real, real, real?) -> real`
+`(broadcastable<real>, broadcastable<real>, broadcastable<real>?) -> real`
 
 Modulo: the remainder of the floored division of x by y. The sign of the result follows the sign of the divisor y (floored-division convention, matching most CAS). For a truncated/round-to-nearest remainder, see `remainder`.
 
@@ -1314,7 +1314,7 @@ Mod(9, 3, 1)
 
 ### Multiply
 
-`(number*) -> number`
+`(broadcastable<number>*) -> number`
 
 Product of two or more values.
 
@@ -1336,7 +1336,7 @@ Not a Number, the result of a floating-point operation that is undefined or unre
 
 ### Negate
 
-`(complex | infinity) -> number`
+`(broadcastable<complex | infinity>) -> number`
 
 Additive Inverse
 
@@ -1358,7 +1358,7 @@ Negative infinity (−∞).
 
 ### numerator
 
-MathJSON `Numerator` · `(number) -> nothing | number`
+MathJSON `Numerator` · `(broadcastable<number>) -> nothing | number`
 
 - argument 1 — The fraction or the expression whose numerator is taken; an integer is its own numerator. Sample: `3/4`.
 
@@ -1371,7 +1371,7 @@ Numerator of an expression
 
 ### numeratorDenominator
 
-MathJSON `NumeratorDenominator` · `(number) -> nothing | tuple<number, number>`
+MathJSON `NumeratorDenominator` · `(broadcastable<number>) -> nothing | tuple<number, number>`
 
 - argument 1 — The fraction or the expression whose numerator and denominator are taken; an integer n gives (n, 1). Sample: `3/4`.
 
@@ -1395,7 +1395,7 @@ PlusMinus(1, 0.1)
 
 ### polyGamma
 
-MathJSON `PolyGamma` · `(order: integer, complex | infinity) -> number`
+MathJSON `PolyGamma` · `(order: broadcastable<integer>, broadcastable<complex | infinity>) -> number`
 
 - `order` — The order m of the derivative, 0 for the digamma function; a call with one argument is the digamma of that argument. Sample: `1`.
 - argument 2 — The argument; the function has poles at 0 and at the negative integers. Sample: `2`.
@@ -1425,7 +1425,7 @@ Positive infinity (+∞).
 
 ### Power
 
-`(complex | infinity, complex | signed_infinity) -> number`
+`(broadcastable<complex | infinity>, broadcastable<complex | signed_infinity>) -> number`
 
 Exponentiation: raise a base to a power.
 
@@ -1436,7 +1436,7 @@ Exponentiation: raise a base to a power.
 
 ### PreDecrement
 
-`(number) -> number`
+`(broadcastable<number>) -> number`
 
 Decrement a number by one.
 
@@ -1447,7 +1447,7 @@ PreDecrement(5)
 
 ### PreIncrement
 
-`(number) -> number`
+`(broadcastable<number>) -> number`
 
 Increment a number by one.
 
@@ -1491,7 +1491,7 @@ Construct a rational number from a numerator and denominator.
 
 ### rationalize
 
-MathJSON `Rationalize` · `(x: real, tolerance: real<0..>?) -> rational`
+MathJSON `Rationalize` · `(x: broadcastable<real>, tolerance: broadcastable<real<0..>>?) -> rational`
 
 - `x` — The real number to approximate. Sample: `sqrt(3)`.
 - `tolerance` — The largest error allowed; by default about 1e-15, the precision of a machine float. Sample: `0.01`.
@@ -1510,7 +1510,7 @@ rationalize(sqrt(3), 1/500)
 
 ### re
 
-MathJSON `Re` · `(complex | infinity) -> number`
+MathJSON `Re` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The number whose real part is taken. Sample: `3 + 4i`.
 
@@ -1523,7 +1523,7 @@ re(3 + 4i)
 
 ### real
 
-MathJSON `Real` · `(complex | infinity) -> number`
+MathJSON `Real` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The number whose real part is taken. Sample: `3 + 4i`.
 
@@ -1550,7 +1550,7 @@ IEEE remainder: the signed remainder after dividing x by y, with the quotient ro
 
 ### root
 
-MathJSON `Root` · `(complex | infinity, complex | infinity) -> number`
+MathJSON `Root` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The number whose root is taken; a negative number has a real root of an odd degree. Sample: `8`.
 - argument 2 — The degree n of the root, not 0. Sample: `3`.
@@ -1564,7 +1564,7 @@ n-th root of a value.
 
 ### round
 
-MathJSON `Round` · `(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo`
+MathJSON `Round` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to round; a tie rounds away from zero. Sample: `3.14159`.
 - `step` — The step whose nearest multiple is returned; by default 1. Its sign is ignored, and a step of 0 gives NaN. Sample: `1/100`.
@@ -1578,7 +1578,7 @@ Rounds a number to the nearest integer, or with a step to the nearest multiple o
 
 ### sign
 
-MathJSON `Sign` · `(complex | signed_infinity | ~oo) -> complex`
+MathJSON `Sign` · `(broadcastable<complex | signed_infinity | ~oo>) -> complex`
 
 - argument 1 — The number whose sign is taken. Sample: `-3`.
 
@@ -1591,7 +1591,7 @@ Sign of a number: -1, 0, or 1 for a real; `z/|z|`, the point of the unit circle 
 
 ### smoothstep
 
-MathJSON `Smoothstep` · `(edge0: real | signed_infinity, edge1: real | signed_infinity, x: real | signed_infinity) -> nan | real`
+MathJSON `Smoothstep` · `(edge0: broadcastable<real | signed_infinity>, edge1: broadcastable<real | signed_infinity>, x: broadcastable<real | signed_infinity>) -> nan | real`
 
 - `edge0` — The value of x at which the result starts to rise from 0. Sample: `0`.
 - `edge1` — The value of x at which the result reaches 1; an edge1 below edge0 makes the curve fall from 1 to 0. Sample: `1`.
@@ -1606,7 +1606,7 @@ Smooth Hermite interpolation between 0 and 1 as x goes from edge0 to edge1: t²(
 
 ### sqrt
 
-MathJSON `Sqrt` · `(complex | infinity) -> complex | infinity`
+MathJSON `Sqrt` · `(broadcastable<complex | infinity>) -> complex | infinity`
 
 - argument 1 — The number whose square root is taken; a negative number gives an imaginary root. Sample: `2`.
 
@@ -1619,7 +1619,7 @@ Square Root
 
 ### Square
 
-`(number) -> number`
+`(broadcastable<number>) -> number`
 
 Square of a number: x^2.
 
@@ -1630,7 +1630,7 @@ Square of a number: x^2.
 
 ### Subtract
 
-`(number+) -> number`
+`(broadcastable<number>+) -> number`
 
 Difference between two or more values.
 
@@ -1673,7 +1673,7 @@ The least upper bound of numbers, collections and intervals: like `max`, but the
 
 ### trigamma
 
-MathJSON `Trigamma` · `(complex | infinity) -> number`
+MathJSON `Trigamma` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The argument; the function has poles at 0 and at the negative integers. Sample: `1`.
 
@@ -1686,7 +1686,7 @@ N(trigamma(1))
 
 ### truncate
 
-MathJSON `Truncate` · `(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo`
+MathJSON `Truncate` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to truncate. Sample: `2.7`.
 - `step` — The step whose multiple is returned; by default 1. Its sign is ignored, and a step of 0 gives NaN. Sample: `10`.
@@ -1700,7 +1700,7 @@ Rounds a number towards zero (removes the fractional part), or with a step to th
 
 ### zeta
 
-MathJSON `Zeta` · `(s: complex | infinity, a: (complex | infinity)?) -> number`
+MathJSON `Zeta` · `(s: broadcastable<complex | infinity>, a: broadcastable<complex | infinity>?) -> number`
 
 - `s` — The argument; the function has a pole at 1. Sample: `2`.
 - `a` — The shift of the generalized zeta; by default 1, the Riemann zeta. Sample: `2`.

@@ -104,7 +104,12 @@ import {
   noteDefinitionCapturedTypes,
   resultOutsideCallType,
 } from './function-literal.js';
-import { signatureParamsAreScalar } from './callback-broadcast-admission.js';
+import {
+  type BroadcastableSlotMask,
+  signatureParamsAreScalar,
+  unwrapBroadcastableParams,
+  wrapBroadcastableParams,
+} from './callback-broadcast-admission.js';
 import {
   broadcastCellType,
   DECLARED_MISSING_MESSAGE,
@@ -560,6 +565,38 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * is host code even when it is bound in the system scope.
    * @internal */
   readonly _standardLibrary: boolean = isInstallingStandardLibrary();
+
+  /** The parameters that the declared signature of a standard-library
+   * definition marks `broadcastable<T>`, or `undefined` when it marks none
+   * (and for any other definition). The stored signature reads them as `T`
+   * (`unwrapBroadcastableParams()`); {@link declaredSignature} reads them
+   * as written.
+   * @internal */
+  _broadcastSlots: BroadcastableSlotMask | undefined = undefined;
+
+  private _declaredSignatureMemo:
+    | { working: BoxedType; declared: BoxedType }
+    | undefined = undefined;
+
+  /** The signature as the definition declares it, for printing: the
+   * signature with each parameter that the declaration marks
+   * `broadcastable<T>` (`_broadcastSlots`) written so. The same as
+   * `signature` for every other definition. Validation and typing read
+   * `signature`. */
+  get declaredSignature(): BoxedType {
+    const working = this.signature;
+    const mask = this._broadcastSlots;
+    if (mask === undefined) return working;
+    const memo = this._declaredSignatureMemo;
+    if (memo !== undefined && memo.working === working) return memo.declared;
+    const t = wrapBroadcastableParams(working.type, mask);
+    const declared =
+      t === working.type
+        ? working
+        : new BoxedType(t, this.engine._typeResolver);
+    this._declaredSignatureMemo = { working, declared };
+    return declared;
+  }
 
   /** The latent effects of applying this operator. `undefined` (and its
    * stated-pure twin `[]`) is the empty set (pure); `'any'` is the top
@@ -2086,8 +2123,15 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       return false;
     if (profile.signature === undefined) return false;
     const resolver = this.engine._typeResolver;
-    const typeString = (sig: BoxedType | Type | TypeString): string =>
-      new BoxedType(normalizeSignatureField(sig), resolver).toString();
+    // A library signature is read as its working signature (each
+    // `broadcastable<T>` parameter as `T`, `unwrapBroadcastableParams()`):
+    // the boxed library definition stores that one, and a spread of it
+    // carries it, while the profile holds the declared string.
+    const typeString = (sig: BoxedType | Type | TypeString): string => {
+      const t = new BoxedType(normalizeSignatureField(sig), resolver).type;
+      const working = unwrapBroadcastableParams(t)?.working ?? t;
+      return new BoxedType(working, resolver).toString();
+    };
     const signature =
       def.signature !== undefined
         ? typeString(def.signature)
@@ -2313,7 +2357,18 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
     if (def.signature) {
       const oldSig = normalizeSignatureField(def.signature);
-      const sigType = parseType(oldSig, this.engine._typeResolver);
+      const declaredType = parseType(oldSig, this.engine._typeResolver);
+      // A standard-library definition validates and types its applications
+      // with its WORKING signature: each `broadcastable<T>` parameter read as
+      // `T`. The declared signature is kept for printing
+      // (`declaredSignature`), and the parameters it marks make the
+      // definition `broadcastable` (below).
+      const split = this._standardLibrary
+        ? unwrapBroadcastableParams(declaredType)
+        : undefined;
+      this._broadcastSlots = split?.mask;
+      this._declaredSignatureMemo = undefined;
+      const sigType = split?.working ?? declaredType;
       const newSig = this.engine.type(sigType);
       // Check the default values of the optional parameters and box them in
       // the declaring scope, before the signature is installed: a default
@@ -2985,6 +3040,21 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     }
 
     this.evaluate = evaluate;
+
+    // A standard-library definition is `broadcastable` when its declared
+    // signature marks a parameter `broadcastable<T>` (`_broadcastSlots`;
+    // `docs/plans/2026-11-28-binding-model-phase1-implementation.md`).
+    // Any other definition keeps its own setting: a user function, where the
+    // flag would add leaf mapping to the one-rank mapping of
+    // `broadcastable<value>`, and an external definition, where the flag
+    // would also map a sibling slot that binds whole (`list<number>`).
+    if (
+      this._broadcastSlots !== undefined &&
+      !this._isLambda &&
+      !this.broadcastable
+    )
+      this.broadcastable = true;
+
     // An asynchronous-only operator is what the asynchronous route's held-
     // operand walk looks for; the engine records that one exists so that an
     // engine without any skips the walk. Both handlers are assigned by now.

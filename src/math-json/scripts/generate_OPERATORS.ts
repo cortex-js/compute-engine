@@ -5,6 +5,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // eslint-disable-next-line import/no-unresolved
 import { getStandardLibrary } from '../../compute-engine/library/library.js';
+import { parseType } from '../../common/type/parse.js';
+import { unwrapBroadcastableParams } from '../../compute-engine/boxed-expression/callback-broadcast-admission.js';
 
 const CATEGORY: Record<string, string> = {
   'core': 'Core',
@@ -191,7 +193,13 @@ function buildPayload() {
         commutative: Boolean(def.commutative),
         idempotent: Boolean(def.idempotent),
         lazy: Boolean(def.lazy),
-        broadcastable: Boolean(def.broadcastable),
+        // The flag of the boxed definition: set, or derived from a parameter
+        // declared `broadcastable<T>` (`unwrapBroadcastableParams`).
+        broadcastable:
+          Boolean(def.broadcastable) ||
+          (typeof def.signature === 'string' &&
+            def.signature.includes('broadcastable<') &&
+            unwrapBroadcastableParams(parseType(def.signature)) !== undefined),
       };
 
       const description = asDescription(def);

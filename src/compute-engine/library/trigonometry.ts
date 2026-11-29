@@ -374,8 +374,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Convert an angle in degrees.',
       /* = Pi / 180 */
-      signature: '(real) -> real',
-      broadcastable: true,
+      signature: '(broadcastable<real>) -> real',
       // A non-finite argument flows through the linear conversion
       // (`Degrees(NaN)` is `NaN`), so the claim must follow the operand.
       type: (ops, context) =>
@@ -516,8 +515,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // component is provably real and the wide `number` otherwise, which
       // is what the declared result says.
       signature:
-        '(degrees: number, minutes: number?, seconds: number?) -> number',
-      broadcastable: true,
+        '(degrees: broadcastable<number>, minutes: broadcastable<number>?, seconds: broadcastable<number>?) -> number',
       type: (ops, context) =>
         BoxedType.forResult(
           numericTypeHandlerOnTypes(ops),
@@ -608,7 +606,6 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
         { description: 'The other leg.', sample: '4' },
       ],
       description: 'Hypotenuse length: sqrt(x^2 + y^2).',
-      broadcastable: true,
       // The carrier is the finite reals plus EVERY infinity, because
       // `√(x² + y²)` has a value at an infinite operand: an infinite leg
       // makes the hypotenuse infinite, whatever the other leg is
@@ -630,7 +627,8 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // answers `NaN` for it. The sharp claim for an application still
       // comes from the type handler, which reports `real` for two finite
       // legs.
-      signature: '(real | infinity, real | infinity) -> real | +oo | nan',
+      signature:
+        '(broadcastable<real | infinity>, broadcastable<real | infinity>) -> real | +oo | nan',
       // Explicit, because neither policy the framework can derive is right
       // here: the DERIVED Contract B default for this carrier is `reject`
       // (a carrier that admits the infinities is not a subtype of
@@ -780,7 +778,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // wide `number` on purpose, and the per-call sharpness lives in the
       // type handler. The parameter
       // names `quantity`, as for every head of `trigFunction()`.
-      signature: '(complex | quantity) -> number',
+      signature: '(broadcastable<complex | quantity>) -> number',
     },
   },
   {
@@ -801,7 +799,6 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       keywords: ['atan'],
       wikidata: 'Q2257242',
       complexity: 5200,
-      broadcastable: true,
       // The carrier is the finite complex numbers and the signed
       // infinities (`arctan(±∞) = ±π/2`). `~oo` is outside it: the two
       // real approaches disagree (`+π/2` against `−π/2`), so there is no
@@ -821,7 +818,8 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // complex value; the type handler carries the per-call sharpness).
       // The parameter names `quantity` too, as for the other trigonometric
       // functions (`trigFunction()`): `Arctan(2 deg)` is `Arctan(π/90)`.
-      signature: '(complex | signed_infinity | quantity) -> number',
+      signature:
+        '(broadcastable<complex | signed_infinity | quantity>) -> number',
       nanBehavior: 'propagate',
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 1) {
@@ -943,7 +941,6 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       keywords: ['atan2'],
       wikidata: 'Q776598',
       complexity: 5200,
-      broadcastable: true,
       // atan2 is a function of the real plane: each carrier is the reals
       // and the signed infinities (a point may be at infinity along an
       // axis or a diagonal). A complex operand has no quadrant and `~oo`
@@ -954,7 +951,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // `complex`). The values at infinity are IEEE `atan2`'s, which the
       // compiled lane (`Math.atan2`) already answers (ruled 2026-09-01).
       signature:
-        '(y: real | signed_infinity, x: real | signed_infinity) -> real',
+        '(y: broadcastable<real | signed_infinity>, x: broadcastable<real | signed_infinity>) -> real',
       nanBehavior: 'propagate',
       type: (ops, context) =>
         BoxedType.forResult(
@@ -1161,7 +1158,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // handler for a value only evaluation reveals. The result stays the
       // wide `number` for the same compiled-lane reason as `Sin` above.
       // The parameter names `quantity`, as for `Sin`.
-      signature: '(complex | quantity) -> number',
+      signature: '(broadcastable<complex | quantity>) -> number',
     },
 
     // `Arsinh(±∞) = ±∞` (odd, increasing on the whole real line); the two
@@ -1307,14 +1304,13 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Haversine function.',
       wikidata: 'Q2528380',
-      broadcastable: true,
       // The parameter is the bare (finite) `real`, so an infinite argument
       // is rejected at the signature — `hav(±∞)` is NaN, outside this head's
       // domain (ruling L9(a) of the numeric-lattice ratification). Widening
       // it to the extended real line would also retype every undeclared
       // symbol used as an argument, which changes what the handler and the
       // compiler's real-versus-complex lowering see.
-      signature: '(real) -> number',
+      signature: '(broadcastable<real>) -> number',
       // hav is entire (½(1−cos z)): finite real → [0,1] ⊂ finite real, but
       // `hav(±∞)` is NaN and a complex argument gives a complex value.
       type: (ops, context) =>
@@ -1344,8 +1340,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Inverse haversine function.',
       //  Range ['Interval', [['Negate', 'Pi'], 'Pi'],
-      broadcastable: true,
-      signature: '(real) -> number',
+      signature: '(broadcastable<real>) -> number',
       // Real only on [0, 1] (`hav⁻¹(z) = 2·arcsin(√z)`): outside, the value
       // is finite complex (`hav⁻¹(−1) = 1.7627…i`); no real pole. Same
       // honest-join treatment as the Arcsin family (user ruling 2026-07-30):
@@ -1600,7 +1595,6 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Unnormalized sinc function: sin(x)/x with sinc(0)=1.',
       complexity: 5100,
-      broadcastable: true,
       // The carrier is every point where sinc has a value: the finite
       // complex numbers (entire, sinc(0) = 1) and the signed infinities
       // (`sinc(±∞) = 0`). Every value is finite, so the RESULT is plain
@@ -1610,7 +1604,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // validation here). `NaN` propagates (explicit: this carrier is
       // not a subtype of `complex`, so the derived default would be
       // `reject`).
-      signature: '(complex | signed_infinity) -> complex',
+      signature: '(broadcastable<complex | signed_infinity>) -> complex',
       nanBehavior: 'propagate',
       type: ([x], context) =>
         BoxedType.forResult(
@@ -1692,12 +1686,11 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Fresnel sine integral.',
       complexity: 5200,
-      broadcastable: true,
       // Same carrier rationale as `Sinc` above: entire with genuine
       // finite values at the signed infinities (`S(±∞) = ±1/2`), no
       // limit at `~oo` (off-carrier, a boxing error), result `complex`
       // (every value finite), `NaN` propagates by explicit declaration.
-      signature: '(complex | signed_infinity) -> complex',
+      signature: '(broadcastable<complex | signed_infinity>) -> complex',
       nanBehavior: 'propagate',
       type: ([x], context) =>
         BoxedType.forResult(
@@ -1742,12 +1735,11 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Fresnel cosine integral.',
       complexity: 5200,
-      broadcastable: true,
       // Same carrier rationale as `Sinc` above: entire with genuine
       // finite values at the signed infinities (`C(±∞) = ±1/2`), no
       // limit at `~oo` (off-carrier, a boxing error), result `complex`
       // (every value finite), `NaN` propagates by explicit declaration.
-      signature: '(complex | signed_infinity) -> complex',
+      signature: '(broadcastable<complex | signed_infinity>) -> complex',
       nanBehavior: 'propagate',
       type: ([x], context) =>
         BoxedType.forResult(
@@ -1797,7 +1789,6 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Sine integral: ∫₀ˣ sin(t)/t dt.',
       complexity: 5200,
-      broadcastable: true,
       // The four trigonometric integrals share the carrier
       // `complex | infinity` (every finite complex point has a value — they
       // are entire, or have a pole at 0 — and the infinite points are
@@ -1810,7 +1801,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       // answer `NaN` there (ruling recorded in
       // `docs/plans/2026-08-30-error-model-implementation.md`, Phase F
       // batch 8).
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       nanBehavior: 'propagate',
       // Si is entire and odd: a real argument → finite real (including ±∞:
       // Si(±∞) = ±π/2); a finite complex argument → finite complex value. An
@@ -1883,14 +1874,13 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Cosine integral: γ + ln(x) + ∫₀ˣ (cos(t)−1)/t dt.',
       complexity: 5200,
-      broadcastable: true,
       // Carrier, NaN policy, result and seam: see `SinIntegral` above.
       // The infinite points: `Ci(+∞) = 0` (Ci(10⁶) = −3.5·10⁻⁷) and
       // `Ci(−∞) = iπ` — the real part vanishes as it does at `+∞`, the
       // imaginary part is the constant π of the principal branch (the
       // same encoding as a finite imaginary value at a real infinity,
       // `Artanh(±∞) = ∓iπ/2`).
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       nanBehavior: 'propagate',
       // On the NON-NEGATIVE extended real line the value is on the extended
       // real line: `Ci(0) = −∞` is the one infinite value, so the claim has
@@ -1977,9 +1967,8 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       ],
       description: 'Hyperbolic sine integral: ∫₀ˣ sinh(t)/t dt.',
       complexity: 5200,
-      broadcastable: true,
       // Carrier, NaN policy, result and seam: see `SinIntegral` above.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       nanBehavior: 'propagate',
       // Shi is entire and odd: a finite real → finite real, a finite complex
       // argument → finite complex value, Shi(±∞) = ±∞. An argument only known
@@ -2054,13 +2043,12 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Hyperbolic cosine integral: γ + ln|x| + ∫₀ˣ (cosh(t)−1)/t dt.',
       complexity: 5200,
-      broadcastable: true,
       // Carrier, NaN policy, result and seam: see `SinIntegral` above.
       // The infinite points: `Chi(+∞) = +∞` (Chi(100) = 1.4·10⁴¹) and
       // `Chi(−∞) = +∞`: the principal value tends to `∞ + iπ`, an infinite
       // real part with a finite imaginary offset, and such a value is the
       // real infinity `+∞` (as `Ln(−∞)`).
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       nanBehavior: 'propagate',
       // On the NON-NEGATIVE extended real line the value is on the extended
       // real line: `Chi(0) = −∞` and `Chi(+∞) = +∞` are both infinite, so
@@ -2630,12 +2618,11 @@ function trigFunction(
   const common: OperatorDefinition = {
     complexity,
     description,
-    broadcastable: true,
     // The parameter names `quantity` too: an angle (`Sin(30 deg)`) is
     // converted to radians at canonicalization, and another quantity
     // (`Sin(2 m)`) is admitted and stays unevaluated, typed `number`
     // (`QUANTITY_ARITHMETIC`, `quantity-kind.ts`).
-    signature: `(${carrier} | quantity) -> number`,
+    signature: `(broadcastable<${carrier} | quantity>) -> number`,
     // `NaN` propagates. It is declared: the parameter, with its `quantity`
     // arm, is not a subtype of `complex`, so the policy derived from the
     // signature would be `reject`.

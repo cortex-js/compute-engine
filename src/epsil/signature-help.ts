@@ -6,6 +6,7 @@ import type {
   Type,
 } from '../common/type/types.js';
 import { typeToString } from '../common/type/serialize.js';
+import { printedSignatureOf } from '../compute-engine/boxed-expression/callback-broadcast-admission.js';
 import { islandParser } from './latex-islands.js';
 
 import {
@@ -743,8 +744,17 @@ function signaturesOf(
   }
 
   const name = libraryCalleeName(ce, head);
+  // The label shows the signature as the definition declares it
+  // (`printedSignatureOf`): a library parameter declared `broadcastable<T>`
+  // is shown so.
+  const definition =
+    name === undefined ? undefined : ce.lookupDefinition(name);
   const type =
-    name === undefined ? undefined : ce.operatorInfo(name)?.signature?.type;
+    definition === undefined || !('operator' in definition)
+      ? undefined
+      : definition.operator === undefined
+        ? undefined
+        : printedSignatureOf(definition.operator).type;
   if (name === undefined || type === undefined) return undefined;
   const spelling = epsilNameOf(name);
   const callee =

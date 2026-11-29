@@ -5,6 +5,7 @@ import { STANDARD_LIBRARIES } from '../compute-engine/library/library.js';
 import { definitionDocs, type ParameterDoc } from './doc-tags.js';
 import { epsilDescription, epsilExamples } from './example-spelling.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
+import { printedSignatureOf } from '../compute-engine/boxed-expression/callback-broadcast-admission.js';
 
 //
 // The description of a standard-library name: its kind, signature or type,
@@ -243,7 +244,10 @@ function describeDefinition(
     const operator = def.operator;
     entry.kind =
       operator.evaluate || operator.collection ? 'function' : 'opaque';
-    if (operator.signature) entry.signature = operator.signature.toString();
+    // The signature as the definition declares it (`printedSignatureOf`):
+    // a library parameter declared `broadcastable<T>` is shown so.
+    if (operator.signature)
+      entry.signature = printedSignatureOf(operator).toString();
     return entry;
   }
 

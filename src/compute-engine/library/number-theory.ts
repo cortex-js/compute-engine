@@ -625,7 +625,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     FactorInteger: {
       description:
         'Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. For a negative `n`, a leading `[-1, 1]` tuple carries the sign. A rational `p/q` is factored as `p` and `q`, the exponents of the primes of `q` being negative.',
-      signature: '(rational) -> list<tuple<integer, integer>>',
+      signature: '(broadcastable<rational>) -> list<tuple<integer, integer>>',
       parameters: [
         {
           description:
@@ -633,7 +633,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '360',
         },
       ],
-      broadcastable: true,
       examples: [
         'FactorInteger(360)  // [(2, 3), (3, 2), (5, 1)]',
         'FactorInteger(12/35)  // [(2, 2), (3, 1), (5, -1), (7, -1)]',
@@ -725,7 +724,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       // ring-independent answer (in the rationals every non-zero element
       // divides every element), so there is no `False` to give and the
       // question itself is out of domain.
-      signature: '(integer, integer) -> boolean',
+      signature: '(broadcastable<integer>, broadcastable<integer>) -> boolean',
       parameters: [
         {
           description: 'The divisor; 0 divides only 0.',
@@ -736,7 +735,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '12',
         },
       ],
-      broadcastable: true,
       examples: ['Divides(3, 12)  // "True"'],
       evaluate: ([aOp, bOp], { engine: ce }) => {
         // Exact-integrality gate: `toBigint` ROUNDS a non-integer (2.5 → 3),
@@ -764,22 +762,20 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       // means `Divides`' declared signature is what governs after
       // canonicalization, so the two spellings must agree or the stricter one
       // would silently decide both.
-      signature: '(integer, integer) -> boolean',
+      signature: '(broadcastable<integer>, broadcastable<integer>) -> boolean',
       // By position, as `Divides`, whose parameters have no names.
       parameters: [
         { description: 'The divisor `a`; 0 divides only 0.', sample: '3' },
         { description: 'The integer `b` to divide.', sample: '10' },
       ],
       examples: ['NotDivides(3, 10)  // True'],
-      broadcastable: true,
       canonical: (ops, { engine }) => engine.expr(['Not', ['Divides', ...ops]]),
     },
 
     Divisors: {
       description:
         'Return the sorted list of positive divisors of an integer `n`. The sign of `n` is ignored.',
-      signature: '(integer) -> list<integer>',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> list<integer>',
       examples: ['Divisors(12)  // [1, 2, 3, 4, 6, 12]'],
       parameters: [
         {
@@ -837,7 +833,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     NthPrime: {
       description:
         'Return the nth prime number (1-based): `NthPrime(1)` is 2, `NthPrime(2)` is 3, …',
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
@@ -845,7 +841,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '10',
         },
       ],
-      broadcastable: true,
       examples: ['NthPrime(10)  // 29'],
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
@@ -880,7 +875,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Return the smallest prime greater than `n`. With a second argument `k`, return the kth prime after `n` (`k < 0` returns the |k|th prime before `n`). A non-integer real or rational `n` is allowed: `NextPrime(7/2)` is 5.',
       // `n` is a real, not an integer: a non-integer `n` has a next prime too.
-      signature: '(n: real, k: integer?) -> integer',
+      signature:
+        '(n: broadcastable<real>, k: broadcastable<integer>?) -> integer',
       parameters: {
         n: {
           description:
@@ -893,7 +889,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '2',
         },
       },
-      broadcastable: true,
       examples: [
         'NextPrime(10)  // 11',
         'NextPrime(10, -1)  // 7',
@@ -949,8 +944,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PrimeFactors: {
       description:
         'Return the sorted list of distinct prime factors of an integer `n`. The sign of `n` is ignored; `PrimeFactors(1)` is the empty list.',
-      signature: '(integer) -> list<integer>',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> list<integer>',
       examples: ['PrimeFactors(360)  // [2, 3, 5]'],
       parameters: [
         {
@@ -982,8 +976,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PrimeNu: {
       description:
         'Return ω(n), the number of distinct prime factors of `n`. The sign of `n` is ignored; `PrimeNu(1)` is 0.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['PrimeNu(360)  // 3'],
       parameters: [
         {
@@ -1005,8 +998,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PrimeOmega: {
       description:
         'Return Ω(n), the number of prime factors of `n` counted with multiplicity. The sign of `n` is ignored; `PrimeOmega(1)` is 0.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['PrimeOmega(360)  // 6'],
       parameters: [
         {
@@ -1031,8 +1023,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     MoebiusMu: {
       description:
         'Return the Möbius function μ(n): 0 if `n` is divisible by a perfect square > 1, otherwise (-1) raised to the number of distinct prime factors. The sign of `n` is ignored.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['MoebiusMu(30)  // -1'],
       parameters: [
         {
@@ -1056,7 +1047,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     IsSquareFree: {
       description:
         'Return `"True"` if `n` is square-free (not divisible by any perfect square > 1). The sign of `n` is ignored. A rational is square-free when its numerator and denominator are.',
-      signature: '(rational) -> boolean',
+      signature: '(broadcastable<rational>) -> boolean',
       parameters: [
         {
           description:
@@ -1064,7 +1055,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '30',
         },
       ],
-      broadcastable: true,
       examples: [
         'IsSquareFree(30)  // "True"',
         'IsSquareFree(6/35)  // "True"',
@@ -1090,8 +1080,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     Radical: {
       description:
         'Return the radical of `n` (its square-free kernel): the product of its distinct prime factors. The sign of `n` is ignored; `Radical(1)` is 1.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['Radical(360)  // 30'],
       parameters: [
         {
@@ -1285,7 +1274,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     ModularInverse: {
       description:
         'Return the modular multiplicative inverse of `a` modulo `m`: the integer `x` with `a·x ≡ 1 (mod m)`. The sign of `x` follows the sign of `m` (the same floored-division convention as `Mod`). Undefined when `a` and `m` are not coprime.',
-      signature: '(a: integer, modulus: integer) -> integer',
+      signature:
+        '(a: broadcastable<integer>, modulus: broadcastable<integer>) -> integer',
       parameters: {
         a: {
           description:
@@ -1298,7 +1288,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '7',
         },
       },
-      broadcastable: true,
       examples: ['ModularInverse(3, 7)  // 5', 'ModularInverse(3, -7)  // -2'],
       evaluate: floatResultIfFloatOperand(([aOp, mOp], { engine: ce }) => {
         const a = toBigint(aOp);
@@ -1314,7 +1303,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     ExtendedGCD: {
       description:
         'Return the extended GCD of `a` and `b` as a tuple `(g, x, y)` where `g = gcd(a, b)` is non-negative and `a·x + b·y = g` (Bézout coefficients). With more operands, `ExtendedGCD(a₁, …, aₙ)` is the tuple `(g, x₁, …, xₙ)` with `g = gcd(a₁, …, aₙ)` and `Σ aᵢ·xᵢ = g`.',
-      signature: '(integer, integer, integer*) -> tuple',
+      signature:
+        '(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>*) -> tuple',
       parameters: [
         {
           description:
@@ -1340,7 +1330,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
             .join(', ')}>` as Type,
           context.engine._typeResolver
         ),
-      broadcastable: true,
       examples: [
         'ExtendedGCD(12, 18)  // (6, -1, 1)',
         'ExtendedGCD(12, 18, 27)  // (3, 4, -4, 1)',
@@ -1381,8 +1370,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     IntegerSqrt: {
       description:
         'Return the integer square root of `n`, i.e. the largest integer `m` such that `m² ≤ n`. Undefined for negative `n`.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['IntegerSqrt(17)  // 4'],
       parameters: [
         {
@@ -1462,8 +1450,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     CarmichaelLambda: {
       description:
         'Return the Carmichael function λ(n) (the reduced totient): the smallest positive integer `m` such that `a^m ≡ 1 (mod n)` for every `a` coprime to `n`. Defined for `n ≥ 1`.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['CarmichaelLambda(15)  // 4'],
       parameters: [
         {
@@ -1482,8 +1469,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     LucasL: {
       description:
         'Return the nth Lucas number: `LucasL(0)` is 2, `LucasL(1)` is 1, and `LucasL(n) = LucasL(n-1) + LucasL(n-2)`. Negative indices follow `LucasL(-n) = (-1)^n · LucasL(n)`.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['LucasL(10)  // 123'],
       parameters: [
         {
@@ -1517,7 +1503,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     Lucas: {
       description:
         '`Lucas` is an alias for `LucasL`, which is the preferred name. Returns the nth Lucas number.',
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description: 'The index of the Lucas number, which may be negative.',
@@ -1525,7 +1511,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['Lucas(10)  // 123'],
-      broadcastable: true,
       // `ce.function()` validates the operands against the `LucasL`
       // signature, so the alias fails where `LucasL` fails. `_fn()` skipped
       // that check and accepted a string operand.
@@ -1535,7 +1520,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     CatalanNumber: {
       description:
         'Return the nth Catalan number `C(n) = (2n)! / ((n+1)! · n!)`: 1, 1, 2, 5, 14, 42, … Defined for `n ≥ 0`. A positive rational `n` is taken through the Gamma function, `C(n) = Γ(2n+1) / (Γ(n+1) Γ(n+2))`: `CatalanNumber(1/2)` is `8/(3π)`.',
-      signature: '(real) -> number',
+      signature: '(broadcastable<real>) -> number',
       parameters: [
         {
           description:
@@ -1550,7 +1535,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
             : 'number',
           context.engine._typeResolver
         ),
-      broadcastable: true,
       examples: ['CatalanNumber(5)  // 42', 'CatalanNumber(1/2)  // 8/(3π)'],
       evaluate: floatResultIfFloatOperand(
         ([n], { engine: ce, numericApproximation }) => {
@@ -1598,8 +1582,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     IsPerfectPower: {
       description:
         'Return `"True"` if `n` is a perfect power `a^b` for integers `a` and `b ≥ 2` (a negative `n` requires an odd exponent). The smallest perfect power is 4.',
-      signature: '(integer) -> boolean',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> boolean',
       examples: ['IsPerfectPower(64)  // "True"'],
       parameters: [
         {
@@ -1635,7 +1618,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       // to the handler. Ruling recorded in
       // `docs/plans/2026-08-30-error-model-implementation.md`, Phase F
       // batch 10.
-      signature: '(x: real, count: integer?) -> list<integer | list<integer>>',
+      signature:
+        '(x: broadcastable<real>, count: broadcastable<integer>?) -> list<integer | list<integer>>',
       parameters: {
         x: {
           description: 'The finite real number to expand.',
@@ -1647,7 +1631,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '5',
         },
       },
-      broadcastable: true,
       nanBehavior: ['reject', 'reject'],
       requires: ([, n]) => {
         // Decided for an INTEGER literal only: a non-integer value is outside
@@ -1796,7 +1779,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Return the digits of `n` in the given `base` (default 10), most-significant first. The sign of `n` is ignored. With a third argument `length`, the result is zero-padded on the left (or truncated to its least-significant digits) to that length.',
       signature:
-        '(n: integer, base: integer?, length: integer?) -> list<integer>',
+        '(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> list<integer>',
       parameters: {
         n: {
           description:
@@ -1813,7 +1796,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '8',
         },
       },
-      broadcastable: true,
       examples: ['IntegerDigits(255, 16)  // [15, 15]'],
       // Complete precondition, mirroring every decline in the evaluate
       // handler: integer `n`, integer base >= 2 (default 10), digit-count cap,
@@ -1887,7 +1869,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Count digits of `n` in the given `base` (default 10); the sign of `n` is ignored. With a third argument `digit`, return how many times that digit occurs. Otherwise return a list `[count of 1, count of 2, …, count of base-1, count of 0]`. With a fourth argument `length`, the digits are first zero-padded on the left (or cut to their last `length`), so `DigitCount(5, 2, 0, 8)` is 6.',
       signature:
-        '(n: integer, base: integer?, digit: integer?, length: integer?) -> integer | list<integer>',
+        '(n: broadcastable<integer>, base: broadcastable<integer>?, digit: broadcastable<integer>?, length: broadcastable<integer>?) -> integer | list<integer>',
       parameters: {
         n: {
           description:
@@ -1909,7 +1891,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '8',
         },
       },
-      broadcastable: true,
       // One count, or the list of the counts of every digit.
       type: ([, , digit], context) =>
         BoxedType.forResult(
@@ -2016,8 +1997,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PrimePi: {
       description:
         'Return π(n), the prime-counting function: the number of primes less than or equal to `n`.',
-      signature: '(real) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<real>) -> integer',
       examples: ['PrimePi(10)  // 4'],
       parameters: [
         {
@@ -2054,7 +2034,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     BernoulliB: {
       description:
         'Return the nth Bernoulli number Bₙ as an exact rational, using the convention B₁ = -1/2. Odd `n > 1` give 0.',
-      signature: '(integer) -> rational',
+      signature: '(broadcastable<integer>) -> rational',
       parameters: [
         {
           description:
@@ -2062,7 +2042,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '2',
         },
       ],
-      broadcastable: true,
       examples: ['BernoulliB(2)  // 1/6'],
       evaluate: floatResultIfFloatOperand(
         ([n], { engine: ce, numericApproximation }) => {
@@ -2089,7 +2068,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     EulerE: {
       description:
         'Return the nth Euler number Eₙ (1, 0, -1, 0, 5, 0, -61, …) for `EulerE(n)`, or the Euler polynomial Eₙ(x) for `EulerE(n, x)`. Odd-index Euler numbers are 0. Eₙ = 2ⁿ·Eₙ(1/2). A negative or non-integer `n` stays symbolic.',
-      signature: '(n: integer, x: number?) -> number',
+      signature:
+        '(n: broadcastable<integer>, x: broadcastable<number>?) -> number',
       parameters: {
         n: {
           description:
@@ -2108,7 +2088,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           x === undefined ? 'integer' : 'number',
           context.engine._typeResolver
         ),
-      broadcastable: true,
       examples: ['EulerE(4)  // 5', 'EulerE(2, x)  // x^2 - x'],
       evaluate: floatResultIfFloatOperand(
         ([n, x], { engine: ce, numericApproximation }) => {
@@ -2229,7 +2208,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     DigitSum: {
       description:
         'Return the sum of the digits of `n` in the given `base` (default 10). The sign of `n` is ignored. With a third argument `count`, sum only the first `count` digits (most-significant first), or the last `|count|` when `count` is negative; a `count` past the digit count sums them all.',
-      signature: '(n: integer, base: integer?, count: integer?) -> integer',
+      signature:
+        '(n: broadcastable<integer>, base: broadcastable<integer>?, count: broadcastable<integer>?) -> integer',
       parameters: {
         n: {
           description:
@@ -2246,7 +2226,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '2',
         },
       },
-      broadcastable: true,
       examples: ['DigitSum(1234)  // 10', 'DigitSum(1234, 10, 2)  // 3'],
       evaluate: floatResultIfFloatOperand(
         ([nOp, baseOp, kOp], { engine: ce }) => {
@@ -2288,7 +2267,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     DivisorSigma: {
       description:
         'The divisor function σ_k(n) = Σ_{d | n} dᵏ over the positive divisors of `n`. σ₀ counts divisors, σ₁ sums them. A negative `k` sums reciprocal powers, a rational: `DivisorSigma(-1, 12)` is 7/3. The sign of `n` is ignored, as for `Divisors` and `PrimeOmega`; `DivisorSigma(k, 0)` is undefined.',
-      signature: '(k: integer, n: integer) -> rational',
+      signature:
+        '(k: broadcastable<integer>, n: broadcastable<integer>) -> rational',
       parameters: {
         k: {
           description:
@@ -2309,7 +2289,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
             : 'rational',
           context.engine._typeResolver
         ),
-      broadcastable: true,
       examples: ['DivisorSigma(2, 6)  // 50', 'DivisorSigma(-1, 12)  // 7/3'],
       evaluate: floatResultIfFloatOperand(([kOp, nOp], { engine: ce }) => {
         const k = toBigint(kOp);
@@ -2347,7 +2326,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     JacobiSymbol: {
       description:
         'The Jacobi symbol (a/n) for an odd `n > 0`. Returns -1, 0, or 1. Undefined when `n` is even or non-positive.',
-      signature: '(a: integer, n: integer) -> integer',
+      signature:
+        '(a: broadcastable<integer>, n: broadcastable<integer>) -> integer',
       parameters: {
         a: {
           description: 'The integer on top of the symbol.',
@@ -2359,7 +2339,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '21',
         },
       },
-      broadcastable: true,
       examples: ['JacobiSymbol(5, 21)  // 1'],
       evaluate: floatResultIfFloatOperand(([aOp, nOp], { engine: ce }) => {
         const a = toBigint(aOp);
@@ -2373,7 +2352,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     LegendreSymbol: {
       description:
         'The Legendre symbol (a/p) for an odd prime `p`. Returns -1, 0, or 1. Undefined when `p` is not an odd prime.',
-      signature: '(a: integer, p: integer) -> integer',
+      signature:
+        '(a: broadcastable<integer>, p: broadcastable<integer>) -> integer',
       parameters: {
         a: {
           description:
@@ -2386,7 +2366,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '7',
         },
       },
-      broadcastable: true,
       examples: ['LegendreSymbol(3, 7)  // -1'],
       evaluate: floatResultIfFloatOperand(([aOp, pOp], { engine: ce }) => {
         const a = toBigint(aOp);
@@ -2469,8 +2448,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PrimitiveRoot: {
       description:
         'The smallest primitive root modulo `n` (a generator of the multiplicative group of integers mod `n`), or undefined if none exists (which happens unless `n` is 1, 2, 4, pᵏ, or 2pᵏ for an odd prime p). The sign of `n` is ignored, and `PrimitiveRoot(1)` is 0. Undefined for `n = 0`.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['PrimitiveRoot(7)  // 3'],
       parameters: [
         {
@@ -2515,7 +2493,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PrimitiveRootList: {
       description:
         'The sorted list of all primitive roots modulo `n`: the generators of the multiplicative group of integers mod `n`. The list is empty when there is none (unless `n` is 1, 2, 4, pᵏ, or 2pᵏ for an odd prime p), and for `n = 0`. `PrimitiveRootList(1)` is `[0]`, as `PrimitiveRoot(1)` is 0. The sign of `n` is ignored. Undefined when `n` cannot be factored or there are too many roots to list.',
-      signature: '(integer) -> list<integer>',
+      signature: '(broadcastable<integer>) -> list<integer>',
       parameters: [
         {
           description:
@@ -2523,7 +2501,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '7',
         },
       ],
-      broadcastable: true,
       examples: [
         'PrimitiveRootList(7)  // [3, 5]',
         'PrimitiveRootList(8)  // []',
@@ -2543,7 +2520,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     RationalReconstruction: {
       description:
         "The rational `p/q` with `p ≡ a·q (mod m)` and `|p|, q ≤ ⌊√((m − 1)/2)⌋`, the unique such fraction in lowest terms when it exists (Wang's algorithm). Undefined for `m < 1` or when there is none.",
-      signature: '(a: integer, modulus: integer) -> rational',
+      signature:
+        '(a: broadcastable<integer>, modulus: broadcastable<integer>) -> rational',
       parameters: {
         a: {
           description: 'The residue to reconstruct.',
@@ -2555,7 +2533,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '11',
         },
       },
-      broadcastable: true,
       examples: ['RationalReconstruction(6, 11)  // 1/2'],
       evaluate: floatResultIfFloatOperand(
         ([aOp, mOp], { engine: ce, numericApproximation }) => {
@@ -2574,7 +2551,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     DirichletCharacter: {
       description:
         "The Dirichlet character χ_j(n) modulo `k`, the `j`-th of the φ(k) characters (Wolfram's indexing, `j = 1` the principal character). Zero where gcd(n, k) > 1; otherwise a root of unity.",
-      signature: '(k: integer, j: integer, n: integer) -> number',
+      signature:
+        '(k: broadcastable<integer>, j: broadcastable<integer>, n: broadcastable<integer>) -> number',
       parameters: {
         k: {
           description: 'The modulus of the character, at least 1.',
@@ -2590,7 +2568,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '2',
         },
       },
-      broadcastable: true,
       examples: [
         'DirichletCharacter(5, 2, 2)  // i',
         'DirichletCharacter(7, 3, 3)  // e^(2πi/3)',
@@ -2618,7 +2595,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     DirichletL: {
       description:
         'The Dirichlet L-function L(s, χ) = Σ χ(n)/nˢ (n ≥ 1) of the character χ_j modulo `k` (`DirichletCharacter(k, j, ·)`): `k^(−s) Σ_{r=1}^{k} χ(r) ζ(s, r/k)`. Entire for a non-principal character; the principal one is `ζ(s) Π_{p|k} (1 − p^(−s))`.',
-      signature: '(k: integer, j: integer, s: number) -> number',
+      signature:
+        '(k: broadcastable<integer>, j: broadcastable<integer>, s: broadcastable<number>) -> number',
       parameters: {
         k: {
           description: 'The modulus of the character, at least 1.',
@@ -2634,7 +2612,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '2',
         },
       },
-      broadcastable: true,
       examples: [
         'DirichletL(1, 1, 2)  // π²/6',
         'DirichletL(3, 2, -2)  // −2/9',
@@ -2656,7 +2633,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PrimeNumber: {
       description:
         'The nth prime number. `PrimeNumber` is an alias for `NthPrime`, which is the preferred name.',
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
@@ -2665,7 +2642,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['PrimeNumber(10)  // 29'],
-      broadcastable: true,
       // `ce.function()` validates the operands against the `NthPrime`
       // signature, so the alias fails where `NthPrime` fails. `_fn()` skipped
       // that check and accepted a string operand.
@@ -2685,7 +2661,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       // which overlaps `integer`. The evaluate handler still gates integrality
       // at runtime, because a symbolic operand reaches it undecided
       // (`toBigint` COERCES via rounding, so the gate must come first).
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
@@ -2694,7 +2670,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['Totient(12)  // 4', 'Totient(36)  // 12'],
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         // Runtime integrality guard. The `integer` signature refuses a
         // provably non-integer argument, but a SYMBOLIC one is admitted and
@@ -2719,7 +2694,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     EulerPhi: {
       description:
         "`EulerPhi` is an alias for `Totient`, which is the preferred name. Euler's totient function φ(n): count of positive integers ≤ n that are coprime to n, for n ≥ 1; φ(0) = 0 and φ(−n) = φ(n).",
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
@@ -2727,14 +2702,13 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '12',
         },
       ],
-      broadcastable: true,
       examples: ['EulerPhi(12)  // 4'],
       canonical: (ops, { engine: ce }) => ce.function('Totient', ops),
     },
 
     Sigma0: {
       description: 'Number of positive divisors of n.',
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
@@ -2743,7 +2717,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['Sigma0(12)  // 6'],
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null || k < 1) return undefined;
@@ -2753,7 +2726,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     Sigma1: {
       description: 'Sum of positive divisors of n.',
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
@@ -2762,7 +2735,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['Sigma1(12)  // 28', 'Sigma1(6)  // 12'],
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null || k < 1) return undefined;
@@ -2772,7 +2744,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     SigmaMinus1: {
       description: 'Sum of reciprocals of positive divisors of n.',
-      signature: '(integer) -> rational',
+      signature: '(broadcastable<integer>) -> rational',
       parameters: [
         {
           description:
@@ -2781,7 +2753,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['SigmaMinus1(12)  // 7/3', 'SigmaMinus1(6)  // 2'],
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(
         ([n], { engine: ce, numericApproximation }) => {
           const k = toBigint(n);
@@ -2799,7 +2770,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       wikidata: 'Q170043',
       description:
         'Returns "True" if n is a perfect number, a positive integer which equals the sum of all its divisors.',
-      signature: '(integer) -> boolean',
+      signature: '(broadcastable<integer>) -> boolean',
       parameters: [
         {
           description: 'The integer to test; one below 1 is not perfect.',
@@ -2807,7 +2778,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['IsPerfect(28)  // "True"'],
-      broadcastable: true,
       evaluate: ([n], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null) return undefined;
@@ -2823,7 +2793,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     Eulerian: {
       description:
         'Eulerian number A(n, m): number of permutations of {1..n} with exactly m ascents.',
-      signature: '(n: integer, m: integer) -> integer',
+      signature:
+        '(n: broadcastable<integer>, m: broadcastable<integer>) -> integer',
       parameters: {
         n: {
           description: 'The number of elements permuted, at least 0.',
@@ -2836,7 +2807,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       },
       examples: ['Eulerian(4, 1)  // 11', 'Eulerian(5, 2)  // 66'],
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n, m], { engine: ce }) => {
         const nn = toBigint(n);
         const mm = toBigint(m);
@@ -2886,7 +2856,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     Stirling: {
       description:
         'Stirling number of the second kind S(n, m): ways to partition n elements into m non-empty subsets.',
-      signature: '(n: integer, m: integer) -> integer',
+      signature:
+        '(n: broadcastable<integer>, m: broadcastable<integer>) -> integer',
       parameters: {
         n: {
           description: 'The number of elements, at least 0.',
@@ -2899,7 +2870,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       },
       examples: ['Stirling(5, 2)  // 15'],
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n, m], { engine: ce }) => {
         const nn = toBigint(n);
         const mm = toBigint(m);
@@ -2955,7 +2925,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     StirlingS2: {
       description:
         '`StirlingS2` is an alias for `Stirling`, which is the preferred name. Returns the Stirling number of the second kind S(n, m).',
-      signature: '(n: integer, m: integer) -> integer',
+      signature:
+        '(n: broadcastable<integer>, m: broadcastable<integer>) -> integer',
       parameters: {
         n: {
           description: 'The number of elements, at least 0.',
@@ -2967,7 +2938,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '2',
         },
       },
-      broadcastable: true,
       examples: ['StirlingS2(6, 3)  // 90'],
       canonical: (ops, { engine: ce }) => ce.function('Stirling', ops),
     },
@@ -2975,7 +2945,8 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     StirlingS1: {
       description:
         'Signed Stirling number of the first kind s(n, m): the coefficient of x^m in the falling factorial x(x−1)…(x−n+1). Its absolute value counts the permutations of n elements with exactly m disjoint cycles.',
-      signature: '(n: integer, m: integer) -> integer',
+      signature:
+        '(n: broadcastable<integer>, m: broadcastable<integer>) -> integer',
       parameters: {
         n: {
           description: 'The number of elements, at least 0.',
@@ -2987,7 +2958,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           sample: '2',
         },
       },
-      broadcastable: true,
       examples: ['StirlingS1(5, 2)  // -50'],
       evaluate: floatResultIfFloatOperand(([n, m], { engine: ce }) => {
         const nn = toBigint(n);
@@ -3035,7 +3005,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     NPartition: {
       description:
         'Number of integer partitions of n, for n ≥ 0; it is 0 for n < 0.',
-      signature: '(integer) -> integer',
+      signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description: 'The integer to partition; a negative one gives 0.',
@@ -3043,7 +3013,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['NPartition(5)  // 7', 'NPartition(10)  // 42'],
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         // `toBigint` rounds a non-integer, so the integrality test comes
         // first: without it a non-integer that reaches the handler would get
@@ -3089,8 +3058,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PartitionsQ: {
       description:
         'Number of partitions of n into distinct parts (equivalently, into odd parts), q(n); it is 0 for n < 0. The Wolfram Language `PartitionsQ`.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['PartitionsQ(10)  // 10'],
       parameters: [
         {
@@ -3146,8 +3114,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     PartitionsP: {
       description:
         '`PartitionsP` is an alias for `NPartition`, which is the preferred name. Number of integer partitions of n, for n ≥ 0; it is 0 for n < 0.',
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       examples: ['PartitionsP(5)  // 7'],
       parameters: [
         {
@@ -3160,7 +3127,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     IsTriangular: {
       description: 'True if n is a triangular number.',
-      signature: '(integer) -> boolean',
+      signature: '(broadcastable<integer>) -> boolean',
       parameters: [
         {
           description: 'The integer to test; one below 1 is not triangular.',
@@ -3168,7 +3135,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['IsTriangular(10)  // "True"'],
-      broadcastable: true,
       evaluate: ([n], { engine: ce }) => {
         // An operand that is not a number literal (a symbol, an unevaluated
         // application) stays unevaluated: its value is not known yet, and
@@ -3187,7 +3153,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     IsSquare: {
       description: 'True if n is a perfect square.',
-      signature: '(integer) -> boolean',
+      signature: '(broadcastable<integer>) -> boolean',
       parameters: [
         {
           description:
@@ -3196,7 +3162,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['IsSquare(49)  // "True"'],
-      broadcastable: true,
       evaluate: ([n], { engine: ce }) => {
         // An operand that is not a number literal (a symbol, an unevaluated
         // application) stays unevaluated: its value is not known yet, and
@@ -3212,7 +3177,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     IsOctahedral: {
       description: 'True if n is an octahedral number.',
-      signature: '(integer) -> boolean',
+      signature: '(broadcastable<integer>) -> boolean',
       parameters: [
         {
           description: 'The integer to test; one below 1 is not octahedral.',
@@ -3220,7 +3185,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['IsOctahedral(19)  // "True"'],
-      broadcastable: true,
       evaluate: ([n], { engine: ce }) => {
         // An operand that is not a number literal (a symbol, an unevaluated
         // application) stays unevaluated: its value is not known yet, and
@@ -3251,7 +3215,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     IsCenteredSquare: {
       description:
         'True if n is a centered square number, n = t² + (t + 1)² for an integer t ≥ 0: 1, 5, 13, 25, 41, ...',
-      signature: '(integer) -> boolean',
+      signature: '(broadcastable<integer>) -> boolean',
       parameters: [
         {
           description:
@@ -3260,7 +3224,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['IsCenteredSquare(25)  // "True"'],
-      broadcastable: true,
       evaluate: ([n], { engine: ce }) => {
         // An operand that is not a number literal (a symbol, an unevaluated
         // application) stays unevaluated: its value is not known yet, and
@@ -3282,7 +3245,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       wikidata: 'Q44535',
       description:
         'True if n is a happy number, a number which eventually reaches 1 when the number is replaced by the sum of the square of each digit',
-      signature: '(integer) -> boolean',
+      signature: '(broadcastable<integer>) -> boolean',
       parameters: [
         {
           description: 'The integer to test; one below 1 is not happy.',
@@ -3290,7 +3253,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['IsHappy(19)  // "True"', 'IsHappy(4)  // "False"'],
-      broadcastable: true,
       evaluate: ([n], { engine: ce }) => {
         const seen = new Set<bigint>();
         // An operand that is not a number literal (a symbol, an unevaluated
@@ -3313,7 +3275,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     IsAbundant: {
       description: 'True if n is an abundant number (sum of divisors > 2n).',
-      signature: '(integer) -> boolean',
+      signature: '(broadcastable<integer>) -> boolean',
       parameters: [
         {
           description: 'The integer to test; one below 1 is not abundant.',
@@ -3321,7 +3283,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['IsAbundant(12)  // "True"'],
-      broadcastable: true,
       evaluate: ([n], { engine: ce }) => {
         // An operand that is not a number literal (a symbol, an unevaluated
         // application) stays unevaluated: its value is not known yet, and

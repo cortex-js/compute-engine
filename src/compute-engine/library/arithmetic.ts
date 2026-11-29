@@ -1729,7 +1729,7 @@ function applyRounding(
  * not apply to its arms.
  */
 const ROUNDING_STEP_SIGNATURE =
-  '(x: real | signed_infinity | ~oo, step: real?) -> real | signed_infinity | ~oo';
+  '(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo';
 
 const INTEGER_NAN_OR_SIGNED_INFINITY = parseType(
   'integer | nan | signed_infinity'
@@ -8740,7 +8740,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Absolute value (magnitude) of a number.',
       keywords: ['magnitude', 'modulus'],
       wikidata: 'Q3317982', // magnitude 'Q120812 (for reals)
-      broadcastable: true,
       idempotent: true,
       complexity: 1200,
       // The parameter carrier is every number except NaN: the modulus has
@@ -8759,7 +8758,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // carrier. The parameter names `quantity` too: the absolute value of a
       // quantity is a quantity (`Abs(-2 m)` is `2 m`, typed `quantity` by
       // the `resultType` hook of `QUANTITY_ARITHMETIC`, `quantity-kind.ts`).
-      signature: '(complex | infinity | quantity) -> number',
+      signature: '(broadcastable<complex | infinity | quantity>) -> number',
       parameters: [
         {
           description: 'The number; a complex number gives its modulus.',
@@ -8951,7 +8950,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Rounds a number up to the next largest integer, or with a step to the least multiple of the step that is at least the number.',
       keywords: ['round up', 'ceiling'],
       complexity: 1250,
-      broadcastable: true,
       // The carrier is the extended real line and `~oo`: rounding depends
       // on the order of the real line, which the complex numbers lack, and
       // `Ceil(±∞) = ±∞` puts the signed infinities on both sides. A pole is
@@ -9101,7 +9099,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Quotient of a numerator and one or more denominators.',
       wikidata: 'Q1226939',
       complexity: 2500,
-      broadcastable: true,
       // Numeric tuples divide component-wise in `canonicalDivide`, never
       // fanned into a List by the generic broadcast machinery.
       broadcastExemptions: ['tuples'],
@@ -9127,7 +9124,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       //
       // - if numer product of numbers, or denom product of numbers,
       // i.e. √2x/2 -> 0.707x, 2/√2x -> 1.4142x
-      signature: '(complex | infinity, (complex | infinity)+) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>+) -> number',
       examples: ['[6 / 4, x / 2]'],
       nanBehavior: 'propagate',
       type: (ops, context) => {
@@ -9627,7 +9625,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'collection), it broadcasts ELEMENTWISE — it is NOT the matrix ' +
         'exponential e^M (which is not currently implemented).',
       wikidata: 'Q168698',
-      broadcastable: true,
       complexity: 3500,
 
       // Deliberately NOT given a precise domain signature of its own:
@@ -9638,7 +9635,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // flip landed 2026-09-01, and governs: `Exp(~oo)` is an
       // incompatible-type error (the exponent slot excludes `~oo`),
       // `Exp(NaN)` propagates, `Exp(±∞)` keeps its values (+∞ and 0).
-      signature: '(number) -> number',
+      signature: '(broadcastable<number>) -> number',
       parameters: [
         {
           description:
@@ -9674,8 +9671,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Exp2: {
       description: 'Base-2 exponential: 2^x',
       complexity: 3500,
-      broadcastable: true,
-      signature: '(number) -> number',
+      signature: '(broadcastable<number>) -> number',
       parameters: [{ description: 'The exponent.', sample: '10' }],
       examples: ['[Exp2(10), Exp2(1/2)]'],
       canonical: (args, { engine }) => {
@@ -9695,7 +9691,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Factorial function: the product of all positive integers less than or equal to n',
       wikidata: 'Q120976',
-      broadcastable: true,
       complexity: 9000,
 
       // `n!` extends to `Γ(n+1)` for real/complex arguments (as the `evaluate`
@@ -9716,7 +9711,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // checked against this signature by the boxing seam; with every
       // numeric point in the carrier, the evaluate handler then has nothing
       // to enforce but the NaN arm.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       examples: ['[5!, 20!]'],
       nanBehavior: 'propagate',
       // The negative-integer branch widens the claim to `number` on the
@@ -9936,7 +9931,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Factorial2: {
       description: 'Double Factorial Function',
       complexity: 9000,
-      broadcastable: true,
 
       // `n!!` is only computed for integer n (see `evaluate` below), but a
       // symbolic or real-typed argument must still be accepted and stay
@@ -9947,7 +9941,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // argument stays symbolic (no closed form here), which is a
       // capability gap, not an off-carrier point. No `canonical` handler,
       // so a proven off-carrier operand (a string) is rejected at boxing.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -10091,7 +10085,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       keywords: ['round down', 'integer part'],
       wikidata: 'Q56860783',
       complexity: 1250,
-      broadcastable: true,
 
       // Same domain-signature shape and rationale as `Ceil` above: the
       // extended-real carrier (`Floor(±∞) = ±∞`), `NaN` propagated by the
@@ -10154,7 +10147,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Fract: {
       description: 'Fractional part of a number: x - floor(x)',
       complexity: 1250,
-      broadcastable: true,
       // The same carrier as `Floor`: `x − floor(x)` needs the order of the
       // real line, so a non-real operand is off-carrier (a boxing error —
       // this head has no `canonical` handler and no fast path, so the
@@ -10172,7 +10164,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // the framework adds `| nan` while the operand is not proven finite.
       // Ruling recorded in `docs/plans/2026-08-30-error-model-implementation.md`,
       // Phase F batch 10.
-      signature: '(real | signed_infinity | ~oo) -> real<0..1>',
+      signature: '(broadcastable<real | signed_infinity | ~oo>) -> real<0..1>',
       parameters: [
         {
           description:
@@ -10277,7 +10269,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Gamma function Γ(z); with two arguments, the upper incomplete gamma Γ(s, z) = ∫_z^∞ tˢ⁻¹ e⁻ᵗ dt; with three, Γ(s, z0) − Γ(s, z1).',
       wikidata: 'Q190573',
       complexity: 8000,
-      broadcastable: true,
       // The carrier is every number except NaN, on both slots: every finite
       // complex point has a value (a pole, `~oo`, at the non-positive
       // integers), and every infinity is in the carrier with the Γ-family
@@ -10292,7 +10283,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // off-carrier operand is rejected at BOXING; with every numeric
       // point in the carrier, that seam only ever sees a non-number.
       signature:
-        '(complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number',
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>?, broadcastable<complex | infinity>?) -> number',
       parameters: [
         {
           description:
@@ -10381,11 +10372,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     GammaLn: {
       description: 'Natural logarithm of the gamma function.',
       complexity: 8000,
-      broadcastable: true,
       // Carrier, NaN policy, result and seam as for `Gamma` (see there):
       // `ln Γ` has a value at every finite complex point (`+∞` at the
       // poles) and takes the Γ-family values at the infinite points.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -10464,14 +10454,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Digamma function, the logarithmic derivative of the gamma function',
       wikidata: 'Q905326',
       complexity: 8200,
-      broadcastable: true,
       // Carrier, NaN policy, result and seam as for `Gamma` (see there).
       // The values at the exceptional points — `ψ(+∞) = +∞`, `NaN` at `−∞`
       // and `~oo`, `~oo` at the poles — are
       // `polygammaValueAtExceptionalPoint`'s, answered on both routes. A
       // non-real finite argument uses the complex kernel of `PolyGamma`
       // (`polygammaComplex` of order 0).
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description: 'The point; 0 and the negative integers are poles.',
@@ -10513,10 +10502,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Trigamma function, the derivative of the digamma function',
       wikidata: 'Q1244426',
       complexity: 8400,
-      broadcastable: true,
       // As `Digamma` above: the exceptional points are
       // `polygammaValueAtExceptionalPoint`'s (`ψ₁(+∞) = 0`).
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       examples: ['N(Trigamma(1))'],
       parameters: [
         {
@@ -10561,7 +10549,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Polygamma function, the n-th derivative of the digamma function',
       wikidata: 'Q857956',
       complexity: 8500,
-      broadcastable: true,
       // The order stays `integer` (the kernels are defined for integer
       // orders only); the argument slot is the Γ-family carrier, as for
       // `Digamma` above. The exceptional points of the argument are
@@ -10572,7 +10559,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // shared with `Digamma` and `Trigamma`: ψ⁽ᵐ⁾(z) = (−1)^(m+1)·m!·ζ(m+1, z)
       // for m >= 1 (DLMF 5.15.2), an asymptotic series for m = 0, and the
       // reflection formula left of the imaginary axis.
-      signature: '(order: integer, complex | infinity) -> number',
+      signature:
+        '(order: broadcastable<integer>, broadcastable<complex | infinity>) -> number',
       // The one-operand form is the digamma, `PolyGamma(0, z)`. Any other call
       // is boxed as written, and the boxing seam checks it against the
       // signature. The operands are counted after a `Sequence` is spliced:
@@ -10689,7 +10677,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         "Riemann zeta function; with two arguments, Wolfram's generalized zeta: for a real a, ζ(s,a) = Σ_{n=0}^∞ |n+a|^{-s} (a term with n+a = 0 omitted, except at s = 0, where ζ(0,a) = 1/2 - a), which is HurwitzZeta(s,a) for a > 0; for a complex a, the Hurwitz sum.",
       wikidata: 'Q187235',
       complexity: 8500,
-      broadcastable: true,
       // The carrier is every number except NaN: ζ has a value at every
       // finite complex point (the pole `~oo` at 1 — `ζ(1 ± 10⁻⁹) = ±10⁹`,
       // so the pole has no sign), and the infinite points are in the
@@ -10701,7 +10688,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // off-carrier operand is rejected at boxing. The two-argument form
       // keeps the generic `specialFunctionType` claim below rather than the
       // single-argument pole refinement.
-      signature: '(s: complex | infinity, a: (complex | infinity)?) -> number',
+      signature:
+        '(s: broadcastable<complex | infinity>, a: broadcastable<complex | infinity>?) -> number',
       examples: ['[Zeta(2), Zeta(-1), N(Zeta(3))]'],
       parameters: {
         s: {
@@ -10836,13 +10824,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Hurwitz zeta function ζ(s,a) = Σ_{n=0}^∞ (n+a)^{-s}',
       wikidata: 'Q1638777',
       complexity: 8500,
-      broadcastable: true,
       // The optional third operand is an nth-derivative order (fungrim's
       // `HurwitzZeta(s, a, n)`, the ∂ⁿ/∂aⁿ ζ(s,a) identity rules) — no
       // evaluate handler here implements it, so a 3-operand call stays
       // symbolic, but the signature still admits it: those rules box
       // against this same head and must not fail to box.
-      signature: '(complex | infinity, complex | infinity, integer?) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<integer>?) -> number',
       parameters: [
         { description: 'The exponent s; s = 1 is a pole.', sample: '2' },
         {
@@ -10896,10 +10884,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Harmonic number H_n = Σ_{k=1}^n 1/k, exact at a non-negative integer and continued by ψ(n+1) + γ; with a second argument r, the generalized H_n^(r) = Σ_{k=1}^n 1/k^r = ζ(r) − ζ(r, n+1).',
       complexity: 8500,
-      broadcastable: true,
       // The carrier of `Digamma` and `HurwitzZeta`; the poles at the negative
       // integers are `~oo`, so the result claims `number`.
-      signature: '(complex | infinity, (complex | infinity)?) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number',
       parameters: [
         {
           description: 'The index n; a negative integer is a pole.',
@@ -10930,8 +10918,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Dirichlet eta function η(s) = Σ_{n≥1} (−1)^(n−1)/n^s = (1 − 2^(1−s)) ζ(s), entire; η(1) = ln 2, η(+∞) = 1.',
       complexity: 8500,
-      broadcastable: true,
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         { description: 'The point s; the function is entire.', sample: '2' },
       ],
@@ -10950,8 +10937,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Dirichlet beta function β(s) = Σ_{n≥0} (−1)^n/(2n+1)^s = 4^(−s) (ζ(s, 1/4) − ζ(s, 3/4)), entire; β(1) = π/4, β(2) = G, β(+∞) = 1.',
       complexity: 8500,
-      broadcastable: true,
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         { description: 'The point s; the function is entire.', sample: '2' },
       ],
@@ -10971,12 +10957,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     LerchPhi: {
       description: 'Lerch transcendent Φ(z,s,a) = Σ_{k=0}^∞ zᵏ(k+a)^{-s}',
       complexity: 8600,
-      broadcastable: true,
       // Every operand is a finite complex number: no infinite-point limit
       // is implemented here (unlike `Zeta`/`HurwitzZeta` above), so the
       // signature does not admit an infinite operand, and
       // `LerchPhi(0.5, +oo, 2)` is an `incompatible-type` error.
-      signature: '(z: complex, s: complex, a: complex) -> number',
+      signature:
+        '(z: broadcastable<complex>, s: broadcastable<complex>, a: broadcastable<complex>) -> number',
       examples: ['LerchPhi(1, 2, 1)', 'N(LerchPhi(1/2, 1, 1))'],
       parameters: {
         z: {
@@ -11039,7 +11025,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Euler beta function',
       wikidata: 'Q468881',
       complexity: 8200,
-      broadcastable: true,
       // Both slots take the Γ-family carrier (`Gamma` says why): every
       // finite complex point has a value (a Γ-pole, `~oo`, where an operand
       // is a non-positive integer and nothing cancels it), and the infinite
@@ -11052,7 +11037,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `B_z(a, b)` and the generalized one `B_z1(a, b) − B_z0(a, b)`
       // (`evaluateIncompleteBeta`).
       signature:
-        '(complex | infinity, complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number',
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<complex | infinity>?, broadcastable<complex | infinity>?) -> number',
       parameters: [
         {
           description:
@@ -11205,7 +11190,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       keywords: ['product log', 'omega function'],
       wikidata: 'Q429331',
       complexity: 8300,
-      broadcastable: true,
       // Optional second argument: the integer branch index k, default 0.
       // The branch comes AFTER the argument, as in mpmath, SciPy, SymPy,
       // Julia and Fungrim. Mathematica (`ProductLog[k, z]`; `LambertW[k, z]`
@@ -11249,7 +11233,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // gap as an indeterminate value.
       // No `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
-      signature: '(z: complex | infinity, branch: integer?) -> number',
+      signature:
+        '(z: broadcastable<complex | infinity>, branch: broadcastable<integer>?) -> number',
       examples: [
         '[LambertW(1), N(LambertW(1))]',
         'N(LambertW(-0.1, branch: -1))',
@@ -11353,8 +11338,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Bessel function of the first kind',
       wikidata: 'Q219637',
       complexity: 8500,
-      broadcastable: true,
-      signature: '(order: complex, z: complex | infinity) -> number',
+      signature:
+        '(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number',
       parameters: {
         order: { description: 'The order ν of the function.', sample: '0' },
         z: {
@@ -11379,9 +11364,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Bessel function of the second kind (Neumann function)',
       wikidata: 'Q109545924',
       complexity: 8500,
-      broadcastable: true,
       // Signature shape and seams: see `BesselJ` above.
-      signature: '(order: complex, z: complex | infinity) -> number',
+      signature:
+        '(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number',
       parameters: {
         order: { description: 'The order ν of the function.', sample: '0' },
         z: {
@@ -11406,9 +11391,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Modified Bessel function of the first kind',
       wikidata: 'Q2607225',
       complexity: 8500,
-      broadcastable: true,
       // Signature shape and seams: see `BesselJ` above.
-      signature: '(order: complex, z: complex | infinity) -> number',
+      signature:
+        '(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number',
       parameters: {
         order: { description: 'The order ν of the function.', sample: '0' },
         z: {
@@ -11434,9 +11419,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Modified Bessel function of the second kind (Macdonald function)',
       wikidata: 'Q109559130',
       complexity: 8500,
-      broadcastable: true,
       // Signature shape and seams: see `BesselJ` above.
-      signature: '(order: complex, z: complex | infinity) -> number',
+      signature:
+        '(order: broadcastable<complex>, z: broadcastable<complex | infinity>) -> number',
       parameters: {
         order: { description: 'The order ν of the function.', sample: '0' },
         z: {
@@ -11462,7 +11447,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Airy function of the first kind',
       wikidata: 'Q109729241',
       complexity: 8400,
-      broadcastable: true,
       // The four Airy heads share one signature: the carrier
       // `complex | infinity` (an entire function has a value at every
       // finite complex point, and the infinite points are decided in
@@ -11471,7 +11455,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `NaN` propagates (explicit: the carrier is not a subtype of
       // `complex`). No `canonical` handler, so a proven off-carrier
       // operand is rejected at boxing.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description: 'The point at which the function is evaluated.',
@@ -11494,9 +11478,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Airy function of the second kind',
       wikidata: 'Q109729257',
       complexity: 8400,
-      broadcastable: true,
       // Signature and seams: see `AiryAi` above.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description: 'The point at which the function is evaluated.',
@@ -11519,9 +11502,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Derivative of the Airy function of the first kind',
       wikidata: 'Q409415',
       complexity: 8400,
-      broadcastable: true,
       // Signature and seams: see `AiryAi` above.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description: 'The point at which the function is evaluated.',
@@ -11545,9 +11527,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Derivative of the Airy function of the second kind',
       wikidata: 'Q409415',
       complexity: 8400,
-      broadcastable: true,
       // Signature and seams: see `AiryAi` above.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description: 'The point at which the function is evaluated.',
@@ -11582,7 +11563,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       ],
       wikidata: 'Q204037',
       complexity: 4000,
-      broadcastable: true,
       // The canonical form is the one `makeNumericFunction` (`box.ts`) also
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Ln'),
@@ -11606,7 +11586,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // pass-through: `Ln(a, b)` canonicalizes to `Log(a, b)`, whose base
       // carrier applies.
       signature:
-        '(complex | infinity, base: complex | infinity?) -> complex | infinity',
+        '(broadcastable<complex | infinity>, base: broadcastable<complex | infinity>?) -> complex | infinity',
       nanBehavior: 'propagate',
       type: (ops, context) =>
         BoxedType.forResult(
@@ -11687,7 +11667,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Log(z, b = 10) = Logarithm of base b',
       wikidata: 'Q11197',
       complexity: 4100,
-      broadcastable: true,
       // The canonical form is the one `makeNumericFunction` (`box.ts`) also
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Log'),
@@ -11706,7 +11685,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `complex`). The result stays the wide `number`: it ranges over the
       // finite complex numbers, every infinity, and NaN, and the per-call
       // sharpness lives in the type handler.
-      signature: '(complex | infinity, base: complex | infinity?) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, base: broadcastable<complex | infinity>?) -> number',
       examples: ['[Log(1000), Log(8, 2)]'],
       parameters: [
         {
@@ -11859,9 +11839,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Base-2 Logarithm',
       wikidata: 'Q581168',
       complexity: 4100,
-      broadcastable: true,
 
-      signature: '(number) -> number',
+      signature: '(broadcastable<number>) -> number',
       examples: ['[Lb(8), N(Lb(3))]'],
       parameters: [
         {
@@ -11887,8 +11866,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Base-10 Logarithm',
       wikidata: 'Q966582',
       complexity: 4100,
-      broadcastable: true,
-      signature: '(number) -> number',
+      signature: '(broadcastable<number>) -> number',
       examples: ['[Lg(100), N(Lg(2))]'],
       parameters: [
         {
@@ -11918,8 +11896,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Log10: {
       description: 'Base-10 Logarithm',
       complexity: 4100,
-      broadcastable: true,
-      signature: '(number) -> number',
+      signature: '(broadcastable<number>) -> number',
       examples: ['[Log10(1000), N(Log10(2))]'],
       parameters: [
         {
@@ -11949,8 +11926,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Log2: {
       description: 'Base-2 Logarithm',
       complexity: 4100,
-      broadcastable: true,
-      signature: '(number) -> number',
+      signature: '(broadcastable<number>) -> number',
       examples: ['[Log2(32), N(Log2(3))]'],
       parameters: [
         {
@@ -11978,7 +11954,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       keywords: ['remainder', 'modulo', 'modulus'],
       wikidata: 'Q1799665',
       complexity: 2500,
-      broadcastable: true,
 
       // The declaration `docs/ERROR-MODEL.md` §4 gives as its worked
       // example: both operands are FINITE reals (a floored remainder needs
@@ -11993,7 +11968,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `Mod(m, n, d)` is the representative of `m` modulo `n` in `[d, d + n)`,
       // `d + Mod(m − d, n)` (Mathematica's `Mod[m, n, d]`): `Mod(m, 3, 1)`
       // ranges over `1..3`.
-      signature: '(real, real, real?) -> real',
+      signature:
+        '(broadcastable<real>, broadcastable<real>, broadcastable<real>?) -> real',
       examples: ['[7 % 3, -7 % 3]', 'Mod(9, 3, 1)'],
       nanBehavior: 'propagate',
       // The named domain condition (Contract B, `docs/ERROR-MODEL.md` §4):
@@ -12282,7 +12258,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       commutative: true,
       idempotent: true,
       complexity: 2100,
-      broadcastable: true,
       // The Multiply handlers own these shapes: tensors and matrices (the
       // matrix PRODUCT, `mulTensors` — element-wise broadcasting would
       // Hadamard instead), numeric tuples (component-wise), collection-shaped
@@ -12300,7 +12275,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // The canonical form is the one `makeNumericFunction` (`box.ts`) also
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Multiply'),
-      signature: '(number*) -> number',
+      signature: '(broadcastable<number>*) -> number',
       examples: ['2 * x * 3 * x'],
       type: (ops, { engine, derive }) => {
         if (ops.length === 0)
@@ -13460,7 +13435,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Additive Inverse',
       wikidata: 'Q715358',
       complexity: 2000,
-      broadcastable: true,
       // Numeric tuples negate component-wise (`negate`), and the type handler
       // passes a collection operand's own type through — the generic
       // broadcast machinery must not fan the tuple out or re-wrap the type.
@@ -13496,7 +13470,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // enforcement seam is being bypassed, the folded literal types more
       // sharply than the unfolded node, and the folded value is exactly
       // what the gate would answer.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       examples: ['-(x - 1)'],
       nanBehavior: 'propagate',
       partiality: 'total',
@@ -13703,7 +13677,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Exponentiation: raise a base to a power.',
       keywords: ['exponent', 'exponentiation'],
       wikidata: 'Q33456',
-      broadcastable: true,
       complexity: 3500,
       // The signature declares, PER SLOT, exactly the points where the
       // power has a value (ruled 2026-09-01):
@@ -13731,7 +13704,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // would be `reject` — see `docs/ERROR-MODEL.md` §4). The RESULT
       // stays the wide `number`, and the per-call sharpness lives in the
       // type handler below.
-      signature: '(complex | infinity, complex | signed_infinity) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | signed_infinity>) -> number',
       examples: ['[2^10, 2^(1/2), x^2 * x^3]'],
       nanBehavior: 'propagate',
       type: (ops, context) =>
@@ -14380,8 +14354,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // be `propagate`, hence the explicit pair. Ruling recorded in
       // `docs/plans/2026-08-30-error-model-implementation.md`, Phase F
       // batch 10.
-      signature: '(x: real, tolerance: real<0..>?) -> rational',
-      broadcastable: true,
+      signature:
+        '(x: broadcastable<real>, tolerance: broadcastable<real<0..>>?) -> rational',
       nanBehavior: ['propagate', 'reject'],
       examples: [
         'Rationalize(1.75)  // 7/4',
@@ -14442,7 +14416,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'n-th root of a value.',
       keywords: ['nth root', 'cube root'],
       complexity: 3200,
-      broadcastable: true,
 
       // `Root(x, n)` IS `Power(x, 1/n)`, at every point (ruled 2026-09-01),
       // and both carriers follow from that: the radicand takes `Power`'s
@@ -14461,7 +14434,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `complex`, so the policy derived from the signature would be
       // `reject`). The values are folded by `root()` (arithmetic-power.ts),
       // which delegates the non-finite cases to `pow`.
-      signature: '(complex | infinity, complex | infinity) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>) -> number',
       examples: ['[Root(8, 3), N(Root(2, 3))]'],
       parameters: [
         {
@@ -14773,7 +14747,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Rounds a number to the nearest integer, or with a step to the nearest multiple of the step.',
       complexity: 1250,
-      broadcastable: true,
       // The optional second argument is a step: `Round(x, step)` is the
       // multiple of the step nearest to `x` (`Round(226, 10)` is `230`, as
       // `Round[226, 10]` in Mathematica), and a tie is rounded with the rule
@@ -14902,7 +14875,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Heaviside: {
       description: 'Heaviside step function.',
       complexity: 1200,
-      broadcastable: true,
       // The FIRST Contract B domain signature (`docs/ERROR-MODEL.md` §4's
       // worked example; the Phase F pilot of
       // `docs/plans/2026-08-30-error-model-implementation.md`, carrier
@@ -14916,7 +14888,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // handler (the claim the retired real-only step-function handler
       // used to compute is now read off this declaration by the generic
       // derivation).
-      signature: '(real | signed_infinity) -> rational<0..1>',
+      signature: '(broadcastable<real | signed_infinity>) -> rational<0..1>',
       parameters: [
         {
           description: 'The real number; the result is 1/2 at 0.',
@@ -14959,7 +14931,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Sign of a number: -1, 0, or 1 for a real; `z/|z|`, the point of the unit circle in its direction, for a complex `z`.',
       complexity: 1200,
-      broadcastable: true,
       // The carrier is every point where the sign is defined: the finite
       // complex plane, and the signed infinities (`Sign(±∞)` = ±1). On the
       // extended real line the result is exactly {−1, 0, 1}, the
@@ -14974,7 +14945,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // argument and answers `complex` otherwise, with a `nan` arm where
       // the argument can be `NaN` or `~oo`.
       // (Domain-signature doctrine: `docs/ERROR-MODEL.md` §4.)
-      signature: '(complex | signed_infinity | ~oo) -> complex',
+      signature: '(broadcastable<complex | signed_infinity | ~oo>) -> complex',
       examples: ['[Sign(-3), Sign(0), Sign(3 + 4i)]'],
       parameters: [
         {
@@ -15083,7 +15054,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       keywords: ['square root', 'squareroot', 'radical'],
       wikidata: 'Q134237',
       complexity: 3000,
-      broadcastable: true,
       // The canonical form is the one `makeNumericFunction` (`box.ts`) also
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Sqrt'),
@@ -15099,7 +15069,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // live in `BoxedNumber.sqrt()`, which both routes call. The result
       // needs the `infinity` arm because `√(−∞)` and `√(~oo)` are `~oo`,
       // which the signed pair excludes.
-      signature: '(complex | infinity) -> complex | infinity',
+      signature: '(broadcastable<complex | infinity>) -> complex | infinity',
       examples: ['[Sqrt(8), Sqrt(-4), N(Sqrt(2))]'],
       parameters: [
         {
@@ -15295,7 +15265,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Square of a number: x^2.',
       wikidata: 'Q3075175',
       complexity: 3100,
-      broadcastable: true,
       // Deliberately NOT given a precise domain signature of its own, for
       // the same reason as `Exp` above: the `canonical` handler below
       // rewrites `Square(x)` to `Power(x, 2)`, so no well-formed unary
@@ -15307,7 +15276,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `Square(±∞) = +∞`, and `Square(~oo) = ~oo` (a positive power of
       // `~oo` is `~oo` in every direction of approach). A precise carrier
       // declared here would be a claim nothing consults.
-      signature: '(number) -> number',
+      signature: '(broadcastable<number>) -> number',
       examples: ['[Square(3), Square(x + 1)]'],
       sgn: ([x]) => {
         if (x.isSame(0)) return 'zero';
@@ -15340,7 +15309,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: 'Difference between two or more values.',
       wikidata: 'Q40754',
       complexity: 1350,
-      broadcastable: true,
       // Numeric tuples subtract component-wise, never fanned into a List by
       // the generic broadcast machinery. The type handler is the `Add`
       // handler over the negated terms, which computes the collection type
@@ -15350,7 +15318,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       broadcastExemptions: ['tuples', 'collection-result'],
       // We accept from 1 to n arguments (see https://github.com/cortex-js/compute-engine/issues/171)
       // left-associative: a - b - c -> (a - b) - c
-      signature: '(number+) -> number',
+      signature: '(broadcastable<number>+) -> number',
       examples: ['5 - 3 - x'],
       type: subtractTypeHandler,
       canonical: (args, { engine }) => {
@@ -15378,7 +15346,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Rounds a number towards zero (removes the fractional part), or with a step to the multiple of the step nearest to the number in the direction of zero.',
       complexity: 1250,
-      broadcastable: true,
       // Same domain-signature shape and rationale as `Ceil`/`Floor`
       // above.
       // The optional second argument is a step: `Truncate(x, step)` is the
@@ -15676,8 +15643,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     PreIncrement: {
       examples: ['PreIncrement(5)'],
       description: 'Increment a number by one.',
-      signature: '(number) -> number',
-      broadcastable: true,
+      signature: '(broadcastable<number>) -> number',
       // The value `x + 1`, built with `ce.function` (the `.add()` method folds
       // exact literals to a float). It had no evaluate handler, so
       // `PreIncrement(5)` stayed unevaluated.
@@ -15691,8 +15657,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     PreDecrement: {
       examples: ['PreDecrement(5)'],
       description: 'Decrement a number by one.',
-      signature: '(number) -> number',
-      broadcastable: true,
+      signature: '(broadcastable<number>) -> number',
       // The value `x − 1`, built with `ce.function` (the `.add()` method folds
       // exact literals to a float). It had no evaluate handler, so
       // `PreDecrement(5)` stayed unevaluated.
@@ -15722,7 +15687,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description: '`IsPrime(n)` returns `True` if `n` is a prime number',
       wikidata: 'Q49008',
       complexity: 1200,
-      broadcastable: true,
       // A membership predicate takes the WIDE numeric carrier and answers
       // `False` for a non-member: "is 3.5 prime?" is a well-formed question
       // whose answer is no, and a narrow `(integer)` carrier would turn that
@@ -15740,7 +15704,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // appearing in a name the program will use elsewhere. The carrier is
       // enforced in the handler instead, where it answers the same
       // `incompatible-type` error without touching inference.
-      signature: '(number) -> boolean',
+      signature: '(broadcastable<number>) -> boolean',
       examples: ['[IsPrime(17), IsPrime(21)]'],
       parameters: [
         {
@@ -15775,9 +15739,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         '`IsComposite(n)` returns `True` if `n` is a composite number',
       complexity: 1200,
-      broadcastable: true,
       // The same carrier as `IsPrime`, for the same reasons — see there.
-      signature: '(number) -> boolean',
+      signature: '(broadcastable<number>) -> boolean',
       examples: ['[IsComposite(21), IsComposite(7)]'],
       parameters: [
         {
@@ -15815,13 +15778,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         ),
       description: '`IsOdd(n)` returns `True` if `n` is an odd number',
       complexity: 1200,
-      broadcastable: true,
       // The same arrangement as `IsPrime`: the wide carrier with the
       // infinities enforced by the handler, `NaN` handled (answered `False`,
       // as every non-integer is — "is 2.5 odd?" is a well-formed question
       // whose answer is no). See the `IsPrime` comment for why the exclusion
       // of the infinities is not written into the declaration.
-      signature: '(number) -> boolean',
+      signature: '(broadcastable<number>) -> boolean',
       examples: ['[IsOdd(7), IsOdd(8)]'],
       parameters: [
         {
@@ -15846,12 +15808,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         ),
       description: '`IsEven(n)` returns `True` if `n` is an even number',
       complexity: 1200,
-      broadcastable: true,
       // Its own head, NOT `Not(IsOdd(n))`: a non-integer is neither odd nor
       // even, so the negation answered `True` for `2.5`, `NaN` and `2 + 3i`
       // (and `IsEven(x)` printed as `¬IsOdd(x)`). Same carrier and NaN
       // policy as `IsOdd`.
-      signature: '(number) -> boolean',
+      signature: '(broadcastable<number>) -> boolean',
       examples: ['[IsEven(7), IsEven(8)]'],
       parameters: [
         {
@@ -15967,7 +15928,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Numerator: {
       description: 'Numerator of an expression',
       complexity: 1200,
-      broadcastable: true,
       // A call with a surplus operand is refused whole by `evaluate`
       // (`surplusOperandError`), never fanned over a surplus list.
       broadcastExemptions: ['surplus-operands'],
@@ -15984,7 +15944,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // recorded in `docs/plans/2026-08-30-error-model-implementation.md`,
       // Phase F batch 10. The same holds for `Denominator` and
       // `NumeratorDenominator` below.
-      signature: '(number) -> number | nothing',
+      signature: '(broadcastable<number>) -> number | nothing',
       examples: ['[Numerator(3/4), Numerator(x / y)]'],
       parameters: [
         {
@@ -16043,7 +16003,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     Denominator: {
       description: 'Denominator of an expression',
       complexity: 1200,
-      broadcastable: true,
       // A call with a surplus operand is refused whole by `evaluate`
       // (`surplusOperandError`), never fanned over a surplus list.
       broadcastExemptions: ['surplus-operands'],
@@ -16051,7 +16010,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       // A structural accessor over the whole of `number`, `NaN` handled —
       // see `Numerator`.
-      signature: '(number) -> number | nothing',
+      signature: '(broadcastable<number>) -> number | nothing',
       parameters: [
         {
           description:
@@ -16101,7 +16060,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     NumeratorDenominator: {
       description: 'Sequence of Numerator and Denominator of an expression',
       complexity: 1200,
-      broadcastable: true,
       // A call with a surplus operand is refused whole by `evaluate`
       // (`surplusOperandError`), never fanned over a surplus list.
       broadcastExemptions: ['surplus-operands'],
@@ -16109,7 +16067,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       // A structural accessor over the whole of `number`, `NaN` handled —
       // see `Numerator`.
-      signature: '(number) -> tuple<number, number> | nothing',
+      signature: '(broadcastable<number>) -> tuple<number, number> | nothing',
       examples: ['NumeratorDenominator(3/4)'],
       parameters: [
         {
@@ -16309,10 +16267,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Element-wise maximum: broadcasts scalars over collections (and zips collections), returning a collection; all-scalar arguments give a scalar. Variadic.',
       examples: ['ElementMax([1, 5, 3], [4, 2, 6])'],
       complexity: 1200,
-      broadcastable: true,
       // See the shared note above the `ElementMax` entry for the carrier.
       signature:
-        '(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity',
+        '(broadcastable<real | signed_infinity>, broadcastable<real | signed_infinity>+) -> real | signed_infinity',
       parameters: [
         {
           description: 'A number, or a collection of numbers.',
@@ -16350,10 +16307,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Element-wise minimum: broadcasts scalars over collections (and zips collections), returning a collection; all-scalar arguments give a scalar. Variadic.',
       examples: ['ElementMin([1, 5, 3], [4, 2, 6])'],
       complexity: 1200,
-      broadcastable: true,
       // See the shared note above the `ElementMax` entry for the carrier.
       signature:
-        '(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity',
+        '(broadcastable<real | signed_infinity>, broadcastable<real | signed_infinity>+) -> real | signed_infinity',
       parameters: [
         {
           description: 'A number, or a collection of numbers.',
@@ -16391,10 +16347,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Clamp a value to the range [lo, hi] = min(max(x, lo), hi). Broadcasts over collection arguments.',
       examples: ['[Clamp(12, 0, 10), Clamp(-3, 0, 10), Clamp(5, 0, 10)]'],
       complexity: 1200,
-      broadcastable: true,
       // See the shared note above the `ElementMax` entry for the carrier.
       signature:
-        '(x: real | signed_infinity, lower: real | signed_infinity, upper: real | signed_infinity) -> real | signed_infinity',
+        '(x: broadcastable<real | signed_infinity>, lower: broadcastable<real | signed_infinity>, upper: broadcastable<real | signed_infinity>) -> real | signed_infinity',
       parameters: {
         x: { description: 'The value to clamp.', sample: '12' },
         lower: { description: 'The lower bound.', sample: '0' },
@@ -16437,9 +16392,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         '[Smoothstep(0, 1, -1), Smoothstep(0, 1, 1/2), Smoothstep(0, 1, 2)]',
       ],
       complexity: 1200,
-      broadcastable: true,
       signature:
-        '(edge0: real | signed_infinity, edge1: real | signed_infinity, x: real | signed_infinity) -> real | nan',
+        '(edge0: broadcastable<real | signed_infinity>, edge1: broadcastable<real | signed_infinity>, x: broadcastable<real | signed_infinity>) -> real | nan',
       parameters: {
         edge0: {
           description:

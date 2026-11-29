@@ -1617,8 +1617,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     description: 'sRGB color (channels 0-1, optional alpha 0-1)',
     examples: ['Rgb(1, 0.5, 0)', 'ColorToString(Rgb(1, 0.5, 0, 0.5))'],
     complexity: 8000,
-    broadcastable: true,
-    signature: '(r: number, g: number, b: number, alpha: number?) -> color',
+    signature:
+      '(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color',
     eq: colorEq,
     parameters: {
       r: {
@@ -1640,8 +1640,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       'HSV color (hue degrees, saturation/value 0-1, optional alpha)',
     examples: ['AsRgb(Hsv(30, 1, 1))'],
     complexity: 8000,
-    broadcastable: true,
-    signature: '(h: number, s: number, v: number, alpha: number?) -> color',
+    signature:
+      '(h: broadcastable<number>, s: broadcastable<number>, v: broadcastable<number>, alpha: broadcastable<number>?) -> color',
     eq: colorEq,
     parameters: {
       h: { description: 'The hue, in degrees, read modulo 360.', sample: '30' },
@@ -1666,8 +1666,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       'HSL color (hue degrees, saturation/lightness 0-1, optional alpha)',
     examples: ['AsRgb(Hsl(120, 1, 0.5))'],
     complexity: 8000,
-    broadcastable: true,
-    signature: '(h: number, s: number, l: number, alpha: number?) -> color',
+    signature:
+      '(h: broadcastable<number>, s: broadcastable<number>, l: broadcastable<number>, alpha: broadcastable<number>?) -> color',
     eq: colorEq,
     parameters: {
       h: {
@@ -1694,8 +1694,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     description: 'OKLab color (L 0-1, a/b ~ -0.4..0.4, optional alpha)',
     examples: ['AsOklch(Oklab(0.7, 0.1, 0.1))'],
     complexity: 8000,
-    broadcastable: true,
-    signature: '(l: number, a: number, b: number, alpha: number?) -> color',
+    signature:
+      '(l: broadcastable<number>, a: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color',
     eq: colorEq,
     parameters: {
       l: {
@@ -1721,8 +1721,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     description: 'OKLCh color (L 0-1, C 0-~0.4, hue degrees, optional alpha)',
     examples: ['ColorToString(Oklch(0.7, 0.15, 30))'],
     complexity: 8000,
-    broadcastable: true,
-    signature: '(l: number, c: number, h: number, alpha: number?) -> color',
+    signature:
+      '(l: broadcastable<number>, c: broadcastable<number>, h: broadcastable<number>, alpha: broadcastable<number>?) -> color',
     eq: colorEq,
     parameters: {
       l: {
@@ -1748,8 +1748,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       '0-1): `Rgb255(r, g, b, alpha)` is `Rgb(r/255, g/255, b/255, alpha)`',
     examples: ['Rgb255(255, 128, 0)', 'ColorToString(Rgb255(255, 128, 0, 0.5))'],
     complexity: 8000,
-    broadcastable: true,
-    signature: '(r: number, g: number, b: number, alpha: number?) -> color',
+    signature:
+      '(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color',
     parameters: {
       r: {
         description:
@@ -1869,11 +1869,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     ],
     description: 'Convert any color to sRGB (channels 0-1)',
     complexity: 8000,
-    broadcastable: true,
     // A numeric tuple is one color, not three colors — see the block comment
     // above.
     broadcastExemptions: ['tuples'],
-    signature: '(color | string | tuple) -> color',
+    signature: '(broadcastable<color | string | tuple>) -> color',
     evaluate: (ops, { engine: ce }) => {
       const arg = ops[0];
       if (isFunction(arg) && arg.operator === 'Rgb')
@@ -1896,11 +1895,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     ],
     description: 'Convert any color to HSV (hue degrees, s/v 0-1)',
     complexity: 8000,
-    broadcastable: true,
     // A numeric tuple is one color, not three colors — see the block comment
     // above.
     broadcastExemptions: ['tuples'],
-    signature: '(color | string | tuple) -> color',
+    signature: '(broadcastable<color | string | tuple>) -> color',
     evaluate: (ops, { engine: ce }) => {
       const arg = ops[0];
       if (isFunction(arg) && arg.operator === 'Hsv')
@@ -1924,11 +1922,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     ],
     description: 'Convert any color to HSL (hue degrees, s/l 0-1)',
     complexity: 8000,
-    broadcastable: true,
     // A numeric tuple is one color, not three colors — see the block comment
     // above.
     broadcastExemptions: ['tuples'],
-    signature: '(color | string | tuple) -> color',
+    signature: '(broadcastable<color | string | tuple>) -> color',
     evaluate: (ops, { engine: ce }) => {
       const arg = ops[0];
       if (isFunction(arg) && arg.operator === 'Hsl')
@@ -1952,11 +1949,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     ],
     description: 'Convert any color to OKLab',
     complexity: 8000,
-    broadcastable: true,
     // A numeric tuple is one color, not three colors — see the block comment
     // above.
     broadcastExemptions: ['tuples'],
-    signature: '(color | string | tuple) -> color',
+    signature: '(broadcastable<color | string | tuple>) -> color',
     evaluate: (ops, { engine: ce }) => {
       const arg = okStringAsHead(ce, ops[0]);
       if (isFunction(arg) && arg.operator === 'Oklab')
@@ -1989,11 +1985,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     ],
     description: 'Convert any color to OKLCh',
     complexity: 8000,
-    broadcastable: true,
     // A numeric tuple is one color, not three colors — see the block comment
     // above.
     broadcastExemptions: ['tuples'],
-    signature: '(color | string | tuple) -> color',
+    signature: '(broadcastable<color | string | tuple>) -> color',
     evaluate: (ops, { engine: ce }) => {
       const arg = okStringAsHead(ce, ops[0]);
       if (isFunction(arg) && arg.operator === 'Oklch')

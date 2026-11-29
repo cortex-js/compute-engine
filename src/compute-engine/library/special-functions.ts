@@ -327,12 +327,11 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'not `GammaLn`, the principal logarithm of Γ(z), which jumps by 2πi ' +
         'across the zeros of Im Γ.',
       complexity: 8000,
-      broadcastable: true,
       // Carrier, NaN policy and the values at the infinite points as for
       // `GammaLn`: `+∞` at the poles (the non-positive integers), `+∞` at
       // `+∞`, `NaN` at `−∞` and `~oo`. The value is complex on the
       // whole negative axis (Im = π⌊x⌋), so the claim is the top numeric type.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -434,12 +433,11 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'with zeros at the non-positive integers.',
       wikidata: 'Q808463',
       complexity: 8600,
-      broadcastable: true,
       // Carrier and infinite points as for `LogGamma`; G grows without bound
       // at `+∞` and has no limit at the other infinities (zeros on the
       // negative axis). The value is real on the real axis, but its sign
       // alternates and a pole-free `real` claim is not made: top numeric type.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -499,9 +497,8 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         '`LogGamma`: its imaginary part is not principal on the negative axis. ' +
         '−∞ at the zeros of G, the non-positive integers.',
       complexity: 8600,
-      broadcastable: true,
       // As `BarnesG`; `−∞` at the zeros, so the carrier of the answer is every number.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -558,7 +555,6 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'Complete elliptic integral of the first kind K(m), parameter convention m = k².',
       wikidata: 'Q109752514',
       complexity: 8600,
-      broadcastable: true,
       // The carrier is every number except NaN: K has a value at every
       // finite complex point (the pole `+∞` at m = 1 — from the right the
       // real part diverges while the imaginary part stays at −π/2, the
@@ -570,7 +566,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // subtype of `complex`).
       // No `canonical` handler, so a proven off-carrier operand is
       // rejected at boxing.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -622,7 +618,6 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'convention m = k², as in Mathematica).',
       wikidata: 'Q109753012',
       complexity: 8600,
-      broadcastable: true,
       // Both slots take the carrier `complex | infinity`; `NaN` propagates
       // (explicit: the carrier is not a subtype of `complex`); no
       // `canonical` handler, so a proven off-carrier operand is rejected
@@ -635,7 +630,8 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // (`i·∞` boxes to `~oo`);
       // `E(~oo) = ~oo` (the modulus grows without bound in every
       // direction). The incomplete form stays symbolic at an infinite operand (`symbolicAtInfinity`).
-      signature: '(complex | infinity, (complex | infinity)?) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number',
       parameters: [
         {
           description:
@@ -714,13 +710,13 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'F(π/2|m) = K(m).',
       wikidata: 'Q109752309',
       complexity: 8600,
-      broadcastable: true,
       // Both slots take the carrier `complex | infinity`; an infinite
       // operand stays symbolic (`symbolicAtInfinity`); `NaN` propagates
       // (explicit: the carrier is not a subtype of `complex`); no
       // `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
-      signature: '(phi: complex | infinity, m: complex | infinity) -> number',
+      signature:
+        '(phi: broadcastable<complex | infinity>, m: broadcastable<complex | infinity>) -> number',
       parameters: {
         phi: {
           description:
@@ -765,14 +761,13 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'amplitude second, parameter convention m = k², as in Mathematica).',
       wikidata: 'Q109753363',
       complexity: 8600,
-      broadcastable: true,
       // Every slot takes the carrier `complex | infinity`; an infinite
       // operand stays symbolic (`symbolicAtInfinity`); `NaN` propagates
       // (explicit: the carrier is not a subtype of `complex`); no
       // `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
       signature:
-        '(complex | infinity, complex | infinity, (complex | infinity)?) -> number',
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number',
       parameters: [
         {
           description:
@@ -833,13 +828,13 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       description:
         'Arithmetic-geometric mean. AGM(z) is shorthand for AGM(1, z) (Fungrim convention).',
       complexity: 8500,
-      broadcastable: true,
       // Both slots take the carrier `complex | infinity`; the values at the
       // infinite points are `agmValueAtInfinity`'s, answered on both
       // routes; `NaN` propagates (explicit: the carrier is not a subtype
       // of `complex`); no `canonical` handler, so a proven off-carrier
       // operand is rejected at boxing.
-      signature: '(complex | infinity, (complex | infinity)?) -> number',
+      signature:
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number',
       parameters: [
         {
           description:
@@ -895,14 +890,13 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       description: 'Gauss hypergeometric function ₂F₁(a, b; c; z).',
       wikidata: 'Q21028472',
       complexity: 8700,
-      broadcastable: true,
       // Every slot takes the carrier `complex | infinity`; an infinite
       // operand stays symbolic (`symbolicAtInfinity`); `NaN` propagates
       // (explicit: the carrier is not a subtype of `complex`); no
       // `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
       signature:
-        '(a: complex | infinity, b: complex | infinity, c: complex | infinity, z: complex | infinity) -> number',
+        '(a: broadcastable<complex | infinity>, b: broadcastable<complex | infinity>, c: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number',
       parameters: {
         a: { description: 'The first numerator parameter.', sample: '1' },
         b: { description: 'The second numerator parameter.', sample: '1' },
@@ -973,14 +967,13 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'Appell hypergeometric function F₁(a; b₁, b₂; c; x, y), double series for |x|, |y| < 1.',
       wikidata: 'Q4780998',
       complexity: 8800,
-      broadcastable: true,
       // Every slot takes the carrier `complex | infinity`; an infinite
       // operand stays symbolic (`symbolicAtInfinity`); `NaN` propagates
       // (explicit: the carrier is not a subtype of `complex`); no
       // `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
       signature:
-        '(a: complex | infinity, b1: complex | infinity, b2: complex | infinity, c: complex | infinity, x: complex | infinity, y: complex | infinity) -> number',
+        '(a: broadcastable<complex | infinity>, b1: broadcastable<complex | infinity>, b2: broadcastable<complex | infinity>, c: broadcastable<complex | infinity>, x: broadcastable<complex | infinity>, y: broadcastable<complex | infinity>) -> number',
       parameters: {
         a: { description: 'The parameter a.', sample: '1' },
         b1: { description: 'The parameter b₁, paired with x.', sample: '1' },
@@ -1029,14 +1022,14 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'Polylogarithm Liₛ(z) = Σ_{k≥1} zᵏ/kˢ, at any real or complex order s.',
       wikidata: 'Q1238449',
       complexity: 8700,
-      broadcastable: true,
       // Both slots take the carrier `complex | infinity`; an infinite
       // operand stays symbolic (`symbolicAtInfinity`, consulted BEFORE the
       // elementary reductions, which would otherwise turn `Li₀(+∞) =
       // ∞/(1 − ∞)` into `NaN`); `NaN` propagates (explicit: the carrier is
       // not a subtype of `complex`); no `canonical` handler, so a proven
       // off-carrier operand is rejected at boxing.
-      signature: '(s: complex | infinity, z: complex | infinity) -> number',
+      signature:
+        '(s: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number',
       parameters: {
         s: { description: 'The order s.', sample: '2' },
         z: {
@@ -1157,8 +1150,8 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'N(StieltjesGamma(2, 1/2))',
       ],
       complexity: 8700,
-      broadcastable: true,
-      signature: '(n: integer, a: number?) -> number',
+      signature:
+        '(n: broadcastable<integer>, a: broadcastable<number>?) -> number',
       parameters: {
         n: {
           description:
@@ -1245,10 +1238,10 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       description:
         'Clausen function Clₙ(θ) of integer order n ≥ 1 and real θ: Im Liₙ(e^{iθ}) = Σ sin(kθ)/kⁿ for even n, Re Liₙ(e^{iθ}) = Σ cos(kθ)/kⁿ for odd n. A real θ follows the engine precision.',
       complexity: 8700,
-      broadcastable: true,
       // Cl₁(θ) = −ln|2 sin(θ/2)| is +∞ at θ ≡ 0, so the result is `real`
       // only for a literal order ≥ 2. A non-real θ stays symbolic.
-      signature: '(n: integer, theta: real) -> number',
+      signature:
+        '(n: broadcastable<integer>, theta: broadcastable<real>) -> number',
       parameters: {
         n: {
           description:
@@ -1378,14 +1371,13 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'Kummer confluent hypergeometric function ₁F₁(a; b; z) = M(a, b, z).',
       wikidata: 'Q783948',
       complexity: 8700,
-      broadcastable: true,
       // Every slot takes the carrier `complex | infinity`; an infinite
       // operand stays symbolic (`symbolicAtInfinity`); `NaN` propagates
       // (explicit: the carrier is not a subtype of `complex`); no
       // `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
       signature:
-        '(a: complex | infinity, b: complex | infinity, z: complex | infinity) -> number',
+        '(a: broadcastable<complex | infinity>, b: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number',
       parameters: {
         a: { description: 'The numerator parameter.', sample: '1' },
         b: { description: 'The denominator parameter.', sample: '2' },
@@ -1436,7 +1428,6 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         'Jacobi theta function θⱼ(z, τ), j ∈ {1,2,3,4}, nome q = e^{iπτ} (Fungrim convention).',
       wikidata: 'Q17098064',
       complexity: 8800,
-      broadcastable: true,
       // `j` is validated in the evaluate handler ('number' rather than
       // 'integer' so that rule-pattern wildcards — typed 'complex' — box).
       // The `z` and `τ` slots take the carrier `complex | infinity`; an
@@ -1445,7 +1436,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // `complex`); no `canonical` handler, so a proven off-carrier
       // operand is rejected at boxing.
       signature:
-        '(j: number, z: complex | infinity, tau: complex | infinity, r: number?) -> number',
+        '(j: broadcastable<number>, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: broadcastable<number>?) -> number',
       parameters: {
         j: {
           description:
@@ -1533,7 +1524,6 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       description: 'Dedekind eta function η(τ), Im(τ) > 0.',
       wikidata: 'Q1182161',
       complexity: 8800,
-      broadcastable: true,
       // The carrier is `complex | infinity`. η is defined on the upper
       // half-plane, whose only point at infinity is the cusp `i·∞`, which
       // the engine spells `~oo` (`i·∞` boxes to `~oo`): `η(~oo) = 0`, the
@@ -1541,7 +1531,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // outside the domain, like every real τ, and stays symbolic as they
       // do. `NaN` propagates (explicit: the carrier is not a subtype of `complex`); no `canonical`
       // handler, so a proven off-carrier operand is rejected at boxing.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -1596,7 +1586,6 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       description:
         'Normalized Eisenstein series Eₛ(τ) of even weight s ≥ 2, Im(τ) > 0.',
       complexity: 8800,
-      broadcastable: true,
       // `s` is validated in the evaluate handler ('number' rather than
       // 'integer' so that rule-pattern wildcards — typed 'complex' — box; see
       // JacobiTheta). The `τ` slot takes the carrier `complex | infinity`,
@@ -1607,7 +1596,8 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // `NaN` propagates (explicit); no
       // `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
-      signature: '(s: number, tau: complex | infinity) -> number',
+      signature:
+        '(s: broadcastable<number>, tau: broadcastable<complex | infinity>) -> number',
       parameters: {
         s: {
           description:
@@ -1650,7 +1640,6 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       description: 'Exponential integral Ei(x) = PV ∫_{−∞}^x eᵗ/t dt.',
       wikidata: 'Q1419948',
       complexity: 7500,
-      broadcastable: true,
       // The carrier is every number except NaN: Ei has a value at every
       // finite complex point (`Ei(0) = −∞`: the real part diverges while
       // the imaginary part stays bounded, the `Ln(0)` convention) and at
@@ -1660,7 +1649,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // to the left — so the answer is `NaN`. `NaN` propagates (explicit: the carrier is not a subtype
       // of `complex`); no `canonical` handler, so a proven off-carrier
       // operand is rejected at boxing.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -1728,7 +1717,6 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       description: 'Logarithmic integral li(x) = PV ∫₀ˣ dt/ln t = Ei(ln x).',
       wikidata: 'Q1350206',
       complexity: 7500,
-      broadcastable: true,
       // The carrier is every number except NaN. On the non-negative real
       // axis li has the values below (`li(1) = −∞` is the pole, from both
       // sides; `li(+∞) = +∞`, li(10⁶) = 78628). `li(−∞)`: `li(x) =
@@ -1742,7 +1730,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // capability gap). `NaN` propagates (explicit: the carrier is not a
       // subtype of `complex`); no `canonical` handler, so a proven
       // off-carrier operand is rejected at boxing.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -1888,12 +1876,11 @@ function orthogonalPolynomialDefinition(
     description,
     wikidata,
     complexity: 8000,
-    broadcastable: true,
     // The degree is a real so that a non-integer degree boxes and the call
     // stays unevaluated, rather than being a type error.
     signature: generalized
-      ? '(degree: real, complex, complex?) -> number'
-      : '(degree: real, x: complex) -> number',
+      ? '(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number'
+      : '(degree: broadcastable<real>, x: broadcastable<complex>) -> number',
     parameters: generalized
       ? [
           { description: degreeDescription, sample: '3' },

@@ -524,13 +524,12 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     Real: {
       description: 'Real part of a complex number.',
       // @todo: could be extended to return an expression, i.e. ["Real", ["Add", "x", ["Complex", 0, 5]]] -> "x". Not for any operator, but at least for Add, Multiply, Negate, etc.
-      broadcastable: true,
       complexity: 1200,
       // The declared result is the top numeric type because the type
       // handler legitimately claims `+oo | -oo` for an infinite operand and
       // `nan` for `~oo`, neither of which is below `real`; the handler
       // tightens the claim per call (the `Abs` arrangement).
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       examples: ['Real(3 + 4i)'],
       parameters: [
         {
@@ -582,11 +581,10 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     },
     Imaginary: {
       description: 'Imaginary part of a complex number.',
-      broadcastable: true,
       complexity: 1200,
       // Top numeric result for the same reason as `Real`: the handler
       // claims `nan` for `~oo`.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       examples: ['Imaginary(3 + 4i)'],
       parameters: [
         {
@@ -643,9 +641,8 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     Re: {
       description:
         '`Re` is an alias for `Real`, which is the preferred name. Returns the real part of a complex number.',
-      broadcastable: true,
       complexity: 1200,
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       examples: ['Re(3 + 4i)'],
       parameters: [
         {
@@ -661,9 +658,8 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     Im: {
       description:
         '`Im` is an alias for `Imaginary`, which is the preferred name. Returns the imaginary part of a complex number.',
-      broadcastable: true,
       complexity: 1200,
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description: 'The complex number; a real number gives 0.',
@@ -679,11 +675,10 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     Argument: {
       description:
         "Complex argument (phase angle) of a number, in the engine's angular unit.",
-      broadcastable: true,
       complexity: 1200,
       // Top numeric result for the same reason as `Real`: the handler
       // claims `nan` for `~oo`.
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -802,9 +797,8 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     Arg: {
       description:
         '`Arg` is an alias for `Argument`, which is the preferred name. Returns the complex argument (phase angle) of a number.',
-      broadcastable: true,
       complexity: 1200,
-      signature: '(complex | infinity) -> number',
+      signature: '(broadcastable<complex | infinity>) -> number',
       parameters: [
         {
           description:
@@ -823,14 +817,14 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     AbsArg: {
       description: 'Tuple of magnitude and argument of a complex number.',
       keywords: ['polar form'],
-      broadcastable: true,
       complexity: 1200,
       // The cells follow `Abs` and `Argument`: the modulus of an infinite
       // operand is `+∞`, and the angle of `~oo` is NaN (claimed by the
       // type handler for that literal). A NaN operand propagates to the
       // bare marker, not to a tuple of markers (ruled 2026-09-02; batch 9
       // of `docs/plans/2026-08-30-error-model-implementation.md`).
-      signature: '(complex | infinity) -> tuple<real | +oo, real>',
+      signature:
+        '(broadcastable<complex | infinity>) -> tuple<real | +oo, real>',
       parameters: [
         {
           description: 'The complex number to write in polar form.',
@@ -948,7 +942,6 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     ComplexRoots: {
       examples: ['ComplexRoots(1, 4)', 'ComplexRoots(8, 3)'],
       description: 'All n-th complex roots of a number.',
-      broadcastable: true,
       complexity: 1200,
       // The radicand is a FINITE complex number: the root set of an
       // infinite radicand has no usable value (every root has infinite
@@ -961,7 +954,8 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
       // contract violation, the ordinary `reject`. The root count must be
       // a positive integer: `requires` decides it for a literal count and
       // leaves a symbolic count to the handler.
-      signature: '(complex, integer) -> list<number>',
+      signature:
+        '(broadcastable<complex>, broadcastable<integer>) -> list<number>',
       parameters: [
         { description: 'The number whose roots are returned.', sample: '8' },
         {

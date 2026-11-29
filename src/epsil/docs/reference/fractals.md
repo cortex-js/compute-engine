@@ -23,7 +23,7 @@ category.
 
 ### julia
 
-MathJSON `Julia` · `(z: complex, c: complex, maxIterations: integer) -> real`
+MathJSON `Julia` · `(z: broadcastable<complex>, c: broadcastable<complex>, maxIterations: broadcastable<integer>) -> real`
 
 - `z` — The starting point of the iteration of `z^2 + c`. Sample: `0.5i`.
 - `c` — The constant of the iteration, which selects the Julia set. Sample: `-0.4 + 0.6i`.
@@ -43,7 +43,7 @@ julia(1, -0.4 + 0.6i, 100)
 
 ### mandelbrot
 
-MathJSON `Mandelbrot` · `(c: complex, maxIterations: integer) -> real`
+MathJSON `Mandelbrot` · `(c: broadcastable<complex>, maxIterations: broadcastable<integer>) -> real`
 
 - `c` — The point of the complex plane, the constant of `z^2 + c`. Sample: `-0.5 + 0.5i`.
 - `maxIterations` — The maximum number of iterations, a positive integer; a point that has not escaped by then counts as inside the set. Sample: `100`.

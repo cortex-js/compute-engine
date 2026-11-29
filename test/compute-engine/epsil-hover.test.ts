@@ -54,7 +54,7 @@ describe('EPSIL HOVER: LIBRARY NAMES', () => {
       range: [54, 57],
       name: 'sin',
       kind: 'library-function',
-      detail: '(complex | quantity) -> number',
+      detail: '(broadcastable<complex | quantity>) -> number',
       description: ['Sine of an angle.'],
       examples: ['sin(pi / 6)', 'sin(1)', 'N(sin(1))'],
       reference: 'https://epsil.dev/reference/trigonometry/#sin',
