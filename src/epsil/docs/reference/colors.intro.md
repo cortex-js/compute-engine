@@ -92,7 +92,8 @@ look almost alike.
 
 `matches` and `update` are members of a color: you call them with a dot. They
 are also the library functions `colorMatches(c, d, tolerance)` and
-`colorUpdate(c, {…})`. A member call is decided from the type of the value
-before the dot, so in a function whose parameter has no type, declare it
-(`c: color`) when your program also declares a protocol function named
-`matches` or `update`.
+`colorUpdate(c, {…})`. They work on a color also when your program declares
+a protocol function named `matches` or `update` for its own types: in a
+function whose parameter has no type, `c => c.update({alpha -> 0.5})` reaches
+the member of a color for a color, and the protocol function for a value of
+one of your types.

@@ -452,7 +452,11 @@ A `color` has built-in members: the fields `r`, `g`, `b`, `l`, `c`, `h`,
 A built-in member wins over a protocol member of the same name that a
 program declares on `color`, as a field does. So a program can declare a
 protocol function `update` for its own types, and `c.update({l -> 0.8})` on a
-color is still the built-in one.
+color is still the built-in one. When the value before the dot has no
+declared type (`v => v.update({alpha -> 0.5})`), the call is decided when the
+function is called: the built-in member for a color, the protocol function
+for a value of another type. The type of such a call is `unknown`, and the
+count of its arguments is checked when it is called.
 
 When two protocols the type conforms to declare the same member, the bare
 call and the dot form are both `protocol-call-ambiguous`; the qualified

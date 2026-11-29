@@ -106,6 +106,12 @@ describe('The Function-literal construction seam is the only builder', () => {
       // operand's arrow through `refineDeclaredPlaceholders`; it never
       // builds one.
       'compute-engine/boxed-expression/validate.ts',
+      // The lowering of a function value that a host compiles (CE-1954): a
+      // local of the block that made the value is held as a constant only
+      // when the text of its block writes it once (`blockLocalWrittenOnce`).
+      // It COUNTS the writes of a name in the block's statements; it runs no
+      // walk and builds no arrow.
+      'compute-engine/compilation/ir/lower.ts',
       // Document preparation installs a function row's contract. With
       // `withArrowEffects` it puts on the body's inferred signature either the
       // host's stated effects or the effects that the walk gave the body's own

@@ -240,10 +240,12 @@ sections above left open, each with the alternative:
   call is `Apply(Field(c, "matches"), d, 0.1)`, and the read of a function
   member of a color value is a function of its other arguments, so the call
   works. When the program declares a protocol function of the same name, the
-  call is the call of the protocol function, as for a field of a record that
-  holds a function: `issues/CE-1956.md`. A host can make `color` conform to
-  its protocol with `colorUpdate(self, opts)` as the implementation; the
-  call then reaches a color too.
+  call was the call of the protocol function, which refused a color
+  (CE-1956). It now keeps the head `MemberCall` and is decided when the
+  receiver has a value: the built-in member for a color, the protocol
+  function for another value (user decision 2026-11-28;
+  `canonicalMemberCall()` of `library/collections.ts`). Its type is
+  `unknown`, and its effects are those of the protocol function.
 - **Compiled code** still holds `Color` of a string in OKLCh. With 4.6 the
   interpreter holds it in sRGB or in HSL, so a compiled `ColorToString` of it
   could print another digit at a rounding boundary

@@ -2055,6 +2055,17 @@ of the canonical form, and a list local that its block writes owns a copy (next
 paragraph). GLSL and the interval mode compute no list once this way; the
 interval mode's `run()` copies its inputs and its result.
 
+A `List` of at least 128 real number literals (`PACKED_LIST` of `lower.ts`) is
+one `numbers` instruction that holds the numbers, not a `list` of one `const`
+per element: its cost is a few array operations, not a walk of each pass over
+9,801 constants (CE-1946). It is printed as that `list` would be, of the
+integer lane when every number is a safe integer, and two such lists of the
+same numbers are one value (`numbersOf()`, `cse`). `fold` reads an `elem` of
+it at a constant index as the constant of that number; `scalarize`, which
+writes out lists of at most 64 elements, does not read it. A list local of known elements (CE-1925) reads the constants of its
+numbers where it reads them. Not in the `bigint` and interval modes, whose
+numbers are lowered another way.
+
 A list local written in place (JavaScript; CE-1462): a `Block` local whose value
 is a list of reals, integers or booleans of rank 1 and that the block writes
 with `Assign(L, ReplaceAt(L, i, v))` or `AddTo(At(L, i), e)` (`L[i] += e`) has
@@ -4682,7 +4693,8 @@ entry of an array.
 ## Limits
 
 - A program for which the walk lowers more than 50,000 nodes declines
-  (`NODE_LIMIT`, `lower.ts`). A shared node is lowered once per region, so the
+  (`NODE_LIMIT`, `lower.ts`); a list of numbers held whole ("Lists") is one
+  node. A shared node is lowered once per region, so the
   two arms of an `If` that both read a shared graph lower it once each: a chain
   of such `If`s (CE-584) would otherwise grow exponentially.
 - The printer names a value whose text would nest more than 64 inlined values

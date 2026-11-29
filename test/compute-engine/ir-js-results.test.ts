@@ -263,10 +263,13 @@ describe('a list of constants is computed once', () => {
     expect(performance.now() - start).toBeLessThan(20_000);
     expect(r.code!.length).toBeLessThan(200);
     expect(run(r, { x: 30_000 })).toBe(29_999.5);
-    // Beyond the count of nodes that the lowering reads, a decline.
+    // A list of numbers is one value of the lowering (`numbers`, CE-1946):
+    // its elements do not count toward the nodes that it lowers
+    // (`NODE_LIMIT`).
     const f = list(100_000);
     start = performance.now();
-    expect(() => compile(f, IR)).toThrow(/more than 50000 nodes/);
+    const g = compile(f, IR);
     expect(performance.now() - start).toBeLessThan(20_000);
+    expect(run(g, { x: 90_000 })).toBe(89_999.5);
   });
 });

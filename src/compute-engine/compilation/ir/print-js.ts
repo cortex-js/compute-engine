@@ -1410,6 +1410,11 @@ function onceLists(
     r.body.forEach((i) => {
       regionsOf(i).forEach(walk);
       if (i.k === 'const') size.set(i.out, 1);
+      // A list of number literals: as the `list` of its constants.
+      if (i.k === 'numbers') {
+        size.set(i.out, i.values.length);
+        if (i.values.length >= 16) once.add(i.out);
+      }
       if (
         i.k === 'op' &&
         (COLOR_MAKES.has(i.op) ||

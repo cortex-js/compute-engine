@@ -301,6 +301,21 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           fail(`${i.op} v${i.out}: the result is not ${typeToString(r)}`);
         return;
       }
+      case 'numbers': {
+        const t = type(i.out);
+        if (
+          t.shape.length !== 1 ||
+          t.shape[0] !== i.values.length ||
+          !(
+            t.lane === 'real' ||
+            (t.lane === 'integer' && i.values.every(Number.isSafeInteger))
+          ) ||
+          t.storage !== undefined ||
+          t.fields !== undefined
+        )
+          fail(`numbers v${i.out}: not a ${typeToString(t)}`);
+        return;
+      }
       case 'list': {
         const t = type(i.out);
         // A record: one value per field, of the field's type.
