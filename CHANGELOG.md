@@ -2,6 +2,20 @@
 
 ### Improvements
 
+- **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**
+  (#668, contributed by [enumeratio](https://github.com/enumeratio)), as in
+  Mathematica's `LaguerreL[n, λ, x]` and mpmath's `laguerre(n, a, x)`. It was
+  an `unexpected-argument` error. A literal degree gives the expanded
+  polynomial (`LaguerreL(2, a, x)` is `a²/2 + x²/2 − a·x + 3a/2 − 2x + 1`),
+  an exact rational `a` and `x` the exact value (`LaguerreL(3, 1/2, 2)` is
+  `−43/48`), and a float, or `N()`, the three-term recurrence
+  (DLMF 18.9.13). `LaguerreL(n, 0, x)` is `LaguerreL(n, x)`. For `a < −1`
+  the recurrence cancels (`L₅₀⁽⁻³⁰·⁵⁾(0.1)` had a relative error of 10⁷ in
+  doubles), and the value is the explicit sum (DLMF 18.5.12) with guard
+  digits, or the call stays unevaluated. JavaScript compiles it (the explicit
+  sum for `a < −1`, within 1e-14); GLSL and interval-js decline, as the
+  recurrence there is not reliable in single precision.
+
 - **JavaScript compiles five more forms that a combinatorics corpus uses
   (#638).** Each gave the decline in parentheses and now gives the
   interpreter's value:
@@ -23,6 +37,17 @@
     `Fold((a, b) ↦ (a[1] + b, Append(a[2], b)), (0, P), Range(1, n))`
     ("Reduce from a value that is not a real number, a Boolean, or a flat list
     or tuple of them"). A step that changes the lane of a part declines.
+
+### Bug Fixes
+
+- **A non-integer degree leaves `ChebyshevT`, `ChebyshevU`, `LegendreP`,
+  `HermiteH` and `LaguerreL` unevaluated,** as documented (CE-1592, #668,
+  contributed by [enumeratio](https://github.com/enumeratio)).
+  `HermiteH(2.5, x)` was
+  `Error(ErrorCode('incompatible-type', 'integer', '2.5'), 2.5)`, and so
+  were `HermiteH(5/2, x)` and `HermiteH(π, x)`; they are now the call, for
+  `evaluate()`, `N()` and the parse route. Compiled code is NaN there, as for a
+  negative degree of `HermiteH`.
 
 ## 0.204.5 _2026-11-28_
 

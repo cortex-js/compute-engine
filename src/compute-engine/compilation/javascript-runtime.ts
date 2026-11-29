@@ -2107,6 +2107,11 @@ export const REAL_FUNCTIONS = Object.freeze({
     orthogonalPolynomial('HermiteH', n, x),
   laguerrel: (n: number, x: number): number =>
     orthogonalPolynomial('LaguerreL', n, x),
+  // For a < −1 each call is an explicit sum in big decimals (the recurrence
+  // cancels there): at degree 200, hundreds of times the cost of the
+  // recurrence.
+  laguerrela: (n: number, a: number, x: number): number =>
+    orthogonalPolynomial('LaguerreL', n, x, a),
   // The principal branch, and the branch `k` (an integer).
   lambertw: (x: number): number => lambertW(x),
   lambertwk: (x: number, k: number): number => lambertW(x, k),
