@@ -34,6 +34,12 @@ JavaScript handler, user functions.
   positions without the flag (fixes `issues/CE-1966.md`).
 - Tuples: a `broadcastable<T>` position maps a tuple when `T` cannot hold
   one, at every function (the 2026-08-08 rule 4 is superseded).
+- A tuple never zips with a list (user decision 2026-11-29): beside a list,
+  every tuple operand is repeated whole in each cell and its length is not
+  compared, at a built-in, a handler operator and a user function, on the
+  eager and the lazy path (`liftsTuples`). Only tuples together supply the
+  cells. `Power((1, 2), [3, 4])` is `[(1, 8), (1, 16)]`, typed
+  `list<tuple<number, number>^2>`; compiled code declines.
 - Conditional threading (`Sin(If(c, 3))`, `liftsConditionalOperands`) gets
   its own condition: the operator has a `broadcastable<T>` position.
 - `broadcastable: true` on an external definition warns once that it is
@@ -43,7 +49,8 @@ JavaScript handler, user functions.
   the flag narrows its parameter type or keeps its handler, decided per
   definition and listed in the commit.
 - Acceptance: a mixed built-in (a mapped and a whole position) on the eager
-  and the lazy path; `Sin((1, 2))`, `Power((1, 2), [3, 4])`; the CE-1966
+  and the lazy path; `Sin((1, 2))`, `Power((1, 2), [3, 4])` (a list of
+  two points); the CE-1966
   programs; the overload-set exception unchanged.
 
 Stage A changes no value of a user function with an untyped or scalar
@@ -80,7 +87,9 @@ plan. The COMPILATION-MODEL passages are rewritten in this stage.
 ## Stage E — documentation and release note
 
 `docs/BROADCAST-MODEL.md` item 1, the 2026-08-08 plan marked superseded,
-`src/epsil/docs/`, the cortexjs.io guides on functions and broadcasting,
+`src/epsil/docs/`, the cortexjs.io guides on functions and broadcasting
+(`08-guide-types.md`: the tuple arithmetic and `broadcastable<T>`
+sections; `13-guide-compile.md`: `broadcast()`; `87-reference-functions.md`),
 `CHANGELOG.md` (the breaking change and the migration note), the
 regenerated `OPERATORS.json` and Epsil reference pages, and Tycho's request
 row answered.

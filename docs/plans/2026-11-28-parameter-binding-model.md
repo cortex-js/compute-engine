@@ -99,6 +99,7 @@ the rules unless section 5 measures them.
 | 2026-11-22, CE-1507 (R9) | a written untyped parameter maps | binds whole | `g(n) := Block(Assign(n, Range(1, n)), Sum(n))` on `[3, 4]`: `[6, 10]` → `Range` receives the list (classified in phase 2) |
 | 2026-11-22, CE-1697 (R10) | an untyped sibling of a whole parameter maps | binds whole | `f([1,2,6], [1,2])` of section 3: `[3, 6]` → recursion limit (measured) |
 | 2026-08-08 rule 4, "tuples stay atomic" (R3) | `broadcastable<T>` does not map over a tuple | maps over a tuple when `T` cannot hold one (section 2b) | `(x: broadcastable<number>) ↦ x + 1` on `(1, 2)`: `incompatible-type` → `(2, 3)` |
+| BROADCAST-MODEL corollary "a tuple beside a list is a participant" | a built-in operator reads a tuple beside a list by position | a tuple never zips with a list: it is repeated whole in each cell (user decision 2026-11-29, section 2b) | `Power((1, 2), [3, 4])`: `[1, 16]` → `[(1, 8), (1, 16)]`; `Power((1, 2), [3, 4, 5])`: `incompatible-dimensions` → `[(1, 8), (1, 16), (1, 32)]` (measured) |
 
 R6 (2026-10-03, untyped tuple whole), R7 (2026-11-14), R8 and R11
 (2026-10-08) give the same binding under P1 and are removed as special cases
@@ -122,9 +123,12 @@ parameter declared `broadcastable<T>`:
 - Each mapped element must be a `T`; otherwise the element is a loud
   `incompatible-type` that names `broadcastable<T>`.
 - Two or more mapped arguments must agree in length
-  (`incompatible-dimensions`; BROADCAST-MODEL item 1). A tuple beside a
-  list is a participant read by position (BROADCAST-MODEL, corollary rules:
-  `Power((1, 2), [3, 4])` is `[1, 16]`). A scalar lifts.
+  (`incompatible-dimensions`; BROADCAST-MODEL item 1). A tuple never zips
+  with a list: beside a list it is repeated whole in each cell, its length
+  is not compared, and each cell maps over its components
+  (`Power((1, 2), [3, 4])` is `[(1, 8), (1, 16)]`; BROADCAST-MODEL,
+  corollary rules). Only when every mapped argument is a tuple do the tuples
+  supply the cells and their lengths have to agree. A scalar lifts.
 - A parameter that is not `broadcastable<T>` is not part of the map: its
   argument is passed whole to each call (and checked under P2).
 
@@ -252,7 +256,8 @@ left as it is (see "Result types" below):
 The phase 1 invariant: **no value changes; every change of a type string,
 an operator type (`ce.box('Sin').type`), a result type or an error text is
 listed and measured.** Acceptance tests, on the eager and the lazy path:
-`Sin((1, 2))` is `(sin 1, sin 2)`; `Power((1, 2), [3, 4])` is `[1, 16]`;
+`Sin((1, 2))` is `(sin 1, sin 2)`; `Power((1, 2), [3, 4])` is `[1, 16]`
+(phase 2 changes it, section 2b);
 `Add(Equal(x, 1), 2)` and `Multiply(Equal(x, 1), 2)` stay
 `incompatible-type`; `Sin(Range(1, 1e8))` stays a lazy `Map` of count
 `1e8` (all four measured on the current source); the full suite shows no

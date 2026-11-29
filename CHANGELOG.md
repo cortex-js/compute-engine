@@ -1,5 +1,25 @@
 ## [Unreleased]
 
+### Breaking Changes
+
+- **A tuple beside a list is repeated whole in each element of the result.**
+  An element-wise operator applied to a tuple and a list no longer pairs the
+  components of the tuple with the elements of the list: each element of the
+  result is the operator applied to the whole tuple and one element of the
+  list, and the lengths of the tuple and the list are not compared.
+  `Power((1, 2), [3, 4])` was `[1, 16]` and is now `[(1, 8), (1, 16)]`;
+  `Power((1, 2), [3, 4, 5])` and `Arctan2([3, 4, 5], (1, 2))` were
+  `incompatible-dimensions` errors and are now lists of three points;
+  `Mod((5, 7), [2, 3])` was `[1, 1]` and is now `[(1, 1), (2, 1)]`. The type
+  of such an expression is the list of points: `Power((1, 2), [3, 4])` was
+  typed `vector<2>` and is now typed `list<tuple<number, number>^2>`. The
+  same holds for a function whose parameters are declared
+  `broadcastable<number>`. A comparison keeps the point whole in each
+  element, which stays unevaluated: `Less((1, 2), [3, 4])` is
+  `[(1, 2) < 3, (1, 2) < 4]`. Operators applied to tuples only are
+  unchanged: `Sin((1, 2))` is `(sin(1), sin(2))` and `Power((1, 2), (3, 4))`
+  is `(1, 16)`. Compiled code declines a tuple beside a list.
+
 ### New Features
 
 - **A color has fields.** `Field(c, "r")`, written `c.r` in Epsil, reads a

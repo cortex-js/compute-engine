@@ -9557,7 +9557,7 @@ export class BoxedFunction
       // elements against 3, so the application is the same error it would be
       // without that operand rather than an inert form waiting on a value.
       if (unresolvedBroadcastOperand) {
-        const mismatch = zipLengthMismatch(this.engine, this.ops!);
+        const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
         if (mismatch) return mismatch;
       }
       if (operatorBroadcast && !unresolvedBroadcastOperand) {
@@ -9612,7 +9612,7 @@ export class BoxedFunction
           if (matrixPower !== undefined)
             return finishMatrixPower(matrixPower, options);
         }
-        const mismatch = zipLengthMismatch(this.engine, bops);
+        const mismatch = broadcastLengthMismatch(this.engine, bops);
         if (mismatch) return mismatch;
         // A lift can be a set only when it is evaluated: `At([Set(1, 2), 3],
         // 1)` has the type `integer | set<integer>`. Decide again on the
@@ -10334,11 +10334,6 @@ export class BoxedFunction
       // argument binds whole.
       //
       const lambdaBroadcast = isUserFunctionDef(def) && paramsAreScalar(def);
-      // A user function repeats a tuple whole in each cell, so the length of
-      // the tuple does not count. A built-in operator reads it by position.
-      const tailLengthMismatch = lambdaBroadcast
-        ? broadcastLengthMismatch
-        : zipLengthMismatch;
       // For a LAZY operator the `tail` may still hold RAW operands whose
       // finiteness is unresolved (`Equal(Characters(s), Reverse(Characters(s)))`):
       // those must fold whole-collection, so the gate stays on the strict
@@ -10393,7 +10388,7 @@ export class BoxedFunction
         postEvalBroadcast &&
         hasUnresolvedCollectionOperand(tail, isBroadcastableCollection);
       if (unresolvedTailOperand) {
-        const mismatch = tailLengthMismatch(this.engine, tail);
+        const mismatch = broadcastLengthMismatch(this.engine, tail);
         if (mismatch) return mismatch;
       }
       if (postEvalBroadcast && !unresolvedTailOperand) {
@@ -10418,7 +10413,7 @@ export class BoxedFunction
         // Length-mismatch ruling (2026-07-24), before the lazy form so size
         // does not decide the semantics. `tail` is already evaluated, so the
         // purity half (evaluate lifted operands once) does not apply here.
-        const mismatch = tailLengthMismatch(this.engine, tail);
+        const mismatch = broadcastLengthMismatch(this.engine, tail);
         if (mismatch) return mismatch;
 
         // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -10435,9 +10430,9 @@ export class BoxedFunction
         );
         if (lazy) return lazy;
 
-        // For a user function a tuple (a point) is lifted whole into every
-        // cell, not zipped; a builtin operator zips it (a tuple zipped
-        // against a list supplies cells, pinned by its tests).
+        // A tuple (a point) is repeated whole in every cell, by
+        // `zipBroadcast` for a user function and by `zip` for a built-in
+        // operator (`liftsTuples`).
         // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) builds its
         // cells from the exact elements when a float is near a jump
         // (`exactJumpBroadcastOperands()`).
@@ -10500,11 +10495,10 @@ export class BoxedFunction
       // `(sin 1, sin 2)`, the rule the arithmetic operators already apply to
       // `(1, 2) · 3` and the one the JavaScript compile target applies when it
       // maps a scalar kernel over a tuple's array. Placed AFTER step 4b so a
-      // mixed tuple-and-list application is settled by that step (a built-in
-      // operator reads the tuple by position and requires the lengths to
-      // agree; a user function lifts the tuple whole into each cell), and
-      // decided on the evaluated `tail` so an operand that only becomes a
-      // tuple at evaluation broadcasts like a literal one.
+      // mixed tuple-and-list application is settled by that step, which
+      // repeats the tuple whole in each cell and reaches this step again for
+      // each cell, and decided on the evaluated `tail` so an operand that
+      // only becomes a tuple at evaluation broadcasts like a literal one.
       //
       // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) builds its cells
       // from the exact components when a float is near a jump
@@ -11142,7 +11136,7 @@ export class BoxedFunction
         operatorBroadcast === true &&
         hasUnresolvedCollectionOperand(this.ops!, isBroadcastableCollection);
       if (unresolvedBroadcastOperand) {
-        const mismatch = zipLengthMismatch(this.engine, this.ops!);
+        const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
         if (mismatch) return mismatch;
       }
       if (operatorBroadcast && !unresolvedBroadcastOperand) {
@@ -11209,7 +11203,7 @@ export class BoxedFunction
               if (matrixPower !== undefined)
                 return finishMatrixPowerAsync(matrixPower, options);
             }
-            const mismatch = zipLengthMismatch(this.engine, bops);
+            const mismatch = broadcastLengthMismatch(this.engine, bops);
             if (mismatch) return mismatch;
             // A lift can be a set only when it is evaluated (mirrors the
             // sync path).
@@ -11885,11 +11879,6 @@ export class BoxedFunction
       // literals whose argument only becomes a collection after evaluation).
       //
       const lambdaBroadcast = isUserFunctionDef(def) && paramsAreScalar(def);
-      // A user function repeats a tuple whole in each cell, so the length of
-      // the tuple does not count. A built-in operator reads it by position.
-      const tailLengthMismatch = lambdaBroadcast
-        ? broadcastLengthMismatch
-        : zipLengthMismatch;
       // Same post-eval finiteness refinement as the sync path (finding 3):
       // a lazy operator keeps the strict gate; a non-lazy one also admits an
       // unresolved-finiteness source (symbolic-length `Range`).
@@ -11942,7 +11931,7 @@ export class BoxedFunction
           postEvalBroadcast &&
           hasUnresolvedCollectionOperand(tail, isBroadcastableCollection);
         if (unresolvedTailOperand) {
-          const mismatch = tailLengthMismatch(this.engine, tail);
+          const mismatch = broadcastLengthMismatch(this.engine, tail);
           if (mismatch) return mismatch;
         }
         if (postEvalBroadcast && !unresolvedTailOperand) {
@@ -11963,7 +11952,7 @@ export class BoxedFunction
           // Length-mismatch ruling (2026-07-24) — mirrors the sync step 4b,
           // before the lazy form; `tail` is already evaluated, so the purity
           // half does not apply.
-          const mismatch = tailLengthMismatch(this.engine, tail);
+          const mismatch = broadcastLengthMismatch(this.engine, tail);
           if (mismatch) return mismatch;
 
           // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -11983,9 +11972,8 @@ export class BoxedFunction
           );
           if (lazy) return lazy;
 
-          // For a user function a tuple (a point) is lifted whole into every
-          // cell, not zipped; a builtin operator zips it (a tuple zipped
-          // against a list supplies cells, pinned by its tests).
+          // A tuple (a point) is repeated whole in every cell (mirrors the
+          // sync step 4b).
           // The async twin of the exact cells of a jump operator in the sync
           // step 4b (`exactJumpBroadcastOperands()`).
           const items = lambdaBroadcast
@@ -12717,24 +12705,19 @@ function isBroadcastParticipant(op: Expression): boolean {
  * operands whole into every cell, so that a point supplies no cells and its
  * component count is not the length of the result?
  *
- * This is the participant rule of the evaluation for a head that declares
- * the `'tuples'` broadcast exemption (`Add`, `Multiply`, `Subtract`,
- * `Divide`, `Negate`): its own handlers combine a point with each element of
- * a list operand, so `Add(L, PointList(1.8, 0))`, with `L` a list of four
- * points, is a list of four points. The answer is `true` only when an
- * operand that is not a point can supply the cells. When every collection
- * operand is a point (`Add((1, 2), (3, 4))`), the result is a point with the
- * components of the operands, and the components are the cells.
- *
- * Other broadcasting heads read a point beside a list by position
- * (`Power((1, 2), [3, 4])` is `[1, 16]`), so a point stays a participant
- * there.
+ * A tuple beside a list is repeated whole in each cell, under every
+ * broadcasting head (`liftsTuples`): `Power((1, 2), [3, 4, 5])` is
+ * `[(1, 8), (1, 16), (1, 32)]`, and the heads with the `'tuples'` broadcast
+ * exemption (`Add`, `Multiply`, `Subtract`, `Divide`, `Negate`) combine a
+ * point with each element of a list operand in their own handlers. The
+ * answer is `true` only when an operand that is not a point can supply the
+ * cells. When every collection operand is a point (`Add((1, 2), (3, 4))`,
+ * `Power((1, 2), (3, 4))`), the result is a point with the components of
+ * the operands, and the components are the cells.
  */
 function tupleOperandsAreLifted(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
-  const def = expr.operatorDefinition;
-  if (def === undefined || !def.broadcastExemptions.includes('tuples'))
-    return false;
+  if (expr.operatorDefinition === undefined) return false;
   return expr.ops.some(
     (op) => typeCouldBeUnkeyedCollection(op.type.type) && !isTuple(op)
   );
@@ -12812,7 +12795,7 @@ function isTensorProductBroadcast(expr: Expression): boolean {
  * It cannot (the caller then evaluates `expr`) for a shape whose evaluation
  * does not combine the participants element by element: a head that is not
  * broadcastable, a head that compares or joins whole collections, a tuple
- * beside a list under a head that reads the tuple by position (see
+ * whose components supply the cells (no list beside it, see
  * `tupleOperandsAreLifted`), a tuple that is not a point
  * (`isLiftablePoint`), a string operand, or a participant whose elements are
  * lists (`hasCellElements`).
@@ -12899,9 +12882,7 @@ const TUPLE_NORM_HEADS: ReadonlySet<string> = new Set(['Abs', 'Hypot']);
  * point leg to `Norm`). The participant test of the broadcast
  * (`isFiniteBroadcastParticipant`) already excludes tuples; this keeps the
  * broadcast's own gate in step with the `zip` that pulls the cells, which
- * admits any collection. Component-wise heads are untouched: there a tuple
- * beside a list still supplies cells positionally (`Power((1, 2), [3, 4])` is
- * `[1, 16]`, pinned in `tuple-broadcast.test.ts`).
+ * admits any collection.
  */
 function pointIsOneLegOf(
   operator: string,
@@ -12985,8 +12966,9 @@ export function typesTupleArmsAsCells(
  * Consulted on EVALUATED operands, so an operand that only becomes a tuple at
  * evaluation (`Sin(3 · (1, 2))`) broadcasts like a literal one. Every operand
  * that supplies cells must be a tuple: a mixed tuple-and-list application
- * is settled by the list broadcast, which runs first and reads the tuple by
- * position (`zipLengthMismatch`).
+ * is settled by the list broadcast, which runs first and repeats the tuple
+ * whole in each cell (`liftsTuples`); each cell then reaches this function
+ * with the tuple beside scalars.
  */
 function tupleBroadcastCells(
   expr: Expression,
@@ -20053,9 +20035,11 @@ export function refusedLiteralArgumentError(
  * has a component that is not a number or a tuple (the call is then an
  * error).
  *
- * `listsMap` says whether the function maps over a list argument (its
- * parameters are all scalars). When it does, a list beside the tuple
- * supplies cells of its own, and the answer is `any`. When it does not, the
+ * `listsMap` says whether the function maps over a list argument. When it
+ * does, a list beside the tuple supplies cells of its own, the tuple is
+ * repeated whole in each cell, and the answer is the list of the tuples
+ * (`tuplesBesideListsType`), or `any` when the types do not give the shape
+ * of that list. When it does not, the
  * list is bound whole in each cell, and the call is the tuple of the cells:
  * `(u: real, w: list<real>) ↦ u + Length(w)` applied to `(1, 2)` and a list
  * is `tuple<real, real>`.
@@ -20106,24 +20090,70 @@ export function declaredScalarTupleType(
   };
   const shapes = argTypes.filter((t, i) => isScalarParam(i) && hasTuple(t));
   if (shapes.length === 0) return undefined;
-  // Another argument that is a collection supplies cells of its own, when
-  // the function maps over a list, and the shape of the result then depends
-  // on both.
-  if (
-    argTypes.some(
-      (t, i) =>
-        mapsListAt(i) &&
-        !(isScalarParam(i) && hasTuple(t)) &&
-        isSubtype(resolve(t), INDEXED_COLLECTION_SHAPE_TYPE) &&
-        !isTupleShapedType(resolve(t))
-    )
-  )
-    return 'any';
   const result = mapped(shapes[0]);
   if (result === undefined) return 'any';
   if (shapes.slice(1).some((t) => !isSubtype(mapped(t) ?? 'any', result)))
     return 'any';
-  return result;
+  // Another argument that is a collection supplies cells of its own, when
+  // the function maps over a list.
+  const lists = argTypes.filter(
+    (t, i) =>
+      mapsListAt(i) &&
+      !(isScalarParam(i) && hasTuple(t)) &&
+      isSubtype(resolve(t), INDEXED_COLLECTION_SHAPE_TYPE) &&
+      !isTupleShapedType(resolve(t))
+  );
+  if (lists.length === 0) return result;
+  return tuplesBesideListsType(shapes, lists, result) ?? 'any';
+}
+
+/**
+ * The type of a call in which the tuples of types `tuples` sit beside the
+ * lists of types `lists` that the call maps over, and `cell` is the type of
+ * the call on the tuples alone (`declaredScalarTupleType`). Each tuple is
+ * repeated whole in each cell (`liftsTuples`), so the call is the list of
+ * `cell`, with the length of the lists when they state one length: with
+ * `(a: broadcastable<number>, b: broadcastable<number>) ↦ a + b`, the call
+ * on `(1, 2)` and `[3, 4]` is `[(4, 5), (5, 6)]`, typed
+ * `list<tuple<number, number>^2>`. `undefined` when a tuple type is a list
+ * of tuples, or when a list can hold something other than numbers or
+ * booleans (a matrix, a list of points): the shape of the call then depends
+ * on more than these types say.
+ */
+function tuplesBesideListsType(
+  tuples: ReadonlyArray<Type>,
+  lists: ReadonlyArray<Type>,
+  cell: Type
+): Type | undefined {
+  if (
+    !tuples.every((t) => {
+      const r = resolveTypeReference(t) ?? t;
+      return typeof r === 'object' && r.kind === 'tuple';
+    })
+  )
+    return undefined;
+  let length: number | undefined;
+  let sameLength = true;
+  for (const t of lists) {
+    const element = collectionElementType(t);
+    if (
+      element === undefined ||
+      element === 'never' ||
+      !(isSubtype(element, 'number') || isSubtype(element, 'boolean'))
+    )
+      return undefined;
+    const r = resolveTypeReference(t) ?? t;
+    const dims =
+      typeof r === 'object' && r.kind === 'list' ? r.dimensions : undefined;
+    const n =
+      dims?.length === 1 && dims[0] >= 0 ? dims[0] : undefined;
+    if (n === undefined) sameLength = false;
+    else if (length === undefined) length = n;
+    else if (length !== n) sameLength = false;
+  }
+  return sameLength && length !== undefined
+    ? { kind: 'list', elements: cell, dimensions: [length] }
+    : { kind: 'list', elements: cell };
 }
 
 /**
@@ -21532,7 +21562,9 @@ function withTupleSlots(
 
 /** The head of the result of a declared map over the operands `mapped`: a
  * `Tuple` when every mapped operand is a tuple, a `List` otherwise (a tuple
- * beside a list is read by position, `Power((1, 2), [3, 4])` is `[1, 16]`). */
+ * beside a list is repeated whole in each cell, `liftsTuples`: with
+ * `(a: broadcastable<number>, b: broadcastable<number>) ↦ a^b`, the call on
+ * `(1, 2)` and `[3, 4]` is `[(1, 8), (1, 16)]`). */
 function declaredMapHead(mapped: ReadonlyArray<Expression>): 'List' | 'Tuple' {
   return mapped.length > 0 && mapped.every((x) => isTuple(x))
     ? 'Tuple'
@@ -21584,8 +21616,9 @@ function setupDeclaredBroadcast(
   // Checked BEFORE the veto below: a disagreement among the mapped slots that
   // DO have values is definite — no assignment to an unresolved slot can
   // reconcile 2 elements against 3 — so it is reported rather than held.
-  // A mapped tuple (`mapsTupleAt`) is read by position, so its length
-  // counts (`zipLengthMismatch`).
+  // A mapped tuple (`mapsTupleAt`) is read by position when every mapped
+  // operand is a tuple, and its length then counts; beside a list it is
+  // repeated whole in each cell (`zipLengthMismatch`).
   const mismatch = zipLengthMismatch(ce, mapped);
   if (mismatch) return { value: mismatch };
 

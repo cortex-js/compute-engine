@@ -178,11 +178,11 @@ describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
     ]);
   });
 
-  test('Power of a tuple and a list reads the tuple by position', () => {
+  test('Power of a tuple and a list repeats the tuple in each cell', () => {
     expect(evaluated(['Power', ['Tuple', 1, 2], ['List', 3, 4]])).toEqual([
       'List',
-      1,
-      16,
+      ['Tuple', 1, 8],
+      ['Tuple', 1, 16],
     ]);
   });
 
@@ -543,7 +543,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ]);
   });
 
-  test('a tuple beside a list at two mapped positions is typed as the list it gives', () => {
+  test('a tuple beside a list at two mapped positions is typed as the list of tuples it gives', () => {
     const engine = new ComputeEngine();
     engine.declare('h2', {
       signature:
@@ -561,7 +561,12 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       engine.box(['g', ['Tuple', 1, 2], ['List', 3, 4]]),
     ]) {
       const value = expr.evaluate();
-      expect(value.json).toEqual(['List', 4, 6]);
+      expect(value.json).toEqual([
+        'List',
+        ['Tuple', 4, 5],
+        ['Tuple', 5, 6],
+      ]);
+      expect(expr.type.toString()).toBe('list<tuple<number, number>^2>');
       expect(value.type.matches(expr.type)).toBe(true);
     }
   });
@@ -589,7 +594,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     ).toEqual(['List', 103, 204]);
   });
 
-  test('a tuple beside a list at a user function is typed as the list it gives', () => {
+  test('a tuple beside a list at a user function is typed as the list of tuples it gives', () => {
     const engine = new ComputeEngine();
     engine.declare(
       'u',
@@ -603,7 +608,12 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     for (const name of ['u', 'u2']) {
       const expr = engine.box([name, ['Tuple', 1, 2], ['List', 3, 4]]);
       const value = expr.evaluate();
-      expect(value.json).toEqual(['List', 4, 6]);
+      expect(value.json).toEqual([
+        'List',
+        ['Tuple', 4, 5],
+        ['Tuple', 5, 6],
+      ]);
+      expect(expr.type.toString()).toBe('list<tuple<number, number>^2>');
       expect(value.type.matches(expr.type)).toBe(true);
     }
   });

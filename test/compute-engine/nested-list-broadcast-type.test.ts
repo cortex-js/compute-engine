@@ -428,10 +428,10 @@ describe('ROWS OF POINTS BESIDE NUMBERS OF THE SAME RANK', () => {
 // Operands of different ranks. Rows of points beside a list of numbers: each
 // row is paired with one number, so each cell of the result is a point. A
 // list of points beside a deeper collection of numbers: each point is paired
-// with a row of numbers, and a head that maps over the components of a
-// point maps each component over that row, so the cells are numbers. Before,
-// `Power(NQ, V)` was typed `list<number>`, and `Power(Q, M)` with
-// `M: list<list<integer>>` was typed `list<tuple<number, number>>`.
+// with a row of numbers and is repeated whole beside each number of the row,
+// so the cells are points at the rank of the deepest operand:
+// `Power([(1, 2), (3, 4)], [[1, 2], [3, 4]])` is
+// `[[(1, 2), (1, 4)], [(27, 64), (81, 256)]]`.
 //
 describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
   const NQ = [
@@ -458,7 +458,7 @@ describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
         Q,
         'list<list<integer>>',
         M,
-        /^list<list<[^t]*>>$/,
+        /^list<list<tuple<.*>>>$/,
       ]);
       CASES.push([
         op,
@@ -466,7 +466,7 @@ describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
         Q,
         'matrix<integer^(2x2)>',
         M,
-        /^list<list<[^t]*>>$/,
+        /^list<list<tuple<.*>>>$/,
       ]);
     }
   }
@@ -485,9 +485,8 @@ describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
 
 //
 // The collection of numbers can hold an absent cell. An absent number beside
-// a point gives a point of `NaN` coordinates, which the point type holds.
-// Before, `Power(NQ, Vm)` and `Power(Q, Mm)` were typed `list<number>`: the
-// rank of a list of `integer | missing` was not read.
+// a point makes the point absent (`(1, 2)^Missing` is `Missing`), so the cell
+// type has a `missing` arm.
 //
 describe('POINTS BESIDE NUMBERS WITH AN ABSENT CELL', () => {
   const NQ = [
@@ -519,8 +518,8 @@ describe('POINTS BESIDE NUMBERS WITH AN ABSENT CELL', () => {
       op === 'Divide'
         ? 'matrix<(missing | tuple<infinity | nan | real, infinity | nan | real>)^(2x2)>'
         : op === 'Mod'
-          ? 'list<list<missing | nan | real>>'
-          : 'list<list<missing | number>>',
+          ? 'list<list<missing | tuple<nan | real, nan | real>>>'
+          : 'list<list<missing | tuple<number, number>>>',
     ]);
   }
   test.each(CASES)('%s of a %s and a %s', (op, dq, vq, dm, vm, type) => {

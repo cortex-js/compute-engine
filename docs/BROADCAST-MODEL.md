@@ -164,14 +164,27 @@ wrote**, not by the operand shapes:
 Corollary rules for the strict regime:
 
 - A **scalar** operand is a LIFT, not a participant — it never mismatches.
-- A **tuple** beside a list is a participant under a built-in operator that
-  reads it by position: `Power((1, 2), [3, 4])` is `[1, 16]`, and
-  `Power((1, 2), [3, 4, 5])` and `Arctan2([3, 4, 5], (1, 2))` are
-  `incompatible-dimensions`. The check is `zipLengthMismatch`
-  (`collection-utils.ts`). A tuple is a lift, with no length to compare, for
-  the heads that combine points (`Multiply((1, 2), [3, 4, 5])` is a list of
-  three points), for the heads that read its norm (`Hypot`, `Abs`), and for a
-  user function with scalar parameters.
+- A **tuple never zips with a list.** When at least one collection operand
+  that supplies cells is a list (a `List`, a tensor, a `Range`, a lazy
+  collection), every tuple operand is a LIFT: it is repeated whole in each
+  cell, and its length is never compared with the length of a list. Each cell
+  is then evaluated by the same operator, which treats the tuple as it does
+  beside scalars: it maps over its components, or applies its own meaning to
+  the point. `Power((1, 2), [3, 4])` is `[(1, 8), (1, 16)]`,
+  `Power((1, 2), [3, 4, 5])` is `[(1, 8), (1, 16), (1, 32)]`,
+  `Mod((5, 7), [2, 3])` is `[(1, 1), (2, 1)]`, and
+  `Multiply((1, 2), [3, 4, 5])` is a list of three points. A comparison keeps
+  the point whole in each cell (`Less((1, 2), [3, 4])` is
+  `[(1, 2) < 3, (1, 2) < 4]`, each cell inert), and the norm heads read its
+  norm (`Hypot((3, 4), [1, 2])` is `[√26, √29]`). The same holds for a user
+  function or an operator with a handler at `broadcastable<T>` parameters.
+  A list of points beside a deeper collection of numbers pairs each point
+  with a row, so `[(1, 2)]^[[1, 2]]` is `[[(1, 2), (1, 4)]]`. The rule is
+  `liftsTuples` (`collection-utils.ts`), which `zip` applies.
+- When the only collection operands are **tuples**, the tuples supply the
+  cells: `Sin((1, 2))` is `(sin 1, sin 2)`, `Power((1, 2), (3, 4))` is
+  `(1, 16)`, and two tuples of different lengths are
+  `incompatible-dimensions` (`zipLengthMismatch`).
 - A **broadcast operand is evaluated ONCE** (broadcasting is an operation on
   values): `L < Random()` draws once; a per-element draw is written
   explicitly as `Map(l ↦ l < Random(), L)`.
@@ -181,9 +194,10 @@ Corollary rules for the strict regime:
   nothing to compare until it resolves. (Residue: the lazy variadic `Map`
   that then zips those uses shortest-input semantics, so a late-resolving
   mismatch can still truncate; see ROADMAP "Broadcast semantics residue". The
-  lazy `Map` also repeats a tuple whole in each cell: with `n` having no value,
-  `Power((1, 2), Range(1, n))` is a `Map` that gives `[(1, 2), (1, 4)]` for
-  `n = 2`, where a new evaluation with `n = 2` gives `[1, 4]`.)
+  lazy `Map` repeats a tuple whole in each cell, as the eager broadcast does:
+  with `n` having no value, `Power((1, 2), Range(1, n))` is a `Map` that
+  gives `[(1, 2), (1, 4)]` for `n = 2`, the value of a new evaluation with
+  `n = 2`.)
 - A lone **empty** operand broadcasts to the EMPTY LIST: `Not([])`, `Sin([])`,
   `-[]`, `|[]|`, `[] < 3`, `2·[]` and `[] + 1` all evaluate to `[]`, under
   `evaluate()` and under `.N()` alike (ruled 2026-09-21; the answer used to be
@@ -237,9 +251,18 @@ Corollary rules for the strict regime:
 
 - The single mismatch check: `broadcastLengthMismatch`, applied in
   `broadcastOverIndexedCollections`, in the `lazyBroadcastMap` funnel (both
-  `collection-utils.ts`), and at the `BoxedFunction` broadcast steps, where a
-  built-in operator uses `zipLengthMismatch`, the same check with a tuple as a
-  participant.
+  `collection-utils.ts`), and at the `BoxedFunction` broadcast steps. A
+  declared `broadcastable<T>` map whose mapped operands can all be tuples
+  uses `zipLengthMismatch`, which compares the lengths of the tuples only
+  when no list is beside them.
+- A tuple beside a list: `liftsTuples` (`collection-utils.ts`), read by `zip`
+  and by `zipLengthMismatch`. The static type of such an application is the
+  list of the tuples that one cell gives (`liftedTupleCell` in
+  `boxed-expression/broadcast-lift-type.ts` for a built-in operator,
+  `tuplesBesideListsType` in `boxed-function.ts` for a `broadcastable<T>`
+  parameter). Compiled code declines a tuple beside a list for the heads
+  that map over the components of a tuple (`TUPLE_RULES`,
+  `compilation/ir/lower.ts`).
   `strictLengths = true` is the default parameter; `PointList`
   (`library/collections.ts`) is the only opt-out.
 - Compiled lowering: an element-wise operation over lists is a loop that

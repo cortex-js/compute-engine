@@ -1,4 +1,10 @@
-import { ComputeEngine } from '../../src/compute-engine';
+import { ComputeEngine, compile } from '../../src/compute-engine';
+import type { Expression } from '../../src/compute-engine/global-types';
+import { deriveApplicationType } from '../../src/compute-engine/boxed-expression/derive-application-type';
+import { describeType } from '../../src/compute-engine/boxed-expression/operand-descriptor';
+import { parseType } from '../../src/common/type/parse';
+import { typeToString } from '../../src/common/type/serialize';
+import { isSubtype } from '../../src/common/type/subtype';
 
 /**
  * Component-wise broadcast of a `broadcastable` operator over a TUPLE
@@ -12,9 +18,29 @@ import { ComputeEngine } from '../../src/compute-engine';
  * `'tuples'`-exempt arithmetic heads (component-wise in their own handlers),
  * `Abs`/`Hypot` (the point's norm), and the relational heads (a point is
  * compared as one value).
+ *
+ * Beside a list, a tuple is repeated whole in each cell, and each cell then
+ * maps over the components of the tuple: `Power((1, 2), [3, 4])` is
+ * `[(1, 8), (1, 16)]`.
  */
 
 const ce = new ComputeEngine();
+
+/** The type of the call of `op` on operands of the types `types`, derived
+ * from the types alone (`deriveApplicationType`). */
+function derived(op: string, types: string[]): string {
+  const t = deriveApplicationType(
+    ce,
+    op,
+    types.map((x) => describeType(parseType(x)))
+  );
+  return t === undefined ? 'undefined' : typeToString(t);
+}
+
+/** True when the type of the value of `e` is below the static type of `e`. */
+function valueFits(e: Expression): boolean {
+  return isSubtype(e.evaluate().type.type, e.type.type);
+}
 
 /** Run the expression through the JavaScript compile target, or report why
  * the target declined. Constant folding is off so the compiled LOWERING is
@@ -186,139 +212,318 @@ describe('tuple broadcast — heads that keep a tuple atomic', () => {
   });
 });
 
-describe('tuple broadcast — a list operand still supplies the cells', () => {
-  test('a tuple zipped against a list yields a List', () => {
-    const v = ce.box(['Power', ['Tuple', 1, 2], ['List', 3, 4]]).evaluate();
-    expect(v.operator).toBe('List');
-    expect(v.toString()).toBe('[1,16]');
+describe('tuple broadcast — a tuple beside a list is repeated in each cell', () => {
+  // A tuple never pairs its components with the elements of a list: each
+  // cell is the operator applied to the whole tuple and one element, and the
+  // operator then maps over the components of the tuple, as it does beside
+  // scalars. The length of the tuple is never compared with the length of
+  // the list.
+  test.each([
+    ['Power', ['Tuple', 1, 2], ['List', 3, 4], '[(1, 8),(1, 16)]'],
+    ['Power', ['Tuple', 1, 2], ['List', 3, 4, 5], '[(1, 8),(1, 16),(1, 32)]'],
+    ['Power', ['List', 3, 4, 5], ['Tuple', 1, 2], '[(3, 9),(4, 16),(5, 25)]'],
+    ['Power', ['Tuple', 1, 2, 3], ['List', 4, 5], '[(1, 16, 81),(1, 32, 243)]'],
+    [
+      'Arctan2',
+      ['List', 3, 4, 5],
+      ['Tuple', 1, 2],
+      '[(arctan(3), arctan(3/2)),(arctan(4), arctan(2)),(arctan(5), arctan(5/2))]',
+    ],
+    ['Mod', ['Tuple', 5, 7], ['List', 2, 3], '[(1, 1),(2, 1)]'],
+    ['Mod', ['Tuple', 1, 2], ['List', 3, 4, 5], '[(1, 2),(1, 2),(1, 2)]'],
+    ['Root', ['Tuple', 4, 9], ['List', 2, 3], '[(2, 3),(2^(2/3), 3^(2/3))]'],
+    ['ElementMax', ['Tuple', 1, 2], ['List', 3, 4, 5], '[(3, 3),(4, 4),(5, 5)]'],
+    ['ElementMin', ['Tuple', 1, 2], ['List', 3, 4, 5], '[(1, 2),(1, 2),(1, 2)]'],
+    [
+      'And',
+      ['Tuple', 'True', 'False'],
+      ['List', 'True', 'False'],
+      '[("True", "False"),("False", "False")]',
+    ],
+  ] as const)('%s(%j, %j)', (head, a, b, expected) => {
+    const expr = ce.box([head, a, b] as any);
+    expect(expr.evaluate().toString()).toBe(expected);
   });
 
-  describe('a tuple beside a list of another length is an error', () => {
-    // A built-in operator reads the tuple by position, so the tuple supplies
-    // cells and its length counts, as for two lists.
-    const mismatch = (detail: string) =>
-      `Error("incompatible-dimensions", "${detail}")`;
-
-    test.each([
-      ['Power', ['Tuple', 1, 2], ['List', 3, 4, 5], '2 vs 3'],
-      ['Power', ['List', 3, 4, 5], ['Tuple', 1, 2], '3 vs 2'],
-      ['Power', ['Tuple', 1, 2, 3], ['List', 4, 5], '3 vs 2'],
-      ['Arctan2', ['List', 3, 4, 5], ['Tuple', 1, 2], '3 vs 2'],
-      ['Mod', ['Tuple', 1, 2], ['List', 3, 4, 5], '2 vs 3'],
-      ['Less', ['Tuple', 1, 2], ['List', 3, 4, 5], '2 vs 3'],
-      ['ElementMax', ['Tuple', 1, 2], ['List', 3, 4, 5], '2 vs 3'],
-    ] as const)('%s(%j, %j)', (head, a, b, detail) => {
-      const expr = ce.box([head, a, b] as any);
-      expect(expr.evaluate().toString()).toBe(mismatch(detail));
-      expect(expr.N().toString()).toBe(mismatch(detail));
-    });
-
-    test('with evaluateAsync()', async () => {
-      const expr = ce.box(['Power', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
-      expect((await expr.evaluateAsync()).toString()).toBe(mismatch('2 vs 3'));
-    });
-
-    test('a symbol that holds the tuple', () => {
-      const engine = new ComputeEngine();
-      engine.assign('P', engine.box(['Tuple', 1, 2]));
-      const expr = engine.box(['Power', 'P', ['List', 3, 4, 5]]);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs 3'));
-    });
-
-    test.each(['tuple<real, real>', 'tuple'])(
-      'a symbol declared %s with no value is not compared',
-      (type) => {
-        const engine = new ComputeEngine();
-        engine.declare('V', type);
-        const expr = engine.box(['Power', 'V', ['List', 3, 4, 5]]);
-        expect(expr.evaluate().toString()).toBe('[V^3,V^4,V^5]');
-      }
+  test('a comparison keeps the tuple whole in each cell', () => {
+    // `Less((1, 2), 3)` compares the point as one value and stays inert, so
+    // each cell does.
+    const expr = ce.box(['Less', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
+    expect(expr.evaluate().toString()).toBe(
+      '[(1, 2) < 3,(1, 2) < 4,(1, 2) < 5]'
     );
+  });
 
-    test('a tuple type that an assignment can replace is not compared', () => {
-      // The call infers the type of `x`, and that type does not limit the
-      // value that the assignment gives.
-      const inferred = new ComputeEngine();
-      inferred.declare('h', '(tuple<real, real>) -> real');
-      inferred.box(['h', 'x']);
-      const power = () => inferred.box(['Power', 'x', ['List', 3, 4, 5]]);
-      expect(power().evaluate().toString()).toBe('[x^3,x^4,x^5]');
-      inferred.assign('x', inferred.box(['List', 1, 2, 3]));
-      expect(power().evaluate().toString()).toBe('[1,16,243]');
+  test('N() gives the same cells', () => {
+    const expr = ce.box(['Power', ['Tuple', 1, 2], ['List', 0.5, 2]]);
+    expect(expr.N().toString()).toBe('[(1, 1.4142135623730950488),(1, 4)]');
+  });
 
-      // `forget()` keeps the type of the old value as an inferred type.
-      const forgotten = new ComputeEngine();
-      forgotten.assign('P', forgotten.box(['Tuple', 1, 2]));
-      forgotten.forget('P');
-      const sine = forgotten.box(['Power', ['Sin', 'P'], ['List', 3, 4, 5]]);
-      expect(sine.evaluate().toString()).toBe(
-        '[sin(P)^3,sin(P)^4,sin(P)^5]'
-      );
-      forgotten.assign('P', 2);
+  test('with evaluateAsync()', async () => {
+    const expr = ce.box(['Power', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
+    expect((await expr.evaluateAsync()).toString()).toBe(
+      '[(1, 8),(1, 16),(1, 32)]'
+    );
+  });
+
+  test('a symbol that holds the tuple', () => {
+    const engine = new ComputeEngine();
+    engine.assign('P', engine.box(['Tuple', 1, 2]));
+    const expr = engine.box(['Power', 'P', ['List', 3, 4, 5]]);
+    expect(expr.evaluate().toString()).toBe('[(1, 8),(1, 16),(1, 32)]');
+    expect(expr.type.toString()).toBe('list<tuple<number, number>^3>');
+  });
+
+  test('an application that gives a tuple', () => {
+    const engine = new ComputeEngine();
+    engine.assign('Q', engine.box(['Tuple', 1, 2]));
+    const expr = engine.box(['Power', ['Sin', 'Q'], ['List', 3, 4, 5]]);
+    expect(expr.evaluate().toString()).toBe(
+      '[(sin(1)^3, sin(2)^3),(sin(1)^4, sin(2)^4),(sin(1)^5, sin(2)^5)]'
+    );
+  });
+
+  test('an operand that becomes a list only at evaluation', async () => {
+    const engine = new ComputeEngine();
+    engine.assign('g', engine.box(['Function', ['List', 3, 4, 5]]));
+    const expr = engine.box(['Power', ['Tuple', 1, 2], ['g']]);
+    expect(expr.evaluate().toString()).toBe('[(1, 8),(1, 16),(1, 32)]');
+    expect((await expr.evaluateAsync()).toString()).toBe(
+      '[(1, 8),(1, 16),(1, 32)]'
+    );
+  });
+
+  test('the lazy map over a Range repeats the tuple as the eager map does', async () => {
+    const eager = ce.box(['Power', ['Tuple', 1, 2], ['Range', 1, 3]]);
+    expect(eager.evaluate().toString()).toBe('[(1, 2),(1, 4),(1, 8)]');
+    expect((await eager.evaluateAsync()).toString()).toBe(
+      '[(1, 2),(1, 4),(1, 8)]'
+    );
+    const lazy = ce
+      .box(['Power', ['Tuple', 1, 2], ['Range', 1, 1000000]])
+      .evaluate();
+    expect(lazy.isLazyCollection).toBe(true);
+    expect(lazy.count).toBe(1000000);
+    expect(lazy.at(1)!.toString()).toBe('(1, 2)');
+    expect(lazy.at(3)!.toString()).toBe('(1, 8)');
+  });
+
+  test('a Range of symbolic length gives the lazy map', () => {
+    const engine = new ComputeEngine();
+    const expr = engine.box(['Power', ['Tuple', 1, 2], ['Range', 1, 'n']]);
+    expect(expr.evaluate().toString()).toBe(
+      'Map((_) => (1, 2)^_, Range(1, n))'
+    );
+    engine.assign('n', 2);
+    expect(expr.evaluate().toString()).toBe('[(1, 2),(1, 4)]');
+  });
+
+  test('an unbounded list', () => {
+    const v = ce
+      .box(['Power', ['Tuple', 1, 2], ['Cycle', ['List', 1, 2]]])
+      .evaluate();
+    expect(v.count).toBe(Infinity);
+    expect([1, 2, 3].map((k) => v.at(k)!.toString())).toEqual([
+      '(1, 2)',
+      '(1, 4)',
+      '(1, 2)',
+    ]);
+  });
+
+  test('an empty list', () => {
+    const expr = ce.box(['Power', ['Tuple', 1, 2], ['List']]);
+    expect(expr.evaluate().toString()).toBe('[]');
+  });
+
+  test('the element at a position and the count, without evaluation', () => {
+    const expr = ce.box(['Power', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
+    expect(expr.count).toBe(3);
+    expect(expr.at(2)!.toString()).toBe('(1, 16)');
+  });
+
+  test('two lists of different lengths are still an error', () => {
+    const expr = ce.box([
+      'ElementMax',
+      ['Tuple', 1, 2],
+      ['List', 3, 4, 5],
+      ['List', 1, 2],
+    ]);
+    expect(expr.evaluate().toString()).toBe(
+      'Error("incompatible-dimensions", "3 vs 2")'
+    );
+  });
+
+  test.each(['tuple<real, real>', 'tuple'])(
+    'a symbol declared %s with no value is repeated in each cell',
+    (type) => {
+      const engine = new ComputeEngine();
+      engine.declare('V', type);
+      const expr = engine.box(['Power', 'V', ['List', 3, 4, 5]]);
+      expect(expr.evaluate().toString()).toBe('[V^3,V^4,V^5]');
+    }
+  );
+
+  test('a tuple type that an assignment can replace', () => {
+    // The call infers the type of `x`, and that type does not limit the
+    // value that the assignment gives.
+    const inferred = new ComputeEngine();
+    inferred.declare('h', '(tuple<real, real>) -> real');
+    inferred.box(['h', 'x']);
+    const power = () => inferred.box(['Power', 'x', ['List', 3, 4, 5]]);
+    expect(power().evaluate().toString()).toBe('[x^3,x^4,x^5]');
+    inferred.assign('x', inferred.box(['List', 1, 2, 3]));
+    expect(power().evaluate().toString()).toBe('[1,16,243]');
+
+    // `forget()` keeps the type of the old value as an inferred type.
+    const forgotten = new ComputeEngine();
+    forgotten.assign('P', forgotten.box(['Tuple', 1, 2]));
+    forgotten.forget('P');
+    const sine = forgotten.box(['Power', ['Sin', 'P'], ['List', 3, 4, 5]]);
+    expect(sine.evaluate().toString()).toBe('[sin(P)^3,sin(P)^4,sin(P)^5]');
+    forgotten.assign('P', 2);
+    expect(
+      forgotten.box(['Power', 'P', ['List', 3, 4, 5]]).evaluate().toString()
+    ).toBe('[8,16,32]');
+  });
+
+  test('a list with no value holds the application', () => {
+    const engine = new ComputeEngine();
+    engine.declare('s', 'list<real>');
+    engine.assign('g', engine.box(['Function', ['List', 3, 4, 5]]));
+    expect(
+      engine.box(['Less', ['Tuple', 1, 2], ['g'], 's']).evaluate().toString()
+    ).toBe('(1, 2) < [3,4,5] < s');
+    expect(
+      engine
+        .box(['ElementMax', ['Tuple', 1, 2], ['List', 3, 4, 5], 's'])
+        .evaluate()
+        .toString()
+    ).toBe('ElementMax((1, 2), [3,4,5], s)');
+    expect(
+      engine.box(['Power', ['Tuple', 1, 2], 's']).evaluate().operator
+    ).not.toBe('Error');
+  });
+
+  test('a user function with broadcastable<number> parameters', async () => {
+    const engine = new ComputeEngine();
+    engine.assign(
+      'f',
+      engine.box([
+        'Function',
+        ['Power', 'a', 'b'],
+        ['Typed', 'a', "'broadcastable<number>'"],
+        ['Typed', 'b', "'broadcastable<number>'"],
+      ])
+    );
+    const expr = engine.box(['f', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
+    expect(expr.evaluate().toString()).toBe('[(1, 8),(1, 16),(1, 32)]');
+    expect((await expr.evaluateAsync()).toString()).toBe(
+      '[(1, 8),(1, 16),(1, 32)]'
+    );
+    expect(expr.type.toString()).toBe('list<tuple<number, number>^3>');
+    expect(valueFits(expr)).toBe(true);
+    const lazy = engine
+      .box(['f', ['Tuple', 1, 2], ['Range', 1, 200]])
+      .evaluate();
+    expect(lazy.count).toBe(200);
+    expect(lazy.at(2)!.toString()).toBe('(1, 4)');
+  });
+
+  test('an operator with a handler and broadcastable<number> parameters', () => {
+    const engine = new ComputeEngine();
+    engine.declare('h2', {
+      signature:
+        '(a: broadcastable<number>, b: broadcastable<number>, L: list<number>) -> number',
+      evaluate: ([a, b], { engine }) =>
+        engine.number((a.re ?? 0) + (b.re ?? 0)),
+    });
+    const expr = engine.box([
+      'h2',
+      ['Tuple', 1, 2],
+      ['List', 3, 4, 5],
+      ['List', 1],
+    ]);
+    expect(expr.evaluate().toString()).toBe('[(4, 5),(5, 6),(6, 7)]');
+    expect(expr.type.toString()).toBe('list<tuple<number, number>^3>');
+    expect(valueFits(expr)).toBe(true);
+  });
+
+  describe('the static type is the list of tuples that the value is', () => {
+    test.each([
+      [
+        ['Power', ['Tuple', 1, 2], ['List', 3, 4]],
+        'list<tuple<number, number>^2>',
+      ],
+      [
+        ['Arctan2', ['List', 3, 4, 5], ['Tuple', 1, 2]],
+        'list<tuple<number, number>^3>',
+      ],
+      [
+        ['ElementMax', ['Tuple', 1, 2], ['List', 3, 4, 5]],
+        'list<tuple<integer, integer>^3>',
+      ],
+      [
+        ['And', ['Tuple', 'True', 'False'], ['List', 'True', 'False']],
+        'list<tuple<boolean, boolean>^2>',
+      ],
+      [
+        ['Power', ['Tuple', 1, 2], ['Range', 1, 3]],
+        'list<tuple<number, number>>',
+      ],
+      [
+        ['Power', ['Tuple', 1, 2], ['List', 3, 'Missing']],
+        'list<(missing | tuple<number, number>)^2>',
+      ],
+    ] as const)('%j', (json, type) => {
+      const expr = ce.box(json as any);
+      expect(expr.type.toString()).toBe(type);
+      expect(valueFits(expr)).toBe(true);
+    });
+
+    test('the derived route', () => {
       expect(
-        forgotten.box(['Power', 'P', ['List', 3, 4, 5]]).evaluate().toString()
-      ).toBe('[8,16,32]');
-    });
-
-    test('an application that gives a tuple', () => {
-      const engine = new ComputeEngine();
-      engine.assign('Q', engine.box(['Tuple', 1, 2]));
-      const expr = engine.box(['Power', ['Sin', 'Q'], ['List', 3, 4, 5]]);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs 3'));
-    });
-
-    test('a comparison with a computed list and a list with no value', () => {
-      const engine = new ComputeEngine();
-      engine.declare('s', 'list<real>');
-      engine.assign('g', engine.box(['Function', ['List', 3, 4, 5]]));
-      const expr = engine.box(['Less', ['Tuple', 1, 2], ['g'], 's']);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs 3'));
-    });
-
-    test('an operand that becomes a list only at evaluation', async () => {
-      const engine = new ComputeEngine();
-      engine.assign('g', engine.box(['Function', ['List', 3, 4, 5]]));
-      const expr = engine.box(['Power', ['Tuple', 1, 2], ['g']]);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs 3'));
-      expect((await expr.evaluateAsync()).toString()).toBe(mismatch('2 vs 3'));
-    });
-
-    test('an empty list', () => {
-      const expr = ce.box(['Power', ['Tuple', 1, 2], ['List']]);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs 0'));
-    });
-
-    test('a list too long for an eager broadcast', () => {
-      const expr = ce.box(['Power', ['Tuple', 1, 2], ['Range', 1, 1000000]]);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs 1000000'));
-    });
-
-    test('an unbounded list', () => {
-      const expr = ce.box(['Power', ['Tuple', 1, 2], ['Cycle', ['List', 1, 2]]]);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs Infinity'));
-    });
-
-    test('a list with no value beside the two that disagree', () => {
-      const engine = new ComputeEngine();
-      engine.declare('s', 'list<real>');
-      const expr = engine.box([
-        'ElementMax',
-        ['Tuple', 1, 2],
-        ['List', 3, 4, 5],
-        's',
-      ]);
-      expect(expr.evaluate().toString()).toBe(mismatch('2 vs 3'));
-    });
-
-    test('a list with no value is not compared', () => {
-      const engine = new ComputeEngine();
-      engine.declare('s', 'list<real>');
-      const expr = engine.box(['Power', ['Tuple', 1, 2], 's']);
-      expect(expr.evaluate().operator).not.toBe('Error');
+        derived('Power', ['tuple<integer, integer>', 'list<integer^2>'])
+      ).toBe('list<tuple<number, number>^2>');
+      expect(
+        derived('Arctan2', ['list<integer^3>', 'tuple<integer, integer>'])
+      ).toBe('list<tuple<number, number>^3>');
+      expect(
+        derived('Power', ['tuple<integer, integer>', 'list<integer>'])
+      ).toBe('list<tuple<number, number>>');
     });
   });
 
-  describe('a tuple that is not read by position has no length to agree', () => {
+  test('compiled code gives the same value or declines', () => {
+    const engine = new ComputeEngine();
+    engine.declare('p', 'tuple<real, real>');
+    engine.declare('l', 'list<real>');
+    for (const head of ['Power', 'Mod', 'Root', 'Arctan2', 'ElementMax']) {
+      const expr = engine.box([head, 'p', 'l']);
+      const value = expr
+        .subs({
+          p: engine.box(['Tuple', 5, 7]),
+          l: engine.box(['List', 2, 3]),
+        })
+        .evaluate()
+        .N();
+      const expected = value.ops!.map((cell) => cell.ops!.map((x) => x.re));
+      for (const to of ['javascript', 'glsl', 'interval-js'] as const) {
+        let c: any;
+        try {
+          c = compile(expr, { to, fallback: false } as any);
+        } catch {
+          continue;
+        }
+        if (c.success === false || to === 'glsl') {
+          expect(c.success).toBe(false);
+          continue;
+        }
+        expect(c.run({ p: [5, 7], l: [2, 3] })).toEqual(expected);
+      }
+    }
+  });
+
+  describe('heads that read a point whole are unchanged', () => {
     test('a head that combines points repeats the point in each cell', () => {
       const v = ce.box(['Multiply', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
       expect(v.evaluate().toString()).toBe('[(3, 6),(4, 8),(5, 10)]');
@@ -326,11 +531,15 @@ describe('tuple broadcast — a list operand still supplies the cells', () => {
 
     test('a head that reads the norm of the point', () => {
       const v = ce.box(['Hypot', ['Tuple', 3, 4], ['List', 1, 2, 3]]);
-      expect(v.evaluate().operator).toBe('List');
-      expect(v.evaluate().nops).toBe(3);
+      expect(v.evaluate().toString()).toBe('[sqrt(26),sqrt(29),sqrt(34)]');
     });
 
-    test('a user function repeats the tuple in each cell', async () => {
+    test('a whole-collection comparison', () => {
+      const v = ce.box(['Equal', ['Tuple', 1, 2], ['List', 1, 2]]);
+      expect(v.evaluate().symbol).toBe('False');
+    });
+
+    test('an untyped parameter binds the tuple whole', async () => {
       const engine = new ComputeEngine();
       // `b: broadcastable<number>` maps over the list; the untyped `a` binds
       // the tuple whole (parameter-binding model, P1 and P3).
@@ -353,6 +562,49 @@ describe('tuple broadcast — a list operand still supplies the cells', () => {
     test('a pairing constructor stops at the shorter operand', () => {
       const v = ce.box(['Zip', ['Tuple', 1, 2], ['List', 3, 4, 5]]);
       expect(v.count).toBe(2);
+    });
+  });
+
+  describe('when every collection operand is a tuple, the tuples supply the cells', () => {
+    test.each([
+      [['Sin', ['Tuple', 1, 2]], '(sin(1), sin(2))'],
+      [['Power', ['Tuple', 1, 2], ['Tuple', 3, 4]], '(1, 16)'],
+      [
+        ['Power', ['Tuple', 1, 2], ['Tuple', 3, 4, 5]],
+        'Error("incompatible-dimensions", "2 vs 3")',
+      ],
+    ] as const)('%j', (json, expected) => {
+      expect(
+        ce
+          .box(json as any)
+          .evaluate()
+          .toString()
+      ).toBe(expected);
+    });
+
+    test('a user function with broadcastable<number> parameters', () => {
+      const engine = new ComputeEngine();
+      engine.assign(
+        'f',
+        engine.box([
+          'Function',
+          ['Power', 'a', 'b'],
+          ['Typed', 'a', "'broadcastable<number>'"],
+          ['Typed', 'b', "'broadcastable<number>'"],
+        ])
+      );
+      expect(
+        engine
+          .box(['f', ['Tuple', 1, 2], ['Tuple', 3, 4]])
+          .evaluate()
+          .toString()
+      ).toBe('(1, 16)');
+      expect(
+        engine
+          .box(['f', ['Tuple', 1, 2], ['Tuple', 3, 4, 5]])
+          .evaluate()
+          .toString()
+      ).toBe('Error("incompatible-dimensions", "2 vs 3")');
     });
   });
 

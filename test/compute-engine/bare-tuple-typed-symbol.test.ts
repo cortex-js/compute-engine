@@ -61,16 +61,21 @@ describe('a symbol declared with the bare `tuple` type', () => {
     expect(ce.parse('w^2').type.toString()).toBe('tuple');
   });
 
-  it('yields the cells to a list sibling whatever the operand order', () => {
-    // A list sibling supplies the broadcast cells, so the result is a list of
-    // per-element results, and the claim must not depend on which operand
-    // the type lift meets first.
+  it('is repeated in each cell beside a list sibling, whatever the operand order', () => {
+    // A list sibling supplies the broadcast cells, and the tuple is repeated
+    // whole in each cell, so the result is a list of tuples. The claim must
+    // not depend on which operand the type lift meets first.
     const ce = withW();
     ce.declare('L', 'list<number>');
     const w = ce.symbol('w');
     const L = ce.symbol('L');
-    expect(ce.function('Power', [w, L]).type.toString()).toBe('list<number>');
-    expect(ce.function('Power', [L, w]).type.toString()).toBe('list<number>');
+    expect(ce.function('Power', [w, L]).type.toString()).toBe('list<tuple>');
+    expect(ce.function('Power', [L, w]).type.toString()).toBe('list<tuple>');
+    ce.assign('w', ce.box(['Tuple', 1, 2]));
+    ce.assign('L', ce.box(['List', 3, 4]));
+    const value = ce.function('Power', [w, L]).evaluate();
+    expect(value.toString()).toBe('[(1, 8),(1, 16)]');
+    expect(value.type.matches('list<tuple>')).toBe(true);
   });
 
   it('takes the norm under Abs', () => {

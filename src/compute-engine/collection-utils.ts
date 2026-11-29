@@ -1366,9 +1366,9 @@ export function isFiniteBroadcastParticipant(x: Expression): boolean {
  * tuples because at most broadcast sites a tuple is ONE atomic value (a point
  * or a vector), spliced whole into every cell. The component-wise application
  * of a scalar function is the one place where a tuple supplies the cells
- * instead: `Sin((1, 2))` is `(sin 1, sin 2)`, the same rule the arithmetic
- * operators already follow for `(1, 2) · 3` and the same one the compiled
- * kernels apply. Only that broadcast arm consults this predicate.
+ * instead, when no list sits beside it ({@link liftsTuples}): `Sin((1, 2))`
+ * is `(sin 1, sin 2)`, the same rule the arithmetic operators already follow
+ * for `(1, 2) · 3` and the same one the compiled kernels apply.
  */
 export function isTupleBroadcastParticipant(x: Expression): boolean {
   // The collection test first: an application that is not a collection
@@ -1412,8 +1412,9 @@ export function isUnknownLengthBroadcast(x: Expression): boolean {
  * counts, so a shape cannot answer differently depending on which path it
  * takes — the bug the first implementation shipped, where `Add(Filter(…), L)`
  * truncated while `Less` on the same shape errored. This check treats a tuple
- * as a lift. A broadcast that gets its cells from `zip`, which reads a tuple by
- * position, uses {@link zipLengthMismatch} instead.
+ * as a lift: beside a list, a tuple is repeated whole in each cell
+ * ({@link liftsTuples}). A broadcast whose collection operands can all be
+ * tuples uses {@link zipLengthMismatch} instead.
  *
  * Participation is `isBroadcastableCollection`, so an INFINITE operand counts
  * too: `count` is `Infinity` there, which mismatches any finite length (the
@@ -1433,12 +1434,13 @@ export function broadcastLengthMismatch(
 }
 
 /**
- * The length check of a broadcast that gets its cells from {@link zip}, as a
- * built-in operator does. {@link zip} reads a tuple by position, so a tuple
- * beside a list supplies cells and its length counts: `Power((1, 2), [3, 4])`
- * is `[1, 16]`, and `Power((1, 2), [3, 4, 5])` is `incompatible-dimensions`.
- * {@link broadcastLengthMismatch} skips a tuple, which is correct only for a
- * broadcast that repeats the tuple whole in each cell ({@link zipBroadcast}).
+ * The length check of a broadcast that gets its cells from {@link zip} and
+ * whose collection operands can all be tuples: a user function or a handler
+ * operator whose `broadcastable<T>` slots map a tuple component by component.
+ * When every collection operand is a tuple, {@link zip} reads each one by
+ * position, and two tuples of different lengths are `incompatible-dimensions`.
+ * Beside a list, a tuple is repeated whole in each cell ({@link liftsTuples}),
+ * and the check is {@link broadcastLengthMismatch}, which skips tuples.
  *
  * A symbol with no value and a tuple type is not compared. {@link zip} does not
  * read it by position, and its count can come from an inferred type, which the
@@ -1448,11 +1450,22 @@ export function zipLengthMismatch(
   ce: Expression['engine'],
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
-  return lengthMismatch(
-    ce,
-    ops,
-    (x) => isBroadcastableCollection(x) || (isTuple(x) && zipParticipates(x))
-  );
+  if (liftsTuples(ops)) return broadcastLengthMismatch(ce, ops);
+  return lengthMismatch(ce, ops, (x) => isTuple(x) && zipParticipates(x));
+}
+
+/**
+ * Whether {@link zip} repeats each tuple of `items` whole in each cell: some
+ * item that supplies cells is not a tuple (a list, a tensor, a `Range`, a lazy
+ * collection). A tuple never pairs its components with the elements of a list,
+ * so `Power((1, 2), [3, 4, 5])` is `[(1, 8), (1, 16), (1, 32)]`: each cell is
+ * the operator applied to the whole tuple and one element, and the operator
+ * then treats the tuple as it does beside scalars. The length of the tuple is
+ * never compared with the length of a list. The lazy `Map` of a broadcast
+ * repeats a tuple whole in the same way (`lazyBroadcastMap`).
+ */
+export function liftsTuples(items: ReadonlyArray<Expression>): boolean {
+  return items.some((x) => zipParticipates(x) && !isTuple(x));
 }
 
 /**
@@ -5751,11 +5764,9 @@ export function isCardinalityOperand(x: Expression): boolean {
 /**
  * The rows of a broadcast over `items`: the items for which `participates`
  * is true are zipped (shortest length wins, as in {@link zip}), and every
- * other item is repeated WHOLE in each row, a tuple included. {@link zip}
- * iterates every non-text collection, so a tuple beside a list was zipped
- * too, and `f([1, 2, 3], (10, 20))` for a scalar-parameter `f` gave two rows
- * `(1, 10), (2, 20)` instead of three rows each holding the whole point.
- * `participates` reads the item and its position.
+ * other item is repeated WHOLE in each row, a set or a tuple included, even
+ * when no list sits beside it. `participates` reads the item and its
+ * position.
  */
 export function zipBroadcast(
   items: ReadonlyArray<Expression>,
@@ -5807,6 +5818,10 @@ function finishWalks(
  *   console.log(x, y); // 1 4, 2 5, 3 6
  * }
  * ```
+ *
+ * An item that is not a collection, or that is a string, is repeated in each
+ * row. A tuple is read by position only when no item that supplies cells is a
+ * list; beside a list it is repeated whole ({@link liftsTuples}).
  */
 export function zip(items: ReadonlyArray<Expression>): Iterator<Expression[]> {
   if (items.length === 0) {
@@ -5846,7 +5861,11 @@ export function zip(items: ReadonlyArray<Expression>): Iterator<Expression[]> {
   // compares a `bigint` and a `number` correctly; `Math.min()` throws for a
   // `bigint`. Reading such a count as unknown gave it the fallback length 1,
   // and the zip stopped after one row.
-  const counts = items.map((x) => (zipParticipates(x) ? x.count : Infinity));
+  // Beside a list, a tuple is repeated whole in each cell (`liftsTuples`).
+  const tuplesLifted = liftsTuples(items);
+  const cells = (x: Expression): boolean =>
+    zipParticipates(x) && !(tuplesLifted && isTuple(x));
+  const counts = items.map((x) => (cells(x) ? x.count : Infinity));
   const shortest = counts.reduce<number | bigint>((min, n) => {
     const m = n ?? 1;
     return m < min ? m : min;
@@ -5877,9 +5896,7 @@ export function zip(items: ReadonlyArray<Expression>): Iterator<Expression[]> {
 
   // Get iterators for each item
   // If an item is not a collection, repeat it
-  const iterators = items.map((x) =>
-    zipParticipates(x) ? x.each() : repeat(x)
-  );
+  const iterators = items.map((x) => (cells(x) ? x.each() : repeat(x)));
   let count = 0;
 
   // Return an iterator that zips the items
