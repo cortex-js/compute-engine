@@ -2370,7 +2370,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       }
 
       // Another head with no argument or with several arguments:
-      // `\operatorname{apply}(f_{(k)}, x, y)` for
+      // `\operatorname{Apply}(f_{(k)}, x, y)` for
       // `Apply(Subscript(f, k), x, y)`, which the parser reads back as the
       // same `Apply`.
       const style = serializer.options.applyFunctionStyle(
@@ -2378,7 +2378,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
         serializer.level
       );
       return joinLatex([
-        '\\operatorname{apply}',
+        '\\operatorname{Apply}',
         serializer.wrapString(
           operands(expr)
             .map((x) => serializer.serialize(x))

@@ -3444,7 +3444,14 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     kind: 'function',
     parse: 'Ceil',
   },
-  { name: 'Chop', symbolTrigger: 'chop', kind: 'function', parse: 'Chop' },
+  {
+    name: 'Chop',
+    symbolTrigger: 'chop',
+    kind: 'function',
+    parse: 'Chop',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string =>
+      '\\mathrm{Chop}' + serializer.wrapArguments(expr),
+  },
   {
     name: 'Complex',
     precedence: ADDITION_PRECEDENCE - 1, // One less than precedence of `Add`: used for correct wrapping
@@ -4950,7 +4957,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['\\operatorname{distance}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{distance}' + serializer.wrapArguments(expr),
+      '\\operatorname{Distance}' + serializer.wrapArguments(expr),
   },
 ];
 

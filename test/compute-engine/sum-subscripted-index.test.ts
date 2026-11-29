@@ -357,7 +357,7 @@ describe('a call of a function subscripted by the index of a sum', () => {
 
   test('the LaTeX of the sum reads back with the same value', () => {
     expect(new ComputeEngine().parse('\\sum_{k=1}^{2} f_k(x, y)').latex).toBe(
-      '\\sum_{k=1}^2\\operatorname{apply}(f_{(k)}, x, y)'
+      '\\sum_{k=1}^2\\operatorname{Apply}(f_{(k)}, x, y)'
     );
     for (const latex of [
       '\\sum_{k=1}^{2} f_k(x)',
