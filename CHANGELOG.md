@@ -12,6 +12,15 @@
   changes the count of `a`.** The function of the host permits a count; when
   it changes the source (a `Swap` of `a` with a longer array), no array is
   made. Before 0.205.0 the copy had the cells read before the call.
+- **A color string can be a CSS color name.** `Color("navy")`,
+  `Color("crimson")` and `Color("rebeccapurple")` are colors; they were
+  `incompatible-type` errors. The names come from `@arnog/colors` 0.8.0, which
+  maps each CSS name to a color of its palette, so a value can differ from
+  the CSS one (`navy` is `#0652ab`, not `#000080`). Four names that were
+  already accepted have a new value: `yellow` (`#ffc02b` is now `#f3f648`),
+  `lime` (`#63b215`, now `#7bed0b`), `cyan` (`#13a7ec`, now `#00f0f0`) and
+  `magenta` (`#eb4799`, now `#fb5cfb`). The palette shades (`red-500`) are
+  unchanged.
 
 ### Resolved Issues
 

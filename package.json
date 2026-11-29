@@ -202,7 +202,7 @@
   },
   "prettier": "@cortex-js/prettier-config",
   "dependencies": {
-    "@arnog/colors": "^0.7.3",
+    "@arnog/colors": "^0.8.0",
     "complex.js": "^2.4.3"
   },
   "overrides": {
