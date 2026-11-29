@@ -2,7 +2,9 @@
 
 Status: APPROVED by the user on 2026-11-28, with the choices C1 to C9 of
 section 9. Stage 1 (sections 4.1 to 4.6) is implemented, with the choices of
-section 4.7; stages 2 and 3 are not started. Written by session `ce-desk` on 2026-11-28 at
+section 4.7. The implementation plan of stage 2 is
+`docs/plans/2026-11-28-ce1952-stage2-implementation-plan.md`; stage 3 is not
+started. Written by session `ce-desk` on 2026-11-28 at
 `5114cb4e3c1af77ba1af2943748ff92778b98835` (the 0.204.5 release commit), for
 `issues/CE-1952.md`, with the review of Tycho's session `tycho-e5`. Section 3
 lists what the user decided; section 9 lists the choices of this plan, each

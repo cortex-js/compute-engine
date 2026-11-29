@@ -1,0 +1,342 @@
+# The compiled color (CE-1952, stage 2): implementation plan
+
+Status: written by session `compute-engine-a4` on 2026-11-28 at
+`0534102570cd4eebc3ca1161c13d7e37657df3e7`. No code of stage 2 is written. It
+implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
+("the plan"), which the user approved with its choices C1 to C9. The file and
+line references below were read at that commit; find each site again by its
+function name before an edit. Sizes are estimates of changed source lines.
+
+Section 7 lists the choices of this document, each with its alternative.
+
+## 1. What the compiler has today
+
+Read at the commit above (`src/compute-engine/compilation/ir/`).
+
+- A value has one `IRType`: a lane, a shape, and optional fields (`ir.ts`,
+  `IRType`). The lane `color` has no field for a space.
+- The color rows (`operators.ts`, 607 to 638) take three reals or a color
+  and give a color. No color row has a `fold`, and `Literal` has no color,
+  so no pass folds a color.
+- On JavaScript a color row is a call of `_SYS` that allocates an object
+  (`print-js.ts`, 455 to 482; `colorHelpers` of `javascript-runtime.ts`).
+  A constant color is computed once when the code is loaded (`onceLists()`).
+  On GLSL it is a `vec3` and helper functions (`print-glsl.ts`, 806 to 976,
+  1700 to 1842).
+- A complex number is an object `{re, im}` and a tuple is an array: no value
+  of several numbers is held in locals by a pass. One mechanism does it in
+  the lowering: `records.make()` of `lower-records.ts` emits one `list`
+  instruction and keeps the values it was made from (`parts`), and
+  `records.field()` of a record made in the same lowering is the value
+  itself, with no read. The dead `list` goes with `dce`. A cell of four bytes
+  read from an array is made this way, which is why a `Pixel` loop allocates
+  nothing.
+- An `if`, a `loop` and a `call` carry several values (`outs: V[]`,
+  `Region.yields`, `IRFunction.results`).
+- A string input is converted once at the entry by `b.entryOp('text.in', …)`
+  (`lower.ts`, `input()`).
+- A user function is compiled once for each key of `laneKey()`
+  (`lower-functions.ts`), a string made of the type that each argument
+  holds.
+- The GLSL compile result names the lowered type of each input
+  (`freeSymbolTypes[name].lowered`) and nothing about the result.
+
+## 2. The design
+
+### 2.1 The type
+
+`IRType` gets two optional fields for the lane `color`:
+
+- `space`: `'rgb' | 'hsl' | 'hsv' | 'oklab' | 'oklch'`, the space of the
+  three channels. Every color value has it.
+- `mixed`: true for a value that a join converted to OKLCh because its arms
+  had two spaces (5.2 of the plan). The interpreter's value then has the
+  space of the arm taken.
+
+`typeToString()` prints `color<rgb>`, so the key of a user function
+(`laneKey()`) differs for each space. `joinType()` joins two colors of one
+space; the lowering converts before a join of two spaces (2.5).
+
+### 2.2 The rows
+
+| Row | Operands, result | JavaScript | GLSL |
+| --- | --- | --- | --- |
+| `color.rgb`, `color.hsl`, `color.hsv`, `color.oklab`, `color.oklch` | four reals (three channels, the alpha), a color of that space | `_SYS.color('rgb', $0, $1, $2, $3)` | `vec4($0, $1, $2, $3)` |
+| `color.c0`, `color.c1`, `color.c2`, `color.alpha` | a color, a real | `$0.c0`, …, `_SYS.alpha($0)` | `$0.x`, …, `$0.w` |
+| `color.in` | a color, a color in sRGB | `_SYS.colorIn($0)` | not used |
+
+The five `color.<space>` rows thread, so a constructor of list channels is a
+list of colors, as today. The pass `fold` gets one rule: `color.cK` or
+`color.alpha` of a `color.<space>` operation is its operand, as `elem` of a
+`list` is its element. `_SYS.color()` gives the object
+`{space, c0, c1, c2, alpha}` with `alpha: undefined` within 1e-9 of 1.
+
+The rows `rgb`, `hsl`, `hsv`, `oklab`, `oklch`, `asrgb` to `asoklch`,
+`ashsv.own`, `ashsl.own`, `colormix`, `colordelta`, `colorcontrast`,
+`contrastingcolor`, `contrastingcolor.bw`, `gamutmap`, `gamutmap.p3` and
+`colorchannel.*` are removed. What replaces each is in 2.6.
+
+### 2.3 A color in the lowering
+
+A new file `lower-colors.ts`, on the pattern of `lower-records.ts`:
+
+- `make(space, [c0, c1, c2, alpha])` emits one `color.<space>` operation and
+  keeps the four values (`parts`).
+- `part(v, k)` is the kept value, or the operation `color.cK` when `v` was
+  not made in this lowering (a parameter, a result of a call, an element of
+  a list, an input).
+- `to(v, space)` is `v` when it has that space, else `make(space, …)` of the
+  converted parts (2.4).
+
+So a color that is made and read in one function is four real values, and
+the `color.<space>` operation is dead and removed. An object is made only
+where the value is used whole: the result, an element of a list, an argument
+or a result of a function that the pass `inline` did not copy, an argument of
+a function of the host. After `inline`, the fold rule of 2.2 removes the
+object of an inlined call.
+
+The alpha is the fourth part: the constant 1 for a constructor of three
+operands, the fourth operand otherwise.
+
+### 2.4 Conversions, written once
+
+A new file `numerics/color-kernels.ts` holds the conversions among sRGB,
+OKLab and OKLCh on the scale of 0 to 1, each written once over a small
+arithmetic interface:
+
+```ts
+interface Arithmetic<T> {
+  constant(x: number): T;
+  add(a: T, b: T): T; sub(a: T, b: T): T; mul(a: T, b: T): T; div(a: T, b: T): T;
+  abs(a: T): T; sqrt(a: T): T; cbrt(a: T): T; pow(a: T, b: T): T;
+  sin(a: T): T; cos(a: T): T; atan2(y: T, x: T): T;
+  less(a: T, b: T): Condition<T>; lessEqual(a: T, b: T): Condition<T>;
+  select(c: Condition<T>, then: () => T, otherwise: () => T): T;
+}
+function srgbToOklab<T>(m: Arithmetic<T>, r: T, g: T, b: T): [T, T, T];
+function oklabToSrgb<T>(m: Arithmetic<T>, L: T, a: T, b: T): [T, T, T];
+function oklabToOklch<T>(m: Arithmetic<T>, L: T, a: T, b: T): [T, T, T];
+function oklchToOklab<T>(m: Arithmetic<T>, L: T, C: T, H: T): [T, T, T];
+function mixOklch<T>(m: Arithmetic<T>, a: T[], b: T[], t: T): T[];
+function deltaOklab<T>(m: Arithmetic<T>, a: T[], b: T[]): T;
+```
+
+The interpreter calls them with the arithmetic of doubles. The lowering
+calls them with an arithmetic that emits operations of the IR. One text gives
+both, so the order of operations is the same by construction, and the passes
+fold a conversion of constants in doubles on both targets (C4).
+
+- The kernels keep what the interpreter computes today: the transfer
+  function with its sign (`gammaCorrect`, `inverseGammaCorrect`), the
+  matrices of `@arnog/colors`, the snap of a channel within 1e-12 of 0 or 1
+  (`snappedChannel`), the hue reduced into [0, 360) with `atan2(0, 0)` read
+  as 0, the hue rule of the mix (`lerpOklchColor`).
+- A cube is written as two products, since the pass `strength` rewrites a
+  power of a literal exponent as products. A cube root is a new operation
+  `cbrt` (`Math.cbrt`; `sign(x) * pow(abs(x), 1.0 / 3.0)` on GLSL) unless a
+  row already gives `Math.cbrt`: the implementer checks `Root`.
+- The interpreter converts an `Rgb` channel through the scale of 0 to 255
+  today (`c * 255`, then `/ 255` in `rgbToOklab`). On the scale of 0 to 1
+  some results change in the last digit. `CODING-STYLEGUIDE.md` allows it;
+  the implementer measures which results change on the test corpus and the
+  change goes in `CHANGELOG.md`.
+
+HSL and HSV stay calls of the runtime that give a color object (`hsl.rgb`,
+`hsv.rgb`, `rgb.hsl`, `rgb.hsv`: three reals, a color; on GLSL the helpers
+`_gpu_ir_hsl`, `_gpu_ir_hsv`, `_gpu_ir_hsl_of`, `_gpu_ir_hsv_of` wrapped in
+a `vec4`). So do the gamut mapping, the palette and the string
+(`gamutmap.oklch`, `gamutmap.srgb`, the two for Display-P3, `colormap`,
+`colortostring.*`). The APCA contrast is a call that gives a real
+(`apca`: six reals).
+
+### 2.5 Where two spaces meet
+
+`If`, `Which`, a local that a `Loop` assigns: the lowering joins four real
+values, not one color. Each arm yields its four parts, the `if` or the
+`loop` has four `outs`, and a `make` follows. When the arms have two spaces,
+each arm converts its parts to OKLCh before it yields them, and the value is
+`mixed`. A list literal of colors of two spaces converts each element to
+OKLCh. `ContrastingColor` of three colors is the same join on the two
+candidates.
+
+`AsHsv`, `AsHsl` and `ColorToString` of a `mixed` value decline, as they do
+today for an `If` of colors: the interpreter answers the arm of that space
+unchanged, and OKLCh loses the hue of a black or of a gray.
+
+### 2.6 Each operator
+
+| Operator | Lowering |
+| --- | --- |
+| `Rgb`, `Hsl`, `Hsv`, `Oklab`, `Oklch`, three or four operands | `make` of the operands as written; a complex channel is read as its real part, as today |
+| `Rgb255` | `make('rgb', …)` of each channel divided by 255 |
+| `Color` of a string literal | `make` of the head and the channels that the interpreter gives (a function of `library/colors.ts` shared with `Color`); an alpha compiles |
+| a name whose value is a color | `make` of constants, for any of the five heads with numeric channels and an optional alpha (`captured()`) |
+| `AsRgb`, `AsOklab`, `AsOklch` | `to(v, space)` |
+| `AsHsl`, `AsHsv` | of their own space: the channels as the interpreter reads them (the hue reduced, the others clamped), as arithmetic; else `to(v, 'rgb')` and the runtime kernel |
+| `ColorMix` | `to(…, 'oklch')` of both, `mixOklch`; the alpha is mixed as the interpreter mixes it |
+| `ColorDelta` | `to(…, 'oklab')` of both, `deltaOklab` |
+| `ColorContrast` | `to(…, 'rgb')` of both, `apca` |
+| `ContrastingColor` | one color: `apca` against white and black, an `if` of two constants; three: 2.5 |
+| `GamutMap` | from the OKLCh parts for a color in OKLCh or OKLab, from the sRGB parts otherwise, as the interpreter; the result is sRGB with the alpha of the operand |
+| `Colormap` | the runtime call, a color in OKLCh |
+| `ColorToColorspace(c, space)` | the three converted parts as a tuple, when the alpha part is the constant 1; another alpha declines, because the interpreter's tuple then has four elements (the shape rule R1) |
+| `ColorToString` | today's rule: the parts of a value whose space and channels are the interpreter's (not `mixed`, not converted). `ColorToString(Color("#100100"), "hsl")` compiles again |
+| `Field(c, name)` | `r`, `g`, `b`: parts of `to(c, 'rgb')`; `l`, `c`, `h`: parts of `to(c, 'oklch')`, with the hue 0 under a chroma of 1e-6; `alpha`: the fourth part; `hex`: `ColorToString` |
+| `ColorMatches(c, d, tol)`, `Equal`, `NotEqual` | `to(…, 'rgb')` of both, four tests `abs(x - y) <= tol` joined with `And`; `Equal` has the tolerance 1e-6 and `NotEqual` is its negation. A `NaN` part makes each test false |
+| `ColorUpdate(c, {…})` | a dictionary literal: the keys are read when the code is compiled (`e.keys`), the result is `make` in the space of section 4.2 of the plan; another operand declines |
+
+`COLOR_SAFE`, `CHANNEL_SPACES` as a list of rows, `colorDef()`,
+`convertedStringColors`, the rows `ashsv.own` and `ashsl.own`,
+`Profile.resultOnly` for colors and the result-position check of
+`compileWithIrProfileGlsl()` are removed.
+
+### 2.7 Functions
+
+- A parameter that holds a color has the type of its argument, space
+  included: one copy for each space. A parameter declared `color` compiles
+  (`inputType()` and `scalarOf()` of `lower-functions.ts` take the lane).
+- The result of a function has the space of its body. A declared result
+  `color` accepts any space, and the type of the copy is that of the body.
+- A recursive function with a color result declines: the space of the
+  recursive call is not known while the body is lowered. Known-limitations
+  line, `crafted`.
+- An argument of a function of the host that is a color is the object, which
+  `boxValue()` of `print-js.ts` turns into the engine's color head: the
+  space is the interpreter's, so the decline of `unboxable()` goes, except
+  for a `mixed` value.
+
+### 2.8 Inputs and the result
+
+- **JavaScript input.** `inputType()` gives `{lane: 'color', space: 'rgb'}`
+  for the type `color`. `input()` wraps the parameter in
+  `b.entryOp('color.in', …)`, as it wraps a string in `text.in`.
+  `_SYS.colorIn(x)` reads `x.space`, converts to sRGB with the kernels of
+  doubles, reads an absent alpha as 1, and throws a `TypeError` for a value
+  that is not a color object. `freeSymbolTypes[name].lowered` is `color`.
+- **GLSL input.** One parameter of type `vec4`, read as sRGB with its alpha;
+  `lowered` is `vec4`. The host binds the fields `r`, `g`, `b`, `alpha` of
+  stage 1.
+- **A conversion of an input inside a loop** (the plan, 5.6). The parts of
+  an input and their conversion are pure real operations on entry values,
+  and the pass `invariants` moves them out of a loop. A test reads the
+  emitted JavaScript of the witness (`board.map(c => colorMix(c, tint))` as
+  a loop over an array, with `tint` an input) and requires the conversion of
+  `tint` before the loop. If the pass does not move it, the implementer
+  reports the cost and stops that item.
+- **The names a function reads** (the plan, 5.6). Not in this stage: the
+  host compiles once to learn them (`symbolDeps`), as Tycho accepted.
+- **JavaScript result.** The object of `_SYS.color()`, in the space of the
+  value.
+- **GLSL result.** A `vec4`. The compile result gets the field
+  `resultColorSpace`, the space of the result when it is a color.
+- A list of colors as an input declines, as today; `mode: 'bigint'` and
+  `interval-js` decline a color, as today.
+
+## 3. Work items
+
+Each item leaves the tree green and is one commit or a few. An item is one
+`implementer` agent in a worktree, with the files named here and its tests
+as the definition of done; the orchestrator runs the checks of `BUILD.md`
+and the review that `docs/COMPUTE-ENGINE-BOX-SPECIFICS.md` requires.
+
+| Item | Content | Files | Size |
+| --- | --- | --- | --- |
+| A | The kernels of 2.4 and their use by the interpreter | `numerics/color-kernels.ts` (new), `numerics/color-conversion.ts`, `library/colors.ts` | 400 |
+| B | The type, the rows, the fold rule, the printers, the runtime, `lower-colors.ts`, every operator of 2.6 that compiles today, the joins of 2.5 | `ir/ir.ts`, `ir/operators.ts`, `ir/passes.ts`, `ir/verify.ts`, `ir/index.ts`, `ir/lower.ts`, `ir/lower-colors.ts` (new), `ir/lower-strings.ts`, `ir/print-js.ts`, `ir/print-glsl.ts`, `ir/adapter-glsl.ts`, `javascript-runtime.ts`, `types.ts` | 1,800 |
+| C | The members of stage 1: `Rgb255`, `Field`, `ColorMatches`, `Equal`, `NotEqual`, `ColorUpdate`; the alpha in every operator | `ir/lower-colors.ts`, `ir/lower.ts`, `ir/operators.ts` | 400 |
+| D | Functions, inputs, the result field, the host call | `ir/lower-functions.ts`, `ir/lower.ts`, `ir/adapter.ts`, `ir/adapter-glsl.ts`, `ir/print-js.ts`, `javascript-runtime.ts`, `types.ts` | 500 |
+| E | The documents of section 11 of the plan for stage 2, the benchmark | `docs/COMPILATION-MODEL.md`, `ir/README.md`, `CHANGELOG.md`, `~/dev/cortexjs.io/docs/compute-engine/13-guide-compile.md`, `benchmarks/` | 300 |
+
+Order: A, then B, then C and D in either order, then E. B cannot be split:
+the old rows and the new ones cannot both give a color.
+
+**Item A, tests.** For a corpus of colors of each space (in the gamut, out of
+it, grays, black, white, `NaN`), each conversion of the interpreter before
+and after: equal, or different in the last digits only, with the count and
+the largest difference in the report. The tests of stage 1
+(`test/compute-engine/color-members.test.ts`, `colors.test.ts`) pass.
+
+**Item B, tests.** For the same corpus, each operator compiled on JavaScript
+gives the interpreter's doubles for the kernels of 2.4, and its value within
+1e-12 for the runtime kernels; on GLSL within single precision (the driver
+of `scripts/glsl-check/`). The space of each result object is the head of
+the interpreter's value, and `mixed` values are OKLCh. The emitted
+JavaScript of a function that makes, converts and compares colors contains
+no `_SYS.color(` and no `{`. The count of changed tests, snapshots and
+pinned emissions goes in the report (the plan, 5.9), and no test is changed
+to another value than the interpreter's.
+
+**Item C, tests.** Each compiled row of the witness table of
+`issues/CE-1952.md` compiles on JavaScript; the fields other than `hex`,
+`ColorMatches` and `Equal` compile on GLSL; Tycho's instrument
+(`scripts/repros/2026-11-28-ce1952-color-fields.mts`, run against the tree)
+reads `ok` for its three compiled cases.
+
+**Item D, tests.** The witness of 5.6 of the plan, as its acceptance says:
+one compilation on each target with `tint` an input, the interpreter's color
+for a `tint` of each of the five spaces, with an alpha, and outside the sRGB
+gamut; one `vec4` on GLSL; a number input in the same code; on JavaScript an
+expression root with an `array<Pixel>` input that it stores into, a number
+input and a color input read through a user function.
+
+**Item E.** A benchmark compares the emitted JavaScript of a function that
+makes, converts and compares colors with the same arithmetic written by
+hand (the plan, section 12). `docs/COMPILATION-MODEL.md`, "Color values", is
+written again; the known-limitations lines on `ColorToString` and on the hue
+of a gray are read again.
+
+## 4. What is removed
+
+To count in the report of item B (the plan, 5.8): the rows of 2.2, the
+members of `_SYS` that only build the object of a constructor or read a
+space (`rgb`, `hsl`, `hsv`, `oklab`, `oklch`, `asRgb` to `asOklch`,
+`hsvChannels`, `hslChannels`, `colorChannel`, `toOklch`, `toRgb255` as a
+reader of `space`), the GLSL helpers that a kernel of 2.4 replaces
+(`_gpu_ir_lch`, `_gpu_ir_lab`, `_gpu_ir_srgb_lab`, `_gpu_ir_lab_srgb`,
+`_gpu_ir_mix`), `onceLists()` for colors (a constant color is folded),
+`COLOR_SAFE`, `colorDef()`, `convertedStringColors`, `Profile.resultOnly`
+for colors, and the declines of an alpha, of a color parameter, of a color
+input, of `Field` and of `Equal` of colors.
+
+## 5. Risks
+
+- **The size of the emitted code.** A conversion written as operations is
+  about 40 operations where a call was one. On GLSL the text of a shader
+  grows; `cse` merges two conversions of one value. Item B reports the
+  length of the emitted text of the tests before and after.
+- **`constantFold: false`.** Without the passes a conversion of a constant
+  is computed at each call. The values are the same.
+- **The interpreter's last digits** (item A). Reported, not hidden.
+- **Tycho's adoption.** The result object has another `space`, the GLSL
+  result is a `vec4` in the space of the expression, and every pinned
+  emission of its codegen audit moves. Tycho is told when item B is
+  committed; nothing is released before stage 3 (the plan, section 8).
+
+## 6. Not in this stage
+
+The cell of `array<color>` and its three rules (stage 3); a space in the
+type `color`; a list of colors as an input; `ColorToString` of more
+operands; `interval-js` and the `bigint` mode.
+
+## 7. Choices of this document
+
+- **A color is one value with kept parts**, as a record is (2.3).
+  Alternative: four values everywhere, also across a call; then a function
+  that returns a color returns four values, and a list of colors has no
+  form. Not taken: the plan keeps the object at each boundary.
+- **Joins carry four values** (2.5). Alternative: join the object, as a
+  record is joined; then `if … { live } else { dead }` makes an object for
+  each cell.
+- **One lowering for both targets.** Alternative: keep one `vec4` through a
+  join on GLSL. Not taken: two lowerings to keep in step; the GLSL text of a
+  join is four assignments in each arm.
+- **The conversions over an arithmetic interface** (2.4). Alternative: two
+  texts, one in the interpreter and one in the lowering, held together by
+  the corpus test.
+- **`resultColorSpace`** as the name of the new field of the GLSL compile
+  result (2.8).
+- **`mixed` values decline in `AsHsv`, `AsHsl`, `ColorToString`** (2.5), as
+  an `If` of colors does today.
+- **A recursive function with a color result declines** (2.7).
+- **The interpreter's conversions move to the scale of 0 to 1** (2.4), which
+  changes last digits of some results.
