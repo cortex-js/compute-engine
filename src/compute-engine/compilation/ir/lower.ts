@@ -85,6 +85,7 @@ import { fixedListIntegrals } from '../../library/calculus.js';
 import { colorStringToOklch } from '../../library/colors.js';
 import {
   COLORMAP_NAMES,
+  parseOkColorString,
   readColorGamut,
 } from '../../numerics/color-conversion.js';
 import {
@@ -1122,6 +1123,11 @@ function lowerOnce(
   if (!isFunction(rootTuple, 'Tuple')) rootTuple = undefined;
   let rootParts: V[] | undefined;
   const tuples = new Map<V, number>();
+  /** The colours of `Color` of a string literal that the interpreter holds
+   *  in sRGB or in HSL: an `Oklch` of constants here, which is not the
+   *  channels that the interpreter formats, so `ColorToString` of one
+   *  declines. */
+  const convertedStringColors = new Set<V>();
   /** The elements of each list or tuple whose elements are known when the
    *  code is emitted (CE-1925): a `List` or a `Tuple` literal, a
    *  `ListJoin` of such lists (`knownJoin()`), and the value of a local
@@ -3369,6 +3375,10 @@ function lowerOnce(
             if (type(v).lane !== 'color' || type(v).shape.length > 0)
               return undefined;
             const i = colorDef(v);
+            // The colour of a string that the interpreter holds in sRGB or
+            // in HSL is held in OKLCh here: not its source channels.
+            if (i !== undefined && convertedStringColors.has(i.out))
+              return undefined;
             const space = i === undefined ? undefined : CHANNEL_SPACES[i.op];
             return space === undefined || i!.args.length !== 3
               ? undefined
@@ -3380,23 +3390,30 @@ function lowerOnce(
       case 'GraphemeClusters':
         return characters(e, cx);
       case 'Color': {
-        // `Color` of a string literal: the interpreter's colour of the
-        // string (`colorStringToOklch()`), computed here, as the `Oklch` of
-        // its three channels. A colour with an alpha declines (no row has
-        // one), and so does any other operand (no string is a value here).
-        const c =
-          e.nops === 1 && isString(e.ops[0])
-            ? colorStringToOklch(e.ops[0].string)
-            : null;
+        // `Color` of a string literal: the colour of the string in OKLCh
+        // (`colorStringToOklch()`), computed here, as the `Oklch` of its
+        // three channels. The interpreter's colour is the same colour in
+        // the space of the string. A colour with an alpha declines (no row
+        // has one), and so does any other operand (no string is a value
+        // here).
+        const s =
+          e.nops === 1 && isString(e.ops[0]) ? e.ops[0].string : undefined;
+        const c = s === undefined ? null : colorStringToOklch(s);
         if (c === null)
           decline(e, 'Color of an operand that is not a literal colour string');
         if (c.alpha !== undefined)
           decline(e, 'Color of a colour string with an alpha');
-        return apply(
+        const color = apply(
           e,
           'Oklch',
           [c.L, c.C, c.H].map((x) => b.constant(x, 'real'))
         );
+        // An `oklch(…)` or `oklab(…)` string is read in OKLCh by the
+        // interpreter too; any other string is an sRGB or an HSL colour
+        // there.
+        if (parseOkColorString(s!) === undefined)
+          convertedStringColors.add(color);
+        return color;
       }
       case 'GamutMap': {
         // The gamut is a string literal: `srgb` is `GamutMap(c)`.

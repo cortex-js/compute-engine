@@ -7,7 +7,15 @@ import {
   hasAsyncOnlyApplication,
 } from '../boxed-expression/async-only-descendants.js';
 import { callableBindingInContext } from '../boxed-expression/binders.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
+import {
+  COLOR_FIELD_NAMES,
+  COLOR_MEMBERS,
+  colorFieldValue,
+  colorFunctionMemberSignature,
+  colorFunctionMemberValue,
+  isColorValue,
+} from './colors.js';
 import {
   orderIndependentSource,
   peekCountPreserving,
@@ -9286,6 +9294,14 @@ function declaredRecordEntries(value: Expression): Expression[] | undefined {
   return [...payload.each()];
 }
 
+/** Whether `t` is the type `color`, also through a type alias. A value of
+ * this type has the built-in members of `COLOR_MEMBERS`
+ * (`library/colors.ts`). A nominal type defined as `color`
+ * (`type Paint = color`) is another type: its values are not colors. */
+function isColorType(t: Type): boolean {
+  return resolveTypeAlias(t) === 'color';
+}
+
 function fieldBearingType(
   t: Type
 ): RecordType | ObjectType | TupleType | DictionaryType | 'none' | undefined {
@@ -9477,6 +9493,14 @@ function canonicalMemberCall(
           : rt.elements[name] !== undefined)));
   if (declaresField) return storedCall();
 
+  // A built-in function member of the type `color` (`c.matches(d, tol)`):
+  // the call of its library operator, with the receiver first. Like a
+  // declared field, it wins over a protocol function member of the same
+  // name.
+  const colorMember = isColorType(t) ? COLOR_MEMBERS.get(name) : undefined;
+  if (colorMember?.kind === 'function')
+    return libraryFunction(ce, colorMember.operator, [base, ...args]);
+
   // 3. A protocol function member: the bare dispatcher call.
   const def = lookupApplicable(name, ce.context.lexicalScope, ce);
   const owners = protocolsWithMember(ce, name);
@@ -9630,6 +9654,34 @@ function unknownRecordFieldError(
   if (protocolFunctionMemberOwners(ce, t, name).length > 0) return undefined;
   return ce.error(
     ['unknown-field', name, Object.keys(rt.elements).join(', ')],
+    base.toString()
+  );
+}
+
+/**
+ * The `unknown-field` error of a read `base.name` when the static type of
+ * `base` is `color` and `name` is not a member of a color, or `undefined`.
+ *
+ * The members of a color are fixed (`COLOR_MEMBERS`), so such a read cannot
+ * select a value, and it is refused before anything runs, as a read of an
+ * unknown field of a declared record type is. A protocol property or a
+ * protocol function member of that name gives `undefined`, so that the
+ * evaluation answers it (the property value, or
+ * `protocol-function-not-a-field`).
+ */
+function unknownColorMemberError(
+  ce: ComputeEngine,
+  base: Expression,
+  name: string
+): Expression | undefined {
+  if (!base.isValid) return undefined;
+  const t = base.type.type;
+  if (!isColorType(t) || COLOR_MEMBERS.has(name)) return undefined;
+  if (protocolPropertyTypeOfReceiver(ce, t, name) !== undefined)
+    return undefined;
+  if (protocolFunctionMemberOwners(ce, t, name).length > 0) return undefined;
+  return ce.error(
+    ['unknown-field', name, COLOR_FIELD_NAMES.join(', ')],
     base.toString()
   );
 }
@@ -17718,9 +17770,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // closed, so a read of a field that the type of the operand does not
     // list cannot select a value: it is refused here, before anything runs,
     // as `MemberCall` refuses a dotted call (`unknownRecordFieldError()`).
+    // The members of a color are fixed too (`unknownColorMemberError()`).
     canonical: (ops, { engine: ce }) => {
       if (ops.length === 2 && isString(ops[1])) {
-        const refusal = unknownRecordFieldError(ce, ops[0], ops[1].string);
+        const refusal =
+          unknownRecordFieldError(ce, ops[0], ops[1].string) ??
+          unknownColorMemberError(ce, ops[0], ops[1].string);
         if (refusal !== undefined) return refusal;
       }
       return ce._fn('Field', [...ops]);
@@ -17761,7 +17816,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // body does not carry — which is where a protocol PROPERTY gets its turn
       // (P18) before the static defect is reported.
       const ordinary = ((): Type | undefined => {
-        if (rt === 'none') return undefined;
+        if (rt === 'none') {
+          // A built-in member of a color: a field (`c.r`), or a function
+          // member, whose read is a function of its other arguments. A name
+          // known only at evaluation selects a member that is not known
+          // here.
+          if (!isColorType(ops[0].type)) return undefined;
+          if (name === undefined) return 'unknown';
+          const member = COLOR_MEMBERS.get(name);
+          return member?.kind === 'field'
+            ? member.type
+            : colorFunctionMemberSignature(name);
+        }
         // An OBJECT layout is read exactly like a record body: the field list
         // is fixed at declaration, so a name it does not carry is a static
         // defect and gets NO absence marker. (Stores are what make the two
@@ -17902,6 +17968,33 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (marker !== undefined) return marker;
         }
         return ce.function('At', [base, field]).evaluate();
+      }
+
+      // A color: a built-in member, which stays unevaluated while the color
+      // or one of its channels has no value. A built-in member is chosen
+      // before a protocol property of the same name, as a field of a record
+      // is. The read of a function member (`c.matches`) is the callee of a
+      // member call whose receiver had no static type.
+      if (isColorValue(base) || isColorType(base.type.type)) {
+        const member = COLOR_MEMBERS.get(name);
+        if (member?.kind === 'field') return colorFieldValue(ce, base, name);
+        if (member?.kind === 'function')
+          return isColorValue(base)
+            ? colorFunctionMemberValue(ce, base, name)
+            : undefined;
+        return (
+          property() ??
+          protocolFunctionFieldError(
+            ce,
+            base.type.type,
+            name,
+            base.toString()
+          ) ??
+          ce.error(
+            ['unknown-field', name, COLOR_FIELD_NAMES.join(', ')],
+            base.toString()
+          )
+        );
       }
 
       const rt = fieldBearingType(base.type.type);

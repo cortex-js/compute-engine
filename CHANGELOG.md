@@ -1,5 +1,58 @@
 ## [Unreleased]
 
+### New Features
+
+- **A color has fields.** `Field(c, "r")`, written `c.r` in Epsil, reads a
+  channel of a color, whatever color space it was written in: `r`, `g`, `b`
+  are the sRGB channels (0 to 1), `l`, `c`, `h` the OKLCh channels, `alpha`
+  the opacity (1 for a color with no alpha) and `hex` the string of
+  `ColorToString`. `rgb(1, 0.5, 0).r` was an `incompatible-type` error; it is
+  now `1`, `hsl(0, 1, 0.5).r` is `1`, `rgb(1, 0, 0).l` is `0.6279…` and
+  `rgb(1, 0.5, 0).hex` is `"#ff8000"`. A field of the space of the color is
+  the channel as written (`rgb(1/3, 0, 0).r` is `1/3`), a color outside the
+  sRGB gamut gives its channels as they are (`oklch(0.7, 0.4, 30).r` is
+  `1.3196…`), and the hue of a gray is 0. A name that is not a field is an
+  `unknown-field` error.
+
+- **Two colors can be compared.** `Equal` and `NotEqual` of two colors are
+  now decided: two colors are equal when each sRGB channel and the alpha
+  differ by at most 1e-6, whatever color spaces they are written in.
+  `rgb(1, 0, 0) == hsl(0, 1, 0.5)` and `rgb(1, 0, 0) == rgb(0, 1, 0)` stayed
+  unevaluated, as did an `If` on them; they are now `True` and `False`. A
+  color with a `NaN` channel is equal to no color. The new
+  `ColorMatches(c, d, tolerance)`, `c.matches(d, tolerance)` in Epsil, is the
+  same test with a tolerance that the caller gives:
+  `rgb(1, 0, 0).matches(rgb(0.96, 0, 0), 0.05)` is `True`. `ColorDelta` stays
+  the perceptual distance.
+
+- **`ColorUpdate(c, channels)` gives a copy of a color with some channels
+  replaced,** `c.update({…})` in Epsil. The keys of the dictionary are `r`,
+  `g`, `b` (the result is an `Rgb` color) or `l`, `c`, `h` (an `Oklch`
+  color), with `alpha` in either case or alone:
+  `rgb(1, 0, 0).update({alpha -> 0.5})` is `Rgb(1, 0, 0, 0.5)`, and
+  `rgb(1, 0, 0).update({l -> 0.8})` is `Oklch(0.8, 0.2577…, 29.23…)`. Keys of
+  the two models together are an `expected-value` error.
+
+- **`Rgb255(r, g, b, alpha?)` is an sRGB color with channels from 0 to
+  255.** It is `Rgb(r/255, g/255, b/255, alpha)`; the alpha stays from 0 to 1.
+  `Rgb255(255, 128, 0)` is `Rgb(1, 128/255, 0)`, and
+  `ColorToString(Rgb255(255, 128, 0))` is `"#ff8000"`.
+
+### Behavior Changes
+
+- **`Color` of a string answers in the color space of the string.** It
+  answered an `Oklch` color for every string. It now answers an `Rgb` color
+  for a hex code, an `rgb()` spelling or a color name, an `Hsl` color for an
+  `hsl()` spelling, and an `Oklch` or `Oklab` color for an `oklch()` or
+  `oklab()` spelling. `Color("#ff8000")` was
+  `Oklch(0.7319…, 0.1858…, 52.98…)`; it is now `Rgb(1, 0.50196…, 0)`, whose
+  green channel is exactly 128/255. The color is the same; a program that
+  reads the head or the operands of the result must convert it first, with
+  `AsOklch`. Compiled code still holds this color in OKLCh, so
+  `ColorToString(Color("#ff8000"))` no longer compiles on JavaScript and
+  falls back to the interpreter; an `oklch()` or `oklab()` string still
+  compiles.
+
 ### Improvements
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**

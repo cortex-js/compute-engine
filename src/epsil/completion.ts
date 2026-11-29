@@ -35,6 +35,10 @@ import { widenValueTypes } from '../common/type/widen-value.js';
 import { widenLocalType } from '../compute-engine/boxed-expression/boxed-value-definition.js';
 import { isOperatorDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import {
+  COLOR_MEMBERS,
+  colorFunctionMemberSignature,
+} from '../compute-engine/library/colors.js';
+import {
   isProtocolDispatcher,
   protocolFunctionMemberOwners,
   protocolPropertyTypeOfReceiver,
@@ -4244,6 +4248,39 @@ function membersOf(context: Context, type: Type): Member[] {
             detail: typeToString(element.type),
           });
   }
+
+  // The built-in members of a color (`c.r`, `c.matches(d, tol)`), also
+  // through an alias of the source. They are listed before the protocol
+  // members, which they win over. A nominal type defined as `color` is
+  // another type and has none of them.
+  if (identity === 'color')
+    for (const [name, member] of COLOR_MEMBERS) {
+      if (member.kind === 'field') {
+        add({
+          kind: 'field',
+          name,
+          type: member.type,
+          detail: member.type,
+          description: member.description,
+        });
+        continue;
+      }
+      const rest = colorFunctionMemberSignature(name);
+      if (rest === undefined) continue;
+      add({
+        kind: 'function',
+        name,
+        result: rest.result,
+        arity: rest.args?.length ?? 0,
+        required: parametersOf(rest),
+        detail: typeToString(rest),
+        signature: {
+          ...rest,
+          args: [{ name: 'color', type: 'color' }, ...(rest.args ?? [])],
+        },
+        description: member.description,
+      });
+    }
 
   // `Self` in a requirement is the type of the receiver.
   const self = typeToString(type);

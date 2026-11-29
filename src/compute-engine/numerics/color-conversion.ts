@@ -50,6 +50,13 @@ export function normalizeAlpha(a: number | undefined): number | undefined {
 }
 
 /**
+ * The OKLCh chroma under which a color is a gray. A gray has no hue: the hue
+ * that a conversion computes for it is rounding noise, so a mix takes the
+ * hue of the other color and the field `h` of a color is 0.
+ */
+export const ACHROMATIC_CHROMA = 1e-6;
+
+/**
  * Linear interpolation between two OklchColor values. Hue takes the shortest
  * path around the wheel (delta wrapped to ±180°). Operates on raw components
  * — does not pack/unpack — so wide-gamut chroma is preserved.
@@ -67,8 +74,8 @@ export function lerpOklchColor(
   const L = a.L + (b.L - a.L) * t;
   const C = a.C + (b.C - a.C) * t;
 
-  const aAchromatic = a.C < 1e-6;
-  const bAchromatic = b.C < 1e-6;
+  const aAchromatic = a.C < ACHROMATIC_CHROMA;
+  const bAchromatic = b.C < ACHROMATIC_CHROMA;
   let H: number;
   if (aAchromatic && bAchromatic) H = a.H;
   else if (aAchromatic) H = b.H;

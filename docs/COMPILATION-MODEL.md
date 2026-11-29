@@ -747,7 +747,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
   own space or a tuple of three numbers (`ColorToString(AsRgb(Oklch(0.5, x,
   30)))`, `ColorToString(ColorMix(a, b))`): such a colour is held in OKLCh,
   and a rounding to a unit of its sRGB channels can differ from the
-  interpreter's by one.
+  interpreter's by one. `Color` of a string that is not an `oklch(…)` or an
+  `oklab(…)` spelling is such a colour (`ColorToString(Color("#100100"),
+  "hsl")`): the interpreter holds it in sRGB, or in HSL for an `hsl(…)`
+  string.
 
 - `plausible?` — `javascript`, `x: real`, `y: real`, `z: real`:
   `List(List(x, y), List(z))` as the result declines ("elements of two

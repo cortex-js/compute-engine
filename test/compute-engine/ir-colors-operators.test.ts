@@ -210,8 +210,12 @@ describe('CE-1535: colour operators on JavaScript', () => {
 
   test('a constant colour operation is computed once', () => {
     const r = js(['ColorContrast', ['Rgb', 1, 1, 1], ['Color', { str: 'blue' }]]);
-    expect(r.run!({} as never)).toBe(
-      ce.box(['ColorContrast', ['Rgb', 1, 1, 1], ['Color', { str: 'blue' }]] as never).evaluate().re
+    // The compiled constant is the OKLCh form of the string, and the
+    // interpreter reads the sRGB levels of the string: the two contrasts
+    // agree to the rounding of the conversion from OKLCh.
+    expect(r.run!({} as never)).toBeCloseTo(
+      ce.box(['ColorContrast', ['Rgb', 1, 1, 1], ['Color', { str: 'blue' }]] as never).evaluate().re,
+      12
     );
   });
 });
@@ -315,6 +319,9 @@ const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], 
   ['ColorToString (a string value)', ['ColorToString', ['Rgb', 'x', 0.4, 0.6]], ['glsl'], /string/],
   ['Color of a string that is not a colour', ['Color', { str: 'nosuchcolor' }], ['javascript', 'glsl'], /Color of an operand that is not a literal colour string/],
   ['Color of a colour with an alpha', ['Color', { str: '#ff000080' }], ['javascript', 'glsl'], /Color of a colour string with an alpha/],
+  // The interpreter holds the colour of a hex string in sRGB, and the compiled code in OKLCh: the hue of `#100100`, 3.75, would print as 3.7 from OKLCh and prints as 3.8 from sRGB.
+  ['ColorToString of Color of an sRGB string', ['ColorToString', ['Color', { str: '#100100' }], { str: 'hsl' }], ['javascript'], /ColorToString of a colour whose channels are not those of a constructor/],
+  ['ColorToString of Color of an HSL string', ['ColorToString', ['Color', { str: 'hsl(30 100% 50%)' }]], ['javascript'], /ColorToString of a colour whose channels are not those of a constructor/],
   ['Colormap of a real position', ['Colormap', { str: 'viridis' }, 'x'], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
   ['Colormap of a literal integer of 2 or more', ['Colormap', { str: 'viridis' }, 5], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
   ['Colormap of an unknown palette', ['Colormap', { str: 'nosuchpalette' }, 't'], ['javascript', 'glsl'], /Colormap of a name that is not a literal palette name/],
@@ -327,6 +334,29 @@ const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], 
   ['AsHsv other than as the result on GLSL', ['AsOklab', ['AsHsv', ['Rgb', 'x', 0.4, 0.6]]], ['glsl'], /AsHsv other than as the result/],
   ['AsHsl in a local that is the result on GLSL', ['Block', ['Declare', 'k', { str: 'unknown' }, ['AsHsl', ['Oklch', 'x', 0.1, 250]]], 'k'], ['glsl'], /not the result position of the expression/],
 ];
+
+describe('ColorToString of Color of a string', () => {
+  test('an oklch or an oklab string compiles to the string of the interpreter', () => {
+    for (const s of ['oklch(50% 0.1 240)', 'oklab(0.5 0.1 0.1)'])
+      for (const format of ['hex', 'rgb', 'hsl', 'oklch', 'display-p3']) {
+        const json = ['ColorToString', ['Color', { str: s }], { str: format }];
+        expect(js(json).run!({} as never)).toBe(
+          ce.box(json as never).evaluate().string
+        );
+      }
+  });
+
+  test('with the fallback, a hex string gives the string of the interpreter', () => {
+    const json = ['ColorToString', ['Color', { str: '#100100' }], { str: 'hsl' }];
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const compiled = compile(ce.box(json as never), { to: 'javascript' });
+      expect(compiled.run!({} as never)).toBe('hsl(3.8 100% 3.1%)');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
 
 describe('CE-1535: colour operators, the declines', () => {
   test.each(DECLINES.map(([l, ...rest]) => [l, rest] as const))('%s', (_, [json, targets, cause, code]) => {

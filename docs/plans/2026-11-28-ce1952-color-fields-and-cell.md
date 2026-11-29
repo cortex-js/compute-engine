@@ -1,7 +1,8 @@
 # One `color` type: fields, equality and a four-byte cell (CE-1952)
 
 Status: APPROVED by the user on 2026-11-28, with the choices C1 to C9 of
-section 9. No code is written. Written by session `ce-desk` on 2026-11-28 at
+section 9. Stage 1 (sections 4.1 to 4.6) is implemented, with the choices of
+section 4.7; stages 2 and 3 are not started. Written by session `ce-desk` on 2026-11-28 at
 `5114cb4e3c1af77ba1af2943748ff92778b98835` (the 0.204.5 release commit), for
 `issues/CE-1952.md`, with the review of Tycho's session `tycho-e5`. Section 3
 lists what the user decided; section 9 lists the choices of this plan, each
@@ -200,6 +201,50 @@ as a constructor does: `Rgb` for a hex string and for `rgb(…)`, `Hsl` for
 definition. This changes a value of the interpreter. Tycho found no reader
 of the `Oklch` head of `color("…")` in its `src`, `tests` and `playground`
 (Tycho); it reads a color string itself.
+
+### 4.7 Stage 1 as implemented
+
+The members are the table `COLOR_MEMBERS` of `library/colors.ts`; the tests
+are `test/compute-engine/color-members.test.ts`. The choices that the
+sections above left open, each with the alternative:
+
+- **An `hsl(…)` string** (4.6) is an `Hsl` head of the 8-bit sRGB color that
+  every color operator reads from the string, converted to HSL:
+  `color("hsl(30 100% 50%)")` is `Hsl(30.1176…, 1, 0.5)`, because the green
+  channel 127.5 is read as the level 128. So `color(s)` and `s` are the same
+  color at every color parameter. Alternative: the arguments of the string
+  as written, `Hsl(30, 1, 0.5)`; then `asRgb(color(s))` and `asRgb(s)` differ
+  by up to half a level, unless every operator reads an `hsl(…)` string from
+  its own arguments, as it reads an `oklch(…)` string.
+- **A color with a channel that has no value** (4.1): every field stays
+  unevaluated, also the field of a channel that has a value
+  (`rgb(x, 0.5, 0).g`). A constant expression has a value
+  (`rgb(sqrt(2)/2, 0, 0).r` is `sqrt(2)/2`).
+- **`update` in the space of the color** (4.2) copies the operands, so it
+  needs no value: `rgb(x, 0, 0).update({g -> 1})` is `Rgb(x, 1, 0)`. An alpha
+  that reads as opaque is left out of the result.
+- **`ColorMatches` and `ColorUpdate` take a color** (4.4), not a color string
+  or a tuple of channels, which the other color operators take: a string is
+  not equal to a color either (4.3). Alternative: `color | string | tuple`.
+- **`hex`, `matches`, `update` and an unknown name.** A read of a name that
+  is not a member is `unknown-field`, refused when the expression is boxed
+  for a receiver of the static type `color`. An unknown key of `update` is
+  `unknown-field`, and keys of two models are `expected-value`.
+- **A receiver with no static type** (`c => c.matches(d, 0.1)`). The member
+  call is `Apply(Field(c, "matches"), d, 0.1)`, and the read of a function
+  member of a color value is a function of its other arguments, so the call
+  works. When the program declares a protocol function of the same name, the
+  call is the call of the protocol function, as for a field of a record that
+  holds a function: `issues/CE-1956.md`.
+- **Compiled code** still holds `Color` of a string in OKLCh. With 4.6 the
+  interpreter holds it in sRGB or in HSL, so a compiled `ColorToString` of it
+  could print another digit at a rounding boundary
+  (`ColorToString(Color("#100100"), "hsl")`: `hsl(3.7 …)` against
+  `hsl(3.8 …)`). It declines until stage 2, except for an `oklch(…)` or an
+  `oklab(…)` string. The other compiled operators on such a color agree with
+  the interpreter within 1e-10 (measured on 15 strings and 13 operators).
+  `Rgb255`, `ColorMatches`, `ColorUpdate`, a field and `Equal` of two colors
+  decline in compiled code until stage 2.
 
 ## 5. Stage 2: the compiled color
 
