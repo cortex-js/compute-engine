@@ -601,7 +601,10 @@ import {
   capturedTypesWidened,
   resultOutsideCallType,
 } from './function-literal.js';
-import { signatureParamsAreScalar } from './callback-broadcast-admission.js';
+import {
+  cannotHoldATuple,
+  signatureParamsAreScalar,
+} from './callback-broadcast-admission.js';
 import {
   applicationEffects,
   beginEffectsLookups,
@@ -9822,8 +9825,10 @@ export class BoxedFunction
       // (broadcast-wins): a collection argument maps even when `T` would admit
       // it whole. Rule 2 (one rank down) lives in `declaredBroadcastElement`.
       //
-      const declaredPlan = declaredPlanWithPointSlots(def);
-      const declaredLiteral = declaredPlan && lambdaLiteralOf(def);
+      const { plan: declaredPlan, literal: declaredLiteral } = declaredMapOf(
+        this,
+        def
+      );
       if (
         declaredPlan &&
         declaredLiteral &&
@@ -11438,8 +11443,10 @@ export class BoxedFunction
       // 2b-decl/ Broadcast over the slots a DECLARED `broadcastable<T>`
       // signature marks elementwise — mirrors the sync step 2c.
       //
-      const declaredPlan = declaredPlanWithPointSlots(def);
-      const declaredLiteral = declaredPlan && lambdaLiteralOf(def);
+      const { plan: declaredPlan, literal: declaredLiteral } = declaredMapOf(
+        this,
+        def
+      );
       if (
         declaredPlan &&
         declaredLiteral &&
@@ -14390,18 +14397,50 @@ const CONDITIONAL_THREADING_SKIP = new Set([
 ]);
 
 /**
+ * Whether an application of `operator`, with the definition `def`, lifts a
+ * conditional operand at every position: the operator is `broadcastable`,
+ * and it is not a logic operator (`CONDITIONAL_THREADING_SKIP`).
+ * `Sin(If(c, 3))` is `If(c, Sin(3))`.
+ */
+function threadsConditionalsEverywhere(
+  operator: string,
+  def: BoxedOperatorDefinition
+): boolean {
+  if (CONDITIONAL_THREADING_SKIP.has(operator)) return false;
+  return def.broadcastable;
+}
+
+/**
+ * The positions where an operator with a handler plan
+ * (`handlerBroadcastPlan()`) lifts a conditional operand: those its plan
+ * maps. A position that binds its argument whole keeps the operand, with
+ * its own conditional and absence policy. `undefined` for any other
+ * operator, and for a logic operator (`CONDITIONAL_THREADING_SKIP`).
+ */
+function handlerLiftsConditionalsAt(
+  operator: string,
+  def: BoxedOperatorDefinition
+): ((i: number) => boolean) | undefined {
+  if (CONDITIONAL_THREADING_SKIP.has(operator)) return undefined;
+  const plan = handlerBroadcastPlan(def);
+  if (plan === undefined) return undefined;
+  return (i) => plan.at(i).declared === true;
+}
+
+/**
  * Whether an application of `operator`, with the definition `def`, can lift
- * a conditional operand (`threadConditionalOperands()`): the operator is
- * broadcastable and is not a logic operator, or its `threadsConditionals`
- * flag selects a position. For any other operator, the lift does nothing,
- * whatever the operands are.
+ * a conditional operand (`threadConditionalOperands()`): at every position
+ * (`threadsConditionalsEverywhere()`), or at a position that its
+ * `threadsConditionals` flag selects. For any other operator, the lift does
+ * nothing, whatever the operands are.
  */
 function liftsConditionalOperands(
   operator: string,
   def: BoxedOperatorDefinition
 ): boolean {
   return (
-    (def.broadcastable && !CONDITIONAL_THREADING_SKIP.has(operator)) ||
+    threadsConditionalsEverywhere(operator, def) ||
+    handlerLiftsConditionalsAt(operator, def) !== undefined ||
     def.threadsConditionals !== false
   );
 }
@@ -14442,7 +14481,7 @@ function* threadConditionalOperands(
   if (!liftsConditionalOperands(expr.operator, def)) return undefined;
   // A restriction is the single-branch `If(c, v)` that the parser gives
   // `v\{c\}` (`isRestriction()`): `Sin(If(c, 3))` is `If(c, Sin(3))`.
-  if (def.broadcastable && !CONDITIONAL_THREADING_SKIP.has(expr.operator)) {
+  if (threadsConditionalsEverywhere(expr.operator, def)) {
     if (!tail.some((x) => isRestriction(x) || isFunction(x, 'Which')))
       return undefined;
     return yield* threadConditional(
@@ -14455,21 +14494,27 @@ function* threadConditionalOperands(
       def.resolvedMissingBehavior === 'propagate'
     );
   }
+  const planLiftsAt = handlerLiftsConditionalsAt(expr.operator, def);
+  const threadsAt = (i: number) =>
+    def.threadsConditionalsAt(i) || planLiftsAt?.(i) === true;
   if (
     // A cheap test first, so that an application with no conditional
     // operand (the common case) allocates nothing: only a restriction, a
     // `Which`, or a `List` (which can hold restricted cells) at a
-    // threaded position can be lifted.
+    // threaded position can be lifted. A position of the handler plan
+    // lifts a restriction or a `Which` only, as a `broadcastable` operator
+    // does: it maps a `List` itself.
     !tail.some(
       (x, i) =>
-        def.threadsConditionalsAt(i) &&
-        (isRestriction(x) || isFunction(x, 'Which') || isFunction(x, 'List'))
+        threadsAt(i) &&
+        (isRestriction(x) ||
+          isFunction(x, 'Which') ||
+          (def.threadsConditionalsAt(i) && isFunction(x, 'List')))
     )
   )
     return undefined;
-  const threadsAt = (i: number) => def.threadsConditionalsAt(i);
   const regrouped = tail.map((x, i) =>
-    threadsAt(i) ? regroupRestrictedCells(ce, x) : x
+    def.threadsConditionalsAt(i) ? regroupRestrictedCells(ce, x) : x
   );
   if (
     !regrouped.some(
@@ -17778,6 +17823,24 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       // The lift itself is shared with the descriptor route
       // (`broadcastLiftType`, `broadcast-lift-type.ts`); the operands are
       // viewed through the value-level predicates this route always read.
+      // An operator with a handler plan (`handlerBroadcastPlan`) maps a
+      // tuple at a slot that maps it component by component
+      // (`mapsTupleAt`), and binds every other argument whole: the call is
+      // the tuple of the per-component results.
+      const handlerTupleSlots =
+        declaredSlots !== undefined && handlerBroadcastPlan(def) !== undefined
+          ? tupleMappingParams(undefined, declaredSlots)
+          : undefined;
+      const handlerTuple =
+        handlerTupleSlots &&
+        declaredScalarTupleType(
+          handlerTupleSlots,
+          expr.ops.map((x) => x.type.type),
+          broadcastResultCell(sigResult),
+          (i) => declaredSlots?.at(i).declared === true
+        );
+      if (handlerTuple && handlerTuple !== 'any')
+        return maybeAbsorb(handlerTuple);
       const lifted = broadcastLiftType({
         def,
         operator: expr.operator,
@@ -17940,17 +18003,24 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       // A tuple at a parameter declared as a scalar: the application maps
       // over the components (`declaredScalarTupleCells`) and answers the
       // tuple of the results (`declaredScalarTupleType`).
-      const isScalarParam = declaredScalarParams(
-        lambdaLiteralOf(def),
-        def.inferredSignature ? undefined : def.signature?.type
+      const lambdaSlots = broadcastableParamSlots(def);
+      const isScalarParam = tupleMappingParams(
+        declaredScalarParams(
+          lambdaLiteralOf(def),
+          def.inferredSignature ? undefined : def.signature?.type
+        ),
+        lambdaSlots
       );
+      // A declared plan says which positions map a list beside a tuple.
       const tupleType =
         isScalarParam &&
         declaredScalarTupleType(
           isScalarParam,
           expr.ops.map((x) => x.type.type),
-          sigResult,
-          paramsAreScalar(def)
+          broadcastResultCell(sigResult),
+          lambdaSlots === undefined
+            ? paramsAreScalar(def)
+            : (i) => lambdaSlots.at(i).mappable === true
         );
       if (tupleType) return applyContractB(tupleType);
     }
@@ -18197,19 +18267,25 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     if (pointType !== undefined) return pointType;
     // A tuple at a parameter declared as a scalar, as on the
     // operator-definition route above.
-    const isScalarParam = declaredScalarParams(
-      expr.valueDefinition.value ?? undefined,
-      expr.valueDefinition.inferredType || isWildcardFunctionType(declaredType)
-        ? undefined
-        : declaredType
+    const isScalarParam = tupleMappingParams(
+      declaredScalarParams(
+        expr.valueDefinition.value ?? undefined,
+        expr.valueDefinition.inferredType ||
+          isWildcardFunctionType(declaredType)
+          ? undefined
+          : declaredType
+      ),
+      valueSlots
     );
     const tupleType =
       isScalarParam &&
       declaredScalarTupleType(
         isScalarParam,
         expr.ops.map((x) => x.type.type),
-        sigResult,
-        threadable
+        broadcastResultCell(sigResult),
+        valueSlots === undefined
+          ? threadable
+          : (i) => valueSlots.at(i).mappable === true
       );
     if (tupleType) return tupleType;
     if (threadable) {
@@ -19966,8 +20042,10 @@ export function declaredScalarTupleType(
   isScalarParam: (i: number) => boolean,
   argTypes: ReadonlyArray<Type>,
   cellResult: Type,
-  listsMap = true
+  listsMap: boolean | ((i: number) => boolean) = true
 ): Type | undefined {
+  const mapsListAt = (i: number) =>
+    typeof listsMap === 'function' ? listsMap(i) : listsMap;
   const resolve = (t: Type) => resolveTypeReference(t) ?? t;
   const hasTuple = (t: Type, depth = 0): boolean => {
     const r = resolve(t);
@@ -20010,9 +20088,9 @@ export function declaredScalarTupleType(
   // the function maps over a list, and the shape of the result then depends
   // on both.
   if (
-    listsMap &&
     argTypes.some(
       (t, i) =>
+        mapsListAt(i) &&
         !(isScalarParam(i) && hasTuple(t)) &&
         isSubtype(resolve(t), INDEXED_COLLECTION_SHAPE_TYPE) &&
         !isTupleShapedType(resolve(t))
@@ -21462,10 +21540,77 @@ function someMappableCollection(
   return ops.some(
     (x, i) =>
       plan.at(i).mappable &&
-      isCollection(x) &&
-      !isTuple(x) &&
+      ((isCollection(x) && !isTuple(x)) || mapsTupleAt(plan, i, x)) &&
       (!plan.at(i).pointList || mapsAsPointList(plan, i, x, true))
   );
+}
+
+/**
+ * Whether slot `i` of the declared plan `plan` maps the tuple `x` component
+ * by component: `x` is a tuple with its components, and the slot is declared
+ * `broadcastable<T>` with a `T` that cannot hold a tuple
+ * (`cannotHoldATuple`). `(x: broadcastable<number>) ↦ x + 1` on `(1, 2)` is
+ * `(2, 3)`, as `Sin((1, 2))` is `(sin 1, sin 2)`; a list of points at
+ * `broadcastable<tuple<number, number>>` maps one point per call (section
+ * 2b of `docs/plans/2026-11-28-parameter-binding-model.md`).
+ */
+function mapsTupleAt(
+  plan: BroadcastSlotPlan,
+  i: number,
+  x: Expression
+): boolean {
+  return slotMapsTuples(plan.at(i)) && isTupleBroadcastParticipant(x);
+}
+
+/** Whether the slot maps a tuple argument component by component: it is
+ * declared `broadcastable<T>` with a `T` that cannot hold a tuple
+ * (`mapsTupleAt`). */
+function slotMapsTuples(slot: ReturnType<BroadcastSlotPlan['at']>): boolean {
+  return (
+    slot.declared === true &&
+    slot.pointList !== true &&
+    slot.elements !== undefined &&
+    cannotHoldATuple(slot.elements)
+  );
+}
+
+/**
+ * The positions of a call that map a TUPLE argument component by component:
+ * those of `isScalarParam` (a parameter declared as a scalar,
+ * `declaredScalarParams`), and those whose slot of `slots` maps tuples
+ * (`slotMapsTuples`). `undefined` when there are none. The type of such a
+ * call is the tuple of the per-component results
+ * (`declaredScalarTupleType`), as its value is (`declaredMapHead`).
+ */
+function tupleMappingParams(
+  isScalarParam: ((i: number) => boolean) | undefined,
+  slots: BroadcastSlotPlan | undefined
+): ((i: number) => boolean) | undefined {
+  if (slots === undefined) return isScalarParam;
+  return (i) => isScalarParam?.(i) === true || slotMapsTuples(slots.at(i));
+}
+
+/** The type of one cell of a result declared `broadcastable<T>`: `T`. */
+function broadcastResultCell(t: Type): Type {
+  return typeof t !== 'string' && t.kind === 'broadcastable' ? t.elements : t;
+}
+
+/** `isBroadcastOperand`, and a tuple at a slot that maps it
+ * (`mapsTupleAt`). */
+function withTupleSlots(
+  plan: BroadcastSlotPlan,
+  isBroadcastOperand: (x: Expression, i: number) => boolean
+): (x: Expression, i: number) => boolean {
+  return (x, i) => isBroadcastOperand(x, i) || mapsTupleAt(plan, i, x);
+}
+
+/** The head of the result of a declared map over the operands `mapped`: a
+ * `Tuple` when every mapped operand is a tuple, a `List` otherwise (a tuple
+ * beside a list is read by position, `Power((1, 2), [3, 4])` is `[1, 16]`). */
+function declaredMapHead(mapped: ReadonlyArray<Expression>): 'List' | 'Tuple' {
+  return mapped.length > 0 && mapped.every((x) => isTuple(x))
+    ? 'Tuple'
+    : 'List';
 }
 
 /**
@@ -21513,7 +21658,9 @@ function setupDeclaredBroadcast(
   // Checked BEFORE the veto below: a disagreement among the mapped slots that
   // DO have values is definite — no assignment to an unresolved slot can
   // reconcile 2 elements against 3 — so it is reported rather than held.
-  const mismatch = broadcastLengthMismatch(ce, mapped);
+  // A mapped tuple (`mapsTupleAt`) is read by position, so its length
+  // counts (`zipLengthMismatch`).
+  const mismatch = zipLengthMismatch(ce, mapped);
   if (mismatch) return { value: mismatch };
 
   // A MAPPABLE slot holding an operand that is collection-typed but has no
@@ -21700,6 +21847,7 @@ function declaredBroadcast(
   canonicalOps?: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (declaredWholeAbsence(plan, ops, canonicalOps)) return ce.Missing;
+  isBroadcastOperand = withTupleSlots(plan, isBroadcastOperand);
   const setup = setupDeclaredBroadcast(
     ce,
     operator,
@@ -21770,7 +21918,7 @@ function declaredBroadcast(
     );
   }
   return ce._fn(
-    'List',
+    declaredMapHead(setup.mapped),
     annotateBroadcastErrors(
       operator,
       listedBroadcastCells(ce, results, options?.numericApproximation)
@@ -22046,6 +22194,7 @@ async function declaredBroadcastAsync(
   options: Partial<EvaluateOptions> | undefined,
   canonicalOps?: ReadonlyArray<Expression>
 ): Promise<Expression | undefined> {
+  isBroadcastOperand = withTupleSlots(plan, isBroadcastOperand);
   // The caller awaits the evaluation of the operands first, so this runs
   // when the engine no longer has the context stack of the evaluation
   // installed. The setup and the rows read the operands in that stack: a
@@ -22157,7 +22306,7 @@ async function declaredBroadcastAsync(
     (resolved) =>
       ce.withEvaluationContext(options, () =>
         ce._fn(
-          'List',
+          declaredMapHead(mapped),
           annotateBroadcastErrors(
             operator,
             listedBroadcastCells(ce, resolved, options?.numericApproximation)
@@ -22352,6 +22501,11 @@ function declaredBroadcastElement(
     if (t === undefined) continue;
     const el = row[i];
     if (el.type.isUnknown || el.type.matches(t)) continue;
+    // A conditional cell (`1 {c}`) at an operator with a handler plan is
+    // lifted by the application of the element
+    // (`threadConditionalOperands()`), which checks its value.
+    if (isSymbol(literal) && (isRestriction(el) || isFunction(el, 'Which')))
+      continue;
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
     // The boxed element, not its rendering: a diagnostic raised while a
@@ -22376,6 +22530,101 @@ function lambdaLiteralOf(
   return def instanceof _BoxedOperatorDefinition && def._isLambda
     ? def._lambdaLiteral
     : undefined;
+}
+
+/** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS`. */
+const HANDLER_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan>();
+
+/**
+ * The per-position plan of an operator with an `evaluate` handler (not a
+ * user function) whose signature declares a `broadcastable<T>` parameter
+ * and that the operator-wide map does not map (`broadcastable` is false: a
+ * position binds whole, or a `T` can hold a list or a tuple). Only the
+ * positions declared `broadcastable<T>` map; every other position binds its
+ * argument whole (section 2b of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`). `undefined` for any
+ * other definition.
+ *
+ * With `h: (a: broadcastable<number>, L: list<number>) -> number`,
+ * `h([1, 2], [1, 2, 3])` is `[h(1, [1, 2, 3]), h(2, [1, 2, 3])]`, as its
+ * type says (CE-1966). Before, the handler received the list at `a`.
+ * @internal
+ */
+export function handlerBroadcastPlan(
+  def: BoxedOperatorDefinition | undefined
+): BroadcastSlotPlan | undefined {
+  if (def === undefined || def.broadcastable === true) return undefined;
+  if (def.lazy === true) return undefined;
+  if (
+    typeof def.evaluate !== 'function' &&
+    typeof def.evaluateAsync !== 'function'
+  )
+    return undefined;
+  if (isUserFunctionDef(def)) return undefined;
+  const declared = broadcastableParamSlots(def);
+  if (declared === undefined) return undefined;
+  const sigType = def.signature.type as object;
+  const cached = HANDLER_SLOT_PLANS.get(sigType);
+  if (cached !== undefined) return cached;
+  const plan: BroadcastSlotPlan = {
+    at: (i: number) => {
+      const slot = declared.at(i);
+      return slot.declared === true ? slot : WHOLE_SLOT;
+    },
+  };
+  HANDLER_SLOT_PLANS.set(sigType, plan);
+  return plan;
+}
+
+/** The applications that a declared map builds for one element of an
+ * operator with a handler plan (`handlerBroadcastPlan`): each argument is
+ * bound whole, so the application does not map again
+ * (`applyOperatorWhole`). */
+const WHOLE_BOUND_CALLS = new WeakSet<object>();
+
+/**
+ * The declared map of the application `expr` of the definition `def`: the
+ * per-position plan, and the function each element is applied to. For a
+ * user function, its declared plan (`declaredPlanWithPointSlots`) and its
+ * literal; for an operator with a handler plan (`handlerBroadcastPlan`),
+ * that plan and the operator's name, which `ApplyWhole` applies with each
+ * argument bound whole (`applyOperatorWhole`). `{}` when there is no map,
+ * and for an element application of such a map.
+ */
+function declaredMapOf(
+  expr: Expression,
+  def: BoxedOperatorDefinition
+): { plan?: BroadcastSlotPlan; literal?: Expression } {
+  const plan = declaredPlanWithPointSlots(def);
+  const literal = plan && lambdaLiteralOf(def);
+  if (plan && literal) return { plan, literal };
+  if (WHOLE_BOUND_CALLS.has(expr)) return {};
+  const handlerPlan = handlerBroadcastPlan(def);
+  if (handlerPlan === undefined || !isFunction(expr)) return {};
+  return {
+    plan: handlerPlan,
+    literal: expr.engine.symbol(expr.operator),
+  };
+}
+
+/**
+ * The application of the operator named by the symbol `fn` to `args`, each
+ * bound whole, when its definition has a handler plan
+ * (`handlerBroadcastPlan`): the element application of `ApplyWhole` for
+ * such an operator, which does not map again when it is evaluated, on the
+ * synchronous or the asynchronous route. `undefined` for any other callee.
+ * @internal
+ */
+export function operatorWholeCall(
+  fn: Expression,
+  args: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!isSymbol(fn)) return undefined;
+  if (handlerBroadcastPlan(fn.operatorDefinition) === undefined)
+    return undefined;
+  const call = fn.engine.function(fn.symbol, [...args]);
+  WHOLE_BOUND_CALLS.add(call);
+  return call;
 }
 
 /** True when this operator definition is backed by a user function literal

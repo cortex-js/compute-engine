@@ -385,6 +385,7 @@ import {
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import {
   annotateBroadcastErrors,
+  operatorWholeCall,
   declaredScalarParams,
   declaredScalarTupleCells,
   declaredScalarTupleType,
@@ -7612,11 +7613,22 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           (fn && functionResult(fn.type)) ?? 'unknown',
           engine._typeResolver
         ),
-      evaluate: (ops, { numericApproximation }) => {
+      evaluate: (ops, options) => {
+        const { numericApproximation } = options;
+        // The name of an operator with an `evaluate` handler whose
+        // `broadcastable<T>` positions are mapped by its per-position plan
+        // (`handlerBroadcastPlan`) is applied with each argument bound
+        // whole: it is the element of that map.
+        const whole = operatorWholeCall(ops[0], ops.slice(1));
+        if (whole !== undefined)
+          return whole.evaluate(awaitedOperandOptions(options));
         const result = apply(ops[0], ops.slice(1), { mapElement: true });
         return numericApproximation ? result.N() : result;
       },
       evaluateAsync: async (ops, options) => {
+        const whole = operatorWholeCall(ops[0], ops.slice(1));
+        if (whole !== undefined)
+          return whole.evaluateAsync(awaitedOperandOptions(options));
         const result = await apply(ops[0], ops.slice(1), {
           ...awaitedOperandOptions(options),
           awaitStatements: true,

@@ -18,7 +18,12 @@
  * parameter test lives here and `paramsAreScalar` delegates to it.
  */
 
-import { isSubtype, widen } from '../../common/type/subtype.js';
+import {
+  cannotHoldAList,
+  isSubtype,
+  provablyDisjoint,
+  widen,
+} from '../../common/type/subtype.js';
 import { callbackIncompatibility } from '../../common/type/compatibility.js';
 import {
   collectionElementType,
@@ -41,6 +46,45 @@ import {
   substituteTypeVariables,
 } from '../../common/type/instantiate.js';
 
+/**
+ * Whether no value of `t` is a tuple: `t` is provably disjoint from every
+ * tuple. A `broadcastable<T>` parameter maps a tuple argument component by
+ * component only when `T` cannot hold one (section 2b of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`): a list of points at
+ * `broadcastable<tuple<number, number>>` maps one point per call.
+ */
+export function cannotHoldATuple(t: Type): boolean {
+  if (freeTypeVariables(t).size > 0) return false;
+  return provablyDisjoint(t, 'tuple');
+}
+
+/**
+ * Whether every parameter of the signature `sigType` (argument, optional
+ * and variadic) is declared `broadcastable<T>` with a `T` that can hold
+ * neither a list nor a tuple (`cannotHoldAList`, `cannotHoldATuple`): such
+ * a signature maps every position to the cells, and every tuple component
+ * by component, which is what the operator-wide map of a `broadcastable`
+ * definition does. `false` for a signature with no parameter.
+ */
+export function signatureMapsEveryPositionToCells(sigType: Type): boolean {
+  if (typeof sigType === 'string' || sigType.kind !== 'signature') return false;
+  const slots = [
+    ...(sigType.args ?? []),
+    ...(sigType.optArgs ?? []),
+    ...(sigType.variadicArg ? [sigType.variadicArg] : []),
+  ];
+  if (slots.length === 0) return false;
+  return slots.every((a) => {
+    const t = substituteDeclaredBounds(sigType.typeParams, a.type);
+    return (
+      typeof t !== 'string' &&
+      t.kind === 'broadcastable' &&
+      cannotHoldAList(t.elements) &&
+      cannotHoldATuple(t.elements)
+    );
+  });
+}
+
 /** Which parameters of a signature are declared `broadcastable<T>`: the
  * argument, optional and variadic slots, in order. */
 export type BroadcastableSlotMask = {
@@ -51,6 +95,17 @@ export type BroadcastableSlotMask = {
   /** The variadic slot is declared `broadcastable<T>`. */
   variadic: boolean;
 };
+
+/** Every parameter slot of the mask is declared `broadcastable<T>`. A
+ * definition with a mixed signature keeps its declared signature as the
+ * working one, read through its per-position plan. */
+export function marksEverySlot(mask: BroadcastableSlotMask): boolean {
+  return (
+    !mask.args.includes(false) &&
+    !mask.optArgs.includes(false) &&
+    (!mask.hasVariadic || mask.variadic)
+  );
+}
 
 const isBroadcastableSlot = (t: Type): boolean =>
   typeof t !== 'string' && t.kind === 'broadcastable';
@@ -81,7 +136,11 @@ export function unwrapBroadcastableParams(
       sigType.variadicArg !== undefined &&
       isBroadcastableSlot(sigType.variadicArg.type),
   };
-  if (!mask.args.includes(true) && !mask.optArgs.includes(true) && !mask.variadic)
+  if (
+    !mask.args.includes(true) &&
+    !mask.optArgs.includes(true) &&
+    !mask.variadic
+  )
     return undefined;
   const unwrap = (a: NamedElement): NamedElement => {
     const t = a.type;
@@ -134,7 +193,8 @@ export function wrapBroadcastableParams(
         : a;
   const declared: FunctionSignature = { ...sigType };
   if (sigType.args) declared.args = sigType.args.map(wrap(mask.args));
-  if (sigType.optArgs) declared.optArgs = sigType.optArgs.map(wrap(mask.optArgs));
+  if (sigType.optArgs)
+    declared.optArgs = sigType.optArgs.map(wrap(mask.optArgs));
   if (sigType.variadicArg && mask.variadic)
     declared.variadicArg = wrap([true])(sigType.variadicArg, 0);
   return declared;

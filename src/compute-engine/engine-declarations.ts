@@ -2490,6 +2490,11 @@ function extendedOperatorDefinition(
   if (inheritsCompile) delete (fields as { compile?: unknown }).compile;
 
   const def: OperatorDefinition = { ...old, ...fields } as OperatorDefinition;
+  // A `broadcastable` flag that the fields give is the host's, not a flag
+  // derived from the old signature and carried by the copy: the new
+  // definition keeps it (`_broadcastFlagDerivedFrom`).
+  if ('broadcastable' in fields)
+    (def as { _broadcastFlagGiven?: boolean })._broadcastFlagGiven = true;
 
   // The collection handlers of a host operator are installed wrapped
   // (`withHostCollectionHandlers`, `shared-evaluation-memo.ts`). The new
@@ -4125,6 +4130,7 @@ function assignNamedValue(
               ? declaredType.type
               : stripArrowEffects(declaredType.type),
             broadcastable: paramsAreScalar(declaredType.type),
+            _derivedBroadcastable: true,
             // R4 — the signature's PROVENANCE travels with it: rebuilding the
             // def must not launder an assign-derived signature into a
             // declaration (nor a declaration into a derived one).
@@ -5308,6 +5314,7 @@ export function assignValueAsOperatorDef(
       // parameter quantified at a collection bound (`T: indexed_collection`)
       // binds its argument WHOLE and keeps the flag false.
       broadcastable: paramsAreScalar(stripped),
+      _derivedBroadcastable: true,
       // R4 — record that this pinned signature is DERIVED from the literal, not
       // declared on the NAME. A later UNTYPED assign full-replaces it (D6)
       // instead of checking the new body against the old annotation.

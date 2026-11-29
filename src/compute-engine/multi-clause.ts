@@ -1471,6 +1471,7 @@ function installClauseList(
     // no clause can consume.
     broadcastable:
       !hold && bindPositions.length === 0 && paramsAreScalar(signature),
+    _derivedBroadcastable: true,
     evaluate: selectingEvaluate(ce, id, frozen, hold, attrs),
   };
 

@@ -1015,6 +1015,14 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      */
     _validationSignature?: Type;
 
+    /** The engine set `broadcastable` for a user function (a function
+     * literal or a clause set) from its parameters: it is not the deprecated
+     * flag of a host, and no deprecation warning is given for it.
+     *
+     * @internal
+     */
+    _derivedBroadcastable?: boolean;
+
     /** Return the sign of the function expression.
      *
      * If the sign cannot be determined, return `undefined`.
@@ -2898,14 +2906,19 @@ export type OperatorDefinitionFlags = {
    * operand of one application. An equation is not mapped (`Sin(x = 1)` is
    * an `incompatible-type` error).
    *
-   * The standard library declares the parameters that map as
-   * `broadcastable<T>` in the signature instead. An operator definition
-   * that you declare with an `evaluate` handler still needs the flag to map:
-   * a `broadcastable<T>` parameter alone does not map it yet. The
-   * flag will be deprecated when it does.
+   * **Deprecated** on a definition you declare: declare each parameter that
+   * maps as `broadcastable<T>` in the signature instead, for example
+   * `(x: broadcastable<number>, L: list<number>) -> number`. Such a
+   * parameter maps a collection argument at its own position, and a
+   * parameter of another type takes its argument whole. The flag still
+   * works (it maps every position), and the engine warns once per
+   * definition that sets it.
    *
    * On a boxed definition the flag is derived: a standard-library operator
-   * whose signature declares a `broadcastable<T>` parameter has it set.
+   * whose every parameter is declared `broadcastable<T>` has it set, and so
+   * does an operator with an `evaluate` handler whose every parameter is
+   * declared `broadcastable<T>` with a `T` that holds neither a list nor a
+   * tuple.
    *
    * **Default**: `false`
    */

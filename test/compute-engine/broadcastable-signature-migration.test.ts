@@ -1,20 +1,24 @@
 import { ComputeEngine } from '../../src/compute-engine';
-import { parseType } from '../../src/common/type/parse';
-import { typeToString } from '../../src/common/type/serialize';
-import {
-  unwrapBroadcastableParams,
-  wrapBroadcastableParams,
-} from '../../src/compute-engine/boxed-expression/callback-broadcast-admission';
+import { executeEpsil } from '../../src/epsil';
 
 /**
  * Phase 1 of the parameter-binding model
  * (`docs/plans/2026-11-28-binding-model-phase1-implementation.md`): a library
  * definition declares its mapped parameters `broadcastable<T>` instead of
  * setting `broadcastable: true`, and its `broadcastable` flag is derived from
- * the signature. No value changes. Every library definition with the flag
- * was migrated by a codemod, except the 12 whose parameter can hold a list or
- * is a type variable; the expected values were measured on the source before
- * the migration (`d145ae26d`).
+ * the signature. Every library definition with the flag was migrated by a
+ * codemod, except the 12 whose parameter can hold a list or is a type
+ * variable; the expected values were measured on the source before the
+ * migration (`d145ae26d`).
+ *
+ * Stage A of phase 2
+ * (`docs/plans/2026-11-28-binding-model-phase2-implementation.md`): one
+ * meaning of `broadcastable<T>` at every function. A library definition
+ * whose every parameter is `broadcastable<T>` keeps the working signature of
+ * phase 1; a mixed signature is the working one; an operator with an
+ * `evaluate` handler maps at its `broadcastable<T>` positions; a
+ * tuple maps at a `broadcastable<T>` position when `T` cannot hold one;
+ * `Mandelbrot` and `Julia` no longer map; the flag is deprecated.
  */
 
 const ce = new ComputeEngine();
@@ -42,28 +46,36 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
           declaredSignature: { toString(): string };
         }
       ).declaredSignature.toString();
-    expect(declared('Sin')).toBe('(broadcastable<complex | quantity>) -> number');
+    expect(declared('Sin')).toBe(
+      '(broadcastable<complex | quantity>) -> number'
+    );
     expect(declared('And')).toBe('(broadcastable<boolean>+) -> boolean');
     expect(declared('Ceil')).toBe(
       '(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo'
     );
     // The type of the symbol is read by typing (`Composition`, `D`), so it
     // is the working signature, as before the migration.
-    expect(ce.box('Sin').type.toString()).toBe('(complex | quantity) -> number');
+    expect(ce.box('Sin').type.toString()).toBe(
+      '(complex | quantity) -> number'
+    );
   });
 
-  test.each(['Mandelbrot', 'Julia', 'Power', 'Multiply', 'Floor'])(
-    '%s is migrated',
-    (name) => {
-      const def = ce.lookupDefinition(name)!.operator!;
-      expect(def.broadcastable).toBe(true);
-      expect(def.signature.toString()).not.toContain('broadcastable<');
-      expect(
-        (def as unknown as { declaredSignature: { toString(): string } })
-          .declaredSignature.toString()
-      ).toContain('broadcastable<');
-    }
-  );
+  test.each(['Power', 'Multiply', 'Floor'])('%s is migrated', (name) => {
+    const def = ce.lookupDefinition(name)!.operator!;
+    expect(def.broadcastable).toBe(true);
+    expect(def.signature.toString()).not.toContain('broadcastable<');
+    expect(
+      (
+        def as unknown as { declaredSignature: { toString(): string } }
+      ).declaredSignature.toString()
+    ).toContain('broadcastable<');
+  });
+
+  test.each(['Mandelbrot', 'Julia'])('%s does not map (stage A)', (name) => {
+    const def = ce.lookupDefinition(name)!.operator!;
+    expect(def.broadcastable).toBe(false);
+    expect(def.signature.toString()).not.toContain('broadcastable<');
+  });
 
   test.each([
     'Add',
@@ -93,11 +105,12 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
       'sin(Error(ErrorCode("incompatible-type", "complex | quantity", "string"), "a"))'
     );
     expect(ce.box(['And', 'A', 'B']).type.toString()).toBe('boolean');
+    const engine = new ComputeEngine();
+    engine.declare('w', 'unknown');
+    expect(engine.box(['BesselJ', 'w', 1]).type.toString()).toBe('number');
   });
 
-  test('an external definition with the flag still maps, with no warning', () => {
-    // The deprecation of the flag waits for phase 2: until then a handler
-    // operator maps only through the flag (CE-1966).
+  test('an external definition with the flag still maps, and warns once', () => {
     const engine = new ComputeEngine();
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -106,26 +119,53 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
         broadcastable: true,
         evaluate: ([x], { engine }) => engine.number((x.re ?? 0) * 2),
       });
-      expect(
-        engine.box(['twice', ['List', 1, 2]]).evaluate().json
-      ).toEqual(['List', 2, 4]);
+      expect(engine.box(['twice', ['List', 1, 2]]).evaluate().json).toEqual([
+        'List',
+        2,
+        4,
+      ]);
       expect(engine.box(['twice', 3]).evaluate().json).toBe(6);
-      expect(warn).not.toHaveBeenCalled();
+      // Once per operator name: a second declaration, in another engine,
+      // gives no second warning.
+      new ComputeEngine().declare('twice', {
+        signature: '(number) -> number',
+        broadcastable: true,
+        evaluate: ([x], { engine }) => engine.number((x.re ?? 0) * 2),
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain(
+        '"twice": `broadcastable: true` is deprecated'
+      );
     } finally {
       warn.mockRestore();
     }
   });
 
-  test('an external definition with a broadcastable<T> parameter keeps its flag', () => {
-    const engine = new ComputeEngine();
-    engine.declare('h', {
-      signature: '(a: broadcastable<number>, L: list<number>) -> number',
-      evaluate: ([a, L], { engine }) =>
-        engine.number((a.re ?? 0) * 100 + (L.count ?? -1)),
-    });
-    expect(engine.lookupDefinition('h')?.operator?.broadcastable).toBe(false);
-    // `L` binds whole, as before the migration.
-    expect(engine.box(['h', 1, ['List', 1, 2, 3]]).evaluate().json).toBe(103);
+  test('no warning for the library, a function literal, a clause set, or a spread of a library definition', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const engine = new ComputeEngine();
+      engine.assign('f', engine.parse('x \\mapsto x + 1'));
+      expect(engine.box(['f', ['List', 1, 2]]).evaluate().json).toEqual([
+        'List',
+        2,
+        3,
+      ]);
+      executeEpsil(
+        engine,
+        'function fib(0) { 0 }\nfunction fib(1) { 1 }\nfunction fib(n: integer) { fib(n - 1) + fib(n - 2) }\nfib([5, 6])'
+      );
+      const sin = engine.lookupDefinition('Sin')!.operator!;
+      engine.declare('MySin', { ...sin, name: 'MySin' } as any);
+      expect(engine.box(['MySin', ['List', 1, 2]]).evaluate().json).toEqual([
+        'List',
+        ['MySin', 1],
+        ['MySin', 2],
+      ]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
@@ -186,11 +226,7 @@ describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
       'vector<2>'
     );
     expect(evaluated(['Factorial', ['List', 3, 4]])).toEqual(['List', 6, 24]);
-    expect(evaluated(['Factorial', ['Tuple', 3, 4]])).toEqual([
-      'Tuple',
-      6,
-      24,
-    ]);
+    expect(evaluated(['Factorial', ['Tuple', 3, 4]])).toEqual(['Tuple', 6, 24]);
   });
 
   test('And over a list beside a scalar', () => {
@@ -208,11 +244,7 @@ describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
         ['List', ['List', 'True', 'False'], ['List', 'True', 'True']],
         'True',
       ])
-    ).toEqual([
-      'List',
-      ['List', 'True', 'False'],
-      ['List', 'True', 'True'],
-    ]);
+    ).toEqual(['List', ['List', 'True', 'False'], ['List', 'True', 'True']]);
   });
 
   test('BesselJ maps either argument', () => {
@@ -233,9 +265,11 @@ describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
       'vector<integer^2>'
     );
     expect(evaluated(['Ceil', ['List', 1.2, 2.5]])).toEqual(['List', 2, 3]);
-    expect(
-      evaluated(['Ceil', ['List', 1.2, 2.5], ['List', 0.5, 2]])
-    ).toEqual(['List', 1.5, 4]);
+    expect(evaluated(['Ceil', ['List', 1.2, 2.5], ['List', 0.5, 2]])).toEqual([
+      'List',
+      1.5,
+      4,
+    ]);
     expect(
       evaluated(['Ceil', ['List', ['List', 1.2, 2.5], ['List', 3.1, 4]]])
     ).toEqual(['List', ['List', 2, 3], ['List', 4, 4]]);
@@ -266,9 +300,8 @@ describe('BROADCASTABLE SIGNATURES: user functions are unchanged', () => {
     engine.declare('g', '(x: broadcastable<value>) -> value');
     engine.assign('g', engine.box(['Function', ['Length', 'x'], 'x']));
     expect(
-      engine
-        .box(['g', ['List', ['List', 1, 2], ['List', 3, 4, 5]]])
-        .evaluate().json
+      engine.box(['g', ['List', ['List', 1, 2], ['List', 3, 4, 5]]]).evaluate()
+        .json
     ).toEqual(['List', 2, 3]);
   });
 
@@ -280,24 +313,412 @@ describe('BROADCASTABLE SIGNATURES: user functions are unchanged', () => {
     });
     expect(engine.lookupDefinition('g')?.operator?.broadcastable).toBe(false);
     expect(
-      engine
-        .box(['g', ['List', ['List', 1, 2], ['List', 3, 4, 5]]])
-        .evaluate().json
+      engine.box(['g', ['List', ['List', 1, 2], ['List', 3, 4, 5]]]).evaluate()
+        .json
     ).toEqual(['List', 2, 3]);
   });
 });
 
-describe('BROADCASTABLE SIGNATURES: unwrap and wrap', () => {
-  test.each([
-    '(broadcastable<number>, number*) -> number',
-    '(number, broadcastable<number>*) -> number',
-    '(x: broadcastable<real>, step: real?) -> real',
-  ])('%s round-trips', (sig) => {
-    const declared = parseType(sig);
-    const split = unwrapBroadcastableParams(declared)!;
-    expect(typeToString(split.working)).not.toContain('broadcastable<');
-    expect(typeToString(wrapBroadcastableParams(split.working, split.mask))).toBe(
-      typeToString(declared)
+/** An engine with `mix`, an operator with a JavaScript handler, a mapped
+ * position and a position that binds whole. */
+function mixEngine(): ComputeEngine {
+  const engine = new ComputeEngine();
+  engine.declare('mix', {
+    signature: '(a: broadcastable<number>, L: list<number>) -> number',
+    evaluate: ([a, L], { engine }) =>
+      engine.number((a.re ?? 0) * 100 + (L.count ?? -1)),
+  });
+  return engine;
+}
+
+function epsil(src: string): string {
+  const result: any = executeEpsil(new ComputeEngine(), src);
+  return String(result.value ?? result.result);
+}
+
+describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', () => {
+  test('a scalar at the mapped position calls the handler once', () => {
+    const engine = mixEngine();
+    expect(engine.lookupDefinition('mix')?.operator?.broadcastable).toBe(false);
+    expect(engine.box(['mix', 1, ['List', 1, 2, 3]]).evaluate().json).toBe(103);
+  });
+
+  test('a list at the mapped position maps; the list at L binds whole', () => {
+    const engine = mixEngine();
+    const expr = engine.box(['mix', ['List', 1, 2], ['List', 1, 2, 3]]);
+    expect(expr.type.toString()).toBe('vector<2>');
+    expect(expr.evaluate().json).toEqual(['List', 103, 203]);
+  });
+
+  test('the asynchronous route maps the same way', async () => {
+    const engine = mixEngine();
+    const value = await engine
+      .box(['mix', ['List', 1, 2], ['List', 1, 2, 3]])
+      .evaluateAsync();
+    expect(value.json).toEqual(['List', 103, 203]);
+  });
+
+  test('a matrix at the mapped position maps to the cells', () => {
+    const engine = mixEngine();
+    expect(
+      engine
+        .box(['mix', ['List', ['List', 1, 2], ['List', 3, 4]], ['List', 1]])
+        .evaluate().json
+    ).toEqual(['List', ['List', 101, 201], ['List', 301, 401]]);
+  });
+
+  test('the lazy path: a large range is a lazy Map with L whole', () => {
+    const engine = mixEngine();
+    const value = engine
+      .box(['mix', ['Range', 1, 1e8], ['List', 1, 2]])
+      .evaluate();
+    expect(value.operator).toBe('Map');
+    expect(value.isLazyCollection).toBe(true);
+    expect(value.count).toBe(1e8);
+    expect(value.at(3)?.json).toBe(302);
+  });
+
+  test('a list at the whole position is checked against its type', () => {
+    const engine = mixEngine();
+    expect(engine.box(['mix', 1, 2]).type.toString()).toBe('error');
+    expect(
+      engine.box(['mix', ['List', 1, 2], ['List', "'a'"]]).type.toString()
+    ).toBe('error');
+  });
+
+  test('an element of the wrong type is an error in its cell', () => {
+    const engine = mixEngine();
+    expect(
+      JSON.stringify(
+        engine.box(['mix', ['List', 1, "'a'"], ['List', 1]]).evaluate().json
+      )
+    ).toBe(
+      JSON.stringify([
+        'List',
+        101,
+        [
+          'Error',
+          [
+            'ErrorCode',
+            "'incompatible-type'",
+            "'broadcastable<number>'",
+            "'string'",
+          ],
+          "'a'",
+          ['ErrorTrace', ['ErrorBroadcast', "'mix'", 2, 2]],
+        ],
+      ])
     );
+  });
+
+  test('a conditional operand is lifted, as for a broadcastable operator', () => {
+    const engine = mixEngine();
+    expect(
+      engine.box(['mix', ['If', 'c', 3], ['List', 1]]).evaluate().json
+    ).toEqual(['If', 'c', 301]);
+  });
+
+  test('a tuple at the mapped position maps component by component', () => {
+    const engine = mixEngine();
+    const expr = engine.box(['mix', ['Tuple', 1, 2], ['List', 1, 2, 3]]);
+    expect(expr.type.toString()).toBe('tuple<number, number>');
+    const value = expr.evaluate();
+    expect(value.json).toEqual(['Tuple', 103, 203]);
+    expect(value.type.matches(expr.type)).toBe(true);
+  });
+
+  test('a redeclaration or an extension with a mixed signature derives the flag again', () => {
+    const handler = ([a, L]: ReadonlyArray<any>, { engine }: any) =>
+      engine.number((a.re ?? 0) * 100 + (L?.count ?? -1));
+    // Extension in place (`extend: true`): from every position mapped to a
+    // mixed signature.
+    const engine = new ComputeEngine();
+    engine.declare('g', {
+      signature:
+        '(a: broadcastable<number>, b: broadcastable<number>) -> number',
+      evaluate: handler,
+    });
+    expect(engine.lookupDefinition('g')!.operator!.broadcastable).toBe(true);
+    engine.declare(
+      'g',
+      // A wider signature, as an extension requires: `L` binds whole.
+      { signature: '(a: broadcastable<number>, L: value) -> number' },
+      { extend: true } as any
+    );
+    const def = engine.lookupDefinition('g')!.operator!;
+    expect(def.broadcastable).toBe(false);
+    // `L` binds whole: its count is read once per mapped `a`.
+    expect(
+      engine.box(['g', ['List', 1, 2], ['List', 1, 2, 3]]).evaluate().json
+    ).toEqual(['List', 103, 203]);
+    // A copy of the definition that gives a mixed signature.
+    const e2 = new ComputeEngine();
+    e2.declare('g2', {
+      signature:
+        '(a: broadcastable<number>, b: broadcastable<number>) -> number',
+      evaluate: handler,
+    });
+    e2.declare('g3', {
+      ...(e2.lookupDefinition('g2')!.operator! as any),
+      name: 'g3',
+      signature: '(a: broadcastable<number>, L: list<number>) -> number',
+    });
+    expect(e2.lookupDefinition('g3')!.operator!.broadcastable).toBe(false);
+    expect(
+      e2.box(['g3', ['List', 1, 2], ['List', 1, 2, 3]]).evaluate().json
+    ).toEqual(['List', 103, 203]);
+  });
+
+  test('a list at a whole position of a handler is refused at boxing, on every route', () => {
+    const engine = new ComputeEngine();
+    engine.declare('h', {
+      signature: '(a: broadcastable<number>, n: number) -> number',
+      evaluate: ([a, n], { engine }) =>
+        engine.number((a.re ?? 0) + (n.re ?? 0)),
+    });
+    for (const expr of [
+      engine.box(['h', 1, ['List', 1, 2]]),
+      engine.parse('h(1, [1, 2])'),
+    ]) {
+      expect(expr.type.toString()).toBe('error');
+      expect(expr.toString()).toContain('incompatible-type');
+    }
+    expect(engine.box(['h', ['List', 1, 2], 3]).evaluate().json).toEqual([
+      'List',
+      4,
+      5,
+    ]);
+  });
+
+  test('an extension of a library definition that keeps its parameters keeps the flag', () => {
+    const pure = new ComputeEngine();
+    pure.declare('Sin', { pure: true } as any, { extend: true } as any);
+    expect(pure.box(['Sin', ['List', 1, 2]]).evaluate().json).toEqual([
+      'List',
+      ['Sin', 1],
+      ['Sin', 2],
+    ]);
+    const added = new ComputeEngine();
+    added.declare(
+      'Sin',
+      { addSignature: '(string) -> number' } as any,
+      { extend: true } as any
+    );
+    expect(added.box(['Sin', ['List', 1, 2]]).evaluate().json).toEqual([
+      'List',
+      ['Sin', 1],
+      ['Sin', 2],
+    ]);
+  });
+
+  test('an asynchronous-only mixed operator maps its broadcastable<T> position', async () => {
+    const engine = new ComputeEngine();
+    engine.declare('am', {
+      signature: '(a: broadcastable<number>, L: list<number>) -> number',
+      evaluateAsync: async ([a, L], { engine }) =>
+        engine.number((a.re ?? 0) * 100 + (L.count ?? -1)),
+    } as any);
+    const value = await engine
+      .box(['am', ['List', 1, 2], ['List', 1, 2, 3]])
+      .evaluateAsync();
+    expect(value.json).toEqual(['List', 103, 203]);
+  });
+
+  test('a conditional is lifted at a mapped position only', () => {
+    const engine = new ComputeEngine();
+    engine.declare('hc', {
+      signature: '(a: broadcastable<number>, context: any) -> number',
+      evaluate: ([a]) => a,
+    });
+    expect(engine.box(['hc', 1, ['If', 'c', 2]]).evaluate().json).toBe(1);
+    expect(engine.box(['hc', ['If', 'c', 3], 5]).evaluate().json).toEqual([
+      'If',
+      'c',
+      3,
+    ]);
+    expect(ce.box(['Sin', ['If', 'c', 3]]).evaluate().json).toEqual([
+      'If',
+      'c',
+      ['Sin', 3],
+    ]);
+  });
+
+  test('a tuple beside a list at two mapped positions is typed as the list it gives', () => {
+    const engine = new ComputeEngine();
+    engine.declare('h2', {
+      signature:
+        '(a: broadcastable<number>, b: broadcastable<number>, L: list<number>) -> number',
+      evaluate: ([a, b], { engine }) =>
+        engine.number((a.re ?? 0) + (b.re ?? 0)),
+    });
+    engine.declare(
+      'g',
+      '(a: broadcastable<number>, b: broadcastable<number>) -> number'
+    );
+    engine.assign('g', engine.box(['Function', ['Add', 'a', 'b'], 'a', 'b']));
+    for (const expr of [
+      engine.box(['h2', ['Tuple', 1, 2], ['List', 3, 4], ['List', 1]]),
+      engine.box(['g', ['Tuple', 1, 2], ['List', 3, 4]]),
+    ]) {
+      const value = expr.evaluate();
+      expect(value.json).toEqual(['List', 4, 6]);
+      expect(value.type.matches(expr.type)).toBe(true);
+    }
+  });
+
+  test('an extension that gives broadcastable: true keeps it over a mixed signature', () => {
+    const engine = new ComputeEngine();
+    engine.declare('g', {
+      signature:
+        '(a: broadcastable<number>, b: broadcastable<number>) -> number',
+      evaluate: ([a, L], { engine }) =>
+        engine.number((a.re ?? 0) * 100 + (L.count ?? L.re ?? -1)),
+    });
+    engine.declare(
+      'g',
+      {
+        signature: '(a: broadcastable<number>, L: value) -> number',
+        broadcastable: true,
+      } as any,
+      { extend: true } as any
+    );
+    expect(engine.lookupDefinition('g')!.operator!.broadcastable).toBe(true);
+    // `L` maps too: the flag maps every position.
+    expect(
+      engine.box(['g', ['List', 1, 2], ['List', 3, 4]]).evaluate().json
+    ).toEqual(['List', 103, 204]);
+  });
+
+  test('a tuple beside a list at a user function is typed as the list it gives', () => {
+    const engine = new ComputeEngine();
+    engine.declare(
+      'u',
+      '(a: broadcastable<number>, b: broadcastable<number>) -> number'
+    );
+    engine.assign('u', engine.box(['Function', ['Add', 'a', 'b'], 'a', 'b']));
+    engine.declare('u2', {
+      type: '(a: broadcastable<number>, b: broadcastable<number>) -> number',
+      value: engine.box(['Function', ['Add', 'a', 'b'], 'a', 'b']),
+    } as any);
+    for (const name of ['u', 'u2']) {
+      const expr = engine.box([name, ['Tuple', 1, 2], ['List', 3, 4]]);
+      const value = expr.evaluate();
+      expect(value.json).toEqual(['List', 4, 6]);
+      expect(value.type.matches(expr.type)).toBe(true);
+    }
+  });
+
+  test('a list of restricted cells at a mapped position maps each cell', () => {
+    const engine = mixEngine();
+    engine.declare('all', {
+      signature: '(a: broadcastable<number>) -> number',
+      evaluate: ([a], { engine }) => engine.number((a.re ?? 0) * 100 + 3),
+    });
+    const cells = ['List', ['If', 'c', 1], ['If', 'c', 2]];
+    const expected = ['List', ['If', 'c', 103], ['If', 'c', 203]];
+    expect(
+      engine.box(['mix', cells, ['List', 1, 2, 3]]).evaluate().json
+    ).toEqual(expected);
+    expect(engine.box(['all', cells]).evaluate().json).toEqual(expected);
+  });
+
+  test('a user function declared with a signature and no value maps a list at a scalar sibling', () => {
+    const engine = new ComputeEngine();
+    engine.declare('f', '(x: broadcastable<number>, n: number) -> number');
+    expect(engine.box(['f', 1, ['List', 1, 2]]).isValid).toBe(true);
+  });
+});
+
+describe('STAGE A: CE-1966', () => {
+  test('k: (a: broadcastable<value>) -> value maps one rank, as typed', () => {
+    const engine = new ComputeEngine();
+    engine.declare('k', {
+      signature: '(a: broadcastable<value>) -> value',
+      evaluate: (_, { engine }) => engine.number(2),
+    });
+    const expr = engine.box(['k', ['List', 1, 2]]);
+    expect(expr.type.toString()).toBe('list<value^2>');
+    const value = expr.evaluate();
+    expect(value.json).toEqual(['List', 2, 2]);
+    expect(value.type.matches(expr.type)).toBe(true);
+    // One rank: an element that is a list binds whole.
+    expect(
+      engine.box(['k', ['List', ['List', 1, 2], ['List', 3]]]).evaluate().json
+    ).toEqual(['List', 2, 2]);
+  });
+
+  test('h: (a: broadcastable<number>, L: list<number>) -> number maps a, as typed', () => {
+    const engine = new ComputeEngine();
+    engine.declare('h', {
+      signature: '(a: broadcastable<number>, L: list<number>) -> number',
+      evaluate: ([a, L], { engine }) =>
+        engine.number(100 + (a.re ?? NaN) + L.nops),
+    });
+    const expr = engine.box(['h', ['List', 1, 2], ['List', 1, 2, 3]]);
+    expect(expr.type.toString()).toBe('vector<2>');
+    const value = expr.evaluate();
+    expect(value.json).toEqual(['List', 104, 105]);
+    expect(value.type.matches(expr.type)).toBe(true);
+    expect(engine.box(['h', 1, ['List', 1, 2, 3]]).evaluate().json).toBe(104);
+  });
+
+  test('a nested list at a broadcastable<value> position binds its elements whole, sync and async', async () => {
+    const engine = new ComputeEngine();
+    engine.declare('k', {
+      signature: '(a: broadcastable<value>) -> value',
+      evaluate: ([a], { engine }) => engine.number(a.nops),
+    });
+    const nested = ['k', ['List', ['List', 1, 2], ['List', 3]]];
+    expect(engine.box(nested).evaluate().json).toEqual(['List', 2, 1]);
+    expect((await engine.box(nested).evaluateAsync()).json).toEqual([
+      'List',
+      2,
+      1,
+    ]);
+  });
+});
+
+describe('STAGE A: tuples', () => {
+  test('a user function with a broadcastable<number> parameter maps a tuple', () => {
+    // Before stage A: `incompatible-type` (the 2026-08-08 rule 4).
+    expect(
+      epsil('function u(x: broadcastable<number>) { x + 1 }\nu((1, 2))')
+    ).toBe('(2, 3)');
+    expect(
+      epsil(
+        'function u(x: broadcastable<number>) { x + 1 }\nu([(1, 2), (3, 4)])'
+      )
+    ).toBe('[(2, 3),(4, 5)]');
+  });
+
+  test('an untyped and a scalar parameter are unchanged', () => {
+    expect(epsil('function u(x: number) { x + 1 }\nu((1, 2))')).toBe('(2, 3)');
+    expect(epsil('function u(x) { x + 1 }\nu((1, 2))')).toBe(
+      'Error(ErrorCode("incompatible-type", "tuple", "number"))'
+    );
+  });
+});
+
+describe('STAGE A: the overload-set exception is unchanged', () => {
+  test('a clause set with a broadcastable<value> clause binds a list whole', () => {
+    expect(
+      epsil(
+        'function m(x: broadcastable<value>) { (x, x) }\nfunction m(s: string) { s }\nm([1, 2])'
+      )
+    ).toBe('([1,2], [1,2])');
+  });
+});
+
+describe('STAGE A: Mandelbrot and Julia do not map', () => {
+  test('a list at c is incompatible-type', () => {
+    const expr = ce.box(['Mandelbrot', ['List', 0, 1], 10]);
+    expect(expr.type.toString()).toBe('error');
+    expect(JSON.stringify(expr.evaluate().json)).toContain(
+      "'incompatible-type'"
+    );
+    expect(
+      JSON.stringify(ce.box(['Julia', 0, ['List', 0, 1], 10]).evaluate().json)
+    ).toContain("'incompatible-type'");
+    expect(ce.box(['Mandelbrot', 0, 10]).evaluate().json).toBe(1);
   });
 });

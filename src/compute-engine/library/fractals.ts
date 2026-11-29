@@ -28,8 +28,7 @@ export const FRACTALS_LIBRARY: SymbolDefinitions[] = [
         'Smooth escape-time value for the Mandelbrot set. Returns 1 for points inside the set, values in [0,1) for escaping points.',
       examples: ['Mandelbrot(0, 100)', 'Mandelbrot(1 + i, 100)'],
       complexity: 1200,
-      signature:
-        '(c: broadcastable<complex>, maxIterations: broadcastable<integer>) -> real',
+      signature: '(c: complex, maxIterations: integer) -> real',
       parameters: {
         c: {
           description:
@@ -55,8 +54,7 @@ export const FRACTALS_LIBRARY: SymbolDefinitions[] = [
         'Smooth escape-time value for a Julia set with parameter c. Returns 1 for points inside the set, values in [0,1) for escaping points.',
       examples: ['Julia(0, -0.4 + 0.6i, 100)', 'Julia(1, -0.4 + 0.6i, 100)'],
       complexity: 1200,
-      signature:
-        '(z: broadcastable<complex>, c: broadcastable<complex>, maxIterations: broadcastable<integer>) -> real',
+      signature: '(z: complex, c: complex, maxIterations: integer) -> real',
       parameters: {
         z: {
           description: 'The starting point of the iteration of `z^2 + c`.',

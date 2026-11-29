@@ -21,10 +21,15 @@ JavaScript handler, user functions.
   mapping, the length check (`broadcastLengthMismatch` on the mapped
   positions only), result typing and compilation. `threadableGate`
   (`box.ts`) reads the plan; the flag no longer overrides it.
-- The phase 1 working signature goes: library definitions validate and type
-  with `broadcastable<T>`. The readers that the phase 1 probe found
-  (`validate.ts` numeric check, `And`'s result type, error texts) learn the
-  wrapper.
+- A library definition whose every parameter is `broadcastable<T>` keeps the
+  phase 1 working signature: it validates and types with `T` and prints with
+  `broadcastable<T>`. There both signatures map the same positions, so the
+  per-position plan adds nothing. Removing the working signature changed
+  about 310 test results in at least eight readers (set admission, `Solve`,
+  compile input typing, canonical copies, async `Numerator`, ...), none of
+  them a meaning of section 2b. A definition with a mixed signature (an
+  operator with a handler, or a library definition if one ever has one)
+  validates and types with the declared signature, read through the plan.
 - An operator with a JavaScript handler maps at its `broadcastable<T>`
   positions without the flag (fixes `issues/CE-1966.md`).
 - Tuples: a `broadcastable<T>` position maps a tuple when `T` cannot hold

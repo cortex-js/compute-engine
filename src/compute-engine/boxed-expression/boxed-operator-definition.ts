@@ -107,6 +107,8 @@ import {
 import {
   type BroadcastableSlotMask,
   signatureParamsAreScalar,
+  marksEverySlot,
+  signatureMapsEveryPositionToCells,
   unwrapBroadcastableParams,
   wrapBroadcastableParams,
 } from './callback-broadcast-admission.js';
@@ -293,10 +295,11 @@ function signatureParamsPropagateAbsence(
   const isCollection = (t: Type) =>
     isSubtype(t, COLLECTION_SHAPE_TYPE) && !isSubtype(t, 'string');
   return arms.some((arm) => {
+    // A parameter declared `broadcastable<T>` is read by its cells `T`.
     const params: Type[] = [
-      ...(arm.args?.map((x) => x.type) ?? []),
-      ...(arm.optArgs?.map((x) => x.type) ?? []),
-      ...(arm.variadicArg ? [arm.variadicArg.type] : []),
+      ...(arm.args?.map((x) => broadcastCellOf(x.type)) ?? []),
+      ...(arm.optArgs?.map((x) => broadcastCellOf(x.type)) ?? []),
+      ...(arm.variadicArg ? [broadcastCellOf(arm.variadicArg.type)] : []),
     ];
     if (params.length === 0) return false;
     return (
@@ -377,6 +380,33 @@ function parameterExcludesAbsence(t: Type): boolean {
   if (t === 'function' || (typeof t === 'object' && t.kind === 'signature'))
     return false;
   return true;
+}
+
+/** The cell type `T` of a parameter declared `broadcastable<T>`, and `t`
+ * for any other parameter. The absence and `NaN` policies read the type of
+ * one cell: an operator with a handler maps such a parameter by its
+ * per-position plan (`handlerBroadcastPlan()`), so its handler sees a cell.
+ * A library definition reads its working signature, where the parameter
+ * is already `T`. */
+function broadcastCellOf(t: Type): Type;
+function broadcastCellOf(t: Type | undefined): Type | undefined;
+function broadcastCellOf(t: Type | undefined): Type | undefined {
+  return t !== undefined && typeof t !== 'string' && t.kind === 'broadcastable'
+    ? t.elements
+    : t;
+}
+
+/** The parameter types of the signature `sig`, written as a string: two
+ * signatures with the same key have parameters of the same meaning, whatever
+ * their effects and result (`_broadcastFlagDerivedFrom`). */
+function parameterKey(sig: Type): string {
+  if (typeof sig === 'string' || sig.kind !== 'signature')
+    return typeToString(sig);
+  const types = (xs: ReadonlyArray<{ type: Type }> | undefined) =>
+    (xs ?? []).map((x) => typeToString(x.type)).join(', ');
+  return `${types(sig.args)}; ${types(sig.optArgs)}; ${
+    sig.variadicArg ? typeToString(sig.variadicArg.type) : ''
+  }`;
 }
 
 function parameterTypeAt(signature: Type, i: number): Type | undefined {
@@ -573,6 +603,23 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * as written.
    * @internal */
   _broadcastSlots: BroadcastableSlotMask | undefined = undefined;
+
+  /** The definition sets the deprecated `broadcastable: true` flag itself
+   * (not derived from its signature). A spread of a boxed definition
+   * carries it, so a copy of a definition whose flag was derived gives no
+   * deprecation warning (`hostSetsBroadcastFlag`).
+   * @internal */
+  _broadcastFlagSet = false;
+
+  /** The parameters (`parameterKey()`) of the signature that the
+   * `broadcastable` flag of an operator with a handler was derived from
+   * (below, in `_update`), when the definition did not give the flag. A
+   * spread of a boxed definition carries it: a copy or an update whose
+   * parameters differ derives the flag again, so a signature that becomes
+   * mixed maps only its declared positions. A patch that leaves the
+   * parameters alone (`pure: true`) keeps the flag.
+   * @internal */
+  _broadcastFlagDerivedFrom: string | undefined = undefined;
 
   private _declaredSignatureMemo:
     | { working: BoxedType; declared: BoxedType }
@@ -1607,7 +1654,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       this.inferredSignature === true
     )
       return false;
-    const p = parameterTypeAt(this.signature.type, i);
+    const p = broadcastCellOf(parameterTypeAt(this.signature.type, i));
     return p !== undefined && parameterExcludesAbsence(p);
   }
 
@@ -1695,7 +1742,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     }
     if (this.inferredSignature) return 'inert';
     const sig = armSignature ?? this.signature.type;
-    const carrier = resolveCarrierBound(sig, parameterTypeAt(sig, i));
+    const carrier = resolveCarrierBound(
+      sig,
+      broadcastCellOf(parameterTypeAt(sig, i))
+    );
     if (carrier === undefined) return 'inert';
     if (isSubtype('nan', carrier)) return 'inert';
     const resultIsNumeric =
@@ -2204,7 +2254,29 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this.url = def.url ?? this.url;
     this.wikidata = def.wikidata ?? this.wikidata;
 
-    this.broadcastable = def.broadcastable ?? this.broadcastable;
+    // A flag derived from the signature (`_broadcastFlagDerivedFrom`), the
+    // one a copy carries or the one this definition derived, is not the
+    // definition's own: it is derived again at the end of `_update`, from
+    // the parameters then known. An explicit `false` wins, and so does a
+    // flag that the fields of an extension give (`_broadcastFlagGiven`, set
+    // by `extendedOperatorDefinition()` and not stored).
+    const flagGiven =
+      (def as { _broadcastFlagGiven?: boolean })._broadcastFlagGiven === true;
+    const derivedFlagFrom = flagGiven
+      ? undefined
+      : ((def as { _broadcastFlagDerivedFrom?: string })
+          ._broadcastFlagDerivedFrom ?? this._broadcastFlagDerivedFrom);
+    const rederives =
+      derivedFlagFrom !== undefined && def.broadcastable !== false;
+    if (rederives) this.broadcastable = false;
+    const ownFlag = rederives ? undefined : def.broadcastable;
+    this._broadcastFlagDerivedFrom = undefined;
+    this.broadcastable = ownFlag ?? this.broadcastable;
+    if (ownFlag !== undefined) {
+      this._broadcastFlagSet =
+        ownFlag === true && hostSetsBroadcastFlag(this, def);
+      if (this._broadcastFlagSet) warnDeprecatedBroadcastFlag(this);
+    }
     this.broadcastExemptions =
       def.broadcastExemptions ?? this.broadcastExemptions;
     this.threadsConditionals =
@@ -2358,14 +2430,16 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     if (def.signature) {
       const oldSig = normalizeSignatureField(def.signature);
       const declaredType = parseType(oldSig, this.engine._typeResolver);
-      // A standard-library definition validates and types its applications
-      // with its WORKING signature: each `broadcastable<T>` parameter read as
-      // `T`. The declared signature is kept for printing
-      // (`declaredSignature`), and the parameters it marks make the
-      // definition `broadcastable` (below).
-      const split = this._standardLibrary
+      // A standard-library definition whose every parameter is declared
+      // `broadcastable<T>` validates and types its applications with its
+      // WORKING signature: each parameter read as `T`. The declared
+      // signature is kept for printing (`declaredSignature`), and makes the
+      // definition `broadcastable` (below). A mixed signature is the working
+      // one, read through the per-position plan (`handlerBroadcastPlan()`).
+      let split = this._standardLibrary
         ? unwrapBroadcastableParams(declaredType)
         : undefined;
+      if (split !== undefined && !marksEverySlot(split.mask)) split = undefined;
       this._broadcastSlots = split?.mask;
       this._declaredSignatureMemo = undefined;
       const sigType = split?.working ?? declaredType;
@@ -3042,18 +3116,32 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this.evaluate = evaluate;
 
     // A standard-library definition is `broadcastable` when its declared
-    // signature marks a parameter `broadcastable<T>` (`_broadcastSlots`;
-    // `docs/plans/2026-11-28-binding-model-phase1-implementation.md`).
-    // Any other definition keeps its own setting: a user function, where the
+    // signature marks every parameter `broadcastable<T>` (`_broadcastSlots`;
+    // `docs/plans/2026-11-28-binding-model-phase1-implementation.md`), and
+    // so is an operator with a handler whose every parameter is
+    // `broadcastable<T>` with cells that hold no list and no tuple. Any
+    // other definition keeps its own setting: a user function, where the
     // flag would add leaf mapping to the one-rank mapping of
-    // `broadcastable<value>`, and an external definition, where the flag
-    // would also map a sibling slot that binds whole (`list<number>`).
-    if (
-      this._broadcastSlots !== undefined &&
-      !this._isLambda &&
-      !this.broadcastable
-    )
-      this.broadcastable = true;
+    // `broadcastable<value>`, and a mixed definition, where the flag would
+    // also map a sibling slot that binds whole (`list<number>`); its
+    // per-position plan maps the declared positions.
+    // A flag derived before is kept while the parameters keep their meaning
+    // (an effects patch, `pure: true`).
+    if (!this.broadcastable && !this._isLambda) {
+      if (this._broadcastSlots !== undefined) this.broadcastable = true;
+      else if (
+        (rederives && derivedFlagFrom === parameterKey(this.signature.type)) ||
+        (!this._isMultiClause &&
+          this.lazy !== true &&
+          !this.scoped &&
+          (typeof def.evaluate === 'function' ||
+            typeof def.evaluateAsync === 'function') &&
+          signatureMapsEveryPositionToCells(this.signature.type))
+      ) {
+        this.broadcastable = true;
+        this._broadcastFlagDerivedFrom = parameterKey(this.signature.type);
+      }
+    }
 
     // An asynchronous-only operator is what the asynchronous route's held-
     // operand walk looks for; the engine records that one exists so that an
@@ -3374,4 +3462,52 @@ function assertNoRemovedCompileKey(name: string, def: object): void {
     throw new Error(
       `Operator Definition "${name}": the key "${key}" was removed in 0.194.0. A \`compile\` handler returns an expression, which the compiler lowers. See the migration note of 0.194.0 in the changelog.`
     );
+}
+
+/** The names of the operators that were warned that `broadcastable: true`
+ * is deprecated (`warnDeprecatedBroadcastFlag`): once per name, across
+ * declarations and engines. */
+const WARNED_BROADCAST_FLAG = new Set<string>();
+
+/**
+ * Whether the definition `def`, being installed on `target`, sets
+ * `broadcastable: true` as a host's own flag: not a standard-library
+ * definition, not a user function the engine derives the flag for
+ * (`_derivedBroadcastable`: a function literal or a clause set), and not a
+ * copy of a boxed definition whose flag was derived (a spread of a library
+ * definition or of a function literal).
+ */
+function hostSetsBroadcastFlag(
+  target: _BoxedOperatorDefinition,
+  def: OperatorDefinition
+): boolean {
+  if (target._standardLibrary || target._isMultiClause) return false;
+  const d = def as OperatorDefinition & {
+    _standardLibrary?: boolean;
+    _isLambda?: boolean;
+    _isMultiClause?: boolean;
+    _broadcastFlagSet?: boolean;
+  };
+  if (d._derivedBroadcastable === true) return false;
+  if (d._standardLibrary === true || d._isLambda === true) return false;
+  if (d._isMultiClause === true) return false;
+  if (d._broadcastFlagSet === false) return false;
+  return true;
+}
+
+/**
+ * Warn once per operator name that `broadcastable: true` is deprecated: a
+ * parameter declared `broadcastable<T>` maps the operator over a collection
+ * argument at that position (stage A of
+ * `docs/plans/2026-11-28-binding-model-phase2-implementation.md`). The flag
+ * keeps working: it maps every position.
+ */
+function warnDeprecatedBroadcastFlag(def: _BoxedOperatorDefinition): void {
+  if (WARNED_BROADCAST_FLAG.has(def.name)) return;
+  WARNED_BROADCAST_FLAG.add(def.name);
+  console.warn(
+    `Operator definition "${def.name}": \`broadcastable: true\` is deprecated. ` +
+      `Declare each parameter that maps over a collection as \`broadcastable<T>\` ` +
+      `in the signature, for example "(x: broadcastable<number>) -> number".`
+  );
 }

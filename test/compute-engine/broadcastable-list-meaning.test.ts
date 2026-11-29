@@ -195,14 +195,12 @@ describe('a declared (broadcastable<number>) -> broadcastable<number> function',
     expect(e.evaluate().toString()).toBe('[3,5,7]');
   });
 
-  it('binds a tuple whole, which the scalar body refuses', () => {
+  it('maps over a tuple component by component (stage A of phase 2)', () => {
     const e = ce.box(['f', ['Tuple', 1, 2]]);
-    expect(e.type.toString()).toBe('broadcastable<number>');
+    expect(e.type.toString()).toBe('tuple<number, number>');
     const v = e.evaluate();
-    expect(v.operator).toBe('Error');
-    expect(v.toString()).toBe(
-      'Error(ErrorCode("incompatible-type", "broadcastable<number>", "tuple<integer, integer>"), (1, 2))'
-    );
+    expect(v.toString()).toBe('(3, 5)');
+    expect(v.type.matches(e.type)).toBe(true);
   });
 
   it('maps over a symbol typed indexed_collection<number> that holds a list', () => {

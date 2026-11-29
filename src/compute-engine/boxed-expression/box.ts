@@ -73,6 +73,7 @@ import { evidenceAdmissionOf } from './value-membership.js';
 import {
   BoxedFunction,
   broadcastableParamSlots,
+  handlerBroadcastPlan,
   paramsAreScalar,
   pointListParamSlots,
   unknownBesideWholeParameters,
@@ -2637,7 +2638,8 @@ function candidateParamsAt(valueType: Type, idx: number): Type[] {
 export function threadableGate(
   sig: Type,
   whenUndeclared: boolean,
-  mapsPointLists: boolean
+  mapsPointLists: boolean,
+  declaredOnly = false
 ): Threadable {
   const plan = broadcastableParamSlots(sig);
   if (plan === undefined) {
@@ -2657,9 +2659,17 @@ export function threadableGate(
       );
     };
   }
-  // A `broadcastable: true` OPERATOR (an arithmetic builtin) threads
-  // everywhere it always did; the plan only ever adds slots.
-  return whenUndeclared ? true : (i: number) => plan.at(i).mappable;
+  // A `broadcastable` operator maps every position: a definition that sets
+  // the deprecated flag, and one whose every parameter is declared
+  // `broadcastable<T>` (the flag is then derived from the plan).
+  if (whenUndeclared) return true;
+  // An operator with an `evaluate` handler (`declaredOnly`) maps only the
+  // positions declared `broadcastable<T>` (`handlerBroadcastPlan`), and
+  // checks every other argument whole. Any other callee maps a scalar
+  // sibling of a `broadcastable<T>` parameter too (`broadcastableParamSlots`).
+  return declaredOnly
+    ? (i: number) => plan.at(i).declared === true
+    : (i: number) => plan.at(i).mappable;
 }
 
 /**
@@ -3662,7 +3672,8 @@ function declinedCallOperands(
       threadableGate(
         opDef.signature.type,
         opDef.broadcastable === true,
-        opDef.isUserFunctionDefinition
+        opDef.isUserFunctionDefinition,
+        handlerBroadcastPlan(opDef) !== undefined
       ),
       undefined,
       {
@@ -5353,7 +5364,8 @@ function applyOperatorDefinition(
             threadableGate(
               opDef.signature.type,
               opDef.broadcastable === true,
-              opDef.isUserFunctionDefinition
+              opDef.isUserFunctionDefinition,
+              handlerBroadcastPlan(opDef) !== undefined
             ),
             undefined,
             {
@@ -5543,7 +5555,8 @@ function applyOperatorDefinition(
             threadableGate(
               opDef.signature.type,
               opDef.broadcastable === true,
-              opDef.isUserFunctionDefinition
+              opDef.isUserFunctionDefinition,
+              handlerBroadcastPlan(opDef) !== undefined
             ),
             (i) => opDef.stripsMissingAt(i),
             {
@@ -5689,7 +5702,8 @@ function applyOperatorDefinition(
         threadableGate(
           opDef.signature.type,
           opDef.broadcastable === true,
-          opDef.isUserFunctionDefinition
+          opDef.isUserFunctionDefinition,
+          handlerBroadcastPlan(opDef) !== undefined
         ),
         // Strip-before-validate (§3.B): a `propagate`/`handle` operator admits
         // an absent (`Missing`) or possibly-absent (`T | missing`) operand in a

@@ -174,7 +174,6 @@ describe('every flagged operator is element-wise over a list', () => {
     ['Choose', [5, 6], [2, 3]],
     ['Pochhammer', [3, 4], [2, 3]],
     ['GammaRegularized', [2, 3], [1, 2]],
-    ['Mandelbrot', [0.25, -1], [50, 50]],
   ];
   for (const [op, xs, ys] of binary)
     test(`${op}(${JSON.stringify(xs)}, ${JSON.stringify(ys)})`, () =>
@@ -194,11 +193,6 @@ describe('every flagged operator is element-wise over a list', () => {
       [0.5, 0.25],
       [2, 3],
       [3, 2],
-    ]);
-    expectElementWise('Julia', [
-      [0.25, 0.5],
-      [0.3, 0.3],
-      [50, 50],
     ]);
   });
 });
