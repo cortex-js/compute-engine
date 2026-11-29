@@ -135,6 +135,19 @@ describe('CE-1607: the element of a list of rows of different lengths', () => {
     ]);
   });
 
+  test('a list of rank 2 that the program makes, at a parameter of that type', () => {
+    // The parameter takes its rows (`asRows()`; #638).
+    expect(
+      compiled(epsil('(g: list<list<integer>>) => sq(sq(g))'))([
+        [1, 2, 9],
+        [3, 4],
+      ])
+    ).toEqual([
+      [1, 16],
+      [81, 256],
+    ]);
+  });
+
   test('a row at a constant index of a count known at run time', () => {
     expect(compiled(epsil('(g: list<list<integer>>) => Length(g[1])'))(J)).toBe(
       3
@@ -171,12 +184,6 @@ describe('CE-1607: every other read declines', () => {
     expect(
       compiled(epsil(`(g: list<list<integer>>) => ${body}`))(J)
     ).toEqual(J);
-  });
-
-  test('a list of rank 2 that the program makes, at a parameter of that type', () => {
-    expect(declined(epsil('(g: list<list<integer>>) => sq(sq(g))'))).toContain(
-      'that is not a list of lists of run-time length'
-    );
   });
 
   test('a list of lists of reals at a parameter of lists of integers', () => {

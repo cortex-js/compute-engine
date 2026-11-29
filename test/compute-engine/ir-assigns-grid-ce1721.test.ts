@@ -103,6 +103,8 @@ describe('a function that assigns a list of lists variable of the engine', () =>
     ['a read before the write', 'do { let s = Length(g); g = step(g); s }'],
     ['a write of a reversed grid', 'do { g = Reverse(step(g)) }'],
     ['a literal grid', 'do { g = [[1, 2], [3, 4]] }'],
+    // The second call takes the rows of the first write (`asRows()`; #638).
+    ['a second write that reads the first', 'do { g = step(g); g = step(g) }'],
     [
       'a grid of a run-time count of rows',
       'do { g = map(i => map(j => t, Range(1, 2)), Range(1, Length(g) - 1)) }',
@@ -185,7 +187,6 @@ let tick = (t: real) => ${body}`);
   });
 
   test.each([
-    ['a second write that reads the first', 'do { g = step(g); g = step(g) }'],
     ['a write of rows of two lengths', 'do { g = [[1, 2], [3]] }'],
     ['a write of a list', 'do { g = [1, 2] }'],
   ])('%s declines', (_, body) => {

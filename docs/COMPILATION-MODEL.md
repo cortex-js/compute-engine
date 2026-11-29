@@ -1801,7 +1801,9 @@ such an input, a positional parameter of a root function literal or a
 parameter of a user function of that type is the host's array of arrays. So
 is such a list read by a user function as a free input, a part of a tuple
 input (`G: tuple<integer, list<list<integer>>>`, `At(G, 2)`) and a typed
-parameter of `Apply` (`Apply((m: list<list<integer>>) ↦ Length(m), L)`). It
+parameter of `Apply` (`Apply((m: list<list<integer>>) ↦ Length(m), L)`), whose
+argument can also be a list of rank 2 (`[[1, 2], [3, 4]]`, read as its rows;
+#638). It
 is read in five ways: the element `g[i][j]` (`At(At(g, i), j)`), which is
 `NaN` where an index is out of range of the list or of its row; row by row,
 by a reader of a list that reads each row where it reads it (`Map` whose value
@@ -1818,7 +1820,11 @@ element of the row are `NaN`, `IsMissing(g[i])` is `True` and
 row (`Sum(g[i])` gives 0) and every other operator over it are unspecified.
 `IsMissing` and `Length` of `If(c, g[i], g[j])` and of
 `Coalesce(g[i], g[j])` give the interpreter's values: the value keeps the
-absent value of the operand taken. `AssertPresent(g[i])`, the row as the
+absent value of the operand taken. The same holds for `At(T, k)` of a tuple input whose parts are
+all flat lists of numbers (`T: tuple<list<integer>, list<real>>`), at a `k`
+known at run time (#638): with `T = [[1, 2], [0.5]]`, `Length(At(T, k))` is 2
+at `k = 1` and at `k = -2`, and `NaN` at `k = 3`, where `IsMissing(At(T, k))` is
+`True`. `AssertPresent(g[i])`, the row as the
 result of the program or of a user function, and the row carried by a loop (a
 local that a `Loop` assigns it, the accumulator or the initial value of a
 `Reduce` or a `Fold`) decline: `fr := (g, k) ↦ g[k]` declared
@@ -1853,7 +1859,8 @@ writes a list of rank 2, and `run()` writes it back to the engine as a `List` of
 `List`s. A write of the variable in a branch, in a loop or in a function
 literal, an `AddTo` of it, and a write of a value that is not a list of rank 2
 of numbers of its element type decline; after the write the name holds that
-list of rank 2, not such an input, so a second write `g = step(g)` declines.
+list of rank 2, which a second call `step(g)` takes as its rows, so
+`g = step(g); g = step(g)` compiles (#638).
 
 A list of lists of real or integer numbers that the program makes, whose
 rows have a run-time length, is such a value too, on `javascript` outside the
@@ -3106,11 +3113,13 @@ an empty list of integers: `length(pts)` and `[...pts, t]` compile, and
 the compiled code itself takes the type of its place the same way (CE-1918):
 a field of a constructor of a named tuple type (`Figure(kind, geom, [])` in
 the body of a function, of the field `badOptions: list<string>`), and the
-value of a block local (`let b = []`, an empty list of integers). An empty
-list of points (`let x: list<tuple<real, real>> = []`), one at a union type
-(`list<string> | nothing`) and a `[]` that the program writes as an argument
-of a function still decline ("an empty list"), and so do GLSL and
-`interval-js`.
+value of a block local (`let b = []`, an empty list of integers). Any other `[]`
+of the program, which no place types, is an empty list of integers too (#638):
+`First(Tuple(List(), n))`, and an argument of a function
+(`g(xs: list<integer>) = length(xs)` in `g([]) + t`). An empty list of points
+(`let x: list<tuple<real, real>> = []`, or as the argument of a parameter of
+that type) and one at a union type (`list<string> | nothing`) still decline,
+and so do GLSL and `interval-js`.
 
 ### Functions of the host
 
@@ -3303,6 +3312,14 @@ interpreter gives that error. A field declared `list<real>` holds reals,
 also of an operand of integers. The lane and the rank of a field stay
 settled at compile time; only the first length is read at run time, and
 that read is not a test of a type.
+
+The accumulator of a `Reduce` or a `Fold` can be such a record, of the type
+that a block local written whole has (below), on JavaScript outside the bigint
+mode (#638): with `P: list<integer>` at `P = [1, 2]`,
+`At(Fold((a, b) ↦ (a[1] + b, Append(a[2], b)), (0, P), Range(1, n)), 1)` at
+`n = 4` gives 10, and the whole `Fold` gives `[10, [1, 2, 1, 2, 3, 4]]`. A
+step whose value has another lane (`a[1] / 2` where the seed holds an integer)
+or another field declines.
 
 A block local that holds a record can be written with whole values
 (CE-1919): `let out: U = f; for k in 1..2 { out = U(out.kind, out.n + 1)

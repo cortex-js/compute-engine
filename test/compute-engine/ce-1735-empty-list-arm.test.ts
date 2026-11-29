@@ -75,10 +75,21 @@ describe('CE-1735: an empty list arm takes the element type of the other arms', 
     for (const n of [0, 5]) expect(f.run!({ n, x: 0 })).toBe(n);
   });
 
-  // No element type to take: the arm of booleans, of points or of lists
-  // (the join of two lengths takes flat lists of numbers only), an
-  // argument of `Apply` with no declared type, and every target with no
-  // run-time length (GLSL, the interval mode).
+  // An argument of `Apply` with no declared type: the empty list of
+  // integers that a `List()` of no place is (#638), bound whole, as the
+  // interpreter binds it.
+  test.each([
+    [['Apply', ['Function', ['Length', 'xs'], 'xs'], ['List']], 0],
+    [['Apply', ['Function', ['Add', 'xs', 1], 'xs'], ['List']], []],
+  ])('an Apply parameter with no type: %j', (json, value) => {
+    const f = compile(ce.box(json as never), strict);
+    expect(f.success).toBe(true);
+    expect(f.run!({ n: 0, x: 0 })).toEqual(value);
+  });
+
+  // An arm of booleans, of points or of lists: the empty list of integers
+  // does not join with it (the join of two lengths takes flat lists of
+  // numbers only).
   test.each([
     [
       'an arm of booleans',
@@ -92,16 +103,13 @@ describe('CE-1735: an empty list arm takes the element type of the other arms', 
       'an arm of lists',
       ['If', ['Less', 'n', 1], ['List'], ['List', ['List', 1, 2]]],
     ],
-    [
-      'an Apply parameter with no type',
-      ['Apply', ['Function', ['Length', 'xs'], 'xs'], ['List']],
-    ],
   ])('%s declines', (_, json) => {
     expect(() => compile(ce.box(json as never), strict)).toThrow(
-      /an empty list/
+      /arms of two types/
     );
   });
 
+  // Every target with no run-time length (GLSL, the interval mode).
   test.each(['glsl', 'interval-js'] as const)('%s declines', (to) => {
     expect(() =>
       compile(ce.box(['If', ['Less', 'n', 1], ['List'], ['List', 1, 2]]), {

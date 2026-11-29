@@ -811,8 +811,13 @@ through `text.in`; a list part has a parameter of its length too,
 `_.T[j].length`, and a part of the lane `rows` is read as an input of that lane,
 `chunks()` of `lower-lists.ts`). The binding of the name holds the parts
 (`Binding.parts`), and `At(T, k)` of a constant `k` (from 1, or from the end
-when negative) reads one; any other read of the name (`T`, `Length(T)`,
-`At(T, n)`, an argument of a call, a read in a user function) declines. The
+when negative) reads one. When every part is a flat list of reals or integers,
+`At(T, k)` of a `k` known at run time is a conditional over the parts
+(`listPartAt()` of `lower.ts`), whose arms are lists of two lengths; out of
+range it is a build of no element whose `Length` is NaN (`rowLengths`), the
+absent row of `At(g, k)` of a `rows` input, so the row as the result declines
+as that one does (#638). Any other read of the name (`T`, `Length(T)`,
+`At(T, n)` of other parts, an argument of a call, a read in a user function) declines. The
 entry plan checks the input once, as a list (`plan.lists`), and its `lowered` is
 `point`. GLSL, the interval and the bigint modes, a positional parameter and a
 parameter of a user function of that type decline.
@@ -1007,7 +1012,9 @@ elements), and `Add(Transpose(M), B)` compiles. A value of the lane with no such
 fact (an input of type `list<list<real>>`, the result of a call, a join, a value
 that a loop carries) still declines. An argument at a parameter of a matrix
 type, of a user function or of `Apply`, must have rows of one length
-(`matrixRows()` of `lower-lists.ts`): a value of the lane with the fact is taken
+(`matrixRows()` of `lower-lists.ts`; at a parameter of the lane `rows` of
+another type, `list<list<integer>>`, a list of rank 2 is taken as its rows the
+same way, #638): a value of the lane with the fact is taken
 as it is, and a list of rank 2 of reals or integers (a matrix of stated size, a
 literal, a build of a constant row length) is taken as its rows, a `rows.build`
 of them (`asRows()`) whose `rowCounts` and `rowWidths` are its two lengths; a
@@ -1670,8 +1677,13 @@ the value of a block local at its stated type, or at the type of its value
 length of 0: the result of a function whose length is the constant 0 keeps its
 length value, and the read of a record field of the stated length 0 (the type of
 a field states a constant length) is an empty build of the lane of the field.
-Otherwise (a list of points, a union type, a `List()` that the program writes),
-and on GLSL and in the interval mode, `List()` declines ("an empty list"). The
+A `List()` at a place whose type gives no such lane (a list of points, a union
+type) declines ("an empty list"; `placeEmptyLists()` records it as `null`). A
+`List()` that no place reaches (an operand of a `Tuple` of the program,
+`First(Tuple(List(), n))`, an argument of `Apply` of no declared type; #638)
+takes the integer lane, as arms that are all `List()` do: it has no element to
+read, and a join with a list of another lane widens it or declines. On GLSL and
+in the interval mode, `List()` declines ("an empty list"). The
 invariant: a value that a type names (of a value or of a function's result) is
 live wherever that type is, so `dce` keeps it; when `fold` takes the arm of an
 `if` whose list is the program's result, the length constant of that arm is read
@@ -2424,7 +2436,8 @@ interpreter's value for every length, also 0:
   `IndexOf` the first index kept plus 1, or 0. The interpreter compares exact
   values (`1/3` is not its double, `3·0.1` of a `Range` is `0.3`), so the search
   compiles only where the doubles are its values: a list of integers and an
-  integer, or inputs, float literals and lists of them; another operand
+  integer (statically, or a needle of the integer lane: `Mod(i, n) + 1` of the
+  parameter of a `Map` over a `Range` is typed `real`; #638), or inputs, float literals and lists of them; another operand
   declines. The interpreter stops at the first element that decides, so a list
   or a predicate with an effect declines; the compiled code tests every element
   (a predicate that fails after the deciding element is a known limitation).
@@ -2539,7 +2552,12 @@ built the same way, with the interpreter's value for every length, also 0:
   every step gives an integer (a trial lowering, not emitted, as for `Iterate`).
   The accumulator of `Reduce` can also be a Boolean (a boolean carried value), a
   flat list of reals, integers or Booleans, or a tuple of scalars: the loop
-  carries it as it carries a list local written whole ("Lists"). A list of a
+  carries it as it carries a list local written whole ("Lists"). On
+  JavaScript it can be a record too (`Tuple(0, P)`, a number and a list;
+  `reduceRecord()`, #638), carried at the type of a record local written whole
+  (`looseRecord()`, CE-1919), each list field of a carried length; a step
+  whose value is not of a subtype of that type (a real where the seed holds an
+  integer, another field) declines. A list of a
   stated length, a tuple always, is one carried value of that length, which
   every step must keep; otherwise (a `Map` of a run-time length, or `List()`,
   whose element type is the body's, found by a trial lowering) it is carried as

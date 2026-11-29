@@ -1,3 +1,29 @@
+## [Unreleased]
+
+### Improvements
+
+- **JavaScript compiles five more forms that a combinatorics corpus uses
+  (#638).** Each gave the decline in parentheses and now gives the
+  interpreter's value:
+  - an empty list that nothing types, such as `First(Tuple(List(), n))`
+    ("an empty list"). It is an empty list of integers; a join with a list of
+    strings or points still declines;
+  - `IndexOf(P, Mod(i, Length(P)) + 1)` of `P: list<integer>` inside a `Map`
+    over a `Range` ("IndexOf of a value that the interpreter may hold
+    exactly"). The needle is an integer, although its static type is `real`;
+  - a list of rank 2 such as `[[1, 2], [3, 4]]` as the argument of a
+    parameter of type `list<list<integer>>` ("…, a list of lists of two
+    lengths not stated, that is not a list of lists of run-time length");
+  - `At(T, k)` of `T: tuple<list<integer>, list<integer>>` at a `k` known
+    only at run time ("At of a tuple whose parts have different lanes at an
+    index that is not a constant"). Out of range the row is absent:
+    `Length(At(T, k))` is `NaN` and `IsMissing(At(T, k))` is `True`. The row
+    as the result of the program still declines;
+  - a `Fold` or a `Reduce` from a tuple of a number and a list, such as
+    `Fold((a, b) ↦ (a[1] + b, Append(a[2], b)), (0, P), Range(1, n))`
+    ("Reduce from a value that is not a real number, a Boolean, or a flat list
+    or tuple of them"). A step that changes the lane of a part declines.
+
 ## 0.204.5 _2026-11-28_
 
 ### Improvements

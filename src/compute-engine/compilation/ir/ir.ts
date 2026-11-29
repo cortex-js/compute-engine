@@ -705,6 +705,34 @@ function sameOpaque(
   );
 }
 
+/** The type of a record local that statements write with whole values
+ *  (CE-1919): `t`, the type of its first value, with a carried first axis
+ *  for each list field that can carry one (no tuple mark at that axis,
+ *  `widens()` of `ir.ts`), at every depth. A value written is of a subtype
+ *  of it (`isSubType()`), whose list fields can have other lengths. The
+ *  constant of a string field (the `kind` of a figure, which each write
+ *  copies) stays, unless `strings` is set: a write of another value then
+ *  lowers the program again with it set (`WidenList`). */
+export function looseRecord(t: FieldType, strings: boolean): FieldType {
+  // A statement can write a value of another type there; a value of
+  // another static type too (`IRType.proven`, CE-1924).
+  if (t.opaque !== undefined) return mixedField(t);
+  const { constant: _, proven: _q, ...rest } = t;
+  if (t.fields === undefined)
+    return strings || t.constant === undefined
+      ? rest
+      : { ...rest, constant: t.constant };
+  return {
+    ...rest,
+    fields: t.fields.map((f, k) => {
+      const g = looseRecord(f, strings);
+      return f.shape.length > 0 && t.marks?.[k] !== 0 && g.opaque !== 'mixed'
+        ? { ...g, shape: ['carried', ...f.shape.slice(1)] }
+        : g;
+    }),
+  };
+}
+
 /** The record type `a` (of the fields of `b`, `sameFields(a, b, 'join')`)
  *  without the constant of each string field that `b` does not have, and
  *  with a carried first axis of each list field whose length differs in

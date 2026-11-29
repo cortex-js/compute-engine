@@ -22,13 +22,16 @@ import {
   elementIndex,
   elementType,
   isSubLane,
+  isSubType,
   lengthValues,
+  looseRecord,
   mapLengths,
   outsOf,
   recursiveFunctions,
   regionsOf,
   scalarType,
   type Instr,
+  type IRType,
   type Lane,
   type Length,
   type Region,
@@ -46,6 +49,7 @@ import { isTupleOrTupleUnionShapedType } from '../../collection-utils.js';
 import {
   decline,
   Decline,
+  LANE_MISMATCH,
   WidenList,
   type Fn,
   type Lowering,
@@ -2054,9 +2058,18 @@ export function listLowering(cx: Lowering) {
           b.constant(false, 'boolean')
         );
     }
+    // A needle of the integer lane is an integer in the code as in the
+    // interpreter, whatever its static type (`Mod(i, n) + 1` of the
+    // parameter `i` of a `Map` over a `Range` is typed `real`; #638): in a
+    // list of integers, it is lowered first to read its lane.
     const integers =
       l.type.matches('list<integer>') && needle.type.matches('integer');
-    if (!integers && !(doubles(l) && doubles(needle)))
+    const lane =
+      !integers &&
+      !(doubles(l) && doubles(needle)) &&
+      l.type.matches('list<integer>') &&
+      needle.type.matches('number');
+    if (!integers && !lane && !(doubles(l) && doubles(needle)))
       decline(
         e,
         `${e.operator} of a value that the interpreter may hold exactly`
@@ -2064,6 +2077,11 @@ export function listLowering(cx: Lowering) {
     const effects = b.changes();
     const s = source(l);
     const v = cx.scalar(needle);
+    if (lane && (type(v).lane !== 'integer' || type(v).shape.length !== 0))
+      decline(
+        e,
+        `${e.operator} of a value that the interpreter may hold exactly`
+      );
     const real = (x: V) =>
       isSubLane(type(x).lane, 'real') && type(x).shape.length === 0;
     if (!real(v)) decline(e, `${e.operator} of other than real numbers`);
@@ -3047,6 +3065,13 @@ export function listLowering(cx: Lowering) {
       decline(e, 'Reduce of a list or an initial value with an effect');
     if (init !== undefined && type(init).lane === 'rows')
       return reduceRows(e, names, body, s, init, effects);
+    if (
+      init !== undefined &&
+      type(init).lane === 'record' &&
+      type(init).shape.length === 0 &&
+      !cx.bigint
+    )
+      return reduceRecord(e, names, body, s, init, effects, seedless);
     // From `List()` to a list of lists (CE-1736): the accumulator is of the
     // lane `rows` from no row, its lane of elements the body's. A body that
     // declines there takes the path of a flat list, in an attempt
@@ -3292,6 +3317,51 @@ export function listLowering(cx: Lowering) {
       k: 'loop',
       outs: [out],
       lo: integer(0),
+      hi: cx.apply(e, 'Subtract', [s.length, integer(1)]),
+      init: [init],
+      body: region,
+    });
+    if (b.changes() > effects)
+      decline(e, 'Reduce by a function with an effect');
+    return out;
+  };
+
+  /** `Reduce(L, f, init)` whose accumulator is a record, the value of a
+   *  tuple literal of elements of several shapes (`Fold((a, b) ↦ (a[1] +
+   *  b, Append(a[2], b)), (0, P), L)`, #638): a loop that carries it, of
+   *  the type that a record local written whole has (`looseRecord()`,
+   *  CE-1919): each list field of a carried length. A step whose value is
+   *  not of a subtype of it (another lane, another field, another string)
+   *  declines. */
+  const reduceRecord = (
+    e: Fn,
+    names: string[],
+    body: Expression,
+    s: Source,
+    init: V,
+    effects: number,
+    seedless: boolean
+  ): V => {
+    const carried = looseRecord(type(init), false) as IRType;
+    const k = b.newValue(scalarType('integer'));
+    const acc = b.newValue(carried);
+    const region = b.region([k, acc], () => {
+      const y = applied(names, [acc, s.at(k)], body, 0, true);
+      if (!isSubType(type(y), carried, cx.constant))
+        decline(
+          e,
+          `${e.operator} from a record by a function whose value is not a record of its type`,
+          LANE_MISMATCH
+        );
+      return [y];
+    });
+    const out = b.newValue(carried);
+    b.emit({
+      k: 'loop',
+      outs: [out],
+      // Without a seed, `init` is the first element: the steps start at
+      // the second.
+      lo: integer(seedless ? 1 : 0),
       hi: cx.apply(e, 'Subtract', [s.length, integer(1)]),
       init: [init],
       body: region,

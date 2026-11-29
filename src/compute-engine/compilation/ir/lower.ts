@@ -98,8 +98,8 @@ import {
   withShape,
   isSubLane,
   isSubType,
+  looseRecord,
   joinType,
-  mixedField,
   widensTo,
   lengthValues,
   mapLengths,
@@ -542,34 +542,6 @@ export const isHostVarOp = (op: string) => /^host\d+\./.test(op);
  *  (`Program.hosts`): an effectful operation, spelled as a call of
  *  `_SYS.hosts[k]`. */
 export const hostCallOp = (k: number) => `call.host${k}`;
-
-/** The type of a record local that statements write with whole values
- *  (CE-1919): `t`, the type of its first value, with a carried first axis
- *  for each list field that can carry one (no tuple mark at that axis,
- *  `widens()` of `ir.ts`), at every depth. A value written is of a subtype
- *  of it (`isSubType()`), whose list fields can have other lengths. The
- *  constant of a string field (the `kind` of a figure, which each write
- *  copies) stays, unless `strings` is set: a write of another value then
- *  lowers the program again with it set (`WidenList`). */
-function looseRecord(t: FieldType, strings: boolean): FieldType {
-  // A statement can write a value of another type there; a value of
-  // another static type too (`IRType.proven`, CE-1924).
-  if (t.opaque !== undefined) return mixedField(t);
-  const { constant: _, proven: _q, ...rest } = t;
-  if (t.fields === undefined)
-    return strings || t.constant === undefined
-      ? rest
-      : { ...rest, constant: t.constant };
-  return {
-    ...rest,
-    fields: t.fields.map((f, k) => {
-      const g = looseRecord(f, strings);
-      return f.shape.length > 0 && t.marks?.[k] !== 0 && g.opaque !== 'mixed'
-        ? { ...g, shape: ['carried', ...f.shape.slice(1)] }
-        : g;
-    }),
-  };
-}
 
 /** The comparisons that a length stated by an IR type can decide
  *  (`operation()` of `lowering()`), and their verdicts. */
@@ -2488,11 +2460,73 @@ function lowerOnce(
       owned!.binding.role === 'input'
         ? 'a tuple whose parts have different lanes'
         : 'a tuple of tuples';
+    if (k === undefined && owned!.binding.role === 'input') {
+      const v = listPartAt(e, parts);
+      if (v !== undefined) return v;
+    }
     if (k === undefined || !Number.isInteger(k))
       decline(e, `At of ${what} at an index that is not a constant`);
     const j = elementIndex(parts.length, k);
     if (j === undefined) decline(e, `At of ${what} at an index out of range`);
     return parts[j];
+  };
+
+  /** `At(T, i)` (`e`) of a tuple input `T` read part by part whose parts
+   *  `parts` are all flat lists of reals or integers
+   *  (`tuple<list<integer>, list<integer>>`), at an index `i` known at run
+   *  time, from 1 or from the end when negative: a conditional over the
+   *  parts, whose arms are lists of two lengths (`branch()`). Out of range
+   *  the row is absent, as the interpreter's `Missing`: a list of no
+   *  element whose `Length` is NaN (`rowLengths`), as `At(g, i)` of a
+   *  `list<list<integer>>` input. `undefined` for other parts. */
+  const listPartAt = (e: Expression, parts: readonly V[]): V | undefined => {
+    if (
+      !isFunction(e, 'At') ||
+      e.nops !== 2 ||
+      !options.runtimeLengths ||
+      interval ||
+      !parts.every((p) => {
+        const t = type(p);
+        return (
+          t.shape.length === 1 &&
+          !tuples.has(p) &&
+          (t.lane === 'integer' || t.lane === 'real')
+        );
+      })
+    )
+      return undefined;
+    const i = scalar(e.ops[1]);
+    if (!isSubLane(type(i).lane, 'real'))
+      decline(e.ops[1], 'an index that is not a number');
+    const n = parts.length;
+    const lane = parts.some((p) => type(p).lane === 'real')
+      ? 'real'
+      : 'integer';
+    const index = (j: number) => b.constant(j, 'integer');
+    // The absent row: a build of no element, whose count is a value of its
+    // own, so that `rowLengths` names this row only.
+    const absent = (): V => {
+      const count = b.newValue(scalarType('integer'));
+      b.emit({ k: 'const', out: count, value: { lane: 'integer', value: 0 } });
+      const k = b.newValue(scalarType('integer'));
+      const row = region('build', [count], [k], () => [b.constant(0, lane)], e)[0];
+      rowLengths.set(count, b.constant(NaN, 'integer'));
+      return row;
+    };
+    const pick = (j: number): V =>
+      j === n
+        ? absent()
+        : branch(
+            e,
+            apply(e, 'Or', [
+              apply(e, 'Equal', [i, index(j + 1)]),
+              apply(e, 'Equal', [i, index(j - n)]),
+            ]),
+            () => parts[j],
+            () => pick(j + 1),
+            true
+          )!;
+    return pick(0);
   };
 
   const scalar = (e: Expression): V => {
@@ -2822,7 +2856,18 @@ function lowerOnce(
         // lists of run-time length is of the lane `rows` (CE-1736).
         // The interpreter holds it as `List()`, so it is listed when the
         // literal is held as written (`literalListed()`; CE-1906).
-        const empty = e.nops === 0 ? emptyLanes.get(e) : undefined;
+        // A `List()` that no place gives a lane (`placeEmptyLists()`, an
+        // arm, a parameter) takes the integer lane, as a conditional whose
+        // arms are all `List()` does: it has no element that an operator
+        // can read, and a join with a list of another lane widens it or
+        // declines (`First(Tuple(List(), n))`, #638).
+        const empty =
+          e.nops !== 0
+            ? undefined
+            : (emptyLanes.get(e) ??
+              (!interval && options.runtimeLengths && !emptyLanes.has(e)
+                ? 'integer'
+                : undefined));
         if (empty != null) return literalListed(e, [], emptyList(e, empty));
         const elements = e.ops.map((op) => value(op)!);
         // (JavaScript only, outside the interval and the bigint modes:
@@ -4079,9 +4124,10 @@ function lowerOnce(
           // of lists of integers, one of lists of integers only.
           if (d?.lane === 'rows') {
             let raw = wholeRows(a);
-            // A parameter of a matrix type binds a list of rank 2 as its
-            // rows (`matrixRows()`), whose rows have its stated length.
-            if (isFreeMatrix(d.t) && type(raw).lane !== 'rows')
+            // A list of rank 2 binds as its rows (`matrixRows()`), whose
+            // rows have its stated length: at a parameter of a matrix
+            // type, and at one of type `list<list<integer>>` (#638).
+            if (type(raw).lane !== 'rows')
               raw = lists.matrixRows(e, raw) ?? raw;
             if (type(raw).lane !== 'rows')
               decline(
@@ -8921,20 +8967,29 @@ function lowerOnce(
     out: Map<Expression, Lane | null>
   ): boolean => {
     if (interval || !options.runtimeLengths || !isFunction(v)) return false;
+    // A `List()` whose place gives no lane (a list of points, a union type)
+    // is `null`: it declines, where a `List()` that no place reached takes
+    // the integer lane (`value()`, #638).
     if (isEmptyList(v)) {
-      if (typeof t !== 'object' || t.kind !== 'list') return false;
-      if (t.dimensions !== undefined) return false;
-      const open = t.elements === 'unknown' || t.elements === 'never';
-      const ir = inputType(t, cx.wide, true);
+      const open =
+        typeof t === 'object' &&
+        t.kind === 'list' &&
+        (t.elements === 'unknown' || t.elements === 'never');
+      const ir =
+        typeof t === 'object' && t.kind === 'list' && t.dimensions === undefined
+          ? inputType(t, cx.wide, true)
+          : undefined;
       const lane = open ? 'integer' : ir?.shape.length === 1 ? ir.lane : null;
-      if (
+      out.set(
+        v,
         lane === 'integer' ||
-        lane === 'real' ||
-        lane === 'boolean' ||
-        lane === 'string'
-      )
-        out.set(v, lane);
-      return out.has(v);
+          lane === 'real' ||
+          lane === 'boolean' ||
+          lane === 'string'
+          ? lane
+          : null
+      );
+      return true;
     }
     const fields =
       recordConstructor(v)?.types ??
