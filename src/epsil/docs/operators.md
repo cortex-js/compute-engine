@@ -945,9 +945,11 @@ a
 ```
 
 Write `1 => do { a = 2 }` to assign, or `1 => a == 2` if the comparison was
-meant. A body whose value is read (`let r = match k { 1 => a = 2 }`, a lambda
-passed to `map`), and an equation of a free name, of a constant, of a parameter
-or of a pattern variable stay silent. See
+meant. An element or a field of a variable gets the same warning: write
+`1 => do { a[1] = 2 }` to store an element. A body whose value is read
+(`let r = match k { 1 => a = 2 }`, a lambda passed to `map`), and an equation
+of a free name, of a constant, of a parameter or of a pattern variable, or of
+an element or a field of one, stay silent. See
 [`equation-not-assignment`](/epsil/errors/#equation-not-assignment).
 
 **An assignment in a condition is a warning.** `:=` is unconditional, so it

@@ -6,10 +6,11 @@ import { formatDiagnostics } from '../../src/cli/format';
 //
 // The `equation-not-assignment` warning (`equationBodyDiagnostics()` in
 // `src/epsil/static-diagnostics.ts`): in expression position `=` is an
-// equation, so a body that is only `name = value`, with `name` a declared
-// variable and the value of the body unread, compares and discards. The program
-// keeps its meaning and gets a warning. A body whose value is read, a `==`, a
-// free name, a constant, a parameter and a pattern variable get none.
+// equation, so a body that is only `place = value`, with `place` a declared
+// variable or an element or a field of one, and the value of the body unread,
+// compares and discards. The program keeps its meaning and gets a warning. A
+// body whose value is read, a `==`, and a place rooted in a free name, a
+// constant, a parameter or a pattern variable get none.
 //
 
 const CODE = 'equation-not-assignment';
@@ -159,6 +160,36 @@ describe('a body that is only `name = value`, with its value unread', () => {
     ).toEqual([CODE]);
   });
 
+  test('an element of a variable, and the list keeps its value', () => {
+    const source = 'let a = [1, 2]; match 1 { 1 => a[1] = 2 }; a';
+    expect(codes(source)).toEqual([CODE]);
+    expect(run(source).diagnostics[0].message).toEqual([CODE, 'a[1] = 2']);
+    expect(run(source).value).toEqual(['List', 1, 2]);
+    expect(codes('let a = [[1]]; match 1 { 1 => a[1][1] = 2 }; a')).toEqual([
+      CODE,
+    ]);
+    expect(
+      codes('let a = [1]; let i = 1; match 1 { 1 => a[i] = 2 }; a')
+    ).toEqual([CODE]);
+    expect(codes('let a = [1]; let f = x => a[1] = 2; f(1); a')).toEqual([
+      CODE,
+    ]);
+  });
+
+  test('a field of a variable, and an element of a field', () => {
+    const header = 'type P = object{x: integer, pixels: array<integer>}\n';
+    const source = `${header}let p = P(x: 1, pixels: arrayFrom([1, 2], "integer"))
+match 1 { 1 => p.x = 2 }
+p.x`;
+    expect(codes(source)).toEqual([CODE]);
+    expect(run(source).value).toBe(1);
+    expect(
+      codes(`${header}let p = P(x: 1, pixels: arrayFrom([1, 2], "integer"))
+match 1 { 1 => p.pixels[1] = 9 }
+listFrom(p.pixels)`)
+    ).toEqual([CODE]);
+  });
+
   test('a call before the definition of the function', () => {
     expect(
       codes(`let a = 0
@@ -201,13 +232,28 @@ describe('a body with no warning', () => {
     'let f = x => b = 2; f(1); 3',
     // A use before the `let` binds outward: the name is free there.
     'match 1 { 1 => a = 2 }; let a = 0; a',
-    // A constant cannot be assigned.
+    // A constant cannot be assigned. An element or a field of a constant gets
+    // no warning either: the check cannot tell a cell of an array, which a
+    // statement can store, from an element of a list, which it cannot.
     'const a = 0; match 1 { 1 => a = 2 }; a',
+    'const a = [1, 2]; match 1 { 1 => a[1] = 2 }; a',
+    `type P = object{pixels: array<integer>}
+const p = P(pixels: arrayFrom([1, 2], "integer"))
+match 1 { 1 => p.pixels[1] = 9 }
+listFrom(p.pixels)`,
     // A parameter or a pattern variable of the body itself.
     'let f = x => x = 2; f(1); 3',
     'match 1 { x => x = 2 }; 3',
-    // A left side that is not a name.
+    // An element of a free name, of a parameter or of a pattern variable.
+    'match 1 { 1 => b[1] = 2 }; 3',
+    'function f(a) { match 1 { 1 => a[1] = 2 } }; f([1]); 3',
+    'match [1] { x => x[1] = 2 }; 3',
+    // The comparison of an element, and an element body whose value is read.
+    'let a = [1]; match 1 { 1 => a[1] == 2 }; a',
+    'let a = [1]; let r = match 1 { 1 => a[1] = 2 }; r',
+    // A left side that is not a name, an element or a field.
     'let a = 0; match 1 { 1 => a + 1 = 2 }; a',
+    'let f = () => [1]; match 1 { 1 => f()[1] = 2 }; 3',
     // Not the whole body.
     'let a = 0; match 1 { 1 => (a = 2) && true }; a',
     'let a = 0; match 1 { 1 => [a = 2] }; a',

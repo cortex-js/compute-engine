@@ -273,6 +273,16 @@
 
 ### Bug Fixes
 
+- **An Epsil body that is only an equation of an element or a field of a
+  variable gets the warning `equation-not-assignment`** (CE-1864). In
+  `let a = [1, 2]; match 1 { 1 => a[1] = 2 }; a`, the case body compares `a[1]`
+  with `2` and `a` stays `[1, 2]`, with no diagnostic. The program now gets the
+  warning, as `a = 2` in the same place did. The same holds for a field
+  (`p.x = 2`), a nested place (`p.pixels[i] = 9`) and the other bodies of the
+  warning: a branch of a conditional expression and a function. Write
+  `do { a[1] = 2 }` to store the element. The value of the program does not
+  change.
+
 - **In a function body, the Epsil editor completion and signature help see a
   variable declared further down.** With `let h = () => mea` above
   `let mean = (x) => x + 4`, the completion of `mea` offered `mean` as the

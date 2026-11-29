@@ -1637,11 +1637,27 @@ function equationOfBody(body: MathJsonExpression): MathJsonExpression | null {
 }
 
 /**
+ * The name at the root of a place that a statement can write: the name itself,
+ * or the name under the indexes and fields of `a[1]`, `p.pixels[i]` or
+ * `m[j][i]`. `null` for any other expression, such as `f()[1]`.
+ */
+function placeRoot(target: MathJsonExpression): MathJsonExpression | null {
+  let node = target;
+  while (operator(node) === 'At' || operator(node) === 'Field') {
+    const inner = operand(node, 1);
+    if (inner === null || inner === undefined) return null;
+    node = inner;
+  }
+  return symbol(node) === null ? null : node;
+}
+
+/**
  * A `match` case, a branch of a conditional expression or a function whose
- * whole body is `name = value`, where `name` is a variable that the program
- * declares and nothing reads the value of the body. In expression position `=`
- * is an equation, so the program compares and discards the result, and the
- * variable keeps its value: this is almost always a forgotten `do { … }`
+ * whole body is `place = value`, where `place` is a variable that the program
+ * declares, or an element or a field of one (`a[1]`, `p.pixels[i]`), and
+ * nothing reads the value of the body. In expression position `=` is an
+ * equation, so the program compares and discards the result, and the variable
+ * keeps its value: this is almost always a forgotten `do { … }`
  * (`match 1 { 1 => a = 2 }`). It is a warning, because the program is valid. It
  * has no fixit: a fixit of a warning must be safe to apply, and the two repairs
  * (`do { a = 2 }` and `a == 2`) each give the program a new meaning.
@@ -1652,10 +1668,15 @@ function equationOfBody(body: MathJsonExpression): MathJsonExpression | null {
  *   lambda passed to `map` or to `solve`);
  * - an equation written with `==`, which is how a program says that it means
  *   the comparison;
- * - an equation of a name that this program does not declare as a variable: a
- *   free name is an unknown of the equation, a parameter or a pattern variable
- *   of the body itself is what a predicate compares (`x => x = 2`), and a
- *   constant cannot be assigned, so a comparison is all that the body can mean.
+ * - an equation of a name that this program does not declare as a variable, or
+ *   of an element or a field of such a name: a free name is an unknown of the
+ *   equation, a parameter or a pattern variable of the body itself is what a
+ *   predicate compares (`x => x = 2`), and a constant cannot be assigned, so a
+ *   comparison is all that the body can mean. An element or a field of a
+ *   constant is not reported either. A statement can store a cell of an array
+ *   or a field of an object that a constant holds, but not an element of a
+ *   list, and this check has no type to tell them apart, so it stays silent
+ *   rather than advise a store that is an error.
  *
  * The value of a function body goes where the calls of the function send it.
  * The body is reported only when the function is bound to a name that has at
@@ -1785,10 +1806,13 @@ function equationBodyDiagnostics(
     const targetRange = sourceRangeOf(target);
     const bodyRange = sourceRangeOf(body);
     const equationRange = sourceRangeOf(equation);
-    const name = symbol(target);
+    const root = placeRoot(target);
+    const name = root === null ? null : symbol(root);
+    const rootRange = root === null ? undefined : sourceRangeOf(root);
     if (
       name === null ||
       targetRange === undefined ||
+      rootRange === undefined ||
       bodyRange === undefined ||
       equationRange === undefined
     )
@@ -1796,7 +1820,7 @@ function equationBodyDiagnostics(
     // The parser gives `=` and `==` the same node, so only the source tells
     // them apart.
     if (!/^\s*=(?!=)/.test(source.slice(targetRange[1]))) continue;
-    const variable = occurrenceAt(bindings, targetRange[0])?.group;
+    const variable = occurrenceAt(bindings, rootRange[0])?.group;
     if (variable?.kind !== 'variable' || variable.name !== name) continue;
     if (
       variable.occurrences.some(
