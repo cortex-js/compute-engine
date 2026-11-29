@@ -321,6 +321,7 @@ import {
   evaluateProtocolMember,
   evaluateProtocolPropertyOperator,
   isProtocolDispatcher,
+  pipedMemberCall,
   ProtocolDeclarationError,
   protocolMemberResultType,
   protocolNamedPropertyRefusal,
@@ -1071,14 +1072,30 @@ function pipeStageWithImplicitTopic(
   const def = ce.lookupDefinition(name);
   const opDef =
     def !== undefined && 'operator' in def ? def.operator : undefined;
-  const arms = signatureArms(opDef?.signature.type);
+  // A protocol member called by its bare name: the piped value is the
+  // receiver of the member, or takes the parameter that the library function
+  // of that name gives it (`pipedMemberCall`). The function installed under
+  // the name declares every parameter as `any`, which does not tell.
+  const member =
+    module === undefined
+      ? pipedMemberCall(
+          ce,
+          name,
+          topic.type.type,
+          topic._literalType !== undefined
+        )
+      : undefined;
+  const arms = member?.signatures ?? signatureArms(opDef?.signature.type);
   if (arms === undefined) return undefined;
   if (!implicitTopicArityFits(arms, written.length)) return undefined;
-  const at = implicitTopicSlot(
-    arms,
-    topic.type,
-    written.map((op) => op.type)
-  );
+  const at =
+    member?.receiver === true
+      ? 0
+      : implicitTopicSlot(
+          arms,
+          topic.type,
+          written.map((op) => op.type)
+        );
 
   const args = [...written];
   args.splice(at, 0, ce.symbol('_', { canonical: false }));
@@ -2626,18 +2643,34 @@ function pipeImplicitTopicCallType(
   if (qualified === null) return undefined;
   const call = qualified ?? st;
   const written = qualified?.written ?? st.children;
-  const arms = signatureArms(
-    call.callee?.type ??
-      context.engine.lookupDefinition(call.head)?.operator?.signature.type
-  );
+  const topicType = heldOperandType(context, topic);
+  // A protocol member called by its bare name, as in
+  // `pipeStageWithImplicitTopic`.
+  const member =
+    qualified === undefined && call.callee === undefined
+      ? pipedMemberCall(
+          context.engine,
+          call.head,
+          topicType,
+          topic.structureOf?.()?.kind === 'number'
+        )
+      : undefined;
+  const arms =
+    member?.signatures ??
+    signatureArms(
+      call.callee?.type ??
+        context.engine.lookupDefinition(call.head)?.operator?.signature.type
+    );
   if (arms === undefined) return undefined;
   if (!implicitTopicArityFits(arms, written.length)) return undefined;
-  const topicType = heldOperandType(context, topic);
-  const at = implicitTopicSlot(
-    arms,
-    context.engine.type(topicType),
-    written.map((c) => context.engine.type(c.type))
-  );
+  const at =
+    member?.receiver === true
+      ? 0
+      : implicitTopicSlot(
+          arms,
+          context.engine.type(topicType),
+          written.map((c) => context.engine.type(c.type))
+        );
   const operands = [...written];
   operands.splice(at, 0, describeType(topicType));
   return deriveApplicationOf(call, operands, context);

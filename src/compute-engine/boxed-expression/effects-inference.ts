@@ -4862,6 +4862,18 @@ function blockLocalLiteral(name: string, scope: Scope): Expression | undefined {
   return literal;
 }
 
+/**
+ * Whether the text of the block whose scope is `scope` writes its local
+ * `name` once: its declaration is the only node of the block, at any depth,
+ * that writes the name (`writesOf()`). The value that a run of the block
+ * gives such a local does not change after the declaration. `false` when
+ * `scope` is not the scope of a block, or when two texts share it.
+ */
+export function blockLocalWrittenOnce(name: string, scope: Scope): boolean {
+  const statements = blockStatementsOf(scope);
+  return statements !== undefined && writesOf(statements, name) === 1;
+}
+
 /** The number of nodes of `statements`, at any depth, that write `name`:
  * an `Assign`, `AddTo`, `Declare` or `DefineFunction` whose target is
  * `name`, or whose target mentions it (a store through it). */

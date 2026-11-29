@@ -1833,13 +1833,14 @@ export function hasSymbolOrOperator(
       // Scalar machine cells hold numbers, which match no name. A cell of the
       // tuple of four bytes reads as `Pixel(r, g, b, a)` or `Tuple(…)`: a
       // non-empty array of them holds that head, matched once with no cell
-      // read; its elements are numbers.
+      // read; its elements are numbers. A `color` cell reads as `Rgb(…)`.
       if (visited.has(e)) continue;
       visited.add(e);
       recordObjectRead(e, e._version);
       if (e._storage === 'expression')
         for (let i = 0; i < e.count; i++) pending.push(e._peek(i));
       else if (e._tuple && e.count > 0 && matches(e._tupleTag!)) return true;
+      else if (e._color && e.count > 0 && matches('Rgb')) return true;
     } else if (isSymbol(e)) {
       if (matches(e.symbol)) return true;
     }

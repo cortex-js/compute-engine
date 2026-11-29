@@ -4,9 +4,21 @@
 // profile `ir` is built here (`interpreterFallback()`) with the runner
 // `interpreterRun()`.
 
-import type { BoxedDefinition, Expression, Scope } from '../global-types.js';
+import type {
+  BoxedDefinition,
+  BoxedValueDefinition,
+  Expression,
+  Scope,
+} from '../global-types.js';
+import {
+  activationRecordOf,
+  functionValueTemplateOf,
+} from '../boxed-expression/ambient-chain.js';
 import { isOperatorDef, isValueDef } from '../boxed-expression/utils.js';
-import { rewriteWithBinders } from '../boxed-expression/binders.js';
+import {
+  readsActivationHalf,
+  rewriteWithBinders,
+} from '../boxed-expression/binders.js';
 import { withBindingValuesFn } from '../engine-declarations.js';
 import {
   isSealedImportValue,
@@ -259,7 +271,9 @@ export function fallbackInputsRead(
  * cannot tell a decline from a compile by the SHAPE of the values. A
  * scalar collapses to its real part, a finite indexed collection
  * materializes to a nested JS array, and a `Function` literal uses the
- * positional `lambda` calling convention.
+ * positional `lambda` calling convention. When `explicitInputs` names an
+ * input, the argument after those of the parameters of the literal is the
+ * inputs object, as for the compiled code: `run(a, b, { k: 2 })`.
  *
  * `absence` is the spelling of an absent value on the target:
  * `objectNull` when the target has an object null (the target declares no
@@ -649,32 +663,21 @@ function interpreterRun(
       : type;
   };
 
-  // A function literal (lambda) uses the positional `lambda` calling
-  // convention — `run(a, b, ...)`. The fallback must mirror that by applying
-  // the function to its positional arguments via the interpreter; otherwise
-  // positional arguments are silently dropped.
-  if (isFunction(expr, 'Function')) {
-    // A positional argument is boxed under its parameter's declared type
-    // (`(p: tuple<number, number>) -> …` receives `[0, 0]` as a POINT), as
-    // the vars-object convention below does through `declaredTypeOf`.
-    const paramTypes = functionLiteralParameters(expr).map((p) => p.type);
-    // The absent result is spelled by the static type of the application,
-    // which is the function's result type for these arguments.
-    const lambdaRun = ((...args: unknown[]) => {
-      const applied = ce.function('Apply', [
-        expr,
-        ...args.map((a, i) => boxArg(a, paramTypes[i])),
-      ]);
-      const value = applied.evaluate();
-      observe?.(value);
-      return interpretedRunValue(value, applied.type.type);
-    }) as unknown as CompiledRunner;
-    return { calling: 'lambda', run: lambdaRun };
-  }
-
-  // Otherwise the expression uses the `expression` calling convention:
-  // `run({ x, y, ... })` with a variables object.
-  const fallbackRun = ((vars: Record<string, unknown>) => {
+  // The result of `evaluate`, called with `expr` while the inputs of the
+  // object `vars` have their values. `captured` holds the inputs that are
+  // locals of the block that made the function value `expr`, each with its
+  // definition, and the activation that the function value keeps: the value
+  // of such an input is written in that activation for the time of the
+  // run, so that every function of the block reads it, and the held value
+  // is written back after it.
+  const withInputs = <R>(
+    vars: unknown,
+    evaluate: (e: Expression) => R,
+    captured?: {
+      activation: Scope;
+      locals: ReadonlyMap<string, BoxedValueDefinition>;
+    }
+  ): R => {
     // The arguments are the values of the inputs while the expression is
     // evaluated, given to the definitions that the expression reads
     // (`withBindingValuesFn()`): a `{re, im}` object is a complex number,
@@ -694,6 +697,7 @@ function interpreterRun(
     // input gives the value: `namesRead()` follows a held name (CE-1666).
     const sealed = new Set<string>();
     const substituted: Record<string, Expression> = Object.create(null);
+    const writes: [BoxedValueDefinition, Expression][] = [];
     if (vars && typeof vars === 'object')
       for (const [k, v] of Object.entries(vars)) {
         const preferred = freeOccurrences.get(k);
@@ -717,7 +721,13 @@ function interpreterRun(
                         ? ce.True
                         : ce.False
                       : ce.number(v as number);
+        const local = captured?.locals.get(k);
+        if (local !== undefined && value !== undefined)
+          writes.push([local, value]);
         for (const sym of occurrences) {
+          // The other occurrences of the name (in a function that `expr`
+          // calls) read a definition of the engine.
+          if (local !== undefined && sym.valueDefinition === local) continue;
           const record = bindingOf(sym, value !== undefined, sealed);
           if (record === undefined) continue;
           // A decline still permits the ordinary caller binding. A called
@@ -746,23 +756,125 @@ function interpreterRun(
         if (records.size > 0) values[k] = value;
         if (sealed.has(k) && value !== undefined) substituted[k] = value;
       }
-    return ce._inScope(buildScope, () =>
-      withBindingValuesFn(ce, bindings, values, () =>
-        // A write on a sealed row that the caller admitted for the inputs
-        // (CE-1707) is admitted for their write and restore only, not in
-        // the evaluation.
-        withoutAdmittedValueWrites(() => {
-          // Each such run rebuilds `expr` with `subs()`: the cost of not
-          // declaring in a sealed namespace.
-          const value = (
-            sealed.size === 0 ? expr : expr.subs(substituted)
-          ).evaluate();
-          observe?.(value);
-          return interpretedRunValue(value, expr.type.type);
-        })
-      )
-    );
-  }) as unknown as CompiledRunner;
+    const run = (): R =>
+      ce._inScope(buildScope, () =>
+        withBindingValuesFn(ce, bindings, values, () =>
+          // A write on a sealed row that the caller admitted for the inputs
+          // (CE-1707) is admitted for their write and restore only, not in
+          // the evaluation.
+          withoutAdmittedValueWrites(() =>
+            // Each such run rebuilds `expr` with `subs()`: the cost of not
+            // declaring in a sealed namespace.
+            evaluate(sealed.size === 0 ? expr : expr.subs(substituted))
+          )
+        )
+      );
+    if (writes.length === 0) return run();
+    // A definition of a local writes and reads the activation on the chain
+    // of the current scope. A constant local is written once in each
+    // activation: its entry is emptied before each write here.
+    const activation = captured!.activation;
+    const write = (
+      def: BoxedValueDefinition,
+      value: Expression | undefined
+    ): void => {
+      if (def.isConstant)
+        activationRecordOf(def, activation)?.set(def, undefined);
+      def.value = value;
+    };
+    return ce._inScope(activation, () => {
+      const held = writes.map(([def]) => def.value);
+      try {
+        for (const [def, value] of writes) write(def, value);
+        return run();
+      } finally {
+        writes.forEach(([def], i) => write(def, held[i]));
+      }
+    });
+  };
+
+  // A function literal (lambda) uses the positional `lambda` calling
+  // convention — `run(a, b, ...)`. The fallback must mirror that by applying
+  // the function to its positional arguments via the interpreter; otherwise
+  // positional arguments are silently dropped.
+  if (isFunction(expr, 'Function')) {
+    // A positional argument is boxed under its parameter's declared type
+    // (`(p: tuple<number, number>) -> …` receives `[0, 0]` as a POINT), as
+    // the vars-object convention below does through `declaredTypeOf`.
+    const paramTypes = functionLiteralParameters(expr).map((p) => p.type);
+    // The absent result is spelled by the static type of the application,
+    // which is the function's result type for these arguments.
+    const apply = (f: Expression, args: unknown[]) => {
+      const applied = ce.function('Apply', [
+        f,
+        ...args.map((a, i) => boxArg(a, paramTypes[i])),
+      ]);
+      const value = applied.evaluate();
+      observe?.(value);
+      return interpretedRunValue(value, applied.type.type);
+    };
+    // With names of the options `inputs`, `symbolic` or `vars`, the
+    // argument after those of the parameters is the inputs object, as for
+    // the compiled code: `run(a, b, { k: 2 })`. A rest parameter takes any
+    // number of arguments: the inputs object is then the last argument,
+    // when it is an object that is not a value (a list, a complex number,
+    // a color).
+    const arity = paramTypes.length;
+    const named = (explicitInputs?.size ?? 0) > 0;
+    const rest = isFunction(expr.ops[expr.nops - 1], 'Spread');
+    const inputsAt = (args: unknown[]): number => {
+      if (!named) return -1;
+      if (!rest) return args.length > arity ? arity : -1;
+      const last = args[args.length - 1];
+      return args.length >= arity &&
+        typeof last === 'object' &&
+        last !== null &&
+        !Array.isArray(last) &&
+        !isComplexArg(last) &&
+        !isColorArg(last)
+        ? args.length - 1
+        : -1;
+    };
+    // An input that the literal reads in the activation that it keeps
+    // (`captureNestedLocals()`): a local of the block that made the
+    // function value. Its definition holds no value outside a run of that
+    // block.
+    const body = expr.ops[0].localScope;
+    const activation =
+      body !== undefined && functionValueTemplateOf(body) !== undefined
+        ? body.parent
+        : null;
+    const locals = new Map<string, BoxedValueDefinition>();
+    if (activation)
+      for (const [k, occurrences] of explicitOccurrences)
+        for (const sym of occurrences) {
+          const def = sym.valueDefinition;
+          if (
+            def !== undefined &&
+            readsActivationHalf(def) &&
+            activationRecordOf(def, activation) !== undefined
+          )
+            locals.set(k, def);
+        }
+    const captured =
+      activation && locals.size > 0 ? { activation, locals } : undefined;
+    const lambdaRun = ((...args: unknown[]) => {
+      const at = inputsAt(args);
+      return at < 0
+        ? apply(expr, args)
+        : withInputs(args[at], (f) => apply(f, args.slice(0, at)), captured);
+    }) as unknown as CompiledRunner;
+    return { calling: 'lambda', run: lambdaRun };
+  }
+
+  // Otherwise the expression uses the `expression` calling convention:
+  // `run({ x, y, ... })` with a variables object.
+  const fallbackRun = ((vars: Record<string, unknown>) =>
+    withInputs(vars, (e) => {
+      const value = e.evaluate();
+      observe?.(value);
+      return interpretedRunValue(value, expr.type.type);
+    })) as unknown as CompiledRunner;
   return { calling: 'expression', run: fallbackRun };
 }
 

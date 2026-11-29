@@ -1608,8 +1608,9 @@ array of any cell type. The rules:
   `array` (the size limit of `common/type/size-cap.ts` does the second).
 - `arrayStorageKind()` (`common/type/array-storage.ts`) gives the storage of
   the cells from the cell type alone: a typed array of JavaScript for a
-  bounded integer type, for `real` and for a tuple of four bytes, and
-  evaluated expressions for every other type. It reads a cell type through a
+  bounded integer type, for `real`, for a tuple of four bytes and for
+  `color` (four bytes R, G, B, A of sRGB, the storage of the tuple cell),
+  and evaluated expressions for every other type. It reads a cell type through a
   transparent alias (`type alias Byte = integer<0..255>`). A type declared
   with `type` is nominal, and its values carry its name (`Byte(1)`), so it
   has expression cells; the one exception is a declared tuple of four bytes,

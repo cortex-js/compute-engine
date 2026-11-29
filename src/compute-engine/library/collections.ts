@@ -1188,10 +1188,10 @@ function afterArrayCreated(ce: ComputeEngine, result: Expression): void {
 }
 
 /** The size of one cell in the storage of the cell type `t`: 4 bytes for a
- * tuple cell, 8 for expression cells (spec section 9). */
+ * tuple cell and a `color` cell, 8 for expression cells (spec section 9). */
 function bytesPerCell(t: Type): number {
-  const { storage, tuple } = arrayStorageKind(t);
-  if (tuple) return 4;
+  const { storage, tuple, color } = arrayStorageKind(t);
+  if (tuple || color) return 4;
   switch (storage) {
     case 'uint8':
     case 'int8':
@@ -1244,6 +1244,7 @@ function evaluateArrayFrom(
   let source:
     | { fill: Expression; count: number }
     | { elements: ReadonlyArray<Expression> }
+    | { copy: Expression & ArrayInterface }
     | undefined;
   const fill =
     isFunction(xs, 'Repeat') && xs.nops === 2 && xs.op1.isPure
@@ -1254,9 +1255,10 @@ function evaluateArrayFrom(
   } else if (isMutableArray(xs)) {
     noteArrayRead(xs);
     cellType ??= xs.cellType.type;
-    const elements: Expression[] = [];
-    for (let k = 1; k <= xs.count; k++) elements.push(xs._read(k));
-    source = { elements };
+    // Run a pending fetch here, outside the `try` below, so that a
+    // `RangeError` of the fetch is not read as a refused allocation.
+    void xs.cells;
+    source = { copy: xs };
   } else if (!xs.isCollection) {
     // A source typed a collection or an array with no value yet stays
     // unevaluated.
@@ -1273,8 +1275,17 @@ function evaluateArrayFrom(
   cellType ??= 'any';
   if (source === undefined) return undefined;
 
-  const count = 'fill' in source ? source.count : source.elements.length;
+  const count =
+    'fill' in source
+      ? source.count
+      : 'copy' in source
+        ? source.copy.count
+        : source.elements.length;
   if (!beforeArrayAllocation(ce, count, bytesPerCell(cellType)))
+    return arrayAllocationRefused(ce, count);
+  // The allocation function of the host can change the count of a source
+  // array (a `Swap` with a longer one): the permission was for `count`.
+  if ('copy' in source && source.copy.count !== count)
     return arrayAllocationRefused(ce, count);
   let result: Expression;
   try {

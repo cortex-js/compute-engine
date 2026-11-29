@@ -83,9 +83,10 @@ alone, so the interpreter, compiled code and the host find it from the type.
 | within −2,147,483,648 to 2,147,483,647                | `Int32Array`       |
 | `real`, with or without a range                       | `Float64Array`     |
 | A tuple of four elements, each an integer type within 0 to 255 (decision U5) | `Uint8Array`, four bytes for each cell |
+| `color` (plan CE-1952, `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`, section 6) | `Uint8Array`, four bytes R, G, B, A of sRGB for each cell |
 | Every other type                                      | Expression cells   |
 
-The first row that holds the range applies. The cells of the first eight rows
+The first row that holds the range applies. The cells of the first nine rows
 are *machine cells*. *Expression cells* hold evaluated expressions, as the
 slots of an object do: `integer` with no bound or with a wider range,
 `rational`, `number`, `boolean`, `string`, a union, a tuple, a list, an
@@ -850,7 +851,8 @@ float.
   same bytes (`AsRgb(AsOklch(Rgb(0.2, 0.4, 0.6)))` is
   `Rgb(0.20000000000000273, …)`). A `color` cell can come later, defined on
   the tuple cell, when the color lane has alpha and keeps an sRGB color as
-  it is.
+  it is. Plan CE-1952 takes that later step: `array<color>` has the storage
+  of the tuple cell (section 3 above).
 - (c) Four cells of `integer<0..255>` for each pixel, with a storage kind
   that puts four cells in one texel (revision 2 of this spec). The program
   writes the index arithmetic of the channels, and a read of a pixel in a
@@ -975,7 +977,7 @@ Not in this spec, each a separate item:
   `adjust` are host functions that compile the pixel function themselves.
 - Bitwise operators on integers and a `uint` lane on GLSL. They make a
   packed pixel exact on GLSL; a tuple cell needs neither.
-- A `color` cell (decision U5).
+- A `color` cell (decision U5; added later by plan CE-1952, section 3).
 - A filtered `sample`, and a color result with alpha. A pixel function can
   return a tuple of four numbers, a `vec4`, today.
 - A direct call of a host function from compiled code, with no boxing.

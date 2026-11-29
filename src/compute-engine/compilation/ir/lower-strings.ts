@@ -19,7 +19,7 @@ import type { Type } from '../../../common/type/types.js';
 import { isLibraryLowering } from '../../library-shadowing.js';
 import { COLOR_STRING_FORMATS } from '../../numerics/color-conversion.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
-import type { V } from './ir.js';
+import { SEVERAL_SPACES, type V } from './ir.js';
 import type { OperatorRow } from './operators.js';
 
 /** The operations that read a list of strings: its uses that compiled
@@ -186,7 +186,7 @@ export function colorToString(
   if (read === undefined)
     decline(
       e,
-      'ColorToString of a colour that can be of several spaces at run time (an If of colours of two spaces), or of a list of colours'
+      `ColorToString of a list of colours, or of ${SEVERAL_SPACES}`
     );
   return cx.apply(`colortostring.${read[0]}.${format}`, read[1]);
 }

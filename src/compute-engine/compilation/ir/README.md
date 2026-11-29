@@ -183,6 +183,33 @@ name is not the library constant. A reassignment after the compilation does not
 change the code, and the inputs object is not read for that name
 (`ce.assign('v', 10)` makes `v + x` the code `10 + _.x`).
 
+A local of a block that a root function value captures (CE-1954,
+`capturedLocal()` of `lower.ts`). The value of
+`do { let k = 2 * t; (x) => x + k }` is a function value that keeps the
+activation of the run of the block (`captureNestedLocals()` of
+`function-utils.ts`), and the engine has no binding of `k` outside that run.
+At the entry of such a root, an occurrence of a local of a block (or of the
+body of the function that made the value: `function mk(a) { let k = 2 * a;
+(x) => x + k }`) is the value that the activation holds for it, lowered as the
+value of a name of the engine is (`captured()`), only when the text of the
+block writes the local once, by its declaration (`blockLocalWrittenOnce()` of
+`effects-inference.ts`: no `Assign`, `AddTo` or second declaration of the
+name at any depth of the block, so no later statement and no other function
+value of the block changes it). The name is not in `captures`: no host can
+watch it. A local that the block writes again, a local with no value yet, a
+local that holds a mutable array and the variable of a loop
+(`for d in [3, 6] { … }`) are inputs as before, so the root declines unless the
+host gives the name in `inputs` or `symbolic` (`isSymbolicCompileInput()` of
+`vars-inputs.ts`: the value of such a name is in no definition, so the walk
+that hides the values of the inputs does not find it, and the lowering asks by
+name). A variable of the activation that the root keeps
+(`readsKeptActivation()`: a local of the block, the variable of a binder
+around it) is never read as the name of the engine: with `let k = 6` around
+`do { let k = 2; (x) => x + k }`, the code holds 2, and a `k` that the block
+writes again declines; a user function of the body that reads the outer `k`
+holds 6. A compilation made while the block runs reads the local as a name of
+the engine, as before.
+
 ## The contracts
 
 1. **Numbers.** On JavaScript a `real` is an `f64` and an `integer` is exact
@@ -707,8 +734,9 @@ another tuple declines):
 - `ColorMix`: `mixOklch` of the OKLCh of both, the ratio clamped into [0, 1]
   (0.5 when absent), NaN for a ratio that is not finite; the alphas are mixed
   as the interpreter mixes them.
-- `ColorDelta`: each operand to OKLCh, then to OKLab, as the interpreter
-  converts them, then `deltaOklab`.
+- `ColorDelta`: each operand to OKLab (`lab()`: the channels of an `Oklab`
+  colour, one conversion of another), as the interpreter converts them
+  (`toOklab()` of `library/colors.ts`), then `deltaOklab`.
 - `ColorContrast(bg, fg)`: `color.contrast.<bg>.<fg>`.
 - `ContrastingColor(bg)`: white or black, an sRGB colour of a `select` of two
   APCA contrasts; `ContrastingColor(bg, p, q)`: the candidate of the larger
@@ -4577,7 +4605,23 @@ typed array gives `undefined`, and the unary plus makes it `NaN`, the
 interpreter's value. A store is `(a._version++, a._cells[…] = v)`, with no range
 test. A tuple cell is four bytes at `4k` to `4k + 3`: the read of one field is
 one `arr.byte`, and the read of the cell is a record of its nominal type (or a
-tuple of the code for a type with no name). A unit that holds a store calls
+tuple of the code for a type with no name). A `color` cell
+(`ArrayCells.color`) has the same four bytes. Its read is `color.rgb` of the
+three `arr.byte` and of `arr.alpha` (the alpha byte, 255 where the index names
+no cell), each divided by `CHANNEL_MAX`, 255 (`cell()` of `lower-colors.ts`);
+a field `r`, `g`, `b` or `alpha` of a cell is one byte and one division
+(`colorField()` of `lower-arrays.ts`), and another field reads the color of
+the cell from the array lowered once. A store is `arr.touch` and four
+`arr.setcb` of `cbyte` of the parts of the color in sRGB (`stored()`):
+`cbyte` is `Math.floor(255 * v + 0.5)`, of the integer lane, and `arr.setcb`
+writes through `_clamped`, the `Uint8ClampedArray` view of the cells that the
+array keeps on the buffer of `_cells` (`_aswap` exchanges both). The fold has
+the rules of a color cell (`colorCellRule()` of `passes.ts`): `cbyte(byte /
+255)` is the byte; `abs(byte / 255 - c) <= t` of constants `c` and `t` is `byte
+== k` for the one byte `k` that passes, `false` when none does, and stays when
+several do; `cbyte` of a constant is its byte (`channelByte()` of
+`numerics/color-conversion.ts`, the function of the interpreter's store); and a
+conjunction with a constant `false` operand is `false`. A unit that holds a store calls
 `arrayNote` (the store epoch of the engine and one state event) before each
 `call.host<k>` and in a `finally` of `run()`.
 
@@ -4592,7 +4636,9 @@ and integer cells whose range is outside ±2^24 (`exact()`). A cell of one numbe
 is `arr.get` or `arr.get.int` (`.r` for an index on the real lane, spelled
 alike), a tuple cell one `arr.get4` (a list of four integers, one texel; the
 verifier knows its type), an element of it an `elem` of that read, and the count
-`arr.len`. For a tuple cell of a nominal type the `arr.get4` is the record of
+`arr.len`. A `color` cell is one `arr.getcolor`, a color of the space `rgb`
+(`colorSpaceOfOp()`): the texel divided by 255, or the texel of a normalized
+texture as it is (`arr.getcolor.sampler2D`). For a tuple cell of a nominal type the `arr.get4` is the record of
 that type (four integer fields, the name and the field names), a vector of GLSL
 ("Records"); the verifier requires its name to be the tag of the cell, and
 `absent()` declines a discharge of it. After the passes, `holdArrays()`
@@ -4724,7 +4770,22 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   convention of `implicitCompile()`; a literal of no parameter (`Function(42)`)
   is a `lambda` too. A literal whose body reads a free name declines: that
   convention has no object for it (`compileSlice()` itself takes one after the
-  arguments). The inputs of an expression are in `freeSymbols` and
+  arguments). A name that the host gave as an input (a name of `inputs` or of
+  `symbolic`, CE-1954, `entryInputs()`) does not decline on JavaScript: that
+  host calls `run(a0, a1, …, inputs)`, with the inputs object after the
+  arguments (after the arguments of the host too when the literal assigns a
+  variable, `assigningRun()`). The entry plan of the arguments holds the plan
+  of that object (`EntryPlan.inputs`: its index and a `vars` plan), which
+  `run()` and `load()` check as the inputs object of an expression; the
+  interpreter fallback of a declined literal takes the same arguments
+  (`interpreterRun()`; of a literal with a rest parameter, the inputs object
+  is the last argument when it is an object that is not a list, a complex
+  number or a colour). For an input that is a captured local of a block, the
+  fallback writes the value in the activation that the function value keeps
+  for the time of the run, so that every function of the block reads it, and
+  writes the held value back (a constant local too: its entry of the
+  activation is emptied before each of the two writes). On interval-js a
+  literal that reads an input declines. The inputs of an expression are in `freeSymbols` and
   `varsObjectRefs`. A root literal that assigns a variable of the scope of the
   compilation (`s = s + t` with `s` a variable of the engine, not a local or a
   parameter of the literal; `assignedNames()` of `lower.ts`) has the name in

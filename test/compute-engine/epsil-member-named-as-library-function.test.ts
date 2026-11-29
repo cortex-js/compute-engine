@@ -152,6 +152,96 @@ describe.each(hosts)(
       ]);
     });
 
+    /** The labels of the signatures after `|>`, each with the mark of its
+     * parameters (`pipe` for the one that the piped value fills), and the
+     * active parameter. */
+    const piped = (source: string) => {
+      const help = epsilSignatureHelp(ce, ...at(source), options);
+      return {
+        signatures: (help?.signatures ?? []).map(
+          (s) =>
+            `${s.label} {${s.parameters.map((p) => p.implicit ?? '-').join(',')}}`
+        ),
+        active: help?.activeParameter,
+      };
+    };
+
+    test('after `|>` a piped value of a conforming type is the receiver of the member', () => {
+      // The program calls the member, with the piped value first.
+      const engine = new ComputeEngine();
+      executeEpsil(engine, PROTOCOLS);
+      const value = (source: string) =>
+        executeEpsil(engine, source).value?.toString();
+      expect(value('Grid(1, []) |> fill(1)')).toBe('0');
+      expect(value('Grid(1, []) |> tint(1)')).toBe('0');
+      expect(value('[1, 2, 3] |> map(k => k * 2)')).toBe('[2,4,6]');
+
+      // A member named as a library function, and one that is not.
+      expect(piped('let g = Grid(1, [])\ng |> fill(▮')).toEqual({
+        signatures: ['fill(self: Grid, c: any) -> integer {pipe,-}'],
+        active: 1,
+      });
+      expect(piped('let g = Grid(1, [])\ng |> tint(▮')).toEqual({
+        signatures: ['tint(self: Grid, c: any) -> integer {pipe,-}'],
+        active: 1,
+      });
+      // The member of the protocol that the type conforms to.
+      expect(piped('let g = Grid(1, [])\ng |> get(▮')).toEqual({
+        signatures: ['get(self: Grid, x: integer) -> integer {pipe,-}'],
+        active: 1,
+      });
+      expect(hover('let g = Grid(1, [])\ng |> fi▮ll(3)')).toMatchObject({
+        kind: 'function',
+        detail: '(self: Self, c: any) -> integer',
+      });
+    });
+
+    test('after `|>` a `_` places the piped value: it is not an implicit receiver', () => {
+      expect(
+        piped('let g = Grid(1, [])\ng |> tint(_, ▮').signatures
+      ).toEqual(['tint(self: any, c: any) -> integer {-,-}']);
+    });
+
+    test('after `|>` a piped value of unknown type is the receiver of a member with no library function of its name', () => {
+      expect(piped('function h(x) { x |> tint(▮ }')).toEqual({
+        signatures: ['tint(self: any, c: any) -> integer {pipe,-}'],
+        active: 1,
+      });
+      // `fill` is also a library function, which places the piped value.
+      expect(
+        piped('function h(x) { x |> fill(▮ }').signatures.map((s) =>
+          s.replace(/ \{.*$/, '')
+        )
+      ).toEqual([LIBRARY_FILL, 'fill(self: any, c: any) -> integer']);
+    });
+
+    test('after `|>` a piped value that is not a name of unknown type gets no receiver mark', () => {
+      // The program knows the type of these values (an integer, which does
+      // not conform) and puts them last. The editor does not compute the
+      // type of the expression or of the `let` variable: no parameter is
+      // marked.
+      const unmarked = ['tint(self: any, c: any) -> integer {-,-}'];
+      expect(piped('(1 + 1) |> tint(▮').signatures).toEqual(unmarked);
+      expect(piped('let n = 1 + 1\nn |> tint(▮').signatures).toEqual(unmarked);
+    });
+
+    test('after `|>` no receiver is marked in a call that is complete for a member of another protocol', () => {
+      // `get(1, y)` has every required argument of `GridOps.get` but not of
+      // `BoardOps.get`. The program tests the protocols that the piped
+      // value conforms to; the editor tests every protocol, and then reads
+      // the call as written, with `1` as its first argument.
+      expect(piped('let b = Board(1)\nb |> get(1, ▮').signatures).toEqual([
+        'get(self: integer, x: integer) -> integer {-,-}',
+        'get(self: integer, x: integer, y: integer) -> string {-,-,-}',
+      ]);
+      expect(piped('let b = Board(1)\nb |> get(▮')).toEqual({
+        signatures: [
+          'get(self: Board, x: integer, y: integer) -> string {pipe,-,-}',
+        ],
+        active: 1,
+      });
+    });
+
     test('a member with no library function of its name is the member', () => {
       expect(labels('tint(▮')).toEqual(['[tint(self: any, c: any) -> integer]']);
     });

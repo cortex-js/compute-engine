@@ -31,6 +31,24 @@ export function hasTypedCompileInput(name: string): boolean {
 }
 
 /**
+ * The names of the `symbolic` option of the compilation in progress
+ * (`withSymbolicInputs()`), which hold the names of `inputs` too, or
+ * `undefined`.
+ */
+let symbolicNames: ReadonlySet<string> | undefined;
+
+/**
+ * Whether the host named `name` as an input of the compilation in progress,
+ * in `symbolic` or in `inputs`. An occurrence whose value no definition of
+ * the engine holds (a local of a block that a function value captures) is
+ * not found by the walk that hides the values of such names, so the
+ * lowering asks by name.
+ */
+export function isSymbolicCompileInput(name: string): boolean {
+  return symbolicNames?.has(name) === true;
+}
+
+/**
  * The names of the `inputs` option whose constant definition is an input
  * of the compilation in progress (`isConstantInput()`), or `undefined`.
  */
@@ -463,13 +481,22 @@ export function withSymbolicInputs<T>(
   symbolic: readonly string[] | undefined,
   fn: () => T
 ): T | CompileDeclineError {
-  if (symbolic === undefined || symbolic.length === 0) return fn();
-  const names = symbolicInputsRead(expr, symbolic);
-  if (names instanceof CompileDeclineError) return names;
-  if (names.length === 0) return fn();
-  const hidden: Record<string, unknown> = {};
-  for (const name of names) hidden[name] = true;
-  return withVarsValuesHidden(expr, hidden, fn);
+  const saved = symbolicNames;
+  symbolicNames =
+    symbolic === undefined || symbolic.length === 0
+      ? undefined
+      : new Set(symbolic);
+  try {
+    if (symbolic === undefined || symbolic.length === 0) return fn();
+    const names = symbolicInputsRead(expr, symbolic);
+    if (names instanceof CompileDeclineError) return names;
+    if (names.length === 0) return fn();
+    const hidden: Record<string, unknown> = {};
+    for (const name of names) hidden[name] = true;
+    return withVarsValuesHidden(expr, hidden, fn);
+  } finally {
+    symbolicNames = saved;
+  }
 }
 
 /**

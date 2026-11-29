@@ -903,6 +903,18 @@ export const GLSL: Syntax = deepFreeze({
     ...cellReads('arr.get.int.sampler2D', '_gpu_ir_cell_n'),
     'arr.get4': cellAt('_gpu_ir_cell4_u', `vec4(${NAN})`),
     'arr.get4.sampler2D': cellAt('_gpu_ir_cell4_n', `vec4(${NAN})`),
+    // A `color` cell: an sRGB colour, the texel of an `RGBA8UI` texture
+    // divided by 255, the texel of a normalized `RGBA8` one as it is; the
+    // colour of NaN channels and the alpha 1 where the index names no cell,
+    // as the interpreter's `Rgb(NaN, NaN, NaN)`.
+    'arr.getcolor': cellAt(
+      '_gpu_ir_cellc_u',
+      `vec4(${NAN}, ${NAN}, ${NAN}, 1.0)`
+    ),
+    'arr.getcolor.sampler2D': cellAt(
+      '_gpu_ir_cellc_n',
+      `vec4(${NAN}, ${NAN}, ${NAN}, 1.0)`
+    ),
     'arr.len': 'float($0_count)',
     'arr.len.isampler2D': 'float($0_count)',
     'arr.len.sampler2D': 'float($0_count)',
@@ -1928,6 +1940,8 @@ export const GLSL: Syntax = deepFreeze({
           ['_gpu_ir_cell_n', 'float', 'sampler2D', 'floor(255.0 * $.r + 0.5)'],
           ['_gpu_ir_cell4_u', 'vec4', 'usampler2D', 'vec4($)'],
           ['_gpu_ir_cell4_n', 'vec4', 'sampler2D', 'floor(255.0 * $ + 0.5)'],
+          ['_gpu_ir_cellc_u', 'vec4', 'usampler2D', 'vec4($) / 255.0'],
+          ['_gpu_ir_cellc_n', 'vec4', 'sampler2D', '$'],
         ] as const
       ).map(([name, result, sampler, value]) => [
         name,

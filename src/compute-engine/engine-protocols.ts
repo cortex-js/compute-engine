@@ -37,6 +37,7 @@ import {
   collectionElementType,
   isGroupedTypeText,
   isValidTypeName,
+  signatureArms,
   signatureEffects,
   stripNumericRanges,
   unfoldAliasOnDescent,
@@ -5646,6 +5647,84 @@ function selfBindingTarget(
     ...new Map(minimal.map((t) => [typeToString(t), t])).values(),
   ];
   return distinct.length === 1 ? distinct[0]! : null;
+}
+
+/**
+ * How `Pipe` completes a call of the protocol member `member` by its bare
+ * name with a piped value (`g |> tint(2)`), or `undefined` when the
+ * signature installed under the name decides: `member` is not bound to the
+ * dispatcher of a member, or the last case below.
+ *
+ * `Pipe` gives the piped value a parameter whose type it fits, and the last
+ * such parameter. The signature of a dispatcher cannot tell: it declares
+ * every parameter as `any` ({@link dispatcherDefinition}), so it places
+ * every piped value last, and `g |> tint(2)` would be `tint(2, g)`. The
+ * call is completed for the function that it reaches instead:
+ *
+ * - A piped value whose type conforms to a protocol that declares the
+ *   member is the receiver of the member, its first argument:
+ *   `g |> tint(2)` is `tint(g, 2)`, as `g.tint(2)` is. `signatures` are the
+ *   requirements of the protocols that the type conforms to.
+ * - Any other piped value reaches the library twin of the member when it
+ *   has one ({@link libraryTwinOf}), and takes the parameter that the
+ *   signatures of the twin give it: `[1, 2, 3] |> take(2)` is
+ *   `take([1, 2, 3], 2)` and `xs |> map(f)` is `map(f, xs)`, with or
+ *   without a protocol that declares a member `take` or `map`.
+ * - With no twin, a piped value whose type is not decided (a parameter
+ *   with no declared type) is the receiver too: only the member can serve
+ *   the call, and the value can conform when the call is evaluated.
+ * - With no twin, a piped value of a type that conforms to no such protocol
+ *   is not the receiver. The signature of the dispatcher places it.
+ *
+ * `signatures` also tell whether the written call is complete, in which
+ * case it takes no piped value. `topic` is the type of the piped value, and
+ * `literal` says that the piped value is a number literal, which conforms
+ * by its tier, as the receiver of a call does ({@link receiverType}).
+ */
+export function pipedMemberCall(
+  ce: ProtocolReadView & Pick<PureEngineView, 'lookupDefinition'>,
+  member: string,
+  topic: Type,
+  literal: boolean
+):
+  | { signatures: ReadonlyArray<FunctionSignature>; receiver: boolean }
+  | undefined {
+  const marks = ce.lookupDefinition(member)?.operator as
+    | DispatcherMarker
+    | undefined;
+  if (marks?.[DISPATCHER] !== true) return undefined;
+  const requirementsOf = (records: ProtocolRecord[]): FunctionSignature[] =>
+    records
+      .map((record) => requirementShape(ce, record, member))
+      .filter((shape): shape is FunctionSignature => shape !== null);
+  const all = protocolsWithMember(ce, member);
+
+  const type = literal ? stripNumericRanges(topic) : widenValueTypes(topic);
+  const decided = type !== 'error' && isDecidedReceiverType(type);
+  if (decided) {
+    const conformed = requirementsOf(
+      all.filter((record) =>
+        record.conformances.some(
+          (edge) => edgeTargetAt(ce, edge, type) !== null
+        )
+      )
+    );
+    if (conformed.length > 0) return { signatures: conformed, receiver: true };
+  }
+
+  const twin = libraryTwinOf(ce, member);
+  if (twin !== undefined) {
+    const signatures = signatureArms(
+      ce.lookupDefinition(twin)?.operator?.signature.type
+    );
+    return signatures === undefined
+      ? undefined
+      : { signatures, receiver: false };
+  }
+
+  if (decided || type === 'error') return undefined;
+  const signatures = requirementsOf(all);
+  return signatures.length > 0 ? { signatures, receiver: true } : undefined;
 }
 
 /**

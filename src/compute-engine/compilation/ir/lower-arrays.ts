@@ -33,6 +33,7 @@ import {
   throughTransparentAliases,
 } from '../../../common/type/array-storage.js';
 import { resolveTypeReference } from '../../../common/type/subtype.js';
+import { CHANNEL_MAX } from '../../numerics/color-conversion.js';
 import { resolveTypeAlias } from '../../../common/type/utils.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import type {
@@ -68,6 +69,7 @@ import {
   type Source,
 } from './lower-context.js';
 import type { listLowering } from './lower-lists.js';
+import type { ColorLowering } from './lower-colors.js';
 
 /** What the lowering of arrays reads of the lowering of records
  *  (`recordLowering()` of `lower-records.ts`, which this module does not
@@ -96,6 +98,10 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
   if (storage === 'expression')
     return `an array of expression cells (array<${engineTypeToString(c)}>), which compiled code does not hold: only an array of machine cells compiles`;
   const lane = storage === 'float64' ? 'real' : 'integer';
+  // The `color` cell: four bytes R, G, B, A, whose read is an sRGB colour
+  // (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, section 6).
+  if (arrayStorageKind(cell).color)
+    return { cell: engineTypeToString(c), type: c, lane, color: true };
   if (!tuple) return { cell: engineTypeToString(c), type: c, lane };
   // The tuple cell of four bytes: the head of the value of a cell, the name
   // of its nominal type or `Tuple` (`tupleTag()` of `boxed-array.ts`), and
@@ -161,6 +167,7 @@ export function arrayEntryCheck(
       isMutableArray(a) &&
       a._storage === kind.storage &&
       a._tuple === kind.tuple &&
+      a._color === kind.color &&
       engineTypeToString(a.cellType.type) === cells.cell &&
       (!kind.tuple || arrayTupleLayout(a.cellType.type) === cells.layout)
     )
@@ -278,6 +285,8 @@ export function arrayLowering(
   javascript: boolean,
   /** The places where a read or a store declines (`callbackScan()`). */
   callbacks: () => { nodes: Set<Expression>; functions: Set<string> },
+  /** The colours of a `color` cell (`lower-colors.ts`). */
+  colors: ColorLowering,
   /** The target is GLSL in the default mode, where an array is an input
    *  that the code reads (spec section 11): every other use declines. */
   glsl = false
@@ -384,12 +393,41 @@ export function arrayLowering(
       scalarType('integer')
     );
 
+  /** The byte `j` (from 0: R, G, B, A) of the `color` cell at `i`: a
+   *  channel byte is NaN where `i` names no cell, and the alpha byte 255
+   *  there (`arr.alpha`), so that the colour read there is
+   *  `Rgb(NaN, NaN, NaN)`, of the alpha 1. */
+  const colorByte = (a: V, i: V, j: number): V =>
+    j < 3
+      ? byte(a, i, j)
+      : b.op(
+          type(i).lane === 'integer' ? 'arr.alpha' : 'arr.alpha.r',
+          [a, i],
+          scalarType('integer')
+        );
+
   /** The cell at the index `i` (a value) of the array `a`: a number, or the
    *  tuple of a tuple cell (a record of its nominal type, or a tuple), whose
    *  four bytes are read; NaN, and a tuple of NaN, where it names no cell. */
   const cell = (e: Expression, a: V, i: V): V => {
     site(e);
     const cells = cellsOfValue(e, a);
+    // A `color` cell: on GLSL the texel, an sRGB colour; on JavaScript the
+    // colour of its four bytes, each divided by 255 (`CHANNEL_MAX`), so
+    // that a channel read is one byte read and one division, and no object
+    // is made.
+    if (cells.color === true) {
+      if (glsl)
+        return b.op('arr.getcolor', [a, i], {
+          lane: 'color',
+          shape: [],
+          space: 'rgb',
+        });
+      return colors.cell(
+        e,
+        [0, 1, 2, 3].map((j) => colorByte(a, i, j))
+      );
+    }
     if (cells.tuple === undefined)
       return b.op(
         (cells.lane === 'integer' ? 'arr.get.int' : 'arr.get') +
@@ -436,10 +474,10 @@ export function arrayLowering(
   const gather = (e: Fn, a: V, s: Source, filter?: Source): V => {
     readOnly(e, 'a range or a list as the index of an array');
     const cells = cellsOfValue(e, a);
-    if (cells.tuple !== undefined)
+    if (cells.tuple !== undefined || cells.color === true)
       decline(
         e,
-        'a range or a list as the index of an array of tuple cells (it compiles for cells of one number)'
+        `a range or a list as the index of an array of ${cells.color ? 'color' : 'tuple'} cells (it compiles for cells of one number)`
       );
     site(e);
     return filter === undefined
@@ -485,6 +523,23 @@ export function arrayLowering(
         `a store of a value of type ${typeToString(t, cx.tuples.get(v) ?? -1)} in an array<${cells.cell}>`,
         LANE_MISMATCH
       );
+    // A `color` cell: the byte of each field `r`, `g`, `b` and of the
+    // alpha (`colors.stored()`), stored through the clamped view of the
+    // cells, as the interpreter stores the colour.
+    if (cells.color === true) {
+      if (t.lane !== 'color' || t.shape.length > 0 || cx.tuples.has(v))
+        mismatch();
+      const parts = colors.stored(e, v);
+      b.op('arr.touch', [a], scalarType('integer'));
+      parts.forEach((x, j) =>
+        b.op(
+          type(i).lane === 'integer' ? 'arr.setcb' : 'arr.setcb.r',
+          [a, i, b.constant(j, 'integer'), x],
+          scalarType('integer')
+        )
+      );
+      return v;
+    }
     if (cells.tuple === undefined) {
       if (
         t.shape.length > 0 ||
@@ -654,6 +709,31 @@ export function arrayLowering(
     /** Whether `a` is an array of tuple cells. */
     tupleCells: (a: V): boolean => type(a).array?.tuple !== undefined,
 
+    /** Whether `a` is an array of `color` cells. */
+    colorCells: (a: V): boolean => type(a).array?.color === true,
+
+    /** `Field(At(a, i), name)` of an array of `color` cells on JavaScript,
+     *  for the fields that read one byte (`r`, `g`, `b`, `alpha`): that
+     *  byte divided by 255, the part of the colour of the cell, with no other
+     *  byte read; `undefined` for another field or on GLSL, where the cell
+     *  is read whole. */
+    colorField: (
+      e: Expression,
+      a: V,
+      x: Expression,
+      name: string
+    ): V | undefined => {
+      const j = ['r', 'g', 'b', 'alpha'].indexOf(name);
+      if (j < 0 || glsl) return undefined;
+      cellsOfValue(e, a);
+      site(e);
+      return b.op(
+        'div',
+        [colorByte(a, index(e, x), j), b.constant(CHANNEL_MAX, 'real')],
+        scalarType('real')
+      );
+    },
+
     /** Whether `v` is the record read from a tuple cell of a nominal type:
      *  out of range, the interpreter's value is the tuple of four NaN,
      *  which is absent, and the record of four NaN is not
@@ -694,10 +774,10 @@ export function arrayLowering(
     listFrom: (e: Fn, a: V): V => {
       readOnly(e, 'ListFrom of an array');
       const cells = cellsOfValue(e, a);
-      if (cells.tuple !== undefined)
+      if (cells.tuple !== undefined || cells.color === true)
         decline(
           e,
-          'ListFrom of an array of tuple cells (it compiles for cells of one number)'
+          `ListFrom of an array of ${cells.color ? 'color' : 'tuple'} cells (it compiles for cells of one number)`
         );
       return gather(e, a, {
         length: length(e, a),
@@ -725,8 +805,11 @@ export function arrayLowering(
       const a = base(target);
       if (a === undefined) return undefined;
       readOnly(e, 'AddTo of a cell of an array');
-      if (cellsOfValue(e, a).tuple !== undefined)
+      const cells = cellsOfValue(e, a);
+      if (cells.tuple !== undefined)
         decline(e, 'AddTo of a tuple cell (a tuple is not a number)');
+      if (cells.color === true)
+        decline(e, 'AddTo of a color cell (a colour is not a number)');
       const i = index(e, (target as Fn).ops[1]);
       const old = cell(e, a, i);
       const sum = cx.apply(e, 'Add', [old, cx.scalar(e.ops[1])]);

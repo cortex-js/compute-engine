@@ -6,8 +6,8 @@ Status: written by session `compute-engine-a4` on 2026-11-28 at
 `97b9e6d3a9b42cb0df0837b27337bd7791bb3d82`, section 8; C:
 `088fa81c956dc46c5f64934ee2c9771d88218065`, section 9; D:
 `f88042a4acf6140e2f4282374a4a7e7cb6d08d53`, section 10) and the documents of
-item E are written; its benchmark against arithmetic written by hand is
-taken with the measurements of stage 3. It
+item E are written (`3e3be606859ec0c1333ab6180485b322e6be765b`), with the
+benchmark of section 11: stage 2 is complete. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -382,8 +382,9 @@ Where item B differs from sections 2 to 4, and what it measured.
   arithmetic of the lowering, also with `constantFold: false`; the
   arithmetic on the parts of a kernel that was not folded is then emitted at
   each call.
-- **`ColorDelta`** converts each operand to OKLCh and then to OKLab, as the
-  interpreter does; 2.6 said OKLab directly. `ColorToColorspace` to `oklab`,
+- **`ColorDelta`** converted each operand to OKLCh and then to OKLab, as the
+  interpreter did; 2.6 said OKLab directly. Since section 11 both convert
+  to OKLab directly (user decision 2026-11-28). `ColorToColorspace` to `oklab`,
   `hsl` or `hsv` converts also from the color's own space, as the
   interpreter does.
 - **GLSL helpers.** `_gpu_ir_lab`, `_gpu_ir_lab_srgb`, `_gpu_ir_srgb_lab` and
@@ -493,10 +494,52 @@ Where item B differs from sections 2 to 4, and what it measured.
   that the pass `inline` does not copy, the conversion runs at each call,
   and the cell crosses the call as a color object: measured on 64,000
   cells, the median of 41 runs, 26.8 ms through `shade(c, t) :=
-  colorMix(c, tint, t)` against 15.7 ms with `ColorMix` in the loop. The
-  parent plan (5.6) leaves this cost to the user. Options: (a) accept it;
+  colorMix(c, tint, t)` against 15.7 ms with `ColorMix` in the loop.
+  Stage 3 made the color object of a call cheaper (`_SYS.color` asks
+  `admitsColorChannels()`, which allocates nothing): the same two passes
+  then take 10.9 to 11.5 ms and 7.9 to 8.2 ms (the minimum of 7 passes, two
+  runs, the old runtime measured between them at 25.3 to 26.5 ms and 14.9
+  to 15.8 ms). The parent plan (5.6) leaves the cost that remains to the
+  user. Options: (a) accept it;
   (b) raise the size up to which `inline` copies a function called in a
   loop; (c) pass a color to a user function as four numbers, which removes
   the object and not the conversion.
 - **Tests:** 5 test files changed (declines that became compiles), 1 added
   (`ir-color-inputs.test.ts`).
+
+## 11. Item E: the benchmark against arithmetic written by hand
+
+`scripts/repros/2026-11-28-ce1952-color-arithmetic-by-hand.mts` times the
+compiled JavaScript of `(x, y) ↦ ColorDelta(Rgb(x, y, 0.2), Oklab(x, 0.1,
+y))` and of a test made of that distance and of the field `l`, against the
+interpreter's arithmetic written as a JavaScript function. Three runs on a
+shared machine (load average 7), the minimum of 9 batches of 300,000 calls:
+
+| Function | compiled | by hand | ratio |
+| --- | --- | --- | --- |
+| the distance | 107 to 111 ns | 88 to 90 ns | 1.20 to 1.23 |
+| the test | 111 to 113 ns | 92 to 96 ns | 1.15 to 1.22 |
+
+The emitted code makes no object, and gives the doubles of the function
+written by hand on 9,000 points. The distance written with no passage
+through OKLCh took 36 to 37 ns and differed from the interpreter in the
+last digits: `ColorDelta` converted each operand to OKLCh and back to OKLab
+in the interpreter, and the compiled code did the same to give its value.
+
+User decision 2026-11-28: `ColorDelta` is computed in OKLab directly, at the
+cost of the last digits. The interpreter (`toOklab()` of
+`library/colors.ts`) and the lowering (`lab()` of `lower-colors.ts`) read
+the channels of an `Oklab` color as written, convert an `Oklch` color by one
+conversion and any other color from its extended sRGB channels. The same
+instrument, three runs (load average 3 to 5), where "by hand" is now the
+direct arithmetic:
+
+| Function | compiled | by hand | ratio | through OKLCh, by hand |
+| --- | --- | --- | --- | --- |
+| the distance | 47 to 51 ns | 34 to 37 ns | 1.37 to 1.39 | 82 to 88 ns |
+| the test | 62 to 66 ns | 34 to 36 ns | 1.75 to 1.97 | 86 to 92 ns |
+
+The compiled distance went from 107 to 111 ns to 47 to 51 ns, and gives the
+doubles of the direct arithmetic on the 9,000 points. The test reads the
+field `l` beside the distance; the ratio of its compiled code to the
+function written by hand was not looked into.

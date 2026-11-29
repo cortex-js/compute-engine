@@ -27,6 +27,10 @@
 
 import { ComputeEngine } from '../../src/compute-engine';
 import { compile } from '../../src/compute-engine/compilation/compile-expression';
+import {
+  admitsColorChannels,
+  readColorChannels,
+} from '../../src/compute-engine/numerics/color-conversion';
 
 const ce = new ComputeEngine();
 
@@ -265,4 +269,24 @@ describe('finite channels', () => {
     expectChannelsClose(channels(run(latex)), [2, -0.5, 0]);
   });
 
+});
+
+describe('the check of the runtime for a colour that crosses a call', () => {
+  // `_SYS.color` asks `admitsColorChannels`, which allocates nothing, where
+  // it asked `readColorChannels`: the two admit and refuse the same
+  // channels.
+  test('admitsColorChannels agrees with readColorChannels', () => {
+    const values = [0, 0.5, 1, -2, 400, NaN, Infinity, -Infinity];
+    for (const space of ['rgb', 'hsv', 'hsl', 'oklab', 'oklch'] as const)
+      for (const c0 of values)
+        for (const c1 of values)
+          for (const c2 of values)
+            expect([space, c0, c1, c2, admitsColorChannels(space, c0, c1, c2)]).toEqual([
+              space,
+              c0,
+              c1,
+              c2,
+              readColorChannels(space, c0, c1, c2) !== undefined,
+            ]);
+  });
 });

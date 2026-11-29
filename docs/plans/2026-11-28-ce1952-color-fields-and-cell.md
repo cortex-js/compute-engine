@@ -3,8 +3,8 @@
 Status: APPROVED by the user on 2026-11-28, with the choices C1 to C9 of
 section 9. Stage 1 (sections 4.1 to 4.6) is implemented, with the choices of
 section 4.7. The implementation plan of stage 2 is
-`docs/plans/2026-11-28-ce1952-stage2-implementation-plan.md`; stage 3 is not
-started. Written by session `ce-desk` on 2026-11-28 at
+`docs/plans/2026-11-28-ce1952-stage2-implementation-plan.md`; stage 3 is
+implemented, with the choices and the measurements of section 6.7. Written by session `ce-desk` on 2026-11-28 at
 `5114cb4e3c1af77ba1af2943748ff92778b98835` (the 0.204.5 release commit), for
 `issues/CE-1952.md`, with the review of Tycho's session `tycho-e5`. Section 3
 lists what the user decided; section 9 lists the choices of this plan, each
@@ -537,6 +537,60 @@ rounds such a value to one side or the other (0.3 is above its level in
 channels 0 and 1, and no acceptance of Tycho stores a half level on both
 routes (Tycho); its spec says that a function whose channels are not whole
 levels can differ by one step between the routes.
+
+### 6.7 Stage 3 as implemented
+
+- **The byte rule** is `channelByte()` and `colorCellBytes()` of
+  `numerics/color-conversion.ts`, which the interpreter, the host interface
+  and the fold of compiled code call. The alpha of a store is the alpha as
+  written; the three channels are converted to sRGB.
+- **The read divides by 255** (`CHANNEL_MAX`), in the interpreter and in
+  compiled code, as 6.2 says. The product by `1/255` was tried and
+  dropped: it has another last digit for 24 of the 256 bytes, and
+  `floor(c.r * 255)` in compiled code is then one under the byte. The
+  division costs nothing that the instrument measures.
+- **The interpreter multiplies with more digits than a double.**
+  `px[i].r * 255` is `76.99999999999999485` for the byte 77 in the
+  interpreter, and 77 in compiled code: the precision of the target, with
+  either read.
+- **The rules of 6.4** are in the fold (`colorCellRule()` of
+  `compilation/ir/passes.ts`), on the operators `cbyte` (the level of a
+  channel) and `arr.setcb` (the store through the clamped view). They apply
+  where the read of the cell is in the function of the test or of the
+  store. A cell that a user function returns is a color object there,
+  because the compiler does not inline a function that reads an array, so
+  Tycho's `get(x, y) == live` is the four tests within 1e-6, not the test
+  of four bytes that section 7 assumed. The measured step is under the bar
+  without the rule (below).
+- **Declines:** a store of a color that can be of two spaces at run time
+  (the remedy is `AsRgb` of each arm; a color input is stored, with the
+  interpreter's bytes); `At` with a range or a list of indexes, and
+  `ListFrom`, of color cells. `AddTo` of a color cell is an
+  error of the canonical form.
+- **The color object of a call.** `_SYS.color` read the channels with
+  `readColorChannels()`, which makes an array at each call: Tycho's Game of
+  Life step, which reads each cell through a protocol method, took 24
+  times the step on bytes (75.8 ms against 3.1 ms at 256 × 256). It now
+  asks `admitsColorChannels()`, which allocates nothing and gives the same
+  answer (a test compares the two).
+- **Measured** (compiled JavaScript, a shared machine, load average 5 to
+  8):
+  - the invert pass, `scripts/repros/2026-11-26-array-compiled-store-cost.mts`,
+    cases (5) to (7): 1024 × 1024, 2.5 to 2.6 ms on bytes and 3.6 to 3.9 ms
+    on colors, a ratio of 1.40 to 1.50; 320 × 200, 0.111 ms and 0.189 ms,
+    a ratio of 1.70 to 1.73 (four runs of 400 frames). `inv` is inlined, and
+    no color object is made;
+  - Tycho's Game of Life step through `get` and `set` of a raster,
+    `scripts/repros/2026-11-28-ce1952-life-color-raster.mts`: 1024 × 1024,
+    49 to 68 ms on bytes and 58 to 77 ms on colors, a ratio of 1.13 to
+    1.21; the two boards hold the same bytes after 25 steps;
+  - Tycho's instrument (`2026-11-28-ce1952-color-fields.mts` of its
+    repros) reads `READY`, its case B2 `ok`, and its invert of 320 × 200
+    0.21 ms for bytes and 0.21 ms for colors.
+  The bar D5 (at most twice the byte pass) holds for each. The Game of
+  Life on GLSL was not run here: the shader reads the cells with one fetch
+  on both cell types (a test compares the read of each cell with the
+  JavaScript read, on a normalized and on an integer texture).
 
 ## 7. Speed
 

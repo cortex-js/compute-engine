@@ -213,6 +213,28 @@ export function readColorChannels(
   return [r0, r1, r2];
 }
 
+/**
+ * Whether `readColorChannels` reads these channels as a color: no channel
+ * is `NaN`, and no channel that is not clamped is infinite. It allocates
+ * nothing: the compiled runtime asks it for each color that crosses a call
+ * (`_SYS.color`), in the body of a loop over the cells of a raster. A test
+ * compares its answer with that of `readColorChannels`, which does not call
+ * it.
+ */
+export function admitsColorChannels(
+  space: ColorChannelSpace,
+  c0: number,
+  c1: number,
+  c2: number
+): boolean {
+  const clamped = CLAMPED_CHANNELS[space];
+  return (
+    (clamped[0] ? c0 === c0 : Number.isFinite(c0)) &&
+    (clamped[1] ? c1 === c1 : Number.isFinite(c1)) &&
+    (clamped[2] ? c2 === c2 : Number.isFinite(c2))
+  );
+}
+
 /** Clamp `x` into `[0, 1]`. */
 function clamp01(x: number): number {
   return Math.max(0, Math.min(1, x));
@@ -968,6 +990,68 @@ export function channelsToSrgb(
       return [r / 255, g / 255, b / 255];
     }
   }
+}
+
+/**
+ * The largest byte of a channel of 8 bits: the byte `b` of a cell of an
+ * `array<color>` is the channel `b / CHANNEL_MAX`, in the interpreter and
+ * in compiled code. A division, not the product `b * (1 / 255)`: for each
+ * byte `b`, `(b / 255) * 255` is `b` in doubles, so a program that scales a
+ * channel back (`floor(c.r * 255)`) gets the byte of the cell, and the
+ * channel is that of `Rgb255(b, …)`. The product gives another last digit
+ * for 24 of the 256 bytes, and `floor` of it times 255 is then `b - 1`.
+ */
+export const CHANNEL_MAX = 255;
+
+/**
+ * The byte that a cell of an `array<color>` stores for the channel or the
+ * alpha `v` (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, 6.3,
+ * choice C6): `floor(255 v + 0.5)`, the level of `v` rounded half up, as
+ * `colorToString()` rounds it, clipped to 0..255; 0 for `NaN`.
+ *
+ * The interpreter, the host interface and the constant fold of compiled
+ * code call this function. Compiled JavaScript stores `Math.floor(255 * v +
+ * 0.5)` through a `Uint8ClampedArray`, which clips and stores 0 for `NaN`:
+ * the same byte for every `v`.
+ *
+ * For each byte `b`, `channelByte(b / CHANNEL_MAX)` is `b` (in doubles and
+ * in 32-bit floats), so a read then a store keeps the byte.
+ */
+export function channelByte(v: number): number {
+  if (Number.isNaN(v)) return 0;
+  const x = Math.floor(255 * v + 0.5);
+  return x < 0 ? 0 : x > 255 ? 255 : x;
+}
+
+/**
+ * The four bytes R, G, B, A that a cell of an `array<color>` stores for a
+ * colour of `space` with the channels `c0`, `c1`, `c2` and the alpha
+ * `alpha` (1 for a colour with no alpha): the bytes (`channelByte()`) of
+ * the fields `r`, `g`, `b` and `alpha` of the colour. The channels of an
+ * `rgb` colour are read as they are; another space is converted to sRGB
+ * (`channelsToSrgb()`), with three `NaN` channels when the channels make no
+ * colour (`readColorChannels()`). No channel is gamut mapped: a channel
+ * outside 0..1 is clipped. The alpha is read as written.
+ */
+export function colorCellBytes(
+  space: ColorChannelSpace,
+  c0: number,
+  c1: number,
+  c2: number,
+  alpha: number
+): [number, number, number, number] {
+  let rgb: readonly number[];
+  if (space === 'rgb') rgb = [c0, c1, c2];
+  else {
+    const ch = readColorChannels(space, c0, c1, c2);
+    rgb = ch === undefined ? [NaN, NaN, NaN] : channelsToSrgb(space, ch);
+  }
+  return [
+    channelByte(rgb[0]),
+    channelByte(rgb[1]),
+    channelByte(rgb[2]),
+    channelByte(alpha),
+  ];
 }
 
 /**

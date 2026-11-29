@@ -2275,7 +2275,10 @@ export interface IComputeEngine {
    * - `{ fill, count }`: `count` cells, each holding the evaluated `fill`;
    * - `{ elements }`: one cell for each evaluated element, in order;
    * - `{ adopt }`: the storage itself, of the kind that the cell type
-   *   selects (`arrayStorageKind()`), with no pass over its cells.
+   *   selects (`arrayStorageKind()`), with no pass over its cells;
+   * - `{ copy }`: one cell for each cell of the array `copy`, as
+   *   `{ elements }` with the cells of `copy`; a copy of its storage when
+   *   its cells are already machine cells of the cell type.
    *
    * Each value of `fill` and `elements` is checked and converted as the
    * value of a store is. Returns the array (`isMutableArray()`), or the
@@ -2294,6 +2297,7 @@ export interface IComputeEngine {
       | { readonly fill: Expression; readonly count: number }
       | { readonly elements: ReadonlyArray<Expression> }
       | { readonly adopt: ArrayCells }
+      | { readonly copy: Expression & ArrayInterface }
   ): Expression;
 
   /** @internal Compile a boxed expression. */

@@ -21,9 +21,15 @@ import {
   arrayStorageKind,
   arrayTupleLayout,
   arrayTupleType,
+  cellBytes,
   throughTransparentAliases,
   type ArrayStorage,
 } from '../../common/type/array-storage.js';
+import {
+  CHANNEL_MAX,
+  colorCellBytes,
+  type ColorChannelSpace,
+} from '../numerics/color-conversion.js';
 import { isSubtype, resolveTypeReference } from '../../common/type/subtype.js';
 import { stripMissingFromType } from '../../common/type/utils.js';
 import { nanPoint, pointArity } from '../collection-utils.js';
@@ -61,6 +67,8 @@ type CellSpec = {
   readonly cellType: BoxedType;
   readonly storage: ArrayStorage;
   readonly tuple: boolean;
+  /** The cell of the type `color`: four bytes R, G, B, A of sRGB. */
+  readonly color: boolean;
   /** For a tuple cell: the name of the nominal type when the cell type is
    * one (`Pixel`), else `Tuple`. `undefined` for every other cell. */
   readonly tag: string | undefined;
@@ -110,7 +118,11 @@ class NamedArrayTuple extends BoxedFunction {
  * - `adopt`: the storage itself, with no pass over it. It must be of the
  *   storage kind of the cell type, with four bytes for each tuple cell. The
  *   cells are not checked: the caller guarantees that each holds a value of
- *   the cell type.
+ *   the cell type;
+ * - `copy`: one cell for each cell of the array `copy`, in order, as
+ *   `elements` with the cells read from `copy`. When those cells are
+ *   already cells of the cell type (`sameMachineCells()`), a copy of the
+ *   storage, with no pass over the cells.
  *
  * The value of `fill` is evaluated once, and each element of `elements`
  * once; the evaluated value is checked and converted as the value of a store
@@ -119,7 +131,8 @@ class NamedArrayTuple extends BoxedFunction {
 export type ArraySource =
   | { readonly fill: Expression; readonly count: number }
   | { readonly elements: ReadonlyArray<Expression> }
-  | { readonly adopt: ArrayCells };
+  | { readonly adopt: ArrayCells }
+  | { readonly copy: Expression & ArrayInterface };
 
 /**
  * BoxedArray — a mutable array, the second mutable value kind beside
@@ -153,6 +166,13 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
 
   /** The cells. `_store()` and `_swapWith()` are the only writers. */
   _cells: ArrayCells;
+
+  /** For the `color` cell: a `Uint8ClampedArray` view of the bytes of
+   *  `_cells`, through which compiled code stores a channel (it clips, and
+   *  stores 0 for `NaN`); `undefined` for every other cell. Each write of
+   *  `_cells` writes it too (`clampedView()`, and `_aswap` of the compiled
+   *  code, `print-js.ts`). */
+  _clamped: Uint8ClampedArray | undefined;
 
   /** The number of cells. A tuple cell holds 4 entries of `_cells`. */
   _count: number;
@@ -190,6 +210,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     super(ce);
     this._spec = spec;
     this._cells = cells;
+    this._clamped = spec.color ? clampedView(cells) : undefined;
     this._count = count;
     this._version = 0;
     this._fetch = undefined;
@@ -262,6 +283,11 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
   /** @internal */
   get _tuple(): boolean {
     return this._spec.tuple;
+  }
+
+  /** @internal */
+  get _color(): boolean {
+    return this._spec.color;
   }
 
   /** @internal */
@@ -379,7 +405,8 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
    * The cell at the 1-based `index`, a negative index counting from the end.
    * For an index that is 0, not an integer or out of range: what `At` gives
    * for a list of the cell type (`NaN` for a number cell, the tuple of four
-   * `NaN` for a tuple cell, `Missing` otherwise).
+   * `NaN` for a tuple cell, `Rgb(NaN, NaN, NaN)` for a `color` cell,
+   * `Missing` otherwise).
    *
    * The read is reported to the open dependency collectors before the load,
    * as `BoxedObject._field()` reports one.
@@ -409,6 +436,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     const cells = this._cells;
     if (spec.storage === 'expression') return (cells as Expression[])[i];
     const ce = this.engine;
+    if (spec.color) return colorOfCell(ce, cells as Uint8Array, 4 * i);
     if (spec.tuple) {
       const bytes = cells as Uint8Array;
       const at = 4 * i;
@@ -467,8 +495,8 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
       if (isRedundantStore(cells[i], value)) return undefined;
       this._beforeChange();
       cells[i] = value;
-    } else if (spec.tuple) {
-      const bytes = tupleBytes(spec, value);
+    } else if (spec.tuple || spec.color) {
+      const bytes = spec.color ? colorBytes(value) : tupleBytes(spec, value);
       if (bytes === undefined)
         return this.engine.typeError(spec.cellType.type, value.type, value);
       const cells = this._cells as Uint8Array;
@@ -520,6 +548,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     if (
       a.storage !== b.storage ||
       a.tuple !== b.tuple ||
+      a.color !== b.color ||
       a.layout !== b.layout ||
       !isSubtype(a.cellType.type, b.cellType.type) ||
       !isSubtype(b.cellType.type, a.cellType.type)
@@ -532,10 +561,13 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     this._beforeChange();
     other._beforeChange();
     const cells = this._cells;
+    const clamped = this._clamped;
     const count = this._count;
     this._cells = other._cells;
+    this._clamped = other._clamped;
     this._count = other._count;
     other._cells = cells;
+    other._clamped = clamped;
     other._count = count;
     other._version += 1;
     this._afterChange();
@@ -646,6 +678,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     if (fetching === this) {
       const held = this._cells as S;
       this._cells = storage;
+      if (spec.color) this._clamped = clampedView(storage);
       return held;
     }
     this._beforeChange();
@@ -654,6 +687,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
     // typed array and not an instance of a subclass.
     const cells = this._cells as S;
     this._cells = storage;
+    if (spec.color) this._clamped = clampedView(storage);
     this._afterChange();
     return cells;
   }
@@ -757,11 +791,27 @@ export function makeArray(
 
   if ('adopt' in source) {
     const cells = source.adopt;
-    checkAdoptable(cellType, spec.storage, spec.tuple, cells, (message) => {
+    const four = cellBytes(spec) === 4;
+    checkAdoptable(cellType, spec.storage, four, cells, (message) => {
       throw new TypeError(message);
     });
-    const count = spec.tuple ? cells.length / 4 : cells.length;
+    const count = four ? cells.length / 4 : cells.length;
     return new BoxedArray(ce, spec, cells, count, type);
+  }
+
+  if ('copy' in source) {
+    const from = source.copy;
+    if (from instanceof BoxedArray && sameMachineCells(from._spec, spec)) {
+      // `cells` runs a pending fetch first. New storage and `set()`, not
+      // `slice()`: the `slice()` of an adopted Node `Buffer` shares its bytes.
+      const source = from.cells as MachineCells;
+      const cells = allocate(spec, from._count) as MachineCells;
+      (cells as Uint8Array).set(source as Uint8Array);
+      return new BoxedArray(ce, spec, cells, from._count, type);
+    }
+    const elements: Expression[] = [];
+    for (let k = 1; k <= from.count; k++) elements.push(from._read(k));
+    return makeArray(ce, cellType, { elements });
   }
 
   if ('fill' in source) {
@@ -775,7 +825,7 @@ export function makeArray(
     if (cell.error !== undefined) return cell.error;
     const cells = allocate(spec, count);
     if (spec.storage === 'expression') (cells as Expression[]).fill(value);
-    else if (spec.tuple) {
+    else if (spec.tuple || spec.color) {
       const bytes = cells as Uint8Array;
       for (let at = 0; at < bytes.length; at += 4) bytes.set(cell.bytes!, at);
     } else (cells as Float64Array).fill(cell.number!);
@@ -790,7 +840,8 @@ export function makeArray(
     const cell = convertCell(ce, spec, value);
     if (cell.error !== undefined) return cell.error;
     if (spec.storage === 'expression') (cells as Expression[])[i] = value;
-    else if (spec.tuple) (cells as Uint8Array).set(cell.bytes!, 4 * i);
+    else if (spec.tuple || spec.color)
+      (cells as Uint8Array).set(cell.bytes!, 4 * i);
     else (cells as Float64Array)[i] = cell.number!;
   }
   return new BoxedArray(ce, spec, cells, count, type);
@@ -820,9 +871,16 @@ function pinCellType(cellType: BoxedType): BoxedType {
 
 /** The cell spec of the (pinned) cell type `cellType`. */
 function cellSpec(cellType: BoxedType): CellSpec {
-  const { storage, tuple } = arrayStorageKind(cellType.type);
+  const { storage, tuple, color } = arrayStorageKind(cellType.type);
   if (!tuple)
-    return { cellType, storage, tuple, tag: undefined, elements: undefined };
+    return {
+      cellType,
+      storage,
+      tuple,
+      color,
+      tag: undefined,
+      elements: undefined,
+    };
   const t = resolveTypeReference(cellType.type);
   // Each element is read through its transparent aliases now, so that a
   // later declaration of an alias does not change the check of a byte.
@@ -848,11 +906,44 @@ function cellSpec(cellType: BoxedType): CellSpec {
     cellType,
     storage,
     tuple,
+    color,
     tag,
     elements,
     layout: arrayTupleLayout(cellType.type),
     absentTupleType,
   };
+}
+
+/**
+ * True when each cell of an array of the spec `from` is, byte for byte, a
+ * cell of an array of the spec `to`, so that a copy of the storage is the
+ * copy that the `elements` source would make from the cells it reads: both
+ * are machine cells of one storage kind, and
+ *
+ * - for a `color` cell, both are `color` cells;
+ * - for a tuple cell, both have the same head and the same layout (the
+ *   fields, with their names and their ranges);
+ * - for a scalar cell, the cell type of `from` is a subtype of the cell type
+ *   of `to`, so that each number of a cell of `from` is in the range of `to`.
+ *
+ * The cells of `from` are not checked: as for the `adopt` source, a cell
+ * that a host made outside its cell type (`200` in the storage of an
+ * `array<integer<0..100>>`) is copied, where a read and a store of it would
+ * fail.
+ */
+function sameMachineCells(from: CellSpec, to: CellSpec): boolean {
+  if (from.storage === 'expression' || from.storage !== to.storage)
+    return false;
+  if (from.color || to.color) return from.color && to.color;
+  if (from.tuple || to.tuple)
+    return (
+      from.tuple &&
+      to.tuple &&
+      from.tag === to.tag &&
+      from.layout !== undefined &&
+      from.layout === to.layout
+    );
+  return isSubtype(from.cellType.type, to.cellType.type);
 }
 
 /** The head of the value of a tuple cell: the name of the nominal type that
@@ -900,9 +991,15 @@ function outOfRange(
  * elements have the cell type (`domainAbsenceMarker()` of
  * `library/collections.ts`): `NaN` for a number type, a tuple of `NaN` for a
  * point type, `Missing` otherwise. A tuple cell gives the tuple of four
- * `NaN`, also when its type is nominal (spec section 3, "Tuple cells").
+ * `NaN`, also when its type is nominal (spec section 3, "Tuple cells"). A
+ * `color` cell gives `Rgb(NaN, NaN, NaN)`, the colour of `NaN` channels that
+ * matches no colour (choice C5 of
+ * docs/plans/2026-11-28-ce1952-color-fields-and-cell.md), as the unmatched
+ * colour cell of a restriction (`unmatchedCell()` of
+ * `library/control-structures.ts`).
  */
 function absentCell(ce: ComputeEngine, spec: CellSpec): Expression {
+  if (spec.color) return ce._fn('Rgb', [ce.NaN, ce.NaN, ce.NaN]);
   if (spec.absentTupleType !== undefined)
     return new NamedArrayTuple(
       ce,
@@ -976,6 +1073,72 @@ function tupleBytes(spec: CellSpec, value: Expression): number[] | undefined {
   return bytes;
 }
 
+/** The colour heads of the library, whose space is the head in lower
+ * case: the keys of `COLOR_OPERATORS` of `library/colors.ts`, which this
+ * module does not import (the library imports the boxed expressions). A
+ * head added there is added here. */
+const COLOR_HEADS: ReadonlySet<string> = new Set([
+  'Rgb',
+  'Hsl',
+  'Hsv',
+  'Oklab',
+  'Oklch',
+]);
+
+/**
+ * The four bytes of a `color` cell for `value`, or `undefined` when `value`
+ * is not a colour of numeric channels: a call of a colour head of the
+ * library with three channels and an optional alpha (`isColorValue()` of
+ * `library/colors.ts`). The bytes are those of `colorCellBytes()`: of the
+ * fields `r`, `g`, `b` and `alpha`, each `floor(255 v + 0.5)` clipped to
+ * 0..255, 0 for `NaN` (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md,
+ * 6.3).
+ */
+function colorBytes(value: Expression): number[] | undefined {
+  if (
+    !isFunction(value) ||
+    !COLOR_HEADS.has(value.operator) ||
+    (value.nops !== 3 && value.nops !== 4) ||
+    !isLibraryOperator(value, value.operator)
+  )
+    return undefined;
+  const ops = value.ops;
+  // A channel with no numeric value (a symbol) is not stored.
+  if (!ops.every((x) => isNumber(x) || !Number.isNaN(x.re))) return undefined;
+  return colorCellBytes(
+    value.operator.toLowerCase() as ColorChannelSpace,
+    ops[0].re,
+    ops[1].re,
+    ops[2].re,
+    ops.length === 4 ? ops[3].re : 1
+  );
+}
+
+/** The colour of the `color` cell whose four bytes start at `at` of
+ * `bytes`: `Rgb(r, g, b, a)` of the channels `byte / CHANNEL_MAX`, machine
+ * numbers, with no alpha operand for the byte 255 (the alpha 1). */
+function colorOfCell(
+  ce: ComputeEngine,
+  bytes: Uint8Array,
+  at: number
+): Expression {
+  const ops = [
+    ce.number(bytes[at] / CHANNEL_MAX),
+    ce.number(bytes[at + 1] / CHANNEL_MAX),
+    ce.number(bytes[at + 2] / CHANNEL_MAX),
+  ];
+  const alpha = bytes[at + 3];
+  if (alpha !== 255) ops.push(ce.number(alpha / CHANNEL_MAX));
+  return ce._fn('Rgb', ops);
+}
+
+/** The `Uint8ClampedArray` view of the bytes of the storage of a `color`
+ * cell (`BoxedArray._clamped`): the same buffer, offset and length. */
+function clampedView(cells: ArrayCells): Uint8ClampedArray {
+  const bytes = cells as Uint8Array;
+  return new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length);
+}
+
 /** The cell of `value` in an array of the spec `spec`, or the error of a
  * store of it. */
 function convertCell(
@@ -994,8 +1157,8 @@ function convertCell(
       return { error: ce.typeError(spec.cellType.type, value.type, value) };
     return {};
   }
-  if (spec.tuple) {
-    const bytes = tupleBytes(spec, value);
+  if (spec.tuple || spec.color) {
+    const bytes = spec.color ? colorBytes(value) : tupleBytes(spec, value);
     if (bytes === undefined)
       return { error: ce.typeError(spec.cellType.type, value.type, value) };
     return { bytes };
@@ -1011,7 +1174,7 @@ function convertCell(
 function allocate(spec: CellSpec, count: number): ArrayCells {
   switch (spec.storage) {
     case 'uint8':
-      return new Uint8Array(spec.tuple ? 4 * count : count);
+      return new Uint8Array(cellBytes(spec) * count);
     case 'int8':
       return new Int8Array(count);
     case 'uint16':
@@ -1067,7 +1230,7 @@ function machineStorageOf(x: unknown): ArrayStorage | undefined {
 function checkAdoptable(
   cellType: BoxedType,
   storage: ArrayStorage,
-  tuple: boolean,
+  four: boolean,
   cells: ArrayCells,
   fail: (message: string) => never
 ): void {
@@ -1075,7 +1238,7 @@ function checkAdoptable(
     fail(
       `the storage of an array<${cellType.toString()}> must be ${storageName(storage)}, not ${describeStorage(cells)}`
     );
-  if (tuple && cells.length % 4 !== 0)
+  if (four && cells.length % 4 !== 0)
     fail(
       `the storage of an array<${cellType.toString()}> holds 4 bytes for each cell: its length, ${cells.length}, is not a multiple of 4`
     );
@@ -1148,12 +1311,12 @@ export function hostArray(
   const type = ce.type(
     cellType ?? DEFAULT_CELL_TYPES[kind as Exclude<ArrayStorage, 'expression'>]
   );
-  const { storage: wanted, tuple } = arrayStorageKind(type.type);
-  if (wanted === 'expression')
+  const wanted = arrayStorageKind(type.type);
+  if (wanted.storage === 'expression')
     fail(
       `the cell type ${type.toString()} has expression cells, which a typed array cannot hold`
     );
-  checkAdoptable(type, wanted, tuple, cells, fail);
+  checkAdoptable(type, wanted.storage, cellBytes(wanted) === 4, cells, fail);
   return makeArray(ce, type, { adopt: cells }) as BoxedArray;
 }
 

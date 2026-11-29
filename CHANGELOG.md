@@ -38,6 +38,38 @@
   `Rgb255(255, 128, 0)` is `Rgb(1, 128/255, 0)`, and
   `ColorToString(Rgb255(255, 128, 0))` is `"#ff8000"`.
 
+- **An `array<color>` stores each color in four bytes.** A cell holds the
+  bytes R, G, B and A of sRGB in one `Uint8Array`, the layout of an
+  `ImageData`, so a raster of colors is the pixels of a canvas with no
+  conversion. A store converts the color to sRGB and stores each channel and
+  the alpha as `floor(255 v + 0.5)`, clipped to 0 to 255 (0 for `NaN`); no
+  channel is gamut mapped. A read gives `Rgb(r/255, g/255, b/255, a/255)`,
+  with no alpha when its byte is 255, and `Rgb(NaN, NaN, NaN)` for an index
+  that names no cell. After `a[1] = oklch(0.7, 0.1, 30)`, `a[1]` is
+  `Rgb(0.8352…, 0.5254…, 0.4745…)`, `a[1].hex` is `"#d58679"`, the `hex` of
+  the color stored, and `a[1].matches(oklch(0.7, 0.1, 30), 1/255)` is `True`.
+  `a[i] == c` holds when each channel of `c` is a multiple of 1/255
+  (`rgb255(255, 128, 0)`, `color("white")`).
+  `ArrayFrom(colors, "color")` makes such an array from a list of colors.
+
+- **`ce.array(bytes, "color")` adopts a `Uint8Array` of four bytes for each
+  cell,** with no copy, as for a tuple cell of four bytes: the host, the
+  interpreter and compiled code read and write the same bytes. A length that
+  is not a multiple of 4 throws a `TypeError`.
+
+- **Compiled JavaScript reads and writes the cells of an `array<color>`,
+  and GLSL reads them.** The code stores the bytes that the interpreter
+  stores. A channel of a cell (`px[i].r`) is one read of a byte and one
+  division, with no color object; a cell stored unchanged copies its four
+  bytes; a test of a cell against a constant color whose channels are
+  multiples of 1/255 (`px[i] == color("white")`) compares the four bytes; a
+  constant color stored is four byte constants. An invert pass takes 1.4 to
+  1.7 times the same pass over tuples of four bytes. A store of a color that can be of two color spaces at run time
+  declines: convert each arm with `AsRgb`. On GLSL a cell is a `vec4` of the
+  sRGB channels and the alpha, read from an `RGBA8UI` texture or, with
+  `storage: { A: 'sampler2D' }`, from a normalized `RGBA8` texture with no
+  arithmetic.
+
 ### Behavior Changes
 
 - **The standard library declares the parameters that map over a
@@ -52,6 +84,13 @@
   map. `Add`, the relational
   operators, `String`, `Remainder`, `Conjugate`, `Chop` and `Symbol` keep the
   flag for now.
+
+- **The cells of an `array<color>` are four bytes; they were expressions.**
+  A color stored in a cell is converted to sRGB and rounded to 8 bits for
+  each channel and for the alpha, so the cell no longer reads as the color
+  written: after `a[1] = oklch(0.7, 0.1, 30)`, `a[1]` was that `Oklch`
+  color and is now an `Rgb` color one rounding away from it. Declare
+  `array<any>` to keep each color as written.
 
 - **`Color` of a string answers in the color space of the string.** It
   answered an `Oklch` color for every string. It now answers an `Rgb` color
@@ -86,6 +125,28 @@
   Exact values and `NaN` results do not change.
 
 ### Improvements
+
+- **`ArrayFrom(a)` of a mutable array copies its storage when the cells
+  already fit the new cell type.** A copy of an array of 1,048,576 `Pixel`
+  cells (`arrayFrom(a, "Pixel")`) took about 1.5 s, because each cell was
+  read as a tuple and stored again; it now takes about 1 ms. The copy is
+  made this way when the two cell types are the same tuple of four bytes,
+  are both `color`, or are numeric cells of one storage where the cell type
+  of `a` is in the new cell type. Every other copy still checks each cell.
+
+- **A function compiled to JavaScript takes inputs, and holds the value of
+  a variable of the block that made it.** `compile()` of a function with a
+  name in the `inputs` option declined (`success: false`); it now compiles,
+  and `run()` takes the values of the inputs in an object after the
+  arguments: with `f` the function `x ↦ x + k`,
+  `compile(f, { inputs: { k: 'real' } }).run(1, { k: 10 })` is `11`. A
+  function that was made in a block and that reads a variable of the block
+  also declined when it was compiled after the block. It now compiles, with
+  the value of the variable in the code, when the block assigns the variable
+  only where it declares it: in Epsil, after `let t = 3` and
+  `let f = do { let k = 2 * t; (x) => x + k }`, `compile(f).run(1)` is `7`
+  from compiled code. A variable that the block assigns again and the
+  variable of a loop still decline; give them in `inputs`.
 
 - **Compiled color code allocates nothing inside a function and is
   faster.** The conversions among sRGB, OKLab and OKLCh, `ColorMix` and
@@ -127,6 +188,22 @@
   the host decline on an input, whose color space is the host's choice;
   `AsRgb(tint).hex` compiles.
 
+
+- **`ColorDelta` is computed in OKLab directly and is faster.** Each color
+  was converted to OKLCh and back to OKLab before the distance was taken.
+  The channels of an `Oklab` color are now read as written, an `Oklch` color
+  is converted once, and any other color is converted from its sRGB
+  channels. In compiled JavaScript,
+  `ColorDelta(Rgb(x, y, 0.2), Oklab(x, 0.1, y))` went from about 110 ns to
+  about 50 ns for each call. The last digits of a result can change: the
+  interpreter and compiled code change together.
+
+- **A color that crosses a call in compiled JavaScript costs less.** The
+  color object of a result, of an argument and of the result of a function
+  that the code does not inline is made with a check of its channels that
+  allocates nothing. A loop that mixes each of 64,000 cells with a color
+  input took 15.4 ms and takes 8.0 ms; through a user function that the code
+  does not inline, 25.9 ms and 11.2 ms. The object is unchanged.
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**
   (#668, contributed by [enumeratio](https://github.com/enumeratio)), as in
@@ -173,6 +250,14 @@
 
 ### Bug Fixes
 
+- **A compiled function that reads a variable of the block that made it no
+  longer takes the value of another variable of the same name.** In Epsil,
+  after `let k = 6` and `let f = do { let k = 2; (x) => x + k }`,
+  `compile(f).run(1)` was `7`, from compiled code that held the outer `k`;
+  it is now `3`, as `f(1)` is. When the block assigns its `k` again, or `k`
+  is the variable of a loop, the function now declines and `run()` gives the
+  interpreter's value, where it gave a value computed with the outer
+  variable.
 - **A non-integer degree leaves `ChebyshevT`, `ChebyshevU`, `LegendreP`,
   `HermiteH` and `LaguerreL` unevaluated,** as documented (CE-1592, #668,
   contributed by [enumeratio](https://github.com/enumeratio)).
@@ -216,6 +301,24 @@
   same error, and now calls the member with `q`. For a member that takes a
   list, declare the parameter of the function `any` or with the list type: a
   parameter with no type maps the function over a list argument (CE-1957).
+- **A value piped into a protocol member of its type is the receiver of the
+  member.** With a protocol member
+  `function tint(self: Self, c: integer) -> integer` and a type `Grid` that
+  conforms, the Epsil pipe `Grid(1, []) |> tint(2)` put the piped value last
+  and gave a `protocol-implementation-missing` error for the integer `2`. It
+  is now `tint(Grid(1, []), 2)`, the call that `Grid(1, []).tint(2)` makes,
+  and the pipe has the type of that call. A member with the name of a
+  library function no longer changes a pipe into that function: with a
+  member `take(self: Self, n: integer)`, `[1, 2, 3] |> take(2)` was an
+  `incompatible-type` error and is `[1, 2]` again, and `s |> take(2)` calls
+  the member for a value `s` of a conforming type. A piped value whose type
+  is not known (a parameter with no declared type) is the receiver of a
+  member that has no library function of its name, and is placed as the
+  library function places it otherwise. `epsilSignatureHelp()` marks the
+  parameter `self` as filled by the piped value (`implicit: 'pipe'`) where
+  the piped value is the receiver: after `g |> tint(` with `g` a `Grid`, it
+  gives `tint(self: Grid, c: integer) -> integer` with the active parameter
+  `c` (CE-1960).
 
 ## 0.204.5 _2026-11-28_
 

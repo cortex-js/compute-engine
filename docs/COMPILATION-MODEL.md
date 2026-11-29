@@ -811,6 +811,25 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ColorToColorspace(g(Rgb(x, 0, 0)), "rgb")` declines ("whose alpha is
   known at run time only"), where the interpreter gives `(0.5, 0, 0)` at
   `x = 0.5`; so does `ColorToColorspace(tint, "rgb")` of a colour input.
+- `javascript` (crafted), `px: array<color>`, `i: integer`, `x: real`: a
+  store in a `color` cell of a colour that can be of several spaces at run
+  time declines:
+  `px[i] = if x > 0 { rgb(x, 0, 0) } else { hsl(120, 1, 0.5) }`; the
+  interpreter stores the bytes 0, 255, 0, 255 at `x = 0`. With
+  `asRgb(hsl(120, 1, 0.5))` in the arm it compiles and stores those bytes.
+- `javascript` (crafted), `px: array<color>`, `n: integer`: `px[1..n]`,
+  `At` of `px` with a list of indexes, and `listFrom(px)` decline ("it
+  compiles for cells of one number"); the interpreter gives the list of the
+  colours. A loop over the indexes compiles.
+- `javascript` (plausible: Tycho's raster; a cost, not a value),
+  `px: array<color>`: the test of a cell against a constant colour is a test
+  of its four bytes only where the cell is read in the function of the
+  test. A cell that a user function returns
+  (`function get(x, y) -> color { px[…] }`, which the code does not inline)
+  is a colour object, and `get(x, y) == live` is four tests within `1e-6`.
+  A Game of Life step of 1024 × 1024 cells written that way takes 1.13 to
+  1.21 times the step on tuples of four bytes
+  (`scripts/repros/2026-11-28-ce1952-life-color-raster.mts`).
 - `javascript` (crafted), `x: real`, `probe` a function of the host of the
   signature `(any) -> real`: an argument that is a colour that can be of
   several spaces at run time, or a list of colours, declines:
@@ -827,8 +846,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
   the operator is in the body of the loop. Through a user function that is
   not inlined it runs at each call: with
   `function shade(c: color, t: real) -> color { colorMix(c, tint, t) }`, a
-  pass of 64,000 cells `px[x] = toPixel(shade(cell, t))` takes 27.9 ms,
-  and 15.9 ms with `colorMix(cell, tint, t)` written in the loop (one
+  pass of 64,000 cells `px[x] = toPixel(shade(cell, t))` takes about
+  11 ms, and 8 ms with `colorMix(cell, tint, t)` written in the loop (one
   machine). The values are the interpreter's.
 
 - `plausible?` — `javascript`, `x: real`, `y: real`, `z: real`:
@@ -3032,6 +3051,51 @@ interpreter. Without the signature the parameter `t` has the type
 not a scalar"). A recursion into a tree whose depth is not stated (a list of
 lists of lists...) has no settled shape and declines in either form.
 
+A function value that a host compiles as the root (CE-1954) is called with
+its arguments, `run(a0, a1, …)` (`calling: 'lambda'`). The names that its
+body reads from outside itself are of three kinds:
+
+- A name of the engine with a value is that value in the code, as in an
+  expression, and the name is in `symbolDeps`: with `k = 6`, `(x) => x + k`
+  compiles to `6 + a0`.
+- A local of the block that made the function value is the value that the
+  run of the block gave it, when the text of the block writes the local only
+  by its declaration. After `let f = do { let k = 2 * t; (x) => x + k }` with
+  `t = 3`, `compile(f)` gives `6 + a0`. The same holds for a local of the
+  body of a function that returns the value
+  (`function mk(a) { let k = 2 * a; (x) => x + k }`: `mk(3)` and `mk(10)`
+  compile with 6 and 20). The name is not in `symbolDeps`. A local that the
+  block writes again declines, whatever the order of the statements: an
+  `Assign` or an `AddTo` of the name after the function is made
+  (`do { let k = 2; let g = (x) => x + k; k = 5; g }`), or in another
+  function value of the block (`let inc = () => do { k = k + 1 }`), which can
+  run after the compilation; the interpreter's function reads the last value.
+  The variable of a loop declines too
+  (`for d in [3, 6] { if d == 3 { f = (x) => x + d } }`), and so does a local
+  that holds a mutable array. The check reads the names in the text of the
+  block, so a local of an inner block with the same name counts as a write.
+  A variable of the engine with the name of the local is another variable:
+  with `let k = 6` around `do { let k = 2; (x) => x + k }`, the code holds 2,
+  and a user function of the body that reads the outer `k` holds 6.
+- A name that the host gives in `inputs` (or in `symbolic`) is an input, on
+  JavaScript: the host passes an object of the inputs after the arguments,
+  `compile(f, { inputs: { k: 'real' } }).run(1, { k: 10 })`, also for a name
+  that a user function of the body reads and for a captured local. The
+  object is checked as the inputs object of an expression is (a complex
+  number for a `real` input throws a `TypeError` that names the input), and
+  code that is stored and loaded takes the same arguments. A call that
+  leaves the object out reads no value for the input, and the result is
+  unspecified. The interpreter fallback of a function that declines takes
+  the same arguments, and gives a captured local that is an input its value
+  for every function of the block that reads it, for the time of the run.
+  For a function with a rest parameter, the fallback reads the last argument
+  as the inputs object when it is an object that is not a list, a complex
+  number or a color. On interval-js a function that reads an input declines.
+
+Any other name that the body reads (a name with no value that is not in
+`inputs`) declines, with the name in `diagnostic.binding`: the engine itself
+calls a compiled function with its arguments only.
+
 The interpreter keeps first-class functions: lambdas, closures, currying,
 partial application and function values.
 
@@ -4175,8 +4239,8 @@ array input is read on GLSL ("Arrays" below).
 
 A mutable array (`array<T>`, `docs/plans/2026-11-25-mutable-arrays-spec.md`)
 whose cells are machine cells compiles on `javascript`, in the default mode.
-Machine cells are a bounded integer type (`integer<0..255>`), `real`, and a
-tuple of four bytes; an array of any other cell type declines.
+Machine cells are a bounded integer type (`integer<0..255>`), `real`, a
+tuple of four bytes, and `color`; an array of any other cell type declines.
 
 ```js
 executeEpsil(ce, `let screen = arrayFrom(repeat(0, 64000), "integer<0..255>")
@@ -4271,6 +4335,50 @@ function of the host, which receives the engine's value. A tuple cell is read
 as a record of its type (`px[i].g` is one read of a byte) and written from a
 tuple that the code builds, with no allocation.
 
+**A `color` cell** (`array<color>`) is four bytes R, G, B, A of sRGB, the
+storage of a tuple cell of four bytes
+(`docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`, section 6). The
+code stores the bytes of the interpreter, for every color:
+
+- A read is an sRGB color of the four bytes, each divided by 255: four
+  numbers and no object ("Color values"), so `px[i].r` is one read of a byte
+  and one division. Where the index names no cell it is the color of three
+  `NaN` channels with the alpha 1, the interpreter's `Rgb(NaN, NaN, NaN)`.
+  For each byte `b`, `(b / 255) * 255` is `b` in doubles, so
+  `floor(px[i].r * 255)` is the byte of the cell, and the channel is that of
+  `Rgb255(b, …)`.
+- A store converts the color to sRGB and writes, for each channel and for
+  the alpha as written, `Math.floor(255 * v + 0.5)` through a
+  `Uint8ClampedArray` view of the cells, which clips to 0 to 255 and writes 0
+  for `NaN`. No channel is gamut mapped.
+- Three folds keep the speed of bytes, each with the value of the rule it
+  replaces. A cell stored unchanged (`px[j] = px[i]`, also through a local)
+  is four reads and four stores of a byte. A test of a cell against a
+  constant color (`px[i] == live`, `!=`) is a test of the four bytes when
+  one byte for each channel is within the tolerance `1e-6`
+  (`rgb255(255, 128, 0)`, `color("white")`), and the constant `false`
+  (`true` for `!=`) when a channel of the constant is no multiple of 1/255
+  (`rgb(0.3, 0.3, 0.3)`). A constant color stored is four byte constants.
+  These apply where the read of the cell is in the function of the test or
+  of the store: a cell that a user function returns (`get(x, y) == live`
+  with a `get` that the code does not inline, as a function that reads an
+  array is not) is a color object, and its test is the four tests within
+  `1e-6`.
+- A store of a color that can be of two spaces at run time (an `If` whose
+  arms are an `Rgb` and an `Hsl` color) declines: the code holds such a
+  color in OKLCh, where the interpreter converts the arm taken, and a
+  channel at a half level could round to another byte. Convert each arm
+  with `AsRgb`. A color input is stored with the interpreter's bytes: the
+  code holds it in sRGB, converted as the interpreter converts it.
+- `At` with a range or a list of indexes, and `ListFrom`, decline for color
+  cells.
+
+```js
+ce.assign('px', ce.array(new Uint8Array([255, 128, 0, 255]), 'color'));
+executeEpsil(ce, 'let dim = (i: integer) => do { let c = px[i]; px[i] = rgb(0.5 * c.r, 0.5 * c.g, 0.5 * c.b, c.alpha); 0 }');
+compile(ce.box('dim').evaluate()).run(1);   // the bytes are 128, 64, 0, 255
+```
+
 **The values.**
 
 - A read gives the interpreter's value for every index: from 1, from the
@@ -4341,13 +4449,13 @@ compile(ce.box(['At', 'A', 'i']), { to: 'glsl' }).code;
 The host binds two uniforms for `A`:
 
 - a sampler named `A` (`freeSymbolTypes.A.lowered`): `highp usampler2D` for
-  `Uint8Array`, `Uint16Array` and `Uint32Array` cells and for a tuple cell of
-  four bytes, `highp isampler2D` for the signed ones, `highp sampler2D` for
+  `Uint8Array`, `Uint16Array` and `Uint32Array` cells, for a tuple cell of
+  four bytes and for a `color` cell, `highp isampler2D` for the signed ones, `highp sampler2D` for
   `real` cells. The texture holds one cell in each texel, row by row from
   texel (0, 0), read at level 0 with no filtering: the red channel for a cell
   of one number (`R8UI`, `R16UI`, `R32UI`, `R8I`, `R16I`, `R32I`, `R32F`),
-  the four channels for a tuple cell (`RGBA8UI`), whose read is one fetch and
-  one index test and gives a `vec4`. The width is read in the shader
+  the four channels for a tuple cell or a `color` cell (`RGBA8UI`), whose
+  read is one fetch and one index test and gives a `vec4`. The width is read in the shader
   (`textureSize`), so the host chooses it; the host pads the last row, and
   uploads 8-bit and 16-bit cells with `UNPACK_ALIGNMENT` 1 and `real` cells
   converted to a `Float32Array`. It uploads again when `version` changed.
@@ -4367,6 +4475,16 @@ refuses that read (`INVALID_OPERATION`) and reads it only with
 (`scripts/repros/2026-11-26-array-glsl-texel-read.mjs`, run one time on
 headless Chromium with SwiftShader). A pixel function whose result is a
 tuple of bytes is divided by 255 before it writes a normalized framebuffer.
+
+A read of a `color` cell is an sRGB color, a `vec4` of the three channels
+and the alpha (`resultColorSpace` is `rgb` when it is the result): the
+texel divided by 255 from an `RGBA8UI` texture, and the texel as it is,
+with no arithmetic, from a normalized `RGBA8` texture
+(`storage: { A: 'sampler2D' }`). Where the index names no cell it is
+`vec4(NaN, NaN, NaN, 1.0)`. A channel is a 32-bit float there: it is the
+level of the byte, the value of the JavaScript read within `1e-6`. A pixel
+function whose result is that color writes it as it is to a normalized
+framebuffer.
 
 A cell of an integer type is a float on GLSL, exact within -16,777,216 to
 16,777,216: integer cells whose declared range is wider decline
