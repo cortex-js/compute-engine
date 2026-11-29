@@ -136,8 +136,26 @@ describe('the Epsil static check of the same calls', () => {
     expect(
       check('let kx = (k, x: real) => k + x\nkx([1, 2], [10, 20])')
     ).toEqual({ codes: [], value: '[11,22]' });
-    expect(check('let kx = (k, x: real) => k + x\nkx(1, [10, 20])')).toEqual(
-      { codes: [], value: '[11,21]' }
-    );
+    expect(check('let kx = (k, x: real) => k + x\nkx(1, [10, 20])')).toEqual({
+      codes: [],
+      value: '[11,21]',
+    });
+  });
+
+  test('CE-1929: a `let` beside a parameter that binds whole maps the list without a diagnostic', () => {
+    // `p` binds whole (`tuple<number>`, from `p[1]`). The named call maps
+    // at `x` (`pointListParamSlots`), so the static check admits the list.
+    expect(
+      check('let f = (p, x: real) => p[1] + x\nf([1, 2], [10, 20])')
+    ).toEqual({ codes: [], value: '[11,21]' });
+    expect(
+      check('let f = (p, x: real) => p[1] + x\nf([1, 2], "a")').codes
+    ).toEqual(['incompatible-type']);
+    // A parameter declared as a list binds whole, and the named call does
+    // not map beside it.
+    expect(
+      check('let f = (L: list<real>, x: real) => L[1] + x\nf([1, 2], [10, 20])')
+        .codes
+    ).toEqual(['incompatible-type']);
   });
 });

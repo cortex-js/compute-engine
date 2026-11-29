@@ -287,6 +287,13 @@
 
 ### Bug Fixes
 
+- **The Epsil static check no longer reports a type error for a call that maps a
+  list** (CE-1929). With `let f = (p, x: real) => p[1] + x`, the call
+  `f([1, 2], [10, 20])` gives `[11, 21]`, because the call maps over the list at
+  `x`, but the check reported `incompatible-type` at `[10, 20]`. The check now
+  admits the list where the call maps it. A value that does not fit is still
+  reported: `f([1, 2], "a")` is an `incompatible-type` error.
+
 - **An Epsil body that is only an equation of an element or a field of a
   variable gets the warning `equation-not-assignment`** (CE-1864). In
   `let a = [1, 2]; match 1 { 1 => a[1] = 2 }; a`, the case body compares `a[1]`

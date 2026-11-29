@@ -3290,12 +3290,20 @@ function annotatedLiteral(x: Expression | undefined): Expression | undefined {
  * A callee that reads a `Function` literal from a field of a constant
  * dictionary (`lib.T("abc")`) is checked against that literal, as the call
  * is the literal applied (`constantFieldLiteral`).
+ *
+ * With `named`, the operands are those of the call of a name that holds the
+ * literal (`f(…)` after `let f = …`, the Epsil static check). That call maps
+ * a list as the named route does (`pointListParamSlots`), at every scalar
+ * parameter beside one that binds whole, so the gate is the one of a named
+ * call: `f([1, 2], [10, 20])` with `f = (p, x: real) ↦ p[1] + x` maps over
+ * `x` and gives no error.
  */
 export function validatedLiteralApplicationOperands(
   ce: ComputeEngine,
   literal: Expression,
   ops: ReadonlyArray<Expression>,
-  diagnostic = false
+  diagnostic = false,
+  named = false
 ): ReadonlyArray<Expression> | undefined {
   if (!ce.strict) return undefined;
   const annotated = annotatedLiteral(constantFieldLiteral(literal) ?? literal);
@@ -3316,10 +3324,14 @@ export function validatedLiteralApplicationOperands(
   // one typed `unknown` is beside one that binds whole. Beside a parameter
   // that binds whole with none typed `unknown` (`(p, x: real) ↦ p[1] + x`,
   // `p` typed `tuple<number>`), the application does not map, and the gate
-  // reads `checkedType`, which refuses a list at `x` (CE-1928).
+  // reads `checkedType`, which refuses a list at `x` (CE-1928). A named call
+  // of the literal (`named`) maps at `x`, so its gate is the one of the named
+  // route, read from the literal's own signature: `checkedType` relaxes the
+  // bare `p` to `any`, which is no point parameter.
   const besideWhole = unknownBesideWholeParameters(literalType);
-  const gate: Threadable =
-    paramsAreScalar(literalType) && !isPolymorphicType(literalType)
+  const gate: Threadable = named
+    ? threadableGate(literalType, paramsAreScalar(literalType), true)
+    : paramsAreScalar(literalType) && !isPolymorphicType(literalType)
       ? true
       : besideWhole !== undefined
         ? (i: number) => besideWhole[i] === true

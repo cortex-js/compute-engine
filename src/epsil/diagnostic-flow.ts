@@ -165,7 +165,13 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
     const hasArgumentFacts = args.some((op, i) => op !== node.ops[i]);
     let invalid: readonly Expression[] | null | undefined;
     if (literal !== undefined && isFunction(literal, 'Function'))
-      invalid = validatedLiteralApplicationOperands(ce, literal, args, true);
+      invalid = validatedLiteralApplicationOperands(
+        ce,
+        literal,
+        args,
+        true,
+        true
+      );
     else if (node.operatorDefinition !== undefined) {
       const definition = node.operatorDefinition;
       invalid = validateArguments(
