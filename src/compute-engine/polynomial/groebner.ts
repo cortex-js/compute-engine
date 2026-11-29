@@ -381,7 +381,6 @@ function largePrimeDomain(p: bigint): Domain<bigint> {
  * `Domain.bits`). */
 type Polynomial<T> = { mons: Monomial[]; coefs: T[]; bits: number };
 
-
 /** An element of the basis under construction. */
 type Element<T> = {
   poly: Polynomial<T>;
@@ -789,14 +788,13 @@ class Buchberger<T> {
     // The basis is minimal: no leading monomial divides another. Reducing
     // the other terms of each element by the others gives the reduced basis.
     const minimal = active.map((k) => elements[k]);
-    const result = minimal.map(
-      (g, k) =>
-        this.normalize(
-          this.normalForm(
-            g.poly,
-            minimal.filter((_, l) => l !== k)
-          )
+    const result = minimal.map((g, k) =>
+      this.normalize(
+        this.normalForm(
+          g.poly,
+          minimal.filter((_, l) => l !== k)
         )
+      )
     );
     return result.sort((a, b) => compare(b.mons[0], a.mons[0]));
   }

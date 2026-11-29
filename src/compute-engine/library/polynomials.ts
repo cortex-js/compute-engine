@@ -44,10 +44,7 @@ import {
   mpolyAndDenominatorFromExpanded,
   mpolyToBoxed,
 } from '../boxed-expression/multivariate-poly.js';
-import {
-  groebnerBasis,
-  type MonomialOrder,
-} from '../polynomial/groebner.js';
+import { groebnerBasis, type MonomialOrder } from '../polynomial/groebner.js';
 import { isPrimeBigint } from '../numerics/primes.js';
 import { CancellationError } from '../../common/interruptible.js';
 
@@ -648,7 +645,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         },
       },
       lazy: true,
-      signature: '(polynomials: value, variables: value, options: value?) -> list',
+      signature:
+        '(polynomials: value, variables: value, options: value?) -> list',
       evaluate: ([polysExpr, varsExpr, optionsExpr]) => {
         if (!polysExpr || !varsExpr) return undefined;
         const ce = polysExpr.engine;

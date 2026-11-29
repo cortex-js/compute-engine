@@ -74,7 +74,9 @@ export function verifyGroebnerBasis(
     );
 
   // The division algorithm with monic divisors.
-  const monic = g.map((f, i) => scale(f, field.inv(f.get(leads[i].join(','))!), field));
+  const monic = g.map((f, i) =>
+    scale(f, field.inv(f.get(leads[i].join(','))!), field)
+  );
   const remainderIsZero = (f: Poly): boolean => {
     const rest = new Map(f);
     while (rest.size > 0) {
@@ -152,7 +154,9 @@ export function basisInIdealOfInputs(
   type Combination = { poly: Poly; cof: Poly[] };
   const g: Combination[] = f.map((poly, i) => ({
     poly: new Map(poly),
-    cof: f.map((_, j) => (i === j ? new Map([[zeroKey, field.one]]) : new Map())),
+    cof: f.map((_, j) =>
+      i === j ? new Map([[zeroKey, field.one]]) : new Map()
+    ),
   }));
   const leadOf = (x: Combination) => leadingMonomial(x.poly, greater);
 
@@ -180,12 +184,18 @@ export function basisInIdealOfInputs(
         x.poly.get(m.join(','))!,
         field.inv(g[k].poly.get(l.join(','))!)
       );
-      subtract(x, c, m.map((e, i) => e - l[i]), g[k]);
+      subtract(
+        x,
+        c,
+        m.map((e, i) => e - l[i]),
+        g[k]
+      );
     }
   };
 
   // Buchberger's algorithm, with the product criterion.
-  for (let i = g.length - 1; i >= 0; i--) if (g[i].poly.size === 0) g.splice(i, 1);
+  for (let i = g.length - 1; i >= 0; i--)
+    if (g[i].poly.size === 0) g.splice(i, 1);
   const pairs: [number, number][] = [];
   for (let j = 1; j < g.length; j++)
     for (let i = 0; i < j; i++) pairs.push([i, j]);
@@ -222,7 +232,10 @@ export function basisInIdealOfInputs(
 
   return basis.every((b) => {
     const target = readPoly(b, vars, field);
-    const x: Combination = { poly: new Map(target), cof: f.map(() => new Map()) };
+    const x: Combination = {
+      poly: new Map(target),
+      cof: f.map(() => new Map()),
+    };
     reduce(x);
     if (x.poly.size > 0) return false;
     // The proof: b + Σ cof[i]·f[i] expands to 0.
