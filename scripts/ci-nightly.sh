@@ -6,7 +6,7 @@
 #   bash scripts/ci-nightly.sh install     start it every night at 02:30 (launchd)
 #   bash scripts/ci-nightly.sh uninstall   stop it
 #   bash scripts/ci-nightly.sh run         one run now (what launchd starts)
-#   bash scripts/ci-nightly.sh run [--force] [--commit <sha>] [--priority] [--remote <host>]
+#   bash scripts/ci-nightly.sh run [--force] [--commit <sha>] [--priority] [--remote <host>] [--standard]
 #                                          --force: run even when the commit
 #                                          already passed; --commit: test that
 #                                          commit, not the main tree's HEAD
@@ -17,7 +17,10 @@
 #                                          without priority (only the publish
 #                                          check passes it);
 #                                          --remote: run the checks on univac
-#                                          (see "Remote runs" below)
+#                                          (see "Remote runs" below);
+#                                          --standard: the standard tier (see
+#                                          "Tiers" below; only the publish
+#                                          check passes it)
 #   bash scripts/ci-nightly.sh status      print the last recorded result
 #
 # Why (user decision 2026-10-28): a session no longer runs the full suite
@@ -62,6 +65,19 @@
 # takes no box lock and makes no worktree on this machine. The result is
 # recorded here as for a local run, with `host` in the state. When <host>
 # cannot be reached the attempt is `error`.
+#
+# Tiers: a run is of the nightly tier (`CE_NIGHTLY=1`: the broad grids of
+# test/compute-engine/nightly/ and the nightly-only cases of other files),
+# or, with `--standard`, of the standard tier, the suite that every other
+# full run of a session runs. The nightly tier takes about twice as long
+# (2026-11-29: 580 to 650 s of jest against 230 to 300 s), because a few
+# files check their whole data in it. A release runs the standard tier; the
+# nightly job runs the nightly tier. Either tier moves the green mark, so a
+# standard run covers a commit for the release check. A nightly run does
+# not count a standard run as covering its commit: it skips a commit only
+# when a nightly run passed at that commit (NIGHTLY_PASS), so the released
+# commit gets the nightly tier at the next nightly run. `last.json` records
+# the tier (`tier`).
 #
 # STATE_DIR is `${XDG_STATE_HOME:-$HOME/.local/state}/compute-engine-ci-nightly`.
 # It is outside the repository because the result belongs to this machine,
@@ -129,6 +145,7 @@ write_state() {
     const state = { sha, startedAt, endedAt, exit: Number(exit), result, failedJobs, log, leftOut: [], repo: process.env.REPO };
     // A run of `run --remote <host>`: the machine that ran the checks.
     if (process.env.CI_REMOTE_HOST) state.host = process.env.CI_REMOTE_HOST;
+    if (process.env.CI_TIER) state.tier = process.env.CI_TIER;
     fs.writeFileSync(file, JSON.stringify(state, null, 2) + "\n");
   ' "$@"
 }
@@ -139,9 +156,11 @@ write_state() {
 # version number. A run queued behind another one that covers its commit
 # (a publish of a version bump while the run of the commit before it is in
 # progress) then does nothing. A commit whose latest run failed is not
-# covered and runs again.
+# covered and runs again. For a run of the nightly tier, the commit must
+# also be the one of the last passing nightly run (see "Tiers").
 covered() {
-  node "$SUITE_STATUS" release-check --repo "$REPO" --head "$1" >/dev/null 2>&1
+  node "$SUITE_STATUS" release-check --repo "$REPO" --head "$1" >/dev/null 2>&1 || return 1
+  [ "$TIER" = standard ] || [ "$(cat "$NIGHTLY_PASS" 2>/dev/null)" = "$1" ]
 }
 
 find_node() {
@@ -166,6 +185,10 @@ find_node() {
 # run that finds the pid of a live run there stops (see claim_worktree).
 WT="$STATE_DIR/worktree"
 WT_OWNER="$STATE_DIR/worktree.pid"
+# The commit of the last passing run of the nightly tier (see "Tiers").
+NIGHTLY_PASS="$STATE_DIR/nightly-pass"
+# The tier of this run, set by cmd_run.
+TIER=nightly
 
 # claim_worktree: returns 1 when a live run still uses WT. Otherwise removes
 # what an earlier run left (a run killed with no time to clean up) and the
@@ -266,10 +289,15 @@ cmd_run() {
       --priority) priority=(--priority) ;;
       --commit) commit="$2"; shift ;;
       --remote) remote="$2"; shift ;;
+      --standard) TIER=standard ;;
       *) echo "ci-nightly: unknown option $1" >&2; return 2 ;;
     esac
     shift
   done
+  # CE_NIGHTLY for scripts/test.sh: the tests read only the value 1.
+  local nightly=1
+  [ "$TIER" = standard ] && nightly=0
+  export CI_TIER="$TIER"
   # Job control: each background job below gets a process group of its own,
   # so stop_group can stop all of it.
   set -m
@@ -375,7 +403,7 @@ cmd_run() {
       echo "=== declarations"
       bash scripts/test-types.sh || echo "ci-nightly: failed job: declarations"
       echo "=== test.sh"
-      CE_NIGHTLY=1 bash scripts/test.sh || echo "ci-nightly: failed job: tests"
+      CE_NIGHTLY='"$nightly"' bash scripts/test.sh || echo "ci-nightly: failed job: tests"
       true' >> "$log" 2>&1 &
   else
   # fd 3 is the console: the checks write to the log, and each phase also
@@ -392,9 +420,9 @@ cmd_run() {
     bash scripts/test-types.sh || echo "ci-nightly: failed job: declarations"
     phase test.sh
     # test.sh stops at the first failing step (set -e); its exit code is
-    # what tells a pass. CE_NIGHTLY=1 turns on the nightly suites
+    # what tells a pass. CE_NIGHTLY=1, the nightly tier, turns on the nightly suites
     # (test/compute-engine/nightly/README.md), which every other run skips.
-    CE_NIGHTLY=1 bash scripts/test.sh || echo "ci-nightly: failed job: tests"
+    CE_NIGHTLY="$nightly" bash scripts/test.sh || echo "ci-nightly: failed job: tests"
   ) >> "$log" 2>&1 &
   exec 3>&-
   fi
@@ -448,6 +476,7 @@ cmd_run() {
   fi
   write_state "$STATE_DIR/last.json" "$sha" "$started" "$(now)" "$rc" "$result" "$log" "${failed[@]}"
   cp "$STATE_DIR/last.json" "$STATE_DIR/attempt.json"
+  if [ "$result" = passed ] && [ "$TIER" = nightly ]; then echo "$sha" > "$NIGHTLY_PASS"; fi
   prune_logs
   echo "ci-nightly: $(clock) ended: ${sha:0:9} $result${failed:+ (${failed[*]})}; $(minutes_since "$locked_epoch") min of checks, $(minutes_since "$start_epoch") min in all"
   # `show` moves the green mark; `notify` tells the user of a failure.
