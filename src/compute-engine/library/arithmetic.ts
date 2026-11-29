@@ -19059,7 +19059,21 @@ function processMinMaxItem(
 function readsSumOperandValue(first: Expression): boolean {
   return (
     isViewOverHeldEagerSource(first) ||
+    isViewOverUntypedSource(first) ||
     (first.isCollection && orderIndependentSource(first) !== first)
+  );
+}
+
+/** Whether `first` is a lazy view whose finiteness is not known, over a
+ * source typed `any` or `unknown`: a call whose parameter binds a list
+ * whole, `Rest(g(x))` with `g := t ↦ [t, 2t]` and `x: any`, is typed `any`,
+ * and the view is read once its source has a value. */
+function isViewOverUntypedSource(first: Expression): boolean {
+  return (
+    isFunction(first) &&
+    first.isLazyCollection === true &&
+    first.isFiniteCollection === undefined &&
+    first.ops.some((op) => op.type.type === 'any' || op.type.isUnknown)
   );
 }
 

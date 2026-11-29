@@ -379,9 +379,11 @@ describe('a recursive signature derived again', () => {
     ce.assign('S', ce.box(['Function', "'s'", 'k']));
     const t = ce.box(['R', 'n']).type;
     expect(t.matches('string')).toBe(false);
-    expect(t.toString()).toBe('any');
+    // `S` does not read its parameter: `S(R(i − 1))` is `'s'`, whatever the
+    // type of the recursive call.
+    expect(t.toString()).toBe('integer | string');
     ce.box(['R', 3]).evaluate();
-    expect(ce.box(['R', 'n']).type.toString()).toBe('any');
+    expect(ce.box(['R', 'n']).type.toString()).toBe('integer | string');
     expect(ce.box(['R', 3]).evaluate().toString()).toBe('"s"');
   });
 

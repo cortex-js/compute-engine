@@ -343,6 +343,24 @@ function alwaysAbsentAtNumericParameter(
   });
 }
 
+/** Whether the type `t` holds `error` below its top level: a component of
+ * a tuple, an element of a list, an arm of a union. */
+function hasErrorPart(t: Type, depth = 0): boolean {
+  if (typeof t !== 'object' || depth > 8) return false;
+  const sub = (x: Type) => x === 'error' || hasErrorPart(x, depth + 1);
+  switch (t.kind) {
+    case 'tuple':
+      return t.elements.some((e) => sub(e.type));
+    case 'union':
+      return t.types.some(sub);
+    case 'list':
+    case 'indexed_collection':
+      return sub(t.elements);
+    default:
+      return false;
+  }
+}
+
 /** Derive a call's result from its body without changing the callable contract.
  * Parameters and straight-line locals carry descriptors, never runtime values.
  * Unsupported control flow and recursive calls keep the declared result. */
@@ -563,8 +581,14 @@ function callResultTypeOfBinding(
     undefined,
     memoize
   );
+  // A body typed with an `error` part (a component of a tuple) was read
+  // with an argument that only may be refused: `-x` over
+  // `tuple<integer, string | missing>` is an error for a string, and
+  // `(-1, Missing)` for the absent value. The call is then typed `any`.
   if (wide === 'collection')
-    return t === undefined || t === 'unknown' ? 'any' : t;
+    return t === undefined || t === 'unknown' || hasErrorPart(t)
+      ? 'any'
+      : t;
   // The walk of the body, bounded by a result that is not a scalar, ran and
   // gave no type (`mayDeriveUnbounded`).
   if (declined !== undefined && t === undefined && scalar === undefined)
@@ -820,6 +844,10 @@ function argumentAtWideParameter(
     }
     if (!isWideParameterType(declared)) continue;
     const kind = wideArgumentKind(args[i]);
+    // A parameter that the body does not read gives the result no shape:
+    // with `angle := t ↦ P`, `angle(x)` is the value of `P`.
+    if (kind === 'top' && !literal.op1.has(functionLiteralParameterName(param)))
+      continue;
     if (kind === 'top') return 'top';
     if (kind === 'collection') result = 'collection';
   }
@@ -1586,6 +1614,17 @@ export function appliedLiteralResultType(
     // has the same rule for a named function).
     if (isWideParameterType(slot)) {
       const kind = wideArgumentKind(args[i]);
+      // A parameter that the body does not read gives the result no shape
+      // (`argumentAtWideParameter`).
+      const param = literal.ops[i + 1];
+      if (
+        kind === 'top' &&
+        param !== undefined &&
+        !isRestParameter(param) &&
+        !isDestructuringParameter(param) &&
+        !literal.op1.has(functionLiteralParameterName(param))
+      )
+        continue;
       if (kind === 'top') return 'any';
       if (kind === 'collection') {
         wideCollection = true;

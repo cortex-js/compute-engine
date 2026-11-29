@@ -2427,6 +2427,9 @@ function paramArms(t: Type): Type[] {
     return (r.types as Type[]).map((a) => resolveTypeAlias(a));
   return [r];
 }
+function isRecordArm(a: Type): boolean {
+  return a === 'record' || (typeof a !== 'string' && a.kind === 'record');
+}
 function isCollectionKindArm(a: Type): boolean {
   return typeof a === 'string'
     ? COLLECTION_PARAM_KINDS.has(a)
@@ -2697,7 +2700,15 @@ function runtimeConformanceArms(
   const blank = (t: Type): RuntimeCheckParam | null =>
     runtimeCheckExemptParam(t)
       ? null
-      : { t, collectionArm: paramArms(t).some(isCollectionKindArm) };
+      : {
+          t,
+          // A record arm holds no `List` or `Tuple` value: with `g` declared
+          // `(integer | record{a: integer}) -> integer`, `g(z)` with
+          // `z := [1, 2]` is refused here, as `g([1, 2])` is when boxed.
+          collectionArm: paramArms(t).some(
+            (a) => isCollectionKindArm(a) && !isRecordArm(a)
+          ),
+        };
   let arms: RuntimeConformanceArm[] | null = null;
   if (sigArms !== null && sigArms.length > 0) {
     arms = sigArms.map((a) => {

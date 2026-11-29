@@ -2405,6 +2405,27 @@ export function bigOpResultType(
 ): Type {
   const top = bigOpTopType(ops);
   if (top !== undefined) return top;
+  // A string arm of the operand of the one-operand form is not reduced: the
+  // sum of a string is an error, not a value. The other arms decide the
+  // type: `Sum(Rest(y))` with `y: any` has an operand typed
+  // `list<any> | string`, whose sum can be a list.
+  if (ops.length === 1 && operator !== undefined) {
+    const t = ops[0].type;
+    if (typeof t === 'object' && t.kind === 'union') {
+      const kept = t.types.filter((x) => x !== 'string');
+      if (kept.length > 0 && kept.length < t.types.length)
+        return bigOpResultType(
+          [
+            {
+              type:
+                kept.length === 1 ? kept[0] : { kind: 'union', types: kept },
+              facts: ops[0].facts,
+            },
+          ],
+          operator
+        );
+    }
+  }
   if (ops.length === 1 && operator !== undefined) {
     // A `range` element of the collection is a list of integers: the sum of
     // `[1..2, 3..4]` is the row `[4, 6]`, as the sum of `[[1, 2], [3, 4]]`

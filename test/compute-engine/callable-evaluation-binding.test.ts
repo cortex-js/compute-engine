@@ -31,13 +31,9 @@ describe('callable evaluation follows lexical binding', () => {
         expect(apply(lambda, [ce.number(1)]).json).toBe("'local'");
         expect(eager.evaluate().json).toBe("'local'");
         for (const view of [bare, wrapped]) {
-          // The call `h(x)` of an operator definition, with `x` untyped, is
-          // typed with an absent arm.
-          expect(view.type.toString()).toBe(
-            kind === 'operator' && view === wrapped
-              ? 'list<nothing | string^2>'
-              : 'list<string^2>'
-          );
+          // The body of `h` does not read its parameter: the call `h(x)` is
+          // typed as the body, a string.
+          expect(view.type.toString()).toBe('list<string^2>');
           expect(view.at(1)?.json).toBe("'local'");
           expect([...view.each()].map((x) => x.json)).toEqual([
             "'local'",

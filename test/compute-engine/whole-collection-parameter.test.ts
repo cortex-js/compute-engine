@@ -702,12 +702,15 @@ describe('Limitations of the rule, as they behave today', () => {
       )[0]
     ).toBe('[[2,3]]');
     // A function that a nested block declares with `function` is the callee
-    // in that block, not the outer helper.
+    // in that block, not the outer helper: `h(xs)` is `[2, 3]`, not
+    // `count(xs)`. The list `xs` binds whole (P1 of the parameter-binding
+    // model), so `xs != 0` is a mask, and a selection refuses its nested-list
+    // arm `[[2, 3]]`.
     expect(
       value(
         'function f(xs) { let h = (t) => count(t)\nif xs != 0 { function h(t) { t + 1 }\nlet r = [h(xs)]\nr } }\nf([1, 2])'
       )[0]
-    ).toBe('[[2],[3]]');
+    ).toMatch(/^Error\(ErrorCode\("incompatible-type".*\[\[2,3\]\]\)$/);
     // An assignment in a branch of an `If` gives no evidence after the `If`,
     // and removes the record that the name had before it: the branch can
     // replace the helper with an element-wise one.

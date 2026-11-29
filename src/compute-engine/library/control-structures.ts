@@ -612,7 +612,17 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         // to the shorter of the two lengths. So a mask condition over a
         // collection value that is not a point or a string is typed by
         // `restrictionType()`. A scalar value is masked whole in each cell,
-        // as the element-wise selection below types it.
+        // as the element-wise selection below types it. An arm that the
+        // selection refuses (a nested list) is an error first
+        // (`selectionArmKind()`): with `f := xs ↦ If(xs > 0, [xs + 1])`,
+        // `f([1, 2])` is an error. With an else branch, the element-wise
+        // typing below is kept.
+        if (
+          shape &&
+          ifFalse === undefined &&
+          selectionArmTypeRefused(ifTrue.type)
+        )
+          return BoxedType.forResult('error', context.engine._typeResolver);
         if (
           shape &&
           ifFalse === undefined &&
@@ -2654,6 +2664,37 @@ function selectionArmKind(
   // A character is the cell of a string, and has no `NaN` either.
   if (isSubtype(present, 'character')) return refuse();
   return undefined;
+}
+
+/**
+ * True when every value of the type `t` of an arm is refused by a selection
+ * whose condition is a flat list of booleans: the type-level test of
+ * `selectionArmKind()`, which reads the same rules (a nested list, a string,
+ * a collection with no positions, a character).
+ */
+function selectionArmTypeRefused(t: Readonly<Type>): boolean {
+  if (t === 'unknown' || t === 'any' || t === 'never' || t === 'error')
+    return false;
+  if (
+    !isSubtype(t, COLLECTION_SHAPE_TYPE) ||
+    isTupleOrTupleUnionShapedType(t)
+  )
+    return isSubtype(t, 'character') && t !== 'nothing';
+  if (isSubtype(t, 'string')) return true;
+  if (!isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)) return true;
+  const element = collectionElementType(t as Type);
+  if (element === undefined) return false;
+  if (
+    isSubtype(element, COLLECTION_SHAPE_TYPE) &&
+    !isTupleOrTupleUnionShapedType(element)
+  )
+    return true;
+  const present = stripMissingFromType(element);
+  return (
+    present !== 'never' &&
+    present !== 'nothing' &&
+    isSubtype(present, 'character')
+  );
 }
 
 /**

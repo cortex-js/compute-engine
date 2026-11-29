@@ -127,12 +127,16 @@ describe('CE-543: a recursive call as an argument of another function', () => {
     expect(call.evaluate().type.toString()).toBe('error');
   });
 
-  test('a Max body over a tuple that may hold a non-number stays any', () => {
+  test('a Max body over a tuple that may hold a non-number', () => {
     const ce = new ComputeEngine();
     ce.declare('S', 'function');
     ce.assign('S', ce.box(['Function', ['Max', 'a', 'b'], 'a', 'b']));
     ce.declare('z', 'tuple<string, number>');
-    expect(ce.box(['S', 1, 'z']).type.toString()).not.toBe('number');
+    // The tuple binds whole (P1 of the parameter-binding model): the call is
+    // typed as its body `Max(1, z)` is.
+    expect(ce.box(['S', 1, 'z']).type.toString()).toBe(
+      ce.box(['Max', 1, 'z']).type.toString()
+    );
     // A tuple of numbers and lists of numbers is still read as numbers.
     ce.declare('w', 'tuple<number, list<number>>');
     expect(ce.box(['S', 1, 'w']).type.toString()).toBe('number');

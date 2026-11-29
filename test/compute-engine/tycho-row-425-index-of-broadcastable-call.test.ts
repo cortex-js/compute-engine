@@ -289,15 +289,15 @@ describe('Tycho row 425: the type of a reader of g(x) holds the value', () => {
   test('Sum of Rest is a number or a list', () => {
     // Only for a list `x`: for `x = 3` the interpreter leaves
     // `Sum(Rest(g(x)))` unevaluated (as on the commit before this change).
-    // The elements of `Rest(g(x))` are numbers or lists of any content, and
-    // a sum of such elements is a number or a list (ROADMAP CE-361). The
-    // box route gives this type for `t ↦ [t, 2\cdot t]` (ROADMAP CE-32).
+    // The parameter of `g` binds the list `x` whole (P1 of the
+    // parameter-binding model), so `g(x)` is `[x, 2x]` and is typed `any`
+    // for `x: any`: the sum of its `Rest` is `2x`, and is typed `any`.
     const ce = rowEngine();
     expect(
       staticTypeAndValues(ce, ce.box(['Sum', ['Rest', ['g', 'x']]]), 'x', [
         LIST_X,
       ])
-    ).toEqual({ type: 'list<any> | number', values: [['[5,10]', true]] });
+    ).toEqual({ type: 'any', values: [['[2,4,6]', true]] });
   });
 
   test.each(readers)('%s', (_name, json, type, ofNumber, ofList) => {
@@ -762,11 +762,9 @@ describe('Tycho row 425: a broadcastable whose cells are matrices', () => {
   test('the sum of Rest(m(x)) is a row or a matrix', () => {
     const ce = matrixEngine();
     const expr = ce.parse('\\sum \\operatorname{Rest}(m(x))');
-    // The elements of `Rest(m(x))` are of unknown type: their sum is a
-    // number (the sum of no elements is 0) or a list, spelled `list<any>`:
-    // an element can be a list whose rows differ in length, which is not a
-    // `tensor`.
-    expect(expr.type.toString()).toBe('list<any> | number');
+    // `m(x)` binds `x` whole (P1) and is typed `any` for `x: any`: the sum
+    // of its `Rest` is typed `any`.
+    expect(expr.type.toString()).toBe('any');
     expectUnsettledDecline(ce, expr);
   });
 

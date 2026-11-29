@@ -177,12 +177,15 @@ describe('CE-546: a call over a number or a tuple', () => {
     );
   });
 
+  // The parameter of `T` binds its argument whole (P1), and the call is
+  // typed as its body `2y` is typed (`Multiply(2, y)` keeps the type of a
+  // `string | tuple<real, real>` operand).
   test.each([
-    'string | tuple<real, real>',
-    'boolean | tuple<real, real>',
-  ])('a tuple arm beside another kind of arm: `%s` is typed `any`', (t) => {
+    ['string | tuple<real, real>', 'string | tuple<real, real>'],
+    ['boolean | tuple<real, real>', 'any'],
+  ])('a tuple arm beside another kind of arm: `%s`', (t, expected) => {
     expect(typeAndValue(engine(t), ['T', 'y'], ['Tuple', 3, 4])).toEqual({
-      type: 'any',
+      type: expected,
       value: '(6, 8)',
       fits: true,
     });
@@ -190,7 +193,7 @@ describe('CE-546: a call over a number or a tuple', () => {
 
   test.each([
     ['number | tuple<real, real>', 'pt', 'any'],
-    ['string | tuple<real, real>', 'pt', 'any'],
+    ['string | tuple<real, real>', 'pt', 'string | tuple<real, real>'],
     ['number | tuple<real, real>', 'boolean | pt', 'any'],
   ])(
     'a transparent alias `pt = %s`, operand `%s`, is unfolded',

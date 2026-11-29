@@ -95,21 +95,21 @@ describe('Map over a tuple yields an ordered list', () => {
     // Inline callback — the known-result path (through `mapResultType`).
     const ce1 = new ComputeEngine();
     ce1.declare('t', 'tuple');
+    // A coordinate of a bare `tuple` is of any type, and binds whole to the
+    // untyped parameter `x` (P1 of the parameter-binding model): `x + 10` can
+    // be a number, a list or an error, so the element type is `any`.
     expect(
       ce1.box(['Map', ['Function', ['Add', 'x', 10], 'x'], 't']).type.toString()
-    ).toBe('list<indexed_collection<any> | number>');
+    ).toBe('list<any>');
 
     // Assigned-symbol callback: its inferred signature `(unknown) -> number`
-    // describes a scalar element only. A coordinate of a bare `tuple` can be
-    // a list, which the body maps over, so the element type is the one of
-    // the inline callback, and the bare `tuple` source is demoted to a
-    // `list` as well.
+    // describes a scalar element only. The element type is the one of the
+    // inline callback, and the bare `tuple` source is demoted to a `list` as
+    // well.
     const ce2 = new ComputeEngine();
     ce2.declare('t', 'tuple');
     ce2.assign('g', ce2.parse('x \\mapsto x + 10'));
-    expect(ce2.box(['Map', 'g', 't']).type.toString()).toBe(
-      'list<indexed_collection<any> | number>'
-    );
+    expect(ce2.box(['Map', 'g', 't']).type.toString()).toBe('list<any>');
   });
 
   test('a list source is unchanged — still a vector/list, both lambda forms', () => {

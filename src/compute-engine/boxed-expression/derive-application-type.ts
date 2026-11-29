@@ -243,7 +243,11 @@ function signatureRefusesOperandType(
   const sig = def.signature.type;
   if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
   if (sig.typeParams !== undefined || freeTypeVariables(sig).size > 0)
-    return false;
+    return (
+      !def.inferredSignature &&
+      def.isUserFunctionDefinition &&
+      genericSignatureRefusesOperand(sig, operands)
+    );
   return operands.some((d, i) => {
     const param = paramAt(sig, i);
     if (param === undefined) return false;
@@ -326,10 +330,35 @@ function declaredSignatureRefusesOperand(
 ): boolean {
   if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
   if (sig.typeParams !== undefined || freeTypeVariables(sig).size > 0)
-    return false;
+    return genericSignatureRefusesOperand(sig as FunctionSignature, operands);
   return operands.some((d, i) => {
     const param = paramAt(sig, i);
     return param !== undefined && operandTypeRefusedAt(d.type, param);
+  });
+}
+
+/**
+ * True when a generic signature `sig` of a function with a body refuses the
+ * type of an operand, as the boxed call refuses it: a parameter with no type
+ * variable is judged as in a ground signature (`operandTypeRefusedAt`), and
+ * a parameter that is a type variable `T` whose bound cannot hold a list
+ * refuses a list or a tuple (`T: number` is strict, P2 of the
+ * parameter-binding model). With `(T, real) -> T where T`, `f(3, (1, 2))` is
+ * an error, and with `(T) -> T where T: number`, so is `g([1, 2])`.
+ */
+function genericSignatureRefusesOperand(
+  sig: FunctionSignature,
+  operands: ReadonlyArray<OperandDescriptor>
+): boolean {
+  return operands.some((d, i) => {
+    const param = paramAt(sig, i);
+    if (param === undefined) return false;
+    if (freeTypeVariables(param).size === 0)
+      return operandTypeRefusedAt(d.type, param);
+    if (typeof param !== 'object' || param.kind !== 'variable') return false;
+    const bound = sig.typeParams?.find((p) => p.name === param.name)?.bound;
+    if (bound === undefined || !cannotHoldAList(bound)) return false;
+    return operandTypeRefusedAt(d.type, bound);
   });
 }
 

@@ -76,11 +76,13 @@ describe('A call with a tuple result over an operand of open depth', () => {
     expect(isSubtype(value.type.type, type.type)).toBe(true);
   });
 
-  test('a pair of numbers over an operand typed any keeps the open form', () => {
+  test('a pair of numbers over an operand typed any', () => {
+    // The body does not read `a`, which binds its argument whole (P1 of the
+    // parameter-binding model): the value is `(1, 2)` for every argument.
     const ce = new ComputeEngine();
     ce.assign('Q', ce.box(['Function', ['Tuple', 1, 2], 'a']));
     ce.declare('b', 'any');
-    expect(ce.box(['Q', 'b']).type.toString()).toBe('any');
+    expect(ce.box(['Q', 'b']).type.toString()).toBe('tuple<integer, integer>');
   });
 
   test('a result that is a list of open cells', () => {

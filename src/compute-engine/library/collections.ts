@@ -19284,9 +19284,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     threadsConditionals: true,
     signature:
       '((xs: T, count: number) -> T where T: string) & ((xs: indexed_collection<T>, count: number) -> list<T> where T: any)',
-    type: ([xs], context) =>
+    // A count that is a collection by its type is refused (`count: number`),
+    // also on the descriptor route, where the arguments are not validated:
+    // with `f := n ↦ Take([1, 2, 3], n) + n[1]`, `f([2, 3])` is an error.
+    type: ([xs, count], context) =>
       BoxedType.forResult(
-        selectorResultTypeD(xs),
+        count !== undefined &&
+          count.type !== 'never' &&
+          isSubtype(count.type, INDEXED_COLLECTION_SHAPE_TYPE)
+          ? 'error'
+          : selectorResultTypeD(xs),
         context.engine._typeResolver
       ),
     // No `evaluate` handler: materialization goes through the generic lazy-

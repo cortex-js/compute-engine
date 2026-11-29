@@ -73,6 +73,9 @@ function typeAndValues(
 
 describe('CE-361: the sum of elements that may be lists', () => {
   test('Sum(Rest(g(x))) with g declared (unknown) -> list<unknown>', () => {
+    // The parameter of `g` binds `x` whole (P1 of the parameter-binding
+    // model): `g(x)` is `[x, 2x]`, typed `any` for `x: any`, and the sum of
+    // its `Rest` is `2x`.
     const ce = engineWithG('(unknown) -> list<unknown>');
     expect(
       typeAndValues(ce, ['Sum', ['Rest', ['g', 'x']]], 'x', [
@@ -80,10 +83,10 @@ describe('CE-361: the sum of elements that may be lists', () => {
         ['List', ['List', 1, 2], ['List', 3, 4]],
       ])
     ).toEqual({
-      type: 'broadcastable<number>',
+      type: 'any',
       values: [
         ['[2,4]', true],
-        ['[[3,6],[4,8]]', true],
+        ['[[2,4],[6,8]]', true],
       ],
     });
   });

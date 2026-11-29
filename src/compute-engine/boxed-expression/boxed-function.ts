@@ -16549,9 +16549,14 @@ function lambdaCallTypeOverDescriptors(
         instantiated ?? sigResult,
         broadcastableParamSlots(def)
       );
-    const isScalarParam = declaredScalarParams(
-      lambdaLiteralOf(def),
-      def.inferredSignature ? undefined : sig
+    // A tuple at a `broadcastable<T>` slot that maps tuples maps over its
+    // components, as on the expression route (`tupleMappingParams`).
+    const isScalarParam = tupleMappingParams(
+      declaredScalarParams(
+        lambdaLiteralOf(def),
+        def.inferredSignature ? undefined : sig
+      ),
+      broadcastableParamSlots(def)
     );
     const tupleType =
       isScalarParam &&
@@ -16644,9 +16649,12 @@ function lambdaCallTypeOverDescriptors(
     );
   const inferredResult =
     binding.value.inferredType || isWildcardFunctionType(declaredType);
-  const isScalarParam = declaredScalarParams(
-    heldValue ?? undefined,
-    inferredResult ? undefined : declaredType
+  const isScalarParam = tupleMappingParams(
+    declaredScalarParams(
+      heldValue ?? undefined,
+      inferredResult ? undefined : declaredType
+    ),
+    valueSlots
   );
   const tupleType =
     isScalarParam &&
