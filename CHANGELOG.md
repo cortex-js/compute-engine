@@ -284,6 +284,12 @@
   signature of the library function. A read outside a function body
   (`let h = mea` above the `let`) still names the library function.
 
+- **The Epsil guide states where a pipe puts the piped value when the call
+  leaves out `_`** (CE-1974). The guide said "the first slot its type fits". The
+  piped value goes in the last slot that its type fits, with each written
+  argument in a slot that fits it: `3 |> fill(2)` is `fill(2, 3)`, which is
+  `[2, 2, 2]`. The behavior does not change.
+
 - **The limit of an inverse function, a composition or a derivative given by
   its name is a number** (CE-1951). `["Limit", ["InverseFunction", "Sin"], 0]`
   and `["Limit", ["Composition", "Sin", "Cos"], 0]` evaluated to the function

@@ -1349,9 +1349,11 @@ argument:
 ```
 
 The `_` may be left out entirely: a call that is missing required arguments
-receives the piped value in the first slot its type fits — first for a
-collection piped into `take(3)`, second for one piped into the
-callback-first `map(f)` — so these are the same pipeline:
+receives the piped value in the last slot that its type fits, with each
+written argument in a slot that fits it — first for a collection piped into
+`take(3)`, second for one piped into the callback-first `map(f)`. When two
+slots fit, the piped value takes the last one: `3 |> fill(2)` is
+`fill(2, 3)`, three copies of `2`. These are the same pipeline:
 
 ```epsil
 [1, 2, 3] |> map(n => n^2, _)      // [1, 4, 9]

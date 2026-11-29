@@ -159,10 +159,19 @@ slot the piped value fills:
 ```
 
 The `_` may be left out: a call stage that is missing required arguments
-receives the piped value in the first slot its type fits, so
-`xs |> take(10)` means `xs |> take(_, 10)` and `xs |> map(f)` means
-`xs |> map(f, _)` (the mapping function is `map`'s first argument). This
-only fills a hole — a call that is already complete keeps its ordinary
+receives the piped value in the last slot that its type fits, with each
+written argument in a slot that fits it. So `xs |> take(10)` means
+`xs |> take(_, 10)` and `xs |> map(f)` means `xs |> map(f, _)` (the mapping
+function is `map`'s first argument). When the piped value fits two slots,
+it takes the last one, as a missing argument is usually the last one:
+
+```epsil-live
+3 |> fill(2)
+// ➔ [2, 2, 2]
+```
+
+This is `fill(2, 3)`, three copies of `2`. Write `3 |> fill(_, 2)` for
+`fill(3, 2)`. The implicit argument only fills a hole — a call that is already complete keeps its ordinary
 meaning, and an explicit `_` anywhere in the call says exactly where the
 piped value goes. A value piped into a call of a
 [protocol function](/epsil/protocols/#dot-call) of its type is the
