@@ -298,6 +298,26 @@ implementation produces the `protocol-implementation-missing` error value;
 a call whose receiver's type cannot be decided yet simply stays symbolic
 until it can.
 
+The other arguments are checked against the types that the protocol
+declares for them. An argument whose type is known is checked where the call
+is written. An argument with no type, such as a parameter with no type of
+the function that makes the call, is checked when the call is evaluated:
+
+```epsil-live
+protocol Movable { function shift(self: Self, offset: tuple<real, real>) -> Self }
+type Marker = tuple<x: real, y: real> is Movable {
+  function shift(self: Marker, offset: tuple<real, real>) -> Marker {
+    Marker(self.x + offset[1], self.y + offset[2])
+  }
+}
+function place(m: Marker, p) { m.shift(p) }
+
+place(Marker(1, 1), (2, 3))
+// ➔ Marker(3, 4)
+```
+
+`place(Marker(1, 1), "up")` is an `incompatible-type` error value.
+
 In full, a call of a protocol member resolves as follows (the shadowing and
 ambiguity cases are described in the next two sections):
 

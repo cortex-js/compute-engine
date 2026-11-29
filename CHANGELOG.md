@@ -170,6 +170,23 @@
   the member is listed after `g.`. When two protocols declare a function of
   one name, signature help gives the signature of the protocol of the first
   argument, or one signature per protocol (CE-1959).
+- **A function can pass a parameter that has no type to a protocol member
+  that takes a point, a set, a dictionary or a function.** With a protocol
+  member `function move(self: Self, v: tuple<real, real>) -> Self` and a type
+  `U` that conforms, the Epsil definition
+  `function f(c) { U("a", 1).move(c) }` was an `incompatible-type` error
+  (``expected `tuple<real, real>`, got `unknown` ``), and `f((1, 2))` stayed
+  unevaluated, although the same call of a function with that parameter type
+  was accepted. The definition is now accepted and `f((1, 2))` gives the
+  value of the member. The value is checked when the call is evaluated:
+  `f("zz")` is an `incompatible-type` error. The bare call
+  `move(U("a", 1), c)`, a function literal `(c) => U("a", 1).move(c)` and a
+  parameter declared `any` behave the same way. A symbol with no value is
+  passed to the member as it is, as it is to a function and to a member with
+  a `real` parameter: `U("a", 1).move(q)`, with no value for `q`, was the
+  same error, and now calls the member with `q`. For a member that takes a
+  list, declare the parameter of the function `any` or with the list type: a
+  parameter with no type maps the function over a list argument (CE-1957).
 
 ## 0.204.5 _2026-11-28_
 
