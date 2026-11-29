@@ -548,6 +548,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   when `ce.maxCollectionSize` was at least 6 at the compilation; the
   interpreter reads the setting at the call, and passes the `Range` when it
   is then below 6 ("Functions of the host").
+- `javascript` (crafted: an argument of a function of the host assigns a
+  variable that an earlier lazy argument reads), `t: real`, `host2` a
+  function of the host: the Epsil callback
+  `(t: real) => do { let u = 0; host2(map(x => x + u, [1, 2, 3]), do { u = 2; 1 }) }`
+  passes `List(1, 2, 3)`; the interpreter lists the `Map` after it evaluated
+  all the arguments, and passes `List(3, 4, 5)` ("Functions of the host").
 - `javascript` (crafted: a view with an effect held in a local, then given
   to a function of the host beside another effect), `tick` and `hostPair`
   functions of the host:
