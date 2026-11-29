@@ -782,6 +782,14 @@
   the library operator: `Sum(Sort([1, 2]))` with a user `Sort` that does not
   evaluate gave `3`, and now stays unevaluated.
 
+- **The count of a list given to a function that the program names `Sort` is
+  the count of the list that the function returns** (CE-1939). With a user
+  `Sort` that returns `[1]`, `Count(Sort([1, 2]))` and `Length(Sort([1, 2]))`
+  gave `2`, and `Contains(Sort([1, 2]), 2)` gave `True`: the call was removed
+  as if it were the library `Sort`. They now give `1`, `1` and `False`.
+  `IsEmpty` and a user `Reverse`, `RandomShuffle` or `Unique` take the same
+  path.
+
 - **A sum or a product over a sorted, reversed or shortened list is
   evaluated** (CE-1820). `Sum(k^2, Element(k, Sort([3, 2, 1])))` stayed
   unevaluated, and so did the same sum over `Reverse([3, 2, 1])` or

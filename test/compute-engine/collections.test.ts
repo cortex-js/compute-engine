@@ -5473,6 +5473,27 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
       shadow.popScope();
       expect(result).toEqual(input);
     });
+
+    // The count and the membership of a user `Sort` are read from the list
+    // that it returns, not from its source (CE-1939).
+    test.each<[Expression, Expression]>([
+      [['Count', ['Sort', ['List', 1, 2]]], 1],
+      [['Length', ['Sort', ['List', 1, 2]]], 1],
+      [['IsEmpty', ['Sort', ['List', 1, 2]]], 'False'],
+      [['IsEmpty', ['Reverse', ['Sort', ['List', 1, 2]]]], 'False'],
+      [['Contains', ['Sort', ['List', 1, 2]], 2], 'False'],
+      [['Contains', ['Unique', ['Sort', ['List', 1, 2]]], 2], 'False'],
+    ])('%j with a user function named Sort is %j', (input, expected) => {
+      const shadow = new ComputeEngine();
+      shadow.pushScope();
+      shadow.declare('Sort', {
+        signature: '(list<real>) -> list<real>',
+        evaluate: () => shadow.expr(['List', 1]),
+      });
+      const result = shadow.expr(input).evaluate().json;
+      shadow.popScope();
+      expect(result).toEqual(expected);
+    });
   });
 });
 
