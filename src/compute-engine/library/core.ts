@@ -12813,8 +12813,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       or cut to the last \`length\` digits.`,
       // @todo could accept `0xcafe`, `0b01010` or `(deadbeef)_16` as string formats
       // @todo could accept "roman"... as base
-      broadcastable: true,
-      signature: '(n: integer, base: integer?, length: integer?) -> string',
+      signature:
+        '(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> string',
       parameters: {
         n: {
           description: 'The integer; a negative one keeps its sign.',

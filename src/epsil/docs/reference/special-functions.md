@@ -23,7 +23,7 @@ category.
 
 ### agm
 
-MathJSON `AGM` · `(complex | infinity, (complex | infinity)?) -> number`
+MathJSON `AGM` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The first number, or z in AGM(1, z) when it is the only argument; the value is 0 when either number is 0. Sample: `1`.
 - argument 2 — The second number; a negative number gives the complex AGM. Sample: `2`.
@@ -42,7 +42,7 @@ agm(3, 3)
 
 ### appellF1
 
-MathJSON `AppellF1` · `(a: complex | infinity, b1: complex | infinity, b2: complex | infinity, c: complex | infinity, x: complex | infinity, y: complex | infinity) -> number`
+MathJSON `AppellF1` · `(a: broadcastable<complex | infinity>, b1: broadcastable<complex | infinity>, b2: broadcastable<complex | infinity>, c: broadcastable<complex | infinity>, x: broadcastable<complex | infinity>, y: broadcastable<complex | infinity>) -> number`
 
 - `a` — The parameter a. Sample: `1`.
 - `b1` — The parameter b₁, paired with x. Sample: `1`.
@@ -60,7 +60,7 @@ N(appellF1(1, 1, 1, 2, 1/2, 1/4))
 
 ### barnesG
 
-MathJSON `BarnesG` · `(complex | infinity) -> number`
+MathJSON `BarnesG` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The argument; the value is 0 at the non-positive integers. Sample: `5`.
 
@@ -78,7 +78,7 @@ N(barnesG(1/2))
 
 ### chebyshevT
 
-MathJSON `ChebyshevT` · `(degree: real, x: complex) -> number`
+MathJSON `ChebyshevT` · `(degree: broadcastable<real>, x: broadcastable<complex>) -> number`
 
 - `degree` — The degree n; a negative degree gives T₋ₙ = Tₙ. A non-integer degree stays unevaluated. Sample: `3`.
 - `x` — The point; a number gives the value, a symbol or an expression the expanded polynomial in it. Sample: `1/2`.
@@ -97,7 +97,7 @@ chebyshevT(3, 1/2)
 
 ### chebyshevU
 
-MathJSON `ChebyshevU` · `(degree: real, x: complex) -> number`
+MathJSON `ChebyshevU` · `(degree: broadcastable<real>, x: broadcastable<complex>) -> number`
 
 - `degree` — The degree n; a negative degree gives U₋₁ = 0 and U₋ₙ = −Uₙ₋₂. A non-integer degree stays unevaluated. Sample: `3`.
 - `x` — The point; a number gives the value, a symbol or an expression the expanded polynomial in it. Sample: `1/2`.
@@ -111,7 +111,7 @@ chebyshevU(2, x)
 
 ### clausenCl
 
-MathJSON `ClausenCl` · `(n: integer, theta: real) -> number`
+MathJSON `ClausenCl` · `(n: broadcastable<integer>, theta: broadcastable<real>) -> number`
 
 - `n` — The order n, at least 1; a smaller order stays unevaluated. Sample: `2`.
 - `theta` — The angle θ, in radians; Cl₁ is `+oo` at θ = 0. Sample: `pi / 2`.
@@ -125,7 +125,7 @@ Clausen function Clₙ(θ) of integer order n ≥ 1 and real θ: Im Liₙ(e^&#12
 
 ### dedekindEta
 
-MathJSON `DedekindEta` · `(complex | infinity) -> number`
+MathJSON `DedekindEta` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The point τ of the upper half-plane; a τ with Im(τ) ≤ 0 stays unevaluated. Sample: `i`.
 
@@ -138,7 +138,7 @@ N(dedekindEta(i))
 
 ### eisensteinE
 
-MathJSON `EisensteinE` · `(s: number, tau: complex | infinity) -> number`
+MathJSON `EisensteinE` · `(s: broadcastable<number>, tau: broadcastable<complex | infinity>) -> number`
 
 - `s` — The weight s, an even integer at least 2; another value stays unevaluated. Sample: `4`.
 - `tau` — The point τ of the upper half-plane; a τ with Im(τ) ≤ 0 stays unevaluated. Sample: `i`.
@@ -152,7 +152,7 @@ N(eisensteinE(4, i))
 
 ### ellipticE
 
-MathJSON `EllipticE` · `(complex | infinity, (complex | infinity)?) -> number`
+MathJSON `EllipticE` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — Alone, the parameter m = k² of the complete integral; with a second argument, the amplitude φ, in radians. Sample: `1/2`.
 - argument 2 — The parameter m = k² of the incomplete integral. Sample: `1/2`.
@@ -171,7 +171,7 @@ N(ellipticE(pi/4, 1/2))
 
 ### ellipticF
 
-MathJSON `EllipticF` · `(phi: complex | infinity, m: complex | infinity) -> number`
+MathJSON `EllipticF` · `(phi: broadcastable<complex | infinity>, m: broadcastable<complex | infinity>) -> number`
 
 - `phi` — The amplitude φ, in radians; the value is 0 at φ = 0, and N gives K(m) at φ = π/2. Sample: `pi / 4`.
 - `m` — The parameter m = k². Sample: `1/2`.
@@ -185,7 +185,7 @@ N(ellipticF(pi/4, 1/2))
 
 ### ellipticK
 
-MathJSON `EllipticK` · `(complex | infinity) -> number`
+MathJSON `EllipticK` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The parameter m = k²; the value is real for m &lt; 1, `+oo` at m = 1 and complex for m &gt; 1. Sample: `1/2`.
 
@@ -203,7 +203,7 @@ N(ellipticK(1/2))
 
 ### ellipticPi
 
-MathJSON `EllipticPi` · `(complex | infinity, complex | infinity, (complex | infinity)?) -> number`
+MathJSON `EllipticPi` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The characteristic n; N of the complete integral is `+oo` at n = 1. Sample: `1/2`.
 - argument 2 — With two arguments, the parameter m = k² of the complete integral; with three, the amplitude φ, in radians. Sample: `1/2`.
@@ -223,7 +223,7 @@ N(ellipticPi(1/2, pi/4, 1/2))
 
 ### expIntegralEi
 
-MathJSON `ExpIntegralEi` · `(complex | infinity) -> number`
+MathJSON `ExpIntegralEi` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The argument; the value is `-oo` at 0, `+oo` at `+oo` and 0 at `-oo`. Sample: `1`.
 
@@ -241,7 +241,7 @@ expIntegralEi(0)
 
 ### hermiteH
 
-MathJSON `HermiteH` · `(degree: real, x: complex) -> number`
+MathJSON `HermiteH` · `(degree: broadcastable<real>, x: broadcastable<complex>) -> number`
 
 - `degree` — The degree n, at least 0; a negative or non-integer degree stays unevaluated. Sample: `3`.
 - `x` — The point; a number gives the value, a symbol or an expression the expanded polynomial in it. Sample: `1/2`.
@@ -255,7 +255,7 @@ hermiteH(2, x)
 
 ### hypergeometric1F1
 
-MathJSON `Hypergeometric1F1` · `(a: complex | infinity, b: complex | infinity, z: complex | infinity) -> number`
+MathJSON `Hypergeometric1F1` · `(a: broadcastable<complex | infinity>, b: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number`
 
 - `a` — The numerator parameter. Sample: `1`.
 - `b` — The denominator parameter. Sample: `2`.
@@ -275,7 +275,7 @@ hypergeometric1F1(2, 2, x)
 
 ### hypergeometric2F1
 
-MathJSON `Hypergeometric2F1` · `(a: complex | infinity, b: complex | infinity, c: complex | infinity, z: complex | infinity) -> number`
+MathJSON `Hypergeometric2F1` · `(a: broadcastable<complex | infinity>, b: broadcastable<complex | infinity>, c: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number`
 
 - `a` — The first numerator parameter. Sample: `1`.
 - `b` — The second numerator parameter. Sample: `1`.
@@ -296,7 +296,7 @@ hypergeometric2F1(1, 2, 2, x)
 
 ### jacobiTheta
 
-MathJSON `JacobiTheta` · `(j: number, z: complex | infinity, tau: complex | infinity, r: number?) -> number`
+MathJSON `JacobiTheta` · `(j: broadcastable<number>, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: broadcastable<number>?) -> number`
 
 - `j` — The index j of the function, 1, 2, 3 or 4; another value stays unevaluated. Sample: `3`.
 - `z` — The argument z; θ₃ and θ₄ have period 1 in z. Sample: `0`.
@@ -312,7 +312,7 @@ N(jacobiTheta(3, 0, i))
 
 ### laguerreL
 
-MathJSON `LaguerreL` · `(degree: real, complex, complex?) -> number`
+MathJSON `LaguerreL` · `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number`
 
 - `degree` — The degree n, at least 0; a negative or non-integer degree stays unevaluated. Sample: `3`.
 - argument 2 — With two arguments, the point x; with three, the parameter a of the generalized polynomial Lₙ⁽ᵃ⁾. Sample: `1/2`.
@@ -337,7 +337,7 @@ laguerreL(3, 1/2, 2)
 
 ### legendreP
 
-MathJSON `LegendreP` · `(degree: real, x: complex) -> number`
+MathJSON `LegendreP` · `(degree: broadcastable<real>, x: broadcastable<complex>) -> number`
 
 - `degree` — The degree n; a negative degree gives P₋ₙ = Pₙ₋₁. A non-integer degree stays unevaluated. Sample: `3`.
 - `x` — The point; a number gives the value, a symbol or an expression the expanded polynomial in it. Sample: `1/2`.
@@ -351,7 +351,7 @@ legendreP(2, x)
 
 ### logBarnesG
 
-MathJSON `LogBarnesG` · `(complex | infinity) -> number`
+MathJSON `LogBarnesG` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The argument; the value is `-oo` at the non-positive integers. Sample: `5`.
 
@@ -369,7 +369,7 @@ N(logBarnesG(-1/2))
 
 ### logGamma
 
-MathJSON `LogGamma` · `(complex | infinity) -> number`
+MathJSON `LogGamma` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The argument; the value is `+oo` at the poles of Γ, the non-positive integers. Sample: `5`.
 
@@ -387,7 +387,7 @@ N(logGamma(-2.5 + 1.5i))
 
 ### logIntegral
 
-MathJSON `LogIntegral` · `(complex | infinity) -> number`
+MathJSON `LogIntegral` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The argument; the value is 0 at 0 and `-oo` at 1, and a negative or non-real number stays unevaluated. Sample: `10`.
 
@@ -405,7 +405,7 @@ logIntegral(1)
 
 ### polyLog
 
-MathJSON `PolyLog` · `(s: complex | infinity, z: complex | infinity) -> number`
+MathJSON `PolyLog` · `(s: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number`
 
 - `s` — The order s. Sample: `2`.
 - `z` — The argument; the value is 0 at z = 0, ζ(s) at z = 1 when s &gt; 1, and complex on the cut z &gt; 1. Sample: `1/2`.
@@ -424,7 +424,7 @@ N(polyLog(2, 1/2))
 
 ### stieltjesGamma
 
-MathJSON `StieltjesGamma` · `(n: integer, a: number?) -> number`
+MathJSON `StieltjesGamma` · `(n: broadcastable<integer>, a: broadcastable<number>?) -> number`
 
 - `n` — The index n, at least 0; a negative index stays unevaluated. Sample: `1`.
 - `a` — The shift a, 1 by default; the value is `~oo` at a non-positive integer. Sample: `1/2`.

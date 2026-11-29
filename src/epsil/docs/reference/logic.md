@@ -23,13 +23,13 @@ category.
 
 ### And
 
-`(boolean+) -> boolean`
+`(broadcastable<boolean>+) -> boolean`
 
 Logical conjunction (AND): true when all operands are true. Short-circuits: operands are evaluated left to right and evaluation stops at the first `False`.
 
 ### boole
 
-MathJSON `Boole` · `(boolean) -> integer`
+MathJSON `Boole` · `(broadcastable<boolean>) -> integer`
 
 - argument 1 — The proposition; one that is neither `True` nor `False` leaves the result unevaluated. Sample: `x > 0`.
 
@@ -47,7 +47,7 @@ boole([True, False, True])
 
 ### equivalent
 
-MathJSON `Equivalent` · `(boolean, boolean) -> boolean`
+MathJSON `Equivalent` · `(broadcastable<boolean>, broadcastable<boolean>) -> boolean`
 
 - argument 1 — The first proposition. Sample: `x > 0`.
 - argument 2 — The second proposition. Sample: `x >= 1`.
@@ -124,7 +124,7 @@ forAll(Element(n, Range(1, 10)), n^2 >= n)
 
 ### implies
 
-MathJSON `Implies` · `(antecedent: boolean, consequent: boolean) -> boolean`
+MathJSON `Implies` · `(antecedent: broadcastable<boolean>, consequent: broadcastable<boolean>) -> boolean`
 
 - `antecedent` — The condition; when it is `False`, the result is `True` and the consequent is not evaluated. Sample: `x > 1`.
 - `consequent` — The proposition that must hold when the antecedent does. Sample: `x > 0`.
@@ -231,7 +231,7 @@ minimalDNF(Or(And(a, b), And(a, Not(b)), And(Not(a), b)))
 
 ### nand
 
-MathJSON `Nand` · `(boolean+) -> boolean`
+MathJSON `Nand` · `(broadcastable<boolean>+) -> boolean`
 
 - arguments 1, … — A proposition; the operands after the first one that is `False` are not evaluated. Sample: `x > 0`.
 
@@ -249,7 +249,7 @@ nand(True, False)
 
 ### nor
 
-MathJSON `Nor` · `(boolean+) -> boolean`
+MathJSON `Nor` · `(broadcastable<boolean>+) -> boolean`
 
 - arguments 1, … — A proposition; the operands after the first one that is `True` are not evaluated. Sample: `x > 0`.
 
@@ -267,7 +267,7 @@ nor(False, True)
 
 ### Not
 
-`(boolean) -> boolean`
+`(broadcastable<boolean>) -> boolean`
 
 Logical negation (NOT).
 
@@ -301,7 +301,7 @@ notForAll(Element(x, [1, 2, 3]), x > 1)
 
 ### Or
 
-`(boolean+) -> boolean`
+`(broadcastable<boolean>+) -> boolean`
 
 Logical disjunction (OR): true when at least one operand is true. Short-circuits: operands are evaluated left to right and evaluation stops at the first `True`.
 
@@ -397,7 +397,7 @@ truthTable(And(p, q))
 
 ### xor
 
-MathJSON `Xor` · `(boolean+) -> boolean`
+MathJSON `Xor` · `(broadcastable<boolean>+) -> boolean`
 
 - arguments 1, … — A proposition; an absent operand reads as `False`. Sample: `x > 0`.
 

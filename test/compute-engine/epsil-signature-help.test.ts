@@ -30,11 +30,11 @@ describe('EPSIL SIGNATURE HELP: CALLEE', () => {
       callee: 'sin',
       signatures: [
         {
-          label: 'sin(complex | quantity) -> number',
+          label: 'sin(broadcastable<complex | quantity>) -> number',
           parameters: [
             {
-              type: 'complex | quantity',
-              range: [4, 22],
+              type: 'broadcastable<complex | quantity>',
+              range: [4, 37],
               documentation:
                 'The angle, in radians (or in the angular unit of the engine).',
               sample: 'pi / 6',
@@ -171,7 +171,7 @@ describe('EPSIL SIGNATURE HELP: CALLEE', () => {
   test('a `std::` call is a library function', () => {
     const result = help('function sin(x, y) { x }\nstd::sin(▮)');
     expect(result?.signatures[0].label).toBe(
-      'sin(complex | quantity) -> number'
+      'sin(broadcastable<complex | quantity>) -> number'
     );
   });
 

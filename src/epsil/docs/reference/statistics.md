@@ -42,7 +42,7 @@ cdf(betaDistribution(2, 3), 1/2)
 
 ### betaRegularized
 
-MathJSON `BetaRegularized` · `(complex | infinity, complex | infinity, complex | infinity, (complex | infinity)?) -> number`
+MathJSON `BetaRegularized` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The point x, in [0, 1] for a value in [0, 1]; with four arguments, the lower point z0. Sample: `1/2`.
 - argument 2 — The parameter a, positive; with four arguments, the upper point z1. Sample: `2`.
@@ -171,7 +171,7 @@ covariance([(1, 2), (2, 4), (3, 7)])
 
 ### erf
 
-MathJSON `Erf` · `(complex | signed_infinity, (complex | signed_infinity)?) -> complex`
+MathJSON `Erf` · `(broadcastable<complex | signed_infinity>, broadcastable<complex | signed_infinity>?) -> complex`
 
 - argument 1 — The point z; with two arguments, the lower point z0. Sample: `1/2`.
 - argument 2 — The upper point z1: the result is Erf(z1) − Erf(z0). Sample: `1`.
@@ -190,7 +190,7 @@ erf(0, 1.0)
 
 ### erfInv
 
-MathJSON `ErfInv` · `(complex | infinity, (complex | infinity)?) -> number`
+MathJSON `ErfInv` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The value z, in [−1, 1] for a real result (±1 give ±∞); with two arguments, the point z0. Sample: `1/2`.
 - argument 2 — The value z: the result is the x with Erf(z0, x) = z. Sample: `1/2`.
@@ -209,7 +209,7 @@ erfInv(1)
 
 ### erfc
 
-MathJSON `Erfc` · `(complex | signed_infinity) -> complex`
+MathJSON `Erfc` · `(broadcastable<complex | signed_infinity>) -> complex`
 
 - argument 1 — The point x. Sample: `1/2`.
 
@@ -227,7 +227,7 @@ erfc(-oo)
 
 ### erfi
 
-MathJSON `Erfi` · `(complex | signed_infinity) -> complex | signed_infinity`
+MathJSON `Erfi` · `(broadcastable<complex | signed_infinity>) -> complex | signed_infinity`
 
 - argument 1 — The point x. Sample: `1/2`.
 
@@ -319,7 +319,7 @@ cdf(gammaDistribution(2, 1), 1)
 
 ### gammaRegularized
 
-MathJSON `GammaRegularized` · `(complex | infinity, complex | infinity, (complex | infinity)?) -> number`
+MathJSON `GammaRegularized` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<complex | infinity>?) -> number`
 
 - argument 1 — The parameter a; for a &gt; 0 and z ≥ 0 the value is in [0, 1]. Sample: `2`.
 - argument 2 — The lower limit z of the integral; with three arguments, the first limit z0. Sample: `1`.

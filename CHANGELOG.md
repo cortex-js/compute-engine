@@ -40,6 +40,19 @@
 
 ### Behavior Changes
 
+- **The standard library declares the parameters that map over a
+  collection as `broadcastable<T>`.** It no longer sets the `broadcastable`
+  flag on those definitions: the Epsil hover and signature help show the
+  signature of `Sin` as `(broadcastable<complex | quantity>) -> number`, and
+  that of `And` as `(broadcastable<boolean>+) -> boolean`. The type of the
+  symbol (`ce.box('Sin').type`) is unchanged. Values, the types of calls and
+  their error texts do not change, and the `broadcastable` property of a
+  boxed definition is still `true` for these operators. An operator that you
+  declare with an `evaluate` handler still sets `broadcastable: true` to
+  map. `Add`, the relational
+  operators, `String`, `Remainder`, `Conjugate`, `Chop` and `Symbol` keep the
+  flag for now.
+
 - **`Color` of a string answers in the color space of the string.** It
   answered an `Oklch` color for every string. It now answers an `Rgb` color
   for a hex code, an `rgb()` spelling or a color name, an `Hsl` color for an

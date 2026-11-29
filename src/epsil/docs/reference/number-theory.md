@@ -59,7 +59,7 @@ algebraicNumberTrace(1 + sqrt(3) / 2)
 
 ### bernoulliB
 
-MathJSON `BernoulliB` · `(integer) -> rational`
+MathJSON `BernoulliB` · `(broadcastable<integer>) -> rational`
 
 - argument 1 — The index, at least 0; a negative one stays unevaluated. Sample: `2`.
 
@@ -72,7 +72,7 @@ bernoulliB(2)
 
 ### carmichaelLambda
 
-MathJSON `CarmichaelLambda` · `(integer) -> integer`
+MathJSON `CarmichaelLambda` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The modulus, at least 1; a smaller one stays unevaluated. Sample: `15`.
 
@@ -85,7 +85,7 @@ carmichaelLambda(15)
 
 ### catalanNumber
 
-MathJSON `CatalanNumber` · `(real) -> number`
+MathJSON `CatalanNumber` · `(broadcastable<real>) -> number`
 
 - argument 1 — The index, an integer at least 0 or a positive rational; a negative value stays unevaluated. Sample: `5`.
 
@@ -123,7 +123,7 @@ chineseRemainder([2, 3, 2], [3, 5, 7], 100)
 
 ### continuedFraction
 
-MathJSON `ContinuedFraction` · `(x: real, count: integer?) -> list<integer | list<integer>>`
+MathJSON `ContinuedFraction` · `(x: broadcastable<real>, count: broadcastable<integer>?) -> list<integer | list<integer>>`
 
 - `x` — The finite real number to expand. Sample: `sqrt(2)`.
 - `count` — The largest number of terms, at least 1; a periodic expansion is then written out term by term. Sample: `5`.
@@ -142,7 +142,7 @@ continuedFraction(sqrt(2))
 
 ### digitCount
 
-MathJSON `DigitCount` · `(n: integer, base: integer?, digit: integer?, length: integer?) -> integer | list<integer>`
+MathJSON `DigitCount` · `(n: broadcastable<integer>, base: broadcastable<integer>?, digit: broadcastable<integer>?, length: broadcastable<integer>?) -> integer | list<integer>`
 
 - `n` — The integer whose digits are counted; its sign is ignored. Sample: `122`.
 - `base` — The base, at least 2; 10 by default. Sample: `10`.
@@ -163,7 +163,7 @@ digitCount(5, 2, 0, 8)
 
 ### digitSum
 
-MathJSON `DigitSum` · `(n: integer, base: integer?, count: integer?) -> integer`
+MathJSON `DigitSum` · `(n: broadcastable<integer>, base: broadcastable<integer>?, count: broadcastable<integer>?) -> integer`
 
 - `n` — The integer whose digits are summed; its sign is ignored. Sample: `1234`.
 - `base` — The base, at least 2; 10 by default. Sample: `10`.
@@ -183,7 +183,7 @@ digitSum(1234, 10, 2)
 
 ### dirichletCharacter
 
-MathJSON `DirichletCharacter` · `(k: integer, j: integer, n: integer) -> number`
+MathJSON `DirichletCharacter` · `(k: broadcastable<integer>, j: broadcastable<integer>, n: broadcastable<integer>) -> number`
 
 - `k` — The modulus of the character, at least 1. Sample: `5`.
 - `j` — The index of the character, from 1 (the principal character) to φ(k); another one stays unevaluated. Sample: `2`.
@@ -203,7 +203,7 @@ dirichletCharacter(7, 3, 3)
 
 ### dirichletL
 
-MathJSON `DirichletL` · `(k: integer, j: integer, s: number) -> number`
+MathJSON `DirichletL` · `(k: broadcastable<integer>, j: broadcastable<integer>, s: broadcastable<number>) -> number`
 
 - `k` — The modulus of the character, at least 1. Sample: `4`.
 - `j` — The index of the character, from 1 (the principal character) to φ(k). Sample: `2`.
@@ -228,7 +228,7 @@ dirichletL(5, 2, 0)
 
 ### divides
 
-MathJSON `Divides` · `(integer, integer) -> boolean`
+MathJSON `Divides` · `(broadcastable<integer>, broadcastable<integer>) -> boolean`
 
 - argument 1 — The divisor; 0 divides only 0. Sample: `3`.
 - argument 2 — The integer to test for divisibility. Sample: `12`.
@@ -242,7 +242,7 @@ divides(3, 12)
 
 ### divisorSigma
 
-MathJSON `DivisorSigma` · `(k: integer, n: integer) -> rational`
+MathJSON `DivisorSigma` · `(k: broadcastable<integer>, n: broadcastable<integer>) -> rational`
 
 - `k` — The power of each divisor; 0 counts the divisors, and a negative one sums reciprocal powers. Sample: `2`.
 - `n` — The integer whose positive divisors are summed; its sign is ignored, and 0 stays unevaluated. Sample: `6`.
@@ -261,7 +261,7 @@ divisorSigma(-1, 12)
 
 ### divisors
 
-MathJSON `Divisors` · `(integer) -> list<integer>`
+MathJSON `Divisors` · `(broadcastable<integer>) -> list<integer>`
 
 - argument 1 — The integer whose divisors are listed; its sign is ignored, and 0 stays unevaluated. Sample: `12`.
 
@@ -274,7 +274,7 @@ divisors(12)
 
 ### eulerE
 
-MathJSON `EulerE` · `(n: integer, x: number?) -> number`
+MathJSON `EulerE` · `(n: broadcastable<integer>, x: broadcastable<number>?) -> number`
 
 - `n` — The index, at least 0; a negative one stays unevaluated. Sample: `4`.
 - `x` — The point at which the Euler polynomial is evaluated, a number or a symbol; without it the result is the Euler number. Sample: `1/2`.
@@ -293,7 +293,7 @@ eulerE(2, x)
 
 ### eulerPhi
 
-MathJSON `EulerPhi` · `(integer) -> integer`
+MathJSON `EulerPhi` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer whose totient is computed; its sign is ignored, and φ(0) is 0. Sample: `12`.
 
@@ -306,7 +306,7 @@ eulerPhi(12)
 
 ### eulerian
 
-MathJSON `Eulerian` · `(n: integer, m: integer) -> integer`
+MathJSON `Eulerian` · `(n: broadcastable<integer>, m: broadcastable<integer>) -> integer`
 
 - `n` — The number of elements permuted, at least 0. Sample: `4`.
 - `m` — The number of ascents, at least 0; the value is 0 from `m = n` on (for `n ≥ 1`). Sample: `1`.
@@ -325,7 +325,7 @@ eulerian(5, 2)
 
 ### extendedGCD
 
-MathJSON `ExtendedGCD` · `(integer, integer, integer*) -> tuple`
+MathJSON `ExtendedGCD` · `(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>*) -> tuple`
 
 - argument 1 — The first integer; its Bézout coefficient is the second entry of the result. Sample: `12`.
 - argument 2 — The second integer; its Bézout coefficient is the third entry of the result. Sample: `18`.
@@ -345,7 +345,7 @@ extendedGCD(12, 18, 27)
 
 ### factorInteger
 
-MathJSON `FactorInteger` · `(rational) -> list<tuple<integer, integer>>`
+MathJSON `FactorInteger` · `(broadcastable<rational>) -> list<tuple<integer, integer>>`
 
 - argument 1 — The integer or rational to factor; 0 and ±1 give `[(0, 1)]`, `[(1, 1)]` and `[(-1, 1)]`. Sample: `360`.
 
@@ -405,7 +405,7 @@ fromDigits([a, b, c], x)
 
 ### integerDigits
 
-MathJSON `IntegerDigits` · `(n: integer, base: integer?, length: integer?) -> list<integer>`
+MathJSON `IntegerDigits` · `(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> list<integer>`
 
 - `n` — The integer whose digits are listed; its sign is ignored. Sample: `255`.
 - `base` — The base, at least 2; 10 by default. Sample: `16`.
@@ -420,7 +420,7 @@ integerDigits(255, 16)
 
 ### integerSqrt
 
-MathJSON `IntegerSqrt` · `(integer) -> integer`
+MathJSON `IntegerSqrt` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer whose square root is rounded down; a negative one stays unevaluated. Sample: `17`.
 
@@ -433,7 +433,7 @@ integerSqrt(17)
 
 ### isAbundant
 
-MathJSON `IsAbundant` · `(integer) -> boolean`
+MathJSON `IsAbundant` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; one below 1 is not abundant. Sample: `12`.
 
@@ -464,7 +464,7 @@ isAlgebraicInteger(sqrt(2) / 2)
 
 ### isCenteredSquare
 
-MathJSON `IsCenteredSquare` · `(integer) -> boolean`
+MathJSON `IsCenteredSquare` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; one below 1 is not a centered square. Sample: `25`.
 
@@ -477,7 +477,7 @@ isCenteredSquare(25)
 
 ### isHappy
 
-MathJSON `IsHappy` · `(integer) -> boolean`
+MathJSON `IsHappy` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; one below 1 is not happy. Sample: `19`.
 
@@ -495,7 +495,7 @@ isHappy(4)
 
 ### isOctahedral
 
-MathJSON `IsOctahedral` · `(integer) -> boolean`
+MathJSON `IsOctahedral` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; one below 1 is not octahedral. Sample: `19`.
 
@@ -508,7 +508,7 @@ isOctahedral(19)
 
 ### isPerfect
 
-MathJSON `IsPerfect` · `(integer) -> boolean`
+MathJSON `IsPerfect` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; one below 1 is not perfect. Sample: `28`.
 
@@ -521,7 +521,7 @@ isPerfect(28)
 
 ### isPerfectPower
 
-MathJSON `IsPerfectPower` · `(integer) -> boolean`
+MathJSON `IsPerfectPower` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; 0 and ±1 are not perfect powers, and a negative one is a perfect power when it is an odd power. Sample: `64`.
 
@@ -534,7 +534,7 @@ isPerfectPower(64)
 
 ### isSquare
 
-MathJSON `IsSquare` · `(integer) -> boolean`
+MathJSON `IsSquare` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; 0 is a square, a negative integer is not. Sample: `49`.
 
@@ -547,7 +547,7 @@ isSquare(49)
 
 ### isSquareFree
 
-MathJSON `IsSquareFree` · `(rational) -> boolean`
+MathJSON `IsSquareFree` · `(broadcastable<rational>) -> boolean`
 
 - argument 1 — The integer or rational to test; its sign is ignored, and 0 is not square-free. Sample: `30`.
 
@@ -565,7 +565,7 @@ isSquareFree(6/35)
 
 ### isTriangular
 
-MathJSON `IsTriangular` · `(integer) -> boolean`
+MathJSON `IsTriangular` · `(broadcastable<integer>) -> boolean`
 
 - argument 1 — The integer to test; one below 1 is not triangular. Sample: `10`.
 
@@ -578,7 +578,7 @@ isTriangular(10)
 
 ### jacobiSymbol
 
-MathJSON `JacobiSymbol` · `(a: integer, n: integer) -> integer`
+MathJSON `JacobiSymbol` · `(a: broadcastable<integer>, n: broadcastable<integer>) -> integer`
 
 - `a` — The integer on top of the symbol. Sample: `5`.
 - `n` — The odd positive integer at the bottom of the symbol; another one stays unevaluated. Sample: `21`.
@@ -592,7 +592,7 @@ jacobiSymbol(5, 21)
 
 ### legendreSymbol
 
-MathJSON `LegendreSymbol` · `(a: integer, p: integer) -> integer`
+MathJSON `LegendreSymbol` · `(a: broadcastable<integer>, p: broadcastable<integer>) -> integer`
 
 - `a` — The integer on top of the symbol; 0 when `p` divides it. Sample: `3`.
 - `p` — The odd prime at the bottom of the symbol; another integer stays unevaluated. Sample: `7`.
@@ -606,7 +606,7 @@ legendreSymbol(3, 7)
 
 ### lucas
 
-MathJSON `Lucas` · `(integer) -> integer`
+MathJSON `Lucas` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The index of the Lucas number, which may be negative. Sample: `10`.
 
@@ -619,7 +619,7 @@ lucas(10)
 
 ### lucasL
 
-MathJSON `LucasL` · `(integer) -> integer`
+MathJSON `LucasL` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The index of the Lucas number, which may be negative. Sample: `10`.
 
@@ -651,7 +651,7 @@ minimalPolynomial(1 + root(2, 3), x)
 
 ### modularInverse
 
-MathJSON `ModularInverse` · `(a: integer, modulus: integer) -> integer`
+MathJSON `ModularInverse` · `(a: broadcastable<integer>, modulus: broadcastable<integer>) -> integer`
 
 - `a` — The integer to invert; it must be coprime to the modulus. Sample: `3`.
 - `modulus` — The modulus `m`, not 0; a negative modulus gives a result in (m, 0]. Sample: `7`.
@@ -670,7 +670,7 @@ modularInverse(3, -7)
 
 ### moebiusMu
 
-MathJSON `MoebiusMu` · `(integer) -> integer`
+MathJSON `MoebiusMu` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The argument of μ. Its sign is ignored; it stays unevaluated at 0. Sample: `30`.
 
@@ -703,7 +703,7 @@ multiplicativeOrder(5, 7, [3, 11])
 
 ### nPartition
 
-MathJSON `NPartition` · `(integer) -> integer`
+MathJSON `NPartition` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer to partition; a negative one gives 0. Sample: `5`.
 
@@ -721,7 +721,7 @@ nPartition(10)
 
 ### nextPrime
 
-MathJSON `NextPrime` · `(n: real, k: integer?) -> integer`
+MathJSON `NextPrime` · `(n: broadcastable<real>, k: broadcastable<integer>?) -> integer`
 
 - `n` — The starting point, which is not counted even when it is prime. Sample: `10`.
 - `k` — Which prime after `n` to return, 1 by default; a negative `k` counts the primes before `n`, and 0 stays unevaluated. Sample: `2`.
@@ -745,7 +745,7 @@ nextPrime(7/2)
 
 ### notDivides
 
-MathJSON `NotDivides` · `(integer, integer) -> boolean`
+MathJSON `NotDivides` · `(broadcastable<integer>, broadcastable<integer>) -> boolean`
 
 - argument 1 — The divisor `a`; 0 divides only 0. Sample: `3`.
 - argument 2 — The integer `b` to divide. Sample: `10`.
@@ -759,7 +759,7 @@ notDivides(3, 10)
 
 ### nthPrime
 
-MathJSON `NthPrime` · `(integer) -> integer`
+MathJSON `NthPrime` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The rank of the prime, from 1; it stays unevaluated below 1. Sample: `10`.
 
@@ -816,7 +816,7 @@ numberFieldSignature(root(2, 3))
 
 ### partitionsP
 
-MathJSON `PartitionsP` · `(integer) -> integer`
+MathJSON `PartitionsP` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer to partition; a negative one gives 0. Sample: `5`.
 
@@ -829,7 +829,7 @@ partitionsP(5)
 
 ### partitionsQ
 
-MathJSON `PartitionsQ` · `(integer) -> integer`
+MathJSON `PartitionsQ` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer to partition; a negative one gives 0. Sample: `10`.
 
@@ -912,7 +912,7 @@ powerModList(1, 1/3, 7)
 
 ### primeFactors
 
-MathJSON `PrimeFactors` · `(integer) -> list<integer>`
+MathJSON `PrimeFactors` · `(broadcastable<integer>) -> list<integer>`
 
 - argument 1 — The integer to factor. Its sign is ignored; it stays unevaluated at 0. Sample: `360`.
 
@@ -925,7 +925,7 @@ primeFactors(360)
 
 ### primeNu
 
-MathJSON `PrimeNu` · `(integer) -> integer`
+MathJSON `PrimeNu` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer whose distinct prime factors are counted. Its sign is ignored; it stays unevaluated at 0. Sample: `360`.
 
@@ -938,7 +938,7 @@ primeNu(360)
 
 ### primeNumber
 
-MathJSON `PrimeNumber` · `(integer) -> integer`
+MathJSON `PrimeNumber` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The rank of the prime, from 1; it stays unevaluated below 1. Sample: `10`.
 
@@ -951,7 +951,7 @@ primeNumber(10)
 
 ### primeOmega
 
-MathJSON `PrimeOmega` · `(integer) -> integer`
+MathJSON `PrimeOmega` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer whose prime factors are counted. Its sign is ignored; it stays unevaluated at 0. Sample: `360`.
 
@@ -964,7 +964,7 @@ primeOmega(360)
 
 ### primePi
 
-MathJSON `PrimePi` · `(real) -> integer`
+MathJSON `PrimePi` · `(broadcastable<real>) -> integer`
 
 - argument 1 — The upper bound, which need not be an integer; below 2 the count is 0. Sample: `10`.
 
@@ -977,7 +977,7 @@ primePi(10)
 
 ### primitiveRoot
 
-MathJSON `PrimitiveRoot` · `(integer) -> integer`
+MathJSON `PrimitiveRoot` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The modulus. Its sign is ignored; it stays unevaluated at 0. Sample: `7`.
 
@@ -990,7 +990,7 @@ primitiveRoot(7)
 
 ### primitiveRootList
 
-MathJSON `PrimitiveRootList` · `(integer) -> list<integer>`
+MathJSON `PrimitiveRootList` · `(broadcastable<integer>) -> list<integer>`
 
 - argument 1 — The modulus. Its sign is ignored; 0 gives the empty list. Sample: `7`.
 
@@ -1008,7 +1008,7 @@ primitiveRootList(8)
 
 ### radical
 
-MathJSON `Radical` · `(integer) -> integer`
+MathJSON `Radical` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer whose radical is returned. Its sign is ignored; it stays unevaluated at 0. Sample: `360`.
 
@@ -1034,7 +1034,7 @@ randomPrime(100)
 
 ### rationalReconstruction
 
-MathJSON `RationalReconstruction` · `(a: integer, modulus: integer) -> rational`
+MathJSON `RationalReconstruction` · `(a: broadcastable<integer>, modulus: broadcastable<integer>) -> rational`
 
 - `a` — The residue to reconstruct. Sample: `6`.
 - `modulus` — The modulus `m`, at least 1; it bounds the numerator and the denominator by the square root of `(m - 1)/2`. Sample: `11`.
@@ -1048,7 +1048,7 @@ rationalReconstruction(6, 11)
 
 ### sigma0
 
-MathJSON `Sigma0` · `(integer) -> integer`
+MathJSON `Sigma0` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer whose divisors are taken; it stays unevaluated below 1. Sample: `12`.
 
@@ -1061,7 +1061,7 @@ sigma0(12)
 
 ### sigma1
 
-MathJSON `Sigma1` · `(integer) -> integer`
+MathJSON `Sigma1` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer whose divisors are taken; it stays unevaluated below 1. Sample: `12`.
 
@@ -1079,7 +1079,7 @@ sigma1(6)
 
 ### sigmaMinus1
 
-MathJSON `SigmaMinus1` · `(integer) -> rational`
+MathJSON `SigmaMinus1` · `(broadcastable<integer>) -> rational`
 
 - argument 1 — The integer whose divisors are taken; it stays unevaluated below 1. Sample: `12`.
 
@@ -1097,7 +1097,7 @@ sigmaMinus1(6)
 
 ### stirling
 
-MathJSON `Stirling` · `(n: integer, m: integer) -> integer`
+MathJSON `Stirling` · `(n: broadcastable<integer>, m: broadcastable<integer>) -> integer`
 
 - `n` — The number of elements, at least 0. Sample: `5`.
 - `m` — The number of subsets, at least 0; past `n` the value is 0. Sample: `2`.
@@ -1111,7 +1111,7 @@ stirling(5, 2)
 
 ### stirlingS1
 
-MathJSON `StirlingS1` · `(n: integer, m: integer) -> integer`
+MathJSON `StirlingS1` · `(n: broadcastable<integer>, m: broadcastable<integer>) -> integer`
 
 - `n` — The number of elements, at least 0. Sample: `5`.
 - `m` — The number of cycles, at least 0; past `n` the value is 0. Sample: `2`.
@@ -1125,7 +1125,7 @@ stirlingS1(5, 2)
 
 ### stirlingS2
 
-MathJSON `StirlingS2` · `(n: integer, m: integer) -> integer`
+MathJSON `StirlingS2` · `(n: broadcastable<integer>, m: broadcastable<integer>) -> integer`
 
 - `n` — The number of elements, at least 0. Sample: `5`.
 - `m` — The number of subsets, at least 0; past `n` the value is 0. Sample: `2`.
@@ -1139,7 +1139,7 @@ stirlingS2(6, 3)
 
 ### totient
 
-MathJSON `Totient` · `(integer) -> integer`
+MathJSON `Totient` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The integer `n`; φ(0) is 0, and the sign of `n` is ignored. Sample: `12`.
 

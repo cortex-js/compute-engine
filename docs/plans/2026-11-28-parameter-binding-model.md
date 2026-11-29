@@ -219,21 +219,28 @@ left as it is (see "Result types" below):
 | `Factorial` | `(complex \| infinity) -> number` | `(broadcastable<complex \| infinity>) -> number` |
 | `And` | `(boolean+) -> boolean` | `(broadcastable<boolean>+) -> boolean` |
 | `BesselJ` | `(order: complex, z: complex \| infinity) -> number` | `(order: broadcastable<complex>, z: broadcastable<complex \| infinity>) -> number` |
-| `Ceil` | `(x: real \| signed_infinity \| ~oo, step: real?) -> integer` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> integer` |
+| `Ceil` | `(x: real \| signed_infinity \| ~oo, step: real?) -> real \| signed_infinity \| ~oo` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` |
 | `Mandelbrot` | `(c: complex, maxIterations: integer) -> real` | phase 1: both positions `broadcastable<…>`; phase 2: no position maps (user, 2026-11-28), and `Julia` likewise |
 
 ### Phase 1: the flag becomes the type, values unchanged
 
 - Every position that the flag maps today is declared `broadcastable<T>`:
-  all positions of the 232 definitions. Phase 1 does not narrow any
-  definition; the per-definition review is phase 2.
+  all positions of the 232 definitions, except the 12 whose `T` can hold a
+  list (below), which keep `broadcastable: true` in phase 1. Phase 1 does
+  not narrow any definition; the per-definition review is phase 2.
 - At a built-in, a `broadcastable<T>` position keeps every arm of the flag
   in phase 1: cells at every rank, tuples, and leaf mapping when `T` can
   hold a list. These are the arms that section 2b adopts for every function in
   phase 2, except leaf mapping for a `T` that can hold a list.
-- The 82 read sites read the per-position plan (section 2b) or, where they
-  only ask whether the operator maps at all, the derived capability query.
-  The derived query is exported for hosts (Tycho needs it).
+- The `broadcastable` property of a boxed definition stays, derived from
+  the signature (some position is `broadcastable<T>`); it is the capability
+  query that hosts read (Tycho needs it). Because no built-in has mixed
+  positions in phase 1, the read sites keep reading that boolean; the
+  per-position plan for built-ins (section 2b) comes with the first mixed
+  built-in, in phase 2. Conditional threading (`Sin(If(c, 3))`,
+  `liftsConditionalOperands`) also rides on the boolean; phase 2 gives it a
+  home of its own. Implementation:
+  `2026-11-28-binding-model-phase1-implementation.md`.
 - `broadcastExemptions` stays: it describes what a handler does with a
   tensor or a tuple (the matrix product of `Multiply`), which a parameter
   type does not express.
@@ -247,20 +254,21 @@ listed and measured.** Acceptance tests, on the eager and the lazy path:
 `Sin((1, 2))` is `(sin 1, sin 2)`; `Power((1, 2), [3, 4])` is `[1, 16]`;
 `Add(Equal(x, 1), 2)` and `Multiply(Equal(x, 1), 2)` stay
 `incompatible-type`; `Sin(Range(1, 1e8))` stays a lazy `Map` of count
-`1e8` (all four measured on the current source); a mixed built-in (a position marked
-and one not, made for the test) maps the marked one and passes the other
-whole; the full suite shows no value change.
+`1e8` (all four measured on the current source); the full suite shows no
+value change. A mixed built-in (a position marked and one not) is a phase 2
+acceptance test.
 
 **The deprecated flag on an external definition.** `OperatorDefinition`
-keeps accepting `broadcastable: true` until the release after phase 2:
+keeps accepting `broadcastable: true` until the release after phase 2. The
+deprecation starts in phase 2, when a `broadcastable<T>` parameter maps a
+handler operator by itself (`issues/CE-1966.md`); in phase 1 the flag is
+still the only way to map one:
 
-- A signature whose positions have fixed types: each position that is not
-  already `broadcastable<…>` is rewritten to `broadcastable<T>`. A
-  position that the definition marks itself keeps its mark.
-- A signature of `any`, `value`, a generic, or no signature: no rewrite
-  gives the same values (one rank instead of leaves), so the definition
-  keeps the legacy flag path until the flag is removed. The engine warns
-  once per definition that the flag is deprecated.
+- The flag keeps working unchanged, and the engine warns once per
+  definition that it is deprecated. Its signature is not rewritten: a
+  rewrite changes only the printed signature, and for `any`, `value`, a
+  generic or no signature no rewrite gives the same values (one rank
+  instead of leaves).
 - After removal, `broadcastable: true` is an error at definition time that
   says to declare `broadcastable<T>` parameters.
 
@@ -475,8 +483,9 @@ and "Calls" (about line 3676).
 
 **Phase 1 — the flag becomes the type.** Section 4a. A normal release.
 Values unchanged; type and error changes listed. The derived capability
-query is exported. `broadcastable: true` is deprecated (the warning), with
-the legacy path for signatures that no rewrite covers. Acceptance: the
+query is the `broadcastable` property of a boxed definition. The flag on an
+external definition keeps working with no warning; its deprecation is
+phase 2. Acceptance: the
 tests of section 4a, a full suite with no value change.
 
 **Phase 2 — P1, P2, section 2b, points, compiled code.** One breaking
@@ -507,6 +516,6 @@ phase 2 also removes `broadcastable: true` (an error at definition time).
 
 | Phase | Document |
 |---|---|
-| 1 | `OperatorDefinition.broadcastable` doc comment (`types-definitions.ts:2895`; it also drops "equations"), `CHANGELOG.md` (deprecation), the `OPERATORS` docs and the cortexjs.io guides that print signatures or describe the flag |
+| 1 | `OperatorDefinition.broadcastable` doc comment (`types-definitions.ts:2895`; it also drops "equations"), `CHANGELOG.md` (the new signatures), the `OPERATORS` docs and the cortexjs.io guides that print signatures or describe the flag |
 | 2 | `docs/BROADCAST-MODEL.md` item 1 (rewritten to P1–P3 and section 2b; the point constructor), the 2026-08-08 plan (superseded: rule 4, test-plan item 8, the Sequencing paragraph), `docs/COMPILATION-MODEL.md` (section 6a), `src/epsil/docs/`, `CHANGELOG.md` (migration note), the cortexjs.io guides on functions and broadcasting, Tycho's `docs/COMPUTE_ENGINE.md` row |
 | 3 | the type grammar comment (`src/common/type/types.ts:34`), the guides that show the shorthand, `CHANGELOG.md` (flag removed) |

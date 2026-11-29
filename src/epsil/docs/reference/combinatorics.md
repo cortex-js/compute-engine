@@ -23,7 +23,7 @@ category.
 
 ### bellNumber
 
-MathJSON `BellNumber` · `(n: integer, x: number?) -> number`
+MathJSON `BellNumber` · `(n: broadcastable<integer>, x: broadcastable<number>?) -> number`
 
 - `n` — The number of elements of the set; `BellNumber(0)` is 1, and a negative integer stays unevaluated. Sample: `5`.
 - `x` — The variable of the Bell polynomial; without it the result is the Bell number. Sample: `2`.
@@ -42,7 +42,7 @@ bellNumber(3, x)
 
 ### binomial
 
-MathJSON `Binomial` · `(n: complex | infinity, k: complex | infinity) -> number`
+MathJSON `Binomial` · `(n: broadcastable<complex | infinity>, k: broadcastable<complex | infinity>) -> number`
 
 - `n` — The size of the pool; a negative or non-integer value extends the coefficient through the Gamma function. Sample: `10`.
 - `k` — The number of items chosen; with a non-negative integer `n`, the result is 0 for a negative integer or an integer greater than `n`. Sample: `3`.
@@ -74,7 +74,7 @@ count(cartesianProduct(set(1, 2), set("a", "b", "c")))
 
 ### choose
 
-MathJSON `Choose` · `(n: complex | infinity, m: complex | infinity) -> number`
+MathJSON `Choose` · `(n: broadcastable<complex | infinity>, m: broadcastable<complex | infinity>) -> number`
 
 - `n` — The size of the pool; a negative or non-integer value extends the coefficient through the Gamma function. Sample: `5`.
 - `m` — The number of items chosen; with a non-negative integer `n`, the result is 0 for a negative integer or an integer greater than `n`. Sample: `2`.
@@ -112,7 +112,7 @@ combinations("abc", 2)
 
 ### fibonacci
 
-MathJSON `Fibonacci` · `(n: integer, x: number?) -> number`
+MathJSON `Fibonacci` · `(n: broadcastable<integer>, x: broadcastable<number>?) -> number`
 
 - `n` — The index; `Fibonacci(0)` is 0, and a negative index follows `F_{-n} = (-1)^{n+1} F_n`. Sample: `10`.
 - `x` — The variable of the Fibonacci polynomial; without it the result is the Fibonacci number. Sample: `2`.
@@ -190,7 +190,7 @@ permutations(3, 2)
 
 ### pochhammer
 
-MathJSON `Pochhammer` · `(x: complex | infinity, n: complex | infinity) -> number`
+MathJSON `Pochhammer` · `(x: broadcastable<complex | infinity>, n: broadcastable<complex | infinity>) -> number`
 
 - `x` — The first factor of the product. Sample: `3`.
 - `n` — The number of factors; 0 gives 1, and a negative or non-integer value extends the product through the Gamma function. Sample: `4`.
@@ -222,7 +222,7 @@ count(powerSet(set(1, 2, 3)))
 
 ### subfactorial
 
-MathJSON `Subfactorial` · `(integer) -> integer`
+MathJSON `Subfactorial` · `(broadcastable<integer>) -> integer`
 
 - argument 1 — The number of items; `Subfactorial(0)` is 1, and a negative integer stays unevaluated. Sample: `4`.
 

@@ -198,7 +198,7 @@ category.
 
 ### arccos
 
-MathJSON `Arccos` · `(complex | quantity) -> number`
+MathJSON `Arccos` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The cosine of the angle; outside [-1, 1] the result is complex. Sample: `1 / 2`.
 
@@ -216,7 +216,7 @@ N(arccos(1/3))
 
 ### arccot
 
-MathJSON `Arccot` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Arccot` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The cotangent of the angle; the result is in (0, π) in radians (in the angular unit of the engine), with 0 at +∞ and π at −∞. Sample: `1`.
 
@@ -234,7 +234,7 @@ N(arccot(-1))
 
 ### arccsc
 
-MathJSON `Arccsc` · `(complex | infinity | quantity) -> number`
+MathJSON `Arccsc` · `(broadcastable<complex | infinity | quantity>) -> number`
 
 - argument 1 — The cosecant of the angle; inside (-1, 1) the result is complex, and 0 has no value (an exact 0 stays unevaluated, a numeric 0 gives NaN). Sample: `2`.
 
@@ -252,7 +252,7 @@ N(arccsc(3))
 
 ### arcosh
 
-MathJSON `Arcosh` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Arcosh` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The hyperbolic cosine of the result; below 1 the result is complex. Sample: `2`.
 
@@ -270,7 +270,7 @@ N(arcosh(2))
 
 ### arcoth
 
-MathJSON `Arcoth` · `(complex | infinity | quantity) -> number`
+MathJSON `Arcoth` · `(broadcastable<complex | infinity | quantity>) -> number`
 
 - argument 1 — The hyperbolic cotangent of the result; ±1 gives ±∞, and inside (-1, 1) the result is complex. Sample: `2`.
 
@@ -283,7 +283,7 @@ N(arcoth(2))
 
 ### arcsch
 
-MathJSON `Arcsch` · `(complex | infinity | quantity) -> number`
+MathJSON `Arcsch` · `(broadcastable<complex | infinity | quantity>) -> number`
 
 - argument 1 — The hyperbolic cosecant of the result; 0 gives complex infinity. Sample: `1`.
 
@@ -296,7 +296,7 @@ N(arcsch(1))
 
 ### arcsec
 
-MathJSON `Arcsec` · `(complex | infinity | quantity) -> number`
+MathJSON `Arcsec` · `(broadcastable<complex | infinity | quantity>) -> number`
 
 - argument 1 — The secant of the angle; inside (-1, 1) the result is complex, and 0 has no value (an exact 0 stays unevaluated, a numeric 0 gives NaN). Sample: `2`.
 
@@ -314,7 +314,7 @@ N(arcsec(3))
 
 ### arcsin
 
-MathJSON `Arcsin` · `(complex | quantity) -> number`
+MathJSON `Arcsin` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The sine of the angle; outside [-1, 1] the result is complex. Sample: `1 / 2`.
 
@@ -332,7 +332,7 @@ N(arcsin(2))
 
 ### arctan
 
-MathJSON `Arctan` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Arctan` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The tangent of the angle; ±∞ gives ±π/2 (in radians; the result is in the angular unit of the engine). Sample: `1`.
 
@@ -350,7 +350,7 @@ N(arctan(2))
 
 ### arctan2
 
-MathJSON `Arctan2` · `(y: real | signed_infinity, x: real | signed_infinity) -> real`
+MathJSON `Arctan2` · `(y: broadcastable<real | signed_infinity>, x: broadcastable<real | signed_infinity>) -> real`
 
 - `y` — The y coordinate of the point. Sample: `1`.
 - `x` — The x coordinate of the point; the result is the angle from the positive x axis, in (−π, π] in radians (in the angular unit of the engine), and 0 at the origin. Sample: `-1`.
@@ -369,7 +369,7 @@ arctan2(-1, -1)
 
 ### arsech
 
-MathJSON `Arsech` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Arsech` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The hyperbolic secant of the result; 0 gives +∞, and outside [0, 1] the result is complex. Sample: `1 / 2`.
 
@@ -387,7 +387,7 @@ N(arsech(1/2))
 
 ### arsinh
 
-MathJSON `Arsinh` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Arsinh` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The hyperbolic sine of the result; ±∞ gives ±∞. Sample: `1`.
 
@@ -405,7 +405,7 @@ N(arsinh(1))
 
 ### artanh
 
-MathJSON `Artanh` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Artanh` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The hyperbolic tangent of the result; ±1 gives ±∞, and outside [-1, 1] the result is complex. Sample: `1 / 2`.
 
@@ -423,7 +423,7 @@ N(artanh(1/2))
 
 ### cos
 
-MathJSON `Cos` · `(complex | quantity) -> number`
+MathJSON `Cos` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The angle, in radians (or in the angular unit of the engine). Sample: `pi / 3`.
 
@@ -441,7 +441,7 @@ N(cos(1))
 
 ### cosIntegral
 
-MathJSON `CosIntegral` · `(complex | infinity) -> number`
+MathJSON `CosIntegral` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The number; 0 gives −∞, +∞ gives 0, and a negative real number gives a complex value. Sample: `1`.
 
@@ -454,7 +454,7 @@ N(cosIntegral(1))
 
 ### cosh
 
-MathJSON `Cosh` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Cosh` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The number; a real number gives a result of at least 1, and ±∞ gives +∞. Sample: `1`.
 
@@ -472,7 +472,7 @@ N(cosh(1))
 
 ### coshIntegral
 
-MathJSON `CoshIntegral` · `(complex | infinity) -> number`
+MathJSON `CoshIntegral` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The number; 0 gives −∞, ±∞ gives +∞, and a negative real number gives a complex value. Sample: `1`.
 
@@ -485,7 +485,7 @@ N(coshIntegral(1))
 
 ### cot
 
-MathJSON `Cot` · `(complex | quantity) -> number`
+MathJSON `Cot` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The angle, in radians (or in the angular unit of the engine); a multiple of π gives complex infinity. Sample: `pi / 6`.
 
@@ -503,7 +503,7 @@ N(cot(1))
 
 ### coth
 
-MathJSON `Coth` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Coth` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The number; 0 gives complex infinity, and ±∞ gives ±1. Sample: `1`.
 
@@ -516,7 +516,7 @@ N(coth(1))
 
 ### csc
 
-MathJSON `Csc` · `(complex | quantity) -> number`
+MathJSON `Csc` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The angle, in radians (or in the angular unit of the engine); a multiple of π gives complex infinity. Sample: `pi / 6`.
 
@@ -534,7 +534,7 @@ N(csc(1))
 
 ### csch
 
-MathJSON `Csch` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Csch` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The number; 0 gives complex infinity, and ±∞ gives 0. Sample: `1`.
 
@@ -547,7 +547,7 @@ N(csch(1))
 
 ### dms
 
-MathJSON `DMS` · `(degrees: number, minutes: number?, seconds: number?) -> number`
+MathJSON `DMS` · `(degrees: broadcastable<number>, minutes: broadcastable<number>?, seconds: broadcastable<number>?) -> number`
 
 - `degrees` — The whole degrees of the angle; the minutes and seconds are added to it, also when it is negative. Sample: `30`.
 - `minutes` — The minutes of arc, 1/60 of a degree each; 0 by default. Sample: `15`.
@@ -567,7 +567,7 @@ N(dms(30, 15))
 
 ### degrees
 
-MathJSON `Degrees` · `(real) -> real`
+MathJSON `Degrees` · `(broadcastable<real>) -> real`
 
 - argument 1 — The angle in degrees; it is not reduced modulo 360. Sample: `30`.
 
@@ -585,7 +585,7 @@ sin(degrees(30))
 
 ### fresnelC
 
-MathJSON `FresnelC` · `(complex | signed_infinity) -> complex`
+MathJSON `FresnelC` · `(broadcastable<complex | signed_infinity>) -> complex`
 
 - argument 1 — The upper limit of the integral from 0; ±∞ gives ±1/2. Sample: `1`.
 
@@ -603,7 +603,7 @@ N(fresnelC(1))
 
 ### fresnelS
 
-MathJSON `FresnelS` · `(complex | signed_infinity) -> complex`
+MathJSON `FresnelS` · `(broadcastable<complex | signed_infinity>) -> complex`
 
 - argument 1 — The upper limit of the integral from 0; ±∞ gives ±1/2. Sample: `1`.
 
@@ -621,7 +621,7 @@ N(fresnelS(1))
 
 ### haversine
 
-MathJSON `Haversine` · `(real) -> number`
+MathJSON `Haversine` · `(broadcastable<real>) -> number`
 
 - argument 1 — The angle, in radians (or in the angular unit of the engine); the result is (1 − cos(x))/2, in [0, 1]. Sample: `pi / 3`.
 
@@ -639,7 +639,7 @@ haversine(x)
 
 ### hypot
 
-MathJSON `Hypot` · `(infinity | real, infinity | real) -> +oo | nan | real`
+MathJSON `Hypot` · `(broadcastable<infinity | real>, broadcastable<infinity | real>) -> +oo | nan | real`
 
 - argument 1 — One leg; an infinite leg makes the result +∞. Sample: `3`.
 - argument 2 — The other leg. Sample: `4`.
@@ -676,7 +676,7 @@ inverseFunction(tan)(1)
 
 ### inverseHaversine
 
-MathJSON `InverseHaversine` · `(real) -> number`
+MathJSON `InverseHaversine` · `(broadcastable<real>) -> number`
 
 - argument 1 — The haversine of the angle; inside [0, 1] the result is in [0, π] in radians (in the angular unit of the engine), and outside it the result is complex. Sample: `1 / 2`.
 
@@ -710,7 +710,7 @@ cos(pi)
 
 ### sec
 
-MathJSON `Sec` · `(complex | quantity) -> number`
+MathJSON `Sec` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The angle, in radians (or in the angular unit of the engine); an odd multiple of π/2 gives complex infinity. Sample: `pi / 3`.
 
@@ -728,7 +728,7 @@ N(sec(1))
 
 ### sech
 
-MathJSON `Sech` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Sech` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The number; a real number gives a result in (0, 1], and ±∞ gives 0. Sample: `1`.
 
@@ -746,7 +746,7 @@ N(sech(1))
 
 ### sin
 
-MathJSON `Sin` · `(complex | quantity) -> number`
+MathJSON `Sin` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The angle, in radians (or in the angular unit of the engine). Sample: `pi / 6`.
 
@@ -769,7 +769,7 @@ N(sin(1))
 
 ### sinIntegral
 
-MathJSON `SinIntegral` · `(complex | infinity) -> number`
+MathJSON `SinIntegral` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The upper limit of the integral from 0; ±∞ gives ±π/2. Sample: `1`.
 
@@ -787,7 +787,7 @@ N(sinIntegral(1))
 
 ### sinc
 
-MathJSON `Sinc` · `(complex | signed_infinity) -> complex`
+MathJSON `Sinc` · `(broadcastable<complex | signed_infinity>) -> complex`
 
 - argument 1 — The number; 0 gives 1, and ±∞ gives 0. Sample: `pi / 2`.
 
@@ -805,7 +805,7 @@ N(sinc(1))
 
 ### sinh
 
-MathJSON `Sinh` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Sinh` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The number; ±∞ gives ±∞. Sample: `1`.
 
@@ -823,7 +823,7 @@ N(sinh(1))
 
 ### sinhIntegral
 
-MathJSON `SinhIntegral` · `(complex | infinity) -> number`
+MathJSON `SinhIntegral` · `(broadcastable<complex | infinity>) -> number`
 
 - argument 1 — The upper limit of the integral from 0; ±∞ gives ±∞. Sample: `1`.
 
@@ -841,7 +841,7 @@ N(sinhIntegral(1))
 
 ### tan
 
-MathJSON `Tan` · `(complex | quantity) -> number`
+MathJSON `Tan` · `(broadcastable<complex | quantity>) -> number`
 
 - argument 1 — The angle, in radians (or in the angular unit of the engine); an odd multiple of π/2 gives complex infinity. Sample: `pi / 4`.
 
@@ -859,7 +859,7 @@ N(tan(1))
 
 ### tanh
 
-MathJSON `Tanh` · `(complex | quantity | signed_infinity) -> number`
+MathJSON `Tanh` · `(broadcastable<complex | quantity | signed_infinity>) -> number`
 
 - argument 1 — The number; a real number gives a result in (-1, 1), and ±∞ gives ±1. Sample: `1`.
 

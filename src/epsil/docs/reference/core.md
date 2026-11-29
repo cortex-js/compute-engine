@@ -912,7 +912,7 @@ input("Your name? ")
 
 ### integerString
 
-MathJSON `IntegerString` · `(n: integer, base: integer?, length: integer?) -> string`
+MathJSON `IntegerString` · `(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> string`
 
 - `n` — The integer; a negative one keeps its sign. Sample: `255`.
 - `base` — The base, from 2 to 36, 10 by default. Sample: `16`.

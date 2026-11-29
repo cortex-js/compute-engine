@@ -25,7 +25,12 @@ import {
   resolveTypeAlias,
 } from '../../common/type/utils.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
-import type { ListType, Type } from '../../common/type/types.js';
+import type {
+  FunctionSignature,
+  ListType,
+  NamedElement,
+  Type,
+} from '../../common/type/types.js';
 import { isTupleShapedType, mayCarryDimensions } from '../collection-utils.js';
 import { isScalarType } from './function-literal.js';
 import { substituteDeclaredBounds } from './generic-instantiation.js';
@@ -35,6 +40,105 @@ import {
   isPolymorphicType,
   substituteTypeVariables,
 } from '../../common/type/instantiate.js';
+
+/** Which parameters of a signature are declared `broadcastable<T>`: the
+ * argument, optional and variadic slots, in order. */
+export type BroadcastableSlotMask = {
+  args: boolean[];
+  optArgs: boolean[];
+  /** The signature has a variadic slot (marked or not). */
+  hasVariadic: boolean;
+  /** The variadic slot is declared `broadcastable<T>`. */
+  variadic: boolean;
+};
+
+const isBroadcastableSlot = (t: Type): boolean =>
+  typeof t !== 'string' && t.kind === 'broadcastable';
+
+/**
+ * The working signature of a library definition: `sigType` with each
+ * parameter declared `broadcastable<T>` read as `T`, and the slots that were
+ * declared so. `undefined` when no parameter is `broadcastable<T>`.
+ *
+ * In phase 1 of the parameter-binding model
+ * (`docs/plans/2026-11-28-binding-model-phase1-implementation.md`) a library
+ * definition declares its mapped parameters `broadcastable<T>`, and its
+ * `broadcastable` flag is derived from them. The engine validates and types
+ * its applications with the working signature, so values, types and error
+ * texts are those of the flag with the parameter types `T`; the declared
+ * signature is only printed (`declaredSignature`).
+ */
+export function unwrapBroadcastableParams(
+  sigType: Type
+): { working: Type; mask: BroadcastableSlotMask } | undefined {
+  if (typeof sigType === 'string' || sigType.kind !== 'signature')
+    return undefined;
+  const mask: BroadcastableSlotMask = {
+    args: (sigType.args ?? []).map((a) => isBroadcastableSlot(a.type)),
+    optArgs: (sigType.optArgs ?? []).map((a) => isBroadcastableSlot(a.type)),
+    hasVariadic: sigType.variadicArg !== undefined,
+    variadic:
+      sigType.variadicArg !== undefined &&
+      isBroadcastableSlot(sigType.variadicArg.type),
+  };
+  if (!mask.args.includes(true) && !mask.optArgs.includes(true) && !mask.variadic)
+    return undefined;
+  const unwrap = (a: NamedElement): NamedElement => {
+    const t = a.type;
+    return typeof t !== 'string' && t.kind === 'broadcastable'
+      ? { ...a, type: t.elements }
+      : a;
+  };
+  const working: FunctionSignature = { ...sigType };
+  if (sigType.args) working.args = sigType.args.map(unwrap);
+  if (sigType.optArgs) working.optArgs = sigType.optArgs.map(unwrap);
+  if (sigType.variadicArg) working.variadicArg = unwrap(sigType.variadicArg);
+  return { working, mask };
+}
+
+/**
+ * The signature of the operator definition `def` as it declares it, for
+ * display (the Epsil signature help, hover and completion detail, the
+ * `OPERATORS` docs): the `declaredSignature` of a standard-library
+ * definition whose parameters are declared `broadcastable<T>`, and
+ * `def.signature` for every other definition. The type of the symbol
+ * (`ce.box('Sin').type`), validation and typing read `def.signature`.
+ */
+export function printedSignatureOf<S>(def: { signature: S }): S {
+  return (def as { declaredSignature?: S }).declaredSignature ?? def.signature;
+}
+
+/**
+ * The declared signature of a library definition, for printing: the working
+ * signature `sigType` with each slot of `mask` read as `broadcastable<T>`.
+ * `sigType` itself when its parameters do not match the mask (a signature
+ * that the engine rebuilt with another arity).
+ */
+export function wrapBroadcastableParams(
+  sigType: Type,
+  mask: BroadcastableSlotMask
+): Type {
+  if (typeof sigType === 'string' || sigType.kind !== 'signature')
+    return sigType;
+  if (
+    (sigType.args?.length ?? 0) !== mask.args.length ||
+    (sigType.optArgs?.length ?? 0) !== mask.optArgs.length ||
+    (sigType.variadicArg !== undefined) !== mask.hasVariadic
+  )
+    return sigType;
+  const wrap =
+    (marks: boolean[]) =>
+    (a: NamedElement, i: number): NamedElement =>
+      marks[i] && !isBroadcastableSlot(a.type)
+        ? { ...a, type: { kind: 'broadcastable', elements: a.type } }
+        : a;
+  const declared: FunctionSignature = { ...sigType };
+  if (sigType.args) declared.args = sigType.args.map(wrap(mask.args));
+  if (sigType.optArgs) declared.optArgs = sigType.optArgs.map(wrap(mask.optArgs));
+  if (sigType.variadicArg && mask.variadic)
+    declared.variadicArg = wrap([true])(sigType.variadicArg, 0);
+  return declared;
+}
 
 /**
  * Does every parameter of the signature `sigType` bind a SCALAR — so that an

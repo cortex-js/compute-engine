@@ -519,14 +519,13 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       'Short-circuits: operands are evaluated left to right and evaluation ' +
       'stops at the first `False`.',
     wikidata: 'Q191081',
-    broadcastable: true,
     // Not `associative`/`commutative`/`idempotent`: see
     // `canonicalShortCircuit` — those flags would sort the operands and are
     // incompatible with a `canonical` handler; flattening and the symbolic
     // folds are done by the handlers instead.
     lazy: true,
     complexity: 10000,
-    signature: '(boolean+) -> boolean',
+    signature: '(broadcastable<boolean>+) -> boolean',
     // A possibly-absent operand (`boolean | missing`, e.g. an indexed read
     // `bs[j]`) validates — the strip-before-validate gate (§3.B) removes the
     // `missing` arm — and an absent operand reads as `False`. Without this, a
@@ -576,11 +575,10 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       'Short-circuits: operands are evaluated left to right and evaluation ' +
       'stops at the first `True`.',
     wikidata: 'Q1651704',
-    broadcastable: true,
     // See `And` above.
     lazy: true,
     complexity: 10000,
-    signature: '(boolean+) -> boolean',
+    signature: '(broadcastable<boolean>+) -> boolean',
     // As for `And`: an absent operand reads as `False`.
     missingBehavior: 'handle',
     invokes: false,
@@ -602,11 +600,10 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       ),
     description: 'Logical negation (NOT).',
     wikidata: 'Q190558',
-    broadcastable: true,
     involution: true,
     complexity: 10100,
     // @todo: this may not be needed, since we also have rules.
-    signature: '(boolean) -> boolean',
+    signature: '(broadcastable<boolean>) -> boolean',
     // As for `And`/`Or`: a possibly-absent operand validates, and an absent
     // operand reads as `False`, so `Not(Missing)` is `True`.
     missingBehavior: 'handle',
@@ -619,9 +616,8 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
     description:
       'Logical equivalence (if and only if): true when both operands have the same truth value.',
     wikidata: 'Q220433',
-    broadcastable: true,
     complexity: 10200,
-    signature: '(boolean, boolean) -> boolean',
+    signature: '(broadcastable<boolean>, broadcastable<boolean>) -> boolean',
     parameters: [
       { description: 'The first proposition.', sample: 'x > 0' },
       { description: 'The second proposition.', sample: 'x >= 1' },
@@ -656,7 +652,6 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       'consequent is false. Short-circuits: a `False` antecedent decides ' +
       '(`True`) without evaluating the consequent.',
     wikidata: 'Q7881229',
-    broadcastable: true,
     // As for `And`/`Or`: a possibly-absent operand (`boolean | missing`)
     // validates through the strip-before-validate gate, and an absent
     // operand reads as `False` (see the reducers).
@@ -664,7 +659,8 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
     lazy: true,
     invokes: false,
     complexity: 10200,
-    signature: '(antecedent: boolean, consequent: boolean) -> boolean',
+    signature:
+      '(antecedent: broadcastable<boolean>, consequent: broadcastable<boolean>) -> boolean',
     parameters: {
       antecedent: {
         description:
@@ -696,11 +692,10 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       ),
     description: 'Exclusive or: true when an odd number of operands are true',
     wikidata: 'Q498186',
-    broadcastable: true,
     associative: true,
     commutative: true,
     complexity: 10200,
-    signature: '(boolean+) -> boolean',
+    signature: '(broadcastable<boolean>+) -> boolean',
     parameters: [
       {
         description: 'A proposition; an absent operand reads as `False`.',
@@ -721,7 +716,6 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       'Logical NAND: the negation of AND (n-ary). Short-circuits: operands ' +
       'are evaluated left to right and evaluation stops at the first `False`.',
     wikidata: 'Q3874243',
-    broadcastable: true,
     // Not `commutative` — the flag sorts the operands, and a short-circuit
     // form is defined over the WRITTEN order (see `canonicalShortCircuit`).
     // As for `And`/`Or`: a possibly-absent operand (`boolean | missing`)
@@ -731,7 +725,7 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
     lazy: true,
     invokes: false,
     complexity: 10200,
-    signature: '(boolean+) -> boolean',
+    signature: '(broadcastable<boolean>+) -> boolean',
     parameters: [
       {
         description:
@@ -754,7 +748,6 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
       'Logical NOR: the negation of OR (n-ary). Short-circuits: operands are ' +
       'evaluated left to right and evaluation stops at the first `True`.',
     wikidata: 'Q574946',
-    broadcastable: true,
     // As for `And`/`Or`: a possibly-absent operand (`boolean | missing`)
     // validates through the strip-before-validate gate, and an absent
     // operand reads as `False` (see the reducers).
@@ -762,7 +755,7 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
     lazy: true,
     invokes: false,
     complexity: 10200,
-    signature: '(boolean+) -> boolean',
+    signature: '(broadcastable<boolean>+) -> boolean',
     parameters: [
       {
         description:
@@ -938,7 +931,7 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
     examples: ['Boole(3 > 2)', 'Boole([True, False, True])'],
     description:
       'Return 1 if the argument is true, 0 otherwise. Also known as the Iverson bracket',
-    signature: '(boolean) -> integer',
+    signature: '(broadcastable<boolean>) -> integer',
     parameters: [
       {
         description:
@@ -949,7 +942,6 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
     // `Boole([True, False])` is `[1, 0]`: the bracket applies to each
     // element of a list of booleans. No other operator reads a boolean as a
     // number.
-    broadcastable: true,
     evaluate: (args, { engine: ce }) => {
       // Only a definite truth value resolves; an undetermined predicate
       // (e.g. `Equal(x, y)` with free symbols) stays symbolic instead of 0.

@@ -804,8 +804,8 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
       // and are documented to agree, so they must also admit the same
       // operands and infer the same type for a fresh symbol. See `Binomial`
       // for what the carrier and the explicit `nanBehavior` say.
-      signature: '(n:complex | infinity, m:complex | infinity) -> number',
-      broadcastable: true,
+      signature:
+        '(n: broadcastable<complex | infinity>, m: broadcastable<complex | infinity>) -> number',
       nanBehavior: 'propagate',
       type: ([n, k], context) =>
         BoxedType.forResult(binomialType(n, k), context.engine._typeResolver),
@@ -820,7 +820,8 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
         'Compute the nth Fibonacci number. With a second operand, `Fibonacci(n, x)` is the Fibonacci polynomial `F_n(x)`, with `F_n(1) = Fibonacci(n)`.',
       wikidata: 'Q47577',
       examples: ['Fibonacci(10)', 'Fibonacci(5, x)'],
-      signature: '(n: integer, x: number?) -> number',
+      signature:
+        '(n: broadcastable<integer>, x: broadcastable<number>?) -> number',
       parameters: {
         n: {
           description:
@@ -839,7 +840,6 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
           x === undefined ? 'integer' : 'number',
           context.engine._typeResolver
         ),
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n, x], { engine: ce }) => {
         const k = toBigint(n);
         if (k === null) return undefined;
@@ -899,7 +899,8 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
       // per-call sharpness. There is no `canonical` handler, so a proven
       // off-carrier operand is rejected at BOXING; with every numeric point
       // in the carrier, that seam only ever sees a non-number.
-      signature: '(n: complex | infinity, k: complex | infinity) -> number',
+      signature:
+        '(n: broadcastable<complex | infinity>, k: broadcastable<complex | infinity>) -> number',
       examples: ['Binomial(10, 3)', 'Binomial(n, 2)'],
       parameters: {
         n: {
@@ -913,7 +914,6 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
           sample: '3',
         },
       },
-      broadcastable: true,
       nanBehavior: 'propagate',
       type: ([n, k], context) =>
         BoxedType.forResult(binomialType(n, k), context.engine._typeResolver),
@@ -938,8 +938,8 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
       // `pochhammerValueAtInfinity` gives, so a point with no limit answers
       // `NaN` rather than a boxing error. `NaN` propagates (explicit: the
       // carrier is not a subtype of `complex`).
-      signature: '(x: complex | infinity, n: complex | infinity) -> number',
-      broadcastable: true,
+      signature:
+        '(x: broadcastable<complex | infinity>, n: broadcastable<complex | infinity>) -> number',
       nanBehavior: 'propagate',
       // (a)_k with a provably non-negative integer k is a finite product of
       // k terms: integer for integer a, real for real a. Any other k reaches
@@ -1452,8 +1452,7 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
           sample: '4',
         },
       ],
-      signature: '(integer) -> integer',
-      broadcastable: true,
+      signature: '(broadcastable<integer>) -> integer',
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         // Derangements are defined only for non-negative integers; stay
         // symbolic for anything else rather than rounding the argument.
@@ -1485,7 +1484,8 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
         'Compute the Bell number B(n), the number of partitions of a set of n elements. With a second operand, `BellNumber(n, x)` is the Bell (Touchard) polynomial `B_n(x)`, with `B_n(1) = BellNumber(n)`.',
       wikidata: 'Q816063',
       examples: ['BellNumber(5)', 'BellNumber(3, x)'],
-      signature: '(n: integer, x: number?) -> number',
+      signature:
+        '(n: broadcastable<integer>, x: broadcastable<number>?) -> number',
       parameters: {
         n: {
           description:
@@ -1504,7 +1504,6 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
           x === undefined ? 'integer' : 'number',
           context.engine._typeResolver
         ),
-      broadcastable: true,
       evaluate: floatResultIfFloatOperand(([n, x], { engine: ce }) => {
         // Bell numbers count set partitions, defined only for non-negative
         // integers; stay symbolic rather than rounding the argument.
