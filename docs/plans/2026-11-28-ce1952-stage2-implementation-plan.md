@@ -6,8 +6,8 @@ Status: written by session `compute-engine-a4` on 2026-11-28 at
 `97b9e6d3a9b42cb0df0837b27337bd7791bb3d82`, section 8; C:
 `088fa81c956dc46c5f64934ee2c9771d88218065`, section 9; D:
 `f88042a4acf6140e2f4282374a4a7e7cb6d08d53`, section 10) and the documents of
-item E are written; its benchmark against arithmetic written by hand is
-taken with the measurements of stage 3. It
+item E are written (`3e3be606859ec0c1333ab6180485b322e6be765b`), with the
+benchmark of section 11: stage 2 is complete. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -505,3 +505,22 @@ Where item B differs from sections 2 to 4, and what it measured.
   the object and not the conversion.
 - **Tests:** 5 test files changed (declines that became compiles), 1 added
   (`ir-color-inputs.test.ts`).
+
+## 11. Item E: the benchmark against arithmetic written by hand
+
+`scripts/repros/2026-11-28-ce1952-color-arithmetic-by-hand.mts` times the
+compiled JavaScript of `(x, y) ↦ ColorDelta(Rgb(x, y, 0.2), Oklab(x, 0.1,
+y))` and of a test made of that distance and of the field `l`, against the
+interpreter's arithmetic written as a JavaScript function. Three runs on a
+shared machine (load average 7), the minimum of 9 batches of 300,000 calls:
+
+| Function | compiled | by hand | ratio |
+| --- | --- | --- | --- |
+| the distance | 107 to 111 ns | 88 to 90 ns | 1.20 to 1.23 |
+| the test | 111 to 113 ns | 92 to 96 ns | 1.15 to 1.22 |
+
+The emitted code makes no object, and gives the doubles of the function
+written by hand on 9,000 points. The distance written with no passage
+through OKLCh takes 36 to 37 ns and differs from the interpreter in the
+last digits: `ColorDelta` converts each operand to OKLCh and back to OKLab
+in the interpreter, and the compiled code does the same to give its value.
