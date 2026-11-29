@@ -4184,12 +4184,12 @@ tuple, the discharges of `absent()`.
   of numbers, or a record of no names (a `Tuple` or a `List` literal of mixed
   lanes) or a dictionary literal of such values (CE-1970:
   `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`); a complex number, a
-  colour or a record of a nominal type declines. `N` of `Nothing` is
-  `Nothing`. A `Tuple` pattern of a
-  `Match` does not take a value of a named tuple type (the interpreter's), and
-  declines on a record with no names. Every other reader declines: arithmetic,
-  `Equal`, `Length` (but of the arguments of a rest parameter, below), `Map`. A
-  field of a carried length is read with its length first (above).
+  colour or a record of a nominal type declines. `N` of `Nothing` is `Nothing`.
+  A `Tuple` pattern of a `Match` does not take a value of a named tuple type
+  (the interpreter's), and declines on a record with no names. Every other
+  reader declines: arithmetic, `Equal`, `Length` (but of the arguments of a rest
+  parameter, below), `Map`. A field of a carried length is read with its length
+  first (above).
 - **Lists of records** (stage 3 of
   `docs/plans/2026-11-27-records-objects-and-held-lengths.md`; JavaScript only).
   A record is a value of the lane `record` and the shape `[]` (`isRecord()` of
@@ -4260,36 +4260,37 @@ tuple, the discharges of `absent()`.
   (CE-1923). So is a point (a `Tuple` literal of numbers, tuple mark 0) whose
   static type proves a tuple of numbers of its length (`(t, 1)`,
   `tuple<real, integer>`): `b is tuple<real, real>` reads it (CE-1968), and a
-  point whose static type does not prove it (`(t, sqrt(t - 5))`) keeps the
-  point parameter of `define()`, where the test declines. Such a parameter's arguments are lowered before the function is
-  chosen at each call. A parameter of a nominal tuple type or of a declared
-  record type (`isDeclaredRecordType()`, `f: Fig`) takes a record of that
-  nominal type only, or of a nominal type that the static type of the argument
-  proves a subtype of it; any other record declines (R5). A parameter of a list
-  type that settles no IR type (`list`, `list<real | string>`; `listType` of
-  `signatureTypes()`, CE-1921) holds the type of a record of no names (a `List`
-  literal of mixed lanes, not a dictionary or the arguments of a rest parameter)
-  or of a list of records, as a parameter of type `any` does, when the type
-  admits its lanes (`listProves()` of `lower-records.ts`: each field a scalar
-  whose lane proves the element type, any field for `list`) and the static type
-  of the argument, when it has one, is within the declared type: Tycho's `label`
-  passes `[x, y, text]` to `figureOf(kind: string, geom: list)`. A `Tuple` of
-  mixed lanes has the same IR type, so one held at `any` is admitted where the
-  interpreter gives `incompatible-type`; that error is one the static type does
-  not show, and the value is unspecified. A result of such a type takes the
-  record of its body, and a flat list of numbers, booleans or strings whose lane
-  the type admits (`g(geom: list) { geom }` of `[t, 2]`). In a constructor, an
-  operand of no stated type or of type `any` (such a parameter) proves the
-  declared type of its field by its lane (a string, a colour, a boolean, a
-  number, `nothing`) in the function lowered for it, and a field of a list type
-  by `listProves()`. A field of a record parameter is read as on a local record
-  (the operation `field`), so `x is T` of a field is decided by its lane and a
-  `match` on a field compares at run time. A recursive call on a cycle of calls
-  through a function whose parameter or declared result is a record, or whose
-  arguments hold a record, declines before a function is lowered for it
-  (`recordCycle()`): the type of a record on a cycle is a fixed point that the
-  lowering does not compute, and a record that grows at each call would lower a
-  new function at each.
+  point whose static type does not prove it (`(t, sqrt(t - 5))`) keeps the point
+  parameter of `define()`, where the test declines. Such a parameter's arguments
+  are lowered before the function is chosen at each call. A parameter of a
+  nominal tuple type or of a declared record type (`isDeclaredRecordType()`,
+  `f: Fig`) takes a record of that nominal type only, or of a nominal type that
+  the static type of the argument proves a subtype of it; any other record
+  declines (R5). A parameter of a list type that settles no IR type (`list`,
+  `list<real | string>`; `listType` of `signatureTypes()`, CE-1921) holds the
+  type of a record of no names (a `List` literal of mixed lanes, not a
+  dictionary or the arguments of a rest parameter) or of a list of records, as a
+  parameter of type `any` does, when the type admits its lanes (`listProves()`
+  of `lower-records.ts`: each field a scalar whose lane proves the element type,
+  any field for `list`) and the static type of the argument, when it has one, is
+  within the declared type: Tycho's `label` passes `[x, y, text]` to
+  `figureOf(kind: string, geom: list)`. A `Tuple` of mixed lanes has the same IR
+  type, so one held at `any` is admitted where the interpreter gives
+  `incompatible-type`; that error is one the static type does not show, and the
+  value is unspecified. A result of such a type takes the record of its body,
+  and a flat list of numbers, booleans or strings whose lane the type admits
+  (`g(geom: list) { geom }` of `[t, 2]`). In a constructor, an operand of no
+  stated type or of type `any` (such a parameter) proves the declared type of
+  its field by its lane (a string, a colour, a boolean, a number, `nothing`) in
+  the function lowered for it, and a field of a list type by `listProves()`. A
+  field of a record parameter is read as on a local record (the operation
+  `field`), so `x is T` of a field is decided by its lane and a `match` on a
+  field compares at run time. A recursive call on a cycle of calls through a
+  function whose parameter or declared result is a record, or whose arguments
+  hold a record, declines before a function is lowered for it (`recordCycle()`):
+  the type of a record on a cycle is a fixed point that the lowering does not
+  compute, and a record that grows at each call would lower a new function at
+  each.
 - **Record locals** (CE-1919). A block local whose first value is a record, and
   which the later statements write with whole values only (`rebuiltOnly()`), is
   a local of the lane `record` (`Binding.record`): a loop carries it as a value
@@ -4517,29 +4518,29 @@ tuple, the discharges of `absent()`.
   interpreter binds `args` to the `Tuple` of the arguments. The function is
   lowered once per type of that record, so two calls with arguments of the same
   types call one function. `ListFrom(args)` is the record of the same fields of
-  the head `List`; `Length(args)` and `Length(ListFrom(args))` (CE-1971) are
-  the number of arguments and `args[k]` of a
-  constant `k` the argument (the record rules); any other reader declines as for
-  a record (`listFrom(args) + 1`). A rest parameter beside other parameters
-  declines, and so does a call on another target. A user function whose declared
-  result is `nothing` has the real lane: its body is lowered as a statement and
-  its value is NaN, the `Nothing` of a host call of result `nothing`. Its body
-  ends in an `Assign`, a `Declare` or a value of the static type `nothing` (a
-  call of such a function, a loop, an `If` of such branches), where the
-  interpreter gives `Nothing`; another body declines (`define()` of
-  `lower-functions.ts`). The value of a call of it is read only where such a
-  host call's is (`nothingPlace()` of `lower.ts`: the value of the root function
-  literal, or the last operand of a `Block` or the operand of a `Typed` that
-  is), NaN there; elsewhere it declines (`possible-nothing`), also when the call
-  is a dispatched protocol method. A function of the host takes, beside a scalar
-  of the lane `real`, `integer`, `boolean` or `string`, a list or a tuple of
-  such scalars and a record of a named tuple type or of a head whose fields are
-  such values or `Nothing` (`unboxable()` of `lower.ts`). `HostCall.types` and
-  `HostCall.marks` keep the IR type and the tuple mark of each argument, the row
-  takes a list operand whole, and `verify()` checks the operands against those
-  types. Before the call, `boxValue()` of `print-js.ts` makes the engine's value
-  from them, reading each field of an object by its name: a record of a named
-  type is the application of its constructor
+  the head `List`; `Length(args)` and `Length(ListFrom(args))` (CE-1971) are the
+  number of arguments and `args[k]` of a constant `k` the argument (the record
+  rules); any other reader declines as for a record (`listFrom(args) + 1`). A
+  rest parameter beside other parameters declines, and so does a call on another
+  target. A user function whose declared result is `nothing` has the real lane:
+  its body is lowered as a statement and its value is NaN, the `Nothing` of a
+  host call of result `nothing`. Its body ends in an `Assign`, a `Declare` or a
+  value of the static type `nothing` (a call of such a function, a loop, an `If`
+  of such branches), where the interpreter gives `Nothing`; another body
+  declines (`define()` of `lower-functions.ts`). The value of a call of it is
+  read only where such a host call's is (`nothingPlace()` of `lower.ts`: the
+  value of the root function literal, or the last operand of a `Block` or the
+  operand of a `Typed` that is), NaN there; elsewhere it declines
+  (`possible-nothing`), also when the call is a dispatched protocol method. A
+  function of the host takes, beside a scalar of the lane `real`, `integer`,
+  `boolean` or `string`, a list or a tuple of such scalars and a record of a
+  named tuple type or of a head whose fields are such values or `Nothing`
+  (`unboxable()` of `lower.ts`). `HostCall.types` and `HostCall.marks` keep the
+  IR type and the tuple mark of each argument, the row takes a list operand
+  whole, and `verify()` checks the operands against those types. Before the
+  call, `boxValue()` of `print-js.ts` makes the engine's value from them,
+  reading each field of an object by its name: a record of a named type is the
+  application of its constructor
   (`Figure("circle", List(…), Tuple(…), Nothing, …)`), a record of a head the
   application of the head, a value of a declared record type the application of
   its constructor to the dictionary (`Fig(Dictionary(…))`), a list a `List`, a
@@ -4632,9 +4633,9 @@ How an array reaches the code (`lower-arrays.ts`, `adapter.ts`):
   and `run()` does not write back;
 - the fetch of a stale array (`markStale()`): `arraySync()` and `hostCaller()`
   of `print-js.ts` run it when `run()` starts, after each call of the host and
-  after each construction, only in a program that reads, stores or exchanges
-  a cell (`ArrayUse.cellAccess`, set by `lower-arrays.ts`). A program that
-  only passes its arrays to the host or returns them runs no fetch (CE-1986);
+  after each construction, only in a program that reads, stores or exchanges a
+  cell (`ArrayUse.cellAccess`, set by `lower-arrays.ts`). A program that only
+  passes its arrays to the host or returns them runs no fetch (CE-1986);
 - an array inside a value that a name holds (a named tuple):
   `_SYS.arrays.refs[k]`, bound in `runtimeOf()` as `_SYS.hosts` is, with the
   name in `captures`;
@@ -4872,30 +4873,30 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   A write in a loop frame (a `Sum`, a callback of `Map`), a call that maps over
   a list (`mapOver()`), a recursive writer and a list name written by a function
   decline. A name of type `color` is such a name too (CE-1987): its positional
-  parameter is the host's colour object that `readAssigned()` makes of the
-  value (the space of its head), read in sRGB by `color.in` (`COLOR_INPUT`,
-  `mixed`), and `writeAssigned()` writes back the head of the space of the
-  new value (`boxValue()`); around a call of the host, `state.stage.color`
-  and `state.get.color` followed by `color.in`. A write of a `mixed` colour
-  (one that can be the value read, `mixedWrite()`) declines: the interpreter
-  keeps the head of that value. With staged writes the values that the entry
-  returns are not written back, so only a staged write is checked. A name
-  that holds an array of machine cells is such a name too
-  (`Assigned.array`): a positional parameter of its array type, a local that an
-  `Assign` binds to another array of the same cells, whose reference the entry
-  returns and `run()` writes back. A call of a function of the host or an array
-  allocation in such a literal publishes earlier assignments. Each executed
-  assignment stages its value with `state.stage`. The runner publishes the
-  staged values before the host call and publishes any remaining values at
-  successful return. After the call, `state.get` reloads each value that the
-  host could have changed (`readAssigned()`). The staging and reload operations
-  are effectful so they execute in program order. The `facts()` of the call
-  count every name, so a `Loop` carries them and the arms of an `If` give them;
-  a user function that calls the host, itself or through its calls
-  (`assignedNames()` records it as `host` of `stateOf()`), reads and writes
-  every name that is not a list. A list name, and a call in a loop frame (a
-  `Sum`, a callback of `Map`), decline. A warning of a random frame is in
-  `warnings` (`kind: 'correctness'`). `profile` is `'ir'`.
+  parameter is the host's colour object that `readAssigned()` makes of the value
+  (the space of its head), read in sRGB by `color.in` (`COLOR_INPUT`, `mixed`),
+  and `writeAssigned()` writes back the head of the space of the new value
+  (`boxValue()`); around a call of the host, `state.stage.color` and
+  `state.get.color` followed by `color.in`. A write of a `mixed` colour (one
+  that can be the value read, `mixedWrite()`) declines: the interpreter keeps
+  the head of that value. With staged writes the values that the entry returns
+  are not written back, so only a staged write is checked. A name that holds an
+  array of machine cells is such a name too (`Assigned.array`): a positional
+  parameter of its array type, a local that an `Assign` binds to another array
+  of the same cells, whose reference the entry returns and `run()` writes back.
+  A call of a function of the host or an array allocation in such a literal
+  publishes earlier assignments. Each executed assignment stages its value with
+  `state.stage`. The runner publishes the staged values before the host call and
+  publishes any remaining values at successful return. After the call,
+  `state.get` reloads each value that the host could have changed
+  (`readAssigned()`). The staging and reload operations are effectful so they
+  execute in program order. The `facts()` of the call count every name, so a
+  `Loop` carries them and the arms of an `If` give them; a user function that
+  calls the host, itself or through its calls (`assignedNames()` records it as
+  `host` of `stateOf()`), reads and writes every name that is not a list. A list
+  name, and a call in a loop frame (a `Sum`, a callback of `Map`), decline. A
+  warning of a random frame is in `warnings` (`kind: 'correctness'`). `profile`
+  is `'ir'`.
 - **Stored code.** The result has the fields of stored code
   (`StoredJavaScript`): `preambleOnce` (and `preamble`, the same text) holds the
   helpers and the user functions, `code` is the body (an expression of the

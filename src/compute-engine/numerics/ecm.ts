@@ -51,8 +51,7 @@ export function ecmStage1(
     if (d > 1n && d < n) return d;
     if (d === n) continue;
     const a24 =
-      ((((v - u) ** 3n * (3n * u + v)) % n) * modInverse(denominator, n)!) %
-      n;
+      ((((v - u) ** 3n * (3n * u + v)) % n) * modInverse(denominator, n)!) % n;
     const aa24 = (a24 + n) % n;
 
     const double = ([x, z]: Point): Point => {

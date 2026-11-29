@@ -378,10 +378,7 @@ function pollardRho(
  * a product of two primes of more than 15 digits each when `n` has more
  * than `SIQS_MAX_DIGITS` digits.
  */
-function splitComposite(
-  n: bigint,
-  deadline?: number | DeadlineFrame
-): bigint {
+function splitComposite(n: bigint, deadline?: number | DeadlineFrame): bigint {
   // Each result is checked, so a defect in a method gives no factor rather
   // than a wrong factorization.
   const proper = (d: bigint | undefined): bigint | undefined =>

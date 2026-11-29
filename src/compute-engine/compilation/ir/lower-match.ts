@@ -234,8 +234,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
           f.lane
         );
       if (f.opaque !== undefined) return false;
-      if (f.shape.length > 0)
-        return f.lane === 'integer' || f.lane === 'real';
+      if (f.shape.length > 0) return f.lane === 'integer' || f.lane === 'real';
       return (
         isRecord(f) &&
         f.nominal === undefined &&

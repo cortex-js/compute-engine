@@ -45,10 +45,7 @@ import {
   UNSETTLED_SHAPE_CODE,
   UNTYPED_INPUT_CODE,
 } from './diagnostics.js';
-import {
-  COLOR_SPACE_HEADS,
-  interpretedColorValue,
-} from './compiler-tables.js';
+import { COLOR_SPACE_HEADS, interpretedColorValue } from './compiler-tables.js';
 import type {
   CompileDiagnostic,
   CompilationResult,

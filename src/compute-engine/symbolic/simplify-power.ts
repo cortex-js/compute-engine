@@ -1285,7 +1285,9 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
       // Rational exponents may be stored as Number with rational numericValue.
       // An odd root is the real root only for a real base: for a
       // declared-complex `z`, `(-z)^{1/3}` is not `-z^{1/3}`.
-      const rat = isEligibleRealRewrite(innerBase) ? asRational(exp) : undefined;
+      const rat = isEligibleRealRewrite(innerBase)
+        ? asRational(exp)
+        : undefined;
       if (rat) {
         const [num, denom] = rat;
         // Convert to Number for modulo operation (safe for small integers)

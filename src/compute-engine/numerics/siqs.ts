@@ -94,9 +94,7 @@ export function siqs(
   const target = sqrt2kn / half;
   const pieces = Math.max(
     2,
-    Math.round(
-      Math.log(target) / Math.log(base[Math.floor(base.length * 0.4)])
-    )
+    Math.round(Math.log(target) / Math.log(base[Math.floor(base.length * 0.4)]))
   );
   const ideal = target ** (1 / pieces);
   const eligible: number[] = [];
@@ -203,7 +201,9 @@ export function siqs(
       const ai = a / p;
       return ai * ((BigInt(squareRoots[j]) * modInverse(ai, p)!) % p);
     });
-    const aInverses = base.map((p, j) => smallInverse(Number(a % bigBase[j]), p));
+    const aInverses = base.map((p, j) =>
+      smallInverse(Number(a % bigBase[j]), p)
+    );
 
     for (
       let signs = 0;
@@ -379,14 +379,31 @@ function multiplier(n: bigint): bigint {
   let bestScore = -Infinity;
   const small = primesUpTo(100).slice(1);
   for (const k of [
-    1n, 3n, 5n, 7n, 11n, 13n, 15n, 17n, 19n, 21n, 23n, 29n, 31n, 33n, 35n,
-    37n, 39n, 41n, 43n, 47n,
+    1n,
+    3n,
+    5n,
+    7n,
+    11n,
+    13n,
+    15n,
+    17n,
+    19n,
+    21n,
+    23n,
+    29n,
+    31n,
+    33n,
+    35n,
+    37n,
+    39n,
+    41n,
+    43n,
+    47n,
   ]) {
     const kn = k * n;
     const r8 = kn % 8n;
     let score =
-      (r8 === 1n ? 2 : r8 === 5n ? 1 : 0) * Math.LN2 -
-      Math.log(Number(k)) / 2;
+      (r8 === 1n ? 2 : r8 === 5n ? 1 : 0) * Math.LN2 - Math.log(Number(k)) / 2;
     for (const p of small) {
       const bp = BigInt(p);
       if (kn % bp === 0n) score += Math.log(p) / p;

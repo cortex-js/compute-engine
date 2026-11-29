@@ -52,9 +52,13 @@ export const COLOR_SPACE_HEADS: Readonly<Record<CompiledColorSpace, string>> = {
  * absent, non-finite or effectively-1 alpha is `undefined`, so the two
  * routes answer the same object for an opaque color.
  */
-export function interpretedColorValue(e: Expression): CompiledColor | undefined {
+export function interpretedColorValue(
+  e: Expression
+): CompiledColor | undefined {
   if (!isFunction(e)) return undefined;
-  if (!Object.prototype.hasOwnProperty.call(INTERPRETED_COLOR_SPACES, e.operator))
+  if (
+    !Object.prototype.hasOwnProperty.call(INTERPRETED_COLOR_SPACES, e.operator)
+  )
     return undefined;
   const space = INTERPRETED_COLOR_SPACES[e.operator];
   const ops = e.ops;

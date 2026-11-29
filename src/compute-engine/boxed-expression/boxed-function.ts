@@ -3451,10 +3451,7 @@ export class BoxedFunction
       // check below: NumericValue.root returns NaN here, and NaN reports as
       // exact. An odd root keeps the sign only for a real rest: for a rest
       // declared `complex`, `∛(−z)` is not `−∛z`.
-      if (
-        coef.sgn() === -1 &&
-        (exp % 2 === 0 || !isEligibleRealRewrite(rest))
-      )
+      if (coef.sgn() === -1 && (exp % 2 === 0 || !isEligibleRealRewrite(rest)))
         return [ce._numericValue(1), this];
 
       // With no coefficient to extract, return this node (see `Sqrt` above).
