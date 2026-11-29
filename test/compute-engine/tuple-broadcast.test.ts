@@ -232,8 +232,18 @@ describe('tuple broadcast — a tuple beside a list is repeated in each cell', (
     ['Mod', ['Tuple', 5, 7], ['List', 2, 3], '[(1, 1),(2, 1)]'],
     ['Mod', ['Tuple', 1, 2], ['List', 3, 4, 5], '[(1, 2),(1, 2),(1, 2)]'],
     ['Root', ['Tuple', 4, 9], ['List', 2, 3], '[(2, 3),(2^(2/3), 3^(2/3))]'],
-    ['ElementMax', ['Tuple', 1, 2], ['List', 3, 4, 5], '[(3, 3),(4, 4),(5, 5)]'],
-    ['ElementMin', ['Tuple', 1, 2], ['List', 3, 4, 5], '[(1, 2),(1, 2),(1, 2)]'],
+    [
+      'ElementMax',
+      ['Tuple', 1, 2],
+      ['List', 3, 4, 5],
+      '[(3, 3),(4, 4),(5, 5)]',
+    ],
+    [
+      'ElementMin',
+      ['Tuple', 1, 2],
+      ['List', 3, 4, 5],
+      '[(1, 2),(1, 2),(1, 2)]',
+    ],
     [
       'And',
       ['Tuple', 'True', 'False'],
@@ -382,7 +392,10 @@ describe('tuple broadcast — a tuple beside a list is repeated in each cell', (
     expect(sine.evaluate().toString()).toBe('[sin(P)^3,sin(P)^4,sin(P)^5]');
     forgotten.assign('P', 2);
     expect(
-      forgotten.box(['Power', 'P', ['List', 3, 4, 5]]).evaluate().toString()
+      forgotten
+        .box(['Power', 'P', ['List', 3, 4, 5]])
+        .evaluate()
+        .toString()
     ).toBe('[8,16,32]');
   });
 
@@ -391,7 +404,10 @@ describe('tuple broadcast — a tuple beside a list is repeated in each cell', (
     engine.declare('s', 'list<real>');
     engine.assign('g', engine.box(['Function', ['List', 3, 4, 5]]));
     expect(
-      engine.box(['Less', ['Tuple', 1, 2], ['g'], 's']).evaluate().toString()
+      engine
+        .box(['Less', ['Tuple', 1, 2], ['g'], 's'])
+        .evaluate()
+        .toString()
     ).toBe('(1, 2) < [3,4,5] < s');
     expect(
       engine
@@ -643,6 +659,48 @@ describe('tuple broadcast — the declared type stays in step with the value', (
     expect(e.type.toString()).toBe('number');
     expect(e.evaluate().operator).not.toBe('Tuple');
     expect(e.evaluate().toString()).toBe('sin(())');
+  });
+
+  // Each cell of these broadcasts fails, and the static type decides it:
+  // the type is `error`, and the value is the error once, not a list of
+  // errors.
+  test.each([
+    [
+      ['Clamp', ['Tuple', 1, 2], ['Tuple', 1, 2, 3], ['List', 10, 20]],
+      'Error("incompatible-dimensions", "2 vs 3")',
+    ],
+    [
+      ['Mod', ['Tuple', 1, 2], ['List', 10, 20], ['Tuple', 1, 2, 3]],
+      'Error("incompatible-dimensions", "2 vs 3")',
+    ],
+    [
+      ['Power', ['Tuple', 1, 2], ['List', ['Tuple', 3, 4, 5]]],
+      'Error("incompatible-dimensions", "2 vs 3")',
+    ],
+    [
+      ['Power', ['Tuple', 1, ['List', 5, 6]], ['List', 10, 20]],
+      'Error(ErrorCode("incompatible-type", "tuple<number, number>", "tuple<integer, vector<integer^2>>"), (1, [5,6]))',
+    ],
+  ])('a lifted tuple that fails in every cell: %j', (json, value) => {
+    const e = ce.box(json as never);
+    // `Mod` adds the `missing` arm of its absent answer.
+    expect(e.type.toString()).toMatch(/^error( \| missing)?$/);
+    const v = e.evaluate();
+    expect(v.toString()).toBe(value);
+    expect(v.type.matches(e.type)).toBe(true);
+  });
+
+  test('a list with one point of the length of the tuple keeps its cells', () => {
+    const e = ce.box([
+      'Power',
+      ['Tuple', 1, 2],
+      ['List', ['Tuple', 3, 4], ['Tuple', 3, 4, 5]],
+    ]);
+    const v = e.evaluate();
+    expect(v.toString()).toBe(
+      '[(1, 16),Error("incompatible-dimensions", "2 vs 3")]'
+    );
+    expect(v.type.matches(e.type)).toBe(true);
   });
 });
 

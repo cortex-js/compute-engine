@@ -107,14 +107,16 @@ describe('a parameter annotated in the function is checked when a later value de
     ]);
   });
 
-  test('an element of a list stays, by the name of the function', () => {
-    const list = ['List', ['h', 'm'], 2];
+  // A list at a parameter annotated `integer` is an `incompatible-type`
+  // error (P2 of the parameter-binding model): nothing maps, so no element
+  // stays. A `broadcastable<integer>` map applies the body to `m` (below).
+  test('a list at an annotated scalar parameter is an error', () => {
     expect(
-      runWith(['m'], 'function h(k: broadcastable<integer>) { 2*k }\nh([m, 1])')
-    ).toEqual(list);
+      errorCode(runWith(['m'], 'function h(k: integer) { 2*k }\nh([m, 1])'))
+    ).toBe(INCOMPATIBLE);
     expect(
-      runWith(['m'], 'let h = (k: broadcastable<integer>) => 2*k\nh([m, 1])')
-    ).toEqual(list);
+      errorCode(runWith(['m'], 'let h = (k: integer) => 2*k\nh([m, 1])'))
+    ).toBe(INCOMPATIBLE);
   });
 
   test('a function that calls an annotated function keeps the inner call', () => {
@@ -142,7 +144,11 @@ describe('a parameter annotated in the function is checked when a later value de
       'List',
       [
         'Apply',
-        ['Function', ['Block', ['Multiply', 2, 'k']], ['Typed', 'k', "'integer'"]],
+        [
+          'Function',
+          ['Block', ['Multiply', 2, 'k']],
+          ['Typed', 'k', "'integer'"],
+        ],
         'm',
       ],
       2,
@@ -205,24 +211,18 @@ describe('what an annotated parameter does not hold', () => {
   });
 
   test('an expression at a parameter typed expression is applied', () => {
-    expect(runWith(['q'], 'function f(e: expression) { e }\nf(q + 1)')).toEqual([
-      'Add',
-      'q',
-      1,
-    ]);
+    expect(runWith(['q'], 'function f(e: expression) { e }\nf(q + 1)')).toEqual(
+      ['Add', 'q', 1]
+    );
   });
 
   test('a bare parameter beside an annotated one holds nothing', () => {
-    expect(runWith(['q'], 'function f(a: integer, b) { a + b }\nf(1, q)')).toEqual([
-      'Add',
-      'q',
-      1,
-    ]);
-    expect(runWith(['q'], 'let f = (a: integer, b) => a + b\nf(1, q)')).toEqual([
-      'Add',
-      'q',
-      1,
-    ]);
+    expect(
+      runWith(['q'], 'function f(a: integer, b) { a + b }\nf(1, q)')
+    ).toEqual(['Add', 'q', 1]);
+    expect(runWith(['q'], 'let f = (a: integer, b) => a + b\nf(1, q)')).toEqual(
+      ['Add', 'q', 1]
+    );
   });
 
   test('a literal with no annotation holds nothing', () => {
@@ -266,9 +266,9 @@ describe('an annotated parameter and a symbol that its type lists', () => {
     expect(
       run(`function f(x, mode: ${type}) { [x, mode] }\nf(1, Auto)`)
     ).toEqual(['List', 1, 'Auto']);
-    expect(
-      run(`let f = (x, mode: ${type} = Auto) => [x, mode]\nf(1)`)
-    ).toEqual(['List', 1, 'Auto']);
+    expect(run(`let f = (x, mode: ${type} = Auto) => [x, mode]\nf(1)`)).toEqual(
+      ['List', 1, 'Auto']
+    );
   });
 
   test('an absent value does not wait for a later value', () => {
@@ -327,7 +327,10 @@ describe('an annotated parameter and the map of a broadcastable or a point-list 
 
 describe('the application that waits belongs to the literal that answered', () => {
   test('a function with no annotation does not wait for an inner application', () => {
-    const held = runWith(['m'], 'let w = (x) => ((k: integer) => 2*k)(x)\nw(m)');
+    const held = runWith(
+      ['m'],
+      'let w = (x) => ((k: integer) => 2*k)(x)\nw(m)'
+    );
     expect((held as unknown[])[0]).toBe('Apply');
     expect(
       runWith(
@@ -355,9 +358,9 @@ describe('the application that waits belongs to the literal that answered', () =
       ['Multiply', 2, 'k'],
       "'(x: T, k: integer) -> number where T: number'",
     ];
-    expect(errorCode(ce.box(['Apply', literal, 1, 1.5] as any).evaluate().json)).toBe(
-      INCOMPATIBLE
-    );
+    expect(
+      errorCode(ce.box(['Apply', literal, 1, 1.5] as any).evaluate().json)
+    ).toBe(INCOMPATIBLE);
     const held = ce.box(['Apply', literal, 1, 'm'] as any).evaluate();
     expect(errorCode(held.json)).toBeUndefined();
     ce.assign('m', 1.5);
@@ -368,7 +371,10 @@ describe('the application that waits belongs to the literal that answered', () =
     const ce = new ComputeEngine();
     const literal = [
       'Function',
-      ['Block', ['Typed', ['Add', 'a', 'b'], "'(a: integer, b: integer) -> number'"]],
+      [
+        'Block',
+        ['Typed', ['Add', 'a', 'b'], "'(a: integer, b: integer) -> number'"],
+      ],
       ['Typed', 'a', "'integer'"],
       'b',
     ];

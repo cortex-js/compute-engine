@@ -433,9 +433,17 @@ function checkThreadableOperand(
 ): Expression {
   if (internals?.checkNumericCollections)
     return validateThreadableOperand(ce, op, param, displayParam);
+  // At a parameter declared `broadcastable<T>`, each element must be a `T`
+  // (section 2b of `docs/plans/2026-11-28-parameter-binding-model.md`): the
+  // operand is compared with `T`. Compared with `broadcastable<T>`, which
+  // admits a collection of any element, no operand was refused.
+  const elementParam =
+    typeof param === 'object' && param.kind === 'broadcastable'
+      ? param.elements
+      : param;
   if (
     internals?.userFunction &&
-    liftedOperandCannotFit(op, param, internals.calleeHasNoBody === true)
+    liftedOperandCannotFit(op, elementParam, internals.calleeHasNoBody === true)
   )
     return ce.typeError(displayParam ?? param, op.type, op);
   return op;

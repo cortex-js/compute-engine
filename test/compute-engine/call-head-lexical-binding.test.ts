@@ -255,8 +255,10 @@ describe('call-head inference follows lexical bindings', () => {
       describeOperand(fn),
       describeOperand(ce.box(['List', ['List', 1, 2], ['List', 3, 4]])),
     ]);
-    // The shape of a tensor is spelled in one place, on the outer list.
-    expect(typeToString(result!)).toBe('matrix<real^(2x2)>');
+    // A row `[1, 2]` at the parameter of `h: (real) -> real` is refused
+    // (P2 of the parameter-binding model): the body derives `error` for an
+    // element, and the `Map` keeps no element type.
+    expect(typeToString(result!)).toBe('list<any^2>');
     expect(
       deriveApplicationType(ce, 'Apply', [
         describeType(ce.type('(real) -> real').type),
@@ -371,7 +373,9 @@ describe('call-head inference follows lexical bindings', () => {
     }
   );
 
-  test('a mixed scalar/list signature still maps a scalar tuple position', () => {
+  // A tuple at the declared parameter `real` is refused (P2 of the
+  // parameter-binding model), as the boxed `h((1, 2), [3])` is.
+  test('a tuple at a scalar position of a declared callee is an error', () => {
     const ce = new ComputeEngine();
     const result = deriveApplicationOf(
       {
@@ -384,7 +388,7 @@ describe('call-head inference follows lexical bindings', () => {
       ],
       { engine: ce, derive: (h, args) => deriveApplicationType(ce, h, args) }
     );
-    expect(typeToString(result!)).toBe('tuple<real, real>');
+    expect(typeToString(result!)).toBe('error');
   });
 
   test.each([false, true])(

@@ -72,17 +72,23 @@ describe('a call of a function literal over a collection operand', () => {
         expect(expression).toBe(expected);
         expect(descriptor).toBe(expression);
       });
-    const cases: [string, string][] = [
-      // No lift: a scalar. An operand of type `unknown` binds whole.
-      ['number', 'tuple<number, number>'],
-      ['unknown', 'any'],
-    ];
-    for (const [operand, expected] of cases)
-      test(`${route}: over ${operand}`, () => {
-        const { expression, descriptor } = routes(setup, 'f', operand);
-        expect(expression).toBe(expected);
-        expect(descriptor).toBe(expression);
-      });
+    // No lift: a scalar.
+    test(`${route}: over number`, () => {
+      const { expression, descriptor } = routes(setup, 'f', 'number');
+      expect(expression).toBe('tuple<number, number>');
+      expect(descriptor).toBe(expression);
+    });
+    // An operand of type `unknown` binds whole (P1), and the two routes do
+    // not read the same operand. The expression route reads a free symbol
+    // with no value, which the body reads as written in place of the
+    // parameter: `(-L, L)` is typed `tuple<number, number>`. A descriptor
+    // made from the type alone is a value of any shape (`wideArgumentKind`,
+    // `call-result-type.ts`): the call is typed `any`.
+    test(`${route}: over unknown`, () => {
+      const { expression, descriptor } = routes(setup, 'f', 'unknown');
+      expect(expression).toBe('tuple<number, number>');
+      expect(descriptor).toBe('any');
+    });
 
     // Stage C of the parameter-binding model: a tuple built from a
     // whole-bound list parameter.
@@ -239,9 +245,11 @@ describe('a call of a function literal over a collection operand', () => {
   test('a partial application is the function of the remaining parameters', () => {
     const setup = (ce: ComputeEngine) =>
       ce.assign('h', ce.box(['Function', ['Add', 'x', 'y'], 'x', 'y']));
+    // `y` binds a later argument whole, a list among them (P1 of the
+    // parameter-binding model), so the result is not always a number.
     for (const operand of ['list<integer>', 'number']) {
       const { expression, descriptor } = routes(setup, 'h', operand);
-      expect(expression).toBe('(y: unknown) -> number');
+      expect(expression).toBe('(y: unknown) -> any');
       expect(descriptor).toBe(expression);
     }
   });

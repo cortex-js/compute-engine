@@ -102,11 +102,19 @@ describe('a declared parameter type is checked when a later value decides it', (
     expect(errorCode(held.evaluate().json)).toBe(INCOMPATIBLE);
   });
 
-  test('an element of a list that has no value stays, element by element', () => {
-    const ce = engineWith('(broadcastable<integer>) -> integer');
-    expect(ce.box(['h', ['List', 'm', 1]]).evaluate().json).toEqual([
+  // A list at a parameter declared `integer` is an `incompatible-type`
+  // error (P2 of the parameter-binding model): nothing maps, so no element
+  // stays. A `broadcastable<integer>` map applies the body to `m`
+  // (`docs/ERROR-MODEL.md`, the exceptions to this rule).
+  test('a list at a scalar parameter is an error, not a map', () => {
+    const ce = engineWith();
+    expect(errorCode(ce.box(['h', ['List', 'm', 1]]).evaluate().json)).toBe(
+      INCOMPATIBLE
+    );
+    const mapped = engineWith('(broadcastable<integer>) -> integer');
+    expect(mapped.box(['h', ['List', 'm', 1]]).evaluate().json).toEqual([
       'List',
-      ['h', 'm'],
+      ['Multiply', 2, 'm'],
       2,
     ]);
   });

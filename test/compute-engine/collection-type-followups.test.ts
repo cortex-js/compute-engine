@@ -72,7 +72,11 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
       '[1,1,"Missing","Missing"]',
     ],
     [['Function', 'x', 'x'], 'list<missing | unknown>', '[1,"Missing"]'],
-    [['Function', ['Add', 'x', 1], 'x'], 'list<integer | missing>', '[2,"Missing"]'],
+    [
+      ['Function', ['Add', 'x', 1], 'x'],
+      'list<integer | missing>',
+      '[2,"Missing"]',
+    ],
     ['Sqrt', 'list<complex | infinity | missing>', '[1,"Missing"]'],
     // `IsPrime(Missing)` is `Missing`: before, typed `list<boolean>`.
     ['IsPrime', 'list<boolean | missing>', '["False","Missing"]'],
@@ -128,11 +132,10 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
   });
 
   test('the Epsil route', () => {
-    expect(
-      epsil(
-        'let l = [1, Missing]\nflatMap(l, x => [x, x])'
-      )
-    ).toEqual(['[1,1,"Missing","Missing"]', 'list<missing | number>']);
+    expect(epsil('let l = [1, Missing]\nflatMap(l, x => [x, x])')).toEqual([
+      '[1,1,"Missing","Missing"]',
+      'list<missing | number>',
+    ]);
   });
 
   test('a callback result that is a union of a list and an absent value', () => {
@@ -242,11 +245,7 @@ describe('1b. MAP OF A LITERAL WITH AN ANNOTATED PARAMETER OVER ABSENT CELLS', (
       ),
     ])
       expect(
-        expectTypeHoldsValue(
-          e,
-          expr,
-          'indexed_collection<integer | missing>'
-        )
+        expectTypeHoldsValue(e, expr, 'indexed_collection<integer | missing>')
       ).toBe('["Missing","Missing"]');
   });
 
@@ -864,10 +863,17 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
           '\\operatorname{Map}((x: \\mathrm{integer}) \\mapsto x + 1, \\mathrm{pr})'
         ).isValid
       ).toBe(false);
-      // A named function with a scalar parameter broadcasts over each row
-      // (user ruling of 2026-09-22), and the type says so.
-      engine.declare('f', '(number) -> number');
+      // A named function with a `broadcastable<number>` parameter maps over
+      // each row, and the type says so.
+      engine.declare('f', '(broadcastable<number>) -> number');
       engine.assign('f', engine.box(['Function', ['Multiply', 'x', 2], 'x']));
+      for (const expr of [
+        engine.box(['Map', 'f', 'pr']),
+        engine.parse('\\operatorname{Map}(f, \\mathrm{pr})'),
+      ])
+        expect(expectTypeHoldsValue(engine, expr, type)).toBe(doubled);
+      // A parameter declared `number` is strict (P2 of the parameter-binding
+      // model): each row is an `incompatible-type` error.
       engine.assign(
         'h',
         engine.box([
@@ -876,19 +882,23 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
           ['Typed', 'x', "'number'"],
         ])
       );
-      for (const fn of ['f', 'h'])
-        for (const expr of [
-          engine.box(['Map', fn, 'pr']),
-          engine.parse(`\\operatorname{Map}(${fn}, \\mathrm{pr})`),
-        ])
-          expect(expectTypeHoldsValue(engine, expr, type)).toBe(doubled);
+      for (const expr of [
+        engine.box(['Map', 'h', 'pr']),
+        engine.parse('\\operatorname{Map}(h, \\mathrm{pr})'),
+      ]) {
+        const value = expr.evaluate();
+        expect(value.toString()).toMatch(
+          /^\[Error\(ErrorCode\("incompatible-type", "number"/
+        );
+        expect(value.type.matches(expr.type)).toBe(true);
+      }
     }
   );
 
   test.each([
-    ['(T) -> T where T', ['Function', 'x', 'x'], '[[1,2],[3]]'],
+    ['(broadcastable<T>) -> T where T', ['Function', 'x', 'x'], '[[1,2],[3]]'],
     [
-      '(T) -> T where T: number',
+      '(broadcastable<T>) -> T where T: number',
       ['Function', ['Multiply', 'x', 2], 'x'],
       '[[2,4],[6]]',
     ],
@@ -896,7 +906,8 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
     'a polymorphic user callback %s over rows',
     (signature, body, value) => {
       // The type variable is bound to the leaf type: before, the lifted
-      // result named it, and boxing the type threw.
+      // result named it, and boxing the type threw. The parameter maps
+      // because it is declared `broadcastable<T>`.
       const engine = new ComputeEngine();
       engine.declare('g', signature);
       engine.assign('g', engine.box(body));

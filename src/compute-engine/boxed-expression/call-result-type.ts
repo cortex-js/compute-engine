@@ -586,9 +586,7 @@ function callResultTypeOfBinding(
   // `tuple<integer, string | missing>` is an error for a string, and
   // `(-1, Missing)` for the absent value. The call is then typed `any`.
   if (wide === 'collection')
-    return t === undefined || t === 'unknown' || hasErrorPart(t)
-      ? 'any'
-      : t;
+    return t === undefined || t === 'unknown' || hasErrorPart(t) ? 'any' : t;
   // The walk of the body, bounded by a result that is not a scalar, ran and
   // gave no type (`mayDeriveUnbounded`).
   if (declined !== undefined && t === undefined && scalar === undefined)
@@ -1019,7 +1017,7 @@ export function partialApplicationType(
       curried.kind === 'signature' &&
       partialBodyIsError(engine, binding, operands, derive)
         ? { ...curried, result: 'error' }
-        : curried);
+        : wideRemainingResult(binding, curried));
   const sig = inferredPointSignature(binding);
   if (typeof sig !== 'object' || sig.kind !== 'signature') return unmapped();
   const slots = [...(sig.args ?? []), ...(sig.optArgs ?? [])].map(
@@ -1046,6 +1044,44 @@ export function partialApplicationType(
   if (maps) return { kind: 'list', elements: curried };
   if (maybe) return widen(unmapped(), { kind: 'list', elements: curried });
   return unmapped();
+}
+
+/**
+ * The curried signature `curried` of a partial application of the function
+ * that `binding` holds, with the result `any` when the signature was
+ * INFERRED (`inferredCallSignature`) and a remaining parameter has a wide
+ * type (`isWideParameterType`): such a parameter binds a later argument
+ * whole, a list among them (P1 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`), and the inferred
+ * result was read for a scalar. With `h(a, t) := a[1] + a[2] + t`, `h([1,
+ * 2])` is `t ↦ t + 3`, whose call with `[1, 2]` is `[4, 5]`: it is typed
+ * `(t: unknown) -> any`, as its value is. A parameter that the body does
+ * not read does not widen the result. A declared signature is a contract
+ * and is kept.
+ */
+function wideRemainingResult(
+  binding: BoxedDefinition | undefined,
+  curried: Type
+): Type {
+  if (typeof curried !== 'object' || curried.kind !== 'signature')
+    return curried;
+  if (curried.result === 'any' || curried.result === 'error') return curried;
+  if (inferredCallSignature(binding) === undefined) return curried;
+  const remaining = [
+    ...(curried.args ?? []),
+    ...(curried.optArgs ?? []),
+    ...(curried.variadicArg ? [curried.variadicArg] : []),
+  ];
+  // A parameter that the body does not read gives the result no shape
+  // (`argumentAtWideParameter`).
+  const body = userFunctionLiteral(binding)?.op1;
+  return remaining.some(
+    (p) =>
+      isWideParameterType(p.type) &&
+      (p.name === undefined || body === undefined || body.has(p.name))
+  )
+    ? { ...curried, result: 'any' }
+    : curried;
 }
 
 /**

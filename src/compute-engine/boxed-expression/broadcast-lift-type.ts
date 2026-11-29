@@ -1943,8 +1943,28 @@ function liftedTupleCell(
   broadcasting: ReadonlyArray<BroadcastOperandView>,
   mappable: (i: number) => boolean
 ): Type | undefined {
-  if (!views.some((v, i) => mappable(i) && v.tuple && !broadcasting.includes(v)))
+  if (
+    !views.some((v, i) => mappable(i) && v.tuple && !broadcasting.includes(v))
+  )
     return undefined;
+  // A lifted tuple beside a list of points of another arity: each cell
+  // pairs the components of the tuple and of one point, which fails in
+  // every cell (`liftedTupleArityMismatch`, `collection-utils.ts`), so
+  // `Power((1, 2), [(3, 4, 5)])` is typed `error`.
+  const arities = new Set<number>();
+  for (let i = 0; i < views.length; i++) {
+    const v = views[i];
+    if (!mappable(i)) continue;
+    const t = resolveTypeAlias(v.type);
+    if (!broadcasting.includes(v)) {
+      if (typeof t === 'object' && t.kind === 'tuple')
+        arities.add(t.elements.length);
+      continue;
+    }
+    const point = pointLeafType(v.type);
+    if (point !== undefined) arities.add(point.elements.length);
+  }
+  if (arities.size > 1) return 'error';
   const cells = views.map((v) =>
     broadcasting.includes(v) ? broadcastCellTypeOf(v.type) : undefined
   );
@@ -2477,6 +2497,26 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
   const views = input.views.map(presentView);
   const mappable = (i: number) =>
     input.mappable === undefined || input.mappable(i);
+
+  // Two tuples of different arities under a head that maps over the
+  // components of a tuple: the components cannot be paired, and the value
+  // is the `incompatible-dimensions` error, beside a list too, where both
+  // tuples are repeated whole in each cell (`liftedTupleArityMismatch`,
+  // `collection-utils.ts`). `Mod((1, 2), (1, 2, 3))` and
+  // `Clamp((1, 2), (1, 2, 3), [10, 20])` are typed `error`. A cell of a list
+  // of points is read the same way when the arm of the lifted tuples asks
+  // again with it (`liftedTupleCell`): `Power((1, 2), [(3, 4, 5)])` is
+  // typed `error`.
+  if (input.broadcastsOverTuples) {
+    let arity: number | undefined;
+    for (let i = 0; i < views.length; i++) {
+      if (!mappable(i)) continue;
+      const t = resolveTypeAlias(views[i].type);
+      if (typeof t !== 'object' || t.kind !== 'tuple') continue;
+      if (arity === undefined) arity = t.elements.length;
+      else if (t.elements.length !== arity) return 'error';
+    }
+  }
 
   // An operand whose type is a union of points and of lists with
   // dimensions (`tuple<number, number> | vector<number^2>`) is typed arm by

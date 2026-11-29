@@ -1455,6 +1455,56 @@ export function zipLengthMismatch(
 }
 
 /**
+ * The `incompatible-dimensions` error when `ops` lift tuples beside a list
+ * ({@link liftsTuples}) and two of those tuples have different lengths, or
+ * `undefined`. The caller asks it only for a head that maps over the
+ * components of a tuple (`broadcastsOverTuples`, `boxed-function.ts`): each
+ * cell pairs the components of the two tuples, which fails in every cell,
+ * so the broadcast is the error once, as for the tuples without the list.
+ * `Clamp((1, 2), (1, 2, 3), [10, 20])` is that error, not a list of two
+ * errors, and its static type is `error` (`broadcastLiftType`). A list of
+ * points of one length, another than the length of the lifted tuples,
+ * fails in every cell too: `Power((1, 2), [(3, 4, 5)])` is the error, and
+ * so does a lifted tuple with a collection component. A
+ * list with one point of the length of the tuples keeps an error in each
+ * other cell. A head that reads a tuple as one value (`Equal`) or a user
+ * function compares no components, and is not asked.
+ */
+export function liftedTupleArityMismatch(
+  ce: Expression['engine'],
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!liftsTuples(ops)) return undefined;
+  const lifted = (x: Expression) => isTuple(x) && zipParticipates(x);
+  const mismatch = lengthMismatch(ce, ops, lifted);
+  if (mismatch !== undefined) return mismatch;
+  // A lifted tuple with a collection component: each cell refuses the tuple
+  // as an operand whose components are not numbers, and the broadcast is
+  // that error once. `Power((1, [5, 6]), [10, 20])` is typed `error`.
+  for (const x of ops) {
+    if (!isFunction(x, 'Tuple') || !x.ops.some(isBroadcastableCollection))
+      continue;
+    return ce.typeError(
+      {
+        kind: 'tuple',
+        elements: x.ops.map(() => ({ type: 'number' as Type })),
+      },
+      x.type,
+      x
+    );
+  }
+  const n = ops.find(lifted)?.count;
+  if (typeof n !== 'number') return undefined;
+  for (const x of ops) {
+    if (!isFunction(x, 'List') || x.nops === 0) continue;
+    const m = x.ops[0].count;
+    if (m !== n && x.ops.every((e) => isTuple(e) && e.count === m))
+      return ce.error('incompatible-dimensions', `${n} vs ${m}`);
+  }
+  return undefined;
+}
+
+/**
  * Whether {@link zip} repeats each tuple of `items` whole in each cell: some
  * item that supplies cells is not a tuple (a list, a tensor, a `Range`, a lazy
  * collection). A tuple never pairs its components with the elements of a list,

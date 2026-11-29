@@ -132,10 +132,12 @@ describe('Apply with a callee of unknown type (issue #426)', () => {
     // `g(f)` is boxed while `g` is undefined, then `g` becomes a function of
     // two arguments: `g(f)` is a partial application, typed and applied as
     // the one-parameter function it evaluates to, on the callback route as
-    // on the `Apply` route.
+    // on the `Apply` route. `b` binds a later argument whole, a list among
+    // them (P1 of the parameter-binding model), so the result is not
+    // always a number.
     const m = ce.box(['Map', ['g', 'f'], ['List', 1, 2]]);
     ce.assign('g', ce.box(['Function', ['Add', 'a', 'b'], 'a', 'b']));
-    expect(ce.box(['g', 'f']).type.toString()).toBe('(b: unknown) -> number');
+    expect(ce.box(['g', 'f']).type.toString()).toBe('(b: unknown) -> any');
     expect(ce.box(['ListFrom', m]).evaluate().json).toEqual([
       'List',
       ['Add', 'f', 1],

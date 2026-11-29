@@ -248,7 +248,11 @@ import {
   withoutFailedElementCheck,
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
-import { isSubtype, widen } from '../common/type/subtype.js';
+import {
+  isSubtype,
+  resolveTypeReference,
+  widen,
+} from '../common/type/subtype.js';
 import { typeToString } from '../common/type/serialize.js';
 import {
   DECLARED_MISSING_MESSAGE,
@@ -1377,7 +1381,7 @@ export function canonicalFunctionLiteralArguments(
     if (names.length === 0) continue;
     shadowNames.push(...names);
     const t = functionLiteralParameterType(param);
-    if (t !== undefined) shadowTypes.set(names[0], t);
+    if (t !== undefined) shadowTypes.set(names[0], fieldBearingElement(t) ?? t);
     // A rest parameter has no annotation, but its value is always a `Tuple`
     // of the trailing arguments: a finite tuple of any arity. Declare it as
     // `tuple` in the body, so that `Length(rest)` is an `integer`, not an
@@ -8645,9 +8649,7 @@ function makeLambda(
   // collection as a `T`, so `NaN` and `Missing` are read at `T`.
   const parameterSlotType = (p: Expression): Type | undefined => {
     const t = functionLiteralParameterType(p);
-    return typeof t === 'object' && t.kind === 'broadcastable'
-      ? t.elements
-      : t;
+    return typeof t === 'object' && t.kind === 'broadcastable' ? t.elements : t;
   };
   const numericParamIndexes = params.reduce<number[]>((acc, p, i) => {
     const t = parameterSlotType(p);
@@ -10632,4 +10634,26 @@ function isPolytypeString(ce: ComputeEngine, s: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The element type `T` of a parameter type `broadcastable<T>` whose `T` has
+ * named fields (a record, an object, a dictionary, a tuple with a named
+ * element), or `undefined`. Every call binds a `T` to such a parameter: a
+ * collection maps, one `T` per call (P3 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`). The body reads the
+ * parameter as a `T`, so that a field read (`f.geom` for `f:
+ * broadcastable<Fig>`) is typed by the fields of `T`. Read as
+ * `broadcastable<T>`, the parameter could be a list, which has no fields,
+ * and the read was typed `error`.
+ */
+function fieldBearingElement(t: Type): Type | undefined {
+  if (typeof t !== 'object' || t.kind !== 'broadcastable') return undefined;
+  const e = resolveTypeReference(t.elements) ?? t.elements;
+  if (typeof e !== 'object') return undefined;
+  if (e.kind === 'record' || e.kind === 'object' || e.kind === 'dictionary')
+    return t.elements;
+  if (e.kind === 'tuple' && e.elements.some((x) => x.name !== undefined))
+    return t.elements;
+  return undefined;
 }

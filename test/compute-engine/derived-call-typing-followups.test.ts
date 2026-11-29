@@ -440,9 +440,14 @@ describe('AN APPLIED LITERAL WITH AN ARGUMENT OUTSIDE ITS PARAMETER', () => {
     expect(e.evaluate().type.toString()).toBe('error');
   });
 
-  test('Apply over a list of points is typed from the body', () => {
+  // The untyped `x` binds the list whole (P1), and the strict point
+  // parameter of `k` refuses a list (P2 of the parameter-binding model).
+  test('Apply over a list of points is an error, typed error', () => {
     const e = ce.box(['Apply', ['Function', ['k', 'x'], 'x'], L]);
-    expect(e.evaluate().toString()).toBe('[3,7]');
+    expect(e.type.toString()).toBe('error');
+    expect(e.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "tuple<number, number>", "list<tuple<integer, integer>^2>"), [(1, 2),(3, 4)])'
+    );
     expect(valueFits(e)).toBe(true);
   });
 });

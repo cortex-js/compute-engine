@@ -144,6 +144,7 @@ import {
 } from './parameter-defaults.js';
 import { isOperatorDef, isValueDef, withOwnHead } from './utils.js';
 import {
+  broadcastCellTypeOf,
   isCardinalityOperand,
   isPointParameterType,
 } from '../collection-utils.js';
@@ -3386,6 +3387,31 @@ export function validatedLiteralApplicationOperands(
  * whatever value the free variables take (`refusesAbsentArgument`,
  * `validate.ts`), when `enforcesAnnotations` is true.
  */
+/**
+ * True when no value of the type `t` can be an argument at a parameter
+ * declared `broadcastable<T>`, with `elements` the `T`: the type shares no
+ * value with `T`, its elements at every depth share none, and its cells
+ * share none.
+ * `broadcastable<T>` read as a type (`T | list<T>`) shares the empty list
+ * with every list, so it is not the type to compare with. The same test as
+ * `liftedOperandCannotFit` (`validate.ts`).
+ */
+function mappedOperandCannotFit(t: Type, elements: Type): boolean {
+  if (typesOverlap(t, elements)) return false;
+  // Not a `T` and not a collection (a nominal type is opaque): no value fits.
+  if (collectionElementType(t) === undefined) return true;
+  if (typesOverlap(broadcastCellTypeOf(t), elements)) return false;
+  // The map reaches the elements at every depth: a list of lists of points
+  // at `broadcastable<tuple<real, real>>` fits. So does the empty list
+  // (`list<never>`), which maps to the empty list.
+  let x: Type | undefined = collectionElementType(t);
+  for (let depth = 0; x !== undefined; depth++) {
+    if (depth > 8 || x === 'never' || typesOverlap(x, elements)) return false;
+    x = collectionElementType(x);
+  }
+  return true;
+}
+
 function keepProvisionalOperands(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
@@ -3408,11 +3434,12 @@ function keepProvisionalOperands(
       // take: `(1.5, x)` at `tuple<integer, integer>` (`pointComponentRefuted`).
       if (
         params.length > 0 &&
-        params.every(
-          (p) =>
-            orig.type.isDisjointFrom(p) ||
-            !typesOverlap(orig.type.type, p) ||
-            pointComponentRefuted(orig, p)
+        params.every((p) =>
+          typeof p === 'object' && p.kind === 'broadcastable'
+            ? mappedOperandCannotFit(orig.type.type, p.elements)
+            : orig.type.isDisjointFrom(p) ||
+              !typesOverlap(orig.type.type, p) ||
+              pointComponentRefuted(orig, p)
         )
       )
         return r;
@@ -4462,9 +4489,7 @@ function makeCanonicalFunctionCore(
     if (wildcardCallee || inferredFunctionValue) {
       const assigned = def.value.value;
       const assignedType =
-        assigned === undefined
-          ? undefined
-          : assigned.type.type;
+        assigned === undefined ? undefined : assigned.type.type;
       if (assignedType !== undefined)
         narrowArgsFromInferredSignature(assignedType, boxedOps);
     }

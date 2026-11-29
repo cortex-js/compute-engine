@@ -48,7 +48,10 @@ import {
   STATEMENT_ROLE,
 } from './operand-roles.js';
 import { instantiatedResultTypeOverActuals } from '../boxed-expression/generic-instantiation.js';
-import { actualOfDescriptor } from '../boxed-expression/derive-application-type.js';
+import {
+  actualOfDescriptor,
+  declaredSignatureRefusesOperand,
+} from '../boxed-expression/derive-application-type.js';
 import {
   appliedLiteralResultType,
   curriedSignature,
@@ -5863,6 +5866,19 @@ function anonymousApplicationType(
       return 'unknown';
     return curried;
   }
+  // A callee that holds no function literal (a parameter or a symbol
+  // declared `(real) -> real`) has a declared signature, a contract: an
+  // argument that every value of its type refuses makes the call an error
+  // (P2 of `docs/plans/2026-11-28-parameter-binding-model.md`), as on the
+  // boxed route and in `deriveApplicationType` for a named callee. A
+  // literal's signature may be inferred, and binds its arguments whole.
+  const calleeKind = fn.structureOf?.()?.kind;
+  if (
+    calleeKind !== 'function-literal' &&
+    engine.strict &&
+    declaredSignatureRefusesOperand(t, args)
+  )
+    return 'error';
   // A function literal with a parameter declared `broadcastable<T>` maps
   // over a collection argument there (`applyLiteralMapped`).
   const declaredMap = broadcastLiteralApplicationType(fn, args, context, 0);

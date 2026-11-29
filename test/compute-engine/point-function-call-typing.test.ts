@@ -114,9 +114,9 @@ describe('CE-468: a valueless list of points keeps the call', () => {
     const call = ce.box(['g', name]);
     expect(call.type.toString()).toBe(type);
     const v = call.evaluate();
-    // `g` maps over a `broadcastable` point parameter; with no value the
-    // body is evaluated on the whole symbol, and `PointX` maps by itself.
-    expect(v.toString()).toBe(`10PointY(${name}) + PointX(${name})`);
+    // `g` maps over a `broadcastable` point parameter: with no value, the
+    // call is held until the symbol has one.
+    expect(v.toString()).toBe(`g(${name})`);
     expect(v.type.matches(call.type)).toBe(true);
   });
 
@@ -124,7 +124,7 @@ describe('CE-468: a valueless list of points keeps the call', () => {
     const ce = engineG();
     ce.declare('L', `list<${POINT}>`);
     const call = ce.box(['g', 'L']);
-    expect(call.evaluate().toString()).toBe('10PointY(L) + PointX(L)');
+    expect(call.evaluate().toString()).toBe('g(L)');
     ce.assign('L', ce.box(['List', P(1, 2), P(3, 4)]));
     expect(call.evaluate().toString()).toBe('[21,43]');
   });
@@ -132,9 +132,7 @@ describe('CE-468: a valueless list of points keeps the call', () => {
   test('the asynchronous evaluation keeps the call', async () => {
     const ce = engineG();
     ce.declare('L', `list<${POINT}>`);
-    expect((await ce.box(['g', 'L']).evaluateAsync()).toString()).toBe(
-      '10PointY(L) + PointX(L)'
-    );
+    expect((await ce.box(['g', 'L']).evaluateAsync()).toString()).toBe('g(L)');
   });
 
   test('an Epsil function with an annotated point parameter', () => {
@@ -178,8 +176,8 @@ describe('CE-468: the held call keeps its binding', () => {
     ce.declare('g', '(number) -> number');
     const v = call.evaluate();
     ce.popScope();
-    // The body of the outer `g` was evaluated: the call kept its binding.
-    expect(v.toString()).toBe('10PointY(L) + PointX(L)');
+    expect(v.toString()).toBe('g(L)');
+    expect(v.baseDefinition).toBe(call.baseDefinition);
   });
 });
 
@@ -228,7 +226,6 @@ describe('a list of points accepted by the rule for one point', () => {
     ce.assign('L', ce.box(['List', P(1, 2), P(3, 4)]));
     expect(ce.box(['k', 'L']).evaluate().toString()).toBe('[3,7]');
   });
-
 });
 
 describe('CE-1069: a list of points with different tuple types', () => {
@@ -288,12 +285,34 @@ describe('CE-1069: a list of points with different tuple types', () => {
     );
   });
 
-  test('a list with one refused point type is refused', () => {
+  // At a `broadcastable<P>` parameter each element is checked (section 2b
+  // of the parameter-binding model). A list whose element type has an arm
+  // that fits is accepted: its type does not decide, and each element that
+  // does not fit is an error in its cell.
+  test('a list with one refused point type is checked by element', () => {
     const ce = engineW();
     ce.declare(
       'S',
       'list<tuple<integer, unknown, unknown> | tuple<integer, string, integer>>'
     );
+    const e = ce.box(['W', 'S', 2]);
+    expect(e.isValid).toBe(true);
+    expect(e.type.toString()).toBe(`list<${RESULT}>`);
+    expect(e.evaluate().toString()).toBe('W(S, 2)');
+    ce.assign(
+      'S',
+      ce.box(['List', ['Tuple', 1, 2, 3], ['Tuple', 1, "'a'", 2]])
+    );
+    const v = e.evaluate();
+    expect(v.toString()).toMatch(
+      /^\[\(2, 2, 3\),Error\(ErrorCode\("incompatible-type"/
+    );
+    expect(v.type.matches(e.type)).toBe(true);
+  });
+
+  test('a list whose points can not fit is refused', () => {
+    const ce = engineW();
+    ce.declare('S', 'list<tuple<integer, string, integer>>');
     const e = ce.box(['W', 'S', 2]);
     expect(e.isValid).toBe(false);
     expect(e.type.toString()).toBe('error');
@@ -380,8 +399,10 @@ describe('CE-1088: each component of a point given as the whole argument is chec
     ce.parse('V(p) := p.x').evaluate();
     return ce;
   }
-  const errorCode = (e: { operator: string; op1: { op1: { string?: string } } }) =>
-    e.operator === 'Error' ? e.op1.op1.string : undefined;
+  const errorCode = (e: {
+    operator: string;
+    op1: { op1: { string?: string } };
+  }) => (e.operator === 'Error' ? e.op1.op1.string : undefined);
 
   test('a point literal with a component outside its type is refused when it is boxed', () => {
     const ce = engineUV();
@@ -429,10 +450,18 @@ describe('CE-1088: each component of a point given as the whole argument is chec
 
   test('a point whose components can fit is bound', () => {
     const ce = engineUV();
-    expect(ce.box(['U', ['Tuple', 1, 2]]).evaluate().toString()).toBe('1');
-    expect(ce.box(['V', ['Tuple', 0.5, 0, 0]]).evaluate().toString()).toBe(
-      '0.5'
-    );
+    expect(
+      ce
+        .box(['U', ['Tuple', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    expect(
+      ce
+        .box(['V', ['Tuple', 0.5, 0, 0]])
+        .evaluate()
+        .toString()
+    ).toBe('0.5');
     ce.declare('x', 'real');
     const call = ce.box(['U', ['Tuple', 'x', 2]]);
     expect(call.isValid).toBe(true);
@@ -441,7 +470,10 @@ describe('CE-1088: each component of a point given as the whole argument is chec
     ce.declare('H', '(tuple<real, real>) -> real');
     ce.parse('H(p) := p.x').evaluate();
     expect(
-      ce.box(['H', ['Tuple', 'NaN', 'NaN']]).evaluate().toString()
+      ce
+        .box(['H', ['Tuple', 'NaN', 'NaN']])
+        .evaluate()
+        .toString()
     ).toBe('NaN');
   });
 });

@@ -324,7 +324,7 @@ function signatureRefusesOperandType(
  * type that the boxed check admits for some values (a union with an arm
  * that fits) is not refused, and the caller keeps its own type.
  */
-function declaredSignatureRefusesOperand(
+export function declaredSignatureRefusesOperand(
   sig: Type,
   operands: ReadonlyArray<OperandDescriptor>
 ): boolean {

@@ -178,6 +178,7 @@ import { isHostFunctionDefinition } from './definition-guards.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
   broadcastLengthMismatch,
+  liftedTupleArityMismatch,
   zipLengthMismatch,
   hasUnresolvedCollectionOperand,
   isUnresolvedCollectionOperand,
@@ -198,7 +199,6 @@ import {
   isEmptyListArgumentType,
   listMixesPointsAndLists,
   isPointParameterType,
-  isFixedShapeCollection,
   isKnownFinitenessBroadcast,
   isTextAtom,
   loneUnionBroadcastResultType,
@@ -9612,7 +9612,9 @@ export class BoxedFunction
           if (matrixPower !== undefined)
             return finishMatrixPower(matrixPower, options);
         }
-        const mismatch = broadcastLengthMismatch(this.engine, bops);
+        const mismatch =
+          broadcastLengthMismatch(this.engine, bops) ??
+          tupleLiftMismatch(this.operator, def, bops);
         if (mismatch) return mismatch;
         // A lift can be a set only when it is evaluated: `At([Set(1, 2), 3],
         // 1)` has the type `integer | set<integer>`. Decide again on the
@@ -9741,9 +9743,10 @@ export class BoxedFunction
         if (mismatch) return mismatch;
         // An operand that is not a `value` (a `held` operand) is held as it
         // is (`operandRoles()`).
+        // The held call keeps the binding of this call (CE-468): a later
+        // definition of the same name in the current scope does not take it.
         const roles = def.operandRoles(this.ops!);
-        return this.engine.function(
-          this.operator,
+        return this._withSameBinding(
           this.ops!.map((x, i) =>
             isValueRole(roles, i) ? x.evaluate(operandOptions(options)) : x
           )
@@ -10413,7 +10416,11 @@ export class BoxedFunction
         // Length-mismatch ruling (2026-07-24), before the lazy form so size
         // does not decide the semantics. `tail` is already evaluated, so the
         // purity half (evaluate lifted operands once) does not apply here.
-        const mismatch = broadcastLengthMismatch(this.engine, tail);
+        const mismatch =
+          broadcastLengthMismatch(this.engine, tail) ??
+          (lambdaBroadcast
+            ? undefined
+            : tupleLiftMismatch(this.operator, def, tail));
         if (mismatch) return mismatch;
 
         // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -11203,7 +11210,9 @@ export class BoxedFunction
               if (matrixPower !== undefined)
                 return finishMatrixPowerAsync(matrixPower, options);
             }
-            const mismatch = broadcastLengthMismatch(this.engine, bops);
+            const mismatch =
+              broadcastLengthMismatch(this.engine, bops) ??
+              tupleLiftMismatch(this.operator, def, bops);
             if (mismatch) return mismatch;
             // A lift can be a set only when it is evaluated (mirrors the
             // sync path).
@@ -11323,7 +11332,7 @@ export class BoxedFunction
           options?._effects ??
             this.engine._evaluationEffects ??
             this.engine.effects,
-          () => this.engine.function(this.operator, held),
+          () => this._withSameBinding(held),
           options?._contextStack,
           options?._precisionWindow
         );
@@ -11952,7 +11961,11 @@ export class BoxedFunction
           // Length-mismatch ruling (2026-07-24) — mirrors the sync step 4b,
           // before the lazy form; `tail` is already evaluated, so the purity
           // half does not apply.
-          const mismatch = broadcastLengthMismatch(this.engine, tail);
+          const mismatch =
+            broadcastLengthMismatch(this.engine, tail) ??
+            (lambdaBroadcast
+              ? undefined
+              : tupleLiftMismatch(this.operator, def, tail));
           if (mismatch) return mismatch;
 
           // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -12916,6 +12929,21 @@ function pointIsOneLegOf(
  *   predicate at all only because `broadcastable` is derived from
  *   `paramsAreScalar` for an annotated literal assigned bare.
  */
+/**
+ * The `incompatible-dimensions` error of a broadcast of `operator` over
+ * `ops` that lifts two tuples of different lengths beside a list, when the
+ * head maps over the components of a tuple (`broadcastsOverTuples`), or
+ * `undefined` (`liftedTupleArityMismatch`, `collection-utils.ts`).
+ */
+function tupleLiftMismatch(
+  operator: string,
+  def: BoxedOperatorDefinition,
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!broadcastsOverTuples(operator, def)) return undefined;
+  return liftedTupleArityMismatch(ops[0].engine, ops);
+}
+
 export function broadcastsOverTuples(
   operator: string,
   def: BoxedOperatorDefinition
@@ -15008,9 +15036,13 @@ function* threadConditional(
  * evaluates `P`), and the type of the call is read while it is boxed.
  */
 function isLambdaBroadcastParticipant(x: Expression): boolean {
+  // A union of lists of fixed shapes (`list<P^1> | list<P^2>`) takes part
+  // as each of its lists does (`isFixedShapeCollectionTypeOf`). Read as no
+  // collection, the call of `k: (broadcastable<tuple<…>>) -> number` over
+  // it was typed `number`, while its value is a list.
   return (
     isBroadcastCollectionType(x) ||
-    isFixedShapeCollection(x) ||
+    isFixedShapeCollectionTypeOf(x.type.type) ||
     isFiniteBroadcastParticipant(x)
   );
 }
@@ -15123,7 +15155,6 @@ function lambdaCallOperandOfDescriptor(
   d: OperandDescriptor
 ): LambdaCallOperand {
   const view = viewOfDescriptor(d);
-  const t = resolveTypeAlias(d.type);
   // The facts of a captured symbol of type `unknown` can be read from the
   // value that the symbol holds now (a tuple reads as a finite indexed
   // collection), which is not the value that a later call reads. Such an
@@ -15145,7 +15176,7 @@ function lambdaCallOperandOfDescriptor(
     participates:
       !unknownCapture &&
       (isBroadcastCollectionTypeOf(d.type) ||
-        (typeof t !== 'string' && t.kind === 'list' && !!t.dimensions) ||
+        isFixedShapeCollectionTypeOf(d.type) ||
         view.finiteBroadcastParticipant),
     possiblyCollectionTyped: descriptorMayBeOpenCollection(d, view),
     holdsUnindexedCollection: false,
@@ -19278,18 +19309,26 @@ function applyFunctionLiteralWith(
   // An argument whose type cannot hold an indexed collection (a set or a
   // dictionary) is not held, because it is never mapped over
   // (`isUnresolvedMappableOperand`).
+  // A symbol with no value at a parameter declared `broadcastable<T>` is
+  // held too (`valuelessAtMappedPosition`), as on the operator-definition
+  // route: bound whole, a list of points reached a point parameter, and
+  // `W(S, 2)` with `W(p, s) := (s p.x, p.y, p.z)` gave the tuple
+  // `(2PointX(S), PointY(S), PointZ(S))` for a call typed as a list.
   if (
-    paramsAreScalar(broadcastGateType) &&
-    ops.some(
-      (x) => !isBroadcastableCollection(x) && isUnresolvedMappableOperand(x)
-    )
+    (paramsAreScalar(broadcastGateType) &&
+      ops.some(
+        (x) => !isBroadcastableCollection(x) && isUnresolvedMappableOperand(x)
+      )) ||
+    valuelessAtMappedPosition(broadcastableParamSlots(broadcastGateType), ops)
   ) {
     // A length disagreement among the arguments that DO have values is
     // DEFINITE — no assignment to the unresolved one can reconcile 2 elements
     // against 3 — so it is reported rather than held.
     const mismatch = broadcastLengthMismatch(expr.engine, ops);
     if (mismatch) return mismatch;
-    return expr._withParseScope(() => expr.engine.function(expr.operator, ops));
+    // The held call keeps the binding of `expr` (CE-468): a definition of
+    // the same name in the current scope does not take it.
+    return expr._withSameBinding(ops);
   }
   if (broadcastsElementwise) {
     // Collections of different lengths are an error, not a truncation (the
@@ -19849,7 +19888,17 @@ function valuelessAtMappedSlot(
   ops: ReadonlyArray<Expression>
 ): boolean {
   if (!isUserFunctionDef(def)) return false;
-  const plan = broadcastableParamSlots(def);
+  return valuelessAtMappedPosition(broadcastableParamSlots(def), ops);
+}
+
+/** The test of `valuelessAtMappedSlot` for the declared plan `plan`
+ * (`broadcastableParamSlots`). The value-definition route
+ * (`applyFunctionLiteral`) reads it too, so the two routes hold the same
+ * calls. */
+function valuelessAtMappedPosition(
+  plan: BroadcastSlotPlan | undefined,
+  ops: ReadonlyArray<Expression>
+): boolean {
   if (plan === undefined) return false;
   return ops.some((x, i) => {
     const slot = plan.at(i);
@@ -20145,8 +20194,7 @@ function tuplesBesideListsType(
     const r = resolveTypeReference(t) ?? t;
     const dims =
       typeof r === 'object' && r.kind === 'list' ? r.dimensions : undefined;
-    const n =
-      dims?.length === 1 && dims[0] >= 0 ? dims[0] : undefined;
+    const n = dims?.length === 1 && dims[0] >= 0 ? dims[0] : undefined;
     if (n === undefined) sameLength = false;
     else if (length === undefined) length = n;
     else if (length !== n) sameLength = false;

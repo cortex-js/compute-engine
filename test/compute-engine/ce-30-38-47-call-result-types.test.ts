@@ -54,7 +54,12 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
   // result of `G` is `any`. The result of `F` depends on the order of
   // assignment.
   test.each([
-    ['F then G, each boxed before it is assigned', 'FG', false, 'collection<any>'],
+    [
+      'F then G, each boxed before it is assigned',
+      'FG',
+      false,
+      'collection<any>',
+    ],
     ['G then F, each boxed before it is assigned', 'GF', false, 'list<number>'],
     ['F then G, both boxed first', 'FG', true, 'collection<any>'],
     ['G then F, both boxed first', 'GF', true, 'collection<any>'],
@@ -160,9 +165,10 @@ describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
       '[[2,2],[2,2]]',
     ],
     [
+      // Each row is a list of fixed length, and `k` maps over it.
       'a ragged list',
       ['List', ['List', inc], ['List', inc, twice]],
-      'list<unknown>',
+      'list<vector<1> | vector<2>>',
       '[[2],[2,2]]',
     ],
     [

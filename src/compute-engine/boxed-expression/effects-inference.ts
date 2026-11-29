@@ -36,6 +36,7 @@ import {
 import { isAssignedLocal } from './declared-local.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
 import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
+import { isIndexReadTuple } from './index-read-tuple.js';
 import { scopeActivationTemplate } from './ambient-chain.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
@@ -714,15 +715,59 @@ export function matchesDeclaredTypeAxes(
   // call maps over a collection, and binds any other argument whole. The
   // value is a function of a `T` there: `p ↦ p[1] + p[2]`, of type
   // `(tuple<number, number>) -> number`, is a value of
-  // `(broadcastable<tuple<number, number>>) -> number`. A value whose own
-  // signature has a `broadcastable<T>` parameter (a generic literal
-  // annotated so) is compared with the declared signature as it is.
+  // `(broadcastable<tuple<number, number>>) -> number`. The parameters are
+  // read one by one: a parameter of the value that is itself declared
+  // `broadcastable<T>` (a literal annotated so, or a parameter stamped with
+  // the declared type) is compared with the declared parameter as it is.
   const working = unwrapBroadcastableParams(declared.type)?.working;
-  if (
-    working !== undefined &&
-    unwrapBroadcastableParams(value.type) === undefined
-  )
-    declared = ce.type(working);
+  if (working !== undefined) {
+    const valueSig = value.type;
+    const declaredSig = declared.type as FunctionSignature;
+    const keeps = (slots: 'args' | 'optArgs', i: number): boolean => {
+      if (typeof valueSig !== 'object' || valueSig.kind !== 'signature')
+        return false;
+      const t = valueSig[slots]?.[i]?.type;
+      return typeof t === 'object' && t.kind === 'broadcastable';
+    };
+    // A parameter of the value typed by the index reads of its body
+    // (`isIndexReadTuple`: `p ↦ p[1] + n` reads `p` as `tuple<number>`)
+    // takes any tuple whose components at those indexes fit: it is a value
+    // of a declared `tuple<number, number>` there, as the stamped literal
+    // of a parameter declared `tuple<number, number>` is.
+    const readsFit = (slots: 'args' | 'optArgs', i: number, d: Type) => {
+      if (typeof valueSig !== 'object' || valueSig.kind !== 'signature')
+        return false;
+      const v = valueSig[slots]?.[i]?.type;
+      if (v === undefined || !isIndexReadTuple(v)) return false;
+      const r = resolveTypeAlias(d);
+      if (typeof v !== 'object' || v.kind !== 'tuple') return false;
+      if (typeof r !== 'object' || r.kind !== 'tuple') return false;
+      return (
+        r.elements.length >= v.elements.length &&
+        v.elements.every((e, k) => isSubtype(r.elements[k].type, e.type))
+      );
+    };
+    const pick = (slots: 'args' | 'optArgs') =>
+      (working as FunctionSignature)[slots]?.map((a, i) =>
+        keeps(slots, i)
+          ? declaredSig[slots]![i]
+          : readsFit(slots, i, a.type)
+            ? (valueSig as FunctionSignature)[slots]![i]
+            : a
+      );
+    const mixed: FunctionSignature = { ...(working as FunctionSignature) };
+    if (mixed.args) mixed.args = pick('args');
+    if (mixed.optArgs) mixed.optArgs = pick('optArgs');
+    if (
+      declaredSig.variadicArg &&
+      typeof valueSig === 'object' &&
+      valueSig.kind === 'signature' &&
+      typeof valueSig.variadicArg?.type === 'object' &&
+      valueSig.variadicArg.type.kind === 'broadcastable'
+    )
+      mixed.variadicArg = declaredSig.variadicArg;
+    declared = ce.type(mixed);
+  }
 
   // A declared type is a contract on EVERY value the symbol takes (user
   // decision P1 of `docs/plans/2026-10-21-presence-contracts-and-assertion.md`,

@@ -268,8 +268,11 @@ describe('Tycho item 213: coordinate accessors over a list of SYMBOLIC points st
         'u',
       ])
       .evaluate();
-    // Not `number`: the unknown-element source may be supplying tuples.
-    expect(v.type.toString()).toBe('list<number>');
+    // Not `number`: the unknown-element source may be supplying tuples or
+    // lists, which the parameter `_2` binds whole (P1 of the
+    // parameter-binding model), so an element of the value need not be a
+    // number either.
+    expect(v.type.toString()).toBe('list<unknown>');
   });
 
   test('the symbolic coordinate list substitutes to the numeric one', () => {
