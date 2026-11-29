@@ -98,6 +98,22 @@
   alpha is not known when the code is compiled declines, because its result
   has three or four elements.
 
+- **A color can be an input of compiled code, a parameter of a compiled
+  function and an argument of a function of the host.** A name declared
+  `color` with no value, or named in `inputs: { tint: 'color' }`, is an input.
+  On JavaScript the host passes the object `{space, c0, c1, c2, alpha}` in any
+  of the five spaces, the form of a result, so a result can be passed back:
+  `run({ x: 0.5, tint: { space: 'hsl', c0: 30, c1: 1, c2: 0.5 } })`. On GLSL
+  the input is a `vec4` of the sRGB channels and the alpha, which the host
+  reads from the fields `r`, `g`, `b` and `alpha`. A parameter declared
+  `color`, or with no type, takes a color of any space, and a color given to a
+  function that the host declared is the color the interpreter passes: with a
+  host function `probe`, `probe(Rgb(t, 0, 0))` calls it with `Rgb(t, 0, 0)`.
+  Each was a decline.
+  `AsHsv`, `AsHsl`, `ColorToString`, `GamutMap`, the field `hex` and a call of
+  the host decline on an input, whose color space is the host's choice;
+  `AsRgb(tint).hex` compiles.
+
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**
   (#668, contributed by [enumeratio](https://github.com/enumeratio)), as in

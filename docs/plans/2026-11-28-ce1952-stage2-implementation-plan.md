@@ -4,8 +4,10 @@ Status: written by session `compute-engine-a4` on 2026-11-28 at
 `0534102570cd4eebc3ca1161c13d7e37657df3e7`. Items A to D are done (A:
 `4bf60434914276f9e08b7df255f11d9264345410`; B:
 `97b9e6d3a9b42cb0df0837b27337bd7791bb3d82`, section 8; C:
-`088fa81c956dc46c5f64934ee2c9771d88218065`, section 9; D: section 10); item
-E, the documents, is in progress. It
+`088fa81c956dc46c5f64934ee2c9771d88218065`, section 9; D:
+`f88042a4acf6140e2f4282374a4a7e7cb6d08d53`, section 10) and the documents of
+item E are written; its benchmark against arithmetic written by hand is
+taken with the measurements of stage 3. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -376,8 +378,10 @@ Where item B differs from sections 2 to 4, and what it measured.
   lowering by the function the runtime calls (`runtime()` of
   `lower-colors.ts`), and `constantFold: false` leaves the call, which the
   JavaScript printer then computes once when the code is loaded
-  (`onceLists()`). The conversions of 2.4 fold through the arithmetic of the
-  lowering, also with `constantFold: false`.
+  (`onceLists()`). The conversions of 2.4 of constant parts fold through the
+  arithmetic of the lowering, also with `constantFold: false`; the
+  arithmetic on the parts of a kernel that was not folded is then emitted at
+  each call.
 - **`ColorDelta`** converts each operand to OKLCh and then to OKLab, as the
   interpreter does; 2.6 said OKLab directly. `ColorToColorspace` to `oklab`,
   `hsl` or `hsv` converts also from the color's own space, as the
@@ -394,7 +398,6 @@ Where item B differs from sections 2 to 4, and what it measured.
     `GamutMap(If(x > 0, Rgb(x, 0, 0), Oklch(0.5, 0.1, 3)))`. The
     interpreter maps an OKLCh color and an sRGB color with two algorithms.
   - a recursive function with a color result;
-  - a `Block` local that a `Loop` writes with colors of three spaces;
   - an `If` of two tuples or records whose color fields have two spaces:
     `If(b, Tuple(Rgb(r, 0, 0), 0), Tuple(Hsv(120, 1, 1), 0))`. A list of
     colors of two spaces converts each element to OKLCh; a record does not.
