@@ -52,16 +52,16 @@ describe('CE-1417 a color string that names no color', () => {
   });
 
   test.each([
-    ['red', 'Oklch'],
-    ['red/50', 'Oklch'],
-    ['blue-500', 'Oklch'],
-    ['dark-grey', 'Oklch'],
-    ['transparent', 'Oklch'],
-    ['#f00f', 'Oklch'],
-    ['rgb(0 0 0 / 0)', 'Oklch'],
-    ['hsl(120deg 50% 50%)', 'Oklch'],
-    ['hsl(120° 50% 50%)', 'Oklch'],
-    ['rgb(1 2 3)/50', 'Oklch'],
+    ['red', 'Rgb'],
+    ['red/50', 'Rgb'],
+    ['blue-500', 'Rgb'],
+    ['dark-grey', 'Rgb'],
+    ['transparent', 'Rgb'],
+    ['#f00f', 'Rgb'],
+    ['rgb(0 0 0 / 0)', 'Rgb'],
+    ['hsl(120deg 50% 50%)', 'Hsl'],
+    ['hsl(120° 50% 50%)', 'Hsl'],
+    ['rgb(1 2 3)/50', 'Rgb'],
     ['oklch(50% 0.3 240)', 'Oklch'],
   ])('Color(%p) is still a color', (s, head) => {
     expect(ce.expr(['Color', { str: s }]).evaluate().operator).toBe(head);

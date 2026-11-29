@@ -1,27 +1,31 @@
-import type { SymbolDefinitions } from '../global-types.js';
+import type {
+  Expression,
+  FunctionInterface,
+  IComputeEngine as ComputeEngine,
+  SymbolDefinitions,
+} from '../global-types.js';
 import {
   parseColor,
   apca,
-  oklabDeltaE,
-  asOklch,
-  rgbToOklch,
-  oklchToOklab,
-  oklabToOklch,
   hsvToRgb,
-  rgbToOklab,
   CATEGORICAL_PALETTES,
 } from '@arnog/colors';
 import type { OklchColor, RgbColor } from '@arnog/colors';
+import type { FunctionSignature } from '../../common/type/types.js';
+import { parseType } from '../../common/type/parse.js';
 import {
+  isDictionary,
   isFunction,
   isNumber,
   isString,
 } from '../boxed-expression/type-guards.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { MAX_COLORMAP_SAMPLES } from '../numerics/value-scaled-caps.js';
 import {
   readColorChannels,
   hslToRgb255,
   channelsToRgb255,
+  channelsToSrgb,
   formatColorString,
   rgb255ToHsl,
   rgb255ToHsv,
@@ -39,7 +43,15 @@ import {
   COLORMAP_PALETTES,
   samplePaletteOklch,
   colormapColor,
+  ACHROMATIC_CHROMA,
 } from '../numerics/color-conversion.js';
+import {
+  deltaOklabDoubles,
+  oklabToOklchDoubles,
+  oklchToOklabDoubles,
+  srgbToOklabDoubles,
+  srgbToOklchDoubles,
+} from '../numerics/color-kernels.js';
 import type {
   ColorChannelSpace,
   ColorGamut,
@@ -188,8 +200,9 @@ export function parseColorString(s: string | undefined | null): number | null {
  * the sRGB gamut and rounded to 8 bits, so `oklch(50% 0.3 240)` read as
  * chroma 0.131 and hue 246. Any other string is read from that packing.
  *
- * `Color` answers this color, and the GPU targets compile a `Color` of a
- * string literal to it, so the routes agree.
+ * A compilation target compiles a `Color` of a string literal to this
+ * color. `Color` answers the same color in the color space of the string
+ * (`colorStringToExpr`).
  */
 export function colorStringToOklch(s: string): OklchColor | null {
   // The two OKLab notations do not go through `parseColor()` at all, as in
@@ -201,11 +214,11 @@ export function colorStringToOklch(s: string): OklchColor | null {
     const color = parseColorString(s);
     return color === null ? null : colorNumberToOklchColor(color);
   }
-  const c =
+  const [L, C, H] =
     ok.space === 'oklch'
-      ? { L: ok.c0, C: ok.c1, H: ok.c2 }
-      : oklabToOklch({ L: ok.c0, a: ok.c1, b: ok.c2 });
-  return ok.alpha !== undefined ? { ...c, alpha: ok.alpha } : c;
+      ? [ok.c0, ok.c1, ok.c2]
+      : oklabToOklchDoubles(ok.c0, ok.c1, ok.c2);
+  return oklchColor(L, C, H, ok.alpha);
 }
 
 /** Convert a 0xRRGGBBAA packed integer to an `OklchColor`. */
@@ -305,29 +318,50 @@ function colorExprToRgb(arg: any): RgbColor | null {
 function colorExprToOklch(arg: any): OklchColor | null {
   const c = readColorExpr(arg);
   if (!c) return null;
+  // The kernels of `numerics/color-kernels.ts`, on the scale of 0 to 1.
+  // HSV and HSL convert to sRGB on the scale of 0 to 255.
   switch (c.space) {
     case 'Oklch':
-      return asOklch({ L: c.c0, C: c.c1, H: c.c2, alpha: c.alpha });
+      return oklchColor(c.c0, c.c1, c.c2, c.alpha);
     case 'Oklab':
-      return asOklch({ L: c.c0, a: c.c1, b: c.c2, alpha: c.alpha });
+      return oklchColor(...oklabToOklchDoubles(c.c0, c.c1, c.c2), c.alpha);
     case 'Rgb':
-      // Rgb head components are 0-1 sRGB; `asOklch`'s RgbColor is 0-255.
-      return asOklch({
-        r: c.c0 * 255,
-        g: c.c1 * 255,
-        b: c.c2 * 255,
-        alpha: c.alpha,
-      });
+      return srgbToOklchColor([c.c0, c.c1, c.c2], c.alpha);
     case 'Hsv': {
       const rgb = hsvToRgb(c.c0, c.c1, c.c2);
-      return asOklch({ ...rgb, alpha: c.alpha });
+      return srgbToOklchColor(
+        [rgb.r / 255, rgb.g / 255, rgb.b / 255],
+        c.alpha
+      );
     }
     case 'Hsl': {
       const rgb = hslToRgb255(c.c0, c.c1, c.c2);
-      return asOklch({ r: rgb.r, g: rgb.g, b: rgb.b, alpha: c.alpha });
+      return srgbToOklchColor(
+        [rgb.r / 255, rgb.g / 255, rgb.b / 255],
+        c.alpha
+      );
     }
   }
   return null;
+}
+
+/** The `OklchColor` of the channels `L`, `C`, `H`, with `alpha` when it is
+ * defined. */
+function oklchColor(
+  L: number,
+  C: number,
+  H: number,
+  alpha: number | undefined
+): OklchColor {
+  return alpha !== undefined ? { L, C, H, alpha } : { L, C, H };
+}
+
+/** The `OklchColor` of the extended sRGB channels `rgb` (0-1 scale). */
+function srgbToOklchColor(
+  rgb: readonly [number, number, number],
+  alpha: number | undefined
+): OklchColor {
+  return oklchColor(...srgbToOklchDoubles(rgb[0], rgb[1], rgb[2]), alpha);
 }
 
 /**
@@ -339,8 +373,8 @@ function colorExprToOklch(arg: any): OklchColor | null {
 function toOklch(ce: any, arg: any): OklchColor | null {
   const direct = colorExprToOklch(arg);
   if (direct) return direct;
-  const rgb = extractRgb(ce, arg);
-  return rgb ? asOklch(rgb) : null;
+  const srgb = extractSrgb(ce, arg);
+  return srgb ? srgbToOklchColor(srgb.rgb, srgb.alpha) : null;
 }
 
 /**
@@ -362,6 +396,52 @@ function oklchToExpr(ce: any, c: OklchColor): any {
   const args = [ce.number(c.L), ce.number(c.C), ce.number(c.H)];
   if (c.alpha !== undefined) args.push(ce.number(c.alpha));
   return ce.function('Oklch', args);
+}
+
+/** An `hsl(…)` or `hsla(…)` color string, in lower case. */
+const HSL_STRING_FORM = /^hsla?\s*\(/;
+
+/**
+ * The color of a CSS-style color string, as the color head of the color
+ * space the string is written in, or `undefined` when the string does not
+ * name a color (`parseColorString`):
+ *
+ * - an `oklch(…)` or `oklab(…)` string is the `Oklch` or `Oklab` head of its
+ *   own channels (`parseOkColorString`);
+ * - an `hsl(…)` string is an `Hsl` head;
+ * - any other string (a hex code, `rgb(…)`, a color name, a palette shade)
+ *   is an `Rgb` head.
+ *
+ * The `Rgb` and `Hsl` heads hold the 8-bit sRGB color that every color
+ * operator reads from the string (the packing of `parseColorString`), so
+ * `Color(s)` and `s` are the same color at every color parameter. Each
+ * channel of the `Rgb` head is a whole level `k/255`: the green channel of
+ * `Color("#ff8000")` is the double `128/255`. The `Hsl` head is that 8-bit
+ * color converted to HSL, so `Color("hsl(30 100% 50%)")`, whose green
+ * channel rounds to the level 128, has a hue a little above 30.
+ */
+function colorStringToExpr(ce: ComputeEngine, s: string): Expression | undefined {
+  const ok = parseOkColorString(s);
+  if (ok === null) return undefined;
+  if (ok !== undefined) return okStringAsHead(ce, ce.string(s));
+
+  const color = parseColorString(s);
+  if (color === null) return undefined;
+  const r = (color >>> 24) & 0xff;
+  const g = (color >>> 16) & 0xff;
+  const b = (color >>> 8) & 0xff;
+  const alpha = normalizeAlpha((color & 0xff) / 255);
+
+  let head = 'Rgb';
+  let channels = [r / 255, g / 255, b / 255];
+  if (HSL_STRING_FORM.test(s.trim().toLowerCase())) {
+    const hsl = rgb255ToHsl(r, g, b);
+    head = 'Hsl';
+    channels = [hsl.h, hsl.s, hsl.l];
+  }
+  const args = channels.map((x) => ce.number(x));
+  if (alpha !== undefined) args.push(ce.number(alpha));
+  return ce.function(head, args);
 }
 
 /**
@@ -413,6 +493,59 @@ function extractRgb(ce: any, arg: any): RgbColor | undefined {
       if (alpha !== undefined) rgb.alpha = alpha;
     }
     return rgb;
+  }
+  return undefined;
+}
+
+/**
+ * The extended sRGB channels, on the scale of 0 to 1, and the alpha of the
+ * color `arg`, read as `extractRgb` reads it (a color head, a color string,
+ * a tuple of sRGB channels), or `undefined` when `arg` is not a color.
+ *
+ * The channels of an `Rgb` head and of a tuple are answered as they are,
+ * with no round trip through the scale of 0 to 255, and OKLab and OKLCh
+ * convert with the kernels of `numerics/color-kernels.ts`. The alpha is
+ * absent when the color is opaque.
+ */
+function extractSrgb(
+  ce: any,
+  arg: any
+): { rgb: [number, number, number]; alpha?: number } | undefined {
+  const c = readColorExpr(arg);
+  if (c) {
+    const rgb = channelsToSrgb(c.space.toLowerCase() as ColorChannelSpace, [
+      c.c0,
+      c.c1,
+      c.c2,
+    ]);
+    return c.alpha !== undefined ? { rgb, alpha: c.alpha } : { rgb };
+  }
+  if (isString(arg)) {
+    const color = parseColorString(arg.string);
+    if (color === null) return undefined;
+    const rgb: [number, number, number] = [
+      ((color >>> 24) & 0xff) / 255,
+      ((color >>> 16) & 0xff) / 255,
+      ((color >>> 8) & 0xff) / 255,
+    ];
+    const alpha = normalizeAlpha((color & 0xff) / 255);
+    return alpha !== undefined ? { rgb, alpha } : { rgb };
+  }
+  if (
+    arg.operator === 'Tuple' &&
+    arg.ops &&
+    (arg.ops.length === 3 || arg.ops.length === 4)
+  ) {
+    const rgb = readColorChannels(
+      'rgb',
+      arg.ops[0].re,
+      arg.ops[1].re,
+      arg.ops[2].re
+    );
+    if (rgb === undefined) return undefined;
+    const alpha =
+      arg.ops.length >= 4 ? normalizeAlpha(arg.ops[3].re) : undefined;
+    return alpha !== undefined ? { rgb, alpha } : { rgb };
   }
   return undefined;
 }
@@ -520,9 +653,487 @@ function gamutMapColor(
   return gamutMapSrgb(rgb.r / 255, rgb.g / 255, rgb.b / 255, gamut);
 }
 
+/**
+ * The string of `ColorToString(arg, format)`, with `format` in lower case:
+ * an `incompatible-type` error when `arg` is not a color, and
+ * `expected-value` for a format that is not one of `COLOR_STRING_FORMATS`.
+ */
+function colorString(ce: ComputeEngine, arg: Expression, format: string): Expression {
+  const rgb = extractRgb(ce, arg);
+  if (!rgb) return notAColor(ce, arg);
+
+  // The formatting of `numerics/color-conversion.ts`, which the compiled
+  // runtime shares: an `Oklch` or `Oklab` colour is mapped and written from
+  // its own OKLCh channels.
+  const space = readColorExpr(arg)?.space;
+  const ok =
+    space === 'Oklch' || space === 'Oklab'
+      ? (colorExprToOklch(arg) ?? undefined)
+      : undefined;
+  const s = formatColorString(rgb, ok, format);
+  if (s !== undefined) return ce.string(s);
+
+  return ce.error('expected-value');
+}
+
+// ---------------------------------------------------------------------------
+// The built-in members of the type `color`: the fields that `Field` reads
+// (`c.r`), and the functions that a member call reaches (`c.matches(d, tol)`).
+// A member belongs to the type, whatever head the color was written with.
+// ---------------------------------------------------------------------------
+
+/** A built-in member of the type `color`. */
+export type ColorMember =
+  | {
+      kind: 'field';
+      /** The type of the field. */
+      type: 'real' | 'string';
+      description: string;
+    }
+  | {
+      kind: 'function';
+      /** The library operator that a call of the member is, with the
+       * receiver as its first argument. */
+      operator: string;
+      /** The signature of `operator`. The signature of the member is this
+       * one without its first parameter, the receiver
+       * (`colorFunctionMemberSignature`). */
+      signature: string;
+      description: string;
+    };
+
+/** The signatures of the operators of the function members of a color. */
+const COLOR_MATCHES_SIGNATURE =
+  '(color: color, other: color, tolerance: number) -> boolean';
+// The channels are a `dictionary` of any values, not a `dictionary<number>`:
+// a dictionary whose static type does not state its values (a parameter
+// `opts: dictionary` of a function that passes it on) is accepted, and each
+// value is checked when the update is evaluated (`colorUpdate`).
+const COLOR_UPDATE_SIGNATURE = '(color: color, channels: dictionary) -> color';
+
+/**
+ * The built-in members of the type `color`, by name.
+ *
+ * A `Map`, because a member name comes from the expression: a plain object
+ * answers an inherited value for a name such as `constructor`.
+ */
+export const COLOR_MEMBERS: ReadonlyMap<string, ColorMember> = new Map<
+  string,
+  ColorMember
+>([
+  [
+    'r',
+    {
+      kind: 'field',
+      type: 'real',
+      description:
+        'The red channel in sRGB, from 0 to 1 for a color in the sRGB gamut.',
+    },
+  ],
+  [
+    'g',
+    {
+      kind: 'field',
+      type: 'real',
+      description:
+        'The green channel in sRGB, from 0 to 1 for a color in the sRGB gamut.',
+    },
+  ],
+  [
+    'b',
+    {
+      kind: 'field',
+      type: 'real',
+      description:
+        'The blue channel in sRGB, from 0 to 1 for a color in the sRGB gamut.',
+    },
+  ],
+  [
+    'l',
+    {
+      kind: 'field',
+      type: 'real',
+      description: 'The OKLCh lightness, from 0 (black) to 1 (white).',
+    },
+  ],
+  [
+    'c',
+    {
+      kind: 'field',
+      type: 'real',
+      description: 'The OKLCh chroma, from 0 (a gray) to about 0.4.',
+    },
+  ],
+  [
+    'h',
+    {
+      kind: 'field',
+      type: 'real',
+      description:
+        'The OKLCh hue, in degrees, in [0, 360); 0 for a gray, which has no hue.',
+    },
+  ],
+  [
+    'alpha',
+    {
+      kind: 'field',
+      type: 'real',
+      description:
+        'The opacity, from 0 (transparent) to 1 (opaque); 1 for a color with no alpha.',
+    },
+  ],
+  [
+    'hex',
+    {
+      kind: 'field',
+      type: 'string',
+      description:
+        'The hex string of the color, `"#rrggbb"`, or `"#rrggbbaa"` with an alpha.',
+    },
+  ],
+  [
+    'matches',
+    {
+      kind: 'function',
+      operator: 'ColorMatches',
+      signature: COLOR_MATCHES_SIGNATURE,
+      description:
+        'Whether each sRGB channel and the alpha of the two colors differ by at most the tolerance.',
+    },
+  ],
+  [
+    'update',
+    {
+      kind: 'function',
+      operator: 'ColorUpdate',
+      signature: COLOR_UPDATE_SIGNATURE,
+      description: 'A copy of the color with the named channels replaced.',
+    },
+  ],
+]);
+
+/** The names of the built-in fields of a color, in the order of
+ * `COLOR_MEMBERS`. */
+export const COLOR_FIELD_NAMES: readonly string[] = [...COLOR_MEMBERS]
+  .filter(([, member]) => member.kind === 'field')
+  .map(([name]) => name);
+
+/** The sRGB channel fields and the OKLCh channel fields, in the order of
+ * the operands of `Rgb` and of `Oklch`. */
+const SRGB_FIELDS: readonly string[] = ['r', 'g', 'b'];
+const OKLCH_FIELDS: readonly string[] = ['l', 'c', 'h'];
+
+/**
+ * The tolerance of `==` between two colors, on each sRGB channel and on the
+ * alpha. It is above the difference that a conversion to another color space
+ * and back makes in doubles (about 2e-15 for an sRGB channel) and below half
+ * a step of an 8-bit channel (1/510), so one color written in two spaces is
+ * equal to itself, and two 8-bit colors are equal only when their bytes are.
+ */
+const COLOR_EQUALITY_TOLERANCE = 1e-6;
+
+/**
+ * Whether `x` is a color value: a call of one of the five library color
+ * constructors, with three channels and an optional alpha.
+ */
+export function isColorValue(
+  x: Expression | undefined
+): x is Expression & FunctionInterface {
+  return (
+    isFunction(x) &&
+    COLOR_OPERATORS.has(x.operator) &&
+    (x.nops === 3 || x.nops === 4) &&
+    isLibraryOperator(x, x.operator)
+  );
+}
+
+/** Whether `x` has a numeric value: a number literal (`NaN` included), or a
+ * constant expression such as `Sqrt(2) / 2`. A symbol with no value does
+ * not. */
+function hasNumericValue(x: Expression): boolean {
+  return isNumber(x) || !Number.isNaN(x.re);
+}
+
+/** The channels of a color value, as the built-in members read them. */
+type ColorReading = {
+  space: ColorChannelSpace;
+  /** The three channels as `readColorChannels()` reads them, or `undefined`
+   * when they do not make a color (a `NaN` channel, an infinite channel
+   * that is not clamped). */
+  channels: [number, number, number] | undefined;
+  /** The alpha as written; 1 for a color with no alpha. */
+  alpha: number;
+};
+
+/**
+ * Read the channels and the alpha of the color value `color`, or answer
+ * `undefined` when one of them has no numeric value (`Rgb(x, 0, 0)` with no
+ * value for `x`): a member of such a color stays unevaluated.
+ */
+function readColorValue(
+  color: Expression & FunctionInterface
+): ColorReading | undefined {
+  if (!color.ops.every(hasNumericValue)) return undefined;
+  const [c0, c1, c2, alpha] = color.ops;
+  const space = color.operator.toLowerCase() as ColorChannelSpace;
+  return {
+    space,
+    channels: readColorChannels(space, c0.re, c1.re, c2.re),
+    alpha: alpha === undefined ? 1 : alpha.re,
+  };
+}
+
+/**
+ * The sRGB channels, on the scale of 0 to 1, of the channels `channels` of
+ * `space`. A color outside the sRGB gamut has a channel under 0 or over 1:
+ * the channels are not clipped.
+ */
+function srgbChannelsOf(
+  space: ColorChannelSpace,
+  channels: [number, number, number]
+): [number, number, number] {
+  return channelsToSrgb(space, channels);
+}
+
+/**
+ * The value of the built-in field `name` (one of `COLOR_FIELD_NAMES`) of
+ * `color`, or `undefined` when the field stays unevaluated: `color` is not a
+ * color value yet (a symbol of the type `color` with no value), or one of
+ * its channels has no numeric value.
+ *
+ * A field of the color space the color is written in is the operand as
+ * written, so an exact channel stays exact: `Rgb(1/3, 0, 0).r` is `1/3`. A
+ * field of another space is a machine number, and `NaN` when the channels do
+ * not make a color.
+ *
+ * The hue of a gray is 0: the hue that a conversion gives for a chroma
+ * under `ACHROMATIC_CHROMA` is rounding noise (`AsOklch("#808080")` has the
+ * hue 89.88 of a chroma of 2e-8).
+ */
+export function colorFieldValue(
+  ce: ComputeEngine,
+  color: Expression,
+  name: string
+): Expression | undefined {
+  if (!isColorValue(color)) return undefined;
+  const reading = readColorValue(color);
+  if (reading === undefined) return undefined;
+  const { space, channels } = reading;
+
+  if (name === 'alpha') return color.ops[3] ?? ce.One;
+  if (name === 'hex') return colorString(ce, color, 'hex');
+
+  const srgbIndex = SRGB_FIELDS.indexOf(name);
+  if (srgbIndex >= 0) {
+    if (space === 'rgb') return color.ops[srgbIndex];
+    if (channels === undefined) return ce.NaN;
+    return ce.number(srgbChannelsOf(space, channels)[srgbIndex]);
+  }
+
+  const oklchIndex = OKLCH_FIELDS.indexOf(name);
+  if (oklchIndex < 0) return undefined;
+  // The lightness of an `Oklab` color is its OKLCh lightness.
+  if (name !== 'h' && space === 'oklch') return color.ops[oklchIndex];
+  if (name === 'l' && space === 'oklab') return color.ops[0];
+  const oklch = channels === undefined ? null : colorExprToOklch(color);
+  if (oklch === null) return ce.NaN;
+  if (name === 'l') return ce.number(oklch.L);
+  if (name === 'c') return ce.number(oklch.C);
+  if (oklch.C < ACHROMATIC_CHROMA) return ce.Zero;
+  if (oklch.H >= 0 && oklch.H < 360)
+    return space === 'oklch' ? color.ops[2] : ce.number(oklch.H);
+  return ce.number(((oklch.H % 360) + 360) % 360);
+}
+
+/**
+ * Whether the two color values are the same color within `tolerance`: each
+ * sRGB channel and the alpha differ by at most `tolerance`. A color with no
+ * alpha has the alpha 1. The channels are compared as they are, also
+ * outside the sRGB gamut.
+ *
+ * A color whose channels do not make a color (a `NaN` channel) matches no
+ * color, itself included. `undefined` when a channel of either color has no
+ * numeric value: the comparison is not decided.
+ */
+function colorsMatch(
+  a: Expression & FunctionInterface,
+  b: Expression & FunctionInterface,
+  tolerance: number
+): boolean | undefined {
+  const x = readColorValue(a);
+  const y = readColorValue(b);
+  if (x === undefined || y === undefined) return undefined;
+  if (x.channels === undefined || y.channels === undefined) return false;
+  const p = srgbChannelsOf(x.space, x.channels);
+  const q = srgbChannelsOf(y.space, y.channels);
+  return (
+    p.every((v, i) => Math.abs(v - q[i]) <= tolerance) &&
+    Math.abs(x.alpha - y.alpha) <= tolerance
+  );
+}
+
+/**
+ * The `eq` handler of the five color heads: `==` of two color values is
+ * `colorsMatch` with `COLOR_EQUALITY_TOLERANCE`, and `!=` is its negation.
+ * A pair that is not two color values is left to the generic comparison:
+ * an operand that is not evaluated yet (`Color("#ff0000")`) is compared
+ * again after its evaluation, and a color and a value of another type have
+ * no rule here.
+ */
+function colorEq(a: Expression, b: Expression): boolean | undefined {
+  if (!isColorValue(a) || !isColorValue(b)) return undefined;
+  return colorsMatch(a, b, COLOR_EQUALITY_TOLERANCE);
+}
+
+/**
+ * `ColorUpdate(color, changes)`: a copy of `color` with the channels named
+ * by the keys of the dictionary `changes` replaced.
+ *
+ * The keys are of one model: `r`, `g`, `b` (the result is an `Rgb` color),
+ * or `l`, `c`, `h` (an `Oklch` color). `alpha` goes with either, or alone,
+ * and then the result keeps the head of `color`. Keys of two models, a key
+ * that is not a channel, and a value that is not a number, are errors.
+ *
+ * A channel that is not replaced is the operand of `color` when the result
+ * has the head of `color`, and otherwise the field of that name
+ * (`colorFieldValue`).
+ *
+ * `undefined` when the operands are not a color value and a dictionary yet,
+ * or when a field that the result needs is not evaluated.
+ */
+function colorUpdate(
+  ce: ComputeEngine,
+  color: Expression,
+  changes: Expression
+): Expression | undefined {
+  if (!isColorValue(color) || !isDictionary(changes)) return undefined;
+  const keys = changes.keys;
+  const unknown = keys.find(
+    (key) =>
+      key !== 'alpha' &&
+      !SRGB_FIELDS.includes(key) &&
+      !OKLCH_FIELDS.includes(key)
+  );
+  if (unknown !== undefined)
+    return ce.error(
+      [
+        'unknown-field',
+        unknown,
+        [...SRGB_FIELDS, ...OKLCH_FIELDS, 'alpha'].join(', '),
+      ],
+      changes.toString()
+    );
+  // A channel is a number. A value of another type is refused here: the
+  // type of the dictionary does not state its values.
+  for (const key of keys) {
+    const given = changes.get(key)!;
+    if (!given.type.matches('number') && given.type.type !== 'unknown')
+      return ce.typeError('number', given.type, given);
+  }
+  const srgb = keys.some((key) => SRGB_FIELDS.includes(key));
+  const oklch = keys.some((key) => OKLCH_FIELDS.includes(key));
+  if (srgb && oklch)
+    return ce.error(
+      [
+        'expected-value',
+        'the keys of one model: `r`, `g`, `b`, or `l`, `c`, `h`',
+      ],
+      changes.toString()
+    );
+
+  const head = srgb ? 'Rgb' : oklch ? 'Oklch' : color.operator;
+  const channels: Expression[] = [];
+  for (const [i, name] of (srgb ? SRGB_FIELDS : OKLCH_FIELDS).entries()) {
+    const channel =
+      (srgb || oklch ? changes.get(name) : undefined) ??
+      (head === color.operator
+        ? color.ops[i]
+        : colorFieldValue(ce, color, name));
+    if (channel === undefined) return undefined;
+    channels.push(channel);
+  }
+  // An alpha that reads as opaque is left out, as every color operator
+  // leaves it out of its result.
+  const alpha = changes.get('alpha') ?? color.ops[3];
+  if (
+    alpha !== undefined &&
+    !(isNumber(alpha) && normalizeAlpha(alpha.re) === undefined)
+  )
+    channels.push(alpha);
+  return ce.function(head, channels);
+}
+
+/**
+ * The signature of the built-in function member `name` of a color
+ * (`matches`, `update`), without its receiver: the signature of the
+ * operator of the member after its first parameter. `undefined` when `name`
+ * is not a function member.
+ */
+export function colorFunctionMemberSignature(
+  name: string
+): FunctionSignature | undefined {
+  const member = COLOR_MEMBERS.get(name);
+  if (member?.kind !== 'function') return undefined;
+  let signature = MEMBER_SIGNATURES.get(name);
+  if (signature === undefined) {
+    const operator = parseType(member.signature);
+    if (typeof operator !== 'object' || operator.kind !== 'signature')
+      return undefined;
+    signature = { ...operator, args: (operator.args ?? []).slice(1) };
+    MEMBER_SIGNATURES.set(name, signature);
+  }
+  return signature;
+}
+
+/** The parsed signature of each function member, without its receiver. */
+const MEMBER_SIGNATURES = new Map<string, FunctionSignature>();
+
+/**
+ * The value of a read `color.name` of a built-in function member (`matches`,
+ * `update`): a function of the other arguments of the member, or `undefined`
+ * when `name` is not a function member.
+ *
+ * A member call on a receiver of the static type `color` does not read this
+ * value: it is the call of the operator of the member. This value answers a
+ * member call whose receiver has no static type (`c => c.matches(d, 0.1)`),
+ * which is a call of the field read `c.matches`.
+ */
+export function colorFunctionMemberValue(
+  ce: ComputeEngine,
+  color: Expression,
+  name: string
+): Expression | undefined {
+  const member = COLOR_MEMBERS.get(name);
+  const signature = colorFunctionMemberSignature(name);
+  if (member?.kind !== 'function' || signature === undefined) return undefined;
+  // A parameter takes the name of the signature, with a suffix while the
+  // receiver has a symbol of that name (`Rgb(other, 0, 0)`), which the
+  // parameter would capture.
+  const parameters = (signature.args ?? []).map((arg, i) => {
+    let parameter = arg.name ?? `x${i + 1}`;
+    while (color.has(parameter)) parameter += '_';
+    return parameter;
+  });
+  // The function is boxed in the scope of the library, so that its body
+  // calls the library operator also where a definition of the program has
+  // the name of the operator, as the member call of a receiver of the type
+  // `color` does.
+  return ce._inScope(ce.contextStack[0]?.lexicalScope, () =>
+    ce.box([
+      'Function',
+      [member.operator, color, ...parameters],
+      ...parameters,
+    ] as Parameters<ComputeEngine['box']>[0])
+  );
+}
+
 export const COLORS_LIBRARY: SymbolDefinitions = {
   Color: {
-    description: 'Parse a CSS-style color string to an Oklch color',
+    description:
+      'Parse a CSS-style color string to a color in the color space of the ' +
+      'string: an Rgb color for a hex code, an `rgb()` spelling or a color ' +
+      'name, an Hsl color for an `hsl()` spelling, and an Oklch or Oklab ' +
+      'color for an `oklch()` or `oklab()` spelling',
     examples: ['Color("#ff8000")', 'Color("hsl(120 100% 50%)")'],
     complexity: 8000,
     signature: '(string) -> color',
@@ -537,9 +1148,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       const input = isString(ops[0]) ? ops[0].string : undefined;
       if (!input) return notAColor(ce, ops[0]);
 
-      const color = colorStringToOklch(input);
-      if (color === null) return notAColor(ce, ops[0]);
-      return oklchToExpr(ce, color);
+      return colorStringToExpr(ce, input) ?? notAColor(ce, ops[0]);
     },
   },
 
@@ -571,28 +1180,14 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
         sample: '"hsl"',
       },
     },
-    evaluate: (ops, { engine: ce }) => {
-      const rgb = extractRgb(ce, ops[0]);
-      if (!rgb) return notAColor(ce, ops[0]);
-
-      const format =
+    evaluate: (ops, { engine: ce }) =>
+      colorString(
+        ce,
+        ops[0],
         ops.length >= 2 && isString(ops[1])
-          ? ops[1].string?.toLowerCase()
-          : 'hex';
-
-      // The formatting of `numerics/color-conversion.ts`, which the
-      // compiled runtime shares: an `Oklch` or `Oklab` colour is mapped and
-      // written from its own OKLCh channels.
-      const space = readColorExpr(ops[0])?.space;
-      const ok =
-        space === 'Oklch' || space === 'Oklab'
-          ? (colorExprToOklch(ops[0]) ?? undefined)
-          : undefined;
-      const s = formatColorString(rgb, ok, format ?? '');
-      if (s !== undefined) return ce.string(s);
-
-      return ce.error('expected-value');
-    },
+          ? (ops[1].string?.toLowerCase() ?? '')
+          : 'hex'
+      ),
   },
 
   GamutMap: {
@@ -819,44 +1414,43 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
               [oklch.L, oklch.C, oklch.H],
               oklch.alpha
             );
-          const lab = oklchToOklab(oklch);
-          return componentsTuple(ce, [lab.L, lab.a, lab.b], lab.alpha);
+          return componentsTuple(
+            ce,
+            oklchToOklabDoubles(oklch.L, oklch.C, oklch.H),
+            oklch.alpha
+          );
         }
       }
 
-      const rgb = extractRgb(ce, ops[0]);
-      if (!rgb) return notAColor(ce, ops[0]);
+      const srgb = extractSrgb(ce, ops[0]);
+      if (!srgb) return notAColor(ce, ops[0]);
 
-      const alpha = rgb.alpha;
+      const alpha = srgb.alpha;
+      const [r, g, b] = srgb.rgb;
 
       switch (space) {
         case 'rgb':
-          return componentsTuple(
-            ce,
-            [rgb.r / 255, rgb.g / 255, rgb.b / 255],
-            alpha
-          );
+          return componentsTuple(ce, [r, g, b], alpha);
 
+        // HSV and HSL convert from sRGB on the scale of 0 to 255.
         case 'hsl': {
+          const rgb = extractRgb(ce, ops[0])!;
           const hsl = rgb255ToHsl(rgb.r, rgb.g, rgb.b);
           return componentsTuple(ce, [hsl.h, hsl.s, hsl.l], alpha);
         }
 
         case 'hsv': {
+          const rgb = extractRgb(ce, ops[0])!;
           const hsv = rgb255ToHsv(rgb.r, rgb.g, rgb.b);
           return componentsTuple(ce, [hsv.h, hsv.s, hsv.v], alpha);
         }
 
-        case 'oklch': {
-          const c = rgbToOklch(rgb);
-          return componentsTuple(ce, [c.L, c.C, c.H], alpha);
-        }
+        case 'oklch':
+          return componentsTuple(ce, srgbToOklchDoubles(r, g, b), alpha);
 
         case 'oklab':
-        case 'lab': {
-          const lab = rgbToOklab(rgb);
-          return componentsTuple(ce, [lab.L, lab.a, lab.b], alpha);
-        }
+        case 'lab':
+          return componentsTuple(ce, srgbToOklabDoubles(r, g, b), alpha);
 
         default:
           return ce.error('expected-value');
@@ -1030,6 +1624,9 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
   // outside [0, 1] is extended sRGB and is kept, HSV/HSL saturation, value
   // and lightness are clamped into [0, 1], and a `NaN` or an infinite
   // channel that is not clamped is `incompatible-type`.
+  //
+  // Two color values are equal when they are the same color, whatever heads
+  // they were written with (`colorEq`).
   // ---------------------------------------------------------------------------
 
   Rgb: {
@@ -1038,6 +1635,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     complexity: 8000,
     broadcastable: true,
     signature: '(r: number, g: number, b: number, alpha: number?) -> color',
+    eq: colorEq,
     parameters: {
       r: {
         description:
@@ -1060,6 +1658,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     complexity: 8000,
     broadcastable: true,
     signature: '(h: number, s: number, v: number, alpha: number?) -> color',
+    eq: colorEq,
     parameters: {
       h: { description: 'The hue, in degrees, read modulo 360.', sample: '30' },
       s: {
@@ -1085,6 +1684,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     complexity: 8000,
     broadcastable: true,
     signature: '(h: number, s: number, l: number, alpha: number?) -> color',
+    eq: colorEq,
     parameters: {
       h: {
         description: 'The hue, in degrees, read modulo 360.',
@@ -1112,6 +1712,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     complexity: 8000,
     broadcastable: true,
     signature: '(l: number, a: number, b: number, alpha: number?) -> color',
+    eq: colorEq,
     parameters: {
       l: {
         description: 'The perceptual lightness, from 0 (black) to 1 (white).',
@@ -1138,6 +1739,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     complexity: 8000,
     broadcastable: true,
     signature: '(l: number, c: number, h: number, alpha: number?) -> color',
+    eq: colorEq,
     parameters: {
       l: {
         description: 'The perceptual lightness, from 0 (black) to 1 (white).',
@@ -1154,6 +1756,107 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
         sample: '0.5',
       },
     },
+  },
+
+  Rgb255: {
+    description:
+      'sRGB color with channels on the scale of 0 to 255 (optional alpha ' +
+      '0-1): `Rgb255(r, g, b, alpha)` is `Rgb(r/255, g/255, b/255, alpha)`',
+    examples: ['Rgb255(255, 128, 0)', 'ColorToString(Rgb255(255, 128, 0, 0.5))'],
+    complexity: 8000,
+    broadcastable: true,
+    signature: '(r: number, g: number, b: number, alpha: number?) -> color',
+    parameters: {
+      r: {
+        description:
+          'The red channel, from 0 to 255; a value outside [0, 255] is extended sRGB and is kept.',
+        sample: '255',
+      },
+      g: { description: 'The green channel, from 0 to 255.', sample: '128' },
+      b: { description: 'The blue channel, from 0 to 255.', sample: '0' },
+      alpha: {
+        description:
+          'The opacity, from 0 (transparent) to 1 (opaque, the default): it is not on the scale of 0 to 255.',
+        sample: '0.5',
+      },
+    },
+    evaluate: (ops, { engine: ce, numericApproximation }) => {
+      // An exact channel stays exact (`128/255`); `N()` gives a machine
+      // number.
+      const channel = (x: Expression): Expression => {
+        const q = x.div(255);
+        return numericApproximation ? q.N() : q;
+      };
+      const args = ops.slice(0, 3).map(channel);
+      if (ops[3] !== undefined) args.push(ops[3]);
+      return ce.function('Rgb', args);
+    },
+  },
+
+  // ---------------------------------------------------------------------------
+  // The function members of the type `color`. In Epsil each has a dot form:
+  // `c.matches(d, tol)` is `ColorMatches(c, d, tol)`, and `c.update(…)` is
+  // `ColorUpdate(c, …)` (`COLOR_MEMBERS`).
+  // ---------------------------------------------------------------------------
+
+  ColorMatches: {
+    description:
+      'Whether two colors are the same within a tolerance: True when each ' +
+      'sRGB channel and the alpha of the two colors differ by at most the ' +
+      'tolerance, whatever color space each color is written in. A color ' +
+      'with no alpha has the alpha 1. A color with a NaN channel matches no ' +
+      'color. `a == b` is this test with a tolerance of 1e-6. For a ' +
+      'perceptual distance, use `ColorDelta`',
+    examples: [
+      'ColorMatches(Rgb(1, 0, 0), Hsl(0, 1, 0.5), 0.01)',
+      'ColorMatches(Rgb(1, 0, 0), Rgb(0.9, 0, 0), 0.05)',
+    ],
+    complexity: 8000,
+    signature: COLOR_MATCHES_SIGNATURE,
+    parameters: {
+      color: { description: 'The first color.', sample: 'rgb(1, 0, 0)' },
+      other: { description: 'The second color.', sample: 'hsl(0, 1, 0.5)' },
+      tolerance: {
+        description:
+          'The largest difference of an sRGB channel (on the scale of 0 to 1) or of the alpha between the two colors; one step of an 8-bit channel is 1/255.',
+        sample: '0.01',
+      },
+    },
+    evaluate: ([a, b, tolerance], { engine: ce }) => {
+      if (!isColorValue(a) || !isColorValue(b)) return undefined;
+      if (!hasNumericValue(tolerance)) return undefined;
+      const matches = colorsMatch(a, b, tolerance.re);
+      if (matches === undefined) return undefined;
+      return matches ? ce.True : ce.False;
+    },
+  },
+
+  ColorUpdate: {
+    description:
+      'A copy of a color with some channels replaced. The keys of the ' +
+      'dictionary are of one model: `r`, `g`, `b` (sRGB, the result is an ' +
+      'Rgb color) or `l`, `c`, `h` (OKLCh, the result is an Oklch color); ' +
+      '`alpha` goes with either, or alone, and then the result is in the ' +
+      'color space of the color. Keys of the two models together are an ' +
+      '`expected-value` error, a key that is not a channel is an ' +
+      '`unknown-field` error, and a value that is not a number is an ' +
+      '`incompatible-type` error',
+    examples: [
+      'ColorUpdate(Rgb(1, 0, 0), {l -> 0.8})',
+      'ColorUpdate(Rgb(1, 0, 0), {alpha -> 0.5})',
+    ],
+    complexity: 8000,
+    signature: COLOR_UPDATE_SIGNATURE,
+    parameters: {
+      color: { description: 'The color to copy.', sample: 'rgb(1, 0, 0)' },
+      channels: {
+        description:
+          'The channels to replace and their values: `{l -> 0.8}`, `{r -> 0, b -> 1}`, `{alpha -> 0.5}`.',
+        sample: '{l -> 0.8}',
+      },
+    },
+    evaluate: ([color, channels], { engine: ce }) =>
+      colorUpdate(ce, color, channels),
   },
 
   // ---------------------------------------------------------------------------
@@ -1191,16 +1894,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       const arg = ops[0];
       if (isFunction(arg) && arg.operator === 'Rgb')
         return normalizeColorHead(ce, arg);
-      const rgb = extractRgb(ce, arg);
-      if (!rgb) return notAColor(ce, ops[0]);
-      // `extractRgb` returns 0-255 channels (the `@arnog/colors` internal
-      // form); divide to bring back to the Rgb head's 0-1 convention.
-      const args = [
-        ce.number(rgb.r / 255),
-        ce.number(rgb.g / 255),
-        ce.number(rgb.b / 255),
-      ];
-      if (rgb.alpha !== undefined) args.push(ce.number(rgb.alpha));
+      const srgb = extractSrgb(ce, arg);
+      if (!srgb) return notAColor(ce, ops[0]);
+      const args = srgb.rgb.map((x) => ce.number(x));
+      if (srgb.alpha !== undefined) args.push(ce.number(srgb.alpha));
       return ce.function('Rgb', args);
     },
   },
@@ -1284,16 +1981,16 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       if (isFunction(arg) && arg.operator === 'Oklch') {
         const c = readColorExpr(arg);
         if (!c) return notAColor(ce, ops[0]);
-        const lab = oklchToOklab({ L: c.c0, C: c.c1, H: c.c2, alpha: c.alpha });
-        const args = [ce.number(lab.L), ce.number(lab.a), ce.number(lab.b)];
-        if (lab.alpha !== undefined) args.push(ce.number(lab.alpha));
+        const lab = oklchToOklabDoubles(c.c0, c.c1, c.c2);
+        const args = lab.map((x) => ce.number(x));
+        if (c.alpha !== undefined) args.push(ce.number(c.alpha));
         return ce.function('Oklab', args);
       }
-      const rgb = extractRgb(ce, arg);
-      if (!rgb) return notAColor(ce, ops[0]);
-      const lab = rgbToOklab(rgb);
-      const args = [ce.number(lab.L), ce.number(lab.a), ce.number(lab.b)];
-      if (rgb.alpha !== undefined) args.push(ce.number(rgb.alpha));
+      const srgb = extractSrgb(ce, arg);
+      if (!srgb) return notAColor(ce, ops[0]);
+      const lab = srgbToOklabDoubles(...srgb.rgb);
+      const args = lab.map((x) => ce.number(x));
+      if (srgb.alpha !== undefined) args.push(ce.number(srgb.alpha));
       return ce.function('Oklab', args);
     },
   },
@@ -1321,25 +2018,16 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       if (isFunction(arg) && arg.operator === 'Oklab') {
         const c = readColorExpr(arg);
         if (!c) return notAColor(ce, ops[0]);
-        const oklch = oklabToOklch({
-          L: c.c0,
-          a: c.c1,
-          b: c.c2,
-          alpha: c.alpha,
-        });
-        const args = [
-          ce.number(oklch.L),
-          ce.number(oklch.C),
-          ce.number(oklch.H),
-        ];
-        if (oklch.alpha !== undefined) args.push(ce.number(oklch.alpha));
+        const oklch = oklabToOklchDoubles(c.c0, c.c1, c.c2);
+        const args = oklch.map((x) => ce.number(x));
+        if (c.alpha !== undefined) args.push(ce.number(c.alpha));
         return ce.function('Oklch', args);
       }
-      const rgb = extractRgb(ce, arg);
-      if (!rgb) return notAColor(ce, ops[0]);
-      const c = rgbToOklch(rgb);
-      const args = [ce.number(c.L), ce.number(c.C), ce.number(c.H)];
-      if (rgb.alpha !== undefined) args.push(ce.number(rgb.alpha));
+      const srgb = extractSrgb(ce, arg);
+      if (!srgb) return notAColor(ce, ops[0]);
+      const oklch = srgbToOklchDoubles(...srgb.rgb);
+      const args = oklch.map((x) => ce.number(x));
+      if (srgb.alpha !== undefined) args.push(ce.number(srgb.alpha));
       return ce.function('Oklch', args);
     },
   },
@@ -1377,7 +2065,12 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       const b = toOklch(ce, ops[1]);
       if (!a) return notAColor(ce, ops[0]);
       if (!b) return notAColor(ce, ops[1]);
-      return ce.number(oklabDeltaE(oklchToOklab(a), oklchToOklab(b)));
+      return ce.number(
+        deltaOklabDoubles(
+          oklchToOklabDoubles(a.L, a.C, a.H),
+          oklchToOklabDoubles(b.L, b.C, b.H)
+        )
+      );
     },
   },
 };

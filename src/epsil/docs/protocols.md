@@ -413,6 +413,14 @@ stored function. And a number literal never takes a dot (`5.name()` reads as
 `5.` followed by `name()`, the same rule that makes `2.x` a multiplication):
 bind the number to a name first.
 
+A `color` has built-in members: the fields `r`, `g`, `b`, `l`, `c`, `h`,
+`alpha` and `hex`, and the functions `matches` and `update`
+([the fields of a color](/epsil/reference/colors/#the-fields-of-a-color)).
+A built-in member wins over a protocol member of the same name that a
+program declares on `color`, as a field does. So a program can declare a
+protocol function `update` for its own types, and `c.update({l -> 0.8})` on a
+color is still the built-in one.
+
 When two protocols the type conforms to declare the same member, the bare
 call and the dot form are both `protocol-call-ambiguous`; the qualified
 dot form names the protocol: `c.(Shape.area)()`. And because the dot names

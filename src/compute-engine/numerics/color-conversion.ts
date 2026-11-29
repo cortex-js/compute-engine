@@ -23,14 +23,21 @@ import {
   inverseGammaCorrect,
   isNamedColor,
   isValidColor,
-  oklchToOklab,
   parseColor,
-  rgbToOklch,
   SEQUENTIAL_PALETTES,
   CATEGORICAL_PALETTES,
   DIVERGING_PALETTES,
 } from '@arnog/colors';
 import type { OklchColor, RgbColor } from '@arnog/colors';
+import {
+  ACHROMATIC_CHROMA,
+  mixOklchDoubles,
+  oklabToSrgbDoubles,
+  oklchToSrgbDoubles,
+  srgbToOklchDoubles,
+} from './color-kernels.js';
+
+export { ACHROMATIC_CHROMA };
 
 /**
  * Canonicalize an alpha value. Returns `undefined` for undefined, non-finite,
@@ -64,39 +71,25 @@ export function lerpOklchColor(
   b: OklchColor,
   t: number
 ): OklchColor {
-  const L = a.L + (b.L - a.L) * t;
-  const C = a.C + (b.C - a.C) * t;
-
-  const aAchromatic = a.C < 1e-6;
-  const bAchromatic = b.C < 1e-6;
-  let H: number;
-  if (aAchromatic && bAchromatic) H = a.H;
-  else if (aAchromatic) H = b.H;
-  else if (bAchromatic) H = a.H;
-  else {
-    let dH = b.H - a.H;
-    if (dH > 180) dH -= 360;
-    if (dH < -180) dH += 360;
-    H = a.H + dH * t;
-    if (H < 0) H += 360;
-    if (H >= 360) H -= 360;
-  }
-
-  const alphaA = a.alpha ?? 1;
-  const alphaB = b.alpha ?? 1;
-  return { L, C, H, alpha: normalizeAlpha(alphaA + (alphaB - alphaA) * t) };
+  // The kernel the compiled color also runs (`mixOklch`).
+  const [L, C, H, alpha] = mixOklchDoubles(
+    [a.L, a.C, a.H, a.alpha ?? 1],
+    [b.L, b.C, b.H, b.alpha ?? 1],
+    t
+  );
+  return { L, C, H, alpha: normalizeAlpha(alpha) };
 }
 
 /** The OKLCh color of a packed `0xRRGGBBAA` sRGB integer. Its alpha is
  * absent when the color is opaque. */
 export function packedToOklchColor(color: number): OklchColor {
-  const c = rgbToOklch({
-    r: (color >>> 24) & 0xff,
-    g: (color >>> 16) & 0xff,
-    b: (color >>> 8) & 0xff,
-  });
+  const [L, C, H] = srgbToOklchDoubles(
+    ((color >>> 24) & 0xff) / 255,
+    ((color >>> 16) & 0xff) / 255,
+    ((color >>> 8) & 0xff) / 255
+  );
   const alpha = normalizeAlpha((color & 0xff) / 255);
-  return alpha !== undefined ? { ...c, alpha } : c;
+  return alpha !== undefined ? { L, C, H, alpha } : { L, C, H };
 }
 
 /** The palettes of `Colormap`, by name. */
@@ -418,18 +411,6 @@ export function hslToRgb255(
   };
 }
 
-/** OKLab to gamma-encoded extended sRGB on the 0-1 scale. The matrices are
- * the ones `oklabToRgb` of `@arnog/colors` uses, and `gammaCorrect` is the
- * sign-extended sRGB transfer function (`sign(c)·f(|c|)`). */
-function oklabToUnclippedSrgb(
-  L: number,
-  a: number,
-  b: number
-): [number, number, number] {
-  const [r, g, bl] = oklabToLinearSrgb(L, a, b);
-  return [gammaCorrect(r), gammaCorrect(g), gammaCorrect(bl)];
-}
-
 /** OKLab to LINEAR extended sRGB (no transfer function). The matrices are
  * the ones `oklabToRgb` of `@arnog/colors` uses. */
 function oklabToLinearSrgb(
@@ -480,25 +461,6 @@ function linearSrgbToOklab(
 }
 
 /**
- * The distance, on the 0-1 scale, within which a channel computed from OKLab
- * is read as exactly 0 or exactly 1.
- *
- * A pure red that goes through OKLab comes back as about
- * `(1, 4e-14, 7e-15)`. The channels at the edge of the gamut are the common
- * case (a saturated color has a channel at 0 and one at 1), so they are
- * returned exactly, and a hue read off them is not moved by that error. A
- * channel farther than this from 0 and from 1 is kept as it is, also when it
- * is outside `[0, 1]`.
- */
-const EDGE_TOLERANCE = 1e-12;
-
-function snappedChannel(x: number): number {
-  if (Math.abs(x) < EDGE_TOLERANCE) return 0;
-  if (Math.abs(x - 1) < EDGE_TOLERANCE) return 1;
-  return x;
-}
-
-/**
  * OKLab to extended sRGB, with channels on the 0-255 scale and not rounded.
  *
  * This is the conversion `oklabToRgb` of `@arnog/colors` does, without its
@@ -514,12 +476,10 @@ export function oklabToRgb255(color: { L: number; a: number; b: number }): {
   g: number;
   b: number;
 } {
-  const [r, g, b] = oklabToUnclippedSrgb(color.L, color.a, color.b);
-  return {
-    r: snappedChannel(r) * 255,
-    g: snappedChannel(g) * 255,
-    b: snappedChannel(b) * 255,
-  };
+  // The kernel the compiled color also runs (`oklabToSrgb`), which reads a
+  // channel within 1e-12 of 0 or 1 as that bound.
+  const [r, g, b] = oklabToSrgbDoubles(color.L, color.a, color.b);
+  return { r: r * 255, g: g * 255, b: b * 255 };
 }
 
 /** OKLCh to sRGB, with channels on the 0-255 scale and not rounded. See
@@ -529,7 +489,8 @@ export function oklchToRgb255(color: { L: number; C: number; H: number }): {
   g: number;
   b: number;
 } {
-  return oklabToRgb255(oklchToOklab(color));
+  const [r, g, b] = oklchToSrgbDoubles(color.L, color.C, color.H);
+  return { r: r * 255, g: g * 255, b: b * 255 };
 }
 
 /**
@@ -982,6 +943,30 @@ export function channelsToRgb255(
       return oklabToRgb255({ L: c0, a: c1, b: c2 });
     case 'oklch':
       return oklchToRgb255({ L: c0, C: c1, H: c2 });
+  }
+}
+
+/** The extended sRGB channels, on the scale of 0 to 1, of the channels `ch`
+ *  of `space`, read by `readColorChannels()`. The channels of `rgb` are
+ *  answered as they are; OKLab and OKLCh convert with the kernels of
+ *  `color-kernels.ts`; HSV and HSL convert on the scale of 0 to 255, as
+ *  `channelsToRgb255()`, and are scaled. */
+export function channelsToSrgb(
+  space: ColorChannelSpace,
+  [c0, c1, c2]: readonly [number, number, number]
+): [number, number, number] {
+  switch (space) {
+    case 'rgb':
+      return [c0, c1, c2];
+    case 'oklab':
+      return oklabToSrgbDoubles(c0, c1, c2);
+    case 'oklch':
+      return oklchToSrgbDoubles(c0, c1, c2);
+    case 'hsv':
+    case 'hsl': {
+      const { r, g, b } = channelsToRgb255(space, [c0, c1, c2]);
+      return [r / 255, g / 255, b / 255];
+    }
   }
 }
 

@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 746 functions and constants of the standard library, by category.
+The 749 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -26,7 +26,7 @@ To search the library by concept rather than by name, use
 - [Control structures](#control-structures) — 16 definitions · [full reference](/epsil/reference/control-structures/)
 - [Logic](#logic) — 27 definitions · [full reference](/epsil/reference/logic/)
 - [Collections](#collections) — 127 definitions · [full reference](/epsil/reference/collections/)
-- [Colors](#colors) — 20 definitions · [full reference](/epsil/reference/colors/)
+- [Colors](#colors) — 23 definitions · [full reference](/epsil/reference/colors/)
 - [Regular expressions](#regular-expressions) — 4 definitions · [full reference](/epsil/reference/regexp/)
 - [Relations](#relations) — 30 definitions · [full reference](/epsil/reference/relop/)
 - [Arithmetic](#arithmetic) — 104 definitions · [full reference](/epsil/reference/arithmetic/)
@@ -369,13 +369,15 @@ The [Colors reference](/epsil/reference/colors/) has the full description and th
 | `asOklab` | `AsOklab` | `(color \| string \| tuple) -> color` | Convert any color to OKLab |
 | `asOklch` | `AsOklch` | `(color \| string \| tuple) -> color` | Convert any color to OKLCh |
 | `asRgb` | `AsRgb` | `(color \| string \| tuple) -> color` | Convert any color to sRGB (channels 0-1) |
-| `color` | `Color` | `(string) -> color` | Parse a CSS-style color string to an Oklch color |
+| `color` | `Color` | `(string) -> color` | Parse a CSS-style color string to a color in the color space of the string: an Rgb color for a hex code, an `rgb()` spelling or a color name, an Hsl color for an `hsl()` spelling, and an Oklch or Oklab color for an `oklch()` or `oklab()`… |
 | `colorContrast` | `ColorContrast` | `(background: color \| string \| tuple, foreground: color \| string \| tuple) -> number` | APCA contrast ratio between two colors |
 | `colorDelta` | `ColorDelta` | `(color \| string \| tuple, color \| string \| tuple) -> number` | Perceptual color difference (ΔE_OK) between two colors |
 | `colorFromColorspace` | `ColorFromColorspace` | `(channels: color \| tuple, space: string) -> color` | Build a color from channel values in a named color space. |
+| `colorMatches` | `ColorMatches` | `(color: color, other: color, tolerance: number) -> boolean` | Whether two colors are the same within a tolerance: True when each sRGB channel and the alpha of the two colors differ by at most the tolerance, whatever color space each color is written in. |
 | `colorMix` | `ColorMix` | `(a: color \| string \| tuple, b: color \| string \| tuple, ratio: number?) -> color` | Mix two colors in OKLCh space |
 | `colorToColorspace` | `ColorToColorspace` | `(color: color \| string \| tuple, space: string) -> tuple` | Convert a color to components in a target color space |
 | `colorToString` | `ColorToString` | `(color: color \| string \| tuple, format: string?) -> string` | Convert a color to a string in the specified format: "hex" (the default), "rgb", "hsl", "oklch", "srgb" (the same as "hex") or "display-p3" (the CSS spelling `color(display-p3 r g b)`). |
+| `colorUpdate` | `ColorUpdate` | `(color: color, channels: dictionary) -> color` | A copy of a color with some channels replaced. |
 | `colormap` | `Colormap` | `(string, number?) -> color \| list<color>` | Sample colors from a named palette. |
 | `contrastingColor` | `ContrastingColor` | `(background: color \| string \| tuple, a: (color \| string \| tuple)?, b: (color \| string \| tuple)?) -> color` | Choose the foreground color with better APCA contrast against a background, answered as given: the interpreter keeps the color head the candidate was written with, and a compiled target answers the same color in its canonical form |
 | `gamutMap` | `GamutMap` | `(color: color \| string \| tuple, gamut: string?) -> color` | Map a color into a target gamut, "srgb" (the default) or "display-p3", with the CSS Color 4 gamut-mapping algorithm: the OKLCh chroma is reduced, at constant lightness and hue, until the color is inside the gamut or until clipping each… |
@@ -384,6 +386,7 @@ The [Colors reference](/epsil/reference/colors/) has the full description and th
 | `oklab` | `Oklab` | `(l: number, a: number, b: number, alpha: number?) -> color` | OKLab color (L 0-1, a/b ~ -0.4..0.4, optional alpha) |
 | `oklch` | `Oklch` | `(l: number, c: number, h: number, alpha: number?) -> color` | OKLCh color (L 0-1, C 0-~0.4, hue degrees, optional alpha) |
 | `rgb` | `Rgb` | `(r: number, g: number, b: number, alpha: number?) -> color` | sRGB color (channels 0-1, optional alpha 0-1) |
+| `rgb255` | `Rgb255` | `(r: number, g: number, b: number, alpha: number?) -> color` | sRGB color with channels on the scale of 0 to 255 (optional alpha 0-1): `rgb255(r, g, b, alpha)` is `rgb(r/255, g/255, b/255, alpha)` |
 
 ## Regular expressions
 

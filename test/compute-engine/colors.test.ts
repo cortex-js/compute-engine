@@ -6,9 +6,10 @@ const ce = new ComputeEngine();
 function evaluateColor(input: string) {
   const expr = ce.expr(['Color', `'${input}'`]);
   const result = expr.evaluate();
-  // Color() returns an Oklch head. Convert back to 0-1 sRGB tuple
-  // (with optional alpha) for comparison in these tests.
-  if (result.operator === 'Oklch') {
+  // Color() returns a color head in the color space of the string. Convert
+  // it to a 0-1 sRGB tuple (with optional alpha) for comparison in these
+  // tests.
+  if (['Rgb', 'Hsl', 'Oklab', 'Oklch'].includes(result.operator)) {
     const rgb = ce.expr(['AsRgb', result.json]).evaluate();
     if (rgb.operator === 'Rgb') {
       return rgb.ops!.map((op) => {
@@ -234,7 +235,7 @@ describe('ColorFromColorspace', () => {
       .evaluate();
     expect(back.operator).toBe('Oklch');
 
-    // Convert Color() result (Oklch) to 0-1 sRGB for comparison.
+    // The 0-1 sRGB channels of the Color() result, for comparison.
     const originalAsRgb = ce
       .expr(['AsRgb', ce.expr(['Color', "'#3366cc'"]).evaluate().json])
       .evaluate();
@@ -287,7 +288,7 @@ describe('Edge cases', () => {
       .expr(['ColorToColorspace', back.json, "'rgb'"])
       .evaluate()
       .ops!.map((op) => op.re);
-    // Convert Color() result (Oklch) to 0-1 sRGB for comparison.
+    // The 0-1 sRGB channels of the Color() result, for comparison.
     const originalAsRgb = ce
       .expr(['AsRgb', ce.expr(['Color', "'#3366cc'"]).evaluate().json])
       .evaluate();
@@ -722,11 +723,10 @@ describe('oklab() parsing', () => {
     expect(result[0]).toBeGreaterThan(0.5);
   });
 
-  test('oklab roundtrip through Color operator', () => {
+  test('an oklab string through the Color operator is an Oklab color', () => {
     const expr = ce.expr(['Color', "'oklab(0.628 0.225 0.126)'"]);
     const result = expr.evaluate();
-    expect(result.operator).toBe('Oklch');
-    expect(result.ops!.length).toBe(3);
+    expect(result.json).toEqual(['Oklab', 0.628, 0.225, 0.126]);
   });
 });
 
@@ -1035,17 +1035,59 @@ describe('ColorDelta', () => {
   });
 });
 
-describe('Color() returns Oklch', () => {
-  test('Color("red") is an Oklch head', () => {
+describe('Color() answers in the color space of the string', () => {
+  test('a color name is an Rgb head', () => {
     const expr = ce.expr(['Color', "'red'"]).evaluate();
-    expect(expr.operator).toBe('Oklch');
+    expect(expr.operator).toBe('Rgb');
+  });
+
+  test('a hex code is an Rgb head of whole 8-bit levels', () => {
+    expect(ce.expr(['Color', "'#ff8000'"]).evaluate().json).toEqual([
+      'Rgb',
+      1,
+      128 / 255,
+      0,
+    ]);
   });
 
   test('alpha is preserved as 4th component', () => {
     const expr = ce.expr(['Color', "'#ff000080'"]).evaluate();
-    expect(expr.operator).toBe('Oklch');
-    expect(expr.ops!.length).toBe(4);
-    expect(expr.ops![3].re).toBeCloseTo(0.502, 2);
+    expect(expr.json).toEqual(['Rgb', 1, 0, 0, 128 / 255]);
+  });
+
+  test('an rgb() string is an Rgb head', () => {
+    expect(ce.expr(['Color', "'rgb(255 128 0)'"]).evaluate().json).toEqual([
+      'Rgb',
+      1,
+      128 / 255,
+      0,
+    ]);
+  });
+
+  test('an hsl() string is an Hsl head', () => {
+    expect(ce.expr(['Color', "'hsl(0 100% 50%)'"]).evaluate().json).toEqual([
+      'Hsl',
+      0,
+      1,
+      0.5,
+    ]);
+  });
+
+  test('an hsl() string holds the 8-bit color that the color operators read from it', () => {
+    // The green channel of `hsl(30 100% 50%)` is 127.5, which the string
+    // reader rounds to the level 128: the hue of that color is above 30.
+    const color = ce.expr(['Color', "'hsl(30 100% 50%)'"]).evaluate();
+    expect(color.operator).toBe('Hsl');
+    expect(color.ops![0].re).toBeCloseTo(30.1176, 3);
+    expect(
+      ce.expr(['ColorDelta', color.json, "'hsl(30 100% 50%)'"]).evaluate().re
+    ).toBeCloseTo(0, 12);
+  });
+
+  test('an oklch() string is an Oklch head of its own channels', () => {
+    expect(ce.expr(['Color', "'oklch(50% 0.3 240)'"]).evaluate().json).toEqual(
+      ['Oklch', 0.5, 0.3, 240]
+    );
   });
 });
 

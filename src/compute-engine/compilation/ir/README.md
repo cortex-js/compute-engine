@@ -713,10 +713,13 @@ compile time (any other declines):
   the conversion of that space, then `colorchannel.<space>` of each channel
   index. A colour with an alpha has four elements in the interpreter; no
   compiled colour has one.
-- `Color(s)` of a string literal is the interpreter's colour of the string
+- `Color(s)` of a string literal is the colour of the string in OKLCh
   (`colorStringToOklch()`), computed at compile time and lowered as `Oklch` of
   its channels; a colour string with an alpha, a string that names no colour and
-  an operand that is not a literal decline.
+  an operand that is not a literal decline. The interpreter's colour is the
+  same colour in the space of the string (`Rgb` for a hex string), so
+  `ColorToString` of such a colour declines unless the string is an `oklch(…)`
+  or an `oklab(…)` spelling.
 - `Colormap(name, t)` (JavaScript only: GLSL has no palette table): the
   interpreter's value is a list of colours when `t` is an integer of 2 or more,
   so it compiles only when its shape is settled at compile time (R1 of
