@@ -190,37 +190,6 @@ export function parseColorString(s: string | undefined | null): number | null {
   return COLOR_FUNCTION_FORM.test(spelling) ? 0 : null;
 }
 
-/**
- * The color of a CSS-style color string, in OKLCh, or `null` when the
- * string does not name a color (`parseColorString`). Its alpha is absent
- * when the color is opaque.
- *
- * An `oklch(…)` or `oklab(…)` string keeps its own channels
- * (`parseOkColorString`): the packing of `parseColorString` is clipped to
- * the sRGB gamut and rounded to 8 bits, so `oklch(50% 0.3 240)` read as
- * chroma 0.131 and hue 246. Any other string is read from that packing.
- *
- * A compilation target compiles a `Color` of a string literal to this
- * color. `Color` answers the same color in the color space of the string
- * (`colorStringToExpr`).
- */
-export function colorStringToOklch(s: string): OklchColor | null {
-  // The two OKLab notations do not go through `parseColor()` at all, as in
-  // the compiled runtime (`okStringColor`), so both routes accept the same
-  // strings.
-  const ok = parseOkColorString(s);
-  if (ok === null) return null;
-  if (ok === undefined) {
-    const color = parseColorString(s);
-    return color === null ? null : colorNumberToOklchColor(color);
-  }
-  const [L, C, H] =
-    ok.space === 'oklch'
-      ? [ok.c0, ok.c1, ok.c2]
-      : oklabToOklchDoubles(ok.c0, ok.c1, ok.c2);
-  return oklchColor(L, C, H, ok.alpha);
-}
-
 /** Convert a 0xRRGGBBAA packed integer to an `OklchColor`. */
 const colorNumberToOklchColor = packedToOklchColor;
 
@@ -420,7 +389,7 @@ const HSL_STRING_FORM = /^hsla?\s*\(/;
  * color converted to HSL, so `Color("hsl(30 100% 50%)")`, whose green
  * channel rounds to the level 128, has a hue a little above 30.
  */
-function colorStringToExpr(ce: ComputeEngine, s: string): Expression | undefined {
+export function colorStringToExpr(ce: ComputeEngine, s: string): Expression | undefined {
   const ok = parseOkColorString(s);
   if (ok === null) return undefined;
   if (ok !== undefined) return okStringAsHead(ce, ce.string(s));

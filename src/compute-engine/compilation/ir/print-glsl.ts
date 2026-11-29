@@ -17,7 +17,7 @@
 import { entryOf, vectorRecord, type IRType, type Program } from './ir.js';
 import { GLSL_ZETA_HELPERS } from './glsl-zeta-helpers.js';
 import { GLSL_COMPLEX_SPECIAL_HELPERS } from './glsl-complex-special-helpers.js';
-import { deepFreeze, type OperatorRow } from './operators.js';
+import { COLOR_SPACES, deepFreeze, type OperatorRow } from './operators.js';
 import { MAX_NUMERIC_DEGREE } from '../../numerics/orthogonal-polynomials.js';
 import {
   ARITHMETIC,
@@ -26,6 +26,7 @@ import {
   LOGIC,
   printProgram,
   type Printed,
+  type Spelling,
   type Syntax,
 } from './print.js';
 
@@ -59,7 +60,7 @@ export function typeName(t: IRType): string {
       t.storage ?? (t.array?.lane === 'real' ? 'sampler2D' : 'usampler2D')
     }`;
   if (t.storage !== undefined) return t.storage;
-  if (t.lane === 'color' && t.shape.length === 0) return 'vec3';
+  if (t.lane === 'color' && t.shape.length === 0) return 'vec4';
   if (t.lane === 'complex' && t.shape.length === 0) return 'vec2';
   const fields = vectorRecord(t);
   if (fields !== undefined) return `vec${fields}`;
@@ -211,6 +212,111 @@ const APCA_HELPERS = [
   '_gpu_ir_apca_y',
   '_gpu_ir_apca',
 ];
+
+/** The OKLCh `vec3` of the channels `$k`, `$k+1`, `$k+2` of a colour of
+ *  `space` (a tuple of three numbers is sRGB), with its helpers. */
+function lchOf(space: string, k = 0): { text: string; helpers: string[] } {
+  const v = `vec3($${k}, $${k + 1}, $${k + 2})`;
+  switch (space) {
+    case 'oklch':
+      return { text: v, helpers: [] };
+    case 'oklab':
+      return { text: `_gpu_ir_lch(${v})`, helpers: ['_gpu_ir_lch'] };
+    case 'hsv':
+    case 'hsl':
+      return {
+        text: `_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_${space}(${v})))`,
+        helpers: ['_gpu_ir_lch', '_gpu_ir_srgb_lab', `_gpu_ir_${space}`],
+      };
+    default:
+      return {
+        text: `_gpu_ir_lch(_gpu_ir_srgb_lab(${v}))`,
+        helpers: ['_gpu_ir_lch', '_gpu_ir_srgb_lab'],
+      };
+  }
+}
+
+/** The spellings of the colour operations (`lower-colors.ts`): a colour is
+ *  a `vec4` of its four parts. The conversions to HSV and HSL, the gamut
+ *  mapping and the contrast are the helpers of the OKLCh of the colour, in
+ *  single precision. */
+const COLOR_SPELLINGS: Record<string, Spelling> = {
+  ...Object.fromEntries(
+    COLOR_SPACES.map((s) => [`color.${s}`, 'vec4($0, $1, $2, $3)'])
+  ),
+  'color.c0': '($0).x',
+  'color.c1': '($0).y',
+  'color.c2': '($0).z',
+  'color.alpha': '($0).w',
+  'select': '($0 ? $1 : $2)',
+  'cbrt': '(sign($0) * pow(abs($0), 1.0 / 3.0))',
+  ...Object.fromEntries(
+    COLOR_SPACES.map((from) => [
+      `color.oklch.${from}`,
+      { text: `vec4(${lchOf(from).text}, 1.0)`, helpers: lchOf(from).helpers },
+    ])
+  ),
+  'color.to.rgb.hsv': {
+    text: 'vec4(_gpu_ir_hsv(vec3($0, $1, $2)), 1.0)',
+    helpers: ['_gpu_ir_hsv'],
+  },
+  'color.to.rgb.hsl': {
+    text: 'vec4(_gpu_ir_hsl(vec3($0, $1, $2)), 1.0)',
+    helpers: ['_gpu_ir_hsl'],
+  },
+  ...Object.fromEntries(
+    (['hsv', 'hsl'] as const).flatMap((to) => [
+      [
+        `color.via.${to}`,
+        {
+          text: `vec4(_gpu_ir_${to}_of(${lchOf(to).text}), 1.0)`,
+          helpers: [...lchOf(to).helpers, ...GAMUT_HELPERS(`_gpu_ir_${to}_of`)],
+        },
+      ],
+      ...COLOR_SPACES.map((from) => [
+        `color.to.${to}.${from}`,
+        from === to
+          ? 'vec4(mod($0, 360.0), clamp($1, 0.0, 1.0), clamp($2, 0.0, 1.0), 1.0)'
+          : {
+              text: `vec4(_gpu_ir_${to}_of(${lchOf(from).text}), 1.0)`,
+              helpers: [
+                ...lchOf(from).helpers,
+                ...GAMUT_HELPERS(`_gpu_ir_${to}_of`),
+              ],
+            },
+      ]),
+    ])
+  ),
+  ...Object.fromEntries(
+    [...COLOR_SPACES, 'tuple'].flatMap((from) => [
+      [
+        `color.gamut.srgb.${from}`,
+        {
+          text: `vec4(_gpu_ir_gamut_map(${lchOf(from).text}, false), 1.0)`,
+          helpers: [...lchOf(from).helpers, ...GAMUT_HELPERS('_gpu_ir_lch')],
+        },
+      ],
+      [
+        `color.gamut.p3.${from}`,
+        {
+          text: `vec4(_gpu_ir_p3_srgb(_gpu_ir_gamut_map(${lchOf(from).text}, true)), 1.0)`,
+          helpers: [...lchOf(from).helpers, ...GAMUT_HELPERS('_gpu_ir_lch')],
+        },
+      ],
+    ])
+  ),
+  ...Object.fromEntries(
+    COLOR_SPACES.flatMap((a) =>
+      COLOR_SPACES.map((b) => [
+        `color.contrast.${a}.${b}`,
+        {
+          text: `_gpu_ir_apca(_gpu_ir_apca_y(${lchOf(a).text}), _gpu_ir_apca_y(${lchOf(b, 3).text}))`,
+          helpers: [...lchOf(a).helpers, ...lchOf(b).helpers, ...APCA_HELPERS],
+        },
+      ])
+    )
+  ),
+};
 
 /** The complex helpers that call other helpers (`helpersOf()` finds them
  *  in the text): the inverse trigonometric and hyperbolic functions of a
@@ -803,25 +909,10 @@ export const GLSL: Syntax = deepFreeze({
     ...calls('', ['trunc', 'sign', 'fract', 'atan']),
     // Odd: the builtin loses `x + sqrt(x^2 + 1)` for a negative `x`.
     'asinh': '(sign($0) * asinh(abs($0)))',
-    // A colour is an OKLCh `vec3`; `asoklab` and `asrgb` give the channels
-    // of their space, only as the result of the program (`resultOnly`).
-    'oklch': 'vec3($0, $1, $2)',
-    'oklab': {
-      text: '_gpu_ir_lch(vec3($0, $1, $2))',
-      helpers: ['_gpu_ir_lch'],
-    },
-    'rgb': {
-      text: '_gpu_ir_lch(_gpu_ir_srgb_lab(vec3($0, $1, $2)))',
-      helpers: ['_gpu_ir_lch', '_gpu_ir_srgb_lab'],
-    },
-    'hsv': {
-      text: '_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_hsv(vec3($0, $1, $2))))',
-      helpers: ['_gpu_ir_lch', '_gpu_ir_srgb_lab', '_gpu_ir_hsv'],
-    },
-    'hsl': {
-      text: '_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_hsl(vec3($0, $1, $2))))',
-      helpers: ['_gpu_ir_lch', '_gpu_ir_srgb_lab', '_gpu_ir_hsl'],
-    },
+    // A colour is a `vec4` of its four parts in its space (`IRType.space`,
+    // `lower-colors.ts`); the kernels of the runtime read the OKLCh of a
+    // colour of their space (`LCH_OF`) and give a `vec4`.
+    ...COLOR_SPELLINGS,
     // A complex value is a `vec2` (re, im): the ring operations of GLSL's
     // vectors where they are the complex ones, a helper for the others
     // (the textbook formulas; no fidelity at a pole, a branch point or cut,
@@ -908,72 +999,6 @@ export const GLSL: Syntax = deepFreeze({
     },
     'clerchphi': helperCall('_gpu_ir_clerch_phi', 3),
     'cpolylog': helperCall('_gpu_ir_cpolylog', 2),
-    'asoklch': '$0',
-    'asoklab': { text: '_gpu_ir_lab($0)', helpers: ['_gpu_ir_lab'] },
-    'asrgb': {
-      text: '_gpu_ir_lab_srgb(_gpu_ir_lab($0))',
-      helpers: ['_gpu_ir_lab', '_gpu_ir_lab_srgb'],
-    },
-    // CE-1535: the other colour operators of the interpreter, on the OKLCh
-    // `vec3`. `ashsv` and `ashsl` are, like `asrgb`, the program's result
-    // only (`resultOnly`).
-    'ashsv': {
-      text: '_gpu_ir_hsv_of($0)',
-      helpers: GAMUT_HELPERS('_gpu_ir_hsv_of'),
-    },
-    'ashsl': {
-      text: '_gpu_ir_hsl_of($0)',
-      helpers: GAMUT_HELPERS('_gpu_ir_hsl_of'),
-    },
-    'colormix': { text: '_gpu_ir_mix($0, $1, $2)', helpers: ['_gpu_ir_mix'] },
-    'colordelta': {
-      text: 'distance(_gpu_ir_lab($0), _gpu_ir_lab($1))',
-      helpers: ['_gpu_ir_lab'],
-    },
-    'colorcontrast': {
-      text: '_gpu_ir_apca(_gpu_ir_apca_y($0), _gpu_ir_apca_y($1))',
-      helpers: APCA_HELPERS,
-    },
-    'contrastingcolor': {
-      text: '_gpu_ir_contrasting($0, $1, $2)',
-      helpers: [...APCA_HELPERS, '_gpu_ir_contrasting'],
-    },
-    // White or black, as the `Rgb` colour of the interpreter, in OKLCh.
-    'contrastingcolor.bw': {
-      text: '_gpu_ir_contrasting($0, vec3(1.0, 0.0, 0.0), vec3(0.0))',
-      helpers: [...APCA_HELPERS, '_gpu_ir_contrasting'],
-    },
-    'gamutmap': {
-      text: '_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_gamut_map($0, false)))',
-      helpers: GAMUT_HELPERS('_gpu_ir_lch'),
-    },
-    'gamutmap.p3': {
-      text: '_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_p3_srgb(_gpu_ir_gamut_map($0, true))))',
-      helpers: GAMUT_HELPERS('_gpu_ir_lch'),
-    },
-    // `AsHsv(Hsv(…))`, `AsHsl(Hsl(…))`: the channels as the interpreter
-    // reads them (the hue reduced into [0, 360), the others clamped).
-    'ashsv.own':
-      'vec3(mod($0, 360.0), clamp($1, 0.0, 1.0), clamp($2, 0.0, 1.0))',
-    'ashsl.own':
-      'vec3(mod($0, 360.0), clamp($1, 0.0, 1.0), clamp($2, 0.0, 1.0))',
-    'colorchannel.oklch': '$0[int($1)]',
-    'colorchannel.oklab': {
-      text: '_gpu_ir_lab($0)[int($1)]',
-      helpers: ['_gpu_ir_lab'],
-    },
-    'colorchannel.rgb': {
-      text: '_gpu_ir_lab_srgb(_gpu_ir_lab($0))[int($1)]',
-      helpers: ['_gpu_ir_lab', '_gpu_ir_lab_srgb'],
-    },
-    'colorchannel.hsv': {
-      text: '_gpu_ir_hsv_of($0)[int($1)]',
-      helpers: GAMUT_HELPERS('_gpu_ir_hsv_of'),
-    },
-    'colorchannel.hsl': {
-      text: '_gpu_ir_hsl_of($0)[int($1)]',
-      helpers: GAMUT_HELPERS('_gpu_ir_hsl_of'),
-    },
   },
   helpers: {
     // The real power: an exact product for an integer exponent from 1 to 16
@@ -1768,24 +1793,6 @@ export const GLSL: Syntax = deepFreeze({
   float h = 60.0 * (mx == s.x ? mod((s.y - s.z) / d, 6.0) : mx == s.y ? (s.z - s.x) / d + 2.0 : (s.x - s.y) / d + 4.0);
   return vec3(h >= 360.0 ? 0.0 : h, l > 0.5 ? d / (2.0 - mx - mn) : d / (mx + mn), l);
 }`,
-    // `lerpOklchColor`: the mix in OKLCh at the ratio clamped into [0, 1],
-    // the hue by the shorter arc, the hue of the other colour when one is
-    // achromatic (chroma below 1e-6).
-    _gpu_ir_mix: `vec3 _gpu_ir_mix(vec3 a, vec3 b, float t) {
-  t = clamp(t, 0.0, 1.0);
-  float h;
-  if (a.y < 1e-6) h = b.y < 1e-6 ? a.z : b.z;
-  else if (b.y < 1e-6) h = a.z;
-  else {
-    float d = b.z - a.z;
-    if (d > 180.0) d -= 360.0;
-    if (d < -180.0) d += 360.0;
-    h = a.z + d * t;
-    if (h < 0.0) h += 360.0;
-    if (h >= 360.0) h -= 360.0;
-  }
-  return vec3(mix(a.x, b.x, t), mix(a.y, b.y, t), h);
-}`,
     // `apca` of `@arnog/colors`: the luminance of a colour, of its
     // extended sRGB channels, with the soft clamp near black; the contrast
     // of a background and a foreground luminance.
@@ -1801,12 +1808,6 @@ export const GLSL: Syntax = deepFreeze({
     c = bg > fg ? (pow(bg, 0.56) - pow(fg, 0.57)) * 1.14 : (pow(bg, 0.65) - pow(fg, 0.62)) * 1.14;
   if (abs(c) < 0.1) return 0.0;
   return c > 0.0 ? c - 0.027 : c + 0.027;
-}`,
-    // The candidate of the larger absolute contrast against `bg`, the
-    // first one at a tie (`ContrastingColor`).
-    _gpu_ir_contrasting: `vec3 _gpu_ir_contrasting(vec3 bg, vec3 a, vec3 b) {
-  float y = _gpu_ir_apca_y(bg);
-  return abs(_gpu_ir_apca(_gpu_ir_apca_y(a), y)) >= abs(_gpu_ir_apca(_gpu_ir_apca_y(b), y)) ? a : b;
 }`,
     // The colour conversions of the interpreter (`@arnog/colors`): OKLab to
     // OKLCh (hue in degrees, in [0, 360)) and back; extended sRGB (a

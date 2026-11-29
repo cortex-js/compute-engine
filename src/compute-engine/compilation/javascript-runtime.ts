@@ -11,16 +11,7 @@ import {
 } from '../numerics/numeric.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
-import {
-  parseColor,
-  rgbToOklch,
-  oklabToOklch,
-  oklchToOklab,
-  hsvToRgb,
-  apca,
-  oklabDeltaE,
-} from '@arnog/colors';
-import type { HexColor } from '@arnog/colors';
+import { apca } from '@arnog/colors';
 import {
   gamutMapOklch,
   gamutMapSrgb,
@@ -28,18 +19,23 @@ import {
   colormapColor,
   COLORMAP_NAMES,
   readColorChannels,
-  hslToRgb255,
-  oklabToRgb255,
-  oklchToRgb255,
   rgb255ToHsl,
   rgb255ToHsv,
-  isParseColorSpelling,
-  parseOkColorString,
-  lerpOklchColor,
   normalizeAlpha,
   channelsColorString,
+  channelsToRgb255,
+  channelsToSrgb,
+  inGamut,
+  srgbToGamut,
 } from '../numerics/color-conversion.js';
-import type { ColorChannelSpace } from '../numerics/color-conversion.js';
+import type {
+  ColorChannelSpace,
+  ColorGamut,
+} from '../numerics/color-conversion.js';
+import {
+  oklabToOklchDoubles,
+  srgbToOklchDoubles,
+} from '../numerics/color-kernels.js';
 import {
   binomial,
   gamma,
@@ -324,525 +320,137 @@ function finiteChannels(c0: number, c1: number, c2: number): boolean {
 }
 
 /**
- * Build a color value.
+ * A colour value of `space` (`CompiledColor`) of its four parts, which the
+ * compiled code computes (`ir/lower-colors.ts`): the channels of the
+ * interpreter's value, in the space of its head. An alpha of 1 is none
+ * (`normalizeAlpha`).
  *
  * The five keys are always written in this order, so every color on this
  * target shares one hidden class and a channel read from a mixed stream of
- * colors stays monomorphic. `alpha` is present and `undefined` for a color
- * that carries no alpha; it is never omitted.
+ * colors stays monomorphic. A colour whose channels `readColorChannels`
+ * refuses (a `NaN`, or an infinite channel that is not clamped) is this
+ * object with `NaN` channels, the numeric projection of the interpreter's
+ * `incompatible-type` error.
  */
-function mkColor(
+function color(
   space: CompiledColorSpace,
   c0: number,
   c1: number,
   c2: number,
   alpha: number | undefined
 ): CompiledColor {
-  return { space, c0, c1, c2, alpha };
+  const a = normalizeAlpha(alpha);
+  return readColorChannels(space, c0, c1, c2) === undefined
+    ? { space, c0: NaN, c1: NaN, c2: NaN, alpha: a }
+    : { space, c0, c1, c2, alpha: a };
 }
 
-/** The five color spaces a compiled color value can carry. */
-const COMPILED_COLOR_SPACES: ReadonlySet<string> = new Set([
-  'oklch',
-  'rgb',
-  'hsv',
-  'hsl',
-  'oklab',
-]);
+/** The `NaN` colour of `space`. */
+const nanColor = (space: CompiledColorSpace): CompiledColor => ({
+  space,
+  c0: NaN,
+  c1: NaN,
+  c2: NaN,
+  alpha: undefined,
+});
 
-/**
- * Is `v` a color VALUE (not a color string, and not a list)?
- *
- * The `space` must be one of the five spellings, not merely a string: the
- * readers below switch on it, and an unrecognized spelling — `srgb` from a
- * `vars` input, say — would take the OKLCh arm and answer a plausible but
- * wrong color. An object with some other `space` is not a color at all and
- * `asCompiledColor` refuses it by name.
- */
-function isCompiledColor(v: unknown): v is CompiledColor {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    COMPILED_COLOR_SPACES.has((v as CompiledColor).space)
-  );
-}
-
-/**
- * The color value of an `oklch(…)` or `oklab(…)` string, in its own space
- * and with its own channels (`parseOkColorString`), or `undefined` for any
- * other string. The packing of `parseColor()` is clipped to the sRGB gamut,
- * so these strings do not go through it: the interpreter reads them the
- * same way (`readColorExpr`, `library/colors.ts`). A string of one of these
- * notations that is not a color throws, as `parseColorStringOrThrow` does.
- */
-function okStringColor(input: string): CompiledColor | undefined {
-  const ok = parseOkColorString(input);
-  if (ok === undefined) return undefined;
-  if (ok === null) throw new Error(`Unknown color: ${input}`);
-  return mkColor(ok.space, ok.c0, ok.c1, ok.c2, ok.alpha);
-}
-
-/** The shape a color helper accepts, named in the `TypeError` it throws for
- * anything else. */
-const COLOR_SHAPE =
-  "a color value — an object `{ space, c0, c1, c2, alpha }` with `space` one of 'oklch', " +
-  "'rgb', 'hsv', 'hsl', 'oklab' — or a CSS color string. A bare numeric array is a LIST, " +
-  'not a color.';
-
-/** The compiled value of a color whose channels `readColorChannels` refuses
- * (a `NaN`, or an infinite value in a channel that is not clamped): the `NaN`
- * channels, the numeric projection of the interpreter's `incompatible-type`
- * error, in the space the answering helper names and keeping the alpha slot
- * when one was given. */
-function nonFiniteColor(
-  alpha: number | undefined,
-  space: CompiledColorSpace = 'oklch'
-): CompiledColor {
-  return mkColor(space, NaN, NaN, NaN, normalizeAlpha(alpha));
-}
-
-/**
- * Resolve any accepted color input to a color VALUE.
- *
- * A CSS color string is parsed to the canonical OKLCh form. A color value
- * passes through unchanged, whatever its space — this is the single point
- * where a consumer learns the space of the color it was handed.
- *
- * A NON-FINITE number is the absent-position sentinel of a broadcast, and
- * it answers the non-finite color, which is what the
- * interpreter's per-position `incompatible-type` error projects to on this
- * target.
- *
- * `undefined` is the compiled form of the marker `Missing`: a cell of a
- * color list that holds no value (a selection with no match), in the value
- * of a symbol or a read out of range. It answers the non-finite color too,
- * so the other cells of a broadcast keep their values: `AsOklab(cd)` with
- * `cd` at `[Missing, Rgb(0, 1, 0)]` gives `[NaN color, the Oklab of green]`,
- * where the interpreter gives `[incompatible-type error, the same Oklab]`.
- * The value of a `Missing` cell is unspecified in compiled code
- * (`docs/COMPILATION-MODEL.md`, "Caveats of compiled code"); ROADMAP
- * CE-791.
- *
- * Anything else throws. A bare numeric array reaches here from a `vars` input
- * or from a consumer that still passes the pre-2026-09 array representation,
- * and reading it as a color would answer a plausible but wrong value, so it
- * fails closed at run time with a message that names the shape. An object
- * that carries an unrecognized `space` fails the same way, and the message
- * names the offending spelling: the readers switch on the space, so a color
- * tagged `srgb` would silently take the OKLCh arm.
- */
-function asCompiledColor(input: unknown): CompiledColor {
-  if (typeof input === 'string')
-    return (
-      okStringColor(input) ?? packedToColor(parseColorStringOrThrow(input))
-    );
-  if (isCompiledColor(input)) return input;
-  if (
-    input === undefined ||
-    (typeof input === 'number' && !Number.isFinite(input))
-  )
-    return nonFiniteColor(undefined);
-  if (
-    typeof input === 'object' &&
-    input !== null &&
-    typeof (input as CompiledColor).space === 'string'
-  )
-    throw new TypeError(
-      `Not a color: "${(input as CompiledColor).space}" is not a color ` +
-        `space. Expected ${COLOR_SHAPE}`
-    );
-  throw new TypeError(`Not a color. Expected ${COLOR_SHAPE}`);
-}
-
-/**
- * Normalize any color input to an `RgbColor` (0-255 channels).
- *
- * The conversion is chosen from the value's own space: a color already in
- * sRGB is scaled, never routed through OKLCh, so `AsRgb(AsRgb(c))` answers
- * `AsRgb(c)` channel for channel, without the rounding error of a round
- * trip through OKLCh.
- */
-function toRgb255(input: unknown): {
-  r: number;
-  g: number;
-  b: number;
-  alpha?: number;
-} {
-  if (typeof input === 'string') input = okStringColor(input) ?? input;
-  if (typeof input === 'string') {
-    const c = parseColorStringOrThrow(input);
-    const rgb: { r: number; g: number; b: number; alpha?: number } = {
-      r: (c >>> 24) & 0xff,
-      g: (c >>> 16) & 0xff,
-      b: (c >>> 8) & 0xff,
-    };
-    const alpha = normalizeAlpha((c & 0xff) / 255);
-    if (alpha !== undefined) rgb.alpha = alpha;
-    return rgb;
-  }
-  const c = asCompiledColor(input);
-  const alpha = c.alpha;
-  // The channels are read by the rule the interpreter applies
-  // (`readColorChannels`): HSV/HSL saturation, value and lightness are
-  // clamped into [0, 1], and an infinite channel that is not clamped is
-  // refused. A value built by a constructor has already been read so, but a
-  // color value from a `vars` input has not. Channels the rule refuses make
-  // the non-finite color, and it stays non-finite: the conversions
-  // below compute a hue from `max`/`min` comparisons, and every comparison
-  // with `NaN` is false, so without this test an HSV `NaN` color came back
-  // as a finite red.
-  const channels = readColorChannels(c.space, c.c0, c.c1, c.c2);
-  if (channels === undefined)
-    return alpha !== undefined
-      ? { r: NaN, g: NaN, b: NaN, alpha }
-      : { r: NaN, g: NaN, b: NaN };
-  const [c0, c1, c2] = channels;
-  // The conversions do not round: the channels stay on the 0-255 scale as
-  // real numbers, so `AsRgb(Hsv(30, 1, 1))` has a green channel of 0.5, not
-  // 127/255 (`numerics/color-conversion.ts`). They do no gamut mapping
-  // either: an OKLCh color outside the sRGB gamut converts to extended sRGB
-  // channels, below 0 or above 255.
-  let rgb: { r: number; g: number; b: number };
-  switch (c.space) {
-    case 'rgb':
-      rgb = { r: c0 * 255, g: c1 * 255, b: c2 * 255 };
-      break;
-    case 'hsv':
-      rgb = hsvToRgb(c0, c1, c2);
-      break;
-    case 'hsl':
-      rgb = hslToRgb255(c0, c1, c2);
-      break;
-    case 'oklab':
-      rgb = oklabToRgb255({ L: c0, a: c1, b: c2 });
-      break;
-    case 'oklch':
-      rgb = oklchToRgb255({ L: c0, C: c1, H: c2 });
-      break;
-    default:
-      // Unreachable: `asCompiledColor` admits only the five spellings, each
-      // of which has an arm above. An arm is missing if this ever throws —
-      // never a color read in a space it is not in.
-      throw new TypeError(`Not a color: unhandled color space "${c.space}"`);
-  }
-  return alpha !== undefined
-    ? { r: rgb.r, g: rgb.g, b: rgb.b, alpha }
-    : { r: rgb.r, g: rgb.g, b: rgb.b };
-}
-
-/** Resolve any color input to Oklch components, preserving alpha if present.
- *
- * This is the ONE reader every color-consuming helper goes through: it reads
- * the value's `space` and converts from it, so a color produced by an
- * explicit conversion (`AsRgb`, `AsHsv`, …) is understood as the space it
- * names rather than misread as OKLCh. */
-function toOklch(input: unknown): {
-  L: number;
-  C: number;
-  H: number;
-  alpha?: number;
-} {
-  const c = asCompiledColor(input);
-  const alpha = c.alpha;
-  // The channels are read by `readColorChannels`, the interpreter's rule:
-  // HSV/HSL saturation, value and lightness are clamped into [0, 1], and a
-  // `NaN` or an infinite channel that is not clamped makes the `NaN` color. A color value from a `vars`
-  // input has not been through a constructor, so the rule is applied here.
-  const channels = readColorChannels(c.space, c.c0, c.c1, c.c2);
-  if (channels === undefined) return { L: NaN, C: NaN, H: NaN, alpha };
-  const [c0, c1, c2] = channels;
-  let oklch: { L: number; C: number; H: number };
-  switch (c.space) {
-    case 'oklab':
-      oklch = oklabToOklch({ L: c0, a: c1, b: c2 });
-      break;
-    case 'rgb':
-      oklch = rgbToOklch({ r: c0 * 255, g: c1 * 255, b: c2 * 255 });
-      break;
-    case 'hsv':
-      oklch = rgbToOklch(hsvToRgb(c0, c1, c2));
-      break;
-    case 'hsl':
-      oklch = rgbToOklch(hslToRgb255(c0, c1, c2));
-      break;
-    case 'oklch':
-      oklch = { L: c0, C: c1, H: c2 };
-      break;
-    default:
-      // Unreachable: `asCompiledColor` admits only the five spellings, each
-      // of which has an arm above. An arm is missing if this ever throws —
-      // never a color read in a space it is not in.
-      throw new TypeError(`Not a color: unhandled color space "${c.space}"`);
-  }
-  return { L: oklch.L, C: oklch.C, H: oklch.H, alpha };
-}
-
-/**
- * A `#` color with exactly 3, 4, 6 or 8 hexadecimal digits. `parseColor()`
- * does not check the digits of a `#` form — it reads `#gg0000` as opaque
- * black — so the shape is checked here.
- */
-const HEX_COLOR_FORM = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/;
-
-/** A `#` color with exactly 4 hexadecimal digits (`#rgba`). */
-const FOUR_DIGIT_HEX_FORM = /^#[0-9a-f]{4}$/;
-
-/**
- * Expand a four-digit `#rgba` spelling to the eight-digit `#rrggbbaa` form by
- * doubling each digit. Returns `undefined` for any other spelling.
- *
- * `parseColor()` reads a `#` form of 3, 6 or 8 digits only and answers its
- * zero sentinel for every other length, so `#f00f` — opaque red in CSS — was
- * read as transparent black. The expansion is done before the call so the
- * parser sees a length it handles.
- */
-function expandFourDigitHex(spelling: string): string | undefined {
-  if (!FOUR_DIGIT_HEX_FORM.test(spelling)) return undefined;
-  return `#${[...spelling.slice(1)].map((d) => d + d).join('')}`;
-}
-
-/**
- * A COMPLETE functional color notation: one of the spellings `parseColor()`
- * understands, with a non-empty argument list closed by a parenthesis.
- *
- * Measured against `@arnog/colors`, not assumed: `hsla(`, `lab(`, `lch(`,
- * `hwb(` and `color(` are NOT among them and are refused like any other
- * unknown spelling.
- *
- * The whole form is anchored, not just the opening prefix: an unterminated or
- * empty spelling (`rgb(255,0,0`, `rgba()`) also packs to the parser's zero
- * sentinel, and reading it as transparent black turned a typing mistake into
- * a color. An alpha written inside the parentheses (`rgb(0 0 0 / 0)`) is part
- * of the argument list, so the form still admits it.
- */
-const COLOR_FUNCTION_FORM = /^(rgba?|hsl|oklch|oklab)\s*\(\s*[^()]+\s*\)$/;
-
-/**
- * Parse a CSS-style color string to a packed `0xRRGGBBAA` integer. This is
- * the same predicate the interpreter applies (`parseColorString`,
- * `library/colors.ts`), which the GPU target calls directly, so a string is a
- * color on every route or on none of them.
- *
- * `parseColor()` answers 0 both for a string that is not a color and for
- * transparent black, whose packing is 0. The two are told apart by the
- * SPELLING: a well-formed color notation that lands on 0 is transparent
- * black, so `#00000000` and `rgba(0, 0, 0, 0)` are colors just as the keyword
- * `transparent` is. A COMPUTED color with a zero alpha is a color value, not
- * a string, and never reaches this predicate.
- *
- * A string that names no color throws, which is how the neighbouring helpers
- * already report an unusable name ("Unknown palette", "Unknown color
- * space"). Reading it as transparent black instead made a misspelled color
- * compile to a silent, plausible-looking value where the interpreter answered
- * `incompatible-type`.
- */
-function parseColorStringOrThrow(input: string): number {
-  const spelling = input.trim().toLowerCase();
-  const refuse = (): never => {
-    throw new Error(`Unknown color: ${input}`);
-  };
-  if (spelling.startsWith('#') && !HEX_COLOR_FORM.test(spelling)) refuse();
-  // A string that `parseColor()` does not read is refused before the call,
-  // which would write a warning to the console.
-  if (!isParseColorSpelling(input)) refuse();
-  let c: number;
-  try {
-    c = parseColor((expandFourDigitHex(spelling) ?? input) as HexColor);
-  } catch {
-    // A malformed functional notation throws inside the parser.
-    return refuse();
-  }
-  if (c !== 0) return c;
-  if (spelling === 'transparent' || spelling.startsWith('#')) return 0;
-  if (COLOR_FUNCTION_FORM.test(spelling)) return 0;
-  return refuse();
-}
-
-/** Packed 0xRRGGBBAA integer to a canonical OKLCh color value. */
-function packedToColor(c: number): CompiledColor {
-  const r = (c >>> 24) & 0xff;
-  const g = (c >>> 16) & 0xff;
-  const b = (c >>> 8) & 0xff;
-  const oklch = rgbToOklch({ r, g, b });
-  return mkColor(
-    'oklch',
-    oklch.L,
-    oklch.C,
-    oklch.H,
-    normalizeAlpha((c & 0xff) / 255)
-  );
-}
-
-/** Color runtime helpers shared by both SYS objects. */
-const colorHelpers = {
-  // -----------------------------------------------------------------------
-  // Color constructors. Each accepts components in its colorspace's natural
-  // units and returns a color value in the canonical OKLCh space.
-  //
-  // The channels are read by `readColorChannels`, the rule the
-  // interpreter's `readColorExpr` (`library/colors.ts`) also applies, so the
-  // two routes admit and refuse the same colors:
-  //
-  // - `Rgb` channels are EXTENDED sRGB. A finite channel outside [0, 1] is a
-  //   color outside the sRGB gamut and is kept: no clamp, and no gamut
-  //   mapping in any conversion. The sRGB transfer function is
-  //   sign-extended, so a negative channel converts to OKLCh and back.
-  // - HSV saturation and value and HSL saturation and lightness are clamped
-  //   into [0, 1], an infinite one included (+Infinity reads as 1 and
-  //   -Infinity as 0): HSV and HSL describe only the sRGB gamut. So
-  //   `Hsv(90, 1, +oo)` is the color of `Hsv(90, 1, 1)`.
-  // - A `NaN` channel, or an infinite channel that is not clamped (an sRGB
-  //   channel, a hue, an OKLab/OKLCh channel), yields the `NaN` color, the
-  //   projection on a numeric target of the interpreter's
-  //   `incompatible-type` error.
-  //
-  // Alpha is separate: a non-finite alpha reads as opaque on both routes
-  // (`normalizeAlpha`).
-  // -----------------------------------------------------------------------
-  rgb(r: number, g: number, b: number, alpha?: number): CompiledColor {
-    const ch = readColorChannels('rgb', r, g, b);
-    if (ch === undefined) return nonFiniteColor(alpha);
-    // Inputs are 0-1 sRGB; `rgbToOklch` expects 0-255 channels.
-    const c = rgbToOklch({ r: ch[0] * 255, g: ch[1] * 255, b: ch[2] * 255 });
-    return mkColor('oklch', c.L, c.C, c.H, normalizeAlpha(alpha));
-  },
-  hsv(h: number, s: number, v: number, alpha?: number): CompiledColor {
-    const ch = readColorChannels('hsv', h, s, v);
-    if (ch === undefined) return nonFiniteColor(alpha);
-    const rgb = hsvToRgb(ch[0], ch[1], ch[2]);
-    const c = rgbToOklch(rgb);
-    return mkColor('oklch', c.L, c.C, c.H, normalizeAlpha(alpha));
-  },
-  hsl(h: number, s: number, l: number, alpha?: number): CompiledColor {
-    const ch = readColorChannels('hsl', h, s, l);
-    if (ch === undefined) return nonFiniteColor(alpha);
-    const c = rgbToOklch(hslToRgb255(ch[0], ch[1], ch[2]));
-    return mkColor('oklch', c.L, c.C, c.H, normalizeAlpha(alpha));
-  },
-  oklab(L: number, a: number, b: number, alpha?: number): CompiledColor {
-    const ch = readColorChannels('oklab', L, a, b);
-    if (ch === undefined) return nonFiniteColor(alpha);
-    const c = oklabToOklch({ L: ch[0], a: ch[1], b: ch[2] });
-    return mkColor('oklch', c.L, c.C, c.H, normalizeAlpha(alpha));
-  },
-  oklch(L: number, C: number, H: number, alpha?: number): CompiledColor {
-    const ch = readColorChannels('oklch', L, C, H);
-    if (ch === undefined) return nonFiniteColor(alpha);
-    return mkColor('oklch', ch[0], ch[1], ch[2], normalizeAlpha(alpha));
-  },
-
-  // -----------------------------------------------------------------------
-  // As* converters. Inputs are anything `toOklch` accepts (a color value in
-  // any space, or a color string). Each output is a color value TAGGED with
-  // the space it names, so a conversion result reaching a second color
-  // operator is understood rather than misread as OKLCh. sRGB-based outputs
-  // (asRgb/asHsv/asHsl) use 0-1 channels for consistency with the GPU
-  // target's shader convention.
-  // -----------------------------------------------------------------------
-  asRgb(input: unknown): CompiledColor {
-    const rgb = toRgb255(input);
-    return mkColor('rgb', rgb.r / 255, rgb.g / 255, rgb.b / 255, rgb.alpha);
-  },
-  // `rgb255ToHsv` and `rgb255ToHsl` compute the hue from `max`/`min`
-  // comparisons, and every comparison with `NaN` is false, so a non-finite
-  // color came out of `asHsv` with a hue of zero, which is red. The four
-  // other conversions answer the `NaN` triple for the same input, and that
-  // triple is what the interpreter's `incompatible-type` rejection projects
-  // to on this target, so the guard is explicit here rather than left to the
-  // comparisons.
-  asHsv(input: unknown): CompiledColor {
-    const rgb = toRgb255(input);
-    if (!finiteChannels(rgb.r, rgb.g, rgb.b))
-      return nonFiniteColor(rgb.alpha, 'hsv');
-    const hsv = rgb255ToHsv(rgb.r, rgb.g, rgb.b);
-    return mkColor('hsv', hsv.h, hsv.s, hsv.v, rgb.alpha);
-  },
-  asHsl(input: unknown): CompiledColor {
-    const rgb = toRgb255(input);
-    if (!finiteChannels(rgb.r, rgb.g, rgb.b))
-      return nonFiniteColor(rgb.alpha, 'hsl');
-    const hsl = rgb255ToHsl(rgb.r, rgb.g, rgb.b);
-    return mkColor('hsl', hsl.h, hsl.s, hsl.l, rgb.alpha);
-  },
-  asOklab(input: unknown): CompiledColor {
-    const c = toOklch(input);
-    if (!finiteChannels(c.L, c.C, c.H)) return nonFiniteColor(c.alpha, 'oklab');
-    const lab = oklchToOklab({ L: c.L, C: c.C, H: c.H });
-    return mkColor('oklab', lab.L, lab.a, lab.b, c.alpha);
-  },
-  // `AsOklch` of a color VALUE is the identity, and the compile-time
-  // pass-through covers it. This helper is for the element of a color
-  // BROADCAST, where the element may be a color STRING
-  // that the pass-through would hand back unconverted.
-  asOklch(input: unknown): CompiledColor {
-    const c = toOklch(input);
-    return mkColor('oklch', c.L, c.C, c.H, c.alpha);
-  },
-  // `ColorMix(a, b, t)`: the interpreter's mix in OKLCh (`lerpOklchColor`),
-  // with the ratio clamped into [0, 1]; the result is in OKLCh. A ratio that
-  // is not finite (an `expected-value` error of the interpreter) gives the
-  // `NaN` colour.
-  colorMix(a: unknown, b: unknown, t: number): CompiledColor {
-    const c = lerpOklchColor(
-      toOklch(a),
-      toOklch(b),
-      Number.isFinite(t) ? Math.max(0, Math.min(1, t)) : NaN
-    );
-    return mkColor('oklch', c.L, c.C, c.H, c.alpha);
-  },
-  // `ColorContrast(bg, fg)`: the APCA contrast of `@arnog/colors`, of the
-  // two colours in extended sRGB, as the interpreter.
-  colorContrast(bg: unknown, fg: unknown): number {
-    return apca(toRgb255(bg), toRgb255(fg));
-  },
-  // `ColorDelta(a, b)`: ΔE_OK, the distance of the two colours in OKLab.
-  colorDelta(a: unknown, b: unknown): number {
-    return oklabDeltaE(oklchToOklab(toOklch(a)), oklchToOklab(toOklch(b)));
-  },
-  // `ContrastingColor(bg, fg1, fg2)`: the candidate of the larger absolute
-  // APCA contrast against `bg`, the candidate first in `apca` (it is not
-  // symmetric), `fg1` at a tie, as the interpreter. The candidate is
-  // answered as it is, the same colour as the interpreter's (which keeps the
-  // head it was written with). A colour of non-finite channels (an error of
-  // the interpreter) gives the `NaN` colour.
-  contrastingColor(bg: unknown, fg1: unknown, fg2: unknown): CompiledColor {
-    const [b, c1, c2] = [bg, fg1, fg2].map(toRgb255);
-    if (![b, c1, c2].every((c) => finiteChannels(c.r, c.g, c.b)))
-      return nonFiniteColor(undefined);
-    return Math.abs(apca(c1, b)) >= Math.abs(apca(c2, b))
-      ? asCompiledColor(fg1)
-      : asCompiledColor(fg2);
-  },
-  // `ContrastingColor(bg)`: white or black, as the `Rgb` colour the
-  // interpreter answers.
-  contrastingColorBW(bg: unknown): CompiledColor {
-    const b = toRgb255(bg);
-    if (!finiteChannels(b.r, b.g, b.b)) return nonFiniteColor(undefined, 'rgb');
-    const white = { r: 255, g: 255, b: 255 };
-    const black = { r: 0, g: 0, b: 0 };
-    const k = Math.abs(apca(white, b)) >= Math.abs(apca(black, b)) ? 1 : 0;
-    return mkColor('rgb', k, k, k, undefined);
-  },
-  // `GamutMap(c)` and `GamutMap(c, "display-p3")`: the CSS Color 4 gamut
-  // mapping, as the interpreter (`gamutMapColor`): a colour held in OKLCh or
-  // OKLab is mapped from its OKLCh channels, any other from its extended
-  // sRGB channels. The result is in sRGB (extended sRGB for Display-P3).
-  gamutMap(input: unknown, p3: boolean): CompiledColor {
-    const gamut = p3 ? 'display-p3' : 'srgb';
-    const c = asCompiledColor(input);
-    let mapped: [number, number, number];
-    let alpha: number | undefined;
-    if (c.space === 'oklch' || c.space === 'oklab') {
-      const lch = toOklch(c);
-      mapped = gamutMapOklch(lch.L, lch.C, lch.H, gamut);
-      alpha = lch.alpha;
-    } else {
-      const rgb = toRgb255(c);
-      mapped = gamutMapSrgb(rgb.r / 255, rgb.g / 255, rgb.b / 255, gamut);
-      alpha = rgb.alpha;
+/** The kernels of the runtime of the compiled colours (`ir/lower-colors.ts`),
+ *  each the interpreter's computation (`library/colors.ts`) of the channels
+ *  of a colour of the space `from`, read by `readColorChannels`. The
+ *  lowering calls them too, on constant operands (`runtime()` of
+ *  `ir/lower-colors.ts`). */
+export const colorHelpers = {
+  color,
+  // `AsHsv` and `AsHsl` (`to` of `hsv`, `hsl`): of a colour of that space,
+  // its channels read (the hue reduced, the others clamped); of another, the
+  // HSV or the HSL of its 8-bit sRGB (`rgb255ToHsv`, which maps it into the
+  // gamut). With `via`, that conversion also of a colour of the space (the
+  // round trip of `ColorToColorspace`). `to` of `rgb`: the extended sRGB of
+  // an HSV or an HSL colour (`channelsToSrgb`).
+  colorTo(
+    to: 'rgb' | 'hsv' | 'hsl' | 'oklch',
+    from: ColorChannelSpace,
+    c0: number,
+    c1: number,
+    c2: number,
+    via = false
+  ): CompiledColor {
+    const ch = readColorChannels(from, c0, c1, c2);
+    if (ch === undefined) return nanColor(to);
+    // The OKLCh of a colour of another space (`colorExprToOklch()`): the
+    // kernels on doubles.
+    if (to === 'oklch') {
+      const [L, C, H] =
+        from === 'oklab'
+          ? oklabToOklchDoubles(ch[0], ch[1], ch[2])
+          : srgbToOklchDoubles(...channelsToSrgb(from, ch));
+      return color('oklch', L, C, H, undefined);
     }
+    if (to === 'rgb') {
+      const [r, g, b] = channelsToSrgb(from, ch);
+      return color('rgb', r, g, b, undefined);
+    }
+    if (to === from && !via) return color(to, ch[0], ch[1], ch[2], undefined);
+    const { r, g, b } = channelsToRgb255(from, ch);
+    // A comparison with `NaN` is false: the hue of a colour of non-finite
+    // sRGB channels would be 0, red.
+    if (!finiteChannels(r, g, b)) return nanColor(to);
+    if (to === 'hsv') {
+      const x = rgb255ToHsv(r, g, b);
+      return color('hsv', x.h, x.s, x.v, undefined);
+    }
+    const x = rgb255ToHsl(r, g, b);
+    return color('hsl', x.h, x.s, x.l, undefined);
+  },
+  // `GamutMap(c, gamut)`, as the interpreter: an `Rgb` colour inside the
+  // gamut as it is; an OKLCh or an OKLab colour mapped from its OKLCh
+  // channels (`gamutMapOklch`); any other, and a tuple of three numbers
+  // (`from` of `tuple`), from its extended sRGB channels (`gamutMapSrgb`).
+  // The result is in sRGB (extended sRGB for Display-P3).
+  colorGamutMap(
+    gamut: ColorGamut,
+    from: ColorChannelSpace | 'tuple',
+    c0: number,
+    c1: number,
+    c2: number
+  ): CompiledColor {
+    const space = from === 'tuple' ? 'rgb' : from;
+    const ch = readColorChannels(space, c0, c1, c2);
+    if (ch === undefined) return nanColor('rgb');
+    const rgb = channelsToRgb255(space, ch);
+    const s: [number, number, number] = [rgb.r / 255, rgb.g / 255, rgb.b / 255];
+    if (
+      from === 'rgb' &&
+      (gamut === 'srgb'
+        ? s.every((x) => x >= 0 && x <= 1)
+        : inGamut(srgbToGamut(s, gamut)))
+    )
+      return color('rgb', c0, c1, c2, undefined);
+    const mapped =
+      space === 'oklch'
+        ? gamutMapOklch(ch[0], ch[1], ch[2], gamut)
+        : space === 'oklab'
+          ? gamutMapOklch(...oklabToOklchDoubles(ch[0], ch[1], ch[2]), gamut)
+          : gamutMapSrgb(s[0], s[1], s[2], gamut);
     const [r, g, b] = gamutToSrgb(mapped, gamut);
-    return mkColor('rgb', r, g, b, alpha);
+    return color('rgb', r, g, b, undefined);
+  },
+  // `ColorContrast`: the APCA contrast of `@arnog/colors` of the 8-bit sRGB
+  // of a colour of `a` on one of `b` (it is not symmetric).
+  colorContrast(
+    a: ColorChannelSpace,
+    b: ColorChannelSpace,
+    a0: number,
+    a1: number,
+    a2: number,
+    b0: number,
+    b1: number,
+    b2: number
+  ): number {
+    const x = readColorChannels(a, a0, a1, a2);
+    const y = readColorChannels(b, b0, b1, b2);
+    if (x === undefined || y === undefined) return NaN;
+    return apca(channelsToRgb255(a, x), channelsToRgb255(b, y));
   },
   // `Colormap(name, t)` of a position `t` that is not an integer of 2 or
   // more (the lowering proves it): the interpreter's colour
@@ -853,38 +461,8 @@ const colorHelpers = {
     const c = Number.isFinite(t)
       ? colormapColor(COLORMAP_NAMES[palette], t)
       : undefined;
-    if (c === undefined) return nonFiniteColor(undefined);
-    return mkColor('oklch', c.L, c.C, c.H, c.alpha);
-  },
-  // `AsHsv(Hsv(h, s, v))` and `AsHsl(Hsl(h, s, l))`: the constructor's own
-  // channels as the interpreter reads them (`readColorChannels`: the hue
-  // reduced into [0, 360), the others clamped into [0, 1]), with no round
-  // trip through OKLCh, which loses the hue and the saturation at black and
-  // at grey.
-  hsvChannels(h: number, s: number, v: number): CompiledColor {
-    const ch = readColorChannels('hsv', h, s, v);
-    if (ch === undefined) return nonFiniteColor(undefined, 'hsv');
-    return mkColor('hsv', ch[0], ch[1], ch[2], undefined);
-  },
-  hslChannels(h: number, s: number, l: number): CompiledColor {
-    const ch = readColorChannels('hsl', h, s, l);
-    if (ch === undefined) return nonFiniteColor(undefined, 'hsl');
-    return mkColor('hsl', ch[0], ch[1], ch[2], undefined);
-  },
-  // The channel `k` (0, 1 or 2) of a colour in the space `space`: an
-  // element of `ColorToColorspace(c, space)`, as the interpreter.
-  colorChannel(input: unknown, space: string, k: number): number {
-    const c =
-      space === 'rgb'
-        ? colorHelpers.asRgb(input)
-        : space === 'hsl'
-          ? colorHelpers.asHsl(input)
-          : space === 'hsv'
-            ? colorHelpers.asHsv(input)
-            : space === 'oklab'
-              ? colorHelpers.asOklab(input)
-              : colorHelpers.asOklch(input);
-    return k === 0 ? c.c0 : k === 1 ? c.c1 : c.c2;
+    if (c === undefined) return nanColor('oklch');
+    return color('oklch', c.L, c.C, c.H, c.alpha);
   },
   // `ColorToString` of the constructor of `space` of the channels `c0, c1,
   // c2` (CE-1548): the interpreter's string (`channelsColorString()`). The

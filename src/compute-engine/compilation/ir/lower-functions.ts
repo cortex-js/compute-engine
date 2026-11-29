@@ -1731,6 +1731,9 @@ export function functionLowering(
             literal,
             `a body of ${e.operator} that is not ${typeToString(fn.result)}`
           );
+        // A colour result: of the space of the body (`IRType.space`).
+        if (fn.result?.lane === 'color' && type(v).lane === 'color')
+          fn.result = type(v);
         // A row at an index known at run time (`cx.rowLengths`): out of
         // range, a list of no element where the interpreter gives
         // `Missing`, which a call would not tell apart.
@@ -2374,6 +2377,10 @@ export function functionLowering(
           shape: readonly (Length | 'run-time')[];
         }
       | undefined = fn.result;
+    // A colour result has the space of the body (`define()`), which a call
+    // in the body does not know yet.
+    if (result?.lane === 'color' && fn.result?.space === undefined)
+      decline(e, `a recursive call of ${e.operator}, a function with a colour result`);
     if (result === undefined && fn.list) {
       if (fn.declared === undefined)
         decline(

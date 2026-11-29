@@ -109,7 +109,7 @@ export type Profile = {
   /** Element-wise operations on lists; without, `scalarize` runs first. */
   readonly elementwise: boolean;
   /** The lanes of which no list is held: on GLSL, a list of colours or of
-   *  complex numbers (a `vec3` or a `vec2` has no array of its own here);
+   *  complex numbers (a `vec4` or a `vec2` has no array of its own here);
    *  on JavaScript, a list of lists of rows. A list of strings is admitted
    *  by the rule of `stringListRefusal()`. */
   readonly scalarLanes: readonly Lane[];
@@ -122,10 +122,8 @@ export type Profile = {
    *  nominal tuple type of two to four numbers. */
   readonly vectorRecords?: boolean;
   /** The operations whose value is admitted only as the result of the
-   *  entry, each with the cause of a refusal elsewhere: on GLSL a colour is
-   *  an OKLCh `vec3` with no tag of its space, so a conversion to another
-   *  space is the program's result only; on JavaScript a list of rows of
-   *  different lengths (the lane `rows`) that `Chunk` or `Partition` makes
+   *  entry, each with the cause of a refusal elsewhere: on JavaScript a
+   *  list of rows of different lengths (the lane `rows`) that `Chunk` or `Partition` makes
    *  is read by no operation (an input of the lane is read by `rows.at`). */
   readonly resultOnly?: Readonly<Record<string, string>>;
   /** The spellings of the IR operations and of the region rows. */
@@ -181,14 +179,6 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
     scalarLanes: ['color', 'complex', 'array', 'record'],
     vectorArrays: true,
     vectorRecords: true,
-    resultOnly: Object.fromEntries(
-      ['asoklab', 'asrgb', 'ashsv', 'ashsl', 'ashsv.own', 'ashsl.own'].map(
-        (op) => [
-          op,
-          `${rowOfOp(OPERATORS, op)!.row.head} other than as the result of the program (a colour is an OKLCh value with no tag of its space)`,
-        ]
-      )
-    ),
     syntax: GLSL,
   },
 });

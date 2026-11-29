@@ -53,6 +53,18 @@
   falls back to the interpreter; an `oklch()` or `oklab()` string still
   compiles.
 
+- **A compiled color has the color space of the interpreter's value.**
+  Compiled JavaScript gave every color as an object in OKLCh; it now gives
+  it in the space of the expression. The result of `Rgb(x, y, 0.2)` was
+  `{space: 'oklch', c0: 0.7066, c1: 0.1265, c2: 84.3}`; it is now
+  `{space: 'rgb', c0: x, c1: y, c2: 0.2}`, the object that the interpreter
+  fallback gave. On GLSL a color is a `vec4` (three channels of its space and
+  the alpha) where it was an OKLCh `vec3`, and the compile result names the
+  space of a color result in the new field `resultColorSpace`. An `If` or a
+  `Which` whose arms are colors of two spaces gives an OKLCh color, as
+  before. A host that read `c0`, `c1`, `c2` as OKLCh reads `space` first, or
+  wraps the expression in `AsOklch`.
+
 - **The last digits of some color conversions change.** The conversions
   among sRGB, OKLab and OKLCh now compute on the scale of 0 to 1, where an
   sRGB channel went through the scale of 0 to 255 and back. About 2% of the
@@ -64,6 +76,19 @@
   Exact values and `NaN` results do not change.
 
 ### Improvements
+
+- **Compiled color code allocates nothing inside a function and is
+  faster.** The conversions among sRGB, OKLab and OKLCh, `ColorMix` and
+  `ColorDelta` compile to arithmetic on the channels, with no object for a
+  color that is made and read in one function, and a conversion of a
+  constant is computed when the code is compiled. On JavaScript,
+  `ColorDelta(Rgb(x, y, 0.2), AsOklch(Oklab(x, 0.1, y)))` went from about
+  830 ns to about 120 ns for each call, and one OKLCh channel of an `Rgb`
+  color from about 350 ns to about 70 ns. `AsOklab`, `AsRgb`, `AsHsv` and
+  `AsHsl` now compile anywhere in a GLSL program (they compiled only as its
+  result), and `ColorToString` compiles for every color whose space is
+  known when the code is compiled.
+
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**
   (#668, contributed by [enumeratio](https://github.com/enumeratio)), as in

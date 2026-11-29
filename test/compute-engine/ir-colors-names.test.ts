@@ -20,7 +20,10 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { compileSlice } from '../../src/compute-engine/compilation/ir/index';
 import { GlslDriver } from '../../scripts/glsl-check/glsl-driver';
 import type { Expression } from '../../src/compute-engine/global-types';
-import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
+import {
+  isFunction,
+  isSymbol,
+} from '../../src/compute-engine/boxed-expression/type-guards';
 
 type Json = unknown;
 type Color = {
@@ -165,12 +168,17 @@ const near = (a: number, b: number, tolerance: number) =>
 
 /** The space of the colour that `expr` gives: the space that a conversion
  *  at its result position (the root, or the last operand of a root `Block`)
- *  names, otherwise OKLCh (the lane's space of a constructor). */
+ *  names, or the space of a constructor there or of the value of a colour
+ *  name there (CE-1952), otherwise OKLCh (the space of a colour that can be
+ *  of several spaces at run time). */
 function spaceOf(expr: Expression): string {
-  const result =
+  let result =
     isFunction(expr) && expr.operator === 'Block' ? expr.ops.at(-1)! : expr;
+  if (isSymbol(result) && result.value) result = result.value;
   const head = isFunction(result) ? result.operator : '';
-  const space = Object.keys(AS).find((s) => AS[s] === head);
+  const space = Object.keys(AS).find(
+    (s) => AS[s] === head || AS[s] === `As${head}`
+  );
   return space ?? 'oklch';
 }
 
@@ -209,7 +217,7 @@ const CLAMPED = [
 const PROGRAMS: [label: string, json: Json, points: object[]][] = [
   ['a declared Hsv name at the root', ['AsOklab', 'Cv'], [{}]],
   ['an assigned Rgb name at the root', ['AsOklab', 'Cr'], [{}]],
-  ['an assigned Oklab name at the root, in OKLCh', 'Cl', [{}]],
+  ['an assigned Oklab name at the root, in OKLab', 'Cl', [{}]],
   ['a name as the result in sRGB', ['AsRgb', 'Cv'], [{}]],
   ['names in the arms of an If', ['AsOklab', ['If', ['Less', 'x', 0.5], 'Cv', 'Cr']], [{ x: 0.25 }, { x: 0.75 }]],
   ['names in a Which', ['AsOklab', ['Which', ['Less', 'x', 0], 'Cl', ['Less', 'x', 1], 'Cv', 'True', ['Rgb', 'x', 0, 0]]], [{ x: -1 }, { x: 0.5 }, { x: 1.5 }]],
@@ -221,18 +229,14 @@ const PROGRAMS: [label: string, json: Json, points: object[]][] = [
   ["Tycho's c, of a list of a stated length", ['AsOklab', ['c3', ['List', 1, 2, 3], 'x', 'y', 'z']], [{ x: 0.7, y: 0.3, z: 0.4 }, { x: -1, y: 0.3, z: 0.4 }]],
   ["Tycho's c, whose list parameter takes the length of its argument on GLSL", ['AsOklab', ['c', ['List', 1, 2, 3], 'x', 'y', 'z']], [{ x: 0.7, y: 0.3, z: 0.4 }, { x: -1, y: 0.3, z: 0.4 }]],
   ['Hsv of a product (Tycho)', ['AsOklab', ['Hsv', ['Multiply', 'x', 'y'], 1, 1]], [{ x: 3, y: 50 }, { x: -2, y: 17 }, { x: 10, y: 41 }]],
-  ['Hsv of three inputs, in OKLCh', ['Hsv', 'x', 'y', 'z'], [{ x: 200, y: 0.3, z: 0.9 }]],
+  ['Hsv of three inputs, in HSV', ['Hsv', 'x', 'y', 'z'], [{ x: 200, y: 0.3, z: 0.9 }]],
   ['Hsl of three inputs, in sRGB', ['AsRgb', ['Hsl', 'x', 'y', 'z']], [{ x: 200, y: 0.3, z: 0.4 }, { x: -30, y: 1, z: 0.7 }]],
-];
-
-// Programs that compile on JavaScript only, with the cause on GLSL.
-// prettier-ignore
-const JS_ONLY: [label: string, json: Json, points: object[], glsl: RegExp][] = [
-  ['a conversion in a function body', ['AsOklab', ['fz', 'x']], [{ x: 0.4 }], /AsOklab other than as the result/],
+  // A conversion compiles anywhere on GLSL (CE-1952).
+  ['a conversion in a function body', ['AsOklab', ['fz', 'x']], [{ x: 0.4 }]],
 ];
 
 describe('IR profile, batch G9: colours on JavaScript', () => {
-  test.each([...PROGRAMS, ...JS_ONLY].map(([l, j, p]) => [l, j, p] as const))(
+  test.each(PROGRAMS.map(([l, j, p]) => [l, j, p] as const))(
     '%s: the interpreter',
     (_, json, points) => {
       const r = js(json);
@@ -325,19 +329,23 @@ describe('IR profile, batch G9: colours on GLSL, the text', () => {
     const r = glsl(json);
     expect(r).toMatchObject({ success: true, profile: 'ir', unsupported: [] });
     const defined = [
-      ...(r.preamble ?? '').matchAll(/^(?:float|bool|vec3) (\w+)\(/gm),
+      ...(r.preamble ?? '').matchAll(/^(?:float|bool|vec3|vec4) (\w+)\(/gm),
     ].map((m) => m[1]);
     for (const name of defined) expect(name).toMatch(/^(_gpu_ir_|_fn_ir_)/);
   });
 
-  test("a colour function's result is a vec3, and Hsv a helper", () => {
+  test("a colour function's result is a vec4, and Hsv a helper", () => {
     expect(glsl(['AsOklab', ['shade', 'x']]).preamble).toMatch(
-      /^vec3 _fn_ir_u\d+_shade\(float v\d+\) \{$/m
+      /^vec4 _fn_ir_u\d+_shade\(float v\d+\) \{$/m
     );
+    // The HSV colour goes to sRGB through the helper; the conversion from
+    // sRGB to OKLab is inline.
     const r = glsl(['AsOklab', ['Hsv', ['Multiply', 'x', 'y'], 1, 1]]);
-    expect(r.code).toBe(
-      '_gpu_ir_lab(_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_hsv(vec3((x * y), 1.0, 1.0)))))'
+    expect(r.code).toMatch(
+      /^vec4 v\d+ = vec4\(_gpu_ir_hsv\(vec3\(\(x \* y\), 1\.0, 1\.0\)\), 1\.0\);\n/
     );
+    expect(r.code).not.toMatch(/_gpu_ir_(lab|lch|srgb_lab)\(/);
+    expect(r.resultColorSpace).toBe('oklab');
   });
 
   test("Tycho's c of an input list of a stated length takes that length", () => {
@@ -348,20 +356,11 @@ describe('IR profile, batch G9: colours on GLSL, the text', () => {
       });
       expect(r.preamble).toMatch(
         storage
-          ? /^vec3 _fn_ir_u\d+_c\(sampler2D v\d+, float/m
-          : /^vec3 _fn_ir_u\d+_c\(float v\d+\[5\], float/m
+          ? /^vec4 _fn_ir_u\d+_c\(sampler2D v\d+, float/m
+          : /^vec4 _fn_ir_u\d+_c\(float v\d+\[5\], float/m
       );
     }
   });
-
-  test.each(JS_ONLY.map(([l, j, , cause]) => [l, j, cause] as const))(
-    '%s declines',
-    (_, json, cause) => {
-      const d = failure(() => glsl(json));
-      expect(d?.code).toBe('outside-profile');
-      expect(d?.message).toMatch(cause);
-    }
-  );
 });
 
 function chromiumAvailable(): boolean {
@@ -385,7 +384,7 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
     ...inputs.map((n) => `uniform ${type(n)} u_${n};`),
     'out vec4 fragColor;',
     r.preamble ?? '',
-    `vec3 userFn(${inputs.map((n) => `${type(n)} ${n}`).join(', ')}) {`,
+    `vec4 userFn(${inputs.map((n) => `${type(n)} ${n}`).join(', ')}) {`,
     body,
     '}',
     'void main() {',
@@ -454,7 +453,10 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
         // float32 (ir-colors.test.ts); a hue is in degrees.
         const tolerance = /sRGB/.test(name) ? 1e-3 : 1e-4;
         const scale =
-          /in OKLCh/.test(name) && name.endsWith('channel 2') ? 360 : 1;
+          (/in OKLCh/.test(name) && name.endsWith('channel 2')) ||
+          (/in HSV/.test(name) && name.endsWith('channel 0'))
+            ? 360
+            : 1;
         if (
           !(
             Math.abs(v.value - expected) <=
@@ -475,7 +477,7 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
 
 // prettier-ignore
 const DECLINES: [label: string, json: Json, cause: RegExp][] = [
-  ['a colour name with an alpha', ['AsOklab', 'Ca'], /Hsv with 4 operands/],
+  ['a colour name with an alpha', ['AsOklab', 'Ca'], /Hsv with an alpha \(a colour compiles with no alpha\)/],
   ['a colour parameter', ['AsOklab', ['fk', ['Rgb', 'x', 0, 0]]], /the parameter q of fk is not a scalar \(color\)/],
 ];
 
@@ -494,11 +496,21 @@ describe('IR profile, batch G9: the declines', () => {
       type: 'color | list<color>',
       value: e.box(['Colormap', { str: 'viridis' }, 0.3]),
     });
+    // A `Colormap` of constants is folded (CE-1952): GLSL writes its colour.
+    expect(
+      compile(e.box(['AsOklab', 'Cm']), { ...IR, to: 'glsl' }).code
+    ).toMatch(/^vec4\([^_]*\)$/);
+    // Of a position that the shader reads, the operation has no GLSL form.
+    e.declare('t', 'real<0..1>');
+    e.declare('Cn', {
+      type: 'color | list<color>',
+      value: e.box(['Colormap', { str: 'viridis' }, 't']),
+    });
     const d = failure(() =>
-      compile(e.box(['AsOklab', 'Cm']), { ...IR, to: 'glsl' })
+      compile(e.box(['AsOklab', 'Cn']), { ...IR, to: 'glsl' })
     );
     expect(d?.code).toBe('outside-profile');
-    expect(d?.message).toMatch(/Colormap \(the operation colormap\) on glsl/);
+    expect(d?.message).toMatch(/colormap \(the operation colormap\) on glsl/);
     // JavaScript compiles `Colormap` (CE-1535): the interpreter's colour.
     const v = compile(e.box(['AsOklab', 'Cm']), IR).run!() as unknown as {
       c0: number;

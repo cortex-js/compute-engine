@@ -24,14 +24,17 @@
  *
  * A cube is written as two products, not as a power: a pass of the compiler
  * rewrites a power of a literal exponent as products, and both routes must
- * compute the same doubles. Every branch is a `select` with lazy arms, so an
- * instance that emits code never evaluates the arm that is not taken (a GLSL
- * `atan(0, 0)` is undefined).
+ * compute the same doubles. Every branch is a `select`. The instance of
+ * doubles evaluates only the arm it takes; an instance that emits code may
+ * compute both arms and select one value, so each arm must be safe to
+ * compute, and that instance guards what its target leaves undefined (the
+ * GLSL spelling of `atan2` does not call `atan(0, 0)`).
  */
 
 /**
  * The operations that the kernels use. `T` is a real value and `C` the
- * result of a comparison. `select` evaluates only the arm it takes.
+ * result of a comparison. `select` gives the value of the arm that `c`
+ * chooses; an instance may compute the other arm too.
  */
 export interface Arithmetic<T, C> {
   constant(x: number): T;

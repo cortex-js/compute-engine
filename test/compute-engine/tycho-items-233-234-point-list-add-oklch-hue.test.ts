@@ -203,10 +203,16 @@ describe('Tycho item 233 — OKLCh hue is folded into [0, 360)', () => {
 
   test('the compiled `Hsv` emission agrees with the interpreter', () => {
     const ce = new ComputeEngine();
-    const r = compile(ce.box(['Hsv', 180, 1, 1]), { to: 'javascript' });
+    // A compiled color is the object `{ space, c0, c1, c2, alpha }`, in the
+    // space of the interpreter's value, with its channels (CE-1952): the
+    // constructor is HSV, and its conversion to OKLCh folds the hue.
+    const hsv = compile(ce.box(['Hsv', 180, 1, 1]), { to: 'javascript' });
+    expect(hsv.success).toBe(true);
+    expect(hsv.run({})).toMatchObject({ space: 'hsv', c0: 180, c1: 1, c2: 1 });
+    const r = compile(ce.box(['AsOklch', ['Hsv', 180, 1, 1]]), {
+      to: 'javascript',
+    });
     expect(r.success).toBe(true);
-    // A compiled color is the object `{ space, c0, c1, c2, alpha }`, with the
-    // OKLCh channels in `c0, c1, c2`.
     const {
       space,
       c0: L,

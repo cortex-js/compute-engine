@@ -480,9 +480,8 @@ describe('CE-1652 acceptance: declines', () => {
   // Plan section 7 expected `draw(circle(…), label(…))` and
   // `fill(rgb(…))` through `draw` to compile. A label compiles since
   // CE-1921 (its geometry `[x, y, text]`, a list of two types, at the
-  // parameter `geom: list` of `figureOf`); the compiled colour is in OKLCh
-  // where the interpreter keeps `Rgb(…)`, so a colour is not given to the
-  // host (step 5).
+  // parameter `geom: list` of `figureOf`); the code passes no colour to a
+  // function of the host (step 5).
   test('a label: its geometry is a list of two types (CE-1921)', () => {
     expectHostAgrees(
       '(t: real) => draw(circle((0, 0), 1), label((0, 1), "a"))'
@@ -493,7 +492,7 @@ describe('CE-1652 acceptance: declines', () => {
   test('a colour given to the host', () => {
     expectDeclines(
       '(t: real) => draw(circle((0, 0), t).fill(rgb(t, 0, 0)))',
-      /a colour \(the compiled colour is in OKLCh/
+      /a colour \(the code passes no colour to a function of the host\)/
     );
   });
 

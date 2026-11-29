@@ -140,16 +140,33 @@ describe('IR profile, batch G25: a Range of constants as a list value', () => {
 
   test('the colour programs of the corpus', () => {
     // `art/njncrg9fkv` #1: the list of the Range is a constant, of 10
-    // elements: each colour is computed once.
-    const r = js([
+    // elements: each colour, the interpreter's HSV colour (CE-1952), is
+    // computed once.
+    const json = [
       'Hsv',
       210,
       ['Multiply', ['Rational', 1, 40], ['Range', 1, 10]],
       1,
-    ]);
-    expect(r.preambleOnce?.match(/_SYS\.hsv\(/g)).toHaveLength(10);
-    expect(r.preambleOnce).toContain('_SYS.hsv(210, 0.25, 1)');
-    expect(r.code).not.toMatch(/_SYS\.hsv/);
+    ];
+    const r = js(json);
+    expect(r.preambleOnce?.match(/_SYS\.color\('hsv', 210, /g)).toHaveLength(10);
+    expect(r.preambleOnce).toContain("_SYS.color('hsv', 210, 0.25, 1, 1)");
+    expect(r.code).not.toMatch(/_SYS\.color/);
+    const want = ce.box(json as never).evaluate();
+    if (!isFunction(want, 'List')) throw new Error(`not a list: ${want}`);
+    expect(
+      (r.run!({} as never) as unknown as Record<string, unknown>[]).map((c) => [
+        c.space,
+        c.c0,
+        c.c1,
+        c.c2,
+      ])
+    ).toEqual(
+      want.ops.map((c) => [
+        'hsv',
+        ...(c as unknown as { ops: { re: number }[] }).ops.map((op) => op.re),
+      ])
+    );
   });
 });
 

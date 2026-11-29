@@ -1,8 +1,9 @@
 # The compiled color (CE-1952, stage 2): implementation plan
 
 Status: written by session `compute-engine-a4` on 2026-11-28 at
-`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Item A is done (the kernels of
-2.4 and their use by the interpreter); items B to E are not started. It
+`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Items A and B are done (A:
+`4bf60434914276f9e08b7df255f11d9264345410`; B: section 8 says what it does
+differently from sections 2 to 4); items C to E are not started. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -355,3 +356,56 @@ operands; `interval-js` and the `bigint` mode.
 - **A recursive function with a color result declines** (2.7).
 - **The interpreter's conversions move to the scale of 0 to 1** (2.4), which
   changes last digits of some results.
+
+## 8. Item B as implemented
+
+Where item B differs from sections 2 to 4, and what it measured.
+
+- **The joins** (2.5) are a pass, `splitColors` of `passes.ts`, not code of
+  the lowering: the lowering joins one color value, converted to OKLCh and
+  flagged `mixed` when the arms have two spaces, and the pass splits the
+  color of an `if` or of a `loop` into four real values.
+- **A join of many arms.** Each conversion of an arm is about 40 operations.
+  Past 16 conversions in one program (`INLINE_JOINS` of `lower-colors.ts`),
+  an arm converts with a call of the runtime (`color.oklch.<space>`), so
+  that a `Which` of a thousand arms stays under the size limit of the
+  emitted code.
+- **The kernels of the runtime of constant operands** are computed in the
+  lowering by the function the runtime calls (`runtime()` of
+  `lower-colors.ts`), and `constantFold: false` leaves the call, which the
+  JavaScript printer then computes once when the code is loaded
+  (`onceLists()`). The conversions of 2.4 fold through the arithmetic of the
+  lowering, also with `constantFold: false`.
+- **`ColorDelta`** converts each operand to OKLCh and then to OKLab, as the
+  interpreter does; 2.6 said OKLab directly. `ColorToColorspace` to `oklab`,
+  `hsl` or `hsv` converts also from the color's own space, as the
+  interpreter does.
+- **GLSL helpers.** `_gpu_ir_lab`, `_gpu_ir_lab_srgb`, `_gpu_ir_srgb_lab` and
+  `_gpu_ir_lch` stay: the gamut mapping and the APCA helpers call them.
+  `_gpu_ir_mix` and `_gpu_ir_contrasting` are removed.
+- **The heads of the color operators** keep a row with no signature in
+  `operators.ts`: `Map(AsOklab, L)` and the facts of a closed value read the
+  arity and the effect of a head there.
+- **Declines of item B**, each with a `crafted` witness, for the
+  known-limitations list (item E):
+  - `AsHsv`, `AsHsl`, `ColorToString` and `GamutMap` of a `mixed` value:
+    `GamutMap(If(x > 0, Rgb(x, 0, 0), Oklch(0.5, 0.1, 3)))`. The
+    interpreter maps an OKLCh color and an sRGB color with two algorithms.
+  - a recursive function with a color result;
+  - a `Block` local that a `Loop` writes with colors of three spaces;
+  - an `If` of two tuples or records whose color fields have two spaces:
+    `If(b, Tuple(Rgb(r, 0, 0), 0), Tuple(Hsv(120, 1, 1), 0))`. A list of
+    colors of two spaces converts each element to OKLCh; a record does not.
+  - a read of a record field declared `color`, whose type states no space.
+- **Run time on JavaScript**, before and after, the minimum of 7 batches of
+  300,000 calls on one machine (load average 5 to 6): a color distance 832
+  to 118 ns for each call, a mix through HSL 1,282 to 672, an `If` of two
+  colors 180 to 185, `Rgb(x, y, 0.2)` as the result 219 to 145, one OKLCh
+  channel 352 to 66, a mix with a constant color 747 to 237, a contrast 770
+  to 338.
+- **The length of the emitted text** (the first risk of section 5): the
+  JavaScript of four sample programs grew from 81 to 250 characters to
+  1,400 to 3,700; the GLSL text with its preamble from 800 to 2,000 to
+  2,050 to 4,500.
+- **Tests:** 14 test files changed, 1 added (`ir-color-spaces.test.ts`), no
+  snapshot changed, about 12 pinned emissions changed.

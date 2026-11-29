@@ -185,7 +185,7 @@ export function colorToString(
   if (read === undefined)
     decline(
       e,
-      'ColorToString of a colour whose channels are not those of a constructor or of a conversion of one to its own space'
+      'ColorToString of a colour that can be of several spaces at run time (an If of colours of two spaces), or of a list of colours'
     );
   return cx.apply(`colortostring.${read[0]}.${format}`, read[1]);
 }

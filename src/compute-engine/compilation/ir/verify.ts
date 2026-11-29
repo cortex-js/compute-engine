@@ -118,6 +118,12 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
       // an element of a list.
       if (t.lane === 'record' && t.shape.length > 1)
         fail(`v${v}: a list of lists of records`);
+      // A space is of a colour; a colour of several spaces is in OKLCh.
+      if (
+        (t.space !== undefined && t.lane !== 'color') ||
+        (t.mixed === true && t.space !== 'oklch')
+      )
+        fail(`v${v}: a space of ${typeToString(t)}`);
       if (
         (t.lane === 'array') !== (t.array !== undefined) ||
         (t.lane === 'array' && t.shape.length > 0)
@@ -287,7 +293,10 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               : { lane: 'integer', shape: [4] }
             : (resultType(found.signature, i.args.map(type), same) ??
               fail(`${i.op}: lists of two shapes`));
-        if (!equal(type(i.out), r))
+        // A colour that can be of several spaces (`IRType.mixed`) is of
+        // the type of its space.
+        const { mixed: _, ...out } = type(i.out);
+        if (!equal(out, r))
           fail(`${i.op} v${i.out}: the result is not ${typeToString(r)}`);
         return;
       }

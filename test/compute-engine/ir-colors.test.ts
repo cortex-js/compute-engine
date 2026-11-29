@@ -147,6 +147,11 @@ const PROGRAMS: [label: string, json: Json, points: object[]][] = [
   ['Hsv', ['Hsv', 200, 'x', 0.4], [{ x: 0.3 }]],
   ['AsOklab as the last operand of a Block', ['Block', ['Declare', 'k', { str: 'unknown' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], [{ x: 0.4 }]],
   ["Tycho's witness", WITNESS, [{ n: 7, x: 0.5 }, { n: 7, x: 2 }, { n: 1, x: 0.5 }, { n: 3, x: 0.25 }, { n: 0, x: 0.3 }]],
+  // A conversion compiles anywhere on GLSL too (CE-1952): read by a colour
+  // operator, in a local that is the result, in an arm.
+  ['AsOklab of AsRgb', ['AsOklab', ['AsRgb', ['Oklch', 'x', 0.1, 250]]], [{ x: 0.6 }]],
+  ['a local that holds a conversion and is the result', ['Block', ['Declare', 'k', { str: 'unknown' }, ['AsOklab', ['Oklch', 'x', 0.1, 250]]], 'k'], [{ x: 0.6 }, { x: 0.3 }]],
+  ['a conversion in an arm', ['If', ['Less', 'x', 0], ['AsOklab', ['Oklch', 'x', 0.1, 250]], ['AsOklab', ['Rgb', 'x', 0, 0]]], [{ x: -0.2 }, { x: 0.4 }]],
 ];
 
 // The operators tested on JavaScript only here (GLSL compiles some of them
@@ -155,7 +160,6 @@ const PROGRAMS: [label: string, json: Json, points: object[]][] = [
 const JS_ONLY: [label: string, json: Json, points: object[]][] = [
   ['AsHsl', ['AsHsl', ['Rgb', 'x', 0.4, 0.6]], [{ x: 0.3 }]],
   ['AsHsv', ['AsHsv', ['Oklch', 'x', 0.1, 250]], [{ x: 0.6 }]],
-  ['AsOklab of AsRgb', ['AsOklab', ['AsRgb', ['Oklch', 'x', 0.1, 250]]], [{ x: 0.6 }]],
   ['AsHsv of a tuple', ['AsHsv', ['Tuple', 'x', 0.5, 0.6]], [{ x: 0.3 }]],
   // CE-1468: the ratio is clamped into [0, 1].
   ['ColorMix', ['AsOklab', ['ColorMix', ['Rgb', 1, 0, 0], ['Rgb', 0, 0, 1], 'x']], [{ x: 0.25 }, { x: 2 }, { x: -1 }]],
@@ -193,9 +197,12 @@ describe('IR profile, colours on JavaScript', () => {
     }
   );
 
-  test('a constructor gives OKLCh, a conversion the space it names', () => {
-    expect(js(['Rgb', 'x', 0.4, 0.6]).run!({ x: 0.3 } as never)).toMatchObject({ space: 'oklch' });
-    expect(js(['AsRgb', ['Oklch', 'x', 0.1, 250]]).code).toMatch(/_SYS\.asRgb\(_SYS\.oklch\(_\.x, 0\.1, 250\)\)/);
+  test('a constructor gives its own space, a conversion the space it names', () => {
+    expect(js(['Rgb', 'x', 0.4, 0.6]).run!({ x: 0.3 } as never)).toMatchObject({ space: 'rgb', c0: 0.3, c1: 0.4, c2: 0.6 });
+    // The conversion from OKLCh to sRGB is inline arithmetic, with no helper.
+    const code = js(['AsRgb', ['Oklch', 'x', 0.1, 250]]).code;
+    expect(code).toMatch(/return _SYS\.color\('rgb', /);
+    expect(code).not.toMatch(/_SYS\.colorTo\(/);
   });
 
   test('ColorMix of a ratio that is not finite is the NaN colour', () => {
@@ -204,6 +211,26 @@ describe('IR profile, colours on JavaScript', () => {
     for (const x of [Infinity, -Infinity, NaN]) {
       const v = r.run!({ x } as never) as unknown as Color;
       expect([v.c0, v.c1, v.c2]).toEqual([NaN, NaN, NaN]);
+    }
+  });
+
+  test('a conversion of a list of tuples of components is a list of colours (CE-1952)', () => {
+    // GLSL declines a list of colours (the declines).
+    const json = ['AsOklab', ['List', ['Tuple', 'x', 0, 0], ['Tuple', 0, 'x', 0]]];
+    const r = js(json);
+    expect(r.success).toBe(true);
+    for (const p of [{ x: 0.5 }, { x: 0.9 }]) {
+      const got = r.run!(p as never) as unknown as Color[];
+      const want = ce.box(json as never).subs(p as never).evaluate();
+      if (!isFunction(want, 'List')) throw new Error(`not a list: ${want}`);
+      expect(got.length).toBe(want.nops);
+      want.ops.forEach((c, n) => {
+        expect(got[n].space).toBe('oklab');
+        if (!isFunction(c)) throw new Error(`not a colour: ${c}`);
+        c.ops.slice(0, 3).forEach((x, k) =>
+          expect(near([got[n].c0, got[n].c1, got[n].c2][k], x.re, 1e-12)).toBe(true)
+        );
+      });
     }
   });
 
@@ -272,7 +299,7 @@ describe('IR profile, colours on GLSL: the text', () => {
     expect(r).toMatchObject({ success: true, profile: 'ir', unsupported: [] });
     // Every function of the preamble is a helper or a user function.
     const defined = [
-      ...(r.preamble ?? '').matchAll(/^(?:float|bool|vec3) (\w+)\(/gm),
+      ...(r.preamble ?? '').matchAll(/^(?:float|bool|vec3|vec4) (\w+)\(/gm),
     ].map((m) => m[1]);
     for (const name of defined) expect(name).toMatch(/^(_gpu_ir_|_fn_ir_)/);
     for (const name of r.freeSymbols!)
@@ -287,7 +314,12 @@ describe('IR profile, colours on GLSL: the text', () => {
       iterationBudget: 1_000_000,
     });
     expect(r.success).toBe(true);
-    expect(r.code).toMatch(/return _gpu_ir_lab\(\w+\);$/);
+    // The arms are of two spaces, so the value is held in OKLCh; the result
+    // is its OKLab conversion, inline.
+    expect(r.resultColorSpace).toBe('oklab');
+    expect(r.code).toMatch(
+      /return vec4\(v\d+, \(v\d+ \* cos\(v\d+\)\), \(v\d+ \* sin\(v\d+\)\), v\d+\);$/
+    );
     const j = js(WITNESS, {
       inputs: { x: 'real', n: 'real<-10..10>' },
       symbolic: ['t', 'u', 'v'],
@@ -322,7 +354,7 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
     ...inputs.map((n) => `uniform ${type(n)} u_${n};`),
     'out vec4 fragColor;',
     r.preamble ?? '',
-    `vec3 userFn(${inputs.map((n) => `${type(n)} ${n}`).join(', ')}) {`,
+    `vec4 userFn(${inputs.map((n) => `${type(n)} ${n}`).join(', ')}) {`,
     body,
     '}',
     'void main() {',
@@ -423,15 +455,12 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
 
 // prettier-ignore
 const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], cause: RegExp][] = [
-  ['a conversion read by a colour operator on GLSL', ['AsOklab', ['AsRgb', ['Oklch', 'x', 0.1, 250]]], ['glsl'], /AsRgb other than as the result/],
-  ['a local that holds a conversion and is the result, on GLSL', ['Block', ['Declare', 'k', { str: 'unknown' }, ['AsOklab', ['Oklch', 'x', 0.1, 250]]], 'k'], ['glsl'], /not the result position of the expression/],
   ['a local declared color', ['Block', ['Declare', 'k', { str: 'color' }, ['Oklch', 'x', 0.1, 250]], ['AsOklab', 'k']], ['javascript', 'glsl'], /a local of type color/],
-  ['a conversion in an arm on GLSL', ['If', ['Less', 'x', 0], ['AsOklab', ['Oklch', 'x', 0.1, 250]], ['AsOklab', ['Rgb', 'x', 0, 0]]], ['glsl'], /AsOklab other than as the result/],
-  ['an alpha', ['Oklch', 'x', 0.1, 250, 0.5], ['javascript', 'glsl'], /Oklch with 4 operands/],
+  ['an alpha', ['Oklch', 'x', 0.1, 250, 0.5], ['javascript', 'glsl'], /Oklch with an alpha \(a colour compiles with no alpha\)/],
   ['a list of colours on GLSL', ['List', ['Oklch', 'x', 0.1, 250], ['Rgb', 'x', 0, 0]], ['glsl'], /a list of colours/],
   ['a constructor of a list on GLSL', ['Rgb', ['List', 1, 2], 0, 0], ['glsl'], /a list of colours/],
   ['a tuple of components with an alpha', ['AsOklab', ['Tuple', 'x', 0.2, 0.3, 0.5]], ['javascript', 'glsl'], /AsOklab of a tuple that is not three real numbers/],
-  ['a list of tuples of components', ['AsOklab', ['List', ['Tuple', 'x', 0, 0], ['Tuple', 0, 'x', 0]]], ['javascript', 'glsl'], /AsOklab of a list of tuples/],
+  ['a list of tuples of components on GLSL', ['AsOklab', ['List', ['Tuple', 'x', 0, 0], ['Tuple', 0, 'x', 0]]], ['glsl'], /a list of colours/],
   ['a tuple of two components',['AsOklab', ['Tuple', 'x', 0.2]], ['javascript', 'glsl'], /AsOklab of a tuple that is not three real numbers/],
   ['a colour string', ['AsOklab', { str: 'red' }], ['javascript', 'glsl'], /./],
   ['a colour input', ['AsOklab', 'c'], ['javascript', 'glsl'], /./],
@@ -537,10 +566,11 @@ describe('IR profile, colours: robustness', () => {
     // Jest it compiles, under tsx it declines): each target gives the value
     // of `AsOklab(Oklch(x, 0.1, 250))` or the decline "too deep".
     const plain = js(['AsOklab', ['Oklch', 'x', 0.1, 250]]).run!({ x: 0.5 } as never);
-    // The OKLCh `vec3`, under copies that the printer names (a nest of
-    // inlined values is named every 64 levels), then its conversion.
+    // The OKLab `vec4` of the conversion, its constant channels folded, under
+    // copies that the printer names (a nest of inlined values is named every
+    // 64 levels).
     const GLSL_CHAIN =
-      /^(vec3 v\d+ = vec3\(x, 0\.1, 250\.0\);\n(vec3 v\d+ = v\d+;\n)*return )?_gpu_ir_lab\((v\d+|vec3\(x, 0\.1, 250\.0\))\);?$/;
+      /^((vec4 v\d+ = [^;]+;\n)*return )?vec4\(x, \(-0\.034202013\), \(-0\.09396926\), 1\.0\);?$/;
     for (const to of ['javascript', 'glsl'] as const) {
       let r: ReturnType<typeof compile> | undefined;
       const d = failure(() => (r = compile(chain, { ...IR, to })));
