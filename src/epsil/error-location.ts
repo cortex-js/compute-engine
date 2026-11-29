@@ -347,8 +347,45 @@ export function locateError(
           continue;
         }
         const possible = checks.filter((check) => check !== 'is-not');
-        if (possible.length !== 1 || possible[0] !== 'is') continue;
-        found = callOf(inScope[checks.indexOf('is')]);
+        if (possible.length === 1 && possible[0] === 'is') {
+          found = callOf(inScope[checks.indexOf('is')]);
+        } else {
+          // The error can name a symbol: `expected number, got nothing at
+          // y` for `let y = nr(t - 1)` then `y + 1`. The frame
+          // `Add argument 1` names both `y + 1` and the canonical sum of
+          // `t - 1`. Only `y + 1` has the operand `y`, so it is the call of
+          // the frame. A call whose operand is another symbol or a call can
+          // have that value too, so it is not ruled out: the call is
+          // selected only when it is the one call, of those that the
+          // literals do not rule out, that has the symbol as an operand. The
+          // range is that operand: the frame's index can count the operands
+          // of a flattened canonical sum (`1 + y + 2` is `Add(1, y, 2)`,
+          // written `Add(Add(1, y), 2)`), so it does not select it.
+          const name = symbol(offending);
+          if (name === null) continue;
+          const withSymbol: {
+            call: MathJsonExpression;
+            arg: MathJsonExpression;
+          }[] = [];
+          inScope.forEach((call, i) => {
+            if (checks[i] === 'is-not') return;
+            const arg = symbolArgument(
+              call,
+              frames[k],
+              name,
+              frameIndexOrder,
+              slotNamesFor,
+              canonicalOrder
+            );
+            if (arg !== null)
+              withSymbol.push({
+                call: clusterTop(stmt, call, frames[k].name),
+                arg,
+              });
+          });
+          if (withSymbol.length !== 1) continue;
+          found = withSymbol[0];
+        }
       }
     } else continue;
 
@@ -1376,6 +1413,58 @@ function literalArgumentMatch(
     slotNamesFor
   );
   return arg === null ? 'unsure' : compareLiteral(arg, offending);
+}
+
+/**
+ * The written operand of the call `call` that is the symbol `name` and that
+ * can be the argument that `frame` names, or `null`. For an operator that
+ * canonicalization reorders, the frame's index counts the operands of the
+ * canonical call, so any operand of the written call counts, read through
+ * the nested calls that canonicalization merges with it
+ * ({@link clusterOperators}); the first one is returned. The second operand
+ * of a written subtraction does not count: the canonical operand is its
+ * negation. `null` when the argument of a named call is not known.
+ */
+function symbolArgument(
+  call: MathJsonExpression,
+  frame: ErrorFrameRef,
+  name: string,
+  frameIndexOrder: 'declaration' | 'written',
+  slotNamesFor?: (
+    operatorName: string
+  ) => readonly (string | undefined)[] | undefined,
+  canonicalOrder?: CanonicalOrder
+): MathJsonExpression | null {
+  const ifSymbol = (arg: MathJsonExpression | null) =>
+    arg !== null && symbol(arg) === name ? arg : null;
+  if (isSubtractForNegate(call, frame.name))
+    return ifSymbol(subtrahendAt(call, frame.index));
+  if (
+    REORDERED_OPERATORS.has(frame.name) ||
+    canonicalOrder?.reorders(frame.name) === true
+  ) {
+    const merged = clusterOperators(frame.name);
+    const visit = (node: MathJsonExpression): MathJsonExpression | null => {
+      const ops = [...operands(node)];
+      if (operator(node) === 'Subtract') ops.length = Math.min(ops.length, 1);
+      for (const op of ops) {
+        const found = merged.includes(operator(op)) ? visit(op) : ifSymbol(op);
+        if (found !== null) return found;
+      }
+      return null;
+    };
+    return visit(call);
+  }
+  if (operator(call) !== frame.name) return null;
+  return ifSymbol(
+    argumentAtSlot(
+      [...operands(call)],
+      frame.index - 1,
+      frame.name,
+      frameIndexOrder,
+      slotNamesFor
+    )
+  );
 }
 
 /** Collect the calls of `expr` that `accept` accepts and that are not inside

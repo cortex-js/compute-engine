@@ -287,6 +287,14 @@
 
 ### Bug Fixes
 
+- **An Epsil type error at a variable operand of a sum underlines the variable,
+  also when the statement holds another sum or a subtraction** (CE-1932). In the
+  body `let y = nr(t - 1); figureDraw(y + 1)`, with `nr` declared `-> nothing`,
+  the error "expected `number`, got `nothing` at `y`" underlined the whole
+  function statement, because `t - 1` is a sum too. It now underlines the `y` of
+  `y + 1`, as it did with `nr(t)`. When two sums of the statement have the
+  operand `y`, the statement is still underlined.
+
 - **The Epsil static check no longer reports a type error for a call that maps a
   list** (CE-1929). With `let f = (p, x: real) => p[1] + x`, the call
   `f([1, 2], [10, 20])` gives `[11, 21]`, because the call maps over the list at
