@@ -1,4 +1,5 @@
 import { factsOf } from '../common/type/facts.js';
+import { isLibraryOperator } from './library-shadowing.js';
 import {
   widenAll,
   broadcastCellType,
@@ -4000,6 +4001,91 @@ export function isProvablyNumberOrNumberList(expr: Expression): boolean {
     if (!isSubtype(arm, 'number')) return false;
   }
   return list;
+}
+
+/**
+ * The shape of `expr` (its dimensions, outermost first) when its type proves
+ * it: a `List` literal, a symbol whose type is declared, not inferred, the
+ * negation of such an operand, or its product with provable scalar numbers
+ * (`2q`, `isProvablyScalarNumber`). A product of two lists is not read: it
+ * can be a matrix product. The type must be a list type with dimensions
+ * (`list<real^2>`, `matrix<real^(2x3)>`); a dimension of unknown size
+ * (`matrix<real^(2x?)>`) is `-1`, and is not compared. Otherwise
+ * `undefined`: `list<real>` has no length, an inferred type can change at the
+ * next assignment, and a union (`real | list<real^2>`, or the
+ * `missing | list<real^2>` of a restricted list) has values that are not
+ * lists. The empty `List` literal has the shape `[0]`, although its type
+ * states no length.
+ *
+ * `List`, `Negate` and `Multiply` are read only when they are the library
+ * operators (`isLibraryOperator`): a user function of that name need not keep
+ * the shape of its operand.
+ *
+ * A declared type is read as fixed, as `isProvablyScalarNumber` reads it: a
+ * sum built before a change of the declared type of its symbol keeps its
+ * error.
+ */
+function provenListShape(expr: Expression): readonly number[] | undefined {
+  if (isFunction(expr)) {
+    if (!isLibraryOperator(expr)) return undefined;
+    if (expr.operator === 'Negate') return provenListShape(expr.op1);
+    if (expr.operator === 'Multiply') {
+      const lists = expr.ops.filter((op) => !isProvablyScalarNumber(op));
+      return lists.length === 1 ? provenListShape(lists[0]) : undefined;
+    }
+    if (expr.operator !== 'List') return undefined;
+    if (expr.nops === 0) return [0];
+  } else if (isSymbol(expr)) {
+    if (expr.valueDefinition === undefined || hasInferredNameType(expr))
+      return undefined;
+  } else return undefined;
+  const t = resolveTypeAlias(expr.type.type);
+  if (typeof t === 'string' || t.kind !== 'list' || !t.dimensions)
+    return undefined;
+  if (t.dimensions.length === 0) return undefined;
+  return t.dimensions;
+}
+
+/**
+ * The `incompatible-dimensions` error of an element-wise sum whose operand
+ * shapes are proven different by their types (`provenListShape`), or
+ * `undefined`. Two shapes agree when one is a prefix of the other: the sum
+ * adds element `i` of a vector to row `i` of a matrix, so
+ * `[1, 2] + [[1, 2, 3], [4, 5, 6]]` is valid. Shapes that differ on a common
+ * axis (`[2]` and `[3]`, `[3]` and `[2, 2]`, `[2, 2]` and `[2, 3]`) have no
+ * sum, and the evaluation gives the same error. An axis of unknown size is
+ * not compared: `matrix<real^(2x?)>` and `matrix<real^(3x?)>` differ on the
+ * first axis. The message has the form of the evaluation's: `2 vs 3`,
+ * `2x2 vs 2x3`, with `?` for an axis of unknown size.
+ *
+ * Each axis keeps the first known size and the shape that gave it, so the
+ * check is linear in the number of operands.
+ */
+export function provenShapeMismatch(
+  ce: Expression['engine'],
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  const sizes: number[] = [];
+  const sources: (readonly number[])[] = [];
+  const show = (shape: readonly number[]): string =>
+    shape.map((n) => (n < 0 ? '?' : `${n}`)).join('x');
+  for (const op of ops) {
+    const shape = provenListShape(op);
+    if (shape === undefined) continue;
+    for (let j = 0; j < shape.length; j++) {
+      const n = shape[j];
+      if (n < 0) continue;
+      if (sizes[j] === undefined) {
+        sizes[j] = n;
+        sources[j] = shape;
+      } else if (sizes[j] !== n)
+        return ce.error(
+          'incompatible-dimensions',
+          `${show(sources[j])} vs ${show(shape)}`
+        );
+    }
+  }
+  return undefined;
 }
 
 /**

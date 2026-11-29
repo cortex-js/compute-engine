@@ -72,6 +72,20 @@
 
 ### Behavior Changes
 
+- **A sum of two lists whose declared lengths differ is an
+  `incompatible-dimensions` error when the sum is built** (CE-1915). With
+  `p: list<real^2>` and `q: list<real^3>`, `p + q` was a valid expression of
+  type `vector<real^2> | vector<real^3>`, and only its evaluation gave
+  `Error("incompatible-dimensions", "2 vs 3")`. The sum is now that error
+  when it is built, of type `error`, and the Epsil function
+  `function f(p: list<real^2>, q: list<real^3>) { p + q }` gets the
+  diagnostic `incompatible-dimensions` before it runs. The same holds for a
+  difference, a scalar multiple (`p - 2q`), list literals (`[1, 2] + [1, 2, 3]`,
+  `[] + [1, 2]`) and matrices (`[[1, 2, 3], [4, 5, 6]] + [[1, 2], [3, 4]]` is
+  `Error("incompatible-dimensions", "2x2 vs 2x3")`). A list whose length is
+  not stated (`list<real>`), or whose type was only inferred, is still checked
+  when the sum is evaluated.
+
 - **A name in parentheses in the subscript of a sum or a product is a lower
   bound with no index.** `\sum_{(n)} n` and `\prod_{(k)}^{5} k` read `n` and
   `k` as the index; they now read it as a lower bound with no index, the

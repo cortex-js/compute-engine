@@ -52,6 +52,7 @@ import {
   isPointListCarrier,
   isProvablyNumberList,
   isProvablyNumberOrNumberList,
+  provenShapeMismatch,
   isTuple,
   numericTupleArity,
   hasAccessibleComponents,
@@ -204,6 +205,18 @@ export function canonicalAdd(
         return ce.error(['incompatible-type', 'list<tuple>', 'list<number>']);
     }
   }
+
+  // Lists whose types prove that their lengths differ have no element-wise
+  // sum: `p + q` with `p: list<real^2>` and `q: list<real^3>` is the
+  // `incompatible-dimensions` error that its evaluation gives, so the error
+  // is reported when the sum is built (`provenShapeMismatch`). The message
+  // names the shapes in the order of the sorted terms, which the evaluation
+  // compares, so that for two terms the two give the same error
+  // (`2x2 vs 2x3`, whichever matrix is written first). For three or more
+  // terms the evaluation can name another pair.
+  const mismatch = provenShapeMismatch(ce, ops);
+  if (mismatch !== undefined)
+    return provenShapeMismatch(ce, sortAddTerms(ops)) ?? mismatch;
 
   // A sum of several terms that folds down to a lone absent term
   // (`Add(Missing, 0)`, `Add(Missing, 1, -1)`) is `Missing`: `Missing` is
