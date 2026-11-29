@@ -4565,13 +4565,37 @@ export class BoxedFunction
     if (e === -1) return this.inv();
     if (e === 2) return this.engine.function('Sqrt', [this]);
 
-    // root(a^b, c) -> a^(b/c)
+    // The rewrites below keep the value of the root only for some operands.
+    // An odd integer index is the real root (`Root(-8, 3)` is -2), which is
+    // multiplicative. An even or non-integer index is the principal complex
+    // value: `(1/x)^(1/4)` is not `1/x^(1/4)` and `(x·y)^(1/4)` is not
+    // `x^(1/4)·y^(1/4)` when `x` and `y` are negative.
+    const isOdd = (n: number) => Number.isInteger(n) && n % 2 !== 0;
+    const indexIsOdd = e !== undefined && isOdd(e);
+
+    // root(a^n, c) -> a^(n/c) when the base is non-negative, or when `n` is
+    // an odd integer and `c` is odd or `(n - 1)/c` is an even integer: for
+    // x < 0, `(x^n)^s` is `x^(n·s)·e^(iπ·s·(1 - n))` (the rule of the
+    // power-of-power fold in `Product.mul()`). `(x³)^(1/4)` is not `x^(3/4)`,
+    // and `(x²)^(1/4)` is `|x|^(1/2)`, not `x^(1/2)`.
     if (this.operator === 'Power' && e !== undefined) {
       const [base, power] = this.ops;
-      return base.pow(power.div(e));
+      const n = asSmallInteger(power);
+      if (
+        base.isNonNegative === true ||
+        (n !== null &&
+          isOdd(n) &&
+          (indexIsOdd || (Number.isInteger(e) && (n - 1) % (2 * e) === 0)))
+      )
+        return base.pow(power.div(e));
     }
 
-    if (this.operator === 'Divide') {
+    // root(a/b, c) -> root(a, c)/root(b, c) when `b` is non-negative or the
+    // index is odd
+    if (
+      this.operator === 'Divide' &&
+      (indexIsOdd || this.op2.isNonNegative === true)
+    ) {
       const [num, denom] = this.ops;
       return num.root(exp).div(denom.root(exp));
     }
@@ -4596,7 +4620,13 @@ export class BoxedFunction
       return base.root(root.mul(exp));
     }
 
-    if (this.operator === 'Multiply') {
+    // root(a·b, c) -> root(a, c)·root(b, c) when the index is odd or when at
+    // most one factor can be negative
+    if (
+      this.operator === 'Multiply' &&
+      (indexIsOdd ||
+        this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
+    ) {
       const ops = this.ops.map((x) => x.root(exp));
       return mul(...ops);
     }

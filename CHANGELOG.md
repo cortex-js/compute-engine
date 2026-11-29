@@ -32,6 +32,14 @@
   gave `-\frac{1}{3x^{3/2}}`, wrong for `x < 0`; it now gives
   `-\frac{1}{3\sqrt{x^3}}`. A fold that keeps the value is still made:
   `x\sqrt{x^5}` is `x^{7/2}` and `x(x^3)^{2/3}` is `x^3`.
+- **A negative fractional power of a power, a quotient or a product keeps its
+  value for a negative base.** `(1/x)^{-1/4}` was `\sqrt[4]{x}` and
+  `(x^3)^{-1/4}` was `x^{-3/4}`: at `x = -2` the first gave `0.84 + 0.84i`
+  instead of `0.84 - 0.84i`, the second `-0.42 - 0.42i` instead of
+  `0.42 - 0.42i`. `(x^2)^{-1/4}` was `\frac{1}{\sqrt{x}}`, and
+  `(xy)^{-1/4}` was split into the roots of `x` and `y`. They now stay
+  `\frac{1}{\sqrt[4]{\ldots}}`. A rewrite that keeps the value is still made:
+  `(x^3)^{-1/3}` is `\frac{1}{x}`.
 - **A call of `AddTo` on a cell of an array that a constant list holds is no
   longer reported.** With `const m = [arrayFrom([1, 2])]`, `epsil check`
   reported `AddTo(m[1][2], 1)` as an assignment to the constant `m`, although

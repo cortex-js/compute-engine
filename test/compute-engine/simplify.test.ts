@@ -1825,6 +1825,48 @@ describe('folding a power of a power in a product keeps the value', () => {
     ));
 });
 
+// A negative fractional power `u^(-1/n)` is `1/Root(u, n)`, and the reciprocal
+// of a root is a root with a negative index. That root splits a power, a
+// quotient or a product only when the value is the same for a negative
+// operand. The values are compared at x = -2, y = -3 with the principal value
+// of the power, computed here.
+describe('the reciprocal of a root keeps the value (CE-2006)', () => {
+  const ce = new ComputeEngine();
+  const X = -2;
+  const Y = -3;
+  const principal = (a: number, s: number) => {
+    const r = Math.pow(Math.abs(a), s);
+    const t = a < 0 ? Math.PI * s : 0;
+    return [r * Math.cos(t), r * Math.sin(t)];
+  };
+  test.each([
+    [['Divide', 1, 'x'], 1 / X, 4],
+    [['Power', 'x', 3], X ** 3, 4],
+    [['Power', 'x', -3], X ** -3, 4],
+    [['Power', 'x', 5], X ** 5, 4],
+    [['Power', 'x', 5], X ** 5, 6],
+    [['Power', 'x', 7], X ** 7, 4],
+    [['Power', 'x', 2], X ** 2, 4],
+    [['Multiply', 'x', 'y'], X * Y, 4],
+    [['Divide', 'y', 'x'], Y / X, 4],
+  ] as const)('(%j)^(-1/n), base value %s, n = %s', (base, value, n) => {
+    const e = ce.box(['Power', base as any, ['Rational', -1, n]]);
+    for (const expr of [e, e.simplify()]) {
+      const v = expr.subs({ x: X, y: Y }).N();
+      const [re, im] = principal(value, -1 / n);
+      expect(v.re).toBeCloseTo(re, 10);
+      expect(v.im).toBeCloseTo(im, 10);
+    }
+  });
+
+  test('(x³)^(-1/3) is 1/x: an odd index is the real root', () =>
+    expect(
+      JSON.stringify(
+        ce.box(['Power', ['Power', 'x', 3], ['Rational', -1, 3]]).json
+      )
+    ).toBe('["Divide",1,"x"]'));
+});
+
 describe('POWER DISTRIBUTION GUARDS', () => {
   test('(x^{-2})^2 = x^{-4}', () =>
     expect(simplify('(x^{-2})^2')).toMatchInlineSnapshot(
