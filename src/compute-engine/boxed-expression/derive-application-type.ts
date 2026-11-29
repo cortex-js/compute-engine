@@ -295,11 +295,13 @@ function signatureRefusesOperandType(
     // A parameter with no annotation binds its argument whole (P1), also in
     // a literal that annotates another parameter: the type that its uses
     // in the body give it (the index-read tuple of `p` in
-    // `(n: number, p) ↦ p[1] + n`) is not a contract.
+    // `(n: number, p) ↦ p[1] + n`) is not a contract. A signature declared
+    // on the name is one, whatever the literal annotates: with `g` declared
+    // `(real) -> integer` and `evaluate: s ↦ 5`, `g([1, 2])` is refused.
     if (def.isUserFunctionDefinition && !def.inferredSignature)
       return (
         !isIndexReadTuple(param) &&
-        !isUnannotatedParameter(def, i) &&
+        !(def._derivedSignature && isUnannotatedParameter(def, i)) &&
         operandTypeRefusedAt(t, param)
       );
     // A tuple at a scalar parameter of an operator is judged where the

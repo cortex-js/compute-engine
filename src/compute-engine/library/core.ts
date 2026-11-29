@@ -240,6 +240,7 @@ import type {
   TypeParameter,
   DeclarationOrigin,
   FunctionSignature,
+  NamedElement,
 } from '../../common/type/types.js';
 import {
   cannotHoldAList,
@@ -390,6 +391,7 @@ import {
   declaredScalarTupleType,
   operatorWholeCall,
   isUnresolvedMappableOperand,
+  isValuelessTupleSymbol,
   refusedLiteralArgumentError,
 } from '../boxed-expression/boxed-function.js';
 import {
@@ -1401,6 +1403,7 @@ function applyLiteralMaps(
         maps(i) &&
         (literalArgumentMaps(fn.type.type, a, i) ||
           literalTupleMaps(fn.type.type, a, i) ||
+          literalHoldsValuelessTuple(fn.type.type, a, i) ||
           isUnresolvedMappableOperand(a))
     );
 }
@@ -1462,6 +1465,23 @@ function literalTupleMaps(sig: Type, x: Expression, i: number): boolean {
   return (
     t !== undefined && cannotHoldATuple(t) && isTupleBroadcastParticipant(x)
   );
+}
+
+/** Whether the argument `x` at position `i` of a literal of signature
+ * `sig` is a tuple symbol with no value (`isValuelessTupleSymbol`) at a
+ * position that maps a tuple (`literalTupleMaps`): the application is held
+ * until the symbol has a value, as on the named route
+ * (`valuelessAtMappedPosition` in `boxed-function.ts`). */
+function literalHoldsValuelessTuple(
+  sig: Type,
+  x: Expression,
+  i: number
+): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  const p = params[i]?.type;
+  const t = p === undefined ? undefined : literalBroadcastElements(p);
+  return t !== undefined && cannotHoldATuple(t) && isValuelessTupleSymbol(x);
 }
 
 /**
@@ -1771,7 +1791,11 @@ function applyLiteralMapped(
   // after the symbol has a value maps it.
   if (
     args.some(
-      (x, i) => maps(i) && !mapped(x, i) && isUnresolvedMappableOperand(x)
+      (x, i) =>
+        maps(i) &&
+        !mapped(x, i) &&
+        (isUnresolvedMappableOperand(x) ||
+          literalHoldsValuelessTuple(sig, x, i))
     )
   )
     return ce._fn('Apply', [fn, ...args, ...rest]);
@@ -5655,6 +5679,41 @@ function partialApplicationCompletionType(
   return context.derive(st.head, [...st.children, ...args]);
 }
 
+/**
+ * The contract of the callee `fn` when it is a call that gives a function
+ * literal (`curriedLiteralValue`): its signature `fn.type`, with the slot of
+ * each parameter that the literal does not annotate widened to `any`. The
+ * type of such a parameter is inferred from the body, and an inferred type
+ * never refuses an argument (P1 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`): with `mk := n ↦ (p
+ * ↦ p[1] + n)`, `Apply(mk(1), [3, 4])` is `4`. `undefined` for any other
+ * callee.
+ */
+function returnedLiteralContract(
+  fn: OperandDescriptor,
+  context: TypeHandlerContext
+): Type | undefined {
+  const st = fn.structureOf?.();
+  if (st?.kind !== 'application') return undefined;
+  const literal = curriedLiteralValue(st, fn, context)?.structureOf?.();
+  if (literal?.kind !== 'function-literal') return undefined;
+  const sig = fn.type;
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  const params = literal.parameters;
+  const widen = (p: NamedElement, i: number): NamedElement =>
+    params[i] !== undefined && params[i].annotated === undefined
+      ? { ...p, type: 'any' }
+      : p;
+  const n = sig.args?.length ?? 0;
+  return {
+    ...sig,
+    ...(sig.args !== undefined ? { args: sig.args.map(widen) } : {}),
+    ...(sig.optArgs !== undefined
+      ? { optArgs: sig.optArgs.map((p, i) => widen(p, n + i)) }
+      : {}),
+  };
+}
+
 /** The type of the application of the callee `fn` to `args`. With
  * `whole`, each argument binds whole: the cell of a one-rank map
  * (`broadcastLiteralApplicationType`). */
@@ -5716,7 +5775,10 @@ function anonymousApplicationType(
   if (
     calleeKind !== 'function-literal' &&
     engine.strict &&
-    declaredSignatureRefusesOperand(t, args)
+    declaredSignatureRefusesOperand(
+      returnedLiteralContract(fn, context) ?? t,
+      args
+    )
   )
     return 'error';
   // A function literal with a parameter declared `broadcastable<T>` maps

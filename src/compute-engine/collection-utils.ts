@@ -5135,9 +5135,14 @@ export function lazyBroadcastMapIfNeeded(
   let minKnown = Infinity;
   let hasBroadcast = false;
   let hasUnknownOrInfinite = false;
+  // A broadcast over tuples only stays eager at every size: a tuple is a
+  // value of a fixed size, and the value of the broadcast is a tuple, which
+  // the lazy `Map` (a list) is not.
+  let tuplesOnly = true;
   for (const [k, x] of ops.entries()) {
     if (!isBroadcastOperand(x, k)) continue;
     hasBroadcast = true;
+    if (!isTupleBroadcastParticipant(x)) tuplesOnly = false;
     const c = x.count;
     // A finite collection whose elements cannot be walked
     // (`Linspace(a, 1, 3)` with a symbolic `a`) counts as unknown: the eager
@@ -5151,7 +5156,7 @@ export function lazyBroadcastMapIfNeeded(
       minKnown = Math.min(minKnown, c);
     else hasUnknownOrInfinite = true;
   }
-  if (!hasBroadcast) return undefined;
+  if (!hasBroadcast || tuplesOnly) return undefined;
   if (!hasUnknownOrInfinite && minKnown <= MAX_SIZE_EAGER_COLLECTION)
     return undefined;
   // Lists of machine numbers are in memory already: their element-wise

@@ -23,7 +23,8 @@
  *   one of their operands may hold such a parameter;
  * - `If` and `Which` whose every condition holds such a parameter
  *   pointwise (a list condition maps the branches), each other operand as
- *   above;
+ *   above, and whose every condition holds each parameter that the
+ *   conditional holds (a scalar condition picks a branch whole);
  * - a call of a user function whose parameter at that position has no
  *   stated type and is pointwise in its body.
  *
@@ -164,6 +165,13 @@ function walk(
         ? [0]
         : e.ops.map((_, i) => i).filter((i) => i % 2 === 0);
     if (!conditions.every((i) => uses[i] === 'pointwise')) return 'whole';
+    // A list condition maps the branches; a scalar one picks a branch,
+    // whole. A parameter that the conditional holds must then occur in
+    // every condition: with `If(a > 0, b, 0)`, a scalar `a` and a list `b`,
+    // the value is `0`, not a list.
+    const held = [...names].filter((n) => occurs(e, n));
+    if (!held.every((n) => conditions.every((i) => occurs(e.ops[i], n))))
+      return 'whole';
     return siblingsOk(() => true);
   }
 

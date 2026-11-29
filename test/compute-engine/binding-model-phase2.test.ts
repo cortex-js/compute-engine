@@ -542,6 +542,48 @@ describe('THE HOLD OF A VALUELESS ARGUMENT COMPARES ONLY THE MAPPED POSITIONS', 
   });
 });
 
+describe('A VALUELESS TUPLE AT A POSITION THAT MAPS TUPLES', () => {
+  // `p: tuple<real, real>` with no value maps over its components once it
+  // has one, so the call is held until then.
+  const seven = fn(7, typed('x', 'broadcastable<real>'));
+  const whole = fn(7, typed('x', 'broadcastable<tuple<real, real>>'));
+  test('held before the assignment, (7, 7) after, on every route', async () => {
+    const ce = engine();
+    ce.declare('p', 'tuple<real, real>');
+    define(ce, 'f', seven);
+    for (const json of [
+      ['f', 'p'],
+      ['Apply', seven, 'p'],
+    ]) {
+      const x = ce.box(json as never);
+      expect([json, x.evaluate().operator]).toEqual([json, json[0]]);
+      expect([json, (await x.evaluateAsync()).operator]).toEqual([
+        json,
+        json[0],
+      ]);
+    }
+    ce.assign('p', ce.box(['Tuple', 1, 2] as never));
+    for (const json of [
+      ['f', 'p'],
+      ['Apply', seven, 'p'],
+    ]) {
+      const x = ce.box(json as never);
+      expect([json, x.evaluate().json]).toEqual([json, ['Tuple', 7, 7]]);
+      expect([json, (await x.evaluateAsync()).json]).toEqual([
+        json,
+        ['Tuple', 7, 7],
+      ]);
+    }
+  });
+  test('a broadcastable<tuple<real, real>> slot binds it whole', () => {
+    const ce = engine();
+    ce.declare('p', 'tuple<real, real>');
+    define(ce, 'g', whole);
+    expect(value(ce, ['g', 'p']).json).toBe(7);
+    expect(value(ce, ['Apply', whole, 'p']).json).toBe(7);
+  });
+});
+
 describe('AN ARGUMENT BOUND WHOLE BESIDE A LAZY MAP', () => {
   // The lazy map (more than `MAX_SIZE_EAGER_COLLECTION` elements) compares
   // the lengths of the mapped arguments only: `L` is bound whole.
@@ -709,6 +751,160 @@ describe('A PARTIAL APPLICATION NEVER MAPS', () => {
       12,
     ]);
   });
+});
+
+describe('A CURRIED CALL EQUALS THE FULL CALL', () => {
+  // The residual of a partial application binds its own parameters whole
+  // and hands every argument to the original literal, which maps once
+  // (`docs/EFFECTS-MODEL.md`, "Currying / partial application"): with two
+  // `broadcastable<real>` parameters, `L([1, 2])([10, 20])` is `[11, 22]`,
+  // not a 2×2 list.
+  const B = 'broadcastable<real>';
+  const two = fn(['Add', 'x', 'y'], typed('x', B), typed('y', B));
+  const three = fn(
+    ['Add', 'x', ['Multiply', 10, 'y'], ['Multiply', 100, 'z']],
+    typed('x', B),
+    typed('y', B),
+    typed('z', B)
+  );
+  // A return ascription: the literal checks it in each cell.
+  const ascribed = fn(
+    ['Block', ['Typed', ['Add', 'x', 'y'], "'real'"]],
+    typed('x', B),
+    typed('y', 'real')
+  );
+  const same = async (ce: ComputeEngine, json: Json, full: Json) => {
+    const want = ce.box(full as never).evaluate();
+    const x = ce.box(json as never);
+    const v = x.evaluate();
+    expect([json, v.json]).toEqual([json, want.json]);
+    if (want.operator !== 'Error')
+      expect([json, v.type.matches(x.type)]).toEqual([json, true]);
+    expect([json, (await x.evaluateAsync()).json]).toEqual([json, want.json]);
+  };
+  const curried = (f: Json, a: Json, b: Json): Json[] => [
+    [[f, a], b],
+    ['Apply', [f, a], b],
+    ['Apply', ['Apply', f, a], b],
+  ];
+  for (const [what, a, b] of [
+    ['two lists of equal length', ['List', 1, 2], ['List', 10, 20]],
+    ['two lists of different lengths', ['List', 1, 2], ['List', 10, 20, 30]],
+    ['a list and a scalar', ['List', 1, 2], 10],
+    ['a scalar and a list', 5, ['List', 10, 20]],
+    ['a tuple and a list', ['Tuple', 1, 2], ['List', 10, 20]],
+  ] as [string, Json, Json][])
+    test(what, async () => {
+      const ce = engine();
+      for (const json of curried(two, a, b)) await same(ce, json, [two, a, b]);
+    });
+
+  test('the values of the full call', () => {
+    const ce = engine();
+    expect(
+      value(ce, ['Apply', ['Apply', two, ['List', 1, 2]], ['List', 10, 20]])
+        .json
+    ).toEqual(['List', 11, 22]);
+    expect(
+      errorCode(
+        value(ce, [
+          'Apply',
+          ['Apply', two, ['List', 1, 2]],
+          ['List', 10, 20, 30],
+        ])
+      )
+    ).toBe('incompatible-dimensions');
+  });
+
+  test('three parameters curried one at a time', async () => {
+    const ce = engine();
+    const [a, b, c] = [
+      ['List', 1, 2],
+      ['List', 3, 4],
+      ['List', 5, 6],
+    ];
+    for (const json of [
+      ['Apply', ['Apply', ['Apply', three, a], b], c],
+      [[[three, a], b], c],
+      ['Apply', ['Apply', three, a, b], c],
+    ])
+      await same(ce, json, [three, a, b, c]);
+    expect(
+      value(ce, ['Apply', ['Apply', ['Apply', three, a], b], c]).json
+    ).toEqual(['List', 531, 642]);
+  });
+
+  test('a return ascription is checked in each cell', async () => {
+    const ce = engine();
+    for (const json of curried(ascribed, ['List', 1, 2], 10))
+      await same(ce, json, [ascribed, ['List', 1, 2], 10]);
+    expect(
+      value(ce, ['Apply', ['Apply', ascribed, ['List', 1, 2]], 10]).json
+    ).toEqual(['List', 11, 12]);
+  });
+});
+
+describe('A FUNCTION LITERAL RETURNED BY A CALL', () => {
+  // The parameter types of the returned literal that the body inferred are
+  // not a contract (P1); an annotated one is (P2).
+  test('an inferred parameter type does not refuse a list', async () => {
+    const ce = engine();
+    define(ce, 'mk', fn(fn(['Add', ['At', 'p', 1], 'n'], 'p'), 'n'));
+    for (const json of [
+      ['Apply', ['mk', 1], ['List', 3, 4]],
+      [['mk', 1], ['List', 3, 4]],
+    ]) {
+      const x = ce.box(json as never);
+      const v = x.evaluate();
+      expect([json, v.json]).toEqual([json, 4]);
+      expect([json, x.type.toString()]).not.toEqual([json, 'error']);
+      expect([json, v.type.matches(x.type)]).toEqual([json, true]);
+      expect([json, (await x.evaluateAsync()).json]).toEqual([json, 4]);
+    }
+  });
+  test('an annotated parameter type refuses a list', () => {
+    const ce = engine();
+    define(
+      ce,
+      'mk2',
+      fn(fn(['Add', 'p', 'n'], typed('p', 'real')), 'n')
+    );
+    const x = ce.box(['Apply', ['mk2', 1], ['List', 3, 4]] as never);
+    expect(x.type.toString()).toBe('error');
+    expect(errorCode(x.evaluate())).toBe('incompatible-type');
+  });
+});
+
+describe('A MAP OVER A TUPLE IS A TUPLE AT EVERY SIZE', () => {
+  // A tuple is a value of a fixed size: the map over its components is
+  // eager, also past the size at which a map over a list is lazy.
+  const inc = fn(['Add', 'x', 1], typed('x', 'broadcastable<real>'));
+  for (const n of [3, 101])
+    test(`${n} components, on every route`, async () => {
+      const ce = engine();
+      define(ce, 'f', inc);
+      const t = ['Tuple', ...Array.from({ length: n }, (_, i) => i)];
+      const want = ['Tuple', ...Array.from({ length: n }, (_, i) => i + 1)];
+      for (const json of [
+        [inc, t],
+        ['Apply', inc, t],
+        ['f', t],
+      ]) {
+        const x = ce.box(json as never);
+        const v = x.evaluate();
+        expect([n, json[0], v.json]).toEqual([n, json[0], want]);
+        expect([n, json[0], v.type.matches(x.type)]).toEqual([
+          n,
+          json[0],
+          true,
+        ]);
+        expect([n, json[0], (await x.evaluateAsync()).json]).toEqual([
+          n,
+          json[0],
+          want,
+        ]);
+      }
+    });
 });
 
 describe('THE CALL THAT COMPLETES A PARTIAL APPLICATION', () => {

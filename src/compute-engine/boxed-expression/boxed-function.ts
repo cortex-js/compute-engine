@@ -18930,6 +18930,12 @@ function valuelessAtMappedPosition(
   if (plan === undefined) return false;
   return ops.some((x, i) => {
     const slot = plan.at(i);
+    // A tuple maps over its components at a slot whose `T` cannot hold a
+    // tuple: with `p: tuple<real, real>` and no value, `f(p)` for
+    // `f := (x: broadcastable<real>) ↦ 7` is held, and `(7, 7)` once `p`
+    // has a value.
+    if (slot.mappable && slotMapsTuples(slot) && isValuelessTupleSymbol(x))
+      return true;
     if (!slot.mappable || !isValuelessCollectionSymbol(x)) return false;
     // A list maps also when it is a `T` ("broadcast wins"); a tuple that is
     // a `T` binds whole.
@@ -18939,6 +18945,22 @@ function valuelessAtMappedPosition(
       !x.type.matches(slot.elements)
     );
   });
+}
+
+/**
+ * A symbol of a tuple type with no value yet, such as `p` after
+ * `ce.declare('p', 'tuple<real, real>')`. At a parameter declared
+ * `broadcastable<T>` with a `T` that cannot hold a tuple, the tuple maps
+ * over its components once it has a value, so the call is held
+ * (`valuelessAtMappedPosition`, and `applyLiteralMaps` in
+ * `library/core.ts`). `isValuelessCollectionSymbol` leaves out a tuple: at
+ * every other parameter it binds whole.
+ */
+export function isValuelessTupleSymbol(x: Expression): boolean {
+  if (!isSymbol(x)) return false;
+  const v = x.value;
+  if (v !== undefined && !isSymbol(v)) return false;
+  return isTupleShapedType(x.type.type);
 }
 
 /**

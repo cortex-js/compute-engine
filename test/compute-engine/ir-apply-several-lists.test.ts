@@ -331,9 +331,18 @@ describe('only a parameter used element-wise maps (`pointwiseUntypedParameters()
       F(['Add', 'x', ['Length', 'y']], 'x', 'y'),
     ],
     ['both parameters element-wise', 'pwBoth', F(['Add', 'x', 'y'], 'x', 'y')],
+    // A scalar condition picks a branch whole: `pwBranch(-1, [5, 6])` is
+    // `0`, not `[0, 0]`.
+    [
+      'a parameter only in a branch of If',
+      'pwBranch',
+      F(['If', ['Greater', 'x', 0], 'y', 0], 'x', 'y'),
+    ],
   ];
   const ARGS: Json[][] = [
     [1, ['List', 2, 3]],
+    [-1, ['List', 5, 6]],
+    ['P', 't'],
     [
       ['List', 1, 2],
       ['List', 2, 3],
@@ -353,6 +362,14 @@ describe('only a parameter used element-wise maps (`pointwiseUntypedParameters()
           }
         }
     });
+
+  test('a parameter only in a branch: no map over the branch', () => {
+    const f = F(['If', ['Greater', 'x', 0], 'y', 0], 'x', 'y');
+    const json = apply(f, -1, ['List', 5, 6]);
+    expect(interpret(ce, box(json), {})).toBe(0);
+    const msg = failure(() => js(json));
+    if (msg === undefined) expect(js(json).run!({} as never)).toBe(0);
+  });
 
   test('an unused parameter: the value of the task', () => {
     expect(js(['pwUnused', 1, ['List', 2, 3]]).run!({} as never)).toBe(1);

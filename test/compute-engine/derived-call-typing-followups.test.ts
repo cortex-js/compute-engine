@@ -484,3 +484,24 @@ describe('AN UNANNOTATED PARAMETER BESIDE AN ANNOTATED ONE', () => {
     expect(valueFits(map)).toBe(true);
   });
 });
+
+describe('A SIGNATURE DECLARED ON THE NAME IS A CONTRACT', () => {
+  // `s` has no annotation on the literal, but the signature declared on
+  // `g` types it `real`: a list is refused on every route.
+  test('the boxed call, the derived route and a map over the call', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', {
+      signature: '(real) -> integer',
+      evaluate: ['Function', 5, 's'],
+    } as never);
+    expect(ce.box(['g', ['List', 1, 2]]).type.toString()).toBe('error');
+    expect(derived(ce, 'g', ['list<real>'])).toBe('error');
+    expect(derived(ce, 'g', ['real'])).toBe('integer');
+    const map = ce.box([
+      'Map',
+      ['Function', ['g', 'r'], 'r'],
+      ['List', ['List', 1, 2]],
+    ]);
+    expect(map.type.toString()).toBe('error');
+  });
+});
