@@ -9428,28 +9428,22 @@ function makeLambda(
       // _2)`, so a call of the residual with one argument gives `k` its
       // default.
       //
-      //
-      // An unapplied parameter declared `broadcastable<T>` is declared `any`
-      // in the residual: the residual binds its argument whole, and the
+      // An unapplied parameter declared `broadcastable<T>` becomes the bare
+      // fresh symbol: the residual binds its argument whole (P1), and the
       // original literal maps once over all the arguments, so the curried
       // value equals the full call (`L(x: broadcastable<real>, y:
       // broadcastable<real>)` gives `L([1, 2])([10, 20])` `[11, 22]`, as
-      // `L([1, 2], [10, 20])`, not a 2×2 list). A bare symbol would not do:
-      // its use in the body would type it `broadcastable<T>` again.
+      // `L([1, 2], [10, 20])`, not a 2×2 list).
       const extras = unappliedParams.map((param, i) => {
         if (isRestParameter(param))
           return ce._fn('Spread', [extraSymbols[i]], { canonical: false });
         const target = optionalParameterTarget(param);
-        const fresh = isFunction(target, 'Typed')
-          ? ce._fn(
-              'Typed',
-              [
-                extraSymbols[i],
-                isBroadcastable(param) ? ce.string('any') : target.op2,
-              ],
-              { canonical: false }
-            )
-          : extraSymbols[i];
+        const fresh =
+          isFunction(target, 'Typed') && !isBroadcastable(param)
+            ? ce._fn('Typed', [extraSymbols[i], target.op2], {
+                canonical: false,
+              })
+            : extraSymbols[i];
         const d = optionalParameterDefault(param);
         return d === undefined
           ? fresh

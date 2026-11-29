@@ -1087,7 +1087,23 @@ export function inferredCollectionParameterType(
   if (t === 'unknown' || t === 'any' || t === 'value' || t === 'nothing')
     return undefined;
   if (!excludesEveryScalar(t) || isSubtype(t, 'function')) return undefined;
+  // A type `broadcastable<T>` that a use gave the parameter (an argument at
+  // a parameter declared `broadcastable<T>` of the callee) is not a
+  // contract: as a slot it would map a list, and a parameter of no stated
+  // type binds its argument whole (P1 of
+  // `docs/plans/2026-11-28-parameter-binding-model.md`). With
+  // `L = (x: broadcastable<real>, y: broadcastable<real>) ↦ x + y`,
+  // `Apply(z ↦ Apply(L, [1, 2], z), [10, 20])` is `[11, 22]`.
+  if (hasBroadcastableArm(t)) return undefined;
   return t;
+}
+
+/** Whether `t`, or an arm of the union `t`, is a `broadcastable<T>`. */
+function hasBroadcastableArm(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (typeof r !== 'object') return false;
+  if (r.kind === 'broadcastable') return true;
+  return r.kind === 'union' && r.types.some(hasBroadcastableArm);
 }
 
 /** True when NO value of `t` is a scalar — every arm of a union has to be

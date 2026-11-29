@@ -726,6 +726,32 @@ function isShadowedParameterDeclaration(
   return false;
 }
 
+/**
+ * `def` with the signature that `assignValueAsOperatorDef` derives from the
+ * annotations of its `evaluate` function literal, when `def` states no
+ * signature and no `broadcastable` flag: `ce.declare('f', {evaluate:
+ * literal})` then reads the annotations of the literal as
+ * `ce.assign('f', literal)` does. With `(x: broadcastable<real>, y:
+ * broadcastable<real>) ↦ x + y`, `f([1, 2], [10, 20])` is `[11, 22]`, typed
+ * as a list. `def` otherwise.
+ */
+function withLiteralSignature(
+  ce: IComputeEngine,
+  def: OperatorDefinition
+): OperatorDefinition {
+  const ev = def.evaluate;
+  if (
+    def.signature !== undefined ||
+    def.broadcastable !== undefined ||
+    ev === undefined ||
+    typeof ev === 'function'
+  )
+    return def;
+  const derived = assignValueAsOperatorDef(ce, ev as AssignValue);
+  if (derived?._derivedSignature !== true) return def;
+  return { ...def, ...derived };
+}
+
 export function declareSymbolOperator(
   ce: IComputeEngine,
   name: string,
@@ -733,6 +759,7 @@ export function declareSymbolOperator(
   scope?: Scope
 ): BoxedDefinition {
   scope ??= ce.context.lexicalScope;
+  def = withLiteralSignature(ce, def);
   assertWritableImport(name, scope, 'definition');
 
   // A VALUE KIND (the `arithmetic` field) is checked BEFORE anything is

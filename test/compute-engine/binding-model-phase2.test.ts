@@ -844,6 +844,105 @@ describe('A CURRIED CALL EQUALS THE FULL CALL', () => {
   });
 });
 
+describe('A PARAMETER TYPED broadcastable<T> BY INFERENCE BINDS WHOLE', () => {
+  // `z` has no annotation: the `broadcastable<real>` slot of `L` that it is
+  // passed to does not make it map (P1). `L` maps once, over `[1, 2]` and
+  // the argument.
+  const B = 'broadcastable<real>';
+  const L = fn(['Add', 'x', 'y'], typed('x', B), typed('y', B));
+  const wrap = fn(['Apply', L, ['List', 1, 2], 'z'], 'z');
+  for (const arg of [
+    ['List', 10, 20],
+    10,
+    ['List', 10, 20, 30],
+    ['Tuple', 10, 20],
+  ] as Json[])
+    test(`${JSON.stringify(arg)}: the value of L called directly`, async () => {
+      const ce = engine();
+      define(ce, 'gg', wrap);
+      const want = value(ce, ['Apply', L, ['List', 1, 2], arg]);
+      for (const json of [
+        [wrap, arg],
+        ['Apply', wrap, arg],
+        ['gg', arg],
+      ]) {
+        const x = ce.box(json as never);
+        const v = x.evaluate();
+        expect([json, v.json]).toEqual([json, want.json]);
+        if (want.operator !== 'Error')
+          expect([json, v.type.matches(x.type)]).toEqual([json, true]);
+        expect([json, (await x.evaluateAsync()).json]).toEqual([
+          json,
+          want.json,
+        ]);
+      }
+    });
+});
+
+describe('ce.declare WITH evaluate READS THE ANNOTATIONS OF THE LITERAL', () => {
+  // `ce.declare('f', {evaluate: literal})` with no signature behaves as
+  // `ce.assign('f', literal)`.
+  const B = 'broadcastable<real>';
+  const L = fn(['Add', 'x', 'y'], typed('x', B), typed('y', B));
+  const seven = fn(7, typed('x', B));
+  const both = (ce: ComputeEngine) => {
+    ce.declare('fd', { evaluate: ce.box(L as never) } as never);
+    define(ce, 'fa', L);
+    ce.declare('hd', { evaluate: ce.box(seven as never) } as never);
+    define(ce, 'ha', seven);
+  };
+  const same = async (ce: ComputeEngine, d: Json, a: Json) => {
+    const x = ce.box(d as never);
+    const want = ce.box(a as never);
+    const v = x.evaluate();
+    const w = want.evaluate();
+    const strip = (j: Json) => JSON.stringify(j).replace(/"(fd|hd)"/g, '');
+    const stripA = (j: Json) => JSON.stringify(j).replace(/"(fa|ha)"/g, '');
+    expect([d, strip(v.json)]).toEqual([d, stripA(w.json)]);
+    expect([d, x.type.toString()]).toEqual([d, want.type.toString()]);
+    expect([d, v.type.matches(x.type)]).toEqual([d, w.type.matches(want.type)]);
+    expect([d, strip((await x.evaluateAsync()).json)]).toEqual([
+      d,
+      stripA(w.json),
+    ]);
+  };
+  test('lists, tuples and a scalar', async () => {
+    const ce = engine();
+    both(ce);
+    for (const [a, b] of [
+      [
+        ['List', 1, 2],
+        ['List', 10, 20],
+      ],
+      [
+        ['Tuple', 1, 2],
+        ['List', 10, 20],
+      ],
+      [
+        ['Tuple', 1, 2],
+        ['Tuple', 10, 20],
+      ],
+      [5, ['List', 10, 20]],
+    ] as [Json, Json][])
+      await same(ce, ['fd', a, b], ['fa', a, b]);
+    expect(value(ce, ['fd', ['List', 1, 2], ['List', 10, 20]]).json).toEqual([
+      'List',
+      11,
+      22,
+    ]);
+  });
+  test('a tuple symbol, valueless then assigned', async () => {
+    const ce = engine();
+    both(ce);
+    ce.declare('p', 'tuple<real, real>');
+    await same(ce, ['hd', 'p'], ['ha', 'p']);
+    expect(value(ce, ['hd', 'p']).operator).toBe('hd');
+    ce.assign('p', ce.box(['Tuple', 1, 2] as never));
+    await same(ce, ['hd', 'p'], ['ha', 'p']);
+    expect(value(ce, ['hd', 'p']).json).toEqual(['Tuple', 7, 7]);
+  });
+});
+
 describe('A FUNCTION LITERAL RETURNED BY A CALL', () => {
   // The parameter types of the returned literal that the body inferred are
   // not a contract (P1); an annotated one is (P2).
