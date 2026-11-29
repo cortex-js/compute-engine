@@ -24,6 +24,12 @@
 
 ### Resolved Issues
 
+- **The antiderivative of the sine or cosine of a quadratic is no longer
+  wrong.** `\int\sin(a+bx+cx^2)\,dx` gave `-\frac{\cos(cx^2+bx+a)}{b}`, as if
+  the argument were linear, and `\int\cos(3x^2+x)\,dx` gave `\sin(3x^2+x)`.
+  These integrals now stay unevaluated. `\int\sin(x^2)\,dx` still gives its
+  `FresnelS` form, and a linear argument (`\int\sin(2x+1)\,dx`) still gives
+  its closed form.
 - **A product with the square root of an odd power keeps its value for a
   negative base.** `x\sqrt{x^3}` simplified to `x^{5/2}`, which has the
   opposite sign for every `x < 0` (at `x = -2`, `-5.66i` against `5.66i`);

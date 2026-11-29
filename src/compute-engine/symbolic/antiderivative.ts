@@ -554,18 +554,20 @@ function tryLinearSubstitution(
       } else if (sym(term) === index) {
         linearTerms.push(ce.One);
       } else if (isFunction(term, 'Multiply')) {
+        // A product is a linear term only in the form `c·x`. Any other
+        // product that mentions the index (`c·x²`, `x·sin(x)`) makes the
+        // inner function nonlinear: skipping it would divide by the slope
+        // of the other terms only.
         const factors = term.ops;
         const varFactor = factors.find((f) => sym(f) === index);
-        if (varFactor) {
-          const constFactors = factors.filter((f) => f !== varFactor);
-          if (constFactors.every((f) => !f.has(index))) {
-            linearTerms.push(
-              constFactors.length === 1
-                ? constFactors[0]
-                : ce.expr(['Multiply', ...constFactors])
-            );
-          }
-        }
+        if (!varFactor) return null;
+        const constFactors = factors.filter((f) => f !== varFactor);
+        if (!constFactors.every((f) => !f.has(index))) return null;
+        linearTerms.push(
+          constFactors.length === 1
+            ? constFactors[0]
+            : ce.expr(['Multiply', ...constFactors])
+        );
       } else {
         // Non-linear term, can't apply linear substitution
         return null;
