@@ -72,6 +72,12 @@
 
 ### Behavior Changes
 
+- **A name in parentheses in the subscript of a sum or a product is a lower
+  bound with no index.** `\sum_{(n)} n` and `\prod_{(k)}^{5} k` read `n` and
+  `k` as the index; they now read it as a lower bound with no index, the
+  spelling that the serializer uses for `Limits(Nothing, n, Nothing)`. To
+  name the index, write it with no parentheses: `\sum_{n} n`.
+
 - **The standard library declares the parameters that map over a
   collection as `broadcastable<T>`.** It no longer sets the `broadcastable`
   flag on those definitions: the Epsil hover and signature help show the
@@ -266,6 +272,13 @@
   on JavaScript and on GLSL.
 
 ### Bug Fixes
+
+- **The LaTeX of a sum with no index and a lower bound that is a name reads
+  back as the same sum.** `Sum(x, Limits(Nothing, a, 5))` was written
+  `\sum_{a}^5x`, which reads back with the index `a` and no lower bound. The
+  bound is now written in parentheses, `\sum_{(a)}^5x`, and the parser reads
+  a name in parentheses in the subscript as a lower bound with no index. A
+  name with no parentheses, `\sum_{a}^5x`, is still the index.
 
 - **The differences of an empty list are the empty list.** `Differences([])`
   was an `incompatible-type` error, while `Differences([1])` gave `[]`. It now

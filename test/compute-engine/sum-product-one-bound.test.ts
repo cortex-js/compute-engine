@@ -347,6 +347,71 @@ describe('THE LATEX OF A SUM WITH NO INDEX AND AN ARITHMETIC LOWER BOUND', () =>
   });
 });
 
+describe('THE LATEX OF A SUM WITH NO INDEX AND A LOWER BOUND THAT IS A NAME', () => {
+  const roundTrip = (json: any) => {
+    const latex = ce.box(json, { canonical: false }).latex;
+    return [latex, ce.parse(latex, { canonical: false }).json];
+  };
+
+  test('the name is written in parentheses, not as the index (CE-1930)', () => {
+    expect(roundTrip(['Sum', 'x', ['Limits', 'Nothing', 'a', 5]])).toEqual([
+      '\\sum_{(a)}^5x',
+      ['Sum', 'x', ['Tuple', 'Nothing', 'a', 5]],
+    ]);
+    expect(
+      roundTrip(['Product', 'x', ['Limits', 'Nothing', 'a', 'Nothing']])
+    ).toEqual([
+      '\\prod_{(a)}x',
+      ['Product', 'x', ['Tuple', 'Nothing', 'a', 'Nothing']],
+    ]);
+  });
+
+  test('reads back as the same canonical sum (CE-1930)', () => {
+    for (const json of [
+      ['Sum', 'x', ['Limits', 'Nothing', 'a', 5]],
+      ['Sum', 'x', ['Limits', 'Nothing', 'a_k', 5]],
+      ['Sum', 'x', ['Limits', 'Nothing', 'a', 5], ['Limits', 'j', 1, 3]],
+      ['Sum', 'x', ['Limits', 'j', 1, 3], ['Limits', 'Nothing', 'a', 5]],
+    ] as const) {
+      const sum = ce.box(json as any);
+      expect(ce.parse(sum.latex).isSame(sum)).toBe(true);
+    }
+  });
+
+  test('after an `Element` clause, is written as a nested operator', () => {
+    // `\sum_{k\in S, (a)}^{5}` would read `(a)` as the condition of
+    // `k\in S`.
+    expect(
+      roundTrip([
+        'Sum',
+        'x',
+        ['Element', 'k', 'S'],
+        ['Limits', 'Nothing', 'a', 5],
+      ])
+    ).toEqual([
+      '\\sum_{k\\in S}\\sum_{(a)}^5x',
+      [
+        'Sum',
+        ['Sum', 'x', ['Tuple', 'Nothing', 'a', 5]],
+        ['Element', 'k', 'S'],
+      ],
+    ]);
+  });
+
+  test('a name alone in the subscript is still the index', () => {
+    expect(ce.parse('\\sum_{a}^5 x').json).toEqual([
+      'Sum',
+      'x',
+      ['Limits', 'a', 'Nothing', 5],
+    ]);
+    expect(ce.parse('\\sum_{(a)}^5 x').json).toEqual([
+      'Sum',
+      'x',
+      ['Limits', 'Nothing', 'a', 5],
+    ]);
+  });
+});
+
 describe('A SUM WITH NO INDEX', () => {
   test('evaluate() of a sum with no index is the same expression', () => {
     for (const latex of ['\\sum^{10} k', '\\sum_1^{n} k']) {

@@ -4969,6 +4969,10 @@ function getIndexAssignment(
     }
   | undefined {
   if (expr === null) return undefined;
+  // A name in parentheses, `(a)`, is a lower bound with no index
+  const bound = parenthesizedBoundName(expr, binderName);
+  if (bound !== null) return { index: 'Nothing', lower: bound };
+
   // We only have a symbol, e.g. `i`
   if (binderName(expr)) return { index: binderName(expr) ?? 'Nothing' };
 
@@ -5032,6 +5036,40 @@ function getIndexAssignment(
   if (isIndexlessLowerBound(expr)) return { index: 'Nothing', lower: expr };
 
   return undefined;
+}
+
+/**
+ * The name in the subscript item `(a)`, or `null` when `expr` is not a name
+ * in plain parentheses. A name alone in the subscript, `\sum_{a}`, reads as
+ * the index `a`, so the serializer writes a lower bound with no index that
+ * is a name in parentheses: `Limits(Nothing, a, 5)` is `\sum_{(a)}^{5}`.
+ */
+function parenthesizedBoundName(
+  expr: MathJsonExpression | null,
+  binderName: (expr: MathJsonExpression | null | undefined) => string | null
+): MathJsonExpression | null {
+  // A `Delimiter` with a second operand has other fences than `()`
+  if (operator(expr) !== 'Delimiter' || nops(expr) !== 1) return null;
+  const inner = operand(expr, 1);
+  return binderName(inner) !== null ? inner : null;
+}
+
+/**
+ * Whether the lower bound `expr` of a clause with no index is written in
+ * parentheses (`parenthesizedBoundName()`): a symbol, or a `Subscript` of a
+ * symbol by a symbol or a number, such as `a_k`, which the parser reads as
+ * the name `a_k`. Any other `Subscript`, such as `a_{k+1}`, does not read
+ * back as a name.
+ */
+function isBoundName(expr: MathJsonExpression): boolean {
+  if (symbol(expr) !== null) return true;
+  if (operator(expr) !== 'Subscript' || nops(expr) !== 2) return false;
+  const sub = operand(expr, 2);
+  return (
+    symbol(operand(expr, 1)) !== null &&
+    sub !== null &&
+    (symbol(sub) !== null || isNumberExpression(sub))
+  );
 }
 
 /**
@@ -5214,7 +5252,12 @@ function getIndexes(
   if (isEmptySequence(sub)) sub = null;
   if (isEmptySequence(sup)) sup = null;
 
-  const subs = getSequenceOrTuple(sub);
+  // `getSequenceOrTuple()` removes the parentheses of `\sum_{(a)}`, which
+  // are the spelling of a lower bound with no index
+  const subs =
+    parenthesizedBoundName(sub, binderName) !== null
+      ? [sub!]
+      : getSequenceOrTuple(sub);
   const sups = getSequenceOrTuple(sup);
 
   // If we have a superscript, we expect to have a subscript of the form
@@ -5598,9 +5641,15 @@ function serializeIndexingSet(
   if (hasIndex && lowerExpr !== null && indexLatex)
     result.sub = `${indexLatex}=${serializer.serialize(lowerExpr)}`;
   else if (hasIndex && indexLatex) result.sub = indexLatex;
+  else if (lowerExpr !== null && isBoundName(lowerExpr))
+    result.sub = `(${serializer.serialize(lowerExpr)})`;
   else if (lowerExpr !== null) result.sub = serializer.serialize(lowerExpr);
 
-  if (hasIndex || (lowerExpr !== null && isIndexlessLowerBound(lowerExpr)))
+  if (
+    hasIndex ||
+    (lowerExpr !== null &&
+      (isIndexlessLowerBound(lowerExpr) || isBoundName(lowerExpr)))
+  )
     result.takesSup = true;
   // `isElementCondition()` reads a lower bound with no index that is not a
   // number as a condition when it follows an `Element` clause.
