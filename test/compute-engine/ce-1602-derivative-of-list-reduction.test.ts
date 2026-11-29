@@ -103,23 +103,21 @@ describe('CE-1602: the derivative of a number computed from a list', () => {
         .evaluate().json
     );
     // A function with a broadcastable parameter is applied to each element
-    // too.
+    // too: the derivative is the list of the derivatives of the calls on the
+    // elements, `[2x·f′(x²), (2x - 2)·f′((x - 1)²)]`, not `f′` of the whole
+    // list.
     ce.declare('f', '(broadcastable<number>) -> number');
     const mapped = ce.expr(['D', ['f', list], 'x'] as never).evaluate();
     expect(mapped.json).toEqual(
       ce
         .expr([
           'List',
-          ['Multiply', 2, 'x', ['Apply', ['Derivative', 'f', 1], x2]],
-          [
-            'Multiply',
-            2,
-            ['Add', 'x', -1],
-            ['Apply', ['Derivative', 'f', 1], shifted],
-          ],
+          ['D', ['f', x2], 'x'],
+          ['D', ['f', shifted], 'x'],
         ] as never)
         .evaluate().json
     );
+    expect(JSON.stringify(mapped.json)).not.toContain('"List",["Power"');
     expect(mapped.type.matches('list')).toBe(true);
   });
 

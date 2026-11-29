@@ -405,7 +405,13 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
             "'string'",
           ],
           "'a'",
-          ['ErrorTrace', ['ErrorBroadcast', "'mix'", 2, 2]],
+          // The hop of the call that refuses the element (argument 1), then
+          // the element-wise context.
+          [
+            'ErrorTrace',
+            ['ErrorFrame', "'mix'", 1],
+            ['ErrorBroadcast', "'mix'", 2, 2],
+          ],
         ],
       ])
     );

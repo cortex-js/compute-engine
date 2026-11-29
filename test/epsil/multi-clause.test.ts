@@ -548,20 +548,22 @@ f(∞) + 10 * f(-∞) + 100 * f(7)`);
 
 describe('EPSIL MULTI-CLAUSE — broadcast over collections', () => {
   test('a recursive clause set maps over a range through the pipe operator', () => {
-    // The README-style program: a `broadcastable` general clause, a numeric
-    // range, auto-mapping (`5..10 |> fib` maps `fib` over the range — an
-    // untyped `n` would bind the whole range, which recurses forever) and a
-    // reducer.
+    // The README-style program: a general clause, a numeric range, `map` and
+    // a reducer. A clause set binds a collection argument whole, also when a
+    // clause declares `broadcastable<T>` (the overload-set exception of
+    // `docs/plans/2026-11-28-parameter-binding-model.md`, section 2), and
+    // the whole range never reaches a base clause, so the pipe maps with
+    // `map`.
     const { text, diagnostics } = run(`
 // Fibonacci
 
 // Multi-clause function definition
 fib(0) = 0
 fib(1) = 1
-fib(n: broadcastable<integer>) = fib(n - 1) + fib(n - 2)
+fib(n) = fib(n - 1) + fib(n - 2)
 
-// Numeric range, auto-mapping, and pipe operators to chain operations
-5..10 |> fib |> Sum
+// Numeric range, map, and pipe operators to chain operations
+5..10 |> map(fib) |> Sum
 `);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('136');
@@ -571,23 +573,20 @@ fib(n: broadcastable<integer>) = fib(n - 1) + fib(n - 2)
     const { text, diagnostics } = run(`
 fib(0) = 0
 fib(1) = 1
-fib(n: broadcastable<integer>) = fib(n - 1) + fib(n - 2)
-fib([5, 6])`);
+fib(n: integer) = fib(n - 1) + fib(n - 2)
+map(fib, [5, 6])`);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('[5,8]');
   });
 
   test('a typed scalar clause still maps over a range through the pipe', () => {
-    // Argument validation at the call admits a collection at a scalar slot
-    // only when the definition is `broadcastable`. The clause installer left
-    // the flag at its default, so `n: integer` turned the auto-mapping into
-    // `incompatible-type: expected integer, got range` while the untyped
-    // clause set above mapped fine.
+    // `map` calls the clause set once per element, so a strict `n: integer`
+    // clause receives each integer of the range.
     const { text, diagnostics } = run(`
 fib(0) = 0
 fib(1) = 1
-fib(n: broadcastable<integer>) = fib(n - 1) + fib(n - 2)
-5..10 |> fib |> Sum
+fib(n: integer) = fib(n - 1) + fib(n - 2)
+5..10 |> map(fib) |> Sum
 `);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('136');

@@ -53,11 +53,11 @@ total
 is a single `map` — no printing, no mutation:
 
 ```epsil
-1..15 |> k =>
+1..15 |> map(k =>
   if k % 15 == 0 { "FizzBuzz" }
   else if k % 3 == 0 { "Fizz" }
   else if k % 5 == 0 { "Buzz" }
-  else { k }
+  else { k })
 // ➔ [1, 2, "Fizz", 4, "Buzz", "Fizz", 7, 8, "Fizz", "Buzz", 11, "Fizz", 13, 14, "FizzBuzz"]
 ```
 
@@ -161,12 +161,12 @@ let y = 5
 // ➔ (true, false)
 ```
 
-**A truth table**, over the four boolean pairs. The tuple pattern `(p, q)`
-takes each pair apart, so the stage is applied to each pair:
+**A truth table**, over the four boolean pairs. `map` applies the function
+to each pair, and `p[1]` and `p[2]` read its two components:
 
 ```epsil
 [(True, True), (True, False), (False, True), (False, False)] 
-  |> ((p, q)) => p && q
+  |> map(p => p[1] && p[2])
 // ➔ [true, false, false, false]
 ```
 
@@ -784,7 +784,7 @@ containing a string:
 ```epsil
 let inputs = [16, -4, "banana", 81]
 inputs |> x => sqrt(x)
-// ➔ [4, 2i, Error(ErrorCode("incompatible-type", "complex | infinity", "string"), "banana", "while applying the function literal element-wise over 4 elements (element 3)"), 9]
+// ➔ [4, 2i, Error(ErrorCode("incompatible-type", "complex | infinity", "string"), "banana"), 9]
 ```
 
 ## Linear Algebra
