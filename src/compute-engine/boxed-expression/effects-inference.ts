@@ -35,6 +35,7 @@ import {
 } from '../collection-utils.js';
 import { isAssignedLocal } from './declared-local.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
+import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
 import { scopeActivationTemplate } from './ambient-chain.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
@@ -709,6 +710,19 @@ export function matchesDeclaredTypeAxes(
   // `(number, number = 2) -> number`.
   const required = defaultedSlotsAsRequired(declared.type);
   if (required !== declared.type) declared = ce.type(required);
+  // A parameter declared `broadcastable<T>` binds a `T` at each call: the
+  // call maps over a collection, and binds any other argument whole. The
+  // value is a function of a `T` there: `p ↦ p[1] + p[2]`, of type
+  // `(tuple<number, number>) -> number`, is a value of
+  // `(broadcastable<tuple<number, number>>) -> number`. A value whose own
+  // signature has a `broadcastable<T>` parameter (a generic literal
+  // annotated so) is compared with the declared signature as it is.
+  const working = unwrapBroadcastableParams(declared.type)?.working;
+  if (
+    working !== undefined &&
+    unwrapBroadcastableParams(value.type) === undefined
+  )
+    declared = ce.type(working);
 
   // A declared type is a contract on EVERY value the symbol takes (user
   // decision P1 of `docs/plans/2026-10-21-presence-contracts-and-assertion.md`,

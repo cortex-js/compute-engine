@@ -9732,7 +9732,7 @@ export class BoxedFunction
             this.ops!,
             isBroadcastableCollection
           )) ||
-        (scalarUserFunction && this.ops!.some(isValuelessCollectionSymbol))
+        valuelessAtMappedSlot(def, this.ops!)
       ) {
         // A length disagreement among the operands that DO have values is
         // DEFINITE — no assignment to the unresolved one can reconcile 2
@@ -11309,7 +11309,7 @@ export class BoxedFunction
             this.ops!,
             isBroadcastableCollection
           )) ||
-        (scalarUserFunction && this.ops!.some(isValuelessCollectionSymbol))
+        valuelessAtMappedSlot(def, this.ops!)
       ) {
         const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
         if (mismatch) return mismatch;
@@ -16523,7 +16523,10 @@ function lambdaCallTypeOverDescriptors(
         curried,
         (h, a) => deriveApplicationType(engine, h, a)
       );
-    const pointPlan = pointListParamSlots(def);
+    const pointPlan = pointTypingPlan(
+      def,
+      operands.map((x) => x.type)
+    );
     if (
       pointPlan !== undefined &&
       inferredPointCallBindsWhole(binding, pointPlan, operands)
@@ -16603,7 +16606,10 @@ function lambdaCallTypeOverDescriptors(
     return partialApplicationType(engine, binding, operands, curried, (h, a) =>
       deriveApplicationType(engine, h, a)
     );
-  const pointPlan = pointListParamSlots(sig);
+  const pointPlan = pointTypingPlan(
+    sig,
+    operands.map((x) => x.type)
+  );
   if (
     pointPlan !== undefined &&
     inferredPointCallBindsWhole(binding, pointPlan, operands)
@@ -17967,7 +17973,10 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // A list of points at a parameter declared as a point: the application
     // maps over the points and answers `list<R>` (`pointListParamSlots`).
     if (def instanceof _BoxedOperatorDefinition && def._isLambda) {
-      const plan = pointListParamSlots(def);
+      const plan = pointTypingPlan(
+        def,
+        expr.ops.map((x) => x.type.type)
+      );
       let pointType = pointListApplicationType(
         plan,
         expr.ops.map(pointListOperandOf),
@@ -18232,7 +18241,10 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       'unknown';
     // A list of points at a parameter declared as a point: the application
     // maps over the points and answers `list<R>` (`pointListParamSlots`).
-    const plan = pointListParamSlots(sig);
+    const plan = pointTypingPlan(
+      sig,
+      expr.ops.map((x) => x.type.type)
+    );
     let pointType = pointListApplicationType(
       plan,
       expr.ops.map(pointListOperandOf),
@@ -18438,12 +18450,15 @@ function absentAtNumericParameter(
   const opt = declared.optArgs ?? [];
   return ops.some((x, i) => {
     if (!isAbsentScalarSymbol(x)) return false;
-    const p =
+    let p =
       i < args.length
         ? args[i].type
         : i < args.length + opt.length
           ? opt[i - args.length].type
           : declared.variadicArg?.type;
+    // At a parameter declared `broadcastable<T>`, the absent value is not
+    // mapped, and is read as at a parameter declared `T`.
+    if (typeof p === 'object' && p.kind === 'broadcastable') p = p.elements;
     return (
       p !== undefined &&
       p !== 'never' &&
@@ -18505,12 +18520,18 @@ function declaredScalarConformance(
 ): Expression | undefined {
   if (typeof declared === 'string' || declared.kind !== 'signature')
     return undefined;
+  // A parameter declared `broadcastable<T>` receives an argument that is
+  // not mapped as a `T`: it is read as `T` here.
   const paramAt = (i: number): Type | undefined => {
     const args = declared.args ?? [];
-    if (i < args.length) return args[i].type;
     const opt = declared.optArgs ?? [];
-    if (i < args.length + opt.length) return opt[i - args.length].type;
-    return declared.variadicArg?.type;
+    const t =
+      i < args.length
+        ? args[i].type
+        : i < args.length + opt.length
+          ? opt[i - args.length].type
+          : declared.variadicArg?.type;
+    return typeof t === 'object' && t.kind === 'broadcastable' ? t.elements : t;
   };
   // A parameter that admits a kind value beside its numbers (the
   // arithmetic operators admit a residue class) is numeric here
@@ -19823,6 +19844,30 @@ function operandRequirement(t: Type): Type | undefined {
  * under a `real | list<real>` declaration. The function-literal routes do
  * not need this check, because they test the arguments after evaluation.
  */
+/**
+ * Whether a call of the user function `def` has, at a parameter declared
+ * `broadcastable<T>`, a symbol with no value whose type is a collection
+ * that is not a `T` (`isValuelessCollectionSymbol`). The argument maps as
+ * soon as it has a value, so the call is held: with `h(n:
+ * broadcastable<integer>) = n + 1` and `xs: list<integer>` with no value,
+ * `h(xs)` stays `h(xs)`, and maps once `xs` is assigned. A parameter that is
+ * not `broadcastable<T>` binds its argument whole (P1 and P2 of the
+ * parameter-binding model), so it holds nothing.
+ */
+function valuelessAtMappedSlot(
+  def: BoxedOperatorDefinition,
+  ops: ReadonlyArray<Expression>
+): boolean {
+  if (!isUserFunctionDef(def)) return false;
+  const plan = broadcastableParamSlots(def);
+  if (plan === undefined) return false;
+  return ops.some((x, i) => {
+    const slot = plan.at(i);
+    if (!slot.mappable || !isValuelessCollectionSymbol(x)) return false;
+    return slot.elements === undefined || !x.type.matches(slot.elements);
+  });
+}
+
 function isValuelessCollectionSymbol(x: Expression): boolean {
   if (!isSymbol(x)) return false;
   const v = x.value;
@@ -20231,6 +20276,57 @@ export function broadcastableParamSlots(
 export function pointListParamSlots(
   _source: BoxedOperatorDefinition | Type | undefined
 ): BroadcastSlotPlan | undefined {
+  return undefined;
+}
+
+/**
+ * The plan that types a call that maps a list of points: the point-list plan
+ * (`pointListParamSlots`) or, when a parameter is declared
+ * `broadcastable<P>` with a point type `P` and an operand can hold an absent
+ * row (`hasAbsentRow`), the declared plan (`broadcastableParamSlots`).
+ * `pointListApplicationType` reads the absences of such an operand at each
+ * depth: with `g: (broadcastable<tuple<real, real>>) -> real`,
+ * `g([Missing, [(1, 2)]])` is `list<list<real> | missing>`. Other calls keep
+ * the typing of the declared map, which keeps the dimensions of a matrix.
+ */
+/** Whether the type `t` is a list with an element, at some depth, that
+ * can be `Missing` or a list: an absent row. */
+function hasAbsentRow(t: Type, depth: number): boolean {
+  if (depth > 8 || typeof t !== 'object') return false;
+  if (t.kind === 'union')
+    return t.types.some((x) => hasAbsentRow(x, depth + 1));
+  if (t.kind !== 'list' && t.kind !== 'indexed_collection') return false;
+  const e = t.elements;
+  if (
+    typeof e === 'object' &&
+    e.kind === 'union' &&
+    e.types.some((x) => x === 'missing') &&
+    e.types.some((x) => typeof x === 'object' && x.kind === 'list')
+  )
+    return true;
+  return hasAbsentRow(e, depth + 1);
+}
+
+function pointTypingPlan(
+  source: BoxedOperatorDefinition | Type | undefined,
+  operandTypes: ReadonlyArray<Type>
+): BroadcastSlotPlan | undefined {
+  const points = pointListParamSlots(source);
+  if (points !== undefined) return points;
+  if (!operandTypes.some((t) => hasAbsentRow(t, 0))) return undefined;
+  const declared = broadcastableParamSlots(source);
+  if (declared === undefined || source === undefined) return undefined;
+  const sigType = isOperatorDefinition(source)
+    ? source.signature?.type
+    : source;
+  if (typeof sigType !== 'object' || sigType.kind !== 'signature')
+    return undefined;
+  const n = (sigType.args?.length ?? 0) + (sigType.optArgs?.length ?? 0);
+  for (let i = 0; i < n; i++) {
+    const elements = declared.at(i).elements;
+    if (elements !== undefined && isPointParameterType(elements))
+      return declared;
+  }
   return undefined;
 }
 
@@ -22217,6 +22313,14 @@ function declaredElementError(
     const el = row[i];
     if (isBroadcastOperand(el, i)) continue;
     if (el.type.isUnknown || el.type.matches(t)) continue;
+    // `NaN` and the absent value are accepted at a numeric `T`, as at a
+    // numeric parameter of a user function (`acceptsNaNArgument()` in
+    // `validate.ts`).
+    if (
+      isSubtype(t, 'number') &&
+      (el.isNaN === true || isSymbol(el, 'Missing'))
+    )
+      continue;
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
     return ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
@@ -22328,6 +22432,15 @@ function declaredBroadcastElement(
     // (`threadConditionalOperands()`), which checks its value.
     if (isSymbol(literal) && (isRestriction(el) || isFunction(el, 'Which')))
       continue;
+    // `NaN` and the absent value are accepted at a numeric `T`, as in
+    // `declaredElementError()`. The cell of an absent value is `Missing`,
+    // as a direct call of the function with `Missing` at that parameter is
+    // (`absentAtNumericParameter()`): the literal applied here need not
+    // carry the declared type of the parameter, and would bind it.
+    if (isSubtype(t, 'number')) {
+      if (isSymbol(el, 'Missing')) return ce.Missing;
+      if (el.isNaN === true) continue;
+    }
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
     // The boxed element, not its rendering: a diagnostic raised while a

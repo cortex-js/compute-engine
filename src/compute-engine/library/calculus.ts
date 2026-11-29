@@ -21,7 +21,11 @@ import {
   stripMissingFromType,
   stripNumericRanges,
 } from '../../common/type/utils.js';
-import { isSubtype, widen } from '../../common/type/subtype.js';
+import {
+  cannotHoldAList,
+  isSubtype,
+  widen,
+} from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import {
   checkType,
@@ -59,7 +63,10 @@ import {
   functionLiteralParameterName,
   functionLiteralParameterNames,
 } from '../boxed-expression/function-literal.js';
-import { paramsAreScalar } from '../boxed-expression/boxed-function.js';
+import {
+  broadcastableParamSlots,
+  type BroadcastSlotPlan,
+} from '../boxed-expression/boxed-function.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
 import { indefiniteIntegralVariables } from '../boxed-expression/binding-sites.js';
 import {
@@ -3296,7 +3303,12 @@ function integrateListIntegrand(
   if (isFunction(integrand, 'List') || isFunction(integrand, 'Tuple'))
     value = integrand;
   else if (isFunction(integrand, 'Function')) {
-    if (listIntegrandShape(functionResult(integrand.type.type)) === undefined)
+    // A body typed `any` can be a list too: a call with a list at a
+    // parameter that receives it whole (`f(x, E)` with `f := (t, a) ↦ t^2 +
+    // a`) is typed `any` when the walk of its body gives no type. Its value
+    // decides, as for a union.
+    const result = functionResult(integrand.type.type);
+    if (result !== 'any' && listIntegrandShape(result) === undefined)
       return undefined;
   } else return undefined;
 
@@ -3566,7 +3578,11 @@ function threadingPlan(
 
   if (isFunction(e) && e.operator !== 'List') {
     const def = e.operatorDefinition;
-    let userCall: boolean;
+    // The positions of a call of a user function that map over a list: the
+    // parameters declared `broadcastable<T>`. A list at another parameter
+    // binds whole (P1 and P2 of the parameter-binding model), and the split
+    // declines.
+    let userCall: BroadcastSlotPlan | undefined;
     let libraryCall = false;
     if (def === undefined) {
       // A call of a function held as a value (`ce.declare('c', 'function')`
@@ -3577,17 +3593,24 @@ function threadingPlan(
       userCall =
         def.isUserFunctionDefinition &&
         !def.lazy &&
-        paramsAreScalar(def) &&
         typeof sig === 'object' &&
         sig.kind === 'signature' &&
-        e.nops <= (sig.args?.length ?? 0) + (sig.optArgs?.length ?? 0);
+        sig.variadicArg === undefined &&
+        e.nops <= (sig.args?.length ?? 0) + (sig.optArgs?.length ?? 0)
+          ? broadcastableParamSlots(sig)
+          : undefined;
       libraryCall =
         !def.isUserFunctionDefinition &&
         LIST_THREADING_OPERATORS.has(e.operator);
     }
-    if (!userCall && !libraryCall) return undefined;
+    if (userCall === undefined && !libraryCall) return undefined;
     const ops = e.ops.map((op) => threadingPlan(op, names));
     if (ops.some((x) => x === undefined)) return undefined;
+    if (
+      userCall !== undefined &&
+      ops.some((x, i) => x !== null && !mapsToCells(userCall!, i))
+    )
+      return undefined;
     const lists = ops.filter((x) => x !== null).length;
     if (lists === 0 || (libraryCall && lists > 1)) return undefined;
     return { kind: 'node', expr: e, ops: ops as ThreadingPlan[] };
@@ -3758,24 +3781,23 @@ function valueHeldLiteral(e: Expression): Expression | undefined {
 }
 
 /**
- * True when a call `e` of a function held as a value maps over its list
- * arguments: every parameter is a scalar, read from the signature the
- * evaluation of the call reads (the declared signature, or the type of the
- * literal when the name is declared `function`), and the call has no more
- * arguments than the literal has parameters. A parameter that takes a whole
- * collection (`(t, e) ↦ t·Length(e)`) makes the call bind the list whole,
- * and the split declines.
+ * The positions at which a call `e` of a function held as a value maps over
+ * a list argument: the parameters declared `broadcastable<T>`, read from the
+ * signature the evaluation of the call reads (the declared signature, or the
+ * type of the literal when the name is declared `function`). `undefined`
+ * when no parameter maps, and when the call has more arguments than the
+ * literal has parameters.
  *
- * A literal that calls itself by name declines too: the evaluation reads its
- * signature with the evidence of the self-calls (`namedLiteralSignatureType()`
- * in `boxed-expression/effects-inference.ts`, which this module may not
- * import), and a self-call with a list can make a parameter a collection.
+ * A literal that calls itself by name declines too, as it did when its
+ * signature read the evidence of its self-calls.
  */
-function valueCallMapsOverLists(e: Expression): boolean {
+function valueCallMapsOverLists(e: Expression): BroadcastSlotPlan | undefined {
   const literal = valueHeldLiteral(e);
   const def = e.valueDefinition;
-  if (!isFunction(literal) || def === undefined || !isFunction(e)) return false;
-  if (callsOperator(literal.op1, e.operator)) return false;
+  if (!isFunction(literal) || def === undefined || !isFunction(e))
+    return undefined;
+  if (callsOperator(literal.op1, e.operator)) return undefined;
+  if (e.nops > literal.nops - 1) return undefined;
   const declared = def.type?.type;
   const gate =
     typeof declared === 'object' &&
@@ -3783,7 +3805,21 @@ function valueCallMapsOverLists(e: Expression): boolean {
     !def.inferredType
       ? declared
       : literal.type.type;
-  return paramsAreScalar(gate) && e.nops <= literal.nops - 1;
+  if (typeof gate === 'object' && gate.kind === 'signature' && gate.variadicArg)
+    return undefined;
+  return broadcastableParamSlots(gate);
+}
+
+/** Whether the position `i` of a call of plan `plan` maps a list argument
+ * to its elements, each of them a value that cannot hold a list: a
+ * parameter declared `broadcastable<T>` with such a `T`. */
+function mapsToCells(plan: BroadcastSlotPlan, i: number): boolean {
+  const slot = plan.at(i);
+  return (
+    slot.declared === true &&
+    slot.elements !== undefined &&
+    cannotHoldAList(slot.elements)
+  );
 }
 
 /** True when `e` is, or holds, a call whose operator is `name`. */

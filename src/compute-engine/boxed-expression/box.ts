@@ -3339,7 +3339,28 @@ export function validatedLiteralApplicationOperands(
     }
   );
   if (!invalid) return undefined;
-  return keepProvisionalOperands(ce, ops, invalid, checkedType, true);
+  // A list literal at a parameter declared `broadcastable<T>` maps, and each
+  // element is checked against `T` in its own cell (P3 of the
+  // parameter-binding model): `Apply((k: broadcastable<real<0..1>>) ↦ k + 1,
+  // [0.25, 0.5])` is `[1.25, 1.5]`, and `Apply((k: broadcastable<real>) ↦
+  // k + 1, ["a", 2])` is `[Error, 3]`. The type of the list does not prove
+  // that each element is a `T`, and is not refused as a whole.
+  const params = [...(checkedType.args ?? []), ...(checkedType.optArgs ?? [])];
+  const mapped = invalid.map((x, i) => {
+    const p = params[i]?.type;
+    const op = ops[i];
+    if (
+      x !== op &&
+      op !== undefined &&
+      typeof p === 'object' &&
+      p.kind === 'broadcastable' &&
+      isFunction(op, 'List')
+    )
+      return op;
+    return x;
+  });
+  if (mapped.every((x, i) => x === ops[i])) return undefined;
+  return keepProvisionalOperands(ce, ops, mapped, checkedType, true);
 }
 
 /**

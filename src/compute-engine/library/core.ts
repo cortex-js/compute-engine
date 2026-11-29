@@ -120,6 +120,7 @@ import {
   functionLiteralArity,
   functionLiteralParameterNames,
   isUnknownParameterType,
+  isWideParameterType,
 } from '../boxed-expression/function-literal.js';
 
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
@@ -374,6 +375,7 @@ import {
   isWalkableFiniteCollection,
   mayCarryDimensions,
   shapedBroadcastResultType,
+  typeCouldBeCollection,
   withApproximatedInferredParams,
 } from '../collection-utils.js';
 import {
@@ -1401,20 +1403,49 @@ function applyLiteralMaps(
     .some(
       (a, i) =>
         maps(i) &&
-        (isBroadcastableCollection(a) || isUnresolvedMappableOperand(a))
+        (literalArgumentMaps(fn.type.type, a, i) ||
+          isUnresolvedMappableOperand(a))
     );
 }
 
 /**
  * The parameters of a function literal of signature `sig` at which
- * `Apply(fn, …args)` maps a list argument through `applyLiteralMapped`:
- * none (`literalParamsMap`). A parameter declared `broadcastable<T>` maps
- * through the declared map of the application.
+ * `Apply(fn, …args)` maps a list argument through `applyLiteralMapped`: the
+ * parameters declared `broadcastable<T>` (P3 of the parameter-binding
+ * model). `undefined` when there is none: every other parameter binds its
+ * argument whole. Each cell of the map is an `Apply` of the literal to one
+ * row, which checks its element against `T`, and maps an element that is
+ * itself a list again.
  */
 export function literalMappedParameters(
   sig: Type
 ): ((i: number) => boolean) | undefined {
-  return literalParamsMap(sig) ? () => true : undefined;
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined) return undefined;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  const at = params.map((p) => literalBroadcastElements(p.type));
+  if (at.every((x) => x === undefined)) return undefined;
+  return (i) => at[i] !== undefined;
+}
+
+/** The element type `T` of a parameter type `broadcastable<T>`, or
+ * `undefined` for any other parameter type. */
+function literalBroadcastElements(t: Type): Type | undefined {
+  return typeof t === 'object' && t.kind === 'broadcastable'
+    ? t.elements
+    : undefined;
+}
+
+/** Whether the argument `x` at position `i` of a literal of signature
+ * `sig` is mapped: a collection (not a tuple, not a string) at a parameter
+ * declared `broadcastable<T>` that is not itself a `T`. */
+function literalArgumentMaps(sig: Type, x: Expression, i: number): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  const p = params[i]?.type;
+  const t = p === undefined ? undefined : literalBroadcastElements(p);
+  if (t === undefined) return false;
+  return isBroadcastableCollection(x) && !x.type.matches(t);
 }
 
 /**
@@ -1509,6 +1540,76 @@ function derivativeMapsOver(sig: Type): boolean {
         result: sig.result,
       })
   );
+}
+
+/**
+ * Whether an argument in `args` that can be a collection is at a parameter
+ * of `sig` with no declaration (`unknown`) or a wide type
+ * (`isWideParameterType`). The parameter receives the collection whole
+ * (P1 of `docs/plans/2026-11-28-parameter-binding-model.md`), and the
+ * result of the signature, inferred with the parameter read as a scalar,
+ * does not describe the call: with `mk := n ↦ (x ↦ x + n)`,
+ * `Apply(mk(1), [1, 2])` is `[2, 3]`, and the signature of `mk(1)` is
+ * `(x: unknown) -> number`. An argument typed `unknown` is read as a
+ * scalar, as the operators read a symbol with no value.
+ */
+function collectionAtWideParameter(
+  sig: Type,
+  args: ReadonlyArray<OperandDescriptor>
+): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  return args.some((a, i) => {
+    const p = params[i]?.type ?? sig.variadicArg?.type;
+    return (
+      p !== undefined &&
+      isWideParameterType(p) &&
+      a.type !== 'unknown' &&
+      typeCouldBeCollection(a.type)
+    );
+  });
+}
+
+/**
+ * Whether the callee `fn` is a `Composition` whose last step is a function
+ * literal with a parameter annotated with a scalar type (a number, a
+ * boolean, a string) that receives an argument in `args` that is a tuple or
+ * a collection by its type. Such a parameter is strict (P2 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`), and the application
+ * is an `incompatible-type` error: `Apply(Composition(Length, (x: real) ↦
+ * [x, x]), [1, 2])`. The signature of the composition does not say that the
+ * parameter is annotated (the parameter of a library step can be mapped),
+ * so the step itself is read.
+ */
+function compositionRefusesArgument(
+  fn: OperandDescriptor,
+  args: ReadonlyArray<OperandDescriptor>
+): boolean {
+  const st = fn.structureOf?.();
+  if (st?.kind !== 'application' || st.head !== 'Composition') return false;
+  const last = st.children[st.children.length - 1]?.structureOf?.();
+  if (last?.kind !== 'function-literal') return false;
+  return args.some((a, i) => {
+    const p = last.parameters[i]?.annotated;
+    if (
+      p === undefined ||
+      p === 'never' ||
+      !(
+        isSubtype(p, 'number') ||
+        isSubtype(p, 'boolean') ||
+        isSubtype(p, 'string')
+      )
+    )
+      return false;
+    const t = resolveTypeAlias(a.type);
+    return (
+      t !== 'never' &&
+      t !== 'error' &&
+      (isTupleShapedType(t) ||
+        (isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE) &&
+          !isSubtype(t, 'string')))
+    );
+  });
 }
 
 function appliedCalleeMapType(
@@ -1671,9 +1772,11 @@ function applyLiteralMapType(
     const derivative = appliedCalleeMapType(fn, args);
     if (derivative !== undefined) return derivative;
     const value = curriedLiteralValue(st, fn, context);
-    return value === undefined
-      ? undefined
-      : applyLiteralMapType(value, args, context, false);
+    if (value === undefined) return undefined;
+    return (
+      applyLiteralMapType(value, args, context, false) ??
+      (collectionAtWideParameter(value.type, args) ? 'any' : undefined)
+    );
   }
   if (st?.kind !== 'function-literal') {
     // A type-only signature can map a scalar tuple position even when a
@@ -1877,9 +1980,9 @@ function applyLiteralMapped(
 ): Expression | ApplyCells | undefined {
   // A parameter that binds whole beside a parameter typed `unknown` takes
   // its argument whole in every cell (`literalMappedParameters`).
-  const maps = literalMappedParameters(fn.type.type) ?? (() => true);
-  const mapped = (x: Expression, i: number) =>
-    maps(i) && isBroadcastableCollection(x);
+  const sig = fn.type.type;
+  const mapped = (x: Expression, i: number) => literalArgumentMaps(sig, x, i);
+  const maps = literalMappedParameters(sig) ?? (() => false);
   // The arguments of a rest parameter are bound whole, after the mapped
   // ones, in every cell (`mappedArgumentCount`).
   const fixed = Math.min(args.length, mappedArgumentCount(fn.type.type));
@@ -5760,11 +5863,16 @@ function anonymousApplicationType(
       return 'unknown';
     return curried;
   }
+  // A function literal with a parameter declared `broadcastable<T>` maps
+  // over a collection argument there (`applyLiteralMapped`).
+  const declaredMap = broadcastLiteralApplicationType(fn, args, context, 0);
+  if (declaredMap !== undefined) return declaredMap;
   // A function literal with scalar parameters maps over a collection
   // argument (`applyLiteralMaps`): the call is typed as the mapped
   // collection (`applyLiteralMapType`).
   const mapped = applyLiteralMapType(fn, args, context);
   if (mapped !== undefined) return mapped;
+  if (compositionRefusesArgument(fn, args)) return 'error';
   const instantiated = instantiatedResultTypeOverActuals(
     t,
     args.map(actualOfDescriptor),
@@ -5778,6 +5886,75 @@ function anonymousApplicationType(
   return (
     appliedLiteralResultType(fn, args, declared, context.derive) ?? declared
   );
+}
+
+/**
+ * The type of `Apply(fn, …args)` when `fn` has a parameter declared
+ * `broadcastable<T>` that receives a collection that is not a `T`: the
+ * application maps over that argument (`applyLiteralMapped`), and each cell
+ * is the application to one row, typed here with the element type of each
+ * mapped argument. An element that is itself a list maps again. The value
+ * of `Apply((k: broadcastable<real>) ↦ (k, k), [1, 2])` is `[(1, 1), (2,
+ * 2)]`, typed `list<tuple<real, real>>`. `undefined` when no argument maps;
+ * `any` when an argument at such a parameter may or may not be a collection.
+ */
+function broadcastLiteralApplicationType(
+  fn: OperandDescriptor,
+  args: ReadonlyArray<OperandDescriptor>,
+  context: TypeHandlerContext,
+  depth: number
+): Type | undefined {
+  // Only a function literal: the application of another callee, such as a
+  // `Composition` whose last step is such a literal, does not map the whole
+  // callee.
+  if (fn.structureOf?.()?.kind !== 'function-literal') return undefined;
+  const sig = fn.type;
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  const maps = literalMappedParameters(sig);
+  if (maps === undefined) return undefined;
+  if (depth > 4) return 'any';
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  const count = Math.min(args.length, mappedArgumentCount(sig));
+  let mapped = false;
+  const cells: OperandDescriptor[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const p = params[i]?.type;
+    if (
+      i >= count ||
+      !maps(i) ||
+      typeof p !== 'object' ||
+      p.kind !== 'broadcastable'
+    ) {
+      cells.push(a);
+      continue;
+    }
+    const t = resolveTypeAlias(a.type);
+    if (t === 'error') return 'error';
+    if (isSubtype(t, p.elements)) {
+      cells.push(a);
+      continue;
+    }
+    if (
+      isTupleShapedType(t) ||
+      isSubtype(t, 'string') ||
+      !isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)
+    ) {
+      if (typeCouldBeCollection(t)) return 'any';
+      cells.push(a);
+      continue;
+    }
+    const element = collectionElementType(t);
+    if (element === undefined) return 'any';
+    mapped = true;
+    cells.push(describeType(element));
+  }
+  if (!mapped) return undefined;
+  const cell =
+    broadcastLiteralApplicationType(fn, cells, context, depth + 1) ??
+    anonymousApplicationType(fn, cells, context);
+  if (cell === 'error') return 'error';
+  return { kind: 'list', elements: cell };
 }
 
 installAnonymousCalleeDerivation(anonymousApplicationType);

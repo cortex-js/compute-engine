@@ -29,7 +29,6 @@ import { isSubtype } from '../../src/common/type/subtype';
  */
 
 const POINT = 'tuple<number, number>';
-const MOVE = 'a \\mapsto (a.x+1, a.y+1)';
 const PAIR = 'a \\mapsto (a, 1)';
 
 function call(
@@ -55,30 +54,31 @@ function call(
 
 describe('the type of a call over an absent argument', () => {
   test.each([
-    [`broadcastable<${POINT}>`, MOVE],
     ['list<real>', PAIR],
     ['string', PAIR],
     ['boolean', PAIR],
-  ])(
-    'an absent argument at a `%s` parameter is refused',
-    (signature, body) => {
-      const r = call(signature, body);
-      expect(r.type).toBe('error');
-      expect(r.absentFits).toBe('error');
-      expect(r.absent).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
-    }
-  );
+  ])('an absent argument at a `%s` parameter is refused', (signature, body) => {
+    const r = call(signature, body);
+    expect(r.type).toBe('error');
+    expect(r.absentFits).toBe('error');
+    expect(r.absent).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+  });
 
-  // A point parameter (a tuple of numbers) is like a numeric one.
-  test.each([['real'], ['integer'], ['number'], [POINT]])(
-    'an absent argument at a `%s` parameter gives Missing',
-    (signature) => {
-      const r = call(signature, PAIR);
-      expect(r.type).toBe('missing');
-      expect(r.absent).toBe('"Missing"');
-      expect(r.absentFits).toBe(true);
-    }
-  );
+  // A point parameter (a tuple of numbers) is like a numeric one. A
+  // `broadcastable<T>` parameter reads an argument that is not a collection
+  // as a `T` (P3 of the parameter-binding model).
+  test.each([
+    ['real'],
+    ['integer'],
+    ['number'],
+    [POINT],
+    [`broadcastable<${POINT}>`],
+  ])('an absent argument at a `%s` parameter gives Missing', (signature) => {
+    const r = call(signature, PAIR);
+    expect(r.type).toBe('missing');
+    expect(r.absent).toBe('"Missing"');
+    expect(r.absentFits).toBe(true);
+  });
 
   test.each([['any'], ['unknown'], [undefined]])(
     'an absent argument at a `%s` parameter is bound as it is',

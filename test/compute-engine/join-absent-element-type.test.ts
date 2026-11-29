@@ -515,12 +515,10 @@ describe('AN OPERAND TYPED WITH `any` CAN HOLD AN ABSENT ELEMENT', () => {
       ['Map', 'Sqrt', 'B'],
       'list<complex | indexed_collection<any> | infinity | missing>',
     ],
-    // `g` has only scalar parameters, so it maps over an element that is a
-    // list, as `Sqrt` does (ROADMAP CE-485).
-    [
-      ['Map', 'g', 'B'],
-      'list<indexed_collection<any> | integer | missing>',
-    ],
+    // `g` declares an `integer` parameter, which is strict (P2 of the
+    // parameter-binding model): an element that is a list is refused, and
+    // the element of the result is an integer or absent.
+    [['Map', 'g', 'B'], 'list<integer | missing>'],
   ])('%j', (json, type) => {
     const expr = ce4.box(json as any);
     expect(expr.type.toString()).toBe(type);

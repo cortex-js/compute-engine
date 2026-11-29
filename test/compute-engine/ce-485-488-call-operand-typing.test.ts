@@ -218,14 +218,19 @@ describe('AN ELEMENT OF A list<unknown> AT A DECLARED SCALAR PARAMETER', () => {
 describe('A CALL AT A POINT PARAMETER ON THE DESCRIPTOR ROUTE', () => {
   const ce = new ComputeEngine();
   const body = ['Function', ['Add', ['At', 'p', 1], ['At', 'p', 2]], 'p'];
-  ce.declare('k', '(tuple<number, number>) -> number');
+  // A parameter declared `tuple<…>` is strict (P2 of the parameter-binding
+  // model): the point parameter that maps is declared
+  // `broadcastable<tuple<…>>`.
+  ce.declare('k', '(broadcastable<tuple<number, number>>) -> number');
   ce.assign('k', ce.box(body as any));
   // `h` has an inferred signature.
   ce.assign('h', ce.box(body as any));
+  ce.declare('ks', '(tuple<number, number>) -> number');
+  ce.assign('ks', ce.box(body as any));
 
-  // The parameter of `h` is read by index, so it takes a list of points
-  // whole (user decision 2026-11-14): `h` of a list of points is the first
-  // point plus the second. The declared point parameter of `k` maps.
+  // The parameter of `h` has no declaration, so it takes a list of points
+  // whole (P1): `h` of a list of points is the first point plus the second.
+  // The declared point parameter of `k` maps.
   test.each([
     ['list<tuple<number, number>>', 'list<number>', 'tuple<number, number>'],
     ['tuple<number, number>', 'number', 'number'],
@@ -251,6 +256,12 @@ describe('A CALL AT A POINT PARAMETER ON THE DESCRIPTOR ROUTE', () => {
     }
   });
 
+  test('a strict point parameter refuses a list of points on both routes', () => {
+    ce.declare('vs', 'list<tuple<number, number>>');
+    expect(ce.box(['ks', 'vs']).type.toString()).toBe('error');
+    expect(derived(ce, 'ks', ['list<tuple<number, number>>'])).toBe('error');
+  });
+
   // A declared type cannot name `missing` (`docs/ERROR-MODEL.md`,
   // "`Missing` is a result only — user decision of 2026-11-02"), so only the
   // descriptor route reads an operand type with a `missing` arm, an inferred
@@ -270,7 +281,7 @@ describe('A CALL AT A POINT PARAMETER ON THE DESCRIPTOR ROUTE', () => {
 
   test('the value over a list of points matches the derived type', () => {
     const local = new ComputeEngine();
-    local.declare('k', '(tuple<number, number>) -> number');
+    local.declare('k', '(broadcastable<tuple<number, number>>) -> number');
     local.assign('k', local.box(body as any));
     local.declare('y', 'list<tuple<number, number>>');
     local.assign('y', local.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));

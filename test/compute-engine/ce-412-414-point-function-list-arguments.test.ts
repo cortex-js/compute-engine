@@ -121,7 +121,10 @@ describe('CE-412: A broadcastable<tuple<…>> PARAMETER COMPILES OVER A LIST OF 
   });
 });
 
-describe('CE-413: A BARE tuple<…> PARAMETER MAPS A LIST OF UNKNOWN LENGTH', () => {
+// A bare `tuple<…>` parameter is strict (P2 of the parameter-binding
+// model): only a parameter declared `broadcastable<tuple<…>>` maps a list of
+// points.
+describe('CE-413: A broadcastable<tuple<…>> PARAMETER MAPS A LIST OF UNKNOWN LENGTH', () => {
   function engine(param: string): ComputeEngine {
     const ce = new ComputeEngine();
     ce.declare('n', 'integer');
@@ -139,7 +142,7 @@ describe('CE-413: A BARE tuple<…> PARAMETER MAPS A LIST OF UNKNOWN LENGTH', ()
     return ce;
   }
 
-  test.each([POINT, `broadcastable<${POINT}>`])(
+  test.each([`broadcastable<${POINT}>`])(
     'the call maps lazily, then reads each point (parameter %s)',
     (param) => {
       const ce = engine(param);
@@ -163,11 +166,17 @@ describe('CE-413: A BARE tuple<…> PARAMETER MAPS A LIST OF UNKNOWN LENGTH', ()
   );
 
   test('control: with n assigned, the call maps one point per call', () => {
-    const ce = engine(POINT);
+    const ce = engine(`broadcastable<${POINT}>`);
     ce.assign('n', 4);
     const lp = ce.parse('l(P)').evaluate();
     expect(lp.operator).toBe('List');
     expect(lp.nops).toBe(5);
+  });
+
+  test('a bare tuple<…> parameter refuses the list of points', () => {
+    const ce = engine(POINT);
+    ce.assign('n', 4);
+    expect(ce.parse('l(P)').evaluate().toString()).toMatch(/incompatible-type/);
   });
 });
 
@@ -396,9 +405,9 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
           'incompatible-type'
         );
       }
-      expect(routes(ce, 'f([(1,2),(3,4)], [(10,20),(30,40)])', ['f', L, M])).toContain(
-        'incompatible-type'
-      );
+      expect(
+        routes(ce, 'f([(1,2),(3,4)], [(10,20),(30,40)])', ['f', L, M])
+      ).toContain('incompatible-type');
     });
   }
 
@@ -544,10 +553,6 @@ describe('review round 2 (compiler)', () => {
     expect(r.success).toBe(false);
     expect(r.run({})).toEqual([[[11, 22]], [[33, 44]]]);
   });
-
-
-
-
 });
 
 describe('review round 2 (interpreter)', () => {
@@ -584,8 +589,12 @@ describe('review round 2 (interpreter)', () => {
   });
 
   test('a scalar slot typed as a union maps each arm at its depth', () => {
+    // The slot maps only when it is declared `broadcastable<real>` (P3 of
+    // the parameter-binding model).
     const ce = new ComputeEngine();
-    ce.declare('h', { signature: '(tuple<real, real>, real) -> real' });
+    ce.declare('h', {
+      signature: '(tuple<real, real>, broadcastable<real>) -> real',
+    });
     ce.assign('h', ce.parse('(P, t) \\mapsto P.x + t'));
     ce.declare('U', 'real | list<list<real>>');
     // Before, the call was typed `real | list<real>`.
@@ -713,10 +722,10 @@ describe('review round 3 (interpreter)', () => {
   // value must not depend on the length of the lists.
   const B = `broadcastable<${POINT}>`;
 
-  test('a list of lists at an unknown slot beside a broadcastable slot maps one rank', () => {
-    // The `unknown` slot of the declared plan maps one rank down and binds
-    // each element whole (`slotMapsOneRank`), so the value is a list of
-    // results. Before, the call was typed `list<list<real>>`.
+  test('a list of lists at an unknown slot beside a broadcastable slot binds whole', () => {
+    // The `unknown` slot binds its argument whole (P1 of the
+    // parameter-binding model): only the `broadcastable` slot maps. The
+    // call is typed from the body, `42`.
     const ce = new ComputeEngine();
     ce.declare('f', {
       signature:
@@ -733,10 +742,12 @@ describe('review round 3 (interpreter)', () => {
         ['Tuple', 1, 2],
         ['List', ['List', 1], ['List', 2]],
       ] as never);
-      expect(call.type.toString()).toBe('list<real>');
       const value = call.evaluate();
-      expect(value.toString()).toBe('[42,42]');
-      expect(isSubtype(value.type.type, call.type.type)).toBe(true);
+      expect([call.type.toString(), value.toString()]).toEqual(
+        first[0] === 'Tuple' ? ['42', '42'] : ['list<42^2>', '[42,42]']
+      );
+      // The value of a list literal is typed by its widened elements.
+      expect(value.type.matches('list<integer>') || value.is(42)).toBe(true);
     }
     // An operand that may or may not be a list gives both shapes.
     ce.declare('U', 'real | list<list<real>>');

@@ -4119,6 +4119,11 @@ function acceptsNaNArgument(
   internals: ValidateArgumentsInternals | undefined
 ): boolean {
   if (internals?.userFunction !== true) return false;
+  // At a parameter declared `broadcastable<T>`, an argument that is not a
+  // collection binds whole and is read as a `T`: the absent value and `NaN`
+  // are accepted where `T` accepts them.
+  if (typeof param === 'object' && param.kind === 'broadcastable')
+    param = param.elements;
   // The absent value at a point parameter (a tuple of numbers,
   // `pointArity()`) makes the call `Missing`, as at a numeric parameter. A
   // `NaN` point (a tuple whose coordinates are all `NaN`, the value of a

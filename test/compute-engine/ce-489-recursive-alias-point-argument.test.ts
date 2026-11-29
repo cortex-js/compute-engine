@@ -98,10 +98,14 @@ describe('CE-489: a recursive alias at a declared point parameter', () => {
     expect(() => ce.assign('y', ce.box(['List', ['Tuple', 1, 2], 3]))).toThrow(
       /not compatible with the type "A"/
     );
-    // The literal is refused with an `incompatible-type` error.
+    // At a `broadcastable<P>` parameter the literal maps, and the element
+    // that is not a point is an `incompatible-type` error in its own cell
+    // (P3 of the parameter-binding model).
     const lit = ce.box(['k', ['List', ['Tuple', 1, 2], 3]]);
-    expect(lit.type.toString()).toBe('error');
-    expect(lit.evaluate().toString()).toMatch(/incompatible-type/);
+    expect(lit.type.toString()).toBe('list<number>');
+    const v = lit.evaluate();
+    expect(v.operator).toBe('List');
+    expect(v.toString()).toMatch(/^\[3,Error\(.*incompatible-type/);
   });
 
   test('a list whose elements can be a point or a list', () => {
@@ -129,8 +133,14 @@ describe('CE-489: a recursive alias at a declared point parameter', () => {
   });
 
   test('a recursive alias with a leaf that is not a point is refused', () => {
+    // The call maps (P3): each leaf that is not a point is an error in its
+    // cell.
     const ce = engine('list<A> | list<integer>');
-    expect(ce.box(['k', 'y']).type.toString()).toBe('error');
+    expect(ce.box(['k', 'y']).type.toString()).toBe(RESULT);
+    ce.assign('y', ce.box(['List', 1, 2]));
+    expect(ce.box(['k', 'y']).evaluate().toString()).toMatch(
+      /^\[Error\(.*incompatible-type.*\),Error\(/
+    );
   });
 
   test('a self-reference outside a constructor keeps its type', () => {
@@ -240,8 +250,14 @@ describe('CE-489: a union of point arms of different ranks', () => {
   });
 
   test('an arm that is not a nesting of points is refused', () => {
+    // The call maps (P3): each leaf that is not a point is an error in its
+    // cell.
     const ce = withY(`list<${P}> | list<list<string>>`);
-    expect(ce.box(['k', 'y']).type.toString()).toBe('error');
+    expect(ce.box(['k', 'y']).type.toString()).toBe('list<list<any> | number>');
+    ce.assign('y', ce.box(['List', ['List', "'a'"]]));
+    expect(ce.box(['k', 'y']).evaluate().toString()).toMatch(
+      /^\[\[Error\(.*incompatible-type/
+    );
   });
 
   test('a list whose elements can be a point or a list of points', () => {

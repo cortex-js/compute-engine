@@ -259,7 +259,9 @@ import { contextualSlotSignature } from '../boxed-expression/generic-instantiati
 import {
   broadcastAdmitsCollectionElement,
   broadcastCallbackResultType,
-  signatureParamsAreScalar,
+  cannotHoldATuple,
+  signatureMapsEveryPositionToCells,
+  unwrapBroadcastableParams,
 } from '../boxed-expression/callback-broadcast-admission.js';
 import { interval, intervalContains } from '../numerics/interval.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
@@ -5808,14 +5810,22 @@ function declaredOrCallElementTypeD(
     if (called !== undefined) return called;
     // A parameter typed `unknown` binds a collection whole (P1 of the
     // parameter-binding model), and the inferred result then says nothing
-    // about the call: the body can broadcast over the collection. Unless
-    // every element is a number, a boolean or a string, the element of the
-    // result is `any`. With `g := x ↦ x + 10` and `t := ([1, 2], 3)`,
-    // `Map(g, t)` is `[[11, 12], 13]`; it was typed `list<number>`.
+    // about the call: the body can broadcast over the collection. When an
+    // element can be a collection or a tuple, the element of the result is
+    // `any`. With `g := x ↦ x + 10` and `t := ([1, 2], 3)`, `Map(g, t)` is
+    // `[[11, 12], 13]`; it was typed `list<number>`. An element typed
+    // `unknown` is read as the operators read a value of that type, a
+    // scalar, as the inferred result read it.
     if (
-      !sources.every((s) => {
-        const e = mappingSourceElementTypeD(s);
-        return e !== undefined && isSubtype(e, 'number | boolean | string');
+      sources.some((s) => {
+        const e = s.facts.elementType ?? collectionElementType(s.type);
+        return (
+          e === undefined ||
+          (e !== 'unknown' &&
+            e !== 'never' &&
+            !isSubtype(e, 'number | boolean | string') &&
+            (typeCouldBeCollection(e) || !cannotHoldATuple(e)))
+        );
       })
     )
       return 'any';
@@ -6056,17 +6066,35 @@ function userCallbackOverRowsTypeD(
     signature.variadicArg !== undefined
   )
     return undefined;
-  return signature === undefined
+  const mapped = mappedUserSignature(signature);
+  return mapped === undefined
     ? undefined
-    : broadcastCallbackResultType(signature, element);
+    : broadcastCallbackResultType(mapped, element);
 }
 
 /**
- * The signature of the callback `fn` when `fn` is a symbol that names a user
+ * The signature with which a call of a user function of signature
+ * `signature` maps over a collection argument at every position: when every
+ * parameter is declared `broadcastable<T>` with a `T` that can hold neither
+ * a list nor a tuple (`signatureMapsEveryPositionToCells`), `signature` with
+ * each `broadcastable<T>` read as `T`. `undefined` for any other signature:
+ * a parameter with no declaration receives a collection whole, and one
+ * declared with another type refuses it (P1 and P2 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`).
+ */
+function mappedUserSignature(signature: Type | undefined): Type | undefined {
+  if (signature === undefined || !signatureMapsEveryPositionToCells(signature))
+    return undefined;
+  return unwrapBroadcastableParams(signature)?.working;
+}
+
+/**
+ * The signature of the callback `fn`, read as the signature of the map of a
+ * call (`mappedUserSignature`), when `fn` is a symbol that names a user
  * function (a value that holds a function literal, or an operator definition
- * made from one) whose signature has only scalar parameters and no rest
- * parameter (`signatureParamsAreScalar`), or `undefined` otherwise. A call
- * of such a function maps over an argument that is a list, as
+ * made from one) whose every parameter is declared `broadcastable<T>` and
+ * that has no rest parameter, or `undefined` otherwise. A call of such a
+ * function maps over an argument that is a list, as
  * `userCallbackOverRowsTypeD` reads it.
  */
 function userFunctionScalarSignatureD(
@@ -6086,9 +6114,8 @@ function userFunctionScalarSignatureD(
   const signature = def?.operator?.signature.type ?? def?.value?.type?.type;
   return typeof signature === 'object' &&
     signature.kind === 'signature' &&
-    signature.variadicArg === undefined &&
-    signatureParamsAreScalar(signature)
-    ? signature
+    signature.variadicArg === undefined
+    ? mappedUserSignature(signature)
     : undefined;
 }
 
@@ -7869,7 +7896,10 @@ function absentCellAnswerMayBeMissing(
     sig.kind === 'signature' &&
     sources.some((d, k) => {
       const slots = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
-      const p = slots[k]?.type ?? sig.variadicArg?.type;
+      let p = slots[k]?.type ?? sig.variadicArg?.type;
+      // A parameter declared `broadcastable<T>` reads the absent value as a
+      // parameter declared `T` does.
+      if (typeof p === 'object' && p.kind === 'broadcastable') p = p.elements;
       return (
         typeCouldHoldMissing(d.type) &&
         p !== undefined &&

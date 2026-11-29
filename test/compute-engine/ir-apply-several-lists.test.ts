@@ -303,10 +303,12 @@ describe('the declines', () => {
   test('a body that calls a user function with declared scalar parameters', () => {
     // `f` is declared `(real, real) -> real`, a strict type (P2): the
     // interpreter refuses the list that `a` binds whole, so the compilation
-    // declines rather than map.
+    // declines rather than map. The static type of the application is
+    // `error` (the list at the strict parameter of `f`), which is the cause
+    // of the decline.
     expect(
       failure(() => js(apply(F(['f', 'a', 'b'], 'a', 'b'), 'P', 't')))
-    ).toMatch(/the interpreter binds the list whole/);
+    ).toMatch(/static type error/);
   });
 
   test('on GLSL, a list of a run-time length', () => {

@@ -139,14 +139,20 @@ describe('a call that maps a list whose cells may be tuples', () => {
     expect(expr.evaluate().toString()).toBe('[(2, 4),10]');
   });
 
-  test('a body that is not component-wise gives `list<any>`', () => {
-    expect(
-      typeAndValue(
-        engine('number | tuple<real, real>', ['Function', ['Abs', 'a'], 'a']),
-        ['T', PAIR],
-        ['Tuple', 3, 4]
-      )
-    ).toEqual({ type: 'list<any>', value: '[5,5]', fits: true });
+  test('a body that is not component-wise is typed from the body', () => {
+    // `Abs` maps over the list it receives whole, and the absolute value of
+    // a point is its norm: `[5, 5]`. The value of the list literal is typed
+    // by its widened elements (`integer`), so it is not compared with the
+    // type of the call (`real<0..>`).
+    const r = typeAndValue(
+      engine('number | tuple<real, real>', ['Function', ['Abs', 'a'], 'a']),
+      ['T', PAIR],
+      ['Tuple', 3, 4]
+    );
+    expect([r.type, r.value]).toEqual([
+      'list<real<0..> | signed_infinity>',
+      '[5,5]',
+    ]);
   });
 
   test('a second operand that the call binds whole', () => {
@@ -168,21 +174,27 @@ describe('a call that maps a list whose cells may be tuples', () => {
     });
   });
 
-  test.each([
-    'string | tuple<real, real>',
-    'boolean | tuple<real, real>',
-  ])('a tuple arm beside another kind of arm: `%s` is typed `any`', (t) => {
-    expect(typeAndValue(engine(t), ['T', PAIR], ['Tuple', 3, 4])).toEqual({
-      type: 'any',
-      value: '[(6, 8),(6, 8)]',
-      fits: true,
-    });
-  });
+  test.each(['string | tuple<real, real>', 'boolean | tuple<real, real>'])(
+    'a tuple arm beside another kind of arm: `%s`',
+    (t) => {
+      // The body `2a` is typed over `[y, y]`: the arm that `Multiply` refuses
+      // is not a value of the call.
+      expect(typeAndValue(engine(t), ['T', PAIR], ['Tuple', 3, 4])).toEqual({
+        type: 'list<number | tuple<real, real>>',
+        value: '[(6, 8),(6, 8)]',
+        fits: true,
+      });
+    }
+  );
 
   test.each([
     ['number | tuple<real, real>', 'pt', 'list<pt^2>'],
-    ['string | tuple<real, real>', 'pt', 'any'],
-    ['number | tuple<real, real>', 'boolean | pt', 'any'],
+    ['string | tuple<real, real>', 'pt', 'list<pt^2>'],
+    [
+      'number | tuple<real, real>',
+      'boolean | pt',
+      'list<number | tuple<real, real>>',
+    ],
   ])(
     'a transparent alias `pt = %s`, operand `%s`, is unfolded',
     (definition, operand, expected) => {

@@ -84,11 +84,7 @@ import {
   isShadowedSymbol,
   shadowsLibraryName,
 } from '../../library-shadowing.js';
-import {
-  literalMappedParameters,
-  literalParamsMap,
-  pipeStageAsCall,
-} from '../../library/core.js';
+import { literalParamsMap, pipeStageAsCall } from '../../library/core.js';
 import { fixedListIntegrals } from '../../library/calculus.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import {
@@ -3935,15 +3931,13 @@ function lowerOnce(
         // is atomic); at another parameter of no stated type, the argument
         // binds whole (below).
         // The parameters at which a list argument is lowered as a map: a
-        // parameter declared `broadcastable<T>`
-        // (`literalMappedParameters()`), and a parameter of no stated type
-        // whose every use is pointwise (`pointwiseUntypedParameters()`),
-        // where the map gives the interpreter's value. At another
-        // parameter the list binds whole.
-        const declaredMaps = literalMappedParameters(sig);
+        // parameter of no stated type or declared `broadcastable<T>` whose
+        // every use is pointwise (`pointwiseUntypedParameters()`), where
+        // the map gives the interpreter's value. At another parameter the
+        // list binds whole, and a list there declines when the interpreter
+        // maps it (`literalMappedParameters()`).
         const pointwise = pointwiseUntypedParameters(f, sig);
-        const mapsAt = (i: number): boolean =>
-          declaredMaps?.(i) ?? pointwise[i] === true;
+        const mapsAt = (i: number): boolean => pointwise[i] === true;
         const maps = literalParamsMap(sig) || pointwise.some((x) => x);
         const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
         const values = args.map((a, i) => {

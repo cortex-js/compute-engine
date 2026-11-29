@@ -213,10 +213,15 @@ describe('STATIC TYPE OF THE APPLICATION OF AN APPLIED CALLEE', () => {
     ).toEqual(['any', '(2, 4)']));
 
   test('a composition applies its steps one after another', () => {
-    // The last step maps over the list, and `Length` takes the whole list
-    // of results: the value is a scalar, not a list.
+    // The last step maps over the list (its parameter is declared
+    // `broadcastable<real>`) or receives it whole (no declaration), and
+    // `Length` takes the whole value: the value is a scalar, not a list.
     for (const last of [
-      ['Function', ['List', 'x', 'x'], ['Typed', 'x', { str: 'real' }]],
+      [
+        'Function',
+        ['List', 'x', 'x'],
+        ['Typed', 'x', { str: 'broadcastable<real>' }],
+      ],
       ['Function', ['List', 'x', 'x'], 'x'],
     ] as Json[]) {
       const [type, value] = typeAndValue(new ComputeEngine(), [
@@ -227,6 +232,18 @@ describe('STATIC TYPE OF THE APPLICATION OF AN APPLIED CALLEE', () => {
       expect(value).toBe('2');
       expect(type.startsWith('list')).toBe(false);
     }
+    // A parameter declared `real` is strict (P2): the list is refused.
+    const strict = typeAndValue(new ComputeEngine(), [
+      'Apply',
+      [
+        'Composition',
+        'Length',
+        ['Function', ['List', 'x', 'x'], ['Typed', 'x', { str: 'real' }]],
+      ],
+      ['List', 1, 2],
+    ]);
+    expect(strict[0]).toBe('error');
+    expect(strict[1]).toMatch(/incompatible-type/);
   });
 
   test('controls: a scalar argument, a named callee, a list parameter', () => {
@@ -260,9 +277,11 @@ describe('STATIC TYPE OF THE APPLICATION OF AN APPLIED CALLEE', () => {
 
 // A callee of `Apply` that is a call of a curried user function, such as
 // `mk(1)` with `mk := n ↦ (x ↦ x + n)`, is evaluated to the inner function
-// literal (`x ↦ x + 1`), and that literal maps over a list argument where
-// its parameters are scalar. The static type of the call is then a list of
-// the result of the signature of the callee. Before, it was the scalar
+// literal (`x ↦ x + 1`). Its parameter has no declaration, so it receives a
+// list argument whole (P1 of the parameter-binding model), and the body
+// decides the value. The result of the signature of the callee, inferred
+// with the parameter read as a scalar, does not describe the call, and the
+// body is not typed here: the call is typed `any`. Before, it was the scalar
 // result (`number`) for the value `[2, 3]`.
 describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
   const typeAndValue = (ce: ComputeEngine, json: Json) => {
@@ -286,7 +305,7 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
         ['mk', 1],
         ['List', 1, 2],
       ])
-    ).toEqual(['vector<2>', '[2,3]']));
+    ).toEqual(['any', '[2,3]']));
 
   test('a list of lists keeps the depth', () =>
     expect(
@@ -295,7 +314,7 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
         ['mk', 1],
         ['List', ['List', 1, 2], ['List', 3]],
       ])
-    ).toEqual(['list<list<number>>', '[[2,3],[4]]']));
+    ).toEqual(['any', '[[2,3],[4]]']));
 
   test('an inner literal whose value is a list', () =>
     expect(
@@ -304,7 +323,7 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
         ['mk', 1],
         ['List', 1, 2],
       ])
-    ).toEqual(['list<unknown>', '[[1,2],1]']));
+    ).toEqual(['any', '[[1,2],1]']));
 
   test('the body is not typed with the outer parameter unbound', () => {
     // The inner body reads `n`, which is the argument of the outer call
@@ -321,7 +340,7 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
     ce.assign('n', ce.box(['List', 1, 2]));
     expect(
       typeAndValue(ce, ['Apply', ['mk', 1], ['List', 10, 20]])
-    ).toEqual(['vector<2>', '[11,21]']);
+    ).toEqual(['any', '[11,21]']);
   });
 
   test('an inline call of a curried literal', () => {
@@ -331,12 +350,12 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
       ['List', 10, 20],
     ];
     expect(typeAndValue(new ComputeEngine(), inline)).toEqual([
-      'vector<2>',
+      'any',
       '[11,21]',
     ]);
     const ce = new ComputeEngine();
     ce.assign('n', ce.box(['List', 1, 2]));
-    expect(typeAndValue(ce, inline)).toEqual(['vector<2>', '[11,21]']);
+    expect(typeAndValue(ce, inline)).toEqual(['any', '[11,21]']);
   });
 
   test('an inline call that is not a call of a curried literal', () => {
@@ -366,7 +385,7 @@ describe('STATIC TYPE OF THE APPLICATION OF A CURRIED FUNCTION', () => {
     const ce = new ComputeEngine();
     ce.parse('\\operatorname{mk}(n) := x \\mapsto x+n').evaluate();
     expect(typeAndValue(ce, ['Apply', ['mk', 1], ['List', 1, 2]])).toEqual([
-      'vector<2>',
+      'any',
       '[2,3]',
     ]);
   });

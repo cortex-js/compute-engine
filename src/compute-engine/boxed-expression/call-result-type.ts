@@ -210,7 +210,13 @@ function wideArgumentKind(
   const kind = wideParameterArgument(t);
   if (kind !== 'top' || resolveTypeAlias(t) !== 'unknown') return kind;
   const structure = arg.structureOf?.();
-  return structure?.kind === 'symbol' && structure.free === true
+  // A symbol that the body of a function literal reads from outside the
+  // literal, with no value (`captured`), can get any value before the call,
+  // a list among them (ROADMAP CE-478): with `g := s ↦ 2s` and
+  // `f := t ↦ g(y)`, `f(1)` is `[2, 4, 6]` after `y := [1, 2, 3]`.
+  return structure?.kind === 'symbol' &&
+    structure.free === true &&
+    structure.captured !== true
     ? undefined
     : kind;
 }
@@ -326,7 +332,9 @@ function alwaysAbsentAtNumericParameter(
       return false;
     if (declaredParams === null)
       declaredParams = declaredParameterTypes(binding);
-    const p = functionLiteralParameterType(params[i]) ?? declaredParams?.[i];
+    let p = functionLiteralParameterType(params[i]) ?? declaredParams?.[i];
+    // A `broadcastable<T>` parameter binds the absent value as a `T`.
+    if (typeof p === 'object' && p.kind === 'broadcastable') p = p.elements;
     return (
       p !== undefined &&
       p !== 'never' &&
@@ -2008,6 +2016,26 @@ function literalBodyResultTypeInContext(
     const t = presentPart(args[i].type);
     names.push(name);
     present.push(t);
+    // A FREE symbol of type `unknown` (an undeclared `x`) beside a
+    // collection argument is read as the operators read it where it is
+    // written in place of the parameter: a generic value, as
+    // `wideArgumentKind` reads it. With `f := (t, a) ↦ t^2 + a`,
+    // `f(x, [1, 2])` is typed as `x^2 + [1, 2]` is, a list, where the
+    // result of the signature does not describe the call. Beside scalar
+    // arguments the call keeps the result of the signature.
+    if (
+      t === 'unknown' &&
+      (partialArgCount === undefined || i < partialArgCount) &&
+      args.some(
+        (a) => wideParameterArgument(presentPart(a.type)) === 'collection'
+      )
+    ) {
+      const structure = args[i].structureOf?.();
+      if (structure?.kind === 'symbol' && structure.free === true) {
+        env.set(name, args[i]);
+        continue;
+      }
+    }
     // Unknown arguments may be collections at runtime. Do not infer a scalar
     // result by treating an unknown parameter as a numeric operand. A union
     // whose every member is a scalar (`real | nan`, the type of a value that

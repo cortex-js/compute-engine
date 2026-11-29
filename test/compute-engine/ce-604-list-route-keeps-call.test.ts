@@ -8,6 +8,12 @@ import type { Expression } from '../../src/compute-engine/global-types';
 // integral with one element of `E` in place of the list does. Before, the
 // list route evaluated the whole integrand to find the list, and wrote the
 // body of `c` into each element.
+//
+// Under the parameter-binding model (P1 of
+// `docs/plans/2026-11-28-parameter-binding-model.md`), a parameter with no
+// declaration receives a list whole, so the call maps only when `e_ps` is
+// declared `broadcastable<real>`: `C_SIGNATURE` below, as Tycho declares it.
+// The untyped program is the last test.
 
 const DEFINITIONS = [
   String.raw`d(x,r)\coloneq\max\left(0,\sqrt{x^2+r^2}-1\right)`,
@@ -24,8 +30,11 @@ const BOUNDS = [
 const head = (lo: string, hi: string, eps: string): string =>
   String.raw`\int_{${lo}}^{${hi}}y\cdot c\left(y,L,${eps}\right)dy`;
 
+const C_SIGNATURE = '(real, real, broadcastable<real>) -> number';
+
 function documentEngine(e: number[] = E): ComputeEngine {
   const ce = new ComputeEngine();
+  ce.declare('c', C_SIGNATURE);
   for (const definition of DEFINITIONS) ce.parse(definition).evaluate();
   ce.assign('E', ce.parse(`[${e.join(',')}]`));
   ce.declare('L', 'real');
@@ -42,7 +51,7 @@ function valueEngine(e: number[] = E): ComputeEngine {
   for (const definition of DEFINITIONS) {
     const json = ce.parse(definition).json as [string, string, unknown];
     expect(json[0]).toBe('Assign');
-    ce.declare(json[1], 'function');
+    ce.declare(json[1], json[1] === 'c' ? C_SIGNATURE : 'function');
     ce.assign(json[1], ce.expr(json[2] as any));
   }
   ce.assign('E', ce.parse(`[${e.join(',')}]`));
@@ -165,8 +174,9 @@ describe('CE-604: the list route keeps the call', () => {
           .evaluate().json
       ).toEqual(integral.json);
     }
-    // More arguments than parameters: the same error as the call, for each
-    // element.
+    // More arguments than parameters: the call is one error (the list
+    // binds whole at `a`, P1), and the integral is not evaluated, as with a
+    // scalar in place of the list.
     {
       const ce = new ComputeEngine();
       ce.assign('E', ce.parse('[1, 2]'));
@@ -174,13 +184,12 @@ describe('CE-604: the list route keeps the call', () => {
       ce.assign('f', ce.parse(String.raw`(t,a)\mapsto t^2+a`));
       const integral = ce.parse(String.raw`\int_0^1 f(x,E,1)\,dx`).evaluate();
       const call = ce.parse(String.raw`f(x,E,1)`).evaluate();
-      expect(integral.operator).toBe('List');
-      expect(call.operator).toBe('List');
-      integral.ops!.forEach((element, k) => {
-        expect(element.operator).toBe('Error');
-        expect(element.ops![0].json).toEqual(call.ops![k].ops![0].json);
-        expect(element.ops![0].string).toBe('unexpected-argument');
-      });
+      expect(call.operator).toBe('Error');
+      expect(call.ops![0].string).toBe('unexpected-argument');
+      expect(integral.operator).toBe('Integrate');
+      expect(
+        ce.parse(String.raw`\int_0^1 f(x,1,1)\,dx`).evaluate().operator
+      ).toBe('Integrate');
     }
     // A literal that calls itself: the integral is the integral of the
     // evaluated integrand.
@@ -194,14 +203,23 @@ describe('CE-604: the list route keeps the call', () => {
           String.raw`(t,a)\mapsto\begin{cases}t & a\le1\\ r(t,a-1)+t & \text{otherwise}\end{cases}`
         )
       );
+      // `a` receives the list whole (P1). The call with a symbolic `t` is
+      // held, as it is with a scalar in place of the list, and so is the
+      // integral.
       const integral = ce.parse(String.raw`\int_0^1 r(x,E)\,dx`).evaluate();
       const call = ce.parse(String.raw`r(x,E)`).evaluate();
-      expect(
-        ce
-          .box(['Integrate', ['Function', call.json, 'x'], ['Limits', 'x', 0, 1]])
-          .evaluate().json
-      ).toEqual(integral.json);
-      expect(integral.ops![0].json).toEqual(['Rational', 1, 2]);
+      expect(call.json).toEqual(['r', 'x', ['List', 1, 2]]);
+      expect(ce.parse(String.raw`r(x,2)`).evaluate().json).toEqual([
+        'r',
+        'x',
+        2,
+      ]);
+      expect(integral.operator).toBe('Integrate');
+      expect(ce.parse(String.raw`r(3,E)`).evaluate().json).toEqual([
+        'List',
+        3,
+        6,
+      ]);
     }
   });
 
@@ -364,16 +382,14 @@ describe('CE-604: the list route keeps the call', () => {
   });
 
   test('a function that returns a list gives a list of lists', () => {
+    // `a` receives the list whole (P1): `g(x, E)` is `[x, [1, 2]]`, and the
+    // integral is one integral per element of that list.
     const ce = new ComputeEngine();
     ce.assign('E', ce.parse('[1, 2]'));
     ce.parse(String.raw`g(t,a)\coloneq[t,a]`).evaluate();
     expect(
       ce.parse(String.raw`\int_0^1 g(x,E)\,dx`).evaluate().json
-    ).toEqual([
-      'List',
-      ['List', ['Rational', 1, 2], 1],
-      ['List', ['Rational', 1, 2], 2],
-    ]);
+    ).toEqual(['List', ['Rational', 1, 2], ['List', 1, 2]]);
   });
 
   test('a list integrand that is not a call of a user function', () => {
@@ -506,5 +522,27 @@ describe('CE-604: the list route keeps the call', () => {
     expect(
       ce.parse(String.raw`\int_0^1 f(x, [1,2,3,4]) E\,dx`).evaluate().operator
     ).toBe('Error');
+  });
+
+  test('with `e_ps` untyped, the list binds whole and `max` reduces it', () => {
+    // P1: `c` and `n` receive `E` whole, and `max(e_ps, d)` is the maximum
+    // of every element of `E` and `d`. The value is one integral, the
+    // integral with `max(E)` in place of the list, whatever the order of
+    // the elements.
+    for (const e of [
+      [0.001, 0.2],
+      [0.2, 0.001],
+    ]) {
+      const ce = new ComputeEngine();
+      for (const definition of DEFINITIONS) ce.parse(definition).evaluate();
+      ce.assign('E', ce.parse(`[${e.join(',')}]`));
+      ce.assign('L', 0.5);
+      const value = ce.parse(head('0', '1', 'E'));
+      expect(value.type.matches('number')).toBe(true);
+      const n = value.N().re;
+      expect(Number.isFinite(n)).toBe(true);
+      const atMax = ce.parse(head('0', '1', String(Math.max(...e)))).N().re;
+      expect(Math.abs(n - atMax)).toBeLessThan(1e-9);
+    }
   });
 });

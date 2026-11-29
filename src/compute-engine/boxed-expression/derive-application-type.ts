@@ -34,12 +34,8 @@ import { COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import {
   appliesToListCoordinateTuple,
   addsPointToNumberCollection,
-  isBroadcastablePointArgumentType,
   isPointArithmeticError,
-  isPointListArgumentType,
-  isPointOrPointListArgumentType,
   isPointParameterType,
-  isPointTensorArgumentType,
   isTupleShapedType,
   scalarOrListUnionCellType,
   typeCouldBeUnkeyedCollection,
@@ -47,7 +43,6 @@ import {
 import type { FunctionSignature, Type } from '../../common/type/types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
-  collectionElementType,
   functionResult,
   hasKindArm,
   isUninhabitedWithoutKinds,
@@ -273,17 +268,15 @@ function signatureRefusesOperandType(
     )
       return false;
     if (def.inferredSignature && isPointParameterType(param)) return false;
-    // A user function maps over a list of points at a point parameter
-    // (`pointListParamSlots`, `boxed-function.ts`), so such a list is not
-    // refused there (`operandTypeRefusedAt` reads the point lists).
-    if (
-      def.isUserFunctionDefinition &&
-      isPointParameterType(param) &&
-      !operandTypeRefusedAt(t, param)
-    )
-      return false;
-    // A tuple at a scalar parameter is mapped over its components, at an
-    // operator that does not broadcast too (a user definition).
+    // A parameter of a user function declared with a type other than
+    // `broadcastable<T>` is strict (P2 of
+    // `docs/plans/2026-11-28-parameter-binding-model.md`): a list of points
+    // at a point parameter, and a tuple or a collection at a scalar one, are
+    // refused (`operandTypeRefusedAt`), as on the boxed route.
+    if (def.isUserFunctionDefinition && !def.inferredSignature)
+      return operandTypeRefusedAt(t, param);
+    // A tuple at a scalar parameter of an operator is judged where the
+    // operator is applied.
     if (isTupleShapedType(t)) return false;
     // A collection at a numeric parameter of an operator that broadcasts
     // maps over its cells, and the boxed application refuses it when its
@@ -352,23 +345,31 @@ function declaredSignatureRefusesOperand(
  *   `NaN`. A type with a `missing` arm is read without that arm.
  * - A number is not refused at a numeric parameter (`NaN` included): the
  *   function answers for such a value.
- * - At a point parameter (a tuple type), a list of points, a tensor of
- *   points, and a point or a list of points are not refused: the call maps
- *   over the points (`pointListParamSlots`, `boxed-function.ts`).
- * - At a scalar parameter (a number, a boolean, a string), a tuple or a
- *   collection is mapped over its components or its cells. It is refused
- *   when each component, or the element type, is refused. Such an operand
- *   is also refused when it is bound whole, since a tuple or a collection
- *   is not a scalar.
- * - A union is refused when each of its arms is refused, and an arm that is
- *   a tuple or a collection at a scalar parameter is not refused: the boxed
- *   check admits it.
+ * - At a point parameter (a tuple type), a list of points is refused, and
+ *   at a scalar parameter (a number, a boolean, a string), a tuple or a
+ *   collection is refused: such a parameter is strict (P2 of
+ *   `docs/plans/2026-11-28-parameter-binding-model.md`).
+ * - At a parameter declared `broadcastable<T>`, a tuple or a collection is
+ *   mapped, and is not refused; any other type is judged at `T`.
+ * - A union is refused when each of its arms is refused.
  * - Any other type is refused when it is provably disjoint from the
  *   parameter.
  */
 function operandTypeRefusedAt(t0: Type, param: Type): boolean {
   if (t0 === 'unknown' || t0 === 'any' || t0 === 'error' || t0 === 'never')
     return false;
+  // A parameter declared `broadcastable<T>` maps over a tuple or a
+  // collection, whose cells are judged where the call is applied, and binds
+  // any other value whole, as a `T`.
+  if (typeof param === 'object' && param.kind === 'broadcastable') {
+    const r = resolveTypeAlias(stripMissingFromType(t0));
+    if (
+      isTupleShapedType(r) ||
+      (typeCouldBeUnkeyedCollection(r) && !isSubtype(r, 'string'))
+    )
+      return false;
+    return operandTypeRefusedAt(t0, param.elements);
+  }
   if (t0 === 'missing')
     return !isSubtype(param, 'number') && provablyDisjoint('missing', param);
   const scalarParam =
@@ -384,34 +385,14 @@ function operandTypeRefusedAt(t0: Type, param: Type): boolean {
   // its tuple arm, which the boxed check admits.
   const u = resolveTypeAlias(t0);
   if (typeof u === 'object' && u.kind === 'union')
-    return u.types.every(
-      (arm) =>
-        !(scalarParam && isCompound(arm)) && operandTypeRefusedAt(arm, param)
-    );
+    return u.types.every((arm) => operandTypeRefusedAt(arm, param));
   const t = resolveTypeAlias(stripMissingFromType(u));
   if (t === 'never') return false;
   if (isSubtype(t, 'number') && isSubtype(param, 'number')) return false;
-  if (isPointParameterType(param)) {
-    if (
-      isPointListArgumentType(t, param) ||
-      isPointTensorArgumentType(t, param) ||
-      isBroadcastablePointArgumentType(t, param) ||
-      isPointOrPointListArgumentType(t, param)
-    )
-      return false;
-    return provablyDisjoint(t, param);
-  }
-  if (scalarParam) {
-    if (typeof t === 'object' && t.kind === 'tuple')
-      return (
-        t.elements.length > 0 &&
-        t.elements.every((e) => operandTypeRefusedAt(e.type, param))
-      );
-    if (isCompound(t)) {
-      const element = collectionElementType(t);
-      return element !== undefined && operandTypeRefusedAt(element, param);
-    }
-  }
+  // A point parameter takes one point, and a scalar parameter one scalar
+  // (P2): a list of points, a tuple or a collection there is refused.
+  if (isPointParameterType(param)) return provablyDisjoint(t, param);
+  if (scalarParam && isCompound(t)) return true;
   // A list whose shape proves that it is not empty, at a collection
   // parameter, is refused when no value that is not empty fits both types
   // (`couldMatchNonEmpty`). The two types can share only the empty list,

@@ -8641,8 +8641,16 @@ function makeLambda(
   // leading arguments and with the argument slots of the literal's
   // signature (`args`, then `optArgs`). A rest parameter takes no annotation, so it is never in the
   // list, and it is the last parameter, so it does not shift the others.
-  const numericParamIndexes = params.reduce<number[]>((acc, p, i) => {
+  // A parameter declared `broadcastable<T>` binds a value that is not a
+  // collection as a `T`, so `NaN` and `Missing` are read at `T`.
+  const parameterSlotType = (p: Expression): Type | undefined => {
     const t = functionLiteralParameterType(p);
+    return typeof t === 'object' && t.kind === 'broadcastable'
+      ? t.elements
+      : t;
+  };
+  const numericParamIndexes = params.reduce<number[]>((acc, p, i) => {
+    const t = parameterSlotType(p);
     if (t !== undefined && isSubtype(t, 'number')) acc.push(i);
     return acc;
   }, []);
@@ -8652,13 +8660,13 @@ function makeLambda(
    * `tuple<real, real> | string`, the point `(NaN, NaN)` is accepted. */
   const pointParamTypes = new Map<number, Type>();
   params.forEach((p, i) => {
-    const t = functionLiteralParameterType(p);
+    const t = parameterSlotType(p);
     if (t !== undefined && hasPointArm(t)) pointParamTypes.set(i, t);
   });
   /** The parameters where `Missing` makes the call `Missing`: the numeric
    * parameters and the parameters annotated as a point. */
   const absentResultParamIndexes = params.reduce<number[]>((acc, p, i) => {
-    const t = functionLiteralParameterType(p);
+    const t = parameterSlotType(p);
     if (
       t !== undefined &&
       (isSubtype(t, 'number') || pointArity(t) !== undefined)
