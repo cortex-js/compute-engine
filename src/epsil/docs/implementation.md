@@ -882,6 +882,21 @@ and signature help says the same. With a member
 | `fill(7, ▮` | `fill(value: any, integer+) -> list` |
 | `fill(▮` | `fill(value: any, integer+) -> list`, then `fill(self: any, c: any) -> integer` |
 
+After `|>`, the program gives the piped value to the member as its first
+argument when the type of the piped value conforms, and signature help marks
+that parameter: `g |> fill(▮` gives `fill(self: Grid, c: any) -> integer`
+with `self` marked `implicit: 'pipe'` and the active parameter 1 (`c`). A
+piped value of another type, or of a type that is not known, is placed by
+the library function: `[1, 2] |> fill(▮` gives the two signatures of
+`fill(▮`, with `value` marked in the first. For a member with no library
+function of its name, the program also gives the member a piped value whose
+type is not decided as its first argument. Signature help marks `self`
+there for a piped parameter, loop variable or pattern variable with no known
+type (`function h(x) { x |> tint(▮ }`). It marks no receiver for another
+piped expression whose type it does not compute (`(1 + 1) |> tint(▮`), nor
+in a call that already has every required argument of a member of that name
+in some protocol.
+
 `epsilHover` gives one answer: the name is the member where it is called
 with a first argument whose type is known to conform, and the library
 function elsewhere, also where the type of the first argument is not known

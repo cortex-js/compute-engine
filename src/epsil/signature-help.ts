@@ -201,7 +201,11 @@ type Candidate = Omit<EpsilSignature, 'activeParameter'> & {
  * member `fill`), the call reaches the member only for a first argument of
  * a conforming type, and the library function otherwise: a first argument
  * of another type gives the signatures of the library function, and one of
- * unknown type (`fill(▮`) gives them followed by the member's.
+ * unknown type (`fill(▮`) gives them followed by the member's. After `|>`, a
+ * piped value of a conforming type is the first argument of the member
+ * (`g |> fill(▮`): the signature is the member's, with its first parameter
+ * marked `implicit: 'pipe'`. So is a piped parameter or loop variable of
+ * unknown type when no library function has the name of the member.
  *
  * A member call (`c.scale(▮`) has the signature of the member as member
  * completion resolves it: a protocol function, whose first parameter the
@@ -396,6 +400,10 @@ function activeParameterOf(
  * `underscore` is the placeholder of the hole when the hole replaced a
  * `_`, which places the piped value: the call then has no implicit
  * argument.
+ *
+ * `receiver` says that the piped value is the receiver of a function member
+ * of a protocol (`bareMemberCall`), whose signatures are `candidates`: it
+ * fills the first parameter of each.
  */
 function markPipedTopic(
   context: Context,
@@ -403,7 +411,8 @@ function markPipedTopic(
   head: string,
   headStart: number,
   index: number,
-  underscore: string | undefined
+  underscore: string | undefined,
+  receiver = false
 ): void {
   // The call `head(…)`, or the call of a library function by its qualified
   // name, `std::head(…)`, which is `Apply(Module(head), …)` (CE-1699).
@@ -434,13 +443,15 @@ function markPipedTopic(
     return;
   // The callee of a call by the qualified name is the library function,
   // also when the source has a function of that name.
-  const slots = pipedTopicSlots(
-    context,
-    operand(parent, 1),
-    call,
-    index < operands(call).length ? index : undefined,
-    qualified
-  );
+  const slots = receiver
+    ? candidates.map(() => 0)
+    : pipedTopicSlots(
+        context,
+        operand(parent, 1),
+        call,
+        index < operands(call).length ? index : undefined,
+        qualified
+      );
   if (slots === undefined || slots.length !== candidates.length) return;
   candidates.forEach((candidate, i) => {
     const slot = slots[i];
@@ -526,9 +537,20 @@ function bareCallSignaturesOf(
   underscore: string | undefined
 ): (Candidate[] & { callee: string }) | undefined {
   const { ce } = context;
-  const piped = <T extends Candidate[]>(candidates: T | undefined) => {
+  const piped = <T extends Candidate[]>(
+    candidates: T | undefined,
+    receiver = false
+  ) => {
     if (candidates !== undefined)
-      markPipedTopic(context, candidates, head, headStart, index, underscore);
+      markPipedTopic(
+        context,
+        candidates,
+        head,
+        headStart,
+        index,
+        underscore,
+        receiver
+      );
     return candidates;
   };
   const named = () =>
@@ -551,7 +573,7 @@ function bareCallSignaturesOf(
   if (member === undefined) return named();
   const twin = libraryCalleeName(ce, head);
   if (twin === undefined || twin === head || member.receiver === 'conforms')
-    return piped(member.candidates);
+    return piped(member.candidates, member.piped);
   const library = named();
   if (library === undefined) return member.candidates;
   if (member.receiver === 'other') return library;
@@ -581,6 +603,8 @@ function protocolMemberSignaturesOf(
   | {
       candidates: Candidate[] & { callee: string };
       receiver: 'conforms' | 'other' | 'unknown';
+      /** The value piped into the call is the receiver of the member. */
+      piped: boolean;
     }
   | undefined {
   const declared = protocolMemberDeclarations(
@@ -590,7 +614,9 @@ function protocolMemberSignaturesOf(
     headStart
   );
   if (declared.length === 0) return undefined;
-  const { type, member, receiver } = bareMemberCall(context, head, headStart);
+  const told = bareMemberCall(context, head, headStart);
+  const { type, member, receiver } = told;
+  const piped = told.piped === true;
   const name = escapeSymbol(head);
   if (member !== undefined) {
     const candidates = signaturesOfType(name, member.signature);
@@ -599,6 +625,7 @@ function protocolMemberSignaturesOf(
     return {
       candidates: Object.assign(candidates, { callee: head }),
       receiver,
+      piped,
     };
   }
 
@@ -619,6 +646,7 @@ function protocolMemberSignaturesOf(
   return {
     candidates: Object.assign(candidates, { callee: head }),
     receiver,
+    piped,
   };
 }
 

@@ -2214,6 +2214,45 @@ let c = compare("foo", "bar")
 let c = Comparable.compare("foo", "bar")   // ok
 ```
 
+**A piped value.** A pipe stage that is a bare call of a member with an
+argument missing (`g |> tint(2)`) gets the piped value as an argument, as a
+call of a function does. The function installed under the name of a member
+declares every parameter as `any`, so its signature does not say which
+parameter the piped value takes. The pipe completes the call for the
+function that the call reaches under rule 1:
+
+- A piped value whose type conforms to a protocol that declares the member
+  is the receiver, the first argument: `g |> tint(2)` is `tint(g, 2)`, as
+  `g.tint(2)` is, also when another parameter accepts the type of `g`
+  (`g |> blend(h)` is `blend(g, h)`). The call is incomplete when it has
+  fewer arguments than the requirements of those protocols require.
+- Any other piped value takes the parameter that the library function of
+  that name gives it, when there is one: `[1, 2, 3] |> take(2)` is
+  `take([1, 2, 3], 2)` and `xs |> map(f)` is `map(f, xs)`, as without the
+  protocol. This includes a piped value whose type is not decided (a
+  parameter with no declared type): `function f(b) { b |> map(g) }` is
+  `map(g, b)`, which does not reach a member `map` for a conforming `b`.
+  Declare the type of the parameter, or write `b.map(g)`.
+- With no library function of that name, a piped value whose type is not
+  decided is the receiver too: `function f(g) { g |> tint(2) }` is
+  `tint(g, 2)`.
+- With no library function of that name, a piped value of a decided type
+  that conforms to no protocol of the member is not the receiver: the
+  signature of the installed function places it, in the last parameter
+  (`2 |> tint(g)` is `tint(g, 2)`).
+
+The type is the one that the piped value has where the pipe places it: the
+declared type of a name, the type of a literal. A later stage of a chain
+(`a |> g |> tint(2)`) places the value of the stage before it, because a
+chain evaluates each stage in turn, so the type of that value is decided
+there also when `a` has no declared type. The static type of such a stage
+is derived from the static type of the stage before it, and is `unknown`
+when that type is not decided and the member has the name of a library
+function.
+
+A stage with an explicit `_`, and a call that is complete without the piped
+value (every required parameter has an argument), are not changed.
+
 **Static resolution and compiled code.** The engine may apply **static
 resolution** as an optimization when it can prove the answer is identical —
 essentially only when the static type is exact and no more-specific

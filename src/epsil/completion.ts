@@ -3717,8 +3717,29 @@ export function memberCallee(
  * member, as member completion resolves it (`memberCallee`), and `member`
  * is then that member; `'other'` when the type is known and has no such
  * member; `'unknown'` when the type is not known (`type` is then
- * `undefined`, `any` or `unknown`), when the name is not called there, or
- * when the call follows `|>` (the piped value can be the first argument).
+ * `undefined`, `any` or `unknown`), or when the name is not called there.
+ *
+ * When the call follows `|>`, the piped value can be the first argument,
+ * and the `Pipe` handler decides (`pipedMemberCall` in
+ * `compute-engine/engine-protocols.ts`). `piped` is then `true` when the
+ * piped value is the receiver of the member, for a call with no `_` that
+ * is complete for no member of that name:
+ *
+ * - Its type has the member: `receiver` is `'conforms'`, and `member` is
+ *   the member of the type of the piped value (`g |> fill(▮`).
+ * - It is a parameter, a loop variable or a pattern variable whose type is
+ *   not known, and no library function has the name of the member:
+ *   `receiver` is `'unknown'`.
+ *
+ * Otherwise the written arguments do not tell (`receiver` is `'unknown'`):
+ * the library function of that name places the piped value, or the slot is
+ * not known here. The handler tests whether the call is complete against
+ * the protocols that the piped value conforms to, and it has a type for
+ * every piped value. The tests here are narrower, so that `piped` is never
+ * set for a call that the handler completes in another way: every protocol
+ * that declares the member counts, and a piped value that is not such a
+ * name (`(1 + 1) |> tint(▮`, a `let` variable) can have a type that the
+ * handler knows and this function does not.
  */
 export function bareMemberCall(
   context: Context,
@@ -3728,25 +3749,70 @@ export function bareMemberCall(
   type: Type | undefined;
   member?: { signature: FunctionSignature; description?: string };
   receiver: 'conforms' | 'other' | 'unknown';
+  piped?: true;
 } {
   let call: MathJsonExpression | undefined;
-  let afterPipe = false;
-  const visit = (node: MathJsonExpression, piped: boolean) => {
+  // The left side of the `|>` whose right side is the call.
+  let topic: MathJsonExpression | null | undefined;
+  const visit = (
+    node: MathJsonExpression,
+    piped: MathJsonExpression | null | undefined
+  ) => {
     if (operator(node) === name && spanOf(node)?.[0] === start) {
       call = node;
-      afterPipe = piped;
+      topic = piped;
     }
     const pipe = operator(node) === 'Pipe';
-    operands(node).forEach((op, i) => visit(op, pipe && i === 1));
+    operands(node).forEach((op, i) =>
+      visit(op, pipe && i === 1 ? operand(node, 1) : undefined)
+    );
   };
-  if (context.ast !== null) visit(context.ast, false);
+  if (context.ast !== null) visit(context.ast, undefined);
 
-  const told = firstArgumentReceiver(
-    context,
+  if (call === undefined || topic === undefined)
+    return firstArgumentReceiver(
+      context,
+      name,
+      call === undefined ? null : operand(call, 1)
+    );
+
+  const written = operands(call);
+  const untold = {
+    type: firstArgumentReceiver(context, name, operand(call, 1)).type,
+    receiver: 'unknown' as const,
+  };
+  if (written.some((arg) => symbol(arg) === '_')) return untold;
+  // The number of required parameters of each member of that name.
+  const required = protocolMemberDeclarations(
+    context.ce,
+    context.ast,
     name,
-    call === undefined ? null : operand(call, 1)
+    start
+  ).map(
+    (declaration) =>
+      signatureArms(
+        parseSourceType(
+          context.ce,
+          declaration.signature.replace(/\bSelf\b/g, 'any'),
+          context.typeNames
+        )
+      )?.[0]?.args?.length
   );
-  return afterPipe ? { type: told.type, receiver: 'unknown' } : told;
+  if (required.some((n) => n === undefined || written.length >= n))
+    return untold;
+
+  const told = firstArgumentReceiver(context, name, topic);
+  if (told.member !== undefined) return { ...told, piped: true };
+  const twin = libraryCalleeName(context.ce, name);
+  const binding = symbol(topic);
+  const kind = binding === null ? undefined : context.visible.get(binding)?.kind;
+  if (
+    told.receiver === 'unknown' &&
+    (twin === undefined || twin === name) &&
+    (kind === 'parameter' || kind === 'loop' || kind === 'pattern')
+  )
+    return { type: told.type, receiver: 'unknown', piped: true };
+  return untold;
 }
 
 /** What the first argument `first` of a call of the function member `name`

@@ -203,6 +203,24 @@
   same error, and now calls the member with `q`. For a member that takes a
   list, declare the parameter of the function `any` or with the list type: a
   parameter with no type maps the function over a list argument (CE-1957).
+- **A value piped into a protocol member of its type is the receiver of the
+  member.** With a protocol member
+  `function tint(self: Self, c: integer) -> integer` and a type `Grid` that
+  conforms, the Epsil pipe `Grid(1, []) |> tint(2)` put the piped value last
+  and gave a `protocol-implementation-missing` error for the integer `2`. It
+  is now `tint(Grid(1, []), 2)`, the call that `Grid(1, []).tint(2)` makes,
+  and the pipe has the type of that call. A member with the name of a
+  library function no longer changes a pipe into that function: with a
+  member `take(self: Self, n: integer)`, `[1, 2, 3] |> take(2)` was an
+  `incompatible-type` error and is `[1, 2]` again, and `s |> take(2)` calls
+  the member for a value `s` of a conforming type. A piped value whose type
+  is not known (a parameter with no declared type) is the receiver of a
+  member that has no library function of its name, and is placed as the
+  library function places it otherwise. `epsilSignatureHelp()` marks the
+  parameter `self` as filled by the piped value (`implicit: 'pipe'`) where
+  the piped value is the receiver: after `g |> tint(` with `g` a `Grid`, it
+  gives `tint(self: Grid, c: integer) -> integer` with the active parameter
+  `c` (CE-1960).
 
 ## 0.204.5 _2026-11-28_
 

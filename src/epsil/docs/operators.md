@@ -164,7 +164,9 @@ receives the piped value in the first slot its type fits, so
 `xs |> map(f, _)` (the mapping function is `map`'s first argument). This
 only fills a hole — a call that is already complete keeps its ordinary
 meaning, and an explicit `_` anywhere in the call says exactly where the
-piped value goes.
+piped value goes. A value piped into a call of a
+[protocol function](/epsil/protocols/#dot-call) of its type is the
+receiver: `c |> scale(2)` is `c.scale(2)`.
 
 A stage may also be a **lambda**, written inline without parentheses — after
 `|>` the arrow binds tighter than the pipe, and the lambda's body ends at the

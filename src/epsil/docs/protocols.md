@@ -352,6 +352,14 @@ type Money is Rounded { function floor(self: Money) -> integer { self.cents } }
 // ➔ (3, 2, 2)
 ```
 
+The same rule places a value piped into such a call. With a member
+`take(self: Self, n: integer)`, a value of a conforming type is the
+receiver of the member (`s |> take(2)` is `s.take(2)`), and a value of
+another type goes where the library function takes it:
+`[1, 2, 3] |> take(2)` is `[1, 2]`, as without the protocol. A piped value
+with no declared type (an untyped parameter) is placed as the library
+function places it.
+
 Two situations take the bare name away. A definition of your own of the
 same name (a `function`, a `let`, a parameter) that is lexically visible
 **shadows** protocol members — your `size` wins over any protocol's, and
@@ -425,6 +433,11 @@ property, or a protocol function. A library function or a plain function is
 not a member of anything, so `xs.Sort()` is the error
 `dot-call-not-a-protocol-function`; write `sort(xs)`, or chain such calls
 with the [pipe](/epsil/operators/#pipe), `xs |> sort |> reverse`.
+
+The pipe reaches a protocol function too. A value piped into a call of a
+member of its type is the receiver, as it is before the dot: with the
+definitions above, `c |> scale(2)` is `c.scale(2)`, and
+`c |> scale(2) |> area` is `4pi`.
 
 Two details follow from the rest of the language. A field the receiver's
 type declares wins over a protocol function of the same name, so on a
