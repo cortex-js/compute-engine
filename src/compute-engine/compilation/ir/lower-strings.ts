@@ -163,8 +163,9 @@ export function characters(e: Fn, cx: Lowering): V {
 
 /** `ColorToString(c, f)` of a format `f` that is absent (`hex`) or a
  *  string literal of `COLOR_STRING_FORMATS`, read without case, and a
- *  colour `c` of which `channels()` gives the space and the three channels
- *  that the interpreter formats: the row `colortostring.<space>.<f>`. A
+ *  colour `c` of which `channels()` gives the space, the three channels
+ *  and the alpha that the interpreter formats: the row
+ *  `colortostring.<space>.<f>`. A
  *  string operand, another format and another colour decline. */
 export function colorToString(
   e: Fn,
@@ -185,7 +186,7 @@ export function colorToString(
   if (read === undefined)
     decline(
       e,
-      'ColorToString of a colour whose channels are not those of a constructor or of a conversion of one to its own space'
+      'ColorToString of a colour that can be of several spaces at run time (an If of colours of two spaces), or of a list of colours'
     );
   return cx.apply(`colortostring.${read[0]}.${format}`, read[1]);
 }

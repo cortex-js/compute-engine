@@ -381,14 +381,22 @@ describe('ColorToString', () => {
     }
   });
 
+  // The compiled colour of a conversion, a mix or a gamut map holds the
+  // interpreter's channels in the interpreter's space (CE-1952).
   test.each([
-    ['AsRgb(Oklch)', ['ColorToString', ['AsRgb', ['Oklch', 0.5, 'x', 30]]]],
-    ['AsHsl(Rgb)', ['ColorToString', ['AsHsl', ['Rgb', 'x', 0, 0]]]],
-    [
-      'ColorMix',
-      ['ColorToString', ['ColorMix', ['Rgb', 'x', 0, 0], ['Rgb', 0, 0, 1]]],
-    ],
-    ['GamutMap', ['ColorToString', ['GamutMap', ['Oklch', 0.9, 'x', 30]]]],
+    ['AsRgb(Oklch)', ['AsRgb', ['Oklch', 0.5, 'x', 30]]],
+    ['AsHsl(Rgb)', ['AsHsl', ['Rgb', 'x', 0, 0]]],
+    ['ColorMix', ['ColorMix', ['Rgb', 'x', 0, 0], ['Rgb', 0, 0, 1]]],
+    ['GamutMap', ['GamutMap', ['Oklch', 0.9, 'x', 30]]],
+  ])('compiles %s, to the string of the interpreter', (_, c) => {
+    for (const f of [[], [{ str: 'hex' }], [{ str: 'hsl' }], [{ str: 'oklch' }]])
+      for (const x of [0, 0.1, 0.3, 0.5, 1]) {
+        const { got, want } = at(['ColorToString', c, ...f], x);
+        expect(got).toEqual(want);
+      }
+  });
+
+  test.each([
     [
       'If',
       ['ColorToString', ['If', 'b', ['Rgb', 'x', 0, 0], ['Hsl', 30, 1, 0.5]]],

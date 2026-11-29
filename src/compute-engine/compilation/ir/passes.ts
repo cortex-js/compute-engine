@@ -211,6 +211,8 @@ export function runPasses(
         options.nativeVectors
       )
     );
+  if (has((i) => (i.k === 'if' || i.k === 'loop') && i.outs.some((o) => joinedColor(p, o))))
+    run('split colours', splitColors);
   // The budget of `inline` (`INLINE_BUDGET`) bounds the growth of the
   // program since the passes started, measured before `inline` in each
   // round.
@@ -345,6 +347,97 @@ function rewrite<T = never>(
 
 /** A new value of type `t`. */
 const fresh = (p: Program, t: IRType): V => p.types.push(t) - 1;
+
+/** `v` is a colour (not a list of them) that an `if` or a `loop` joins. */
+const joinedColor = (p: Program, v: V): boolean =>
+  p.types[v].lane === 'color' &&
+  p.types[v].shape.length === 0 &&
+  p.types[v].space !== undefined;
+
+/** The parts of a colour: its three channels and its alpha. */
+const COLOR_PARTS = ['color.c0', 'color.c1', 'color.c2', 'color.alpha'];
+
+/**
+ * Each colour that an `if` or a `loop` joins (an arm, a carried value) is
+ * its four parts (`lower-colors.ts`): each arm and each pass yields the
+ * parts, and the colour is made of them after the `if` and at the start of
+ * each pass. `fold` then reads a part of a colour that `color.<space>`
+ * makes as its operand, so that a channel of an `If` of two colours makes
+ * no colour.
+ */
+const splitColors: Pass = (p) => {
+  const real: IRType = { lane: 'real', shape: [] };
+  /** The four parts of `v`, appended to `out`. */
+  const parts = (v: V, out: Instr[]): V[] =>
+    COLOR_PARTS.map((op) => {
+      const o = fresh(p, real);
+      out.push({ k: 'op', out: o, op, args: [v] });
+      return o;
+    });
+  const make = (t: IRType, args: V[]): Instr => ({
+    k: 'op',
+    out: fresh(p, t),
+    op: `color.${t.space}`,
+    args,
+  });
+  /** `yields` with each joined position `k` replaced by the parts of its
+   *  value, appended to `r`. */
+  const split = (r: Region, at: readonly number[], offset = 0) => {
+    r.yields = r.yields.flatMap((y, k) =>
+      at.includes(k + offset) ? parts(y, r.body) : [y]
+    );
+  };
+  return rewrite(p, (i, { subst }) => {
+    if (i.k !== 'if' && i.k !== 'loop') return undefined;
+    const at = i.outs.flatMap((o, k) => (joinedColor(p, o) ? [k] : []));
+    if (at.length === 0) return undefined;
+    const after: Instr[] = [];
+    const outs = i.outs.flatMap((o, k) => {
+      if (!at.includes(k)) return [o];
+      const ps = COLOR_PARTS.map(() => fresh(p, real));
+      const m = make(p.types[o], ps);
+      after.push(m);
+      subst.set(o, (m as { out: V }).out);
+      return ps;
+    });
+    if (i.k === 'if') {
+      split(i.then, at);
+      split(i.else, at);
+      return [{ ...i, outs }, ...after];
+    }
+    // A loop: the carried values follow the index among the parameters.
+    const before: Instr[] = [];
+    const init = i.init.flatMap((v, k) =>
+      at.includes(k) ? parts(v, before) : [v]
+    );
+    const start: Instr[] = [];
+    const params = i.body.params.flatMap((v, k) => {
+      if (k === 0 || !at.includes(k - 1)) return [v];
+      const ps = COLOR_PARTS.map(() => fresh(p, real));
+      const m = make(p.types[v], ps);
+      start.push(m);
+      subst.set(v, (m as { out: V }).out);
+      return ps;
+    });
+    i.body.body = [...start, ...i.body.body];
+    split(i.body, at);
+    const exit =
+      i.exit === undefined
+        ? undefined
+        : i.exit + 3 * at.filter((k) => k < i.exit!).length;
+    return [
+      ...before,
+      {
+        ...i,
+        outs,
+        init,
+        body: { ...i.body, params },
+        ...(exit === undefined ? {} : { exit }),
+      },
+      ...after,
+    ];
+  });
+};
 
 /** An integer constant `value`, appended to `out`. */
 function integer(p: Program, value: number, out: Instr[]): V {
@@ -551,6 +644,21 @@ const fold = (
     for (const o of outsOf(i)) defs.set(o, i);
     const at = atToElem(p, i, constants);
     if (at !== undefined) return at;
+    // A part of a colour that `color.<space>` makes: its operand.
+    const part =
+      i.k === 'op' ? ['color.c0', 'color.c1', 'color.c2', 'color.alpha'].indexOf(i.op) : -1;
+    if (i.k === 'op' && part >= 0) {
+      const c = defs.get(i.args[0]);
+      if (
+        c?.k === 'op' &&
+        c.args.length === 4 &&
+        /^color\.(rgb|hsl|hsv|oklab|oklch)$/.test(c.op) &&
+        sameShape(p.types[c.args[part]].shape, p.types[i.out].shape)
+      ) {
+        subst.set(i.out, c.args[part]);
+        return [];
+      }
+    }
     if (i.k === 'op' && i.op === 'elem' && constants.has(i.args[1])) {
       const [a, index] = i.args;
       const k = constants.get(index) as number;

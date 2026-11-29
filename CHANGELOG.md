@@ -61,10 +61,19 @@
   `Oklch(0.7319…, 0.1858…, 52.98…)`; it is now `Rgb(1, 0.50196…, 0)`, whose
   green channel is exactly 128/255. The color is the same; a program that
   reads the head or the operands of the result must convert it first, with
-  `AsOklch`. Compiled code still holds this color in OKLCh, so
-  `ColorToString(Color("#ff8000"))` no longer compiles on JavaScript and
-  falls back to the interpreter; an `oklch()` or `oklab()` string still
-  compiles.
+  `AsOklch`. Compiled code holds the same color in the same space.
+
+- **A compiled color has the color space of the interpreter's value.**
+  Compiled JavaScript gave every color as an object in OKLCh; it now gives
+  it in the space of the expression. The result of `Rgb(x, y, 0.2)` was
+  `{space: 'oklch', c0: 0.7066, c1: 0.1265, c2: 84.3}`; it is now
+  `{space: 'rgb', c0: x, c1: y, c2: 0.2}`, the object that the interpreter
+  fallback gave. On GLSL a color is a `vec4` (three channels of its space and
+  the alpha) where it was an OKLCh `vec3`, and the compile result names the
+  space of a color result in the new field `resultColorSpace`. An `If` or a
+  `Which` whose arms are colors of two spaces gives an OKLCh color, as
+  before. A host that read `c0`, `c1`, `c2` as OKLCh reads `space` first, or
+  wraps the expression in `AsOklch`.
 
 - **The last digits of some color conversions change.** The conversions
   among sRGB, OKLab and OKLCh now compute on the scale of 0 to 1, where an
@@ -77,6 +86,47 @@
   Exact values and `NaN` results do not change.
 
 ### Improvements
+
+- **Compiled color code allocates nothing inside a function and is
+  faster.** The conversions among sRGB, OKLab and OKLCh, `ColorMix` and
+  `ColorDelta` compile to arithmetic on the channels, with no object for a
+  color that is made and read in one function, and a conversion of a
+  constant is computed when the code is compiled. On JavaScript,
+  `ColorDelta(Rgb(x, y, 0.2), AsOklch(Oklab(x, 0.1, y)))` went from about
+  830 ns to about 120 ns for each call, and one OKLCh channel of an `Rgb`
+  color from about 350 ns to about 70 ns. `AsOklab`, `AsRgb`, `AsHsv` and
+  `AsHsl` now compile anywhere in a GLSL program (they compiled only as its
+  result), and `ColorToString` compiles for every color whose space is
+  known when the code is compiled.
+
+- **The fields of a color, `ColorMatches`, `==`, `ColorUpdate`, `Rgb255` and
+  an alpha compile.** On JavaScript and GLSL, `Field(c, "r")` and the other
+  fields of a color (`hex` on JavaScript only), `ColorMatches`, `Equal` and
+  `NotEqual` of two colors, `ColorUpdate` with a dictionary literal and
+  `Rgb255` compile, and a color can have an alpha: `Rgb(r, g, b, a)` and a
+  color string with an alpha compiled to a decline. A field, a comparison or
+  an update of a color made in the same function makes no object:
+  `(x, y) ↦ Rgb(x, y, 0).l` and `(x, y) ↦ Rgb(x, y, 0) == Hsl(0, 1, 0.5)`
+  compile to arithmetic on `x` and `y`. `ColorToColorspace` of a color whose
+  alpha is not known when the code is compiled declines, because its result
+  has three or four elements.
+
+- **A color can be an input of compiled code, a parameter of a compiled
+  function and an argument of a function of the host.** A name declared
+  `color` with no value, or named in `inputs: { tint: 'color' }`, is an input.
+  On JavaScript the host passes the object `{space, c0, c1, c2, alpha}` in any
+  of the five spaces, the form of a result, so a result can be passed back:
+  `run({ x: 0.5, tint: { space: 'hsl', c0: 30, c1: 1, c2: 0.5 } })`. On GLSL
+  the input is a `vec4` of the sRGB channels and the alpha, which the host
+  reads from the fields `r`, `g`, `b` and `alpha`. A parameter declared
+  `color`, or with no type, takes a color of any space, and a color given to a
+  function that the host declared is the color the interpreter passes: with a
+  host function `probe`, `probe(Rgb(t, 0, 0))` calls it with `Rgb(t, 0, 0)`.
+  Each was a decline.
+  `AsHsv`, `AsHsl`, `ColorToString`, `GamutMap`, the field `hex` and a call of
+  the host decline on an input, whose color space is the host's choice;
+  `AsRgb(tint).hex` compiles.
+
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**
   (#668, contributed by [enumeratio](https://github.com/enumeratio)), as in
@@ -131,6 +181,41 @@
   were `HermiteH(5/2, x)` and `HermiteH(π, x)`; they are now the call, for
   `evaluate()`, `N()` and the parse route. Compiled code is NaN there, as for a
   negative degree of `HermiteH`.
+- **The Epsil editor functions describe a call of a library function as that
+  function when a protocol has a member of the same name.** With a protocol
+  of an earlier program of the engine
+  that declares `function fill(self: Self, c: any) -> integer` and a type
+  `Grid` that conforms to it, a program calls the member for a first argument
+  that is a `Grid` and the library function `fill` otherwise. The editor
+  functions described every call by the member: `epsilSignatureHelp()` at the
+  end of `fill(7, ` gave `fill(self: integer, c: any) -> integer`,
+  `epsilHover()` gave the member, and `epsilCompletions()` listed `fill` with
+  the signature of the member. `fill(7, ` now gives
+  `fill(value: any, integer+) -> list`, `fill(g, ` with `g` a `Grid` gives
+  `fill(self: Grid, c: any) -> integer`, and `fill(`, where no first argument
+  tells, gives the library signature followed by the member's. The hover is
+  the member where the first argument is known to conform and the library
+  function elsewhere, and the completion list keeps the library function;
+  the member is listed after `g.`. When two protocols declare a function of
+  one name, signature help gives the signature of the protocol of the first
+  argument, or one signature per protocol (CE-1959).
+- **A function can pass a parameter that has no type to a protocol member
+  that takes a point, a set, a dictionary or a function.** With a protocol
+  member `function move(self: Self, v: tuple<real, real>) -> Self` and a type
+  `U` that conforms, the Epsil definition
+  `function f(c) { U("a", 1).move(c) }` was an `incompatible-type` error
+  (``expected `tuple<real, real>`, got `unknown` ``), and `f((1, 2))` stayed
+  unevaluated, although the same call of a function with that parameter type
+  was accepted. The definition is now accepted and `f((1, 2))` gives the
+  value of the member. The value is checked when the call is evaluated:
+  `f("zz")` is an `incompatible-type` error. The bare call
+  `move(U("a", 1), c)`, a function literal `(c) => U("a", 1).move(c)` and a
+  parameter declared `any` behave the same way. A symbol with no value is
+  passed to the member as it is, as it is to a function and to a member with
+  a `real` parameter: `U("a", 1).move(q)`, with no value for `q`, was the
+  same error, and now calls the member with `q`. For a member that takes a
+  list, declare the parameter of the function `any` or with the list type: a
+  parameter with no type maps the function over a list argument (CE-1957).
 
 ## 0.204.5 _2026-11-28_
 

@@ -40,6 +40,7 @@ import {
 } from '../compute-engine/library/colors.js';
 import {
   isProtocolDispatcher,
+  libraryTwinOf,
   protocolFunctionMemberOwners,
   protocolPropertyTypeOfReceiver,
 } from '../compute-engine/engine-protocols.js';
@@ -2806,10 +2807,8 @@ function libraryParameterAt(
     }
   | undefined {
   const { ce } = context;
-  const head = operator(context.nodes[k - 1]);
   const index = context.indices[k];
-  const name =
-    ce.operatorInfo(head) !== undefined ? head : canonicalLibraryName(head);
+  const name = calleeNameOfCall(context, context.nodes[k - 1], 'library');
   const signature =
     name === undefined ? undefined : ce.operatorInfo(name)?.signature?.type;
   if (
@@ -3112,8 +3111,10 @@ function namedCallee(
       topic: false,
     };
   }
-  const name =
-    ce.operatorInfo(head) !== undefined ? head : canonicalLibraryName(head);
+  // The engine matches a named argument against its definition under the
+  // written name: for a protocol member, the dispatcher, also when a call
+  // falls back to a library function of that name.
+  const name = definedCalleeName(ce, head);
   // The normalization of named arguments leaves out `Apply`: its first
   // parameter is the callee, whose names a name matches
   // (`boxed-expression/box.ts`).
@@ -3167,8 +3168,7 @@ function calleeParameterDocs(
     return none;
   }
   if (group !== undefined) return none;
-  const name =
-    ce.operatorInfo(head) !== undefined ? head : canonicalLibraryName(head);
+  const name = definedCalleeName(ce, head);
   const entry = name === undefined ? undefined : describeName(ce, name);
   for (const [key, doc] of Object.entries(entry?.parameters ?? {}))
     result.set(key, doc);
@@ -3651,7 +3651,17 @@ export function pipedTopicSlots(
   hole: number | undefined,
   library = false
 ): (number | null | 'none')[] | undefined {
-  const callee = namedCallee(context, operator(call), library);
+  const head = operator(call);
+  // The signatures of a protocol member that has a library twin are those
+  // of the twin, which a call with no receiver reaches.
+  const twin =
+    library || context.visible.has(head)
+      ? undefined
+      : libraryTwinOf(context.ce, head);
+  const callee =
+    twin === undefined
+      ? namedCallee(context, head, library)
+      : namedCallee(context, twin, true);
   if (callee === undefined || !callee.topic) return undefined;
   return implicitTopicSlots(context, callee.arms, topic, operands(call), hole);
 }
@@ -3696,6 +3706,104 @@ export function memberCallee(
   return signatureArms(type) === undefined
     ? undefined
     : { kind: 'field', type, ...described };
+}
+
+/**
+ * What the first argument of the call `name(…)` written at `start` tells
+ * of the function member `name` of a protocol, which a call by the bare
+ * name reaches through the dispatcher of the member (`rotate(c, 2)`).
+ *
+ * `receiver` is `'conforms'` when the type of the first argument has the
+ * member, as member completion resolves it (`memberCallee`), and `member`
+ * is then that member; `'other'` when the type is known and has no such
+ * member; `'unknown'` when the type is not known (`type` is then
+ * `undefined`, `any` or `unknown`), when the name is not called there, or
+ * when the call follows `|>` (the piped value can be the first argument).
+ */
+export function bareMemberCall(
+  context: Context,
+  name: string,
+  start: number
+): {
+  type: Type | undefined;
+  member?: { signature: FunctionSignature; description?: string };
+  receiver: 'conforms' | 'other' | 'unknown';
+} {
+  let call: MathJsonExpression | undefined;
+  let afterPipe = false;
+  const visit = (node: MathJsonExpression, piped: boolean) => {
+    if (operator(node) === name && spanOf(node)?.[0] === start) {
+      call = node;
+      afterPipe = piped;
+    }
+    const pipe = operator(node) === 'Pipe';
+    operands(node).forEach((op, i) => visit(op, pipe && i === 1));
+  };
+  if (context.ast !== null) visit(context.ast, false);
+
+  const told = firstArgumentReceiver(
+    context,
+    name,
+    call === undefined ? null : operand(call, 1)
+  );
+  return afterPipe ? { type: told.type, receiver: 'unknown' } : told;
+}
+
+/** What the first argument `first` of a call of the function member `name`
+ * of a protocol tells (`bareMemberCall`). */
+function firstArgumentReceiver(
+  context: Context,
+  name: string,
+  first: MathJsonExpression | null
+): ReturnType<typeof bareMemberCall> {
+  // A named argument (`fill(self: g, 1)`) is not read.
+  const type =
+    first === null || operator(first) === 'NamedArgument'
+      ? undefined
+      : receiverTypeOf(context, first);
+  if (type === undefined) return { type, receiver: 'unknown' };
+  const member = memberCallee(context, first, name);
+  if (member?.kind === 'function')
+    return { type, member, receiver: 'conforms' };
+  // An arm of a union can conform.
+  const told =
+    type !== 'any' &&
+    type !== 'unknown' &&
+    !(typeof type === 'object' && type.kind === 'union');
+  return { type, receiver: told ? 'other' : 'unknown' };
+}
+
+/**
+ * The name of the operator of the engine that describes the call `node`
+ * when the source does not bind its head: `libraryCalleeName` of the head,
+ * except for a function member of a protocol that is named as a library
+ * function, where the first argument tells (`bareMemberCall`): the member
+ * for one of a conforming type, the library function for one of another
+ * type, and the one that `untold` says when its type is not known. The
+ * member is described by its dispatcher, or by no operator (`undefined`)
+ * when a protocol of the source declares it and the engine does not have
+ * it yet.
+ */
+function calleeNameOfCall(
+  context: Context,
+  node: MathJsonExpression,
+  untold: 'library' | 'member'
+): string | undefined {
+  const { ce } = context;
+  const head = operator(node);
+  const library = libraryCalleeName(ce, head);
+  if (library === undefined || library === head) return library;
+  const dispatcher = ce.operatorInfo(head) !== undefined;
+  if (
+    !dispatcher &&
+    protocolMemberDeclarations(ce, context.ast, head, spanOf(node)?.[0])
+      .length === 0
+  )
+    return library;
+  const { receiver } = firstArgumentReceiver(context, head, operand(node, 1));
+  const told = receiver === 'unknown' ? untold : receiver;
+  if (told === 'library' || told === 'other') return library;
+  return dispatcher ? head : undefined;
 }
 
 /**
@@ -3939,8 +4047,9 @@ function staticTypeOf(
   }
   const head = operator(node);
   if (head === '' || context.visible.has(head)) return undefined;
-  const library =
-    ce.operatorInfo(head) !== undefined ? head : canonicalLibraryName(head);
+  // A call that can reach a protocol member has the result of the
+  // dispatcher of the member, which is not known.
+  const library = calleeNameOfCall(context, node, 'member');
   const signature =
     library === undefined
       ? undefined
@@ -4093,6 +4202,13 @@ export function receiverTypeOf(
     return type === undefined
       ? undefined
       : parseSourceType(context.ce, type, context.typeNames);
+  }
+  // A value made in place by the constructor of a nominal type of the
+  // source (`Circle(1).area()`) has that type.
+  if (context.sourceTypes.get(head)?.kind === 'nominal') {
+    const binding = context.visible.get(head);
+    if (binding === undefined || binding.kind === 'type')
+      return parseSourceType(context.ce, head, context.typeNames);
   }
   return staticTypeOf(context, node);
 }
@@ -5561,6 +5677,11 @@ function engineEntries(ce: ComputeEngine): LibraryEntry[] {
     for (const name of scope.bindings.keys()) {
       if (seen.has(name) || name.startsWith('_')) continue;
       seen.add(name);
+      // The dispatcher of a protocol member named as a library function
+      // (`fill`) does not hide the entry of that function: a call that no
+      // implementation of the member serves calls it. The member is listed
+      // after `.` on a receiver of a conforming type.
+      if (libraryTwinOf(ce, name) !== undefined) continue;
       const entry = describeName(ce, name);
       if (entry === undefined) continue;
       const isFunction = entry.kind === 'function' || entry.kind === 'opaque';
@@ -5616,21 +5737,71 @@ function engineEntries(ce: ComputeEngine): LibraryEntry[] {
 }
 
 /**
- * The declaration of the function member `name` of a protocol: of the one
- * protocol that the source declares (`ast`) before the offset `before`, or
- * else, when the engine binds `name` to the dispatcher of a protocol member
- * (no function of the engine shadows it), of the one protocol of the engine
- * that declares a function of that name. Its signature is the declared
- * text, with `Self` for the receiver, and its description is the `///`
- * comment of the member. `undefined` when no protocol, or more than one,
- * declares it.
+ * The name of the operator of the engine that describes a call `head(…)`
+ * when the source does not bind `head`: the definition of the engine under
+ * the written name, or else the library name of the spelling (`Fill` for
+ * `fill`). The dispatcher of a protocol member that has a library twin (a
+ * member `fill` of a protocol of a prelude) is described by the twin: a
+ * call that no implementation of the member serves calls the library
+ * function. `protocolMemberDeclarations()` gives the member.
+ */
+export function libraryCalleeName(
+  ce: ComputeEngine,
+  head: string
+): string | undefined {
+  const name = definedCalleeName(ce, head);
+  return name === head ? (libraryTwinOf(ce, head) ?? head) : name;
+}
+
+/** The name of the operator of the engine that a call `head(…)` names when
+ * the source does not bind `head`: the definition of the engine under the
+ * written name, or else the library name of the spelling. */
+function definedCalleeName(
+  ce: ComputeEngine,
+  head: string
+): string | undefined {
+  return ce.operatorInfo(head) !== undefined
+    ? head
+    : canonicalLibraryName(head);
+}
+
+/** The declaration of a function member of a protocol: its signature is the
+ * declared text, with `Self` for the receiver, and its description is the
+ * `///` comment of the member. */
+export type ProtocolMemberText = {
+  protocol: string;
+  signature: string;
+  description?: string;
+};
+
+/**
+ * The declaration of the function member `name` of a protocol
+ * (`protocolMemberDeclarations`) when exactly one protocol declares it.
+ * `undefined` when no protocol, or more than one, declares it.
  */
 export function protocolMemberDeclaration(
   ce: ComputeEngine,
   ast: MathJsonExpression | null,
   name: string,
   before = Infinity
-): { protocol: string; signature: string; description?: string } | undefined {
+): ProtocolMemberText | undefined {
+  const declared = protocolMemberDeclarations(ce, ast, name, before);
+  return declared.length === 1 ? declared[0] : undefined;
+}
+
+/**
+ * The declarations of the function member `name` of the protocols: of the
+ * protocols that the source declares (`ast`) before the offset `before`, or
+ * else, when the engine binds `name` to the dispatcher of a protocol member
+ * (no function of the engine shadows it), of the protocols of the engine
+ * that declare a function of that name.
+ */
+export function protocolMemberDeclarations(
+  ce: ComputeEngine,
+  ast: MathJsonExpression | null,
+  name: string,
+  before = Infinity
+): ProtocolMemberText[] {
   // A function that the engine defines above the standard library, and
   // that is not a dispatcher, shadows every protocol member of its name.
   const definition = ce.lookupDefinition(name);
@@ -5639,12 +5810,8 @@ export function protocolMemberDeclaration(
     !isProtocolDispatcher(definition) &&
     ce.contextStack[0]?.lexicalScope.bindings.get(name) !== definition
   )
-    return undefined;
-  const declared: {
-    protocol: string;
-    signature: string;
-    description?: string;
-  }[] = [];
+    return [];
+  const declared: ProtocolMemberText[] = [];
   for (const statement of operands(ast)) {
     if (operator(statement) !== 'DeclareProtocol') continue;
     // A member takes the bare spelling after its declaration only.
@@ -5665,22 +5832,20 @@ export function protocolMemberDeclaration(
       });
     }
   }
-  if (declared.length > 0)
-    return declared.length === 1 ? declared[0] : undefined;
-  if (!isProtocolDispatcher(definition)) return undefined;
-  const records = Object.values(ce._protocolRegistry).filter(
-    (record) => record.members[name]?.kind === 'function'
-  );
-  if (records.length !== 1) return undefined;
-  const member = records[0].members[name];
-  if (member.kind !== 'function') return undefined;
-  return {
-    protocol: records[0].name,
-    signature: member.signature,
-    ...(member.description === undefined
-      ? {}
-      : { description: member.description }),
-  };
+  if (declared.length > 0) return declared;
+  if (!isProtocolDispatcher(definition)) return [];
+  for (const record of Object.values(ce._protocolRegistry)) {
+    const member = record.members[name];
+    if (member?.kind !== 'function') continue;
+    declared.push({
+      protocol: record.name,
+      signature: member.signature,
+      ...(member.description === undefined
+        ? {}
+        : { description: member.description }),
+    });
+  }
+  return declared;
 }
 
 /** The first line of a description, trimmed. */

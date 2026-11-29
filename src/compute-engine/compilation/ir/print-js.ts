@@ -26,6 +26,7 @@ import type {
   Expression,
 } from '../../global-types.js';
 import { isCancellationError } from '../../interval/run-support.js';
+import type { CompiledColor } from '../types.js';
 import {
   isMutableArray,
   isNumber,
@@ -58,6 +59,7 @@ import {
   type V,
 } from './ir.js';
 import {
+  COLOR_SPACES,
   COMPLEX_FUNCTIONS,
   deepFreeze,
   REAL_FUNCTIONS,
@@ -452,34 +454,41 @@ export const JS: Syntax = deepFreeze({
     ...calls('Math.', ['trunc', 'sign', 'log10', 'log2']),
     'hypot': 'Math.hypot($0, $1)',
     ...calls('Math.', ['atan', 'asin', 'acos', 'asinh', 'acosh', 'atanh']),
-    // A colour is the runtime's object (`CompiledColor`): a
-    // constructor gives it in OKLCh, a conversion in the space it names.
-    'rgb': '_SYS.rgb($0, $1, $2)',
-    'hsl': '_SYS.hsl($0, $1, $2)',
-    'hsv': '_SYS.hsv($0, $1, $2)',
-    'oklab': '_SYS.oklab($0, $1, $2)',
-    'oklch': '_SYS.oklch($0, $1, $2)',
-    'asrgb': '_SYS.asRgb($0)',
-    'ashsl': '_SYS.asHsl($0)',
-    'ashsv': '_SYS.asHsv($0)',
-    'asoklab': '_SYS.asOklab($0)',
-    'asoklch': '_SYS.asOklch($0)',
-    'colormix': '_SYS.colorMix($0, $1, $2)',
-    'colorcontrast': '_SYS.colorContrast($0, $1)',
-    'colordelta': '_SYS.colorDelta($0, $1)',
-    'contrastingcolor': '_SYS.contrastingColor($0, $1, $2)',
-    'contrastingcolor.bw': '_SYS.contrastingColorBW($0)',
-    'gamutmap': '_SYS.gamutMap($0, false)',
-    'gamutmap.p3': '_SYS.gamutMap($0, true)',
-    'colormap': '_SYS.colormap($0, $1)',
-    'ashsv.own': '_SYS.hsvChannels($0, $1, $2)',
-    'ashsl.own': '_SYS.hslChannels($0, $1, $2)',
+    // A colour is the runtime's object (`CompiledColor`) of its space
+    // (`IRType.space`, `lower-colors.ts`), of its four parts; a part of
+    // one is a field. The kernels of the runtime compute as the
+    // interpreter.
     ...Object.fromEntries(
-      ['rgb', 'hsl', 'hsv', 'oklab', 'oklch'].map((s) => [
-        `colorchannel.${s}`,
-        `_SYS.colorChannel($0, '${s}', $1)`,
+      COLOR_SPACES.map((s) => [`color.${s}`, `_SYS.color('${s}', $0, $1, $2, $3)`])
+    ),
+    'color.c0': '$0.c0',
+    'color.c1': '$0.c1',
+    'color.c2': '$0.c2',
+    'color.alpha': '($0.alpha ?? 1)',
+    'color.in': '_SYS.colorIn($0)',
+    'select': '($0 ? $1 : $2)',
+    'cbrt': 'Math.cbrt($0)',
+    'rem': '($0 % $1)',
+    ...Object.fromEntries(
+      COLOR_SPACES.flatMap((from) => [
+        [`color.to.hsv.${from}`, `_SYS.colorTo('hsv', '${from}', $0, $1, $2)`],
+        [`color.oklch.${from}`, `_SYS.colorTo('oklch', '${from}', $0, $1, $2)`],
+        [`color.to.hsl.${from}`, `_SYS.colorTo('hsl', '${from}', $0, $1, $2)`],
+        [`color.gamut.srgb.${from}`, `_SYS.colorGamutMap('srgb', '${from}', $0, $1, $2)`],
+        [`color.gamut.p3.${from}`, `_SYS.colorGamutMap('display-p3', '${from}', $0, $1, $2)`],
+        ...COLOR_SPACES.map((fg) => [
+          `color.contrast.${from}.${fg}`,
+          `_SYS.colorContrast('${from}', '${fg}', $0, $1, $2, $3, $4, $5)`,
+        ]),
       ])
     ),
+    'color.gamut.srgb.tuple': "_SYS.colorGamutMap('srgb', 'tuple', $0, $1, $2)",
+    'color.gamut.p3.tuple': "_SYS.colorGamutMap('display-p3', 'tuple', $0, $1, $2)",
+    'color.to.rgb.hsv': "_SYS.colorTo('rgb', 'hsv', $0, $1, $2)",
+    'color.to.rgb.hsl': "_SYS.colorTo('rgb', 'hsl', $0, $1, $2)",
+    'color.via.hsv': "_SYS.colorTo('hsv', 'hsv', $0, $1, $2, true)",
+    'color.via.hsl': "_SYS.colorTo('hsl', 'hsl', $0, $1, $2, true)",
+    'colormap': '_SYS.colormap($0, $1)',
     // The functions of `REAL_FUNCTIONS` and `COMPLEX_FUNCTIONS`, by name.
     ...Object.fromEntries(
       Object.entries({ ...REAL_FUNCTIONS, ...COMPLEX_FUNCTIONS }).map(
@@ -1115,8 +1124,9 @@ function arrayMaker(
  * `ListFrom` of it their `List` (`IRType.head`), a list a `List` and a
  * tuple (the axis of its mark) a `Tuple` of its elements, a field of the
  * lane `nothing` the symbol `Nothing`, a string a string, a boolean `True`
- * or `False`, and a number a number. `unboxable()` of `lower.ts` admits no
- * other type (a record of no names, a colour, a complex number).
+ * or `False`, a colour the head of its space, and a number a number.
+ * `unboxable()` of `lower.ts` admits no other type (a record of no names, a
+ * colour that can be of several spaces, a complex number).
  */
 function boxOpaque(ce: ComputeEngine, x: unknown): Expression {
   if (x === null || x === undefined) return ce.symbol('Nothing');
@@ -1170,6 +1180,19 @@ function boxValue(
   switch (t.lane) {
     case 'nothing':
       return ce.symbol('Nothing');
+    case 'color': {
+      // The colour object of the space of the interpreter's value
+      // (`_SYS.color()`): the head of that space of its channels, and of its
+      // alpha when it has one (CE-1952).
+      const c = x as CompiledColor;
+      const head = { rgb: 'Rgb', hsl: 'Hsl', hsv: 'Hsv', oklab: 'Oklab' };
+      return ce.function(head[c.space as keyof typeof head] ?? 'Oklch', [
+        ce.number(c.c0),
+        ce.number(c.c1),
+        ce.number(c.c2),
+        ...(c.alpha === undefined ? [] : [ce.number(c.alpha)]),
+      ]);
+    }
     case 'boolean':
       return x ? ce.True : ce.False;
     case 'string':
@@ -1214,7 +1237,8 @@ function hostCaller(
         : h.types[k].shape.length > 0 ||
             h.marks[k] !== undefined ||
             h.types[k].lane === 'record' ||
-            h.types[k].lane === 'array'
+            h.types[k].lane === 'array' ||
+            h.types[k].lane === 'color'
           ? boxValue(ce, h.types[k], h.marks[k], x)
           : h.args[k] === 'boolean'
             ? x
@@ -1336,14 +1360,29 @@ export function writeAssigned(
           : box(y);
 }
 
+/** The ops that make a colour of its parts. */
+const COLOR_MAKES: ReadonlySet<string> = new Set(
+  COLOR_SPACES.map((s) => `color.${s}`)
+);
+
+/** The kernels of the runtime that make a colour of real operands (HSL and
+ *  HSV, a join arm in OKLCh, the gamut mapping, the palette): pure
+ *  functions of their operands. `runtime()` of `lower-colors.ts` folds one
+ *  of constant operands; one whose operands are constants only after a
+ *  pass (a call that `inline` copied) is computed once here. */
+const COLOR_KERNELS = /^(color\.(to|via|oklch|gamut)\.|colormap$)/;
+
 /** The lists of constants (and of such lists) of at least 16 constants in
  *  all, and the lists that they hold, in any function and region, which the
  *  code computes once, when it is loaded (below 16, the literal at each call
- *  is as fast); and every pure colour operation and element-wise operation
- *  of lists of constants, of such values and of constants, with the lists
- *  it reads. No code writes to a list or to a
- *  colour; a result can be such a value, which every call shares (results
- *  are read-only). */
+ *  is as fast); and every pure element-wise operation of lists of
+ *  constants, of such values and of constants, with the lists it reads;
+ *  and every colour of constant parts (`color.<space>`, which `fold` and
+ *  `runtime()` of `lower-colors.ts` leave of a colour of constants) or of a
+ *  kernel of the runtime of constant operands (`COLOR_KERNELS`), with the
+ *  lists of such colours. No code writes to a list or to a colour; a
+ *  result can be such a value, which every call shares (results are
+ *  read-only). */
 function onceLists(
   p: Program,
   rows: readonly OperatorRow[],
@@ -1352,6 +1391,8 @@ function onceLists(
   const size = new Map<V, number>();
   const lists: (Instr & { k: 'list' })[] = [];
   const once = new Set<V>();
+  /** The colours of constant parts. */
+  const colors = new Set<V>();
   const known = (a: V) => size.has(a) || once.has(a);
   const walk = (r: Region): void =>
     r.body.forEach((i) => {
@@ -1359,8 +1400,26 @@ function onceLists(
       if (i.k === 'const') size.set(i.out, 1);
       if (
         i.k === 'op' &&
-        (p.types[i.out].lane === 'color' ||
-          (elementwise && p.types[i.out].shape.length > 0)) &&
+        (COLOR_MAKES.has(i.op) ||
+          (COLOR_KERNELS.test(i.op) && p.types[i.out].lane === 'color')) &&
+        // Constant scalars: a list of one constant has the size 1 too.
+        i.args.every(
+          (a) => size.get(a) === 1 && p.types[a].shape.length === 0
+        )
+      )
+        colors.add(i.out);
+      if (
+        i.k === 'list' &&
+        i.args.length > 0 &&
+        i.args.every((a) => colors.has(a) || once.has(a))
+      ) {
+        once.add(i.out);
+        i.args.forEach((a) => once.add(a));
+      }
+      if (
+        i.k === 'op' &&
+        elementwise &&
+        p.types[i.out].shape.length > 0 &&
         rowOfOp(rows, i.op)?.row.effect === 'pure' &&
         i.args.every(known)
       ) {
@@ -1380,6 +1439,7 @@ function onceLists(
       once.add(i.out);
       i.args.forEach((a) => p.types[a].shape.length > 0 && once.add(a));
     }
+  colors.forEach((c) => once.add(c));
   return once;
 }
 

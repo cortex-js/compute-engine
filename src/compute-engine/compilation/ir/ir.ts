@@ -44,6 +44,19 @@ export type Lane =
   | 'nothing'
   | 'array';
 
+/** The space of a value of the lane `color` (`IRType.space`). */
+export type ColorSpace = 'rgb' | 'hsl' | 'hsv' | 'oklab' | 'oklch';
+
+/** The space of the colour that the operation `op` makes (`color.<space>`
+ *  and the kernels of `lower-colors.ts`), or `undefined`. */
+export function colorSpaceOfOp(op: string): ColorSpace | undefined {
+  const m = /^color\.(?:to\.|via\.)?(rgb|hsl|hsv|oklab|oklch)\b/.exec(op);
+  if (m !== null) return m[1] as ColorSpace;
+  if (op.startsWith('color.gamut.') || op === 'color.in') return 'rgb';
+  if (op === 'colormap') return 'oklch';
+  return undefined;
+}
+
 /** The cells of a value of the lane `array`, a mutable array of the engine
  *  of machine cells (`lower-arrays.ts`, `arrayStorageKind()`): `cell`, its
  *  cell type spelled (`typeToString()` of the engine); `type`, that cell
@@ -131,6 +144,17 @@ export type IRType = {
    *  `exact` when its lane and shape are those of the value it holds,
    *  `mixed` when they are those of one of the values it can hold. */
   readonly opaque?: 'exact' | 'mixed';
+  /** Of the lane `color`: the space of the four parts of the value (three
+   *  channels and the alpha; `lower-colors.ts`), the head of the
+   *  interpreter's value. `mixed`: the head of the interpreter's value is
+   *  not known when the code is compiled, and this value is the same colour
+   *  in `space`: a colour that can be of several spaces (an `If` of an
+   *  `Rgb` and an `Oklch`), held in OKLCh, or a colour input, which the
+   *  host gives in a space of its choice, held in sRGB. An operator whose
+   *  value depends on the head (`AsHsv`, `ColorToString`, `GamutMap`, a
+   *  function of the host) declines such a value. */
+  readonly space?: ColorSpace;
+  readonly mixed?: true;
   readonly storage?: 'sampler2D' | 'isampler2D';
   readonly fields?: readonly FieldType[];
   readonly marks?: readonly (number | undefined)[];
@@ -544,6 +568,13 @@ export function mapLengths(t: IRType, f: (v: V) => V): IRType {
  *  `head`), so that a list of records and its element are of one record
  *  type (README, "Records"). */
 export function withShape(t: IRType, shape: readonly Length[]): IRType {
+  if (t.lane === 'color')
+    return {
+      lane: t.lane,
+      shape,
+      ...(t.space === undefined ? {} : { space: t.space }),
+      ...(t.mixed === undefined ? {} : { mixed: t.mixed }),
+    };
   if (t.lane !== 'record')
     return t.proven === undefined || shape.length !== t.shape.length
       ? { lane: t.lane, shape }
@@ -619,6 +650,8 @@ export function isSubType(
   return (
     subShape(a.shape, b.shape, constant) &&
     isSubLane(a.lane, b.lane) &&
+    // A colour of one space is no colour of another (`IRType.space`).
+    (b.space === undefined || a.space === b.space) &&
     sameFields(a, b, 'sub')
   );
 }
@@ -668,6 +701,16 @@ export function sameFields(
         (x.opaque || g[k].opaque
           ? sameOpaque(x, g[k], constants)
           : x.lane === g[k].lane &&
+            // A colour field of one space is no colour field of another: a
+            // read of the field converts from the space of its type. A
+            // field declared `color` states no space and takes a colour of
+            // any space (`sub`), as `isSubType()` does for a value; a read
+            // of such a field declines.
+            (constants === 'sub'
+              ? g[k].space === undefined ||
+                (x.space === g[k].space &&
+                  (g[k].mixed === true || x.mixed !== true))
+              : x.space === g[k].space && x.mixed === g[k].mixed) &&
             (constants === 'sub'
               ? subShape(x.shape, g[k].shape)
               : sameShape(x.shape, g[k].shape) ||
@@ -799,6 +842,14 @@ export function joinType(a: IRType, b: IRType): IRType | undefined {
     return sameFields(a, b) ? a : undefined;
   if (a.lane === 'record' || b.lane === 'record')
     return sameFields(a, b, 'join') ? commonConstants(a, b) : undefined;
+  // Two colours of one space; the lowering converts the others to OKLCh
+  // first (`lower-colors.ts`, `join()`).
+  if (a.lane === 'color' || b.lane === 'color')
+    return a.lane === b.lane && a.space === b.space
+      ? a.mixed === true
+        ? a
+        : b
+      : undefined;
   if (widensTo(a.lane, b.lane)) return b;
   return widensTo(b.lane, a.lane) ? a : undefined;
 }
@@ -882,7 +933,9 @@ export function typeToString(
       i === k && typeof n === 'number'
         ? `tuple<${Array(n).fill(s).join(', ')}>`
         : `list<${s}${typeof n === 'number' ? `^${n}` : axis !== false ? '' : n === 'carried' ? '^*' : `^v${n.v}`}>`,
-    t.lane
+    t.lane === 'color' && t.space !== undefined
+      ? `color<${t.space}${t.mixed === true ? ', mixed' : ''}>`
+      : t.lane
   );
 }
 
@@ -977,6 +1030,9 @@ export class Builder {
   readonly captures = new Set<string>();
   /** The instruction of each `op` value. */
   readonly defs = new Map<V, Instr & { k: 'op' }>();
+  /** The instruction of each value of an instruction that is not an `op`
+   *  (`list`, `if`, `loop`, `call`, `region`, `const`). */
+  readonly producers = new Map<V, Instr>();
   /** The sign of each input that its declared type proves (`Program`). */
   readonly signs = new Map<V, Sign>();
   readonly functions: IRFunction[] = [];
@@ -1112,6 +1168,17 @@ export class Builder {
     return r;
   }
 
+  /** Run `f` with the closed region `r` open again, innermost: a join
+   *  appends to an arm. */
+  reopen<T>(r: Region, f: () => T): T {
+    this.open.push(r);
+    try {
+      return f();
+    } finally {
+      this.open.pop();
+    }
+  }
+
   emit(i: Instr): void {
     if (this.effectful(i)) {
       this.effects++;
@@ -1119,6 +1186,7 @@ export class Builder {
     }
     if (this.notPure(i)) this.impure.push(i);
     if (i.k === 'op') this.defs.set(i.out, i);
+    else for (const o of outsOf(i)) this.producers.set(o, i);
     this.current().body.push(i);
   }
 

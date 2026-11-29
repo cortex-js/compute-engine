@@ -3,9 +3,9 @@
  * (README of `src/compute-engine/compilation/ir/`, "The colour lane"). The
  * interpreter answers such a colour unchanged, which the round trip through
  * OKLCh loses at black and at grey: a name whose value is `Hsv(270, 1, 0)`
- * keeps the hue 270. A colour that can be of the own space at run time and
- * is not one at compile time (an `If`, a user function, a `ContrastingColor`
- * of candidates) declines.
+ * keeps the hue 270. A user function that returns a colour has the space of
+ * its body. A colour that can be of several spaces at run time (an `If`, a
+ * `ContrastingColor` of candidates of two spaces) declines.
  *
  * - JavaScript: each program against the interpreter, within 1e-12.
  * - GLSL: the shader runs in WebGL2 (the headless Chromium of
@@ -110,6 +110,12 @@ const PROGRAMS: [string, Json, object[]][] = [
     'AsHsl of a gamut map',
     ['AsHsl', ['GamutMap', ['Oklch', 0.7, 'x', 120]]],
     [{ x: 0.3 }],
+  ],
+  // A user function that returns a colour has the space of its body.
+  [
+    'AsHsv of a user function whose value is Hsv',
+    ['AsHsv', ['f', 'x']],
+    [{ x: 0.5 }, { x: 2 }],
   ],
 ];
 
@@ -222,7 +228,6 @@ const DECLINES: [string, Json][] = [
     'AsHsl of an If with an Hsl arm',
     ['AsHsl', ['If', ['Greater', 'x', 0], 'L', ['Rgb', 1, 0, 0]]],
   ],
-  ['AsHsv of a user function whose value is Hsv', ['AsHsv', ['f', 'x']]],
   [
     'AsHsv of ContrastingColor of an Hsv candidate',
     [
@@ -242,7 +247,7 @@ describe('AsHsv and AsHsl of a colour that can be of their space at run time', (
     for (const target of [js, glsl]) {
       const d = failure(() => target(json));
       expect(d?.code).toBe('outside-profile');
-      expect(d?.message).toMatch(/can be an Hs[vl] colour at run time/);
+      expect(d?.message).toMatch(/can be of several spaces at run time/);
     }
   });
 
@@ -272,7 +277,7 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
     ...inputs.map((n) => `uniform ${type(n)} u_${n};`),
     'out vec4 fragColor;',
     r.preamble ?? '',
-    `vec3 userFn(${inputs.map((n) => `${type(n)} ${n}`).join(', ')}) {`,
+    `vec4 userFn(${inputs.map((n) => `${type(n)} ${n}`).join(', ')}) {`,
     body,
     '}',
     'void main() {',
@@ -291,8 +296,9 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
     afterAll(async () => driver?.stop());
 
     test('each channel agrees with the interpreter within single-float precision', async () => {
-      // The programs of an own-space colour, which keep its channels.
-      const programs = PROGRAMS.slice(0, 6);
+      // The programs of an own-space colour, which keep its channels, and
+      // the user function.
+      const programs = [...PROGRAMS.slice(0, 6), PROGRAMS[PROGRAMS.length - 1]];
       const items = programs.flatMap(([label, json, points]) => {
         const r = glsl(json);
         return points.flatMap((p) =>
@@ -323,7 +329,7 @@ function shader(r: ReturnType<typeof glsl>, k: number): string {
           failures.push(`${name}: ${v.value} vs ${expected}`);
       });
       expect(failures).toEqual([]);
-      expect(items.length).toBe(42);
+      expect(items.length).toBe(48);
     }, 180_000);
   }
 );

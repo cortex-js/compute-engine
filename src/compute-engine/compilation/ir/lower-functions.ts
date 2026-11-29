@@ -126,6 +126,29 @@ export function inputType(
   return l === undefined ? undefined : { lane: l, shape };
 }
 
+/** The IR type of a colour input, an input of the type `color` of the root
+ *  or that the body of a user function reads (CE-1952): a colour in sRGB
+ *  (`input()` of `lower.ts`). The host gives the colour in a space of its
+ *  choice, which is the head of the interpreter's value, so the type is
+ *  `mixed`: an operator whose value depends on the head declines it
+ *  (`AsHsv` of the input `Hsv(270, 1, 0)` is that colour for the
+ *  interpreter, and `Hsv(0, 0, 0)` from its sRGB form). */
+export const COLOR_INPUT: IRType = Object.freeze({
+  lane: 'color',
+  shape: [],
+  space: 'rgb',
+  mixed: true,
+});
+
+/** The type of a colour parameter that holds the colour of the type `t`: a
+ *  scalar colour of its space, `mixed` or not. */
+const colorType = (t: IRType): IRType => ({
+  lane: 'color',
+  shape: [],
+  ...(t.space === undefined ? {} : { space: t.space }),
+  ...(t.mixed === true ? { mixed: true as const } : {}),
+});
+
 /** The lane of the elements of a list of lists of integers or reals whose
  *  two lengths are not stated (`list<list<integer>>`), or `undefined`. On
  *  JavaScript such an input or parameter is the host's array of arrays,
@@ -639,6 +662,9 @@ function signatureTypes(
           // records whose lanes it admits (`held()`; CE-1921).
           listType: isSubtype(t, 'list') && !isUntyped(t) ? t : undefined,
           dictionary: isDictionaryType(t),
+          // Declared `color`: the colour of its argument, of its space
+          // (`held()`; CE-1952).
+          color: present(t) === 'color',
         };
   });
   // A user function declares its result as the type of its body
@@ -706,7 +732,8 @@ function signatureTypes(
   // of the binding, or of the literal for a name declared `function`.
   const mapsAt = listMapsAt(signature ?? literal.type.type);
   const pointsAt = pointsMapAt(signature ?? literal.type.type);
-  // A colour result is on the colour lane; a colour parameter declines.
+  // A colour result is on the colour lane, of the space of the body; a
+  // colour parameter holds the colour of its argument (`held()`).
   // Another result that is not a scalar (a named tuple type, a list of
   // several lanes) is the type of the body when the body is a record
   // (`record`), and declines otherwise (`define()`).
@@ -986,8 +1013,10 @@ export function functionLowering(
       .join('');
   /** The type of the argument `v` that a parameter of no stated type, of
    *  type `any` or of a nominal tuple type holds (README, "Records"): a
-   *  record; at a parameter of no stated type or `any`, also a string or
-   *  a colour (JavaScript only); at a parameter of type `any`, also a real
+   *  record; at a parameter of no stated type or `any`, also a string
+   *  (JavaScript only); at such a parameter or at one declared `color`, on
+   *  every target, a colour with its space and its `mixed` flag
+   *  (`colorType()`); at a parameter of type `any`, also a real
    *  or an integer whose static type (of the argument `op`) proves its
    *  lane (CE-1652, step 4b). A string of a known value (`cx.known()`),
    *  there or at a parameter of type `string`, is a type of its own, which
@@ -1049,6 +1078,21 @@ export function functionLowering(
   ): IRType | undefined => {
     if (v === undefined) return undefined;
     const t = type(v);
+    // A colour, at a parameter declared `color` or of no stated type or
+    // `any`: the type of the argument, its space included, so one function
+    // per space (and one for a `mixed` colour; CE-1952). Another argument
+    // at a parameter declared `color` declines.
+    const color = t.lane === 'color' && t.shape.length === 0 && !cx.tuples.has(v);
+    if ('color' in p && p.color) {
+      if (!color)
+        decline(
+          op ?? cx.root,
+          `an argument of type ${typeToString(t)} for a parameter of type color`,
+          LANE_MISMATCH
+        );
+      return colorType(t);
+    }
+    if (color && 'record' in p && p.record === true) return colorType(t);
     // A parameter of an array type takes an array of its cells only; one of
     // no stated type or of type `any` takes any array (`lower-arrays.ts`).
     if ('array' in p && p.array !== undefined) {
@@ -1143,8 +1187,7 @@ export function functionLowering(
         ? { lane: 'string', shape: [] }
         : { lane: 'string', shape: [], constant: known };
     }
-    if (t.lane === 'color' || t.lane === 'nothing')
-      return { lane: t.lane, shape: [] };
+    if (t.lane === 'nothing') return { lane: t.lane, shape: [] };
     // A number at `any`: the lane that its static type proves, or that a
     // parameter of this kind holds, so that a test of its type in the body
     // is decided by the lane (`matchesType()` of `lower-match.ts`). A
@@ -1731,6 +1774,9 @@ export function functionLowering(
             literal,
             `a body of ${e.operator} that is not ${typeToString(fn.result)}`
           );
+        // A colour result: of the space of the body (`IRType.space`).
+        if (fn.result?.lane === 'color' && type(v).lane === 'color')
+          fn.result = type(v);
         // A row at an index known at run time (`cx.rowLengths`): out of
         // range, a list of no element where the interpreter gives
         // `Missing`, which a call would not tell apart.
@@ -2374,6 +2420,10 @@ export function functionLowering(
           shape: readonly (Length | 'run-time')[];
         }
       | undefined = fn.result;
+    // A colour result has the space of the body (`define()`), which a call
+    // in the body does not know yet.
+    if (result?.lane === 'color' && fn.result?.space === undefined)
+      decline(e, `a recursive call of ${e.operator}, a function with a colour result`);
     if (result === undefined && fn.list) {
       if (fn.declared === undefined)
         decline(
@@ -2580,7 +2630,10 @@ export function functionLowering(
       given ??
       (!cx.interval && !cx.bigint && cx.rowsElementLane(read) !== undefined
         ? { lane: 'rows' as const, shape: [] }
-        : tupleOrInputType(isUntyped(read) ? 'unknown' : read, cx.wide));
+        : // A colour input: the sRGB colour that the entry reads (CE-1952).
+          !cx.interval && !cx.bigint && read === 'color'
+          ? COLOR_INPUT
+          : tupleOrInputType(isUntyped(read) ? 'unknown' : read, cx.wide));
     if (
       ir === undefined ||
       ir.shape.length > 1 ||

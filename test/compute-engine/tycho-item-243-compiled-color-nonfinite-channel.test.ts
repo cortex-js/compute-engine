@@ -61,7 +61,11 @@ function nanColor(space: string, alpha?: number): unknown {
   return { space, c0: NaN, c1: NaN, c2: NaN, alpha };
 }
 
-const NAN_OKLCH = nanColor('oklch');
+/** The NaN color of the space of a constructor's head, read off its LaTeX. */
+function nanColorOf(latex: string): unknown {
+  const head = /\\operatorname\{(\w+)\}/.exec(latex)![1];
+  return nanColor(head.toLowerCase());
+}
 
 describe('an infinite HSV or HSL channel reads as its bound', () => {
   test.each([
@@ -101,8 +105,17 @@ describe('an infinite HSV or HSL channel reads as its bound', () => {
       '\\operatorname{Hsl}(90,1,0)',
     ],
   ])('%s', (_label, latex, bound) => {
-    // The compiled constructor answers the color of the bound…
-    expect(run(latex)).toEqual(run(bound));
+    // The compiled constructor holds the interpreter's channels, verbatim
+    // (CE-1952); a conversion of it answers the color of the bound…
+    expect(channels(run(latex))).toEqual(
+      ce
+        .parse(latex)
+        .evaluate()
+        .ops!.map((op) => op.re)
+    );
+    expect(run(`\\operatorname{AsRgb}(${latex})`)).toEqual(
+      run(`\\operatorname{AsRgb}(${bound})`)
+    );
     // …the interpreter converts it to the color of the bound…
     for (const head of ['AsRgb', 'AsHsv', 'AsHsl', 'AsOklch']) {
       expect(
@@ -161,7 +174,7 @@ describe('a channel without a limit color', () => {
     ['Oklch infinite chroma', '\\operatorname{Oklch}(0.5,\\infty,90)'],
     ['Oklch infinite hue', '\\operatorname{Oklch}(0.5,0.1,\\infty)'],
   ])('%s is the NaN color, and the interpreter rejects it', (_label, latex) => {
-    expect(run(latex)).toEqual(NAN_OKLCH);
+    expect(run(latex)).toEqual(nanColorOf(latex));
     expect(
       String(ce.parse(`\\operatorname{AsRgb}(${latex})`).evaluate())
     ).toMatch(
@@ -197,18 +210,28 @@ describe('a free variable bound at run time', () => {
     const r = compile(ce.parse('\\operatorname{Hsv}(90,1,v)'), {
       to: 'javascript',
     });
-    expect(r.run!({ v: Infinity })).toEqual(r.run!({ v: 1 }));
-    expect(r.run!({ v: -Infinity })).toEqual(r.run!({ v: 0 }));
-    expect(r.run!({ v: NaN })).toEqual(NAN_OKLCH);
-    expect(r.run!({ v: 1 })).toEqual(r.run!({ v: 2 }));
+    // The constructor holds the channel verbatim, as the interpreter does
+    // (CE-1952)…
+    expect(channels(r.run!({ v: Infinity }))).toEqual([90, 1, Infinity]);
+    expect(channels(r.run!({ v: 2 }))).toEqual([90, 1, 2]);
+    expect(r.run!({ v: NaN })).toEqual(nanColor('hsv'));
+    // …and a conversion of it reads the channel as its bound.
+    const asRgb = compile(
+      ce.parse('\\operatorname{AsRgb}(\\operatorname{Hsv}(90,1,v))'),
+      { to: 'javascript' }
+    );
+    expect(asRgb.run!({ v: Infinity })).toEqual(asRgb.run!({ v: 1 }));
+    expect(asRgb.run!({ v: -Infinity })).toEqual(asRgb.run!({ v: 0 }));
+    expect(asRgb.run!({ v: NaN })).toEqual(nanColor('rgb'));
+    expect(asRgb.run!({ v: 1 })).toEqual(asRgb.run!({ v: 2 }));
   });
 
   test('an infinite sRGB channel is the NaN color', () => {
     const r = compile(ce.parse('\\operatorname{Rgb}(v,0,0)'), {
       to: 'javascript',
     });
-    expect(r.run!({ v: Infinity })).toEqual(NAN_OKLCH);
-    expect(r.run!({ v: -Infinity })).toEqual(NAN_OKLCH);
+    expect(r.run!({ v: Infinity })).toEqual(nanColor('rgb'));
+    expect(r.run!({ v: -Infinity })).toEqual(nanColor('rgb'));
     // A finite channel outside [0, 1] is extended sRGB, not an error.
     expect(channels(r.run!({ v: 2 })).every(Number.isFinite)).toBe(true);
   });
@@ -217,8 +240,8 @@ describe('a free variable bound at run time', () => {
     const r = compile(ce.parse('\\operatorname{Hsv}(h,1,1)'), {
       to: 'javascript',
     });
-    expect(r.run!({ h: Infinity })).toEqual(NAN_OKLCH);
-    expect(r.run!({ h: -Infinity })).toEqual(NAN_OKLCH);
+    expect(r.run!({ h: Infinity })).toEqual(nanColor('hsv'));
+    expect(r.run!({ h: -Infinity })).toEqual(nanColor('hsv'));
   });
 });
 

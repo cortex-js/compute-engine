@@ -143,8 +143,8 @@ value, lowered at compile time as a literal, only when the value is a number of
 the engine (an integer, a rational, a radical such as `Sqrt(2)`, a complex), a
 list of such numbers or a tuple of them (a point, `P = (2.64, 17)`, also written
 `PointList(2.64, 17)`), or a colour constructor (`Rgb`, `Hsl`, `Hsv`, `Oklab`,
-`Oklch`) of three real numbers (`C = Hsv(270, 0.4, 0.95)`, which is lowered as
-that application on the colour lane). The value is read from the innermost
+`Oklch`) of three real numbers and an optional alpha (`C = Hsv(270, 0.4,
+0.95)`, which is lowered as that application on the colour lane). The value is read from the innermost
 binding of the name (`ce.lookupDefinition`), as the interpreter reads a symbol
 that is not a call. Any other value of a name that is not the library's is its
 expression, lowered where the name is read (`expression()` in `lower.ts`): a
@@ -591,171 +591,220 @@ a `-0` part of a complex input (no fidelity is owed at a signed zero).
 
 ## The colour lane
 
-A fourth lane, `color`, holds a colour. On JavaScript a colour is the object
-`CompiledColor` (`{ space, c0, c1, c2, alpha }`), made by members of `_SYS`: the
-constructors `Rgb`, `Hsl`, `Hsv`, `Oklab`, `Oklch` (`_SYS.rgb`, …) give it in
-OKLCh, and the conversions `AsRgb`, `AsHsl`, `AsHsv`, `AsOklab`, `AsOklch`
-(`_SYS.asRgb`, …) in the space they name; every member reads the space that the
-object carries. On GLSL a colour is an OKLCh `vec3`: `Oklch(l, c, h)` is
-`vec3(l, c, h)`, `Oklab` and `Rgb` convert their channels with the helpers
-`_gpu_ir_lch` and `_gpu_ir_srgb_lab` (the interpreter's formulas: extended sRGB,
-with the sign kept through the transfer function, no clamp and no gamut
-mapping), and `AsOklch` is its operand. A `vec3` has no tag of its space, so
-`AsOklab` (`_gpu_ir_lab`), `AsRgb` (`_gpu_ir_lab_srgb(_gpu_ir_lab(…))`), `AsHsv`
-and `AsHsl` (`_gpu_ir_hsv_of`, `_gpu_ir_hsl_of`), which give the channels of
-their space, are admitted only as the result of the program
-(`Profile.resultOnly`), and only when the result position of the expression (the
-root, or the last operand of a root `Block`) is that conversion itself, so that
-a host reads the space from the expression (`compileWithIrProfileGlsl()`):
-`AsOklab(Which(…, Oklch(…), …, Rgb(…)))`, Tycho's form, and
-`Block(…, AsOklab(c))` compile; `AsOklab(AsRgb(c))`, a conversion in an arm of
-an `If` or a `Which`, and a local that holds `AsOklab(c)` and is the result
-(`Block(Declare(k, AsOklab(c)), k)`) decline on GLSL, and so does a conversion
-in the body of a user function. `Hsv` and `Hsl` convert their channels to sRGB
-with `_gpu_ir_hsv` and `_gpu_ir_hsl` (the hue in degrees, wrapped; the other two
-channels clamped into [0, 1], as the interpreter reads them), then as `Rgb`.
-`AsHsv` and `AsHsl` map the colour into the sRGB gamut first, as the interpreter
-does (`_gpu_ir_gamut_map`), and read a colour whose sRGB channels differ by at
-most 1e-6 as achromatic (hue 0), where the interpreter's tolerance is 1e-9: in
-single floats a grey through OKLCh has channels about 1e-7 apart. A conversion
-of a constructor of its own space, `AsHsv(Hsv(h, s, v))` and
-`AsHsl(Hsl(h, s, l))`, is the constructor's channels as the interpreter reads
-them (`ashsv.own`, `ashsl.own`: the hue reduced into [0, 360), the others
-clamped), on both targets, since the round trip through OKLCh loses the hue and
-the saturation at black, at white (HSL) and at a saturation of 0. The operand is
-read from the operation that makes its value, so a name whose value is such a
-constructor (`C = Hsv(270, 1, 0)`, `AsHsv(C)` is `(270, 1, 0)`) is one too, and
-a conversion to the same space (`AsHsv(AsHsv(c))`) is its operand. An operand
-made by an operation whose interpreter value is never of that space (a
-constructor or a conversion of another space, `ColorMix`, `GamutMap`,
-`Colormap`, `ContrastingColor` of one colour) converts; any other operand (an
-`If` or a `Which` of colours, a call of a user function, `ContrastingColor` of
-three colours, which answers the candidate as written) can be of that space at
-run time, and declines. A constructor with a list channel
-(`AsHsv(Hsv(List(270, 90), 1, 0))`) is the list of its colours' channels, and a
-literal list of colours is each element by itself. No space is tracked at run
-time and no code tests one.
+A fourth lane, `color`, holds a colour (CE-1952). Its type has the space of the
+three channels (`IRType.space`: `rgb`, `hsl`, `hsv`, `oklab` or `oklch`), the
+head of the interpreter's value, and every colour value has one;
+`typeToString()` prints `color<rgb>`, so the key of a user function
+(`laneKey()`) differs for each space. `mixed` marks a value whose head is not
+known when the code is compiled: a join of colours of two spaces, held in OKLCh,
+and a colour input, held in sRGB. `joinType()` joins two colours of one space;
+the lowering converts the others first. No code reads a space at run time,
+except `color.in`.
 
-The rows take three real channels (`Rgb(x, 0.4, 0.6)`) or one colour. A
-constructor reads a complex channel (`mode: 'complex'`) as its real part, as the
-interpreter does: `Hsv(Sqrt(z), 1, 1)` is `Hsv(Real(Sqrt(z)), 1, 1)`. A fourth
-operand (alpha) declines on both targets (GLSL has no alpha channel, and a row
-has at most three operands). Every row threads, as the interpreter maps it: a
-list operand gives the list of the colours of its elements, a scalar operand is
-read at every element, and lists are zipped (`Hsv(210, Range(1, 10)/40, 1)`,
-`Rgb(D, D, 0.5)`, `AsOklab(Hsv(0, 0, D))`, also of a nested list), by the
-element-wise operation of the lists of numbers ("Lists"): lists of two stated
-lengths decline (the interpreter gives `incompatible-dimensions`); of run-time
-lengths, the JavaScript code compares them (`Rgb(D, E, 0.5)` with 3 and 1
-elements throws a `RangeError`, "Lists"), and the interval mode gives a list as
-long as the first one whose colours past the end of a shorter list have NaN
-channels. A conversion reads a tuple of three numbers, a literal or an input of
-type `tuple<real, real, real>`, as the sRGB colour of its channels, as the
-interpreter does (`AsOklab((1, 0, 0))` is `AsOklab(Rgb(1, 0, 0))`). Every other
-tuple operand declines: a tuple of four (its alpha) or of two numbers, a tuple
-of colours (`AsOklab(Tuple(Cv, Cr))`, an error of the interpreter), a list of
-tuples, and a tuple operand of a constructor (`Hsv(Tuple(1, 2), 0, 0.5)`). On
-JavaScript a list of colours is an array of the objects, also as the result of
-the program (`List(Cv, Cr)` of two colour names), and `Length` reads it; an `At`
-of it that the passes do not make an element (an index that is not a constant in
-range of a stated length after `fold`) declines in `admits()` (the interpreter
-gives `Missing` out of range), and a `Sum` of it declines (an
-`incompatible-type` error of the interpreter). On GLSL a list of colours
-declines (`admits()`); `At` of a constant index of an operation of a stated
-length is the colour of that element (`At(Hsv(0, 0, L), 2)` of
-`L: list<real^3>`), since the `scalarize` and `fold` passes leave no list. On
-JavaScript a colour operation whose operands are constants, or such colours or
-lists of constants, reads no input and has no effect: it is computed once, when
-the code is loaded, in `preambleOnce` (`onceLists()` of `print-js.ts`), by the
-same member of `_SYS`, and every call shares the object (`AsOklab(C)` of a name
-`C = Hsv(270, 0.4, 0.95)`, a constant arm of a `Which`); one that reads an
-input, a local, an index or a draw is computed at each call. GLSL writes the
-operation of constants in the shader text; the interval mode has no colour. A
-conditional between colours joins on the lane (`If`, `Which` with a `True`
-clause; with none, its value can be `Missing` and it declines), and a `Block`
-local, also one that a `Loop` assigns, holds a colour (a local declared with the
-type `color` declines; one of no stated type, or `unknown`, holds it). A name
-whose value is a constructor of three numbers is that colour (see the values of
-free names above). A user function may return a colour, declared
-(`(real) -> color`, also through `Typed(…, 'color')` in the body) or inferred
-from the body: an object on JavaScript, a `vec3` on GLSL. Declined: a list of
-colours on GLSL, a colour input, a colour string, a tuple of components other
-than three real numbers (`AsRgb((r, g, b, a))`), a list of tuples, a parameter
-of a user function that is a colour, arithmetic on a colour (an `error` of the
-canonical form), `ColorFromColorspace`, and `mode: 'bigint'`.
+**The rows** (`operators.ts`). A colour is four parts, three channels and the
+alpha:
 
-The other colour operators call the interpreter's kernels on JavaScript
-(`_SYS.colorMix`, …: `lerpOklchColor`, `gamutMapOklch`, `colormapColor` of
-`numerics/color-conversion.ts`, `apca` and `oklabDeltaE` of `@arnog/colors`) and
-their port in `print-glsl.ts` on GLSL (CE-1468, CE-1535). In each, a tuple of
-three numbers in place of a colour is its sRGB colour, as for a conversion, and
-a string operand that names a space, a gamut or a palette is a literal, read at
-compile time (any other declines):
+- `color.<space>` makes a colour of four reals (on JavaScript
+  `_SYS.color('<space>', $0, $1, $2, $3)`, the object `CompiledColor`, whose
+  `alpha` is `undefined` within 1e-9 of 1 and whose channels are NaN where
+  `readColorChannels` refuses them; on GLSL `vec4($0, $1, $2, $3)`). It
+  threads, so a constructor of list channels is a list of colours.
+- `color.c0`, `color.c1`, `color.c2`, `color.alpha` read a part (`$0.c0`, …,
+  `($0.alpha ?? 1)`; `($0).x`, …, `($0).w`).
+- `color.in` reads a colour input on JavaScript (`_SYS.colorIn($0)`, `may-fail`).
+- `cbrt` (`Math.cbrt`; `sign(x) * pow(abs(x), 1.0 / 3.0)` on GLSL), `select`
+  (`c ? a : b`, both computed) and `rem` (`%` of JavaScript, of the sign of the
+  dividend; `a - b * trunc(a / b)` on GLSL) serve the kernels.
+- The kernels of the runtime, each the interpreter's computation of a colour of
+  the space `<from>`, of three reals (six for a contrast): `color.to.hsv.<from>`
+  and `color.to.hsl.<from>` (`AsHsv`, `AsHsl`; of the own space the channels
+  read, the hue reduced and the others clamped), `color.to.rgb.hsv` and
+  `color.to.rgb.hsl`, `color.via.hsv` and `color.via.hsl` (the round trip of
+  `ColorToColorspace` of a colour of that space), `color.oklch.<from>` (an arm
+  of a join, below), `color.gamut.srgb.<from>` and `color.gamut.p3.<from>`
+  (`<from>` also `tuple`), `color.contrast.<a>.<b>` (APCA, not symmetric),
+  `colormap` (the index of the palette in `COLORMAP_NAMES` and the position;
+  an OKLCh colour) and `colortostring.<space>.<format>` (four reals, a
+  string, JavaScript only). On JavaScript they are `_SYS.colorTo`,
+  `_SYS.colorGamutMap`, `_SYS.colorContrast`, `_SYS.colormap` and
+  `_SYS.colorToString` of `javascript-runtime.ts`, which call the functions of
+  the interpreter (`numerics/color-conversion.ts`, `@arnog/colors`); on GLSL
+  the helpers of `print-glsl.ts` (`_gpu_ir_hsv_of`, `_gpu_ir_hsl_of`,
+  `_gpu_ir_gamut_map`, `_gpu_ir_apca`, …) of the OKLCh of their operand
+  (`lchOf()`), in single precision; `colormap` and `colortostring.*` have no
+  GLSL spelling.
+- The heads of the colour operators keep a row with no signature, for their
+  arity and their effect (`rowOfHead()`: `Map(AsOklab, L)`, the facts of a
+  closed value).
 
-- `ColorMix(a, b, t)`: the mix in OKLCh; the ratio is clamped into [0, 1],
-  `ColorMix(a, b)` mixes at 0.5, and the result is in OKLCh.
-- `ColorContrast(bg, fg)` (APCA, of the extended sRGB channels) and
-  `ColorDelta(a, b)` (ΔE_OK) are real numbers.
-- `ContrastingColor(bg, fg1, fg2)` is the candidate of the larger absolute APCA
-  contrast, `fg1` at a tie: on JavaScript the candidate's object, in its own
-  space (the interpreter answers the head it was written with).
-  `ContrastingColor(bg)` is white or black, an sRGB object on JavaScript as the
-  interpreter's `Rgb`. Two operands decline (the interpreter ignores the
-  second).
-- `GamutMap(c)`, `GamutMap(c, "srgb")` and `GamutMap(c, "display-p3")`: the CSS
-  Color 4 gamut mapping; on JavaScript a colour in OKLCh or OKLab is mapped from
-  its OKLCh channels and any other from its sRGB channels, as the interpreter,
-  and the result is in sRGB (extended sRGB for Display-P3). On GLSL the chroma
-  search of `_gpu_ir_gamut_map` is that of `gamutMapOklch` on the OKLCh `vec3`,
-  at most 64 steps.
-- `ColorToColorspace(c, space)` is the tuple of the three channels of `c` in
-  `rgb`, `hsl`, `hsv`, `oklab` (also `lab`) or `oklch` (the case is ignored):
-  the conversion of that space, then `colorchannel.<space>` of each channel
-  index. A colour with an alpha has four elements in the interpreter; no
-  compiled colour has one.
-- `Color(s)` of a string literal is the colour of the string in OKLCh
-  (`colorStringToOklch()`), computed at compile time and lowered as `Oklch` of
-  its channels; a colour string with an alpha, a string that names no colour and
-  an operand that is not a literal decline. The interpreter's colour is the
-  same colour in the space of the string (`Rgb` for a hex string), so
-  `ColorToString` of such a colour declines unless the string is an `oklch(…)`
-  or an `oklab(…)` spelling.
-- `Colormap(name, t)` (JavaScript only: GLSL has no palette table): the
-  interpreter's value is a list of colours when `t` is an integer of 2 or more,
-  so it compiles only when its shape is settled at compile time (R1 of
-  `docs/COMPILATION-MODEL.md`): `t` is a literal that is not such an integer, or
-  its static type is a range below 2. `Colormap("viridis", t)` with
-  `t: real<0..1>` compiles; with `t: real` it declines (`unsettled-shape`), and
-  the remedy is the declaration. `Colormap(name)` (the palette, a list)
-  declines.
-- `ColorToString(c, format)` (JavaScript only, CE-1548): a string of the lane
-  `string`. The interpreter formats the source channels of the colour, and a
-  rounding to a unit amplifies any difference of the channels, so the operand
-  must be a colour whose channels the lowering has: a constructor `Rgb`, `Hsl`,
-  `Hsv`, `Oklab` or `Oklch` of three channels, a name whose value is one, a
-  conversion of one to its own space (`AsRgb(Rgb(…))`, read through `b.defs` by
-  `colorDef()` of `lower.ts`, which `AsHsv` and `AsHsl` share), or a tuple of
-  three numbers (the channels of `Rgb`). The row
-  `colortostring.<space>.<format>` passes the three channels to
-  `_SYS.colorToString`, which runs the interpreter's steps
-  (`channelsColorString()` and `formatColorString()` of
-  `numerics/color-conversion.ts`, which the interpreter calls too) and throws a
-  `RangeError` where the channels make no colour. The format is absent (`hex`)
-  or a string literal, read without case: `hex`, `srgb`, `rgb`, `hsl`, `oklch`,
-  `display-p3`. Declined: another format, a format that is not a literal, a
-  string operand, a list of colours, and any other colour (a cross-space
-  conversion, `ColorMix`, `GamutMap`, `ContrastingColor`, `Colormap`, an `If`, a
-  call of a user function, a loop value): those are held in OKLCh here and in
-  their own space in the interpreter, and can print one unit off.
+**The lowering** (`lower-colors.ts`, `colorLowering()`):
 
-A colour that is not finite (a `NaN` channel), or a ratio or a position that is
-not finite, is an error of the interpreter; on JavaScript these operators give
-the `NaN` colour or `NaN`. The colour of non-finite channels follows the
-JavaScript runtime (its `NaN` colour); on GLSL no fidelity is owed there. The
-hue of a colour whose two chromatic components are 0 is 0 on both targets, as in
-the interpreter (`_gpu_ir_lch` does not call `atan(0, 0)`, which GLSL leaves
-undefined). A colour result has `broadcastOutputs` and `broadcast()` (one number
-per cell, `NaN`).
+- `make(space, parts)` emits one `color.<space>`; `part(v, k)` is the operand
+  `k` of the `color.<space>` that made `v`, and `color.cK` of `v` otherwise (a
+  parameter, a call, an element of a list, an input). The alpha part is the
+  constant 1 when `opaqueColors()` proves it. So a colour that is made and read
+  in one function is four reals, and its `color.<space>` is dead.
+- The conversions among sRGB, OKLab and OKLCh, `ColorMix` and `ColorDelta` are
+  the kernels of `numerics/color-kernels.ts` (`srgbToOklab`, `oklabToSrgb`,
+  `oklabToOklch`, `oklchToOklab`, `mixOklch`, `deltaOklab`), called with an
+  `Arithmetic` of IR values (`arithmetic()`): the interpreter calls the same
+  text with doubles, so the order of the operations is the same, and an
+  operation of constants is the double that `DOUBLES` computes, also with
+  `constantFold: false`. `srgb()`, `lab()` and `lch()` give the channels of a
+  colour in a space, `convert()` the colour (`As<space>`), which is its
+  operand when it has that space and its alpha is read unchanged.
+- `runtime(op, args)` emits a kernel of the runtime; of constant operands, when
+  constants are folded, it computes the value now with the member of `_SYS`
+  that the code would call (`evaluated()`), so a colour of constants is
+  constants.
+- `opaque(a)` is the alpha as the interpreter's operators read it
+  (`normalizeAlpha()`: 1 within 1e-9 of 1 or not finite); the field `alpha`,
+  `ColorMatches` and `==` read the part as written.
+- `opaqueColors(v)` proves that every colour that `v` holds has the alpha 1: a
+  `color.<space>` of the constant alpha 1, a kernel of the runtime, a list, a
+  join of an `if` or a `loop`, a read of an element or a field of such
+  values, and the result of a call of a function whose value is such a colour
+  (on `Builder.producers`). A parameter, the carried value of a loop and an
+  input are not proved.
+- A join (`If`, `Which`, a `Block` local that an `If` or a `Loop` writes) of
+  colours of two spaces converts each arm to OKLCh (`oklch()`) and marks the
+  value `mixed` (`mixed()`); a local that a loop writes with another space
+  lowers the program again with the local in OKLCh (`WidenList`, `wide`). Past
+  `INLINE_JOINS` (16) conversions of arms in one program an arm converts with
+  `color.oklch.<space>`, so that a `Which` of many arms grows by a call per
+  arm. A list literal of colours of two spaces converts each element to OKLCh.
+  A tuple or a record whose colour fields have two spaces does not join ("arms
+  of two types").
+
+**The passes.** `splitColors` (`passes.ts`, after `scalarize`, when an `if` or a
+`loop` joins a scalar colour) gives each joined colour as its four parts: each
+arm and each pass yields the parts, and `color.<space>` makes the colour after
+the `if` and at the start of each pass. The rule of `fold`: `color.cK` or
+`color.alpha` of a `color.<space>` is its operand, as `elem` of a `list` is its
+element, so a channel of an `If` of two colours or of an inlined call makes no
+colour, and `dce` removes the dead `color.<space>`. On JavaScript, `onceLists()`
+of `print-js.ts` computes once, when the code is loaded (`preambleOnce`), every
+`color.<space>` of constant parts and every kernel of the runtime of constant
+operands that the lowering left (with `constantFold: false`, or constants that
+`inline` made), with the lists of such colours; every call shares the object.
+
+**The operators**, each read through `operand()`, which also takes a tuple of
+three real numbers as the sRGB colour of its channels (`AsOklab((1, 0, 0))`;
+another tuple declines):
+
+- `Rgb`, `Hsl`, `Hsv`, `Oklab`, `Oklch` of three or four operands: `make` of the
+  operands as written, the alpha 1 when absent. A complex channel
+  (`mode: 'complex'`) is its real part (`cre`); a complex alpha declines.
+- `Rgb255`: `make('rgb', …)` of each channel divided by 255; the alpha is not
+  scaled.
+- `Color` of a string literal: the constructor that the interpreter gives
+  (`colorStringToExpr()` of `library/colors.ts`), its alpha included.
+- A name whose value is a colour constructor of numbers is that constructor of
+  constants.
+- `AsRgb`, `AsOklab`, `AsOklch`: `convert()`; `AsHsv`, `AsHsl`: the kernel
+  `color.to.<space>.<from>`, also of the own space. A literal list of colours
+  converts each element in its space.
+- `ColorMix`: `mixOklch` of the OKLCh of both, the ratio clamped into [0, 1]
+  (0.5 when absent), NaN for a ratio that is not finite; the alphas are mixed
+  as the interpreter mixes them.
+- `ColorDelta`: each operand to OKLCh, then to OKLab, as the interpreter
+  converts them, then `deltaOklab`.
+- `ColorContrast(bg, fg)`: `color.contrast.<bg>.<fg>`.
+- `ContrastingColor(bg)`: white or black, an sRGB colour of a `select` of two
+  APCA contrasts; `ContrastingColor(bg, p, q)`: the candidate of the larger
+  absolute contrast, `p` at a tie, as written, or in OKLCh and `mixed` when `p`
+  and `q` have two spaces. Two operands decline.
+- `GamutMap(c)`, `GamutMap(c, "srgb")`, `GamutMap(c, "display-p3")`:
+  `color.gamut.<gamut>.<space>`, which maps a colour in OKLCh or OKLab from its
+  OKLCh channels and another from its sRGB channels, as the interpreter; the
+  result is sRGB with the alpha of the operand.
+- `Colormap(name, t)`: `colormap` of a palette named by a string literal, when
+  the shape is settled at compile time (R1 of `docs/COMPILATION-MODEL.md`): `t`
+  a literal that is not an integer of 2 or more, or of a static type of a range
+  below 2 (`real<0..1>`); otherwise `unsettled-shape`. On GLSL only a constant
+  position compiles (folded).
+- `ColorToColorspace(c, space)` (`channelsIn()`): the three channels in the
+  space named by a string literal (`lab` is `oklab`), and the alpha when it is a
+  constant other than 1. An alpha that is not a constant declines
+  (`unsettled-shape`): the interpreter's tuple has a fourth element when the
+  colour is not opaque.
+- `ColorToString(c, format)` (`colorToString()` of `lower-strings.ts`, JavaScript
+  only): `colortostring.<space>.<format>` of the four parts (`formatted()`),
+  which runs `channelsColorString()` and `formatColorString()` of the
+  interpreter and throws a `RangeError` where the channels make no colour. The
+  format is absent (`hex`) or a string literal of `COLOR_STRING_FORMATS`.
+- `Field(c, name)` (`field()`): `r`, `g`, `b` are the parts of an `Rgb` colour,
+  else the sRGB channels; `l`, `c`, `h` the OKLCh channels (the lightness of an
+  OKLab colour as written), with the hue 0 under a chroma of
+  `ACHROMATIC_CHROMA` and reduced into [0, 360) with `rem`; NaN where the
+  channels make no colour (`valid()`); `alpha` the fourth part as written; `hex`
+  the row `colortostring.<space>.hex`. In the complex mode a field that is a
+  channel as written declines when the channel is computed from a real part or
+  the constructor is not in sight.
+- `ColorMatches(c, d, tol)`, `Equal`, `NotEqual` (`equal()`): the sRGB channels
+  of both, NaN where they make no colour, and the alphas as written, four tests
+  `abs(x - y) <= tol` joined with `And`; `Equal` has the tolerance 1e-6.
+- `ColorUpdate(c, {…})` (`update()`): of a dictionary literal, whose keys are
+  read when the code is compiled: `r`, `g`, `b` give an sRGB colour, `l`, `c`,
+  `h` an OKLCh colour, `alpha` alone the space of `c`; a channel not replaced is
+  the field of `c`. Keys of two models and another operand decline.
+
+**Functions.** A parameter declared `color`, or of no stated type or `any`,
+holds the type of its colour argument, its space and `mixed` included
+(`held()` of `lower-functions.ts`), so a function is compiled once per space of
+its argument; another argument at a parameter declared `color` declines
+(`LANE_MISMATCH`). A result has the space of the body; a declared result
+`color` takes any space. A recursive call of a function with a colour result
+declines: its space is not known while the body is lowered. Through a call that
+`inline` copies, `fold` reads the parts of the argument.
+
+**Inputs.** A name declared `color` with no value, or of `inputs` with the type
+`color`, has the type `COLOR_INPUT` (`lower-functions.ts`): sRGB and `mixed`,
+since the host chooses the head. On JavaScript `input()` of `lower.ts` reads the
+parameter with `b.entryOp('color.in', …)`: `_SYS.colorIn` takes the object
+`{space, c0, c1, c2, alpha}` of any of the five spaces, converts it to sRGB as
+the interpreter does (an sRGB object is not converted, no channel is clipped),
+keeps the alpha as written (`undefined` is 1) and throws a `TypeError` on
+another value; `freeSymbolTypes[name].lowered` is `color`, and the code has no
+batch (`broadcast()` throws) and is not shippable. On GLSL the input is a `vec4`
+parameter of the sRGB channels and the alpha, `lowered` `vec4`. A user function
+that reads a colour input takes it as a parameter. The parts of an input are
+real operations on entry values, so `invariants` moves a conversion of the input
+that an operator in a loop body needs out of the loop; in a function that is
+not inlined it is computed at each call. A list of colours as an input, the
+bigint mode and the interval mode decline it.
+
+**The host.** A colour argument of a function of the host (`unboxable()` of
+`lower.ts`) is the object, which `boxValue()` of `print-js.ts` turns into the
+head of its space, with the alpha when it is not `undefined`: the head that the
+interpreter passes. A `mixed` colour and a list of colours decline.
+
+**The result.** On JavaScript the object of the space of the value; on GLSL a
+`vec4`, and `resultColorSpace` of the compile result names its space
+(`adapter-glsl.ts`). A colour result has `broadcast()` with no
+`broadcastOutputs`: one NaN per cell.
+
+**Declines.** An operator whose value depends on the head of its operand
+declines a `mixed` value (a join of two spaces, an input, a parameter that holds
+one): `AsHsv`, `AsHsl`, `GamutMap`, `ColorToString`, the field `hex`,
+`ColorUpdate` of `l`, `c` or `h` with a channel not replaced, an argument of the
+host. `AsRgb`, `AsOklab` and `AsOklch` of it have a known head and no flag, the
+remedy. Also declined: a list of colours on GLSL, a read of a record field
+declared `color` (its type states no space: "a colour whose space is not
+known"), a tuple of components other than three real numbers at a colour
+position, arithmetic on a colour (an `error` of the canonical form),
+`ColorFromColorspace`, `mode: 'bigint'` and `interval-js`. On JavaScript a list
+of colours is an array of the objects, also as the result; an `At` of it that
+`fold` does not make an element declines in `admits()`, and `IsMissing` of a
+colour declines.
+
+The NaN colour: a colour that is not finite is an error of the interpreter; the
+code gives the NaN colour or NaN, and no fidelity is owed there on GLSL. The hue
+of a colour whose two chromatic components are 0 is 0 on both targets, as in
+the interpreter (the GLSL spelling of `atan2` tests both operands for 0, since
+GLSL leaves `atan(0, 0)` undefined). In single floats the hue of a near-grey is arbitrary, and
+`_gpu_ir_hsv_of` and `_gpu_ir_hsl_of` read a colour whose sRGB channels differ by
+at most 1e-6 as achromatic (the interpreter: 1e-9).
 
 ## The string lane
 
@@ -3737,7 +3786,8 @@ points, "Tuples"): `f` of it compiles when the result of `f` is a scalar, and a
 list of points as the result declines. A tuple argument for a scalar parameter
 declines (a tuple is atomic). A declared result `complex` of a real body is the
 body converted to the complex lane. A declared result `color` takes a body on
-the colour lane ("The colour lane"); a parameter `color` declines.
+the colour lane of any space, and a parameter `color` holds the colour of its
+argument, one function per space ("The colour lane").
 
 A parameter declared a list of reals or integers
 (`(list<integer>, integer) -> integer`) is a list: of a stated length, which the
@@ -4151,8 +4201,8 @@ tuple, the discharges of `absent()`.
   result type with field names requires a record of those names. A parameter of
   no stated type, of type `any` or of a nominal tuple type holds the type of a
   record argument (`held()` of `lower-functions.ts`; CE-1652, step 3), and one
-  of no stated type or `any` also the type of a string or a colour (JavaScript
-  only): the parameter has the IR type of the argument, with its fields, and the
+  of no stated type or `any` also the type of a string (JavaScript only) or a
+  colour: the parameter has the IR type of the argument, with its fields, and the
   lane key (`laneKey()`) holds that type (`typeToString()`: the nominal type,
   the field names, and the IR type and the tuple mark of each field), so two
   calls of records of one IR type call one function and two calls of records of
@@ -4462,7 +4512,8 @@ tuple, the discharges of `absent()`.
   in it, a `Tuple` or a `List` literal of several types holds its head too, so
   `figureDraw((t, "a"))` and `draw([circle(…), circle(…)])` compile. A record of
   no names that is not such a literal (a constant `pair = (1, "a")`), a colour
-  (the code holds `Rgb(0.5, 0, 0)` in OKLCh), a complex number, a list of a
+  whose head is not known (`mixed`: a join of two spaces, an input; "The colour
+  lane"), a list of colours, a complex number, a list of a
   run-time length in a rest argument and a lane `rows` decline. The host
   function's static type still must be `real`, `integer`, `boolean` or
   `nothing`.
@@ -4839,8 +4890,8 @@ index after the passes (a folded one too) that is 0, not an integer or past the
 stated length of its list (an input, a list in storage, a literal, in the entry
 or in a user function) declines, where JavaScript gives NaN, so that a host can
 key a retry on the refusal; a run-time index keeps the read that is NaN
-outside), or a colour (an OKLCh `vec3`, or the channels of the space of an
-`AsOklab` or `AsRgb` at the root; "The colour lane"). The result has no `run`;
+outside), or a colour (a `vec4` of its three channels and its alpha, in the
+space that `resultColorSpace` names; "The colour lane"). The result has no `run`;
 `code` is an expression, or statements that end in `return …;`, in which an
 input is its bare name (the option `bareInputs` of `compileSlice()`; the host
 declares the uniform or the parameter); `preamble` holds the helpers and the
@@ -4853,7 +4904,8 @@ read it as Infinity), so a table of 1,024 numbers in [0, 1) takes about 12
 characters per element; `freeSymbols` and `freeSymbolTypes` follow the rule of
 every target ("The report of the inputs"), with as `lowered` the GLSL type of
 the entry parameter, which the host binds the uniform as (`float`, `bool`,
-`vec2`, `bvec3`, `float[6]`; `vec2` for a complex input); `warnings` holds the
+`vec2`, `bvec3`, `float[6]`; `vec2` for a complex input, `vec4` for a colour
+input); `warnings` holds the
 `float32-unsafe-argument` warning (`kind: 'correctness'`, `value` the operand),
 once per operand of a `Mod` or a `Fract` in which a constant of magnitude 1000
 or more amplifies a trigonometric value (the rule of `isAmplifiedTrig()`, with a

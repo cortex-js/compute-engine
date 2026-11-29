@@ -1,8 +1,9 @@
 /**
  * The colour lane of the profile `ir` (batch G24; README of
  * `src/compute-engine/compilation/ir/`, "The colour lane"): a colour
- * operation of constants is computed once on JavaScript, and a colour row
- * threads over a list operand.
+ * operation of constants is written in the code with its constants (folded
+ * where the conversion is inline arithmetic), and a colour row threads over a
+ * list operand.
  *
  * - JavaScript: each program against the interpreter (its colour read in
  *   the space of the compiled value), channel by channel, within 1e-12, and
@@ -72,11 +73,18 @@ const AS: Record<string, string> = {
   oklch: 'AsOklch',
   oklab: 'AsOklab',
   rgb: 'AsRgb',
+  hsl: 'AsHsl',
+  hsv: 'AsHsv',
 };
 
-/** The channels of the interpreter's colour `value`, read in `space`. */
+/** The channels of the interpreter's colour `value`, read in `space`: its
+ *  own channels when it is a colour of that space (a compiled colour holds
+ *  them verbatim, CE-1952), otherwise its conversion to that space. */
 function channels(value: Expression, space: string): number[] {
-  const read = ce.box([AS[space], value.json] as never).evaluate();
+  const read =
+    isFunction(value) && AS[space] === `As${value.operator}`
+      ? value
+      : ce.box([AS[space], value.json] as never).evaluate();
   if (!isFunction(read)) throw new Error(`not a colour: ${read}`);
   return read.ops.slice(0, 3).map((op) => op.re);
 }
@@ -137,39 +145,59 @@ const shape = (v: unknown): unknown =>
       : typeof v;
 
 //
-// A colour of constants is computed once
+// A colour of constants is folded
 //
 
-describe('IR profile, batch G24: a colour of constants is computed once', () => {
+describe('IR profile, batch G24: a colour of constants is folded', () => {
+  // A colour operation of constants is computed when the code is compiled
+  // (CE-1952): the kernels of `numerics/color-kernels.ts` on doubles, and the
+  // kernels of the runtime by the member of `_SYS` that the code would call.
+  // A colour of constant parts is made once, in the preamble, and every call
+  // shares it (results are read-only).
   /** The per-call code calls no colour member of `_SYS`. */
-  const once = (r: ReturnType<typeof js>) => {
-    expect(r.code).not.toMatch(/_SYS\.(as)?(rgb|hsv|hsl|oklab|oklch)\(/i);
+  const folded = (r: ReturnType<typeof js>) => {
+    expect(r.code).not.toMatch(/_SYS\.color(To|GamutMap|Contrast)?\(|_SYS\.colormap\(/);
     return r;
   };
 
-  test('a name of constants: the conversion is in the preamble', () => {
-    const r = once(check(['AsOklab', 'Cv'], [{}]));
-    expect(r.preambleOnce).toMatch(/= _SYS\.hsv\(270, 0\.4, 0\.95\);/);
-    expect(r.preambleOnce).toMatch(/= _SYS\.asOklab\(v\d+\);/);
+  test('a name of constants: the colour is in the preamble', () => {
+    const r = folded(check(['AsOklab', 'Cv'], [{}]));
+    expect(r.preambleOnce).toMatch(/= _SYS\.color\('oklab', [^_]*\);/);
+    expect(r.preambleOnce).not.toMatch(/_SYS\.colorTo\(/);
     // Every call shares the object (results are read-only).
     expect(r.run!({} as never)).toBe(r.run!({} as never));
     // A name whose channels the engine computes.
-    once(check(['AsOklab', 'Ck'], [{}]));
+    folded(check(['AsOklab', 'Ck'], [{}]));
   });
 
   test('a name read twice in one program, and in two programs', () => {
-    const r = once(check(['List', ['AsOklab', 'Cv'], ['AsRgb', 'Cv']], [{}]));
-    expect(r.preambleOnce).toMatch(/_SYS\.asRgb\(/);
+    const r = folded(check(['List', ['AsOklab', 'Cv'], ['AsRgb', 'Cv']], [{}]));
+    expect(r.preambleOnce).not.toMatch(/_SYS\.colorTo\(/);
     for (const json of [
       ['AsRgb', 'Cv'],
+      ['AsHsl', 'Cv'],
       ['AsOklch', 'Cr'],
     ])
-      once(check(json, [{}]));
+      folded(check(json, [{}]));
+  });
+
+  // The lowering does not fold the kernel, and the printer computes it
+  // once, when the code is loaded, as it computes a list of constants.
+  test('with constantFold: false, the kernel of the runtime is called once', () => {
+    const r = compile(ce.box(['AsOklab', 'Cv']), {
+      ...IR,
+      constantFold: false,
+    });
+    expect(r.preambleOnce ?? '').toMatch(
+      /_SYS\.colorTo\('rgb', 'hsv', 270, 0\.4, 0\.95\)/
+    );
+    expect(r.code).not.toMatch(/_SYS\.colorTo\(/);
   });
 
   test('a name whose value reads an input is computed at each call', () => {
     const r = check(['AsOklab', 'Cx'], [{ x: 0.1 }, { x: 0.7 }]);
-    expect(r.code).toMatch(/_SYS\.asOklab\(_SYS\.rgb\(_\.x, 0\.4, 0\.5\)\)/);
+    expect(r.code).toMatch(/return _SYS\.color\('oklab', /);
+    expect(r.code).toMatch(/_\.x/);
     expect(r.preambleOnce ?? '').toBe('');
     const [a, b] = [0.1, 0.7].map((x) => r.run!({ x } as never) as Color);
     expect(a.c0).not.toBe(b.c0);
@@ -179,10 +207,11 @@ describe('IR profile, batch G24: a colour of constants is computed once', () => 
     // prettier-ignore
     const json = ['WithRandomSeed', 7, ['List', ['AsOklab', ['Hsv', ['Multiply', 360, ['Random']], 0.5, 0.5]], ['Hsv', ['Multiply', 360, ['Random']], 0.5, 0.5]]];
     const r = check(json, [{}]);
-    expect(r.code).toMatch(/_SYS\.hsv\(/);
-    expect(r.preambleOnce ?? '').not.toMatch(/_SYS\.hsv\(/);
+    expect(r.code).toMatch(/_SYS\.colorTo\('rgb', 'hsv', \(360 \* v\d+\)/);
+    expect(r.preambleOnce ?? '').not.toMatch(/_SYS\.color/);
     const [p, q] = r.run!({} as never) as Color[];
-    expect([p.space, q.space]).toEqual(['oklab', 'oklch']);
+    // A list of colours of two spaces holds each in OKLCh (CE-1952).
+    expect([p.space, q.space]).toEqual(['oklch', 'oklch']);
     // Two draws: two hues.
     expect(r.code.match(/_SYS\.drawNextRandomNumber\(\)/g)).toHaveLength(2);
   });
@@ -193,8 +222,7 @@ describe('IR profile, batch G24: a colour of constants is computed once', () => 
       ['AsOklab', ['If', ['Less', 'x', 0.5], 'Cv', 'Cx']],
       [{ x: 0.2 }, { x: 0.8 }]
     );
-    expect(arm.preambleOnce).toMatch(/_SYS\.hsv\(270, 0\.4, 0\.95\)/);
-    expect(arm.code).not.toMatch(/_SYS\.hsv\(/);
+    expect(arm.code + (arm.preambleOnce ?? '')).not.toMatch(/_SYS\.colorTo\('rgb', 'hsv', 270/);
     // A build body.
     const body = check(
       [
@@ -213,13 +241,10 @@ describe('IR profile, batch G24: a colour of constants is computed once', () => 
       ],
       [{ D: [0.1, 0.6, 0.3] }, { D: [] }]
     );
-    expect(body.preambleOnce).toMatch(/_SYS\.hsv\(270, 0\.4, 0\.95\)/);
-    expect(body.code).not.toMatch(/_SYS\.hsv\(270/);
-    // The body of a user function: the constant is bound before it.
+    expect(body.code + (body.preambleOnce ?? '')).not.toMatch(/_SYS\.colorTo\('rgb', 'hsv', 270/);
+    // The body of a user function: the constant is folded in the function.
     const fn = check(['AsOklab', ['gc', 'x']], [{ x: 0.2 }, { x: 0.8 }]);
-    const preamble = fn.preambleOnce!;
-    expect(preamble.match(/_SYS\.hsv\(270/g)).toHaveLength(1);
-    expect(preamble).toMatch(/^const v\d+ = _SYS\.hsv\(270, 0\.4, 0\.95\);$/m);
+    expect(fn.code + (fn.preambleOnce ?? '')).not.toMatch(/_SYS\.colorTo\('rgb', 'hsv', 270/);
   });
 
   test('a Sum body cannot hold a colour', () => {
@@ -228,9 +253,9 @@ describe('IR profile, batch G24: a colour of constants is computed once', () => 
     ).toBeDefined();
   });
 
-  test('GLSL writes the operation of constants in the shader text', () => {
-    expect(glsl(['AsOklab', 'Cv']).code).toBe(
-      '_gpu_ir_lab(_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_hsv(vec3(270.0, 0.4, 0.95)))))'
+  test('GLSL writes the colour of constants in the shader text', () => {
+    expect(glsl(['AsOklab', 'Cv']).code).toMatch(
+      /^vec4\(0\.\d+, 0\.\d+, \(-0\.\d+\), 1\.0\)$/
     );
   });
 });
@@ -308,8 +333,12 @@ describe('IR profile, batch G24: a colour constructor of a list (JavaScript)', (
     check(['AsOklab', ['Hsv', ...ops('D')]], POINTS);
     check(['AsRgb', ['Oklch', 0.6, 0.1, ['Multiply', 300, 'D']]], POINTS);
     const r = check(['AsOklab', 'Cl'], [{}]);
-    // A list of constants: computed once.
-    expect(r.code).not.toMatch(/_SYS\./);
+    // A list of constant colours: the kernel of the runtime of each element
+    // is computed once, when the code is loaded, not at each call.
+    expect(r.preambleOnce ?? '').toMatch(
+      /_SYS\.colorTo\('rgb', 'hsv', 10, 0\.5, 0\.5\)/
+    );
+    expect(r.code).not.toMatch(/_SYS\.colorTo\(/);
   });
 
   test('the result read by At, Length and Sum', () => {
@@ -355,13 +384,16 @@ describe('IR profile, batch G24: a colour constructor of a list (JavaScript)', (
     );
     // A conversion of a tuple of colours: an `incompatible-type` error of
     // the interpreter.
-    for (const head of ['AsOklab', 'AsRgb', 'AsOklch', 'AsHsv'])
-      for (const f of [js, glsl])
-        expect(failure(() => f([head, ['Tuple', 'Cv', 'Cr']]))).toMatch(
-          `${head} of a tuple that is not three real numbers`
-        );
+    for (const head of ['AsOklab', 'AsRgb', 'AsOklch', 'AsHsv']) {
+      expect(failure(() => js([head, ['Tuple', 'Cv', 'Cr']]))).toMatch(
+        `${head} of an operand that is not a colour`
+      );
+      expect(failure(() => glsl([head, ['Tuple', 'Cv', 'Cr']]))).toMatch(
+        `${head} of a tuple that is not three real numbers`
+      );
+    }
     // prettier-ignore
-    expect(failure(() => js(['AsOklab', ['List', ['Tuple', 'Cv', 'Cr'], ['Tuple', 'Cr', 'Cv']]]))).toMatch(/AsOklab of a list of tuples/);
+    expect(failure(() => js(['AsOklab', ['List', ['Tuple', 'Cv', 'Cr'], ['Tuple', 'Cr', 'Cv']]]))).toMatch(/AsOklab of an operand that is not a colour/);
   });
 });
 
@@ -439,18 +471,20 @@ describe('IR profile, batch G24: a colour of a list on GLSL and in the interval 
     ])
       expect(failure(() => glsl(json))).toMatch(/a list of colours/);
     expect(failure(() => glsl(['AsOklab', ['Hsv', ...ops('L')]]))).toMatch(
-      /AsOklab other than as the result/
+      /a list of colours/
     );
     expect(failure(() => glsl(['Hsv', ...ops('D')]))).toMatch(
       /run-time length/
     );
+    // The element is an HSV colour, its channels verbatim.
     expect(glsl(['At', ['Hsv', ...ops('L')], 2]).code).toBe(
-      '_gpu_ir_lch(_gpu_ir_srgb_lab(_gpu_ir_hsv(vec3(L[int(1.0)], 0.6, 0.2))))'
+      'vec4(L[int(1.0)], 0.6, 0.2, 1.0)'
     );
-    // A conversion that is not the result position of the expression.
-    expect(
-      failure(() => glsl(['At', ['AsOklab', ['Hsv', ...ops('L')]], 2]))
-    ).toMatch(/not the result position/);
+    // An element of a conversion of a list compiles too (CE-1952); its value
+    // is in WebGL2 below.
+    expect(glsl(['At', ['AsOklab', ['Hsv', ...ops('L')]], 2]).success).toBe(
+      true
+    );
   });
 
   test('the interval mode has no colour', () => {
@@ -461,7 +495,7 @@ describe('IR profile, batch G24: a colour of a list on GLSL and in the interval 
     ])
       expect(
         failure(() => compile(box(json), { ...IR, to: 'interval-js' }))
-      ).toMatch(/Hsv|Rgb/);
+      ).toMatch(/the operation color\.[\w.]+\) on interval-js/);
   });
 });
 
@@ -489,7 +523,8 @@ function chromiumAvailable(): boolean {
 
     // prettier-ignore
     const programs: [string, Json][] = [
-      ['At of Hsv of a list, in OKLCh', ['At', ['Hsv', ['Multiply', 300, 'L'], 0.6, 0.7], 2]],
+      ['At of Hsv of a list, in HSV', ['At', ['Hsv', ['Multiply', 300, 'L'], 0.6, 0.7], 2]],
+      ['At of AsOklab of Hsv of a list', ['At', ['AsOklab', ['Hsv', 'L', 0.6, 0.2]], 2]],
       ['AsOklab of At of Rgb of a list', ['AsOklab', ['At', ['Rgb', 'L', 'x', 0.2], 3]]],
       ['AsOklab of At of Oklab of two lists', ['AsOklab', ['At', ['Oklab', 'L', ['Multiply', 0.2, 'L'], -0.1], 1]]],
       // The JavaScript value is the interpreter's (`FOLDED` above).
@@ -514,7 +549,7 @@ function chromiumAvailable(): boolean {
             'uniform float u_L[3];',
             'out vec4 fragColor;',
             r.preamble ?? '',
-            'vec3 userFn(float x, float L[3]) {',
+            'vec4 userFn(float x, float L[3]) {',
             r.code.includes(';') ? r.code : `return ${r.code};`,
             '}',
             `void main() { fragColor = vec4(userFn(u_x, u_L)[${k}], 0.0, 0.0, 0.0); }`,
@@ -536,7 +571,8 @@ function chromiumAvailable(): boolean {
           if (!v.ok) throw new Error(v.log);
           // A hue is in degrees.
           const scale =
-            items[k].name.endsWith('channel 2') && /OKLCh/.test(label)
+            (items[k].name.endsWith('channel 2') && /OKLCh/.test(label)) ||
+            (items[k].name.endsWith('channel 0') && /HSV/.test(label))
               ? 360
               : 1;
           expect(Math.abs(v.value - items[k].expected)).toBeLessThanOrEqual(

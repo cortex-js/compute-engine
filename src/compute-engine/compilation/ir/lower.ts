@@ -82,12 +82,6 @@ import {
   pipeStageAsCall,
 } from '../../library/core.js';
 import { fixedListIntegrals } from '../../library/calculus.js';
-import { colorStringToOklch } from '../../library/colors.js';
-import {
-  COLORMAP_NAMES,
-  parseOkColorString,
-  readColorGamut,
-} from '../../numerics/color-conversion.js';
 import {
   Builder,
   elementIndex,
@@ -184,6 +178,11 @@ import {
   textOrder,
 } from './lower-strings.js';
 import {
+  COLOR_CONSTRUCTORS,
+  COLOR_HEADS,
+  colorLowering,
+} from './lower-colors.js';
+import {
   CONTROL_FLOW_HEADS,
   MAX_FOLD_EXPANDED_NODES,
   OVERRIDABLE_CONTROL_FLOW_HEADS,
@@ -198,6 +197,7 @@ import { logSpaceProduct } from '../../symbolic/log-space-product.js';
 import { hasTypedCompileInput, withVarsValuesHidden } from '../vars-inputs.js';
 import { prefersJetDerivative } from '../jet-derivative.js';
 import {
+  COLOR_INPUT,
   functionLowering,
   inputType,
   isFreeMatrix,
@@ -363,72 +363,6 @@ const finiteReals = (x: Expression): boolean =>
     (op) =>
       finiteReals(op) || (isNumber(op) && op.im === 0 && Number.isFinite(op.re))
   );
-/** The colour conversions, which read a tuple of three numbers as sRGB. */
-const COLOR_CONVERSIONS = new Set([
-  'AsRgb',
-  'AsHsl',
-  'AsHsv',
-  'AsOklab',
-  'AsOklch',
-]);
-/** The operations of the colour lane whose interpreter value is a colour of
- *  the space they name (a constructor, a conversion), an `Oklch`
- *  (`ColorMix`, `Colormap`) or an `Rgb` (`GamutMap`, `ContrastingColor` of a
- *  background alone): not the head of a candidate, as `ContrastingColor` of
- *  three colours answers. `AsHsv` and `AsHsl` read the space from these. */
-const COLOR_SAFE = new Set([
-  'rgb',
-  'hsl',
-  'hsv',
-  'oklab',
-  'oklch',
-  'asrgb',
-  'ashsl',
-  'ashsv',
-  'ashsl.own',
-  'ashsv.own',
-  'asoklab',
-  'asoklch',
-  'colormix',
-  'contrastingcolor.bw',
-  'gamutmap',
-  'gamutmap.p3',
-  'colormap',
-]);
-/** The space of the colour that an operation of three channels makes: a
- *  constructor, or the own-space conversion of one (`ashsv.own`). */
-const CHANNEL_SPACES: Readonly<Record<string, string>> = Object.freeze({
-  'rgb': 'rgb',
-  'hsl': 'hsl',
-  'hsv': 'hsv',
-  'oklab': 'oklab',
-  'oklch': 'oklch',
-  'ashsl.own': 'hsl',
-  'ashsv.own': 'hsv',
-});
-/** The space that each conversion of one colour names. */
-const CONVERSION_SPACES: Readonly<Record<string, string>> = Object.freeze({
-  asrgb: 'rgb',
-  ashsl: 'hsl',
-  ashsv: 'hsv',
-  asoklab: 'oklab',
-  asoklch: 'oklch',
-});
-/** The number of leading operands of a colour operator that are colours,
- *  which a tuple of three numbers can stand for (`extractRgb()` of
- *  `library/colors.ts`). */
-const COLOR_OPERANDS: ReadonlyMap<string, number> = new Map([
-  ...[...COLOR_CONVERSIONS].map((h): [string, number] => [h, 1]),
-  ['ColorMix', 2],
-  ['ColorContrast', 2],
-  ['ColorDelta', 2],
-  ['ContrastingColor', 3],
-  ['GamutMap', 1],
-  ['ColorToColorspace', 1],
-]);
-/** The colour operands of the row `r` (`COLOR_OPERANDS`). */
-const colorOperands = (r: OperatorRow): number =>
-  COLOR_OPERANDS.get(r.head ?? '') ?? 0;
 const LOOPS = new Set([
   'Map',
   'Filter',
@@ -1123,11 +1057,6 @@ function lowerOnce(
   if (!isFunction(rootTuple, 'Tuple')) rootTuple = undefined;
   let rootParts: V[] | undefined;
   const tuples = new Map<V, number>();
-  /** The colours of `Color` of a string literal that the interpreter holds
-   *  in sRGB or in HSL: an `Oklch` of constants here, which is not the
-   *  channels that the interpreter formats, so `ColorToString` of one
-   *  declines. */
-  const convertedStringColors = new Set<V>();
   /** The elements of each list or tuple whose elements are known when the
    *  code is emitted (CE-1925): a `List` or a `Tuple` literal, a
    *  `ListJoin` of such lists (`knownJoin()`), and the value of a local
@@ -1518,22 +1447,6 @@ function lowerOnce(
     return info;
   };
 
-  /** The operation that makes the colour `x` (`b.defs`), seen through a
-   *  conversion of a colour of the space it names, which the interpreter
-   *  answers with its operand unchanged: `AsRgb(Rgb(r, g, b))` is the
-   *  `rgb` of `r, g, b`. So a constructor written in place and a name whose
-   *  value is one are seen alike. `undefined` for a value that no
-   *  operation makes (an `If`, a call, a loop value, a parameter). */
-  const colorDef = (x: V): (Instr & { k: 'op' }) | undefined => {
-    const i = b.defs.get(x);
-    const space = i === undefined ? undefined : CONVERSION_SPACES[i.op];
-    if (space !== undefined && i!.args.length === 1) {
-      const j = colorDef(i!.args[0]);
-      if (j?.args.length === 3 && CHANNEL_SPACES[j.op] === space) return j;
-    }
-    return i;
-  };
-
   /** Apply the row `head`, or the row of the library head of that name, to
    *  the values `args`. */
   const apply = (
@@ -1580,34 +1493,6 @@ function lowerOnce(
       nonnegative(args[0])
     )
       return args[0];
-    // A colour conversion reads a tuple of three numbers as the sRGB colour
-    // of its channels (`extractRgb()` of `library/colors.ts`):
-    // `AsOklab((1, 0, 0))` is `AsOklab(Rgb(1, 0, 0))`, and so does each of
-    // the colours of `ColorMix` and the other colour operators
-    // (`COLOR_OPERANDS`). A tuple of four carries an alpha, which `Rgb` here
-    // does not, and declines below.
-    const colors = colorOperands(r);
-    const channels = (v: V, i: number) =>
-      i < colors &&
-      tuples.get(v) === 0 &&
-      same(type(v).shape, [3]) &&
-      ['real', 'integer'].includes(type(v).lane);
-    if (args.some(channels))
-      return apply(
-        node,
-        r,
-        args.map((v, i) =>
-          channels(v, i)
-            ? apply(
-                node,
-                'Rgb',
-                [1, 2, 3].map((k) =>
-                  apply(node, 'At', [v, b.constant(k, 'integer')])
-                )
-              )
-            : v
-        )
-      );
     // A product of a list of rank 2 or more with another list, and a power
     // of such a list, are the matrix product and power of the interpreter
     // (`M·N`, `M·L`, `M^s` at an integer `s`), not element by element.
@@ -1640,20 +1525,6 @@ function lowerOnce(
         c.head,
         args.filter((_, i) => i !== c.index)
       );
-    // A colour constructor reads the real part of a complex channel, as the
-    // interpreter does (`.re` in `library/colors.ts`): `Hsv(Sqrt(z), 1, 1)`
-    // of the `complex` mode is `Hsv(Real(Sqrt(z)), 1, 1)`.
-    if (
-      CHANNEL_SPACES[r.signatures[0][2]] !== undefined &&
-      args.some((v) => type(v).lane === 'complex')
-    )
-      return apply(
-        node,
-        r,
-        args.map((v) =>
-          type(v).lane === 'complex' ? apply(node, 'Real', [v]) : v
-        )
-      );
     const complex = leaves(r, args, node);
     const operation = (given: V[]): V => {
       // A comparison of the length of a list that its IR type states and a
@@ -1685,8 +1556,9 @@ function lowerOnce(
           return b.constant(verdict, 'boolean');
         }
       }
-      // Two booleans, and two lists or two tuples of real numbers, have one
-      // equality (`equality()`); `NotEqual` is its negation.
+      // Two booleans, two lists or two tuples of real numbers, and two
+      // colours, have one equality (`equality()`); `NotEqual` is its
+      // negation.
       if ((r.head === 'Equal' || r.head === 'NotEqual') && given.length === 2) {
         // A string and a value that is never a string: the interpreter's
         // constant (CE-1652, step 4b). The node is lowered again in each
@@ -1716,13 +1588,6 @@ function lowerOnce(
       // A tuple operand: only a row whose value on a tuple is its value on
       // the list of the same elements (`TUPLE_RULES`).
       const tuple = given.find((v) => tuples.has(v));
-      if (tuple !== undefined && colorOperands(r) > 0)
-        decline(
-          node,
-          tuples.get(tuple) === 1
-            ? `${r.head} of a list of tuples (a colour from a tuple compiles from one tuple of three real numbers only)`
-            : `${r.head} of a tuple that is not three real numbers (a colour from a tuple compiles from three sRGB channels only)`
-        );
       if (tuple !== undefined) {
         // `div.q`, the division by the denominator of a rational factor,
         // reads a tuple dividend as `Divide` does. A colour conversion of a
@@ -1956,9 +1821,20 @@ function lowerOnce(
    *  equality of two numbers (no tolerance, and NaN equals nothing). Not
    *  compared here: a tuple and a list (the interpreter gives `False`,
    *  whatever the elements), lists of lists or of tuples, and elements
-   *  that are booleans, complex numbers, strings or colours. */
+   *  that are booleans, complex numbers, strings or colours.
+   *
+   *  Two colours are compared as the interpreter's `eq` of the colour
+   *  heads compares them (`colors.equal()`). */
   const equality = (node: Expression, x: V, y: V): V | undefined => {
     const [s, t] = [type(x), type(y)];
+    // Two colours: the same colour within 1e-6 (`colors.equal()`).
+    if (
+      s.lane === 'color' &&
+      t.lane === 'color' &&
+      s.shape.length === 0 &&
+      t.shape.length === 0
+    )
+      return colors.equal(node, x, y);
     // Two values of one named tuple type whose fields are numbers (a pixel,
     // the read of a tuple cell of an array): the equality of each field.
     if (
@@ -2799,6 +2675,7 @@ function lowerOnce(
     checkTextDomains(e);
     const closed = closedValue(e);
     if (closed !== undefined) return closed;
+    if (COLOR_HEADS.has(e.operator)) return colors.operator(e);
     switch (e.operator) {
       case 'If': {
         const whole = passesWhole(e);
@@ -2875,7 +2752,10 @@ function lowerOnce(
                 ? 'integer'
                 : undefined));
         if (empty != null) return literalListed(e, [], emptyList(e, empty));
-        const elements = e.ops.map((op) => value(op)!);
+        const elements = oneSpace(
+          e,
+          e.ops.map((op) => value(op)!)
+        );
         // (JavaScript only, outside the interval and the bigint modes:
         // `rowLane()` declines elsewhere).
         const rowsValue = lists.rowsLiteral(e, elements);
@@ -3296,203 +3176,20 @@ function lowerOnce(
           ? root
           : apply(e, 'Power', [root, b.constant(pq[0], 'integer')]);
       }
-      case 'ColorMix': {
-        // `ColorMix(a, b)` mixes at the ratio 0.5, as the interpreter.
-        if (e.nops !== 2) break;
-        return apply(e, 'ColorMix', [
-          ...e.ops.map((op) => value(op)!),
-          b.constant(0.5, 'real'),
-        ]);
-      }
-      case 'AsHsv':
-      case 'AsHsl': {
-        // The interpreter answers a colour of the conversion's own space
-        // unchanged, which OKLCh loses at black and at grey (`AsHsv(Hsv(h,
-        // 1, 0))` keeps `h`). The value of the operand is read from the
-        // operation that makes it (`colorDef()`): a constructor of the own
-        // space is its channels (`ashsv.own`, which threads over a list
-        // channel as the constructor does), a conversion to that space is
-        // its value, and an operation whose interpreter value is never of
-        // that space (`COLOR_SAFE`) converts. Any other colour (an `If`, a
-        // call of a user function, a `ContrastingColor` of candidates, a
-        // loop value) can be of that space at run time, and declines. A
-        // literal list of colours is each element by itself.
-        if (e.nops !== 1) break;
-        const op = e.operator.toLowerCase();
-        const own = op.slice(2);
-        const convert = (x: V): V => {
-          // A tuple of three numbers is sRGB, and another tuple declines
-          // (`apply()`).
-          if (type(x).lane !== 'color' || tuples.has(x))
-            return apply(e, ofOp(op), [x]);
-          const i = colorDef(x);
-          if (i?.op === own && i.args.length === 3)
-            return apply(e, ofOp(`${op}.own`), i.args);
-          if (i?.op === op || i?.op === `${op}.own`) return x;
-          if (i !== undefined && COLOR_SAFE.has(i.op))
-            return apply(e, ofOp(op), [x]);
-          // A literal list of colours, just made: each element by itself.
-          const l =
-            type(x).shape.length === 1
-              ? b.current().body.find((j) => j.k === 'list' && j.out === x)
-              : undefined;
-          if (
-            l?.k === 'list' &&
-            l.args.every(
-              (v) => type(v).lane === 'color' && type(v).shape.length === 0
-            )
-          )
-            return b.list(l.args.map(convert), type(x));
-          decline(
-            e,
-            `${e.operator} of a colour that can be ${own === 'hsv' ? 'an Hsv' : 'an Hsl'} colour at run time and is not one at compile time`
-          );
-        };
-        // The operand is lowered once: an effectful operand draws once.
-        return convert(value(e.ops[0])!);
-      }
       case 'ColorToString':
-        // The interpreter formats the source channels of a colour, so the
-        // compiled one formats a colour whose channels it has: a
-        // constructor (`colorDef()`), or a tuple of three numbers, the
-        // channels of `Rgb`. Any other colour, held in OKLCh here where the
-        // interpreter holds it in its own space, can print one unit off at
-        // a rounding boundary, and declines.
+        // The interpreter formats the channels of the colour in its space,
+        // which the compiled colour holds (`colors.formatted()`).
         return colorToString(e, {
-          channels: (x) => {
-            const v = value(x)!;
-            if (
-              tuples.get(v) === 0 &&
-              same(type(v).shape, [3]) &&
-              ['real', 'integer'].includes(type(v).lane)
-            )
-              return [
-                'rgb',
-                [1, 2, 3].map((k) =>
-                  apply(e, 'At', [v, b.constant(k, 'integer')])
-                ),
-              ];
-            if (type(v).lane !== 'color' || type(v).shape.length > 0)
-              return undefined;
-            const i = colorDef(v);
-            // The colour of a string that the interpreter holds in sRGB or
-            // in HSL is held in OKLCh here: not its source channels.
-            if (i !== undefined && convertedStringColors.has(i.out))
-              return undefined;
-            const space = i === undefined ? undefined : CHANNEL_SPACES[i.op];
-            return space === undefined || i!.args.length !== 3
-              ? undefined
-              : [space, i!.args];
-          },
+          channels: (x) => colors.formatted(x),
           apply: (op, args) => apply(e, ofOp(op), args),
         });
       case 'Characters':
       case 'GraphemeClusters':
         return characters(e, cx);
-      case 'Color': {
-        // `Color` of a string literal: the colour of the string in OKLCh
-        // (`colorStringToOklch()`), computed here, as the `Oklch` of its
-        // three channels. The interpreter's colour is the same colour in
-        // the space of the string. A colour with an alpha declines (no row
-        // has one), and so does any other operand (no string is a value
-        // here).
-        const s =
-          e.nops === 1 && isString(e.ops[0]) ? e.ops[0].string : undefined;
-        const c = s === undefined ? null : colorStringToOklch(s);
-        if (c === null)
-          decline(e, 'Color of an operand that is not a literal colour string');
-        if (c.alpha !== undefined)
-          decline(e, 'Color of a colour string with an alpha');
-        const color = apply(
-          e,
-          'Oklch',
-          [c.L, c.C, c.H].map((x) => b.constant(x, 'real'))
-        );
-        // An `oklch(…)` or `oklab(…)` string is read in OKLCh by the
-        // interpreter too; any other string is an sRGB or an HSL colour
-        // there.
-        if (parseOkColorString(s!) === undefined)
-          convertedStringColors.add(color);
-        return color;
-      }
-      case 'GamutMap': {
-        // The gamut is a string literal: `srgb` is `GamutMap(c)`.
-        if (e.nops !== 2) break;
-        const gamut = isString(e.ops[1])
-          ? readColorGamut(e.ops[1].string)
-          : undefined;
-        if (gamut === undefined)
-          decline(
-            e,
-            'GamutMap of a gamut that is not the literal "srgb" or "display-p3"'
-          );
-        const c = value(e.ops[0])!;
-        return gamut === 'srgb'
-          ? apply(e, 'GamutMap', [c])
-          : apply(e, ofOp('gamutmap.p3'), [c]);
-      }
-      case 'Colormap': {
-        // `Colormap(name, t)` of a palette named by a string literal. Its
-        // value is a list of colours when `t` is an integer of 2 or more,
-        // so it compiles only when the position is a literal that is not
-        // one, or when its static type is a range below 2 (`real<0..1>`):
-        // the shape is settled at compile time (R1 of
-        // docs/COMPILATION-MODEL.md).
-        const name =
-          e.nops === 2 && isString(e.ops[0]) ? e.ops[0].string : undefined;
-        const k = name === undefined ? -1 : COLORMAP_NAMES.indexOf(name);
-        if (k < 0)
-          decline(
-            e,
-            'Colormap of a name that is not a literal palette name, or with no position'
-          );
-        const t = e.ops[1];
-        const range = t.type.type;
-        if (
-          !(isNumber(t)
-            ? !(Number.isInteger(t.re) && t.re >= 2)
-            : typeof range === 'object' &&
-              range.kind === 'numeric' &&
-              range.upper !== undefined &&
-              range.upper < 2)
-        )
-          decline(
-            e,
-            'Colormap of a position that can be an integer of 2 or more (a list of colours): declare its type as a range below 2, such as real<0..1>',
-            UNSETTLED_SHAPE
-          );
-        return apply(e, ofOp('colormap'), [
-          b.constant(k, 'integer'),
-          value(t)!,
-        ]);
-      }
-      case 'ColorToColorspace': {
+      case 'ColorToColorspace':
         // The tuple of the three channels of the colour in the space named
-        // by a string literal (`lab` is `oklab`), as the interpreter.
-        const name =
-          e.nops === 2 && isString(e.ops[1])
-            ? e.ops[1].string.toLowerCase()
-            : undefined;
-        const space = name === 'lab' ? 'oklab' : name;
-        if (
-          space === undefined ||
-          !['rgb', 'hsl', 'hsv', 'oklab', 'oklch'].includes(space)
-        )
-          decline(
-            e,
-            'ColorToColorspace of a space that is not a literal colour space name'
-          );
-        const c = value(e.ops[0])!;
-        return tuple(
-          e,
-          [0, 1, 2].map((k) =>
-            apply(e, ofOp(`colorchannel.${space}`), [
-              c,
-              b.constant(k, 'integer'),
-            ])
-          )
-        );
-      }
+        // by a string literal, as the interpreter.
+        return tuple(e, colors.channelsIn(e));
       case 'Log': {
         // `Log(x, 10)` is `log10`, a real `Log(x, 2)` is `log2` (exact at a
         // power of the base, as the interpreter: `Floor(Log(1000, 10))` is
@@ -4369,11 +4066,16 @@ function lowerOnce(
           isString(e.ops[1]) ? e.ops[1].string : undefined
         );
         if (element !== undefined) return element;
-        return records.named(
-          e,
-          value(e.ops[0])!,
-          isString(e.ops[1]) ? e.ops[1].string : undefined
-        );
+        const v = value(e.ops[0])!;
+        const name = isString(e.ops[1]) ? e.ops[1].string : undefined;
+        // A field of a colour (`lower-colors.ts`).
+        if (
+          type(v).lane === 'color' &&
+          type(v).shape.length === 0 &&
+          !tuples.has(v)
+        )
+          return colors.field(e, v, name);
+        return records.named(e, v, name);
       }
       // The mutable arrays (`lower-arrays.ts`): the exchange of the cells of
       // two arrays, whose value `Nothing` the code does not read, and a
@@ -5107,9 +4809,10 @@ function lowerOnce(
 
   /** The value of the free name `e`, which holds `v` in the engine: a
    *  literal when `v` is a number, a list, a tuple or a `PointList` of
-   *  numbers, or a colour constructor of three real numbers
-   *  (`Hsv(270, 0.4, 0.95)`); any other value is its expression
-   *  (`expression()`), but for a name of the library, which declines. The
+   *  numbers, or a colour constructor of three real numbers and an
+   *  optional alpha (`Hsv(270, 0.4, 0.95)`); any other value is its
+   *  expression (`expression()`), but for a name of the library, which
+   *  declines. The
    *  name is a capture (`symbolDeps`) unless its binding is the library's. */
   const captured = (e: Expression, name: string, v: Expression): V => {
     const numbers = (x: Expression): boolean =>
@@ -5118,15 +4821,11 @@ function lowerOnce(
         ['List', 'Tuple', 'PointList'].includes(x.operator) &&
         x.nops > 0 &&
         x.ops.every(numbers));
-    // A constructor of the colour lane (a row of three real channels).
-    const r = isFunction(v) ? rowOfHead(rows, v.operator) : undefined;
-    const color =
-      r?.arity === 3 &&
-      r.signatures[0][1] === 'color' &&
-      r.signatures[0][0].every((a) => a === 'real');
+    // A constructor of a colour (`Rgb`, `Hsv`, …).
+    const color = isFunction(v) && COLOR_CONSTRUCTORS[v.operator] !== undefined;
     const literal = color
       ? isFunction(v) &&
-        v.nops === 3 &&
+        (v.nops === 3 || v.nops === 4) &&
         v.ops.every((x) => isNumber(x) && x.im === 0)
       : numbers(v);
     const library = held(name)!.library;
@@ -5134,7 +4833,7 @@ function lowerOnce(
       decline(
         e,
         color
-          ? `a symbol whose colour value is not ${r.head} of three real numbers`
+          ? `a symbol whose colour value is not ${(v as Fn).operator} of three real numbers and an optional alpha`
           : 'a symbol with a value that is not a number or a list of numbers (or a tuple of numbers), or a colour of three numbers'
       );
     // After `expression()`: a decline in it leaves no capture behind. A
@@ -5495,7 +5194,14 @@ function lowerOnce(
   const inputIR = (t: Type) =>
     (interval ? enclosureInput(t) : undefined) ??
     textInput(t) ??
+    colorInput(t) ??
     tupleOrInputType(isUntyped(t) ? 'unknown' : t, cx.wide);
+
+  /** A colour input (CE-1952): a colour in sRGB, the space of a cell and of
+   *  a framebuffer, which `input()` makes of the host's value. The bigint
+   *  and the interval modes decline it. */
+  const colorInput = (t: Type): IRType | undefined =>
+    t === 'color' && !bigint && !interval ? COLOR_INPUT : undefined;
 
   /** A list of lists of two lengths not stated, on JavaScript: the host's
    *  array of arrays, read on the lane `rows` (`rowsElementLane()`). The
@@ -5601,7 +5307,10 @@ function lowerOnce(
       }
     }
     const ir = positional
-      ? (textInput(t) ?? tupleOrInputType(t, cx.wide) ?? rowsInput(t))
+      ? (textInput(t) ??
+        colorInput(t) ??
+        tupleOrInputType(t, cx.wide) ??
+        rowsInput(t))
       : (inputIR(readAs(t, def)) ?? rowsInput(t));
     if (ir === undefined && interval && isEnclosureCollection(t))
       decline(e, COLLECTION);
@@ -5688,7 +5397,20 @@ function lowerOnce(
       rowsFrom.set(matrix, param);
       rowCounts.set(param, rows);
       rowWidths.set(param, columns);
-    } else param = b.param(name, { lane: ir.lane, shape });
+    } else if (ir.lane === 'color' && options.javascript)
+      // A colour input on JavaScript: the host's colour object of any space
+      // (the form of a result), read once in sRGB (`color.in`). On GLSL,
+      // one `vec4` of the sRGB channels and the alpha, as the host binds it.
+      param = b.entryOp(
+        'color.in',
+        [b.param(name, { lane: 'color', shape: [] })],
+        COLOR_INPUT
+      );
+    else
+      param = b.param(
+        name,
+        ir.lane === 'color' ? COLOR_INPUT : { lane: ir.lane, shape }
+      );
     if (ir.lane === 'rows') {
       rowsParams.add(param);
       rowsElements.set(param, rowsElementLane(t, cx.wide)!);
@@ -5821,6 +5543,19 @@ function lowerOnce(
       whole?: { points?: boolean }
     ): V => {
       const points = whole?.points === true;
+      // Colours of two spaces: each arm in OKLCh, a colour that can be of
+      // either space at run time (`IRType.mixed`, `lower-colors.ts`).
+      const [tx, ty] = [type(x), type(y)];
+      const mixed =
+        tx.lane === 'color' &&
+        ty.lane === 'color' &&
+        (tx.space !== ty.space || tx.mixed !== ty.mixed);
+      if (mixed) {
+        if (tx.shape.length > 0 || ty.shape.length > 0)
+          decline(node, 'arms that are lists of colours of two spaces');
+        x = b.reopen(a.region, () => colors.oklch(node, x));
+        y = b.reopen(c.region, () => colors.oklch(node, y));
+      }
       let t = joinType(type(x), type(y));
       // Flat lists of reals or integers of two lengths: one constant length
       // is a stated length; otherwise the length of the arm taken is a
@@ -5893,6 +5628,7 @@ function lowerOnce(
           t === undefined ? cause : 'arms of a tuple and a list',
           t !== undefined || n.length !== m.length ? UNSETTLED_SHAPE : undefined
         );
+      if (mixed) t = { ...t, mixed: true };
       // Two lists of lists of run-time length that the program reads row by
       // row (`rowsParams`, CE-1736): one of the same rows, of reals where
       // either arm is (on JavaScript a number holds both lanes).
@@ -6791,6 +6527,21 @@ function lowerOnce(
     return v;
   };
 
+  /** The elements `elements` of a list: colours of two spaces are each in
+   *  OKLCh, a colour that can be of several spaces (`IRType.mixed`,
+   *  `lower-colors.ts`). */
+  const oneSpace = (e: Fn, elements: V[]): V[] =>
+    elements.every(
+      (v) => type(v).lane === 'color' && type(v).shape.length === 0
+    ) &&
+    elements.some(
+      (v) =>
+        type(v).space !== type(elements[0]).space ||
+        type(v).mixed !== type(elements[0]).mixed
+    )
+      ? elements.map((v) => colors.mixed(e, v))
+      : elements;
+
   /** The list `e` of the values `elements`; a list of tuples when they are
    *  tuples. */
   const list = (e: Fn, elements: V[]): V => {
@@ -6801,6 +6552,7 @@ function lowerOnce(
       decline(e, 'a list or a tuple of arrays');
     if (elements.some((v) => tuples.get(v) !== tuples.get(elements[0])))
       decline(e, 'a list of tuples and lists');
+    elements = oneSpace(e, elements);
     let t: IRType | undefined = type(elements[0]);
     for (const v of elements) {
       t = joinType(t, type(v));
@@ -7026,7 +6778,15 @@ function lowerOnce(
                   isSubtype(readType(e.ops.slice(i), n), 'integer'))
               ? type(v).lane
               : 'real';
-        result = local(s, v, lane);
+        // A colour: a loop that writes the local with a colour of another
+        // space lowers the program again with the local in OKLCh, a colour
+        // that can be of either space (`IRType.mixed`, `wide`).
+        const colorLocal =
+          lane === 'color' &&
+          type(v).lane === 'color' &&
+          type(v).shape.length === 0;
+        result =
+          colorLocal && wide.has(s) ? colors.mixed(s, v) : local(s, v, lane);
         const unwritten = !e.ops.some((y) => facts(y).writes.has(n));
         // A list of lists of run-time length that the program makes or an
         // input (not one of `Chunk` or `Partition`): its elements are of the
@@ -7037,6 +6797,9 @@ function lowerOnce(
           lane,
           role: isSymbol(constant, 'True') ? 'constant' : 'local',
           exact: unwritten && x !== undefined ? literalNumber(x) : undefined,
+          ...(colorLocal
+            ? { color: { declaration: s, wide: wide.has(s) } }
+            : {}),
           ...(elements !== undefined
             ? {
                 rows: {
@@ -7450,7 +7213,7 @@ function lowerOnce(
           const p = b.newValue(
             x.record !== undefined
               ? (x.record as IRType)
-              : x.lane === 'array'
+              : x.lane === 'array' || x.lane === 'color'
                 ? type(x.v)
                 : scalarType(x.lane!)
           );
@@ -7472,6 +7235,20 @@ function lowerOnce(
         carried.forEach((x, i) => (x.v = params[slot[i]]));
         pass(k);
         return carried.flatMap(carry);
+      });
+      // A colour local that a pass writes with a colour of another space:
+      // the local in OKLCh (`wide`).
+      carried.forEach((x, i) => {
+        if (x.lane !== 'color' || x.whole !== undefined) return;
+        const [p, y] = [type(params[slot[i]]), type(body.yields[slot[i]])];
+        if (p.space === y.space && (p.mixed === true || y.mixed !== true))
+          return;
+        try {
+          decline(e, 'a colour local that a loop writes with a colour of another space');
+        } catch (d) {
+          if (x.color === undefined || x.color.wide) throw d;
+          throw new WidenList(d as Decline, x.color.declaration);
+        }
       });
       // The type of a carried list names the length carried before it.
       const outs: V[] = [];
@@ -8396,6 +8173,20 @@ function lowerOnce(
         e,
         `a write of ${isSymbol(name) ? name.symbol : 'a local'}, a local that holds the rows of a Chunk or a Partition`
       );
+    // A colour local: a colour of any space, in OKLCh when the local is
+    // (`wide`).
+    if (binding.color !== undefined) {
+      const x = scalar(e.ops[1]);
+      if (type(x).lane !== 'color' || type(x).shape.length > 0)
+        decline(
+          e,
+          `a value of type ${typeToString(type(x))} written to a local that holds a colour`,
+          LANE_MISMATCH
+        );
+      binding.v = binding.color.wide ? colors.mixed(e, x) : x;
+      stageWrite(name, binding);
+      return binding.v;
+    }
     const v = local(e, scalar(e.ops[1]), binding.lane!);
     binding.v = v;
     stageWrite(name, binding);
@@ -9367,6 +9158,7 @@ function lowerOnce(
   };
   const lists = listLowering(cx);
   const matrices = matrixLowering(cx, lists);
+  const colors = colorLowering(cx);
   // The target holds records (JavaScript, not the interval or the
   // `bigint` mode).
   const javascript = options.javascript === true && !bigint && !interval;
@@ -9640,7 +9432,8 @@ function lowerOnce(
    *  the lane `real`, `integer`, `boolean` or `string`; on JavaScript with
    *  records also a list or a tuple of such scalars, and a record of a
    *  named tuple type or of the arguments of a rest parameter whose fields
-   *  are such values or `Nothing` (CE-1652, step 5). The code makes
+   *  are such values or `Nothing` (CE-1652, step 5), and a colour of one
+   *  space (CE-1952). The code makes
    *  the engine's value of each one before the call (`boxValue()` of
    *  `print-js.ts`). A record of no names made by a `Tuple` or a `List`
    *  literal declines: its type does not say which one made it, so the
@@ -9666,10 +9459,19 @@ function lowerOnce(
         )
         .find((x) => x !== undefined);
     }
-    // A colour: the code holds it in OKLCh (`_SYS.rgb`), where the
-    // interpreter holds the colour of its constructor (`Rgb(0.5, 0, 0)`).
+    // A colour: its object has the space of the interpreter's value, whose
+    // head the code makes of it (CE-1952). A colour that can be of several
+    // spaces at run time is in OKLCh, where the interpreter's head is the
+    // space of the arm taken; a list of colours is not passed either.
     if (t.lane === 'color')
-      return 'a colour (the compiled colour is in OKLCh, where the interpreter keeps the space of its constructor)';
+      return t.shape.length === 0 &&
+        mark === undefined &&
+        t.space !== undefined &&
+        t.mixed !== true
+        ? undefined
+        : t.mixed === true
+          ? 'a colour that can be of several spaces at run time (an If or a loop of colours of two spaces), whose head the code does not know'
+          : 'a list of colours or a colour of no known space';
     if (!scalars.includes(t.lane))
       return `a value of the lane ${t.lane}, not a real, an integer, a boolean, a string, a list, a tuple or a record`;
     return undefined;

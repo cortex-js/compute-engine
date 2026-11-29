@@ -609,31 +609,36 @@ describe('Color compilation', () => {
   // ---------------------------------------------------------------------
   // Compile-target support for the new color heads (Rgb/Hsv/Hsl/Oklab/
   // Oklch constructors, As* converters, ColorDelta, Distance). Every
-  // constructor answers a color value in the canonical OKLCh space; each
-  // `As*` conversion answers a color tagged with the space it names.
+  // constructor answers a color value in its own space, with the
+  // interpreter's channels; each `As*` conversion answers a color tagged with
+  // the space it names.
   // ---------------------------------------------------------------------
 
-  test('compile Rgb to JS produces an OKLCh color value', () => {
+  test('compile Rgb to JS produces an sRGB color value', () => {
     const compiled = compile(ce.expr(['Rgb', 1, 0, 0]));
     expect(compiled.success).toBe(true);
     const raw = compiled.run!();
-    expect(spaceOf(raw)).toBe('oklch');
-    const result = channelsOf(raw);
+    expect(spaceOf(raw)).toBe('rgb');
+    // The interpreter's channels, verbatim.
+    expect(channelsOf(raw)).toEqual([1, 0, 0]);
+    // Its OKLCh conversion is red.
+    const asOklch = compile(ce.expr(['AsOklch', ['Rgb', 1, 0, 0]]));
+    const result = channelsOf(asOklch.run!());
     expect(result).toHaveLength(3);
     expect(result[0]).toBeCloseTo(0.628, 2); // L
     expect(result[1]).toBeCloseTo(0.258, 2); // C
     expect(result[2]).toBeCloseTo(29.23, 0); // H
   });
 
-  test('compile Hsv to JS produces an OKLCh color value', () => {
+  test('compile Hsv to JS produces an HSV color value', () => {
     const compiled = compile(ce.expr(['Hsv', 0, 1, 1]));
     expect(compiled.success).toBe(true);
     const raw = compiled.run!();
-    expect(spaceOf(raw)).toBe('oklch');
-    const result = channelsOf(raw);
-    expect(result).toHaveLength(3);
+    expect(spaceOf(raw)).toBe('hsv');
+    expect(channelsOf(raw)).toEqual([0, 1, 1]);
     // hsv(0,1,1) is red — same OKLCh as Rgb(255,0,0)
-    expect(result[0]).toBeCloseTo(0.628, 2);
+    const asOklch = compile(ce.expr(['AsOklch', ['Hsv', 0, 1, 1]]));
+    expect(channelsOf(asOklch.run!())[0]).toBeCloseTo(0.628, 2);
   });
 
   test('compile Oklch to JS is identity', () => {
@@ -740,34 +745,29 @@ describe('GPU compile: typed color heads', () => {
     expect(compiled.success).toBe(false);
   });
 
-  test('Oklch head emits canonical vec3 directly', () => {
+  test('Oklch head emits its channels directly', () => {
     const expr = ce.expr(['Oklch', 0.628, 0.258, 29.23]);
     const compiled = compile(expr, { to: 'glsl' });
     expect(compiled.success).toBe(true);
-    // Identity: no conversion helper, just a vec3.
+    // Identity: no conversion helper, just a vec4 of the three channels and
+    // the alpha.
     expect(compiled.code).not.toContain('_gpu_oklch_to_');
     expect(compiled.code).not.toContain('_gpu_srgb_to_');
-    expect(compiled.code).toMatch(/^vec3\(/);
+    expect(compiled.code).toMatch(/^vec4\(/);
   });
 
-  // Alpha is orthogonal to color-space conversion and the whole `_gpu_*`
-  // chain is vec3 end to end, so a 4th operand has nowhere to go. Emitting
-  // the 3-component form would SILENTLY drop the alpha the JS target
-  // preserves ('compile Rgb with alpha to JS' above), so decline instead.
+  // The fourth GLSL component of a compiled colour is its alpha (CE-1952).
   test.each([
-    ['Rgb', ['Rgb', 1, 0, 0, 0.5]],
-    ['Hsv', ['Hsv', 0, 1, 1, 0.5]],
-    ['Hsl', ['Hsl', 0, 1, 0.5, 0.25]],
-    ['Oklab', ['Oklab', 0.628, 0.225, 0.126, 0.5]],
-    ['Oklch', ['Oklch', 0.628, 0.258, 29.23, 0.5]],
-  ] as const)('%s with alpha fails closed on GLSL', (head, json) => {
-    for (const to of ['glsl'] as const) {
-      const compiled = compile(ce.expr(json as any), { to });
-      expect(compiled.success).toBe(false);
-      // The profile has no row of the head with a 4th operand.
-      expect(compiled.diagnostic?.code).toBe('outside-profile');
-      expect(compiled.error).toMatch(new RegExp(`${head} with 4 operands`));
-    }
+    ['Rgb', ['Rgb', 1, 0, 0, 0.5], '0.5'],
+    ['Hsv', ['Hsv', 0, 1, 1, 0.5], '0.5'],
+    ['Hsl', ['Hsl', 0, 1, 0.5, 0.25], '0.25'],
+    ['Oklab', ['Oklab', 0.628, 0.225, 0.126, 0.5], '0.5'],
+    ['Oklch', ['Oklch', 0.628, 0.258, 29.23, 0.5], '0.5'],
+  ] as const)('%s with alpha compiles on GLSL', (head, json, alpha) => {
+    const compiled = compile(ce.expr(json as any), { to: 'glsl' });
+    expect(compiled.success).toBe(true);
+    expect(compiled.resultColorSpace).toBe(head.toLowerCase());
+    expect(compiled.code).toMatch(new RegExp(`, ${alpha.replace('.', '\\.')}\\)$`));
   });
 
   // Same fail-closed policy through the two routes that used to bypass it:
@@ -791,15 +791,10 @@ describe('GPU compile: typed color heads', () => {
     }
   });
 
-  test('Color(literal) with a non-opaque alpha fails closed', () => {
-    for (const to of ['glsl'] as const) {
-      const compiled = compile(ce.expr(['Color', "'#ff000080'"]), { to });
-      expect(compiled.success).toBe(false);
-      expect(compiled.diagnostic?.code).toBe('outside-profile');
-      expect(compiled.error).toMatch(
-        /Color of a colour string with an alpha/
-      );
-    }
+  test('Color(literal) with a non-opaque alpha compiles', () => {
+    const compiled = compile(ce.expr(['Color', "'#ff000080'"]), { to: 'glsl' });
+    expect(compiled.success).toBe(true);
+    expect(compiled.code).toBe('vec4(1.0, 0.0, 0.0, 0.5019608)');
   });
 
 });

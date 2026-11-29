@@ -308,6 +308,10 @@ export type Binding = {
    *  write gives another one. */
   record?: FieldType;
   recordDeclaration?: Expression;
+  /** A colour local: its declaration, and `wide` when the local holds its
+   *  colours in OKLCh, as a colour that can be of several spaces
+   *  (`IRType.mixed`; a loop writes it with a colour of another space). */
+  color?: { declaration: Expression; wide: boolean };
   /** A list local whose elements are known when the code is emitted
    *  (CE-1925): each write rebinds it to such a list, of any length and
    *  elements (`knownElements` of `lower.ts`). A loop that carries it

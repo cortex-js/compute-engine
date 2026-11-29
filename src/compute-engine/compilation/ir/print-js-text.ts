@@ -56,7 +56,7 @@ export const TEXT = {
     COLOR_CHANNEL_SPACES.flatMap((space) =>
       COLOR_STRING_FORMATS.map((f) => [
         `colortostring.${space}.${f}`,
-        `_SYS.colorToString('${space}', $0, $1, $2, '${f}')`,
+        `_SYS.colorToString('${space}', $0, $1, $2, $3, '${f}')`,
       ])
     )
   ),

@@ -1374,3 +1374,101 @@ type string is Beta {
     expect(invoked).toHaveLength(1);
   });
 });
+
+describe('P1: an argument of type `unknown` is checked when the call is evaluated', () => {
+  // A parameter with no type of the enclosing function has the type
+  // `unknown`. The static half accepts it at every parameter type of the
+  // member, as a function call does, and the dispatch checks the value.
+  const MOVABLE = `protocol Movable {
+  function move(self: Self, v: tuple<real, real>) -> Self
+  function along(self: Self, path: set<real>) -> Self
+  function styled(self: Self, style: dictionary<real>) -> Self
+  function eased(self: Self, ease: (real) -> real) -> Self
+  function through(self: Self, steps: list<real>) -> Self
+}
+type U = tuple<kind: string, n: real> is Movable {
+  function move(self: U, v: tuple<real, real>) -> U { U(self.kind, self.n + v[1]) }
+  function along(self: U, path: set<real>) -> U { U(self.kind, self.n + 1) }
+  function styled(self: U, style: dictionary<real>) -> U { U(self.kind, self.n + 1) }
+  function eased(self: U, ease: (real) -> real) -> U { U(self.kind, self.n + ease(0)) }
+  function through(self: U, steps: list<real>) -> U { U(self.kind, self.n + steps[1]) }
+}`;
+
+  /** The error diagnostics and the value of the last statement of `source`,
+   * run after the protocol and the type. */
+  function outcome(source: string): { errors: string[]; value: string } {
+    const ce = engineFor(MOVABLE);
+    const result = executeEpsil(ce, source);
+    return {
+      errors: result.diagnostics
+        .filter((d) => d.severity === 'error')
+        .map((d) => String(d.message)),
+      value: result.value.toString(),
+    };
+  }
+
+  test.each([
+    ['the member call', 'function f(c) { U("a", 1).move(c) }\nf((1, 2))'],
+    ['the bare call', 'function f(c) { move(U("a", 1), c) }\nf((1, 2))'],
+    [
+      'the qualified call',
+      'function f(c) { Movable.move(U("a", 1), c) }\nf((1, 2))',
+    ],
+    ['a function literal', 'let f = (c) => U("a", 1).move(c)\nf((1, 2))'],
+    [
+      'a parameter declared `any`',
+      'function f(c: any) { U("a", 1).move(c) }\nf((1, 2))',
+    ],
+    [
+      'a typed receiver',
+      'function f(s: U, c) { s.move(c) }\nf(U("a", 1), (1, 2))',
+    ],
+    [
+      'a set parameter',
+      'function f(c) { U("a", 1).along(c) }\nf(Set(1, 2))',
+    ],
+    [
+      'a dictionary parameter',
+      'function f(c) { U("a", 1).styled(c) }\nf({a -> 1})',
+    ],
+    [
+      'a function parameter',
+      'function f(c) { U("a", 1).eased(c) }\nf((t: real) => t + 1)',
+    ],
+    // A parameter with no type maps the function over a list argument, so
+    // the list is passed whole only through a parameter declared `any`.
+    [
+      'a list parameter, from a parameter declared `any`',
+      'function f(c: any) { U("a", 1).through(c) }\nf([1, 2])',
+    ],
+  ])('%s accepts an argument with no type', (_, source) => {
+    expect(outcome(source)).toEqual({ errors: [], value: 'U("a", 2)' });
+  });
+
+  test('a value outside the parameter type is an error of the call', () => {
+    const { errors, value } = outcome(
+      'function f(c) { U("a", 1).move(c) }\nf("zz")'
+    );
+    expect(errors).toEqual([]);
+    expect(value).toBe(
+      'Error(ErrorCode("incompatible-type", "tuple<real, real>", "string"), "zz")'
+    );
+  });
+
+  test('a symbol with no value reaches the member, as it reaches a function', () => {
+    // The dispatch checks an argument with a decided type only, at a point
+    // parameter as at a `real` parameter.
+    const viaFunction = outcome(
+      'function plain(u: U, v: tuple<real, real>) -> U { U(u.kind, u.n + v[1]) }\nplain(U("a", 1), q)'
+    );
+    expect(viaFunction.errors).toEqual([]);
+    expect(outcome('U("a", 1).move(q)')).toEqual(viaFunction);
+  });
+
+  test('an argument with a known type is still refused when the call is boxed', () => {
+    const ce = engineFor(MOVABLE);
+    const expr = ce.box(['move', ['U', { str: 'a' }, 1], { str: 'zz' }] as any);
+    expect(expr.type.toString()).toBe('error');
+    expect(errorCode(expr.toString())).toBe('incompatible-type');
+  });
+});

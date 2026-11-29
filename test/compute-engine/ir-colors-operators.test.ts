@@ -89,8 +89,8 @@ const near = (a: number, b: number, tolerance: number) =>
   Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b));
 
 // The programs that compile on both targets. A colour result is read with
-// `AsOklab` (a space with no hue), so that the GLSL value, an OKLCh `vec3`,
-// gives the channels of the JavaScript value.
+// `AsOklab` (a space with no hue), so that the GLSL value, a `vec4` in the
+// space of the value, gives the channels of the JavaScript value.
 // prettier-ignore
 const PROGRAMS: [label: string, json: Json, points: object[]][] = [
   ['Color of a hex string', ['AsOklab', ['Color', { str: '#ff0000' }]], [{}]],
@@ -132,6 +132,10 @@ const PROGRAMS: [label: string, json: Json, points: object[]][] = [
   ['AsHsl of Hsl at white', ['AsHsl', ['Hsl', 'x', 1, 1]], [{ x: 30 }]],
   ['AsHsl of Hsl at black', ['AsHsl', ['Hsl', 'x', 0.5, 0]], [{ x: 250 }]],
   ['AsHsl of Hsl of saturation 0', ['AsHsl', ['Hsl', 'x', 0, 0.4]], [{ x: 90 }]],
+  // A conversion compiles anywhere on GLSL (CE-1952): read by another
+  // conversion, in a local that is the result.
+  ['AsOklab of AsHsv', ['AsOklab', ['AsHsv', ['Rgb', 'x', 0.4, 0.6]]], [{ x: 0.3 }, { x: 0.8 }]],
+  ['AsHsl in a local that is the result', ['Block', ['Declare', 'k', { str: 'unknown' }, ['AsHsl', ['Oklch', 'x', 0.1, 250]]], 'k'], [{ x: 0.6 }]],
 ];
 
 // The programs that compile on JavaScript only.
@@ -234,12 +238,18 @@ function chromiumAvailable(): boolean {
 }
 
 /** The fragment shader of a host that reads the element `k` of the value
- *  (the value itself for a `float`, `scalar`). */
-function shader(r: ReturnType<typeof glsl>, k: number, scalar: boolean): string {
+ *  (the value itself for a `float`): `v` is the JavaScript value, a number,
+ *  a tuple (a `vec3`) or a colour (a `vec4`). */
+function shader(r: ReturnType<typeof glsl>, k: number, v: unknown): string {
   const inputs = r.freeSymbols!;
   const type = (n: string) => r.freeSymbolTypes![n].lowered;
   const body = r.code.includes(';') ? r.code : `return ${r.code};`;
-  const result = scalar ? 'float' : 'vec3';
+  const result =
+    typeof v === 'number'
+      ? 'float'
+      : Array.isArray(v)
+        ? `vec${v.length}`
+        : 'vec4';
   const call = `userFn(${inputs.map((n) => `u_${n}`).join(', ')})`;
   return [
     '#version 300 es',
@@ -262,7 +272,7 @@ describe('CE-1535: colour operators on GLSL, the text', () => {
     const r = glsl(json);
     expect(r).toMatchObject({ success: true, profile: 'ir', unsupported: [] });
     const defined = [
-      ...(r.preamble ?? '').matchAll(/^(?:float|bool|vec3) (\w+)\(/gm),
+      ...(r.preamble ?? '').matchAll(/^(?:float|bool|vec3|vec4) (\w+)\(/gm),
     ].map((m) => m[1]);
     for (const name of defined) expect(name).toMatch(/^_gpu_ir_/);
   });
@@ -285,7 +295,7 @@ describe('CE-1535: colour operators on GLSL, the text', () => {
           const v = f.run!(p as never) as unknown;
           return numbers(v).map((expected, k) => ({
             name: `${label} at ${JSON.stringify(p)}, element ${k}`,
-            source: shader(r, k, typeof v === 'number'),
+            source: shader(r, k, v),
             uniforms: Object.fromEntries(
               r.freeSymbols!.map((n) => [`u_${n}`, (p as Record<string, number>)[n]])
             ),
@@ -318,21 +328,15 @@ const DECLINES: [label: string, json: Json, targets: ('javascript' | 'glsl')[], 
   // On JavaScript it compiles (CE-1548, compile-ir-list-of-strings.test.ts).
   ['ColorToString (a string value)', ['ColorToString', ['Rgb', 'x', 0.4, 0.6]], ['glsl'], /string/],
   ['Color of a string that is not a colour', ['Color', { str: 'nosuchcolor' }], ['javascript', 'glsl'], /Color of an operand that is not a literal colour string/],
-  ['Color of a colour with an alpha', ['Color', { str: '#ff000080' }], ['javascript', 'glsl'], /Color of a colour string with an alpha/],
-  // The interpreter holds the colour of a hex string in sRGB, and the compiled code in OKLCh: the hue of `#100100`, 3.75, would print as 3.7 from OKLCh and prints as 3.8 from sRGB.
-  ['ColorToString of Color of an sRGB string', ['ColorToString', ['Color', { str: '#100100' }], { str: 'hsl' }], ['javascript'], /ColorToString of a colour whose channels are not those of a constructor/],
-  ['ColorToString of Color of an HSL string', ['ColorToString', ['Color', { str: 'hsl(30 100% 50%)' }]], ['javascript'], /ColorToString of a colour whose channels are not those of a constructor/],
   ['Colormap of a real position', ['Colormap', { str: 'viridis' }, 'x'], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
   ['Colormap of a literal integer of 2 or more', ['Colormap', { str: 'viridis' }, 5], ['javascript', 'glsl'], /Colormap of a position that can be an integer of 2 or more/, 'unsettled-shape'],
   ['Colormap of an unknown palette', ['Colormap', { str: 'nosuchpalette' }, 't'], ['javascript', 'glsl'], /Colormap of a name that is not a literal palette name/],
   ['Colormap of no position', ['Colormap', { str: 'viridis' }], ['javascript', 'glsl'], /Colormap of a name that is not a literal palette name, or with no position/],
-  ['Colormap on GLSL', ['Colormap', { str: 'viridis' }, 't'], ['glsl'], /Colormap \(the operation colormap\) on glsl/],
+  ['Colormap on GLSL', ['Colormap', { str: 'viridis' }, 't'], ['glsl'], /colormap \(the operation colormap\) on glsl/],
   ['GamutMap of an unknown gamut', ['GamutMap', ['Rgb', 'x', 0, 0], { str: 'rec2020' }], ['javascript', 'glsl'], /GamutMap of a gamut that is not the literal/],
   ['ColorToColorspace of an unknown space', ['ColorToColorspace', ['Rgb', 'x', 0, 0], { str: 'cmyk' }], ['javascript', 'glsl'], /ColorToColorspace of a space that is not a literal colour space name/],
-  ['ContrastingColor of two operands', ['ContrastingColor', ['Rgb', 'x', 0, 0], ['Rgb', 1, 1, 1]], ['javascript', 'glsl'], /ContrastingColor with 2 operands/],
+  ['ContrastingColor of two operands', ['ContrastingColor', ['Rgb', 'x', 0, 0], ['Rgb', 1, 1, 1]], ['javascript', 'glsl'], /ContrastingColor of 2 operands/],
   ['ColorContrast of a tuple with an alpha', ['ColorContrast', ['Tuple', 1, 0, 0, 0.5], ['Rgb', 'x', 0, 0]], ['javascript', 'glsl'], /ColorContrast of a tuple that is not three real numbers/],
-  ['AsHsv other than as the result on GLSL', ['AsOklab', ['AsHsv', ['Rgb', 'x', 0.4, 0.6]]], ['glsl'], /AsHsv other than as the result/],
-  ['AsHsl in a local that is the result on GLSL', ['Block', ['Declare', 'k', { str: 'unknown' }, ['AsHsl', ['Oklch', 'x', 0.1, 250]]], 'k'], ['glsl'], /not the result position of the expression/],
 ];
 
 describe('ColorToString of Color of a string', () => {
@@ -344,6 +348,28 @@ describe('ColorToString of Color of a string', () => {
           ce.box(json as never).evaluate().string
         );
       }
+  });
+
+  // The compiled colour of a hex string or an HSL string holds the
+  // interpreter's channels (CE-1952), so its string is the interpreter's: the
+  // hue of `#100100`, 3.75, prints as 3.8 from sRGB.
+  test('a hex or an hsl string compiles to the string of the interpreter', () => {
+    for (const s of ['#100100', 'hsl(30 100% 50%)'])
+      for (const format of [undefined, 'hex', 'rgb', 'hsl', 'oklch', 'display-p3']) {
+        const json = [
+          'ColorToString',
+          ['Color', { str: s }],
+          ...(format === undefined ? [] : [{ str: format }]),
+        ];
+        expect(js(json).run!({} as never)).toBe(
+          ce.box(json as never).evaluate().string
+        );
+      }
+    expect(
+      js(['ColorToString', ['Color', { str: '#100100' }], { str: 'hsl' }]).run!(
+        {} as never
+      )
+    ).toBe('hsl(3.8 100% 3.1%)');
   });
 
   test('with the fallback, a hex string gives the string of the interpreter', () => {

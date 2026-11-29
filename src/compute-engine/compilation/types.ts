@@ -513,7 +513,8 @@ export type FreeSymbolType = {
    *
    * - `glsl`: the shader type the host must give the uniform: `float`,
    *   `bool`, `vec2` for a complex value or a two-component point, `vec3`
-   *   for a colour or a three-component point, `vec4`, or an array
+   *   for a three-component point, `vec4` (for a colour, its sRGB channels
+   *   and its alpha), or an array
    *   (`float[5]`; for a list of tuples of 2 to 4 real numbers an array of
    *   points, `vec2[3]`). A matrix of 2 to 4 columns is the array of its
    *   rows (`vec2[3]` for 3 rows of 2 numbers, `M[0]` its first row); no
@@ -527,7 +528,8 @@ export type FreeSymbolType = {
    * - `javascript`: the runner value convention: `number`, `complex` (a
    *   `{ re, im }` object), `boolean`, `string`, `point` (an array of
    *   numbers of a fixed width), `record` (an object keyed by the fields
-   *   of a named numeric tuple), `color`, `array` (a list), `mutable-array`
+   *   of a named numeric tuple), `color` (a colour object `{space, c0, c1,
+   *   c2, alpha}` of any space), `array` (a list), `mutable-array`
    *   (the engine's array of an `array<T>` input, a `BoxedArray`), or
    *   `function`.
    * - `interval-js`: `interval` for a real number (a number or a
@@ -581,12 +583,12 @@ export type ComplexResult = { re: number; im: number };
 /**
  * The color space a {@link CompiledColor} carries.
  *
- * `oklch` is the preferred internal space: every color constructor and every
- * operator that produces a color answers a value in it. The four other
- * spellings appear only where an explicit conversion asked for them
- * (`AsRgb`, `AsHsv`, `AsHsl`, `AsOklab`). `ColorToColorspace` is not one of
- * them: it answers COMPONENTS — a plain array of channels, as its `-> tuple`
- * signature says — and never a color value.
+ * It is the space of the interpreter's value: `Rgb(…)` and `AsRgb(c)` are
+ * `rgb`, `Hsv(…)` is `hsv`, `ColorMix` and `Colormap` are `oklch`, `GamutMap`
+ * and `ContrastingColor(bg)` are `rgb`. A color that can be of several spaces
+ * at run time (an `If` of an `Rgb` and an `Oklch`) is the same color in
+ * `oklch`. `ColorToColorspace` is not a color: it answers COMPONENTS — a
+ * plain array of channels, as its `-> tuple` signature says.
  */
 export type CompiledColorSpace = 'oklch' | 'rgb' | 'hsv' | 'hsl' | 'oklab';
 
@@ -613,14 +615,14 @@ export type CompiledColorSpace = 'oklch' | 'rgb' | 'hsv' | 'hsl' | 'oklab';
  * always present so every color value has the same five keys in the same
  * order (one hidden class, so a property read stays monomorphic).
  *
- * A color whose channels are not all finite is this same object with `NaN`
+ * The channels are those of the interpreter's value, in its space: the
+ * channels of `Hsv(370, 1.5, 0.5)` are `370, 1.5, 0.5`, as the interpreter
+ * holds them. A color whose channels the interpreter refuses (a `NaN`, or
+ * an infinite channel that is not clamped) is this same object with `NaN`
  * channels: it is the numeric projection of the interpreter's
- * `incompatible-type` rejection of an infinite or `NaN` channel.
+ * `incompatible-type` rejection.
  *
- * A color STRING stays a JavaScript string until a helper consumes it, and a
- * LIST of colors is a JavaScript array of these objects (or of strings). A
- * bare numeric array is therefore never a color: a color helper handed one
- * throws a `TypeError` that names the expected shape.
+ * A LIST of colors is a JavaScript array of these objects.
  */
 export interface CompiledColor {
   space: CompiledColorSpace;
@@ -1463,6 +1465,15 @@ export type CompilationResult<
    * library (helper functions, etc.) that the compiled expression references.
    */
   preamble?: string;
+
+  /**
+   * GLSL only. The color space of a color result: the `vec4` of the code
+   * holds the three channels of the color in that space (the channels of
+   * {@link CompiledColor}) and its alpha, the space of the interpreter's
+   * value. A color that can be of several spaces at run time (an `If` of an
+   * `Rgb` and an `Oklch`) is `oklch`.
+   */
+  resultColorSpace?: CompiledColorSpace;
 
   /**
    * JavaScript only. The definitions of `preamble` that read nothing per call

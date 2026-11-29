@@ -4863,7 +4863,7 @@ function recordedLibraryTwin(
  * removes the fallback rather than turning the call into an application of a
  * value.
  */
-function libraryTwinOf(
+export function libraryTwinOf(
   ce: Pick<PureEngineView, 'lookupDefinition'>,
   member: string
 ): string | undefined {
@@ -5660,7 +5660,8 @@ function selfBindingTarget(
  * parameter against its own declared type. A mismatch is reported the way
  * every other signature violation is: the offending ARGUMENT is replaced by
  * an `incompatible-type` error (`checkType`), so `compare("a", 3)` names
- * argument 2.
+ * argument 2. An argument whose type is `unknown` or `any` is not checked
+ * here: its value is checked when the call is evaluated.
  *
  * With SEVERAL candidate protocols, a position is checked against the JOIN of
  * what they declare there — the same widening {@link dispatcherResultTypeOfDescriptors}
@@ -5715,6 +5716,18 @@ function checkMemberArguments(
     // A placeholder stands for the default of the requirement that dispatch
     // selects, not for an argument of type `unknown`.
     if (!xs[i]!.isValid || isProtocolDefault(xs[i])) continue;
+    // An argument whose type is `unknown` or `any` says nothing about its
+    // value: `c` in `function f(c) { u.move(c) }`. It is accepted at every
+    // parameter type, as it is at a parameter of a function
+    // (`validateArguments`), and `dispatchMember` checks the value when the
+    // call is evaluated. An argument that has no value then (a symbol with
+    // no value) reaches the implementation as it is, as a function call
+    // passes it (`argumentTypeError` checks a decided type only).
+    // `checkType` alone accepts an `unknown` argument only at a parameter
+    // that the run-time check of a function covers (`real`, `string`), and
+    // refuses it at a tuple, a collection or a function type.
+    const argumentType = xs[i]!.type;
+    if (argumentType.isUnknown || argumentType.type === 'any') continue;
     const declared = requirements.map(
       (s) => requirementParameters(s!)[i]?.type
     );

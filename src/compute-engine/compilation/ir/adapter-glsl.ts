@@ -331,28 +331,6 @@ export function compileWithIrProfileGlsl(
           );
       });
     p.functions.forEach((f) => walk(f.body));
-    // A colour result in another space than OKLCh (`asoklab`, `asrgb`,
-    // `ashsv`, `ashsl`, which `admits()` allows only as the result of the
-    // entry) must be the
-    // result position of the expression itself (the root, or the last
-    // operand of a root `Block`), so that a host reads the space from the
-    // expression: a local that holds `AsOklab(c)` and is the result
-    // declines, as does an `If` or a `Which` of such arms.
-    let last = expr;
-    while (isFunction(last, 'Block') && last.nops > 0) last = last.ops.at(-1)!;
-    const at = isFunction(last) ? last.operator : '';
-    const yielded = def.get(entry.body.yields[0]);
-    const space = yielded?.k === 'op' ? yielded.op.replace(/\.own$/, '') : '';
-    if (
-      ['asoklab', 'asrgb', 'ashsv', 'ashsl'].includes(space) &&
-      space !==
-        { AsOklab: 'asoklab', AsRgb: 'asrgb', AsHsv: 'ashsv', AsHsl: 'ashsl' }[
-          at
-        ]
-    )
-      throw decline(
-        'a colour in OKLab, sRGB, HSV or HSL that is not the result position of the expression on glsl (an AsOklab, an AsRgb, an AsHsv or an AsHsl there)'
-      );
     if (!(loopPasses(p, 1, def) <= budget))
       throw decline(
         `loops that can run more passes than the iterationBudget (${budget}) on glsl`
@@ -472,6 +450,11 @@ export function compileWithIrProfileGlsl(
       code,
       ...(preamble === '' ? {} : { preamble }),
       ...(warnings.length === 0 ? {} : { warnings }),
+      // The space of a colour result (`IRType.space`): the `vec4` holds its
+      // three channels and its alpha in that space.
+      ...(entry.results[0]?.lane === 'color' && entry.results[0].space !== undefined
+        ? { resultColorSpace: entry.results[0].space }
+        : {}),
       freeSymbols: report.freeSymbols,
       freeSymbolTypes: report.freeSymbolTypes,
       unsupported: [],

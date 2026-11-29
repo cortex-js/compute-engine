@@ -168,7 +168,8 @@ function failure(
 
 // The scale (the last element) keeps each channel in [0, 1]: far out of the
 // gamut, the chroma is large, and the error of the software renderer's `sin`
-// and `cos` in `_gpu_ir_lab` (up to 1.6e-4 relative) exceeds the tolerance.
+// and `cos` in the conversion to OKLab (up to 1.6e-4 relative) exceeds the
+// tolerance.
 const H_1 = Array.from({ length: 90_001 }, (_, k) =>
   k === 90_000 ? 35_999 : (k * 37) % 10
 );
@@ -256,10 +257,10 @@ describe('IR profile, batch G10: a list parameter that takes the length of its a
   test("Tycho's c on GLSL: a sampler2D parameter with storage, an array of the stated length without", () => {
     const json = ['AsOklab', ['c', 'H_1', 'x', 'y', 'z']];
     expect(glsl(json, STORAGE).preamble).toMatch(
-      /^vec3 _fn_ir_u\d+_c\(sampler2D v\d+, float v\d+, float v\d+, float v\d+\) \{$/m
+      /^vec4 _fn_ir_u\d+_c\(sampler2D v\d+, float v\d+, float v\d+, float v\d+\) \{$/m
     );
     expect(glsl(['AsOklab', ['c10', 'H10', 'x', 'y', 'z']]).preamble).toMatch(
-      /^vec3 _fn_ir_u\d+_c10\(float v\d+\[10\], float/m
+      /^vec4 _fn_ir_u\d+_c10\(float v\d+\[10\], float/m
     );
     // The index 90001 is within the stated length.
     expect(js(json).success).toBe(true);
@@ -421,7 +422,7 @@ function chromiumAvailable(): boolean {
 }
 
 /** The fragment shader of a host that writes the component `k` of the
- *  result (a `vec3` for a colour): a `float` uniform per scalar input, a
+ *  result (a `vec4` for a colour): a `float` uniform per scalar input, a
  *  `float[n]` uniform per list (passed as a `vecN` for a list lowered to
  *  one: the driver sets `float` uniforms only), a `sampler2D` per name of
  *  `samplers`. */
@@ -459,7 +460,7 @@ function shader(
     ...inputs.map(uniform),
     'out vec4 fragColor;',
     r.preamble ?? '',
-    `${colour ? 'vec3' : 'float'} userFn(${inputs.map(param).join(', ')}) {`,
+    `${colour ? 'vec4' : 'float'} userFn(${inputs.map(param).join(', ')}) {`,
     body,
     '}',
     'void main() {',

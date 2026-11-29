@@ -29,8 +29,8 @@ import { compile } from '../../src/compute-engine/compilation/compile-expression
  * - a list of colors is a JavaScript array of these objects;
  * - a bare numeric array at a color position throws a named `TypeError`;
  * - the interpreter fallback answers the same object;
- * - the shader targets, where a color is a `vec3` in OKLCh with no run-time
- *   tag and the space is a compile-time fact instead.
+ * - the shader targets, where a color is a `vec4` in the space of its value
+ *   with no run-time tag and the space is a compile-time fact instead.
  *
  * See "Color values" in `docs/COMPILATION-MODEL.md`.
  */
@@ -133,14 +133,22 @@ describe('the shape of a compiled color value', () => {
     ['Hsl', ['Hsl', 200, 0.5, 0.5]],
     ['Oklab', ['Oklab', 0.5, 0.1, 0.1]],
     ['Oklch', ['Oklch', 0.7, 0.2, 30]],
-  ])('%s answers an OKLCh color value', (_name, expr) => {
+  ])('%s answers a color value in its own space', (name, expr) => {
     const ce = new ComputeEngine();
     const c = runColor(ce, expr);
-    expect(c.space).toBe('oklch');
+    // A constructor holds the space and the channels of the interpreter's
+    // value, verbatim (CE-1952).
+    expect(c.space).toBe(HEAD_SPACE[name]);
     // The five keys, always in this order: one hidden class for every color.
     expect(Object.keys(c)).toEqual(['space', 'c0', 'c1', 'c2', 'alpha']);
     expect(c.alpha).toBeUndefined();
     for (const v of [c.c0, c.c1, c.c2]) expect(typeof v).toBe('number');
+    expect(channels(c)).toEqual(
+      ce
+        .box(expr)
+        .evaluate()
+        .ops!.map((op: any) => op.re)
+    );
   });
 
   test.each([

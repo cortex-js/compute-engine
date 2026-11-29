@@ -1,8 +1,13 @@
 # The compiled color (CE-1952, stage 2): implementation plan
 
 Status: written by session `compute-engine-a4` on 2026-11-28 at
-`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Item A is done (the kernels of
-2.4 and their use by the interpreter); items B to E are not started. It
+`0534102570cd4eebc3ca1161c13d7e37657df3e7`. Items A to D are done (A:
+`4bf60434914276f9e08b7df255f11d9264345410`; B:
+`97b9e6d3a9b42cb0df0837b27337bd7791bb3d82`, section 8; C:
+`088fa81c956dc46c5f64934ee2c9771d88218065`, section 9; D:
+`f88042a4acf6140e2f4282374a4a7e7cb6d08d53`, section 10) and the documents of
+item E are written; its benchmark against arithmetic written by hand is
+taken with the measurements of stage 3. It
 implements section 5 of `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`
 ("the plan"), which the user approved with its choices C1 to C9. The file and
 line references below were read at that commit; find each site again by its
@@ -355,3 +360,143 @@ operands; `interval-js` and the `bigint` mode.
 - **A recursive function with a color result declines** (2.7).
 - **The interpreter's conversions move to the scale of 0 to 1** (2.4), which
   changes last digits of some results.
+
+## 8. Item B as implemented
+
+Where item B differs from sections 2 to 4, and what it measured.
+
+- **The joins** (2.5) are a pass, `splitColors` of `passes.ts`, not code of
+  the lowering: the lowering joins one color value, converted to OKLCh and
+  flagged `mixed` when the arms have two spaces, and the pass splits the
+  color of an `if` or of a `loop` into four real values.
+- **A join of many arms.** Each conversion of an arm is about 40 operations.
+  Past 16 conversions in one program (`INLINE_JOINS` of `lower-colors.ts`),
+  an arm converts with a call of the runtime (`color.oklch.<space>`), so
+  that a `Which` of a thousand arms stays under the size limit of the
+  emitted code.
+- **The kernels of the runtime of constant operands** are computed in the
+  lowering by the function the runtime calls (`runtime()` of
+  `lower-colors.ts`), and `constantFold: false` leaves the call, which the
+  JavaScript printer then computes once when the code is loaded
+  (`onceLists()`). The conversions of 2.4 of constant parts fold through the
+  arithmetic of the lowering, also with `constantFold: false`; the
+  arithmetic on the parts of a kernel that was not folded is then emitted at
+  each call.
+- **`ColorDelta`** converts each operand to OKLCh and then to OKLab, as the
+  interpreter does; 2.6 said OKLab directly. `ColorToColorspace` to `oklab`,
+  `hsl` or `hsv` converts also from the color's own space, as the
+  interpreter does.
+- **GLSL helpers.** `_gpu_ir_lab`, `_gpu_ir_lab_srgb`, `_gpu_ir_srgb_lab` and
+  `_gpu_ir_lch` stay: the gamut mapping and the APCA helpers call them.
+  `_gpu_ir_mix` and `_gpu_ir_contrasting` are removed.
+- **The heads of the color operators** keep a row with no signature in
+  `operators.ts`: `Map(AsOklab, L)` and the facts of a closed value read the
+  arity and the effect of a head there.
+- **Declines of item B**, each with a `crafted` witness, for the
+  known-limitations list (item E):
+  - `AsHsv`, `AsHsl`, `ColorToString` and `GamutMap` of a `mixed` value:
+    `GamutMap(If(x > 0, Rgb(x, 0, 0), Oklch(0.5, 0.1, 3)))`. The
+    interpreter maps an OKLCh color and an sRGB color with two algorithms.
+  - a recursive function with a color result;
+  - an `If` of two tuples or records whose color fields have two spaces:
+    `If(b, Tuple(Rgb(r, 0, 0), 0), Tuple(Hsv(120, 1, 1), 0))`. A list of
+    colors of two spaces converts each element to OKLCh; a record does not.
+  - a read of a record field declared `color`, whose type states no space.
+- **Run time on JavaScript**, before and after, the minimum of 7 batches of
+  300,000 calls on one machine (load average 5 to 6): a color distance 832
+  to 118 ns for each call, a mix through HSL 1,282 to 672, an `If` of two
+  colors 180 to 185, `Rgb(x, y, 0.2)` as the result 219 to 145, one OKLCh
+  channel 352 to 66, a mix with a constant color 747 to 237, a contrast 770
+  to 338.
+- **The length of the emitted text** (the first risk of section 5): the
+  JavaScript of four sample programs grew from 81 to 250 characters to
+  1,400 to 3,700; the GLSL text with its preamble from 800 to 2,000 to
+  2,050 to 4,500.
+- **Tests:** 14 test files changed, 1 added (`ir-color-spaces.test.ts`), no
+  snapshot changed, about 12 pinned emissions changed.
+
+## 9. Item C as implemented
+
+- **Two readings of an alpha.** The interpreter's field `alpha`,
+  `ColorMatches` and `==` read the fourth operand as written; every other
+  operator reads it through `normalizeAlpha()` (within 1e-9 of 1, or not
+  finite, is no alpha). The lowering does the same (`opaque()` of
+  `lower-colors.ts`).
+- **`ColorToColorspace`** needs the alpha when the code is compiled, because
+  the interpreter's tuple has three or four elements. A proof finds an alpha
+  of 1 through the kernels of the runtime, a list, a field, an `if` and a
+  `loop` (`opaqueColors()`, on `Builder.producers` of `ir.ts`). A constant
+  alpha other than 1 gives four elements. A color of a parameter, of a call
+  or of an input is not proved, and declines there: item D follows a call
+  to the result of its function.
+- **`ColorToString`** passes the alpha to the runtime
+  (`channelsColorString()` of `numerics/color-conversion.ts`), so the string
+  is the interpreter's for every alpha. The field `hex` takes the same path.
+- **The hue rule** needed a truncated remainder: the new operation `rem`
+  (`%` on JavaScript, `a - b * trunc(a / b)` on GLSL).
+- **Limits of item C**, each with a `crafted` witness, for the
+  known-limitations list (item E):
+  - the alpha of a color read back from an object (the result of a call, an
+    element of a list, a field of a record) is the alpha of the object: 1
+    for an alpha within 1e-9 of 1 or not finite, where the interpreter's
+    field `alpha`, `ColorMatches` and `==` read the operand as written.
+    `f(t) := Rgb(t, 0, 0, 0.9999999995)`, then `Field(f(x), "alpha")`, is 1;
+  - in the complex mode, a field that is a channel as written (`r` of an
+    `Rgb` color, `h` of an `Oklch` color) declines when the channel is
+    computed from a real part or when the constructor is not in sight (a
+    color of a call, of an `If`, of a list): the interpreter's field is the
+    complex operand;
+  - the field `hex` of a `mixed` value, and `ColorUpdate` of `l`, `c` or
+    `h` of a `mixed` value with a channel that is not replaced;
+  - `ColorUpdate` of an operand that is not a dictionary literal.
+- **Tests:** 5 test files changed (declines that became compiles), 1 added
+  (`ir-color-members.test.ts`). Tycho's instrument, run against the tree,
+  reads READY: its three compiled cases pass.
+
+## 10. Item D as implemented
+
+- **A color input is a value whose head is not known.** The host gives it
+  in a space of its choice, the head of the interpreter's value, and the
+  code holds its sRGB form (C9). Its type has the flag `mixed`, with the
+  space `rgb` (`COLOR_INPUT` of `lower-functions.ts`; a join of two spaces
+  is `mixed` with the space `oklch`). So the operators that decline a value
+  of several spaces decline an input, and a parameter that holds one:
+  `AsHsv`, `AsHsl`, `ColorToString`, the field `hex`, `GamutMap`,
+  `ColorUpdate` of `l`, `c` or `h` with a channel not replaced, and a
+  function of the host. The witness (`plausible`): `AsHsv(c)` of the input
+  `Hsv(270, 1, 0)` is that color for the interpreter and `Hsv(0, 0, 0)`
+  from its sRGB form; `tint.hex` of an OKLCh tint outside the gamut is
+  mapped by another algorithm. The fields other than `hex`, the conversions
+  to sRGB, OKLab and OKLCh, `ColorMix`, `ColorDelta`, the contrast,
+  `ColorMatches`, `==` and `ColorUpdate` of `r`, `g`, `b` or of the alpha
+  compile on an input.
+- **The result of an explicit conversion has a known head**: `AsRgb(tint)`
+  is an `Rgb` color for the interpreter too, so it is a value with no flag,
+  and `ColorToString(AsRgb(tint))` compiles. This is the remedy for each
+  decline of a `mixed` value.
+- **The input type** is given by `input()` of `lower.ts` and by `capture()`
+  of `lower-functions.ts`, not by `inputType()`, which the fields of a
+  record declared `color` also read.
+- **A parameter** declared `color`, of no stated type or `any` holds the
+  color of its argument with its space and its flag, on both targets: one
+  copy for each.
+- **The alpha through a call**: `opaqueColors()` follows a call to the
+  result of its function. `ColorToColorspace` of a color input or of a
+  color parameter declines (the alpha is known at run time only).
+- **The host call**: `boxValue()` and `hostCaller()` of `print-js.ts` make
+  the engine's color head from the object, for a color whose head is known.
+- **Code with a color input** has no batch and no `broadcast`, and is not
+  sent to a worker (`adapter.ts`).
+- **A conversion of an input inside a loop** (2.8). With the operator in
+  the loop body, the pass `invariants` moves the conversion of the input
+  before the loop (a test reads the emitted code). Through a user function
+  that the pass `inline` does not copy, the conversion runs at each call,
+  and the cell crosses the call as a color object: measured on 64,000
+  cells, the median of 41 runs, 26.8 ms through `shade(c, t) :=
+  colorMix(c, tint, t)` against 15.7 ms with `ColorMix` in the loop. The
+  parent plan (5.6) leaves this cost to the user. Options: (a) accept it;
+  (b) raise the size up to which `inline` copies a function called in a
+  loop; (c) pass a color to a user function as four numbers, which removes
+  the object and not the conversion.
+- **Tests:** 5 test files changed (declines that became compiles), 1 added
+  (`ir-color-inputs.test.ts`).

@@ -309,11 +309,10 @@ describe('a rest parameter or a host argument that declines', () => {
     expectHostAgrees('(t: real) => draw(label((t, 0), "a"))');
   });
 
-  test('a colour, which the code holds in OKLCh', () => {
-    expectDeclines(
-      '(t: real) => draw(circle((0, 0), 1).fill(rgb(t / 4, 0, 0)))',
-      /a colour/
-    );
+  // The colour of the interpreter's space, whose head the code passes
+  // (CE-1952 item D).
+  test('a colour', () => {
+    expectHostAgrees('(t: real) => draw(circle((0, 0), 1).fill(rgb(t / 4, 0, 0)))');
   });
 
   test('a value of the static type Nothing that is read', () => {

@@ -18,6 +18,7 @@ import {
 } from '../math-json/utils.js';
 
 import {
+  bareMemberCall,
   collectDeclarations,
   contextAt,
   declarationOf,
@@ -26,12 +27,12 @@ import {
   firstLine,
   functionSignatureParts,
   insideLiteralOrComment,
+  libraryCalleeName,
   memberCallee,
   parseSourceType,
   parseWithHole,
   pipedTopicSlots,
-  protocolMemberDeclaration,
-  receiverTypeOf,
+  protocolMemberDeclarations,
   slotOfOperand,
   spanOf,
   unfoldSourceAliases,
@@ -194,6 +195,15 @@ type Candidate = Omit<EpsilSignature, 'activeParameter'> & {
  * so that variable gives `null`; in the full signature of a `function`, the
  * signature shows the parameters of the header with no result.
  *
+ * A call of a function member of a protocol by its bare name (`rotate(c,
+ * ▮`) has the signature of the member, one per protocol that declares a
+ * member of that name, or the one of the type of the first argument when
+ * that type conforms. When the name also spells a library function (a
+ * member `fill`), the call reaches the member only for a first argument of
+ * a conforming type, and the library function otherwise: a first argument
+ * of another type gives the signatures of the library function, and one of
+ * unknown type (`fill(▮`) gives them followed by the member's.
+ *
  * A member call (`c.scale(▮`) has the signature of the member as member
  * completion resolves it: a protocol function, whose first parameter the
  * receiver fills (`implicit: 'receiver'`), or a field that holds a
@@ -247,33 +257,16 @@ export function epsilSignatureHelp(
   const context = contextAt(ce, ast, text, placeholder, headStart, options);
   const candidates = member
     ? memberSignaturesOf(context, head, headStart)
-    : // A call of a protocol member that the source does not shadow
-      // reaches the dispatcher of the member: the member's declaration.
-      ((std || context.visible.has(head)
-        ? undefined
-        : protocolMemberSignaturesOf(context, head, headStart)) ??
-      signaturesOf(
-        ce,
+    : bareCallSignaturesOf(
+        context,
         head,
-        // A `std::` call is always a library function.
-        std ? undefined : context.visible.get(head),
-        ast,
-        text,
-        context.typeNames,
-        context.sourceTypes,
-        context.visible
-      ));
+        headStart,
+        std,
+        index,
+        // A `_` under the offset places the piped value (`xs |> take(_▮`).
+        source.slice(start, end) === '_' ? placeholder : undefined
+      );
   if (candidates === undefined || candidates.length === 0) return null;
-  if (!member)
-    markPipedTopic(
-      context,
-      candidates,
-      head,
-      headStart,
-      index,
-      // A `_` under the offset places the piped value (`xs |> take(_▮`).
-      source.slice(start, end) === '_' ? placeholder : undefined
-    );
 
   const active = candidates.map((c) => activeParameterOf(c, index, label));
   const activeSignature = Math.max(
@@ -509,47 +502,125 @@ function memberSignaturesOf(
 }
 
 /**
- * The signature of the call `head(…)` written at `headStart` of a function
+ * The signatures of the call `head(…)` written at `headStart`, whose callee
+ * is a name and not a member (`f(▮`, `std::f(▮`): of the function or the
+ * variable of the source, of a function member of a protocol
+ * (`protocolMemberSignaturesOf`), or of a function of the engine or of the
+ * library. A `std::` call is always a library function, and a name of the
+ * source shadows a protocol member.
+ *
+ * A member that has a library twin (`libraryCalleeName`) is called only for
+ * a first argument of a conforming type; the library function is called
+ * otherwise. When the type of the first argument does not tell, the
+ * signatures of the library function come first, then the member's.
+ *
+ * The parameter of the value piped into the call is marked
+ * (`markPipedTopic`) in the signatures of the function that the call
+ * reaches when no member serves it.
+ */
+function bareCallSignaturesOf(
+  context: Context,
+  head: string,
+  headStart: number,
+  std: boolean,
+  index: number,
+  underscore: string | undefined
+): (Candidate[] & { callee: string }) | undefined {
+  const { ce } = context;
+  const piped = <T extends Candidate[]>(candidates: T | undefined) => {
+    if (candidates !== undefined)
+      markPipedTopic(context, candidates, head, headStart, index, underscore);
+    return candidates;
+  };
+  const named = () =>
+    piped(
+      signaturesOf(
+        ce,
+        head,
+        std ? undefined : context.visible.get(head),
+        context.ast,
+        context.text,
+        context.typeNames,
+        context.sourceTypes,
+        context.visible
+      )
+    );
+  const member =
+    std || context.visible.has(head)
+      ? undefined
+      : protocolMemberSignaturesOf(context, head, headStart);
+  if (member === undefined) return named();
+  const twin = libraryCalleeName(ce, head);
+  if (twin === undefined || twin === head || member.receiver === 'conforms')
+    return piped(member.candidates);
+  const library = named();
+  if (library === undefined) return member.candidates;
+  if (member.receiver === 'other') return library;
+  return Object.assign([...library, ...member.candidates], {
+    callee: library.callee,
+  });
+}
+
+/**
+ * The signatures of the call `head(…)` written at `headStart` of a function
  * member of a protocol (`rotate(c, ▮)`, which reaches the dispatcher of the
- * member): the declared signature of the member, `Self` read as the type of
- * the first argument when it is known (else `any`), with the `///` comment
- * of the member. `undefined` when no protocol declares one function of that
- * name (`protocolMemberDeclaration`).
+ * member), each with the `///` comment of the member, or `undefined` when
+ * no protocol declares a function of that name
+ * (`protocolMemberDeclarations`).
+ *
+ * `receiver` says what the first argument tells (`bareMemberCall`). When
+ * its type conforms, the signature is that of the member of that type
+ * alone. Otherwise there is one signature per protocol that declares the
+ * member, `Self` read as the type of the first argument when it is known
+ * (else `any`).
  */
 function protocolMemberSignaturesOf(
   context: Context,
   head: string,
   headStart: number
-): (Candidate[] & { callee: string }) | undefined {
-  const declared = protocolMemberDeclaration(
+):
+  | {
+      candidates: Candidate[] & { callee: string };
+      receiver: 'conforms' | 'other' | 'unknown';
+    }
+  | undefined {
+  const declared = protocolMemberDeclarations(
     context.ce,
     context.ast,
     head,
     headStart
   );
-  if (declared === undefined) return undefined;
-  const call = innermostNode(context.ast, (node) => {
-    const span = spanOf(node);
-    return (
-      operator(node) === head && span !== undefined && span[0] === headStart
+  if (declared.length === 0) return undefined;
+  const { type, member, receiver } = bareMemberCall(context, head, headStart);
+  const name = escapeSymbol(head);
+  if (member !== undefined) {
+    const candidates = signaturesOfType(name, member.signature);
+    if (member.description !== undefined)
+      attachDocs(candidates, splitDocComment(member.description));
+    return {
+      candidates: Object.assign(candidates, { callee: head }),
+      receiver,
+    };
+  }
+
+  const self = type === undefined ? 'any' : typeToString(type);
+  const candidates = declared.flatMap((declaration) => {
+    const signature = parseSourceType(
+      context.ce,
+      declaration.signature.replace(/\bSelf\b/g, self),
+      context.typeNames
     );
+    if (signature === undefined) return [];
+    const signatures = signaturesOfType(name, signature);
+    if (declaration.description !== undefined)
+      attachDocs(signatures, splitDocComment(declaration.description));
+    return signatures;
   });
-  const receiver =
-    call === undefined
-      ? undefined
-      : receiverTypeOf(context, operand(call.node, 1));
-  const self = receiver === undefined ? 'any' : typeToString(receiver);
-  const type = parseSourceType(
-    context.ce,
-    declared.signature.replace(/\bSelf\b/g, self),
-    context.typeNames
-  );
-  if (type === undefined) return undefined;
-  const candidates = signaturesOfType(escapeSymbol(head), type);
   if (candidates.length === 0) return undefined;
-  if (declared.description !== undefined)
-    attachDocs(candidates, splitDocComment(declared.description));
-  return Object.assign(candidates, { callee: head });
+  return {
+    candidates: Object.assign(candidates, { callee: head }),
+    receiver,
+  };
 }
 
 /** The deepest node of `ast` that passes `test`, with its parent and its
@@ -644,8 +715,7 @@ function signaturesOf(
     return undefined;
   }
 
-  const name =
-    ce.operatorInfo(head) !== undefined ? head : canonicalLibraryName(head);
+  const name = libraryCalleeName(ce, head);
   // The label shows the signature as the definition declares it
   // (`printedSignatureOf`): a library parameter declared `broadcastable<T>`
   // is shown so.

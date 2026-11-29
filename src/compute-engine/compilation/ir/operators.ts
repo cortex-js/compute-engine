@@ -28,10 +28,12 @@
  */
 
 import {
+  colorSpaceOfOp,
   elementType,
   mapLengths,
   widensTo,
   withShape,
+  type ColorSpace,
   type IRType,
   type Lane,
   type Length,
@@ -66,7 +68,7 @@ export type Effect = 'pure' | 'may-fail' | 'effectful';
  * - `chain`: two or more operands, the conjunction of the operation on each
  *   pair of neighbours (`a < b < c`).
  */
-export type Arity = 0 | 1 | 2 | 3 | 4 | 'variadic' | 'chain';
+export type Arity = 0 | 1 | 2 | 3 | 4 | 6 | 'variadic' | 'chain';
 
 /** An operand: a scalar of a sub-lane of the lane (each element of a list,
  *  when the row threads), or a whole list (`list`). */
@@ -135,6 +137,14 @@ export const I: Lane = 'integer';
 const B: Lane = 'boolean';
 const K: Lane = 'color';
 const S: Lane = 'string';
+/** The spaces of a colour (`IRType.space`). */
+export const COLOR_SPACES: readonly ColorSpace[] = [
+  'rgb',
+  'hsl',
+  'hsv',
+  'oklab',
+  'oklch',
+];
 
 type Options = Partial<Omit<OperatorRow, 'arity' | 'signatures'>>;
 
@@ -602,40 +612,71 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      3,          [[[R, R, R], I, 'rangecount']], { ...list, fold: (a, b, s) => rangeCount(a, b, s) || 0 }),
   // The step of `Range(a, b)`: 1, or -1 when `b < a`.
   row(undefined,      2,          [[[R, R], I, 'rangestep']],    { ...list, fold: (a: number, b: number) => (b >= a ? 1 : -1) }),
-  // Colours (README, "The colour lane"): a constructor of its channels, and
-  // a conversion to the space it names; each threads over a list operand.
-  row('Rgb',          3,          [[[R, R, R], K, 'rgb']],       {}),
-  row('Hsl',          3,          [[[R, R, R], K, 'hsl']],       {}),
-  row('Hsv',          3,          [[[R, R, R], K, 'hsv']],       {}),
-  row('Oklab',        3,          [[[R, R, R], K, 'oklab']],     {}),
-  row('Oklch',        3,          [[[R, R, R], K, 'oklch']],     {}),
-  row('AsRgb',        1,          [[[K], K, 'asrgb']],           {}),
-  row('AsHsl',        1,          [[[K], K, 'ashsl']],           {}),
-  row('AsHsv',        1,          [[[K], K, 'ashsv']],           {}),
-  row('AsOklab',      1,          [[[K], K, 'asoklab']],         {}),
-  row('AsOklch',      1,          [[[K], K, 'asoklch']],         {}),
-  // `ColorMix(a, b)` is lowered with the ratio 0.5. No GLSL spelling.
-  row('ColorMix',     3,          [[[K, K, R], K, 'colormix']],  {}),
-  // CE-1535 (README, "The colour lane"). `ContrastingColor(bg)` is white or
-  // black. The lowering makes the other rows of a string operand:
-  // `GamutMap(c, "display-p3")` is `gamutmap.p3` (after `gamutmap`, the row
-  // of the head); `Colormap(name, t)` reads the palette by its index in
-  // `COLORMAP_NAMES`; `ColorToColorspace(c, space)` is the tuple of the
-  // three channels `colorchannel.<space>` (the channel index an integer).
-  row('ColorContrast',    2,      [[[K, K], R, 'colorcontrast']], {}),
-  row('ColorDelta',       2,      [[[K, K], R, 'colordelta']],   {}),
-  row('ContrastingColor', 3,      [[[K, K, K], K, 'contrastingcolor']], {}),
-  row('ContrastingColor', 1,      [[[K], K, 'contrastingcolor.bw']], {}),
-  row('GamutMap',         1,      [[[K], K, 'gamutmap']],        {}),
-  row('GamutMap',         1,      [[[K], K, 'gamutmap.p3']],     {}),
-  row('Colormap',         2,      [[[I, R], K, 'colormap']],     {}),
-  // `AsHsv(Hsv(h, s, v))` and `AsHsl(Hsl(h, s, l))`: the constructor's own
-  // channels, as the interpreter answers them (no round trip through OKLCh,
-  // which loses the hue and the saturation at black and at grey).
-  row('AsHsv',            3,      [[[R, R, R], K, 'ashsv.own']], {}),
-  row('AsHsl',            3,      [[[R, R, R], K, 'ashsl.own']], {}),
-  ...['rgb', 'hsl', 'hsv', 'oklab', 'oklch'].map((s) =>
-    row('ColorToColorspace', 2,   [[[K, I], R, `colorchannel.${s}`]], {})),
+  // Colours (README, "The colour lane"; `lower-colors.ts`): a colour of a
+  // space of its four parts (three channels and the alpha), and a part of a
+  // colour. The conversions among sRGB, OKLab and OKLCh, `ColorMix` and
+  // `ColorDelta` are operations of the parts (the kernels of
+  // `numerics/color-kernels.ts`); the other conversions are the kernels of
+  // the runtime below. Each threads over a list operand.
+  ...COLOR_SPACES.map((s) =>
+    row(undefined,    4,          [[[R, R, R, R], K, `color.${s}`]], {})),
+  ...['c0', 'c1', 'c2', 'alpha'].map((part) =>
+    row(undefined,    1,          [[[K], R, `color.${part}`]],   {})),
+  // The read of a colour input on JavaScript (`input()` of `lower.ts`): the
+  // host's colour object of any space, as an sRGB colour; it throws on
+  // another value.
+  row(undefined,      1,          [[[K], K, 'color.in']],        { effect: 'may-fail' }),
+  // `select(c, a, b)`: `a` where `c` holds, else `b`, both computed (the
+  // `select` of the kernels).
+  row(undefined,      3,          [[[B, R, R], R, 'select']],    { fold: (c: boolean, a: number, b: number) => (c ? a : b) }),
+  row(undefined,      1,          [[[R], R, 'cbrt']],            { fold: Math.cbrt }),
+  // The remainder `x % y` of JavaScript, of the sign of `x`: the hue of a
+  // colour reduced into [0, 360) as the interpreter reduces it.
+  row(undefined,      2,          [[[R, R], R, 'rem']],          { fold: (x: number, y: number) => x % y }),
+  // The kernels of the runtime, each the interpreter's computation of the
+  // channels of a colour of the space `from`: `color.to.hsv.<from>` and
+  // `color.to.hsl.<from>` are `AsHsv` and `AsHsl` (of the own space, the
+  // channels read: the hue reduced, the others clamped);
+  // `color.to.rgb.<from>` the sRGB of an HSV or an HSL colour;
+  // `color.via.<space>` the round trip of `ColorToColorspace` of a colour
+  // of that space; `color.gamut.<gamut>.<from>` `GamutMap`;
+  // `color.contrast.<a>.<b>` the APCA contrast `apca(a, b)` of the
+  // channels of a colour of the space `a` and of one of the space `b`, in
+  // that order (APCA is not symmetric).
+  ...COLOR_SPACES.flatMap((from) => [
+    row(undefined,    3,          [[[R, R, R], K, `color.to.hsv.${from}`]], {}),
+    // The OKLCh of a colour, the kernels of `numerics/color-kernels.ts` on
+    // doubles: a conversion of an arm of a join of many arms.
+    row(undefined,    3,          [[[R, R, R], K, `color.oklch.${from}`]], {}),
+    row(undefined,    3,          [[[R, R, R], K, `color.to.hsl.${from}`]], {}),
+    row(undefined,    3,          [[[R, R, R], K, `color.gamut.srgb.${from}`]], {}),
+    row(undefined,    3,          [[[R, R, R], K, `color.gamut.p3.${from}`]], {}),
+    ...COLOR_SPACES.map((fg) =>
+      row(undefined,  6,          [[[R, R, R, R, R, R], R, `color.contrast.${from}.${fg}`]], {})),
+  ]),
+  // A tuple of three numbers, mapped as the channels of sRGB with no test of
+  // the gamut first.
+  row(undefined,      3,          [[[R, R, R], K, 'color.gamut.srgb.tuple']], {}),
+  row(undefined,      3,          [[[R, R, R], K, 'color.gamut.p3.tuple']], {}),
+  row(undefined,      3,          [[[R, R, R], K, 'color.to.rgb.hsv']], {}),
+  row(undefined,      3,          [[[R, R, R], K, 'color.to.rgb.hsl']], {}),
+  row(undefined,      3,          [[[R, R, R], K, 'color.via.hsv']], {}),
+  row(undefined,      3,          [[[R, R, R], K, 'color.via.hsl']], {}),
+  // `Colormap(name, t)` reads the palette by its index in `COLORMAP_NAMES`:
+  // an OKLCh colour.
+  row(undefined,      2,          [[[I, R], K, 'colormap']],     {}),
+  // The colour operators, which `lower-colors.ts` lowers to the rows above
+  // (no row is applied by its head, so a row has no signature): the count
+  // of their operands and their effect, which the lowering reads by the
+  // head (`rowOfHead()`: the arity of `Map(AsOklab, L)` in `lower-lists.ts`,
+  // the `pure` effect of a closed or a speculated node in `lower.ts` and
+  // `adapter-glsl.ts`).
+  ...['AsRgb', 'AsHsl', 'AsHsv', 'AsOklab', 'AsOklch', 'ContrastingColor', 'GamutMap'].map((h) =>
+    row(h,            1,          [],                            {})),
+  ...['Rgb', 'Hsl', 'Hsv', 'Oklab', 'Oklch', 'Rgb255', 'ColorMix', 'ContrastingColor', 'ColorMatches'].map((h) =>
+    row(h,            3,          [],                            {})),
+  ...['ColorContrast', 'ColorDelta', 'Colormap', 'ColorUpdate'].map((h) =>
+    row(h,            2,          [],                            {})),
   // Strings (README, "The string lane"; JavaScript only): the read of a
   // string input, which throws on another value, and the text operators.
   // A row that throws where the interpreter gives an error value (a count
@@ -674,12 +715,13 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // list of strings is a string.
   row('StringJoin',   1,          [[[S], S, 'text.string'], [['list'], 'element', 'text.joinl']], list),
   row('StringJoin',   2,          [[[S, S], S, 'text.join'], [['list', S], 'element', 'text.joinl.sep']], list),
-  // `ColorToString(c, f)` of the three channels of a colour of `space`, read
-  // from the operation that makes it (`lower.ts`), for each format: the
-  // interpreter's string, which throws where its value is an error.
+  // `ColorToString(c, f)` of the three channels and the alpha of a colour
+  // of `space`, read from the operation that makes it (`lower.ts`), for
+  // each format: the interpreter's string, which throws where its value is
+  // an error.
   ...COLOR_CHANNEL_SPACES.flatMap((space) =>
     COLOR_STRING_FORMATS.map((f) =>
-      row(undefined,  3,          [[[R, R, R], S, `colortostring.${space}.${f}`]], { ...list, effect: 'may-fail' }))),
+      row(undefined,  4,          [[[R, R, R, R], S, `colortostring.${space}.${f}`]], { ...list, effect: 'may-fail' }))),
 ].map((r) => deepFreeze(r)));
 
 /**
@@ -1094,5 +1136,6 @@ export function resultType(
     (typeof n !== 'number' || typeof shape[0] !== 'number' || n === shape[0]);
   if (!lists.every((t) => sameShape(t.shape, shape) || fits(t.shape)))
     return undefined;
-  return { lane: result, shape };
+  const space = result === 'color' ? colorSpaceOfOp(signature[2]) : undefined;
+  return space === undefined ? { lane: result, shape } : { lane: result, shape, space };
 }
