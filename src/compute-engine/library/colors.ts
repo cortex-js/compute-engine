@@ -347,6 +347,21 @@ function toOklch(ce: any, arg: any): OklchColor | null {
 }
 
 /**
+ * The OKLab channels of the color `arg` (a color head, a color string, a
+ * tuple of sRGB channels), or `null` when `arg` is not a color: the
+ * channels of an `Oklab` head as written, of an `Oklch` head by one
+ * conversion, and of any other color from its extended sRGB channels, with
+ * no passage through OKLCh.
+ */
+function toOklab(ce: any, arg: any): [number, number, number] | null {
+  const c = readColorExpr(arg);
+  if (c?.space === 'Oklab') return [c.c0, c.c1, c.c2];
+  if (c?.space === 'Oklch') return oklchToOklabDoubles(c.c0, c.c1, c.c2);
+  const srgb = extractSrgb(ce, arg);
+  return srgb ? srgbToOklabDoubles(...srgb.rgb) : null;
+}
+
+/**
  * The `Oklch` or `Oklab` head of an `oklch(…)` or `oklab(…)` string, or
  * `arg` itself for any other expression. Used where an operator takes a
  * shortcut on its own head, so that the string takes it too.
@@ -2028,18 +2043,14 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     ],
     signature: '(color | string | tuple, color | string | tuple) -> number',
     evaluate: (ops, { engine: ce }) => {
-      // Both inputs converge on OklchColor; distance is computed in OKLab so
-      // wide-gamut inputs aren't gamut-clipped before measurement.
-      const a = toOklch(ce, ops[0]);
-      const b = toOklch(ce, ops[1]);
+      // The distance of the two colors in OKLab, each converted there
+      // directly (`toOklab()`): a wide-gamut color is not clipped, and no
+      // color goes through OKLCh and back.
+      const a = toOklab(ce, ops[0]);
+      const b = toOklab(ce, ops[1]);
       if (!a) return notAColor(ce, ops[0]);
       if (!b) return notAColor(ce, ops[1]);
-      return ce.number(
-        deltaOklabDoubles(
-          oklchToOklabDoubles(a.L, a.C, a.H),
-          oklchToOklabDoubles(b.L, b.C, b.H)
-        )
-      );
+      return ce.number(deltaOklabDoubles(a, b));
     },
   },
 };

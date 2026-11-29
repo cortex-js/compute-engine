@@ -168,6 +168,15 @@
   `AsRgb(tint).hex` compiles.
 
 
+- **`ColorDelta` is computed in OKLab directly and is faster.** Each color
+  was converted to OKLCh and back to OKLab before the distance was taken.
+  The channels of an `Oklab` color are now read as written, an `Oklch` color
+  is converted once, and any other color is converted from its sRGB
+  channels. In compiled JavaScript,
+  `ColorDelta(Rgb(x, y, 0.2), Oklab(x, 0.1, y))` went from about 110 ns to
+  about 50 ns for each call. The last digits of a result can change: the
+  interpreter and compiled code change together.
+
 - **A color that crosses a call in compiled JavaScript costs less.** The
   color object of a result, of an argument and of the result of a function
   that the code does not inline is made with a check of its channels that

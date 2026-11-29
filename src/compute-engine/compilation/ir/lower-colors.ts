@@ -855,10 +855,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
       case 'ColorDelta': {
         if (e.nops !== 2) decline(e, `ColorDelta of ${e.nops} operands`);
         const m = arithmetic(e);
-        // The interpreter converts each colour to OKLCh, then to OKLab.
-        const [x, y] = e.ops.map((op) =>
-          oklchToOklab(m, ...(lch(e, operand(e, op)) as [V, V, V]))
-        );
+        // The distance in OKLab of the two colours, each converted there
+        // directly, as the interpreter does (`toOklab()` of
+        // `library/colors.ts`).
+        const [x, y] = e.ops.map((op) => lab(e, operand(e, op)));
         return deltaOklab(m, x, y);
       }
       case 'ColorContrast': {

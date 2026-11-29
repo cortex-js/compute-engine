@@ -23,10 +23,7 @@ import { compile } from '../../src/compile';
 import { ComputeEngine } from '../../src/compute-engine';
 import { GlslDriver } from '../../scripts/glsl-check/glsl-driver';
 import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
-import {
-  oklchToOklabDoubles,
-  srgbToOklchDoubles,
-} from '../../src/compute-engine/numerics/color-kernels';
+import { srgbToOklabDoubles } from '../../src/compute-engine/numerics/color-kernels';
 
 type Json = unknown;
 type Color = {
@@ -308,7 +305,7 @@ describe('CE-1952 item B: the emitted JavaScript', () => {
   test('a colour string is the OKLab constants of its colour', () => {
     const json = ['ColorDelta', ['Rgb', 'x', 'y', 0.2], ['Color', "'#ff8000'"]];
     const r = js(json);
-    const lab = oklchToOklabDoubles(...srgbToOklchDoubles(1, 128 / 255, 0));
+    const lab = srgbToOklabDoubles(1, 128 / 255, 0);
     for (const x of lab) expect(r.code).toContain(String(x));
     const p = { x: 0.7, y: 0.3 };
     expect(compare(r.run!(p as never), interpreted(json, p), 0)).toEqual([]);

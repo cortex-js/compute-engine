@@ -734,8 +734,9 @@ another tuple declines):
 - `ColorMix`: `mixOklch` of the OKLCh of both, the ratio clamped into [0, 1]
   (0.5 when absent), NaN for a ratio that is not finite; the alphas are mixed
   as the interpreter mixes them.
-- `ColorDelta`: each operand to OKLCh, then to OKLab, as the interpreter
-  converts them, then `deltaOklab`.
+- `ColorDelta`: each operand to OKLab (`lab()`: the channels of an `Oklab`
+  colour, one conversion of another), as the interpreter converts them
+  (`toOklab()` of `library/colors.ts`), then `deltaOklab`.
 - `ColorContrast(bg, fg)`: `color.contrast.<bg>.<fg>`.
 - `ContrastingColor(bg)`: white or black, an sRGB colour of a `select` of two
   APCA contrasts; `ContrastingColor(bg, p, q)`: the candidate of the larger

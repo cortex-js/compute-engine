@@ -382,8 +382,9 @@ Where item B differs from sections 2 to 4, and what it measured.
   arithmetic of the lowering, also with `constantFold: false`; the
   arithmetic on the parts of a kernel that was not folded is then emitted at
   each call.
-- **`ColorDelta`** converts each operand to OKLCh and then to OKLab, as the
-  interpreter does; 2.6 said OKLab directly. `ColorToColorspace` to `oklab`,
+- **`ColorDelta`** converted each operand to OKLCh and then to OKLab, as the
+  interpreter did; 2.6 said OKLab directly. Since section 11 both convert
+  to OKLab directly (user decision 2026-11-28). `ColorToColorspace` to `oklab`,
   `hsl` or `hsv` converts also from the color's own space, as the
   interpreter does.
 - **GLSL helpers.** `_gpu_ir_lab`, `_gpu_ir_lab_srgb`, `_gpu_ir_srgb_lab` and
@@ -521,6 +522,24 @@ shared machine (load average 7), the minimum of 9 batches of 300,000 calls:
 
 The emitted code makes no object, and gives the doubles of the function
 written by hand on 9,000 points. The distance written with no passage
-through OKLCh takes 36 to 37 ns and differs from the interpreter in the
-last digits: `ColorDelta` converts each operand to OKLCh and back to OKLab
-in the interpreter, and the compiled code does the same to give its value.
+through OKLCh took 36 to 37 ns and differed from the interpreter in the
+last digits: `ColorDelta` converted each operand to OKLCh and back to OKLab
+in the interpreter, and the compiled code did the same to give its value.
+
+User decision 2026-11-28: `ColorDelta` is computed in OKLab directly, at the
+cost of the last digits. The interpreter (`toOklab()` of
+`library/colors.ts`) and the lowering (`lab()` of `lower-colors.ts`) read
+the channels of an `Oklab` color as written, convert an `Oklch` color by one
+conversion and any other color from its extended sRGB channels. The same
+instrument, three runs (load average 3 to 5), where "by hand" is now the
+direct arithmetic:
+
+| Function | compiled | by hand | ratio | through OKLCh, by hand |
+| --- | --- | --- | --- | --- |
+| the distance | 47 to 51 ns | 34 to 37 ns | 1.37 to 1.39 | 82 to 88 ns |
+| the test | 62 to 66 ns | 34 to 36 ns | 1.75 to 1.97 | 86 to 92 ns |
+
+The compiled distance went from 107 to 111 ns to 47 to 51 ns, and gives the
+doubles of the direct arithmetic on the 9,000 points. The test reads the
+field `l` beside the distance; the ratio of its compiled code to the
+function written by hand was not looked into.

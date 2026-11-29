@@ -13,12 +13,11 @@
  *
  * `byHand` is the arithmetic of the interpreter for them
  * (`numerics/color-kernels.ts`), written as a JavaScript function with no
- * call of the engine: `ColorDelta` converts each operand to OKLCh and back
- * to OKLab, as the interpreter does, so the compiled code gives the
- * interpreter's doubles. `direct` is the distance with no passage through
- * OKLCh, which differs from the interpreter in the last digits: the cost
+ * call of the engine: the sRGB colour is converted to OKLab, and the
+ * distance is taken there. `throughOklch` converts each operand to OKLCh
+ * and back to OKLab first, as `ColorDelta` did until 2026-11-28: the cost
  * of that passage. Each function is called 300,000 times in a batch; the
- * script prints the minimum of 9 batches in ns for a call, the ratios,
+ * script prints the minimum of 9 batches in ns for a call, the ratio,
  * whether the emitted code makes an object (`_SYS.color(` or an object
  * literal) and whether the compiled code and `byHand` give the same doubles
  * on the points of the batch.
@@ -55,8 +54,8 @@ const hue = (a: number, b: number): number => {
 };
 
 const lab = new Float64Array(3);
-/** The distance by the interpreter's route: each colour to OKLCh, then
- *  back to OKLab. */
+/** The distance with each colour converted to OKLCh, then back to
+ *  OKLab. */
 function distance(x: number, y: number): number {
   oklab(x, y, 0.2, lab);
   const c1 = Math.sqrt(lab[1] * lab[1] + lab[2] * lab[2]);
@@ -68,14 +67,14 @@ function distance(x: number, y: number): number {
   const db = c1 * Math.sin(h1) - c2 * Math.sin(h2);
   return Math.sqrt(dL * dL + da * da + db * db);
 }
-const byHand = {
+const throughOklch = {
   distance,
   near: (x: number, y: number): boolean => {
     const d = distance(x, y);
     return d < 0.25 && lab[0] > 0.5;
   },
 };
-const direct = {
+const byHand = {
   distance: (x: number, y: number): number => {
     oklab(x, y, 0.2, lab);
     const dL = lab[0] - x;
@@ -127,10 +126,10 @@ for (const name of ['distance', 'near'] as const) {
     same = run((i % 97) / 97, (i % 89) / 89) === hand((i % 97) / 97, (i % 89) / 89);
   const a = time(run);
   const b = time(hand);
-  const d = time(direct[name] as (x: number, y: number) => unknown);
+  const d = time(throughOklch[name] as (x: number, y: number) => unknown);
   const objects = /_SYS\.color\(|\{\s*space:/.test(c.code);
   console.log(
-    `${name.padEnd(9)} compiled ${a.toFixed(1)} ns, by hand ${b.toFixed(1)} ns (ratio ${(a / b).toFixed(2)}), direct ${d.toFixed(1)} ns; an object in the code: ${objects}; the same doubles as by hand: ${same}`
+    `${name.padEnd(9)} compiled ${a.toFixed(1)} ns, by hand ${b.toFixed(1)} ns (ratio ${(a / b).toFixed(2)}), through OKLCh ${d.toFixed(1)} ns; an object in the code: ${objects}; the same doubles as by hand: ${same}`
   );
 }
 console.log(`load ${os.loadavg().map((x) => x.toFixed(1)).join(' / ')}`);
