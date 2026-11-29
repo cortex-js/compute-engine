@@ -1954,7 +1954,10 @@ function liftedTupleCell(
   // elements are points is read, as the evaluation reads it: deeper, each
   // cell is a list again and maps once more, so
   // `Power((1, 2), [[(3, 4, 5)]])` is `[Error]`, a list.
+  // A list whose length is not known to be non-zero (an empty list maps to
+  // `[]`) does not prove the error: the cell is then `any`.
   const arities = new Set<number>();
+  let unproven = false;
   for (let i = 0; i < views.length; i++) {
     const v = views[i];
     if (!mappable(i)) continue;
@@ -1972,10 +1975,12 @@ function liftedTupleCell(
       (t.dimensions === undefined || t.dimensions?.length === 1)
         ? resolveTypeAlias(t.elements)
         : undefined;
-    if (typeof element === 'object' && element.kind === 'tuple')
+    if (typeof element === 'object' && element.kind === 'tuple') {
       arities.add(element.elements.length);
+      if (!surelyFullPointList(t)) unproven = true;
+    }
   }
-  if (arities.size > 1) return 'error';
+  if (arities.size > 1) return unproven ? 'any' : 'error';
   const cells = views.map((v) =>
     broadcasting.includes(v) ? broadcastCellTypeOf(v.type) : undefined
   );
@@ -2028,6 +2033,7 @@ function deepLiftedArityMismatch(
   }
   if (arity === undefined) return undefined;
   let rank: number | undefined;
+  let unproven = false;
   for (let i = 0; i < views.length; i++) {
     const v = views[i];
     if (!mappable(i) || !broadcasting.includes(v)) continue;
@@ -2036,11 +2042,34 @@ function deepLiftedArityMismatch(
     if (leaf.arity === arity) continue;
     if (rank !== undefined && rank !== leaf.rank) return undefined;
     rank = leaf.rank;
+    // An empty list, or an absent cell (`[[(3, 4, 5), Missing]]` is
+    // `[[Error, Missing]]`), is not an error: without the proof that every
+    // rank is full, the cells are `any`.
+    if (!surelyFullPointList(v.type)) unproven = true;
   }
   if (rank === undefined) return undefined;
-  let t: Type = 'error';
+  let t: Type = unproven ? 'any' : 'error';
   for (let k = 1; k < rank; k++) t = { kind: 'list', elements: t };
   return t;
+}
+
+/** Whether every value of the list type `t` has, at each rank down to its
+ * tuple cells, a known length that is not zero, and no absent cell: each
+ * rank is a `list` with known dimensions, and the cells are tuples (a union
+ * with `missing` or `nothing` is not). Only then does a lifted tuple of
+ * another arity give the error in every cell (`liftedTupleCell`,
+ * `deepLiftedArityMismatch`). */
+function surelyFullPointList(t: Type): boolean {
+  let cur = resolveTypeAlias(t);
+  for (let depth = 0; depth <= MAX_CELL_DEPTH; depth++) {
+    if (typeof cur !== 'object') return false;
+    if (cur.kind === 'tuple') return depth > 0;
+    if (cur.kind !== 'list') return false;
+    const dims = cur.dimensions;
+    if (!dims || !dims.every((d) => d > 0)) return false;
+    cur = resolveTypeAlias(cur.elements);
+  }
+  return false;
 }
 
 /** A view of one cell of a list, of type `type`: a scalar, or a point. */

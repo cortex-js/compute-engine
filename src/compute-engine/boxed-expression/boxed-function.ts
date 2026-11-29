@@ -66,10 +66,8 @@ import {
 import { callbackSlots } from './callback-slots.js';
 import { equivalentChains, scopeActivation } from './ambient-chain.js';
 import {
-  bindsWholeAtInferredPointParameter,
   callResultType,
   componentwiseTupleCallType,
-  inferredPointSignature,
   partialApplicationType,
   curriedSignature,
   wildcardRecursiveSignature,
@@ -9580,8 +9578,14 @@ export class BoxedFunction
       if (valuelessAtMappedSlot(def, this.ops!)) {
         // A length disagreement among the operands that DO have values is
         // DEFINITE — no assignment to the unresolved one can reconcile 2
-        // elements against 3 — so it is reported instead of held.
-        const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
+        // elements against 3 — so it is reported instead of held. Only the
+        // mappable positions supply cells: an argument bound whole is not
+        // compared.
+        const slots = broadcastableParamSlots(def);
+        const mismatch = broadcastLengthMismatch(
+          this.engine,
+          this.ops!.filter((_, i) => slots?.at(i).mappable === true)
+        );
         if (mismatch) return mismatch;
         // An operand that is not a `value` (a `held` operand) is held as it
         // is (`operandRoles()`).
@@ -10971,7 +10975,11 @@ export class BoxedFunction
       // 2b/ The hold of the sync step 2b (`valuelessAtMappedSlot`).
       //
       if (valuelessAtMappedSlot(def, this.ops!)) {
-        const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
+        const slots = broadcastableParamSlots(def);
+        const mismatch = broadcastLengthMismatch(
+          this.engine,
+          this.ops!.filter((_, i) => slots?.at(i).mappable === true)
+        );
         if (mismatch) return mismatch;
         // An operand that is not a `value` is held as it is, as on the sync
         // route.
@@ -15990,11 +15998,6 @@ function lambdaCallTypeOverDescriptors(
       def,
       operands.map((x) => x.type)
     );
-    if (
-      pointPlan !== undefined &&
-      inferredPointCallBindsWhole(binding, pointPlan, operands)
-    )
-      return undefined;
     // The signature result, as `declaredResultType()` in `type()` gives it
     // for a ground signature, and the result of a generic signature solved
     // against the operands.
@@ -16075,11 +16078,6 @@ function lambdaCallTypeOverDescriptors(
     sig,
     operands.map((x) => x.type)
   );
-  if (
-    pointPlan !== undefined &&
-    inferredPointCallBindsWhole(binding, pointPlan, operands)
-  )
-    return undefined;
   const valueSlots = broadcastableParamSlots(sig);
   const threadable = valueSlots !== undefined;
   const solveContext: ArmInferenceContext = {
@@ -17436,30 +17434,12 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         def,
         expr.ops.map((x) => x.type.type)
       );
-      let pointType = pointListApplicationType(
+      const pointType = pointListApplicationType(
         plan,
         expr.ops.map(pointListOperandOf),
         sigResult,
         broadcastableParamSlots(def)
       );
-      // An argument at a point parameter of an inferred signature that is
-      // bound whole and is not a point: each call of the map gives the type
-      // that the body gives for it (`wholeBoundPointArgumentResult`).
-      if (pointType !== undefined) {
-        const element = wholeBoundPointArgumentResult(
-          expr,
-          plan,
-          { operator: def },
-          sigResult
-        );
-        if (element !== undefined)
-          pointType = pointListApplicationType(
-            plan,
-            expr.ops.map(pointListOperandOf),
-            element,
-            broadcastableParamSlots(def)
-          );
-      }
       if (pointType !== undefined) return applyContractB(pointType);
       // A tuple at a `broadcastable<T>` parameter that maps tuples: the
       // application maps over the components (`declaredMapHead`)
@@ -17685,30 +17665,12 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       sig,
       expr.ops.map((x) => x.type.type)
     );
-    let pointType = pointListApplicationType(
+    const pointType = pointListApplicationType(
       plan,
       expr.ops.map(pointListOperandOf),
       sigResult,
       valueSlots
     );
-    // As on the operator-definition route: an argument at a point parameter
-    // of an inferred signature that is bound whole and is not a point
-    // (`wholeBoundPointArgumentResult`).
-    if (pointType !== undefined) {
-      const element = wholeBoundPointArgumentResult(
-        expr,
-        plan,
-        { value: expr.valueDefinition },
-        sigResult
-      );
-      if (element !== undefined)
-        pointType = pointListApplicationType(
-          plan,
-          expr.ops.map(pointListOperandOf),
-          element,
-          valueSlots
-        );
-    }
     if (pointType !== undefined) return pointType;
     // A tuple at a `broadcastable<T>` parameter that maps tuples, as on the
     // operator-definition route above.
@@ -18661,13 +18623,16 @@ function applyFunctionLiteralWith(
   // whole, a list of points reached a point parameter, and `W(S, 2)` with
   // `W(p, s) := (s p.x, p.y, p.z)` gave the tuple
   // `(2PointX(S), PointY(S), PointZ(S))` for a call typed as a list.
-  if (
-    valuelessAtMappedPosition(broadcastableParamSlots(broadcastGateType), ops)
-  ) {
+  const gateSlots = broadcastableParamSlots(broadcastGateType);
+  if (valuelessAtMappedPosition(gateSlots, ops)) {
     // A length disagreement among the arguments that DO have values is
     // DEFINITE — no assignment to the unresolved one can reconcile 2 elements
-    // against 3 — so it is reported rather than held.
-    const mismatch = broadcastLengthMismatch(expr.engine, ops);
+    // against 3 — so it is reported rather than held. Only the mappable
+    // positions supply cells: an argument bound whole is not compared.
+    const mismatch = broadcastLengthMismatch(
+      expr.engine,
+      ops.filter((_, i) => gateSlots?.at(i).mappable === true)
+    );
     if (mismatch) return mismatch;
     // The held call keeps the binding of `expr` (CE-468): a definition of
     // the same name in the current scope does not take it.
@@ -18937,8 +18902,9 @@ function operandRequirement(t: Type): Type | undefined {
 
 /**
  * Whether a call of the user function `def` has, at a parameter declared
- * `broadcastable<T>`, a symbol with no value whose type is a collection
- * that is not a `T` (`isValuelessCollectionSymbol`). The argument maps as
+ * `broadcastable<T>`, a symbol with no value whose type can hold a list
+ * (`isValuelessCollectionSymbol`), also when that type is a `T` ("broadcast
+ * wins"); a tuple type that is a `T` binds whole. The argument maps as
  * soon as it has a value, so the call is held: with `h(n:
  * broadcastable<integer>) = n + 1` and `xs: list<integer>` with no value,
  * `h(xs)` stays `h(xs)`, and maps once `xs` is assigned. A parameter that is
@@ -18965,25 +18931,36 @@ function valuelessAtMappedPosition(
   return ops.some((x, i) => {
     const slot = plan.at(i);
     if (!slot.mappable || !isValuelessCollectionSymbol(x)) return false;
-    return slot.elements === undefined || !x.type.matches(slot.elements);
+    // A list maps also when it is a `T` ("broadcast wins"); a tuple that is
+    // a `T` binds whole.
+    return (
+      slot.elements === undefined ||
+      !isTupleShapedType(x.type.type) ||
+      !x.type.matches(slot.elements)
+    );
   });
 }
 
 /**
  * A symbol that can hold a collection but has no collection value yet, such
  * as `xs` after `ce.declare('xs', 'list<integer>')`, or `q` after
- * `ce.declare('q', 'real | list<real>')`. A user function with scalar
- * parameters applied to such a symbol is HELD by steps 2b of `_computeValue`
- * and of its asynchronous twin: if the symbol later gets a list value, the
+ * `ce.declare('q', 'real | list<real>')`. A call of a user function with
+ * such a symbol at a parameter declared `broadcastable<T>` is HELD
+ * (`valuelessAtMappedPosition`), by steps 2b of `_computeValue` and of its
+ * asynchronous twin, and by the value-definition route
+ * (`applyFunctionLiteralWith`): if the symbol later gets a list value, the
  * argument maps element-wise, so neither an `incompatible-type` refusal nor
  * a value computed from the whole symbol is an honest answer before then.
- * With `h := u ↦ 7` and a valueless `q: real | list<real>`, `h(q)` gave `7`,
- * which is wrong once `q := [1, 2]` (the call then gives `[7, 7]`).
+ * With `h := (u: broadcastable<real>) ↦ 7` and a valueless
+ * `q: real | list<real>`, `h(q)` stays `h(q)`; once `q := [1, 2]` it is
+ * `[7, 7]`, and once `q := 3` it is `7`. A parameter that is not
+ * `broadcastable<T>` binds its argument whole (P1 and P2 of the
+ * parameter-binding model) and holds nothing: with `k := u ↦ 7`, `k(q)` is
+ * `7` before and after the assignment.
  *
  * The test is the one that the function-literal routes apply
- * (`isUnresolvedMappableOperand`): `Apply(u ↦ 7, q)` in `library/core.ts`
- * and a declared function assigned a literal (`applyFunctionLiteral`), so
- * that these routes hold the same calls. A type that only ADMITS a
+ * (`isUnresolvedMappableOperand`): `Apply((u: broadcastable<real>) ↦ 7, q)`
+ * in `library/core.ts` holds the same calls. A type that only ADMITS a
  * collection (a union with a list branch, `broadcastable<T>`, `collection`)
  * counts. A tuple and a string do not count, because each is bound whole to
  * the parameter.
@@ -18991,8 +18968,8 @@ function valuelessAtMappedPosition(
  * A type that cannot hold an indexed collection (a set, a dictionary, or a
  * union of a scalar and a set) does not count either: such a value is never
  * mapped over, so the call is applied now, and it gives the same result
- * (an `incompatible-type` error for a `real` parameter, for example) as it
- * gives when the symbol has a value.
+ * (an `incompatible-type` error for a `broadcastable<real>` parameter, for
+ * example) as it gives when the symbol has a value.
  *
  * Only a SYMBOL is tested: an operand that becomes a collection only when
  * it is evaluated (`k(lst(3))`) is left to the post-evaluation broadcast
@@ -19001,8 +18978,7 @@ function valuelessAtMappedPosition(
  * A symbol that holds a value other than a symbol is decided on that value
  * by the other steps, and is not held here. The type of such a symbol is its
  * declared type, so the type test alone would hold `h(q)` when `q` holds `3`
- * under a `real | list<real>` declaration. The function-literal routes do
- * not need this check, because they test the arguments after evaluation.
+ * under a `real | list<real>` declaration.
  */
 function isValuelessCollectionSymbol(x: Expression): boolean {
   if (!isSymbol(x)) return false;
@@ -19402,50 +19378,6 @@ function pointListOperandOfDescriptor(d: OperandDescriptor): PointListOperand {
 }
 
 /**
- * Whether the descriptor route must decline the call of a function with a
- * point parameter over `operands`, so that
- * `callResultType` types it from the body. That is the case when the
- * engine inferred the signature (`inferredPointSignature`) and an operand
- * at a point parameter is not a point or a list of points and is bound
- * whole (`bindsWholeAtInferredPointParameter`, which includes a point of
- * another arity that the body reads whole): the expression route types
- * such a call from the body (`wholeBoundPointArgumentResult`), with the
- * same test. Any other call of
- * such a function is typed by the point-list map, on both routes: with
- * `h := ((a, b)) ↦ a + b`, `h` over a `list<tuple<number, number>>` is a
- * `list<number>` (ROADMAP CE-488). A tuple that only index reads made
- * (`p ↦ p[1] + p[2]`) does not map over a list of points
- * (`mapsOverPoints()`, `collection-utils.ts`): the list is bound whole.
- */
-function inferredPointCallBindsWhole(
-  binding: BoxedDefinition,
-  plan: BroadcastSlotPlan,
-  operands: ReadonlyArray<OperandDescriptor>
-): boolean {
-  if (inferredPointSignature(binding) === undefined) return false;
-  return operands.some((d, i) => {
-    const slot = plan.at(i);
-    if (
-      !slot.mappable ||
-      slot.elements === undefined ||
-      !isPointParameterType(slot.elements)
-    )
-      return false;
-    const x = pointListOperandOfDescriptor(d);
-    return (
-      !mapsAsPointOrPointList(plan, i, x) &&
-      !mapsAsPointListByType(plan, i, x) &&
-      bindsWholeAtInferredPointParameter(
-        binding,
-        i,
-        stripMissingFromType(x.type),
-        slot.elements
-      )
-    );
-  });
-}
-
-/**
  * Whether the map enters operand `x` at slot `i` of `plan`, read from the
  * type of the operand alone: the slot maps, `x` is not a tuple, and its type
  * says that the map enters it. At a scalar slot, that is a type that is surely a
@@ -19473,86 +19405,6 @@ function mapsAsPointListByType(
   return (
     isPointListArgumentType(t, slot.elements) ||
     isPointTensorArgumentType(t, slot.elements)
-  );
-}
-
-/**
- * The result of one call of the point-list map of a function whose
- * signature the engine INFERRED, when an argument at a point parameter is
- * bound whole and is not a point (`pointListApplicationType` uses it as
- * the element type of the map). `undefined` when no argument is such, or
- * when the type cannot be derived: the signature result then describes the
- * call.
- *
- * The engine does not check an argument against an inferred signature, so
- * an argument at a point parameter that is not a list of points is bound
- * whole, and the body computes with it. With
- * `h(a, t) := a[1] + a[2] + t` (inferred
- * `(tuple<number, number>, unknown) -> number`),
- * `h([[1, 2], [3, 4]], [10, 20])` maps over the list `[10, 20]`, binds the
- * matrix whole in each call, and evaluates to `[[14, 16], [24, 26]]`. Each
- * call gives a list, not the signature result `number`.
- *
- * The result is derived from the body (`derivedBroadcastElementResult`,
- * which calls `callResultType`): a list mapped at a scalar parameter is
- * read as one of its cells, an argument that maps at a point parameter as
- * one point of the parameter type, and an argument bound whole as itself.
- * Which argument is bound whole is decided by
- * `bindsWholeAtInferredPointParameter` (`call-result-type.ts`): a list of
- * numbers (`h([1, 2], [10, 20])`) is read by index as a point, and keeps
- * the signature result; a matrix, a number, a string are bound whole, and
- * so is a point of another arity that the body reads whole (with
- * `c(P, t) := t · P/(P[1] − 1)`, inferred `(tuple<number>, unknown) ->
- * tuple<number>`, `c((3, 2), [1, 2])` is `[(3/2, 1), (3, 2)]`). When the body gives no type, the
- * result is `any`. `binding` is the definition of the function: a
- * signature that the author declared is a contract, and this function
- * gives `undefined` for it.
- */
-function wholeBoundPointArgumentResult(
-  expr: BoxedFunction,
-  plan: BroadcastSlotPlan | undefined,
-  binding: BoxedDefinition,
-  result: Type
-): Type | undefined {
-  if (plan === undefined || inferredPointSignature(binding) === undefined)
-    return undefined;
-  const mappedAt: boolean[] = [];
-  const operandTypes: (Type | undefined)[] = [];
-  let wholeAtPoint = false;
-  expr.ops.forEach((x, i) => {
-    const slot = plan.at(i);
-    mappedAt.push(false);
-    operandTypes.push(undefined);
-    if (!slot.mappable || slot.elements === undefined) return;
-    if (isPointParameterType(slot.elements)) {
-      if (
-        mapsAsPointOrPointList(plan, i, pointListOperandOf(x)) ||
-        mapsAsPointListByType(plan, i, pointListOperandOf(x))
-      )
-        operandTypes[i] = slot.elements;
-      else if (
-        bindsWholeAtInferredPointParameter(
-          binding,
-          i,
-          stripMissingFromType(x.type.type),
-          slot.elements
-        )
-      )
-        wholeAtPoint = true;
-      return;
-    }
-    if (!isTuple(x) && operandMapShape(x.type.type) !== 'cell')
-      mappedAt[i] = true;
-  });
-  if (!wholeAtPoint) return undefined;
-  return (
-    derivedBroadcastElementResult(
-      expr,
-      mappedAt,
-      result,
-      () => false,
-      operandTypes
-    ) ?? 'any'
   );
 }
 
@@ -21113,7 +20965,7 @@ function declaredSlotType(
  * PROVABLE violation errors — an element of unknown type still binds, exactly
  * as `validateArguments` defers a provisional type.
  */
-function declaredBroadcastElement(
+export function declaredBroadcastElement(
   ce: Expression['engine'],
   literal: Expression,
   plan: BroadcastSlotPlan,

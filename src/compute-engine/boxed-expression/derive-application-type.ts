@@ -222,6 +222,18 @@ const CANONICAL_HEAD_OF_KIND_CARRIER_CALL: Readonly<
   Log10: ['Log', undefined],
 };
 
+/** Whether parameter `i` of the function literal that `def` holds has no
+ * annotation. `false` when `def` holds no literal. */
+function isUnannotatedParameter(
+  def: BoxedOperatorDefinition,
+  i: number
+): boolean {
+  const literal = (def as { _lambdaLiteral?: Expression })._lambdaLiteral;
+  if (literal === undefined) return false;
+  const params = functionLiteralParameters(literal);
+  return i < params.length && params[i].type === undefined;
+}
+
 /**
  * True when the ground, one-arm signature of `def` has a parameter that is
  * provably disjoint from the type of its operand in `operands`, so that the
@@ -237,18 +249,6 @@ const CANONICAL_HEAD_OF_KIND_CARRIER_CALL: Readonly<
  * such a call is derived from the body (`inferredPointCallType`,
  * `call-result-type.ts`).
  */
-/** Whether parameter `i` of the function literal that `def` holds has no
- * annotation. `false` when `def` holds no literal. */
-function isUnannotatedParameter(
-  def: BoxedOperatorDefinition,
-  i: number
-): boolean {
-  const literal = (def as { _lambdaLiteral?: Expression })._lambdaLiteral;
-  if (literal === undefined) return false;
-  const params = functionLiteralParameters(literal);
-  return i < params.length && params[i].type === undefined;
-}
-
 function signatureRefusesOperandType(
   engine: ComputeEngine,
   def: BoxedOperatorDefinition,

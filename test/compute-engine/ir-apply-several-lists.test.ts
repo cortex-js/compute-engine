@@ -318,6 +318,47 @@ describe('the declines', () => {
   });
 });
 
+describe('only a parameter used element-wise maps (`pointwiseUntypedParameters()`)', () => {
+  // A parameter that the body does not use, or uses whole, binds its
+  // argument whole: with `(x, y) ↦ x`, `f(1, [2, 3])` is `1`, not `[1, 1]`.
+  // Each call, through `Apply` and through a named function, gives the
+  // interpreter's value, or declines.
+  const CASES: [string, string, Json][] = [
+    ['an unused parameter', 'pwUnused', F('x', 'x', 'y')],
+    [
+      'one parameter element-wise, the other whole',
+      'pwWhole',
+      F(['Add', 'x', ['Length', 'y']], 'x', 'y'),
+    ],
+    ['both parameters element-wise', 'pwBoth', F(['Add', 'x', 'y'], 'x', 'y')],
+  ];
+  const ARGS: Json[][] = [
+    [1, ['List', 2, 3]],
+    [
+      ['List', 1, 2],
+      ['List', 2, 3],
+    ],
+    ['t', 'P'],
+    ['P', 'R'],
+  ];
+  for (const [what, name, f] of CASES)
+    test(what, () => {
+      ce.assign(name, box(f));
+      for (const args of ARGS)
+        for (const json of [apply(f, ...args), [name, ...args]]) {
+          if (failure(() => js(json)) !== undefined) continue;
+          for (const [got, want] of run(json, js(json))) {
+            expect(want).not.toBe('engine-error');
+            expect([json, got, agrees(got, want)]).toEqual([json, got, true]);
+          }
+        }
+    });
+
+  test('an unused parameter: the value of the task', () => {
+    expect(js(['pwUnused', 1, ['List', 2, 3]]).run!({} as never)).toBe(1);
+  });
+});
+
 describe('Apply of a literal to lists in the interval mode', () => {
   /** Each element of the interpreter's value `want` is in the kinded
    *  result `got`. */

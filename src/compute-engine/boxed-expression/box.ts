@@ -3307,7 +3307,6 @@ export function validatedLiteralApplicationOperands(
     undefined,
     {
       operatorName: 'Apply',
-      mapsPointLists: true,
       userFunction: true,
       enforcesParameterAnnotations: true,
       noInference: diagnostic,
@@ -4569,9 +4568,6 @@ function makeCanonicalFunctionCore(
         {
           resolutionOut: valueResolutionOut,
           operatorName: name,
-          // A list of points at a parameter declared as a point is mapped
-          // over at evaluation (`isPointListArgumentType`).
-          mapsPointLists: true,
           // A function held as a value is a user function: `NaN` is
           // accepted at its numeric parameters (`acceptsNaNArgument`,
           // `validate.ts`).
@@ -5739,9 +5735,6 @@ function applyOperatorDefinition(
           // (`isUserFunctionDefinition`).
           checkNumericCollections:
             opDef.broadcastable === true && !opDef.isUserFunctionDefinition,
-          // A user function maps over a list of points at a parameter
-          // declared as a point (`isPointListArgumentType`).
-          mapsPointLists: opDef.isUserFunctionDefinition,
           // A user function accepts `NaN` at its numeric parameters
           // (`acceptsNaNArgument`, `validate.ts`).
           userFunction: opDef.isUserFunctionDefinition,

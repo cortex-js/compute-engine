@@ -380,3 +380,164 @@ describe('THE LAZY MAP OF AN UNTYPED BODY', () => {
     expect(r.at(3)?.json).toBe(10);
   });
 });
+
+/** The value `x` with each `Error` replaced by its error code, so that the
+ * routes compare without the breadcrumb, which names the callee. */
+function shape(x: Expression): Json {
+  if (x.operator === 'Error') return ['Error', errorCode(x)];
+  if (x.operator === 'List' || x.operator === 'Tuple')
+    return [x.operator, ...x.ops!.map(shape)];
+  return x.json;
+}
+
+describe('SECTION 2b: A LIST AT broadcastable<T> MAPS ON EVERY ROUTE', () => {
+  // Broadcast wins: a list maps also when `T` admits it whole, one rank
+  // when `T` can hold a list. The named route is the reference.
+  const lit = (T: string): Json =>
+    fn(['Length', 'x'], typed('x', `broadcastable<${T}>`));
+  for (const T of ['value', 'any', 'number | list<number>', 'list<number>'])
+    for (const arg of [
+      ['List', ['List', 1, 2], ['List', 3, 4, 5]],
+      ['List', 1, 2],
+    ] as Json[])
+      test(`${JSON.stringify(arg)} at broadcastable<${T}>`, async () => {
+        const ce = engine();
+        define(ce, 'g', lit(T));
+        ce.declare('h', `(broadcastable<${T}>) -> integer`);
+        define(ce, 'h', lit(T));
+        const named = value(ce, ['g', arg]);
+        expect(named.operator).toBe('List');
+        const want = shape(named);
+        for (const json of [
+          ['g', arg],
+          ['h', arg],
+          [lit(T), arg],
+          ['Apply', lit(T), arg],
+        ]) {
+          const x = ce.box(json as never);
+          const v = x.evaluate();
+          expect([json, shape(v)]).toEqual([json, want]);
+          expect([json, x.type.toString()]).toEqual([
+            json,
+            expect.stringMatching(/^list</),
+          ]);
+          if (!v.ops!.some((c) => c.operator === 'Error'))
+            expect(v.type.matches(x.type)).toBe(true);
+        }
+        const async = await ce
+          .box(['Apply', lit(T), arg] as never)
+          .evaluateAsync();
+        expect(shape(async)).toEqual(want);
+      });
+
+  test('a tuple at broadcastable<value> binds whole on every route', async () => {
+    const ce = engine();
+    const literal = fn(['Length', 'x'], typed('x', 'broadcastable<value>'));
+    define(ce, 'g', literal);
+    ce.declare('h', '(broadcastable<value>) -> integer');
+    define(ce, 'h', literal);
+    const pt = ['Tuple', 1, 2];
+    for (const json of [
+      ['g', pt],
+      ['h', pt],
+      [literal, pt],
+      ['Apply', literal, pt],
+    ])
+      expect([json, value(ce, json).json]).toEqual([json, 2]);
+    expect(
+      (await ce.box(['Apply', literal, pt] as never).evaluateAsync()).json
+    ).toBe(2);
+  });
+
+  test('a string at broadcastable<string> binds whole on every route', () => {
+    const ce = engine();
+    const literal = fn(['Tuple', 's', 's'], typed('s', 'broadcastable<string>'));
+    define(ce, 'g', literal);
+    for (const json of [
+      ['g', "'abc'"],
+      [literal, "'abc'"],
+      ['Apply', literal, "'abc'"],
+    ])
+      expect([json, value(ce, json).json]).toEqual([
+        json,
+        ['Tuple', "'abc'", "'abc'"],
+      ]);
+  });
+
+  test('a valueless list at broadcastable<any> holds the call', () => {
+    const ce = engine();
+    ce.declare('xs', 'list<integer>');
+    define(ce, 'f', fn(7, typed('x', 'broadcastable<any>')));
+    expect(value(ce, ['f', 'xs']).operator).toBe('f');
+    ce.assign('xs', ce.box(['List', 1, 2] as never));
+    expect(value(ce, ['f', 'xs']).json).toEqual(['List', 7, 7]);
+  });
+});
+
+describe('TWO MAPPED TUPLES OF DIFFERENT LENGTHS', () => {
+  const literal = fn(
+    ['Add', 'a', 'b'],
+    typed('a', 'broadcastable<real>'),
+    typed('b', 'broadcastable<real>')
+  );
+  const A = ['Tuple', 1, 2];
+  const B = ['Tuple', 10, 20, 30];
+  test('incompatible-dimensions on every route', async () => {
+    const ce = engine();
+    define(ce, 'g', literal);
+    for (const json of [
+      ['g', A, B],
+      [literal, A, B],
+      ['Apply', literal, A, B],
+    ])
+      expect([json, errorCode(value(ce, json))]).toEqual([
+        json,
+        'incompatible-dimensions',
+      ]);
+    expect(
+      errorCode(
+        await ce.box(['Apply', literal, A, B] as never).evaluateAsync()
+      )
+    ).toBe('incompatible-dimensions');
+  });
+});
+
+describe('THE HOLD OF A VALUELESS ARGUMENT COMPARES ONLY THE MAPPED POSITIONS', () => {
+  // `c` is bound whole: its length is not compared with the list at `b`.
+  const literal = fn(
+    ['Add', 'a', 'b', ['Length', 'c']],
+    typed('a', 'broadcastable<number>'),
+    typed('b', 'broadcastable<number>'),
+    typed('c', 'list<number>')
+  );
+  const call = (f: string): Json => [
+    f,
+    'xs',
+    ['List', 1, 2],
+    ['List', 10, 20, 30],
+  ];
+  test('an operator definition, sync and async', async () => {
+    const ce = engine();
+    ce.declare('xs', 'list<number>');
+    define(ce, 'f', literal);
+    expect(value(ce, call('f')).operator).toBe('f');
+    expect(
+      (await ce.box(call('f') as never).evaluateAsync()).operator
+    ).toBe('f');
+    ce.assign('xs', ce.box(['List', 5, 6] as never));
+    expect(value(ce, call('f')).json).toEqual(['List', 9, 11]);
+  });
+  test('a value definition (a declared signature), sync and async', async () => {
+    const ce = engine();
+    ce.declare('xs', 'list<number>');
+    ce.declare(
+      'k',
+      '(broadcastable<number>, broadcastable<number>, list<number>) -> number'
+    );
+    define(ce, 'k', literal);
+    expect(value(ce, call('k')).operator).toBe('k');
+    expect(
+      (await ce.box(call('k') as never).evaluateAsync()).operator
+    ).toBe('k');
+  });
+});

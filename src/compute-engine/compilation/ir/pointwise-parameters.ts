@@ -74,7 +74,9 @@ function pointwiseOf(
       ? [...(sig.args ?? []), ...(sig.optArgs ?? [])]
       : undefined;
   const names = new Set<string>();
+  const nameAt: (string | undefined)[] = [];
   const untyped = params.map((p, i) => {
+    nameAt.push(undefined);
     if (isRestParameter(p) || isDestructuringParameter(p)) return false;
     if (functionLiteralParameterType(p) !== undefined) return false;
     const declared = sigArgs?.[i]?.type;
@@ -83,6 +85,7 @@ function pointwiseOf(
     const name = functionLiteralParameterName(p);
     if (!name) return false;
     names.add(name);
+    nameAt[i] = name;
     return true;
   });
   if (names.size === 0 || running.has(literal)) {
@@ -92,13 +95,31 @@ function pointwiseOf(
   running.add(literal);
   let result: boolean[];
   try {
+    // The walk reads the uses of every untyped parameter together: a
+    // sibling that holds another one is not a scalar. A parameter that the
+    // body does not use binds its argument whole: with `(x, y) ↦ x`, the
+    // value of a call is `x`, also when `y` is a list.
     const use = walk(literal.ops[0], names, running);
-    result = untyped.map((u) => u && use === 'pointwise');
+    result = untyped.map((u, i) => {
+      const name = nameAt[i];
+      return (
+        u &&
+        use === 'pointwise' &&
+        name !== undefined &&
+        occurs(literal.ops[0], name)
+      );
+    });
   } finally {
     running.delete(literal);
   }
   if (sig === undefined) MEMO.set(literal, result);
   return result;
+}
+
+/** Whether the symbol `name` occurs in `e`. */
+function occurs(e: Expression, name: string): boolean {
+  if (isSymbol(e)) return e.symbol === name;
+  return isFunction(e) && e.ops.some((x) => occurs(x, name));
 }
 
 function join(uses: Use[]): Use {

@@ -1,5 +1,4 @@
 import { preparedCalls } from './provisional-application.js';
-import { isIndexReadTuple } from './index-read-tuple.js';
 import type {
   Expression,
   BoxedDefinition,
@@ -41,14 +40,11 @@ import {
   capturedSymbols,
   isRestParameter,
   isDestructuringParameter,
-  isScalarType,
   isWideParameterType,
   optionalParameterDefault,
   optionalParameterTarget,
 } from './function-literal.js';
 import {
-  isPointListArgumentType,
-  isPointOrPointListArgumentType,
   isPointParameterType,
   isTupleShapedType,
   pointArity,
@@ -986,20 +982,13 @@ export function inferredPointSignature(
  * `boxed-function.ts`). Each route types a partial application with this
  * function before any other rule.
  *
- * When the signature was INFERRED and has a point parameter
- * (`inferredPointSignature`), the evaluation runs the point-list map before
- * it curries: an argument that maps (`inferredArgumentMaps`) gives a list
- * of functions. With `h(a, t) := a[1] + a[2] + t`, `h([1, 2])` is the
- * function `t ↦ t + 3`, and `h([(1, 2), (3, 4)])` is one function too: a
- * tuple that only index reads made does not map over a list of points
- * (`mapsOverPoints()`, `collection-utils.ts`). A list at a scalar parameter is
- * mapped to its cells, so when its elements may be lists the depth is not
- * known and the type is `list<any>`. An argument that may be a point or a
- * list of points gives `curried | list<curried>`. A DECLARED signature is a
- * contract and `curried` is returned unchanged.
+ * A parameter of an INFERRED signature binds its argument whole (P1 of the
+ * parameter-binding model), so a partial application never maps: with
+ * `h(a, t) := a[1] + a[2] + t`, `h([1, 2])` and `h([(1, 2), (3, 4)])` are
+ * each one function of `t`.
  *
- * When the call does not map, the type is `curried`: the evaluation of a
- * partial application does not evaluate the body, and its value is the
+ * The type is `curried`: the evaluation of a partial application does not
+ * evaluate the body, and its value is the
  * function of the remaining parameters (`makeLambda` in
  * `function-utils.ts`). When the signature was INFERRED and the body, typed
  * with the given arguments, is `error` (`partialBodyIsError`), each call of
@@ -1028,43 +1017,11 @@ export function partialApplicationType(
   // operator) is not curried: its partial application is the `missing`
   // error (`makeLambda` in `function-utils.ts`).
   if (heldLiteral(binding)) return 'error';
-  // The curried signature whose calls give the error of the body. It is
-  // computed once, and the unmapped and the possibly mapped branches below
-  // both use it.
-  let signature: Type | undefined;
-  const unmapped = (): Type =>
-    (signature ??=
-      typeof curried === 'object' &&
-      curried.kind === 'signature' &&
-      partialBodyIsError(engine, binding, operands, derive)
-        ? { ...curried, result: 'error' }
-        : wideRemainingResult(binding, curried));
-  const sig = inferredPointSignature(binding);
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return unmapped();
-  const slots = [...(sig.args ?? []), ...(sig.optArgs ?? [])].map(
-    (x) => x.type
-  );
-  let maps = false;
-  let maybe = false;
-  for (let i = 0; i < types.length; i++) {
-    const t = presentPart(types[i]);
-    const m = inferredArgumentMaps(slots[i], t);
-    if (m === undefined && isPointParameterType(slots[i] ?? 'any'))
-      maybe = true;
-    if (m !== true) continue;
-    maps = true;
-    if (!isPointParameterType(slots[i])) {
-      const e = collectionElementType(t);
-      if (e === undefined || !cannotHoldAList(e))
-        return { kind: 'list', elements: 'any' };
-    }
-  }
-  // Each cell of a mapped call is the partial application of one element,
-  // whose type is not the type of the whole argument, so the cell keeps
-  // `curried`. This applies to the list part of a call that may map too.
-  if (maps) return { kind: 'list', elements: curried };
-  if (maybe) return widen(unmapped(), { kind: 'list', elements: curried });
-  return unmapped();
+  return typeof curried === 'object' &&
+    curried.kind === 'signature' &&
+    partialBodyIsError(engine, binding, operands, derive)
+    ? { ...curried, result: 'error' }
+    : wideRemainingResult(binding, curried);
 }
 
 /**
@@ -1162,29 +1119,6 @@ function partialBodyIsError(
 }
 
 /**
- * Whether an argument of type `t` at the parameter `slot` of an INFERRED
- * signature with a point parameter makes the call map: `true` when its
- * type says so, `false` when its type says it does not, `undefined` when
- * the type does not say. The call maps over a list of points at a point
- * parameter, and over a list at a scalar parameter (the point-list map of
- * the evaluation, `pointListParamSlots` in `boxed-function.ts`).
- */
-export function inferredArgumentMaps(
-  slot: Type | undefined,
-  t: Type
-): boolean | undefined {
-  if (slot === undefined) return false;
-  if (isPointParameterType(slot)) {
-    if (isPointOrPointListArgumentType(t, slot)) return undefined;
-    return isPointListArgumentType(t, slot);
-  }
-  if (!isScalarType(slot)) return false;
-  if (isSubtype(t, 'string') || isTupleShapedType(t)) return false;
-  if (isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)) return true;
-  return factsOf(t).collection === false ? false : undefined;
-}
-
-/**
  * True when an argument of type `t` at the point parameter `point` of an
  * INFERRED signature is bound whole to the parameter, and the signature
  * does not describe the call. The engine inferred the parameter type from
@@ -1200,20 +1134,18 @@ export function inferredArgumentMaps(
  * - a list whose elements are numbers, or of unknown type (`[1, 2]`,
  *   `[x, x]` with `x` of unknown type): the body reads it by index as a
  *   point;
- * - at a point parameter that is not a tuple of index reads, a list of
- *   points, or an argument that may be a point or a list of points: the
- *   call maps over the points (`inferredArgumentMaps`);
  * - an argument of type `unknown`, `any`, `error` or `never`: nothing in
  *   the type shows that the signature does not describe it.
  *
  * Every other argument is bound whole: a list whose elements may be lists
- * (`[[1, 2], [3, 4]]`, `list<any>`, a `tensor<U>`), a set, an `Interval`,
- * a string, a number (`NaN` included), a boolean, an absent value.
+ * (`[[1, 2], [3, 4]]`, `list<any>`, a `tensor<U>`), a list of points, a
+ * set, an `Interval`, a string, a number (`NaN` included), a boolean, an
+ * absent value. A parameter of an inferred signature never maps (P1 of the
+ * parameter-binding model).
  */
 export function bindsWholeAtInferredPoint(t: Type, point: Type): boolean {
   if (t === 'unknown' || t === 'any' || t === 'error' || t === 'never')
     return false;
-  if (inferredArgumentMaps(point, t) !== false) return false;
   if (isSubtype(t, point)) return false;
   const element = indexedElementType(t);
   if (element === undefined) return true;
@@ -1244,7 +1176,6 @@ function readsOtherPointWhole(
   if (t === 'unknown' || t === 'any' || t === 'error' || t === 'never')
     return false;
   if (isSubtype(t, point)) return false;
-  if (inferredArgumentMaps(point, t) === true) return false;
   const param = literal.ops[i + 1];
   if (param === undefined) return false;
   const name = functionLiteralParameterName(param);
@@ -1273,8 +1204,7 @@ function readsOtherPointWhole(
  * True when the argument of type `t` at parameter `i`, whose type `point`
  * was inferred as a point, is bound whole by the call of the function that
  * `binding` holds, and the signature result does not describe the call:
- * the argument is not a point and the call does not map over it
- * (`bindsWholeAtInferredPoint`), or it is of another point type and the
+ * the argument is not a point (`bindsWholeAtInferredPoint`), or it is of another point type and the
  * body reads the parameter whole (`readsOtherPointWhole`). Both routes
  * that type a call (the boxed call and the descriptor route) ask this
  * question, so that they agree.
@@ -1328,26 +1258,12 @@ function indexedElementType(t: Type): Type | undefined {
  *   `f(3, False)` is `42`.
  * - A list whose elements may be numbers (`list<any>`, `list<number |
  *   list<number>>`) may be read as a point, so the signature result is
- *   joined to the type. At a point parameter that is not a tuple of index
- *   reads, a list whose elements may be points may be mapped over by the
- *   evaluation, which reads the type of the VALUE, so `list<R>` is joined
- *   to the type, with `R` the signature result.
- * - When another argument makes the call map (`inferredArgumentMaps`), the
- *   type is the list of the results of one call: the type derived from
- *   the body with each mapped argument typed as one of its elements (a
- *   point at a point parameter, an element of the list at a scalar
- *   parameter), and each other argument typed as itself. With
- *   `h(a, t) := a[1] + a[2] + t`, `h([[1, 2], [3, 4]], [10, 20])` is
- *   `[[14, 16], [24, 26]]`, a `list<vector<integer^2>>`. When the body gives no
- *   type, each element is `any` if an argument is bound whole, else the
- *   signature result. An element at a scalar parameter that may be a list
- *   is mapped to its cells, at a depth that the type does not say, and a
- *   point argument whose elements may be points may be mapped too: the
- *   type is then `any`.
- * - When an argument may make the call map, and the type does not say if
- *   it does (an argument of type `unknown` at a scalar parameter, a point
- *   or a list of points at a point parameter), and another argument is
- *   bound whole or maps, the type is `any`.
+ *   joined to the type.
+ *
+ * A parameter of an inferred signature binds its argument whole (P1 of the
+ * parameter-binding model): the call never maps. With
+ * `h(a, t) := a[1] + a[2] + t`, `h([[1, 2], [3, 4]], [10, 20])` binds the
+ * matrix whole, and is `[1, 2] + [3, 4] + [10, 20]`, that is `[14, 26]`.
  *
  * A PARTIAL application (fewer arguments than parameters) gives
  * `undefined`: each route types it first as the function of the remaining
@@ -1372,49 +1288,23 @@ function inferredPointCallType(
   if (args.length < (sig.args?.length ?? 0) || args.length > slots.length)
     return undefined;
   const types = args.map((a) => presentPart(a.type));
-  const mapping = args.map((_, i) => inferredArgumentMaps(slots[i], types[i]));
   const whole = args.map(
     (_, i) =>
       isPointParameterType(slots[i]) &&
       bindsWholeAtInferredPointParameter(binding, i, types[i], slots[i])
   );
-  const maps = mapping.some((x) => x === true);
   const bindsWhole = whole.some((x) => x);
-  if (!maps && !bindsWhole) return undefined;
-  if (mapping.some((x) => x === undefined)) return 'any';
+  if (!bindsWhole) return undefined;
   // The values that the call may give besides the one derived from the
-  // body, for each argument bound whole whose elements may be numbers or
-  // points (see above).
+  // body, for each argument bound whole whose elements may be numbers (see
+  // above).
   let numbers = false;
-  let points = 0;
   whole.forEach((w, i) => {
     const element = w ? indexedElementType(types[i]) : undefined;
     if (element === undefined) return;
     const e = stripMissingFromType(element);
     if (!provablyDisjoint(e, 'number')) numbers = true;
-    if (!provablyDisjoint(e, slots[i]) && !isIndexReadTuple(slots[i]))
-      points += 1;
   });
-  // With two such arguments, or one beside a mapped argument, the call may
-  // map over one of them and bind the other whole, and no type above
-  // describes that value.
-  if (points > 1 || (points > 0 && maps)) return 'any';
-  const elementArgs: OperandDescriptor[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (mapping[i] !== true) {
-      elementArgs.push(args[i]);
-      continue;
-    }
-    const slot = slots[i];
-    if (isPointParameterType(slot)) {
-      elementArgs.push(describeType(slot));
-      continue;
-    }
-    const e = collectionElementType(types[i]);
-    if (e === undefined || !cannotHoldAList(e))
-      return { kind: 'list', elements: 'any' };
-    elementArgs.push(describeType(e));
-  }
   const literal = userFunctionLiteral(binding);
   const body =
     literal === undefined
@@ -1422,7 +1312,7 @@ function inferredPointCallType(
       : literalBodyResultType(
           engine,
           literal,
-          elementArgs,
+          args,
           'any',
           derive,
           declaredParameterTypes(binding)
@@ -1430,15 +1320,9 @@ function inferredPointCallType(
   // A body typed `unknown` gives no type: `unknown` marks a type not
   // inferred yet (`d(3)` reads `3[1]`, which the derivation types
   // `unknown`).
-  let result =
-    body === undefined || body === 'unknown'
-      ? bindsWhole
-        ? 'any'
-        : declared
-      : body;
+  let result: Type = body === undefined || body === 'unknown' ? 'any' : body;
   if (numbers) result = widen(result, declared);
-  if (points > 0) result = widen(result, { kind: 'list', elements: declared });
-  return maps ? { kind: 'list', elements: result } : result;
+  return result;
 }
 
 /**

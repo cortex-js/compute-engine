@@ -55,7 +55,6 @@ import {
 import {
   appliedLiteralResultType,
   curriedSignature,
-  inferredArgumentMaps,
 } from '../boxed-expression/call-result-type.js';
 import {
   deriveApplicationOf,
@@ -243,6 +242,7 @@ import type {
   FunctionSignature,
 } from '../../common/type/types.js';
 import {
+  cannotHoldAList,
   couldMatch,
   isSubtype,
   provablyDisjoint,
@@ -371,7 +371,7 @@ import {
   isEnumerableSource,
   isPointListReading,
   isTupleShapedType,
-  broadcastLengthMismatch,
+  zipLengthMismatch,
   isBroadcastableCollection,
   isTupleBroadcastParticipant,
   lazyBroadcastMapIfNeeded,
@@ -385,6 +385,8 @@ import {
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import {
   annotateBroadcastErrors,
+  broadcastableParamSlots,
+  declaredBroadcastElement,
   declaredScalarTupleType,
   operatorWholeCall,
   isUnresolvedMappableOperand,
@@ -1347,8 +1349,8 @@ export function mappedArgumentCount(sig: Type): number {
  * call of a named user function with the same body does? True when `fn` is
  * a function literal with a parameter declared `broadcastable<T>` (P3 of
  * `docs/plans/2026-11-28-parameter-binding-model.md`,
- * `literalMappedParameters`) that receives an indexed collection that is
- * not a `T` (`literalArgumentMaps`), a tuple when `T` cannot hold one
+ * `literalMappedParameters`) that receives an indexed collection
+ * (`literalArgumentMaps`), a tuple when `T` cannot hold one
  * (`literalTupleMaps`), or a collection with no value yet. Every other
  * parameter binds its argument whole (P1 and P2). A known-infinite source
  * (`Range(1, +∞)`, `Cycle`), a large one, or one of unknown length maps
@@ -1412,15 +1414,18 @@ function literalBroadcastElements(t: Type): Type | undefined {
 }
 
 /** Whether the argument `x` at position `i` of a literal of signature
- * `sig` is mapped: a collection (not a tuple, not a string) at a parameter
- * declared `broadcastable<T>` that is not itself a `T`. */
+ * `sig` is mapped: an indexed collection (a list, a tensor, a lazy
+ * collection; not a tuple, not a string) at a parameter declared
+ * `broadcastable<T>`, also when the whole collection is a `T` ("broadcast
+ * wins", section 2b of the parameter-binding model), as on the named
+ * route. */
 function literalArgumentMaps(sig: Type, x: Expression, i: number): boolean {
   if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
   const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
   const p = params[i]?.type;
   const t = p === undefined ? undefined : literalBroadcastElements(p);
   if (t === undefined) return false;
-  return isBroadcastableCollection(x) && !x.type.matches(t);
+  return isBroadcastableCollection(x);
 }
 
 /** Whether the argument `x` at position `i` of a literal of signature
@@ -1733,7 +1738,9 @@ function applyLiteralMapped(
   const mapped = (x: Expression, i: number) =>
     literalArgumentMaps(sig, x, i) ||
     (!listMaps && literalTupleMaps(sig, x, i));
-  const mismatch = broadcastLengthMismatch(ce, args.filter(mapped));
+  // Two mapped tuples of different lengths are `incompatible-dimensions`,
+  // as on the named route (`zipLengthMismatch`, `setupDeclaredBroadcast`).
+  const mismatch = zipLengthMismatch(ce, args.filter(mapped));
   if (mismatch) return mismatch;
   // A collection argument with no value yet (a symbol declared `list<…>`)
   // holds the application, as the named route does: mapping now would lift
@@ -1748,20 +1755,51 @@ function applyLiteralMapped(
     )
   )
     return ce._fn('Apply', [fn, ...args, ...rest]);
-  const lazy = lazyBroadcastMapIfNeeded(
-    ce,
-    'Apply',
-    [fn, ...args, ...rest],
-    (x, i) => i > 0 && i <= fixed && mapped(x, i - 1),
-    numericApproximation === true
-  );
+  // A call that maps a position whose `T` can hold a list maps one rank, as
+  // on the named route (`slotMapsOneRank`, `lazyElementFunction` and
+  // `declaredBroadcastElement` in `boxed-function.ts`): each element must be
+  // a `T` and binds whole (`ApplyWhole`), also when it is a list. Otherwise
+  // each cell is an `Apply`, which maps again an element that is a list.
+  const plan = broadcastableParamSlots(sig);
+  const mask = args.map(mapped);
+  const oneRank =
+    plan !== undefined &&
+    mask.some((m, i) => {
+      const t = plan.at(i).elements;
+      return m && t !== undefined && !cannotHoldAList(t);
+    });
+  const lazy = oneRank
+    ? lazyBroadcastMapIfNeeded(
+        ce,
+        'Apply',
+        [...args, ...rest],
+        (_x, i) => i < fixed && mask[i],
+        numericApproximation === true,
+        {
+          strictLengths: false,
+          callee: fn,
+          paramTypes: (i) => (mask[i] ? plan.at(i).elements : undefined),
+        }
+      )
+    : lazyBroadcastMapIfNeeded(
+        ce,
+        'Apply',
+        [fn, ...args, ...rest],
+        (x, i) => i > 0 && i <= fixed && mapped(x, i - 1),
+        numericApproximation === true
+      );
   if (lazy) return lazy;
   const rows = zipBroadcast(args, mapped);
   return {
     collection: listMaps ? 'List' : 'Tuple',
     nextCall: () => {
       const { done, value } = rows.next();
-      return done ? undefined : ce._fn('Apply', [fn, ...value, ...rest]);
+      if (done) return undefined;
+      if (!oneRank) return ce._fn('Apply', [fn, ...value, ...rest]);
+      const cell = declaredBroadcastElement(ce, fn, plan, value, mask);
+      return rest.length > 0 && isFunction(cell, 'ApplyWhole')
+        ? ce._fn('ApplyWhole', [...cell.ops, ...rest])
+        : cell;
     },
   };
 }
@@ -5541,10 +5579,14 @@ const CANONICAL_FORM_NAMES: ReadonlySet<string> = new Set([
   'Order',
 ]);
 
+/** The type of the application of the callee `fn` to `args`. With
+ * `whole`, each argument binds whole: the cell of a one-rank map
+ * (`broadcastLiteralApplicationType`). */
 function anonymousApplicationType(
   fn: OperandDescriptor,
   args: readonly OperandDescriptor[],
-  context: TypeHandlerContext
+  context: TypeHandlerContext,
+  whole = false
 ): Type {
   const { engine } = context;
   const t = fn.type;
@@ -5561,15 +5603,7 @@ function anonymousApplicationType(
     if (args.some((arg) => arg.type === 'error')) return 'error';
     // Partial application can map to residual functions. Keep no single
     // callable claim when the existing mapping rules do not settle that.
-    const slots =
-      typeof t === 'object' && t.kind === 'signature' ? t.args : undefined;
-    if (
-      applyLiteralMapType(fn, args, context) !== undefined ||
-      args.some(
-        (arg, i) =>
-          inferredArgumentMaps(slots?.[i]?.type, arg.type) === undefined
-      )
-    )
+    if (applyLiteralMapType(fn, args, context) !== undefined)
       return 'unknown';
     return curried;
   }
@@ -5588,7 +5622,9 @@ function anonymousApplicationType(
     return 'error';
   // A function literal with a parameter declared `broadcastable<T>` maps
   // over a collection argument there (`applyLiteralMapped`).
-  const declaredMap = broadcastLiteralApplicationType(fn, args, context, 0);
+  const declaredMap = whole
+    ? undefined
+    : broadcastLiteralApplicationType(fn, args, context, 0);
   if (declaredMap !== undefined) return declaredMap;
   // A callee that evaluates to a function before the call (a `Derivative`
   // application, a call of a curried user function) is typed by
@@ -5613,7 +5649,7 @@ function anonymousApplicationType(
 
 /**
  * The type of `Apply(fn, …args)` when `fn` has a parameter declared
- * `broadcastable<T>` that receives a collection that is not a `T`: the
+ * `broadcastable<T>` that receives a list, a tensor or a lazy collection: the
  * application maps over that argument (`applyLiteralMapped`), and each cell
  * is the application to one row, typed here with the element type of each
  * mapped argument. An element that is itself a list maps again. The value
@@ -5660,6 +5696,7 @@ function broadcastLiteralApplicationType(
   );
   if (tupleType !== undefined) return tupleType;
   let mapped = false;
+  let oneRank = false;
   const cells: OperandDescriptor[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -5675,28 +5712,38 @@ function broadcastLiteralApplicationType(
     }
     const t = resolveTypeAlias(a.type);
     if (t === 'error') return 'error';
-    if (isSubtype(t, p.elements)) {
-      cells.push(a);
-      continue;
-    }
+    // A list, a tensor or a lazy collection maps also when it is a `T`
+    // ("broadcast wins", `literalArgumentMaps`); a tuple or a string that
+    // is a `T` binds whole.
     if (
       isTupleShapedType(t) ||
       isSubtype(t, 'string') ||
       !isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)
     ) {
-      if (typeCouldBeCollection(t)) return 'any';
+      if (
+        typeCouldBeCollection(t) &&
+        !(
+          isSubtype(t, p.elements) &&
+          (isTupleShapedType(t) || isSubtype(t, 'string'))
+        )
+      )
+        return 'any';
       cells.push(a);
       continue;
     }
     const element = collectionElementType(t);
     if (element === undefined) return 'any';
     mapped = true;
+    if (!cannotHoldAList(p.elements)) oneRank = true;
     cells.push(describeType(element));
   }
   if (!mapped) return undefined;
-  const cell =
-    broadcastLiteralApplicationType(fn, cells, context, depth + 1) ??
-    anonymousApplicationType(fn, cells, context);
+  // A call that maps a position whose `T` can hold a list maps one rank:
+  // each cell binds its elements whole (`applyLiteralMapped`).
+  const cell = oneRank
+    ? anonymousApplicationType(fn, cells, context, true)
+    : (broadcastLiteralApplicationType(fn, cells, context, depth + 1) ??
+      anonymousApplicationType(fn, cells, context));
   if (cell === 'error') return 'error';
   return { kind: 'list', elements: cell };
 }

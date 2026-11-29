@@ -110,9 +110,12 @@ only. R4 (2026-10-30) is unchanged.
 From phase 2 the same rule holds at a built-in and at a user function. At a
 parameter declared `broadcastable<T>`:
 
-- An argument that is a `T` binds whole.
-- Otherwise an indexed collection (a list, a tensor, a lazy collection) or
-  a tuple is mapped. An equation is not mapped: the flag's doc comment says
+- An indexed collection (a list, a tensor, a lazy collection) is always
+  mapped, also when `T` admits it whole (`T = value`): rule 1 of the
+  2026-08-08 plan, "broadcast wins", is kept.
+- Any other argument that is a `T` binds whole (a number, a string at
+  `broadcastable<string>`, a point at `broadcastable<tuple<…>>`).
+- A tuple that is not a `T` is mapped. An equation is not mapped: the flag's doc comment says
   it is (`types-definitions.ts:2895`), but on the current source
   `Sin(x = 1)`, `Multiply(x = 1, 2)` and `Add(x = 1, 2)` are
   `incompatible-type`, and this plan keeps that. When `T` cannot hold a list, the map

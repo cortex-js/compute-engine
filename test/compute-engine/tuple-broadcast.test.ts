@@ -702,6 +702,32 @@ describe('tuple broadcast — the declared type stays in step with the value', (
     );
     expect(v.type.matches(e.type)).toBe(true);
   });
+
+  test('a list of points of another arity that may be empty is not an error', () => {
+    // The length of `L` is not known: an empty `L` gives `[]`.
+    const engine = new ComputeEngine();
+    engine.declare('L', 'list<tuple<real, real, real>>');
+    const e = engine.box(['Power', ['Tuple', 1, 2], 'L']);
+    expect(e.type.toString()).not.toBe('error');
+    engine.assign('L', engine.box(['List']));
+    const v = e.evaluate();
+    expect(v.toString()).toBe('[]');
+    expect(v.type.matches(e.type)).toBe(true);
+  });
+
+  test('a rank-2 list of points with an absent cell is not a list of errors', () => {
+    const e = ce.box([
+      'Power',
+      ['Tuple', 1, 2],
+      ['List', ['List', ['Tuple', 3, 4, 5], 'Missing']],
+    ]);
+    expect(e.type.toString()).not.toBe('list<error>');
+    const v = e.evaluate();
+    expect(v.toString()).toBe(
+      '[[Error("incompatible-dimensions", "2 vs 3"),"Missing"]]'
+    );
+    expect(v.type.matches(e.type)).toBe(true);
+  });
 });
 
 describe('tuple broadcast — evaluate/compiled parity', () => {

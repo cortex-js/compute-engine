@@ -201,7 +201,6 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
             noInference: true,
             diagnostic: true,
             operatorName: node.operator,
-            mapsPointLists: true,
             userFunction: true,
           }
         );

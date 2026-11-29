@@ -4065,11 +4065,6 @@ export interface ValidateArgumentsInternals {
    * broadcast reports a mismatch per cell, with the broadcast context, at
    * evaluation. */
   checkNumericCollections?: boolean;
-  /** The callee is a USER function. A declared parameter type other than
-   * `broadcastable<T>` is strict (P2 of the parameter-binding model): a
-   * list of points at a parameter declared as a point, and a tuple at a
-   * scalar parameter, are checked as any other argument. */
-  mapsPointLists?: boolean;
   /** The callee is a USER function (a function literal, a multi-clause
    * definition, a function held as a value). A `NaN` argument is accepted
    * at a parameter whose whole type is a subtype of `number` (`integer`,

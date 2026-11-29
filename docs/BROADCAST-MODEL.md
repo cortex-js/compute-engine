@@ -43,12 +43,16 @@ wrote**, not by the operand shapes:
      and so is a list of points at a parameter declared
      `tuple<number, number>`. The error is static when the type of the
      argument decides it, and raised at evaluation otherwise.
-   - **A parameter declared `broadcastable<T>` maps.** An argument that is
-     a `T` is bound whole. A list, a tensor or a lazy collection is mapped,
-     to its cells at every rank when `T` cannot hold a list
+   - **A parameter declared `broadcastable<T>` maps.** A list, a tensor or
+     a lazy collection is always mapped, also when `T` admits it whole: to
+     its cells at every rank when `T` cannot hold a list
      (`((A: broadcastable<number>) ↦ A^2)([[1, 2], [3, 4]])` is
-     `[[1, 4], [9, 16]]`) and one rank when it can. A tuple is mapped over
-     its components when `T` cannot hold a tuple, and the result is a tuple
+     `[[1, 4], [9, 16]]`), and one rank when it can (with
+     `g := (x: broadcastable<value>) ↦ Length(x)`,
+     `g([[1, 2], [3, 4, 5]])` is `[2, 3]`). Each element must then be a
+     `T`. Any other argument must be a `T` and is bound whole. A tuple is
+     mapped over its components when `T` cannot hold a tuple, and the
+     result is a tuple
      (`g((1, 2))` is `(2, 4)` for `g := (u: broadcastable<real>) ↦ 2u`). A
      list of points at `broadcastable<tuple<number, number>>` maps one point
      per call: with `h2 := (v: broadcastable<tuple<number, number>>) ↦
