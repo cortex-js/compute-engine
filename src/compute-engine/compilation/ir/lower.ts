@@ -3363,10 +3363,18 @@ function lowerOnce(
           const n = type(owned.binding.v).shape[0];
           return typeof n === 'number' ? b.constant(n, 'integer') : n.v;
         }
-        // Of the arguments of a rest parameter: their number (CE-1652,
-        // step 5).
-        if (e.nops === 1 && owned !== undefined) {
-          const t = type(owned.binding.v);
+        // Of the arguments of a rest parameter, or of `ListFrom` of them
+        // (CE-1971): their number (CE-1652, step 5).
+        const rest =
+          e.nops === 1 &&
+          isFunction(e.ops[0], 'ListFrom') &&
+          e.ops[0].nops === 1 &&
+          isSymbol(e.ops[0].ops[0]) &&
+          isLibrary(e.ops[0])
+            ? lookup(e.ops[0].ops[0].symbol)
+            : owned;
+        if (e.nops === 1 && rest !== undefined) {
+          const t = type(rest.binding.v);
           if (isRecord(t) && (t.head === 'Tuple' || t.head === 'List'))
             return b.constant(t.fields!.length, 'integer');
         }
@@ -8285,11 +8293,24 @@ function lowerOnce(
     return home;
   };
 
+  /** The decline of the write of `v` to the colour variable `s` of the
+   *  engine where `v` can be the colour that the code read in sRGB
+   *  (`mixed`, `color.in`): the interpreter keeps the head of the value it
+   *  read, which the code no longer knows (CE-1987). */
+  const mixedWrite = (e: Expression, s: Assigned, v: V): void => {
+    if (s.lane === 'color' && type(v).mixed === true)
+      decline(
+        e,
+        `an assignment of ${s.name}, of type color, of a colour that can be its value at the start of the call or a colour input (the code reads them in sRGB, and the interpreter keeps their space): assign it a colour of the body on every path`
+      );
+  };
+
   const stageWrite = (name: Expression, binding: Binding): void => {
     if (!stagedAssignments || !isSymbol(name)) return;
     if (frames[0].names.get(name.symbol) !== binding) return;
     const index = assigns.findIndex((x) => !x.read && x.name === name.symbol);
     if (index < 0) return;
+    mixedWrite(name, assigns[index], binding.v);
     b.op(
       `state.stage${stateSuffix(assigns[index].lane)}`,
       [b.constant(index, 'integer'), binding.v],
@@ -9821,7 +9842,13 @@ function lowerOnce(
   };
 
   const stateSuffix = (lane: Lane): string =>
-    lane === 'array' ? '.arr' : lane === 'boolean' ? '.bool' : '';
+    lane === 'array'
+      ? '.arr'
+      : lane === 'boolean'
+        ? '.bool'
+        : lane === 'color'
+          ? '.color'
+          : '';
 
   const refreshState = (e: Fn, what: string): (() => void) => {
     const list = assigns.find((s) => s.list || s.rows);
@@ -9840,11 +9867,18 @@ function lowerOnce(
     return () => {
       state.forEach((x, j) => {
         const lane = assigns[j].lane;
-        x.v = b.op(
+        const v = b.op(
           `state.get${lane === 'integer' ? '.int' : stateSuffix(lane)}`,
           [b.constant(j, 'integer')],
-          lane === 'array' ? type(x.v) : scalarType(lane)
+          lane === 'array'
+            ? type(x.v)
+            : lane === 'color'
+              ? { lane: 'color', shape: [] }
+              : scalarType(lane)
         );
+        // A colour: the host's colour object, read in sRGB, as at the
+        // start of the call.
+        x.v = lane === 'color' ? b.op('color.in', [v], COLOR_INPUT) : v;
       });
     };
   };
@@ -10197,6 +10231,19 @@ function lowerOnce(
           out.push(s);
           continue;
         }
+        // A colour (CE-1987): the object of the code, read in sRGB as a
+        // colour input is (`color.in`), and written back as the head of its
+        // space (`writeAssigned()` of `print-js.ts`).
+        if (def.type.type === 'color') {
+          const s: Assigned = {
+            name: t.symbol,
+            definition: def,
+            lane: 'color',
+          };
+          scalar(s);
+          out.push(s);
+          continue;
+        }
         const ir = inputType(def.type.type);
         const list = ir?.shape.length === 1 && ir.shape[0] === 'run-time';
         const lane = ir?.shape.length === 0 || list ? ir!.lane : undefined;
@@ -10459,11 +10506,20 @@ function lowerOnce(
         }
         b.positional += 1;
         // An array: the engine's array, a local that the body can bind to
-        // another array of the same cells.
-        const v = b.param(
-          s.name,
-          s.array !== undefined ? arrayType(s.array) : scalarType(s.lane)
-        );
+        // another array of the same cells. A colour: the host's colour
+        // object that `readAssigned()` makes of the value, read in sRGB, as
+        // a colour input (`color.in`).
+        const v =
+          s.lane === 'color'
+            ? b.entryOp(
+                'color.in',
+                [b.param(s.name, { lane: 'color', shape: [] })],
+                COLOR_INPUT
+              )
+            : b.param(
+                s.name,
+                s.array !== undefined ? arrayType(s.array) : scalarType(s.lane)
+              );
         frames[0].names.set(s.name, { v, lane: s.lane, role: 'local' });
       }
       assigns = states;
@@ -10476,7 +10532,13 @@ function lowerOnce(
       );
       return [
         want && v !== undefined ? result(v) : b.constant(NaN, 'real'),
-        ...states.map((s) => frames[0].names.get(s.name)!.v),
+        ...states.map((s) => {
+          const x = frames[0].names.get(s.name)!.v;
+          // With staged writes, `run()` writes the staged values only
+          // (`stageWrite()`), not these.
+          if (!stagedAssignments) mixedWrite(root, s, x);
+          return x;
+        }),
       ];
     });
   }

@@ -4178,8 +4178,14 @@ tuple, the discharges of `absent()`.
   `color` is of that engine type (`fig.fillPaint is nothing`), and a field that
   holds a list or a record is of its value's type (`valueTypeOf()`). So are
   `first(xs)` and `last(xs)` of a list of records, and a parameter that holds a
-  dictionary literal (`dictionary`). `N` of a dictionary literal of scalars is
-  the dictionary, and `N` of `Nothing` is `Nothing`. A `Tuple` pattern of a
+  dictionary literal (`dictionary`). `N` of a dictionary literal is the
+  dictionary when each value is its own `N` (`isOwnN()` of `numeric()`): a
+  string, a boolean, `Nothing` or a number, a list, a tuple or a list of tuples
+  of numbers, or a record of no names (a `Tuple` or a `List` literal of mixed
+  lanes) or a dictionary literal of such values (CE-1970:
+  `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`); a complex number, a
+  colour or a record of a nominal type declines. `N` of `Nothing` is
+  `Nothing`. A `Tuple` pattern of a
   `Match` does not take a value of a named tuple type (the interpreter's), and
   declines on a record with no names. Every other reader declines: arithmetic,
   `Equal`, `Length` (but of the arguments of a rest parameter, below), `Map`. A
@@ -4250,7 +4256,11 @@ tuple, the discharges of `absent()`.
   the field of a dictionary literal that holds it) is held too: its IR type
   carries that type (`IRType.proven`), the lane key holds it, and
   `x is list<real>` and a field declared `list<real> | nothing` read it
-  (CE-1923). Such a parameter's arguments are lowered before the function is
+  (CE-1923). So is a point (a `Tuple` literal of numbers, tuple mark 0) whose
+  static type proves a tuple of numbers of its length (`(t, 1)`,
+  `tuple<real, integer>`): `b is tuple<real, real>` reads it (CE-1968), and a
+  point whose static type does not prove it (`(t, sqrt(t - 5))`) keeps the
+  point parameter of `define()`, where the test declines. Such a parameter's arguments are lowered before the function is
   chosen at each call. A parameter of a nominal tuple type or of a declared
   record type (`isDeclaredRecordType()`, `f: Fig`) takes a record of that
   nominal type only, or of a nominal type that the static type of the argument
@@ -4506,7 +4516,8 @@ tuple, the discharges of `absent()`.
   interpreter binds `args` to the `Tuple` of the arguments. The function is
   lowered once per type of that record, so two calls with arguments of the same
   types call one function. `ListFrom(args)` is the record of the same fields of
-  the head `List`; `Length(args)` is the number of arguments and `args[k]` of a
+  the head `List`; `Length(args)` and `Length(ListFrom(args))` (CE-1971) are
+  the number of arguments and `args[k]` of a
   constant `k` the argument (the record rules); any other reader declines as for
   a record (`listFrom(args) + 1`). A rest parameter beside other parameters
   declines, and so does a call on another target. A user function whose declared
@@ -4618,6 +4629,11 @@ How an array reaches the code (`lower-arrays.ts`, `adapter.ts`):
   `Program.assigns` with `Assigned.read`, reported in `arrays`, which the code
   reads again after each call of the host (`state.get.arr`, no `state.stage`)
   and `run()` does not write back;
+- the fetch of a stale array (`markStale()`): `arraySync()` and `hostCaller()`
+  of `print-js.ts` run it when `run()` starts, after each call of the host and
+  after each construction, only in a program that reads, stores or exchanges
+  a cell (`ArrayUse.cellAccess`, set by `lower-arrays.ts`). A program that
+  only passes its arrays to the host or returns them runs no fetch (CE-1986);
 - an array inside a value that a name holds (a named tuple):
   `_SYS.arrays.refs[k]`, bound in `runtimeOf()` as `_SYS.hosts` is, with the
   name in `captures`;
@@ -4854,7 +4870,16 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   the interpreter's rule of listing, without the names that the program binds).
   A write in a loop frame (a `Sum`, a callback of `Map`), a call that maps over
   a list (`mapOver()`), a recursive writer and a list name written by a function
-  decline. A name that holds an array of machine cells is such a name too
+  decline. A name of type `color` is such a name too (CE-1987): its positional
+  parameter is the host's colour object that `readAssigned()` makes of the
+  value (the space of its head), read in sRGB by `color.in` (`COLOR_INPUT`,
+  `mixed`), and `writeAssigned()` writes back the head of the space of the
+  new value (`boxValue()`); around a call of the host, `state.stage.color`
+  and `state.get.color` followed by `color.in`. A write of a `mixed` colour
+  (one that can be the value read, `mixedWrite()`) declines: the interpreter
+  keeps the head of that value. With staged writes the values that the entry
+  returns are not written back, so only a staged write is checked. A name
+  that holds an array of machine cells is such a name too
   (`Assigned.array`): a positional parameter of its array type, a local that an
   `Assign` binds to another array of the same cells, whose reference the entry
   returns and `run()` writes back. A call of a function of the host or an array

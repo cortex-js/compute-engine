@@ -53,8 +53,9 @@ function engineTypeOf(
   // A dictionary literal (CE-1771): a dictionary.
   if (isRecord(t) && t.head === 'Dictionary' && t.nominal === undefined)
     return 'dictionary';
-  // A flat list of numbers of a static type that proves more than its lane
-  // (`IRType.proven`, `held()` of `lower-functions.ts`; CE-1923).
+  // A flat list or a point of numbers of a static type that proves more
+  // than its lane (`IRType.proven`, `held()` of `lower-functions.ts`;
+  // CE-1923, CE-1968).
   if (t.proven !== undefined) return t.proven;
   if (t.lane === 'record' || t.shape.length > 0) return valueTypeOf(e, t, mark);
   return ['string', 'color', 'boolean', 'integer', 'real', 'nothing'].includes(
@@ -220,19 +221,33 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
     const reals = vt.lane === 'real' || vt.lane === 'integer';
-    // A dictionary literal (CE-1771) whose values are scalars whose `N` is
+    // A dictionary literal (CE-1771) whose values are values whose `N` is
     // the value itself: the interpreter's `N` of the dictionary is the
-    // dictionary (`canvas(figures, {grid -> true})`).
+    // dictionary (`canvas(figures, {grid -> true})`). Such a value is a
+    // scalar string, boolean, `Nothing` or number, a list, a tuple or a
+    // list of tuples of numbers, or a `Tuple` or a `List` literal of mixed
+    // lanes or a dictionary literal of such values (CE-1970: `{bounds ->
+    // ((0, 0), (t, 1)), grid -> true}`), whose numbers are doubles already.
+    const isOwnN = (f: FieldType, mark: number | undefined): boolean => {
+      if (f.shape.length === 0 && mark === undefined && f.lane !== 'record')
+        return ['string', 'boolean', 'nothing', 'integer', 'real'].includes(
+          f.lane
+        );
+      if (f.opaque !== undefined) return false;
+      if (f.shape.length > 0)
+        return f.lane === 'integer' || f.lane === 'real';
+      return (
+        isRecord(f) &&
+        f.nominal === undefined &&
+        (f.head === undefined || f.head === 'Dictionary') &&
+        (f.fields ?? []).every((g, k) => isOwnN(g, f.marks?.[k]))
+      );
+    };
     if (
       isRecord(vt) &&
       vt.head === 'Dictionary' &&
       vt.nominal === undefined &&
-      (vt.fields ?? []).every(
-        (f, k) =>
-          f.shape.length === 0 &&
-          vt.marks?.[k] === undefined &&
-          ['string', 'boolean', 'nothing', 'integer', 'real'].includes(f.lane)
-      )
+      (vt.fields ?? []).every((f, k) => isOwnN(f, vt.marks?.[k]))
     )
       return v;
     const ok =

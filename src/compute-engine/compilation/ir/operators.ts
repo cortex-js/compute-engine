@@ -493,8 +493,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // value of the variable of the index `j` to the engine before the call
   // (`state.stage`, whose value NaN is not read), and its read after the call
   // (`state.get`), on its lane. Both keep their place and order.
-  row(undefined,      2,          [[[I, R], R, 'state.stage'], [[I, B], R, 'state.stage.bool'], [[I, 'array'], R, 'state.stage.arr']], { ...list, effect: 'effectful' }),
-  row(undefined,      1,          [[[I], R, 'state.get'], [[I], I, 'state.get.int'], [[I], B, 'state.get.bool'], [[I], 'array', 'state.get.arr']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[[I, R], R, 'state.stage'], [[I, B], R, 'state.stage.bool'], [[I, 'array'], R, 'state.stage.arr'], [[I, K], R, 'state.stage.color']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[[I], R, 'state.get'], [[I], I, 'state.get.int'], [[I], B, 'state.get.bool'], [[I], 'array', 'state.get.arr'], [[I], K, 'state.get.color']], { ...list, effect: 'effectful' }),
   // The discharges (`absent()` of `lower.ts`): the test of an absent
   // number (NaN) and, on JavaScript, of an absent boolean (`undefined`);
   // `AssertPresent` of the test and the value, which fails where the test

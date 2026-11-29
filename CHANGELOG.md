@@ -1,5 +1,30 @@
 ## [Unreleased]
 
+### Improvements
+
+- **A test of a tuple type on a parameter of type `any` compiles to JavaScript
+  when the argument proves it.** With
+  `function tested(b: any) -> real { if b is tuple<real, real> { b[1] } else { 0 } }`,
+  `(t: real) => tested((t, 1))` declined ("neither proves nor excludes
+  tuple<real, real>"); it now compiles and gives `2` at `t = 2`, as the
+  interpreter does. An argument whose type does not prove the test, such as
+  `(t, sqrt(t - 5))`, still declines.
+- **`N` of a dictionary of tuples and lists compiles to JavaScript.**
+  `N(options, 15)` of `{bounds -> ((0, 0), (t, 1)), grid -> true}` declined;
+  it now gives the dictionary, as the interpreter does. Before, only a
+  dictionary of numbers, strings and booleans compiled.
+- **`length(listFrom(parts))` of a rest parameter compiles to JavaScript.**
+  With `function variadic(...parts) -> real { length(listFrom(parts)) }`,
+  `(t: real) => variadic(t, 2, 3)` declined ("a scalar where a list is
+  required"); it now gives `3`.
+- **A compiled function can assign a variable of type `color`.** For
+  `let tint = rgb(0, 0, 0)`, the function `(t: real) => do { tint =
+  rgb255(t / 16, 10, 20); 0 }` compiles to JavaScript; it declined with "an
+  assignment of tint, of type color". After `run(40)`, `tint` is
+  `Rgb(0.0098…, 0.039…, 0.078…)`, the color that the interpreter writes, with
+  machine numbers. A write of a value that can be the color read at the start
+  of the call (`if (t > 1) { tint = rgb255(t, 10, 20) }`) still declines.
+
 ### Behavior Changes
 
 - **`ArrayFrom(a)` of a mutable array copies a cell that the host wrote
@@ -72,6 +97,14 @@
   no longer reported as `array-allocation-refused`.** When the function of
   the host marks `a` stale and the fetch fails, the error of the fetch is
   reported.
+
+### Performance
+
+- **Compiled code that reads no cell of an array no longer runs its pending
+  fetch.** A function `(t) => do { draw(board); 0 }` whose host function
+  `draw` marks the cells of `board` stale (`markStale()`) called the fetch
+  after each call of `draw`; it now calls none, and the fetch runs at the next
+  access of the cells. Code that reads or stores a cell fetches as before.
 
 ## 0.205.0 _2026-11-29_
 

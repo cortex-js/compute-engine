@@ -1152,25 +1152,40 @@ export function functionLowering(
     // that proves more than its lane (`IRType.proven`; CE-1923): one
     // function per such type, where `x is T` reads it. The static type of
     // the argument, of the field of a dictionary literal that it reads, or
-    // of the parameter that it is.
+    // of the parameter that it is. A point (a `Tuple` literal of numbers,
+    // tuple mark 0) too, of a static type that proves a tuple of its
+    // length (`(t, 1)`, `tuple<real, integer>`; CE-1968).
+    const point =
+      cx.tuples.get(v) === 0 && typeof t.shape[0] === 'number'
+        ? t.shape[0]
+        : undefined;
     if (
       javascript &&
       'any' in p &&
       p.any &&
       t.shape.length === 1 &&
       (t.lane === 'real' || t.lane === 'integer') &&
-      !cx.tuples.has(v)
+      (!cx.tuples.has(v) || point !== undefined)
     ) {
       const def = b.defs.get(v);
       const index =
         def?.op === 'field' ? b.constants.get(def.args[1]) : undefined;
       const record = def?.op === 'field' ? type(def.args[0]) : undefined;
       const s = op?.type.type;
+      const numbers: TupleType | 'list<number>' =
+        point === undefined
+          ? 'list<number>'
+          : {
+              kind: 'tuple',
+              elements: Array.from({ length: point }, () => ({
+                type: 'number' as Type,
+              })),
+            };
       const proven = cx.heldParams.has(v)
         ? t.proven
         : record?.head === 'Dictionary' && typeof index === 'number'
           ? record.fields?.[index]?.proven
-          : s !== undefined && !isUntyped(s) && isSubtype(s, 'list<number>')
+          : s !== undefined && !isUntyped(s) && isSubtype(s, numbers)
             ? s
             : undefined;
       const { proven: _, ...plain } = t;
@@ -1307,15 +1322,18 @@ export function functionLowering(
       if (h === undefined && 'array' in declared && declared.array)
         decline(e, `the parameter ${names[i]} of an array type, with no array`);
       // A flat list of numbers of a proven static type (CE-1923), bound
-      // whole: a list parameter of its length, which holds that type.
+      // whole: a list parameter of its length, which holds that type. A
+      // point of a proven static type (CE-1968): a point parameter.
       if (h?.proven !== undefined) {
-        if (sig.mapsAt(i, false)) return declared;
+        const point = cx.tuples.get(args![i]) === 0;
+        if (!point && sig.mapsAt(i, false)) return declared;
         const n = h.shape[0];
         return {
           lane: h.lane,
           shape: [typeof n === 'number' ? n : 'run-time'],
           type: h,
           taken: names[i],
+          ...(point ? { tuple: 0 as const } : {}),
         } as UserFunction['params'][number];
       }
       if (h !== undefined) {

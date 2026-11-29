@@ -185,7 +185,9 @@ export type IRType = {
    *  does not prove (a real can be `~oo` or `NaN` in the interpreter). Of
    *  a field of a dictionary literal, and of a parameter of type `any`
    *  that holds such a list (`held()` of `lower-functions.ts`), where `x is
-   *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). */
+   *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). Also of
+   *  a point at such a parameter (`tuple<real, integer>` of `(t, 1)`;
+   *  CE-1968). */
   readonly proven?: Type;
   /** A record of no names whose value in the engine is the application of
    *  `head` to its fields (`boxValue()` of `print-js.ts`; CE-1652, step 5):
@@ -391,7 +393,14 @@ export type Program = {
  *  engine for (`_SYS.arrays.make`); `stores`, the program stores to a cell
  *  or exchanges two arrays, so the code advances the store epoch of the
  *  engine and registers one state event before each call of a function of
- *  the host and when `run()` returns or throws. */
+ *  the host and when `run()` returns or throws; `cellAccess`, the program
+ *  reads or stores a cell or exchanges two arrays, so the JavaScript code
+ *  runs the fetch of a stale array (`markStale()`) that it can reach, at
+ *  the points of `arraySync()` of `print-js.ts`. A program that does
+ *  neither runs no fetch: the engine runs it at the next access of the
+ *  cells outside the code. The flag is of the whole program: one cell
+ *  access anywhere, also before the last call of the host, makes each of
+ *  those points fetch. */
 export type ArrayUse = {
   readonly names: readonly {
     readonly name: string;
@@ -401,6 +410,7 @@ export type ArrayUse = {
   readonly refs: readonly Expression[];
   readonly makers: readonly ArrayMaker[];
   readonly stores: boolean;
+  readonly cellAccess: boolean;
 };
 
 /** A construction `ArrayFrom(xs, type)` of the program (`call`): the source

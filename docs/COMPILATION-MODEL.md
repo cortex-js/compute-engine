@@ -3190,7 +3190,11 @@ a second time.
 The variable is a variable of the scope of the compilation, not a local or a
 parameter of the literal, with a declared type whose lane is `real`,
 `integer` or `boolean` (`let s = 0.5` in Epsil declares `s`), an array of
-machine cells ("Arrays": `board = next` writes the reference), or a list of
+machine cells ("Arrays": `board = next` writes the reference), a `color`
+(CE-1987: `tint = rgb255(t / 16, 10, 20)`; the code reads the value in
+sRGB, as a colour input, and `run()` writes back the head of the space of
+the new colour with machine numbers, `Rgb(0.0098…, 0.039…, 0.078…)` where
+the interpreter writes `Rgb(1/102, 2/51, 4/51)`), or a list of
 such values of no stated length (`let L = [0, 0, 0]` declares
 `list<number>`). A list variable is a list local that the body writes whole,
 and its length can change at each call: `L = L + [1, 2, 3]`,
@@ -3209,6 +3213,10 @@ booleans. These decline:
 - a variable with no value at the compilation, and a name of the `vars`,
   `symbolic` or `inputs` option: it is an input of the host;
 - a value of another lane: `n = n + 0.5` for `n: integer`;
+- a write of a colour variable whose value can be the colour that the code
+  read (`if (t > 1) { tint = rgb255(t, 10, 20) }`, `tint = tint`, a write in a
+  loop): the code reads it in sRGB, and the interpreter keeps its head
+  (`Hsl(120, 0.5, 0.5)`); assign a colour of the body on every path;
 - an expression that is not a function literal and assigns a variable
   (`Block(Assign(s, s + 1))`).
 
@@ -3373,7 +3381,8 @@ A function whose one parameter is a rest parameter
 compiles on JavaScript (CE-1652): `args` is the `Tuple` of the arguments of
 each call, whose number and types are known there, and the function is
 compiled once for each list of argument types. `listFrom(args)`,
-`length(args)` and `args[k]` of a constant `k` read it; another reader
+`length(args)`, `length(listFrom(args))` (CE-1971) and `args[k]` of a
+constant `k` read it; another reader
 declines, and so does a rest parameter beside other parameters. A function of
 result `nothing` is read only where a function of the host of that result is.
 A function of the host takes a list, a tuple or a record ("Records" below:
@@ -3739,8 +3748,12 @@ of points or a flat list at a parameter that takes the shape of its argument)
 has a settled type: `x is T` of it is `true` or `false` when that type
 decides it (`x is Figure` of a `Figure`, `c is string` of a colour,
 `box is nothing` of a box `((x0, y0), (x1, y1))`, `x is tuple` of a point or
-of a list), and declines otherwise (`k is integer` of a real;
-`p is tuple<real, real>` of a point, whose coordinate can be `NaN`;
+of a list). A flat list or a point given to a parameter of type `any` has
+the static type of the argument too, when it proves a list or a tuple of
+numbers: `p is tuple<real, real>` of `(t, 1)` with `t: real` is `true`
+(CE-1968), as `v is list<real>` of `[t, 2]` is (CE-1923). Otherwise the test
+declines (`k is integer` of a real; `p is tuple<real, real>` of
+`(t, sqrt(t - 5))`, whose second coordinate is complex in the interpreter;
 `x is tuple` of `(t, "a")`, which compiles as `[t, "a"]` does). A parameter
 of type `any` takes a real or an integer, and one whose type settles no shape
 (no stated type, `any`, `list`) a point or a flat list of a stated length,
@@ -3748,7 +3761,10 @@ one copy per type and shape. `a == b` and `a != b` of a string and a real,
 an integer, a boolean, `Nothing` or a point are the interpreter's `False` and
 `True` (`(0, 0) == "default"`); of a string and a record or a colour (which
 the interpreter leaves unevaluated) they decline. `N(x, 15)` of a list or a
-tuple of reals is the list or the tuple. A condition made only of such tests
+tuple of reals is the list or the tuple, and of a dictionary literal whose
+values are numbers, strings, booleans, `Nothing`, lists or tuples of them, or
+dictionaries of them, the dictionary (`N(options, 15)` of
+`{bounds -> ((0, 0), (t, 1)), grid -> true}`; CE-1970). A condition made only of such tests
 lowers only the arm taken (the second exception to the comparison of the
 arms of a conditional, under "Fail closed").
 
@@ -4322,6 +4338,12 @@ after a call of the host costs one addition to the weak set. When an array is
 stale, the runtime tests the arrays of the inputs and of the values of names,
 and, when an array entered the call, walks the set of stale arrays. A stale
 array that the code cannot reach stays stale: its cells are not read back.
+Code that reads, stores and exchanges no cell (it passes an array to a
+function of the host, or returns it) tests no mark at all: the array stays
+stale, and the engine calls its fetch at the next access of its cells
+(CE-1986). The rule is of the whole program: code that accesses a cell
+anywhere, also only before a call of the host, tests at each of those
+points.
 
 ```js
 const run = compile(executeEpsil(ce,

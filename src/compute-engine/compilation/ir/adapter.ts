@@ -410,6 +410,7 @@ function assigningRun(
   assigns: readonly Assigned[],
   arity: number,
   stagedAssignments: boolean,
+  fetch: boolean,
   call: (args: unknown[]) => unknown,
   inDigits: <T>(g: () => T) => T
 ): (...args: unknown[]) => unknown {
@@ -419,7 +420,7 @@ function assigningRun(
       const given = Array.from({ length: arity }, (_, k) => args[k]);
       const r = call([
         ...given,
-        ...assigns.map((x) => readAssigned(ce, x)),
+        ...assigns.map((x) => readAssigned(ce, x, fetch)),
         // The inputs object of the host, when it gives one after the
         // arguments (`entryInputs()`).
         ...args.slice(arity, arity + 1),
@@ -759,6 +760,7 @@ function compileIr(
           assigns,
           arity,
           p.stagedAssignments === true,
+          p.arrays?.cellAccess === true,
           (args) => f(...(unchecked ? args : checkEntry(entryPlan, args))),
           inDigits
         )

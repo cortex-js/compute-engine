@@ -2,7 +2,9 @@
 // read: the sets of operator heads that a rule applies to, a fold limit,
 // and the color spaces.
 
-import type { CompiledColorSpace } from './types.js';
+import type { Expression } from '../global-types.js';
+import { isFunction } from '../boxed-expression/type-guards.js';
+import type { CompiledColor, CompiledColorSpace } from './types.js';
 
 /**
  * The color space each of the interpreter's five typed color heads names.
@@ -37,6 +39,45 @@ export const COLOR_SPACE_HEADS: Readonly<Record<CompiledColorSpace, string>> = {
   oklab: 'Oklab',
   oklch: 'Oklch',
 };
+
+/**
+ * The compiled color value (`CompiledColor`) of an evaluated color node, or
+ * `undefined` when `e` is not one. The interpreter spells a color as one of
+ * five typed heads (`library/colors.ts`), and the head names the space its
+ * three channels are in — the same five spaces a compiled color value
+ * carries. The interpreter fallback reads a result with it, and the
+ * compiled JavaScript a color variable that it assigns (`readAssigned()`).
+ *
+ * The alpha follows the compiled runtime's rule (`normalizeAlpha`): an
+ * absent, non-finite or effectively-1 alpha is `undefined`, so the two
+ * routes answer the same object for an opaque color.
+ */
+export function interpretedColorValue(e: Expression): CompiledColor | undefined {
+  if (!isFunction(e)) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(INTERPRETED_COLOR_SPACES, e.operator))
+    return undefined;
+  const space = INTERPRETED_COLOR_SPACES[e.operator];
+  const ops = e.ops;
+  if (ops.length < 3) return undefined;
+  // Each channel is numericized before it is read: `evaluate()` stays
+  // symbolic for an exact argument, and `.re` of a symbolic expression is
+  // `NaN`.
+  const channel = (i: number): number => ops[i].N().re;
+  let alpha = ops.length >= 4 ? channel(3) : undefined;
+  if (
+    alpha === undefined ||
+    !Number.isFinite(alpha) ||
+    Math.abs(alpha - 1) < 1e-9
+  )
+    alpha = undefined;
+  return {
+    space,
+    c0: channel(0),
+    c1: channel(1),
+    c2: channel(2),
+    alpha,
+  };
+}
 
 /**
  * Largest EXPANDED node count a symbol's assigned value may have before

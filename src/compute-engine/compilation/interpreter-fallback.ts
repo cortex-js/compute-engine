@@ -47,7 +47,7 @@ import {
 } from './diagnostics.js';
 import {
   COLOR_SPACE_HEADS,
-  INTERPRETED_COLOR_SPACES,
+  interpretedColorValue,
 } from './compiler-tables.js';
 import type {
   CompileDiagnostic,
@@ -299,40 +299,6 @@ function interpreterRun(
   explicitInputs?: ReadonlyMap<string, Type | undefined>
 ): { calling: 'lambda' | 'expression'; run: CompiledRunner } {
   const ce = expr.engine;
-  // The color value of an evaluated color node, or `undefined` when `e` is
-  // not one. The interpreter spells a color as one of five typed heads
-  // (`library/colors.ts`), and the head names the space its three channels
-  // are in — the same five spaces a compiled color value carries.
-  //
-  // The alpha follows the compiled runtime's rule (`normalizeAlpha`): an
-  // absent, non-finite or effectively-1 alpha is `undefined`, so the two
-  // routes answer the same object for an opaque color.
-  const interpretedColorValue = (e: Expression): CompiledColor | undefined => {
-    if (!isFunction(e)) return undefined;
-    const space = INTERPRETED_COLOR_SPACES[e.operator];
-    if (space === undefined) return undefined;
-    const ops = e.ops;
-    if (ops.length < 3) return undefined;
-    // Each channel is numericized before it is read, for the reason
-    // `interpretedRunValue` numericizes a scalar leaf: `evaluate()` stays
-    // symbolic for an exact argument, and `.re` of a symbolic expression is
-    // `NaN`.
-    const channel = (i: number): number => ops[i].N().re;
-    let alpha = ops.length >= 4 ? channel(3) : undefined;
-    if (
-      alpha === undefined ||
-      !Number.isFinite(alpha) ||
-      Math.abs(alpha - 1) < 1e-9
-    )
-      alpha = undefined;
-    return {
-      space,
-      c0: channel(0),
-      c1: channel(1),
-      c2: channel(2),
-      alpha,
-    };
-  };
   // The value an ABSENT interpreter result (`Missing`) takes in
   // the compiled-runner value contract. Compiled code spells an absent value
   // by the kind of the position that holds it (`docs/ERROR-MODEL.md` §3): the
