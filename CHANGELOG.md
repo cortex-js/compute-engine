@@ -287,6 +287,15 @@
 
 ### Bug Fixes
 
+- **A test or a count over a reversed sorted list that cannot be sorted stays
+  unevaluated** (CE-1938). With `x` declared `real`, `Sort([3, x, 1])` cannot
+  order its elements and stays unevaluated, and a `Reverse` over it has no
+  elements to read. With `r = Reverse(Sort([3, x, 1]))`, `Any(r, k ↦ k > 2)`
+  gave `False`, `Count(r, a ↦ a > 2)` and `Count(Take(r, 2), 3)` gave `0`.
+  They now stay unevaluated, as for the sorted list without `Reverse`. The
+  same holds for a `Map` over such a list, with or without `Reverse`:
+  `Any(Map(k ↦ 2k, Sort([3, x, 1])), k ↦ k > 2)` gave `False`.
+
 - **An Epsil type error at a variable operand of a sum underlines the variable,
   also when the statement holds another sum or a subtraction** (CE-1932). In the
   body `let y = nr(t - 1); figureDraw(y + 1)`, with `nr` declared `-> nothing`,

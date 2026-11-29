@@ -1090,7 +1090,14 @@ export function viewOverListedSource(
  * on the first test. Measured at nesting depth 6 over `Characters(400)`: 12
  * calls, 2 fallbacks; it does not compound with depth. The evaluated form is
  * also what the subsequent walk materializes, and the lazy-collection evaluate
- * memo keeps that second pass cheap.
+ * memo keeps that second pass cheap. One case compounds: a chain of views over
+ * an eager source that stays unevaluated (`Reverse(Reverse(Sort([3, x, 1])))`)
+ * is evaluated again at each level, because each level decides its source by
+ * an evaluation. The number of evaluations of the source grows with the
+ * square of the depth (measured 2026-11-29 with an eager operator that
+ * declines: 12 calls at depth 2, 49 at depth 4, 207 at depth 8, about 7 ms).
+ * This path declines, and a source that evaluates to elements answers at the
+ * first level.
  *
  * **Why the dedicated facet, and not the emptiness ones.**
  * `isEmptyCollection`/`count` are HONEST about a valueless leaf (both
@@ -1150,7 +1157,22 @@ export function isEnumerableSource(xs: Expression): boolean {
   // its measured cost, and on the impure source it duplicates a draw for
   // (`each()` is about to evaluate the same expression again; computing the
   // evaluated form once and threading it through is the ROADMAP follow-up).
-  return xs.evaluate().isCollection === true;
+  const value = xs.evaluate();
+  if (value.isCollection !== true) return false;
+  if (!isFunction(value)) return true;
+  const enumerableValue = value.isEnumerableCollection;
+  if (enumerableValue !== undefined) return enumerableValue;
+
+  // The value is a lazy view whose enumerability is still `undefined`: the
+  // view propagates that state from a source that is an eager operator. The
+  // source can be one that does not evaluate to a collection: `Sort([3, x,
+  // 1])` cannot order `x` and stays unevaluated, so `Reverse(Sort([3, x, 1]))`
+  // walks no element, and `Any` over it gave `False`. A view can also hold
+  // its source unevaluated (`Map` does), so each such operand is decided the
+  // same way, by its own evaluation, and not by its form.
+  return value.ops.every(
+    (op) => op.isEnumerableCollection !== undefined || isEnumerableSource(op)
+  );
 }
 
 /**

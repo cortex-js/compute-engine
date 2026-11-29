@@ -5427,6 +5427,70 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
       expect(sum.json).toEqual(['Add', 'x', 4]);
     });
 
+    // A test, a count with a predicate and a count over a view of the
+    // reversed Sort walk the view, which has no elements: they stay
+    // unevaluated (CE-1938).
+    test.each<[Expression]>([
+      [['Any', reversed, ['Function', ['Less', 2, 'k'], 'k']]],
+      [['All', reversed, ['Function', ['Less', 2, 'k'], 'k']]],
+      [['Count', reversed, ['Function', ['Less', 2, 'a'], 'a']]],
+      [['Count', ['Take', reversed, 2], 3]],
+      [
+        [
+          'Any',
+          ['Join', ['List', 1], sorted],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+      ],
+      [
+        [
+          'Any',
+          ['Map', ['Function', ['Multiply', 2, 'k'], 'k'], sorted],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+      ],
+      [
+        [
+          'Count',
+          ['Map', ['Function', ['Multiply', 2, 'k'], 'k'], reversed],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+      ],
+    ])('%j stays unevaluated', (input) => {
+      const expr = local.expr(input);
+      expect(expr.evaluate().json).toEqual(expr.json);
+    });
+
+    test.each<[Expression, Expression]>([
+      [
+        [
+          'Any',
+          ['Reverse', ['Sort', ['List', 3, 2, 1]]],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+        'True',
+      ],
+      [['Count', ['Take', ['Reverse', ['Sort', ['List', 3, 2, 1]]], 2], 3], 1],
+      // `Map` holds its source unevaluated.
+      [
+        [
+          'Count',
+          [
+            'Map',
+            ['Function', ['Multiply', 2, 'k'], 'k'],
+            ['Reverse', ['Sort', ['List', 3, 2, 1]]],
+          ],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+        2,
+      ],
+    ])(
+      '%j over a Sort that orders its elements evaluates to %j',
+      (input, expected) => {
+        expect(local.expr(input).evaluate().json).toEqual(expected);
+      }
+    );
+
     test('a reversed Sort that orders its elements is summed', () => {
       expect(
         local.expr(['Sum', ['Reverse', ['Sort', ['List', 3, 2, 1]]]]).evaluate()
