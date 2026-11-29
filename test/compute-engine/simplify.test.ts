@@ -1783,6 +1783,48 @@ describe('|·|-extraction and power distribution survive without cost surcharges
     ));
 });
 
+// A product reads `√(x^n)` as `x^n` to the power ½, and folds `(x^n)^s` into
+// `x^(n·s)` only when the value is the same for a negative `x`. The values are
+// compared at x = -2, where `√(x³)` is 2.83i and `x^(3/2)` is -2.83i.
+describe('folding a power of a power in a product keeps the value', () => {
+  const ce = new ComputeEngine();
+  ce.declare('x', 'real');
+  const atMinus2 = (e: ReturnType<typeof ce.parse>) => {
+    const v = e.subs({ x: -2 }).N();
+    return [v.re, v.im];
+  };
+  test.each([
+    'x\\sqrt{x^3}',
+    'x^2\\sqrt{x^3}',
+    '\\frac{x}{\\sqrt{x^3}}',
+    'x\\sqrt{x^5}',
+    'x\\sqrt[3]{x^2}',
+    'x(x^3)^{2/3}',
+    'x(x^{-3})^{1/2}',
+  ])('%s', (latex) => {
+    const e = ce.parse(latex);
+    const [re, im] = atMinus2(e.simplify());
+    const [re0, im0] = atMinus2(e);
+    expect(re).toBeCloseTo(re0, 10);
+    expect(im).toBeCloseTo(im0, 10);
+  });
+
+  test('x·√(x³) is not x^(5/2)', () =>
+    expect(simplify('x\\sqrt{x^3}')).toMatchInlineSnapshot(
+      `["Multiply", "x", ["Sqrt", ["Power", "x", 3]]]`
+    ));
+
+  test('x·√(x⁵) = x^(7/2): s·(n - 1) = 2 is even', () =>
+    expect(simplify('x\\sqrt{x^5}')).toMatchInlineSnapshot(
+      `["Power", "x", ["Rational", 7, 2]]`
+    ));
+
+  test('x·(x³)^(2/3) = x³: an odd denominator is the real root', () =>
+    expect(simplify('x(x^3)^{2/3}')).toMatchInlineSnapshot(
+      `["Power", "x", 3]`
+    ));
+});
+
 describe('POWER DISTRIBUTION GUARDS', () => {
   test('(x^{-2})^2 = x^{-4}', () =>
     expect(simplify('(x^{-2})^2')).toMatchInlineSnapshot(

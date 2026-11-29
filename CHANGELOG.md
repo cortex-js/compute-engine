@@ -15,6 +15,14 @@
 
 ### Resolved Issues
 
+- **A product with the square root of an odd power keeps its value for a
+  negative base.** `x\sqrt{x^3}` simplified to `x^{5/2}`, which has the
+  opposite sign for every `x < 0` (at `x = -2`, `-5.66i` against `5.66i`);
+  it now stays as it is. `\frac{x}{\sqrt{x^3}}` and `x^2\sqrt{x^3}` changed
+  the same way. With the integration rules loaded, `\int\frac{1}{x\sqrt{4x^3}}\,dx`
+  gave `-\frac{1}{3x^{3/2}}`, wrong for `x < 0`; it now gives
+  `-\frac{1}{3\sqrt{x^3}}`. A fold that keeps the value is still made:
+  `x\sqrt{x^5}` is `x^{7/2}` and `x(x^3)^{2/3}` is `x^3`.
 - **A call of `AddTo` on a cell of an array that a constant list holds is no
   longer reported.** With `const m = [arrayFrom([1, 2])]`, `epsil check`
   reported `AddTo(m[1][2], 1)` as an assignment to the constant `m`, although
