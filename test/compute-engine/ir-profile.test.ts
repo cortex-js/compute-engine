@@ -2090,12 +2090,9 @@ describe('a user function whose result is a list of elements of no stated type: 
     // prettier-ignore
     againstInterpreter(e, ['Sum', ['Multiply', ['v', 'x', 'y'], ['List', 0.64, 0.768]]], points);
     againstInterpreter(e, ['v', 'x', ['Multiply', 2, 'n']], points);
-    // `H` is `C` mapped over a list of three: its parameter is inferred
-    // `broadcastable<real> | value`, and the compilation declines.
+    // `H` is `C` mapped over a list of three (`mapOver()`).
     for (const k of [1, 2, 3])
-      expect(message(['At', ['H', 'x'], k])).toMatch(
-        /the parameter t of H is not a scalar/
-      );
+      againstInterpreter(e, ['At', ['H', 'x'], k], points);
     // A list of points: `PointX` of an element.
     againstInterpreter(e, ['At', ['At', ['pl', 'x'], 2], 1], points);
     // Points as arguments: a list of points (the interpreter: [(1, 2),
