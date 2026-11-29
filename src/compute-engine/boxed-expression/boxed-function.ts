@@ -9612,7 +9612,7 @@ export class BoxedFunction
       // evaluation maps once `xs` is assigned. Applied now, the literal would
       // inline its body with the symbol in place.
       //
-      if (valuelessAtMappedSlot(def, this.ops!)) {
+      if (valuelessAtMappedSlot(this, def, this.ops!)) {
         // A length disagreement among the operands that DO have values is
         // DEFINITE — no assignment to the unresolved one can reconcile 2
         // elements against 3 — so it is reported instead of held. Only the
@@ -11011,7 +11011,7 @@ export class BoxedFunction
       //
       // 2b/ The hold of the sync step 2b (`valuelessAtMappedSlot`).
       //
-      if (valuelessAtMappedSlot(def, this.ops!)) {
+      if (valuelessAtMappedSlot(this, def, this.ops!)) {
         const slots = broadcastableParamSlots(def);
         const mismatch = broadcastLengthMismatch(
           this.engine,
@@ -17328,6 +17328,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           declaredSlots === undefined
             ? undefined
             : (i: number) => declaredSlots.at(i).mappable,
+        mapsOneRank: handlerOneRankSlots(def),
         broadcastsOverTuples: broadcastsOverTuples(expr.operator, def),
         armwiseTupleArms: typesTupleArmsAsCells(expr.operator, def),
         // O(rank) candidate check — see the §D4.2 note at the sibling sites.
@@ -18930,13 +18931,32 @@ function operandRequirement(t: Type): Type | undefined {
  * `h(xs)` stays `h(xs)`, and maps once `xs` is assigned. A parameter that is
  * not `broadcastable<T>` binds its argument whole (P1 and P2 of the
  * parameter-binding model), so it holds nothing.
+ *
+ * An operator with an `evaluate` handler that the host declares with
+ * `broadcastable<T>` parameters holds the same calls, so its handler does
+ * not receive the symbol whole: one that maps by its per-position plan
+ * (`handlerBroadcastPlan`), and one whose `broadcastable` flag the engine
+ * derived from such a signature (every position maps to the cells,
+ * `_broadcastFlagDerivedFrom`). An element application of a map
+ * (`operatorWholeCall`) binds each argument whole, so it holds nothing. A
+ * standard-library definition, and a host definition that sets the flag
+ * itself, keep the operator-wide map, which applies the handler.
  */
 function valuelessAtMappedSlot(
+  expr: Expression,
   def: BoxedOperatorDefinition,
   ops: ReadonlyArray<Expression>
 ): boolean {
-  if (!isUserFunctionDef(def)) return false;
-  return valuelessAtMappedPosition(broadcastableParamSlots(def), ops);
+  if (isUserFunctionDef(def))
+    return valuelessAtMappedPosition(broadcastableParamSlots(def), ops);
+  if (WHOLE_BOUND_CALLS.has(expr)) return false;
+  const plan =
+    handlerBroadcastPlan(def) ??
+    (def instanceof _BoxedOperatorDefinition &&
+    def._broadcastFlagDerivedFrom !== undefined
+      ? broadcastableParamSlots(def)
+      : undefined);
+  return valuelessAtMappedPosition(plan, ops);
 }
 
 /** The test of `valuelessAtMappedSlot` for the declared plan `plan`
@@ -20845,6 +20865,18 @@ function slotMapsOneRank(
   if (slots === undefined) return false;
   const t = slots.at(i).elements;
   return t !== undefined && !cannotHoldAList(t);
+}
+
+/** For an operator with a handler plan (`handlerBroadcastPlan`), whether
+ * slot `i` maps exactly one rank (`slotMapsOneRank`), for the broadcast lift
+ * (`BroadcastLiftInput.mapsOneRank`). `undefined` for any other definition:
+ * the operator-wide map (`broadcastable: true`) maps to the cells. */
+function handlerOneRankSlots(
+  def: BoxedOperatorDefinition
+): ((i: number) => boolean) | undefined {
+  const plan = handlerBroadcastPlan(def);
+  if (plan === undefined) return undefined;
+  return (i) => slotMapsOneRank(plan, i);
 }
 
 /**
@@ -24029,6 +24061,7 @@ installBroadcastLiftHooks({
     const slots = broadcastableParamSlots(def);
     return slots === undefined ? 'no-plan' : (i) => slots.at(i).mappable;
   },
+  mapsOneRank: handlerOneRankSlots,
   broadcastsOverTuples,
   typesTupleArmsAsCells,
   // The same gate as the expression route's: only a lambda-literal

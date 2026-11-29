@@ -2229,6 +2229,12 @@ export interface BroadcastLiftInput {
    * when the signature declares no `broadcastable<T>` slot (then every slot
    * maps). */
   readonly mappable: ((i: number) => boolean) | undefined;
+  /** Whether slot `i` maps exactly one rank (`slotMapsOneRank`,
+   * `boxed-function.ts`): it is declared `broadcastable<T>` with a `T` that
+   * can hold a list, and the call maps by the declared plan of an operator
+   * with a handler (`handlerBroadcastPlan`). `undefined` when every slot
+   * maps to the cells. */
+  readonly mapsOneRank?: (i: number) => boolean;
   /** `broadcastsOverTuples(operator, def)`: the head broadcasts
    * component-wise over numeric tuples. */
   readonly broadcastsOverTuples: boolean;
@@ -2574,6 +2580,45 @@ function withRankOneLength(t: Type, n: number): Type {
 }
 
 /**
+ * The type of a call that maps exactly one rank (`mapsOneRank`): some slot
+ * that maps one rank holds a list, and the call maps every mapped list one
+ * rank down, as the evaluation does (`mapsToCells`, `boxed-function.ts`).
+ * The value is one list level around the result for one element:
+ * `k := (a: broadcastable<value>) -> value` over `[[1, 2], [3, 4]]` calls
+ * its handler with `[1, 2]` and with `[3, 4]`, and is a `list<value>`. The
+ * other arms lift once for each rank of the operand.
+ *
+ * `undefined` when no slot that maps one rank holds a list, and when no
+ * mapped list has elements that can be lists: a list of scalars is mapped
+ * the same way at one rank and at the cells, and the other arms type it.
+ */
+function oneRankLiftType(
+  views: ReadonlyArray<BroadcastOperandView>,
+  mappable: (i: number) => boolean,
+  input: BroadcastLiftInput,
+  sigResult: Type
+): Type | undefined {
+  const oneRank = input.mapsOneRank;
+  if (oneRank === undefined) return undefined;
+  const cells: Array<Type | undefined> = views.map((v, i) => {
+    if (!mappable(i) || v.tuple || v.textAtom) return undefined;
+    const r = resolveTypeAlias(v.type);
+    if (typeof r === 'string' || r.kind !== 'list') return undefined;
+    return collectionElementType(r) ?? 'any';
+  });
+  if (!cells.some((c, i) => c !== undefined && oneRank(i))) return undefined;
+  if (cells.every((c) => c === undefined || cannotHoldAList(c)))
+    return undefined;
+  // The result for one element: the declared result, solved against the
+  // elements, or the type handler called again with each mapped list typed
+  // as its element (`abstractCellResult`).
+  const element = input.sigResultIsPerElement
+    ? sigResult
+    : (input.abstractCellResult?.(cells) ?? 'any');
+  return { kind: 'list', elements: element };
+}
+
+/**
  * The broadcast-lifted result type of an application, or `undefined` when no
  * lift applies and the caller's per-element result stands. The caller has
  * already decided that the operator is broadcastable (or declares
@@ -2594,6 +2639,11 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
   const views = input.views.map(presentView);
   const mappable = (i: number) =>
     input.mappable === undefined || input.mappable(i);
+
+  {
+    const t = oneRankLiftType(views, mappable, input, sigResult);
+    if (t !== undefined) return t;
+  }
 
   // Two tuples of different arities under a head that maps over the
   // components of a tuple: the components cannot be paired, and the value
