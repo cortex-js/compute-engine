@@ -9346,7 +9346,14 @@ function makeLambda(
         if (typeof fullSig !== 'string' && fullSig.kind === 'signature') {
           const prefixSig: Type = {
             kind: 'signature',
-            args: (fullSig.args ?? []).slice(0, args.length),
+            // A parameter declared `broadcastable<T>` is checked by the full
+            // call, which maps a list or a tuple there (`applyLiteralMaps`,
+            // `library/core.ts`): the residual holds the argument whole.
+            args: (fullSig.args ?? []).slice(0, args.length).map((p) =>
+              typeof p.type === 'object' && p.type.kind === 'broadcastable'
+                ? { ...p, type: 'any' as Type }
+                : p
+            ),
             // The arrow's `where` clause is an adjunct field: a signature
             // rebuilt field-by-field carries it (the rebuild invariant).
             ...(fullSig.typeParams !== undefined

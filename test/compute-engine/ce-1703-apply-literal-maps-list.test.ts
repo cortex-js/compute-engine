@@ -76,7 +76,7 @@ describe('a list at a declared scalar parameter of a literal', () => {
     );
   });
 
-  test('a partial application maps to a list of functions', () => {
+  test('a partial application is one function; the full call maps', () => {
     const three = [
       'Function',
       ['Add', 'k', 'x', 'y'],
@@ -91,12 +91,17 @@ describe('a list at a declared scalar parameter of a literal', () => {
       ['List', 10, 20],
     ] as never);
     expect(call.isValid).toBe(true);
-    const value = call.evaluate().json as unknown[];
-    expect(value[0]).toBe('List');
-    expect(value.slice(1).map((x) => (x as unknown[])[0])).toEqual([
-      'Function',
-      'Function',
-    ]);
+    expect((call.evaluate().json as unknown[])[0]).toBe('Function');
+    // `k` binds whole, `x` maps when the last argument arrives.
+    const want = ['List', ['List', 16, 17], ['List', 26, 27]];
+    expect(
+      ce.box(['Apply', call.json, 5] as never).evaluate().json
+    ).toEqual(want);
+    expect(
+      ce
+        .box(['Apply', three, ['List', 1, 2], ['List', 10, 20], 5] as never)
+        .evaluate().json
+    ).toEqual(want);
   });
 
   test('a value that does not fit is still refused', () => {

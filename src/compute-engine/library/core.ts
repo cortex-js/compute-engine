@@ -1345,6 +1345,20 @@ export function mappedArgumentCount(sig: Type): number {
 }
 
 /**
+ * Whether a call of a function literal of signature `sig` with `count`
+ * arguments is a partial application, which `makeLambda`
+ * (`function-utils.ts`) curries: fewer arguments than the required
+ * parameters, or, with a rest parameter, than the fixed parameters.
+ */
+function isPartialLiteralApplication(sig: Type, count: number): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const required =
+    (sig.args?.length ?? 0) +
+    (sig.variadicArg !== undefined ? (sig.optArgs?.length ?? 0) : 0);
+  return count < required;
+}
+
+/**
  * Does `Apply(fn, …args)` map element by element over its arguments, as a
  * call of a named user function with the same body does? True when `fn` is
  * a function literal with a parameter declared `broadcastable<T>` (P3 of
@@ -1367,6 +1381,12 @@ function applyLiteralMaps(
   // solved against the whole argument.
   const maps = literalMappedParameters(fn.type.type);
   if (maps === undefined) return false;
+  // A partial application never maps: the residual holds each supplied
+  // argument whole, and the call maps when its last argument arrives
+  // (`makeLambda`, `docs/EFFECTS-MODEL.md`, "Currying / partial
+  // application"). `L(x: broadcastable<real>, y: real)` gives `L([1, 2])(10)`
+  // `[11, 12]`, as `L([1, 2], 10)`.
+  if (isPartialLiteralApplication(fn.type.type, args.length)) return false;
   // A collection argument with no value yet (a symbol declared
   // `list<real>`) also takes this route, and `applyLiteralMapped` holds the
   // application. The type handler (`applyLiteralMapType`) types the call as
@@ -1786,7 +1806,10 @@ function applyLiteralMapped(
         'Apply',
         [fn, ...args, ...rest],
         (x, i) => i > 0 && i <= fixed && mapped(x, i - 1),
-        numericApproximation === true
+        numericApproximation === true,
+        // Only the mapped arguments are compared (`zipLengthMismatch`
+        // above): the callee and an argument bound whole are not.
+        { strictLengths: false }
       );
   if (lazy) return lazy;
   const rows = zipBroadcast(args, mapped);
@@ -5579,6 +5602,59 @@ const CANONICAL_FORM_NAMES: ReadonlySet<string> = new Set([
   'Order',
 ]);
 
+/**
+ * The type of `Apply(fn, …args)` when `fn` is a partial application of a
+ * function literal, `h(…prefix)` for a user function `h` or `Apply(literal,
+ * …prefix)`, and `args` supply its remaining parameters: the value is the
+ * full call (`makeLambda` in `function-utils.ts`), so the type is the type
+ * of the full call, `h(…prefix, …args)` or `Apply(literal, …prefix,
+ * …args)`, which reads the body with every argument, the ones of the
+ * prefix included. The residual signature of `fn` does not describe the
+ * call: its result was inferred with each parameter read as a scalar, and
+ * the type of a remaining parameter inferred from the body is not a
+ * contract (P1 of `docs/plans/2026-11-28-parameter-binding-model.md`).
+ * With `h(x, a) := Max(x, 0) + a[1]`, `Apply(h([1, -2]), (10, 20))` is
+ * `11`, as `h([1, -2], (10, 20))` is. `undefined` for any other callee.
+ */
+function partialApplicationCompletionType(
+  fn: OperandDescriptor,
+  args: ReadonlyArray<OperandDescriptor>,
+  context: TypeHandlerContext
+): Type | undefined {
+  const sig = fn.type;
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  const st = fn.structureOf?.();
+  if (st?.kind !== 'application' || st.callee !== undefined) return undefined;
+  let prefix = st.children;
+  let literal: OperandStructure | undefined;
+  if (st.head === 'Apply') {
+    literal = prefix[0]?.structureOf?.();
+    prefix = prefix.slice(1);
+  } else {
+    const def = context.engine.lookupDefinition(st.head);
+    // A function that holds its arguments is not curried (`makeLambda`).
+    if (def?.operator?.lazy === true) return undefined;
+    const value =
+      def?.operator !== undefined
+        ? (def.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
+        : def?.value?.value;
+    if (value === undefined || !isFunction(value, 'Function')) return undefined;
+    literal = describe(value).structureOf?.();
+  }
+  if (literal?.kind !== 'function-literal') return undefined;
+  const params = literal.parameters;
+  if (params.some((p) => p.rest === true || p.optional === true))
+    return undefined;
+  const isSpread = (d: OperandDescriptor) => {
+    const s = d.structureOf?.();
+    return s?.kind === 'application' && s.head === 'Spread';
+  };
+  if (prefix.some(isSpread) || args.some(isSpread)) return undefined;
+  if (prefix.length >= params.length) return undefined;
+  if (prefix.length + args.length !== params.length) return undefined;
+  return context.derive(st.head, [...st.children, ...args]);
+}
+
 /** The type of the application of the callee `fn` to `args`. With
  * `whole`, each argument binds whole: the cell of a one-rank map
  * (`broadcastLiteralApplicationType`). */
@@ -5601,12 +5677,35 @@ function anonymousApplicationType(
   );
   if (curried !== undefined) {
     if (args.some((arg) => arg.type === 'error')) return 'error';
+    // A partial application holds its arguments whole (`applyLiteralMaps`):
+    // when one of them would map, or may map, at a parameter declared
+    // `broadcastable<T>`, the full call maps, and the result of the
+    // residual is not the scalar result of the signature.
+    const maps = whole
+      ? undefined
+      : broadcastLiteralApplicationType(fn, args, context, 0);
+    if (maps !== undefined && typeof curried === 'object')
+      return { ...curried, result: 'any' } as Type;
     // Partial application can map to residual functions. Keep no single
     // callable claim when the existing mapping rules do not settle that.
     if (applyLiteralMapType(fn, args, context) !== undefined)
       return 'unknown';
     return curried;
   }
+  // A partial application of a literal with a parameter with a default or a
+  // rest parameter, which `curriedSignature` does not describe, is a
+  // function: the residual (`makeLambda`).
+  if (
+    fn.structureOf?.()?.kind === 'function-literal' &&
+    typeof t === 'object' &&
+    t.kind === 'signature' &&
+    t.typeParams === undefined &&
+    isPartialLiteralApplication(t, args.length)
+  )
+    return args.some((arg) => arg.type === 'error') ? 'error' : 'function';
+  // The completion of a partial application is typed as the full call.
+  const completed = partialApplicationCompletionType(fn, args, context);
+  if (completed !== undefined) return completed;
   // A callee that holds no function literal (a parameter or a symbol
   // declared `(real) -> real`) has a declared signature, a contract: an
   // argument that every value of its type refuses makes the call an error

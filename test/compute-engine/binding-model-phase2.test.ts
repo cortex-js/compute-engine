@@ -541,3 +541,218 @@ describe('THE HOLD OF A VALUELESS ARGUMENT COMPARES ONLY THE MAPPED POSITIONS', 
     ).toBe('k');
   });
 });
+
+describe('AN ARGUMENT BOUND WHOLE BESIDE A LAZY MAP', () => {
+  // The lazy map (more than `MAX_SIZE_EAGER_COLLECTION` elements) compares
+  // the lengths of the mapped arguments only: `L` is bound whole.
+  const literal = fn(
+    ['Add', 'x', ['Length', 'L']],
+    typed('x', 'broadcastable<real>'),
+    typed('L', 'list<real>')
+  );
+  const whole = ['List', 1, 2, 3];
+  for (const n of [50, 200])
+    test(`Range(1, ${n}) on every route, sync and async`, async () => {
+      const ce = engine();
+      define(ce, 'g', literal);
+      const range = ['Range', 1, n];
+      for (const json of [
+        ['g', range, whole],
+        [literal, range, whole],
+        ['Apply', literal, range, whole],
+      ]) {
+        for (const r of [
+          value(ce, json),
+          await ce.box(json as never).evaluateAsync(),
+        ]) {
+          expect([json, r.count]).toEqual([json, n]);
+          expect([json, [1, 2, 3].map((k) => r.at(k)?.json)]).toEqual([
+            json,
+            [4, 5, 6],
+          ]);
+        }
+      }
+    });
+
+  test('two mapped lists of different lengths are incompatible-dimensions', async () => {
+    const ce = engine();
+    const both = fn(
+      ['Add', 'x', 'y'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'broadcastable<real>')
+    );
+    define(ce, 'g', both);
+    const range = ['Range', 1, 200];
+    for (const json of [
+      ['g', range, whole],
+      [both, range, whole],
+      ['Apply', both, range, whole],
+    ]) {
+      expect([json, errorCode(value(ce, json))]).toEqual([
+        json,
+        'incompatible-dimensions',
+      ]);
+      expect([
+        json,
+        errorCode(await ce.box(json as never).evaluateAsync()),
+      ]).toEqual([json, 'incompatible-dimensions']);
+    }
+  });
+});
+
+describe('A PARTIAL APPLICATION NEVER MAPS', () => {
+  // The partial application of a literal holds each supplied argument
+  // whole, a list or a tuple at a parameter declared `broadcastable<T>`
+  // included, and the call maps when its last argument arrives
+  // (`docs/EFFECTS-MODEL.md`, "Currying / partial application").
+  const literal = fn(
+    ['Add', 'x', 'y'],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real')
+  );
+  const withDefault = fn(
+    ['Add', 'x', 'y', 'k'],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real'),
+    ['Optional', 'k', 2]
+  );
+  const withRest = fn(
+    ['Add', 'x', 'y', ['Length', 'r']],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real'),
+    ['Spread', 'r']
+  );
+  const holds = async (ce: ComputeEngine, json: Json, want?: Json) => {
+    const x = ce.box(json as never);
+    const v = x.evaluate();
+    if (want !== undefined) expect([json, v.json]).toEqual([json, want]);
+    expect([json, v.type.matches(x.type)]).toEqual([json, true]);
+    expect([json, (await x.evaluateAsync()).json]).toEqual([json, v.json]);
+    return v;
+  };
+  for (const [arg, want] of [
+    [
+      ['List', 1, 2],
+      ['List', 11, 12],
+    ],
+    [
+      ['Tuple', 1, 2],
+      ['Tuple', 11, 12],
+    ],
+  ] as [Json, Json][])
+    test(`${JSON.stringify(arg)}: one residual; the completed call is the full call`, async () => {
+      const ce = engine();
+      for (const json of [
+        [literal, arg],
+        ['Apply', literal, arg],
+      ]) {
+        const v = await holds(ce, json);
+        expect([json, v.operator]).toEqual([json, 'Function']);
+        expect([json, ce.box(json as never).type.toString()]).toEqual([
+          json,
+          '(y: real) -> any',
+        ]);
+      }
+      for (const json of [
+        [[literal, arg], 10],
+        ['Apply', [literal, arg], 10],
+        ['Apply', ['Apply', literal, arg], 10],
+        [literal, arg, 10],
+      ])
+        await holds(ce, json, want);
+    });
+
+  test('a scalar keeps the result of the signature', async () => {
+    const ce = engine();
+    expect(ce.box([literal, 5] as never).type.toString()).toBe(
+      '(y: real) -> real'
+    );
+    await holds(ce, [[literal, 5], 10], 15);
+  });
+
+  test('a parameter with a default or a rest parameter', async () => {
+    const ce = engine();
+    const xs = ['List', 1, 2];
+    for (const f of [withDefault, withRest]) {
+      const v = await holds(ce, [f, xs]);
+      expect(v.operator).toBe('Function');
+    }
+    await holds(ce, [[withDefault, xs], 10], ['List', 13, 14]);
+    await holds(ce, [withDefault, xs, 10], ['List', 13, 14]);
+    await holds(ce, [[withRest, xs], 10], ['List', 11, 12]);
+    await holds(ce, [withRest, xs, 10], ['List', 11, 12]);
+  });
+
+  test('the named route: a function with a typed parameter is not curried', async () => {
+    // An arity rule of the named route, not a mapping rule: `g(5)` is the
+    // `missing` error too.
+    const ce = engine();
+    define(ce, 'g', literal);
+    for (const json of [
+      ['g', ['List', 1, 2]],
+      ['g', 5],
+    ]) {
+      const x = ce.box(json as never);
+      expect([json, x.type.toString(), errorCode(x.evaluate())]).toEqual([
+        json,
+        'error',
+        'missing',
+      ]);
+      expect([json, errorCode(await x.evaluateAsync())]).toEqual([
+        json,
+        'missing',
+      ]);
+    }
+    expect(value(ce, ['g', ['List', 1, 2], 10]).json).toEqual([
+      'List',
+      11,
+      12,
+    ]);
+  });
+});
+
+describe('THE CALL THAT COMPLETES A PARTIAL APPLICATION', () => {
+  // The completed call is typed with every argument, the ones of the
+  // partial application included (P1: `x` binds the list whole).
+  const routes = (f: Json, a: Json, b: Json): Json[] => [
+    [[f, a], b],
+    ['Apply', [f, a], b],
+    [f, a, b],
+  ];
+  const check = async (ce: ComputeEngine, json: Json, want: Json) => {
+    const x = ce.box(json as never);
+    const v = x.evaluate();
+    expect([json, v.json]).toEqual([json, want]);
+    expect([json, v.type.matches(x.type)]).toEqual([json, true]);
+    expect([json, (await x.evaluateAsync()).json]).toEqual([json, want]);
+    return x.type.toString();
+  };
+  test('a list bound whole by the partial application', async () => {
+    const ce = engine();
+    define(
+      ce,
+      'h8',
+      fn(['Add', ['Sqrt', 'x'], ['At', 'a', 1], ['At', 'a', 2]], 'x', 'a')
+    );
+    for (const json of routes('h8', ['List', 1, 4], ['Tuple', 10, 20]))
+      await check(ce, json, ['List', 31, 32]);
+  });
+  test('a parameter type inferred from the body is not a contract', async () => {
+    const ce = engine();
+    define(ce, 'h7', fn(['Add', ['Max', 'x', 0], ['At', 'a', 1]], 'x', 'a'));
+    const types = new Set<string>();
+    for (const json of routes('h7', ['List', 1, -2], ['Tuple', 10, 20]))
+      types.add(await check(ce, json, 11));
+    expect([...types]).toHaveLength(1);
+    expect([...types][0]).not.toBe('error');
+  });
+  test('a partial application of a literal', async () => {
+    const ce = engine();
+    for (const json of routes(
+      fn(['Add', 'x', 'y'], 'x', 'y'),
+      ['List', 1, 2],
+      10
+    ))
+      await check(ce, json, ['List', 11, 12]);
+  });
+});

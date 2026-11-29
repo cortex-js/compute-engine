@@ -1443,7 +1443,12 @@ of a partial application is the deferred residual
 `(_1) ↦ Apply(f, a₁, …, aₖ, _1)`, which applies the original literal to all
 the arguments when the last one arrives. So the effects of the body fire
 exactly once, at saturation, and a curried value equals the full call. The
-supplied arguments are evaluated at the partial application.
+supplied arguments are evaluated at the partial application. A list or a
+tuple supplied at a parameter declared `broadcastable<T>` is held whole by
+the residual, and the call maps when the last argument arrives: with
+`L = (x: broadcastable<real>, y: real) ↦ x + y`, `Apply(L, [1, 2])` is one
+residual and `Apply(Apply(L, [1, 2]), 10)` is `[11, 12]`, as
+`Apply(L, [1, 2], 10)` is.
 
 A supplied argument whose value is `Nothing` is a computed `Nothing`, which
 the full call binds to its parameter. A written `Nothing` operand of `Apply`
