@@ -273,6 +273,15 @@
 
 ### Bug Fixes
 
+- **A written list of two bounds is a range also when a bound is a variable.**
+  In an `Element` clause, the list `["List", a, b]` of two integers is the range
+  from `a` to `b`. With `n` assigned `3`,
+  `["Set", "k", ["Condition", ["Element", "k", ["List", 1, "n"]]]]` gave
+  `["Set", 1, 3]`, while the list `["List", 1, 3]` gave `["Set", 1, 2, 3]`. A
+  bound that is not an integer literal is now evaluated, as the bound of a
+  `Range` is: the set is `["Set", 1, 2, 3]`, and the sum of `k` over the same
+  list is `6`, not `4`.
+
 - **In a scope with a user function named `Exp` or `Negate`, a power of a call
   of that function is a power of its value** (CE-1936). After
   `ce.declare('Exp', 'function')` and
