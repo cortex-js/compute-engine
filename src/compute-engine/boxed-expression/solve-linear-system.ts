@@ -8,6 +8,7 @@ import { findUnivariateRoots, rootsAsEquations } from './solve.js';
 import { expand } from './expand.js';
 import { add } from './arithmetic-add.js';
 import { isFunction, isSymbol, numericValue } from './type-guards.js';
+import { solvePolynomialSystemByGroebnerBasis } from './solve-polynomial-system.js';
 
 //
 // ── Solve-system trace ──────────────────────────────────────────────
@@ -742,13 +743,22 @@ function isEffectivelyZero(expr: Expression | undefined): boolean {
 
 /**
  * Solve a system of polynomial equations that may be non-linear.
- * Currently supports:
+ * The strategies, in this order:
  * 1. Product + sum pattern: xy = p, x + y = s (2 equations, 2 variables)
  * 2. Substitution-reducible: one equation is linear in one variable
+ *    (2 equations, 2 variables)
+ * 3. A Gröbner basis, for equations that are polynomials with rational
+ *    coefficients in two or more unknowns, with finitely many solutions
+ *    (see `solvePolynomialSystemByGroebnerBasis()`)
+ *
+ * Only the real solutions are returned, except that an unknown declared
+ * `complex` keeps its non-real values in the Gröbner basis strategy.
  *
  * @param equations - Array of Expression representing equations (Equal expressions)
  * @param variables - Array of variable names to solve for
- * @returns Array of solution objects, or null if unsolvable
+ * @returns Array of solution objects, or null if unsolvable. An empty array
+ * is a decision: the system has no solution in the domains of its unknowns
+ * (only the Gröbner basis strategy gives it).
  *
  * @example
  * ```typescript
@@ -763,9 +773,40 @@ export function solvePolynomialSystem(
   variables: string[],
   trace?: RuleSteps
 ): Array<Record<string, Expression>> | null {
-  if (equations.length !== 2 || variables.length !== 2) return null;
-
+  if (equations.length === 0 || variables.length < 2) return null;
   const ce = equations[0].engine;
+
+  if (equations.length === 2 && variables.length === 2) {
+    const result = solveTwoByTwoPolynomialSystem(
+      equations,
+      variables,
+      ce,
+      trace
+    );
+    if (result !== null) return result;
+  }
+
+  // A Gröbner basis. It records into a provisional local trace, as the
+  // strategies above do.
+  const gbTrace: RuleSteps | undefined = trace ? [] : undefined;
+  const result = solvePolynomialSystemByGroebnerBasis(
+    ce,
+    equations,
+    variables,
+    gbTrace
+  );
+  if (result !== null && trace && gbTrace) trace.push(...gbTrace);
+  return result;
+}
+
+/** The product + sum pattern and the substitution method, for 2 equations
+ * in 2 unknowns. */
+function solveTwoByTwoPolynomialSystem(
+  equations: Expression[],
+  variables: string[],
+  ce: ComputeEngine,
+  trace?: RuleSteps
+): Array<Record<string, Expression>> | null {
   const [x, y] = variables;
 
   // Normalize equations to lhs - rhs = 0 form

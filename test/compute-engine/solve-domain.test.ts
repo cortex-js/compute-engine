@@ -2745,7 +2745,7 @@ describe('SOLVE A SYSTEM WITH A COMPARISON CHAIN', () => {
         ['Equal', 'x', ['Multiply', 2, 'y']],
       ])
       .solve(['x', 'y']);
-    expect(r).toBeNull();
+    expect(r).toEqual([]);
   });
 
   test('an inequality chain bounds the region on each side', () => {

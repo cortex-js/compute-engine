@@ -1210,10 +1210,12 @@ describe('SOLVING SYSTEMS OF LINEAR EQUATIONS', () => {
     expect(result.y.json).toBe(3);
   });
 
-  test('should return null for inconsistent system: x+y=1, x+y=2', () => {
+  test('should return [] for inconsistent system: x+y=1, x+y=2', () => {
     const e = expr('\\begin{cases}x+y=1\\\\x+y=2\\end{cases}');
+    // The Gröbner basis of the equations is [1]: a proof that the system
+    // has no solution.
     const result = e.solve(['x', 'y']);
-    expect(result).toBeNull();
+    expect(result).toEqual([]);
   });
 
   test('should solve non-linear product-sum system: xy=6, x+y=5', () => {
@@ -1380,13 +1382,15 @@ describe('SOLVING SYSTEMS OF LINEAR EQUATIONS', () => {
     expect(lhs.json).toBe(12);
   });
 
-  test('should return null for inconsistent under-determined system', () => {
+  test('should return [] for inconsistent under-determined system', () => {
     // x + y = 5
     // x + y = 7
     // These are inconsistent (no solution)
     const e = expr('\\begin{cases}x+y=5\\\\x+y=7\\end{cases}');
+    // The Gröbner basis of the equations is [1]: a proof that the system
+    // has no solution.
     const result = e.solve(['x', 'y']);
-    expect(result).toBeNull();
+    expect(result).toEqual([]);
   });
 });
 
@@ -1958,15 +1962,17 @@ describe('SOLVING SYSTEMS VIA And OPERATOR', () => {
     expect(result.z.json).toBe(3);
   });
 
-  test('should return null for inconsistent And system', () => {
+  test('should return [] for inconsistent And system', () => {
     const ce = engine;
     const e = ce.expr([
       'And',
       ['Equal', ['Add', 'x', 'y'], 1],
       ['Equal', ['Add', 'x', 'y'], 2],
     ]);
+    // The Gröbner basis of the equations is [1]: a proof that the system
+    // has no solution.
     const result = e.solve(['x', 'y']);
-    expect(result).toBeNull();
+    expect(result).toEqual([]);
   });
 });
 
@@ -2420,8 +2426,23 @@ describe('MULTI-VARIABLE SOLVE (system of equations)', () => {
   });
 
   test('a system the solver cannot decide stays inert', () => {
-    // An inconsistent linear system: the solver conflates "no solution"
-    // with "cannot solve", so the honest result is inert, not [].
+    // The univariate solver gives the roots of x³ − 3x + 1 only as floats:
+    // the system solver has no answer, and the result is inert, not [].
+    const inert = ce
+      .expr([
+        'Solve',
+        [
+          'List',
+          ['Equal', ['Add', ['Power', 'x', 3], ['Multiply', -3, 'x'], 1], 0],
+          ['Equal', 'y', 'x'],
+          ['Equal', 'z', 'x'],
+        ],
+        ['List', 'x', 'y', 'z'],
+      ])
+      .evaluate();
+    expect(inert.operator).toBe('Solve');
+    // An inconsistent linear system: its Gröbner basis is [1], a proof that
+    // it has no solution, thus the result is [].
     const r = ce
       .expr([
         'Solve',
@@ -2433,7 +2454,7 @@ describe('MULTI-VARIABLE SOLVE (system of equations)', () => {
         ['List', 'x', 'y'],
       ])
       .evaluate();
-    expect(r.operator).toBe('Solve');
+    expect(r.json).toEqual(['List']);
   });
 
   test('variable order determines tuple order', () => {

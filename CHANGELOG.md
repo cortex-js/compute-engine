@@ -1,3 +1,28 @@
+## [Unreleased]
+
+### New Features
+
+- **`Solve` solves systems of polynomial equations in any number of unknowns
+  with a Gröbner basis.** A system whose equations are polynomials with rational
+  coefficients in the unknowns, and which has finitely many solutions, is solved
+  when the univariate solver gives the values of each unknown exactly.
+  `Solve([x + y + z = 6, xy + yz + zx = 11, xyz = 6], [x, y, z])` gives the six
+  permutations of `(1, 2, 3)`, and
+  `Solve([x^2 + y^2 = 1, 4x^2 + y^2 = 2], [x, y])` gives `(±√3/3, ±√6/3)`.
+  Before, only systems of two equations in two unknowns of the form
+  `xy = p, x + y = s`, or with an equation linear in one unknown, were solved. A
+  system with no solution now gives `[]` instead of staying unevaluated:
+  `x + y = 1, x + y = 2`, `x^2 + y^2 = 1, x^2 + y^2 = 4`, and
+  `x^2 + y^2 = -1, x = y`, which has only complex solutions (as before, only the
+  real solutions are returned, except for unknowns declared `complex`:
+  `x^2 + y^2 = -2, x = y` then gives `x = y = ±i`). Each solution is checked
+  exactly in the equations. The system stays unevaluated when it has infinitely many solutions
+  (`x^2 + y^2 + z^2 = 1, x = y^2` in `x`, `y`, `z`), when an equation has a
+  parameter or a floating-point coefficient, when the univariate solver gives
+  the values of an unknown only as floating-point numbers
+  (`x^3 - 3x + 1 = 0, y = x, z = x`), or when the computation exceeds its work
+  limit.
+
 ## 0.206.0 _2026-11-29_
 
 ### New Features
