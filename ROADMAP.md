@@ -1208,6 +1208,35 @@ program and the library.
 
 ## Performance
 
+### CE-2042. Organize the tests by topic, and test the numeric kernels apart from the engine
+
+**Status:** ready; task, L. approved 2026-11-29. Rule for new tests:
+`CODING-STYLEGUIDE.md`, "Behavior and tests". **Witness:** a release on
+2026-11-29: the full suite of the publish check took 646 s, set by one test file.
+
+The suite has 2,254 test files. 387 are named after an issue (`ce-1600-…`), and
+many others after a symptom, so the tests of one topic are spread over many
+files: eight files test the Zeta family. Nobody can tell which tests repeat
+each other or test nothing a user would notice. 1,876 files import the whole
+engine, so a change anywhere in `src/` reruns them all, although the numeric
+kernels (`src/compute-engine/numerics/`, 51,000 lines) change about 3.6 times
+less per line than the rest of `src/` (2026-10-29 to 11-29).
+
+- **CE-2042.1** A kernel test module: tests that call the kernels of
+  `numerics/` and the GLSL and WGSL helpers directly, with no
+  `ComputeEngine`, against stored reference values (from mpmath, or the
+  interpreter once). A separate Jest project, run when a file it imports
+  changed and in the nightly tier. Start with the Zeta family:
+  `ce-1600-glsl-complex-zeta.test.ts` spends 74 of its 120 s computing
+  `PolyLog` reference values with the interpreter.
+- **CE-2042.2** An inventory of the test files: for each, its topic, the
+  operators and kernels it reaches, its time in the last full run, and the
+  assertions it shares with other files. It lists the candidate merges and
+  the tests that repeat others.
+- **CE-2042.3** Merge the files of each topic into one, keep one test per
+  case, and keep one or two values per function in the engine tests (the
+  wiring). Slowest topics first.
+
 ### CE-314. Worker threads for parallel numeric kernels: the Epsil route and the API name
 
 **Status:** ready; capability. User decision 2026-10-20: the Epsil asynchronous
