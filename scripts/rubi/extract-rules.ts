@@ -134,15 +134,20 @@ export function extractRules(filePath: string): ExtractResult {
  * the fix. Every correction must cite the math and stay minimal.
  */
 function applyUpstreamCorrections(filePath: string, rules: RubiRule[]): void {
-  // 1.1.3.6 (rules #19/#20): splitting (e+f·x^n) out of (g·x)^m gives
+  // 1.1.3.6 (rules #19/#20) and 1.1.2.6 (rules #13/#14): splitting (e+f·x^n)
+  // out of (g·x)^m gives
   //   f·x^n·(g·x)^m = (f/g^n)·(g·x)^(m+n)  — the second term's coefficient is
   // f/g^n, but the Rubi source writes f/e^n (e is the *constant* of the third
   // binomial, not the coefficient g of (g·x)^m). With the common default g=1
   // this should be just f, yet f/e^n divides by e^n. Surfaced as a wrong
   // antiderivative for ∫x^m·(c+d·x³)^(k/2)/(8c−d·x³) (1.1.3.4 two-binomial
-  // family). Matched by content, not index (f/e^n is never a correct split
+  // family) and for ∫(e·x)^m·(A+B·x²)/((a+b·x²)·(c+d·x²)) (1.1.2.6, n = 2).
+  // Matched by content, not index (f/e^n is never a correct split
   // coefficient, and only these rules carry the pattern). Fix: f/e^n → f/g^n.
-  if (filePath.includes('1.1.3.6 (g x)^m')) {
+  if (
+    filePath.includes('1.1.3.6 (g x)^m') ||
+    filePath.includes('1.1.2.6 (g x)^m')
+  ) {
     const fix = (node: Json): Json => {
       if (Array.isArray(node)) {
         if (
@@ -159,6 +164,91 @@ function applyUpstreamCorrections(filePath: string, rules: RubiRule[]): void {
     };
     for (const r of rules) r.rhs = fix(r.rhs);
   }
+
+  // 4.3.9 (rules #25/#26): the substitution u = Cot[d+e·x]/g has
+  // du = −(e/g)·(1+g²u²) dx, so the factor of the Subst is −g/e; for
+  // u = Tan[d+e·x]/g it is +g/e. The Rubi source has the two signs swapped,
+  // and ∫cot(d+e·x)²/√(a+b·tan²+c·tan⁴) came out as the negative of the
+  // integrand's antiderivative. Fix: negate #25, drop the Negate of #26.
+  //
+  // 4.3.9 (rule #10): the pattern is cos^m·(a+b·cot^n+c·tan^(2n))^p, but the
+  // right-hand side (the mirror of #9 under u = Sin[d+e·x]) integrates
+  // cos^m·(a+b·cot^n+c·cot^(2n))^p. Fix: tan → cot in the c term of the
+  // pattern, so the rule matches the integrand it integrates.
+  if (filePath.includes('4.3.9 trig^m (a+b tan^n+c tan^(2 n))^p')) {
+    const r10 = rules.find((rule) => rule.index === 10);
+    let fixed10 = 0;
+    const fixLhs = (node: Json): Json => {
+      if (!Array.isArray(node)) return node;
+      if (
+        node[0] === 'Power' &&
+        Array.isArray(node[1]) &&
+        node[1][0] === 'tan' &&
+        JSON.stringify(node[2]) === '["BlankOptional","n2"]'
+      ) {
+        fixed10 += 1;
+        return ['Power', ['cot', node[1][1]], node[2]];
+      }
+      return node.map(fixLhs);
+    };
+    if (r10 !== undefined) r10.lhs = fixLhs(r10.lhs);
+    if (fixed10 !== 1 || !JSON.stringify(r10?.lhs).includes('"cos"'))
+      throw new Error('4.3.9 #10: expected one tan^n2 in a cos^m pattern');
+
+    const r25 = ruleAt(rules, 25, 'Cot');
+    if (
+      !Array.isArray(r25.rhs) ||
+      r25.rhs[0] !== 'Multiply' ||
+      JSON.stringify(r25.rhs[1]) !== '["Divide","g","e_var"]'
+    )
+      throw new Error('4.3.9 #25: the correction expects the factor g/e');
+    r25.rhs = ['Negate', r25.rhs];
+    const r26 = ruleAt(rules, 26, 'Tan');
+    if (!Array.isArray(r26.rhs) || r26.rhs[0] !== 'Negate')
+      throw new Error('4.3.9 #26: the correction expects a Negate');
+    r26.rhs = r26.rhs[1];
+  }
+
+  // 5.3.2 (rules #21/#22): taking the factor d^m out of (d·x)^m keeps the
+  // integrand otherwise unchanged, but the Rubi source writes ArcTan[c*x]
+  // (ArcCot[c*x]) in the new integrand where the pattern has
+  // ArcTan[c*x^n] (ArcCot[c*x^n]), so ∫(d·x)^m·(a+b·arctan(c·x^n)) was
+  // integrated with n = 1. Fix: c·x → c·x^n in that argument.
+  if (filePath.includes('5.3.2 (d x)^m (a+b arctan(c x^n))^p')) {
+    const targets: [number, string][] = [
+      [21, 'Arctan'],
+      [22, 'Arccot'],
+    ];
+    for (const [index, head] of targets) {
+      const r = ruleAt(rules, index, head);
+      let fixed = 0;
+      const fix = (node: Json): Json => {
+        if (!Array.isArray(node)) return node;
+        if (
+          node[0] === head &&
+          JSON.stringify(node[1]) === '["Multiply","c","x"]'
+        ) {
+          fixed += 1;
+          return [head, ['Multiply', 'c', ['Power', 'x', 'n']]];
+        }
+        return node.map(fix);
+      };
+      r.rhs = fix(r.rhs);
+      if (fixed !== 1)
+        throw new Error(`5.3.2 #${index}: expected one ${head}[c*x]`);
+    }
+  }
+}
+
+/** The rule at `index`, checked to mention `head` in its right-hand side, so
+ * that a correction keyed by index fails loudly when the source changes. */
+function ruleAt(rules: RubiRule[], index: number, head: string): RubiRule {
+  const r = rules.find((rule) => rule.index === index);
+  if (r === undefined || !JSON.stringify(r.rhs).includes(`"${head}"`))
+    throw new Error(
+      `upstream correction: rule #${index} is not a ${head} rule`
+    );
+  return r;
 }
 
 function normalizeRule(index: number, expr: Json, source: string): RubiRule {

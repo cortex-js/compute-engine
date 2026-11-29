@@ -1568,13 +1568,16 @@ function rtAuxBody(u: Expression, n: number): Expression {
       const c = fs[iNeg];
       const rest = fs.filter((_, i) => i !== iNeg);
       if (c.isSame(-1)) {
-        // single inverted power: -1/w^k → 1/RtAux[-w^(-k)] — push the
-        // sign inside the inversion
+        // single inverted power: -1/w^k → 1/RtAux[-w^k] — push the sign
+        // inside the inversion. The sign applies to the power, not to its
+        // base (Rubi's `-v[[1]]^(-v[[2]])`): for an even k, (-w)^k = w^k
+        // drops it, and Rt[-1/c², 2] came out 1/c instead of the imaginary
+        // 1/Rt[-c², 2].
         if (rest.length === 1 && rest[0].operator === 'Power' && rest[0].ops) {
           const [w, k] = rest[0].ops;
           const kv = realNum(k);
           if (kv !== null && kv < 0)
-            return ce.One.div(rtAux(w.neg().pow(-kv).evaluate(), n));
+            return ce.One.div(rtAux(w.pow(-kv).neg().evaluate(), n));
         }
         if (rest.length > 1) {
           // pair the -1 with the best sum-base factor
