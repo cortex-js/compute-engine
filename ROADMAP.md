@@ -611,7 +611,11 @@ elimination, and a reduced basis.
 
 - **CE-2022.2** Use a lex basis in `Solve` for a system of polynomial
   equations (elimination, then back-substitution through the univariate
-  solver).
+  solver). `groebnerBasis` (`src/compute-engine/polynomial/groebner.ts`)
+  computes lex directly only for small systems: katsura-3 in 2 ms, cyclic-5
+  in about 1 s, eco-7 in about 7 s; katsura-5 and noon-4 do not finish in
+  20 s, where grevlex takes milliseconds. For a zero-dimensional ideal,
+  compute grevlex and convert to lex with FGLM.
 
 ### CE-2024. Guided integration: check the steps a learner proposes
 
