@@ -801,7 +801,8 @@ function interpreterRun(
     // A positional argument is boxed under its parameter's declared type
     // (`(p: tuple<number, number>) -> …` receives `[0, 0]` as a POINT), as
     // the vars-object convention below does through `declaredTypeOf`.
-    const paramTypes = functionLiteralParameters(expr).map((p) => p.type);
+    const params = functionLiteralParameters(expr);
+    const paramTypes = params.map((p) => p.type);
     // The absent result is spelled by the static type of the application,
     // which is the function's result type for these arguments.
     const apply = (f: Expression, args: unknown[]) => {
@@ -816,17 +817,20 @@ function interpreterRun(
     // With names of the options `inputs`, `symbolic` or `vars`, the
     // argument after those of the parameters is the inputs object, as for
     // the compiled code: `run(a, b, { k: 2 })`. A rest parameter takes any
-    // number of arguments: the inputs object is then the last argument,
-    // when it is an object that is not a value (a list, a complex number,
-    // a color).
+    // number of arguments, and a parameter with a default value can be left
+    // out: the inputs object is then the last argument after the required
+    // ones, when it is an object that is not a value (a list, a complex
+    // number, a color). `run(1, { k: 10 })` for `(x, y = 2) => x + y + k`
+    // gives `y` its default.
     const arity = paramTypes.length;
     const named = (explicitInputs?.size ?? 0) > 0;
     const rest = isFunction(expr.ops[expr.nops - 1], 'Spread');
+    const required = params.filter((p) => !p.optional).length - (rest ? 1 : 0);
     const inputsAt = (args: unknown[]): number => {
       if (!named) return -1;
-      if (!rest) return args.length > arity ? arity : -1;
+      if (!rest && required === arity) return args.length > arity ? arity : -1;
       const last = args[args.length - 1];
-      return args.length >= arity &&
+      return args.length > required &&
         typeof last === 'object' &&
         last !== null &&
         !Array.isArray(last) &&

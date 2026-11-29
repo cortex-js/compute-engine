@@ -3096,9 +3096,11 @@ body reads from outside itself are of three kinds:
   unspecified. The interpreter fallback of a function that declines takes
   the same arguments, and gives a captured local that is an input its value
   for every function of the block that reads it, for the time of the run.
-  For a function with a rest parameter, the fallback reads the last argument
-  as the inputs object when it is an object that is not a list, a complex
-  number or a color. On interval-js a function that reads an input declines.
+  For a function with a rest parameter or a parameter with a default value,
+  the fallback reads the last argument after the required ones as the inputs
+  object when it is an object that is not a list, a complex number or a
+  color: `run(1, { k: 10 })` for `(x, y = 2) => x + y + k` gives `y` its
+  default. On interval-js a function that reads an input declines.
 
 Any other name that the body reads (a name with no value that is not in
 `inputs`) declines, with the name in `diagnostic.binding`: the engine itself

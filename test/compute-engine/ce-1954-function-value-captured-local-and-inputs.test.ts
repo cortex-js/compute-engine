@@ -432,6 +432,38 @@ let f = (a, ...xs) => a + length(xs) + k`),
     expect(run(1, 2, 3)).toBe(9);
   });
 
+  // A parameter with a default value can be left out: the inputs object is
+  // then the last argument, and the parameter has its default.
+  test('the fallback of a literal with a default parameter that is left out', () => {
+    const result = compile(
+      valueOf(`let k = 6
+let f = (x, y = 2) => x + y + k`),
+      { to: 'javascript', inputs: { k: 'real' } }
+    );
+    expect(result.success).toBe(false);
+    const run = result.run as Run;
+    expect(run(1, { k: 10 })).toBe(13);
+    expect(run(1, 3, { k: 10 })).toBe(14);
+    expect(run(1)).toBe(9);
+  });
+
+  // A `const k` of an inner block shadows the `k` of the outer block. The
+  // input is the `k` that the literal reads; the function `g` reads the
+  // outer `k`, another variable, which keeps its value (as a variable of the
+  // engine with the name of a local does).
+  test('the fallback gives the input to the local that the literal reads', () => {
+    const result = compile(
+      valueOf(
+        `let f = do { const k = 2; function g(y) { y + k }; do { const k = 3; (x, z = 0) => x + k + g(x) } }`
+      ),
+      { to: 'javascript', inputs: { k: 'real' } }
+    );
+    expect(result.success).toBe(false);
+    const run = result.run as Run;
+    expect(run(1, 0, { k: 10 })).toBe(14);
+    expect(run(1, 0)).toBe(7);
+  });
+
   test('on interval-js a literal with an input declines', () => {
     const f = valueOf(`let k = 6
 let f = (x) => x + k`);

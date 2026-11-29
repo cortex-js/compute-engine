@@ -1256,8 +1256,8 @@ function evaluateArrayFrom(
   } else if (isMutableArray(xs)) {
     noteArrayRead(xs);
     cellType ??= xs.cellType.type;
-    // Run a pending fetch here, outside the `try` below, so that a
-    // `RangeError` of the fetch is not read as a refused allocation.
+    // Run a pending fetch here, so that the count below is that of the
+    // fetched cells. It runs again after the allocation function of the host.
     void xs.cells;
     source = { copy: xs };
   } else if (!xs.isCollection) {
@@ -1284,10 +1284,15 @@ function evaluateArrayFrom(
         : source.elements.length;
   if (!beforeArrayAllocation(ce, count, bytesPerCell(cellType)))
     return arrayAllocationRefused(ce, count);
-  // The allocation function of the host can change the count of a source
-  // array (a `Swap` with a longer one): the permission was for `count`.
-  if ('copy' in source && source.copy.count !== count)
-    return arrayAllocationRefused(ce, count);
+  if ('copy' in source) {
+    // The allocation function of the host can mark the source stale: run
+    // the fetch that this leaves pending here, outside the `try` below, so
+    // that a `RangeError` of the fetch is not read as a refused allocation.
+    void source.copy.cells;
+    // It can also change the count of the source (a `Swap` with a longer
+    // array): the permission was for `count`.
+    if (source.copy.count !== count) return arrayAllocationRefused(ce, count);
+  }
   let result: Expression;
   try {
     result = ce._array(cellType, source);

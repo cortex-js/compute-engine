@@ -167,6 +167,20 @@ d[1] = rgb(0, 0, 1)
     expect(asked).toEqual([1]);
   });
 
+  test('a fetch that the allocation function leaves pending is not a refused allocation', () => {
+    const h = ce.array(new Uint8Array([1, 2, 3]));
+    ce.assign('h', h);
+    ce.arrayAllocation = () => {
+      h.markStale(() => {
+        throw new RangeError('fetch failed');
+      });
+      return true;
+    };
+    const v = evaluate(['ArrayFrom', 'h']);
+    expect(errorCode(v)).toBe('internal-error');
+    expect(JSON.stringify(v.json)).toContain('fetch failed');
+  });
+
   test('a copy into a narrower cell type checks each cell', () => {
     expect(
       errorCode(

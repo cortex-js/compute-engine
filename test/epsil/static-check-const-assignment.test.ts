@@ -694,6 +694,27 @@ describe('A COMPOUND ASSIGNMENT (`+=`) TO A CONSTANT', () => {
       'AddTo(c, 2)',
     ]);
   });
+
+  // The call keeps the nested target `At(At(m, 1), 2)`, where `m[1][2] += 1`
+  // is `At(m, 1, 2)`: both are read with 2 positions.
+  test('a call of `AddTo` on a cell of an array in a constant list', () => {
+    for (const write of ['m[1][2] += 1', 'AddTo(m[1][2], 1)']) {
+      const source = `const m = [arrayFrom([1, 2])]\n${write}\nm[1][2]`;
+      expect(check(source)).toEqual([]);
+      const r = run(source);
+      expect(r.diagnostics).toEqual([]);
+      expect(r.value.toString()).toBe('3');
+    }
+  });
+
+  test('a call of `AddTo` on an element of a nested constant list', () => {
+    expect(
+      check('const c = [[1, 2]]\nAddTo(c[1][2], 1)\nc').map((d) => [
+        d.message[3],
+        d.at,
+      ])
+    ).toEqual([['constant-assignment', 'AddTo(c[1][2], 1)']]);
+  });
 });
 
 describe('ENGINE: THE ERROR CARRIES THE SITE OF THE ASSIGNMENT', () => {

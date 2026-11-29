@@ -1,3 +1,35 @@
+## [Unreleased]
+
+### Behavior Changes
+
+- **`ArrayFrom(a)` of a mutable array copies a cell that the host wrote
+  outside the cell type.** Since 0.205.0 the copy takes the storage of `a`
+  when the cells already fit the new cell type, so a cell that the host wrote
+  directly in the storage (200 in the bytes of an `array<integer<0..100>>`)
+  is copied as it is. Before 0.205.0 it gave an `incompatible-type` error. A
+  copy into a narrower cell type still checks each cell.
+- **`ArrayFrom(a)` gives `array-allocation-refused` when `ce.arrayAllocation`
+  changes the count of `a`.** The function of the host permits a count; when
+  it changes the source (a `Swap` of `a` with a longer array), no array is
+  made. Before 0.205.0 the copy had the cells read before the call.
+
+### Resolved Issues
+
+- **A call of `AddTo` on a cell of an array that a constant list holds is no
+  longer reported.** With `const m = [arrayFrom([1, 2])]`, `epsil check`
+  reported `AddTo(m[1][2], 1)` as an assignment to the constant `m`, although
+  the program stores 3 in the array and `m[1][2] += 1` was not reported. Both
+  are now stores of a cell. `AddTo(c[1][2], 1)` with `const c = [[1, 2]]` is
+  still reported.
+- **The run of a compiled function value that leaves out a parameter with a
+  default value reads the inputs object.** For `(x, y = 2) => x + y + k`
+  compiled with `inputs: { k: "real" }`, `run(1, { k: 10 })` read the object
+  as `y` and gave `NaN`; it now gives `13`.
+- **A fetch that `ce.arrayAllocation` leaves pending during `ArrayFrom(a)` is
+  no longer reported as `array-allocation-refused`.** When the function of
+  the host marks `a` stale and the fetch fails, the error of the fetch is
+  reported.
+
 ## 0.205.0 _2026-11-29_
 
 ### New Features

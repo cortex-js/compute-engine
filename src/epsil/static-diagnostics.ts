@@ -2111,10 +2111,10 @@ type ConstantWrites = {
    * the index of the statement. */
   pending: Map<number, ParsingDiagnostic[]>;
   /** The source start of the name of each element write that is the store
-   * of a cell (`cellStoreSites()`), with the number of its positions. */
+   * of a cell (`writeSites()`), with the number of its positions. */
   cellStores: Map<number, number>;
   /** The source start of the name that each compound assignment writes
-   * (`compoundTargetSites()`). */
+   * (`writeSites()`). */
   compoundTargets: Set<number>;
 };
 
@@ -2145,8 +2145,7 @@ function constantWritesOf(
     registered: new Set(),
     functionRanges: undefined,
     pending: new Map(),
-    cellStores: cellStoreSites(program),
-    compoundTargets: compoundTargetSites(program),
+    ...writeSites(program),
   };
 }
 
@@ -2166,71 +2165,64 @@ function compoundTargetStart(node: MathJsonExpression): number | undefined {
 }
 
 /**
- * The source start of the name that each compound assignment of the boxed
- * program `program` writes: `c` in `c += 1`, `AddTo(c, 1)`, and in
- * `c[i] += 1`, `AddTo(At(c, i), 1)`. The scope-aware walk of the program
+ * The compound assignments and the stores of a cell of the boxed program
+ * `program`, in one walk.
+ *
+ * `compoundTargets` holds the source start of the name that each compound
+ * assignment writes: `c` in `c += 1`, `AddTo(c, 1)`, and in `c[i] += 1`,
+ * `AddTo(At(c, i), 1)`. The scope-aware walk of the program
  * (`documentBindings()`) records this name as a `read` of its binding, but
  * at run time the compound assignment writes the binding as an `Assign`
  * does. A call of a user function or a parameter named `AddTo` is not the
  * library operator (`isLibraryOperator()`), and only reads its arguments.
- */
-function compoundTargetSites(
-  program: ReturnType<ComputeEngine['box']>
-): Set<number> {
-  const result = new Set<number>();
-  const stack = [program];
-  while (stack.length > 0) {
-    const node = stack.pop()!;
-    if (isFunction(node, 'AddTo') && isLibraryOperator(node)) {
-      let root = node.op1;
-      while (isFunction(root, 'At')) root = root.op1;
-      const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
-      if (start !== undefined) result.add(start);
-    }
-    // Read structurally, as `cellStoreSites()` reads the program.
-    const values = (node as { values?: readonly (typeof node)[] }).values;
-    if (Array.isArray(values)) stack.push(...values);
-    const ops = (node as { ops?: readonly (typeof node)[] }).ops;
-    if (ops !== undefined) stack.push(...ops);
-  }
-  return result;
-}
-
-/**
- * The source start of the root name of each store of a cell in the boxed
- * program `program`: each `Assign(At(a, …), v)` whose `a` is a name. The
- * canonical handler of `Assign` gives this form to the element write
- * `a[i] = v` of a name whose type can be an array (an array, an untyped
- * parameter, `any`, a union with an array), and keeps the form
+ *
+ * `cellStores` holds the source start of the root name of each store of a
+ * cell, with the number of its positions: each `Assign(At(a, …), v)` whose
+ * `a` is a name. The canonical handler of `Assign` gives this form to the
+ * element write `a[i] = v` of a name whose type can be an array (an array,
+ * an untyped parameter, `any`, a union with an array), and keeps the form
  * `Assign(a, ReplaceAt(a, i, v))` when the types prove a list
  * (`elementPathMayMeetArray()` in `library/core.ts`). Such a store writes a
  * cell of the array, not the binding, so it is not an assignment to a
- * constant: `const a = arrayFrom([1, 2]); a[1] = 5` is valid.
+ * constant: `const a = arrayFrom([1, 2]); a[1] = 5` is valid. The target of
+ * an `AddTo` is read through each `At`: `m[1][2] += 1` is
+ * `AddTo(At(m, 1, 2), 1)`, but the call `AddTo(m[1][2], 1)` keeps
+ * `At(At(m, 1), 2)`, and both have 2 positions.
  */
-function cellStoreSites(
-  program: ReturnType<ComputeEngine['box']>
-): Map<number, number> {
-  const result = new Map<number, number>();
+function writeSites(program: ReturnType<ComputeEngine['box']>): {
+  cellStores: Map<number, number>;
+  compoundTargets: Set<number>;
+} {
+  const cellStores = new Map<number, number>();
+  const compoundTargets = new Set<number>();
   const stack = [program];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    if (
-      (isFunction(node, 'Assign') || isFunction(node, 'AddTo')) &&
-      isFunction(node.op1, 'At')
-    ) {
-      const root = node.op1.op1;
+    const addTo = isFunction(node, 'AddTo');
+    if ((addTo || isFunction(node, 'Assign')) && node.nops > 0) {
+      let root = node.op1;
+      let depth = 0;
+      if (isFunction(root, 'At')) {
+        depth = root.nops - 1;
+        root = root.op1;
+        while (addTo && isFunction(root, 'At')) {
+          depth += root.nops - 1;
+          root = root.op1;
+        }
+      }
       const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
-      const depth = node.op1.nops - 1;
-      // The canonical `AddTo` keeps its `At` target also for a list, which
-      // it writes back to the name: it is a store only when the type of the
-      // name at the write can be an array. This also covers a local constant,
-      // which `registerConstant()` receives with no type.
-      if (
-        start !== undefined &&
-        (isFunction(node, 'Assign') ||
-          cellStoreMayMeetArray(root.type.type, depth))
-      )
-        result.set(start, depth);
+      if (start !== undefined) {
+        if (addTo && isLibraryOperator(node)) compoundTargets.add(start);
+        // The canonical `AddTo` keeps its `At` target also for a list, which
+        // it writes back to the name: it is a store only when the type of
+        // the name at the write can be an array. This also covers a local
+        // constant, which `registerConstant()` receives with no type.
+        if (
+          depth > 0 &&
+          (!addTo || cellStoreMayMeetArray(root.type.type, depth))
+        )
+          cellStores.set(start, depth);
+      }
     }
     // `ops` (functions) and `values` (dictionaries, the shape of a `let`
     // initializer), read structurally as `indexBoxedErrors()` reads them.
@@ -2239,7 +2231,7 @@ function cellStoreSites(
     const ops = (node as { ops?: readonly (typeof node)[] }).ops;
     if (ops !== undefined) stack.push(...ops);
   }
-  return result;
+  return { cellStores, compoundTargets };
 }
 
 /**
@@ -2302,15 +2294,15 @@ function statementHolding(
  * a block or a loop body (`if t { c = 2 }`), in a function body, and in each
  * leaf of a destructuring assignment (`(a, c) := (3, 4)`). The walk records
  * the target of a compound assignment (`c += 1`, `c[1] += 1`) as a `read`;
- * such a `read` is a write too (`compoundTargetSites()`). An assignment to
- * a binding that shadows the constant (a `let c`, a parameter `c`, a loop
- * variable `c`) is in the group of that binding, and is not reported. An
- * indexed assignment (`c[1] = 2`) is a `write` of `c` and is reported too,
- * except when its canonical form is the store of a cell,
- * `Assign(At(c, …), v)` or `AddTo(At(c, …), v)` (`cellStoreSites()`), which
- * does not change the binding. When `type` is given, the type of the constant once its
- * declaration is canonicalized, a store of a cell that this type rules out
- * is reported (`cellStoreMayMeetArray()`).
+ * such a `read` is a write too (`writeSites()`). An assignment to a binding
+ * that shadows the constant (a `let c`, a parameter `c`, a loop variable
+ * `c`) is in the group of that binding, and is not reported. An indexed
+ * assignment (`c[1] = 2`) is a `write` of `c` and is reported too, except
+ * when its canonical form is the store of a cell, `Assign(At(c, …), v)` or
+ * `AddTo(At(c, …), v)` (`writeSites()`), which does not change the binding.
+ * When `type` is given, the type of the constant once its declaration is
+ * canonicalized, a store of a cell that this type rules out is reported
+ * (`cellStoreMayMeetArray()`).
  *
  * The walk resolves a write that comes before a `let` of the same name in
  * an enclosing block to the outer binding, but at run time the write
