@@ -319,7 +319,33 @@ export function mpolyFromBoxed(
   expr: Expression,
   vars: string[]
 ): MPoly | null {
-  const e = ce.expr(['Expand', expr]).evaluate();
+  return mpolyFromExpanded(ce.expr(['Expand', expr]).evaluate(), vars);
+}
+
+/**
+ * Convert an expanded boxed polynomial (a sum of products of numbers and
+ * powers of the variables) to an {@link MPoly} over `vars`, as
+ * {@link mpolyFromBoxed} does after its expansion. `null` when `e` is not
+ * such a sum. The expansion of `mpolyFromBoxed` evaluates `Expand`, which
+ * replaces a symbol that has a value by its value; a caller that keeps the
+ * variables as names expands with `expand()` and calls this function.
+ */
+export function mpolyFromExpanded(
+  e: Expression,
+  vars: readonly string[]
+): MPoly | null {
+  return mpolyAndDenominatorFromExpanded(e, vars)?.poly ?? null;
+}
+
+/**
+ * As {@link mpolyFromExpanded}, and also return `denominator`, the least
+ * common multiple of the denominators of the coefficients of `e`: `e` is
+ * `poly / denominator`.
+ */
+export function mpolyAndDenominatorFromExpanded(
+  e: Expression,
+  vars: readonly string[]
+): { poly: MPoly; denominator: bigint } | null {
   const index = new Map(vars.map((v, i) => [v, i]));
 
   // First pass: collect (exponent, numerator, denominator) per term.
@@ -373,7 +399,7 @@ export function mpolyFromBoxed(
   let lcm = 1n;
   for (const t of collected) lcm = (lcm / igcd(lcm, t.den)) * t.den;
 
-  const poly = new MPoly(vars);
+  const poly = new MPoly([...vars]);
   for (const t of collected) {
     const c = t.num * (lcm / t.den);
     if (c !== 0n) {
@@ -383,7 +409,7 @@ export function mpolyFromBoxed(
       else poly.terms.set(key, next);
     }
   }
-  return poly;
+  return { poly, denominator: lcm };
 }
 
 /** Convert an {@link MPoly} back to a canonical boxed expression. */

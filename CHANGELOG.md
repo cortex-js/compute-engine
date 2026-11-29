@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### New Features
+
+- **`GroebnerBasis` gives the reduced Gröbner basis of a polynomial ideal,
+  over the rationals or over the integers modulo a prime.**
+  `GroebnerBasis([x^2 + y^2 - 1, x - y], [x, y])` is `[2y^2 - 1, x - y]` in
+  the default graded reverse lexicographic order, and
+  `GroebnerBasis([x^2 + y + z - 1, x + y^2 + z - 1, x + y + z^2 - 1], [x, y, z], {order -> "lex"})`
+  is `[x + y + z^2 - 1, y^2 - y - z^2 + z, 2yz^2 + z^4 - z^2, z^6 - 4z^4 + 4z^3 - z^2]`,
+  whose last element is a polynomial in `z` alone. The option
+  `{modulus -> p}` computes over the integers modulo the prime `p`:
+  `GroebnerBasis([x^2 + 1, x*y - 1], [x, y], {modulus -> 5})` is
+  `[y^2 + 1, x + y]`. An inconsistent system has the basis `[1]`. The
+  expression stays unevaluated when an input is not a polynomial in the
+  variables with rational coefficients, or when the computation exceeds its
+  work limit.
+
 ### Resolved Issues
 
 - **With the integration rules loaded, more antiderivatives with an

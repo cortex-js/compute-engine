@@ -670,6 +670,7 @@
       "Expand",
       "ExpandAll",
       "Factor",
+      "GroebnerBasis",
       "PartialFraction",
       "PiecewiseExpand",
       "Polynomial",
