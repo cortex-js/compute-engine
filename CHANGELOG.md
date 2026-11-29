@@ -124,6 +124,14 @@
   now `Rgb(0.9285976515499293, 0.4631929689711925, 0.39425107496989165)`.
   Exact values and `NaN` results do not change.
 
+- **The absolute value of a numeric indexed collection is typed so that it
+  holds the norm of a point** (CE-1840). With
+  `u: indexed_collection<number>`, `Abs(u)` was typed
+  `list<real<0..> | signed_infinity>`, but for `u := (1, 2)` it gives the
+  norm of the point, `√5`, which is not a list. It is now typed
+  `list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity`.
+  `Hypot(u, 3)` is now typed `list<number> | number` for the same reason.
+
 ### Improvements
 
 - **`ArrayFrom(a)` of a mutable array copies its storage when the cells

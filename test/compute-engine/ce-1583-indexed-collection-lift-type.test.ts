@@ -71,6 +71,72 @@ describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
   });
 });
 
+// CE-1840: a norm head (`Abs`, `Hypot`) reads a point as one value, whose
+// norm is a number, so the result is a number or a list.
+describe('CE-1840: a norm head over an indexed_collection<number> operand', () => {
+  test.each([
+    [
+      ['Abs', 'u'],
+      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
+    ],
+    [
+      ['Abs', ['Divide', 'u', 5]],
+      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
+    ],
+    [['Hypot', 'u', 3], 'list<number> | number'],
+    [['Hypot', 'u', 'u'], 'list<number> | number'],
+  ])('%j is typed %s', (json, expected) => {
+    const ce = engine();
+    expect(ce.box(json as never).type.toString()).toBe(expected);
+  });
+
+  test.each([
+    [['Abs', 'u'], '2.236'],
+    [['Hypot', 'u', 3], '3.741'],
+    [['Hypot', 'u', 'u'], '3.162'],
+  ])('the norm of a point, %j, matches the type', (json, digits) => {
+    const ce = engine();
+    const q = ce.box(json as never);
+    ce.assign('u', ['Tuple', 1, 2]);
+    const v = q.N();
+    expect(v.re.toString().startsWith(digits)).toBe(true);
+    expect(v.type.matches(q.type)).toBe(true);
+  });
+
+  test.each([
+    ['indexed_collection<number>', ['Tuple', 'NaN', 1]],
+    ['indexed_collection<integer>', ['Tuple', 1, 2]],
+    ['indexed_collection<complex>', ['Tuple', 3, ['Complex', 0, 4]]],
+  ])('the norm of a point of a %s matches the type', (decl, point) => {
+    const ce = new ComputeEngine();
+    ce.declare('u', decl);
+    for (const json of [
+      ['Abs', 'u'],
+      ['Hypot', 'u', 3],
+    ]) {
+      const q = ce.box(json as never);
+      ce.assign('u', point as never);
+      const v = q.N();
+      expect(v.type.matches(q.type)).toBe(true);
+    }
+  });
+
+  test('a list leg beside a point gives a list that matches the type', () => {
+    const ce = engine();
+    const q = ce.box(['Hypot', 'u', ['List', 1, 2]]);
+    ce.assign('u', ['Tuple', 1, 2]);
+    const v = q.N();
+    expect(v.operator).toBe('List');
+    expect(v.type.matches(q.type)).toBe(true);
+  });
+
+  test('a declared list keeps its list type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<real>');
+    expect(ce.box(['Abs', 'v']).type.toString()).toBe('list<real<0..>>');
+  });
+});
+
 describe('CE-1583: a point divided by NaN', () => {
   test('the literal quotient is the point of NaN coordinates', () => {
     const ce = new ComputeEngine();

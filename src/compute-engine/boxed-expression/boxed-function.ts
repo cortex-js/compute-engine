@@ -163,6 +163,7 @@ import {
   isFixedShapeCollectionTypeOf,
   isNumericScalarOperandView,
   descriptorMayBeOpenCollection,
+  TUPLE_NORM_HEADS,
 } from './broadcast-lift-type.js';
 import {
   evaluatedListLiteral,
@@ -12865,22 +12866,6 @@ function structuralBroadcastAt(
   }
   return expr.engine.function(expr.operator, ops);
 }
-
-/**
- * Heads that read a tuple operand as a POINT and answer its NORM — one
- * scalar, not one result per component: `|(3, 4)|` is 5, and
- * `Hypot((3, 4), 12)` is 13, because the point enters the sum of squares
- * through its norm. Both compute that in their own `evaluate` handlers
- * (`evaluateAbs` routes a tuple to `Norm`) and type it with `pointNormType`,
- * so the component-wise broadcast must leave a tuple operand to them.
- *
- * Spelled as a head list here rather than as a `'tuples'` entry in each
- * definition's `broadcastExemptions`, because ANY declared exemption also
- * makes the JavaScript compile target fail closed for that head — which
- * would take away the element-wise `Abs([3, -4])` and `Hypot([3, 6], 4)`
- * lowerings these heads still have and want.
- */
-const TUPLE_NORM_HEADS: ReadonlySet<string> = new Set(['Abs', 'Hypot']);
 
 /**
  * Does a point operand hold the operator broadcast back, so that the head's
