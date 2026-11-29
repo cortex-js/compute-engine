@@ -273,6 +273,17 @@
 
 ### Bug Fixes
 
+- **In a function body, the Epsil editor completion and signature help see a
+  variable declared further down.** With `let h = () => mea` above
+  `let mean = (x) => x + 4`, the completion of `mea` offered `mean` as the
+  library function, and with no library function of that name it did not
+  offer the variable at all, although `mean` in the body names the variable.
+  It now offers the variable `mean`. In the same way, with
+  `let mean: (real) -> real = (x) -> x + 4` further down, the signature help of
+  a call `mean(` in a function body shows `mean(real) -> real`, not the
+  signature of the library function. A read outside a function body
+  (`let h = mea` above the `let`) still names the library function.
+
 - **The limit of an inverse function, a composition or a derivative given by
   its name is a number** (CE-1951). `["Limit", ["InverseFunction", "Sin"], 0]`
   and `["Limit", ["Composition", "Sin", "Cos"], 0]` evaluated to the function

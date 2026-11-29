@@ -250,6 +250,15 @@ export function documentBindings(
      * Keep its availability span so completion can filter eager reads. */
     lexicalTargets?: boolean;
     /**
+     * An offset where a name is read: the word being completed, or the
+     * callee of a call. At the read of a name that starts there, the walk
+     * records each binding that a name read there would resolve to, by the
+     * rules of the walk: a function body also sees a `let` or `const` of an
+     * enclosing scope written later. Read the record with
+     * {@link bindingsVisibleAt}.
+     */
+    visibleAt?: number;
+    /**
      * Resolve the names as the engine does when it prepares the program,
      * where the default is the model of the editor (above):
      *
@@ -278,6 +287,8 @@ export function documentBindings(
   const groups: BindingGroup[] = [];
   const forwardDeclarations = new WeakSet<BindingGroup>();
   const freeGroups = new Map<string, BindingGroup>();
+  // The bindings visible at the read of a name at `options.visibleAt`.
+  let visibleAtBindings: Map<string, BindingGroup> | undefined;
   const typeRegions: TypeRegion[] = [];
   // Named-argument labels (`f(x: 3)`), resolved after the walk — see
   // `resolveLabels`. `parametersOf` holds, per function LITERAL node, the
@@ -405,6 +416,15 @@ export function documentBindings(
     scope: Scope,
     role: OccurrenceRole
   ): void {
+    if (span[0] === options?.visibleAt && visibleAtBindings === undefined) {
+      visibleAtBindings = new Map();
+      for (let s: Scope | undefined = scope; s !== undefined; s = s.parent)
+        for (const other of s.bindings.keys()) {
+          if (visibleAtBindings.has(other)) continue;
+          const visible = visibleBinding(scope, other, span[0]);
+          if (visible !== undefined) visibleAtBindings.set(other, visible);
+        }
+    }
     const binding = visibleBinding(scope, name, span[0]);
     if (binding !== undefined) {
       binding.occurrences.push({ start: span[0], end: span[1], role });
@@ -1554,7 +1574,29 @@ export function documentBindings(
   groups.sort(
     (a, b) => (a.occurrences[0]?.start ?? 0) - (b.occurrences[0]?.start ?? 0)
   );
+  if (visibleAtBindings !== undefined)
+    VISIBLE_AT.set(groups, visibleAtBindings);
   return groups;
+}
+
+/** For the groups array a {@link documentBindings} call with `visibleAt`
+ * returned: the bindings visible at that offset, by name. Read by
+ * {@link bindingsVisibleAt}. */
+const VISIBLE_AT = new WeakMap<
+  readonly BindingGroup[],
+  ReadonlyMap<string, BindingGroup>
+>();
+
+/**
+ * The binding that each name resolves to at the offset `visibleAt` of the
+ * {@link documentBindings} call that returned `groups`. `undefined` when
+ * the call had no `visibleAt`, or the walk read no name that starts there
+ * (an offset in a type, in the target of a declaration, or after a `.`).
+ */
+export function bindingsVisibleAt(
+  groups: readonly BindingGroup[]
+): ReadonlyMap<string, BindingGroup> | undefined {
+  return VISIBLE_AT.get(groups);
 }
 
 /** One declaration of a function member by a top-level `protocol` statement. */

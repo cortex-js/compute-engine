@@ -314,6 +314,30 @@ describe('EPSIL COMPLETION: SCOPE', () => {
     expect(labels(complete('let q = ▮'))).not.toContain('q');
   });
 
+  test('a function body sees a let of an enclosing scope written later', () => {
+    // The local shadows the library function of the same name.
+    const mean = complete('let h = () => mea▮\nlet mean = (x) => x + 4\nh()');
+    expect(mean.items.filter((i) => i.label === 'mean')).toEqual([
+      expect.objectContaining({ kind: 'variable' }),
+    ]);
+    expect(
+      labels(complete('let h = () => myl▮\nlet mylocal = 3\nh()'))
+    ).toContain('mylocal');
+    expect(
+      labels(complete('function g() { myl▮ }\nlet mylocal = 3'))
+    ).toContain('mylocal');
+    // A function literal names its own let.
+    expect(labels(complete('let f = (n) => f▮'), 'variable')).toContain('f');
+    // A read that is not in a function body stays sequential.
+    expect(labels(complete('let h = myl▮\nlet mylocal = 3'))).not.toContain(
+      'mylocal'
+    );
+    const eager = complete('let h = mea▮\nlet mean = 3');
+    expect(eager.items.filter((i) => i.label === 'mean')).toEqual([
+      expect.objectContaining({ kind: 'library-function' }),
+    ]);
+  });
+
   test('a parameter is visible only in its body', () => {
     expect(
       labels(complete('function f(p: integer) {\n  ▮\n}'), 'variable')
