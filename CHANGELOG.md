@@ -16,23 +16,6 @@
   variables with rational coefficients, or when the computation exceeds its
   work limit.
 
-### Resolved Issues
-
-- **With the integration rules loaded, more antiderivatives with an
-  incomplete gamma or a hypergeometric function have the integrand as their
-  derivative when an exponent is a fraction with an odd denominator.**
-  `\int x^me^x\,dx` gave `\frac{\Gamma(m+1,-x)x^m}{(-x)^m}`. At `m = \frac13`
-  and `x = 0.3` its derivative was `-0.452 - 0.783i` where the integrand is
-  `0.904`: `(-x)^m` is the real cube root there, and the gamma function needs
-  the principal value. The answer is now
-  `\frac{\Gamma(m+1,-x)x^m}{\exp(m\ln(-x))}`.
-  `\int\frac{\sqrt[3]{a+bx}}{(c+dx)^{2/3}}\,dx`, wrong for `bc < ad`, is
-  corrected the same way. The other powers of an answer keep their form.
-  `expr.explain('Integrate')` shows the change as the step
-  `integrate.principal-powers`.
-
-## 0.205.1 _2026-11-29_
-
 ### Improvements
 
 - **A test of a tuple type on a parameter of type `any` compiles to JavaScript
@@ -108,6 +91,20 @@
   unchanged.
 
 ### Resolved Issues
+
+- **With the integration rules loaded, more antiderivatives with an
+  incomplete gamma or a hypergeometric function have the integrand as their
+  derivative when an exponent is a fraction with an odd denominator.**
+  `\int x^me^x\,dx` gave `\frac{\Gamma(m+1,-x)x^m}{(-x)^m}`. At `m = \frac13`
+  and `x = 0.3` its derivative was `-0.452 - 0.783i` where the integrand is
+  `0.904`: `(-x)^m` is the real cube root there, and the gamma function needs
+  the principal value. The answer is now
+  `\frac{\Gamma(m+1,-x)x^m}{\exp(m\ln(-x))}`.
+  `\int\frac{\sqrt[3]{a+bx}}{(c+dx)^{2/3}}\,dx`, wrong for `bc < ad`, is
+  corrected the same way. The other powers of an answer keep their form.
+  `expr.explain('Integrate')` shows the change as the step
+  `integrate.principal-powers`.
+
 
 - **With the integration rules loaded, more antiderivatives have the
   integrand as their derivative.** `\int(dx)^m\arctan(cx^n)\,dx` gave an
