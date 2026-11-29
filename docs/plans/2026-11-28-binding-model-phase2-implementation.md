@@ -72,6 +72,38 @@ parameter: those rules are stage B.
   `Element`, `Range`, `Take`, `Mean(L) + L·k` are decided per operator.
 - Acceptance: the rows of sections 2a, 2d and 3 as named tests.
 
+**Stage B is done** (commits `34df275c3` to `df35daefd` on the branch; the
+full suite passes). What it settled beyond the bullets above:
+
+- A list at `broadcastable<T>` is always mapped, also when `T` admits it
+  whole (rule 1 of the 2026-08-08 plan is kept; section 2b of the model says
+  so). The alternative, a list that is a `T` binds whole, would change
+  `g([[1, 2], [3, 4, 5]])` from `[2, 3]` to `2` for
+  `g(x: broadcastable<value>) := Length(x)`.
+- Beside a list, a tuple is a lift (user decision 2026-11-29).
+- In its own body a `broadcastable<T>` parameter has the type `T`.
+- A partial application of a function literal never maps: the residual
+  holds a list at a `broadcastable<T>` parameter whole, and the call maps
+  when the last argument arrives (`docs/EFFECTS-MODEL.md`, currying). A
+  named function with a typed parameter is not curried, as before: its
+  partial application is the `missing` error.
+- A call with a list at an untyped parameter is typed from the body at
+  that call site, and `any` when the argument may or may not be a list.
+- `f := x ↦ x^2 + 1`, `f(Range(1, 1e8))`: the value is `Add(Map, 1)`, with
+  the right `count` and `at()`; it is not one lazy `Map` of `f`.
+- Compiled code lowers a list at an untyped parameter as a loop when every
+  use of the parameter is element by element and the body uses it; it
+  declines otherwise (`compilation/ir/pointwise-parameters.ts`). This part
+  of stage D was done here, because the tests of stage B needed it.
+- The field helper of a document declares its axes `broadcastable<real>`
+  (CE-1693).
+- Removed: `paramsAreScalar`, `declaredScalarParams`, the point-list map
+  (`pointListParamSlots` and its steps), `literalParamsMap`,
+  `inferredArgumentMaps`.
+
+Left for stage E: the code comments that still describe the removed rules
+(listed in the report of the stage B cleanup), and the cortexjs.io pages.
+
 ## Stage C — points built from a parameter
 
 Section 6: the parse rule for a LaTeX point in a function body, the type of
