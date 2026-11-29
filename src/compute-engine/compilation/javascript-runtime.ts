@@ -18,6 +18,7 @@ import {
   gamutToSrgb,
   colormapColor,
   COLORMAP_NAMES,
+  admitsColorChannels,
   readColorChannels,
   rgb255ToHsl,
   rgb255ToHsv,
@@ -340,9 +341,9 @@ function color(
   alpha: number | undefined
 ): CompiledColor {
   const a = normalizeAlpha(alpha);
-  return readColorChannels(space, c0, c1, c2) === undefined
-    ? { space, c0: NaN, c1: NaN, c2: NaN, alpha: a }
-    : { space, c0, c1, c2, alpha: a };
+  return admitsColorChannels(space, c0, c1, c2)
+    ? { space, c0, c1, c2, alpha: a }
+    : { space, c0: NaN, c1: NaN, c2: NaN, alpha: a };
 }
 
 /** The `NaN` colour of `space`. */

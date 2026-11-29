@@ -88,6 +88,7 @@ import {
   entryOf,
   sameArrayCells,
   sameFields,
+  SEVERAL_SPACES,
   elementType,
   isRecord,
   withShape,
@@ -2034,12 +2035,23 @@ function lowerOnce(
    *  `x` of tuple cells: the one byte read (`lower-arrays.ts`); `undefined`
    *  for another node. */
   const tupleElement = (
-    e: Expression,
+    e: Fn,
     cell: Expression,
     k: number | string | undefined
   ): V | undefined => {
     if (!isFunction(cell, 'At') || cell.nops !== 2) return undefined;
     const a = arrayBase(cell.ops[0]);
+    // A field of a `color` cell that reads one byte; another field reads
+    // the colour of the cell (`lower-colors.ts`), from the array lowered
+    // here: a second lowering would repeat a construction
+    // (`ArrayFrom(src, "color")[i].l`).
+    if (a !== undefined && arrays.colorCells(a)) {
+      if (typeof k !== 'string') return undefined;
+      return (
+        arrays.colorField(e, a, cell.ops[1], k) ??
+        colors.field(e, arrays.at(cell, a), k)
+      );
+    }
     if (a === undefined || !arrays.tupleCells(a)) return undefined;
     if (k === undefined)
       decline(
@@ -9186,6 +9198,7 @@ function lowerOnce(
     records,
     javascript && cx.wide !== 'complex',
     () => (callbackSites ??= callbackScan(root, userBinding, namedUser)),
+    colors,
     options.glsl === true && cx.wide !== 'complex'
   );
 
@@ -9470,7 +9483,7 @@ function lowerOnce(
         t.mixed !== true
         ? undefined
         : t.mixed === true
-          ? 'a colour that can be of several spaces at run time (an If or a loop of colours of two spaces), whose head the code does not know'
+          ? SEVERAL_SPACES
           : 'a list of colours or a colour of no known space';
     if (!scalars.includes(t.lane))
       return `a value of the lane ${t.lane}, not a real, an integer, a boolean, a string, a list, a tuple or a record`;

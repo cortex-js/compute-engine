@@ -47,6 +47,7 @@ import {
   type Arithmetic,
 } from '../../numerics/color-kernels.js';
 import {
+  CHANNEL_MAX,
   COLORMAP_NAMES,
   readColorGamut,
 } from '../../numerics/color-conversion.js';
@@ -59,7 +60,13 @@ import {
   type Fn,
   type Lowering,
 } from './lower-context.js';
-import { sameShape, type ColorSpace, type IRType, type V } from './ir.js';
+import {
+  sameShape,
+  SEVERAL_SPACES,
+  type ColorSpace,
+  type IRType,
+  type V,
+} from './ir.js';
 import { row, rowOfOp, type OperatorRow } from './operators.js';
 
 /** A colour operand: its space and its four parts; `v`, the colour value
@@ -169,6 +176,15 @@ export type ColorLowering = {
   oklch(node: Expression, v: V): V;
   /** The colour `v` in OKLCh, marked `mixed`. */
   mixed(node: Expression, v: V): V;
+  /** The colour of a `color` cell of an array (`lower-arrays.ts`) of its
+   *  four bytes R, G, B, A: an sRGB colour of the parts `byte /
+   *  CHANNEL_MAX`, as the interpreter reads a cell. */
+  cell(e: Expression, bytes: readonly V[]): V;
+  /** The four values that a store of the colour `v` in a `color` cell
+   *  writes, each as its byte (`cbyte`): the fields `r`, `g`, `b` and the
+   *  alpha as written, as the interpreter stores them (`colorCellBytes()`
+   *  of `numerics/color-conversion.ts`). */
+  stored(e: Expression, v: V): V[];
 };
 
 /** The conversions to OKLCh of the arms of joins, in a program, that are
@@ -478,7 +494,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         if (c.mixed)
           decline(
             e,
-            `${e.operator} of a colour that can be of several spaces at run time (an If or a loop of colours of two spaces)`
+            `${e.operator} of ${SEVERAL_SPACES}`
           );
         return withAlpha(
           e,
@@ -564,7 +580,16 @@ export function colorLowering(cx: Lowering): ColorLowering {
    *  channels make no colour has NaN channels, so each test is false. */
   const matches = (e: Expression, a: Color, d: Color, tolerance: V): V => {
     const m = arithmetic(e);
+    // Of an sRGB colour and a finite constant tolerance, the channels as
+    // they are: a channel that is not finite makes its own test false
+    // (`abs(x - y)` is NaN or infinite), so the conjunction is false, as
+    // with the NaN channels of the guard. So the test of a cell of an
+    // `array<color>` is a test of its bytes (`colorCellRule()` of
+    // `passes.ts`).
+    const t = cx.constant(tolerance);
+    const plain = t !== undefined && Number.isFinite(t);
     const srgbOf = (c: Color): V[] => {
+      if (plain && c.space === 'rgb') return channels(c);
       const ok = valid(e, c);
       return srgb(e, c).map((x) => guarded(e, ok, x));
     };
@@ -680,7 +705,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
     if (c.mixed && OKLCH_FIELDS.some((k) => !given.has(k)))
       decline(
         e,
-        'ColorUpdate of l, c or h of a colour that can be of several spaces at run time (an If or a loop of colours of two spaces), with a channel that is not replaced'
+        `ColorUpdate of l, c or h, with a channel that is not replaced, of ${SEVERAL_SPACES}`
       );
     return make(e, 'oklch', [
       ...OKLCH_FIELDS.map(
@@ -734,7 +759,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       if (c.mixed)
         decline(
           e,
-          'the field hex of a colour that can be of several spaces at run time (an If or a loop of colours of two spaces)'
+          `the field hex of ${SEVERAL_SPACES}`
         );
       return cx.apply(e, opRow(`colortostring.${c.space}.hex`), [...c.parts]);
     }
@@ -913,7 +938,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         if (c.mixed)
           decline(
             e,
-            'GamutMap of a colour that can be of several spaces at run time (an If or a loop of colours of two spaces)'
+            `GamutMap of ${SEVERAL_SPACES}`
           );
         // A tuple is not an `Rgb` head: the interpreter maps it with no
         // test of the gamut first.
@@ -1095,6 +1120,30 @@ export function colorLowering(cx: Lowering): ColorLowering {
     mixed: (node: Expression, v: V): V => {
       const x = oklchOf(node, v);
       return type(x).mixed === true ? x : mixedColor(node, x);
+    },
+    cell: (e: Expression, bytes: readonly V[]): V => {
+      const m = arithmetic(e);
+      return make(
+        e,
+        'rgb',
+        bytes.map((x) => m.div(x, m.constant(CHANNEL_MAX)))
+      );
+    },
+    stored: (e: Expression, v: V): V[] => {
+      const c = ofValue(e, v);
+      // The compiled colour of a join of two spaces is the colour in OKLCh,
+      // where the interpreter converts the arm taken: a channel at a half
+      // level can round to another byte. A colour input is held in sRGB,
+      // converted as the interpreter converts it.
+      if (c.mixed && c.space !== 'rgb')
+        decline(
+          e,
+          'a store in an array<color> of a colour that can be of several spaces at run time (an If or a loop of colours of two spaces): its byte can differ from the interpreter at a half level; convert each arm with asRgb'
+        );
+      return [
+        ...[0, 1, 2].map((i) => srgbField(e, c, i)),
+        c.parts[3],
+      ].map((x) => cx.apply(e, opRow('cbyte'), [x]));
     },
   };
 }

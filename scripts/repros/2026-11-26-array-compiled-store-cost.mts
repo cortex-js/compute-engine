@@ -17,7 +17,17 @@
  *       through the helper `set(r, x, y, p)` of a raster that is a named
  *       tuple, with the test of `x` and `y`;
  *   (4) the code of (1) with the index selection `i > 0 ? i - 1 : n + i`
- *       replaced by `i - 1`: the cost of the selection.
+ *       replaced by `i - 1`: the cost of the selection;
+ *   (5) an invert pass of an `array<Pixel>` (four bytes for each cell):
+ *       `px[k] = Pixel(255 - p.r, 255 - p.g, 255 - p.b, p.a)`;
+ *   (6) the invert pass of an `array<color>` (CE-1952 stage 3, the bar of
+ *       `docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`, section 7:
+ *       at most twice (5)) through a function,
+ *       `px[k] = inv(px[k])` with
+ *       `inv = (c: color) => rgb(1 - c.r, 1 - c.g, 1 - c.b, c.alpha)`;
+ *   (7) the same pass written in the loop body;
+ *
+ * each of (5) to (7) at 1024 × 1024 and at 320 × 200 cells.
  *
  * (2) and (4) run the emitted code over the same runtime (`runtimeOf()`) as
  * `run()`, with no entry check; (1) also runs that way, beside `run()`.
@@ -42,7 +52,11 @@ let fill = (px: array<Byte>, t: integer) => do { for i in 1..64000 { px[i] = Mod
 let scr = Raster(320, 200, arrayFrom(repeat(Pixel(0, 0, 0, 255), 64000), "Pixel"))
 function set(r, x, y, p) { if (x >= 1 && x <= r.width && y >= 1 && y <= r.height) { r.pixels[(y - 1) * r.width + x] = p }; 0 }
 let frame = (t: Byte) => do { for y in 1..200 { for x in 1..320 { set(scr, x, y, Pixel(t, 128, 0, 255)) } }; 0 }
-let buffer = arrayFrom(repeat(0, 64000), "Byte")`
+let buffer = arrayFrom(repeat(0, 64000), "Byte")
+let inv = (c: color) => rgb(1 - c.r, 1 - c.g, 1 - c.b, c.alpha)
+let invertBytes = (px: array<Pixel>, n: integer) => do { for k in 1..n { let p = px[k]; px[k] = Pixel(255 - p.r, 255 - p.g, 255 - p.b, p.a) }; 0 }
+let invertColors = (px: array<color>, n: integer) => do { for k in 1..n { px[k] = inv(px[k]) }; 0 }
+let invertInBody = (px: array<color>, n: integer) => do { for k in 1..n { let c = px[k]; px[k] = rgb(1 - c.r, 1 - c.g, 1 - c.b, c.alpha) }; 0 }`
 );
 
 const median = (f: (t: number) => unknown): number => {
@@ -98,3 +112,31 @@ const pixels = ce.box(['Field', 'scr', { str: 'pixels' }]).evaluate() as unknown
 console.log(
   `(the last pixel after (3): ${Array.from(pixels.cells.slice(-4)).join(', ')}; the last cell after (1): ${(buffer as unknown as { cells: Uint8Array }).cells[63999]})`
 );
+
+const invert = (name: string) =>
+  compile(ce.box(name).evaluate(), { to: 'javascript', fallback: false })
+    .run as (...args: unknown[]) => unknown;
+const passes = {
+  bytes: invert('invertBytes'),
+  colors: invert('invertColors'),
+  body: invert('invertInBody'),
+};
+for (const n of [1024 * 1024, 320 * 200]) {
+  const bytes = new Uint8Array(4 * n).map((_, k) => (k * 37) % 256);
+  const pixels = ce.array(bytes.slice(), 'Pixel');
+  const colors = ce.array(bytes.slice(), 'color');
+  const body = ce.array(bytes.slice(), 'color');
+  const b = median(() => passes.bytes(pixels, n));
+  const c = median(() => passes.colors(colors, n));
+  const d = median(() => passes.body(body, n));
+  const size = n === 1024 * 1024 ? '1024 x 1024' : '320 x 200';
+  line(`(5) invert, array<Pixel>, ${size}`, b);
+  line(`(6) invert, array<color>, inv(px[k]), ${size}`, c);
+  line(`(7) invert, array<color>, in the body, ${size}`, d);
+  console.log(
+    `(ratios to (5): (6) ${(c / b).toFixed(2)}, (7) ${(d / b).toFixed(2)}; the same bytes: ${
+      [...(pixels.cells as Uint8Array)].join() === [...(colors.cells as Uint8Array)].join() &&
+      [...(colors.cells as Uint8Array)].join() === [...(body.cells as Uint8Array)].join()
+    })`
+  );
+}

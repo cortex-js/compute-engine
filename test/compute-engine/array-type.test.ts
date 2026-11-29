@@ -305,12 +305,12 @@ describe('ARRAY TYPE — cell type and storage', () => {
     ['object', 'expression'],
     ['any', 'expression'],
   ])('%s is stored as %s', (cell, expected) => {
-    expect(storage(cell)).toEqual({ storage: expected, tuple: false });
+    expect(storage(cell)).toEqual({ storage: expected, tuple: false, color: false });
   });
 
   test('a tuple of four bytes is a machine cell', () => {
-    const byte4 = { storage: 'uint8', tuple: true };
-    const expr = { storage: 'expression', tuple: false };
+    const byte4 = { storage: 'uint8', tuple: true, color: false };
+    const expr = { storage: 'expression', tuple: false, color: false };
     expect(
       storage(
         'tuple<integer<0..255>, integer<0..255>, integer<0..255>, integer<0..255>>'
@@ -344,20 +344,40 @@ describe('ARRAY TYPE — cell type and storage', () => {
     expect(storage('tuple<real, real>')).toEqual(expr);
   });
 
+  test('a color is a machine cell of four bytes (CE-1952 stage 3)', () => {
+    expect(storage('color')).toEqual({
+      storage: 'uint8',
+      tuple: false,
+      color: true,
+    });
+    const ce = new ComputeEngine();
+    ce.declareType('Paint', 'color', { alias: true });
+    expect(storage('Paint', ce._typeResolver)).toEqual({
+      storage: 'uint8',
+      tuple: false,
+      color: true,
+    });
+    expect(storage('color | string')).toEqual({
+      storage: 'expression',
+      tuple: false,
+      color: false,
+    });
+  });
+
   test('a cell type is read through a transparent alias', () => {
     const ce = new ComputeEngine();
     const r = ce._typeResolver;
-    const byte4 = { storage: 'uint8', tuple: true };
+    const byte4 = { storage: 'uint8', tuple: true, color: false };
     ce.declareType('Byte', 'integer<0..255>', { alias: true });
     ce.declareType('Short', 'integer<-32768..32767>', { alias: true });
     ce.declareType('Pixel', 'tuple<r: Byte, g: Byte, b: Byte, a: Byte>');
     ce.declareType('Rgba', 'tuple<Byte, Byte, Byte, Byte>', { alias: true });
     ce.declareType('Rgb', 'tuple<Byte, Byte, Byte>');
-    expect(storage('Byte', r)).toEqual({ storage: 'uint8', tuple: false });
-    expect(storage('Short', r)).toEqual({ storage: 'int16', tuple: false });
+    expect(storage('Byte', r)).toEqual({ storage: 'uint8', tuple: false, color: false });
+    expect(storage('Short', r)).toEqual({ storage: 'int16', tuple: false, color: false });
     expect(storage('Pixel', r)).toEqual(byte4);
     expect(storage('Rgba', r)).toEqual(byte4);
-    expect(storage('Rgb', r)).toEqual({ storage: 'expression', tuple: false });
+    expect(storage('Rgb', r)).toEqual({ storage: 'expression', tuple: false, color: false });
     // Through the cell type of an array type.
     const cell = arrayCellType(t('array<Pixel>', r));
     expect(cell && arrayStorageKind(cell)).toEqual(byte4);
@@ -366,7 +386,7 @@ describe('ARRAY TYPE — cell type and storage', () => {
   test('a nominal cell type has expression cells, but for the tuple of four bytes', () => {
     const ce = new ComputeEngine();
     const r = ce._typeResolver;
-    const expr = { storage: 'expression', tuple: false };
+    const expr = { storage: 'expression', tuple: false, color: false };
     ce.declareType('Byte', 'integer<0..255>');
     ce.declareType('Real', 'real');
     ce.declareType(
@@ -379,7 +399,7 @@ describe('ARRAY TYPE — cell type and storage', () => {
     });
     expect(storage('Byte', r)).toEqual(expr);
     expect(storage('Real', r)).toEqual(expr);
-    expect(storage('Pixel', r)).toEqual({ storage: 'uint8', tuple: true });
+    expect(storage('Pixel', r)).toEqual({ storage: 'uint8', tuple: true, color: false });
     expect(storage('BytePixel', r)).toEqual(expr);
     expect(storage('ByteTuple', r)).toEqual(expr);
     // A nominal reference to an array type is still read for its cell type.

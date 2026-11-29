@@ -493,8 +493,13 @@ Where item B differs from sections 2 to 4, and what it measured.
   that the pass `inline` does not copy, the conversion runs at each call,
   and the cell crosses the call as a color object: measured on 64,000
   cells, the median of 41 runs, 26.8 ms through `shade(c, t) :=
-  colorMix(c, tint, t)` against 15.7 ms with `ColorMix` in the loop. The
-  parent plan (5.6) leaves this cost to the user. Options: (a) accept it;
+  colorMix(c, tint, t)` against 15.7 ms with `ColorMix` in the loop.
+  Stage 3 made the color object of a call cheaper (`_SYS.color` asks
+  `admitsColorChannels()`, which allocates nothing): the same two passes
+  then take 10.9 to 11.5 ms and 7.9 to 8.2 ms (the minimum of 7 passes, two
+  runs, the old runtime measured between them at 25.3 to 26.5 ms and 14.9
+  to 15.8 ms). The parent plan (5.6) leaves the cost that remains to the
+  user. Options: (a) accept it;
   (b) raise the size up to which `inline` copies a function called in a
   loop; (c) pass a color to a user function as four numbers, which removes
   the object and not the conversion.

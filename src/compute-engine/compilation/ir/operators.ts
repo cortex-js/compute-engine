@@ -42,6 +42,7 @@ import {
 import { rangeCount } from '../../numerics/range-count.js';
 import { binomial } from '../../numerics/special-functions.js';
 import {
+  channelByte,
   COLOR_CHANNEL_SPACES,
   COLOR_STRING_FORMATS,
 } from '../../numerics/color-conversion.js';
@@ -469,6 +470,20 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      3,          [[['array', R, I], I, 'arr.byte'], [['array', R, I], I, 'arr.byte.r']], { ...list, effect: 'effectful' }),
   row(undefined,      4,          [[['array', R, I, I], I, 'arr.setbyte'], [['array', R, I, I], I, 'arr.setbyte.r']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['array'], I, 'arr.touch'], [['array'], I, 'arr.len']], { ...list, effect: 'effectful' }),
+  // A `color` cell, four bytes R, G, B, A of sRGB (`lower-arrays.ts`): the
+  // alpha byte of a cell, 255 where the index names no cell, so that the
+  // colour read there is `Rgb(NaN, NaN, NaN)`, of the alpha 1, as the
+  // interpreter's (`arr.alpha`; a channel byte is `arr.byte`); the store of
+  // a channel through the `Uint8ClampedArray` view of the cells, which clips
+  // and stores 0 for NaN (`arr.setcb`); the level of a channel, `floor(255 v
+  // + 0.5)` (`cbyte`, pure, of the lane of a byte, NaN for a channel that
+  // is NaN, as a byte read out of range; its fold is the byte of the
+  // interpreter, `channelByte()`, which the clamped store gives for the
+  // unfolded value too); on GLSL the colour of a cell, one texel (`arr.getcolor`, an sRGB
+  // colour, the colour of NaN channels and the alpha 1 out of range).
+  row(undefined,      2,          [[['array', R], I, 'arr.alpha'], [['array', R], I, 'arr.alpha.r'], [['array', R], K, 'arr.getcolor']], { ...list, effect: 'effectful' }),
+  row(undefined,      4,          [[['array', R, I, I], I, 'arr.setcb'], [['array', R, I, I], I, 'arr.setcb.r']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[[R], I, 'cbyte']],           { fold: (x: number) => channelByte(x) }),
   row(undefined,      2,          [[['array', 'array'], R, 'arr.swap']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[[I], 'array', 'arr.ref']], list),
   row(undefined,      2,          [[['list', I], 'array', 'arr.from.list'], [['array', I], 'array', 'arr.from.copy']], { ...list, effect: 'effectful' }),

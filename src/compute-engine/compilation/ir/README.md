@@ -4577,7 +4577,23 @@ typed array gives `undefined`, and the unary plus makes it `NaN`, the
 interpreter's value. A store is `(a._version++, a._cells[…] = v)`, with no range
 test. A tuple cell is four bytes at `4k` to `4k + 3`: the read of one field is
 one `arr.byte`, and the read of the cell is a record of its nominal type (or a
-tuple of the code for a type with no name). A unit that holds a store calls
+tuple of the code for a type with no name). A `color` cell
+(`ArrayCells.color`) has the same four bytes. Its read is `color.rgb` of the
+three `arr.byte` and of `arr.alpha` (the alpha byte, 255 where the index names
+no cell), each divided by `CHANNEL_MAX`, 255 (`cell()` of `lower-colors.ts`);
+a field `r`, `g`, `b` or `alpha` of a cell is one byte and one division
+(`colorField()` of `lower-arrays.ts`), and another field reads the color of
+the cell from the array lowered once. A store is `arr.touch` and four
+`arr.setcb` of `cbyte` of the parts of the color in sRGB (`stored()`):
+`cbyte` is `Math.floor(255 * v + 0.5)`, of the integer lane, and `arr.setcb`
+writes through `_clamped`, the `Uint8ClampedArray` view of the cells that the
+array keeps on the buffer of `_cells` (`_aswap` exchanges both). The fold has
+the rules of a color cell (`colorCellRule()` of `passes.ts`): `cbyte(byte /
+255)` is the byte; `abs(byte / 255 - c) <= t` of constants `c` and `t` is `byte
+== k` for the one byte `k` that passes, `false` when none does, and stays when
+several do; `cbyte` of a constant is its byte (`channelByte()` of
+`numerics/color-conversion.ts`, the function of the interpreter's store); and a
+conjunction with a constant `false` operand is `false`. A unit that holds a store calls
 `arrayNote` (the store epoch of the engine and one state event) before each
 `call.host<k>` and in a `finally` of `run()`.
 
@@ -4592,7 +4608,9 @@ and integer cells whose range is outside ±2^24 (`exact()`). A cell of one numbe
 is `arr.get` or `arr.get.int` (`.r` for an index on the real lane, spelled
 alike), a tuple cell one `arr.get4` (a list of four integers, one texel; the
 verifier knows its type), an element of it an `elem` of that read, and the count
-`arr.len`. For a tuple cell of a nominal type the `arr.get4` is the record of
+`arr.len`. A `color` cell is one `arr.getcolor`, a color of the space `rgb`
+(`colorSpaceOfOp()`): the texel divided by 255, or the texel of a normalized
+texture as it is (`arr.getcolor.sampler2D`). For a tuple cell of a nominal type the `arr.get4` is the record of
 that type (four integer fields, the name and the field names), a vector of GLSL
 ("Records"); the verifier requires its name to be the tag of the cell, and
 `absent()` declines a discharge of it. After the passes, `holdArrays()`

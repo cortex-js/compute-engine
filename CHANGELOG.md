@@ -38,7 +38,46 @@
   `Rgb255(255, 128, 0)` is `Rgb(1, 128/255, 0)`, and
   `ColorToString(Rgb255(255, 128, 0))` is `"#ff8000"`.
 
+- **An `array<color>` stores each color in four bytes.** A cell holds the
+  bytes R, G, B and A of sRGB in one `Uint8Array`, the layout of an
+  `ImageData`, so a raster of colors is the pixels of a canvas with no
+  conversion. A store converts the color to sRGB and stores each channel and
+  the alpha as `floor(255 v + 0.5)`, clipped to 0 to 255 (0 for `NaN`); no
+  channel is gamut mapped. A read gives `Rgb(r/255, g/255, b/255, a/255)`,
+  with no alpha when its byte is 255, and `Rgb(NaN, NaN, NaN)` for an index
+  that names no cell. After `a[1] = oklch(0.7, 0.1, 30)`, `a[1]` is
+  `Rgb(0.8352…, 0.5254…, 0.4745…)`, `a[1].hex` is `"#d58679"`, the `hex` of
+  the color stored, and `a[1].matches(oklch(0.7, 0.1, 30), 1/255)` is `True`.
+  `a[i] == c` holds when each channel of `c` is a multiple of 1/255
+  (`rgb255(255, 128, 0)`, `color("white")`).
+  `ArrayFrom(colors, "color")` makes such an array from a list of colors.
+
+- **`ce.array(bytes, "color")` adopts a `Uint8Array` of four bytes for each
+  cell,** with no copy, as for a tuple cell of four bytes: the host, the
+  interpreter and compiled code read and write the same bytes. A length that
+  is not a multiple of 4 throws a `TypeError`.
+
+- **Compiled JavaScript reads and writes the cells of an `array<color>`,
+  and GLSL reads them.** The code stores the bytes that the interpreter
+  stores. A channel of a cell (`px[i].r`) is one read of a byte and one
+  division, with no color object; a cell stored unchanged copies its four
+  bytes; a test of a cell against a constant color whose channels are
+  multiples of 1/255 (`px[i] == color("white")`) compares the four bytes; a
+  constant color stored is four byte constants. An invert pass takes 1.4 to
+  1.7 times the same pass over tuples of four bytes. A store of a color that can be of two color spaces at run time
+  declines: convert each arm with `AsRgb`. On GLSL a cell is a `vec4` of the
+  sRGB channels and the alpha, read from an `RGBA8UI` texture or, with
+  `storage: { A: 'sampler2D' }`, from a normalized `RGBA8` texture with no
+  arithmetic.
+
 ### Behavior Changes
+
+- **The cells of an `array<color>` are four bytes; they were expressions.**
+  A color stored in a cell is converted to sRGB and rounded to 8 bits for
+  each channel and for the alpha, so the cell no longer reads as the color
+  written: after `a[1] = oklch(0.7, 0.1, 30)`, `a[1]` was that `Oklch`
+  color and is now an `Rgb` color one rounding away from it. Declare
+  `array<any>` to keep each color as written.
 
 - **`Color` of a string answers in the color space of the string.** It
   answered an `Oklch` color for every string. It now answers an `Rgb` color
@@ -114,6 +153,13 @@
   the host decline on an input, whose color space is the host's choice;
   `AsRgb(tint).hex` compiles.
 
+
+- **A color that crosses a call in compiled JavaScript costs less.** The
+  color object of a result, of an argument and of the result of a function
+  that the code does not inline is made with a check of its channels that
+  allocates nothing. A loop that mixes each of 64,000 cells with a color
+  input took 15.4 ms and takes 8.0 ms; through a user function that the code
+  does not inline, 25.9 ms and 11.2 ms. The object is unchanged.
 
 - **`LaguerreL(n, a, x)` is the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x)**
   (#668, contributed by [enumeratio](https://github.com/enumeratio)), as in

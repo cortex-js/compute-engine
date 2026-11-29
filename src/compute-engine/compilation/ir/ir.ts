@@ -49,10 +49,21 @@ export type ColorSpace = 'rgb' | 'hsl' | 'hsv' | 'oklab' | 'oklch';
 
 /** The space of the colour that the operation `op` makes (`color.<space>`
  *  and the kernels of `lower-colors.ts`), or `undefined`. */
+/** What a decline says of a colour whose head the code does not know
+ *  (`IRType.mixed`), with the remedy: an explicit conversion has a known
+ *  head. */
+export const SEVERAL_SPACES =
+  'a colour that can be of several spaces at run time (an If or a loop of colours of two spaces, or a colour input, whose space the host chooses): convert it first, as in AsRgb(tint)';
+
 export function colorSpaceOfOp(op: string): ColorSpace | undefined {
   const m = /^color\.(?:to\.|via\.)?(rgb|hsl|hsv|oklab|oklch)\b/.exec(op);
   if (m !== null) return m[1] as ColorSpace;
-  if (op.startsWith('color.gamut.') || op === 'color.in') return 'rgb';
+  if (
+    op.startsWith('color.gamut.') ||
+    op === 'color.in' ||
+    op.startsWith('arr.getcolor')
+  )
+    return 'rgb';
   if (op === 'colormap') return 'oklch';
   return undefined;
 }
@@ -63,13 +74,16 @@ export function colorSpaceOfOp(op: string): ColorSpace | undefined {
  *  type; `layout`, the ordered fields and ranges of a tuple cell; `lane`, the lane of a
  *  cell of one number or of each byte of a tuple cell; `tuple`, for the
  *  tuple cell of four bytes, the head of the value of a cell (the name of
- *  its nominal type, or `Tuple`) and its field names. */
+ *  its nominal type, or `Tuple`) and its field names; `color`, for the
+ *  cell of the type `color`, four bytes R, G, B, A of sRGB whose read is a
+ *  colour of the space `rgb`. */
 export type ArrayCells = {
   readonly cell: string;
   readonly type: Type;
   readonly lane: 'integer' | 'real';
   readonly layout?: string;
   readonly tuple?: { readonly tag: string; readonly names?: readonly string[] };
+  readonly color?: true;
 };
 
 export function sameArrayCells(a?: ArrayCells, b?: ArrayCells): boolean {

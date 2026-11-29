@@ -37,10 +37,19 @@ export type GlslEvaluation = {
   name: string;
   source: string;
   uniforms: Record<string, number | number[]>;
-  /** The `sampler2D` uniforms: each is a single-channel float texture
-   *  (`R32F`) of `width` texels per row, holding `values` row-major from
-   *  texel (0, 0), the last row padded with 0, read with no filtering. */
-  textures?: Record<string, { width: number; values: number[] }>;
+  /** The `int` uniforms and their values. */
+  ints?: Record<string, number>;
+  /** The sampler uniforms: each is a texture of `width` texels per row,
+   *  holding `values` row-major from texel (0, 0), the last row padded with
+   *  0, read with no filtering. By default a single-channel float texture
+   *  (`R32F`, a `sampler2D`); with `format`, a texture of four bytes for
+   *  each texel, `values` holding four bytes for each (`RGBA8`, read by a
+   *  `sampler2D` as each byte divided by 255; `RGBA8UI`, read by a
+   *  `usampler2D`). */
+  textures?: Record<
+    string,
+    { width: number; values: number[]; format?: 'RGBA8' | 'RGBA8UI' }
+  >;
 };
 
 /** The value that a fragment shader wrote, or the step that failed. */
@@ -177,7 +186,7 @@ window.glslCheck = (() => {
         programs.set(source, entry);
         return entry;
       };
-      const results = items.map(({ name, source, uniforms, textures = {} }) => {
+      const results = items.map(({ name, source, uniforms, ints = {}, textures = {} }) => {
         if (status !== gl.FRAMEBUFFER_COMPLETE)
           return { name, ok: false, log: 'framebuffer status ' + status };
         const entry = programOf(source);
@@ -187,7 +196,10 @@ window.glslCheck = (() => {
         // \`uniforms\`: a uniform with no value reads as 0. A key with no
         // active uniform is skipped and reported in \`inactive\`.
         const missing = active.filter(
-          (u) => !Object.hasOwn(uniforms, u) && !Object.hasOwn(textures, u)
+          (u) =>
+            !Object.hasOwn(uniforms, u) &&
+            !Object.hasOwn(ints, u) &&
+            !Object.hasOwn(textures, u)
         );
         const inactive = Object.keys(uniforms).filter((u) => !active.includes(u));
         if (missing.length > 0) {
@@ -205,15 +217,31 @@ window.glslCheck = (() => {
           if (Array.isArray(v)) gl.uniform1fv(at, v.map(decode));
           else gl.uniform1f(at, decode(v));
         }
+        for (const [u, v] of Object.entries(ints))
+          if (active.includes(u))
+            gl.uniform1i(gl.getUniformLocation(program, u), v);
         // Each texture on a unit from 1 (unit 0 holds the framebuffer's).
         const made = Object.entries(textures).map(([u, t], k) => {
           const tex = gl.createTexture();
           gl.activeTexture(gl.TEXTURE1 + k);
           gl.bindTexture(gl.TEXTURE_2D, tex);
-          const height = Math.ceil(t.values.length / t.width);
-          const data = new Float32Array(t.width * height);
-          t.values.forEach((v, i) => (data[i] = decode(v)));
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, t.width, height, 0, gl.RED, gl.FLOAT, data);
+          if (t.format === 'RGBA8' || t.format === 'RGBA8UI') {
+            const height = Math.ceil(t.values.length / 4 / t.width);
+            const data = new Uint8Array(4 * t.width * height);
+            t.values.forEach((v, i) => (data[i] = decode(v)));
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            const normalized = t.format === 'RGBA8';
+            gl.texImage2D(
+              gl.TEXTURE_2D, 0, normalized ? gl.RGBA8 : gl.RGBA8UI, t.width,
+              height, 0, normalized ? gl.RGBA : gl.RGBA_INTEGER,
+              gl.UNSIGNED_BYTE, data
+            );
+          } else {
+            const height = Math.ceil(t.values.length / t.width);
+            const data = new Float32Array(t.width * height);
+            t.values.forEach((v, i) => (data[i] = decode(v)));
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, t.width, height, 0, gl.RED, gl.FLOAT, data);
+          }
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
           if (active.includes(u))
@@ -369,7 +397,11 @@ export class GlslDriver {
         textures: Object.fromEntries(
           Object.entries(item.textures ?? {}).map(([u, t]) => [
             u,
-            { width: t.width, values: t.values.map(encodeNumber) },
+            {
+              width: t.width,
+              values: t.values.map(encodeNumber),
+              format: t.format,
+            },
           ])
         ),
       })),

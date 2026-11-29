@@ -3862,6 +3862,10 @@ export interface ArrayInterface {
   /** True when the cell is the tuple of four bytes. @internal */
   readonly _tuple: boolean;
 
+  /** True when the cell is the `color` cell of four bytes (R, G, B, A of
+   * sRGB), whose read is an `Rgb` colour. @internal */
+  readonly _color: boolean;
+
   /** For the tuple of four bytes: the head of the value of a cell, the name
    * of the nominal cell type (`Pixel`) or `Tuple`. @internal */
   readonly _tupleTag: string | undefined;

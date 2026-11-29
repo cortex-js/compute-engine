@@ -78,6 +78,7 @@ import {
   type V,
 } from './ir.js';
 import { effects, effectTrace, sameTrace } from './effects.js';
+import { CHANNEL_MAX } from '../../numerics/color-conversion.js';
 import {
   foldOf,
   MAX_PRODUCT_EXPONENT,
@@ -688,6 +689,8 @@ const fold = (
       }
     }
     if (lists) return zeros(p, i, defs, constants, subst);
+    const cell = colorCellRule(p, i, defs, constants, subst);
+    if (cell !== undefined) return cell;
     if (
       i.k === 'op' &&
       fx.speculatable(i) &&
@@ -714,6 +717,100 @@ const fold = (
     return undefined;
   });
 };
+
+/** The reads of a byte of a cell of four bytes (`lower-arrays.ts`): a
+ *  value of 0 to 255, or NaN where the index names no cell (`arr.byte`); of
+ *  0 to 255, 255 there (`arr.alpha`). */
+const BYTE_READS: ReadonlySet<string> = new Set([
+  'arr.byte',
+  'arr.byte.r',
+  'arr.alpha',
+  'arr.alpha.r',
+]);
+
+/** The byte `y` of a channel `x = y / CHANNEL_MAX` read from a cell of
+ *  four bytes (the read of a `color` cell, `colors.cell()` of
+ *  `lower-colors.ts`), or `undefined`. */
+function cellByte(
+  defs: ReadonlyMap<V, Instr>,
+  constants: ReadonlyMap<V, Constant>,
+  x: V
+): V | undefined {
+  const m = defs.get(x);
+  if (m?.k !== 'op' || m.op !== 'div' || m.args.length !== 2) return undefined;
+  const [a, c] = m.args;
+  if (constants.get(c) !== CHANNEL_MAX) return undefined;
+  const y = defs.get(a);
+  return y?.k === 'op' && BYTE_READS.has(y.op) ? a : undefined;
+}
+
+/**
+ * The rules of a `color` cell of an array
+ * (`docs/plans/2026-11-28-ce1952-color-fields-and-cell.md`, 6.4), each the
+ * value of the general rule that it replaces, for every byte:
+ *
+ * 1. A channel read from a cell and stored unchanged,
+ *    `cbyte(y / CHANNEL_MAX)` of a byte read `y`, is `y`: for each byte
+ *    `y`, `floor(255 * (y / CHANNEL_MAX) + 0.5)` is `y` in doubles, and a
+ *    NaN byte (out of range) stores 0 through the clamped view either way.
+ *    So a copy of a cell is four byte reads and four stores.
+ * 2. The test of the equality of a colour with a constant, a channel at a
+ *    time, `abs(y / CHANNEL_MAX - c) <= t` of a byte read `y` and constants
+ *    `c` and `t`, is `y == k` for the one byte `k` that passes the same test
+ *    in doubles (two levels are 1/255 apart, so at most one passes a
+ *    tolerance under 1/510), and `false` when no byte passes it. A NaN byte
+ *    fails both. More bytes pass a larger tolerance, and the test stays.
+ *
+ * Rule 3, a constant stored, is the fold of `cbyte` of a constant
+ * (`channelByte()`, the interpreter's byte). Returns the instructions that
+ * replace `i`, or `undefined`.
+ */
+function colorCellRule(
+  p: Program,
+  i: Instr,
+  defs: ReadonlyMap<V, Instr>,
+  constants: ReadonlyMap<V, Constant>,
+  subst: Map<V, V>
+): Instr[] | undefined {
+  if (i.k !== 'op') return undefined;
+  if (i.op === 'cbyte') {
+    const y = cellByte(defs, constants, i.args[0]);
+    if (y === undefined) return undefined;
+    subst.set(i.out, y);
+    return [];
+  }
+  // The conjunction of the tests of the channels where one is `false`
+  // (rule 2): `false`. Of scalars only; the other operand is a value
+  // computed before, which a conjunction does not compute again.
+  if (
+    i.op === 'and' &&
+    p.types[i.out].shape.length === 0 &&
+    i.args.some((a) => constants.get(a) === false)
+  )
+    return [{ k: 'const', out: i.out, value: { lane: 'boolean', value: false } }];
+  if (i.op !== 'le') return undefined;
+  const t = constants.get(i.args[1]);
+  const d = defs.get(i.args[0]);
+  if (typeof t !== 'number' || d?.k !== 'op' || d.op !== 'abs') return undefined;
+  const s = defs.get(d.args[0]);
+  if (s?.k !== 'op' || s.op !== 'sub') return undefined;
+  const [x, c] = constants.has(s.args[0])
+    ? [s.args[1], s.args[0]]
+    : s.args;
+  const k = constants.get(c);
+  const y = typeof k === 'number' ? cellByte(defs, constants, x) : undefined;
+  if (y === undefined) return undefined;
+  const levels: number[] = [];
+  for (let b = 0; b < 256; b++)
+    if (Math.abs(b / CHANNEL_MAX - (k as number)) <= t) levels.push(b);
+  if (levels.length > 1) return undefined;
+  if (levels.length === 0)
+    return [{ k: 'const', out: i.out, value: { lane: 'boolean', value: false } }];
+  const out: Instr[] = [];
+  const level = integer(p, levels[0], out);
+  out.push({ k: 'op', out: i.out, op: 'eq', args: [y, level] });
+  return out;
+}
 
 /** `if (c) { …y } else { false }` is `and(c, y)`, `if (c) { true } else
  *  { …y }` is `or(c, y)`, when the body of `y` is pure: it moves out. */

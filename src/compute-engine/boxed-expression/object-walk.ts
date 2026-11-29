@@ -390,7 +390,7 @@ function arrayJsonWith(
     } finally {
       state.ancestors.pop();
     }
-  } else if (arr._tuple) {
+  } else if (arr._tuple || arr._color) {
     for (let i = 0; i < count; i++) cells.push(arr._peek(i).json);
   } else {
     const numbers = arr.cells as ArrayLike<number>;

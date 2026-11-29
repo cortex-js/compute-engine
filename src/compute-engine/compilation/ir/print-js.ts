@@ -364,6 +364,18 @@ export const JS: Syntax = deepFreeze({
       '($0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2] = $3)',
     'arr.setbyte.r':
       '($0._cells[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2 : -1] = $3)',
+    // A `color` cell: its alpha byte, 255 where the index names no cell
+    // (`?? 255`: a read outside a typed array is `undefined`); the store of
+    // a channel through the `Uint8ClampedArray` view (`_clamped`), which
+    // clips and stores 0 for NaN, of its level `floor(255 v + 0.5)`.
+    'arr.alpha': '($0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3] ?? 255)',
+    'arr.alpha.r':
+      '($0._cells[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3 : -1] ?? 255)',
+    'arr.setcb':
+      '($0._clamped[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2] = $3)',
+    'arr.setcb.r':
+      '($0._clamped[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2 : -1] = $3)',
+    'cbyte': 'Math.floor(255 * $0 + 0.5)',
     'arr.touch': '($0._version++)',
     'arr.len': '$0._count',
     'arr.swap': { text: '_aswap($0, $1)', helpers: ['_aswap'] },
@@ -576,7 +588,7 @@ export const JS: Syntax = deepFreeze({
     // version incremented. Its value is NaN, the `Nothing` that the code
     // does not read.
     _aswap:
-      'const _aswap = (a, b) => { if (a !== b) { const c = a._cells, n = a._count; a._cells = b._cells; a._count = b._count; b._cells = c; b._count = n; a._version++; b._version++; } return NaN; };',
+      'const _aswap = (a, b) => { if (a !== b) { const c = a._cells, k = a._clamped, n = a._count; a._cells = b._cells; a._clamped = b._clamped; a._count = b._count; b._cells = c; b._clamped = k; b._count = n; a._version++; b._version++; } return NaN; };',
     _at: 'const _at = (l, i) => { const k = i > 0 ? i - 1 : l.length + i; return Number.isInteger(i) && i !== 0 && k >= 0 && k < l.length ? l[k] : NaN; };',
     _atu: 'const _atu = (l, i) => { const k = i > 0 ? i - 1 : l.length + i; return Number.isInteger(i) && i !== 0 && k >= 0 && k < l.length ? l[k] : undefined; };',
     // The length of a list that is not built (`listlen`): the guard of a

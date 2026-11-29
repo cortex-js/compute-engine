@@ -23,9 +23,21 @@ export type ArrayStorage =
  * The storage of an array whose cells have a given type. `tuple` is true for
  * the one tuple machine cell, a tuple of four bytes stored flat: cell `i`
  * holds its four bytes at the positions `4(i − 1)` to `4(i − 1) + 3` of one
- * `Uint8Array`.
+ * `Uint8Array`. `color` is true for the cell of the type `color`, stored as
+ * the tuple cell is: four bytes R, G, B, A for each cell, sRGB of 8 bits,
+ * the alpha not premultiplied. A cell is four bytes when one of the two is
+ * true (`cellBytes()`); they are never both true.
  */
-export type ArrayStorageKind = { storage: ArrayStorage; tuple: boolean };
+export type ArrayStorageKind = {
+  storage: ArrayStorage;
+  tuple: boolean;
+  color: boolean;
+};
+
+/** The number of entries of the storage that one cell takes: 4 for the
+ *  tuple cell and the `color` cell, 1 otherwise. */
+export const cellBytes = (kind: { tuple: boolean; color: boolean }): number =>
+  kind.tuple || kind.color ? 4 : 1;
 
 /**
  * The cell type of an array type: `T` for `array<T>`, read through type
@@ -73,6 +85,25 @@ const INTEGER_STORAGES: ReadonlyArray<readonly [ArrayStorage, number, number]> =
 const EXPRESSION_CELLS: ArrayStorageKind = Object.freeze({
   storage: 'expression',
   tuple: false,
+  color: false,
+});
+
+const scalar = (storage: ArrayStorage): ArrayStorageKind => ({
+  storage,
+  tuple: false,
+  color: false,
+});
+
+const BYTE_TUPLE: ArrayStorageKind = Object.freeze({
+  storage: 'uint8',
+  tuple: true,
+  color: false,
+});
+
+const COLOR_CELLS: ArrayStorageKind = Object.freeze({
+  storage: 'uint8',
+  tuple: false,
+  color: true,
 });
 
 /**
@@ -87,6 +118,8 @@ const EXPRESSION_CELLS: ArrayStorageKind = Object.freeze({
  * - `real`, with or without a range, is `float64`;
  * - a tuple of exactly four elements, named or not, each an integer type
  *   within 0..255, is `uint8` with `tuple: true`;
+ * - `color` is `uint8` with `color: true`, four bytes for each cell
+ *   (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, section 6);
  * - every other type is `expression`: `integer` with no bound, one bound or
  *   a wider range, `rational`, `number`, `boolean`, `string`, a union, any
  *   other tuple, a list, an object type, an array type, `any`.
@@ -106,21 +139,20 @@ const EXPRESSION_CELLS: ArrayStorageKind = Object.freeze({
 export function arrayStorageKind(cellType: Type): ArrayStorageKind {
   const t = throughTransparentAliases(cellType);
   if (t === undefined) return EXPRESSION_CELLS;
-  if (t === 'real') return { storage: 'float64', tuple: false };
+  if (t === 'real') return scalar('float64');
+  if (t === 'color') return COLOR_CELLS;
   if (typeof t === 'string') return EXPRESSION_CELLS;
   if (t.kind === 'reference') {
     // A nominal type: a machine cell only as the tuple of four bytes.
     const def = throughTransparentAliases(aliasDefinitionAt(t));
-    return isByteTuple(def)
-      ? { storage: 'uint8', tuple: true }
-      : EXPRESSION_CELLS;
+    return isByteTuple(def) ? BYTE_TUPLE : EXPRESSION_CELLS;
   }
   if (t.kind === 'numeric') {
-    if (t.type === 'real') return { storage: 'float64', tuple: false };
+    if (t.type === 'real') return scalar('float64');
     const storage = integerStorage(t);
-    return storage === undefined ? EXPRESSION_CELLS : { storage, tuple: false };
+    return storage === undefined ? EXPRESSION_CELLS : scalar(storage);
   }
-  if (isByteTuple(t)) return { storage: 'uint8', tuple: true };
+  if (isByteTuple(t)) return BYTE_TUPLE;
   return EXPRESSION_CELLS;
 }
 

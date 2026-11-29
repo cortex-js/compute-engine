@@ -1188,10 +1188,10 @@ function afterArrayCreated(ce: ComputeEngine, result: Expression): void {
 }
 
 /** The size of one cell in the storage of the cell type `t`: 4 bytes for a
- * tuple cell, 8 for expression cells (spec section 9). */
+ * tuple cell and a `color` cell, 8 for expression cells (spec section 9). */
 function bytesPerCell(t: Type): number {
-  const { storage, tuple } = arrayStorageKind(t);
-  if (tuple) return 4;
+  const { storage, tuple, color } = arrayStorageKind(t);
+  if (tuple || color) return 4;
   switch (storage) {
     case 'uint8':
     case 'int8':
