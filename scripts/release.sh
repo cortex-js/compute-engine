@@ -273,10 +273,26 @@ if [ "${GITHUB_ACTIONS:-}" != "true" ] && [ "${CE_FULL_SUITE_PASSED:-}" != "1" ]
   bash scripts/release-checks.sh ||
     fail "A release check failed (above). Nothing was changed, except the formatting commit when the 'Formatting' line names one. Fix the cause, commit, then run the release again."
 fi
-# CHECKED_SHA is the commit that the release checks checked. It is read
-# after them, because their formatting step can commit. The release commit
-# must have it as its parent (step 4).
+# CHECKED_SHA is the HEAD when the release checks ended. It is read after
+# them, because their formatting step can commit. Step 4 names the commits
+# that other sessions made after it (warn_unchecked).
 CHECKED_SHA=$(git rev-parse HEAD)
+# warn_unchecked <commit>: when other sessions committed between the release
+# checks and <commit>, name those commits and continue. The release checks
+# read the files of the main tree, which hold the uncommitted work of other
+# sessions too, so they never checked exactly one commit; what they check
+# (formatting, lint, documentation references, circular imports, the script
+# tests, the corpus pipeline) does not go into the package. The build and the
+# full suite of step 5 run at the release commit, which contains these
+# commits.
+warn_unchecked() {
+  local unchecked
+  unchecked=$(git log --format='    %h %s' "$CHECKED_SHA..$1" | cut -c1-100)
+  if [ -n "$unchecked" ]; then
+    echo "⚠ Commits made after the release checks; the build and the full suite at the release commit test them, the release checks did not see them:"
+    printf '%s\n' "$unchecked"
+  fi
+}
 # scripts/version.sh replaces the "[Unreleased]" heading with the version
 # and date. Without that heading the release has no changelog entry.
 # A resumed release has its heading already; an "[Unreleased]" heading then
@@ -329,9 +345,7 @@ COMMIT_MESSAGE="$VERSION"
 # shellcheck disable=SC2086 # The file lists are split on purpose.
 if [ "$RESUME" -eq 1 ] && [ -z "$(git status --porcelain --untracked-files=all -- $VERSION_FILES $DOC_FILES)" ]; then
   RELEASE_SHA=$(git rev-parse HEAD)
-  if [ "$RELEASE_SHA" != "$CHECKED_SHA" ]; then
-    fail "HEAD moved from ${CHECKED_SHA:0:9} to ${RELEASE_SHA:0:9} after the release checks. Nothing was published. Run the release again."
-  fi
+  warn_unchecked "$RELEASE_SHA"
   echo "✓ Nothing to commit: HEAD ${RELEASE_SHA:0:9} is published as $VERSION"
 else
   # shellcheck disable=SC2086 # The file lists are split on purpose.
@@ -375,27 +389,24 @@ else
   fi
   # `--only` commits these files and nothing else: another session can stage
   # its own files while the question waits.
+  BEFORE_SHA=$(git rev-parse HEAD)
   # shellcheck disable=SC2086 # The file lists are split on purpose.
-  PARENT_SHA=$(git rev-parse HEAD)
-  # Another session can commit after the checks of step 1, for example while
-  # the question waited. The release checks did not see that commit, and the
-  # publish check does not run them.
-  if [ "$PARENT_SHA" != "$CHECKED_SHA" ]; then
-    echo ""
-    echo "✗ HEAD moved from ${CHECKED_SHA:0:9} to ${PARENT_SHA:0:9} after the release checks. Nothing was committed."
-    undo_hint
-    exit 1
-  fi
   git commit -q -m "$COMMIT_MESSAGE" --only -- $VERSION_FILES $DOC_FILES ||
     fail "git commit failed. The changes are staged."
-  RELEASE_SHA=$(git rev-parse HEAD)
-  # Another session can commit between `git commit` and the line above: HEAD
-  # would then be its commit. The release commit has the version as its
-  # message and the HEAD before the commit as its parent.
-  if [ "$(git log -1 --format=%s "$RELEASE_SHA")" != "$COMMIT_MESSAGE" ] ||
-    [ "$(git rev-parse "$RELEASE_SHA^")" != "$PARENT_SHA" ]; then
-    fail "HEAD moved right after the release commit: ${RELEASE_SHA:0:9} is not it. Nothing was published. Find the commit \"$COMMIT_MESSAGE\" with 'git log', then run 'npm publish' from a tree where it is HEAD."
-  fi
+  # Another session can commit just before or just after `git commit`, so
+  # HEAD may not be the release commit. It is the one commit after BEFORE_SHA
+  # whose message is COMMIT_MESSAGE and whose package.json has VERSION.
+  RELEASE_SHA=""
+  while IFS=$'\t' read -r sha subject; do
+    if [ "$subject" = "$COMMIT_MESSAGE" ] &&
+      [ "$(git show "$sha:package.json" | node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')" = "$VERSION" ]; then
+      [ -n "$RELEASE_SHA" ] && fail "Two commits after ${BEFORE_SHA:0:9} have the message \"$COMMIT_MESSAGE\". Nothing was published. Find the release commit with 'git log'."
+      RELEASE_SHA="$sha"
+    fi
+  done < <(git log --format='%H%x09%s' "$BEFORE_SHA..HEAD")
+  [ -n "$RELEASE_SHA" ] ||
+    fail "git commit succeeded, but no commit after ${BEFORE_SHA:0:9} has the message \"$COMMIT_MESSAGE\". Nothing was published. Find the release commit with 'git log'."
+  warn_unchecked "$RELEASE_SHA"
   echo "✓ Committed ${RELEASE_SHA:0:9} \"$COMMIT_MESSAGE\""
 fi
 
