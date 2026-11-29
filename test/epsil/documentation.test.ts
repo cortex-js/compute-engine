@@ -75,6 +75,19 @@ function headingSlug(heading: string): string {
     .replace(/\s+/g, '-');
 }
 
+/** Does running `block` in a fresh engine report an error diagnostic? */
+function hasRunDiagnostic(block: EpsilBlock): boolean {
+  const ce = new ComputeEngine();
+  ce.effects = {
+    console: { log: () => undefined, readLine: () => undefined },
+  };
+  const result = executeEpsil(ce, block.source, {
+    url: displayBlock(block),
+    parseLatex: (latex) => ce.parse(latex).json,
+  });
+  return result.diagnostics.some((d) => d.severity === 'error');
+}
+
 function normalizeOutput(output: string): string {
   return output.replace(/\s+/g, '');
 }
@@ -150,7 +163,10 @@ describe('EPSIL DOCUMENTATION', () => {
         (diagnostic) => diagnostic.severity === 'error'
       );
       if (block.expectsDiagnostics) {
-        if (errors.length === 0)
+        // A block that parses can show a diagnostic of the static check
+        // (`[[1, 2], [3, 4]] + [[1, 2, 3], [4, 5, 6]]`), reported when it
+        // runs.
+        if (errors.length === 0 && !hasRunDiagnostic(block))
           failures.push(`${displayBlock(block)}: expected a diagnostic`);
       } else if (errors.length > 0) {
         failures.push(

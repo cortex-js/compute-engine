@@ -58,10 +58,18 @@ fi
 # checks again (other sessions apply their changes to this tree, and the
 # build reads the files on disk), and when no passing full run covers HEAD
 # (exit 3) it runs the full suite on that commit (`scripts/ci-nightly.sh run
-# --commit`, in a worktree, under the box lock; about 7 minutes once it has
-# the lock). So a failing build is found before the long test run, and a
-# publish never depends on whether the nightly job ran or anyone read its
-# result.
+# --commit --standard`, in a worktree, under the box lock). It runs the
+# standard tier, the suite of every other full run (about 4 to 5 minutes of
+# jest once it has the lock), not the nightly tier, which takes about twice
+# as long; the next nightly run tests the released commit in the nightly
+# tier (scripts/ci-nightly.sh, "Tiers"). So a failing build is found before
+# the long test run, and a publish never depends on whether the nightly job
+# ran or anyone read its result.
+#
+# `npm run release` runs `npm publish` in a worktree at the release commit
+# (scripts/release.sh, step 5), so that the commits and the files of other
+# sessions in the main tree do not change what is built, tested and
+# uploaded. A plain `npm publish` runs in the tree it is started from.
 #
 # When the full run fails on a few test files only, they are run again
 # alone on this tree: a test that passes alone failed because of the load of
@@ -244,14 +252,14 @@ if [ "$STATUS" -eq 3 ] && [ "${CE_RELEASE_FORCE:-}" = "1" ]; then
 elif [ "$STATUS" -eq 3 ]; then
   SUITE_START=$SECONDS
   if [ -n "${CE_RELEASE_REMOTE:-}" ]; then
-    echo "→ Full test suite running on $CE_RELEASE_REMOTE (about 10 minutes)"
-    bash scripts/ci-nightly.sh run --commit "$(git rev-parse HEAD)" --remote "$CE_RELEASE_REMOTE"
+    echo "→ Full test suite (standard tier) running on $CE_RELEASE_REMOTE"
+    bash scripts/ci-nightly.sh run --commit "$(git rev-parse HEAD)" --remote "$CE_RELEASE_REMOTE" --standard
     SUITE_WHERE="on $CE_RELEASE_REMOTE"
   else
-    echo "→ Full test suite running (about 7 minutes)"
+    echo "→ Full test suite (standard tier) running (about 6 minutes with the typecheck, once it has the box lock)"
     # --priority: the run waits for the box lock in front of every session
     # without priority; it does not take the box from its holder.
-    bash scripts/ci-nightly.sh run --commit "$(git rev-parse HEAD)" --priority
+    bash scripts/ci-nightly.sh run --commit "$(git rev-parse HEAD)" --priority --standard
     SUITE_WHERE="with the wait for the box lock"
   fi
   SUITE_TIME=$(minutes_seconds $((SECONDS - SUITE_START)))

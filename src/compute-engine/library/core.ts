@@ -10737,7 +10737,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       ],
       complexity: 8200,
       lazy: true,
-      signature: '(any, symbol*) -> any',
+      // A form is a string (`"Order"`) or a symbol (`Order`, the MathJSON
+      // spelling `["CanonicalForm", x, "Order"]`).
+      signature: '(any, (string | symbol)*) -> any',
       parameters: [
         {
           description:
@@ -10747,6 +10749,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         {
           description:
             'A canonical form to apply: "InvisibleOperator", "Number", "Multiply", "Add", "Power", "Divide", "Flatten" or "Order".',
+          sample: '"Order"',
         },
       ],
       examples: ['CanonicalForm(Hold(1 + x), "Order")'],

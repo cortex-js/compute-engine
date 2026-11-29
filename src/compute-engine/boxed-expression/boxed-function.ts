@@ -160,6 +160,7 @@ import {
   isFixedShapeCollectionTypeOf,
   isNumericScalarOperandView,
   descriptorMayBeOpenCollection,
+  TUPLE_NORM_HEADS,
 } from './broadcast-lift-type.js';
 import {
   evaluatedListLiteral,
@@ -3435,8 +3436,9 @@ export class BoxedFunction
       // has index 2 — that becomes Sqrt — so the Sqrt-style imaginary
       // extraction is not needed here.) This must run before the exactness
       // check below: NumericValue.root returns NaN here, and NaN reports as
-      // exact.
-      if (exp % 2 === 0 && coef.sgn() === -1)
+      // exact. An odd root keeps the sign only for a real rest: for a rest
+      // declared `complex`, `∛(−z)` is not `−∛z`.
+      if (coef.sgn() === -1 && (exp % 2 === 0 || !isEligibleRealRewrite(rest)))
         return [ce._numericValue(1), this];
 
       // With no coefficient to extract, return this node (see `Sqrt` above).
@@ -4551,13 +4553,44 @@ export class BoxedFunction
     if (e === -1) return this.inv();
     if (e === 2) return this.engine.function('Sqrt', [this]);
 
-    // root(a^b, c) -> a^(b/c)
+    // The rewrites below keep the value of the root only for some operands.
+    // An odd integer index of a real radicand is the real root (`Root(-8, 3)`
+    // is -2), which is multiplicative. Any other root is the principal
+    // complex value: `(1/x)^(1/4)` is not `1/x^(1/4)` and `(x·y)^(1/4)` is
+    // not `x^(1/4)·y^(1/4)` when `x` and `y` are negative, and for a complex
+    // `z`, `(z·w)^(1/3)` is not `z^(1/3)·w^(1/3)` and `(z³)^(1/3)` is not `z`.
+    // An operand declared `complex` or `imaginary` is not read as real; an
+    // unconstrained one is a generic real (`isEligibleRealRewrite()`,
+    // `docs/SIMPLIFY.md`).
+    const isOdd = (n: number) => Number.isInteger(n) && n % 2 !== 0;
+    const isReal = (x: Expression) => isEligibleRealRewrite(x);
+    const indexIsOdd =
+      e !== undefined && isOdd(e) && this.ops.every((x) => isReal(x));
+
+    // root(a^n, c) -> a^(n/c) when the base is non-negative, or when the base
+    // is real, `n` is an odd integer and `c` is odd or `(n - 1)/c` is an even
+    // integer: for x < 0, `(x^n)^s` is `x^(n·s)·e^(iπ·s·(1 - n))` (the rule
+    // of the power-of-power fold in `Product.mul()`). `(x³)^(1/4)` is not
+    // `x^(3/4)`, and `(x²)^(1/4)` is `|x|^(1/2)`, not `x^(1/2)`.
     if (this.operator === 'Power' && e !== undefined) {
       const [base, power] = this.ops;
-      return base.pow(power.div(e));
+      const n = asSmallInteger(power);
+      if (
+        base.isNonNegative === true ||
+        (n !== null &&
+          isOdd(n) &&
+          isReal(base) &&
+          (indexIsOdd || (Number.isInteger(e) && (n - 1) % (2 * e) === 0)))
+      )
+        return base.pow(power.div(e));
     }
 
-    if (this.operator === 'Divide') {
+    // root(a/b, c) -> root(a, c)/root(b, c) when `b` is non-negative or the
+    // index is odd
+    if (
+      this.operator === 'Divide' &&
+      (indexIsOdd || this.op2.isNonNegative === true)
+    ) {
       const [num, denom] = this.ops;
       return num.root(exp).div(denom.root(exp));
     }
@@ -4565,10 +4598,8 @@ export class BoxedFunction
     // An odd root of a negation is the negation of the root:
     // ∛(−x) = −∛x. An even root is not reduced: ∜(−x) is not ∜x (for
     // x = 16 the first is √2 + √2·i and the second is 2).
-    if (this.operator === 'Negate') {
-      if (e !== undefined && Number.isInteger(e) && e % 2 !== 0)
-        return this.op1.root(exp).neg();
-    }
+    if (this.operator === 'Negate' && indexIsOdd)
+      return this.op1.root(exp).neg();
 
     // root(sqrt(a), c) -> root(a, 2*c)
     if (this.operator === 'Sqrt') {
@@ -4582,7 +4613,13 @@ export class BoxedFunction
       return base.root(root.mul(exp));
     }
 
-    if (this.operator === 'Multiply') {
+    // root(a·b, c) -> root(a, c)·root(b, c) when the index is odd or when at
+    // most one factor can be negative
+    if (
+      this.operator === 'Multiply' &&
+      (indexIsOdd ||
+        this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
+    ) {
       const ops = this.ops.map((x) => x.root(exp));
       return mul(...ops);
     }
@@ -10498,8 +10535,8 @@ export class BoxedFunction
         }
       } catch (e) {
         // An assignment to a constant keeps the source range of the
-        // `Assign` node that made it, so that Epsil can match it to the
-        // static report of the same assignment.
+        // `Assign` or `AddTo` node that made it, so that Epsil can match it
+        // to the static report of the same assignment.
         noteConstantAssignmentSite(e, this._operator, this.sourceOffsets);
         evalResult = handlerThrowToErrorValue(
           this.engine,
@@ -12069,7 +12106,7 @@ export class BoxedFunction
           value = engine._fn(this._operator, [...handlerOps]);
       } catch (e) {
         // As on the synchronous route: keep the source range of the `Assign`
-        // node that made an assignment to a constant.
+        // or `AddTo` node that made an assignment to a constant.
         noteConstantAssignmentSite(e, this._operator, this.sourceOffsets);
         value = handlerThrowToErrorValue(this.engine, e, def, this._operator);
         // An error that a handler throws after it read a walk that missed
@@ -12324,22 +12361,6 @@ function structuralBroadcastAt(
   }
   return expr.engine.function(expr.operator, ops);
 }
-
-/**
- * Heads that read a tuple operand as a POINT and answer its NORM — one
- * scalar, not one result per component: `|(3, 4)|` is 5, and
- * `Hypot((3, 4), 12)` is 13, because the point enters the sum of squares
- * through its norm. Both compute that in their own `evaluate` handlers
- * (`evaluateAbs` routes a tuple to `Norm`) and type it with `pointNormType`,
- * so the component-wise broadcast must leave a tuple operand to them.
- *
- * Spelled as a head list here rather than as a `'tuples'` entry in each
- * definition's `broadcastExemptions`, because ANY declared exemption also
- * makes the JavaScript compile target fail closed for that head — which
- * would take away the element-wise `Abs([3, -4])` and `Hypot([3, 6], 4)`
- * lowerings these heads still have and want.
- */
-const TUPLE_NORM_HEADS: ReadonlySet<string> = new Set(['Abs', 'Hypot']);
 
 /**
  * Does a point operand hold the operator broadcast back, so that the head's
@@ -16700,6 +16721,12 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         : typeof def.signature === 'string'
           ? parseType(def.signature, expr.engine._typeResolver)
           : def.signature;
+    // The DECLARED `broadcastable<T>` slot plan of this definition (Option A,
+    // ratified 2026-08-08 — see `broadcastableParamSlots`). `undefined` for
+    // every built-in and every inferred lambda, and for an OVERLOAD set, whose
+    // evaluation and typing both stay on the pre-declaration path (a known gap,
+    // recorded in the plan doc's open rulings).
+    const declaredSlots = broadcastableParamSlots(def);
 
     // An overload set resolves to its most-specific viable arm, and the result
     // type is read off THAT arm (`docs/TYPE-SYSTEM.md`). Note the asymmetry
@@ -16727,13 +16754,6 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       return resolvedMemo;
     };
     let sigResult: Type = 'unknown';
-
-    // The DECLARED `broadcastable<T>` slot plan of this definition (Option A,
-    // ratified 2026-08-08 — see `broadcastableParamSlots`). `undefined` for
-    // every built-in and every inferred lambda, and for an OVERLOAD set, whose
-    // evaluation and typing both stay on the pre-declaration path (a known gap,
-    // recorded in the plan doc's open rulings).
-    const declaredSlots = broadcastableParamSlots(def);
 
     // A polytype arm's declared result is OPEN (`functionResult` hands back
     // the pattern), and an open type must never escape as an expression's

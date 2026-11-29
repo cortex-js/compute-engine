@@ -945,9 +945,10 @@ describe('the causes of the third corpus run', () => {
     // `RangeError` (`agree()` of `lower-lists.ts`).
     expect(() => interpret(json, { ...p, Xs: [5, 6] })).toThrow(/no value/);
     expect(() => r.run!({ ...p, Xs: [5, 6] } as never)).toThrow(RangeError);
-    // Two stated lengths that differ still decline.
+    // Two stated lengths that differ still decline: the sum is the
+    // canonical `incompatible-dimensions` error (CE-1915).
     expect(declined(['Add', ['List', 1, 'x'], ['List', 1, 2, 3]])).toMatch(
-      /different lengths|static type error/
+      /incompatible-dimensions/
     );
   });
   test('a run-time length and a stated one', () => {

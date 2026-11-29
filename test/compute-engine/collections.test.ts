@@ -2632,6 +2632,13 @@ describe('SCAN / DIFFERENCES / TAKEWHILE / DROPWHILE / FLATMAP', () => {
   test('Differences of a single-element list is empty', () =>
     expect(str(['Differences', ['List', 'x']])).toEqual('[]'));
 
+  test('Differences of an empty list is empty', () => {
+    const expr = engine.box(['Differences', ['List']]);
+    expect(expr.isValid).toBe(true);
+    expect(expr.type.toString()).toEqual('list<never>');
+    expect(str(['Differences', ['List']])).toEqual('[]');
+  });
+
   // As with Scan above: returning a count at all proves the 10⁹-element source
   // was not walked, since walking it does not terminate. The jest per-test
   // timeout is the backstop.
@@ -5420,6 +5427,70 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
       expect(sum.json).toEqual(['Add', 'x', 4]);
     });
 
+    // A test, a count with a predicate and a count over a view of the
+    // reversed Sort walk the view, which has no elements: they stay
+    // unevaluated (CE-1938).
+    test.each<[Expression]>([
+      [['Any', reversed, ['Function', ['Less', 2, 'k'], 'k']]],
+      [['All', reversed, ['Function', ['Less', 2, 'k'], 'k']]],
+      [['Count', reversed, ['Function', ['Less', 2, 'a'], 'a']]],
+      [['Count', ['Take', reversed, 2], 3]],
+      [
+        [
+          'Any',
+          ['Join', ['List', 1], sorted],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+      ],
+      [
+        [
+          'Any',
+          ['Map', ['Function', ['Multiply', 2, 'k'], 'k'], sorted],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+      ],
+      [
+        [
+          'Count',
+          ['Map', ['Function', ['Multiply', 2, 'k'], 'k'], reversed],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+      ],
+    ])('%j stays unevaluated', (input) => {
+      const expr = local.expr(input);
+      expect(expr.evaluate().json).toEqual(expr.json);
+    });
+
+    test.each<[Expression, Expression]>([
+      [
+        [
+          'Any',
+          ['Reverse', ['Sort', ['List', 3, 2, 1]]],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+        'True',
+      ],
+      [['Count', ['Take', ['Reverse', ['Sort', ['List', 3, 2, 1]]], 2], 3], 1],
+      // `Map` holds its source unevaluated.
+      [
+        [
+          'Count',
+          [
+            'Map',
+            ['Function', ['Multiply', 2, 'k'], 'k'],
+            ['Reverse', ['Sort', ['List', 3, 2, 1]]],
+          ],
+          ['Function', ['Less', 2, 'k'], 'k'],
+        ],
+        2,
+      ],
+    ])(
+      '%j over a Sort that orders its elements evaluates to %j',
+      (input, expected) => {
+        expect(local.expr(input).evaluate().json).toEqual(expected);
+      }
+    );
+
     test('a reversed Sort that orders its elements is summed', () => {
       expect(
         local.expr(['Sum', ['Reverse', ['Sort', ['List', 3, 2, 1]]]]).evaluate()
@@ -5465,6 +5536,27 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
       const result = shadow.expr(input).evaluate().json;
       shadow.popScope();
       expect(result).toEqual(input);
+    });
+
+    // The count and the membership of a user `Sort` are read from the list
+    // that it returns, not from its source (CE-1939).
+    test.each<[Expression, Expression]>([
+      [['Count', ['Sort', ['List', 1, 2]]], 1],
+      [['Length', ['Sort', ['List', 1, 2]]], 1],
+      [['IsEmpty', ['Sort', ['List', 1, 2]]], 'False'],
+      [['IsEmpty', ['Reverse', ['Sort', ['List', 1, 2]]]], 'False'],
+      [['Contains', ['Sort', ['List', 1, 2]], 2], 'False'],
+      [['Contains', ['Unique', ['Sort', ['List', 1, 2]]], 2], 'False'],
+    ])('%j with a user function named Sort is %j', (input, expected) => {
+      const shadow = new ComputeEngine();
+      shadow.pushScope();
+      shadow.declare('Sort', {
+        signature: '(list<real>) -> list<real>',
+        evaluate: () => shadow.expr(['List', 1]),
+      });
+      const result = shadow.expr(input).evaluate().json;
+      shadow.popScope();
+      expect(result).toEqual(expected);
     });
   });
 });

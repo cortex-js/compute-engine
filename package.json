@@ -1,5 +1,5 @@
 {
-  "version": "0.204.5",
+  "version": "0.206.0",
   "scripts": {
     "doc": "bash ./scripts/doc.sh",
     "brb": "node scripts/issues-ui.mjs --open",
@@ -202,7 +202,7 @@
   },
   "prettier": "@cortex-js/prettier-config",
   "dependencies": {
-    "@arnog/colors": "^0.7.3",
+    "@arnog/colors": "^0.8.0",
     "complex.js": "^2.4.3"
   },
   "overrides": {

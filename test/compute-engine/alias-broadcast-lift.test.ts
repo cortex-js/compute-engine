@@ -82,18 +82,29 @@ survey(
     ['Sin(L)', ['Sin', 'L'], 'vector<3>'],
     ['Mod(L, 2)', ['Mod', 'L', 2], 'list<nan | real^3>'],
     ['Multiply(2, L)', ['Multiply', 2, 'L'], 'vector<3>'],
-    // A length mismatch stays an honest union of the two shapes, exactly as
-    // for the direct spelling; the value is an `incompatible-dimensions` error.
-    [
-      'Add([1,2], L)',
-      ['Add', ['List', 1, 2], 'L'],
-      'vector<3> | vector<integer^2>',
-    ],
     ['Add([1,2,3], L)', ['Add', ['List', 1, 2, 3], 'L'], 'vector<3>'],
     ['Negate(L)', ['Negate', 'L'], 'vector<3>'],
     ['f(L)', ['f', 'L'], 'vector<3>'],
   ]
 );
+
+// A length mismatch is the `incompatible-dimensions` error when the sum is
+// built, for the alias exactly as for the direct spelling (CE-1915).
+test('Add([1,2], L) of an alias of vector<3> is an incompatible-dimensions error', () => {
+  const ce = new ComputeEngine();
+  ce.declareType('al', 'vector<3>', { alias: true });
+  ce.declare('L', 'al');
+  ce.declare('D', 'vector<3>');
+  for (const name of ['L', 'D']) {
+    const sum = ce.box(['Add', ['List', 1, 2], name]);
+    expect(sum.json).toEqual([
+      'Error',
+      "'incompatible-dimensions'",
+      "'3 vs 2'",
+    ]);
+    expect(sum.type.toString()).toBe('error');
+  }
+});
 
 survey(
   'matrix<2x2>',
@@ -229,11 +240,7 @@ describe('alias negation: a ranged scalar alias reflects its range', () => {
   ce.declare('cond', 'boolean');
 
   const sub = (e: unknown, from: string, to: string): unknown =>
-    e === from
-      ? to
-      : Array.isArray(e)
-        ? e.map((x) => sub(x, from, to))
-        : e;
+    e === from ? to : Array.isArray(e) ? e.map((x) => sub(x, from, to)) : e;
 
   test.each([
     [['Negate', 'b'], 'integer<-255..0>'],

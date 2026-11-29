@@ -220,8 +220,8 @@ npm run release -- patch remote # the full test suite runs on univac, not here
 user's other machine (its WSL Linux, through
 `~/.claude/scripts/remote-jest.mjs`), with no box lock here:
 `scripts/ci-nightly.sh run --remote`. Every other check runs here, and nothing
-is skipped. It takes about 10 minutes, and a test file that fails in that run
-is run again alone on univac. When univac cannot be reached, the release stops
+is skipped. A test file that fails in that run is run again alone on univac.
+When univac cannot be reached, the release stops
 before the upload; run it again without `remote`. It does not combine with
 `force`.
 
@@ -256,7 +256,11 @@ commit afterwards. It combines with a version: `npm run release -- patch force`.
    references show the release version.
 4. It shows the changed files, asks for confirmation, and commits only those
    files as `<version>`.
-5. `npm publish` (see below). It has no step after the upload, so a failure of
+5. `npm publish` (see below), in a worktree at the release commit
+   (`~/.local/state/compute-engine-release/worktree`), not in the main tree. A
+   commit or a file that another session adds to the main tree during the
+   release does not change what is built, tested and uploaded, and does not
+   stop the release. It has no step after the upload, so a failure of
    `npm publish` means that nothing was uploaded.
 6. After the upload, it tags the release commit `v<version>`.
 7. It pushes the release commit to `main` and the tag to `origin` with one
@@ -266,7 +270,9 @@ commit afterwards. It combines with a version: `npm run release -- patch force`.
    command, continues with step 8, and exits 1. When `main` on `origin` moved
    during the release, the command it prints merges `main` from `origin` first,
    then pushes `main` and the tag.
-8. It packages the VS Code extension (`scripts/package-vsix.sh`).
+8. It packages the VS Code extension (`scripts/package-vsix.sh`) in the same
+   worktree, copies it to `vscode-epsil/epsil.vsix`, and removes the worktree.
+   When a step fails, the worktree stays, and the next release removes it.
 
 When `npm publish` fails, nothing is published, and the release commit stays
 without a tag. Fix the cause, commit, and run `npm run release` again with no
@@ -295,6 +301,9 @@ instructed otherwise.
 `npm publish` checks release eligibility (the npm login, no uncommitted source
 change), performs a clean production build with consumer smoke tests, runs the
 full test suite at HEAD when no passing run covers it, and uploads the package.
+That run is the standard tier (`scripts/ci-nightly.sh run --standard`), the
+suite that every other full run takes; the nightly tier (`CE_NIGHTLY=1`, the
+broad grids) takes about twice as long and runs at the next nightly run.
 It does not run `scripts/release-checks.sh` (the Prettier step, lint,
 `check:docs`, `check:deps`, `test:tools`, the corpus pipeline) and it does not
 package the VS Code extension: only `npm run release` does these. When you run

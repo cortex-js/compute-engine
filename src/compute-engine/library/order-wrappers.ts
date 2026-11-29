@@ -54,6 +54,9 @@ function peekWrappers(
   while (
     isFunction(result) &&
     wrappers.includes(result.operator) &&
+    // The wrapper must be the library operator: a user function named
+    // `Sort` need not keep the elements of its source.
+    isLibraryOperator(result) &&
     result.nops >= 1 &&
     // Only strip a wrapper whose own canonical form is valid. The operand
     // arriving here is already canonicalized, so an invalid wrapper argument
@@ -130,12 +133,10 @@ export function orderIndependentSource(
   if (source === undefined || source === value || !source.isCollection)
     return value;
   // The wrappers between `value` and `source` are a chain of first
-  // operands. One of them that is not a collection has no elements, and no
-  // view over it has any. Each wrapper must be the library operator: a user
-  // `Sort` need not keep the elements of its source.
+  // operands, each one a library operator (`peekWrappers`). One of them that
+  // is not a collection has no elements, and no view over it has any.
   let readable = true;
   for (let layer = value; layer !== source && isFunction(layer);) {
-    if (!isLibraryOperator(layer)) return value;
     if (!layer.isCollection) readable = false;
     layer = layer.op1;
   }

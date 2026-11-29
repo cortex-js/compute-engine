@@ -6203,6 +6203,31 @@ function withOwnBoundsUnbound(
     enclosing.set(name, result);
     return result;
   };
+  // An occurrence `s` of an operand outside the scope of the index that is
+  // bound to a definition of a scope around the binder, and that was made
+  // in the scope of the binder (the collection of
+  // `Sum(n, Element(n, Range(1, n)))`, where `n` is a variable of the
+  // program, is canonicalized there). Such a symbol resolves its name again
+  // from the scope it was made in (`homeChainBinding()`), where an index of
+  // the same name hides its definition, and it then read the index. It is
+  // replaced by the symbol of its name made in the scope around the binder,
+  // which resolves to the same definition and keeps the scopes between.
+  const outsideBinder = (s: Expression): Expression => {
+    if (!isSymbol(s)) return s;
+    const name = s.symbol;
+    const def = s.valueDefinition;
+    const index = scope.bindings.get(name);
+    if (def === undefined || index === undefined) return s;
+    if ('value' in index && index.value === def) return s;
+    let home: Scope | null | undefined = (
+      s as unknown as { _resolutionScope?(): Scope | undefined }
+    )._resolutionScope?.();
+    while (home !== undefined && home !== null && home !== scope)
+      home = home.parent;
+    if (home !== scope) return s;
+    const outer = ce._inScope(scope.parent ?? undefined, () => ce.symbol(name));
+    return outer.valueDefinition === def ? outer : s;
+  };
   let changed = false;
   const ops = op.ops.map((b, j) => {
     if (!own.outside(j)) {
@@ -6215,10 +6240,11 @@ function withOwnBoundsUnbound(
     });
     const result = rewriteWithBinders(rebound, (s, shadowed) => {
       const name = s.symbol;
-      if (!names.includes(name) || shadowed?.has(name)) return s;
+      if (shadowed?.has(name)) return s;
+      if (!names.includes(name)) return outsideBinder(s);
       const def = s.valueDefinition;
       if (def !== undefined && def !== bound.get(name)?.valueDefinition)
-        return s;
+        return outsideBinder(s);
       return enclosingSymbol(name);
     });
     if (result !== b) changed = true;

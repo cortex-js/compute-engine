@@ -27,6 +27,7 @@ import type {
 } from '../../global-types.js';
 import { isCancellationError } from '../../interval/run-support.js';
 import type { CompiledColor } from '../types.js';
+import { interpretedColorValue } from '../compiler-tables.js';
 import {
   isMutableArray,
   isNumber,
@@ -368,7 +369,8 @@ export const JS: Syntax = deepFreeze({
     // (`?? 255`: a read outside a typed array is `undefined`); the store of
     // a channel through the `Uint8ClampedArray` view (`_clamped`), which
     // clips and stores 0 for NaN, of its level `floor(255 v + 0.5)`.
-    'arr.alpha': '($0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3] ?? 255)',
+    'arr.alpha':
+      '($0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3] ?? 255)',
     'arr.alpha.r':
       '($0._cells[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + 3 : -1] ?? 255)',
     'arr.setcb':
@@ -388,10 +390,12 @@ export const JS: Syntax = deepFreeze({
     'state.stage': '_SYS.state.stage($0, $1)',
     'state.stage.bool': '_SYS.state.stage($0, $1)',
     'state.stage.arr': '_SYS.state.stage($0, $1)',
+    'state.stage.color': '_SYS.state.stage($0, $1)',
     'state.get': '_SYS.state.get($0)',
     'state.get.int': '_SYS.state.get($0)',
     'state.get.bool': '_SYS.state.get($0)',
     'state.get.arr': '_SYS.state.get($0)',
+    'state.get.color': '_SYS.state.get($0)',
     'isnan': 'Number.isNaN($0)',
     'isundef': '($0 === undefined)',
     ...Object.fromEntries(
@@ -471,7 +475,10 @@ export const JS: Syntax = deepFreeze({
     // one is a field. The kernels of the runtime compute as the
     // interpreter.
     ...Object.fromEntries(
-      COLOR_SPACES.map((s) => [`color.${s}`, `_SYS.color('${s}', $0, $1, $2, $3)`])
+      COLOR_SPACES.map((s) => [
+        `color.${s}`,
+        `_SYS.color('${s}', $0, $1, $2, $3)`,
+      ])
     ),
     'color.c0': '$0.c0',
     'color.c1': '$0.c1',
@@ -486,8 +493,14 @@ export const JS: Syntax = deepFreeze({
         [`color.to.hsv.${from}`, `_SYS.colorTo('hsv', '${from}', $0, $1, $2)`],
         [`color.oklch.${from}`, `_SYS.colorTo('oklch', '${from}', $0, $1, $2)`],
         [`color.to.hsl.${from}`, `_SYS.colorTo('hsl', '${from}', $0, $1, $2)`],
-        [`color.gamut.srgb.${from}`, `_SYS.colorGamutMap('srgb', '${from}', $0, $1, $2)`],
-        [`color.gamut.p3.${from}`, `_SYS.colorGamutMap('display-p3', '${from}', $0, $1, $2)`],
+        [
+          `color.gamut.srgb.${from}`,
+          `_SYS.colorGamutMap('srgb', '${from}', $0, $1, $2)`,
+        ],
+        [
+          `color.gamut.p3.${from}`,
+          `_SYS.colorGamutMap('display-p3', '${from}', $0, $1, $2)`,
+        ],
         ...COLOR_SPACES.map((fg) => [
           `color.contrast.${from}.${fg}`,
           `_SYS.colorContrast('${from}', '${fg}', $0, $1, $2, $3, $4, $5)`,
@@ -495,7 +508,8 @@ export const JS: Syntax = deepFreeze({
       ])
     ),
     'color.gamut.srgb.tuple': "_SYS.colorGamutMap('srgb', 'tuple', $0, $1, $2)",
-    'color.gamut.p3.tuple': "_SYS.colorGamutMap('display-p3', 'tuple', $0, $1, $2)",
+    'color.gamut.p3.tuple':
+      "_SYS.colorGamutMap('display-p3', 'tuple', $0, $1, $2)",
     'color.to.rgb.hsv': "_SYS.colorTo('rgb', 'hsv', $0, $1, $2)",
     'color.to.rgb.hsl': "_SYS.colorTo('rgb', 'hsl', $0, $1, $2)",
     'color.via.hsv': "_SYS.colorTo('hsv', 'hsv', $0, $1, $2, true)",
@@ -851,7 +865,7 @@ export function runtimeOf(
           return NaN;
         },
         get: (j: number) => {
-          const v = readAssigned(ce, assigns[j]);
+          const v = readAssigned(ce, assigns[j], arrays?.cellAccess === true);
           // An array that a call of the host gave to the name: the code can
           // keep it in a local (`arraySync()`).
           if (assigns[j].array !== undefined) sync?.enter(v);
@@ -871,8 +885,9 @@ export function runtimeOf(
               const a = make(...args);
               // The allocation function and `ce.arrayCreated` of the host
               // ran: the new array and the arrays of the code, as after a
-              // call of the host (`arraySync()`).
-              syncArray(a);
+              // call of the host (`arraySync()`), when the code reads or
+              // stores a cell.
+              if (sync !== undefined) syncArray(a);
               sync?.enter(a);
               sync?.after();
               return a;
@@ -905,7 +920,9 @@ function syncArray(a: unknown): void {
 
 /**
  * The synchronization of the arrays of the program `p` (`ArraySync`), or
- * `undefined` when the code reaches no array. An array enters the code
+ * `undefined` when the code reaches no array, or reads and stores no cell
+ * (`ArrayUse.cellAccess`): a stale array then stays stale, and the engine
+ * runs its fetch at the next access of its cells. An array enters the code
  * during a call in one of these ways, and each one is reached:
  * - an input of the entry (a parameter, a name of `ArrayUse.names` or an
  *   assigned name, which `run()` reads and gives the code; a record input
@@ -932,6 +949,7 @@ function syncArray(a: unknown): void {
  * entered the call.
  */
 function arraySync(ce: ComputeEngine, p: Program): ArraySync | undefined {
+  if (p.arrays?.cellAccess !== true) return undefined;
   const entry = entryOf(p);
   const literal = entry.literal === true;
   const positional = argumentIndex(entry, entry.positional ?? 0);
@@ -948,8 +966,8 @@ function arraySync(ce: ComputeEngine, p: Program): ArraySync | undefined {
         : { arg: literal ? positional : 0, key: name }
     );
   });
-  const refs = p.arrays?.refs ?? [];
-  const makes = (p.arrays?.makers.length ?? 0) > 0;
+  const refs = p.arrays.refs;
+  const makes = p.arrays.makers.length > 0;
   if (places.length === 0 && refs.length === 0 && !makes) return undefined;
   // The code runs host code while it runs: a call of the host, or the
   // allocation function and `ce.arrayCreated` of a construction.
@@ -1235,8 +1253,13 @@ function hostCaller(
   const call = h.call as unknown as {
     _withSameBinding(ops: ReadonlyArray<Expression>): Expression;
   };
-  // The arguments that hold an array, which the call can mark stale.
-  const arrayArgs = h.types.flatMap((t, k) => (holdsArray(t) ? [k] : []));
+  // The arguments that hold an array, which the call can mark stale; none
+  // when the code synchronizes no array (`after` undefined, `arraySync()`):
+  // it reads no cell, so the fetch waits for the next access of the cells.
+  const arrayArgs =
+    after === undefined
+      ? []
+      : h.types.flatMap((t, k) => (holdsArray(t) ? [k] : []));
   const stale = staleArrays(ce);
   return (...args) => {
     // The stores of the unit before the call (`arrayNote()`).
@@ -1288,28 +1311,47 @@ function hostCaller(
 /**
  * The value of the variable `x` of the engine that a root function literal
  * assigns (`Program.assigns`), as the code takes it: a machine number, a
- * boolean, a list of them or a list of such lists, or the engine's array.
- * `run()` reads it when it starts, and the code after each call of a
- * function of the host (`_SYS.state`). An exact value (`1/30 * pi`) is read
- * as its machine number, and a list that an interpreted call holds lazily
- * (`Rest(List(1, 2, 3))`) by its elements. A variable that holds no value of
- * its lane (no value, a complex number for a `number`, an array of other
- * cells) throws a `TypeError`.
+ * boolean, a list of them or a list of such lists, the engine's array, or
+ * the colour object (`CompiledColor`) of the space of the head of a colour,
+ * which the code reads in sRGB (`color.in`). `run()` reads it when it
+ * starts, and the code after each call of a function of the host
+ * (`_SYS.state`). An exact value (`1/30 * pi`) is read as its machine
+ * number, and a list that an interpreted call holds lazily
+ * (`Rest(List(1, 2, 3))`) by its elements, and a colour that is not
+ * evaluated (`Rgb255(255, 0, 0)`) by its value. With `fetch` (the program
+ * reads, stores or exchanges a cell, `ArrayUse.cellAccess`), the pending
+ * fetch of a stale array runs (`markStale()`). A variable that holds no
+ * value of its lane (no value, a complex number for a `number`, an array of
+ * other cells, a value that is not a colour) throws a `TypeError`. A colour
+ * channel that is not a number (`Rgb(a, 0, 0)` with no value of `a`) is
+ * read as `NaN`.
  */
 export function readAssigned(
   ce: ComputeEngine,
-  x: Assigned
+  x: Assigned,
+  fetch: boolean
 ):
   | number
   | boolean
   | Expression
+  | CompiledColor
   | (number | boolean)[]
   | (number | boolean)[][] {
   const v = x.definition.value;
   if (x.array !== undefined) {
     arrayEntryCheck(ce, x.array, `The variable "${x.name}"`)(v);
-    syncArray(v);
+    if (fetch) syncArray(v);
     return v!;
+  }
+  // A colour (CE-1987): the object of the space of its head, which the
+  // code reads in sRGB (`color.in`), as a colour input. A value that the
+  // host assigned unevaluated (`Rgb255(255, 0, 0)`) is evaluated first, as
+  // the interpreter reads it. The channels are kept as they are: `color.in`
+  // clamps an infinite channel as the interpreter does, and a channel that
+  // is not a number is `NaN` (a caveat of compiled code).
+  if (x.lane === 'color' && v !== undefined) {
+    const c = interpretedColorValue(v) ?? interpretedColorValue(v.evaluate());
+    if (c !== undefined) return c;
   }
   // The machine value of the element `y` of the lane of `x`, or `undefined`.
   const scalar = (y: Expression | undefined): number | boolean | undefined => {
@@ -1332,7 +1374,7 @@ export function readAssigned(
     const items = elements(v)?.map(scalar);
     if (items?.every((y) => y !== undefined))
       return items as (number | boolean)[];
-  } else {
+  } else if (x.lane !== 'color') {
     const y = scalar(v);
     if (y !== undefined) return y;
   }
@@ -1350,16 +1392,24 @@ export function readAssigned(
 
 /** The write of the value `y` of the code to the variable `x` of the engine
  *  (`readAssigned()`), as an evaluation of an assignment writes it: a
- *  number, `True` or `False`, a `List` of them or of such lists, or the
- *  array itself. `run()` writes each variable when it returns, and the code
- *  before each call of a function of the host (`_SYS.state`). */
+ *  number, `True` or `False`, a `List` of them or of such lists, the
+ *  array itself, or, for a colour object, the head of its space applied to
+ *  machine numbers (`boxValue()`). `run()` writes each variable when it
+ *  returns, and the code before each call of a function of the host
+ *  (`_SYS.state`). */
 export function writeAssigned(
   ce: ComputeEngine,
   x: Assigned,
   y: unknown
 ): void {
   const box = (z: unknown): Expression =>
-    x.lane === 'boolean' ? (z ? ce.True : ce.False) : ce.number(z as number);
+    x.lane === 'boolean'
+      ? z
+        ? ce.True
+        : ce.False
+      : x.lane === 'color'
+        ? boxValue(ce, { lane: 'color', shape: [] }, undefined, z)
+        : ce.number(z as number);
   const list = (z: unknown): Expression =>
     ce.function('List', Array.from(z as ArrayLike<unknown>, box));
   x.definition.value =
@@ -1420,9 +1470,7 @@ function onceLists(
         (COLOR_MAKES.has(i.op) ||
           (COLOR_KERNELS.test(i.op) && p.types[i.out].lane === 'color')) &&
         // Constant scalars: a list of one constant has the size 1 too.
-        i.args.every(
-          (a) => size.get(a) === 1 && p.types[a].shape.length === 0
-        )
+        i.args.every((a) => size.get(a) === 1 && p.types[a].shape.length === 0)
       )
         colors.add(i.out);
       if (

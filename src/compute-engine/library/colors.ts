@@ -298,17 +298,11 @@ function colorExprToOklch(arg: any): OklchColor | null {
       return srgbToOklchColor([c.c0, c.c1, c.c2], c.alpha);
     case 'Hsv': {
       const rgb = hsvToRgb(c.c0, c.c1, c.c2);
-      return srgbToOklchColor(
-        [rgb.r / 255, rgb.g / 255, rgb.b / 255],
-        c.alpha
-      );
+      return srgbToOklchColor([rgb.r / 255, rgb.g / 255, rgb.b / 255], c.alpha);
     }
     case 'Hsl': {
       const rgb = hslToRgb255(c.c0, c.c1, c.c2);
-      return srgbToOklchColor(
-        [rgb.r / 255, rgb.g / 255, rgb.b / 255],
-        c.alpha
-      );
+      return srgbToOklchColor([rgb.r / 255, rgb.g / 255, rgb.b / 255], c.alpha);
     }
   }
   return null;
@@ -404,7 +398,10 @@ const HSL_STRING_FORM = /^hsla?\s*\(/;
  * color converted to HSL, so `Color("hsl(30 100% 50%)")`, whose green
  * channel rounds to the level 128, has a hue a little above 30.
  */
-export function colorStringToExpr(ce: ComputeEngine, s: string): Expression | undefined {
+export function colorStringToExpr(
+  ce: ComputeEngine,
+  s: string
+): Expression | undefined {
   const ok = parseOkColorString(s);
   if (ok === null) return undefined;
   if (ok !== undefined) return okStringAsHead(ce, ce.string(s));
@@ -642,7 +639,11 @@ function gamutMapColor(
  * an `incompatible-type` error when `arg` is not a color, and
  * `expected-value` for a format that is not one of `COLOR_STRING_FORMATS`.
  */
-function colorString(ce: ComputeEngine, arg: Expression, format: string): Expression {
+function colorString(
+  ce: ComputeEngine,
+  arg: Expression,
+  format: string
+): Expression {
   const rgb = extractRgb(ce, arg);
   if (!rgb) return notAColor(ce, arg);
 
@@ -1746,7 +1747,10 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     description:
       'sRGB color with channels on the scale of 0 to 255 (optional alpha ' +
       '0-1): `Rgb255(r, g, b, alpha)` is `Rgb(r/255, g/255, b/255, alpha)`',
-    examples: ['Rgb255(255, 128, 0)', 'ColorToString(Rgb255(255, 128, 0, 0.5))'],
+    examples: [
+      'Rgb255(255, 128, 0)',
+      'ColorToString(Rgb255(255, 128, 0, 0.5))',
+    ],
     complexity: 8000,
     signature:
       '(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color',

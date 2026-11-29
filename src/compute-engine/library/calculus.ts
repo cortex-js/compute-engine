@@ -130,7 +130,10 @@ import {
   tailReachesInfinity,
 } from '../numerics/divergent-tail.js';
 import { logSpaceProduct } from '../symbolic/log-space-product.js';
-import { isIterationLimitCancellation } from '../../common/interruptible.js';
+import {
+  isIterationLimitCancellation,
+  throwIfCallerCancellation,
+} from '../../common/interruptible.js';
 import { mixTags } from '../numerics/random.js';
 import {
   adaptiveQuadrature,
@@ -10183,7 +10186,7 @@ volumes
             // them to numeric values. Otherwise, simplify for cleaner output.
             if (isIndefinite) {
               if (hasSymbolicTranscendental(expr)) return expr;
-              return expr.simplify();
+              return simplifyIndefiniteResult(ce, expr);
             }
             return expr.evaluate({ numericApproximation });
           }
@@ -10848,11 +10851,16 @@ volumes
         // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
         // `evaluate()`. It returns `undefined` when it can't determine the
         // limit, so the numeric machinery below still covers everything it did.
-        if (isFunction(f)) {
+        // Only a `Function` literal has a body and a variable: an operand that
+        // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
+        // has neither, and takes the numeric route.
+        if (isFunction(f, 'Function')) {
           const varName = sym(f.op2);
           if (varName) {
+            // The sign of the direction is read, as on the numeric path: a
+            // direction of -2 is the limit from below.
             const direction =
-              dir && Number.isFinite(dir.re) ? dir.re : undefined;
+              dir && !Number.isNaN(dir.re) ? Math.sign(dir.re) : undefined;
             const symbolic = symbolicLimit(
               f.op1,
               varName,
@@ -11169,3 +11177,50 @@ volumes
     },
   },
 ];
+
+/**
+ * The step budget of the simplification of an indefinite integral's result.
+ * A step is one deadline check of the engine (see `ce.withStepBudget()`).
+ *
+ * The simplification only tidies an antiderivative that is already correct,
+ * so a result whose simplification spends the budget is returned as it is.
+ * On the answers of the Rubi integration rules for casbench's benches F and H
+ * (663 answers), 90% need fewer than 4,000 steps; 11 need between 50,000 and
+ * 500,000 steps and took 9 s to 160 s each, and 5 did not end within 500,000
+ * steps (CE-2014).
+ */
+const INDEFINITE_RESULT_SIMPLIFY_STEPS = 50_000;
+const INDEFINITE_RESULT_SIMPLIFY_SPAN = 'integrate:simplify-result';
+
+/** `expr.simplify()` within `INDEFINITE_RESULT_SIMPLIFY_STEPS` steps, or
+ * `expr` unchanged when the budget is spent. An expiry of an enclosing span
+ * is thrown again, to the caller, and so is every other error. */
+function simplifyIndefiniteResult(
+  ce: Expression['engine'],
+  expr: Expression
+): Expression {
+  try {
+    return ce._withBudget(
+      {
+        steps: INDEFINITE_RESULT_SIMPLIFY_STEPS,
+        label: INDEFINITE_RESULT_SIMPLIFY_SPAN,
+      },
+      () => expr.simplify()
+    );
+  } catch (e) {
+    // This runs after the span has closed, so `ce._deadlineFrame` is the
+    // frame of the caller.
+    throwIfCallerCancellation(e, ce._deadlineFrame);
+    // The name is checked, not `instanceof`: a plugin bundle has its own
+    // copy of the `CancellationError` class.
+    if (
+      e instanceof Error &&
+      e.name === 'CancellationError' &&
+      (e as { cause?: unknown }).cause === 'step-budget' &&
+      (e as { attribution?: string }).attribution ===
+        INDEFINITE_RESULT_SIMPLIFY_SPAN
+    )
+      return expr;
+    throw e;
+  }
+}

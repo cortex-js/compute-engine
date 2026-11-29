@@ -1,73 +1,81 @@
 #!/usr/bin/env node
 /**
- * The ids of `issues/CE-<n>.md`, shared by the machines that file issues.
+ * The ids of `issues/CE-<n>.md` and of ROADMAP entries, shared by the
+ * machines that file issues.
  *
- * One machine holds the master counter: univac (the Windows side, which the
- * other machines reach with `ssh univac.local`). Each machine has its own copy
- * of `issues/NEXT.md`, so a counter read from that file alone gives the same
- * number on two machines, and a later merge keeps one of the two files.
+ * Each machine takes its numbers from a sequence of its own: the numbers
+ * whose remainder modulo STEP is the machine's slot in MACHINES. Two machines
+ * never take the same number, with no network and no master, and a merge
+ * cannot give two items one number. Each machine's next number is in
+ * `issues/NEXT-<machine>.md`, which only that machine writes, so the file
+ * never conflicts in a merge, and a number read from it by hand is still one
+ * that no other machine takes.
  *
- *   node scripts/issue-ids.mjs take <count> <min>   (on the master) prints
- *       <count> new ids, the first one at least <min>, and stores the next
- *   node scripts/issue-ids.mjs status               the master value, or the
- *       reserve of this machine
+ * The machine is `CE_ISSUE_MACHINE` when it is set, otherwise `mac` on macOS
+ * and `univac` on Windows on the machine named univac. Any other system (the
+ * WSL clone of univac, a container) refuses, because guessing a slot is how
+ * two machines would share a sequence.
  *
- * `issues.mjs new` calls `allocateId()`. On the master it takes the id from
- * the counter file. On another machine it runs `take` on the master over ssh,
- * and also takes ids for a reserve of RESERVE ids that it keeps in a file of
- * its own: when the master cannot be reached, the id comes from the reserve.
- * Every id comes from the master, so two machines never get the same one.
- * With the master out of reach and the reserve empty, it refuses: an id made
- * up locally is how two issues got one number.
- *
- * The master is Windows on the machine named `univac` (not its WSL), or any
- * machine with `CE_ISSUE_ID_MASTER=1`. `CE_ISSUE_ID_HOST` names the ssh host of the master
- * (default `univac.local`). The state is in `~/.local/state/compute-engine-issue-ids/`:
- * `next` on the master, `reserve.json` on another machine. The script has no
- * dependency.
+ * Numbers below FIRST_PER_MACHINE came from the earlier counters, and keep
+ * their numbers.
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 
-/** The number of spare ids that a machine other than the master keeps. */
-export const RESERVE = 3;
+/** The slot of each machine: it takes the numbers n with n % STEP === slot. */
+export const MACHINES = { mac: 0, univac: 1 };
 
-const STATE_DIR = path.join(
+/** The number of slots. Adding a machine needs a larger STEP from a new start. */
+export const STEP = 2;
+
+/** The first number taken from the per-machine sequences. */
+export const FIRST_PER_MACHINE = 2000;
+
+const LOCK = path.join(
   os.homedir(),
   '.local',
   'state',
-  'compute-engine-issue-ids'
+  'compute-engine-issue-ids',
+  'lock'
 );
-const NEXT = path.join(STATE_DIR, 'next');
-const RESERVE_FILE = path.join(STATE_DIR, 'reserve.json');
-const LOCK = path.join(STATE_DIR, 'lock');
 
-/**
- * The repo path on the master, for the ssh command, which runs in Git Bash
- * on Windows. `~` is `/Users/arno` there, which Git Bash then turns into a
- * path under its own install folder; `$USERPROFILE` is the Windows home
- * (`C:\Users\arno`), which it passes as it is.
- */
-const MASTER_SCRIPT = '"$USERPROFILE/dev/compute-engine/scripts/issue-ids.mjs"';
-
-/**
- * The Windows side of univac. Its WSL has the same host name, and a home of
- * its own, so a clone there must not count as a second master.
- */
-export function isMaster() {
-  if (process.env.CE_ISSUE_ID_MASTER !== undefined)
-    return process.env.CE_ISSUE_ID_MASTER === '1';
-  return (
-    process.platform === 'win32' && os.hostname().toLowerCase() === 'univac'
+/** The name of this machine in MACHINES; throws when it is not known. */
+export function machineName() {
+  const env = process.env.CE_ISSUE_MACHINE;
+  if (env !== undefined) {
+    if (!(env in MACHINES))
+      throw new Error(
+        `issue-ids: CE_ISSUE_MACHINE is ${JSON.stringify(env)}, not one of ${Object.keys(MACHINES).join(', ')}`
+      );
+    return env;
+  }
+  if (process.platform === 'darwin') return 'mac';
+  if (process.platform === 'win32' && os.hostname().toLowerCase() === 'univac')
+    return 'univac';
+  throw new Error(
+    `issue-ids: no number sequence for this machine (${process.platform}, ${os.hostname()}); ` +
+      `set CE_ISSUE_MACHINE to one of ${Object.keys(MACHINES).join(', ')} only on a machine that files issues`
   );
 }
 
-function masterHost() {
-  return process.env.CE_ISSUE_ID_HOST || 'univac.local';
+/** The file that holds the next number of `machine`. */
+export function counterFile(dir, machine) {
+  return path.join(dir, `NEXT-${machine}.md`);
+}
+
+/** The number in the counter file of `machine`, or null. */
+export function readCounter(dir, machine) {
+  const p = counterFile(dir, machine);
+  if (!fs.existsSync(p)) return null;
+  const text = fs.readFileSync(p, 'utf8').trim();
+  return /^\d+$/.test(text) ? Number(text) : null;
+}
+
+/** Whether `n` belongs to the sequence of `machine`. */
+export function inSequence(n, machine) {
+  return n >= FIRST_PER_MACHINE && n % STEP === MACHINES[machine];
 }
 
 function sleep(ms) {
@@ -75,12 +83,12 @@ function sleep(ms) {
 }
 
 /**
- * Runs `fn` while holding the lock directory. A holder can wait for ssh (up
- * to about 35 s), so only a lock older than 120 s is taken as left by a
- * process that died, and removed.
+ * Runs `fn` while holding the lock directory, so that two sessions of this
+ * machine do not take the same number. A lock older than 60 s was left by a
+ * process that died, and is removed.
  */
 function withLock(fn) {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(LOCK), { recursive: true });
   for (let k = 0; ; k++) {
     try {
       fs.mkdirSync(LOCK);
@@ -88,12 +96,12 @@ function withLock(fn) {
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
       try {
-        if (Date.now() - fs.statSync(LOCK).mtimeMs > 120_000)
+        if (Date.now() - fs.statSync(LOCK).mtimeMs > 60_000)
           fs.rmSync(LOCK, { recursive: true, force: true });
       } catch {
         // The holder released it between the two calls.
       }
-      if (k > 3000) throw new Error(`issue-ids: ${LOCK} is held`);
+      if (k > 1200) throw new Error(`issue-ids: ${LOCK} is held`);
       sleep(50);
     }
   }
@@ -104,140 +112,22 @@ function withLock(fn) {
   }
 }
 
-/** On the master: `count` new ids, the first one at least `min`. */
-export function take(count, min) {
+/**
+ * The id of a new issue or ROADMAP entry: the first number of this machine's
+ * sequence that is at least `min` and at least the machine's counter, and for
+ * which `isFree(n)`. Writes the counter past it. `min` keeps the numbers near
+ * the highest one in use, so that they still read in order of filing.
+ */
+export function allocateId(dir, min, isFree = () => true) {
+  const machine = machineName();
   return withLock(() => {
-    let stored = 0;
-    if (fs.existsSync(NEXT)) {
-      // A counter that does not read as a number is refused: starting again
-      // at `min` would give out the ids already in another machine's reserve.
-      const text = fs.readFileSync(NEXT, 'utf8').trim();
-      stored = Number(text);
-      if (!/^\d+$/.test(text) || stored <= 0)
-        throw new Error(
-          `issue-ids: ${NEXT} holds ${JSON.stringify(text)}, not a number`
-        );
-    }
-    const first = Math.max(stored, min);
+    let n = Math.max(min, readCounter(dir, machine) ?? 0, FIRST_PER_MACHINE);
+    while (!inSequence(n, machine) || !isFree(n)) n++;
+    const p = counterFile(dir, machine);
     // Written to a new file, then renamed over the counter, so that a crash
     // never leaves it empty.
-    fs.writeFileSync(`${NEXT}.tmp`, `${first + count}\n`);
-    fs.renameSync(`${NEXT}.tmp`, NEXT);
-    return Array.from({ length: count }, (_, k) => first + k);
+    fs.writeFileSync(`${p}.tmp`, `${n + STEP}\n`);
+    fs.renameSync(`${p}.tmp`, p);
+    return n;
   });
 }
-
-function readReserve() {
-  try {
-    const ids = JSON.parse(fs.readFileSync(RESERVE_FILE, 'utf8'));
-    return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeReserve(ids) {
-  fs.mkdirSync(STATE_DIR, { recursive: true });
-  fs.writeFileSync(RESERVE_FILE, `${JSON.stringify(ids)}\n`);
-}
-
-/**
- * Runs `take` on the master: `{ ids }`, or `{ why }` when it failed (the ssh
- * exit status and the last line of its error output).
- */
-function takeRemote(count, min) {
-  try {
-    const out = execFileSync(
-      'ssh',
-      [
-        '-o',
-        'BatchMode=yes',
-        '-o',
-        'ConnectTimeout=5',
-        masterHost(),
-        `node ${MASTER_SCRIPT} take ${count} ${min}`,
-      ],
-      { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }
-    );
-    const ids = out.trim().split(/\s+/).map(Number);
-    return ids.length === count && ids.every(Number.isInteger)
-      ? { ids }
-      : {
-          why: `unexpected output ${JSON.stringify(out.trim().slice(0, 200))}`,
-        };
-  } catch (err) {
-    const stderr = String(err.stderr ?? '')
-      .trim()
-      .split('\n')
-      .pop();
-    return {
-      why: `ssh exit ${err.status ?? err.signal ?? err.code}${stderr ? `: ${stderr}` : ''}`,
-    };
-  }
-}
-
-/**
- * The id of a new issue, at least `min` when it comes from the master.
- * `isFree(n)` tells whether no file of this machine already has the id `n`
- * (a reserve id can be older than files that a sync brought).
- */
-export function allocateId(min, isFree = () => true) {
-  if (isMaster()) return take(1, min)[0];
-  // The local lock keeps two sessions of this machine from taking the same
-  // reserve id, or from writing the reserve over each other.
-  return withLock(() => {
-    const reserve = readReserve().filter(isFree);
-    const result = takeRemote(1 + Math.max(0, RESERVE - reserve.length), min);
-    if (result.ids) {
-      writeReserve([...reserve, ...result.ids.slice(1)]);
-      return result.ids[0];
-    }
-    if (reserve.length > 0) {
-      console.error(
-        `issue-ids: the master counter (ssh ${masterHost()}) failed (${result.why}); ` +
-          `CE-${reserve[0]} comes from the reserve, ${reserve.length - 1} left`
-      );
-      writeReserve(reserve.slice(1));
-      return reserve[0];
-    }
-    throw new Error(
-      `issue-ids: the master counter (ssh ${masterHost()}) failed (${result.why}) and the reserve is empty; ` +
-        'file the issue when the master is back, or name the defect in your report'
-    );
-  });
-}
-
-function main(argv) {
-  const [command, ...args] = argv;
-  if (command === 'take') {
-    const [count, min] = args.map(Number);
-    if (!Number.isInteger(count) || count < 0 || !Number.isInteger(min)) {
-      console.error('usage: issue-ids.mjs take <count> <min>');
-      process.exit(2);
-    }
-    if (!isMaster()) {
-      console.error('issue-ids: this machine is not the master');
-      process.exit(2);
-    }
-    console.log(take(count, min).join(' '));
-  } else if (command === 'status') {
-    if (isMaster())
-      console.log(
-        `master: next ${fs.existsSync(NEXT) ? fs.readFileSync(NEXT, 'utf8').trim() : '(not set)'}`
-      );
-    else
-      console.log(
-        `reserve: [${readReserve().join(', ')}], master ${masterHost()}`
-      );
-  } else {
-    console.error('usage: issue-ids.mjs take <count> <min> | status');
-    process.exit(2);
-  }
-}
-
-if (
-  process.argv[1] &&
-  fs.realpathSync(process.argv[1]) ===
-    fs.realpathSync(fileURLToPath(import.meta.url))
-)
-  main(process.argv.slice(2));

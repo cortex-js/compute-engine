@@ -68,6 +68,7 @@ import {
   userBinding,
 } from './lower-context.js';
 import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
+import { isHostFunctionDefinition } from '../../boxed-expression/definition-guards.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import { parameterName, type listLowering } from './lower-lists.js';
 
@@ -1048,7 +1049,8 @@ export function functionLowering(
     // `any`: the type of the argument, its space included, so one function
     // per space (and one for a `mixed` colour; CE-1952). Another argument
     // at a parameter declared `color` declines.
-    const color = t.lane === 'color' && t.shape.length === 0 && !cx.tuples.has(v);
+    const color =
+      t.lane === 'color' && t.shape.length === 0 && !cx.tuples.has(v);
     if ('color' in p && p.color) {
       if (!color)
         decline(
@@ -1116,25 +1118,40 @@ export function functionLowering(
     // that proves more than its lane (`IRType.proven`; CE-1923): one
     // function per such type, where `x is T` reads it. The static type of
     // the argument, of the field of a dictionary literal that it reads, or
-    // of the parameter that it is.
+    // of the parameter that it is. A point (a `Tuple` literal of numbers,
+    // tuple mark 0) too, of a static type that proves a tuple of its
+    // length (`(t, 1)`, `tuple<real, integer>`; CE-1968).
+    const point =
+      cx.tuples.get(v) === 0 && typeof t.shape[0] === 'number'
+        ? t.shape[0]
+        : undefined;
     if (
       javascript &&
       'any' in p &&
       p.any &&
       t.shape.length === 1 &&
       (t.lane === 'real' || t.lane === 'integer') &&
-      !cx.tuples.has(v)
+      (!cx.tuples.has(v) || point !== undefined)
     ) {
       const def = b.defs.get(v);
       const index =
         def?.op === 'field' ? b.constants.get(def.args[1]) : undefined;
       const record = def?.op === 'field' ? type(def.args[0]) : undefined;
       const s = op?.type.type;
+      const numbers: TupleType | 'list<number>' =
+        point === undefined
+          ? 'list<number>'
+          : {
+              kind: 'tuple',
+              elements: Array.from({ length: point }, () => ({
+                type: 'number' as Type,
+              })),
+            };
       const proven = cx.heldParams.has(v)
         ? t.proven
         : record?.head === 'Dictionary' && typeof index === 'number'
           ? record.fields?.[index]?.proven
-          : s !== undefined && !isUntyped(s) && isSubtype(s, 'list<number>')
+          : s !== undefined && !isUntyped(s) && isSubtype(s, numbers)
             ? s
             : undefined;
       const { proven: _, ...plain } = t;
@@ -1154,6 +1171,10 @@ export function functionLowering(
         : { lane: 'string', shape: [], constant: known };
     }
     if (t.lane === 'nothing') return { lane: t.lane, shape: [] };
+    // A boolean at `any`: its lane, which proves its type, as a string's
+    // does (CE-1969).
+    if (t.lane === 'boolean' && 'any' in p && p.any)
+      return { lane: t.lane, shape: [] };
     // A number at `any`: the lane that its static type proves, or that a
     // parameter of this kind holds, so that a test of its type in the body
     // is decided by the lane (`matchesType()` of `lower-match.ts`). A
@@ -1247,7 +1268,8 @@ export function functionLowering(
     sig: ReturnType<typeof signatureTypes>,
     args: V[] | undefined,
     nanForAbsent: () => boolean,
-    declared?: DeclaredRecord
+    declared?: DeclaredRecord,
+    listedAt: (v: V) => Listed = (v) => listedOf(cx, v)
   ): UserFunction => {
     begun += 1;
     const {
@@ -1270,15 +1292,18 @@ export function functionLowering(
       if (h === undefined && 'array' in declared && declared.array)
         decline(e, `the parameter ${names[i]} of an array type, with no array`);
       // A flat list of numbers of a proven static type (CE-1923), bound
-      // whole: a list parameter of its length, which holds that type.
+      // whole: a list parameter of its length, which holds that type. A
+      // point of a proven static type (CE-1968): a point parameter.
       if (h?.proven !== undefined) {
-        if (sig.mapsAt(i, false)) return declared;
+        const point = cx.tuples.get(args![i]) === 0;
+        if (!point && sig.mapsAt(i, false)) return declared;
         const n = h.shape[0];
         return {
           lane: h.lane,
           shape: [typeof n === 'number' ? n : 'run-time'],
           type: h,
           taken: names[i],
+          ...(point ? { tuple: 0 as const } : {}),
         } as UserFunction['params'][number];
       }
       if (h !== undefined) {
@@ -1439,7 +1464,7 @@ export function functionLowering(
       // A list, a tuple or a record: the `Listed` of the argument of the
       // first call, which a later call must cover (`call()`).
       if (paramType.shape.length > 0 || paramType.lane === 'record') {
-        const listed = args?.[i] === undefined ? false : listedOf(cx, args[i]);
+        const listed = args?.[i] === undefined ? false : listedAt(args[i]);
         cx.listed.set(v, listed);
         paramsListed[i] = listed;
       }
@@ -1814,15 +1839,48 @@ export function functionLowering(
   const argument = (
     op: Expression,
     lane: Lane | undefined,
-    declared?: Type
+    declared?: Type,
+    listed?: ListedArguments
   ): V => {
     if (lane === 'rows') return cx.wholeRows(op);
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
     // `list<real>`): the empty list of that lane (CE-1949), as at the field
     // of a nominal tuple type.
     const empty = declared === undefined ? undefined : emptyAt(op, declared);
-    return empty ?? cx.value(op)!;
+    if (empty !== undefined) return empty;
+    const effects = b.changes();
+    const v = cx.value(op)!;
+    // An argument that the interpreter lists (`listedArguments()`).
+    if (
+      listed !== undefined &&
+      cx.listedByConstructor(listed.call, op, v, effects)
+    )
+      listed.taken.add(v);
+    return v;
   };
+
+  /** The values of the arguments of the call `call` that the interpreter
+   *  lists (`taken`), to which `argument()` adds each one. */
+  type ListedArguments = { call: Fn; taken: Set<V> };
+
+  /** The arguments of the call `e` of the user function of `binding` that
+   *  the interpreter lists: a set for the constructor function of a
+   *  declared type, whose definition the interpreter calls as a function of
+   *  the host (`isHostFunctionDefinition()`), so that it replaces each
+   *  argument that is a finite lazy indexed collection by the `List` of its
+   *  elements (`E(kind, filter(e.bad, f))`); `undefined` for another
+   *  function, which receives a lazy collection as it is. Only in a
+   *  lowering that tracks the `Listed` of its values: no other one reads
+   *  it. */
+  const listedArguments = (
+    e: Fn,
+    binding: { declared?: DeclaredRecord } | undefined
+  ): ListedArguments | undefined =>
+    cx.trackListed &&
+    binding?.declared !== undefined &&
+    isHostFunctionDefinition(e.operatorDefinition)
+      ? { call: e, taken: new Set<V>() }
+      : undefined;
   const emptyAt = (op: Expression, declared: Type): V | undefined => {
     if (!isFunction(op, 'List') || op.nops !== 0 || !cx.isLibrary(op))
       return undefined;
@@ -1958,6 +2016,14 @@ export function functionLowering(
       if (filled !== undefined) e = filled;
     }
     let fn = (binding ? undefined : pending.get(e.operator)) as UserFunction;
+    // The arguments that the interpreter lists at this call, among those
+    // that are lowered before the function (`early`): `define()` reads
+    // them.
+    const listed =
+      given === undefined ? listedArguments(e, binding) : undefined;
+    const listedAt = (v: V): Listed =>
+      listed?.taken.has(v) ? true : listedOf(cx, v);
+    const before = b.changes();
     // Without run-time lengths, the arguments of the first call are lowered
     // before the function, which takes their stated lengths; so are they
     // for a parameter that can take the point of its argument, and at each
@@ -1993,28 +2059,32 @@ export function functionLowering(
       }
       if (
         early === undefined &&
-        sig.params.some(
-          (p) =>
-            ('open' in p && p.open) ||
-            ('whole' in p && p.whole) ||
-            // A parameter that can hold a record (`held()`).
-            ('record' in p && p.record !== undefined) ||
-            // A parameter of an array type, which takes the IR type of
-            // its argument, an array of its cells (`held()`).
-            ('array' in p && p.array !== undefined) ||
-            // A parameter that takes the shape of its argument, one
-            // function per shape (`laneKey()`; CE-1652, step 4b).
-            ('point' in p && p.point !== undefined) ||
-            // A parameter of type `string`, one function per known
-            // value (`held()`; CE-1652, step 4c), where the lowering
-            // keeps the constants.
-            (cx.keepsStrings &&
-              p.lane === 'string' &&
-              p.shape.length === 0) ||
-            (!functions.has(binding.key) &&
-              !cx.runtimeLengths &&
-              p.shape[0] === 'run-time')
-        )
+        // A constructor function of a declared type, whose arguments
+        // the interpreter lists (`listedArguments()`): `define()` reads
+        // the `Listed` of each one.
+        (listed !== undefined ||
+          sig.params.some(
+            (p) =>
+              ('open' in p && p.open) ||
+              ('whole' in p && p.whole) ||
+              // A parameter that can hold a record (`held()`).
+              ('record' in p && p.record !== undefined) ||
+              // A parameter of an array type, which takes the IR type of
+              // its argument, an array of its cells (`held()`).
+              ('array' in p && p.array !== undefined) ||
+              // A parameter that takes the shape of its argument, one
+              // function per shape (`laneKey()`; CE-1652, step 4b).
+              ('point' in p && p.point !== undefined) ||
+              // A parameter of type `string`, one function per known
+              // value (`held()`; CE-1652, step 4c), where the lowering
+              // keeps the constants.
+              (cx.keepsStrings &&
+                p.lane === 'string' &&
+                p.shape.length === 0) ||
+              (!functions.has(binding.key) &&
+                !cx.runtimeLengths &&
+                p.shape[0] === 'run-time')
+          ))
       )
         early = e.ops.map((op, i) => {
           // `Nothing` at a parameter of no stated type or of type `any`: a
@@ -2027,7 +2097,8 @@ export function functionLowering(
             return argument(
               op,
               rowsAt(sig, i, op) ? 'rows' : p?.lane,
-              sig.declaredTypes[i]
+              sig.declaredTypes[i],
+              listed
             );
           // A function value at such a parameter: the value of the engine
           // that the function passes on to a function of the host, one
@@ -2035,7 +2106,8 @@ export function functionLowering(
           if (isSymbol(op, 'Nothing'))
             return b.op('nothing', [], { lane: 'nothing', shape: [] });
           const lowered = () =>
-            cx.engineArgument(op) ?? argument(op, p.lane, sig.declaredTypes[i]);
+            cx.engineArgument(op) ??
+            argument(op, p.lane, sig.declaredTypes[i], listed);
           return binding.declared !== undefined &&
             'union' in p &&
             p.union !== undefined &&
@@ -2043,6 +2115,10 @@ export function functionLowering(
             ? records.copying(op, lowered)
             : lowered();
         });
+      // The interpreter lists an argument after it evaluated all of them:
+      // with an effect in one of them, no argument is taken as listed
+      // (`listedByConstructor()` of `lower.ts`).
+      if (b.changes() > before) listed?.taken.clear();
       const lowered = early;
       // A list of elements of two lanes (a record, `lower.ts`) at a
       // parameter that the interpreter maps over a list: the interpreter
@@ -2106,7 +2182,8 @@ export function functionLowering(
               sig,
               early,
               nanForAbsent,
-              binding.declared
+              binding.declared,
+              listedAt
             );
         else {
           const nan = nanForAbsent();
@@ -2119,7 +2196,8 @@ export function functionLowering(
               sig,
               early,
               () => nan,
-              binding.declared
+              binding.declared,
+              listedAt
             );
         }
     }
@@ -2289,7 +2367,7 @@ export function functionLowering(
       // listed argument only, in a lowering that tracks it.
       if (
         cx.trackListed &&
-        !coversListed(listedOf(cx, values[i]), fn.paramsListed[i] ?? false)
+        !coversListed(listedAt(values[i]), fn.paramsListed[i] ?? false)
       )
         decline(
           op,
@@ -2344,7 +2422,10 @@ export function functionLowering(
     // A colour result has the space of the body (`define()`), which a call
     // in the body does not know yet.
     if (result?.lane === 'color' && fn.result?.space === undefined)
-      decline(e, `a recursive call of ${e.operator}, a function with a colour result`);
+      decline(
+        e,
+        `a recursive call of ${e.operator}, a function with a colour result`
+      );
     if (result === undefined && fn.list) {
       if (fn.declared === undefined)
         decline(

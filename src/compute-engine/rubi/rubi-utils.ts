@@ -17,6 +17,7 @@ import { throwIfCallerCancellation } from '../../common/interruptible.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 
 import { expand } from '../boxed-expression/expand.js';
+import { togetherReduced } from '../boxed-expression/factor.js';
 
 import type { Env } from './match.js';
 import { toTimesPower, recanonicalize } from './normal-form.js';
@@ -1403,10 +1404,51 @@ function rtExpr(u: Expression, n: number | Expression): Expression {
   const ce = u.engine;
   const nn = typeof n === 'number' ? ce.number(n) : n;
   const nv = realNum(nn);
-  const v = safeSimplify(u); // ≈ TogetherSimplify
+  // ≈ TogetherSimplify. The cancellation runs after the simplification, and
+  // only on a product or a quotient: put back over a common denominator, a
+  // sum that `simplify` spread out would be split into more roots and the
+  // answer would grow (1.2.1.3 #1475 went from 6,562 to 17,264 leaves).
+  const s = safeSimplify(u);
+  const v = rtFactors(s).length > 1 ? togetherCancel(s) : s;
   if (nv === null || !Number.isInteger(nv) || nv < 1)
     return v.pow(ce.One.div(nn)).evaluate();
   return rtAux(v, nv);
+}
+
+/** Mathematica `Together`: put each sum over a common denominator and cancel
+ * the common factors of the numerator and the denominator, at every level of
+ * products, quotients and integer powers. `RtAux` splits the root over the
+ * factors of the result, so a factor that cancels must be gone first: the
+ * argument `−((c·f² − d·f·p)/(c·f − d·p))·(f·g − h·p)/(f·h)` of a rule-#42
+ * root is `(h·p − f·g)/h`, and split without the cancellation it gave the
+ * product `√(f·g − h·p)·√(−f)/(√f·√h)`, the negative of the root when
+ * `f·g − h·p < 0` (CE-2018). */
+function togetherCancel(u: Expression): Expression {
+  if (leafCount(u) > SIMPLIFY_LEAF_CAP) return u;
+  const deep = (e: Expression): Expression => {
+    const ops = e.ops;
+    if (!ops) return e;
+    switch (e.operator) {
+      case 'Add':
+        return togetherReduced(e.engine.function('Add', ops.map(deep)));
+      case 'Multiply':
+        return ops.map(deep).reduce((a, b) => a.mul(b));
+      case 'Divide':
+        return deep(ops[0]).div(deep(ops[1]));
+      case 'Negate':
+        return deep(ops[0]).neg();
+      case 'Power':
+        return ops[1].isInteger === true ? deep(ops[0]).pow(ops[1]) : e;
+      default:
+        return e;
+    }
+  };
+  try {
+    return togetherReduced(deep(u));
+  } catch (err) {
+    if (err instanceof Error && err.name === 'CancellationError') throw err;
+    return u;
+  }
 }
 
 /** literal principal root u^(1/n) (Rubi NthRoot) */
@@ -1568,13 +1610,16 @@ function rtAuxBody(u: Expression, n: number): Expression {
       const c = fs[iNeg];
       const rest = fs.filter((_, i) => i !== iNeg);
       if (c.isSame(-1)) {
-        // single inverted power: -1/w^k → 1/RtAux[-w^(-k)] — push the
-        // sign inside the inversion
+        // single inverted power: -1/w^k → 1/RtAux[-w^k] — push the sign
+        // inside the inversion. The sign applies to the power, not to its
+        // base (Rubi's `-v[[1]]^(-v[[2]])`): for an even k, (-w)^k = w^k
+        // drops it, and Rt[-1/c², 2] came out 1/c instead of the imaginary
+        // 1/Rt[-c², 2].
         if (rest.length === 1 && rest[0].operator === 'Power' && rest[0].ops) {
           const [w, k] = rest[0].ops;
           const kv = realNum(k);
           if (kv !== null && kv < 0)
-            return ce.One.div(rtAux(w.neg().pow(-kv).evaluate(), n));
+            return ce.One.div(rtAux(w.pow(-kv).neg().evaluate(), n));
         }
         if (rest.length > 1) {
           // pair the -1 with the best sum-base factor
@@ -3030,6 +3075,27 @@ function hasDesyncedTargetArgs(e: Expression): boolean {
   return args.size >= 2;
 }
 
+// The inert working form is not canonical, and `.add()`, `.mul()` and `.neg()`
+// require canonical operands: the rewrites below build their sums and products
+// with `ce.function`, which canonicalizes its operands.
+
+/** `arg + sign·π/2`. */
+function shiftArg(
+  ce: ComputeEngine,
+  arg: Expression,
+  sign: 1 | -1
+): Expression {
+  // π/2 is canonical, so `.div()` and `.neg()` are safe on it; it is spelled
+  // as `isReflectedReciprocal` spells it.
+  const piHalf = ce.Pi.div(2);
+  return ce.function('Add', [arg, sign === 1 ? piHalf : piHalf.neg()]);
+}
+
+/** `-e`. */
+function inertNeg(ce: ComputeEngine, e: Expression): Expression {
+  return ce.function('Negate', [e]);
+}
+
 function cofunctionShiftRec(
   ce: ComputeEngine,
   e: Expression,
@@ -3037,8 +3103,8 @@ function cofunctionShiftRec(
 ): Expression {
   const map = COFUNCTION_SHIFT[e.operator];
   if (map && e.ops?.length === 1 && polyDegreeX(e.ops[0], x) === 1) {
-    const shifted = ce.function(map.fn, [e.ops[0].add(ce.Pi.div(2))]);
-    return map.sign === 1 ? shifted : shifted.neg();
+    const shifted = ce.function(map.fn, [shiftArg(ce, e.ops[0], 1)]);
+    return map.sign === 1 ? shifted : inertNeg(ce, shifted);
   }
   const ops = e.ops;
   if (!ops || ops.length === 0) return e;
@@ -3326,28 +3392,29 @@ function cosBaseToSin(
   x: string
 ): Expression | null {
   const terms = base.operator === 'Add' && base.ops ? base.ops : [base];
-  let a = ce.Zero;
-  let cosCoef: Expression | null = null;
+  const xfree: Expression[] = [];
+  const cosCoefs: Expression[] = [];
   let cosArg: Expression | null = null;
   for (const t of terms) {
     if (!t.has(x)) {
-      a = a.add(t);
+      xfree.push(t);
       continue;
     }
     const parts = cosTermParts(t, x);
     if (parts === null) return null; // an x-dependent non-cosine term ⇒ not standalone
-    if (cosArg === null) {
-      cosCoef = parts.coef;
-      cosArg = parts.arg;
-    } else {
-      if (!cosArg.isSame(parts.arg)) return null;
-      cosCoef = cosCoef!.add(parts.coef);
-    }
+    if (cosArg === null) cosArg = parts.arg;
+    else if (!cosArg.isSame(parts.arg)) return null;
+    cosCoefs.push(parts.coef);
   }
   if (cosArg === null) return null; // no cosine present
-  const shifted = ce.function('sin', [cosArg.add(ce.Pi.div(2))]);
-  const sinTerm = cosCoef!.isSame(1) ? shifted : cosCoef!.mul(shifted);
-  return a.isSame(0) ? sinTerm : a.add(sinTerm);
+  const cosCoef =
+    cosCoefs.length === 1 ? cosCoefs[0] : ce.function('Add', cosCoefs);
+  const shifted = ce.function('sin', [shiftArg(ce, cosArg, 1)]);
+  const sinTerm = cosCoef.isSame(1)
+    ? shifted
+    : ce.function('Multiply', [cosCoef, shifted]);
+  const a = ce.function('Add', xfree.length === 0 ? [ce.Zero] : xfree);
+  return a.isSame(0) ? sinTerm : ce.function('Add', [...xfree, sinTerm]);
 }
 
 // Inert trig heads (lowercase), as produced by DeactivateTrig.
@@ -3397,11 +3464,11 @@ function trigBinomParts(
   x: string
 ): TrigBinom | null {
   if (e.operator !== 'Add' || !e.ops) return null;
-  let a: Expression = ce.Zero;
+  const xfree: Expression[] = [];
   let mono: TrigMono | null = null;
   for (const t of e.ops) {
     if (!t.has(x)) {
-      a = a.add(t);
+      xfree.push(t);
       continue;
     }
     if (mono !== null) return null; // a second x-dependent term ⇒ not a binomial
@@ -3409,6 +3476,7 @@ function trigBinomParts(
     if (mono === null) return null;
   }
   if (mono === null) return null;
+  const a = xfree.length === 0 ? ce.Zero : ce.function('Add', xfree);
   return { head: mono.head, a, b: mono.coef, arg: mono.arg };
 }
 
@@ -3462,7 +3530,7 @@ function buildMono(
   exp: Expression
 ): Expression {
   const node = ce.function(head, [arg]);
-  const base = coef.isSame(1) ? node : coef.mul(node);
+  const base = coef.isSame(1) ? node : ce.function('Multiply', [coef, node]);
   return exp.isSame(1) ? base : ce.function('Power', [base, exp]);
 }
 
@@ -3476,8 +3544,8 @@ function buildBinom(
   exp: Expression
 ): Expression {
   const node = ce.function(head, [arg]);
-  const term = b.isSame(1) ? node : b.mul(node);
-  const base = a.isSame(0) ? term : a.add(term);
+  const term = b.isSame(1) ? node : ce.function('Multiply', [b, node]);
+  const base = a.isSame(0) ? term : ce.function('Add', [a, term]);
   return exp.isSame(1) ? base : ce.function('Power', [base, exp]);
 }
 
@@ -3497,8 +3565,8 @@ function unifyProductClauses(
   const c2 = classifyFactor(ce, f2, x);
   if (c1 === null || c2 === null) return null;
   if (!c1.arg.isSame(c2.arg)) return null;
-  const argP = c1.arg.add(ce.Pi.div(2)); // θ + π/2
-  const argM = c1.arg.sub(ce.Pi.div(2)); // θ − π/2
+  const argP = shiftArg(ce, c1.arg, 1); // θ + π/2
+  const argM = shiftArg(ce, c1.arg, -1); // θ − π/2
 
   for (const [g, h] of [
     [c1, c2],
@@ -3509,7 +3577,7 @@ function unifyProductClauses(
       if (g.head === 'cos' && h.head === 'csc')
         return ce.function('Multiply', [
           buildMono(ce, g.coef, 'sin', argP, g.exp),
-          buildMono(ce, h.coef.neg(), 'sec', argP, h.exp),
+          buildMono(ce, inertNeg(ce, h.coef), 'sec', argP, h.exp),
         ]);
       // (a Cos)^m (b Sec)^n == (a Sin[θ+π/2])^m (b Csc[θ+π/2])^n
       if (g.head === 'cos' && h.head === 'sec')
@@ -3519,7 +3587,7 @@ function unifyProductClauses(
         ]);
     }
     if (g.kind === 'mono' && h.kind === 'binom' && h.head === 'cos') {
-      const binomM = buildBinom(ce, h.a, h.b.neg(), 'sin', argM, h.exp); // a − b Sin[θ−π/2]
+      const binomM = buildBinom(ce, h.a, inertNeg(ce, h.b), 'sin', argM, h.exp); // a − b Sin[θ−π/2]
       const binomP = buildBinom(ce, h.a, h.b, 'sin', argP, h.exp); //       a + b Sin[θ+π/2]
       // (g Sin)^p (a+b Cos)^m == (g Cos[θ−π/2])^p (a−b Sin[θ−π/2])^m
       if (g.head === 'sin')
@@ -3536,13 +3604,13 @@ function unifyProductClauses(
       // (g Cot)^p (a+b Cos)^m == (-g Tan[θ−π/2])^p (a−b Sin[θ−π/2])^m
       if (g.head === 'cot')
         return ce.function('Multiply', [
-          buildMono(ce, g.coef.neg(), 'tan', argM, g.exp),
+          buildMono(ce, inertNeg(ce, g.coef), 'tan', argM, g.exp),
           binomM,
         ]);
       // (g Tan)^p (a+b Cos)^m == (-g Cot[θ+π/2])^p (a+b Sin[θ+π/2])^m
       if (g.head === 'tan')
         return ce.function('Multiply', [
-          buildMono(ce, g.coef.neg(), 'cot', argP, g.exp),
+          buildMono(ce, inertNeg(ce, g.coef), 'cot', argP, g.exp),
           binomP,
         ]);
     }
@@ -3588,7 +3656,7 @@ function cosLeafShiftRec(
     e.ops?.length === 1 &&
     polyDegreeX(e.ops[0], x) === 1
   )
-    return ce.function('sin', [e.ops[0].add(ce.Pi.div(2))]);
+    return ce.function('sin', [shiftArg(ce, e.ops[0], 1)]);
   const ops = e.ops;
   if (!ops || ops.length === 0) return e;
   const newOps = ops.map((o) => cosLeafShiftRec(ce, o, x));

@@ -14,7 +14,7 @@
  *   node scripts/issues.mjs flag <id> +f | -f     adds or removes one flag
  *   node scripts/issues.mjs start <id> <owner>    sets in-progress, owner and the start date
  *   node scripts/issues.mjs new                   creates the next file from the template, prints its path
- *                                                 (the id comes from the shared counter, `scripts/issue-ids.mjs`)
+ *                                                 (the id comes from this machine's sequence, `scripts/issue-ids.mjs`)
  *   node scripts/issues.mjs id                    takes the next id without a file (a ROADMAP entry)
  *   node scripts/issues.mjs merge-check [<rev>]   the ids that both sides of a merge took (exit 1 when one was)
  *   node scripts/issues.mjs close <id> <reason…>  removes the file, one line to CLOSED.md
@@ -38,7 +38,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { allocateId } from './issue-ids.mjs';
+import {
+  allocateId,
+  inSequence,
+  machineName,
+  MACHINES,
+  readCounter,
+} from './issue-ids.mjs';
 
 const SCRIPT_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -137,7 +143,6 @@ const AGE_DAYS = 60;
 const ANSWER_DAYS = 1;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
-const NEXT_FILE = 'NEXT.md';
 const TYCHO_ROOT = path.resolve(ROOT, '..', 'tycho');
 
 // ---------------------------------------------------------------------------
@@ -384,7 +389,8 @@ export function loadAll() {
   const strays = names.filter(
     (n) =>
       !/^CE-\d+\.md$/.test(n) &&
-      !['README.md', 'CLOSED.md', NEXT_FILE, '.DS_Store'].includes(n)
+      !/^NEXT-[a-z]+\.md$/.test(n) &&
+      !['README.md', 'CLOSED.md', '.DS_Store'].includes(n)
   );
   return { issues: files.map(checkFile), strays };
 }
@@ -392,7 +398,7 @@ export function loadAll() {
 /**
  * Reads one issue file (`CE-<n>.md` in the directory) and checks it: the
  * fields, the body, and the errors and warnings that `lint` prints for it.
- * The checks of the whole directory (`NEXT.md`, a repeated id, a stray file)
+ * The checks of the whole directory (the counters, a repeated id, a stray file)
  * are in `lint()`.
  */
 export function checkFile(name) {
@@ -534,13 +540,6 @@ function hasCommitSince(id, since) {
   }
 }
 
-function readNext() {
-  const p = path.join(opts.dir, NEXT_FILE);
-  if (!fs.existsSync(p)) return null;
-  const n = Number(fs.readFileSync(p, 'utf8').trim().replace(/^CE-/, ''));
-  return Number.isInteger(n) ? n : null;
-}
-
 /** The highest `CE-<n>` named in CLOSED.md: a closed number is never reused. */
 function closedMax() {
   const p = path.join(opts.dir, 'CLOSED.md');
@@ -563,13 +562,40 @@ function closedIds() {
 }
 
 /** The highest `### CE-<n>` heading of ROADMAP.md, which shares the counter. */
-function roadmapMax() {
+/** The numbers of the ROADMAP headings. */
+function roadmapIds() {
   const p = path.join(ROOT, 'ROADMAP.md');
-  if (!fs.existsSync(p)) return 0;
-  const ids = [...fs.readFileSync(p, 'utf8').matchAll(/^### CE-(\d+)\./gm)].map(
+  if (!fs.existsSync(p)) return [];
+  return [...fs.readFileSync(p, 'utf8').matchAll(/^### CE-(\d+)\./gm)].map(
     (m) => Number(m[1])
   );
-  return Math.max(0, ...ids);
+}
+
+function roadmapMax() {
+  return Math.max(0, ...roadmapIds());
+}
+
+/**
+ * The numbers of the issue files that this copy adds and has not committed:
+ * an untracked or newly staged `CE-<n>.md`.
+ */
+function uncommittedNewIds() {
+  let out;
+  try {
+    out = execFileSync(
+      'git',
+      ['status', '--porcelain', '--untracked-files=all', '--', '.'],
+      { cwd: opts.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+  } catch {
+    return [];
+  }
+  return out
+    .split('\n')
+    .filter((l) => l.startsWith('??') || l.startsWith('A'))
+    .map((l) => l.match(/CE-(\d+)\.md$/)?.[1])
+    .filter(Boolean)
+    .map(Number);
 }
 
 // ---------------------------------------------------------------------------
@@ -897,7 +923,11 @@ function release(all, version) {
       for (const i of list) console.log(line(i, note(i)));
     };
     const done = items.length - open.length;
-    console.log(`Release ${version}: ${done} of ${items.length} item(s) done.`);
+    // The count says something only when the board assigned items.
+    if (items.length > 0)
+      console.log(
+        `Release ${version}: ${done} of ${items.length} item(s) done.`
+      );
     section(`Open items of ${version}`, open, (i) => i.fields.state ?? '');
     section(
       'Open items of an earlier version (set a new `release`)',
@@ -909,7 +939,10 @@ function release(all, version) {
       console.log(
         `\nFiles with lint errors (run lint): ${broken.map((i) => i.name).join(', ')}`
       );
-    if (ready) console.log(`\n✓ Release ${version} is ready to ship.`);
+    if (ready)
+      console.log(
+        `${items.length > 0 ? '\n' : ''}✓ Issues: no open item blocks ${version}.`
+      );
     else {
       const ids = [...new Set([...open, ...carried, ...p0])].map(
         (i) => i.fields.id
@@ -940,32 +973,50 @@ function lint(all) {
   const dup = ids.filter((id, k) => ids.indexOf(id) !== k);
   for (const d of new Set(dup))
     report('issues', 'error', `id ${d} appears in more than one file`);
-  const next = readNext();
-  if (next === null)
-    report(
-      NEXT_FILE,
-      'error',
-      'missing or not a number: the file holds the next free `CE-<n>` number'
-    );
-  else {
-    const max = Math.max(0, ...ids.map(idNumber));
-    if (next <= max)
-      report(NEXT_FILE, 'error', `is ${next}, but CE-${max} exists`);
-    const rm = roadmapMax();
-    if (next <= rm)
+  // Each machine takes its numbers from a sequence of its own
+  // (`scripts/issue-ids.mjs`); its counter file is only a hint for a reader,
+  // since `new` skips a number in use.
+  const used = [...ids.map(idNumber), ...roadmapIds(), ...closedIds()];
+  for (const machine of Object.keys(MACHINES)) {
+    const file = `NEXT-${machine}.md`;
+    const next = readCounter(opts.dir, machine);
+    if (next === null) {
       report(
-        NEXT_FILE,
+        file,
         'error',
-        `is ${next}, but ROADMAP.md has CE-${rm}; the two files share one counter`
+        'missing or not a number: the file holds the next number of that machine'
       );
-    const cm = closedMax();
-    if (next <= cm)
+      continue;
+    }
+    if (!inSequence(next, machine))
       report(
-        NEXT_FILE,
+        file,
         'error',
-        `is ${next}, but CLOSED.md has CE-${cm}; a closed number is not reused`
+        `is ${next}, which is not in the sequence of ${machine}`
+      );
+    const own = Math.max(0, ...used.filter((n) => inSequence(n, machine)));
+    if (next <= own)
+      report(
+        file,
+        'warning',
+        `is ${next}, but CE-${own} of ${machine}'s sequence exists: a number taken by hand from this file would be a second item; \`new\` on ${machine} moves it past`
       );
   }
+  let here = null;
+  try {
+    here = machineName();
+  } catch {
+    // A machine with no sequence files no issues: nothing to compare.
+  }
+  if (here)
+    for (const n of uncommittedNewIds())
+      for (const other of Object.keys(MACHINES))
+        if (other !== here && inSequence(n, other))
+          report(
+            `CE-${n}.md`,
+            'error',
+            `is a number of ${other}'s sequence, filed on ${here}: take the number with \`node scripts/issues.mjs new\``
+          );
   console.log(`${all.issues.length} files, ${errorCount} errors`);
   process.exit(errorCount ? 1 : 0);
 }
@@ -1182,40 +1233,39 @@ function startIssue(id, owner) {
 
 /** `new`, or with `withoutFile` the `id` command (the number of a ROADMAP entry). */
 function newIssue(withoutFile = false) {
-  const next = readNext();
-  if (next === null) fail(`no ${path.join(opts.dir, NEXT_FILE)}`);
   const fileMax = Math.max(
     0,
     ...fs
       .readdirSync(opts.dir)
       .map((n) => idNumber(n.replace(/\.md$/, '')) ?? 0)
   );
-  const min = Math.max(next, roadmapMax() + 1, fileMax + 1, closedMax() + 1);
-  // The id comes from the master counter that the machines share
-  // (`scripts/issue-ids.mjs`): `NEXT.md` alone gives the same number on two
-  // machines.
+  const min = Math.max(roadmapMax() + 1, fileMax + 1, closedMax() + 1);
+  // The id comes from this machine's own sequence (`scripts/issue-ids.mjs`),
+  // which no other machine takes from.
+  const roadmap = new Set(roadmapIds());
+  const closed = closedIds();
   let n;
   try {
     n = allocateId(
+      opts.dir,
       min,
-      // A reserve id was given by the master and is unique: it is dropped
-      // only when this copy already has it as a file or a closed issue.
       (k) =>
-        !fs.existsSync(path.join(opts.dir, `CE-${k}.md`)) && !closedIds().has(k)
+        !fs.existsSync(path.join(opts.dir, `CE-${k}.md`)) &&
+        !closed.has(k) &&
+        !roadmap.has(k)
     );
   } catch (err) {
     fail(err.message);
   }
-  const after = Math.max(min, n + 1);
-  fs.writeFileSync(path.join(opts.dir, NEXT_FILE), `${after}\n`);
+  const counter = `NEXT-${machineName()}.md`;
   if (withoutFile) {
-    console.log(`CE-${n}\n${NEXT_FILE} is now ${after}.`);
+    console.log(`CE-${n}\n${counter} is updated.`);
     return;
   }
   const file = path.join(opts.dir, `CE-${n}.md`);
   fs.writeFileSync(file, template(n), { flag: 'wx' });
   console.log(
-    `${file}\n${NEXT_FILE} is now ${after}. Fill in the header and the body, then run lint.`
+    `${file}\n${counter} is updated. Fill in the header and the body, then run lint.`
   );
 }
 

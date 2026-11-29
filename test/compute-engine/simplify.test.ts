@@ -1783,6 +1783,124 @@ describe('|·|-extraction and power distribution survive without cost surcharges
     ));
 });
 
+// A product reads `√(x^n)` as `x^n` to the power ½, and folds `(x^n)^s` into
+// `x^(n·s)` only when the value is the same for a negative `x`. The values are
+// compared at x = -2, where `√(x³)` is 2.83i and `x^(3/2)` is -2.83i.
+describe('folding a power of a power in a product keeps the value', () => {
+  const ce = new ComputeEngine();
+  ce.declare('x', 'real');
+  const atMinus2 = (e: ReturnType<typeof ce.parse>) => {
+    const v = e.subs({ x: -2 }).N();
+    return [v.re, v.im];
+  };
+  test.each([
+    'x\\sqrt{x^3}',
+    'x^2\\sqrt{x^3}',
+    '\\frac{x}{\\sqrt{x^3}}',
+    'x\\sqrt{x^5}',
+    'x\\sqrt[3]{x^2}',
+    'x(x^3)^{2/3}',
+    'x(x^{-3})^{1/2}',
+  ])('%s', (latex) => {
+    const e = ce.parse(latex);
+    const [re, im] = atMinus2(e.simplify());
+    const [re0, im0] = atMinus2(e);
+    expect(re).toBeCloseTo(re0, 10);
+    expect(im).toBeCloseTo(im0, 10);
+  });
+
+  test('x·√(x³) is not x^(5/2)', () =>
+    expect(simplify('x\\sqrt{x^3}')).toMatchInlineSnapshot(
+      `["Multiply", "x", ["Sqrt", ["Power", "x", 3]]]`
+    ));
+
+  test('x·√(x⁵) = x^(7/2): s·(n - 1) = 2 is even', () =>
+    expect(simplify('x\\sqrt{x^5}')).toMatchInlineSnapshot(
+      `["Power", "x", ["Rational", 7, 2]]`
+    ));
+
+  test('x·(x³)^(2/3) = x³: an odd denominator is the real root', () =>
+    expect(simplify('x(x^3)^{2/3}')).toMatchInlineSnapshot(
+      `["Power", "x", 3]`
+    ));
+});
+
+// A negative fractional power `u^(-1/n)` is `1/Root(u, n)`, and the reciprocal
+// of a root is a root with a negative index. That root splits a power, a
+// quotient or a product only when the value is the same for a negative
+// operand. The values are compared at x = -2, y = -3 with the principal value
+// of the power, computed here.
+describe('the reciprocal of a root keeps the value (CE-2006)', () => {
+  const ce = new ComputeEngine();
+  const X = -2;
+  const Y = -3;
+  const principal = (a: number, s: number) => {
+    const r = Math.pow(Math.abs(a), s);
+    const t = a < 0 ? Math.PI * s : 0;
+    return [r * Math.cos(t), r * Math.sin(t)];
+  };
+  test.each([
+    [['Divide', 1, 'x'], 1 / X, 4],
+    [['Power', 'x', 3], X ** 3, 4],
+    [['Power', 'x', -3], X ** -3, 4],
+    [['Power', 'x', 5], X ** 5, 4],
+    [['Power', 'x', 5], X ** 5, 6],
+    [['Power', 'x', 7], X ** 7, 4],
+    [['Power', 'x', 2], X ** 2, 4],
+    [['Multiply', 'x', 'y'], X * Y, 4],
+    [['Divide', 'y', 'x'], Y / X, 4],
+  ] as const)('(%j)^(-1/n), base value %s, n = %s', (base, value, n) => {
+    const e = ce.box(['Power', base as any, ['Rational', -1, n]]);
+    for (const expr of [e, e.simplify()]) {
+      const v = expr.subs({ x: X, y: Y }).N();
+      const [re, im] = principal(value, -1 / n);
+      expect(v.re).toBeCloseTo(re, 10);
+      expect(v.im).toBeCloseTo(im, 10);
+    }
+  });
+
+  test('(x³)^(-1/3) is 1/x: an odd index is the real root', () =>
+    expect(
+      JSON.stringify(
+        ce.box(['Power', ['Power', 'x', 3], ['Rational', -1, 3]]).json
+      )
+    ).toBe('["Divide",1,"x"]'));
+});
+
+// An odd root is the real root only for a real radicand. For a symbol declared
+// `complex` it is the principal value, so `∛(z³)` is not `z`, `∛(zw)` is not
+// `∛z·∛w` and `∛(−z)` is not `−∛z`. The values are compared at
+// z = w = −1 + i with the same expression boxed in the raw form.
+describe('an odd root of a complex value keeps the value (CE-2012)', () => {
+  const ce = new ComputeEngine();
+  ce.declare('z', 'complex');
+  ce.declare('w', 'complex');
+  const at = { z: ce.parse('-1+i'), w: ce.parse('-1+i') };
+  const third = ['Rational', 1, 3];
+  const minusThird = ['Rational', -1, 3];
+  test.each([
+    ['Power', ['Multiply', 'z', 'w'], minusThird],
+    ['Power', ['Power', 'z', 3], minusThird],
+    ['Power', ['Power', 'z', 3], third],
+    ['Power', ['Negate', 'z'], minusThird],
+    ['Power', ['Multiply', -2, 'z'], third],
+    ['Multiply', 'z', ['Power', ['Power', 'z', 3], ['Rational', 2, 3]]],
+    ['Divide', -1, ['Root', ['Negate', 'z'], 3]],
+    ['Root', ['Power', 'z', 6], 3],
+  ])('%j', (...input) => {
+    const raw = ce.box(input as any, { form: 'raw' }).subs(at).N();
+    const e = ce.box(input as any);
+    for (const expr of [e, e.simplify()]) {
+      const v = expr.subs(at).N();
+      expect(v.re).toBeCloseTo(raw.re, 10);
+      expect(v.im).toBeCloseTo(raw.im, 10);
+    }
+  });
+
+  test('an unconstrained symbol is a generic real: ∛(x³) is x', () =>
+    expect(simplify('\\sqrt[3]{x^3}')).toMatchInlineSnapshot(`x`));
+});
+
 describe('POWER DISTRIBUTION GUARDS', () => {
   test('(x^{-2})^2 = x^{-4}', () =>
     expect(simplify('(x^{-2})^2')).toMatchInlineSnapshot(

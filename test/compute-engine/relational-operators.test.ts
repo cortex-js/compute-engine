@@ -281,6 +281,18 @@ describe('Congruent modular arithmetic (REVIEW.md B14)', () => {
     expect(ce.expr(['Congruent', -8, 6, 7]).evaluate().json).toBe('True');
     expect(ce.expr(['Congruent', -1, 13, 7]).evaluate().json).toBe('True');
   });
+  // CE-1854: a non-integer operand was rounded (`Sqrt(2)` read as `1`) and
+  // the call gave an answer; it stays unevaluated.
+  it.each([
+    [['Sqrt', 2], 0, 3],
+    [['Rational', 1, 2], 2, 3],
+    [2.5, 0.5, 2],
+    [17, 5, 2.5],
+  ])('leaves Congruent(%j, %j, %j) unevaluated', (a, b, m) => {
+    const e = ce.expr(['Congruent', a, b, m]);
+    expect(e.evaluate().operator).toBe('Congruent');
+    expect(e.simplify().operator).toBe('Congruent');
+  });
 });
 
 // A mixed chained inequality (different operators, e.g. `5 ≤ b < 7`) must keep

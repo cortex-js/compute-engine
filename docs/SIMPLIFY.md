@@ -223,6 +223,13 @@ Branch-cut-sensitive logarithm combinations additionally consult the branch-cut
 guard and remain symbolic when an operand is provably on the negative-real
 cut.
 
+An odd root is the real root (`Root(-8, 3)` is `-2`) only for an eligible
+radicand; for a declared-complex one it is the principal value. So the rewrites
+that use the real root apply to eligible operands only, in the canonical form
+and in `.simplify()`: `∛(x³) → x`, `∛(xy) → ∛x·∛y`, `∛(−x) → −∛x` and
+`(x³)^(2/3) → x²` for an unconstrained `x`, while `∛(z³)`, `∛(zw)`, `∛(−z)` and
+`(z³)^(2/3)` stay as written for `z` and `w` declared `complex`.
+
 ## Recursion and ordering constraints
 
 - Do not call `.simplify()` from inside a simplification rule or from a helper

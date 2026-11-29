@@ -21,10 +21,9 @@ comments, plans and replies, for example "CE-42.3".
 
 - A reference does not change. Do not renumber entries, and do not give the
   number of a removed entry to a new entry.
-- A new entry takes the number in `issues/NEXT.md`, the counter that issue files
-  and this file share, and increases that file in the same edit.
-  `node scripts/issues.mjs lint` fails when the counter is not above every
-  `CE-<n>` here.
+- A new entry takes its number from `node scripts/issues.mjs id`, which issue
+  files share with this file (`docs/ISSUE_TRACKING.md`). Do not take a number
+  by hand.
 - Put a new entry in the section of its topic. In a section, entries are not in
   number order.
 
@@ -123,6 +122,31 @@ the last index, 10^20, is not a safe integer. To do: make `at()` and the readers
 that compute an index from the count (`Last`, a negative index, `Take`/`Drop`
 with a negative count, `Most`, the rotations) accept a `bigint` index, so that
 these give their value.
+
+### CE-1983. A tuple is a value, not a collection
+
+**Status:** waits for user (design); design, L. The design document is written
+and waits for approval of its five decisions:
+`docs/plans/2026-11-29-tuple-as-value.md`. Starts after phase 2 of the
+parameter-binding model is on `main`.
+**Witness:** corpus; two Tycho workarounds that exist only because a tuple
+counts as a collection (`computed-collections.ts:2800-2808`,
+`classify-formula.ts:2522-2531`), and Desmos, where `length((3,4))` is `1`.
+
+`tuple<…>` is a subtype of `indexed_collection` today, and the engine takes
+the tuple back out of most collection paths one at a time: `(1,2) + (3,4)` is
+a point and `Join((1,2), [3])` keeps the tuple whole, while `Sum((1,2))` is
+`3` and `Reverse((1,2))` is a list. The proposal: `tuple` sits under `value`
+beside `object`; `At`, `First`, `Last` and the member reads accept a tuple by
+name; an element-wise function maps over its components by the rule of the
+binding model; the collection operators refuse a bare tuple, and
+`ListFrom` converts one.
+
+Measured: the type change alone, with nothing adapted, fails 1,836 tests in
+303 files. Most of the failures that print an error are a tuple refused at a
+numeric position, not an accessor. The first stage of the plan is a
+measurement with the accessors and that admission adapted, which classifies
+the failures before the change goes on.
 
 ### CE-1742. A list type refined by a predicate on its value
 
@@ -566,6 +590,68 @@ Open items, in priority order:
   - **CE-170.12** The bare `(a+b·Sinh²)^(3/2)` even-parity shape (EllipticE/F),
     the ₚFq row #518, and the `√(Sinh·Tanh)`/`√(Cosh·Coth)` quarter-power rows
     (6.7.1 #560/#563).
+
+### CE-2022. Gröbner bases over Q and prime fields
+
+**Status:** ready; capability, L. Approved 2026-11-29.
+**Witness:** corpus; casbench bench G (`G_groebner`, 37 systems), where CE has
+no entry point.
+
+The engine has no Gröbner basis. `solvePolynomialSystem`
+(`src/compute-engine/boxed-expression/solve-linear-system.ts`) solves a
+nonlinear system only in two patterns: `xy = p, x + y = s`, and a system where
+one equation is linear in one variable. A starting point
+is `~/dev/seb-contrib/cas/groebner.ts` (MIT, about 390 lines): Buchberger's
+algorithm over Q or GF(p), grevlex order only, the product criterion, a budget
+of term operations, and a separate verifier that reduces each input polynomial
+to zero and each S-pair to zero. It runs on its own sparse rational polynomial
+(`cas/sparse.ts`). The work is a rewrite on `multivariate-poly.ts`, not a
+copy, and adds what that code lacks: the chain criterion, lex order for
+elimination, and a reduced basis.
+
+- **CE-2022.2** Use a lex basis in `Solve` for a system of polynomial
+  equations (elimination, then back-substitution through the univariate
+  solver). `groebnerBasis` (`src/compute-engine/polynomial/groebner.ts`)
+  computes lex directly only for small systems: katsura-3 in 2 ms, cyclic-5
+  in about 1 s, eco-7 in about 7 s; katsura-5 and noon-4 do not finish in
+  20 s, where grevlex takes milliseconds. For a zero-dimensional ideal,
+  compute grevlex and convert to lex with FGLM.
+
+### CE-2024. Guided integration: check the steps a learner proposes
+
+**Status:** waits for user (design); capability, M.
+**Witness:** plausible; a learner studying an integral by substitution or by
+parts.
+
+`expr.explain('Integrate')` shows the engine's path from the Rubi trace
+(`src/compute-engine/rubi/explain-trace.ts`). Guided integration goes the other
+way: the learner proposes a move (a substitution with its differential, an
+integration by parts, a rewrite of the integrand, or a final antiderivative),
+the engine checks it, and a wrong move gets an exact counterexample point.
+A hint names the next move, taken from the Rubi trace. A model is
+`~/dev/seb-contrib/prototypes/guided-integration/` (`study.ts`, `check.ts`,
+MIT), which works on its own expression type. The design note decides the API
+(a stateful study object, or a stateless `checkIntegrationStep(state, move)`),
+how a move is checked (differentiation and an exact or interval comparison at
+rational points), and how a hint is read from the trace.
+
+### CE-2026. An on-demand check of the integrator on the casbench H cases
+
+**Status:** ready; task, S. Approved 2026-11-29.
+**Witness:** corpus; casbench bench H (`H_osr/rules.tsv`, 641 cases from the
+OpenSymbolicRules integration rules), which reports wrong CE antiderivatives
+(CE-1984, CE-2014).
+
+A script, `npm run check:integration`, outside the Jest suite: it reads the H
+inputs from a local clone of https://github.com/casbench/casbench.github.io,
+integrates each case on the current source, checks the result by numeric
+differentiation at real points (the parameter values of casbench's
+`FPARAMS`), and prints the counts of checked, wrong, unanswered and timed-out
+cases, with the wrong ones listed. casbench's own check is a Julia script
+(`lib/integration_check.jl`); this script is a regression signal between its
+runs, not a copy of it. The F set is left out: it is a sample of the Rubi test
+suites, which `scripts/rubi/` already scores. Each wrong answer becomes an
+issue file.
 
 ## Numeric evaluation and special functions
 
@@ -1125,6 +1211,35 @@ program and the library.
   covers LaTeX input.
 
 ## Performance
+
+### CE-2042. Organize the tests by topic, and test the numeric kernels apart from the engine
+
+**Status:** ready; task, L. approved 2026-11-29. Rule for new tests:
+`CODING-STYLEGUIDE.md`, "Behavior and tests". **Witness:** a release on
+2026-11-29: the full suite of the publish check took 646 s, set by one test file.
+
+The suite has 2,254 test files. 387 are named after an issue (`ce-1600-…`), and
+many others after a symptom, so the tests of one topic are spread over many
+files: eight files test the Zeta family. Nobody can tell which tests repeat
+each other or test nothing a user would notice. 1,876 files import the whole
+engine, so a change anywhere in `src/` reruns them all, although the numeric
+kernels (`src/compute-engine/numerics/`, 51,000 lines) change about 3.6 times
+less per line than the rest of `src/` (2026-10-29 to 11-29).
+
+- **CE-2042.1** A kernel test module: tests that call the kernels of
+  `numerics/` and the GLSL and WGSL helpers directly, with no
+  `ComputeEngine`, against stored reference values (from mpmath, or the
+  interpreter once). A separate Jest project, run when a file it imports
+  changed and in the nightly tier. Start with the Zeta family:
+  `ce-1600-glsl-complex-zeta.test.ts` spends 74 of its 120 s computing
+  `PolyLog` reference values with the interpreter.
+- **CE-2042.2** An inventory of the test files: for each, its topic, the
+  operators and kernels it reaches, its time in the last full run, and the
+  assertions it shares with other files. It lists the candidate merges and
+  the tests that repeat others.
+- **CE-2042.3** Merge the files of each topic into one, keep one test per
+  case, and keep one or two values per function in the engine tests (the
+  wiring). Slowest topics first.
 
 ### CE-314. Worker threads for parallel numeric kernels: the Epsil route and the API name
 

@@ -196,6 +196,74 @@ describe('Mod, GCD and LCM under .N() with huge or out-of-range operands', () =>
     expect(s.isExact).toBe(true);
   });
 
+  // The elements of a list that a symbol holds are read from the exact value
+  // of the symbol (CE-1940). The floats of the elements gave `NaN`.
+  test('GCD and LCM of a list held by a symbol read the elements exactly', () => {
+    const local = new ComputeEngine();
+    local.assign('L', local.box(['List', ['Power', 2, 100], ['Power', 6, 50]]));
+    const gcd = local.box(['GCD', 'L']).N();
+    expect(gcd.json).toBe(1125899906842624);
+    expect(gcd.isExact).toBe(true);
+    const lcm = local.box(['LCM', 'L']).N();
+    expect(
+      lcm.isSame(
+        local.box(['LCM', ['Power', 2, 100], ['Power', 6, 50]]).evaluate()
+      )
+    ).toBe(true);
+    expect(local.box(['GCD', 'L', 6]).N().json).toBe(2);
+    // A literal list whose operands are written as a symbol or an
+    // expression is read by position, as before.
+    local.assign('n', 6);
+    expect(local.box(['GCD', ['List', ['Power', 2, 100], 'n']]).N().json).toBe(
+      2
+    );
+    expect(
+      local.box(['GCD', ['List', ['Power', 2, 100], ['Add', 'n', 0]]]).N().json
+    ).toBe(2);
+    // A lazy collection keeps its head when evaluated exactly: its elements
+    // are read in order.
+    local.assign(
+      'R',
+      local.box(['Reverse', ['List', ['Power', 2, 100], ['Power', 6, 50]]])
+    );
+    expect(local.box(['GCD', 'R']).N().json).toBe(1125899906842624);
+    expect(
+      local
+        .box([
+          'GCD',
+          ['Reverse', ['List', ['Power', 2, 100], ['Power', 6, 50]]],
+        ])
+        .N().json
+    ).toBe(1125899906842624);
+    expect(local.box(['GCD', ['Reverse', 'L']]).N().json).toBe(
+      1125899906842624
+    );
+    // A list parameter of a user function is bound to the floats of its
+    // argument: the elements are read from the argument as written.
+    local.assign(
+      'g',
+      local.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 'y', "'integer'"],
+          ['Assign', 'y', 1],
+          ['GCD', 'x'],
+        ],
+        'x',
+      ])
+    );
+    expect(local.box(['g', 'L']).N().json).toBe(1125899906842624);
+    expect(
+      local.box(['g', ['List', ['Power', 2, 100], ['Power', 6, 50]]]).N().json
+    ).toBe(1125899906842624);
+    // A float element is not exact and is kept: the float lane answers.
+    local.assign('M', local.box(['List', ['Power', 2, 10], { num: '4.0' }]));
+    const m = local.box(['GCD', 'M']).N();
+    expect(m.re).toBe(4);
+    expect(m.isExact).toBe(false);
+  });
+
   // A `Sort` whose key cannot order the elements is read as its source
   // (CE-1824). The elements of the source as written are read exactly: the
   // floats gave `NaN`.

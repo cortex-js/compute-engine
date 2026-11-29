@@ -109,8 +109,12 @@ function throwsAt(source: string, point: Inputs) {
   expect(() => p.compiled().run(point)).toThrow(/out-of-range/);
 }
 
-const declines = (source: string, inputs: Inputs, to = 'javascript') =>
-  failure(() => program(source, inputs, to).compiled());
+const declines = (
+  source: string,
+  inputs: Inputs,
+  to = 'javascript',
+  diagnostics: string[] = []
+) => failure(() => program(source, inputs, to, diagnostics).compiled());
 
 describe('A list local written in place (4.1)', () => {
   const replace = (index: string, value = '7') =>
@@ -217,11 +221,14 @@ describe('A list local written in place (4.1)', () => {
   });
 
   test('a constant, a local of a range and a write inside ReplaceAt decline', () => {
-    // The interpreter refuses a write to a constant.
+    // The interpreter refuses a write to a constant, and the static check
+    // reports it before the program runs (CE-1863).
     expect(
       declines(
         'function f(n: integer) -> integer { const L = [0, n]; L[1] += 1; L[1] }',
-        { n: 0 }
+        { n: 0 },
+        'javascript',
+        ['static-type-error']
       )
     ).toMatch(/a write to a constant list local/);
     // `let L = 1..3` is a `range` for the interpreter, which refuses the

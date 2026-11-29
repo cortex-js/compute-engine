@@ -99,6 +99,7 @@ import {
   withShape,
   isSubLane,
   isSubType,
+  integerAsReal,
   looseRecord,
   joinType,
   widensTo,
@@ -168,6 +169,7 @@ import {
   isHostFunctionDefinition,
   isValueDef,
 } from '../../boxed-expression/definition-guards.js';
+import { isTransitivelyPure } from '../../boxed-expression/transitive-purity.js';
 import {
   listLowering,
   literalList,
@@ -2492,7 +2494,13 @@ function lowerOnce(
       const count = b.newValue(scalarType('integer'));
       b.emit({ k: 'const', out: count, value: { lane: 'integer', value: 0 } });
       const k = b.newValue(scalarType('integer'));
-      const row = region('build', [count], [k], () => [b.constant(0, lane)], e)[0];
+      const row = region(
+        'build',
+        [count],
+        [k],
+        () => [b.constant(0, lane)],
+        e
+      )[0];
       rowLengths.set(count, b.constant(NaN, 'integer'));
       return row;
     };
@@ -3352,10 +3360,18 @@ function lowerOnce(
           const n = type(owned.binding.v).shape[0];
           return typeof n === 'number' ? b.constant(n, 'integer') : n.v;
         }
-        // Of the arguments of a rest parameter: their number (CE-1652,
-        // step 5).
-        if (e.nops === 1 && owned !== undefined) {
-          const t = type(owned.binding.v);
+        // Of the arguments of a rest parameter, or of `ListFrom` of them
+        // (CE-1971): their number (CE-1652, step 5).
+        const rest =
+          e.nops === 1 &&
+          isFunction(e.ops[0], 'ListFrom') &&
+          e.ops[0].nops === 1 &&
+          isSymbol(e.ops[0].ops[0]) &&
+          isLibrary(e.ops[0])
+            ? lookup(e.ops[0].ops[0].symbol)
+            : owned;
+        if (e.nops === 1 && rest !== undefined) {
+          const t = type(rest.binding.v);
           if (isRecord(t) && (t.head === 'Tuple' || t.head === 'List'))
             return b.constant(t.fields!.length, 'integer');
         }
@@ -6897,6 +6913,59 @@ function lowerOnce(
     return xs.some(power) ? 'real' : t;
   };
 
+  /** The record `v` at the record type `t`, of the same nominal type and
+   *  fields, where `t` holds a real at a field (at any depth) that is an
+   *  integer in `v` (`looseRecord()` of a widened local, CE-1953): `v`
+   *  itself when it is of a subtype of `t`, else the record of its fields,
+   *  each at the type of its field in `t`. No code converts a field: on
+   *  JavaScript, the one target of record locals, an integer is a number.
+   *  `s` is the site of a decline. */
+  const asRecordType = (s: Expression, v: V, t: FieldType): V => {
+    if (isSubType(type(v), t, constant)) return v;
+    const u = type(v);
+    if (
+      !isRecord(u) ||
+      t.lane !== 'record' ||
+      u.fields!.length !== t.fields?.length
+    )
+      decline(
+        s,
+        `a value of type ${typeToString(u)} where a record of type ${typeToString(t as IRType)} is read`,
+        LANE_MISMATCH
+      );
+    // An opaque field is copied as it is: its type is not its value's.
+    const values = u.fields!.map((f, k) => {
+      const x = records.copying(s, () => records.field(s, v, k));
+      return f.opaque !== undefined || t.fields![k].opaque !== undefined
+        ? x
+        : asRecordType(s, x, t.fields![k]);
+    });
+    // An opaque field stays opaque (the read of a field whose value is
+    // known is that value, of its own type).
+    const fields = values.map((x, k): IRType | undefined => {
+      const f = type(x);
+      const opaque = u.fields![k].opaque;
+      if (opaque !== undefined) return { ...f, opaque };
+      return f.lane === 'integer' && t.fields![k].lane === 'real'
+        ? { ...f, lane: 'real' }
+        : undefined;
+    });
+    const out = records.make(
+      s,
+      values,
+      { nominal: u.nominal, names: u.names },
+      fields,
+      u.head
+    );
+    if (!isSubType(type(out), t, constant))
+      decline(
+        s,
+        `a value of type ${typeToString(u)} where a record of type ${typeToString(t as IRType)} is read`,
+        LANE_MISMATCH
+      );
+    return out;
+  };
+
   const block = (e: Fn, want: boolean, entryResult: boolean): V | undefined => {
     // The value of the block, admitted whole where the block is.
     const wholeValue = passesWhole(e);
@@ -6942,14 +7011,19 @@ function lowerOnce(
               s,
               `a record in the local ${n}, which a statement writes other than with a whole value`
             );
+          const record = looseRecord(type(v), wide.has(s));
+          // A first value with an integer field where the local holds a
+          // real (CE-1953): the record of the same fields at the local's
+          // type, as a loop takes a value of a subtype of its type only.
+          const first = asRecordType(s, v, record);
           frame.names.set(n, {
-            v,
+            v: first,
             lane: 'record',
             role: 'local',
-            record: looseRecord(type(v), wide.has(s)),
+            record,
             recordDeclaration: s,
           });
-          return void (result = v);
+          return void (result = first);
         }
         if (type(v).lane === 'record' || type(v).lane === 'nothing') {
           if (e.ops.some((y) => facts(y).writes.has(n)))
@@ -7437,7 +7511,10 @@ function lowerOnce(
         if (p.space === y.space && (p.mixed === true || y.mixed !== true))
           return;
         try {
-          decline(e, 'a colour local that a loop writes with a colour of another space');
+          decline(
+            e,
+            'a colour local that a loop writes with a colour of another space'
+          );
         } catch (d) {
           if (x.color === undefined || x.color.wide) throw d;
           throw new WidenList(d as Decline, x.color.declaration);
@@ -8216,11 +8293,24 @@ function lowerOnce(
     return home;
   };
 
+  /** The decline of the write of `v` to the colour variable `s` of the
+   *  engine where `v` can be the colour that the code read in sRGB
+   *  (`mixed`, `color.in`): the interpreter keeps the head of the value it
+   *  read, which the code no longer knows (CE-1987). */
+  const mixedWrite = (e: Expression, s: Assigned, v: V): void => {
+    if (s.lane === 'color' && type(v).mixed === true)
+      decline(
+        e,
+        `an assignment of ${s.name}, of type color, of a colour that can be its value at the start of the call or a colour input (the code reads them in sRGB, and the interpreter keeps their space): assign it a colour of the body on every path`
+      );
+  };
+
   const stageWrite = (name: Expression, binding: Binding): void => {
     if (!stagedAssignments || !isSymbol(name)) return;
     if (frames[0].names.get(name.symbol) !== binding) return;
     const index = assigns.findIndex((x) => !x.read && x.name === name.symbol);
     if (index < 0) return;
+    mixedWrite(name, assigns[index], binding.v);
     b.op(
       `state.stage${stateSuffix(assigns[index].lane)}`,
       [b.constant(index, 'integer'), binding.v],
@@ -8317,15 +8407,17 @@ function lowerOnce(
     // type that a loop carries, of the same nominal type and fields.
     if (binding.record !== undefined) {
       const x = value(e.ops[1]);
-      // A string field of another value: the lowering again drops the
-      // constants of the local's string fields from its declaration.
+      // A string field of another value, or a real where the local holds an
+      // integer (CE-1953): the lowering again drops the constants of the
+      // local's string fields and puts its integer fields on the real lane
+      // from its declaration (`looseRecord()`).
       if (
         x !== undefined &&
         binding.recordDeclaration !== undefined &&
         !wide.has(binding.recordDeclaration) &&
         !isSubType(type(x), binding.record, constant) &&
         isSubType(
-          type(x),
+          integerAsReal(type(x)),
           looseRecord(binding.record, true) as FieldType,
           constant
         )
@@ -8333,19 +8425,25 @@ function lowerOnce(
         try {
           decline(
             e,
-            'a record of another string field written to a local that holds a record'
+            'a record of another string field, or of a real field where the local holds an integer, written to a local that holds a record'
           );
         } catch (d) {
           throw new WidenList(d as Decline, binding.recordDeclaration);
         }
-      if (x === undefined || !isSubType(type(x), binding.record, constant))
+      if (
+        x === undefined ||
+        (!isSubType(type(x), binding.record, constant) &&
+          !isSubType(integerAsReal(type(x)), binding.record, constant))
+      )
         decline(
           e,
           `a value of type ${x === undefined ? 'nothing' : typeToString(type(x))} written to a local that holds a record of type ${typeToString(binding.record as IRType)}`,
           LANE_MISMATCH
         );
-      binding.v = x;
-      return x;
+      // An integer field where the widened local holds a real (CE-1953).
+      const y = asRecordType(e, x, binding.record);
+      binding.v = y;
+      return y;
     }
     // A local that holds an array: another array of the same cells.
     if (binding.lane === 'array') {
@@ -9320,7 +9418,13 @@ function lowerOnce(
     // `records` is made after this context, before any lowering.
     pack: (e, values) => records.make(e, values),
     field: (e, r, k) => records.field(e, r, k),
-    emptyList: (e, lane) => emptyList(e, lane),
+    // A `List()` of the program is held as written (`literalListed()`).
+    emptyList: (e, lane) =>
+      isEmptyList(e)
+        ? literalListed(e as Fn, [], emptyList(e, lane))
+        : emptyList(e, lane),
+    listedByConstructor: (e, op, v, effects) =>
+      listedByConstructor(e, op, v, effects),
     widen,
     wide: options.mode === 'complex' ? 'complex' : 'real',
     interval,
@@ -9671,28 +9775,80 @@ function lowerOnce(
     return undefined;
   };
 
+  /** The value `v` of the argument `op` of a call is a list of scalars
+   *  whose static type is a list, the only argument that the code takes
+   *  where the interpreter lists a lazy collection for a function of the
+   *  host (`listedHostArguments()` of `listed-element.ts`): a nested list
+   *  can hold a `Range`, which the interpreter does not list, and a tuple,
+   *  a record or a set is not listed. With it, the length of `v` when it
+   *  is known when the code is compiled. */
+  const flatListArgument = (
+    op: Expression,
+    v: V
+  ): { length: number | undefined } | undefined => {
+    const t = type(v);
+    if (t.lane === 'record' || t.shape.length !== 1) return undefined;
+    if (tuples.get(v) !== undefined) return undefined;
+    if (!isSubtype(op.type.type, 'list')) return undefined;
+    const n = t.shape[0];
+    return { length: typeof n === 'number' ? n : cx.constant(n.v) };
+  };
+
   /** Whether the interpreter passes the `List` of the elements of the value
    *  `v` of the argument `op` of a call of a function of the host, the
    *  value that the code makes of `v` (CE-1807): the interpreter lists an
    *  argument that is a finite lazy indexed collection, within
-   *  `ce.maxCollectionSize` elements (`listedHostArguments()` of
-   *  `listed-element.ts`), and a `List` stays a `List`. Only a list of
-   *  scalars of a length known when the code is compiled, at most that
-   *  size, of an argument whose static type is a list: a nested list can
-   *  hold a `Range`, which the interpreter does not list, a run-time length
-   *  can be above the size, and a tuple, a record or a set is not listed. */
+   *  `ce.maxCollectionSize` elements, and a `List` stays a `List`. Only a
+   *  list of scalars (`flatListArgument()`) of a length known when the code
+   *  is compiled, at most that size: a run-time length can be above the
+   *  size. */
   const listedByHost = (op: Expression, v: V): boolean => {
-    const t = type(v);
-    if (t.lane === 'record' || t.shape.length !== 1) return false;
-    if (tuples.get(v) !== undefined) return false;
-    if (!isSubtype(op.type.type, 'list')) return false;
-    const n = t.shape[0];
-    const length = typeof n === 'number' ? n : cx.constant(n.v);
+    const length = flatListArgument(op, v)?.length;
     return length !== undefined && length <= op.engine.maxCollectionSize;
   };
 
+  /** Whether the constructor function of a declared type receives the
+   *  `List` of the elements of the value `v` of its argument `op`. The
+   *  interpreter calls such a function as a function of the host
+   *  (`isHostFunctionDefinition()`), so it lists the argument as
+   *  `listedByHost()` says. The value of a pure `Filter` of the library is
+   *  taken too, of a run-time length (`E(e.kind, filter(e.bad, f))`): the
+   *  interpreter lists it up to `ce.maxCollectionSize` elements, and keeps
+   *  a longer one as a lazy collection, where the code has the list
+   *  (`docs/COMPILATION-MODEL.md`, "Known limitations"). The interpreter
+   *  lists an argument after it evaluated all the arguments of the call
+   *  `e`, where the code has the list as soon as the argument is lowered.
+   *  So no argument is taken when one of them writes a name (a predicate
+   *  can read it: `P(filter(L, x => x > u), do { u = 2; 1 })`), or has an
+   *  effect: `effects` is the count of `Builder.changes()` before the
+   *  argument was lowered, and `call()` of `lower-functions.ts` compares
+   *  the count after the last one. */
+  const listedByConstructor = (
+    e: Expression,
+    op: Expression,
+    v: V,
+    effects: number
+  ) => {
+    const flat = flatListArgument(op, v);
+    if (flat === undefined || b.changes() > effects) return false;
+    if (facts(e).writes.size > 0) return false;
+    if (flat.length !== undefined)
+      return flat.length <= op.engine.maxCollectionSize;
+    return (
+      isFunction(op, 'Filter') &&
+      isLibraryLowering(op as never, 'Filter') &&
+      isTransitivelyPure(op)
+    );
+  };
+
   const stateSuffix = (lane: Lane): string =>
-    lane === 'array' ? '.arr' : lane === 'boolean' ? '.bool' : '';
+    lane === 'array'
+      ? '.arr'
+      : lane === 'boolean'
+        ? '.bool'
+        : lane === 'color'
+          ? '.color'
+          : '';
 
   const refreshState = (e: Fn, what: string): (() => void) => {
     const list = assigns.find((s) => s.list || s.rows);
@@ -9711,11 +9867,18 @@ function lowerOnce(
     return () => {
       state.forEach((x, j) => {
         const lane = assigns[j].lane;
-        x.v = b.op(
+        const v = b.op(
           `state.get${lane === 'integer' ? '.int' : stateSuffix(lane)}`,
           [b.constant(j, 'integer')],
-          lane === 'array' ? type(x.v) : scalarType(lane)
+          lane === 'array'
+            ? type(x.v)
+            : lane === 'color'
+              ? { lane: 'color', shape: [] }
+              : scalarType(lane)
         );
+        // A colour: the host's colour object, read in sRGB, as at the
+        // start of the call.
+        x.v = lane === 'color' ? b.op('color.in', [v], COLOR_INPUT) : v;
       });
     };
   };
@@ -10068,6 +10231,19 @@ function lowerOnce(
           out.push(s);
           continue;
         }
+        // A colour (CE-1987): the object of the code, read in sRGB as a
+        // colour input is (`color.in`), and written back as the head of its
+        // space (`writeAssigned()` of `print-js.ts`).
+        if (def.type.type === 'color') {
+          const s: Assigned = {
+            name: t.symbol,
+            definition: def,
+            lane: 'color',
+          };
+          scalar(s);
+          out.push(s);
+          continue;
+        }
         const ir = inputType(def.type.type);
         const list = ir?.shape.length === 1 && ir.shape[0] === 'run-time';
         const lane = ir?.shape.length === 0 || list ? ir!.lane : undefined;
@@ -10330,11 +10506,20 @@ function lowerOnce(
         }
         b.positional += 1;
         // An array: the engine's array, a local that the body can bind to
-        // another array of the same cells.
-        const v = b.param(
-          s.name,
-          s.array !== undefined ? arrayType(s.array) : scalarType(s.lane)
-        );
+        // another array of the same cells. A colour: the host's colour
+        // object that `readAssigned()` makes of the value, read in sRGB, as
+        // a colour input (`color.in`).
+        const v =
+          s.lane === 'color'
+            ? b.entryOp(
+                'color.in',
+                [b.param(s.name, { lane: 'color', shape: [] })],
+                COLOR_INPUT
+              )
+            : b.param(
+                s.name,
+                s.array !== undefined ? arrayType(s.array) : scalarType(s.lane)
+              );
         frames[0].names.set(s.name, { v, lane: s.lane, role: 'local' });
       }
       assigns = states;
@@ -10347,7 +10532,13 @@ function lowerOnce(
       );
       return [
         want && v !== undefined ? result(v) : b.constant(NaN, 'real'),
-        ...states.map((s) => frames[0].names.get(s.name)!.v),
+        ...states.map((s) => {
+          const x = frames[0].names.get(s.name)!.v;
+          // With staged writes, `run()` writes the staged values only
+          // (`stageWrite()`), not these.
+          if (!stagedAssignments) mixedWrite(root, s, x);
+          return x;
+        }),
       ];
     });
   }

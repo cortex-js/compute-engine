@@ -384,8 +384,7 @@ export const colorHelpers = {
       );
     const space = c.space as CompiledColorSpace;
     const alpha = c.alpha as number | undefined;
-    if (space === 'rgb')
-      return { space, c0: c.c0, c1: c.c1, c2: c.c2, alpha };
+    if (space === 'rgb') return { space, c0: c.c0, c1: c.c1, c2: c.c2, alpha };
     const ch = readColorChannels(space, c.c0, c.c1, c.c2);
     const { c0, c1, c2 } =
       ch === undefined

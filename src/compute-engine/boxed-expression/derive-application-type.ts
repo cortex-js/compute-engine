@@ -121,7 +121,7 @@ import {
 } from './broadcast-lift-type.js';
 
 /**
- * The three readings of an operator definition the broadcast lift needs,
+ * The readings of an operator definition the broadcast lift needs,
  * installed by `boxed-function.ts` at module load
  * (`installBroadcastLiftHooks`). They live there, next to the value-path
  * code that shares their private helpers, and `boxed-function.ts` already

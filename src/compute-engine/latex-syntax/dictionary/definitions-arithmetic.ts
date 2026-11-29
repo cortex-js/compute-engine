@@ -4249,6 +4249,13 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     },
     serialize: (serializer, expr) => {
       const fn = operand(expr, 1);
+      // Only a `Function` literal has a body and a variable for the
+      // `\lim_{x\to a}` notation. Another operand (a symbol, which names a
+      // function or holds a formula, `InverseFunction(Sin)`, the body of a
+      // `Limit` that is not canonical) is written as a call of `Limit`, which
+      // reads back as the same operand: `\mathrm{Limit}(\sin, 0)`.
+      if (operator(fn) !== 'Function')
+        return serializer.serializeFunction(expr);
       const fnVar = operand(fn, 2);
       const to = operand(expr, 2);
       // A direction operand (1 / -1) serializes as a `^{+}` / `^{-}` marker
@@ -4969,6 +4976,10 @@ function getIndexAssignment(
     }
   | undefined {
   if (expr === null) return undefined;
+  // A name in parentheses, `(a)`, is a lower bound with no index
+  const bound = parenthesizedBoundName(expr, binderName);
+  if (bound !== null) return { index: 'Nothing', lower: bound };
+
   // We only have a symbol, e.g. `i`
   if (binderName(expr)) return { index: binderName(expr) ?? 'Nothing' };
 
@@ -5032,6 +5043,40 @@ function getIndexAssignment(
   if (isIndexlessLowerBound(expr)) return { index: 'Nothing', lower: expr };
 
   return undefined;
+}
+
+/**
+ * The name in the subscript item `(a)`, or `null` when `expr` is not a name
+ * in plain parentheses. A name alone in the subscript, `\sum_{a}`, reads as
+ * the index `a`, so the serializer writes a lower bound with no index that
+ * is a name in parentheses: `Limits(Nothing, a, 5)` is `\sum_{(a)}^{5}`.
+ */
+function parenthesizedBoundName(
+  expr: MathJsonExpression | null,
+  binderName: (expr: MathJsonExpression | null | undefined) => string | null
+): MathJsonExpression | null {
+  // A `Delimiter` with a second operand has other fences than `()`
+  if (operator(expr) !== 'Delimiter' || nops(expr) !== 1) return null;
+  const inner = operand(expr, 1);
+  return binderName(inner) !== null ? inner : null;
+}
+
+/**
+ * Whether the lower bound `expr` of a clause with no index is written in
+ * parentheses (`parenthesizedBoundName()`): a symbol, or a `Subscript` of a
+ * symbol by a symbol or a number, such as `a_k`, which the parser reads as
+ * the name `a_k`. Any other `Subscript`, such as `a_{k+1}`, does not read
+ * back as a name.
+ */
+function isBoundName(expr: MathJsonExpression): boolean {
+  if (symbol(expr) !== null) return true;
+  if (operator(expr) !== 'Subscript' || nops(expr) !== 2) return false;
+  const sub = operand(expr, 2);
+  return (
+    symbol(operand(expr, 1)) !== null &&
+    sub !== null &&
+    (symbol(sub) !== null || isNumberExpression(sub))
+  );
 }
 
 /**
@@ -5214,7 +5259,12 @@ function getIndexes(
   if (isEmptySequence(sub)) sub = null;
   if (isEmptySequence(sup)) sup = null;
 
-  const subs = getSequenceOrTuple(sub);
+  // `getSequenceOrTuple()` removes the parentheses of `\sum_{(a)}`, which
+  // are the spelling of a lower bound with no index
+  const subs =
+    parenthesizedBoundName(sub, binderName) !== null
+      ? [sub!]
+      : getSequenceOrTuple(sub);
   const sups = getSequenceOrTuple(sup);
 
   // If we have a superscript, we expect to have a subscript of the form
@@ -5598,9 +5648,15 @@ function serializeIndexingSet(
   if (hasIndex && lowerExpr !== null && indexLatex)
     result.sub = `${indexLatex}=${serializer.serialize(lowerExpr)}`;
   else if (hasIndex && indexLatex) result.sub = indexLatex;
+  else if (lowerExpr !== null && isBoundName(lowerExpr))
+    result.sub = `(${serializer.serialize(lowerExpr)})`;
   else if (lowerExpr !== null) result.sub = serializer.serialize(lowerExpr);
 
-  if (hasIndex || (lowerExpr !== null && isIndexlessLowerBound(lowerExpr)))
+  if (
+    hasIndex ||
+    (lowerExpr !== null &&
+      (isIndexlessLowerBound(lowerExpr) || isBoundName(lowerExpr)))
+  )
     result.takesSup = true;
   // `isElementCondition()` reads a lower bound with no index that is not a
   // number as a condition when it follows an `Element` clause.
@@ -5656,6 +5712,15 @@ function groupIndexingSets(
   return groups;
 }
 
+/**
+ * A subscript or superscript of a big operator: `_{…}` or `^{…}`, with no
+ * braces around a single digit, as `supsub()` writes it.
+ */
+function scriptGroup(c: '_' | '^', items: string[]): string {
+  const x = items.join(', ');
+  return /^[0-9]$/.test(x) ? `${c}${x}` : `${c}{${x}}`;
+}
+
 function serializeBigOp(command: string) {
   return (serializer: Serializer, expr: MathJsonExpression): string => {
     const body = operand(expr, 1);
@@ -5670,10 +5735,12 @@ function serializeBigOp(command: string) {
       let decoratedCommand = command;
       const subs = group.flatMap((p) => (p.sub ? [p.sub] : []));
       const sups = group.flatMap((p) => (p.sup ? [p.sup] : []));
-      if (subs.length > 0)
-        decoratedCommand = supsub('_', decoratedCommand, subs.join(', '));
-      if (sups.length > 0)
-        decoratedCommand = supsub('^', decoratedCommand, sups.join(', '));
+      // The subscript and the superscript are each one group after the
+      // command, so they are appended directly: `supsub()` would brace a
+      // base whose subscript holds a `^`, and `{\sum_{k=a^2}}^5` does not
+      // read back as a sum.
+      if (subs.length > 0) decoratedCommand += scriptGroup('_', subs);
+      if (sups.length > 0) decoratedCommand += scriptGroup('^', sups);
       return decoratedCommand;
     });
     const decoratedCommand = commands.length > 0 ? commands.join('') : command;

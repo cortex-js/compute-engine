@@ -168,6 +168,17 @@ describe('EPSIL SIGNATURE HELP: CALLEE', () => {
     expect(result?.signatures[0].label).toBe('f(g: (real) -> real)');
   });
 
+  test('a callee in a function body names a let written later', () => {
+    const M = 'let mean: (real) -> real = (x) -> x + 4';
+    expect(help(`let h = () => mean(▮)\n${M}\nh()`)?.signatures[0].label).toBe(
+      'mean(real) -> real'
+    );
+    // A read that is not in a function body names the library function.
+    expect(help(`let h = mean(▮)\n${M}`)?.signatures[0].label).toBe(
+      'mean((collection<number> | distribution | number)+) -> number'
+    );
+  });
+
   test('a `std::` call is a library function', () => {
     const result = help('function sin(x, y) { x }\nstd::sin(▮)');
     expect(result?.signatures[0].label).toBe(

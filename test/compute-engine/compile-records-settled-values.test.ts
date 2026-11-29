@@ -376,12 +376,17 @@ describe('x is T of a point, a list, a box or Nothing at a parameter of type any
     ).toBe(21);
   });
 
+  test('a point whose static type proves the type (CE-1968)', () => {
+    expect(expectAgrees(ce, '(t: real) => isPoint((t, 1))').run(1)).toBe(1);
+  });
+
   test('a test that the IR type does not decide declines', () => {
-    // A number on the real lane can be `NaN` (`(NaN, 0)` is not a
-    // `tuple<real, real>`).
+    // A number on the real lane can be `NaN` or complex in the interpreter,
+    // and the static type of `(t, sqrt(t - 5))` does not prove a
+    // `tuple<real, real>`.
     expectDeclines(
       ce,
-      '(t: real) => isPoint((t, 1))',
+      '(t: real) => isPoint((t, sqrt(t - 5)))',
       /neither proves nor excludes tuple<real, real>/
     );
     // `(t, "a")` and `[t, "a"]` are records of one IR type: a tuple for the
@@ -503,8 +508,9 @@ describe('a number or a point at a parameter of type any', () => {
     );
   });
 
-  test('a boolean declines as before', () => {
-    expect(compileTo(ce, '(t: real) => keep(t > 0)').ok).toBe(false);
+  test('a boolean has its lane (CE-1969)', () => {
+    expect(expectAgrees(ce, '(t: real) => keep(t > 0)').run(1)).toBe(1);
+    expect(expectAgrees(ce, '(t: real) => keep(t > 0)').run(-1)).toBe(2);
   });
 });
 

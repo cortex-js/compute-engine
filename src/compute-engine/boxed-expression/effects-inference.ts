@@ -1673,9 +1673,13 @@ function collectionArm(t: Type): Type | undefined {
   // `isScalarType` reads it as "not scalar" only because a parameter
   // declared with it receives a collection whole. The listed operators
   // above are the only ones whose wide slot is read as a whole collection.
+  // A slot declared `broadcastable<T>` is not one either: the callee maps a
+  // list there, so the call is no evidence that the argument is a
+  // collection (and `T` can be a type variable of the callee's signature).
   const collections = members.filter(
     (m) =>
       !isWideParameterType(m) &&
+      !hasBroadcastableArm(m) &&
       !isScalarType(m) &&
       !isSubtype(m, 'function') &&
       !isTupleOrTupleUnionShapedType(m) &&

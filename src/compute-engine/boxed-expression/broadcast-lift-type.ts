@@ -67,6 +67,7 @@ import {
   widen,
 } from '../../common/type/subtype.js';
 import { reduceType } from '../../common/type/reduce.js';
+import { parseType } from '../../common/type/parse.js';
 import type {
   BoxedOperatorDefinition,
   BroadcastExemption,
@@ -90,6 +91,22 @@ import {
   broadcastElementTypeOf,
   rangeElementsAsLists,
 } from '../collection-utils.js';
+
+/**
+ * Heads that read a tuple operand as a POINT and answer its NORM — one
+ * scalar, not one result per component: `|(3, 4)|` is 5, and
+ * `Hypot((3, 4), 12)` is 13, because the point enters the sum of squares
+ * through its norm. Both compute that in their own `evaluate` handlers
+ * (`evaluateAbs` routes a tuple to `Norm`) and type it with `pointNormType`,
+ * so the component-wise broadcast must leave a tuple operand to them.
+ *
+ * Spelled as a head list here rather than as a `'tuples'` entry in each
+ * definition's `broadcastExemptions`, because ANY declared exemption also
+ * makes the JavaScript compile target fail closed for that head — which
+ * would take away the element-wise `Abs([3, -4])` and `Hypot([3, 6], 4)`
+ * lowerings these heads still have and want.
+ */
+export const TUPLE_NORM_HEADS: ReadonlySet<string> = new Set(['Abs', 'Hypot']);
 
 /** The facts about one operand the broadcast lift reads. Every member is a
  * getter or a plain value so that an expression-backed view can compute a
@@ -3394,9 +3411,11 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
       cellComponent,
       absentCell
     );
-    return input.armwiseTupleArms === true
-      ? asIndexedCollectionResult(shaped, types)
-      : shaped;
+    if (input.armwiseTupleArms === true)
+      return asIndexedCollectionResult(shaped, types);
+    if (TUPLE_NORM_HEADS.has(input.operator))
+      return withPointNormResult(input.operator, shaped, types);
+    return shaped;
   }
 
   // Arm 2 (possibly a collection): the operand's collection-ness is not
@@ -3648,6 +3667,52 @@ function asIndexedCollectionResult(
   result: Type,
   triggers: ReadonlyArray<Type>
 ): Type {
+  const elements = numericListResultBesidePoint(result, triggers);
+  if (elements === undefined) return result;
+  return { kind: 'indexed_collection', elements };
+}
+
+/**
+ * The result `list<C>` of the visible-collection lift as `N | C | list<C>`,
+ * where `N` is the type of the norm of a point, under a norm head
+ * ({@link TUPLE_NORM_HEADS}) when a trigger is typed
+ * `indexed_collection<E>` with numeric elements `E`, and `result` unchanged
+ * otherwise.
+ *
+ * Such a trigger can hold a point (`u := (1, 2)`), and a norm head reads a
+ * point as one value whose norm is a number: with
+ * `u: indexed_collection<number>`, `|u|` is `√5`. The scalar arm is `C`
+ * joined with the type of that value, not `C` alone, because `C` is the
+ * handler's answer for one element (`integer` elements could give a type
+ * that `√5` is not), and it leaves out `NaN`, the norm of a point with a
+ * `NaN` coordinate. The norm of a point of numbers is a nonnegative real,
+ * `+∞` or `NaN`. `Hypot` takes the norm as one leg, so its result for a
+ * point is a number, or a list of `C` beside a list leg.
+ */
+function withPointNormResult(
+  operator: string,
+  result: Type,
+  triggers: ReadonlyArray<Type>
+): Type {
+  const elements = numericListResultBesidePoint(result, triggers);
+  if (elements === undefined) return result;
+  const norm = operator === 'Abs' ? POINT_NORM_TYPE : 'number';
+  return reduceType({ kind: 'union', types: [elements, norm, result] });
+}
+
+/** The type of the norm of a point of numbers. */
+const POINT_NORM_TYPE: Type = parseType('nan | real<0..> | signed_infinity');
+
+/**
+ * The elements `C` of `result` when `result` is a list of rank 1 of numbers
+ * `list<C>` and some trigger is typed `indexed_collection<E>` with numeric
+ * elements `E`, which can hold a point as well as a list. `undefined`
+ * otherwise.
+ */
+function numericListResultBesidePoint(
+  result: Type,
+  triggers: ReadonlyArray<Type>
+): Type | undefined {
   const holdsPoint = triggers.some((t) => {
     const r = resolveTypeAlias(t);
     return (
@@ -3656,12 +3721,12 @@ function asIndexedCollectionResult(
       isSubtype(r.elements, 'number')
     );
   });
-  if (!holdsPoint) return result;
+  if (!holdsPoint) return undefined;
   const r = resolveTypeAlias(result);
-  if (typeof r === 'string' || r.kind !== 'list') return result;
-  if (r.dimensions != null && r.dimensions.length !== 1) return result;
-  if (!isSubtype(r.elements, 'number')) return result;
-  return { kind: 'indexed_collection', elements: r.elements };
+  if (typeof r === 'string' || r.kind !== 'list') return undefined;
+  if (r.dimensions != null && r.dimensions.length !== 1) return undefined;
+  if (!isSubtype(r.elements, 'number')) return undefined;
+  return r.elements;
 }
 
 /** The cell type `E` of an operand that may be a scalar or a tensor of `E`

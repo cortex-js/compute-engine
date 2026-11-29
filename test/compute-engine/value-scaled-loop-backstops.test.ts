@@ -187,7 +187,10 @@ describe('the enumerability promises follow the caps', () => {
   });
 
   test('Divisors of an operand past the scan budget stays symbolic and is not enumerable', () => {
-    const big = { num: '1' + '0'.repeat(40) + '1' };
+    // The product of the first 24 primes: past the scan budget, it factors
+    // at once, and its 2^24 divisors are past the step budget. (10^40 + 1,
+    // used before, now factors and evaluates.)
+    const big = { num: '23768741896345550770650537601358310' };
     const e = ce.box(['Divisors', big]);
     expect(e.isEnumerableCollection).not.toBe(true);
     expect(e.evaluate().operator).toBe('Divisors');

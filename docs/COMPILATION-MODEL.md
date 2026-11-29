@@ -561,6 +561,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
   calls `tick` with 1, 2, 3 at the assignment, then with 0; the interpreter
   keeps `s` as a view and calls `tick` with 0 first, then lists `s`
   ("Functions of the host").
+- `plausible?` — `javascript`, `t: real`, `L: list<integer>`, `show` a
+  function of the host,
+  `type Q = record{kind: string, xs: list<integer>}` with the constructor
+  function `function Q(kind: string, xs: list<integer>) -> Q`:
+  `show(Q("c", Filter(L, x ↦ x > t)))`, where the `Filter` keeps more than
+  `ce.maxCollectionSize` elements (10,000 by default), passes the record
+  with the `List` of the kept elements; the interpreter keeps the `Filter`
+  in the field `xs` ("Functions of the host").
 - `javascript` (crafted), `D: list<real>`: the root `Tuple` is
   recognised by node identity, so one node `t = Tuple(D, a)`, made with
   `ce.function()`, that is both the root result and an operand in the block
@@ -3088,9 +3096,11 @@ body reads from outside itself are of three kinds:
   unspecified. The interpreter fallback of a function that declines takes
   the same arguments, and gives a captured local that is an input its value
   for every function of the block that reads it, for the time of the run.
-  For a function with a rest parameter, the fallback reads the last argument
-  as the inputs object when it is an object that is not a list, a complex
-  number or a color. On interval-js a function that reads an input declines.
+  For a function with a rest parameter or a parameter with a default value,
+  the fallback reads the last argument after the required ones as the inputs
+  object when it is an object that is not a list, a complex number or a
+  color: `run(1, { k: 10 })` for `(x, y = 2) => x + y + k` gives `y` its
+  default. On interval-js a function that reads an input declines.
 
 Any other name that the body reads (a name with no value that is not in
 `inputs`) declines, with the name in `diagnostic.binding`: the engine itself
@@ -3180,7 +3190,11 @@ a second time.
 The variable is a variable of the scope of the compilation, not a local or a
 parameter of the literal, with a declared type whose lane is `real`,
 `integer` or `boolean` (`let s = 0.5` in Epsil declares `s`), an array of
-machine cells ("Arrays": `board = next` writes the reference), or a list of
+machine cells ("Arrays": `board = next` writes the reference), a `color`
+(CE-1987: `tint = rgb255(t / 16, 10, 20)`; the code reads the value in
+sRGB, as a colour input, and `run()` writes back the head of the space of
+the new colour with machine numbers, `Rgb(0.0098…, 0.039…, 0.078…)` where
+the interpreter writes `Rgb(1/102, 2/51, 4/51)`), or a list of
 such values of no stated length (`let L = [0, 0, 0]` declares
 `list<number>`). A list variable is a list local that the body writes whole,
 and its length can change at each call: `L = L + [1, 2, 3]`,
@@ -3199,6 +3213,10 @@ booleans. These decline:
 - a variable with no value at the compilation, and a name of the `vars`,
   `symbolic` or `inputs` option: it is an input of the host;
 - a value of another lane: `n = n + 0.5` for `n: integer`;
+- a write of a colour variable whose value can be the colour that the code
+  read (`if (t > 1) { tint = rgb255(t, 10, 20) }`, `tint = tint`, a write in a
+  loop): the code reads it in sRGB, and the interpreter keeps its head
+  (`Hsl(120, 0.5, 0.5)`); assign a colour of the body on every path;
 - an expression that is not a function literal and assigns a variable
   (`Block(Assign(s, s + 1))`).
 
@@ -3363,7 +3381,8 @@ A function whose one parameter is a rest parameter
 compiles on JavaScript (CE-1652): `args` is the `Tuple` of the arguments of
 each call, whose number and types are known there, and the function is
 compiled once for each list of argument types. `listFrom(args)`,
-`length(args)` and `args[k]` of a constant `k` read it; another reader
+`length(args)`, `length(listFrom(args))` (CE-1971) and `args[k]` of a
+constant `k` read it; another reader
 declines, and so does a rest parameter beside other parameters. A function of
 result `nothing` is read only where a function of the host of that result is.
 A function of the host takes a list, a tuple or a record ("Records" below:
@@ -3404,7 +3423,33 @@ of the program (also through a record field, a parameter and the result of a
 function). `draw(1..3)` declines: the interpreter passes
 `List(Range(1, 3, 1))` to `figureDraw`, a range in the list of the arguments
 of `draw`; `hostSum(filter([1, 2, 3], x => x > 1))` and `hostSum(1..n)`
-decline, lists of a run-time length. A colour is the head of its space, the
+decline, lists of a run-time length.
+
+The constructor function of a declared type
+(`function E(kind: string, bad: list<string>) -> E { {kind -> kind, bad -> bad} }`
+of `type E = record{kind: string, bad: list<string>}`) is a function of the
+host for the interpreter, which lists its arguments in the same way:
+`E("c", reverse(["x", "y"]))` holds `List("y", "x")`. The code takes such an
+argument by the rule above (a list of scalars with no effect, of a length
+known when the code is compiled and at most `ce.maxCollectionSize`), so
+`show(E("c", reverse(["x", "y"])))` and `show(Q("c", 1..3))` compile, and the
+function of the host `show` receives the record with the `List` (CE-1958).
+It also takes the result of a `Filter` of the library whose predicate is
+pure, of a run-time length: `E(e.kind, filter(e.bad, s => s != k))`. The
+interpreter lists it up to `ce.maxCollectionSize` kept elements and keeps a
+longer one as a lazy collection in the record, where the code has the list
+("Known limitations"). The argument is the `Filter` itself: one held in a
+local (`let r = filter(…); show(Q("c", r))`), one whose predicate draws a
+random number or calls a function of the host, and every other list of a
+run-time length (`Q("c", 1..n)`) decline at the call of `show`. The
+interpreter lists an argument after it evaluated all the arguments of the
+call, so no argument is taken when one of them has an effect or assigns a
+variable: `P(filter(L, x => x > u), do { u = 2; 1 })` declines there too,
+since the interpreter's predicate reads the assigned `u`. An empty list
+literal is a `List` literal as one with elements is, so `show(E("c", []))`
+compiles.
+
+A colour is the head of its space, the
 expression that the interpreter passes (`Rgb(t, 0, 0)`, with the alpha when
 it is not 1), so `draw(circle((0, 0), t).fill(rgb(t, 0, 0)))` compiles; a
 colour that can be of several spaces at run time (an `If` of an `Rgb` and an
@@ -3480,7 +3525,11 @@ A block local that holds a record can be written with whole values
 }; out` compiles, with or without the stated type, also in an `if` and in
 a loop that the local crosses. Each value written is of the record type of
 the first value, where a list field can have another length (it is
-carried) and a string field another value. A string field that every
+carried), a string field another value, and a field that is an integer
+in the first value a real (CE-1953: with `let c = R([0, 1], nothing)`, a
+loop that writes `out = R(out.geom, "blue")` through a parameter
+`geom: list` compiles; the local then holds every integer field as a
+real). A string field that every
 write copies (`out.kind` above) keeps its value at compile time, so a
 `match` or an `if` on it compiles only the arm it selects. These decline:
 
@@ -3493,6 +3542,11 @@ write copies (`out.kind` above) keeps its value at compile time, so a
 - a whole value written to a record local whose fields have other lanes or
   ranks than its first value (`let out = V("c", Nothing); out = V("c",
   "red")` of a field `fill: any`): the local would hold two shapes (R3);
+- an integer field of such a local, once a write has put the local's
+  integer fields on the real lane, read where an integer is required
+  (`let out: N = m; for k in keys(o) { out = N(out.geom, out.n + 1,
+  o[k]) }` with `n: integer`, where `m` holds `[0, 1]`): `out.n + 1` is a
+  real at the parameter `n: integer`;
 - a held list that the declared list type does not admit, and a `Length`
   of a list of several lanes (`length(geom)` of `geom` given `[t, 2, "a"]`);
 - a recursive function whose parameter or result is a record.
@@ -3689,13 +3743,17 @@ record, and a record of no named type decline.
 **Tests decided from types.** A function is compiled once for each type of
 its arguments, so inside one copy a parameter of no stated type or of type
 `any` that holds a record, a string or a colour (and, of type `any`, a real
-or an integer whose static type proves it, or `Nothing`; and a point, a list
+or an integer whose static type proves it, a boolean, or `Nothing`; and a point, a list
 of points or a flat list at a parameter that takes the shape of its argument)
 has a settled type: `x is T` of it is `true` or `false` when that type
 decides it (`x is Figure` of a `Figure`, `c is string` of a colour,
 `box is nothing` of a box `((x0, y0), (x1, y1))`, `x is tuple` of a point or
-of a list), and declines otherwise (`k is integer` of a real;
-`p is tuple<real, real>` of a point, whose coordinate can be `NaN`;
+of a list). A flat list or a point given to a parameter of type `any` has
+the static type of the argument too, when it proves a list or a tuple of
+numbers: `p is tuple<real, real>` of `(t, 1)` with `t: real` is `true`
+(CE-1968), as `v is list<real>` of `[t, 2]` is (CE-1923). Otherwise the test
+declines (`k is integer` of a real; `p is tuple<real, real>` of
+`(t, sqrt(t - 5))`, whose second coordinate is complex in the interpreter;
 `x is tuple` of `(t, "a")`, which compiles as `[t, "a"]` does). A parameter
 of type `any` takes a real or an integer, and one whose type settles no shape
 (no stated type, `any`, `list`) a point or a flat list of a stated length,
@@ -3703,7 +3761,10 @@ one copy per type and shape. `a == b` and `a != b` of a string and a real,
 an integer, a boolean, `Nothing` or a point are the interpreter's `False` and
 `True` (`(0, 0) == "default"`); of a string and a record or a colour (which
 the interpreter leaves unevaluated) they decline. `N(x, 15)` of a list or a
-tuple of reals is the list or the tuple. A condition made only of such tests
+tuple of reals is the list or the tuple, and of a dictionary literal whose
+values are numbers, strings, booleans, `Nothing`, lists or tuples of them, or
+dictionaries of them, the dictionary (`N(options, 15)` of
+`{bounds -> ((0, 0), (t, 1)), grid -> true}`; CE-1970). A condition made only of such tests
 lowers only the arm taken (the second exception to the comparison of the
 arms of a conditional, under "Fail closed").
 
@@ -3964,8 +4025,8 @@ an index that is not a constant key (`d[1]`), and every other reader
 that key, so `d[k]` reads its field (Tycho's `figureStyled`). `{->}` has no
 pass. With a `break` or a `continue` in the body, or in a `parallel for`,
 `Keys` declines. A number read from a dictionary in this way, given to a
-parameter of type `any`, keeps its lane, so `v is real` and `v is string`
-are decided; `v is integer` of a real declines. A string in a list literal
+parameter of type `any`, keeps its lane, as a boolean does, so `v is real`,
+`v is string` and `v is boolean` are decided; `v is integer` of a real declines. A string in a list literal
 of strings (`k in ["range", "smooth"]`) compiles too. As the result of the code,
 `run()` gives an object of the keys (`{a -> x + 1}` at `x = 1`:
 `{ a: 2 }`); a function of the host receives the dictionary. A value of the
@@ -4277,6 +4338,12 @@ after a call of the host costs one addition to the weak set. When an array is
 stale, the runtime tests the arrays of the inputs and of the values of names,
 and, when an array entered the call, walks the set of stale arrays. A stale
 array that the code cannot reach stays stale: its cells are not read back.
+Code that reads, stores and exchanges no cell (it passes an array to a
+function of the host, or returns it) tests no mark at all: the array stays
+stale, and the engine calls its fetch at the next access of its cells
+(CE-1986). The rule is of the whole program: code that accesses a cell
+anywhere, also only before a call of the host, tests at each of those
+points.
 
 ```js
 const run = compile(executeEpsil(ce,

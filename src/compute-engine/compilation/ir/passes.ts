@@ -212,7 +212,13 @@ export function runPasses(
         options.nativeVectors
       )
     );
-  if (has((i) => (i.k === 'if' || i.k === 'loop') && i.outs.some((o) => joinedColor(p, o))))
+  if (
+    has(
+      (i) =>
+        (i.k === 'if' || i.k === 'loop') &&
+        i.outs.some((o) => joinedColor(p, o))
+    )
+  )
     run('split colours', splitColors);
   // The budget of `inline` (`INLINE_BUDGET`) bounds the growth of the
   // program since the passes started, measured before `inline` in each
@@ -648,7 +654,9 @@ const fold = (
     if (at !== undefined) return at;
     // A part of a colour that `color.<space>` makes: its operand.
     const part =
-      i.k === 'op' ? ['color.c0', 'color.c1', 'color.c2', 'color.alpha'].indexOf(i.op) : -1;
+      i.k === 'op'
+        ? ['color.c0', 'color.c1', 'color.c2', 'color.alpha'].indexOf(i.op)
+        : -1;
     if (i.k === 'op' && part >= 0) {
       const c = defs.get(i.args[0]);
       if (
@@ -794,16 +802,17 @@ function colorCellRule(
     p.types[i.out].shape.length === 0 &&
     i.args.some((a) => constants.get(a) === false)
   )
-    return [{ k: 'const', out: i.out, value: { lane: 'boolean', value: false } }];
+    return [
+      { k: 'const', out: i.out, value: { lane: 'boolean', value: false } },
+    ];
   if (i.op !== 'le') return undefined;
   const t = constants.get(i.args[1]);
   const d = defs.get(i.args[0]);
-  if (typeof t !== 'number' || d?.k !== 'op' || d.op !== 'abs') return undefined;
+  if (typeof t !== 'number' || d?.k !== 'op' || d.op !== 'abs')
+    return undefined;
   const s = defs.get(d.args[0]);
   if (s?.k !== 'op' || s.op !== 'sub') return undefined;
-  const [x, c] = constants.has(s.args[0])
-    ? [s.args[1], s.args[0]]
-    : s.args;
+  const [x, c] = constants.has(s.args[0]) ? [s.args[1], s.args[0]] : s.args;
   const k = constants.get(c);
   const y = typeof k === 'number' ? cellByte(defs, constants, x) : undefined;
   if (y === undefined) return undefined;
@@ -812,7 +821,9 @@ function colorCellRule(
     if (Math.abs(b / CHANNEL_MAX - (k as number)) <= t) levels.push(b);
   if (levels.length > 1) return undefined;
   if (levels.length === 0)
-    return [{ k: 'const', out: i.out, value: { lane: 'boolean', value: false } }];
+    return [
+      { k: 'const', out: i.out, value: { lane: 'boolean', value: false } },
+    ];
   const out: Instr[] = [];
   const level = integer(p, levels[0], out);
   out.push({ k: 'op', out: i.out, op: 'eq', args: [y, level] });

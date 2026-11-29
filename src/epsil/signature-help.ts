@@ -747,8 +747,7 @@ function signaturesOf(
   // The label shows the signature as the definition declares it
   // (`printedSignatureOf`): a library parameter declared `broadcastable<T>`
   // is shown so.
-  const definition =
-    name === undefined ? undefined : ce.lookupDefinition(name);
+  const definition = name === undefined ? undefined : ce.lookupDefinition(name);
   const type =
     definition === undefined || !('operator' in definition)
       ? undefined

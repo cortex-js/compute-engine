@@ -185,7 +185,9 @@ export type IRType = {
    *  does not prove (a real can be `~oo` or `NaN` in the interpreter). Of
    *  a field of a dictionary literal, and of a parameter of type `any`
    *  that holds such a list (`held()` of `lower-functions.ts`), where `x is
-   *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). */
+   *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). Also of
+   *  a point at such a parameter (`tuple<real, integer>` of `(t, 1)`;
+   *  CE-1968). */
   readonly proven?: Type;
   /** A record of no names whose value in the engine is the application of
    *  `head` to its fields (`boxValue()` of `print-js.ts`; CE-1652, step 5):
@@ -391,7 +393,14 @@ export type Program = {
  *  engine for (`_SYS.arrays.make`); `stores`, the program stores to a cell
  *  or exchanges two arrays, so the code advances the store epoch of the
  *  engine and registers one state event before each call of a function of
- *  the host and when `run()` returns or throws. */
+ *  the host and when `run()` returns or throws; `cellAccess`, the program
+ *  reads or stores a cell or exchanges two arrays, so the JavaScript code
+ *  runs the fetch of a stale array (`markStale()`) that it can reach, at
+ *  the points of `arraySync()` of `print-js.ts`. A program that does
+ *  neither runs no fetch: the engine runs it at the next access of the
+ *  cells outside the code. The flag is of the whole program: one cell
+ *  access anywhere, also before the last call of the host, makes each of
+ *  those points fetch. */
 export type ArrayUse = {
   readonly names: readonly {
     readonly name: string;
@@ -401,6 +410,7 @@ export type ArrayUse = {
   readonly refs: readonly Expression[];
   readonly makers: readonly ArrayMaker[];
   readonly stores: boolean;
+  readonly cellAccess: boolean;
 };
 
 /** A construction `ArrayFrom(xs, type)` of the program (`call`): the source
@@ -767,27 +777,56 @@ function sameOpaque(
   );
 }
 
+/** The record type `t` with each field of the lane `integer` that is not
+ *  opaque on the lane `real`, at every depth (CE-1953): the type at which
+ *  a record local widened by `looseRecord()` reads a value of type `t`. A
+ *  type that is not a record is `t`. */
+export function integerAsReal(t: FieldType): FieldType {
+  if (t.fields === undefined) return t;
+  return {
+    ...t,
+    fields: t.fields.map((f) =>
+      f.opaque !== undefined
+        ? f
+        : f.fields !== undefined
+          ? integerAsReal(f)
+          : f.lane === 'integer'
+            ? { ...f, lane: 'real' }
+            : f
+    ),
+  };
+}
+
 /** The type of a record local that statements write with whole values
  *  (CE-1919): `t`, the type of its first value, with a carried first axis
  *  for each list field that can carry one (no tuple mark at that axis,
  *  `widens()` of `ir.ts`), at every depth. A value written is of a subtype
  *  of it (`isSubType()`), whose list fields can have other lengths. The
  *  constant of a string field (the `kind` of a figure, which each write
- *  copies) stays, unless `strings` is set: a write of another value then
- *  lowers the program again with it set (`WidenList`). */
-export function looseRecord(t: FieldType, strings: boolean): FieldType {
+ *  copies) and the lane `integer` of a field stay, unless `wide` is set: a
+ *  write of another string, or of a real where the first value holds an
+ *  integer (a figure made of `[0, 1]` and written with the result of a
+ *  function whose parameter is a `list`, CE-1953), then lowers the program
+ *  again with it set (`WidenList`). With `wide`, every integer field that
+ *  is not opaque is on the real lane, at every depth: the first value and
+ *  each value written with an integer there are read at the real lane
+ *  (`integerAsReal()`), which on JavaScript, the one target of record
+ *  locals, holds the same number. */
+export function looseRecord(t: FieldType, wide: boolean): FieldType {
   // A statement can write a value of another type there; a value of
   // another static type too (`IRType.proven`, CE-1924).
   if (t.opaque !== undefined) return mixedField(t);
   const { constant: _, proven: _q, ...rest } = t;
-  if (t.fields === undefined)
-    return strings || t.constant === undefined
+  if (t.fields === undefined) {
+    if (wide && rest.lane === 'integer') return { ...rest, lane: 'real' };
+    return wide || t.constant === undefined
       ? rest
       : { ...rest, constant: t.constant };
+  }
   return {
     ...rest,
     fields: t.fields.map((f, k) => {
-      const g = looseRecord(f, strings);
+      const g = looseRecord(f, wide);
       return f.shape.length > 0 && t.marks?.[k] !== 0 && g.opaque !== 'mixed'
         ? { ...g, shape: ['carried', ...f.shape.slice(1)] }
         : g;

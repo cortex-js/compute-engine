@@ -952,12 +952,13 @@ function* executeEpsilSteps(
             )) ||
           // An assignment to a `const` of the program: the static check reports
           // it as a `static-type-error` with the engine code
-          // `constant-assignment`, at the range of the `Assign` node. The
-          // assignment can be in a function body that this statement calls. The
-          // engine records on the error the source range of the `Assign` node
-          // that made the write (`constantSite`). The run-time error is the
-          // problem of a static report only when the two ranges are the same and
-          // the report names the same constant. A match by name alone is not
+          // `constant-assignment`, at the range of the `Assign` or `AddTo`
+          // node. The assignment can be in a function body that this
+          // statement calls. The engine records on the error the source range
+          // of the `Assign` or `AddTo` node that made the write
+          // (`constantSite`). The run-time error is the problem of a static
+          // report only when the two ranges are the same and the report names
+          // the same constant. A match by name alone is not
           // sufficient: the same name can be a constant of the program, a local
           // constant of a function, and a constant outside the program (a library
           // constant such as `Pi`, a constant of an earlier program), and a
@@ -3179,9 +3180,9 @@ function reportedAsBlockLocalError(
   });
 }
 
-/** The source range of the `Assign` node that made the write, when `e` is
- * the error that the engine throws for an assignment to a constant and the
- * node has source offsets, else `undefined` (see
+/** The source range of the `Assign` or `AddTo` node that made the write,
+ * when `e` is the error that the engine throws for an assignment to a
+ * constant and the node has source offsets, else `undefined` (see
  * `ConstantAssignmentError.sourceOffsets`). */
 function constantAssignmentSite(e: unknown): [number, number] | undefined {
   if (constantAssignmentName(e) === undefined) return undefined;

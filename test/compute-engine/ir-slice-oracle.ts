@@ -658,7 +658,9 @@ export const DECLINES: Record<string, Json> = {
   'not supported by the compiler': ['LogGamma', 'x'],
   'Less of complex': ['If', ['Less', 'Z', 1], 1, 2],
   'bound that is not a real number': ['Sum', 'k', ['Limits', 'k', 1, 'Z']],
-  'different lengths': ['Add', 'L', ['List', 1, 2]],
+  // `L + [1, 2]` is the canonical `incompatible-dimensions` error (CE-1915):
+  // the lengths of `Sin(L)` are not read when the sum is built.
+  'different lengths': ['Add', ['Sin', 'L'], ['List', 1, 2]],
   'a capture': ['cap', 1],
   'declared result type': ['rec3', 'n'],
   'not a flat list': ['g', ['List', ['List', 1, 'x'], ['List', 3, 4]]],

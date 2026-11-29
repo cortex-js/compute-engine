@@ -1,3 +1,4 @@
+import { isEligibleRealRewrite } from '../function-properties/index.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -680,16 +681,18 @@ export class Product {
           // and NumericValue.pow would apply the real-root convention,
           // silently turning (−u)^(1/4) into −u^(1/4)
           const e = exp ? reducedRational(exp) : ([1, 1] as Rational);
-          const evenRootOfNegative =
+          // An odd root keeps the sign only when the rest is real: for a
+          // base declared `complex`, `(−z)^(1/3)` is not `−z^(1/3)`.
+          const keepNegativeUnderRoot =
             !isIntegerRational(e) &&
-            Number(e[1]) % 2 === 0 &&
-            coef.sgn() === -1;
+            coef.sgn() === -1 &&
+            (Number(e[1]) % 2 === 0 || !isEligibleRealRewrite(rest));
           const power =
             exp && !isOne(exp)
               ? coef.pow(this.engine._numericValue(exp), this.engine.precision)
               : coef;
           if (
-            !evenRootOfNegative &&
+            !keepNegativeUnderRoot &&
             coef.isExact &&
             !power.isExact &&
             !isIntegerRational(e)
@@ -702,7 +705,7 @@ export class Product {
               this.tallyNumericPower(this.engine.number(coef), e);
               term = rest;
             }
-          } else if (!evenRootOfNegative && this.foldIntoCoefficient(power))
+          } else if (!keepNegativeUnderRoot && this.foldIntoCoefficient(power))
             term = rest;
         }
       }
@@ -801,18 +804,35 @@ export class Product {
         const baseIsNumeric = isNumber(term.op1);
         const expIsInteger = r[1] === 1 || r[1] === -1; // denominator is ±1
 
-        // Folding `(base^r)^exponent` → `base^(r·exponent)` can lose the
-        // sign of the base: (x²)^(-1/2) is 1/|x|, not 1/x. Mirror the
-        // canonicalPower()/pow() gate: fold only when the outer exponent is
-        // an integer, the inner exponent is an odd integer (sign-preserving),
-        // or the base is known non-negative.
+        // Folding `(base^r)^exponent` → `base^(r·exponent)` can change the
+        // value for a negative base: (x²)^(-1/2) is 1/|x|, not 1/x. Fold only
+        // when the outer exponent is an integer, when the base is known
+        // non-negative, or when the inner exponent is an odd integer `n` and
+        // one of these holds:
+        // - the outer exponent `s` has an odd denominator. Such a power is
+        //   the real root (`(-8)^(1/3)` is -2), so `(x³)^(2/3)` is `x²`.
+        // - `s·(n - 1)` is an even integer. A power with an even denominator
+        //   is the principal complex value, and for x < 0, `(x^n)^s` is
+        //   `x^(n·s)·e^(iπ·s·(1 - n))`. So `(x⁵)^(1/2)` is `x^(5/2)`, but
+        //   `(x³)^(1/2)` is not `x^(3/2)`: at x = -2, `(x³)^(1/2)` is 2.83i
+        //   and `x^(3/2)` is -2.83i.
+        // Both hold for a real base only: for a base declared `complex`,
+        // `(z³)^(2/3)` is not `z²` (`isEligibleRealRewrite()`).
         const outer = reducedRational(exponent);
-        const numeratorIsOdd =
-          typeof r[0] === 'bigint' ? r[0] % 2n !== 0n : r[0] % 2 !== 0;
+        const isOdd = (n: number | bigint) =>
+          typeof n === 'bigint' ? n % 2n !== 0n : n % 2 !== 0;
+        const oddInnerFoldIsSound = (): boolean => {
+          if (!expIsInteger || !isOdd(r[0])) return false;
+          if (!isEligibleRealRewrite(term.op1)) return false;
+          if (isOdd(outer[1])) return true;
+          const n = BigInt(r[0]) * BigInt(r[1]); // r[1] is ±1
+          const [p, q] = [BigInt(outer[0]), BigInt(outer[1])];
+          return ((n - 1n) * p) % (2n * q) === 0n;
+        };
         const foldIsSound =
           outer[1] == 1 ||
           outer[1] == -1 ||
-          (expIsInteger && numeratorIsOdd) ||
+          oddInnerFoldIsSound() ||
           term.op1.isNonNegative === true;
 
         // A negative power of a base that can be a matrix (`g(x)^{-2}` in

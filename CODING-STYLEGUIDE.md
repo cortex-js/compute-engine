@@ -52,6 +52,17 @@ written, and propose a change to a rule rather than skip it.
   them. A plausible identity can pass a symbolic test while still being wrong.
 - Test observable behavior and meaningful boundaries. Names and assertions
   should explain the contract; comments supply only context they cannot express.
+- Put a test in the file of its topic: the operator, the kernel or the
+  subsystem it tests. A fix adds its cases to that file, with the issue number
+  in the test name or a comment, not in the file name; a new file is only for a
+  topic that has none. First search that file for a test that already holds
+  the case: a file per issue hides duplicates.
+- Test a numeric kernel (`src/compute-engine/numerics/`, a GLSL or WGSL
+  helper) directly, without a `ComputeEngine`, against stored reference
+  values; never compute them with the interpreter at each run. A test through
+  `ce.box`, `N()` or `compile` checks the wiring with one or two values per
+  function. A grid of many points runs only in the nightly tier
+  (`CE_NIGHTLY=1`); the standard run takes a sample.
 - Update documentation and release notes with user-visible behavior changes.
   Write `CHANGELOG.md` for external users: one bold first sentence per item and
   one or two short examples (old result, new result). Name only public

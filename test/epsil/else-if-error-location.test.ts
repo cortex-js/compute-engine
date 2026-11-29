@@ -195,13 +195,13 @@ describe('NESTED CALLS OF ONE OPERATOR', () => {
   });
 
   test('a static error with one frame and an argument that is not a literal', () => {
-    // The value does not select the inner call when its argument is a
-    // variable: the locator keeps the whole statement.
+    // The error names the variable `s`. Argument 1 of the inner call is `s`,
+    // and argument 1 of the outer call is not (CE-1932).
     const r = run('let s = "a"\nArctan2(1, Arctan2(s, 1))\n1');
     const stat = r.diagnostics.findIndex(
       (d) => d.message[0] === 'static-type-error'
     );
-    expect(r.at[stat]).toBe('Arctan2(1, Arctan2(s, 1))');
+    expect(r.at[stat]).toBe('s');
   });
 
   test('a static error in the first argument of the outer call', () => {

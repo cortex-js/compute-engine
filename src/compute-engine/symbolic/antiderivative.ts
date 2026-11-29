@@ -554,18 +554,20 @@ function tryLinearSubstitution(
       } else if (sym(term) === index) {
         linearTerms.push(ce.One);
       } else if (isFunction(term, 'Multiply')) {
+        // A product is a linear term only in the form `c·x`. Any other
+        // product that mentions the index (`c·x²`, `x·sin(x)`) makes the
+        // inner function nonlinear: skipping it would divide by the slope
+        // of the other terms only.
         const factors = term.ops;
         const varFactor = factors.find((f) => sym(f) === index);
-        if (varFactor) {
-          const constFactors = factors.filter((f) => f !== varFactor);
-          if (constFactors.every((f) => !f.has(index))) {
-            linearTerms.push(
-              constFactors.length === 1
-                ? constFactors[0]
-                : ce.expr(['Multiply', ...constFactors])
-            );
-          }
-        }
+        if (!varFactor) return null;
+        const constFactors = factors.filter((f) => f !== varFactor);
+        if (!constFactors.every((f) => !f.has(index))) return null;
+        linearTerms.push(
+          constFactors.length === 1
+            ? constFactors[0]
+            : ce.expr(['Multiply', ...constFactors])
+        );
       } else {
         // Non-linear term, can't apply linear substitution
         return null;
@@ -2782,11 +2784,20 @@ function tryGaussianIntegral(fn: Expression, index: string): Expression | null {
 }
 
 /**
- * ∫ cos(a·x²) dx = √(π/(2a))·FresnelC(√(2a/π)·x) and
- * ∫ sin(a·x²) dx = √(π/(2a))·FresnelS(√(2a/π)·x), for numeric a > 0.
+ * ∫ sin(a·x² + b·x + c) dx and ∫ cos(a·x² + b·x + c) dx for a ≠ 0, by
+ * completing the square.
  *
- * cos is even, so a < 0 uses |a|; sin is odd, so a < 0 negates the result.
- * Restricted to a pure quadratic argument (no linear or constant term).
+ * With σ = sign(a), p = |a|, q = −b/(2a), r = c − b²/(4a) and u = x − q,
+ * the argument is σ·p·u² + r. With k = √(π/(2p)) and s = √(2p/π),
+ * ∫ sin(p·u²) du = k·FresnelS(s·u) and ∫ cos(p·u²) du = k·FresnelC(s·u), so
+ *   ∫ sin = k·(σ·cos(r)·FresnelS(s·u) + sin(r)·FresnelC(s·u))
+ *   ∫ cos = k·(cos(r)·FresnelC(s·u) − σ·sin(r)·FresnelS(s·u))
+ * For b = c = 0 this is k·σ·FresnelS(s·x) and k·FresnelC(s·x).
+ *
+ * The coefficients may be symbolic (free of `index`) when the sign of `a`
+ * can be read, with the rule of the Gaussian integral
+ * (`gaussianCoefficientSign()`): `sin(c·x² + x)` with a bare `c` stays
+ * unevaluated, since the result needs the sign of `c`.
  */
 function tryFresnelIntegral(fn: Expression, index: string): Expression | null {
   if (!isFunction(fn, 'Cos') && !isFunction(fn, 'Sin')) return null;
@@ -2798,21 +2809,40 @@ function tryFresnelIntegral(fn: Expression, index: string): Expression | null {
   const coeffs = getPolynomialCoefficients(arg, index);
   if (!coeffs || coeffs.length !== 3) return null;
   const [c, b, a] = coeffs;
-  if (!c.isSame(0) || !b.isSame(0)) return null; // pure a·x² only
+  if (a.has(index) || b.has(index) || c.has(index)) return null;
+  // An infinite coefficient has no Fresnel form: √(π/(2·∞)) is 0.
+  if ([a, b, c].some((x) => x.isFinite === false)) return null;
 
-  const aVal = a.N().re;
-  if (aVal === null || aVal === 0 || !Number.isFinite(aVal)) return null;
+  const sign = gaussianCoefficientSign(a);
+  if (sign === null) return null;
 
-  const aAbs = aVal < 0 ? a.neg() : a;
-  const twoA = ce.number(2).mul(aAbs);
-  const scale = ce.function('Sqrt', [twoA.div(ce.Pi)]); // √(2a/π)
-  const coef = ce.function('Sqrt', [ce.Pi.div(twoA)]); // √(π/(2a))
-  const fres = ce.function(isCos ? 'FresnelC' : 'FresnelS', [
-    scale.mul(ce.symbol(index)),
-  ]);
-  let result = coef.mul(fres);
-  if (!isCos && aVal < 0) result = result.neg(); // sin is odd
-  return result;
+  const p = sign < 0 ? a.neg() : a; // |a| > 0
+  const twoP = ce.number(2).mul(p);
+  const scale = ce.function('Sqrt', [twoP.div(ce.Pi)]); // √(2p/π)
+  const coef = ce.function('Sqrt', [ce.Pi.div(twoP)]); // √(π/(2p))
+
+  const pure = b.isSame(0);
+  const q = pure ? ce.Zero : b.neg().div(ce.number(2).mul(a)); // −b/(2a)
+  // c − b²/(4a), built as an `Add`: `c.sub()` folds a sum of unlike exact
+  // terms (√2 − 1/4) to a machine number.
+  const r = pure
+    ? c
+    : ce.function('Add', [c, b.mul(b).div(ce.number(4).mul(a)).neg()]);
+  const u = pure ? ce.symbol(index) : ce.symbol(index).sub(q);
+  const S = ce.function('FresnelS', [scale.mul(u)]);
+  const C = ce.function('FresnelC', [scale.mul(u)]);
+  const sigma = ce.number(sign);
+
+  // The term of FresnelS and the term of FresnelC, each left out when its
+  // factor is zero (r = 0 leaves one Fresnel function).
+  if (r.isSame(0)) return coef.mul(isCos ? C : sigma.mul(S));
+  const cosR = ce.function('Cos', [r]);
+  const sinR = ce.function('Sin', [r]);
+  const sum = isCos
+    ? cosR.mul(C).sub(sigma.mul(sinR).mul(S))
+    : sigma.mul(cosR).mul(S).add(sinR.mul(C));
+  // `coef.mul(sum)` would distribute k over the sum.
+  return ce.function('Multiply', [coef, sum]);
 }
 
 /**

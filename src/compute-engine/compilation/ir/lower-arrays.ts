@@ -307,6 +307,9 @@ export function arrayLowering(
   const recordReads = new Set<V>();
   let used = false;
   let stores = false;
+  /** The code reads or stores a cell, or exchanges two arrays
+   *  (`ArrayUse.cellAccess`). */
+  let cellAccess = false;
 
   /** The cells of an array of the engine type `t` at the node `e`: an array
    *  of machine cells on JavaScript in the default mode; every other case
@@ -411,6 +414,7 @@ export function arrayLowering(
    *  four bytes are read; NaN, and a tuple of NaN, where it names no cell. */
   const cell = (e: Expression, a: V, i: V): V => {
     site(e);
+    cellAccess = true;
     const cells = cellsOfValue(e, a);
     // A `color` cell: on GLSL the texel, an sRGB colour; on JavaScript the
     // colour of its four bytes, each divided by 255 (`CHANNEL_MAX`), so
@@ -517,6 +521,7 @@ export function arrayLowering(
     const cells = cellsOfValue(e, a);
     const t = type(v);
     stores = true;
+    cellAccess = true;
     const mismatch = (): never =>
       decline(
         e,
@@ -611,7 +616,7 @@ export function arrayLowering(
   return {
     /** The program's arrays, or `undefined` when it touches none. */
     use: (): ArrayUse | undefined =>
-      used ? { names, refs, makers, stores } : undefined,
+      used ? { names, refs, makers, stores, cellAccess } : undefined,
 
     /** The binding of a name whose value is an array (`named()`). */
     isNamed: (x: Binding | undefined): boolean =>
@@ -694,6 +699,7 @@ export function arrayLowering(
           `${typeof k === 'string' ? `the field ${k}` : `the element ${k}`} of a tuple cell of array<${cells.cell}>, which it does not have`
         );
       site(e);
+      cellAccess = true;
       if (glsl)
         return b.op(
           'elem',
@@ -727,6 +733,7 @@ export function arrayLowering(
       if (j < 0 || glsl) return undefined;
       cellsOfValue(e, a);
       site(e);
+      cellAccess = true;
       return b.op(
         'div',
         [colorByte(a, index(e, x), j), b.constant(CHANNEL_MAX, 'real')],
@@ -829,6 +836,7 @@ export function arrayLowering(
         );
       site(e);
       stores = true;
+      cellAccess = true;
       return b.op('arr.swap', [x, y], scalarType('real'));
     },
 

@@ -71,6 +71,7 @@ import {
   GRAMMAR_CONSTRUCTS,
 } from './library-names.js';
 import {
+  bindingsVisibleAt,
   documentBindings,
   isNameVisibleAt,
   type BindingGroup,
@@ -423,7 +424,7 @@ export function epsilCompletions(
     if (findHole(retry.ast, retry.placeholder, start) !== undefined)
       ({ text, placeholder, ast } = retry);
   }
-  const groups = documentBindings(ast, text);
+  const groups = documentBindings(ast, text, { visibleAt: start });
   const declarations = collectDeclarations(ast);
   const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
 
@@ -1191,7 +1192,11 @@ export function contextAt(
     nodes: [],
     indices: [],
     ast,
-    visible: visibleBindings(documentBindings(ast, text), placeholder, start),
+    visible: visibleBindings(
+      documentBindings(ast, text, { visibleAt: start }),
+      placeholder,
+      start
+    ),
     declarations: collectDeclarations(ast),
     sourceTypes,
     text,
@@ -1199,12 +1204,25 @@ export function contextAt(
   };
 }
 
-/** The innermost binding of each name visible at `start`. */
+/**
+ * The innermost binding of each name visible at `start`. When the walk that
+ * made `groups` read a name at `start` (`documentBindings()` with the
+ * option `visibleAt`), these are the bindings that it resolves there: a
+ * function body also sees a `let` or `const` of an enclosing scope written
+ * later (`let h = () => mean` above `let mean = …`). Otherwise the bindings
+ * come from the spans of their scopes.
+ */
 export function visibleBindings(
   groups: readonly BindingGroup[],
   placeholder: string,
   start: number
 ): Map<string, BindingGroup> {
+  const resolved = bindingsVisibleAt(groups);
+  if (resolved !== undefined) {
+    const visible = new Map(resolved);
+    visible.delete(placeholder);
+    return visible;
+  }
   const visible = new Map<string, BindingGroup>();
   for (const group of groups) {
     if (group.kind === 'free' || group.name === placeholder) continue;
@@ -3805,7 +3823,8 @@ export function bareMemberCall(
   if (told.member !== undefined) return { ...told, piped: true };
   const twin = libraryCalleeName(context.ce, name);
   const binding = symbol(topic);
-  const kind = binding === null ? undefined : context.visible.get(binding)?.kind;
+  const kind =
+    binding === null ? undefined : context.visible.get(binding)?.kind;
   if (
     told.receiver === 'unknown' &&
     (twin === undefined || twin === name) &&

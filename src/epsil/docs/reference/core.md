@@ -508,10 +508,10 @@ BuiltinFunction("Sqrt")(16)
 
 ### canonicalForm
 
-MathJSON `CanonicalForm` · `(any, symbol*) -> any`
+MathJSON `CanonicalForm` · `(any, (string | symbol)*) -> any`
 
 - argument 1 — The expression, as written; with no form, its full canonical form is returned. Sample: `1 + x`.
-- arguments 2, … — A canonical form to apply: "InvisibleOperator", "Number", "Multiply", "Add", "Power", "Divide", "Flatten" or "Order".
+- arguments 2, … — A canonical form to apply: "InvisibleOperator", "Number", "Multiply", "Add", "Power", "Divide", "Flatten" or "Order". Sample: `"Order"`.
 
 Return the canonical form of an expression.
 

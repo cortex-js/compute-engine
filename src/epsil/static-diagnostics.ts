@@ -450,16 +450,33 @@ function sourceOffsetsOfBoxed(
     : undefined;
 }
 
+/** The source range of the argument at fault of a boxed error: the second
+ * operand of the `Error`, which the engine attaches with the source range of
+ * the written argument. `undefined` when it has none. */
+function faultedArgumentRange(
+  error: ReturnType<ComputeEngine['box']> | undefined
+): [number, number] | undefined {
+  return error !== undefined &&
+    isFunction(error) &&
+    error.operator === 'Error' &&
+    error.nops >= 2
+    ? sourceOffsetsOfBoxed(error.ops[1])
+    : undefined;
+}
+
 /**
  * The note and the fixit of a call whose two arguments are exchanged:
  * `map([1, 2, 3], x => x^2)` for `map(x => x^2, [1, 2, 3])`.
  *
  * `twin` is the boxed `incompatible-type` error, `call` the call as written
  * and `frame` the operator and the position of the argument at fault in
- * `call`. The types of the arguments are read from the canonical call, the
- * expression of `root` that has `twin` as an operand. The fixit replaces the
- * text from the start of the first of the two arguments to the end of the
- * second, and keeps the text between them.
+ * `call`. With `renamed`, `frame` names the canonical call, a call of another
+ * function with the operands of `call` at the same positions (see
+ * `calleeFrame`): `map(1..5, k => k^2)` sent to the library `Map`. The
+ * types of the arguments are read from the canonical call, the expression of
+ * `root` that has `twin` as an operand. The fixit replaces the text from the
+ * start of the first of the two arguments to the end of the second, and keeps
+ * the text between them.
  *
  * `undefined` when the exchange of two arguments does not fit the signature
  * (`swappedArgument`), and when the canonical call cannot be compared with
@@ -474,6 +491,7 @@ function swappedArgumentsFixit(
   twin: ReturnType<ComputeEngine['box']> | undefined,
   call: MathJsonExpression | undefined,
   frame: ErrorFrameRef,
+  renamed: boolean,
   source: string,
   calleeTypeAtUse: Type | undefined
 ): { message: string; fixit: Fixit } | undefined {
@@ -481,7 +499,7 @@ function swappedArgumentsFixit(
     return undefined;
   const written = [...operands(call)];
   if (
-    operator(call) !== frame.name ||
+    (!renamed && operator(call) !== frame.name) ||
     written.some((op) => operator(op) === 'NamedArgument')
   )
     return undefined;
@@ -1146,7 +1164,12 @@ function canonicalizationDiagnostics(
         // notes explain.
         const frame = pipeStageFrames.has(error)
           ? pipeStageFrames.get(error)
-          : writtenFrame(canonical, error, statement);
+          : writtenFrame(
+              canonical,
+              error,
+              statement,
+              faultedArgumentRange(firstTwin(error))
+            );
         const located = locateError(
           frame === undefined ? [] : [frame],
           statement,
@@ -1214,11 +1237,14 @@ function canonicalizationDiagnostics(
           code,
           range: [from, to, from],
         };
+        const callee = pipeStageFrames.has(error)
+          ? { frame, renamed: false }
+          : calleeFrame(canonical, error, frame, located.call);
         const notes = signatureNotes(ce, error, {
           calleeType: flow.calleeType(firstTwin(error)),
           definitionSites: defSites,
           primaryRange: [from, to],
-          enclosingFrame: frame,
+          enclosingFrame: callee.frame,
           call: located.call,
           boxedError: firstTwin(error),
         });
@@ -1231,13 +1257,14 @@ function canonicalizationDiagnostics(
             message: 'first declared here',
             range: [...firstDeclaration],
           });
-        if (code === 'incompatible-type' && frame !== undefined) {
+        if (code === 'incompatible-type' && callee.frame !== undefined) {
           const swap = swappedArgumentsFixit(
             ce,
             boxed,
             firstTwin(error),
             located.call,
-            frame,
+            callee.frame,
+            callee.renamed,
             source,
             flow.calleeType(firstTwin(error))
           );
@@ -1637,11 +1664,27 @@ function equationOfBody(body: MathJsonExpression): MathJsonExpression | null {
 }
 
 /**
+ * The name at the root of a place that a statement can write: the name itself,
+ * or the name under the indexes and fields of `a[1]`, `p.pixels[i]` or
+ * `m[j][i]`. `null` for any other expression, such as `f()[1]`.
+ */
+function placeRoot(target: MathJsonExpression): MathJsonExpression | null {
+  let node = target;
+  while (operator(node) === 'At' || operator(node) === 'Field') {
+    const inner = operand(node, 1);
+    if (inner === null || inner === undefined) return null;
+    node = inner;
+  }
+  return symbol(node) === null ? null : node;
+}
+
+/**
  * A `match` case, a branch of a conditional expression or a function whose
- * whole body is `name = value`, where `name` is a variable that the program
- * declares and nothing reads the value of the body. In expression position `=`
- * is an equation, so the program compares and discards the result, and the
- * variable keeps its value: this is almost always a forgotten `do { … }`
+ * whole body is `place = value`, where `place` is a variable that the program
+ * declares, or an element or a field of one (`a[1]`, `p.pixels[i]`), and
+ * nothing reads the value of the body. In expression position `=` is an
+ * equation, so the program compares and discards the result, and the variable
+ * keeps its value: this is almost always a forgotten `do { … }`
  * (`match 1 { 1 => a = 2 }`). It is a warning, because the program is valid. It
  * has no fixit: a fixit of a warning must be safe to apply, and the two repairs
  * (`do { a = 2 }` and `a == 2`) each give the program a new meaning.
@@ -1652,10 +1695,15 @@ function equationOfBody(body: MathJsonExpression): MathJsonExpression | null {
  *   lambda passed to `map` or to `solve`);
  * - an equation written with `==`, which is how a program says that it means
  *   the comparison;
- * - an equation of a name that this program does not declare as a variable: a
- *   free name is an unknown of the equation, a parameter or a pattern variable
- *   of the body itself is what a predicate compares (`x => x = 2`), and a
- *   constant cannot be assigned, so a comparison is all that the body can mean.
+ * - an equation of a name that this program does not declare as a variable, or
+ *   of an element or a field of such a name: a free name is an unknown of the
+ *   equation, a parameter or a pattern variable of the body itself is what a
+ *   predicate compares (`x => x = 2`), and a constant cannot be assigned, so a
+ *   comparison is all that the body can mean. An element or a field of a
+ *   constant is not reported either. A statement can store a cell of an array
+ *   or a field of an object that a constant holds, but not an element of a
+ *   list, and this check has no type to tell them apart, so it stays silent
+ *   rather than advise a store that is an error.
  *
  * The value of a function body goes where the calls of the function send it.
  * The body is reported only when the function is bound to a name that has at
@@ -1785,10 +1833,13 @@ function equationBodyDiagnostics(
     const targetRange = sourceRangeOf(target);
     const bodyRange = sourceRangeOf(body);
     const equationRange = sourceRangeOf(equation);
-    const name = symbol(target);
+    const root = placeRoot(target);
+    const name = root === null ? null : symbol(root);
+    const rootRange = root === null ? undefined : sourceRangeOf(root);
     if (
       name === null ||
       targetRange === undefined ||
+      rootRange === undefined ||
       bodyRange === undefined ||
       equationRange === undefined
     )
@@ -1796,7 +1847,7 @@ function equationBodyDiagnostics(
     // The parser gives `=` and `==` the same node, so only the source tells
     // them apart.
     if (!/^\s*=(?!=)/.test(source.slice(targetRange[1]))) continue;
-    const variable = occurrenceAt(bindings, targetRange[0])?.group;
+    const variable = occurrenceAt(bindings, rootRange[0])?.group;
     if (variable?.kind !== 'variable' || variable.name !== name) continue;
     if (
       variable.occurrences.some(
@@ -2060,8 +2111,11 @@ type ConstantWrites = {
    * the index of the statement. */
   pending: Map<number, ParsingDiagnostic[]>;
   /** The source start of the name of each element write that is the store
-   * of a cell (`cellStoreSites()`), with the number of its positions. */
+   * of a cell (`writeSites()`), with the number of its positions. */
   cellStores: Map<number, number>;
+  /** The source start of the name that each compound assignment writes
+   * (`writeSites()`). */
+  compoundTargets: Set<number>;
 };
 
 function constantWritesOf(
@@ -2091,32 +2145,84 @@ function constantWritesOf(
     registered: new Set(),
     functionRanges: undefined,
     pending: new Map(),
-    cellStores: cellStoreSites(program),
+    ...writeSites(program),
   };
 }
 
 /**
- * The source start of the root name of each store of a cell in the boxed
- * program `program`: each `Assign(At(a, …), v)` whose `a` is a name. The
- * canonical handler of `Assign` gives this form to the element write
- * `a[i] = v` of a name whose type can be an array (an array, an untyped
- * parameter, `any`, a union with an array), and keeps the form
+ * The source start of the name that the raw compound assignment `node`,
+ * `AddTo(target, v)`, writes: the target when it is a name, or the root
+ * name of an element target `At(…At(a, i)…, j)`. Else `undefined`.
+ */
+function compoundTargetStart(node: MathJsonExpression): number | undefined {
+  let target = operand(node, 1);
+  while (target !== null && operator(target) === 'At')
+    target = operand(target, 1);
+  if (target === null || symbol(target) === null) return undefined;
+  return typeof target === 'object' && !Array.isArray(target)
+    ? (target as { sourceOffsets?: [number, number] }).sourceOffsets?.[0]
+    : undefined;
+}
+
+/**
+ * The compound assignments and the stores of a cell of the boxed program
+ * `program`, in one walk.
+ *
+ * `compoundTargets` holds the source start of the name that each compound
+ * assignment writes: `c` in `c += 1`, `AddTo(c, 1)`, and in `c[i] += 1`,
+ * `AddTo(At(c, i), 1)`. The scope-aware walk of the program
+ * (`documentBindings()`) records this name as a `read` of its binding, but
+ * at run time the compound assignment writes the binding as an `Assign`
+ * does. A call of a user function or a parameter named `AddTo` is not the
+ * library operator (`isLibraryOperator()`), and only reads its arguments.
+ *
+ * `cellStores` holds the source start of the root name of each store of a
+ * cell, with the number of its positions: each `Assign(At(a, …), v)` whose
+ * `a` is a name. The canonical handler of `Assign` gives this form to the
+ * element write `a[i] = v` of a name whose type can be an array (an array,
+ * an untyped parameter, `any`, a union with an array), and keeps the form
  * `Assign(a, ReplaceAt(a, i, v))` when the types prove a list
  * (`elementPathMayMeetArray()` in `library/core.ts`). Such a store writes a
  * cell of the array, not the binding, so it is not an assignment to a
- * constant: `const a = arrayFrom([1, 2]); a[1] = 5` is valid.
+ * constant: `const a = arrayFrom([1, 2]); a[1] = 5` is valid. The target of
+ * an `AddTo` is read through each `At`: `m[1][2] += 1` is
+ * `AddTo(At(m, 1, 2), 1)`, but the call `AddTo(m[1][2], 1)` keeps
+ * `At(At(m, 1), 2)`, and both have 2 positions.
  */
-function cellStoreSites(
-  program: ReturnType<ComputeEngine['box']>
-): Map<number, number> {
-  const result = new Map<number, number>();
+function writeSites(program: ReturnType<ComputeEngine['box']>): {
+  cellStores: Map<number, number>;
+  compoundTargets: Set<number>;
+} {
+  const cellStores = new Map<number, number>();
+  const compoundTargets = new Set<number>();
   const stack = [program];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    if (isFunction(node, 'Assign') && isFunction(node.op1, 'At')) {
-      const root = node.op1.op1;
+    const addTo = isFunction(node, 'AddTo');
+    if ((addTo || isFunction(node, 'Assign')) && node.nops > 0) {
+      let root = node.op1;
+      let depth = 0;
+      if (isFunction(root, 'At')) {
+        depth = root.nops - 1;
+        root = root.op1;
+        while (addTo && isFunction(root, 'At')) {
+          depth += root.nops - 1;
+          root = root.op1;
+        }
+      }
       const start = isSymbol(root) ? root.sourceOffsets?.[0] : undefined;
-      if (start !== undefined) result.set(start, node.op1.nops - 1);
+      if (start !== undefined) {
+        if (addTo && isLibraryOperator(node)) compoundTargets.add(start);
+        // The canonical `AddTo` keeps its `At` target also for a list, which
+        // it writes back to the name: it is a store only when the type of
+        // the name at the write can be an array. This also covers a local
+        // constant, which `registerConstant()` receives with no type.
+        if (
+          depth > 0 &&
+          (!addTo || cellStoreMayMeetArray(root.type.type, depth))
+        )
+          cellStores.set(start, depth);
+      }
     }
     // `ops` (functions) and `values` (dictionaries, the shape of a `let`
     // initializer), read structurally as `indexBoxedErrors()` reads them.
@@ -2125,7 +2231,7 @@ function cellStoreSites(
     const ops = (node as { ops?: readonly (typeof node)[] }).ops;
     if (ops !== undefined) stack.push(...ops);
   }
-  return result;
+  return { cellStores, compoundTargets };
 }
 
 /**
@@ -2186,15 +2292,17 @@ function statementHolding(
  * assignment to a visible binding as a `write` occurrence of the group of
  * that binding. So a write anywhere is found: at the top level (`c = 2`), in
  * a block or a loop body (`if t { c = 2 }`), in a function body, and in each
- * leaf of a destructuring assignment (`(a, c) := (3, 4)`). An assignment to
- * a binding that shadows the constant (a `let c`, a parameter `c`, a loop
- * variable `c`) is in the group of that binding, and is not reported. An
- * indexed assignment (`c[1] = 2`) is a `write` of `c` and is reported too,
- * except when its canonical form is the store of a cell,
- * `Assign(At(c, …), v)` (`cellStoreSites()`), which does not change the
- * binding. When `type` is given, the type of the constant once its
- * declaration is canonicalized, a store of a cell that this type rules out
- * is reported (`cellStoreMayMeetArray()`).
+ * leaf of a destructuring assignment (`(a, c) := (3, 4)`). The walk records
+ * the target of a compound assignment (`c += 1`, `c[1] += 1`) as a `read`;
+ * such a `read` is a write too (`writeSites()`). An assignment to a binding
+ * that shadows the constant (a `let c`, a parameter `c`, a loop variable
+ * `c`) is in the group of that binding, and is not reported. An indexed
+ * assignment (`c[1] = 2`) is a `write` of `c` and is reported too, except
+ * when its canonical form is the store of a cell, `Assign(At(c, …), v)` or
+ * `AddTo(At(c, …), v)` (`writeSites()`), which does not change the binding.
+ * When `type` is given, the type of the constant once its declaration is
+ * canonicalized, a store of a cell that this type rules out is reported
+ * (`cellStoreMayMeetArray()`).
  *
  * The walk resolves a write that comes before a `let` of the same name in
  * an enclosing block to the outer binding, but at run time the write
@@ -2211,7 +2319,7 @@ function statementHolding(
  * declaration. The description is the one the run time gives for the error
  * value (`constantAssignmentError()`). `executeEpsil()` does not report the
  * run-time error a second time when the engine reports the same
- * assignment: the same source range of the `Assign` node.
+ * assignment: the same source range of the `Assign` or `AddTo` node.
  *
  * The cost is in proportion to the number of bindings with the name of the
  * constant, not to the size of the program: a program of many constants is
@@ -2228,7 +2336,14 @@ function registerConstant(
   writes.registered.add(group);
   const named = writes.byName.get(group.name) ?? [];
   const occurrences = group.occurrences.filter((occurrence) => {
-    if (occurrence.role !== 'write') return false;
+    if (
+      occurrence.role !== 'write' &&
+      !(
+        occurrence.role === 'read' &&
+        writes.compoundTargets.has(occurrence.start)
+      )
+    )
+      return false;
     const shadowed = named.some(
       (other) =>
         other !== group &&
@@ -2489,9 +2604,9 @@ function isRefusedLocalConstant(
   );
 }
 
-/** The innermost `Assign` node in `expr` whose target (or a leaf of a
- * destructuring target) is the symbol written at the source offset
- * `offset`. */
+/** The innermost `Assign` or `AddTo` node in `expr` whose target (or a leaf
+ * of a destructuring target, or the root name of the element target of an
+ * `AddTo`) is the symbol written at the source offset `offset`. */
 function assignmentWriting(
   expr: MathJsonExpression,
   offset: number
@@ -2501,6 +2616,8 @@ function assignmentWriting(
     const nested = assignmentWriting(op, offset);
     if (nested !== undefined) return nested;
   }
+  if (operator(expr) === 'AddTo')
+    return compoundTargetStart(expr) === offset ? expr : undefined;
   if (operator(expr) !== 'Assign') return undefined;
   const writes = (target: MathJsonExpression | null): boolean => {
     if (target === null) return false;
@@ -3390,7 +3507,10 @@ function writtenPositions(
 function writtenFrame(
   canonical: MathJsonExpression,
   error: MathJsonExpression,
-  statement: MathJsonExpression
+  statement: MathJsonExpression,
+  /** The source range of the argument at fault, as the engine recorded it
+   * on the boxed error, when it is known. */
+  site: [number, number] | undefined
 ): ErrorFrameRef | undefined {
   const frame = enclosingFrame(canonical, error);
   if (frame === undefined) return undefined;
@@ -3398,41 +3518,118 @@ function writtenFrame(
   const call = enclosingCall(canonical, error);
   if (call === undefined) return frame;
   const callOps = [...operands(call)];
-  const callKeys = callOps.map(operandKey);
-  let found: ErrorFrameRef | undefined;
-  let count = 0;
-  const visit = (node: MathJsonExpression): void => {
-    const head = operator(node);
-    if (head === '' || count > 1) return;
-    const ops = [...operands(node)];
-    // A call with a named argument was permuted into declaration order
-    // before canonicalization, and its written order is read by the
-    // locator from the declared slot names. It is not mapped here.
-    if (
-      head !== frame.name &&
-      ops.length === callOps.length &&
-      !ops.some((op) => operator(op) === 'NamedArgument')
-    ) {
-      const at = writtenCallPositions(callKeys, ops.map(operandKey));
-      const position = at?.[frame.index - 1];
-      if (position !== undefined) {
-        count += 1;
-        found = { name: head, index: position + 1 };
+  const pair = (
+    callKeys: ReadonlyArray<string | undefined>,
+    accepts: (written: MathJsonExpression) => boolean
+  ): ErrorFrameRef | undefined => {
+    let found: ErrorFrameRef | undefined;
+    let count = 0;
+    const visit = (node: MathJsonExpression): void => {
+      const head = operator(node);
+      if (head === '' || count > 1) return;
+      const ops = [...operands(node)];
+      // A call with a named argument was permuted into declaration order
+      // before canonicalization, and its written order is read by the
+      // locator from the declared slot names. It is not mapped here.
+      if (
+        head !== frame.name &&
+        ops.length === callOps.length &&
+        !ops.some((op) => operator(op) === 'NamedArgument')
+      ) {
+        const at = writtenCallPositions(callKeys, ops.map(operandKey));
+        const position = at?.[frame.index - 1];
+        if (position !== undefined && accepts(ops[position])) {
+          count += 1;
+          found = { name: head, index: position + 1 };
+        }
       }
-    }
-    for (const op of ops) visit(op);
+      for (const op of ops) visit(op);
+    };
+    visit(statement);
+    return count === 1 ? found : undefined;
   };
-  visit(statement);
-  return count === 1 ? found : frame;
+  const found = pair(callOps.map(operandKey), () => true);
+  if (found !== undefined || site === undefined) return found ?? frame;
+  // The argument at fault is keyed by the argument that its `Error` holds
+  // (`canonicalOperandKey`): `map(1..5, k => k^2)`, sent to the library
+  // `Map`, pairs with no other operand by its key. A written call with the
+  // same argument elsewhere in the statement (`length(s)` in
+  // `length(s) + (y - s)`) would pair too, so the written argument must
+  // contain the source range that the engine recorded for the argument.
+  return (
+    pair(callOps.map(canonicalOperandKey), (written) => {
+      const o = sourceRangeOf(written);
+      return o !== undefined && o[0] <= site[0] && site[1] <= o[1];
+    }) ?? frame
+  );
+}
+
+/** The key (`operandKey`) of an operand of a canonical call. An argument at
+ * fault is an `Error` whose second operand is the argument: its key is the
+ * key of the argument, so that it pairs with the written argument. */
+function canonicalOperandKey(op: MathJsonExpression): string | undefined {
+  return operandKey(operator(op) === 'Error' ? (operand(op, 2) ?? op) : op);
+}
+
+/**
+ * The frame of the function that refused the argument, for the signature
+ * note and the fixit of exchanged arguments, and whether `call`, the written
+ * call that `frame` names, is a call of another function.
+ *
+ * `writtenFrame` changes the frame of a canonical call into the frame of the
+ * written call, so that the locator finds the call. When each operand of the
+ * canonical call is made from the written operand at the same position, the
+ * canonical call is the written call sent to another function: with a
+ * protocol function member `map`, the parser writes `map(1..5, k => k^2)`
+ * as a call of the member's name, and canonicalization sends it to the
+ * library `Map` because its first argument conforms to no protocol. The
+ * signature of `Map` refused the argument, so the frame of the canonical
+ * call is the result. In every other case the result is `frame`: the
+ * canonical `Reduce` of `Fold(a => a, "0", xs)` does not keep the positions
+ * of the written operands, and its signature does not describe the call that
+ * the author wrote.
+ */
+function calleeFrame(
+  canonical: MathJsonExpression,
+  error: MathJsonExpression,
+  frame: ErrorFrameRef | undefined,
+  call: MathJsonExpression | undefined
+): { frame: ErrorFrameRef | undefined; renamed: boolean } {
+  const kept = { frame, renamed: false };
+  if (frame === undefined || call === undefined) return kept;
+  if (operator(call) !== frame.name) return kept;
+  const canonicalFrame = enclosingFrame(canonical, error);
+  const canonicalCall = enclosingCall(canonical, error);
+  if (
+    canonicalFrame === undefined ||
+    canonicalCall === undefined ||
+    canonicalFrame.name === frame.name ||
+    canonicalFrame.index !== frame.index
+  )
+    return kept;
+  const written = [...operands(call)];
+  if (written.some((op) => operator(op) === 'NamedArgument')) return kept;
+  const at = writtenCallPositions(
+    [...operands(canonicalCall)].map(canonicalOperandKey),
+    written.map(operandKey)
+  );
+  if (
+    at === undefined ||
+    at.length !== written.length ||
+    at.some((position, i) => position !== i)
+  )
+    return kept;
+  return { frame: canonicalFrame, renamed: true };
 }
 
 /**
  * For each operand of a canonical call, its 0-based position among the
  * operands of a written call, or `undefined` when the two calls do not
- * correspond. The operands are compared by their key (`operandKey`). Each
- * canonical operand takes the first written operand with the same key that
- * no other operand took. Canonicalization changes some operands (an
- * argument that became an `Error`, a function literal that got a `Block`):
+ * correspond. The operands are compared by their key (`operandKey`; the
+ * caller keys an argument at fault by the argument that its `Error` holds).
+ * Each canonical operand takes the first written operand with the same key
+ * that no other operand took. Canonicalization changes some operands (a
+ * function literal that got a `Block`):
  * when exactly one canonical operand and one written operand are left, and
  * at least one other operand matched by its key, they are the same operand.
  * Otherwise the calls do not correspond with certainty.

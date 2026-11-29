@@ -351,6 +351,24 @@ describe('loadIntegrationRules (Rubi integration rule driver)', () => {
     test('∫1/((1+x)(2+x)) dx', () => verify('\\frac{1}{(1+x)(2+x)}'));
     // Rubi closes this; the built-in integrator does not (see below).
     test('∫x/√(1+x) dx', () => verify('\\frac{x}{\\sqrt{1+x}}'));
+
+    // The integrand is simplified before the rules run, and that must not
+    // rewrite `x·√(4x³)` as `2x^(5/2)`, which has the opposite sign for
+    // x < 0. The derivative is a central difference at negative and positive
+    // points, where the integrand is imaginary and real.
+    test('∫1/(x√(4x³)) dx is right for x < 0', () => {
+      const f = ce.parse('\\frac{1}{x\\sqrt{4x^3}}');
+      const F = ce.parse('\\int \\frac{1}{x\\sqrt{4x^3}} \\, dx').evaluate();
+      expect(F.has('Integrate')).toBe(false);
+      const h = 1e-5;
+      for (const x of [-2, -0.7, 1.3]) {
+        const up = F.subs({ x: x + h }).N();
+        const down = F.subs({ x: x - h }).N();
+        const value = f.subs({ x }).N();
+        expect((up.re - down.re) / (2 * h)).toBeCloseTo(value.re, 5);
+        expect((up.im - down.im) / (2 * h)).toBeCloseTo(value.im, 5);
+      }
+    });
   });
 
   // Symbolic-coefficient quartic-denominator rationals (RUBI.md §5 Phase R25).

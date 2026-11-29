@@ -3812,7 +3812,12 @@ export interface ArrayInterface {
    * in its loops: an array of its inputs, one that a value of a name holds,
    * and one that entered the code in the same call of `run()` (one that it
    * made, or that a name it assigns held after a call of the host), also
-   * when only a local holds it. When no array of the engine is stale, each
+   * when only a local holds it. Compiled code that reads, stores and
+   * exchanges no cell tests no mark: an array that it gives to a function of
+   * the host, or returns, stays stale until the next access of its cells.
+   * The rule is of the whole compiled function: one that accesses a cell
+   * anywhere, also before a call of the host, tests at each of those points.
+   * When no array of the engine is stale, each
    * of those points costs one test, and each array that is made or read
    * after a call of the host costs one add to a `WeakSet`, so that it can be
    * found when it is marked later. The fetch writes the latest

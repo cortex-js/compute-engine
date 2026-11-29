@@ -39,23 +39,30 @@
 #      references show the release version.
 #   4. Shows the changed files and asks for confirmation (`--yes` skips the
 #      question), then commits them as "<version>".
-#   5. `npm publish`. Its hooks build the package, run the full test suite
-#      at the release commit when no passing run covers it, and upload the
-#      package (scripts/prepublish-check.sh). It has no step after the
-#      upload (step 8 packages the VS Code extension), so a non-zero exit of
-#      `npm publish` means that the upload did not happen.
+#   5. `npm publish`, in a worktree at the release commit (PUBLISH_WT), not
+#      in the main tree: other sessions commit and write files in the main
+#      tree during the release, and none of that changes what is built,
+#      tested and uploaded, or stops the release. Its hooks build the
+#      package, run the full test suite (the standard tier) at the release
+#      commit when no passing run covers it, and upload the package
+#      (scripts/prepublish-check.sh). It has no step after the upload (step 8
+#      packages the VS Code extension), so a non-zero exit of `npm publish`
+#      means that the upload did not happen.
 #   6. Tags the release commit `v<version>`, only after the upload, so that a
 #      failed publish leaves no tag to move. The tag names the commit made in
 #      step 4, not the HEAD of that moment: another session can commit
 #      during the publish. The publish check refuses, before the upload,
-#      when HEAD is not that commit (CE_RELEASE_SHA).
+#      when HEAD is not that commit (CE_RELEASE_SHA); in the worktree it
+#      always is.
 #   7. Pushes the release commit to main and the tag to origin, in one atomic
 #      push: GitHub gets both or neither. The push names the release commit,
 #      not the branch tip, so a commit that another session made after the
 #      release commit is not pushed. When the push fails, the release is
 #      still published and tagged: the script prints the push command,
 #      continues with step 8, and exits 1 at the end.
-#   8. Packages the VS Code extension (scripts/package-vsix.sh).
+#   8. Packages the VS Code extension (scripts/package-vsix.sh) in the same
+#      worktree, copies it to vscode-epsil/epsil.vsix in the main tree, and
+#      removes the worktree.
 #
 # When step 5 fails, the release commit stays and nothing is published. Fix
 # the cause, commit, and run `npm run release` again, with no version
@@ -266,10 +273,26 @@ if [ "${GITHUB_ACTIONS:-}" != "true" ] && [ "${CE_FULL_SUITE_PASSED:-}" != "1" ]
   bash scripts/release-checks.sh ||
     fail "A release check failed (above). Nothing was changed, except the formatting commit when the 'Formatting' line names one. Fix the cause, commit, then run the release again."
 fi
-# CHECKED_SHA is the commit that the release checks checked. It is read
-# after them, because their formatting step can commit. The release commit
-# must have it as its parent (step 4).
+# CHECKED_SHA is the HEAD when the release checks ended. It is read after
+# them, because their formatting step can commit. Step 4 names the commits
+# that other sessions made after it (warn_unchecked).
 CHECKED_SHA=$(git rev-parse HEAD)
+# warn_unchecked <commit>: when other sessions committed between the release
+# checks and <commit>, name those commits and continue. The release checks
+# read the files of the main tree, which hold the uncommitted work of other
+# sessions too, so they never checked exactly one commit; what they check
+# (formatting, lint, documentation references, circular imports, the script
+# tests, the corpus pipeline) does not go into the package. The build and the
+# full suite of step 5 run at the release commit, which contains these
+# commits.
+warn_unchecked() {
+  local unchecked
+  unchecked=$(git log --format='    %h %s' "$CHECKED_SHA..$1" | cut -c1-100)
+  if [ -n "$unchecked" ]; then
+    echo "⚠ Commits made after the release checks; the build and the full suite at the release commit test them, the release checks did not see them:"
+    printf '%s\n' "$unchecked"
+  fi
+}
 # scripts/version.sh replaces the "[Unreleased]" heading with the version
 # and date. Without that heading the release has no changelog entry.
 # A resumed release has its heading already; an "[Unreleased]" heading then
@@ -322,9 +345,7 @@ COMMIT_MESSAGE="$VERSION"
 # shellcheck disable=SC2086 # The file lists are split on purpose.
 if [ "$RESUME" -eq 1 ] && [ -z "$(git status --porcelain --untracked-files=all -- $VERSION_FILES $DOC_FILES)" ]; then
   RELEASE_SHA=$(git rev-parse HEAD)
-  if [ "$RELEASE_SHA" != "$CHECKED_SHA" ]; then
-    fail "HEAD moved from ${CHECKED_SHA:0:9} to ${RELEASE_SHA:0:9} after the release checks. Nothing was published. Run the release again."
-  fi
+  warn_unchecked "$RELEASE_SHA"
   echo "✓ Nothing to commit: HEAD ${RELEASE_SHA:0:9} is published as $VERSION"
 else
   # shellcheck disable=SC2086 # The file lists are split on purpose.
@@ -368,27 +389,24 @@ else
   fi
   # `--only` commits these files and nothing else: another session can stage
   # its own files while the question waits.
+  BEFORE_SHA=$(git rev-parse HEAD)
   # shellcheck disable=SC2086 # The file lists are split on purpose.
-  PARENT_SHA=$(git rev-parse HEAD)
-  # Another session can commit after the checks of step 1, for example while
-  # the question waited. The release checks did not see that commit, and the
-  # publish check does not run them.
-  if [ "$PARENT_SHA" != "$CHECKED_SHA" ]; then
-    echo ""
-    echo "✗ HEAD moved from ${CHECKED_SHA:0:9} to ${PARENT_SHA:0:9} after the release checks. Nothing was committed."
-    undo_hint
-    exit 1
-  fi
   git commit -q -m "$COMMIT_MESSAGE" --only -- $VERSION_FILES $DOC_FILES ||
     fail "git commit failed. The changes are staged."
-  RELEASE_SHA=$(git rev-parse HEAD)
-  # Another session can commit between `git commit` and the line above: HEAD
-  # would then be its commit. The release commit has the version as its
-  # message and the HEAD before the commit as its parent.
-  if [ "$(git log -1 --format=%s "$RELEASE_SHA")" != "$COMMIT_MESSAGE" ] ||
-    [ "$(git rev-parse "$RELEASE_SHA^")" != "$PARENT_SHA" ]; then
-    fail "HEAD moved right after the release commit: ${RELEASE_SHA:0:9} is not it. Nothing was published. Find the commit \"$COMMIT_MESSAGE\" with 'git log', then run 'npm publish' from a tree where it is HEAD."
-  fi
+  # Another session can commit just before or just after `git commit`, so
+  # HEAD may not be the release commit. It is the one commit after BEFORE_SHA
+  # whose message is COMMIT_MESSAGE and whose package.json has VERSION.
+  RELEASE_SHA=""
+  while IFS=$'\t' read -r sha subject; do
+    if [ "$subject" = "$COMMIT_MESSAGE" ] &&
+      [ "$(git show "$sha:package.json" | node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')" = "$VERSION" ]; then
+      [ -n "$RELEASE_SHA" ] && fail "Two commits after ${BEFORE_SHA:0:9} have the message \"$COMMIT_MESSAGE\". Nothing was published. Find the release commit with 'git log'."
+      RELEASE_SHA="$sha"
+    fi
+  done < <(git log --format='%H%x09%s' "$BEFORE_SHA..HEAD")
+  [ -n "$RELEASE_SHA" ] ||
+    fail "git commit succeeded, but no commit after ${BEFORE_SHA:0:9} has the message \"$COMMIT_MESSAGE\". Nothing was published. Find the release commit with 'git log'."
+  warn_unchecked "$RELEASE_SHA"
   echo "✓ Committed ${RELEASE_SHA:0:9} \"$COMMIT_MESSAGE\""
 fi
 
@@ -399,9 +417,27 @@ fi
 # check before the upload passes. A failure without it happened before the
 # upload. A failure with it can come after a successful upload (for example,
 # the connection drops before the registry answers), so the registry decides.
-UPLOAD_MARK="$(git rev-parse --git-dir)/ce-release-upload-mark"
+UPLOAD_MARK="$(git rev-parse --absolute-git-dir)/ce-release-upload-mark"
 rm -f "$UPLOAD_MARK"
-if ! CE_RELEASE_SHA="$RELEASE_SHA" CE_RELEASE_UPLOAD_MARK="$UPLOAD_MARK" npm publish; then
+# PUBLISH_WT: a detached worktree at the release commit, with the main
+# tree's node_modules linked in (as scripts/ci-nightly.sh does). A worktree
+# left by an earlier release that stopped is removed first. It is kept when
+# a step fails, for a look, and removed after step 8.
+PUBLISH_WT="${XDG_STATE_HOME:-$HOME/.local/state}/compute-engine-release/worktree"
+remove_publish_wt() {
+  if [ -e "$PUBLISH_WT" ]; then
+    git worktree remove --force "$PUBLISH_WT" > /dev/null 2>&1 || rm -rf "$PUBLISH_WT"
+  fi
+  git worktree prune
+}
+remove_publish_wt
+mkdir -p "$(dirname "$PUBLISH_WT")"
+if ! git worktree add -q --detach "$PUBLISH_WT" "$RELEASE_SHA" ||
+  ! ln -s "$(pwd -P)/node_modules" "$PUBLISH_WT/node_modules"; then
+  fail "Could not make the publish worktree $PUBLISH_WT. Nothing was published. The release commit ${RELEASE_SHA:0:9} stays: run 'npm run release' again, with no version argument."
+fi
+echo "→ Publishing from a worktree at ${RELEASE_SHA:0:9}: $PUBLISH_WT"
+if ! (cd "$PUBLISH_WT" && CE_RELEASE_SHA="$RELEASE_SHA" CE_RELEASE_UPLOAD_MARK="$UPLOAD_MARK" npm publish); then
   if [ ! -f "$UPLOAD_MARK" ]; then
     echo ""
     echo "  To publish without the full test suite: npm run release force"
@@ -421,7 +457,7 @@ if ! CE_RELEASE_SHA="$RELEASE_SHA" CE_RELEASE_UPLOAD_MARK="$UPLOAD_MARK" npm pub
     sleep 30
   done
   if [ "$FOUND" -ne 1 ]; then
-    fail "The registry does not show $PACKAGE@$VERSION after 10 minutes: the upload most likely failed. The release commit ${RELEASE_SHA:0:9} stays. Run 'npm publish' again, then 'git tag $TAG ${RELEASE_SHA:0:9}', then 'git push --atomic origin $RELEASE_SHA:refs/heads/main refs/tags/$TAG', then 'bash scripts/package-vsix.sh'."
+    fail "The registry does not show $PACKAGE@$VERSION after 10 minutes: the upload most likely failed. The release commit ${RELEASE_SHA:0:9} stays. Run 'npm publish' again in $PUBLISH_WT, then 'git tag $TAG ${RELEASE_SHA:0:9}', then 'git push --atomic origin $RELEASE_SHA:refs/heads/main refs/tags/$TAG', then 'bash scripts/package-vsix.sh' in $PUBLISH_WT."
   fi
   echo "✓ The registry shows $PACKAGE@$VERSION: the upload succeeded."
 fi
@@ -429,7 +465,7 @@ rm -f "$UPLOAD_MARK"
 
 # Step 6: the tag.
 git tag "$TAG" "$RELEASE_SHA" ||
-  fail "Published, but 'git tag $TAG $RELEASE_SHA' failed. Run it by hand, then 'git push --atomic origin $RELEASE_SHA:refs/heads/main refs/tags/$TAG', then 'bash scripts/package-vsix.sh'."
+  fail "Published, but 'git tag $TAG $RELEASE_SHA' failed. Run it by hand, then 'git push --atomic origin $RELEASE_SHA:refs/heads/main refs/tags/$TAG', then 'bash scripts/package-vsix.sh' in $PUBLISH_WT."
 echo "✓ Published $VERSION and tagged ${RELEASE_SHA:0:9} as $TAG"
 
 # Step 7: the push. It names the release commit, not the branch tip: another
@@ -472,23 +508,15 @@ fail_after_push() {
 }
 
 # Step 8: the VS Code extension.
-# The extension bundles the engine from the source files on disk, which is
-# the shared tree, and reads the engine version from the root package.json.
-# It must contain the published engine: HEAD must still be the release
-# commit, and these files must have no uncommitted change, before and after
-# the packaging (another session can edit them). Untracked files count too:
-# the packaging includes them. Its own outputs (dist/, *.vsix,
-# node_modules/) are ignored by git, so they do not count.
-same_tree_as_release() {
-  [ "$(git rev-parse HEAD)" = "$RELEASE_SHA" ] &&
-    [ -z "$(git status --porcelain --untracked-files=all -- src vscode-epsil package.json package-lock.json)" ]
-}
-same_tree_as_release ||
-  fail_after_push "✗ The package is published and tagged, but the tree is no longer the release commit (HEAD moved, or src/, vscode-epsil/ or package.json has uncommitted changes). Package the extension from a checkout of $TAG: 'bash scripts/package-vsix.sh'."
-bash scripts/package-vsix.sh ||
-  fail_after_push "✗ The package is published and tagged, but packaging the VS Code extension failed. Fix the cause, then run 'bash scripts/package-vsix.sh'."
-same_tree_as_release ||
-  fail_after_push "✗ The tree changed while the VS Code extension was packaged: vscode-epsil/epsil.vsix may not contain the published engine. Package it again from a checkout of $TAG."
+# The extension bundles the engine from the source files on disk, so it is
+# packaged in the publish worktree, which holds the release commit and
+# nothing else, whatever other sessions do in the main tree.
+bash "$PUBLISH_WT/scripts/package-vsix.sh" ||
+  fail_after_push "✗ The package is published and tagged, but packaging the VS Code extension failed. Fix the cause, then run 'bash scripts/package-vsix.sh' in $PUBLISH_WT (a checkout of $TAG)."
+cp "$PUBLISH_WT/vscode-epsil/epsil.vsix" vscode-epsil/epsil.vsix ||
+  fail_after_push "✗ The package is published and tagged, but copying the VS Code extension failed: it is $PUBLISH_WT/vscode-epsil/epsil.vsix."
+remove_publish_wt
+echo "✓ VS Code extension: $(pwd -P)/vscode-epsil/epsil.vsix"
 echo ""
 if [ "$PUSHED" -ne 1 ]; then
   echo "✗ Released $VERSION, but the commit and the tag are not pushed. Run:"

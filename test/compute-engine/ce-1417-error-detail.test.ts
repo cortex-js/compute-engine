@@ -39,7 +39,7 @@ afterEach(() => {
 describe('CE-1417 a color string that names no color', () => {
   test.each([
     'nosuchcolor',
-    'rebeccapurple',
+    'navy-500',
     'nosuch/50',
     'foo-500',
     'lab(1 2 3)',

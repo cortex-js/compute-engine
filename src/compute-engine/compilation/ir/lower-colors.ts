@@ -309,9 +309,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
         return p.args.every(opaqueColors);
       case 'if': {
         const k = p.outs.indexOf(v);
-        return (
-          opaqueColors(p.then.yields[k]) && opaqueColors(p.else.yields[k])
-        );
+        return opaqueColors(p.then.yields[k]) && opaqueColors(p.else.yields[k]);
       }
       case 'loop': {
         const k = p.outs.indexOf(v);
@@ -457,12 +455,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
   /** The colour `space` of the three channels of the colour `k` that a
    *  kernel of the runtime gives (of the alpha 1), and of the alpha
    *  `alpha`: `k` itself for an alpha of 1. */
-  const withAlpha = (
-    e: Expression,
-    space: ColorSpace,
-    k: V,
-    alpha: V
-  ): V =>
+  const withAlpha = (e: Expression, space: ColorSpace, k: V, alpha: V): V =>
     cx.constant(alpha) === 1
       ? k
       : make(e, space, [part(e, k, 0), part(e, k, 1), part(e, k, 2), alpha]);
@@ -491,11 +484,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       case 'oklch':
         return make(e, 'oklch', [...lch(e, c), alpha]);
       default:
-        if (c.mixed)
-          decline(
-            e,
-            `${e.operator} of ${SEVERAL_SPACES}`
-          );
+        if (c.mixed) decline(e, `${e.operator} of ${SEVERAL_SPACES}`);
         return withAlpha(
           e,
           space,
@@ -513,7 +502,8 @@ export function colorLowering(cx: Lowering): ColorLowering {
    *  finite. */
   const valid = (e: Expression, c: Color): V => {
     const m = arithmetic(e);
-    const xs = c.space === 'hsv' || c.space === 'hsl' ? srgb(e, c) : channels(c);
+    const xs =
+      c.space === 'hsv' || c.space === 'hsl' ? srgb(e, c) : channels(c);
     const z = xs
       .map((x) => m.mul(x, m.constant(0)))
       .reduce((x, y) => m.add(x, y));
@@ -571,9 +561,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
    *  (`colorFieldValue()`): the channel as written of an `Rgb` colour; else
    *  the converted channel, NaN where the channels make no colour. */
   const srgbField = (e: Expression, c: Color, i: number): V =>
-    c.space === 'rgb'
-      ? c.parts[i]
-      : guarded(e, valid(e, c), srgb(e, c)[i]);
+    c.space === 'rgb' ? c.parts[i] : guarded(e, valid(e, c), srgb(e, c)[i]);
 
   /** `ColorMatches(a, d, tolerance)` (`colorsMatch()`): each sRGB channel
    *  and the alpha as written differ by at most `tolerance`. A colour whose
@@ -594,8 +582,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       return srgb(e, c).map((x) => guarded(e, ok, x));
     };
     const [p, q] = [srgbOf(a), srgbOf(d)];
-    const near = (x: V, y: V) =>
-      m.lessEqual(m.abs(m.sub(x, y)), tolerance);
+    const near = (x: V, y: V) => m.lessEqual(m.abs(m.sub(x, y)), tolerance);
     return [
       ...[0, 1, 2].map((k) => near(p[k], q[k])),
       near(a.parts[3], d.parts[3]),
@@ -669,7 +656,8 @@ export function colorLowering(cx: Lowering): ColorLowering {
       );
     const keys = d.keys;
     const unknown = keys.find(
-      (k) => k !== 'alpha' && !SRGB_FIELDS.includes(k) && !OKLCH_FIELDS.includes(k)
+      (k) =>
+        k !== 'alpha' && !SRGB_FIELDS.includes(k) && !OKLCH_FIELDS.includes(k)
     );
     if (unknown !== undefined)
       decline(e, `ColorUpdate of the key ${unknown}, which is not a channel`);
@@ -686,7 +674,10 @@ export function colorLowering(cx: Lowering): ColorLowering {
           t.shape.length > 0 ||
           cx.tuples.has(v)
         )
-          decline(e, `ColorUpdate of a value of ${k} that is not a real number`);
+          decline(
+            e,
+            `ColorUpdate of a value of ${k} that is not a real number`
+          );
         return [k, v];
       })
     );
@@ -756,11 +747,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       decline(e, 'a field of a colour of a complex channel');
     if (name === 'alpha') return c.parts[3];
     if (name === 'hex') {
-      if (c.mixed)
-        decline(
-          e,
-          `the field hex of ${SEVERAL_SPACES}`
-        );
+      if (c.mixed) decline(e, `the field hex of ${SEVERAL_SPACES}`);
       return cx.apply(e, opRow(`colortostring.${c.space}.hex`), [...c.parts]);
     }
     if (i >= 0) return srgbField(e, c, i);
@@ -830,14 +817,21 @@ export function colorLowering(cx: Lowering): ColorLowering {
         // error of the interpreter) gives the NaN colour: `t * 0` is NaN
         // for it and 0 otherwise.
         const m = arithmetic(e);
-        const t =
-          e.nops === 2 ? m.constant(0.5) : cx.value(e.ops[2])!;
-        if (!['real', 'integer'].includes(type(t).lane) || type(t).shape.length > 0)
+        const t = e.nops === 2 ? m.constant(0.5) : cx.value(e.ops[2])!;
+        if (
+          !['real', 'integer'].includes(type(t).lane) ||
+          type(t).shape.length > 0
+        )
           decline(e, 'ColorMix of a ratio that is not a real number');
         const ratio = m.select(
           m.less(t, m.constant(0)),
           () => m.constant(0),
-          () => m.select(m.less(m.constant(1), t), () => m.constant(1), () => t)
+          () =>
+            m.select(
+              m.less(m.constant(1), t),
+              () => m.constant(1),
+              () => t
+            )
         );
         const finite = m.add(ratio, m.mul(t, m.constant(0)));
         // The alphas as the interpreter reads them, mixed; the alpha of the
@@ -913,8 +907,19 @@ export function colorLowering(cx: Lowering): ColorLowering {
         }
         const parts = p.parts.map((x, k) =>
           k === 3
-            ? m.select(first, () => x, () => q.parts[k])
-            : m.add(m.select(first, () => x, () => q.parts[k]), nan)
+            ? m.select(
+                first,
+                () => x,
+                () => q.parts[k]
+              )
+            : m.add(
+                m.select(
+                  first,
+                  () => x,
+                  () => q.parts[k]
+                ),
+                nan
+              )
         );
         const v = make(e, p.space, parts);
         return mixed ? mixedColor(e, v) : v;
@@ -935,11 +940,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
             'GamutMap of a gamut that is not the literal "srgb" or "display-p3"'
           );
         const c = operand(e, e.ops[0]);
-        if (c.mixed)
-          decline(
-            e,
-            `GamutMap of ${SEVERAL_SPACES}`
-          );
+        if (c.mixed) decline(e, `GamutMap of ${SEVERAL_SPACES}`);
         // A tuple is not an `Rgb` head: the interpreter maps it with no
         // test of the gamut first.
         const from = c.v === undefined ? 'tuple' : c.space;
@@ -983,10 +984,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
             'Colormap of a position that can be an integer of 2 or more (a list of colours): declare its type as a range below 2, such as real<0..1>',
             UNSETTLED_SHAPE
           );
-        return runtime(e, 'colormap', [
-          b.constant(k, 'integer'),
-          cx.value(t)!,
-        ]);
+        return runtime(e, 'colormap', [b.constant(k, 'integer'), cx.value(t)!]);
       }
     }
     decline(e, `the operator ${e.operator} is not supported by the compiler`);
@@ -1140,10 +1138,9 @@ export function colorLowering(cx: Lowering): ColorLowering {
           e,
           'a store in an array<color> of a colour that can be of several spaces at run time (an If or a loop of colours of two spaces): its byte can differ from the interpreter at a half level; convert each arm with asRgb'
         );
-      return [
-        ...[0, 1, 2].map((i) => srgbField(e, c, i)),
-        c.parts[3],
-      ].map((x) => cx.apply(e, opRow('cbyte'), [x]));
+      return [...[0, 1, 2].map((i) => srgbField(e, c, i)), c.parts[3]].map(
+        (x) => cx.apply(e, opRow('cbyte'), [x])
+      );
     },
   };
 }

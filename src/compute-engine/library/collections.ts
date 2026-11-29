@@ -1258,8 +1258,8 @@ function evaluateArrayFrom(
   } else if (isMutableArray(xs)) {
     noteArrayRead(xs);
     cellType ??= xs.cellType.type;
-    // Run a pending fetch here, outside the `try` below, so that a
-    // `RangeError` of the fetch is not read as a refused allocation.
+    // Run a pending fetch here, so that the count below is that of the
+    // fetched cells. It runs again after the allocation function of the host.
     void xs.cells;
     source = { copy: xs };
   } else if (!xs.isCollection) {
@@ -1286,10 +1286,15 @@ function evaluateArrayFrom(
         : source.elements.length;
   if (!beforeArrayAllocation(ce, count, bytesPerCell(cellType)))
     return arrayAllocationRefused(ce, count);
-  // The allocation function of the host can change the count of a source
-  // array (a `Swap` with a longer one): the permission was for `count`.
-  if ('copy' in source && source.copy.count !== count)
-    return arrayAllocationRefused(ce, count);
+  if ('copy' in source) {
+    // The allocation function of the host can mark the source stale: run
+    // the fetch that this leaves pending here, outside the `try` below, so
+    // that a `RangeError` of the fetch is not read as a refused allocation.
+    void source.copy.cells;
+    // It can also change the count of the source (a `Swap` with a longer
+    // array): the permission was for `count`.
+    if (source.copy.count !== count) return arrayAllocationRefused(ce, count);
+  }
   let result: Expression;
   try {
     result = ce._array(cellType, source);
@@ -16742,9 +16747,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // Refuse the whole call with one typed error at the operand instead of
       // building a lazy view that manufactures an error per element. Sources
       // whose element type is unknown or merely wider than `number` are left
-      // alone — they may well hold numbers at run time.
+      // alone — they may well hold numbers at run time. An empty source, with
+      // elements of type `never`, has no element to refuse: `[]` gives `[]`.
       const elt = collectionElementType(collection.type.type);
-      if (elt !== undefined && engine.type(elt).isDisjointFrom('number'))
+      if (
+        elt !== undefined &&
+        elt !== 'never' &&
+        engine.type(elt).isDisjointFrom('number')
+      )
         return engine._fn('Differences', [
           engine.typeError(
             parseType('collection<number>'),
@@ -18250,12 +18260,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (resolved.operator !== 'MemberCall') return resolved.evaluate(options);
       const waiting = waitingMember(ce, ops);
       if (waiting === undefined) return resolved;
-      resolved = memberCallOfValue(
-        ce,
-        ops,
-        waiting,
-        ops[0].evaluate(options)
-      );
+      resolved = memberCallOfValue(ce, ops, waiting, ops[0].evaluate(options));
       if (resolved.operator === 'MemberCall') return resolved;
       return resolved.evaluate(options);
     },

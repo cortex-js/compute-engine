@@ -390,6 +390,8 @@ registerStepLabels({
   'integrate.partial-fractions':
     'Integrate using partial-fraction decomposition',
   'integrate.previous-result': 'Use the integral computed earlier',
+  'integrate.principal-powers':
+    'Write the power next to the gamma or hypergeometric function as its principal value: zˢ = e^(s·ln z)',
   'integrate.simplify': 'Simplify the result',
   // Definite integrals (Fundamental Theorem of Calculus)
   'integrate.antiderivative': 'Find the antiderivative of the integrand',

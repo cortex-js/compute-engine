@@ -167,6 +167,76 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
       warn.mockRestore();
     }
   });
+
+  test('an external definition with no flag maps at its `broadcastable<T>` parameters, and the type of the call is the type of the mapped value (CE-1966)', () => {
+    // The handler is called once per element of a list at a
+    // `broadcastable<T>` parameter, and receives the list at `L` whole.
+    const engine = new ComputeEngine();
+    engine.declare('k', {
+      signature: '(a: broadcastable<value>) -> value',
+      evaluate: (_, { engine }) => engine.number(2),
+    });
+    engine.declare('h', {
+      signature: '(a: broadcastable<number>, L: list<number>) -> number',
+      evaluate: ([a, L], { engine }) =>
+        engine.number(100 + (a.re ?? 0) + (L.count ?? 0)),
+    });
+    const k = engine.box(['k', ['List', 1, 2]]);
+    expect(k.type.toString()).toBe('list<value^2>');
+    expect(k.evaluate().json).toEqual(['List', 2, 2]);
+    const h = engine.box(['h', ['List', 1, 2], ['List', 1, 2, 3]]);
+    expect(h.type.toString()).toBe('vector<2>');
+    expect(h.evaluate().json).toEqual(['List', 104, 105]);
+    const hScalar = engine.box(['h', 1, ['List', 1, 2, 3]]);
+    expect(hScalar.type.toString()).toBe('number');
+    expect(hScalar.evaluate().json).toBe(104);
+    // The descriptor route: the call as an operand of another call.
+    const hPlus = engine.box([
+      'Add',
+      ['h', ['List', 1, 2], ['List', 1, 2, 3]],
+      1,
+    ]);
+    expect(hPlus.type.toString()).toBe('vector<2>');
+    expect(hPlus.evaluate().json).toEqual(['List', 105, 106]);
+    // A type variable binds an element of the list.
+    engine.declare('g', {
+      signature: '(a: broadcastable<T>) -> T where T',
+      evaluate: ([a]) => a,
+    });
+    const g = engine.box(['g', ['List', 1, 2]]);
+    expect(g.type.toString()).toBe('vector<integer^2>');
+    expect(g.evaluate().json).toEqual(['List', 1, 2]);
+    const gPlus = engine.box(['Add', ['g', ['List', 1, 2]], 1]);
+    expect(gPlus.type.toString()).toBe('vector<integer^2>');
+    expect(gPlus.evaluate().json).toEqual(['List', 2, 3]);
+    expect(engine.box(['g', 3]).type.toString()).toBe('integer');
+    // The descriptor route: the call in the body of a function literal. The
+    // parameter of the literal has no declared type and takes the list
+    // whole; the call of `g` in the body maps it.
+    const literal = engine.box(['Function', ['g', 'x'], 'x']);
+    expect(literal.type.toString()).toBe(
+      '(x: unknown) -> broadcastable<unknown>'
+    );
+    const applied = engine.box(['Apply', literal, ['List', 1, 2]]);
+    expect(applied.type.toString()).toBe('vector<integer^2>');
+    expect(applied.evaluate().json).toEqual(['List', 1, 2]);
+    const appliedK = engine.box([
+      'Apply',
+      ['Function', ['k', 'x'], 'x'],
+      ['List', 1, 2],
+    ]);
+    expect(appliedK.type.toString()).toBe('list<value^2>');
+    expect(appliedK.evaluate().json).toEqual(['List', 2, 2]);
+    // With the flag, the call maps and its type is lifted.
+    engine.declare('m', {
+      signature: '(a: broadcastable<number>) -> number',
+      broadcastable: true,
+      evaluate: ([a], { engine }) => engine.number((a.re ?? 0) * 2),
+    });
+    const m = engine.box(['m', ['List', 1, 2]]);
+    expect(m.type.toString()).toBe('vector<2>');
+    expect(m.evaluate().json).toEqual(['List', 2, 4]);
+  });
 });
 
 describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
@@ -567,11 +637,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
       engine.box(['g', ['Tuple', 1, 2], ['List', 3, 4]]),
     ]) {
       const value = expr.evaluate();
-      expect(value.json).toEqual([
-        'List',
-        ['Tuple', 4, 5],
-        ['Tuple', 5, 6],
-      ]);
+      expect(value.json).toEqual(['List', ['Tuple', 4, 5], ['Tuple', 5, 6]]);
       expect(expr.type.toString()).toBe('list<tuple<number, number>^2>');
       expect(value.type.matches(expr.type)).toBe(true);
     }
@@ -614,11 +680,7 @@ describe('STAGE A: a mixed built-in maps its broadcastable<T> position only', ()
     for (const name of ['u', 'u2']) {
       const expr = engine.box([name, ['Tuple', 1, 2], ['List', 3, 4]]);
       const value = expr.evaluate();
-      expect(value.json).toEqual([
-        'List',
-        ['Tuple', 4, 5],
-        ['Tuple', 5, 6],
-      ]);
+      expect(value.json).toEqual(['List', ['Tuple', 4, 5], ['Tuple', 5, 6]]);
       expect(expr.type.toString()).toBe('list<tuple<number, number>^2>');
       expect(value.type.matches(expr.type)).toBe(true);
     }

@@ -94,9 +94,9 @@ describe('a list at a declared scalar parameter of a literal', () => {
     expect((call.evaluate().json as unknown[])[0]).toBe('Function');
     // `k` binds whole, `x` maps when the last argument arrives.
     const want = ['List', ['List', 16, 17], ['List', 26, 27]];
-    expect(
-      ce.box(['Apply', call.json, 5] as never).evaluate().json
-    ).toEqual(want);
+    expect(ce.box(['Apply', call.json, 5] as never).evaluate().json).toEqual(
+      want
+    );
     expect(
       ce
         .box(['Apply', three, ['List', 1, 2], ['List', 10, 20], 5] as never)
@@ -142,9 +142,7 @@ describe('the Epsil static check of the same calls', () => {
     });
     expect(
       check('((k, x: broadcastable<real>) => k + x)(1, "a")').codes
-    ).toEqual([
-      'incompatible-type',
-    ]);
+    ).toEqual(['incompatible-type']);
   });
 
   test('a `let` that holds the literal gives no diagnostic', () => {
@@ -156,5 +154,26 @@ describe('the Epsil static check of the same calls', () => {
     expect(
       check('let kx = (k, x: broadcastable<real>) => k + x\nkx(1, [10, 20])')
     ).toEqual({ codes: [], value: '[11,21]' });
+  });
+
+  test('CE-1929: a `let` beside a parameter that binds whole maps the list only at `broadcastable<T>`', () => {
+    // `p` has no declared type and binds whole. `x` maps where it is
+    // declared `broadcastable<real>`, and refuses a list where it is
+    // declared `real`.
+    expect(
+      check(
+        'let f = (p, x: broadcastable<real>) => p[1] + x\nf([1, 2], [10, 20])'
+      )
+    ).toEqual({ codes: [], value: '[11,21]' });
+    expect(
+      check('let f = (p, x: real) => p[1] + x\nf([1, 2], [10, 20])').codes
+    ).toEqual(['incompatible-type']);
+    expect(
+      check('let f = (p, x: real) => p[1] + x\nf([1, 2], "a")').codes
+    ).toEqual(['incompatible-type']);
+    expect(
+      check('let f = (L: list<real>, x: real) => L[1] + x\nf([1, 2], [10, 20])')
+        .codes
+    ).toEqual(['incompatible-type']);
   });
 });

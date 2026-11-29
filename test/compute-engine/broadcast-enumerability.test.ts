@@ -62,8 +62,15 @@ describe('isEnumerableCollection answers for broadcasts (item-169 ruling)', () =
     ],
     [
       'mismatched participant lengths',
-      ['Add', ['List', 1, 2], ['List', 1, 2, 3]],
+      ['Add', ['Range', 1, 2], ['List', 1, 2, 3]],
       undefined,
+    ],
+    // Two list literals of different lengths are the canonical
+    // `incompatible-dimensions` error (CE-1915), not a broadcast.
+    [
+      'mismatched list literals',
+      ['Add', ['List', 1, 2], ['List', 1, 2, 3]],
+      false,
     ],
     [
       'an impure PARTICIPANT caps at undefined',

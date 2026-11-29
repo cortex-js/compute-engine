@@ -148,9 +148,14 @@ export function extractFiniteDomainWithReason(
       // EL-1: Special case for 2-element Lists with integer values
       // Treat [a, b] as Range(a, b) in Element context for Sum/Product
       // e.g., ["Element", "n", ["List", 1, 5]] iterates 1, 2, 3, 4, 5
+      // A bound that is not an integer literal is evaluated, as in the
+      // `Range` branch, so `[1, n]` with `n := 3` is the range 1..3, as
+      // `[1, 3]` is.
       if (domain.operator === 'List' && values.length === 2) {
-        const start = asSmallInteger(values[0]);
-        const end = asSmallInteger(values[1]);
+        const smallInteger = (x: Expression): number | null =>
+          asSmallInteger(x) ?? asSmallInteger(x.evaluate());
+        const start = smallInteger(values[0]);
+        const end = smallInteger(values[1]);
         if (start !== null && end !== null) {
           const count = end - start + 1;
           if (count > 0 && count <= 1000) {

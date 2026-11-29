@@ -452,7 +452,8 @@ export function compileWithIrProfileGlsl(
       ...(warnings.length === 0 ? {} : { warnings }),
       // The space of a colour result (`IRType.space`): the `vec4` holds its
       // three channels and its alpha in that space.
-      ...(entry.results[0]?.lane === 'color' && entry.results[0].space !== undefined
+      ...(entry.results[0]?.lane === 'color' &&
+      entry.results[0].space !== undefined
         ? { resultColorSpace: entry.results[0].space }
         : {}),
       freeSymbols: report.freeSymbols,

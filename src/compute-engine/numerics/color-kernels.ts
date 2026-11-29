@@ -111,12 +111,7 @@ function linearChannel<T, C>(m: Arithmetic<T, C>, c: T): T {
   return m.select(
     m.lessEqual(abs, k(0.04045)),
     () => m.div(c, k(12.92)),
-    () =>
-      withSignOf(
-        m,
-        c,
-        m.pow(m.div(m.add(abs, k(0.055)), k(1.055)), k(2.4))
-      )
+    () => withSignOf(m, c, m.pow(m.div(m.add(abs, k(0.055)), k(1.055)), k(2.4)))
   );
 }
 
@@ -128,11 +123,7 @@ function encodedChannel<T, C>(m: Arithmetic<T, C>, c: T): T {
     m.lessEqual(abs, k(0.0031308)),
     () => m.mul(k(12.92), c),
     () =>
-      withSignOf(
-        m,
-        c,
-        m.sub(m.mul(k(1.055), m.pow(abs, k(1 / 2.4))), k(0.055))
-      )
+      withSignOf(m, c, m.sub(m.mul(k(1.055), m.pow(abs, k(1 / 2.4))), k(0.055)))
   );
 }
 
@@ -266,10 +257,7 @@ export function oklabToSrgb<T, C>(
     m.mul(k(0.3413193963102197), s)
   );
   const bl = m.add(
-    m.sub(
-      m.mul(k(-0.004196086541837188), l),
-      m.mul(k(0.7034186144594493), mm)
-    ),
+    m.sub(m.mul(k(-0.004196086541837188), l), m.mul(k(0.7034186144594493), mm)),
     m.mul(k(1.7076147009309444), s)
   );
   return [
@@ -298,13 +286,23 @@ export function oklabToOklch<T, C>(
   const C = m.sqrt(m.add(m.mul(a, a), m.mul(b, b)));
   const H = m.select(
     m.lessEqual(m.abs(b), k(0)),
-    () => m.select(m.less(a, k(0)), () => k(180), () => k(0)),
+    () =>
+      m.select(
+        m.less(a, k(0)),
+        () => k(180),
+        () => k(0)
+      ),
     () => {
       const h = m.div(m.mul(m.atan2(b, a), k(180)), k(Math.PI));
       return m.select(
         m.less(h, k(0)),
         () => m.add(h, k(360)),
-        () => m.select(m.lessEqual(k(0), h), () => h, () => k(0))
+        () =>
+          m.select(
+            m.lessEqual(k(0), h),
+            () => h,
+            () => k(0)
+          )
       );
     }
   );
@@ -361,7 +359,11 @@ export function mixOklch<T, C>(
       () => d1
     );
     const h0 = m.add(aH, m.mul(d2, t));
-    const h1 = m.select(m.less(h0, k(0)), () => m.add(h0, k(360)), () => h0);
+    const h1 = m.select(
+      m.less(h0, k(0)),
+      () => m.add(h0, k(360)),
+      () => h0
+    );
     return m.select(
       m.lessEqual(k(360), h1),
       () => m.sub(h1, k(360)),
@@ -370,7 +372,12 @@ export function mixOklch<T, C>(
   };
   const H = m.select(
     aGray,
-    () => m.select(bGray, () => aH, () => bH),
+    () =>
+      m.select(
+        bGray,
+        () => aH,
+        () => bH
+      ),
     () => m.select(bGray, () => aH, hue)
   );
   return [L, C, H, lerp(aAlpha, bAlpha)];

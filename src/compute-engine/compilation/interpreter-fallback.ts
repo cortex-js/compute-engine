@@ -45,10 +45,7 @@ import {
   UNSETTLED_SHAPE_CODE,
   UNTYPED_INPUT_CODE,
 } from './diagnostics.js';
-import {
-  COLOR_SPACE_HEADS,
-  INTERPRETED_COLOR_SPACES,
-} from './compiler-tables.js';
+import { COLOR_SPACE_HEADS, interpretedColorValue } from './compiler-tables.js';
 import type {
   CompileDiagnostic,
   CompilationResult,
@@ -299,40 +296,6 @@ function interpreterRun(
   explicitInputs?: ReadonlyMap<string, Type | undefined>
 ): { calling: 'lambda' | 'expression'; run: CompiledRunner } {
   const ce = expr.engine;
-  // The color value of an evaluated color node, or `undefined` when `e` is
-  // not one. The interpreter spells a color as one of five typed heads
-  // (`library/colors.ts`), and the head names the space its three channels
-  // are in — the same five spaces a compiled color value carries.
-  //
-  // The alpha follows the compiled runtime's rule (`normalizeAlpha`): an
-  // absent, non-finite or effectively-1 alpha is `undefined`, so the two
-  // routes answer the same object for an opaque color.
-  const interpretedColorValue = (e: Expression): CompiledColor | undefined => {
-    if (!isFunction(e)) return undefined;
-    const space = INTERPRETED_COLOR_SPACES[e.operator];
-    if (space === undefined) return undefined;
-    const ops = e.ops;
-    if (ops.length < 3) return undefined;
-    // Each channel is numericized before it is read, for the reason
-    // `interpretedRunValue` numericizes a scalar leaf: `evaluate()` stays
-    // symbolic for an exact argument, and `.re` of a symbolic expression is
-    // `NaN`.
-    const channel = (i: number): number => ops[i].N().re;
-    let alpha = ops.length >= 4 ? channel(3) : undefined;
-    if (
-      alpha === undefined ||
-      !Number.isFinite(alpha) ||
-      Math.abs(alpha - 1) < 1e-9
-    )
-      alpha = undefined;
-    return {
-      space,
-      c0: channel(0),
-      c1: channel(1),
-      c2: channel(2),
-      alpha,
-    };
-  };
   // The value an ABSENT interpreter result (`Missing`) takes in
   // the compiled-runner value contract. Compiled code spells an absent value
   // by the kind of the position that holds it (`docs/ERROR-MODEL.md` §3): the
@@ -801,7 +764,8 @@ function interpreterRun(
     // A positional argument is boxed under its parameter's declared type
     // (`(p: tuple<number, number>) -> …` receives `[0, 0]` as a POINT), as
     // the vars-object convention below does through `declaredTypeOf`.
-    const paramTypes = functionLiteralParameters(expr).map((p) => p.type);
+    const params = functionLiteralParameters(expr);
+    const paramTypes = params.map((p) => p.type);
     // The absent result is spelled by the static type of the application,
     // which is the function's result type for these arguments.
     const apply = (f: Expression, args: unknown[]) => {
@@ -816,17 +780,20 @@ function interpreterRun(
     // With names of the options `inputs`, `symbolic` or `vars`, the
     // argument after those of the parameters is the inputs object, as for
     // the compiled code: `run(a, b, { k: 2 })`. A rest parameter takes any
-    // number of arguments: the inputs object is then the last argument,
-    // when it is an object that is not a value (a list, a complex number,
-    // a color).
+    // number of arguments, and a parameter with a default value can be left
+    // out: the inputs object is then the last argument after the required
+    // ones, when it is an object that is not a value (a list, a complex
+    // number, a color). `run(1, { k: 10 })` for `(x, y = 2) => x + y + k`
+    // gives `y` its default.
     const arity = paramTypes.length;
     const named = (explicitInputs?.size ?? 0) > 0;
     const rest = isFunction(expr.ops[expr.nops - 1], 'Spread');
+    const required = params.filter((p) => !p.optional).length - (rest ? 1 : 0);
     const inputsAt = (args: unknown[]): number => {
       if (!named) return -1;
-      if (!rest) return args.length > arity ? arity : -1;
+      if (!rest && required === arity) return args.length > arity ? arity : -1;
       const last = args[args.length - 1];
-      return args.length >= arity &&
+      return args.length > required &&
         typeof last === 'object' &&
         last !== null &&
         !Array.isArray(last) &&

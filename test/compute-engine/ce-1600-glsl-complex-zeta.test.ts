@@ -15,6 +15,14 @@
  * `LerchPhi` and `PolyLog` are within 3e-5 of the value, or NaN in the
  * regions that no method of theirs covers (the `nan` field of a case).
  * Without the browser the value tests are skipped.
+ *
+ * The standard run takes every 7th point of each grid of more than 100
+ * points, about 1,000 points in all; the nightly run (CE_NIGHTLY=1) takes
+ * every point, about 6,300. The points named one by one (next to a zero, a
+ * pole, a cut) are in both. The file took 160 to 200 s, and about 120 s with
+ * the sample (2026-11-29): 74 s of it are the two `PolyLog` cases of a
+ * complex order, whose reference values the interpreter computes at about
+ * 0.5 s each.
  */
 
 import { existsSync } from 'node:fs';
@@ -210,8 +218,15 @@ const steps = (from: number, to: number, step: number): number[] =>
     Number((from + k * step).toFixed(6))
   );
 
-const grid = (xs: number[], ys: number[]): number[][] =>
-  xs.flatMap((x) => ys.map((y) => [x, y]));
+const NIGHTLY = process.env.CE_NIGHTLY === '1';
+
+/** The points (x, y). Outside the nightly run, a grid of more than 100
+ *  points keeps every 7th: no row length of the grids below is a multiple
+ *  of 7, so the sample moves across the columns. */
+const grid = (xs: number[], ys: number[]): number[][] => {
+  const all = xs.flatMap((x) => ys.map((y) => [x, y]));
+  return NIGHTLY || all.length <= 100 ? all : all.filter((_, k) => k % 7 === 0);
+};
 
 /** The sum of the sizes of the Euler-Maclaurin terms of
  *  `_gpu_ir_churwitz_em` (its shift rule, in doubles): the float32 scale
@@ -417,7 +432,7 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
             failures.push(`${name}: ${got.re}, ${got.im} vs ${v.re}, ${v.im}`);
         });
         expect(failures).toEqual([]);
-        expect(points.length).toBeGreaterThan(30);
+        expect(points.length).toBeGreaterThan(NIGHTLY ? 30 : 20);
       },
       300_000
     );

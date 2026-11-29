@@ -24,10 +24,10 @@ import { complexDivide } from './numeric-complex.js';
  *  theirs. So a regular matrix as ill-conditioned as the Hilbert matrix of
  *  order 11 is singular here.
  *
- *  A residue keeps its value. `numberMatrixInverse()` sets it to 0, which
- *  changes the matrix when the entry is small and not a residue: for
- *  `d = 2⁻⁴⁴`, `[[1, 1, 0], [1, 1 + d, 1], [0, d, 2]]` is regular, and the
- *  0 in place of `d` gives the inverse of another matrix (CE-1825).
+ *  A residue keeps its value, as in `numberMatrixInverse()`: set to 0, a
+ *  small entry that is not a residue in its own row would change the
+ *  matrix (for `d = 2⁻⁴⁴`, `[[1, 1, 0], [1, 1 + d, 1], [0, d, 2]]` is
+ *  regular, and the 0 in place of `d` gives the inverse of another matrix).
  *
  *  The result is also `undefined` when an entry of `m` is infinite or NaN,
  *  or when an entry of the inverse is (an intermediate value was out of the
