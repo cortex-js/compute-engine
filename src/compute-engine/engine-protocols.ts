@@ -4863,7 +4863,7 @@ function recordedLibraryTwin(
  * removes the fallback rather than turning the call into an application of a
  * value.
  */
-function libraryTwinOf(
+export function libraryTwinOf(
   ce: Pick<PureEngineView, 'lookupDefinition'>,
   member: string
 ): string | undefined {

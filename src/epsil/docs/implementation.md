@@ -866,6 +866,29 @@ parameter 1 (`k`). A member that is not one function gives `null`, and so
 does a library function, which is not a member (`xs.take(` is the error
 `dot-call-not-a-protocol-function`).
 
+A call of a protocol function by its bare name (`scale(c, ▮`) has the
+signature of the member too, with `Self` read as the type of the first
+argument when it is known. When several protocols declare a function of
+that name, the type of the first argument chooses one, and the call has one
+signature per protocol when it does not. A member can have the name of a
+library function (`fill`, `map`). The program then calls the member for a
+first argument of a conforming type, and the library function otherwise,
+and signature help says the same. With a member
+`fill(self: Self, c: any) -> integer` of a protocol that `Grid` conforms to:
+
+| Source | Signatures |
+| :--- | :--- |
+| `fill(g, ▮`, with `g` a `Grid` | `fill(self: Grid, c: any) -> integer` |
+| `fill(7, ▮` | `fill(value: any, integer+) -> list` |
+| `fill(▮` | `fill(value: any, integer+) -> list`, then `fill(self: any, c: any) -> integer` |
+
+`epsilHover` gives one answer: the name is the member where it is called
+with a first argument whose type is known to conform, and the library
+function elsewhere, also where the type of the first argument is not known
+(a loop variable, a parameter with no type). `epsilCompletions` keeps the
+item of the library function for such a name, and lists the member after
+`.` on a conforming value.
+
 A signature has the first line of the description of the callee as its
 `documentation` and its paragraphs as its `description`: of a library
 function, or the `///` comment of a function of the source or of the engine,

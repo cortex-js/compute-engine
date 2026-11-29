@@ -287,13 +287,16 @@ describe('WHERE THE DOCUMENTATION OF A MEMBER DOES NOT APPLY', () => {
     expect(help?.signatures[0].label).not.toContain('k: integer');
   });
 
-  test('two protocols of the source that declare a member do not choose one', () => {
+  test('two protocols of the source that declare a member: one signature each', () => {
     const source = [
       'protocol A {\n  /// From A.\n  function size(self: Self) -> integer\n}',
       'protocol B {\n  /// From B.\n  function size(self: Self, k: real) -> real\n}',
       'size(',
     ].join('\n');
     const help = epsilSignatureHelp(new ComputeEngine(), source, source.length);
-    expect(help?.signatures[0]?.documentation).not.toBe('From A.');
+    expect(help?.signatures.map((s) => [s.label, s.documentation])).toEqual([
+      ['size(self: any) -> integer', 'From A.'],
+      ['size(self: any, k: real) -> real', 'From B.'],
+    ]);
   });
 });

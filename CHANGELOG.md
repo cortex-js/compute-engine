@@ -154,6 +154,7 @@
   negative degree of `HermiteH`.
 - **The Epsil editor functions describe a call of a library function as that
   function when a protocol has a member of the same name.** With a protocol
+  of an earlier program of the engine
   that declares `function fill(self: Self, c: any) -> integer` and a type
   `Grid` that conforms to it, a program calls the member for a first argument
   that is a `Grid` and the library function `fill` otherwise. The editor
@@ -163,8 +164,9 @@
   the signature of the member. `fill(7, ` now gives
   `fill(value: any, integer+) -> list`, `fill(g, ` with `g` a `Grid` gives
   `fill(self: Grid, c: any) -> integer`, and `fill(`, where no first argument
-  tells, gives the library signature followed by the member's. The hover
-  follows the same rule, and the completion list keeps the library function;
+  tells, gives the library signature followed by the member's. The hover is
+  the member where the first argument is known to conform and the library
+  function elsewhere, and the completion list keeps the library function;
   the member is listed after `g.`. When two protocols declare a function of
   one name, signature help gives the signature of the protocol of the first
   argument, or one signature per protocol (CE-1959).

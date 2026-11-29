@@ -2,9 +2,13 @@ import type { ComputeEngine } from '../compute-engine.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import { operand, operands, operator, symbol } from '../math-json/utils.js';
 
+import { libraryTwinOf } from '../compute-engine/engine-protocols.js';
+
 import {
+  bareMemberCall,
   collectDeclarations,
   collectSourceTypes,
+  contextAt,
   declarationDetail,
   declarationOf,
   protocolDocumentation,
@@ -126,6 +130,7 @@ type NameAt = {
   /** The name follows `std::`: it names the standard library, whatever the
    * source or the engine binds. */
   qualified: boolean;
+  source: string;
   ast: MathJsonExpression | null;
   /** The binding of the occurrence at the name, when the name is an
    * occurrence: a `free` group for a name that the source does not bind. A
@@ -153,8 +158,12 @@ type NameAt = {
  * of the engine under the written name (a name that an earlier program
  * declared), a function member of a `protocol` of the source, or the
  * standard-library name that the spelling stands for (`sin` for `Sin`), with
- * the entry that `epsil doc` prints. A variant of a sum type of the source is
- * a `function`.
+ * the entry that `epsil doc` prints. A function member of a protocol that is
+ * named as a library function (`fill`) is the member where it is called with
+ * a first argument whose type is known to conform (`fill(g, 1)`), and the
+ * library function elsewhere, also where the type of the first argument is
+ * not known and the program may call the member. A variant of a sum type of
+ * the source is a `function`.
  *
  * A reserved word, and `let`, `type` or `parallel` at the head of its
  * statement, is a `keyword`.
@@ -317,6 +326,7 @@ function nameAt(
       scope.text === '::' &&
       module?.type === 'SYMBOL' &&
       module.text === 'std',
+    source,
     ast,
     group,
     members,
@@ -430,6 +440,17 @@ function engineHover(
     return entry === undefined ? null : entryHover(at, entry, true);
   }
 
+  // The dispatcher of a member that has a library twin (a member `fill`)
+  // calls the member for a first argument of a conforming type, and the
+  // library function otherwise.
+  const reachesMember = (twin: string | undefined): boolean =>
+    twin === undefined ||
+    bareMemberCall(
+      contextAt(ce, at.ast, at.source, '', range[0], options),
+      name,
+      range[0]
+    ).receiver === 'conforms';
+
   // The name that the engine reads, by the rules of the library-name
   // resolution pass (`resolveLibraryNames()`): the engine's definition under
   // the written name, or else, unless the name is verbatim, the library name
@@ -437,10 +458,17 @@ function engineHover(
   let id: string | undefined;
   if (ce.lookupDefinition(name) !== undefined) id = name;
   else if (!at.verbatim) {
+    id = canonicalLibraryName(name);
     // A function member of a protocol declared above the name shadows the
     // spelling: the call reaches the dispatcher of the member.
     const member = at.members.get(name);
-    if (member !== undefined && range[0] >= member.from) {
+    if (
+      member !== undefined &&
+      range[0] >= member.from &&
+      reachesMember(
+        id !== undefined && ce.operatorInfo(id) !== undefined ? id : undefined
+      )
+    ) {
       const description = protocolMemberDeclaration(
         ce,
         at.ast,
@@ -455,14 +483,15 @@ function engineHover(
         ...docOf(description),
       };
     }
-    id = canonicalLibraryName(name);
   }
 
   // The dispatcher of a member of a protocol of the engine is described by
   // the member: its declared signature and its `///` comment.
   if (id === name && ce.lookupDefinition(name) !== undefined) {
+    const twin = libraryTwinOf(ce, name);
     const member = protocolMemberDeclaration(ce, null, name);
-    if (member !== undefined)
+    if (!reachesMember(twin)) id = twin;
+    else if (member !== undefined)
       return {
         range,
         name: written,
