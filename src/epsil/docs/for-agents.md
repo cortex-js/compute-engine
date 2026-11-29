@@ -168,11 +168,13 @@ functions, and a hand-written loop for one of them is longer and slower.
    broadcasts, evaluate it on a short list.
 3. **A pipeline**: `map(f, xs)` and `filter(xs, pred)` (note the argument
    order of each), `count`, `fold`, `reduce`, chained with `|>`. A pipe stage
-   that is a one-parameter lambda whose body uses its parameter as a number is
-   applied to each element of a list or a range, so it needs no `map`:
-   `xs |> x => x^2` and `xs |> _^2` are `xs^2`. In an operator-written stage
-   (`_^2`, `_ + 1`) `_` is the parameter of that lambda; in a call stage
-   (`take(_, 10)`, `length(_)`) `_` is the whole piped value.
+   that is a one-parameter lambda takes the whole list or range, and its body
+   maps where its operators broadcast, so it needs no `map`:
+   `xs |> x => x^2` and `xs |> _^2` are `xs^2`. A lambda whose parameter is
+   declared `broadcastable<number>` is applied to each element. In an
+   operator-written stage (`_^2`, `_ + 1`) `_` is the parameter of that
+   lambda; in a call stage (`take(_, 10)`, `length(_)`) `_` is the whole piped
+   value.
 4. **A loop**, for an effect (a `print`, a write to an array) or for a state
    whose next value depends on the previous one and whose number of turns is
    not known in advance.

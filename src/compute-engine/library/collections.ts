@@ -6059,7 +6059,7 @@ function userCallbackOverRowsTypeD(
   const signature = def?.operator?.signature.type ?? def?.value?.type?.type;
   // A variadic tail of a user function is a rest parameter: it collects its
   // arguments into one tuple, and the call does not map over a collection
-  // element there (`paramsAreScalar`, `boxed-expression/boxed-function.ts`).
+  // element there.
   if (
     typeof signature === 'object' &&
     signature.kind === 'signature' &&
@@ -9397,14 +9397,7 @@ function fieldBearingType(
     return t;
   if (t.kind === 'tuple')
     return t.elements.some((x) => x.name !== undefined) ? t : 'none';
-  // A `broadcastable<T>` type (a parameter declared so, read in the body of
-  // its function) may be a `T` that bears fields: the value decides.
-  if (
-    t.kind === 'union' ||
-    t.kind === 'intersection' ||
-    t.kind === 'negation' ||
-    t.kind === 'broadcastable'
-  )
+  if (t.kind === 'union' || t.kind === 'intersection' || t.kind === 'negation')
     return undefined;
   return 'none';
 }

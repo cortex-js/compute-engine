@@ -398,6 +398,7 @@ type OperandStructureMirror =
       local?: boolean;
       free?: true;
       captured?: true;
+      scalarBinder?: true;
     }
   | { kind: 'string'; text: string }
   | {

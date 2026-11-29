@@ -2073,8 +2073,10 @@ Not in this rule, for a declared parameter and for an annotated one:
 
 - An element of a declared `broadcastable<T>` map or of a point-list map: with
   `h` declared `(broadcastable<integer>) -> integer`, `h([m, 1])` applies the
-  body to `m`. An element of a list at a plain scalar parameter stays
-  (`[h(m), 2]`).
+  body to `m` (`[2m, 2]`). A list at a plain scalar parameter is not mapped:
+  the parameter is strict, and with `h` declared `(integer) -> integer`,
+  `h([m, 1])` is an `incompatible-type` error (P2 of
+  `docs/plans/2026-11-28-parameter-binding-model.md`).
 - A symbolic scalar beside a mapped argument of a declared `broadcastable<T>` or
   point-list map: with `h` declared `(integer, broadcastable<real>) -> real`,
   `h(m, [1, 2])` is the list `[m, 2m]`, and the map does not stay for `m`. A

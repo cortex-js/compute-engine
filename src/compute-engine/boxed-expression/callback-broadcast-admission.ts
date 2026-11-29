@@ -15,7 +15,7 @@
  *
  * The file is a leaf on purpose. `validate.ts` cannot import
  * `boxed-function.ts` — that module imports `validate.ts` — so the scalar
- * parameter test lives here and `paramsAreScalar` delegates to it.
+ * parameter test lives here.
  */
 
 import {
@@ -204,10 +204,7 @@ export function wrapBroadcastableParams(
  * Does every parameter of the signature `sigType` bind a SCALAR — so that an
  * application over a collection argument broadcasts element-wise instead of
  * binding the collection whole?
- *
- * This is the type-only core of `paramsAreScalar`
- * (`boxed-expression/boxed-function.ts`), which adds the reading of an
- * operator definition's signature and delegates here.
+
  */
 export function signatureParamsAreScalar(sigType: Type): boolean {
   if (typeof sigType === 'string') return true;

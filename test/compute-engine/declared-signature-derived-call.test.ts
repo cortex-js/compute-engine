@@ -215,27 +215,30 @@ describe('A PARTIAL APPLICATION WHOSE BODY IS AN ERROR IS A FUNCTION', () => {
   });
 
   test('a partial application that is a function keeps its type', () => {
+    // The remaining parameter `t` has no declared type, so a later argument
+    // binds whole (P1, 2026-11-28 binding model): `h((1, 2))([1, 2])` is
+    // `[4, 5]`, and the result is `any`.
     expect(ce.parse('h((1, 2))').type.toString()).toBe(
-      '(t: unknown) -> number'
+      '(t: unknown) -> any'
     );
     expect(ce.parse('h((1, 2))').evaluate().toString()).toBe(
       '(_) => Apply((a, t) => t + At(a, 1) + At(a, 2), (1, 2), _)'
     );
     expect(derived(ce, 'h', ['tuple<integer, integer>'])).toBe(
-      '(t: unknown) -> number'
+      '(t: unknown) -> any'
     );
   });
 
   test('a list of points is bound whole by the partial application', () => {
-    // The parameter `a` is read by index, so it takes the list whole (user
-    // decision 2026-11-14): one function of `t`.
+    // The parameter `a` has no declared type, so it takes the list whole
+    // (P1): one function of `t`.
     const call = ce.parse('h([(1, 2), (3, 4)])');
-    expect(call.type.toString()).toBe('(t: unknown) -> number');
+    expect(call.type.toString()).toBe('(t: unknown) -> any');
     expect(call.evaluate().toString()).toBe(
       '(_) => Apply((a, t) => t + At(a, 1) + At(a, 2), [(1, 2),(3, 4)], _)'
     );
     expect(derived(ce, 'h', ['list<tuple<integer, integer>>'])).toBe(
-      '(t: unknown) -> number'
+      '(t: unknown) -> any'
     );
   });
 

@@ -19,7 +19,6 @@ import {
   threadableGate,
   validatedLiteralApplicationOperands,
 } from '../compute-engine/boxed-expression/box.js';
-import { paramsAreScalar } from '../compute-engine/boxed-expression/boxed-function.js';
 import { overloadArms } from '../compute-engine/boxed-expression/overload.js';
 import { validateArguments } from '../compute-engine/boxed-expression/validate.js';
 import {
@@ -196,7 +195,7 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
           args,
           signature,
           undefined,
-          threadableGate(signature, paramsAreScalar(signature), true),
+          threadableGate(signature, false, true),
           undefined,
           {
             noInference: true,

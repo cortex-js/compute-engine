@@ -391,9 +391,6 @@ import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js'
 import {
   annotateBroadcastErrors,
   operatorWholeCall,
-  declaredScalarParams,
-  declaredScalarTupleCells,
-  declaredScalarTupleType,
   isDeclaredScalarType,
   isUnresolvedMappableOperand,
   refusedLiteralArgumentError,
@@ -1348,8 +1345,7 @@ export function literalParamsMap(_sig: Type): boolean {
  * Does `Apply(fn, …args)` map element by element over its collection
  * arguments, as a call of a named user function with the same body does?
  * True when `fn` is a function literal whose parameters are all scalar by
- * its signature (`signatureParamsAreScalar`, the rule the named route uses
- * through `paramsAreScalar`) and at least one argument is an indexed
+ * its signature (`signatureParamsAreScalar`) and at least one argument is an indexed
  * collection that is not a tuple (a point stays atomic) nor a string. A
  * known-infinite source (`Range(1, +∞)`, `Cycle`), a large one, or one of
  * unknown length maps lazily (`applyLiteralMapped`), as on the named route:
@@ -1782,9 +1778,8 @@ function applyLiteralMapType(
     );
   }
   if (st?.kind !== 'function-literal') {
-    // A type-only signature can map a scalar tuple position even when a
-    // different parameter consumes a list whole. Operator symbols keep their
-    // own policy; the all-scalar list-broadcast gate runs after the tuple rule.
+    // Operator symbols keep their own policy; a type-only signature goes on
+    // to the all-scalar list-broadcast gate below.
     if (
       st !== undefined ||
       typeof signature !== 'object' ||
@@ -1792,26 +1787,6 @@ function applyLiteralMapType(
     )
       return undefined;
   }
-  const annotatedParameter = (i: number): Type | undefined => {
-    if (st?.kind === 'function-literal') return st.parameters[i]?.annotated;
-    if (typeof signature !== 'object' || signature.kind !== 'signature')
-      return undefined;
-    return (
-      [...(signature.args ?? []), ...(signature.optArgs ?? [])][i]?.type ??
-      signature.variadicArg?.type
-    );
-  };
-  // A tuple argument at a parameter declared as a scalar maps over its
-  // components, as at evaluation (`declaredScalarTupleCells`), whatever the
-  // other parameters are: the call is typed as the tuple of the results
-  // (`declaredScalarTupleType`).
-  const tupleMapped = declaredScalarTupleType(
-    (i) => isDeclaredScalarType(annotatedParameter(i)),
-    args.map((a) => a.type),
-    functionResult(fn.type) ?? 'unknown',
-    literalParamsMap(fn.type)
-  );
-  if (tupleMapped !== undefined) return tupleMapped;
   if (
     st?.kind !== 'function-literal' &&
     typeof signature === 'object' &&
@@ -2029,12 +2004,10 @@ function applyLiteralMapped(
  * evaluated: each call of `nextCall` reads the next row and gives its
  * `Apply`, and `undefined` after the last row. A handler evaluates each
  * `Apply` before it asks for the next one. `collection` is the head of the
- * value, `List` for a map over collections (`applyLiteralMapped`) and
- * `Tuple` for a map over the components of a tuple
- * (`applyLiteralOverTuples`).
+ * value, `List` for a map over collections (`applyLiteralMapped`).
  */
 type ApplyCells = {
-  collection: 'List' | 'Tuple';
+  collection: 'List';
   nextCall: () => Expression | undefined;
 };
 
@@ -2061,37 +2034,6 @@ function applyCellsValue(
       listedBroadcastCells(ce, results, numericApproximation)
     )
   );
-}
-
-/**
- * The value of `Apply(fn, …args)` when `fn` is a function literal with a
- * parameter declared as a scalar and the argument there is a TUPLE: the
- * tuple of the values of `Apply(fn, …)` at each component
- * (`declaredScalarTupleCells`). A symbol with no value and a tuple type at
- * such a parameter holds the application. `undefined` when the
- * application does not map over a tuple. As for `applyLiteralMapped`, the
- * cells are returned unevaluated (`ApplyCells`).
- */
-function applyLiteralOverTuples(
-  ce: ComputeEngine,
-  fn: Expression,
-  args: ReadonlyArray<Expression>
-): Expression | ApplyCells | undefined {
-  if (!isFunction(fn, 'Function')) return undefined;
-  const isScalarParam = declaredScalarParams(fn);
-  if (isScalarParam === undefined) return undefined;
-  const cells = declaredScalarTupleCells(ce, isScalarParam, args);
-  if (cells === undefined) return undefined;
-  if (cells === 'hold') return ce._fn('Apply', [fn, ...args]);
-  if (!Array.isArray(cells)) return cells;
-  let k = 0;
-  return {
-    collection: 'Tuple',
-    nextCall: () => {
-      const cell = cells[k++];
-      return cell === undefined ? undefined : ce._fn('Apply', [fn, ...cell]);
-    },
-  };
 }
 
 /**
@@ -2188,10 +2130,7 @@ function applyBeforeApplication(
       if (err !== undefined) return err;
     }
   }
-  // A function literal maps over a TUPLE argument at a parameter declared as
-  // a scalar, as the named routes do (`declaredScalarTupleCells`, user
-  // decision 2026-10-03): `Apply((u: real) ↦ 2u, (a, b))` is `(2a, 2b)`.
-  return applyLiteralOverTuples(engine, ops[0], ops.slice(1));
+  return undefined;
 }
 
 /**
@@ -7676,10 +7615,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const results: Expression[] = [];
           const evaluateCell = (call: Expression) =>
             call.evaluate({ numericApproximation });
-          const run =
-            before.collection === 'List' && !numericApproximation
-              ? walkInvariantApplicable(ops[0], evaluateCell)
-              : evaluateCell;
+          const run = !numericApproximation
+            ? walkInvariantApplicable(ops[0], evaluateCell)
+            : evaluateCell;
           for (
             let call = before.nextCall();
             call !== undefined;

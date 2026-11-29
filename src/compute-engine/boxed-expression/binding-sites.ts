@@ -86,6 +86,60 @@ export function siteVisibleFrom(site: BindingSite): number {
 }
 
 /**
+ * The binders whose variable takes one scalar value at a time: the variable
+ * of a `D`, an `Integrate`, a `Limit` and a `Series`, and the index of a
+ * `Sum` or a `Product` over a range. The iterator of an `Element(x, L)`
+ * clause is not one: `x` takes the elements of `L`, which can be lists.
+ */
+const SCALAR_BINDERS: ReadonlySet<string> = new Set([
+  'D',
+  'Integrate',
+  'Limit',
+  'Series',
+  'Sum',
+  'Product',
+]);
+
+/** The value definitions that a scalar binder (`SCALAR_BINDERS`) binds,
+ * recorded by {@link recordScalarBinderNames}. A definition is recorded, not
+ * a name in a scope, so that a type computed after the canonicalization, in
+ * another context, still finds it. */
+const scalarBinderDefinitions = new WeakSet<object>();
+
+/**
+ * Record the value definitions that the scope `scope` of the binder
+ * `operator(…ops)` holds for the binding sites `sites` that take one scalar
+ * value at a time: every site of a scalar binder (`SCALAR_BINDERS`) that is
+ * not inside an `Element` clause. {@link isScalarBinderDefinition} reads
+ * them. A site whose symbol the scope does not bind yet is skipped.
+ */
+export function recordScalarBinderNames(
+  scope: Scope,
+  operator: string,
+  ops: ReadonlyArray<Expression>,
+  sites: readonly BindingSite[]
+): void {
+  if (!SCALAR_BINDERS.has(operator)) return;
+  for (const site of sites) {
+    let inElement = false;
+    for (let i = 1; i < site.path.length && !inElement; i++)
+      inElement = isFunction(nodeAtPath(ops, site.path.slice(0, i)), 'Element');
+    if (inElement) continue;
+    const sym = symbolAtSite(ops, site.path);
+    if (sym === undefined) continue;
+    const binding = scope.bindings.get(sym.symbol);
+    if (isValueDef(binding)) scalarBinderDefinitions.add(binding.value);
+  }
+}
+
+/** True when `def` is the value definition of a variable that a scalar
+ * binder binds (`recordScalarBinderNames`): it takes one scalar value at a
+ * time. */
+export function isScalarBinderDefinition(def: object | undefined): boolean {
+  return def !== undefined && scalarBinderDefinitions.has(def);
+}
+
+/**
  * The binding sites of a binder among its operands `ops`. The boxed operator
  * definition of a binder holds one, `bindingSites`, which applies
  * {@link operandRoleSites} to the roles that its `operands` handler gives

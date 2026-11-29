@@ -203,7 +203,6 @@ import {
   isTextAtom,
   loneUnionBroadcastResultType,
   scalarOrListUnionCellType,
-  isNumericTuple,
   couldBeUnkeyedCollectionOperand,
   isPossiblyCollectionTyped,
   isTuple,
@@ -547,7 +546,6 @@ import {
   freeNamesForSubs,
   heldBlockUndecidedLocals,
   isApplicableDef,
-  isUndecidedLiteralApplication,
   lookupApplicable,
   renameCapturingBinder,
   withCallerCapturedCheck,
@@ -7654,10 +7652,10 @@ export class BoxedFunction
     // Nor does a bound head that does not LIFT: agreement is the length rule
     // for a broadcasting operator only. Every other collection-typed operator
     // decides its own length — and answers it with `elementCount` when it
-    // can. One more shape is read here: a user function literal applied to a
-    // collection argument (`_lambdaBroadcastCount`).
-    if (this.operatorDefinition?.broadcastable !== true)
-      return this._lambdaBroadcastCount();
+    // can. A call of a user function binds a collection argument whole, so
+    // it has no count here: a call that maps over a `broadcastable<T>`
+    // parameter is counted by its evaluation.
+    if (this.operatorDefinition?.broadcastable !== true) return undefined;
     const ops = this.ops;
     if (ops === undefined) return undefined;
     // A tensor product has a length that the operand counts do not give
@@ -7677,101 +7675,6 @@ export class BoxedFunction
         if (isLiftablePoint(op)) continue;
         return undefined;
       }
-      const c = op.count;
-      if (c === undefined) return undefined;
-      if (count === undefined) count = c;
-      else if (count !== c) return undefined;
-    }
-    return count;
-  }
-
-  /**
-   * The element count of an un-evaluated broadcast CALL of a user function
-   * literal — `S(L)` with `S := x ↦ (x, x²)` and `L` a counted list — read
-   * from the mapped argument, as `_broadcastCount` reads the participants of
-   * a lifted arithmetic operator (Tycho item 326, 2026-09-28: `S(L)` and
-   * `d·S(L)` typed `list<tuple<…>>` yet answered `undefined`, while `d·L`
-   * answered the length).
-   *
-   * The count never outruns the walk: `each()` evaluates the call, which
-   * yields a lazy view over the mapped argument (the first element of a call
-   * over two million elements arrives in milliseconds), so the elements
-   * delivered are exactly the argument's.
-   *
-   * Answered for the PLAIN shape only, where the application's collection
-   * type can come from nothing but the lambda broadcast: a function literal
-   * (assigned bare, or declared then assigned) whose parameters are all
-   * scalar, whose signature is neither polymorphic nor declares a
-   * `broadcastable<T>` or point-typed slot (each of those maps by its own
-   * plan), called with no numeric tuple (a tuple binds whole and the
-   * application types `any`). The participants are the operands
-   * `lambdaBroadcastType` maps, read through the shared
-   * `isLambdaBroadcastParticipant`, so type and count cannot disagree on who
-   * participates; the result's own shape does not matter, since a
-   * collection-valued per-element result nests INSIDE the mapped length
-   * (`f := x ↦ [x, -x]` over `[1, 2]` is `list<vector<2>>` with two
-   * elements). The agreement rule is the lifted operator's: a disagreement
-   * or an unknown participant length answers `undefined`, and so does a
-   * participant that is a lone scalar-or-collection union, whose own count
-   * is unknown.
-   *
-   * Two more shapes are left unanswered on purpose. A call whose argument
-   * count the signature does not admit (`g(L, L)` for `g := x ↦ 2x`) is an
-   * error at evaluation, so it has no elements to count. A lambda operator
-   * definition with no signature at all is treated as scalar by the type
-   * derivation (`paramsAreScalar` answers `true` for it) but answers
-   * `undefined` here; that can only withhold a count, never overstate one.
-   * An overload set is read through the arm the call resolves to
-   * (`resolvedArm`), as the type derivation reads it. A multi-clause
-   * definition never reaches this arm: it derives `broadcastable`, so the
-   * lifted-operator rule above answers for it.
-   */
-  private _lambdaBroadcastCount(): number | bigint | undefined {
-    const ops = this.ops;
-    if (ops === undefined) return undefined;
-    let source: Type | undefined;
-    const def = this.operatorDefinition;
-    if (def !== undefined) {
-      if (!isLambdaDef(def)) return undefined;
-      source = def.signature?.type;
-    } else {
-      const valueDef = this.valueDefinition;
-      if (valueDef === undefined) return undefined;
-      if (!isFunction(valueDef.value, 'Function')) return undefined;
-      // A bare `function` wildcard declaration carries no signature of its
-      // own: the assigned literal's type is the only one there is, as the
-      // type derivation reads it. A transparent alias of a signature is
-      // unfolded, as the type derivation unfolds it.
-      const declared = resolveTypeAlias(valueDef.type.type);
-      source = isWildcardFunctionType(declared)
-        ? (valueDef.value.type.type ?? declared)
-        : declared;
-    }
-    if (source === undefined) return undefined;
-    const sig = resolvedArm(this, source) ?? source;
-    if (isPolymorphicType(sig)) return undefined;
-    if (typeof sig === 'string' || sig.kind !== 'signature') return undefined;
-    if (!paramsAreScalar(sig)) return undefined;
-    if (
-      broadcastableParamSlots(sig) !== undefined ||
-      pointListParamSlots(sig) !== undefined
-    )
-      return undefined;
-    const required = sig.args?.length ?? 0;
-    const optional = sig.optArgs?.length ?? 0;
-    if (ops.length < required) return undefined;
-    if (sig.variadicArg === undefined && ops.length > required + optional)
-      return undefined;
-    if (ops.some((x) => isNumericTuple(x))) return undefined;
-    let count: number | bigint | undefined;
-    for (const op of ops) {
-      if (!isLambdaBroadcastParticipant(op)) continue;
-      // A symbol typed `string | list<number>` (or `tuple<…> | list<…>`)
-      // participates by its type, but when it holds a string or a tuple,
-      // the call binds that value whole: it supplies no cells, and its
-      // `count` (the number of characters, or of components) is not the
-      // length of the result.
-      if (isTextAtom(op) || isTuple(op)) continue;
       const c = op.count;
       if (c === undefined) return undefined;
       if (count === undefined) count = c;
@@ -7882,9 +7785,8 @@ export class BoxedFunction
    * declared only as a bare `function`). A transparent type alias of the
    * signature is unfolded first (`resolveTypeAlias()`), as
    * `_headHasSignature()` does. An overload set is read through the
-   * arm that the call resolves to (`resolvedArm`), as
-   * `_lambdaBroadcastCount()` reads it. `undefined` when the head has no
-   * signature.
+   * arm that the call resolves to (`resolvedArm`). `undefined` when the
+   * head has no signature.
    */
   private _headResultType(): Type | undefined {
     let source: Type | undefined;
@@ -9303,28 +9205,6 @@ export class BoxedFunction
     return { operator: this._operator, index: 1 };
   }
 
-  /**
-   * The component-wise map over TUPLE arguments of a user function whose
-   * parameters are declared as scalars (`declaredScalarTupleCells`), for
-   * the evaluated arguments `tail` of this application. The declared types
-   * are the annotations of the function literal and, when the signature of
-   * the definition was declared and not inferred, that signature.
-   * `undefined` for an operator that is not a function literal.
-   */
-  private _declaredScalarTupleCells(
-    def: BoxedOperatorDefinition | undefined,
-    tail: ReadonlyArray<Expression>
-  ): ReturnType<typeof declaredScalarTupleCells> {
-    const literal = lambdaLiteralOf(def);
-    if (def === undefined || literal === undefined) return undefined;
-    const isScalarParam = declaredScalarParams(
-      literal,
-      def.inferredSignature ? undefined : def.signature?.type
-    );
-    if (isScalarParam === undefined) return undefined;
-    return declaredScalarTupleCells(this.engine, isScalarParam, tail);
-  }
-
   _computeValue(options?: Partial<EvaluateOptions>): () => Expression {
     const compute = this._computeValueUnabsorbed(options);
     if (this.isValid) {
@@ -9519,14 +9399,9 @@ export class BoxedFunction
       const operatorBroadcast =
         def.broadcastable &&
         // A user function — a function literal, or a multi-clause definition
-        // — has its OWN broadcast arm (step 2b) and takes it even when the
-        // definition is `broadcastable`: an annotated literal assigned bare
-        // derives that flag from `paramsAreScalar` (`engine-declarations.ts`),
-        // and a clause set derives it the same way (`multi-clause.ts`). The
-        // two arms now agree on the empty source as well — both answer the
-        // empty list, which is also what the declare-then-assign VALUE route
-        // answers — but a user function still belongs to step 2b, which binds
-        // the literal's own parameters.
+        // — binds its arguments by its own rules (a `broadcastable<T>`
+        // parameter maps by its plan, step 2c), not by this operator
+        // broadcast.
         !isUserFunctionDef(def) &&
         !hasRawOperand &&
         // A call with an operand past the declared arity is refused whole
@@ -9696,46 +9571,15 @@ export class BoxedFunction
       }
 
       //
-      // 2b/ Broadcast user-defined function literals over indexed collections
-      // When a function defined via `ce.assign('f', x \mapsto ...)` is applied
-      // to a list (or other finite indexed collection) and the function's
-      // parameters are scalar, map the function over the collection.
-      // Note: tuples are excluded (`!isTuple`) — a `Tuple` is an atomic value
-      // (a point/vector), bound whole to the parameter, never mapped over.
+      // 2b/ Hold a call of a user function that has, at a parameter declared
+      // `broadcastable<T>`, a symbol with no value whose type is a collection
+      // (`valuelessAtMappedSlot`): the argument maps element-wise as soon as
+      // it has a value. With `h(n: broadcastable<integer>) = n + 1` and a
+      // valueless `xs: list<integer>`, `h(xs)` stays `h(xs)`, which a later
+      // evaluation maps once `xs` is assigned. Applied now, the literal would
+      // inline its body with the symbol in place.
       //
-      const scalarUserFunction = isUserFunctionDef(def) && paramsAreScalar(def);
-      const lambdaElementwise =
-        scalarUserFunction &&
-        this.ops!.some((x) => isFiniteBroadcastParticipant(x));
-      // Same veto as step 2, for the lambda arm: a collection-TYPED operand
-      // with no value yet must not be bound as a per-element scalar. Unlike
-      // step 2 this arm HOLDS rather than falling through, because falling
-      // through applies the lambda to the whole operands and inlines its body —
-      // the same capture, one rank up. With `g(a, b) = (a, b)` and a valueless
-      // `s: list<number>`, `g([1, 2], s)` was inlined as `([1, 2], s)`, which
-      // re-evaluates to the tuple of lists `([1,2], [10,20])` once
-      // `s := [10, 20]`, where a fresh call zips to the point list
-      // `[(1, 10), (2, 20)]`.
-      // The hold does not need a sibling that already HAS a collection value:
-      // with `h(n: integer) = n + 1` and a valueless `xs: list<integer>`,
-      // `h(xs)` alone was applied to the symbol and refused by argument
-      // validation as `incompatible-type` (or by clause dispatch as
-      // `no-matching-clause`), where the argument maps element-wise as soon
-      // as it has a value. The honest answer is the held application, which
-      // a later evaluation broadcasts once `xs` is assigned.
-      // Only a SYMBOL with no value is held on that ground
-      // (`isValuelessCollectionSymbol`): an operand that merely becomes a
-      // collection when evaluated (`k(lst(3))`) is left to the
-      // post-evaluation broadcast (step 4b), and a symbol that holds a
-      // scalar under a `number | list<number>` declaration applies at once.
-      if (
-        (lambdaElementwise &&
-          hasUnresolvedCollectionOperand(
-            this.ops!,
-            isBroadcastableCollection
-          )) ||
-        valuelessAtMappedSlot(def, this.ops!)
-      ) {
+      if (valuelessAtMappedSlot(def, this.ops!)) {
         // A length disagreement among the operands that DO have values is
         // DEFINITE — no assignment to the unresolved one can reconcile 2
         // elements against 3 — so it is reported instead of held.
@@ -9752,73 +9596,11 @@ export class BoxedFunction
           )
         );
       }
-      if (lambdaElementwise) {
-        // Hybrid laziness: past the eager threshold — or for a provably-finite
-        // collection of unknown size (`Filter`) — map the lambda lazily.
-        // Symbolic-length/infinite sources are deferred to the post-evaluation
-        // broadcast (step 4b/3b) once their count resolves.
-        // Broadcast rulings (2026-07-24) — see step 2 above (both run before
-        // the lazy form, so size does not decide the semantics).
-        const bops = evaluateBroadcastLiftsOnce(
-          this._ops!,
-          options,
-          this.operator,
-          def.operandRoles(this._ops!)
-        );
-        const liftError = this._liftedOperandError(bops);
-        if (liftError !== undefined) return liftError;
-        const mismatch = broadcastLengthMismatch(this.engine, bops);
-        if (mismatch) return mismatch;
-
-        const lazy = withCallableBinding(this, () =>
-          lazyBroadcastMapIfNeeded(
-            this.engine,
-            this.operator,
-            bops,
-            isBroadcastableCollection,
-            numericApproximation
-          )
-        );
-        if (lazy) return lazy;
-
-        const items = zipBroadcast(bops, isBroadcastableCollection);
-        if (items) {
-          const results: Expression[] = [];
-          // A THROWN element failure aborts the whole broadcast, so it cannot
-          // carry a breadcrumb — its message is enriched instead. One `try`
-          // around the loop, so a successful broadcast pays nothing.
-          try {
-            while (true) {
-              const { done, value } = items.next();
-              if (done) break;
-              results.push(this._withSameBinding(value).evaluate(options));
-            }
-          } catch (e) {
-            throw withBroadcastThrowContext(
-              e,
-              this.operator,
-              bops,
-              results.length + 1
-            );
-          }
-          return this.engine._fn(
-            'List',
-            annotateBroadcastErrors(
-              this.operator,
-              listedBroadcastCells(this.engine, results, numericApproximation)
-            )
-          );
-        }
-      }
-
       //
       // 2c/ Broadcast over the slots a DECLARED `broadcastable<T>` signature
       // marks elementwise (Option A, ratified 2026-08-08 —
-      // docs/plans/2026-08-08-broadcastable-param-semantics.md). Step 2b above
-      // never reaches these: `paramsAreScalar` is false for such a signature
-      // (a `broadcastable<T>` is not a scalar type), by design — the gate here
-      // is the DECLARATION, per slot, not the absence of evidence. Rule 1
-      // (broadcast-wins): a collection argument maps even when `T` would admit
+      // docs/plans/2026-08-08-broadcastable-param-semantics.md). The gate is
+      // the DECLARATION, per slot. Rule 1 (broadcast-wins): a collection argument maps even when `T` would admit
       // it whole. Rule 2 (one rank down) lives in `declaredBroadcastElement`.
       //
       const { plan: declaredPlan, literal: declaredLiteral } = declaredMapOf(
@@ -10325,18 +10107,6 @@ export class BoxedFunction
       // the already-evaluated `tail`, so scalar calls (`Sin(x)`) pay only a
       // cheap collection test.
       //
-      // The same post-evaluation lift also fires for a user function literal
-      // with scalar parameters (`ce.assign('k', x ↦ …)`) whose argument only
-      // EVALUATES to a finite indexed collection (e.g. `k(lst(3))`, where
-      // `lst(3)` reduces to `[3, -3]`). The pre-evaluation lambda broadcast
-      // (step 2b) misses these because the raw operand is not yet a collection;
-      // this maps ANY lambda body element-wise (not only arithmetic bodies that
-      // broadcast internally), returning a `List` — matching the
-      // `broadcastable<E>` application typing. Tuples stay atomic (`!isTuple`);
-      // a collection-typed parameter makes `paramsAreScalar` false so the
-      // argument binds whole.
-      //
-      const lambdaBroadcast = isUserFunctionDef(def) && paramsAreScalar(def);
       // For a LAZY operator the `tail` may still hold RAW operands whose
       // finiteness is unresolved (`Equal(Characters(s), Reverse(Characters(s)))`):
       // those must fold whole-collection, so the gate stays on the strict
@@ -10349,23 +10119,20 @@ export class BoxedFunction
         isKnownFinitenessBroadcast(x) ||
         (def.lazy !== true && isUnknownLengthBroadcast(x));
       const postEvalBroadcast =
-        (lambdaBroadcast ||
-          // An `'evaluated-operands'` exemption means the operator's own
-          // evaluate handler maps operands that only became collections at
-          // evaluation; this generic post-evaluation arm must not re-map them.
-          (def.broadcastable &&
-            !def.broadcastExemptions.includes('evaluated-operands') &&
-            // A call with an operand past the declared arity is refused
-            // whole by its handler, never fanned over a surplus collection
-            // operand (`hasSurplusOperands`, as in step 2).
-            !hasSurplusOperands(def, tail) &&
-            // A set has no positions, so it cannot supply cells. At a number
-            // parameter the operator is not broadcast, and the handler gets
-            // the whole set. At another parameter the set is used whole in
-            // every cell (`unindexedOperandBroadcast`). A user function
-            // (`lambdaBroadcast`) lifts a set whole into every cell, so it
-            // is not affected.
-            unindexedOperandBroadcast(def, tail) !== 'veto')) &&
+        // An `'evaluated-operands'` exemption means the operator's own
+        // evaluate handler maps operands that only became collections at
+        // evaluation; this generic post-evaluation arm must not re-map them.
+        def.broadcastable &&
+        !def.broadcastExemptions.includes('evaluated-operands') &&
+        // A call with an operand past the declared arity is refused whole by
+        // its handler, never fanned over a surplus collection operand
+        // (`hasSurplusOperands`, as in step 2).
+        !hasSurplusOperands(def, tail) &&
+        // A set has no positions, so it cannot supply cells. At a number
+        // parameter the operator is not broadcast, and the handler gets the
+        // whole set. At another parameter the set is used whole in every cell
+        // (`unindexedOperandBroadcast`).
+        unindexedOperandBroadcast(def, tail) !== 'veto' &&
         // A necessary condition of `isPostEvalBroadcastOperand`, tested
         // before `skipBroadcastForVectorOps`: an operand that is not an
         // indexed collection answers it without its type, and
@@ -10418,9 +10185,7 @@ export class BoxedFunction
         // purity half (evaluate lifted operands once) does not apply here.
         const mismatch =
           broadcastLengthMismatch(this.engine, tail) ??
-          (lambdaBroadcast
-            ? undefined
-            : tupleLiftMismatch(this.operator, def, tail));
+          tupleLiftMismatch(this.operator, def, tail);
         if (mismatch) return mismatch;
 
         // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -10437,40 +10202,24 @@ export class BoxedFunction
         );
         if (lazy) return lazy;
 
-        // A tuple (a point) is repeated whole in every cell, by
-        // `zipBroadcast` for a user function and by `zip` for a built-in
-        // operator (`liftsTuples`).
+        // A tuple (a point) is repeated whole in every cell by `zip`
+        // (`liftsTuples`).
         // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) builds its
         // cells from the exact elements when a float is near a jump
         // (`exactJumpBroadcastOperands()`).
-        const items = lambdaBroadcast
-          ? zipBroadcast(tail, isBroadcastableCollection)
-          : // A set at a parameter that is not a number type is used whole in
-            // every cell (`unindexedOperandBroadcast`).
-            (unindexedOperandBroadcast(def, tail) === 'lift'
-              ? zipLiftingUnindexed
-              : zip)(
-              exactJumpBroadcastOperands(this, tail, numericApproximation) ??
-                tail
-            );
+        // A set at a parameter that is not a number type is used whole in
+        // every cell (`unindexedOperandBroadcast`).
+        const items = (
+          unindexedOperandBroadcast(def, tail) === 'lift'
+            ? zipLiftingUnindexed
+            : zip
+        )(exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail);
         if (items) {
           const results: Expression[] = [];
-          // Element-wise context, for the LAMBDA broadcast only (see step 2b):
-          // a builtin `broadcastable` operator keeps its historical errors.
-          try {
-            while (true) {
-              const { done, value } = items.next();
-              if (done) break;
-              results.push(this._withSameBinding(value).evaluate(options));
-            }
-          } catch (e) {
-            if (!lambdaBroadcast) throw e;
-            throw withBroadcastThrowContext(
-              e,
-              this.operator,
-              tail,
-              results.length + 1
-            );
+          while (true) {
+            const { done, value } = items.next();
+            if (done) break;
+            results.push(this._withSameBinding(value).evaluate(options));
           }
           // A broadcast always yields a `List`, even for a single-element
           // collection, so the value matches the `list<E>` broadcast type.
@@ -10479,14 +10228,6 @@ export class BoxedFunction
           // same answer a literal `[]` gets in step 2 (rule of 2026-09-21,
           // `docs/BROADCAST-MODEL.md`). A computed empty source and a literal
           // one must not answer differently.
-          if (lambdaBroadcast)
-            return this.engine._fn(
-              'List',
-              annotateBroadcastErrors(
-                this.operator,
-                listedBroadcastCells(this.engine, results, numericApproximation)
-              )
-            );
           // An absent point cell answers `Missing`, not `NaN` (see step 2).
           return markAbsentPointCells(
             this.engine,
@@ -10523,37 +10264,6 @@ export class BoxedFunction
             this._withSameBinding(cell).evaluate(options)
           )
         );
-      }
-
-      //
-      // 4t-user/ A user function maps over a TUPLE argument at a parameter
-      // declared as a scalar, as `Sin` does in step 4t
-      // (`declaredScalarTupleCells`, user decision 2026-10-03): with
-      // `h := (u: real) ↦ 2u`, `h((a, b))` is `(2a, 2b)`. A parameter with
-      // no declared type binds the tuple whole.
-      //
-      {
-        const userCells = this._declaredScalarTupleCells(def, tail);
-        if (userCells === 'hold')
-          return this._withParseScope(() =>
-            this.engine.function(this.operator, tail)
-          );
-        if (userCells !== undefined) {
-          if (!Array.isArray(userCells)) return userCells;
-          return this.engine._fn(
-            'Tuple',
-            annotateBroadcastErrors(
-              this.operator,
-              listedBroadcastCells(
-                this.engine,
-                userCells.map((cell) =>
-                  this._withSameBinding(cell).evaluate(options)
-                ),
-                numericApproximation
-              )
-            )
-          );
-        }
       }
 
       //
@@ -11282,38 +10992,9 @@ export class BoxedFunction
       }
 
       //
-      // 2b/ Broadcast user-defined function literals over indexed collections.
-      // Mirrors the sync path in `_computeValue`.
+      // 2b/ The hold of the sync step 2b (`valuelessAtMappedSlot`).
       //
-      const scalarUserFunction = isUserFunctionDef(def) && paramsAreScalar(def);
-      const lambdaElementwise =
-        scalarUserFunction &&
-        this.ops!.some((x) => isFiniteBroadcastParticipant(x));
-      // The veto and the hold of the sync step 2b, unchanged — a collection-
-      // TYPED operand with no value yet must not be bound as a per-element
-      // scalar, and declining alone would let the lambda be applied to the
-      // whole operands and its body inlined, which is the same capture one rank
-      // up.
-      // The hold does not need a sibling that already HAS a collection value:
-      // with `h(n: integer) = n + 1` and a valueless `xs: list<integer>`,
-      // `h(xs)` alone was applied to the symbol and refused by argument
-      // validation as `incompatible-type` (or by clause dispatch as
-      // `no-matching-clause`), where the argument maps element-wise as soon
-      // as it has a value. The honest answer is the held application, which
-      // a later evaluation broadcasts once `xs` is assigned.
-      // Only a SYMBOL with no value is held on that ground
-      // (`isValuelessCollectionSymbol`): an operand that merely becomes a
-      // collection when evaluated (`k(lst(3))`) is left to the
-      // post-evaluation broadcast (step 4b), and a symbol that holds a
-      // scalar under a `number | list<number>` declaration applies at once.
-      if (
-        (lambdaElementwise &&
-          hasUnresolvedCollectionOperand(
-            this.ops!,
-            isBroadcastableCollection
-          )) ||
-        valuelessAtMappedSlot(def, this.ops!)
-      ) {
+      if (valuelessAtMappedSlot(def, this.ops!)) {
         const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
         if (mismatch) return mismatch;
         // An operand that is not a `value` is held as it is, as on the sync
@@ -11337,104 +11018,6 @@ export class BoxedFunction
           options?._precisionWindow
         );
       }
-      if (lambdaElementwise) {
-        // Hybrid laziness: past the eager threshold — or for a provably-finite
-        // collection of unknown size (`Filter`) — map the lambda lazily.
-        // Symbolic-length/infinite sources are deferred to the post-evaluation
-        // broadcast (step 4b/3b) once their count resolves.
-        // Broadcast rulings (2026-07-24) — mirrors the sync path in step 2b,
-        // including running before the lazy form.
-        const bops = await evaluateBroadcastLiftsOnceAsync(
-          this._ops!,
-          options,
-          this.operator,
-          def.operandRoles(this._ops!)
-        );
-        // The steps below run synchronously after the `await` above, when the
-        // engine no longer has the context stack of this evaluation
-        // installed, and they read the operands in that stack: a lazy
-        // operand such as `Map(f, xs)` in the body of a function literal
-        // reads the parameter `xs` from the frame of the call. Outside that
-        // stack, `xs` had no value, and `g(Map(f, xs))` gave `[]`. Put the
-        // registry and the context stack in place again for them. The result
-        // is the answer of the step, the promises of its cells, or
-        // `undefined` when there is nothing to zip.
-        const cells = this.engine.withEvaluationContext(
-          options,
-          (): Expression | Promise<Expression>[] | undefined => {
-            const liftError = this._liftedOperandError(bops);
-            if (liftError !== undefined) return liftError;
-            const mismatch = broadcastLengthMismatch(this.engine, bops);
-            if (mismatch) return mismatch;
-
-            const lazy = withCallableBinding(this, () =>
-              lazyBroadcastMapIfNeeded(
-                this.engine,
-                this.operator,
-                bops,
-                isBroadcastableCollection,
-                numericApproximation
-              )
-            );
-            if (lazy) return lazy;
-
-            const items = zipBroadcast(bops, isBroadcastableCollection);
-            if (!items) return undefined;
-            const results: Promise<Expression>[] = [];
-            while (true) {
-              const { done, value } = items.next();
-              if (done) break;
-              // `Promise.all` cannot attribute a rejection to a slot, but
-              // each promise is created in a KNOWN one: enrich per element,
-              // where the index is still in hand. The outer handler below
-              // stays as a backstop and does not double-annotate (the
-              // enrichment is idempotent).
-              const index = results.length + 1;
-              results.push(
-                this.engine
-                  ._fn(this.operator, value)
-                  .evaluateAsync(options)
-                  .catch((e) => {
-                    throw withBroadcastThrowContext(
-                      e,
-                      this.operator,
-                      bops,
-                      index
-                    );
-                  })
-              );
-            }
-            return results;
-          }
-        );
-        if (cells !== undefined && !Array.isArray(cells)) return cells;
-        if (cells !== undefined) {
-          // Element-wise context — mirrors the sync step 2b.
-          // The listing of the cells evaluates synchronously after the
-          // `await`, so it runs with the capability registry and the context
-          // stack of this evaluation put in place again.
-          return Promise.all(cells).then(
-            (resolved) =>
-              this.engine.withEvaluationContext(options, () =>
-                this.engine._fn(
-                  'List',
-                  annotateBroadcastErrors(
-                    this.operator,
-                    listedBroadcastCells(
-                      this.engine,
-                      resolved,
-                      numericApproximation
-                    )
-                  )
-                )
-              ),
-            (e) => {
-              throw withBroadcastThrowContext(e, this.operator, bops);
-            }
-          );
-        }
-      }
-
       //
       // 2b-decl/ Broadcast over the slots a DECLARED `broadcastable<T>`
       // signature marks elementwise — mirrors the sync step 2c.
@@ -11883,11 +11466,8 @@ export class BoxedFunction
 
       //
       // 3b/ Broadcast over operands that only became collections after
-      // evaluation (mirrors `_computeValue` step 4b, including the
-      // post-evaluation lambda broadcast for scalar-parameter function
-      // literals whose argument only becomes a collection after evaluation).
+      // evaluation (mirrors `_computeValue` step 4b).
       //
-      const lambdaBroadcast = isUserFunctionDef(def) && paramsAreScalar(def);
       // Same post-eval finiteness refinement as the sync path (finding 3):
       // a lazy operator keeps the strict gate; a non-lazy one also admits an
       // unresolved-finiteness source (symbolic-length `Range`).
@@ -11917,15 +11497,14 @@ export class BoxedFunction
         // synchronously on `at`, and `materialization` evaluates each element
         // with `evaluateAsync()` (`materializeAsync()`).
         const postEvalBroadcast =
-          (lambdaBroadcast ||
-            // As on the sync path: an `'evaluated-operands'` exemption means
-            // the operator's own evaluate handler owns this case.
-            (def.broadcastable &&
-              !def.broadcastExemptions.includes('evaluated-operands') &&
-              // A surplus operand keeps the call whole (mirrors the sync path).
-              !hasSurplusOperands(def, tail) &&
-              // A set has no positions (mirrors the sync path).
-              unindexedOperandBroadcast(def, tail) !== 'veto')) &&
+          // As on the sync path: an `'evaluated-operands'` exemption means
+          // the operator's own evaluate handler owns this case.
+          def.broadcastable &&
+          !def.broadcastExemptions.includes('evaluated-operands') &&
+          // A surplus operand keeps the call whole (mirrors the sync path).
+          !hasSurplusOperands(def, tail) &&
+          // A set has no positions (mirrors the sync path).
+          unindexedOperandBroadcast(def, tail) !== 'veto' &&
           // A necessary condition, tested first (as on the sync path).
           tail.some(isBroadcastableCollection) &&
           !skipBroadcastForVectorOps(def, false, tail) &&
@@ -11963,9 +11542,7 @@ export class BoxedFunction
           // half does not apply.
           const mismatch =
             broadcastLengthMismatch(this.engine, tail) ??
-            (lambdaBroadcast
-              ? undefined
-              : tupleLiftMismatch(this.operator, def, tail));
+            tupleLiftMismatch(this.operator, def, tail);
           if (mismatch) return mismatch;
 
           // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
@@ -11989,68 +11566,24 @@ export class BoxedFunction
           // sync step 4b).
           // The async twin of the exact cells of a jump operator in the sync
           // step 4b (`exactJumpBroadcastOperands()`).
-          const items = lambdaBroadcast
-            ? zipBroadcast(tail, isBroadcastableCollection)
-            : // A set at a parameter that is not a number type is used whole in
-              // every cell (`unindexedOperandBroadcast`).
-              (unindexedOperandBroadcast(def, tail) === 'lift'
-                ? zipLiftingUnindexed
-                : zip)(
-                exactJumpBroadcastOperands(this, tail, numericApproximation) ??
-                  tail
-              );
+          // A set at a parameter that is not a number type is used whole in
+          // every cell (`unindexedOperandBroadcast`).
+          const items = (
+            unindexedOperandBroadcast(def, tail) === 'lift'
+              ? zipLiftingUnindexed
+              : zip
+          )(
+            exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail
+          );
           if (items) {
             const results: Promise<Expression>[] = [];
             while (true) {
               const { done, value } = items.next();
               if (done) break;
-              const p = this.engine
-                ._fn(this.operator, value)
-                .evaluateAsync(options);
-              // Per-element rejection context, for the LAMBDA broadcast only
-              // (a builtin `broadcastable` operator keeps its historical
-              // errors): `Promise.all` cannot attribute a rejection to a slot,
-              // but each promise is created in a KNOWN one. The outer handler
-              // below stays as a backstop and does not double-annotate.
-              const index = results.length + 1;
               results.push(
-                lambdaBroadcast
-                  ? p.catch((e) => {
-                      throw withBroadcastThrowContext(
-                        e,
-                        this.operator,
-                        tail,
-                        index
-                      );
-                    })
-                  : p
+                this.engine._fn(this.operator, value).evaluateAsync(options)
               );
             }
-            // A lambda broadcast always yields a `List` (mirroring step 2b),
-            // and carries the element-wise context on its failures. The listing
-            // of the cells evaluates synchronously after the `await`, so it
-            // runs with the capability registry and the context stack of this
-            // evaluation put in place again.
-            if (lambdaBroadcast)
-              return Promise.all(results).then(
-                (resolved) =>
-                  this.engine.withEvaluationContext(options, () =>
-                    this.engine._fn(
-                      'List',
-                      annotateBroadcastErrors(
-                        this.operator,
-                        listedBroadcastCells(
-                          this.engine,
-                          resolved,
-                          numericApproximation
-                        )
-                      )
-                    )
-                  ),
-                (e) => {
-                  throw withBroadcastThrowContext(e, this.operator, tail);
-                }
-              );
             // An operand that became the EMPTY collection only at evaluation
             // yields the empty list, the same answer a literal `[]` gets
             // (rule of 2026-09-21, `docs/BROADCAST-MODEL.md`; mirrors the sync
@@ -12088,41 +11621,6 @@ export class BoxedFunction
             )
           );
           return this.engine._fn('Tuple', resolved);
-        }
-      }
-
-      //
-      // 3t-user/ The async twin of the sync step 4t-user.
-      //
-      {
-        const userCells = this._declaredScalarTupleCells(def, tail);
-        if (userCells === 'hold')
-          return this._withParseScope(() =>
-            this.engine.function(this.operator, tail)
-          );
-        if (userCells !== undefined) {
-          if (!Array.isArray(userCells)) return userCells;
-          const resolved = await Promise.all(
-            userCells.map((cell) =>
-              this._withSameBinding(cell).evaluateAsync(options)
-            )
-          );
-          // The listing of the cells evaluates synchronously after the
-          // `await`: put the capability registry and the context stack of
-          // this evaluation in place again.
-          return this.engine.withEvaluationContext(options, () =>
-            this.engine._fn(
-              'Tuple',
-              annotateBroadcastErrors(
-                this.operator,
-                listedBroadcastCells(
-                  this.engine,
-                  resolved,
-                  numericApproximation
-                )
-              )
-            )
-          );
         }
       }
 
@@ -12923,11 +12421,9 @@ function pointIsOneLegOf(
  *   inert rather than fanning out to a pair of booleans. The compiled kernels
  *   refuse a tuple operand on those heads for the same reason instead of
  *   looking inside its array representation;
- * - a USER FUNCTION binds a tuple argument WHOLE to a scalar parameter, so
- *   `f((1, 2))` passes the point to `f`. That arm is the lambda broadcast
- *   (step 2b/4b), which excludes tuples deliberately; a lambda reaches this
- *   predicate at all only because `broadcastable` is derived from
- *   `paramsAreScalar` for an annotated literal assigned bare.
+ * - a USER FUNCTION binds a tuple argument WHOLE, so `f((1, 2))` passes the
+ *   point to `f`; a tuple maps only at a `broadcastable<T>` parameter whose
+ *   `T` cannot hold one (`slotMapsTuples`).
  */
 /**
  * The `incompatible-dimensions` error of a broadcast of `operator` over
@@ -13341,9 +12837,8 @@ function exactJumpLazyBroadcastOperands(
  * the enclosing `_fn('List', …)` computes for each element anyway (it is
  * memoized on the node), so a successful broadcast pays nothing extra.
  *
- * The map over the components of a tuple (`declaredScalarTupleCells`) and
- * the map of `Apply` over a list (`applyLiteralMapped`, `library/core.ts`)
- * record it too.
+ * The map of `Apply` over a list (`applyLiteralMapped`, `library/core.ts`)
+ * records it too.
  */
 export function annotateBroadcastErrors(
   operator: string,
@@ -15026,10 +14521,8 @@ function* threadConditional(
  * lambda-broadcast arm maps it element-wise), so the static type must be
  * the lifted list as well, exactly as at the generic wrapper's arm 1.
  *
- * ONE predicate for the two readers that must agree: the application's
- * type (`lambdaBroadcastType`) and its element count
- * (`BoxedFunction._lambdaBroadcastCount`). A scalar operand is a lift and
- * never participates.
+ * The application's type (`lambdaBroadcastType`) reads it. A scalar operand
+ * is a lift and never participates.
  *
  * The tests of the type come first. The test of a finite collection can
  * evaluate the source of a lazy view (the count of `Range(1, Length(P))`
@@ -16564,25 +16057,19 @@ function lambdaCallTypeOverDescriptors(
       );
     // A tuple at a `broadcastable<T>` slot that maps tuples maps over its
     // components, as on the expression route (`tupleMappingParams`).
-    const isScalarParam = tupleMappingParams(
-      declaredScalarParams(
-        lambdaLiteralOf(def),
-        def.inferredSignature ? undefined : sig
-      ),
-      broadcastableParamSlots(def)
-    );
+    const declaredSlots = broadcastableParamSlots(def);
+    const isScalarParam = tupleMappingParams(declaredSlots);
     const tupleType =
       isScalarParam &&
       declaredScalarTupleType(
         isScalarParam,
         operands.map((d) => d.type),
         instantiated ?? sigResult,
-        paramsAreScalar(def)
+        false
       );
     if (tupleType) return tupleType;
     if (hasNumericTupleOperand) return undefined;
-    const declaredSlots = broadcastableParamSlots(def);
-    if (!(paramsAreScalar(def) || declaredSlots)) return undefined;
+    if (!declaredSlots) return undefined;
     const lambdaResult =
       instantiated === undefined
         ? sigResult
@@ -16634,11 +16121,11 @@ function lambdaCallTypeOverDescriptors(
   )
     return undefined;
   const valueSlots = broadcastableParamSlots(sig);
-  const threadable = paramsAreScalar(sig) || valueSlots !== undefined;
+  const threadable = valueSlots !== undefined;
   const solveContext: ArmInferenceContext = {
     threadable:
-      valueSlots === undefined || paramsAreScalar(sig)
-        ? threadable
+      valueSlots === undefined
+        ? false
         : (i: number) => valueSlots.at(i).mappable,
     resolver,
   };
@@ -16662,13 +16149,7 @@ function lambdaCallTypeOverDescriptors(
     );
   const inferredResult =
     binding.value.inferredType || isWildcardFunctionType(declaredType);
-  const isScalarParam = tupleMappingParams(
-    declaredScalarParams(
-      heldValue ?? undefined,
-      inferredResult ? undefined : declaredType
-    ),
-    valueSlots
-  );
+  const isScalarParam = tupleMappingParams(valueSlots);
   const tupleType =
     isScalarParam &&
     declaredScalarTupleType(
@@ -17775,11 +17256,9 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // Numeric tuples/points and tensor Add/Multiply (dedicated component-wise
     // typing) stay untouched via `skipBroadcastForVectorOps`.
     // The TYPING twin of the two evaluation guards (steps 2/4): a user function
-    // literal has its OWN broadcast arm below, and an annotated literal
-    // assigned bare now derives `broadcastable` from `paramsAreScalar`
-    // (`engine-declarations.ts`), so it would otherwise be captured HERE. The
-    // lambda arm types the result from the body of the literal, and keeps a
-    // collection-valued result as the result for one element:
+    // literal has its OWN broadcast arm below. The lambda arm types the result
+    // from the body of the literal, and keeps a collection-valued result as
+    // the result for one element:
     // `f := (x: number) -> list<number>` applied to `[1,2]` evaluates to
     // `[[1,1],[2,2]]` and must type `list<list<number>>`, not `vector<2>`.
     // This arm keeps such a result only when it is shown to be the result
@@ -17787,10 +17266,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // A DECLARED `broadcastable<T>` parameter is an elementwise contract too
     // (Option A, ratified 2026-08-08 — Tycho defect 157(1)), so its application
     // must type exactly like the inferred path: definite collection → `list<R>`
-    // (arm 1), possibly-collection → `broadcastable<R>` (arm 2). `broadcastable`
-    // is DERIVED from `paramsAreScalar`, which answers false for such a
-    // signature, so without this gate the DECLARED spelling typed strictly
-    // WEAKER (bare `unknown`) than the `(number)` one it is meant to refine.
+    // (arm 1), possibly-collection → `broadcastable<R>` (arm 2).
     // (`declaredSlots` is computed above, next to the arm resolution.)
     // A call with a surplus operand evaluates to one error, so its value is
     // not a collection: it keeps the handler's type (`hasSurplusOperands`).
@@ -17849,7 +17325,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       // the tuple of the per-component results.
       const handlerTupleSlots =
         declaredSlots !== undefined && handlerBroadcastPlan(def) !== undefined
-          ? tupleMappingParams(undefined, declaredSlots)
+          ? tupleMappingParams(declaredSlots)
           : undefined;
       const handlerTuple =
         handlerTupleSlots &&
@@ -18023,27 +17499,20 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           );
       }
       if (pointType !== undefined) return applyContractB(pointType);
-      // A tuple at a parameter declared as a scalar: the application maps
-      // over the components (`declaredScalarTupleCells`) and answers the
-      // tuple of the results (`declaredScalarTupleType`).
+      // A tuple at a `broadcastable<T>` parameter that maps tuples: the
+      // application maps over the components (`declaredMapHead`)
+      // and answers the tuple of the results (`declaredScalarTupleType`).
       const lambdaSlots = broadcastableParamSlots(def);
-      const isScalarParam = tupleMappingParams(
-        declaredScalarParams(
-          lambdaLiteralOf(def),
-          def.inferredSignature ? undefined : def.signature?.type
-        ),
-        lambdaSlots
-      );
+      const isScalarParam = tupleMappingParams(lambdaSlots);
       // A declared plan says which positions map a list beside a tuple.
       const tupleType =
         isScalarParam &&
+        lambdaSlots !== undefined &&
         declaredScalarTupleType(
           isScalarParam,
           expr.ops.map((x) => x.type.type),
           broadcastResultCell(sigResult),
-          lambdaSlots === undefined
-            ? paramsAreScalar(def)
-            : (i) => lambdaSlots.at(i).mappable === true
+          (i) => lambdaSlots.at(i).mappable === true
         );
       if (tupleType) return applyContractB(tupleType);
     }
@@ -18051,20 +17520,17 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     if (
       def instanceof _BoxedOperatorDefinition &&
       def._isLambda &&
-      (paramsAreScalar(def) || declaredSlots)
+      declaredSlots
     ) {
       // The TWIN of the value-definition route below (generic-function-literals
       // design §2.5); the shared broadcast typing lives in
       // `lambdaBroadcastType`. A lambda operator definition can carry a
       // DECLARED POLYTYPE (a generic function literal), so the arm is
-      // instantiated at the LAMBDA's own `threadable` reading.
-      // `def.broadcastable` is DERIVED from `paramsAreScalar` for a
-      // bare-assigned lambda (and stays false on other lambda routes), but
-      // this arm is only reached under the `paramsAreScalar(def)` guard above
-      // — which is precisely the statement that the runtime broadcasts here —
-      // so the D10 lift is admitted unconditionally, exactly as
-      // `paramsAreScalar(sig)` does on the value route. A ground signature
-      // yields `undefined` and keeps `sigResult` untouched.
+      // instantiated at the LAMBDA's own `threadable` reading. This arm is
+      // only reached for a signature with a `broadcastable<T>` parameter,
+      // which is the statement that the runtime maps here, so the D10 lift
+      // is admitted unconditionally. A ground signature yields `undefined`
+      // and keeps `sigResult` untouched.
       const instantiated = instantiatedResultType(resolvedOf(), expr.ops, {
         threadable: true,
       });
@@ -18128,7 +17594,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     if (
       def instanceof _BoxedOperatorDefinition &&
       def._isLambda &&
-      (paramsAreScalar(def) || declaredSlots)
+      declaredSlots
     ) {
       const whole = wholeAbsentTupleArgumentType(
         expr.ops,
@@ -18150,8 +17616,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // matching lambda) resolves here rather than through an operator
     // definition. Mirror the same application-site broadcast typing as the
     // operator-def lambda path above, keeping the DECLARED signature
-    // authoritative: a collection-typed parameter binds its argument whole, so
-    // `paramsAreScalar` is false and the scalar result is preserved.
+    // authoritative: a parameter binds its argument whole unless it is
+    // declared `broadcastable<T>`, and the scalar result is then preserved.
     // As at the operator-def site above: an overload set resolves to its
     // most-specific viable arm for the RESULT type (§6 of the overload design).
     // A bare `function` WILDCARD declaration carries no signature of its own —
@@ -18165,19 +17631,12 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // a type handler), so a declare-then-assign function agrees with a
     // library operator on an empty-typed argument.
     if (expr.ops.some((x) => x.type.type === 'never')) return 'never';
-    // The assigned literal is read under the name it is held by, as in
-    // `applyFunctionLiteral` (`namedLiteralSignatureType`). A signature
-    // INFERRED from the literal is read the same way.
     // A recursive literal under a bare `function` declaration is read with
     // the signature the binding derives for it, which checks the recursion
     // (`wildcardRecursiveSignature`). That signature then stands for the
     // declaration in the whole branch, as a declared `(unknown) -> unknown`
     // does: a reading of the literal's body would see the recursive call as
-    // typed before the literal was assigned. The self-call evidence
-    // (`namedLiteralSignatureType`) is not applied to it: with
-    // `m(n, s) = If(n = 0, s, m(n − 1, [1, 2]))`, the evidence types `s` as
-    // a list, and `m(2, 3)` was then typed `integer`, the type of the base
-    // case alone, although its value is `[1, 2]`.
+    // typed before the literal was assigned.
     // A declared type that is a transparent alias of a signature
     // (`ce.declareType('Fn', '(integer) -> list<real>', { alias: true })`,
     // then `ce.declare('g', 'Fn')`) is unfolded, so that the call is typed
@@ -18198,9 +17657,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // is applied, so the same rule applies to it:
     // `Apply(h ↦ h([[0, 0], 5]), t ↦ Count(t))` is typed `unknown`, not
     // `list<list<unknown^2> | unknown>`, and its value is `2`.
-    // A free name that is not declared is not a local or a parameter, and
-    // keeps the broadcast type: with `L = [1, 3, 5]`, `foo(L)` is typed
-    // `list<unknown^3>` (`docs/BROADCAST-MODEL.md`).
+    // A free name that is not declared is not a local or a parameter, and is
+    // typed by `freeHeadCallType`.
     if (
       heldValue === undefined &&
       (expr.valueDefinition._blockLocal ||
@@ -18242,18 +17700,16 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // solve sees the SAME `threadable` gate this route hands
     // `validateArguments` (`box.ts`), so validation and result typing solve one
     // constraint problem (§4.5).
-    // A DECLARED `broadcastable<T>` slot is threadable BY DECLARATION (Option
-    // A): `paramsAreScalar` answers false for it — that is the inference gate —
-    // so without this the declare-then-assign spelling typed strictly weaker
-    // than the plain-scalar one it refines, while the value path now maps.
+    // Only a DECLARED `broadcastable<T>` slot is threadable (Option A): the
+    // value path maps there.
     const valueSlots = broadcastableParamSlots(sig);
-    const threadable = paramsAreScalar(sig) || valueSlots !== undefined;
+    const threadable = valueSlots !== undefined;
     const solveContext: ArmInferenceContext = {
       // Per position when the signature declares `broadcastable<T>` slots —
       // the same gate `box.ts` hands `validateArguments` (§4.5).
       threadable:
-        valueSlots === undefined || paramsAreScalar(sig)
-          ? threadable
+        valueSlots === undefined
+          ? false
           : (i: number) => valueSlots.at(i).mappable,
     };
     const sigResult =
@@ -18291,27 +17747,17 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         );
     }
     if (pointType !== undefined) return pointType;
-    // A tuple at a parameter declared as a scalar, as on the
+    // A tuple at a `broadcastable<T>` parameter that maps tuples, as on the
     // operator-definition route above.
-    const isScalarParam = tupleMappingParams(
-      declaredScalarParams(
-        expr.valueDefinition.value ?? undefined,
-        expr.valueDefinition.inferredType ||
-          isWildcardFunctionType(declaredType)
-          ? undefined
-          : declaredType
-      ),
-      valueSlots
-    );
+    const isScalarParam = tupleMappingParams(valueSlots);
     const tupleType =
       isScalarParam &&
+      valueSlots !== undefined &&
       declaredScalarTupleType(
         isScalarParam,
         expr.ops.map((x) => x.type.type),
         broadcastResultCell(sigResult),
-        valueSlots === undefined
-          ? threadable
-          : (i) => valueSlots.at(i).mappable === true
+        (i) => valueSlots.at(i).mappable === true
       );
     if (tupleType) return tupleType;
     if (threadable) {
@@ -18401,33 +17847,19 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
  * its unit (rule 2 of `docs/plans/2026-11-09-binding-units-slice-1-spec.md`):
  * a function with no signature and no value. The call is typed as the
  * value-definition route of `boundCallType()` types a call of a name with
- * the inferred type `function` and no value: the result is
- * `unknown`, lifted over a collection operand (`lambdaBroadcastType()`), so
- * with `L = [1, 3, 5]`, `foo(L)` is typed `list<unknown^3>`
- * (`docs/BROADCAST-MODEL.md`). With no function literal, no rule of that
- * route that reads the literal or a signature applies.
+ * the inferred type `function` and no value: the result of the signature,
+ * `unknown`. A parameter with no declared type binds its argument whole, so
+ * a collection operand is not mapped: with `L = [1, 3, 5]`, `foo(L)` is
+ * typed `unknown`. With no function literal, no rule of that route that
+ * reads the literal or a signature applies.
  */
 function freeHeadCallType(expr: BoxedFunction): Type {
   if (expr.ops.some((x) => x.type.type === 'never')) return 'never';
   const sig: Type = 'function';
-  const threadable = paramsAreScalar(sig);
-  const sigResult =
-    instantiatedResultType(sig, expr.ops, { threadable }) ??
-    functionResult(sig) ??
-    'unknown';
-  if (threadable) {
-    const lifted = lambdaBroadcastType(
-      expr.ops.map((x) => new LambdaCallOperandOfExpression(x)),
-      sigResult,
-      undefined,
-      true
-    );
-    if (lifted !== undefined) return lifted;
-  }
   return (
-    (threadable
-      ? wholeAbsentTupleArgumentType(expr.ops, sigResult, true, undefined, sig)
-      : undefined) ?? sigResult
+    instantiatedResultType(sig, expr.ops, { threadable: false }) ??
+    functionResult(sig) ??
+    'unknown'
   );
 }
 
@@ -19196,20 +18628,12 @@ function applyFunctionLiteralWith(
   // call's head, whose first argument is its first operand.
   const arityFrame = { operator: expr.operator, firstArgumentIndex: 1 };
 
-  // Broadcast if any operand is a finite indexed collection and the
-  // function's parameter types are scalar. Zip operands and apply
-  // pointwise, returning a List of results. Tuples are excluded
-  // (`!isTuple`): a `Tuple` is an atomic value, bound whole, never mapped.
-  // The DECLARED signature is authoritative for the broadcast decision when
-  // present (a `:=` registration preserves it on the value definition — see
-  // the declared-signature reconciliation): a collection-typed parameter
-  // (e.g. `(tuple | list<tuple>) -> any`) binds its argument WHOLE. The
-  // literal's own inferred type is only the fallback.
-  //
-  // The literal's type is read under the name it is held by, so that a
-  // collection passed in a self-call types its parameter as on the
-  // operator-definition route (`namedLiteralSignatureType`). A signature
-  // INFERRED from the literal (`let r = (n, s) => …`) is read the same way.
+  // A parameter binds its argument whole, and only a parameter declared
+  // `broadcastable<T>` maps over a collection (P1 to P3 of the
+  // parameter-binding model). The DECLARED signature is authoritative for
+  // that decision when present (a `:=` registration preserves it on the
+  // value definition — see the declared-signature reconciliation); the
+  // literal's own type is only the fallback.
   const declaredType = def.type?.type;
   const broadcastGateType =
     typeof declaredType === 'object' && declaredType.kind === 'signature'
@@ -19229,7 +18653,7 @@ function applyFunctionLiteralWith(
   // element is checked where it is applied).
   const scalarConformance = (
     args: ReadonlyArray<Expression>,
-    mapsCollections = paramsAreScalar(broadcastGateType)
+    mapsCollections = false
   ): Expression | undefined => {
     if (!expr.engine.strict || def.inferredType || declaredType === undefined)
       return undefined;
@@ -19268,57 +18692,13 @@ function applyFunctionLiteralWith(
     declaredArgumentUndecided(def._signatureSkeleton ?? declaredType, args)
       ? expr._withSameBinding(args)
       : undefined;
-  // The arguments are evaluated, so an infinite source (`Range(1, +∞)`,
-  // `Cycle`) or one of unknown length maps too (`isUnknownLengthBroadcast`),
-  // lazily, as at the operator-definition post-evaluation broadcast (step 4b).
-  // It used to be bound whole: `H(Range(1, +∞))` with `H := x ↦ (x, x)`
-  // declared `function` was the tuple `(Range(1, +∞), Range(1, +∞))`, while
-  // the same function assigned undeclared, and the call's type, mapped.
-  const broadcastsElementwise =
-    ops.some(
-      (x) => isFiniteBroadcastParticipant(x) || isUnknownLengthBroadcast(x)
-    ) && paramsAreScalar(broadcastGateType);
-  // The parameters declared as scalars, by the literal's annotations or by
-  // the DECLARED signature (an inferred one does not count): a tuple
-  // argument there maps over its components (`declaredScalarParams`).
-  const isScalarParam = declaredScalarParams(
-    value,
-    def.inferredType || declaredType === undefined
-      ? undefined
-      : (def._signatureSkeleton ?? declaredType)
-  );
-  // As at the operator-def broadcast steps: a collection-TYPED argument with
-  // no collection value yet must not be bound as a per-element scalar
-  // (`hasUnresolvedCollectionOperand`). Skipping the broadcast is not enough on
-  // its own — execution would continue into the ordinary application at the end
-  // of this function and INLINE the literal, which is the same capture one rank
-  // up: `g([1, 2], s)` for `g(a, b) = (a, b)` and a valueless `s: list<number>`
-  // came back `([1, 2], s)`, which re-evaluates to the tuple of lists
-  // `([1,2], [10,20])` once `s := [10, 20]`, where a fresh call zips to the
-  // point list `[(1, 10), (2, 20)]`. Hold the named application over the
-  // evaluated arguments instead, the way the declined application at the end of
-  // this function does, so re-evaluating it once the argument resolves
-  // broadcasts.
-  // The hold does not need a sibling that already has a collection value. A
-  // function with scalar parameters applied to a valueless `w: list<real>`
-  // alone is typed as the mapped collection (`list<real>`), so binding `w`
-  // whole gives a value of a different shape: `f(w)` for `f := u ↦ 7`
-  // declared `(real) -> real` gave `7`. The operator-definition route
-  // (step 2b of `_computeValue`) and the function-literal route
-  // (`applyLiteralMapped`, `library/core.ts`) hold this application too.
-  // An argument whose type cannot hold an indexed collection (a set or a
-  // dictionary) is not held, because it is never mapped over
-  // (`isUnresolvedMappableOperand`).
   // A symbol with no value at a parameter declared `broadcastable<T>` is
-  // held too (`valuelessAtMappedPosition`), as on the operator-definition
-  // route: bound whole, a list of points reached a point parameter, and
-  // `W(S, 2)` with `W(p, s) := (s p.x, p.y, p.z)` gave the tuple
+  // held (`valuelessAtMappedPosition`), as on the operator-definition route
+  // (step 2b of `_computeValue`): it maps as soon as it has a value. Bound
+  // whole, a list of points reached a point parameter, and `W(S, 2)` with
+  // `W(p, s) := (s p.x, p.y, p.z)` gave the tuple
   // `(2PointX(S), PointY(S), PointZ(S))` for a call typed as a list.
   if (
-    (paramsAreScalar(broadcastGateType) &&
-      ops.some(
-        (x) => !isBroadcastableCollection(x) && isUnresolvedMappableOperand(x)
-      )) ||
     valuelessAtMappedPosition(broadcastableParamSlots(broadcastGateType), ops)
   ) {
     // A length disagreement among the arguments that DO have values is
@@ -19330,212 +18710,6 @@ function applyFunctionLiteralWith(
     // the same name in the current scope does not take it.
     return expr._withSameBinding(ops);
   }
-  if (broadcastsElementwise) {
-    // Collections of different lengths are an error, not a truncation (the
-    // broadcast rulings of 2026-07-24, as at step 2b): the zip below stops
-    // at the shortest source, so `f([1, 2], [1, 2, 3])` gave `[2, 4]`.
-    const mismatch = broadcastLengthMismatch(expr.engine, ops);
-    if (mismatch) return mismatch;
-    // Hybrid laziness, as at the operator-def lambda broadcast (step 2b):
-    // past the eager threshold — or for a provably-finite collection of
-    // unknown size — return the lazy `Map` form instead of materializing.
-    // The `Map` body references the function by NAME (`g(_1)`), so each
-    // element re-dispatches through this path on a scalar at drain time.
-    const lazy = withCallableBinding(expr, () =>
-      lazyBroadcastMapIfNeeded(
-        expr.engine,
-        expr.operator,
-        ops,
-        isBroadcastableCollection,
-        options?.numericApproximation ?? false
-      )
-    );
-    if (lazy) return lazy;
-
-    // A tuple (a point) is lifted whole into every cell, not zipped.
-    const items = zipBroadcast(ops, isBroadcastableCollection);
-    if (items) {
-      const results: Expression[] = [];
-      // Element-wise context, exactly as at the operator-def lambda broadcast
-      // (step 2b): this arm applies a user function VALUE (the wildcard
-      // `ce.declare('f', 'function')` + assign route lands here rather than on
-      // an operator definition), so there is no builtin to shield. The context
-      // names the SYMBOL being applied — `applyFunctionLiteral` is only reached
-      // through a named value definition, so an anonymous literal never gets
-      // here. A THROWN element failure aborts the broadcast and cannot carry a
-      // breadcrumb, so its message is enriched instead.
-      // A cell whose element the literal refuses is that error, as on the
-      // operator-definition route, not the inert `Apply` of the literal
-      // (`refusedLiteralArgumentError`).
-      const appliedOrRefused = (
-        result: Expression,
-        cell: ReadonlyArray<Expression>
-      ) =>
-        isUndecidedLiteralApplication(result, value)
-          ? expr._withSameBinding(cell)
-          : (refusedLiteralArgumentError(result, cell, expr.operator, 0) ??
-            result);
-      if (awaitBody) {
-        return (async () => {
-          const inContext = <T>(fn: () => T): T =>
-            expr.engine.withEvaluationContext(options, fn);
-          try {
-            while (true) {
-              const { done, value: cell } = inContext(() => items.next());
-              if (done) break;
-              const zipped = cell;
-              const applied = await inContext(() =>
-                zipped.some(
-                  (x, i) =>
-                    isFiniteBroadcastParticipant(x) ||
-                    (isScalarParam?.(i) === true &&
-                      isTupleBroadcastParticipant(x))
-                )
-                  ? expr.engine
-                      ._fn(expr.operator, zipped)
-                      .evaluateAsync(options)
-                  : (scalarConformance(zipped) ??
-                    undecidedCall(zipped) ??
-                    apply(value, zipped, {
-                      ...options,
-                      awaitStatements: true,
-                      arityFrame,
-                    }))
-              );
-              results.push(inContext(() => appliedOrRefused(applied, zipped)));
-            }
-          } catch (e) {
-            throw withBroadcastThrowContext(
-              e,
-              expr.operator,
-              ops,
-              results.length + 1
-            );
-          }
-          return inContext(() =>
-            expr.engine._fn(
-              'List',
-              annotateBroadcastErrors(
-                expr.operator,
-                listedBroadcastCells(
-                  expr.engine,
-                  results,
-                  options?.numericApproximation
-                )
-              )
-            )
-          );
-        })();
-      }
-      try {
-        while (true) {
-          const { done, value: cell } = items.next();
-          if (done) break;
-          const zipped = cell;
-          // A broadcast maps to the scalar LEAVES: when a zipped row is itself
-          // a broadcast-admitted collection (a rank≥2 source), re-dispatch
-          // through the operator name so this arm applies again, exactly as the
-          // operator-def routes do (steps 2/2b/4b re-enter `_computeValue` via
-          // `_fn(operator, …).evaluate()`). Applying the literal to the row
-          // directly would bind the whole row to a scalar parameter and stop at
-          // rank 1, disagreeing with the D10 leaf-rank typing.
-          // A row with a tuple at a parameter declared as a scalar is
-          // re-dispatched too, so that the tuple maps over its components
-          // (`declaredScalarTupleCells`, below).
-          results.push(
-            zipped.some(
-              (x, i) =>
-                isFiniteBroadcastParticipant(x) ||
-                (isScalarParam?.(i) === true && isTupleBroadcastParticipant(x))
-            )
-              ? expr.engine._fn(expr.operator, zipped).evaluate(options)
-              : (scalarConformance(zipped) ??
-                  undecidedCall(zipped) ??
-                  appliedOrRefused(
-                    apply(value, zipped, {
-                      ...options,
-                      arityFrame,
-                    }),
-                    zipped
-                  ))
-          );
-        }
-      } catch (e) {
-        throw withBroadcastThrowContext(
-          e,
-          expr.operator,
-          ops,
-          results.length + 1
-        );
-      }
-      return expr.engine._fn(
-        'List',
-        annotateBroadcastErrors(
-          expr.operator,
-          listedBroadcastCells(
-            expr.engine,
-            results,
-            options?.numericApproximation
-          )
-        )
-      );
-    }
-  }
-
-  // A TUPLE argument at a parameter declared as a scalar maps over its
-  // components (`declaredScalarTupleCells`, user decision 2026-10-03): the
-  // value-definition twin of `_computeValue`'s step 4t-user. With `f`
-  // declared `function` and assigned `(u: real) ↦ 7`, `f((a, b))` is
-  // `(7, 7)`. A call with a symbol that has no value and a tuple type is
-  // held.
-  if (isScalarParam !== undefined) {
-    const cells = declaredScalarTupleCells(expr.engine, isScalarParam, ops);
-    if (cells === 'hold')
-      return expr._withParseScope(() =>
-        expr.engine.function(expr.operator, ops)
-      );
-    if (cells !== undefined) {
-      if (!Array.isArray(cells)) return cells;
-      if (awaitBody) {
-        return (async () => {
-          const results: Expression[] = [];
-          for (const cell of cells)
-            results.push(
-              await expr.engine.withEvaluationContext(options, () =>
-                expr.engine._fn(expr.operator, cell).evaluateAsync(options)
-              )
-            );
-          return expr.engine.withEvaluationContext(options, () =>
-            expr.engine._fn(
-              'Tuple',
-              annotateBroadcastErrors(
-                expr.operator,
-                listedBroadcastCells(
-                  expr.engine,
-                  results,
-                  options?.numericApproximation
-                )
-              )
-            )
-          );
-        })();
-      }
-      return expr.engine._fn(
-        'Tuple',
-        annotateBroadcastErrors(
-          expr.operator,
-          listedBroadcastCells(
-            expr.engine,
-            cells.map((cell) =>
-              expr.engine._fn(expr.operator, cell).evaluate(options)
-            ),
-            options?.numericApproximation
-          )
-        )
-      );
-    }
-  }
-
   // The two maps below (the declared-`broadcastable<T>` map and the map
   // over a list of points) apply the function once per element, and check
   // the elements of each mapped argument, and of the collections beside it,
@@ -19949,96 +19123,6 @@ export function isDeclaredScalarType(t: Type | undefined): boolean {
 }
 
 /**
- * For each parameter position of a user function, whether a TUPLE argument
- * there maps over its components (`declaredScalarTupleCells`): never. A
- * parameter declared as a scalar is strict, and a tuple there is an
- * `incompatible-type` error: `Apply((u: real) ↦ 2u, (a, b))` (P2 of
- * `docs/plans/2026-11-28-parameter-binding-model.md`). A parameter declared
- * `broadcastable<T>` maps a tuple when `T` cannot hold one
- * (`broadcastableParamSlots`). `undefined` means no parameter maps.
- */
-export function declaredScalarParams(
-  _literal: Expression | undefined,
-  _declared?: Type
-): ((i: number) => boolean) | undefined {
-  return undefined;
-}
-
-/**
- * Is `x` a symbol with no value whose type is a tuple, or a union with a
- * tuple branch (`p: tuple<real, real>`)? At a parameter declared as a
- * number, a call with such an argument is HELD, as a call with a list symbol
- * that has no value is held (`isUnresolvedMappableOperand`): when the symbol
- * gets a tuple value, the call maps over its components, so a value
- * computed now from the whole symbol would have a different shape (`7`
- * where `(7, 7)` is the answer for `(u: real) ↦ 7`).
- */
-function isValuelessTupleSymbol(x: Expression): boolean {
-  if (!isSymbol(x) || x.value !== undefined) return false;
-  const tupleShaped = (t: Type) =>
-    isTupleShapedType(resolveTypeReference(t) ?? t);
-  const t = resolveTypeReference(x.type.type) ?? x.type.type;
-  if (tupleShaped(t)) return true;
-  return (
-    typeof t === 'object' && t.kind === 'union' && t.types.some(tupleShaped)
-  );
-}
-
-/**
- * The component-wise map of a user function over its TUPLE arguments at
- * parameters declared as scalars (`declaredScalarParams`). `ops` are the
- * evaluated arguments. The answer is one of these:
- *
- * - `undefined`: no such argument is a tuple. The arguments are bound as
- *   before.
- * - `'hold'`: such an argument is a symbol with no value whose type is a
- *   tuple (`isValuelessTupleSymbol`). The caller keeps the call
- *   unevaluated.
- * - an error expression: two such tuples have different lengths
- *   (`incompatible-dimensions`, as for two lists), or a tuple has a list
- *   coordinate (`([1, 2], [3, 4])` is data, not a point; the same error
- *   `Sin(([1, 2], [3, 4]))` gives, `listCoordinateTupleOperandError`).
- * - the argument lists of the cells: cell `k` has the component `k` of each
- *   mapped tuple, and every other argument whole. The caller applies the
- *   function to each cell, and the result is the tuple of these values. A
- *   component that is itself a tuple maps again when its cell is applied.
- *
- * A list argument is not mapped here: the list broadcast, which runs first,
- * maps it, and each of its cells can then map over a tuple.
- */
-export function declaredScalarTupleCells(
-  ce: ComputeEngine,
-  isScalarParam: (i: number) => boolean,
-  ops: ReadonlyArray<Expression>
-): Expression[][] | Expression | 'hold' | undefined {
-  if (ops.some((x, i) => isScalarParam(i) && isValuelessTupleSymbol(x)))
-    return 'hold';
-  const maps = (x: Expression, i: number) =>
-    isScalarParam(i) && isTupleBroadcastParticipant(x);
-  if (!ops.some(maps)) return undefined;
-  const tuples = ops.filter(maps);
-  const listTuple = listCoordinateTupleOperandError(ce, tuples);
-  if (listTuple !== undefined) return listTuple;
-  let length: number | undefined;
-  for (const x of tuples) {
-    const n = smallCount(x);
-    if (n === undefined) return undefined;
-    if (length === undefined) length = n;
-    else if (n !== length)
-      return ce.error('incompatible-dimensions', `${length} vs ${n}`);
-  }
-  if (length === undefined || length === 0) return undefined;
-  const components = ops.map((x, i) =>
-    maps(x, i) ? [...(x.each() ?? [])] : undefined
-  );
-  if (components.some((c) => c !== undefined && c.length !== length))
-    return undefined;
-  return Array.from({ length }, (_, k) =>
-    ops.map((x, i) => components[i]?.[k] ?? x)
-  );
-}
-
-/**
  * The error of an argument that a function literal refused, when `result`
  * is the inert application that `apply()` (`function-utils.ts`) returns for
  * it: an `Apply` of the literal whose argument `k` is now an `Error`, where
@@ -20070,10 +19154,11 @@ export function refusedLiteralArgumentError(
 }
 
 /**
- * The type of a call of a user function whose arguments map over TUPLES at
- * parameters declared as scalars (`declaredScalarTupleCells`), or
- * `undefined` when no argument type at such a parameter is a tuple or a list
- * of tuples. `cellResult` is the type of the function's value for one
+ * The type of a call of a function whose arguments map over TUPLES at the
+ * positions `isScalarParam` (a `broadcastable<T>` parameter whose `T` cannot
+ * hold a tuple, `tupleMappingParams`; a value is the tuple of the cells,
+ * `declaredMapHead`), or `undefined` when no argument type at such a
+ * position is a tuple or a list of tuples. `cellResult` is the type of the function's value for one
  * component.
  *
  * A tuple type gives a tuple of the same length, with `cellResult` for each
@@ -20205,22 +19290,6 @@ function tuplesBesideListsType(
 }
 
 /**
- * Whether a call of the user function of signature `source` maps over a
- * collection argument at every parameter. Never: a parameter receives its
- * argument whole, and only a parameter declared `broadcastable<T>` maps
- * (`broadcastableParamSlots`), P1 and P2 of
- * `docs/plans/2026-11-28-parameter-binding-model.md`. A parameter with no
- * declaration binds whole, and a parameter declared with another type is
- * strict: a list where `number` is declared is an `incompatible-type`
- * error. Every caller asks about a user function.
- */
-export function paramsAreScalar(
-  _source: BoxedOperatorDefinition | Type
-): boolean {
-  return false;
-}
-
-/**
  * One parameter slot's role in a DECLARED-`broadcastable<T>` application
  * (`docs/plans/2026-08-08-broadcastable-param-semantics.md`).
  *
@@ -20238,8 +19307,7 @@ export function paramsAreScalar(
  *   argument `validateArguments` checks as usual.
  * - `declared`: this slot was written `broadcastable<T>`. It is what puts the
  *   whole signature on the declared-broadcast route; a scalar slot alone
- *   never does (that is the INFERRED route's business, gated by
- *   `paramsAreScalar`).
+ *   never does.
  */
 type BroadcastSlot = {
   mappable: boolean;
@@ -20278,15 +19346,11 @@ const BROADCAST_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan | null>();
 /**
  * The per-slot broadcast plan of `source`, or `undefined` when its signature
  * declares NO `broadcastable<T>` parameter — which is every built-in and every
- * inferred lambda signature, so every existing caller keeps its
- * `paramsAreScalar` gate untouched and pays only this lookup.
+ * inferred lambda signature, so such a caller pays only this lookup.
  *
  * A DECLARED `broadcastable<T>` parameter is an elementwise contract (Option A,
  * ratified 2026-08-08): the slot maps an indexed-collection argument even when
- * `T` would admit the collection whole. `paramsAreScalar` answers `false` for
- * such a signature (a `broadcastable<T>` is not a scalar type) and MUST keep
- * doing so — that is the inference-driven gate, and the declaration-driven one
- * is this plan.
+ * `T` would admit the collection whole.
  * @internal
  */
 export function broadcastableParamSlots(
@@ -20319,9 +19383,8 @@ export function broadcastableParamSlots(
         declared: true,
       };
     }
-    // A function-typed slot is a higher-order callback: bind whole. Same
-    // reading as `paramsAreScalar`'s exemption — it never vetoes the OTHER
-    // slots, which per-slot gating gives for free.
+    // A function-typed slot is a higher-order callback: bind whole. It never
+    // vetoes the OTHER slots, which per-slot gating gives for free.
     if (isSubtype(s, 'function')) return WHOLE_SLOT;
     // Every other slot binds its argument whole (P2 of
     // `docs/plans/2026-11-28-parameter-binding-model.md`): with
@@ -20337,8 +19400,7 @@ export function broadcastableParamSlots(
     ? slotOf(sigType.variadicArg.type)
     : WHOLE_SLOT;
 
-  // Only a DECLARED `broadcastable<T>` slot puts a signature on this route —
-  // an all-scalar signature keeps its `paramsAreScalar` gate untouched.
+  // Only a DECLARED `broadcastable<T>` slot puts a signature on this route.
   const plan =
     slots.some((s) => s.declared) || rest.declared
       ? { at: (i: number) => slots[i] ?? rest }
@@ -21580,18 +20642,16 @@ function slotMapsTuples(slot: ReturnType<BroadcastSlotPlan['at']>): boolean {
 
 /**
  * The positions of a call that map a TUPLE argument component by component:
- * those of `isScalarParam` (a parameter declared as a scalar,
- * `declaredScalarParams`), and those whose slot of `slots` maps tuples
- * (`slotMapsTuples`). `undefined` when there are none. The type of such a
- * call is the tuple of the per-component results
- * (`declaredScalarTupleType`), as its value is (`declaredMapHead`).
+ * those whose slot of `slots` maps tuples (`slotMapsTuples`). `undefined`
+ * when there is no plan. The type of such a call is the tuple of the
+ * per-component results (`declaredScalarTupleType`), as its value is
+ * (`declaredMapHead`).
  */
 function tupleMappingParams(
-  isScalarParam: ((i: number) => boolean) | undefined,
   slots: BroadcastSlotPlan | undefined
 ): ((i: number) => boolean) | undefined {
-  if (slots === undefined) return isScalarParam;
-  return (i) => isScalarParam?.(i) === true || slotMapsTuples(slots.at(i));
+  if (slots === undefined) return undefined;
+  return (i) => slotMapsTuples(slots.at(i));
 }
 
 /** The type of one cell of a result declared `broadcastable<T>`: `T`. */
@@ -22525,17 +21585,6 @@ function declaredBroadcastElement(
     if (t === undefined) continue;
     const el = row[i];
     if (el.type.isUnknown || el.type.matches(t)) continue;
-    // An element computed from a `broadcastable<T>` parameter of the
-    // enclosing function (`n - 1` in a body that calls itself with
-    // `[n - 1, n - 2]`) has that type before it is evaluated: its value may
-    // be a `T`, so it is not a provable violation.
-    const et = el.type.type;
-    if (
-      typeof et === 'object' &&
-      et.kind === 'broadcastable' &&
-      isSubtype(et.elements, t)
-    )
-      continue;
     // A conditional cell (`1 {c}`) at an operator with a handler plan is
     // lifted by the application of the element
     // (`threadConditionalOperands()`), which checks its value.
@@ -22685,16 +21734,14 @@ function isLambdaDef(def: BoxedOperatorDefinition | undefined): boolean {
   return def instanceof _BoxedOperatorDefinition && def._isLambda;
 }
 
-/** True when this operator definition is USER code that a collection argument
- * auto-broadcasts through (steps 2b/4b, and the matching type-handler arm): a
- * function literal (`ce.assign('f', x ↦ …)`) or a multi-clause definition
- * (`fib(0) = 0; fib(1) = 1; fib(n) = …`), whose call `fib(5..10)` must map
- * `fib` over the range rather than bind the whole range to `n` — for a
- * recursive body that would never reach a base clause. Excluded: a HOLD
- * definition (`lazy`), whose operands are unevaluated expressions, and a
- * BINDER (`scoped`), whose operands include a bound symbol; neither takes
- * elements to map over. `paramsAreScalar` remains the second half of every
- * gate: a clause whose parameter is declared as a collection binds it whole.
+/** True when this operator definition is USER code: a function literal
+ * (`ce.assign('f', x ↦ …)`) or a multi-clause definition (`fib(0) = 0;
+ * fib(1) = 1; fib(n) = …`). Such a definition binds its arguments by the
+ * rules of the parameter-binding model (a parameter maps only when it is
+ * declared `broadcastable<T>`), not by the operator broadcast of a built-in.
+ * Excluded: a HOLD definition (`lazy`), whose operands are unevaluated
+ * expressions, and a BINDER (`scoped`), whose operands include a bound
+ * symbol.
  * @internal
  */
 function isUserFunctionDef(

@@ -573,6 +573,12 @@ export type OperandStructure =
        * scope holds at that time. A call of a function literal reads such a
        * symbol of type `unknown` as an operand that may hold a list. */
       captured?: true;
+      /** Present (`true`) when the symbol is the variable of a scalar binder
+       * (`D`, `Integrate`, `Limit`, `Series`, the index of a `Sum` or a
+       * `Product` over a range), which takes one scalar value at a time
+       * (`isScalarBinderVariable`). The iterator of an `Element(x, L)` clause
+       * is not one. */
+      scalarBinder?: true;
     }
   | { kind: 'string'; text: string }
   | {

@@ -349,8 +349,8 @@ export function withArrowEffects(t: Type, effects: EffectSet): Type {
  *
  * Exported for the install routes in `engine-declarations.ts`, which refine
  * BEFORE their reconciliation pipeline (so parameter ascription, the
- * compatibility check, and the `paramsAreScalar` broadcast decision all see
- * the concrete signature) and persist the refined type onto the definition —
+ * compatibility check, and the binding of the arguments all see the concrete
+ * signature) and persist the refined type onto the definition —
  * a check-time-only refinement here would accept the definition but leave the
  * stored `(unknown) -> …` signature driving call-site broadcasting, so
  * `l_P([3,4])` broadcast elementwise instead of passing the list whole.
@@ -1065,10 +1065,9 @@ function acceptsGenericFunctionLiteral(
  * A parameter operand denotes the one binding the literal's body Block
  * declares for it (`bindParameterOperands`), so its `.type` is whatever the
  * body's uses inferred — `At(v, 1)` narrows `v` to `indexed_collection |
- * dictionary` through `At`'s signature. Surfacing that on the arrow is what
- * makes `paramsAreScalar` false, so a list argument is APPLIED to the lambda
- * instead of being broadcast element-wise over it (`h([3,4])` → `7`, not
- * `[h(3), h(4)]`).
+ * dictionary` through `At`'s signature, and the arrow shows it. A list
+ * argument is APPLIED to the lambda whole (`h([3,4])` → `7`), as at every
+ * parameter that is not declared `broadcastable<T>`.
  *
  * Deliberately narrow: the inferred type must EXCLUDE every scalar, so only a
  * parameter that cannot be a scalar is lifted. A parameter inferred `number`
@@ -1157,8 +1156,8 @@ function excludesEveryScalar(t: Type): boolean {
  * element.
  *
  * The returned slot is the unreduced union `collection<any> | value`. The
- * collection arm makes `paramsAreScalar` read the slot as one that admits a
- * collection, so a list argument is bound whole. The `value` arm admits
+ * collection arm says that the slot admits a collection, which it binds
+ * whole. The `value` arm admits
  * every argument the unlifted `unknown` slot admitted: the type the body's
  * uses infer for the parameter (often `real`) is not an argument contract,
  * so a point, a complex number or a string is still accepted and reaches

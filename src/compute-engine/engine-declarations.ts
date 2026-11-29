@@ -200,7 +200,6 @@ import {
   isString,
   isSymbol,
 } from './boxed-expression/type-guards.js';
-import { paramsAreScalar } from './boxed-expression/boxed-function.js';
 import {
   functionLiteralArity,
   functionLiteralDeclaredEffects,
@@ -3907,8 +3906,8 @@ function assignNamedValue(
       if (literal !== undefined && !replacesDerived) {
         // Placeholder refinement, as on the value-slot route above: declared
         // `unknown` slots adopt the literal's inferred slots before the
-        // pipeline, so the installed signature and the `paramsAreScalar`
-        // broadcast flag below are computed from the concrete type. Two
+        // pipeline, so the installed signature below is computed from the
+        // concrete type. Two
         // passes, for the same reason as there: only the post-ascription
         // `reconciled` carries a pass-through body's sharpened result.
         // A lambda installed earlier under a declaration with `unknown`
@@ -4129,7 +4128,9 @@ function assignNamedValue(
             signature: effectsDeclared
               ? declaredType.type
               : stripArrowEffects(declaredType.type),
-            broadcastable: paramsAreScalar(declaredType.type),
+            // A user function maps only at a `broadcastable<T>` parameter,
+            // by its per-position plan; the flag stays `false`.
+            broadcastable: false,
             _derivedBroadcastable: true,
             // R4 — the signature's PROVENANCE travels with it: rebuilding the
             // def must not launder an assign-derived signature into a
@@ -5303,17 +5304,11 @@ export function assignValueAsOperatorDef(
           ? stripped
           : withArrowEffects(stripped, declared),
       // The derived signature makes `inferredSignature = false`, so calls now
-      // run through `validateArguments` — which admits a collection operand at
-      // a scalar parameter only when the definition is `broadcastable`. Left at
-      // its `false` default, a bare `ce.assign('f', ⟨annotated literal⟩)`
-      // REJECTED `f([1,2,3])` with `incompatible-type` while the very same
-      // literal broadcasts on the declare-then-assign VALUE route (`box.ts`
-      // gates that validation on `paramsAreScalar`) and on the COMPILED path.
-      // Derive the flag
-      // the same way, so the three routes read one gate. Polytype-aware: a
-      // parameter quantified at a collection bound (`T: indexed_collection`)
-      // binds its argument WHOLE and keeps the flag false.
-      broadcastable: paramsAreScalar(stripped),
+      // run through `validateArguments`. A parameter binds its argument
+      // whole, and a declared type other than `broadcastable<T>` is strict
+      // (P1 and P2 of the parameter-binding model): the flag is `false`, and
+      // a `broadcastable<T>` parameter maps by the per-position plan.
+      broadcastable: false,
       _derivedBroadcastable: true,
       // R4 — record that this pinned signature is DERIVED from the literal, not
       // declared on the NAME. A later UNTYPED assign full-replaces it (D6)
@@ -6085,8 +6080,8 @@ export function reconcileFunctionLiteralReturn(
  * "annotated".
  *
  * `includeScalar` stamps SCALAR declared types as well. Off by default because
- * the disagreement this function was written for (Tycho item 116) is
- * `paramsAreScalar`-shaped — only a parameter that binds a collection WHOLE can
+ * the disagreement this function was written for (Tycho item 116) is about a
+ * parameter that binds a collection WHOLE — only such a parameter can
  * be handed a value the scalar-compiled body cannot read — and because stamping
  * a scalar is not inert: it re-canonicalizes the body against a narrower
  * parameter, which changed how a tuple argument broadcasts through `x ↦ 2x`.
@@ -6138,7 +6133,7 @@ export function ascribeDeclaredParameterTypes(
     if (t === 'unknown' || t === 'any') return p.json;
     if (mentionsQuantifiedVariable(t, declaredType)) return p.json;
     // Only a NON-SCALAR parameter is ascribed, unless the caller asks for
-    // scalars too. The disagreement this repairs is `paramsAreScalar`-shaped:
+    // scalars too. The disagreement this repairs is about whole binding:
     // the call site consults the DECLARED type to decide whether to pass a
     // collection argument whole, so only a parameter that binds whole can be
     // handed a value the scalar-compiled body cannot read. Stamping a scalar

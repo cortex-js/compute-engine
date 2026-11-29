@@ -4310,7 +4310,7 @@ export function validateArguments(
   ops: ReadonlyArray<Expression>,
   signature: Type,
   lazy?: boolean,
-  /** Global (`opDef.broadcastable`, `paramsAreScalar`) or PER-POSITION: a
+  /** Global (`opDef.broadcastable`) or PER-POSITION: a
    * declared `broadcastable<T>` signature threads only the slots it marks
    * elementwise, so a sibling slot that binds its argument whole is validated
    * as usual (`docs/plans/2026-08-08-broadcastable-param-semantics.md`). */

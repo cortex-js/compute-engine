@@ -248,11 +248,7 @@ import {
   withoutFailedElementCheck,
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
-import {
-  isSubtype,
-  resolveTypeReference,
-  widen,
-} from '../common/type/subtype.js';
+import { isSubtype, widen } from '../common/type/subtype.js';
 import { typeToString } from '../common/type/serialize.js';
 import {
   DECLARED_MISSING_MESSAGE,
@@ -1381,7 +1377,8 @@ export function canonicalFunctionLiteralArguments(
     if (names.length === 0) continue;
     shadowNames.push(...names);
     const t = functionLiteralParameterType(param);
-    if (t !== undefined) shadowTypes.set(names[0], fieldBearingElement(t) ?? t);
+    if (t !== undefined)
+      shadowTypes.set(names[0], broadcastableElement(t) ?? t);
     // A rest parameter has no annotation, but its value is always a `Tuple`
     // of the trailing arguments: a finite tuple of any arity. Declare it as
     // `tuple` in the body, so that `Length(rest)` is an `integer`, not an
@@ -10637,23 +10634,16 @@ function isPolytypeString(ce: ComputeEngine, s: string): boolean {
 }
 
 /**
- * The element type `T` of a parameter type `broadcastable<T>` whose `T` has
- * named fields (a record, an object, a dictionary, a tuple with a named
- * element), or `undefined`. Every call binds a `T` to such a parameter: a
+ * The element type `T` of a parameter type `broadcastable<T>`, or
+ * `undefined`. Every call of the body binds a `T` to such a parameter: a
  * collection maps, one `T` per call (P3 of
  * `docs/plans/2026-11-28-parameter-binding-model.md`). The body reads the
- * parameter as a `T`, so that a field read (`f.geom` for `f:
- * broadcastable<Fig>`) is typed by the fields of `T`. Read as
- * `broadcastable<T>`, the parameter could be a list, which has no fields,
- * and the read was typed `error`.
+ * parameter as a `T`: `x ↦ 2x` with `x: broadcastable<number>` has the
+ * result `number`, and a field read (`f.geom` for `f: broadcastable<Fig>`)
+ * is typed by the fields of `T`. The signature of the literal keeps
+ * `broadcastable<T>`.
  */
-function fieldBearingElement(t: Type): Type | undefined {
+function broadcastableElement(t: Type): Type | undefined {
   if (typeof t !== 'object' || t.kind !== 'broadcastable') return undefined;
-  const e = resolveTypeReference(t.elements) ?? t.elements;
-  if (typeof e !== 'object') return undefined;
-  if (e.kind === 'record' || e.kind === 'object' || e.kind === 'dictionary')
-    return t.elements;
-  if (e.kind === 'tuple' && e.elements.some((x) => x.name !== undefined))
-    return t.elements;
-  return undefined;
+  return t.elements;
 }

@@ -69,7 +69,6 @@ import {
 import { apply, lookup, type ApplyOptions } from './function-utils.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
 import { copyContextStack } from './boxed-expression/evaluation-epoch.js';
-import { paramsAreScalar } from './boxed-expression/boxed-function.js';
 import { isMintedConstructor } from './type-constructors.js';
 import { isProtocolDispatcher } from './engine-protocols.js';
 import {
@@ -1454,23 +1453,11 @@ function installClauseList(
     ...(validationSignature !== undefined
       ? { _validationSignature: validationSignature }
       : {}),
-    // A collection argument at a SCALAR parameter maps the function over the
-    // collection (`5..10 |> fib`, with `fib(n: integer) = …`): the evaluate
-    // route broadcasts element-wise (`boxed-function.ts`, steps 2b and 4b).
-    // Argument validation at the CALL runs first, and it admits a collection
-    // at a scalar slot only when the definition is `broadcastable` — left at
-    // its `false` default, a typed clause set REJECTED the range with
-    // `incompatible-type` before the broadcast could run, while the same
-    // clause set with an untyped parameter (which admits anything) mapped
-    // fine. Derive the flag as the single-function assign route does
-    // (`engine-declarations.ts`), from the same predicate the broadcast arms
-    // read: every arm's parameters scalar (a clause that binds a collection
-    // WHOLE keeps the flag false). A hold or binder definition never
-    // broadcasts (`isUserFunctionDefinition` is false for it), so it must not
-    // claim the flag either — validation would then admit a collection that
-    // no clause can consume.
-    broadcastable:
-      !hold && bindPositions.length === 0 && paramsAreScalar(signature),
+    // A clause set binds a collection argument whole (an overload set is
+    // the exception to P3 of the parameter-binding model), as the
+    // single-function assign route does (`engine-declarations.ts`): the flag
+    // is `false`.
+    broadcastable: false,
     _derivedBroadcastable: true,
     evaluate: selectingEvaluate(ce, id, frozen, hold, attrs),
   };

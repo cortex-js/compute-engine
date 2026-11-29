@@ -200,7 +200,9 @@ function mayBroadcast(type: Type): boolean {
  * `free`) is a generic value, as the `List` type handler reads it (a
  * number cell), so it does not make the call `any`: with `U` declared
  * `(any, any) -> tuple<number, number>`, `U(x, y)` keeps its declared
- * result. Any other `unknown` argument can hold a list, as `L[1]` with `L`
+ * result. The variable of a scalar binder (`structure.scalarBinder`: `u` in
+ * `D(PointY(k(u)), u)`) takes one scalar value at a time and is read the
+ * same way. Any other `unknown` argument can hold a list, as `L[1]` with `L`
  * declared `list<unknown>` does, and gives `'top'`.
  */
 function wideArgumentKind(
@@ -215,7 +217,7 @@ function wideArgumentKind(
   // a list among them (ROADMAP CE-478): with `g := s ↦ 2s` and
   // `f := t ↦ g(y)`, `f(1)` is `[2, 4, 6]` after `y := [1, 2, 3]`.
   return structure?.kind === 'symbol' &&
-    structure.free === true &&
+    (structure.free === true || structure.scalarBinder === true) &&
     structure.captured !== true
     ? undefined
     : kind;
@@ -341,6 +343,13 @@ function alwaysAbsentAtNumericParameter(
       (isSubtype(p, 'number') || pointArity(p) !== undefined)
     );
   });
+}
+
+/** True when `arg` is a symbol whose type was only inferred (the structure
+ * flag `inferred`): a parameter typed from its uses, an undeclared name. */
+function hasInferredSymbolType(arg: OperandDescriptor): boolean {
+  const structure = arg.structureOf?.();
+  return structure?.kind === 'symbol' && structure.inferred === true;
 }
 
 /** Whether the type `t` holds `error` below its top level: a component of
@@ -585,8 +594,20 @@ function callResultTypeOfBinding(
   // with an argument that only may be refused: `-x` over
   // `tuple<integer, string | missing>` is an error for a string, and
   // `(-1, Missing)` for the absent value. The call is then typed `any`.
+  // A body typed `error` with an argument whose type was only inferred is
+  // read the same way: an inferred type types a body, and never makes a call
+  // an error (P1 of the parameter-binding model). In the body of
+  // `r := p ↦ l(f(p)) + p[1]`, `p` is inferred `tuple<number>` from the
+  // index read, and with `f := q ↦ Mod(q, 1) - 0.5` the walk of `f(p)` gives
+  // `error` (a tuple minus a number); `r` is called with a list, and
+  // `f([x, y])` is a list.
   if (wide === 'collection')
-    return t === undefined || t === 'unknown' || hasErrorPart(t) ? 'any' : t;
+    return t === undefined ||
+      t === 'unknown' ||
+      hasErrorPart(t) ||
+      (t === 'error' && args.some(hasInferredSymbolType))
+      ? 'any'
+      : t;
   // The walk of the body, bounded by a result that is not a scalar, ran and
   // gave no type (`mayDeriveUnbounded`).
   if (declined !== undefined && t === undefined && scalar === undefined)

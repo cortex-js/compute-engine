@@ -726,9 +726,10 @@ If the slot can be inferred based on the type of the previous argument, it can b
 // ➔ 25
 ```
 
-And a lambda stage is a call, `xs |> f` is `f(xs)`: a lambda whose body uses
-its parameter as a number is applied to each element of a list, as calling it
-on the list does:
+And a lambda stage is a call, `xs |> f` is `f(xs)`: the parameter takes the
+whole list, and the body maps over it where its operators broadcast (`x^2`
+squares each element). To apply a lambda to each element, declare its
+parameter `broadcastable<number>` or use `map`:
 
 ```epsil
 1..100 |> x => x^2

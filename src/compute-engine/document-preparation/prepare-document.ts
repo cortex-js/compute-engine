@@ -1273,13 +1273,17 @@ export function prepareDocument(
               const parameters = [...fieldAxes].filter((axis) =>
                 axes.has(axis)
               );
+              // The field is computed at each point: an axis is declared
+              // `broadcastable<real>`, so a call with lists of coordinates
+              // (a `Block` that declares the axes as lists, CE-1693) maps
+              // over them. In the body, an axis is a `real`.
               const literal = ce.box([
                 'Function',
                 body,
                 ...parameters.map((axis): MathJsonExpression => [
                   'Typed',
                   axis,
-                  "'real'",
+                  "'broadcastable<real>'",
                 ]),
               ]);
               if (!literal.isValid)

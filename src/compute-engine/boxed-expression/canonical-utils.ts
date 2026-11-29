@@ -18,6 +18,7 @@ import {
   isFunctionLiteralCapture,
   isFunctionLiteralParameter,
 } from './function-literal.js';
+import { isScalarBinderDefinition } from './binding-sites.js';
 
 /**
  * Ensure all expressions in the array are in canonical form
@@ -213,6 +214,17 @@ export function isFreeSymbol(op: Expression): boolean {
     return s !== system && s.binderNames?.has(op.symbol) !== true;
   }
   return false;
+}
+
+/**
+ * True when `op` is the variable of a scalar binder (`D`, `Integrate`,
+ * `Limit`, `Series`, the index of a `Sum` or a `Product` over a range;
+ * `recordScalarBinderNames()`, `binding-sites.ts`). Such a variable takes
+ * one scalar value at a time; the iterator of an `Element(x, L)` clause is
+ * not one.
+ */
+export function isScalarBinderVariable(op: Expression): boolean {
+  return isSymbol(op) && isScalarBinderDefinition(op.valueDefinition);
 }
 
 /**

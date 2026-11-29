@@ -288,9 +288,10 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'x'],
     inputs: { P: B, x: 5 },
     interpreted: '[6,8]',
-    // The body is typed `error`: `p` is typed `T | list<T>` in it.
+    // In the body, `p` is typed `T`; the compiled map over a
+    // `broadcastable<T>` parameter of a user function is stage D.
     js: undefined,
-    cause: /static type error/,
+    cause: WHOLE,
   },
   {
     name: 'a flat list of the same stated length zips',
@@ -299,9 +300,10 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'L'],
     inputs: { P: B, L: [10, 20] },
     interpreted: '[11,23]',
-    // The body is typed `error`: `p` is typed `T | list<T>` in it.
+    // In the body, `p` is typed `T`; the compiled map over a
+    // `broadcastable<T>` parameter of a user function is stage D.
     js: undefined,
-    cause: /static type error/,
+    cause: WHOLE,
   },
   {
     name: 'a point result beside a scalar',

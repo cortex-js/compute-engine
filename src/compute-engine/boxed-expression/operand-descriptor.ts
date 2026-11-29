@@ -45,7 +45,11 @@ import {
 } from './function-literal.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { declaredBinderNamesOf } from './binding-sites.js';
-import { isCapturedValuelessSymbol, isFreeSymbol } from './canonical-utils.js';
+import {
+  isCapturedValuelessSymbol,
+  isFreeSymbol,
+  isScalarBinderVariable,
+} from './canonical-utils.js';
 
 /** Derive an application without replacing a recorded lexical callee by an
  * ambient function with the same name. Shared by structural rewrite walks. */
@@ -464,6 +468,7 @@ function structureOfExpression(
       if (hasInferredType(op)) node.inferred = true;
       if (def._blockLocal === true) node.local = true;
       if (isFreeSymbol(op)) node.free = true;
+      else if (isScalarBinderVariable(op)) node.scalarBinder = true;
       const systemBinding =
         op.engine.contextStack[0]?.lexicalScope.bindings.get(op.symbol);
       if (

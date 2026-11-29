@@ -3410,9 +3410,8 @@ const LIST_THREADING_OPERATORS = new Set([
  * The split follows the broadcast rules, and declines (returns `undefined`)
  * for anything outside the cases below; the caller then evaluates the
  * integrand as before:
- * - a call of a user function whose parameters are all scalars
- *   (`paramsAreScalar()`) maps over each list argument, and the lists must
- *   have the same length;
+ * - a call of a user function maps over each list argument at a parameter
+ *   declared `broadcastable<T>`, and the lists must have the same length;
  * - `Multiply`, `Add`, `Negate` and `Divide` map over ONE list operand, the
  *   other operands being scalars;
  * - a list operand does not read an integration variable (`names`), and its

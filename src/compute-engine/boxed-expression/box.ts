@@ -74,7 +74,6 @@ import {
   BoxedFunction,
   broadcastableParamSlots,
   handlerBroadcastPlan,
-  paramsAreScalar,
   pointListParamSlots,
 } from './boxed-function.js';
 import type { CallbackSlot, Threadable } from './generic-instantiation.js';
@@ -180,6 +179,7 @@ import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   declaredBinderNamesOf,
   ownIndexClause,
+  recordScalarBinderNames,
   siteVisibleFrom,
   symbolAtSite,
   replaceAtSite,
@@ -2614,8 +2614,8 @@ function candidateParamsAt(valueType: Type, idx: number): Type[] {
  * The `threadable` gate `validateArguments` must see for `sig`.
  *
  * `whenUndeclared` is the pre-existing signature-wide answer (the
- * `opDef.broadcastable` flag, or `paramsAreScalar` on the value-definition
- * route); it is returned unchanged for every signature that declares no
+ * `opDef.broadcastable` flag, or `false` on the value-definition route);
+ * it is returned unchanged for every signature that declares no
  * `broadcastable<T>` parameter, which is every built-in and every inferred
  * lambda.
  *
@@ -4472,9 +4472,6 @@ function makeCanonicalFunctionCore(
     // permanent dependent that every later re-assignment would re-derive. A
     // SCALAR assignment writes nothing (scalar parameter types are not
     // evidence), so those callers stay narrowable and do still park.
-    // The literal is read under the name it is held by, so that a collection
-    // passed in a self-call is evidence here as on the operator path
-    // (`namedLiteralSignatureType`).
     //
     // A variable whose function type was INFERRED from the literal it holds
     // (the Epsil `let k = p => p[1] + p[2]`) is read the same way. Its type
@@ -4593,7 +4590,7 @@ function makeCanonicalFunctionCore(
         // as `any` for validation is still a scalar slot for threading when
         // its refined type is one, and so is a bare parameter of a pinned
         // literal, which `pinnedValidationSignature` relaxes to `any`.
-        threadableGate(valueType, paramsAreScalar(valueType), true),
+        threadableGate(valueType, false, true),
         undefined,
         {
           resolutionOut: valueResolutionOut,
@@ -6047,6 +6044,7 @@ function canonicalizeBinder(
         if (sym !== undefined) binderNames.add(sym.symbol);
       }
       if (binderNames.size > 0) scope.binderNames = binderNames;
+      recordScalarBinderNames(scope, name, xs, preSites);
       result = applyOperatorDefinition(
         ce,
         name,
