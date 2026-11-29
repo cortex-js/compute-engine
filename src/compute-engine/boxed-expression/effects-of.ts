@@ -24,6 +24,7 @@ import { arrayCellType } from '../../common/type/array-storage.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { couldBeUnkeyedCollectionOperand } from '../collection-utils.js';
 import { overloadArms, resolveOverload } from './overload.js';
+import { waitingMemberDispatcher } from './definition-guards.js';
 
 import type {
   BoxedOperatorDefinition,
@@ -1365,6 +1366,35 @@ function mutationEffects(
   expr: Expression & FunctionInterface,
   declared: ComputedEffects
 ): ComputedEffects {
+  // A member call that waits for the value of its receiver
+  // (`canonicalMemberCall()` of `library/collections.ts`: a name that is a
+  // protocol function member and a built-in member of a colour) does what
+  // the function of that name does, the call it was before it waited: the
+  // effects of that function, with the receiver first. The built-in member
+  // it can also reach is pure.
+  if (expr.operator === 'MemberCall') {
+    const member = expr.ops[1];
+    // The definition that the name denotes for the node, as for the head
+    // of a call (`operatorDefinitionOf()`).
+    const def = isString(member)
+      ? nodeDefinition(expr, member.string)
+      : undefined;
+    // Another node that keeps this head (a constant of a Program that has
+    // no value yet) calls a field, not this function.
+    return isString(member) &&
+      def !== undefined &&
+      'operator' in def &&
+      waitingMemberDispatcher(member.string, def.operator)
+      ? unionComputedEffects(
+          declared,
+          ownEffects(
+            expr.engine,
+            [expr.ops[0], ...expr.ops.slice(2)],
+            def.operator
+          )
+        )
+      : declared;
+  }
   if (expr.operator === 'ProtocolProperty') {
     const name = expr.ops[1];
     const isSet = expr.ops.length >= 4;

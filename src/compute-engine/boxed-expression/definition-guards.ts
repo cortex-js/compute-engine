@@ -191,6 +191,36 @@ export function protocolDispatcherMarks(def: BoxedOperatorDefinition): {
 }
 
 /**
+ * The names of the built-in function members of a value (today those of a
+ * colour, `COLOR_MEMBERS` of `library/colors.ts`; a test compares the two).
+ * A member call of such a name whose bare name is a protocol dispatcher
+ * keeps the head `MemberCall` until its receiver has a value
+ * (`canonicalMemberCall()` of `library/collections.ts`). They are here, in a
+ * leaf module, for the effects analyses, which cannot import the library.
+ */
+export const BUILT_IN_FUNCTION_MEMBERS: ReadonlySet<string> = new Set([
+  'matches',
+  'update',
+]);
+
+/**
+ * Whether `def` is the definition that a member call of the name `member`
+ * that waits for the value of its receiver would call for a value that is
+ * not a colour: the dispatcher of a protocol function member whose name is
+ * also a built-in function member.
+ */
+export function waitingMemberDispatcher(
+  member: string,
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  return (
+    def !== undefined &&
+    BUILT_IN_FUNCTION_MEMBERS.has(member) &&
+    protocolDispatcherMarks(def).dispatcher
+  );
+}
+
+/**
  * Whether `def` is a function of the host: a definition that the host gave
  * (`ce.declare()`, a library of the host) with an `evaluate` function, that
  * is not of the standard library, not lazy, and not a function literal, a

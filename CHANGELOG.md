@@ -237,6 +237,18 @@
 
 ### Bug Fixes
 
+- **`c.update(…)` and `c.matches(…)` reach a color when the receiver has no
+  type and a protocol declares a function of that name.** With
+  `protocol Drawable { function update(self: Self, opts: dictionary) -> Self }`
+  declared for the types of a program, `v => v.update({alpha -> 0.5})` called
+  with a color gave `protocol-implementation-missing`, and
+  `v => v.matches(rgb(1, 0, 0), 0.1)` was refused when the function was read.
+  Such a call is now decided when it runs: the member of a color for a
+  color, the protocol function for another value. Its type is `unknown`
+  where it was the result type of the protocol function, and the count of
+  its arguments is checked when it runs. A receiver of a declared type and a
+  call with no dot are not changed.
+
 - **A compiled function that reads a variable of the block that made it no
   longer takes the value of another variable of the same name.** In Epsil,
   after `let k = 6` and `let f = do { let k = 2; (x) => x + k }`,
