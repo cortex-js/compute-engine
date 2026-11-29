@@ -273,6 +273,14 @@
 
 ### Bug Fixes
 
+- **In a scope with a user function named `Exp` or `Negate`, a power of a call
+  of that function is a power of its value** (CE-1936). After
+  `ce.declare('Exp', 'function')` and
+  `ce.assign('Exp', ce.expr(['Function', ['Add', 'a', 100], 'a']))`,
+  `ce.expr(['Exp', 'x']).pow(2)` gave `e^(2x)`, which is `7.389…` at `x = 1`. It
+  now gives `10201`. A square of a call of a user function `Negate` gave `x^2`,
+  which is `1` at `x = 1`; it now gives `10201` too.
+
 - **A sum whose index has the name of a variable in its bound is computed.** In
   an Epsil program, `let n = 3` followed by the statement `sum(n, n in 1..n)`
   gave the unevaluated `Sum(n, Element(n, Range(1, n)))`, while

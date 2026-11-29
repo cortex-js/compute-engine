@@ -2053,7 +2053,8 @@ export function pow(
     }
   }
 
-  if (isFunction(x, 'Negate')) {
+  // A call of a user function `Negate` is a value, not a negation.
+  if (isFunction(x, 'Negate') && isLibraryOperator(x, 'Negate')) {
     // (-x)^n = (-1)^n x^n — only valid when n is integer
     if (e !== undefined && Number.isInteger(e)) {
       if (e % 2 === 0) return pow(x.op1, exp, { numericApproximation });
@@ -2100,7 +2101,8 @@ export function pow(
   }
 
   // exp(a)^b -> e^(a*b)
-  if (isFunction(x, 'Exp'))
+  // A call of a user function `Exp` is a value, not an exponential.
+  if (isFunction(x, 'Exp') && isLibraryOperator(x, 'Exp'))
     return pow(ce.E, x.op1.mul(exp), { numericApproximation });
 
   // (a*b)^c -> a^c * b^c — only valid when c is integer
