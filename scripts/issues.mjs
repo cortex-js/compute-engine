@@ -923,7 +923,11 @@ function release(all, version) {
       for (const i of list) console.log(line(i, note(i)));
     };
     const done = items.length - open.length;
-    console.log(`Release ${version}: ${done} of ${items.length} item(s) done.`);
+    // The count says something only when the board assigned items.
+    if (items.length > 0)
+      console.log(
+        `Release ${version}: ${done} of ${items.length} item(s) done.`
+      );
     section(`Open items of ${version}`, open, (i) => i.fields.state ?? '');
     section(
       'Open items of an earlier version (set a new `release`)',
@@ -935,7 +939,10 @@ function release(all, version) {
       console.log(
         `\nFiles with lint errors (run lint): ${broken.map((i) => i.name).join(', ')}`
       );
-    if (ready) console.log(`\n✓ Release ${version} is ready to ship.`);
+    if (ready)
+      console.log(
+        `${items.length > 0 ? '\n' : ''}✓ Issues: no open item blocks ${version}.`
+      );
     else {
       const ids = [...new Set([...open, ...carried, ...p0])].map(
         (i) => i.fields.id
