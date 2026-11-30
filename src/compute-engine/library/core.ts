@@ -398,6 +398,7 @@ import {
   isPartialLiteralApplication,
   refusedLiteralArgumentError,
   wholeBoundRefusal,
+  annotationRefusesOperand,
 } from '../boxed-expression/boxed-function.js';
 import {
   numericDerivativeOfApply,
@@ -5709,15 +5710,15 @@ function partialApplicationCompletionType(
   // makes the full call one (P2): with
   // `L := (x: broadcastable<real>, y: real) ↦ x + y`, `L(10)([1, 2])` is
   // typed `error`, as `L(10, [1, 2])` is. A parameter with no annotation
-  // binds any argument (P1).
-  const contract: Type = {
-    kind: 'signature',
-    args: params.map((p) => ({ type: p.annotated ?? 'any' })),
-    result: 'unknown',
-  };
+  // binds any argument (P1). The test is the one of the full call
+  // (`annotationRefusesOperand`): a `NaN` point at a point parameter is
+  // accepted, as the evaluation accepts it.
+  const all = [...prefix, ...args];
   if (
     context.engine.strict &&
-    declaredSignatureRefusesOperand(contract, [...prefix, ...args])
+    params.some((p, i) =>
+      annotationRefusesOperand(p.annotated ?? 'any', all[i])
+    )
   )
     return 'error';
   return context.derive(st.head, [...st.children, ...args]);

@@ -69,7 +69,6 @@ import {
   isString,
   isNumber,
   isAbsentSymbol,
-  isNaNPointValue,
   isExpression,
   sym,
   isFreeName,
@@ -135,7 +134,7 @@ import {
 } from './boxed-expression/ambient-chain.js';
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import {
-  acceptsNaNPointAt,
+  acceptsAbsentOrNaNValueAt,
   hasPointArm,
   pointArity,
 } from './collection-utils.js';
@@ -8749,14 +8748,10 @@ function makeLambda(
     const accept = (arg: NamedElement, i: number): NamedElement => {
       const v = values[i];
       if (v === undefined) return arg;
-      const pointParam = pointParamTypes.get(i);
-      const admitted = numericParamIndexes.includes(i)
-        ? v.isNaN === true || isAbsentSymbol(v)
-        : pointParam !== undefined &&
-          isNaNPointValue(v) &&
-          isFunction(v) &&
-          acceptsNaNPointAt(pointParam, v.nops);
-      if (!admitted) return arg;
+      // The admission that the validation at boxing and the type of a call
+      // read too (`acceptsAbsentOrNaNTypeAt()`, `collection-utils.ts`).
+      const slot = i < params.length ? parameterSlotType(params[i]) : undefined;
+      if (slot === undefined || !acceptsAbsentOrNaNValueAt(v, slot)) return arg;
       changed = true;
       return { ...arg, type: 'any' as Type };
     };

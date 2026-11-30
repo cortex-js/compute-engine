@@ -348,5 +348,18 @@ After stage E, the places where the code contradicted the rules were settled:
   as its value when an annotation refuses a supplied argument
   (`literalAnnotationsRefuse`; `Missing` is refused as at boxing, not at a
   numeric or a point parameter).
+- The static tests are conservative by construction. An argument is
+  refused (`annotationRefusesOperand`) only when each arm of its type is,
+  with each transparent alias unfolded, also inside a union (`unionArms`),
+  and an arm that the evaluation accepts without a check is not refused:
+  `NaN` and `Missing` at a numeric parameter, `Missing` at a point
+  parameter, a `NaN` point at a parameter with a point arm of its arity.
+  That admission is one function (`acceptsAbsentOrNaNTypeAt`,
+  `collection-utils.ts`), which the validation at boxing, the evaluation of
+  a literal (`makeLambda`) and the type of a call all read. The undecided
+  hold beside a map unfolds aliases too: `u: U` with
+  `U = real | list<real>` at `b: real` holds the call. The grid
+  `test/compute-engine/binding-model-phase2-admission-grid.test.ts` checks
+  every parameter type, argument, form and route against the value.
 - `lambdaBroadcastType` always receives a slot plan; the typing arm by arm
   (`byArms`) that only ran without one is removed.

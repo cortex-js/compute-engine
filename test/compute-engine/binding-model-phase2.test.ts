@@ -1740,3 +1740,76 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
     ]);
   });
 });
+
+describe('A TRANSPARENT ALIAS OF A UNION BESIDE A MAP', () => {
+  // With `U = real | list<real>`, `u: U` with no value at `b: real` beside a
+  // map is undecided: the alias is unfolded before the type is split into
+  // arms. The call is held, and `u := [1, 2]` is then the
+  // `incompatible-type` error of the call. It was `[7, 7]`.
+  const literal = fn(7, typed('a', 'broadcastable<real>'), typed('b', 'real'));
+  const routes: [string, (ce: ComputeEngine) => Json][] = [
+    [
+      'an annotated literal',
+      (ce) => {
+        define(ce, 'f', literal);
+        return ['f', ['List', 1, 2], 'u'];
+      },
+    ],
+    [
+      'a name declared with the literal as its value',
+      (ce) => {
+        ce.declare('f', { value: ce.box(literal as never) } as never);
+        return ['f', ['List', 1, 2], 'u'];
+      },
+    ],
+    ['Apply', () => ['Apply', literal, ['List', 1, 2], 'u']],
+  ];
+  for (const [what, route] of routes)
+    test(what, () => {
+      const ce = engine();
+      ce.declareType('U', 'real | list<real>', { alias: true });
+      ce.declare('u', 'U');
+      const x = ce.box(route(ce) as never);
+      const early = x.evaluate();
+      expect(early.json).toEqual(x.json);
+      ce.assign('u', ce.box(['List', 1, 2]));
+      expect(errorCode(x.evaluate())).toBe('incompatible-type');
+      expect(errorCode(early.evaluate())).toBe('incompatible-type');
+      ce.assign('u', 2.5);
+      expect(x.evaluate().json).toEqual(['List', 7, 7]);
+    });
+});
+
+describe('A NaN POINT AT A POINT PARAMETER OF A LITERAL HELD BY A NAME', () => {
+  // The evaluation accepts a point of `NaN` coordinates at a point parameter
+  // (the value of a read past the end of a list of points), and the type of
+  // the call reads the same admission (`acceptsAbsentOrNaNTypeAt`): with
+  // `L` declared with the value `(p: tuple<real, real>, k: real) ↦ 7`,
+  // `L((NaN, NaN))` is a residual function, and its completed call is `7`.
+  // Both were typed `error`. Applied directly, the completed call was
+  // typed `error` too.
+  const literal = fn(7, typed('p', 'tuple<real, real>'), typed('k', 'real'));
+  const nanPoint = ['Tuple', 'NaN', 'NaN'];
+  for (const how of ['declared', 'applied directly'])
+    test(`a literal ${how}`, () => {
+      const ce = engine();
+      let head: Json = literal;
+      if (how === 'declared') {
+        ce.declare('L', { value: ce.box(literal as never) } as never);
+        head = 'L';
+      }
+      const partial = ce.box([head, nanPoint] as never);
+      expect(partial.type.toString()).not.toBe('error');
+      expect(partial.evaluate().operator).toBe('Function');
+      const full = ce.box([head, nanPoint, 1] as never);
+      expect(full.type.toString()).toBe('integer');
+      expect(full.evaluate().json).toBe(7);
+      const completed = ce.box([[head, nanPoint], 1] as never);
+      expect(completed.type.toString()).not.toBe('error');
+      expect(completed.evaluate().json).toBe(7);
+      // The scalar `NaN` is not a point: it is refused.
+      const scalar = ce.box([head, 'NaN', 1] as never);
+      expect(scalar.type.toString()).toBe('error');
+      expect(errorCode(scalar.evaluate())).toBe('incompatible-type');
+    });
+});

@@ -86,6 +86,7 @@ import {
   isAbsentArithmeticOperand,
   isAbsentSymbol,
   isFunction,
+  isNaNPointValue,
   isNumber,
   isString,
   isSymbol,
@@ -2704,6 +2705,55 @@ export function hasPointArm(param: Readonly<Type>): boolean {
  */
 export function acceptsNaNPointAt(param: Readonly<Type>, n: number): boolean {
   return pointArmArities(param).includes(n);
+}
+
+/**
+ * Whether a parameter of a user function annotated `param` accepts, without
+ * a check against the annotation, a value of the type `t`: `NaN` (the type
+ * `nan`) and the absent value (`missing`) at a numeric parameter, the absent
+ * value at a point parameter (`pointArity()`), and a `NaN` point (a tuple
+ * whose coordinates are all `nan`) at a parameter with a point arm of its
+ * arity (`acceptsNaNPointAt()`). At a parameter declared `broadcastable<T>`
+ * the value is read as a `T`.
+ *
+ * Each route reads the admission here: the validation of a call at boxing
+ * and of the evaluated arguments (`acceptsNaNArgument()`,
+ * `boxed-expression/validate.ts`; `makeLambda()`, `function-utils.ts`)
+ * through {@link acceptsAbsentOrNaNValueAt}, and the type of a call
+ * (`literalAnnotationsRefuse()`, `boxed-expression/boxed-function.ts`) on
+ * the type of the argument.
+ */
+export function acceptsAbsentOrNaNTypeAt(t: Type, param: Type): boolean {
+  if (typeof param === 'object' && param.kind === 'broadcastable')
+    param = param.elements;
+  const r = resolveTypeAlias(t);
+  if (isSubtype(param, 'number')) return r === 'missing' || isSubtype(r, 'nan');
+  if (r === 'missing') return pointArity(param) !== undefined;
+  return (
+    typeof r !== 'string' &&
+    r.kind === 'tuple' &&
+    r.elements.length > 0 &&
+    r.elements.every((x) => isSubtype(x.type, 'nan')) &&
+    acceptsNaNPointAt(param, r.elements.length)
+  );
+}
+
+/** {@link acceptsAbsentOrNaNTypeAt} for the argument `op`: its value is read
+ * too, so a `NaN` number and a `NaN` point are accepted whatever their
+ * static type. */
+export function acceptsAbsentOrNaNValueAt(
+  op: Expression,
+  param: Type
+): boolean {
+  const p =
+    typeof param === 'object' && param.kind === 'broadcastable'
+      ? param.elements
+      : param;
+  if (isSubtype(p, 'number')) {
+    if (op.isNaN === true || isAbsentSymbol(op)) return true;
+  } else if (isNaNPointValue(op) && isFunction(op))
+    return acceptsNaNPointAt(p, op.nops);
+  return acceptsAbsentOrNaNTypeAt(op.type.type, p);
 }
 
 /**

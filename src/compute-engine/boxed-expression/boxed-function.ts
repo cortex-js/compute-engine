@@ -232,6 +232,7 @@ import {
   isRecordShapedType,
   broadcastCellTypeOf,
   pointArity,
+  acceptsAbsentOrNaNTypeAt,
   collectionTypeBesideAbsence,
   isAbsenceOnlyType,
   staticShapeOfType,
@@ -17843,8 +17844,14 @@ function partialLiteralCallType(
  * here. The absent value `Missing` is refused as at boxing
  * (`refusesAbsentArgument`): not at a numeric or a point parameter, where
  * the call gives `Missing`; an argument that only may be absent (`Nothing`,
- * a type with a `missing` arm) is not refused here. False in non-strict
- * mode and for a call with a `Spread` argument.
+ * a type with a `missing` arm) is not refused here. `NaN` at a numeric
+ * parameter and a `NaN` point at a point parameter are accepted, as the
+ * evaluation accepts them (`acceptsAbsentOrNaNTypeAt`): with
+ * `L := (p: tuple<real, real>, k: real) ↦ 7`, `L((NaN, NaN))` is a residual
+ * function. A union, or an alias of one, is refused when each of its arms
+ * is (`unionArms`). The answer is true only when the evaluation refuses
+ * every value of the type of the argument; when in doubt it is false.
+ * False in non-strict mode and for a call with a `Spread` argument.
  */
 function literalAnnotationsRefuse(
   value: Expression | undefined,
@@ -17859,44 +17866,71 @@ function literalAnnotationsRefuse(
     .filter((p) => !isRestParameter(p))
     .map((p) => declaredParamType(p) ?? 'any');
   if (types.every((t) => t === 'any')) return false;
-  return operands.slice(0, types.length).some((d, i) => {
-    const p = types[i];
-    if (p === 'any') return false;
-    const t = resolveTypeAlias(d.type);
-    // The absent value is refused as at boxing (`refusesAbsentArgument`):
-    // not at a numeric or a point parameter, where the call gives
-    // `Missing`, nor at one that admits it. An argument that only may be
-    // absent is decided by its value.
-    if (t === 'missing') {
-      const q =
-        typeof p === 'object' && p.kind === 'broadcastable' ? p.elements : p;
-      return !(
-        q === 'unknown' ||
-        isSubtype('missing', q) ||
-        isSubtype(q, 'number') ||
-        pointArity(q) !== undefined
-      );
-    }
-    if (mayBeAbsentType(t)) return false;
-    return typeRefusedAt(d.type, p);
-  });
+  return operands
+    .slice(0, types.length)
+    .some((d, i) => annotationRefusesOperand(types[i], d));
 }
 
-/** True when a value of the type `t` may be absent: `missing`, `nothing`,
- * or a union with such an arm. */
-function mayBeAbsentType(t: Type): boolean {
-  if (t === 'missing' || t === 'nothing') return true;
-  return (
-    typeof t === 'object' && t.kind === 'union' && t.types.some(mayBeAbsentType)
+/**
+ * True when the evaluation of a function literal refuses, for every value
+ * of its type, the argument `d` at a parameter annotated `p` (`any` for a
+ * parameter with no annotation, which binds any argument, P1). The test of
+ * each argument of {@link literalAnnotationsRefuse}, and of the completed
+ * call of a partial application (`partialApplicationCompletionType`,
+ * `library/core.ts`). When in doubt the answer is false.
+ */
+export function annotationRefusesOperand(
+  p: Type,
+  d: OperandDescriptor
+): boolean {
+  if (p === 'any') return false;
+  const arms = unionArms(d.type);
+  // The absent value is refused as at boxing (`refusesAbsentArgument`):
+  // not at a parameter that admits it (`acceptsAbsentOrNaNTypeAt` reads
+  // the numeric and the point parameters, where the call gives `Missing`).
+  // An argument that only may be absent is decided by its value.
+  if (arms.length === 1 && arms[0] === 'missing') {
+    const q =
+      typeof p === 'object' && p.kind === 'broadcastable' ? p.elements : p;
+    return !(
+      q === 'unknown' ||
+      isSubtype('missing', q) ||
+      acceptsAbsentOrNaNTypeAt('missing', q)
+    );
+  }
+  if (arms.some((t) => t === 'missing' || t === 'nothing')) return false;
+  // Refused when every arm is refused: an arm that the evaluation accepts
+  // without a check (`NaN` at a numeric parameter, a `NaN` point at a
+  // point parameter, `acceptsAbsentOrNaNTypeAt`) is not.
+  return arms.every(
+    (t) => !acceptsAbsentOrNaNTypeAt(t, p) && typeRefusedAt(t, p)
   );
 }
 
+/**
+ * The arms of the type `t`: the arms of a union, with each transparent
+ * alias unfolded (`resolveTypeAlias`), also an alias that is an arm of a
+ * union. With `U = real | list<real>`, the arms of `U | string` are
+ * `real`, `list<real>` and `string`. A cycle of aliases stops at the
+ * alias it meets again, which is then one arm.
+ */
+function unionArms(t: Type, seen: Set<Type> = new Set()): Type[] {
+  const r = resolveTypeAlias(t);
+  if (typeof r !== 'object' || r.kind !== 'union' || seen.has(r)) return [r];
+  seen.add(r);
+  return r.types.flatMap((arm) => unionArms(arm, seen));
+}
+
 /** True when the parameter type `p` refuses every value of the type `t`
- * (`declaredSignatureRefusesOperand`, the static check of a call). */
+ * (`declaredSignatureRefusesOperand`, the static check of a call), read
+ * arm by arm (`unionArms`): a union, or an alias of one, is refused when
+ * each of its arms is. */
 function typeRefusedAt(t: Type, p: Type): boolean {
-  return declaredSignatureRefusesOperand(
-    { kind: 'signature', args: [{ type: p }], result: 'unknown' },
-    [describeType(t)]
+  return unionArms(t).every((arm) =>
+    declaredSignatureRefusesOperand(
+      { kind: 'signature', args: [{ type: p }], result: 'unknown' },
+      [describeType(arm)]
+    )
   );
 }
 
@@ -18082,9 +18116,9 @@ function wholeArgumentHolds(
     if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
     // The admission is undecided when an arm of the type of the argument
     // is refused and another is not.
-    const t = op.type.type;
-    const arms = typeof t === 'object' && t.kind === 'union' ? t.types : [t];
-    const refused = arms.map((arm) => typeRefusedAt(arm, p));
+    // A transparent alias is unfolded (`unionArms`): with
+    // `U = real | list<real>`, `u: U` at `b: real` is undecided.
+    const refused = unionArms(op.type.type).map((arm) => typeRefusedAt(arm, p));
     return refused.some((r) => r) && refused.some((r) => !r);
   });
 }

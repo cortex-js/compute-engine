@@ -10,7 +10,7 @@ import {
   typeCouldBeNumericTuple,
   typeIsProvablyNonNumericCollection,
   pointArity,
-  acceptsNaNPointAt,
+  acceptsAbsentOrNaNValueAt,
 } from '../collection-utils.js';
 
 import {
@@ -143,7 +143,6 @@ import {
   isNumber,
   isString,
   isAbsentSymbol,
-  isNaNPointValue,
   isContinuationOperand,
   containsContinuationOperand,
   hasInferredType,
@@ -4152,41 +4151,16 @@ function acceptsNaNArgument(
   internals: ValidateArgumentsInternals | undefined
 ): boolean {
   if (internals?.userFunction !== true) return false;
-  // At a parameter declared `broadcastable<T>`, an argument that is not a
-  // collection binds whole and is read as a `T`: the absent value and `NaN`
-  // are accepted where `T` accepts them.
-  if (typeof param === 'object' && param.kind === 'broadcastable')
-    param = param.elements;
-  // The absent value at a point parameter (a tuple of numbers,
-  // `pointArity()`) makes the call `Missing`, as at a numeric parameter. A
-  // `NaN` point (a tuple whose coordinates are all `NaN`, the value of a
-  // read past the end of a list of points) is accepted at a point parameter
-  // of its arity, and at a union with a point arm of its arity
-  // (`tuple<real, real> | string`, `acceptsNaNPointAt()`), as `NaN` is at a
-  // numeric parameter. The scalar `NaN` is still refused: it is not a
-  // point. An absent argument at such a union is checked as usual.
-  if (!isSubtype(param, 'number')) {
-    const opType = resolveTypeAlias(op.type.type);
-    if (opType === 'missing') return pointArity(param) !== undefined;
-    let n: number | undefined;
-    if (isNaNPointValue(op) && isFunction(op)) n = op.nops;
-    else if (
-      typeof opType !== 'string' &&
-      opType.kind === 'tuple' &&
-      opType.elements.length > 0 &&
-      opType.elements.every((x) => isSubtype(x.type, 'nan'))
-    )
-      n = opType.elements.length;
-    return n !== undefined && acceptsNaNPointAt(param, n);
-  }
-  // An absent argument (the literal `Missing`, typed `missing`) is accepted
-  // at a numeric parameter of a user function, as `NaN` is: the call is
-  // `Missing` (see above).
-  return (
-    op.isNaN === true ||
-    op.type.matches('nan') ||
-    resolveTypeAlias(op.type.type) === 'missing'
-  );
+  // The rule is shared with the evaluation of a function literal and with
+  // the type of a call (`acceptsAbsentOrNaNTypeAt()`): `NaN` and the absent
+  // value at a numeric parameter, the absent value at a point parameter
+  // (`pointArity()`), whose call is `Missing`, and a `NaN` point (the value
+  // of a read past the end of a list of points) at a parameter with a point
+  // arm of its arity (`tuple<real, real> | string`, `acceptsNaNPointAt()`).
+  // The scalar `NaN` is still refused at a point parameter: it is not a
+  // point. At a parameter declared `broadcastable<T>`, an argument that is
+  // not a collection binds whole and is read as a `T`.
+  return acceptsAbsentOrNaNValueAt(op, param);
 }
 
 export function refusesAbsentArgument(
