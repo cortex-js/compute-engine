@@ -207,6 +207,19 @@
 
 ### Resolved Issues
 
+- **`solve()` finds the roots in a scope where a user function has the name
+  of a library operator** (CE-1784). In a scope that defines a function
+  `Divide`, `2x = 3` gave no root (`[]`), and `x^2 = 2` gave `±10√10`: the
+  solver built each root as a call of the user function. The `Solve`
+  operator gave `[]` too. Both now give the roots of the library operators,
+  `[3/2]` and `[√2, -√2]`. A call of the user function and a user variable
+  in the equation keep their values. The same applies to a user `Sqrt` or
+  another library name; a root that holds the library operator is written
+  `["Apply", ["Module", "Sqrt"], 2]` in MathJSON in that scope. With a user
+  value of `Pi`, `Solve` over an interval now gives the roots in terms of the
+  library π, written `["Module", "Pi"]` in MathJSON, where it stayed
+  unevaluated before.
+
 - **An exact number keeps its value in a scope where a user function has the
   name of a library operator** (CE-1935). In a scope that defines a function
   `Divide`, `n.simplify()` of the number `√2/2` gave the value of the user

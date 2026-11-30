@@ -19,6 +19,7 @@ import {
   sameBindingDef,
   withBorrowedBinding,
   withCallableBinding,
+  withLibraryBindings,
   readsActivation,
 } from './binders.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -7324,10 +7325,18 @@ export class BoxedFunction
       vars === undefined || vars === null
         ? undefined
         : normalizedUnknownsForSolve(vars);
+    // The solver builds its roots by name (`Divide(3, 2)` for `2x = 3`): in
+    // a scope where a user function `Divide` shadows the library operator,
+    // it runs where each shadowed library name that the equation and the
+    // unknowns do not name reads the library definition again
+    // (`withLibraryBindings()`).
     return withArbitraryIndexes(
       this.engine,
       [this],
-      () => this._solveWithIndexes(names),
+      () =>
+        withLibraryBindings(this.engine, [this], names ?? [], () =>
+          this._solveWithIndexes(names)
+        ),
       { unknowns: names ?? [] }
     );
   }
