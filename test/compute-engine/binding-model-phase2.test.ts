@@ -1051,3 +1051,236 @@ describe('THE CALL THAT COMPLETES A PARTIAL APPLICATION', () => {
       await check(ce, json, ['List', 11, 12]);
   });
 });
+
+describe('P2 BESIDE A MAP: A VALUE THAT ARRIVES LATE', () => {
+  // `(a: broadcastable<number>, b: number)` with `[1, 2]` at `a` and a
+  // symbol `u` at `b` that is assigned `[3, 4]` after the call is boxed: the
+  // evaluation gives the `incompatible-type` error of the call, as the call
+  // boxed with `[3, 4]` does, on every route. It was `[[4, 5], [5, 6]]` on
+  // the named route and a list of two errors on the others.
+  const annotated = fn(
+    ['Add', 'a', 'b'],
+    typed('a', 'broadcastable<number>'),
+    typed('b', 'number')
+  );
+  const routes: [string, (ce: ComputeEngine, xs: Json) => Json[]][] = [
+    [
+      'a declared signature',
+      (ce, xs) => {
+        ce.declare('f', '(broadcastable<number>, number) -> number');
+        define(ce, 'f', fn(['Add', 'a', 'b'], 'a', 'b'));
+        return ['f', xs, 'u'];
+      },
+    ],
+    [
+      'an annotated literal assigned to a name',
+      (ce, xs) => {
+        define(ce, 'f', annotated);
+        return ['f', xs, 'u'];
+      },
+    ],
+    ['Apply', (_ce, xs) => ['Apply', annotated, xs, 'u']],
+    ['the literal applied directly', (_ce, xs) => [annotated, xs, 'u']],
+  ];
+  for (const [what, route] of routes)
+    for (const xs of [
+      ['List', 1, 2],
+      ['Range', 1, 1e8],
+    ] as Json[])
+      for (const utype of ['unknown', 'number | list<number>'])
+        test(`${what}, ${JSON.stringify(xs)}, u: ${utype}`, async () => {
+          const ce = engine();
+          ce.declare('u', utype);
+          const json = route(ce, xs);
+          const x = ce.box(json as never);
+          ce.assign('u', ce.box(['List', 3, 4]));
+          const v = x.evaluate();
+          expect([json, errorCode(v)]).toEqual([json, 'incompatible-type']);
+          expect((await x.evaluateAsync()).json).toEqual(v.json);
+          const boxed = json.map((j) => (j === 'u' ? ['List', 3, 4] : j));
+          expect(errorCode(value(ce, boxed))).toBe('incompatible-type');
+        });
+
+  test('a union argument with no value holds the call; a number then maps', () => {
+    const ce = engine();
+    ce.declare('u', 'number | list<number>');
+    ce.declare('f', '(broadcastable<number>, number) -> number');
+    define(ce, 'f', fn(['Add', 'a', 'b'], 'a', 'b'));
+    const calls: Json[] = [
+      ['f', ['List', 1, 2], 'u'],
+      ['Apply', annotated, ['List', 1, 2], 'u'],
+    ];
+    for (const json of calls) {
+      const x = ce.box(json as never);
+      expect([json, x.evaluate().json]).toEqual([json, x.json]);
+    }
+    ce.assign('u', 5);
+    for (const json of calls)
+      expect([json, value(ce, json).json]).toEqual([json, ['List', 6, 7]]);
+  });
+});
+
+describe('A CALLBACK WITH A DECLARED SCALAR PARAMETER REFUSES A ROW', () => {
+  // Under P2 a user function with a parameter declared `number` refuses a
+  // row, as `f([1, 2])` does; only a parameter declared `broadcastable<T>`
+  // maps it (P3), and a parameter with no declaration binds it whole (P1).
+  // A library operator maps over the row operator-wide.
+  const rows = ['List', ['List', 1, 2], ['List', 3, 4, 5]];
+  const each = (x: Expression): Json[] =>
+    Array.from(x.evaluate().each()).map((e) => e.json);
+
+  test('a declared (number) -> number: the Map is a type error', () => {
+    const ce = engine();
+    ce.declare('f', '(number) -> number');
+    define(ce, 'f', fn(['Multiply', 2, 'x'], 'x'));
+    ce.declare('xs', 'list<list<number>>');
+    for (const json of [
+      ['Map', 'f', rows],
+      ['Map', 'f', 'xs'],
+    ])
+      expect([json, ce.box(json as never).type.toString()]).toEqual([
+        json,
+        'error',
+      ]);
+  });
+
+  test('an annotated literal in place: the Map is a type error', () => {
+    const ce = engine();
+    const x = ce.box([
+      'Map',
+      fn(['Multiply', 2, 'x'], typed('x', 'number')),
+      rows,
+    ] as never);
+    expect(x.type.toString()).toBe('error');
+  });
+
+  for (const [what, param] of [
+    ['broadcastable<number>', typed('x', 'broadcastable<number>')],
+    ['no declaration', 'x'],
+  ] as [string, Json][])
+    test(`a parameter with ${what} keeps its value`, () => {
+      const ce = engine();
+      const literal = fn(['Multiply', 2, 'x'], param);
+      define(ce, 'g', literal);
+      for (const json of [
+        ['Map', 'g', rows],
+        ['Map', literal, rows],
+      ]) {
+        const x = ce.box(json as never);
+        expect([json, x.type.toString()]).not.toEqual([json, 'error']);
+        expect([json, each(x)]).toEqual([
+          json,
+          [
+            ['List', 2, 4],
+            ['List', 6, 8, 10],
+          ],
+        ]);
+      }
+    });
+
+  test('a library operator still maps over each row', () => {
+    const ce = engine();
+    const x = ce.box(['Map', 'Sqrt', ['List', ['List', 1, 4], ['List', 9]]]);
+    expect(x.type.toString()).not.toBe('error');
+    expect(each(x)).toEqual([
+      ['List', 1, 2],
+      ['List', 3],
+    ]);
+  });
+});
+
+describe('A PARTIAL APPLICATION OF A NAME THAT HOLDS A LITERAL', () => {
+  // A name declared with a literal as its value (an Epsil `let`) is applied
+  // as the literal: its partial application is one residual that holds the
+  // list whole, and the completing call maps, as `Apply` does. It was a
+  // list of residuals, one per element.
+  const literal = fn(
+    ['Add', 'x', 'y'],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real')
+  );
+  const three = fn(
+    ['Add', 'x', ['Multiply', 10, 'y'], ['Multiply', 100, 'z']],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real'),
+    typed('z', 'real')
+  );
+  test('one residual, then the full call', async () => {
+    const ce = engine();
+    ce.declare('L', { value: ce.box(literal as never) } as never);
+    const partial = ce.box(['L', ['List', 1, 2]]);
+    expect(partial.type.toString()).toBe('(y: real) -> any');
+    expect(partial.evaluate().operator).toBe('Function');
+    for (const json of [
+      ['Apply', ['L', ['List', 1, 2]], 10],
+      ['L', ['List', 1, 2], 10],
+    ]) {
+      const x = ce.box(json as never);
+      expect([json, x.evaluate().json]).toEqual([json, ['List', 11, 12]]);
+      expect([json, (await x.evaluateAsync()).json]).toEqual([
+        json,
+        ['List', 11, 12],
+      ]);
+    }
+  });
+
+  test('three parameters applied one at a time', () => {
+    const ce = engine();
+    ce.declare('M', { value: ce.box(three as never) } as never);
+    expect(
+      value(ce, ['Apply', ['Apply', ['M', ['List', 1, 2]], 3], 4]).json
+    ).toEqual(['List', 431, 432]);
+    expect(value(ce, ['Apply', ['M', ['List', 1, 2], 3], 4]).json).toEqual([
+      'List',
+      431,
+      432,
+    ]);
+  });
+});
+
+describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
+  // `f(If(0 < t, [1, 2, 3]))` maps over the list and keeps the restriction
+  // in each cell, where `Sin` lifts it over the call. With `t := 1` both
+  // give the value of the call.
+  const cond = ['If', ['Less', 0, 't'], ['List', 1, 2, 3]];
+  const f = fn(['Multiply', 2, 'x'], typed('x', 'broadcastable<real>'));
+  test('t free: one restricted cell per element', () => {
+    const ce = engine();
+    define(ce, 'f', f);
+    expect(value(ce, ['f', cond]).json).toEqual([
+      'List',
+      ['If', ['Less', 0, 't'], 2],
+      ['If', ['Less', 0, 't'], 4],
+      ['If', ['Less', 0, 't'], 6],
+    ]);
+  });
+  test('t := 1: the value of the call', () => {
+    const ce = engine();
+    define(ce, 'f', f);
+    ce.assign('t', 1);
+    expect(value(ce, ['f', cond]).json).toEqual(['List', 2, 4, 6]);
+  });
+});
+
+describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
+  // `T := (a: broadcastable<number>) ↦ 2a` and `y: number | tuple<real,
+  // real>`: once `y` holds a point, the list `[y, y]` maps and each cell
+  // binds the point whole.
+  const T = fn(['Multiply', 2, 'a'], typed('a', 'broadcastable<number>'));
+  test('[y, y] with y := (1, 2)', () => {
+    const ce = engine();
+    define(ce, 'T', T);
+    ce.declare('y', 'number | tuple<real, real>');
+    ce.assign('y', ce.box(['Tuple', 1, 2]));
+    expect(value(ce, ['Apply', T, ['List', 'y', 'y']]).json).toEqual([
+      'List',
+      ['Tuple', 2, 4],
+      ['Tuple', 2, 4],
+    ]);
+    expect(value(ce, ['T', ['List', 'y', 'y']]).json).toEqual([
+      'List',
+      ['Tuple', 2, 4],
+      ['Tuple', 2, 4],
+    ]);
+  });
+});

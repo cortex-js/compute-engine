@@ -586,8 +586,10 @@ import {
   inferFunctionLiteralEffects,
 } from './effects-inference.js';
 import {
+  declaredParamType,
   functionLiteralParameterNames,
   isFunctionLiteralParameter,
+  isRestParameter,
   isScalarType,
   capturedTypesWidened,
   resultOutsideCallType,
@@ -13572,9 +13574,15 @@ function applyWholeRestrictionPlan(
  * lifted over the whole call (`liftWholeRestrictions`).
  *
  * - A broadcastable library operator maps every operand.
- * - A user function maps the operand at a parameter whose declared type is
- *   a scalar type (the element-wise broadcast of a user function). An
- *   unannotated parameter (`unknown`) is not lifted: its body can take the
+ * - A user function: the operand at a parameter whose declared type is a
+ *   scalar type. A restricted scalar there is lifted (`f(If(c, 3))` is
+ *   `If(c, f(3))`); a restricted list there is refused when it is boxed
+ *   (P2 of the parameter-binding model). A parameter declared
+ *   `broadcastable<T>` is not lifted: the call maps over the list, and
+ *   each cell holds the restriction (`f(If(c, [1, 2]))` is
+ *   `[If(c, f(1)), If(c, f(2))]`, where `Sin(If(c, [1, 2]))` is
+ *   `If(c, [Sin(1), Sin(2)])`). An unannotated parameter (`unknown`) is not
+ *   lifted: its body can take the
  *   collection whole or discharge its absence (`Coalesce`, `??`). A
  *   parameter with a default value and a rest parameter are not lifted
  *   either: each of them gives a value of its own for an absent argument.
@@ -14778,7 +14786,7 @@ function isVacuousLiftOperand(op: Expression): boolean {
 function lambdaBroadcastType(
   ops: ReadonlyArray<LambdaCallOperand>,
   perElementResult: Type,
-  slots: ReturnType<typeof broadcastableParamSlots>,
+  slots: BroadcastSlotPlan,
   inferredResult: boolean,
   generic = false,
   // The per-element result derived from the body for the mapped operands
@@ -14791,16 +14799,10 @@ function lambdaBroadcastType(
   ) => Type | undefined,
   // The function literal that is applied, when it is known.
   literal?: Expression,
-  // For a generic literal: the instantiated result of the call when each
-  // operand with a type in `arms` has that type and the other operands keep
-  // their types. It lets union operands be typed arm by arm
-  // (`operandArms`).
-  instantiateWith?: (arms: ReadonlyArray<Type | undefined>) => Type | undefined,
   // The type to read for each operand in place of the type of the operand
   // expression, or `undefined` to read the expression. An operand with such
   // a type takes part in the broadcast, unless `wholeAt` marks it. Only the
-  // typing arm by arm (`byArms` below) gives it, to type the arms of union
-  // operands.
+  // typing of an operand with absent points below gives it.
   operandTypes?: ReadonlyArray<Type | undefined>,
   // The operands of `operandTypes` that bind whole: their type is an arm
   // that the broadcast does not map (a `set`, a scalar), and the call passes
@@ -14812,7 +14814,7 @@ function lambdaBroadcastType(
   // (ROADMAP CE-420). The call is typed with the absent points removed from
   // the operand, and a `missing` arm is added to the result at their depths
   // (`declaredPointAbsence`).
-  if (slots !== undefined && operandTypes === undefined) {
+  if (operandTypes === undefined) {
     const absence = declaredPointAbsence(
       slots,
       ops.map((x) => x.type)
@@ -14826,7 +14828,6 @@ function lambdaBroadcastType(
         generic,
         derive,
         literal,
-        instantiateWith,
         absence.types,
         // An operand given a type here takes part in the broadcast unless
         // `wholeAt` marks it: keep the participation it had.
@@ -14876,7 +14877,6 @@ function lambdaBroadcastType(
   // `f: (broadcastable<tuple<real, real>>, tuple<real, real>) -> real`,
   // `f((1, 2), (1, 1))` is a `real`.
   const bindsAtScalarSlot = (i: number): boolean => {
-    if (slots === undefined) return true;
     const slot = slots.at(i);
     return (
       slot.mappable &&
@@ -14905,7 +14905,7 @@ function lambdaBroadcastType(
       ) ?? 'any'
     );
 
-  const mappable = (i: number) => slots === undefined || slots.at(i).mappable;
+  const mappable = (i: number) => slots.at(i).mappable;
   // An operand typed with the open form `R | tuple | list<R | tuple |
   // list<any>>` (`isOpenPointForm`), the type of a call over an operand of
   // type `unknown`, can hold the same values as such an operand: a number, a
@@ -14959,139 +14959,14 @@ function lambdaBroadcastType(
   const mappedTypes = ops.flatMap((_x, i) =>
     participates(i) ? [typeAt(i)] : []
   );
-  // The result of the call for one combination of arms of the operands at
-  // `indices`: `combo[k]` is the arm of the operand `indices[k]`, with its
-  // type and whether the broadcast maps it. A generic literal reads the
-  // result from its type solver (`instantiateWith`). Another literal derives
-  // it from its body (`derive`): through the broadcast below when an arm is
-  // mapped, and with each operand typed as its arm when every arm binds
-  // whole.
-  const comboResult = (
-    indices: ReadonlyArray<number>,
-    combo: ReadonlyArray<OperandArm>
-  ): Type | undefined => {
-    const types: Array<Type | undefined> = ops.map(() => undefined);
-    const whole: boolean[] = ops.map(() => false);
-    indices.forEach((i, k) => {
-      types[i] = combo[k].type;
-      whole[i] = !combo[k].mapped;
-    });
-    const armResult = generic ? instantiateWith?.(types) : perElementResult;
-    if (armResult === undefined) return undefined;
-    if (combo.some((arm) => arm.mapped))
-      return (
-        lambdaBroadcastType(
-          ops,
-          armResult,
-          slots,
-          inferredResult,
-          generic,
-          derive,
-          literal,
-          undefined,
-          types,
-          whole
-        ) ?? armResult
-      );
-    // The numeric-tuple rule above, for these arms. It applies only when
-    // the function has a value (`literal`): the body may then compute on
-    // the tuple and give a value of another shape. A function with no value
-    // does not evaluate, and the call keeps the signature result.
-    if (
-      literal !== undefined &&
-      indices.some(
-        (i, k) =>
-          isTupleArgumentType(combo[k].type) && parameterReachesBody(literal, i)
-      ) &&
-      (inferredResult || isSubtype(armResult, 'number'))
-    )
-      return (
-        componentwiseTupleCallType(
-          literal,
-          ops.map((_x, i) => types[i] ?? typeAt(i))
-        ) ?? 'any'
-      );
-    if (generic) return armResult;
-    // When the body gives no type for the arms, the signature result
-    // stands, as it does for a call over operands of those types alone.
-    return (
-      derive?.(
-        ops.map(() => false),
-        types
-      ) ?? armResult
-    );
-  };
-  // The type of the call when the operands at `indices` are typed arm by
-  // arm (`operandArms`), or `undefined` when that typing does not apply.
-  // The call maps a value of a mapped arm at its leaves and passes a value
-  // of another arm whole, and each operand takes its value independently of
-  // the others, so the answer is the union of the results over every
-  // combination of one arm for each operand. With
-  // `h: (x: T, y: T) -> tuple<T, T>` and `a, b: collection<integer>`,
-  // `h(a, b)` is `[(1, 3), (2, 4)]` for two lists, `(Set(1, 2), Set(3, 4))`
-  // for two sets, and `[(1, Set(3, 4)), (2, Set(3, 4))]` for a list and a
-  // set. An operand of `indices` that has no such arms must be one that the
-  // broadcast maps (a list), and it is mapped in every combination;
-  // otherwise the typing does not apply. When the number of combinations
-  // is more than `MAX_OPERAND_ARM_COMBINATIONS`, the answer is `any`, which
-  // holds every value. `armsOf` gives the arms of the type of an operand
-  // (`operandArms` unless the caller gives another rule).
-  const byArms = (
-    indices: ReadonlyArray<number>,
-    armsOf: (t: Type) => ReadonlyArray<OperandArm> | undefined = operandArms
-  ): Type | undefined => {
-    if (slots !== undefined || operandTypes !== undefined) return undefined;
-    if (generic ? instantiateWith === undefined : derive === undefined)
-      return undefined;
-    const armsAt: Array<ReadonlyArray<OperandArm>> = [];
-    let split = false;
-    for (const i of indices) {
-      const arms = armsOf(typeAt(i));
-      if (arms !== undefined) {
-        split = true;
-        armsAt.push(arms);
-        continue;
-      }
-      const t = expandAliasesForLift(typeAt(i));
-      if (t === null || !isMappedActual(t)) return undefined;
-      armsAt.push([{ type: typeAt(i), mapped: true }]);
-    }
-    if (!split) return undefined;
-    const count = armsAt.reduce((n, arms) => n * arms.length, 1);
-    if (count > MAX_OPERAND_ARM_COMBINATIONS) return 'any';
-    const results: Type[] = [];
-    const combo: OperandArm[] = [];
-    const visit = (k: number): boolean => {
-      if (k === armsAt.length) {
-        const r = comboResult(indices, combo);
-        if (r === undefined) return false;
-        results.push(r);
-        return true;
-      }
-      for (const arm of armsAt[k]) {
-        combo[k] = arm;
-        if (!visit(k + 1)) return false;
-      }
-      return true;
-    };
-    if (!visit(0)) return undefined;
-    return reduceType({ kind: 'union', types: results });
-  };
   // An operand whose type is a union with a tuple arm and no arm that the
-  // broadcast maps (`number | tuple<real, real>`) is not split by the typing
-  // by arms above (`operandArms`), and the numeric-tuple rule above does not
-  // read it, because its type is not a tuple. The call binds a value of
-  // each arm whole, and the body then decides the shape of the value: with
-  // `T := a ↦ 2a`, `T(y)` is `6` for `y := 3` and `(6, 8)` for
-  // `y := (3, 4)`. A union of number arms and tuple arms
-  // (`numberOrTupleArms`) is typed arm by arm (`byArms`), and the answer is
-  // `number | tuple<number, number>`. That typing reads every other operand
-  // as a value that the call binds whole, so it applies only when no other
-  // operand can be a collection that the call maps. When it does not apply,
-  // or the union has another arm with the tuple (`string | tuple<real,
-  // real>`), and the result was inferred or is a number type, the answer is
-  // `any`, as for a tuple operand above: the signature result does not
-  // describe the tuple arm. A tuple with only a `missing` arm beside it
+  // broadcast maps (`number | tuple<real, real>`, `string | tuple<real,
+  // real>`) is not read by the numeric-tuple rule above, because its type is
+  // not a tuple. The call binds a value of each arm whole, and the body then
+  // decides the shape of the value: with `T := a ↦ 2a`, `T(y)` is `6` for
+  // `y := 3` and `(6, 8)` for `y := (3, 4)`. When the result was inferred or
+  // is a number type, the answer is `any`, as for a tuple operand above: the
+  // signature result does not describe the tuple arm. A tuple with only a `missing` arm beside it
   // (`missing | tuple<real, real>`) is typed by the derivation from the body
   // after this function (`wholeAbsentTupleArgumentType`), and is not read
   // here.
@@ -15105,8 +14980,7 @@ function lambdaBroadcastType(
     );
   const numberTupleAt = tupleUnionAt((t) => numberOrTupleArms(t) !== undefined);
   // The `any` answers below apply only when the function has a value
-  // (`literal`), as in `comboResult`: the body may then compute on the
-  // tuple. A function with no value does not evaluate, its call stays
+  // (`literal`): the body may then compute on the tuple. A function with no value does not evaluate, its call stays
   // held, and the call keeps the signature result.
   if (
     operandTypes === undefined &&
@@ -15115,34 +14989,14 @@ function lambdaBroadcastType(
     tupleUnionAt(hasUnsplitTupleArm).length > 0
   )
     return 'any';
-  if (numberTupleAt.length > 0 && operandTypes === undefined) {
-    const otherMayMap = ops.some(
-      (x, i) =>
-        !numberTupleAt.includes(i) &&
-        mappable(i) &&
-        (participates(i) ||
-          x.possiblyCollectionTyped ||
-          x.unknownCapture ||
-          (abstractCollectionCell(x.type) !== undefined &&
-            !x.holdsUnindexedCollection))
-    );
-    const byArm = otherMayMap
-      ? undefined
-      : byArms(numberTupleAt, numberOrTupleArms);
-    if (byArm !== undefined) return byArm;
-    if (
-      literal !== undefined &&
-      (inferredResult || isSubtype(perElementResult, 'number'))
-    )
-      return 'any';
-  }
+  if (
+    numberTupleAt.length > 0 &&
+    operandTypes === undefined &&
+    literal !== undefined &&
+    (inferredResult || isSubtype(perElementResult, 'number'))
+  )
+    return 'any';
   if (mapped.length > 0) {
-    // A literal over operands whose types are unions with an arm that the
-    // broadcast does not map (a `set`, a tuple, a scalar, an abstract
-    // `collection`) is typed arm by arm (`byArms`).
-    const byArm = byArms(ops.flatMap((_x, i) => (participates(i) ? [i] : [])));
-    if (byArm !== undefined) return byArm;
-
     // D10 (§4.4, re-ruled 2026-08-04): `perElementResult` is the
     // PER-ELEMENT result — the solver bound each lift-admitted operand's
     // element type — so the ordinary wrap below is the whole answer. It
@@ -15388,17 +15242,6 @@ function lambdaBroadcastType(
         kind: 'list',
         elements: widen(perElementResult, { kind: 'list', elements: 'any' }),
       });
-    // A generic literal over operands of an abstract collection type
-    // (`collection<integer>`) is typed arm by arm: the call maps a value
-    // that is a list or a range at its leaves, and passes a set whole, so
-    // the result is the union of the mapped and whole readings over the
-    // operands (`byArms`). The `broadcastable` of the instantiated result
-    // below does not hold the mapped values: the type solver bound the type
-    // parameter to the whole collection, not to its elements.
-    if (generic) {
-      const byArm = byArms(triggers);
-      if (byArm !== undefined) return byArm;
-    }
     // A top-typed trigger gives a numeric application the top type (see
     // `topTypeOfTriggers` in `broadcast-lift-type.ts`); the cell of an
     // abstract collection is such a trigger too, as in `broadcastLiftType`.
@@ -15894,29 +15737,6 @@ function liftedResultWithinBounds(
 }
 
 /**
- * The result of the generic signature `sig` solved against `actuals`, the
- * operands of one option of a union operand, read at the declared bounds as
- * `liftedResultWithinBounds` reads the result for the whole operand.
- * `undefined` when the solve gives no result.
- *
- * The broadcast typing splits an operand typed `number | list<string>` into
- * its options and solves the signature for each. With
- * `g: (T) -> T where T: number`, the option `list<string>` binds `T` to
- * `string`, as the whole operand `list<string>` does, and is read with `T`
- * at its bound: the result is `number | list<number>`.
- */
-function armResultWithinBounds(
-  sig: Type | undefined,
-  actuals: () => ReadonlyArray<SolveActual>,
-  ctx: ArmInferenceContext
-): Type | undefined {
-  const instantiated = instantiatedResultTypeOverActuals(sig, actuals(), ctx);
-  return instantiated === undefined
-    ? undefined
-    : liftedResultWithinBounds(sig, actuals, ctx, instantiated);
-}
-
-/**
  * The type of a call of a user function literal over operands known by
  * their descriptors, for the descriptor route (`deriveApplicationType`,
  * which reaches it as `BroadcastLiftHooks.lambdaCallType`). It is the part
@@ -15998,13 +15818,6 @@ function lambdaCallTypeOverDescriptors(
         oneRank,
         operandTypes
       );
-  const instantiateWith =
-    (sig: Type) =>
-    (arms: ReadonlyArray<Type | undefined>): Type | undefined =>
-      armResultWithinBounds(sig, () => actualsWithArms(actuals, arms), {
-        threadable: true,
-        resolver,
-      });
 
   if (isOperatorDef(binding)) {
     const def = binding.operator;
@@ -16021,7 +15834,8 @@ function lambdaCallTypeOverDescriptors(
         binding,
         operands,
         curried,
-        (h, a) => deriveApplicationType(engine, h, a)
+        (h, a) => deriveApplicationType(engine, h, a),
+        sig
       );
     const pointPlan = pointTypingPlan(
       def,
@@ -16078,8 +15892,7 @@ function lambdaCallTypeOverDescriptors(
       def.inferredSignature,
       instantiated !== undefined,
       derive(lambdaResult, (i) => slotMapsOneRank(declaredSlots, i)),
-      lambdaLiteralOf(def),
-      instantiateWith(sig)
+      lambdaLiteralOf(def)
     );
   }
 
@@ -16100,8 +15913,13 @@ function lambdaCallTypeOverDescriptors(
   if (overloadArms(sig) !== undefined) return undefined;
   const curried = curriedSignature(sig, heads);
   if (curried !== undefined)
-    return partialApplicationType(engine, binding, operands, curried, (h, a) =>
-      deriveApplicationType(engine, h, a)
+    return partialApplicationType(
+      engine,
+      binding,
+      operands,
+      curried,
+      (h, a) => deriveApplicationType(engine, h, a),
+      sig
     );
   const pointPlan = pointTypingPlan(
     sig,
@@ -16161,8 +15979,7 @@ function lambdaCallTypeOverDescriptors(
     inferredResult,
     isPolymorphicType(sig),
     derive(liftedResult, (i) => slotMapsOneRank(valueSlots, i)),
-    heldValue,
-    instantiateWith(sig)
+    heldValue
   );
 }
 
@@ -16189,36 +16006,6 @@ function broadcastLeafType(t0: Type): Type | undefined {
     t = resolveTypeAlias(e);
   }
   return undefined;
-}
-
-/** The type solver's view of the operands `ops`, with each operand that has
- * a type in `arms` read as having that type (one arm of its union type). */
-function operandActualsWithArms(
-  ops: ReadonlyArray<Expression>,
-  arms: ReadonlyArray<Type | undefined>
-): SolveActual[] {
-  return actualsWithArms(ops.map(actualOfOperand), arms);
-}
-
-/** The solver views `actuals`, with each one that has a type in `arms` read
- * as having that type (one arm of the union type of its operand). */
-function actualsWithArms(
-  actuals: ReadonlyArray<SolveActual>,
-  arms: ReadonlyArray<Type | undefined>
-): SolveActual[] {
-  return actuals.map((actual, i) => {
-    const arm = arms[i];
-    if (arm === undefined) return actual;
-    return {
-      type: arm,
-      literal: actual.literal,
-      valid: actual.valid,
-      inferable: actual.inferable,
-      get liftable(): boolean {
-        return actual.liftable;
-      },
-    };
-  });
 }
 
 /** One arm of the type of an operand of a broadcast call (`operandArms`):
@@ -17455,7 +17242,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           { operator: def },
           expr.ops.map((x) => describeOperand(x)),
           curried,
-          (h, a) => deriveApplicationType(expr.engine, h, a)
+          (h, a) => deriveApplicationType(expr.engine, h, a),
+          base
         );
     }
 
@@ -17537,13 +17325,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
             (i) => slotMapsOneRank(declaredSlots, i),
             operandTypes
           ),
-        lambdaLiteralOf(def),
-        (arms) =>
-          armResultWithinBounds(
-            resolvedOf(),
-            () => operandActualsWithArms(expr.ops, arms),
-            { threadable: true }
-          )
+        lambdaLiteralOf(def)
       );
       // Through `applyContractB` directly, NOT `maybeAbsorb`: the
       // missing-value absorption never applied on this return, and the
@@ -17668,7 +17450,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         { value: expr.valueDefinition },
         expr.ops.map((x) => describeOperand(x)),
         curried,
-        (h, a) => deriveApplicationType(expr.engine, h, a)
+        (h, a) => deriveApplicationType(expr.engine, h, a),
+        sig
       );
     // As on the operator-def route: a polytype arm is instantiated at the call
     // site so no open type escapes as the expression's `.type` (§4.2). The
@@ -17750,15 +17533,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
             (i) => slotMapsOneRank(valueSlots, i),
             operandTypes
           ),
-        heldValue,
-        // Read only when the signature declares no `broadcastable<T>` slot,
-        // where every position is threadable on this branch.
-        (arms) =>
-          armResultWithinBounds(
-            sig,
-            () => operandActualsWithArms(expr.ops, arms),
-            { threadable: true }
-          )
+        heldValue
       );
       if (lifted !== undefined) return lifted;
     }
@@ -17908,8 +17683,10 @@ function absentAtNumericParameter(
  *   it.
  * - Only a concrete value. A symbolic argument is left alone here, and
  *   `declaredArgumentUndecided` says whether its call stays unevaluated.
- * - A collection (a list, a tuple) at a scalar parameter of a function that
- *   broadcasts is not an error: the function is applied to its elements.
+ * - A collection (a list, a tuple) at a position that `broadcastable`
+ *   names (a parameter declared `broadcastable<T>`) is not an error: the
+ *   function is applied to its elements. At any other scalar parameter it
+ *   is (P2 of the parameter-binding model).
  * - `NaN` at a numeric parameter is accepted, and an absent value
  *   (`Missing`) at a numeric parameter is left to the call, which gives
  *   `Missing` (an operator over `Missing` gives `Missing`): with `f`
@@ -17925,7 +17702,7 @@ function declaredScalarConformance(
   ce: ComputeEngine,
   cacheKey: object,
   declared: Type,
-  broadcastable: boolean,
+  broadcastable: boolean | ((index: number) => boolean),
   ops: ReadonlyArray<Expression>,
   operator: string
 ): Expression | undefined {
@@ -17980,6 +17757,143 @@ function declaredScalarConformance(
     // `NaN` is accepted at a numeric parameter and checked anywhere else.
     (i) => (isNumericParam(i) ? 'handle' : 'reject'),
     operator
+  );
+}
+
+/**
+ * Whether a call of a function literal of signature `sig` with `count`
+ * arguments is a partial application, which `makeLambda`
+ * (`function-utils.ts`) curries: fewer arguments than the required
+ * parameters, or, with a rest parameter, than the fixed parameters.
+ * @internal
+ */
+export function isPartialLiteralApplication(sig: Type, count: number): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const required =
+    (sig.args?.length ?? 0) +
+    (sig.variadicArg !== undefined ? (sig.optArgs?.length ?? 0) : 0);
+  return count < required;
+}
+
+/** The signature of the parameters of a function literal that bind their
+ * argument whole beside a map (`wholeBoundRefusal`), memoized per literal:
+ * the annotation of each such parameter, `unknown` for a parameter with no
+ * annotation (P1) and for a parameter declared `broadcastable<T>` (it maps,
+ * and each mapped element is checked in its cell). `null` when no parameter
+ * binds whole with an annotation. */
+const WHOLE_BOUND_SIGNATURES = new WeakMap<object, FunctionSignature | null>();
+
+function wholeBoundSignature(
+  literal: Expression
+): FunctionSignature | undefined {
+  const cached = WHOLE_BOUND_SIGNATURES.get(literal);
+  if (cached !== undefined) return cached ?? undefined;
+  let sig: FunctionSignature | null = null;
+  if (isFunction(literal, 'Function')) {
+    const params = literal.ops.slice(1);
+    const fixed = params.filter((p) => !isRestParameter(p));
+    const types: Type[] = fixed.map((p) => {
+      const t = declaredParamType(p);
+      return t === undefined ||
+        (typeof t === 'object' && t.kind === 'broadcastable')
+        ? 'unknown'
+        : t;
+    });
+    // Every position is optional: a call that leaves out an argument with a
+    // default is checked at the positions it supplies.
+    if (types.some((t) => t !== 'unknown'))
+      sig = {
+        kind: 'signature',
+        optArgs: types.map((type) => ({ type })),
+        result: 'unknown',
+      };
+  }
+  WHOLE_BOUND_SIGNATURES.set(literal, sig);
+  return sig ?? undefined;
+}
+
+/**
+ * P2 beside a map: the check of the arguments of a call of the function
+ * literal `literal` that bind whole while a `broadcastable<T>` parameter
+ * maps (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2c). The
+ * map checks each mapped element in its cell; an argument bound whole is the
+ * same in every cell, so its check is the check of the call. A list at a
+ * parameter annotated `number` is the `incompatible-type` error of the call,
+ * as when the call is boxed with that list: with
+ * `f := (a: broadcastable<number>, b: number) ↦ a + b`, `f([1, 2], u)` with
+ * `u := [3, 4]` is that error, not `[[4, 5], [5, 6]]` and not a list of two
+ * errors.
+ *
+ * Returns the error, with the frame of `operator` at the position of the
+ * argument (`offset` is added: `Apply` has the literal as its first
+ * operand); `'hold'` when an argument bound whole has no value, its type
+ * does not decide (`declaredArgumentUndecided`) and can hold a collection
+ * (`wholeArgumentMayBeCollection`): the call stays, and a later evaluation
+ * checks the value; or `undefined` when the call may map.
+ * @internal
+ */
+export function wholeBoundRefusal(
+  literal: Expression,
+  ops: ReadonlyArray<Expression>,
+  operator: string,
+  offset = 0
+): Expression | 'hold' | undefined {
+  const ce = literal.engine;
+  if (!ce.strict) return undefined;
+  const sig = wholeBoundSignature(literal);
+  if (sig === undefined) return undefined;
+  const params = sig.optArgs!;
+  const kinds = kindTypeNames(ce);
+  // A symbol whose value is a collection reaches the map unevaluated (it is a
+  // participant of the broadcast, `evaluateBroadcastLiftsOnce`): its value is
+  // read here.
+  ops = ops.map((x) => (isSymbol(x) ? x.evaluate() : x));
+  for (let i = 0; i < Math.min(ops.length, params.length); i++) {
+    const p = params[i].type;
+    if (runtimeCheckExemptParam(p)) continue;
+    const op = ops[i];
+    // An error is the value of the call by another rule, and a symbolic
+    // argument is decided below or later.
+    if (!op.isValid || isFunction(op, 'Error')) continue;
+    if (concreteValueOf(op) === undefined && !isSymbol(op, 'Nothing')) continue;
+    // `NaN` is accepted at a numeric parameter, as by
+    // `declaredScalarConformance`.
+    if (op.isNaN === true && isSubtype(withoutKindArms(p, kinds), 'number'))
+      continue;
+    if (admissionOf(op, p) === 'refute')
+      return withErrorFrames(ce.typeError(p, op.type, op), [
+        { operator, index: i + 1 + offset },
+      ]);
+  }
+  return declaredArgumentUndecided(sig, ops) &&
+    wholeArgumentMayBeCollection(
+      ops,
+      (i) => i >= params.length || runtimeCheckExemptParam(params[i].type)
+    )
+    ? 'hold'
+    : undefined;
+}
+
+/**
+ * True when an argument at a position that binds whole (`skip(i)` is false)
+ * has no value and its type can hold a collection: with
+ * `u: number | list<number>` at `b: number` beside a map, the map would bind
+ * `u` in each cell, and `u := [3, 4]` would then give a list of lists, so
+ * the call is held. A symbol with no declared type stands for a number
+ * (`declaredArgumentUndecided`), and the map applies the body to it:
+ * `h(m, [1, 2])` with `h(k: integer, x: broadcastable<real>) := k x` is
+ * `[m, 2m]`.
+ */
+function wholeArgumentMayBeCollection(
+  ops: ReadonlyArray<Expression>,
+  skip: (i: number) => boolean
+): boolean {
+  return ops.some(
+    (op, i) =>
+      !skip(i) &&
+      concreteValueOf(op) === undefined &&
+      !isSymbol(op, 'Nothing') &&
+      typeCouldBeUnkeyedCollection(op.type.type)
   );
 }
 
@@ -18593,8 +18507,18 @@ function applyFunctionLiteralWith(
   // value definition — see the declared-signature reconciliation); the
   // literal's own type is only the fallback.
   const declaredType = def.type?.type;
-  const broadcastGateType =
-    typeof declaredType === 'object' && declaredType.kind === 'signature'
+  // A partial application of a function literal never maps: the residual
+  // holds each supplied argument whole, a list at a `broadcastable<T>`
+  // parameter included, and the call maps when its last argument arrives
+  // (`docs/EFFECTS-MODEL.md`, currying), as `Apply` does. With
+  // `let L = (x: broadcastable<real>, y: real) => x + y`, `L([1, 2])` is one
+  // residual and `L([1, 2])(10)` is `[11, 12]`, as `L([1, 2], 10)`.
+  const partial =
+    isFunction(value, 'Function') &&
+    isPartialLiteralApplication(value.type.type, ops.length);
+  const broadcastGateType = partial
+    ? undefined
+    : typeof declaredType === 'object' && declaredType.kind === 'signature'
       ? def.inferredType
         ? declaredType
         : declaredType
@@ -18606,12 +18530,14 @@ function applyFunctionLiteralWith(
   // placeholder slots is read as it was written (`_signatureSkeleton`), so
   // that a slot the author left `unknown` checks nothing.
   //
-  // `mapsCollections` says that a collection argument at a scalar parameter
-  // is mapped over, so it is not an error of the argument as a whole (each
-  // element is checked where it is applied).
+  // `mapsCollections` names the positions whose collection argument is
+  // mapped over (the parameters declared `broadcastable<T>`), so it is not an
+  // error of the argument as a whole (each element is checked where it is
+  // applied). A collection at any other scalar parameter is the error of the
+  // call (P2), whatever the other arguments are.
   const scalarConformance = (
     args: ReadonlyArray<Expression>,
-    mapsCollections = false
+    mapsCollections: (index: number) => boolean = () => false
   ): Expression | undefined => {
     if (!expr.engine.strict || def.inferredType || declaredType === undefined)
       return undefined;
@@ -18672,11 +18598,14 @@ function applyFunctionLiteralWith(
     return expr._withSameBinding(ops);
   }
   // The declared-`broadcastable<T>` map below applies the function once per
-  // element, and checks the elements of each mapped argument, and of the
-  // collections beside it, in the cell where they are applied. A SCALAR
-  // argument beside them is not checked by the map, so it is checked here:
-  // the verdict for a scalar slot must not depend on the shape of the other
-  // arguments. Collection arguments are left to the map (`mapsCollections`).
+  // element, and checks the elements of each mapped argument in the cell
+  // where they are applied. An argument bound whole beside them is not
+  // checked by the map, so it is checked here: the verdict for a slot that
+  // binds whole must not depend on the shape of the other arguments, and a
+  // collection there is the `incompatible-type` error of the call, as when
+  // the call is boxed with its value (P2, section 2c of the
+  // parameter-binding model). Only a collection at a mapped position is left
+  // to the map (`mapsCollections`).
   //
   // An argument absent as a whole at a `broadcastable<tuple<…>>` slot that
   // stands for a list of points answers `Missing` (`declaredWholeAbsence`,
@@ -18691,8 +18620,23 @@ function applyFunctionLiteralWith(
     )
   )
     return expr.engine.Missing;
-  const scalarBesideMap = scalarConformance(ops, true);
+  const scalarBesideMap = scalarConformance(
+    ops,
+    (i) => wholePlan?.at(i).mappable === true
+  );
   if (scalarBesideMap !== undefined) return scalarBesideMap;
+  // An argument with no value whose type does not decide the declared type
+  // of its parameter and can hold a collection holds the call, also when
+  // another argument maps: with
+  // `u: number | list<number>` at `b: number`, the map would bind `u` in each
+  // cell, and `u := [3, 4]` would then give a list of lists.
+  if (
+    wholePlan &&
+    wholeArgumentMayBeCollection(ops, (i) => wholePlan.at(i).mappable)
+  ) {
+    const undecided = undecidedCall(ops);
+    if (undecided !== undefined) return undecided;
+  }
 
   const applyWhole = (): Expression | Promise<Expression> => {
     // The value is a function literal. Apply the arguments to it, threading
@@ -20194,6 +20138,13 @@ function setupDeclaredBroadcast(
     (x, i) => plan.at(i).mappable && isBroadcastOperand(x, i)
   );
   if (!mask.some((m) => m)) return undefined;
+
+  // An argument bound whole at a parameter that the literal annotates is
+  // checked once for the call, before the map (`wholeBoundRefusal`, P2): a
+  // list at `b: number` is the error of the call, not one error per cell.
+  const refusal = wholeBoundRefusal(literal, ops, operator);
+  if (refusal === 'hold') return { value: ce.function(operator, ops) };
+  if (refusal !== undefined) return { value: refusal };
 
   const mapped = ops.filter((_, i) => mask[i]);
   // Strict length policy, over the MAPPED slots only: a collection bound whole

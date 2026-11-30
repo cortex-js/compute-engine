@@ -37,7 +37,10 @@ import {
 } from '../../common/type/subtype.js';
 import { callbackArityError } from './callback-arity.js';
 import { callbackIncompatibility } from '../../common/type/compatibility.js';
-import { broadcastAdmitsCollectionElement } from './callback-broadcast-admission.js';
+import {
+  broadcastAdmitsCollectionElement,
+  callbackMapsOperatorWide,
+} from './callback-broadcast-admission.js';
 import {
   admissionOf,
   concreteValueOf,
@@ -2808,7 +2811,11 @@ export function runtimeConformanceError(
   ce: ComputeEngine,
   cacheKey: object,
   signature: BoxedType,
-  broadcastable: boolean,
+  /** A collection-shaped value is left to the map: at every position when
+   * `true`, at the positions it answers `true` for when a predicate (the
+   * positions declared `broadcastable<T>` of a user function: a collection
+   * at any other position is checked, P2 of the parameter-binding model). */
+  broadcastable: boolean | ((index: number) => boolean),
   ops: ReadonlyArray<Expression>,
   /** Contract B per-slot NaN policy (`docs/ERROR-MODEL.md` §4): a
    * proven-`NaN` operand in a `propagate`/`handle` slot was ADMITTED past
@@ -2843,7 +2850,13 @@ export function runtimeConformanceError(
     // its own, so their order does not change the answer.
     const v = concreteValueOf(op);
     if (v === undefined && !isSymbol(op, 'Nothing')) return false;
-    if (broadcastable && couldBeUnkeyedCollectionOperand(op)) return false;
+    if (
+      (typeof broadcastable === 'function'
+        ? broadcastable(idx)
+        : broadcastable) &&
+      couldBeUnkeyedCollectionOperand(op)
+    )
+      return false;
     // Contract B NaN admission — see the `nanPolicyAt` parameter above.
     if (op.isNaN === true && nanPolicyAt !== undefined) {
       const policy = nanPolicyAt(idx);
@@ -3672,7 +3685,13 @@ function arrowSlotAdmission(
     // collection of what the body answers. The lazy callback family takes the
     // same decision in its own canonical handler
     // (`callbackCompatibilityError`, `library/collections.ts`).
-    if (broadcastAdmitsCollectionElement(arm, opType)) return 'admit';
+    // A user function is not: it binds a row by P1 to P3
+    // (`callbackMapsOperatorWide`).
+    if (
+      callbackMapsOperatorWide(op) &&
+      broadcastAdmitsCollectionElement(arm, opType)
+    )
+      return 'admit';
   }
   // Arity is already settled: every caller asks `arrowSlotArityRejection` the
   // same question before reaching this gate, so an operand that arrives here

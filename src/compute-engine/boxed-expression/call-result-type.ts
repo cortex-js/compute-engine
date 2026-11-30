@@ -48,6 +48,7 @@ import {
   isPointParameterType,
   isTupleShapedType,
   pointArity,
+  typeCouldBeUnkeyedCollection,
 } from '../collection-utils.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { signatureParamsAreScalar } from './callback-broadcast-admission.js';
@@ -1006,7 +1007,11 @@ export function partialApplicationType(
   binding: BoxedDefinition | undefined,
   operands: readonly OperandDescriptor[],
   curried: Type,
-  derive: (head: string, args: readonly OperandDescriptor[]) => Type | undefined
+  derive: (
+    head: string,
+    args: readonly OperandDescriptor[]
+  ) => Type | undefined,
+  signature?: Type
 ): Type {
   const types = operands.map((d) => d.type);
   // A supplied argument that is an error is evaluated at the partial
@@ -1019,11 +1024,44 @@ export function partialApplicationType(
   // operator) is not curried: its partial application is the `missing`
   // error (`makeLambda` in `function-utils.ts`).
   if (heldLiteral(binding)) return 'error';
+  // A supplied argument that may be a collection at a parameter declared
+  // `broadcastable<T>` is held whole by the residual, and the call that
+  // completes it maps (`isPartialLiteralApplication`): the result of the
+  // residual is not the result of the signature. With
+  // `L := (x: broadcastable<real>, y: real) ↦ x + y`, `L([1, 2])` is typed
+  // `(y: real) -> any`, as `Apply(L, [1, 2])` is; its call with `10` is
+  // `[11, 12]`.
+  if (
+    typeof curried === 'object' &&
+    curried.kind === 'signature' &&
+    suppliedArgumentMayMap(signature, types)
+  )
+    return { ...curried, result: 'any' };
   return typeof curried === 'object' &&
     curried.kind === 'signature' &&
     partialBodyIsError(engine, binding, operands, derive)
     ? { ...curried, result: 'error' }
     : wideRemainingResult(binding, curried);
+}
+
+/** Whether an argument of type `types[i]` at a parameter of `signature`
+ * declared `broadcastable<T>` may be a collection that the completed call
+ * maps (`partialApplicationType`). */
+function suppliedArgumentMayMap(
+  signature: Type | undefined,
+  types: readonly Type[]
+): boolean {
+  if (typeof signature !== 'object' || signature.kind !== 'signature')
+    return false;
+  const params = [...(signature.args ?? []), ...(signature.optArgs ?? [])];
+  return types.some((t, i) => {
+    const p = params[i]?.type;
+    return (
+      typeof p === 'object' &&
+      p.kind === 'broadcastable' &&
+      (t === 'unknown' || t === 'any' || typeCouldBeUnkeyedCollection(t))
+    );
+  });
 }
 
 /**

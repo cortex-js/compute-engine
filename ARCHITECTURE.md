@@ -567,8 +567,11 @@ the types of mathematical expressions. It models:
   "Lists, tensors and `broadcastable`".
 - **Broadcastable values**: `broadcastable<T>` — "a `T`, or an array of any rank
   whose cells are `T`, element-wise" (`T | tensor<T>`, for a `T` that cannot
-  hold a list). The static type of arithmetic whose operand may broadcast at
-  runtime (an unknown-return call such as `2h(x) - 1`). `T <: broadcastable<T>`
+  hold a list). The static type of `Sum` or `Product` over a list whose
+  elements are typed `unknown`; arithmetic over an unknown-return call
+  (`2h(x) - 1`) is typed with the open form
+  `list<list<any> | number | tuple> | number | tuple` instead, which also
+  holds a point. `T <: broadcastable<T>`
   and `list<T> <: broadcastable<T>`, but `broadcastable<T>` is not a subtype of
   `T`, of `list<T>` or of `T | list<T>` (a matrix is not a `list<number>`): a
   parameter that accepts a number or a numeric array of any rank is spelled

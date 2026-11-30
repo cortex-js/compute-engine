@@ -430,14 +430,18 @@ An element-wise `Which` or `If` reads such a mask as element-wise
 value selects position by position, and a nested value does not evaluate.
 
 An operand typed `unknown` is read as a number or a tensor of numbers (user
-decision 2026-10-23). `Add` and `Multiply` with such an operand are typed
-`broadcastable<number>`: `f(x) + f(y)` with `f: (any) -> unknown`, and `2 · u`
-with `u: broadcastable<unknown>`. `Sum` and `Product` over a list whose
-elements are typed `unknown` are typed the same way. A cell of such an operand
-may be any number, so the result does not take the tier of the other operand
-(`[1, 2] + u` is `broadcastable<number>`, not `vector<integer^2>`). The type
-does not hold a point or a ragged list that comes through such an operand: if
-`f` returns `(1, 2)`, `f(x) + f(y)` is the point `(2, 4)`. This is the rule
+decision 2026-10-23). A symbol typed `unknown` is read as a number: `2 · u` and
+`u + 1` are typed `number`, and `[1, 2] + u` is `vector<2>`. The result of a
+call whose result is `unknown` (`f(x)` with `f: (any) -> unknown`, or `h(x)`
+with `h` undeclared) and a symbol declared `broadcastable<unknown>` can be a
+number, a point or a list of any depth, and `Add` and `Multiply` with such an
+operand are typed with the open form `list<list<any> | number | tuple> |
+number | tuple`: `f(x) + f(y)`, `2h(x) - 1`, and `2 · w` with
+`w: broadcastable<unknown>`; `[1, 2] + w` is
+`list<list<list<any> | number | tuple> | number | tuple>`. The type holds a
+point that comes through such an operand: if `f` returns `(1, 2)`,
+`f(x) + f(y)` is the point `(2, 4)`. `Sum` and `Product` over a list whose
+elements are typed `unknown` are typed `broadcastable<number>`. This is the rule
 that a use of an unknown symbol follows: the use requires a number of the
 symbol. The result of a signature declared with the result `unknown` is
 computed from the body with a parameter declared `any` read as `unknown`, so

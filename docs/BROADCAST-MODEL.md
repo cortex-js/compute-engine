@@ -85,12 +85,14 @@ wrote**, not by the operand shapes:
    function, in the two positions where it can be met. A direct call
    (`h(L)`) declines when an argument that can be a collection reaches such
    a parameter. A function VALUE (`compile(h)`, or `h` handed to a consumer)
-   declines, because its arguments are not known, except at a callback
-   consumer (`Map`, `Filter`, `Reduce`, `Scan`, `Tabulate`) that
-   passes values whose type cannot be a collection: with `h := (t:
-   expression) ↦ 2t`, `Map(h, L)` compiles when `L` is declared
-   `list<real>`, and `Map(h, rows)` declines when `rows` is declared
-   `list<list<real>>`.
+   declines, because its arguments are not known. A named function at a
+   callback consumer (`Map`, `Filter`, `Reduce`, `Scan`, `Tabulate`)
+   declines too, whatever the type of the values it passes: with `h := (t:
+   expression) ↦ 2t`, `Map(h, L)` declines when `L` is declared
+   `list<real>` ("the parameter t of h is not a scalar (expression)"), and
+   `Map(h, rows)` declines when `rows` is declared `list<list<real>>`. The
+   function literal written in place, `Map((t: expression) ↦ 2t, L)`,
+   compiles.
 
    A call where a collection is bound whole at a parameter with no declared
    type or with a wide type is not typed by the result of the signature,

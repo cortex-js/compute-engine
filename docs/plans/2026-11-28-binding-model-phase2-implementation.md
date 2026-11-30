@@ -89,8 +89,11 @@ suite runs again before the merge). What it settled beyond the bullets above:
 - A partial application of a function literal never maps: the residual
   holds a list at a `broadcastable<T>` parameter whole, and the call maps
   when the last argument arrives (`docs/EFFECTS-MODEL.md`, currying). A
-  named function with a typed parameter is not curried, as before: its
-  partial application is the `missing` error.
+  name whose value is a literal (an Epsil `let`, `ce.declare(name, {value})`)
+  is applied as the literal and is curried the same way: `L([1, 2])(10)` is
+  `[11, 12]`. A named function with a typed parameter (an operator
+  definition: `ce.assign`, an Epsil `function`) is not curried, as before:
+  its partial application is the `missing` error.
 - A call with a list at an untyped parameter is typed from the body at
   that call site, and `any` when the argument may or may not be a list.
 - `f := x ↦ x^2 + 1`, `f(Range(1, 1e8))`: the value is `Add(Map, 1)`, with
@@ -307,3 +310,23 @@ row answered.
   component), every example run on `main` and on the branch.
 - The cortexjs.io pages are edited in place; they are published at the
   merge. The answer of the Tycho row is written at the merge.
+
+After stage E, the places where the code contradicted the rules were settled:
+
+- P2 beside a map: a value that reaches a parameter declared other than
+  `broadcastable<T>` only at evaluation (a symbol assigned after boxing, a
+  lazy `Range` beside it) is checked against the declared type at each
+  position that does not map, on the value route (`scalarConformance` with
+  the plan of the call), the operator route (`setupDeclaredBroadcast`) and
+  `Apply` (`applyLiteralMapped`), both through `wholeBoundRefusal`. The
+  result is the `incompatible-type` error of the call, as for the list
+  written in place; a union argument with no value holds the call.
+- A callback: a user function at `Map`, `Filter`, `Sort` and the other
+  callback consumers is admitted over rows only at a parameter that maps
+  (`callbackMapsOperatorWide`); a library operator still maps
+  operator-wide. `Map(f, rows)` with `f: (number) -> number` is a type error.
+- A partial application through a name whose value is a literal does not
+  map (`isPartialLiteralApplication`), and its type is `(y: real) -> any`
+  when the supplied argument may be a list (`partialApplicationType`).
+- `lambdaBroadcastType` always receives a slot plan; the typing arm by arm
+  (`byArms`) that only ran without one is removed.

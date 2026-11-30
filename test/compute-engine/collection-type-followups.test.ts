@@ -873,7 +873,8 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
       ])
         expect(expectTypeHoldsValue(engine, expr, type)).toBe(doubled);
       // A parameter declared `number` is strict (P2 of the parameter-binding
-      // model): each row is an `incompatible-type` error.
+      // model): a row is refused, and the `Map` is an `incompatible-type`
+      // error at its callback when it is boxed, as `h([1, 2])` is.
       engine.assign(
         'h',
         engine.box([
@@ -887,8 +888,9 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
         engine.parse('\\operatorname{Map}(h, \\mathrm{pr})'),
       ]) {
         const value = expr.evaluate();
+        expect(expr.type.toString()).toBe('error');
         expect(value.toString()).toMatch(
-          /^\[Error\(ErrorCode\("incompatible-type", "number"/
+          /^Map\(Error\(ErrorCode\("incompatible-type", "\(vector<integer\^2>/
         );
         expect(value.type.matches(expr.type)).toBe(true);
       }
@@ -1048,7 +1050,8 @@ describe('THE BROADCAST READING OF A CALLBACK OVER ROWS DECLINES', () => {
 
   test('a leaf that can still hold collections is not read as a scalar', () => {
     // Rows of `list<any>` can hold lists. The parameter of `f` is a strict
-    // `number`: a row that holds a list is an `incompatible-type` error.
+    // `number`: a row is refused, and the `Map` is an `incompatible-type`
+    // error at its callback.
     const engine = new ComputeEngine();
     engine.declare('f', '(number) -> number');
     engine.assign('f', engine.box(['Function', ['Multiply', 2, 'x'], 'x']));
@@ -1057,7 +1060,7 @@ describe('THE BROADCAST READING OF A CALLBACK OVER ROWS DECLINES', () => {
     const expr = engine.box(['Map', 'f', 'rows']);
     const value = expr.evaluate();
     expect(value.toString()).toBe(
-      '[Error(ErrorCode("incompatible-type", "number", "matrix<integer^(1x2)>"), [[1,2]])]'
+      'Map(Error(ErrorCode("incompatible-type", "(list<any>) any -> unknown", "(number) -> number"), f), "rows")'
     );
     expect(value.type.matches(expr.type)).toBe(true);
   });

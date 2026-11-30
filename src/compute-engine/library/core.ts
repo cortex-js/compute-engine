@@ -395,7 +395,9 @@ import {
   operatorWholeCall,
   isUnresolvedMappableOperand,
   isValuelessTupleSymbol,
+  isPartialLiteralApplication,
   refusedLiteralArgumentError,
+  wholeBoundRefusal,
 } from '../boxed-expression/boxed-function.js';
 import {
   numericDerivativeOfApply,
@@ -1377,20 +1379,6 @@ export function mappedArgumentCount(sig: Type): number {
 }
 
 /**
- * Whether a call of a function literal of signature `sig` with `count`
- * arguments is a partial application, which `makeLambda`
- * (`function-utils.ts`) curries: fewer arguments than the required
- * parameters, or, with a rest parameter, than the fixed parameters.
- */
-function isPartialLiteralApplication(sig: Type, count: number): boolean {
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
-  const required =
-    (sig.args?.length ?? 0) +
-    (sig.variadicArg !== undefined ? (sig.optArgs?.length ?? 0) : 0);
-  return count < required;
-}
-
-/**
  * Does `Apply(fn, …args)` map element by element over its arguments, as a
  * call of a named user function with the same body does? True when `fn` is
  * a function literal with a parameter declared `broadcastable<T>` (P3 of
@@ -1802,6 +1790,12 @@ function applyLiteralMapped(
   // ones, in every cell (`mappedArgumentCount`).
   const fixed = Math.min(args.length, mappedArgumentCount(fn.type.type));
   const rest = args.slice(fixed);
+  // An argument bound whole at a parameter that the literal annotates is
+  // checked once for the call, before the map (`wholeBoundRefusal`, P2), as on
+  // the named route: a list at `b: number` is the error of the call.
+  const refusal = wholeBoundRefusal(fn, args, 'Apply', 1);
+  if (refusal === 'hold') return ce._fn('Apply', [fn, ...args]);
+  if (refusal !== undefined) return refusal;
   args = args.slice(0, fixed);
   // A tuple maps component by component only when no list maps beside it
   // (`literalTupleMaps`); the value is then a tuple, as on the named route

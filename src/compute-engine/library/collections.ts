@@ -259,6 +259,7 @@ import { contextualSlotSignature } from '../boxed-expression/generic-instantiati
 import {
   broadcastAdmitsCollectionElement,
   broadcastCallbackResultType,
+  callbackMapsOperatorWide,
   cannotHoldATuple,
   signatureMapsEveryPositionToCells,
   unwrapBroadcastableParams,
@@ -2606,16 +2607,17 @@ function callbackCompatibilityError(
   if (!narrowingPreservesEffects(opType, declared as Type)) return mint();
   // Rules 1/3/4.
   // The broadcast admission applies to a callback that the evaluation
-  // broadcasts over a collection element: a named function or operator. A
-  // function literal written in place with an annotated parameter is
-  // applied to the element whole, and its annotation refuses a row:
+  // broadcasts over a collection element: an operator that maps
+  // operator-wide (`callbackMapsOperatorWide`). A user function, named or
+  // written in place, binds the element by P1 to P3, and an annotation that
+  // is not `broadcastable<T>` refuses a row:
   // `Map((x: integer) ↦ x + 1, [[1, 2], [3, 4]])` gave an
   // `incompatible-type` error for each row while it was admitted and typed
   // `list<integer>`. A literal with bare parameters is not judged here
   // (`widenUnannotatedLiteralParams`).
   if (callbackIncompatibility(supplyArrow, opType) !== undefined) {
     if (
-      (isFunction(fn, 'Function') ||
+      (!callbackMapsOperatorWide(fn) ||
         !broadcastAdmitsCollectionElement(
           supplyArrow,
           opType,
@@ -6033,14 +6035,17 @@ function callbackCallElementTypeD(
 }
 
 /**
- * The element type of `Map(f, xs)` when `f` names a user function
- * (`isUserFunctionName`, or an operator definition made from a function
- * literal) whose parameters are all scalar, and an element of
- * `xs` is a collection: the call broadcasts over the element (user ruling
- * of 2026-09-22), so its result is a list of the declared result
- * (`broadcastCallbackResultType`). `undefined` otherwise. With
- * `f: (number) -> number` and `xs := [[1, 2], [3, 4, 5]]`, the `Map` is
- * `[[2, 4], [6, 8, 10]]`: it was typed `list<number>`.
+ * The element type of `Map(f, xs)` when `f` is a user function (a symbol
+ * that names one, `isUserFunctionName`, or an operator definition made from
+ * a function literal, or a function literal written in place) whose every
+ * parameter is declared `broadcastable<T>` (`mappedUserSignature`), and an
+ * element of `xs` is a collection: the call maps over the element, so its
+ * result is a list of the declared result (`broadcastCallbackResultType`).
+ * `undefined` otherwise. With `f: (broadcastable<number>) -> number` and
+ * `xs := [[1, 2], [3, 4, 5]]`, the `Map` is `[[2, 4], [6, 8, 10]]`, typed
+ * `list<list<number>>`; the literal
+ * `(x: broadcastable<number>) ↦ 2x` in place of `f` was typed
+ * `list<number>`.
  */
 function userCallbackOverRowsTypeD(
   fn: OperandDescriptor,
@@ -6048,20 +6053,24 @@ function userCallbackOverRowsTypeD(
   engine: PureEngineView
 ): Type | undefined {
   const s = fn.structureOf?.();
-  // A captured or synthetic symbol (`lookupByName === false`) is not the
-  // function that its name finds in the current scope.
-  if (s?.kind !== 'symbol' || s.lookupByName === false) return undefined;
-  const def = engine.lookupDefinition(s.name);
-  // A user function: a symbol that holds a function literal, or an operator
-  // definition made from one (`ce.assign('h', x ↦ …)`).
-  if (
-    !isUserFunctionName(engine, s.name) &&
-    def?.operator?.isUserFunctionDefinition !== true
-  )
-    return undefined;
+  let signature: Type | undefined;
+  if (s?.kind === 'function-literal') signature = fn.type;
+  else {
+    // A captured or synthetic symbol (`lookupByName === false`) is not the
+    // function that its name finds in the current scope.
+    if (s?.kind !== 'symbol' || s.lookupByName === false) return undefined;
+    const def = engine.lookupDefinition(s.name);
+    // A user function: a symbol that holds a function literal, or an
+    // operator definition made from one (`ce.assign('h', x ↦ …)`).
+    if (
+      !isUserFunctionName(engine, s.name) &&
+      def?.operator?.isUserFunctionDefinition !== true
+    )
+      return undefined;
+    signature = def?.operator?.signature.type ?? def?.value?.type?.type;
+  }
   const element = mappingSourceElementTypeD(source);
   if (element === undefined) return undefined;
-  const signature = def?.operator?.signature.type ?? def?.value?.type?.type;
   // A variadic tail of a user function is a rest parameter: it collects its
   // arguments into one tuple, and the call does not map over a collection
   // element there.

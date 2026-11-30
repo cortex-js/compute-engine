@@ -45,6 +45,44 @@ import {
   isPolymorphicType,
   substituteTypeVariables,
 } from '../../common/type/instantiate.js';
+import type { Expression } from '../global-types.js';
+import { isFunction, isSymbol } from './type-guards.js';
+
+/**
+ * Whether the callback operand `fn` is applied to a collection argument by
+ * the operator-wide map (`broadcastable`) of a library or host operator, so
+ * that the broadcast admission (`broadcastAdmitsCollectionElement`) and its
+ * result type (`broadcastCallbackResultType`) describe what its application
+ * to a row does: `Map(Sqrt, [[1, 4], [9]])` maps `Sqrt` over each row.
+ *
+ * A user function is not: a parameter binds its argument whole, a declared
+ * type other than `broadcastable<T>` refuses a row, and only a parameter
+ * declared `broadcastable<T>` maps (P1 to P3 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`). With
+ * `function f(x: number) { 2 * x }`, `map(f, [[1, 2], [3, 4, 5]])` is refused
+ * as `f([1, 2])` is. A function literal written in place is never admitted
+ * by the broadcast either. Another callback expression (an application that
+ * gives a function) keeps the admission.
+ */
+export function callbackMapsOperatorWide(fn: Expression): boolean {
+  if (isFunction(fn, 'Function')) return false;
+  if (!isSymbol(fn)) return true;
+  // A symbol that holds the name of an operator (`g := Sqrt`) is applied as
+  // that operator. Any other value (a function literal) is a user function.
+  const valueDef = fn.valueDefinition;
+  if (valueDef !== undefined) {
+    const v = valueDef.value;
+    return v !== undefined && isSymbol(v) && v.symbol !== fn.symbol
+      ? callbackMapsOperatorWide(v)
+      : false;
+  }
+  const def = fn.operatorDefinition;
+  return (
+    def !== undefined &&
+    def.broadcastable === true &&
+    def.isUserFunctionDefinition !== true
+  );
+}
 
 /**
  * Whether no value of `t` is a tuple: `t` is provably disjoint from every

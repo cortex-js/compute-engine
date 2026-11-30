@@ -20,7 +20,15 @@
     `incompatible-type` errors. A parameter declared as a point,
     `tuple<number, number>`, does not map over a list of points. In Epsil,
     with `let f = (p, x: real) => p[1] + x`, `f([1, 2], [10, 20])` was
-    `[11, 21]` and is now an `incompatible-type` error.
+    `[11, 21]` and is now an `incompatible-type` error. The error is the
+    same when the list arrives through a symbol that is assigned after the
+    call is written, and beside a list at a `broadcastable<T>` parameter:
+    with `f(a: broadcastable<number>, b: number) := a + b` and `u := [3, 4]`
+    assigned later, `f([1, 2], u)` was `[4, 6]`. A user function used as a
+    callback follows the same rule: in Epsil, with
+    `function f(x: number) { 2 * x }`, `map(f, [[1, 2], [3, 4, 5]])` was
+    `[[2, 4], [6, 8, 10]]` and is now an `incompatible-type` error; declare
+    `x: broadcastable<number>`, or leave it undeclared, to get the old value.
   - A parameter declared `broadcastable<T>` maps: over the cells of a list
     at every depth when `T` cannot hold a list, one level down when it can,
     over the components of a tuple when `T` cannot hold a tuple, and one
@@ -31,7 +39,11 @@
     `let f = (p, x: broadcastable<real>) => p[1] + x`, `f([1, 2], [10, 20])`
     is `[11, 21]`. With `let k = (x: broadcastable<number>) => [x, x]`,
     `k((1, 2))` was an `incompatible-type` error and is now
-    `([1, 1], [2, 2])`.
+    `([1, 1], [2, 2])`. A partial application of a function literal, also
+    through a `let`, does not map: with
+    `let L = (x: broadcastable<real>, y: real) => x + y`, `L([1, 2])` was a
+    list of two functions and is now one function that holds the list, and
+    `L([1, 2])(10)` is `[11, 12]`.
   - A function defined by several clauses takes its arguments whole, also
     when a clause declares `broadcastable<T>`.
 
