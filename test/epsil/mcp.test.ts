@@ -336,6 +336,20 @@ describe('MCP server tools', () => {
     expect(payload(responses[1]).ok).toBe(false);
   });
 
+  test('fix writes pipelines with "pipes"', async () => {
+    const [response] = await runServer([
+      callTool(1, 'fix', {
+        source: 'sum(map(f, integerDigits(n)))',
+        pipes: true,
+      }),
+    ]);
+    expect(payload(response)).toMatchObject({
+      ok: true,
+      text: 'integerDigits(n) |> map(f, _) |> sum\n',
+      fixes: 1,
+    });
+  });
+
   test('check reports canonicalization-time type errors', async () => {
     const [response] = await runServer([
       callTool(1, 'check', { source: 'let x = 5\nx + "a"' }),

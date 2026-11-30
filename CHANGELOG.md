@@ -31,7 +31,9 @@
   stay as written. `epsil fix` takes the options of `epsil format`. A host
   calls `fixEpsil()`, or `epsilIdioms()` for the list of calls; the
   `epsil mcp` server has a `fix` tool; in VS Code, the light bulb on such a
-  call offers its rewrite.
+  call offers its rewrite. With `--pipes`, a chain of three or more nested
+  calls becomes a pipeline: `sum(map(f, integerDigits(n)))` becomes
+  `integerDigits(n) |> map(f, _) |> sum`.
 
 ## 0.208.0 _2026-11-30_
 

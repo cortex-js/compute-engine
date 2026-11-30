@@ -65,7 +65,7 @@ export async function runFormat(
 
     const result =
       command === 'fix'
-        ? fixEpsil(source, { parseLatex, ce: engine })
+        ? fixEpsil(source, { parseLatex, ce: engine, pipes: options.pipes })
         : formatEpsil(source, { parseLatex });
     if (!result.ok) {
       io.stderr.write(

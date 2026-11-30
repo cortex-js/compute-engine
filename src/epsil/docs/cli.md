@@ -405,6 +405,24 @@ such a call offers its rewrite.
 of the library (its own `length`) should be fixed by the host, which passes
 its engine to `fixEpsil()`.
 
+With `--pipes`, `epsil fix` also writes a chain of three or more nested calls
+as a pipeline, which reads in the order the steps happen:
+
+```shell
+$ echo 'sum(filter(takeWhile(map(fibonacci, 1..100), f => f <= 4000000), isEven))' | npx epsil fix --pipes
+map(fibonacci, 1..100)
+  |> takeWhile(_, f => f <= 4000000)
+  |> filter(_, isEven)
+  |> sum
+```
+
+The innermost call starts the pipeline, and each call around it is a stage
+with `_` in the place of the inner call (or its bare name, when the inner call
+is its only argument). A chain is rewritten only when each call has exactly
+one call among its arguments, and not when the pipeline would need parentheses
+around it, as inside a comparison. Two nested calls, such as
+`sum(filter(xs, p))`, stay as they are.
+
 A host fixes a program with `fixEpsil()`; see
 [Fixing](/epsil/implementation/#fixing).
 

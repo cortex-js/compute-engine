@@ -157,6 +157,11 @@ const TOOLS = [
           type: 'number',
           description: 'The column that a line should not pass (default: 80)',
         },
+        pipes: {
+          type: 'boolean',
+          description:
+            'Also write a chain of three or more nested calls as a pipeline: "sum(map(f, integerDigits(n)))" becomes "integerDigits(n) |> map(f, _) |> sum" (default: false)',
+        },
       },
       required: ['source'],
     },
@@ -867,7 +872,11 @@ class McpServer {
       throw new Error('Expected "margin" to be a positive integer (columns).');
     const result =
       command === 'fix'
-        ? fixEpsil(source, { margin, ce: new ComputeEngine() })
+        ? fixEpsil(source, {
+            margin,
+            ce: new ComputeEngine(),
+            pipes: args.pipes === true,
+          })
         : formatEpsil(source, { margin });
     if (!result.ok)
       return toolResult({

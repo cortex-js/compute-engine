@@ -160,6 +160,70 @@ describe('fixEpsil: what stays as written', () => {
   });
 });
 
+describe('fixEpsil: pipes', () => {
+  const pipes = (source: string) => {
+    const result = fixEpsil(source, { ce, pipes: true });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    const again = fixEpsil(result.text, { ce, pipes: true });
+    expect(again.ok && again.text).toBe(result.text);
+    return result.text;
+  };
+
+  test('a chain of three calls becomes a pipeline', () => {
+    expect(pipes('sum(map(d => d^4, integerDigits(n)))')).toBe(
+      'integerDigits(n) |> map(d => d^4, _) |> sum\n'
+    );
+  });
+
+  test('a long pipeline has one stage per line', () => {
+    expect(
+      pipes(
+        'sum(filter(takeWhile(map(fibonacci, 1..100), f => f <= 4000000), isEven))'
+      )
+    ).toBe(
+      'map(fibonacci, 1..100)\n  |> takeWhile(_, f => f <= 4000000)\n  |> filter(_, isEven)\n  |> sum\n'
+    );
+  });
+
+  test('the MathJSON spelling is fixed first', () => {
+    expect(pipes('Sum(Map(Filter(xs, p), f))')).toBe(
+      'filter(xs, p) |> map(_, f) |> sum\n'
+    );
+  });
+
+  test.each([
+    // Two calls: a pipeline reads no better.
+    ['sum(filter(xs, p))'],
+    // Two operands are calls: which one is piped is a guess.
+    ['f(g(h(x)), k(y))'],
+    // A pipeline would need parentheses.
+    ['sort(characters(toLowerCase(w))) == sort(characters(toLowerCase(v)))'],
+    // `Hold` and a hold function keep the calls as written.
+    ['let h = Hold(sum(map(f, integerDigits(n))))'],
+    ['hold function g(x) { x }\nsum(map(f, integerDigits(n)))'],
+    // A stage binds every `_` it holds: the `_` of a shorthand lambda would
+    // become the piped value.
+    ['map(first(sort(reverse(_))), xss)'],
+    ['sum(map(x => x * _, abs(abs(xs))))'],
+    // `head` reads its operand as written; a pipeline hands it the value.
+    ['head(sum(map(x => x, reverse([1, 2]))))'],
+    // `g(1)` is evaluated before `h(2)` in the call, after it in a pipeline.
+    ['abs(k(g(1) + 0, abs(h(2))))'],
+  ])('%s stays', (source) => {
+    expect(pipes(source)).toBe(`${source}\n`);
+  });
+
+  test('a function of the program is a stage with `_`, not a bare name', () => {
+    expect(pipes('f(g(h(x)))')).toBe('h(x) |> g(_) |> f(_)\n');
+  });
+
+  test('without the option, no pipeline', () => {
+    expect(fix('sum(map(d => d^4, integerDigits(n)))')).toBe(
+      'sum(map(d => d^4, integerDigits(n)))\n'
+    );
+  });
+});
+
 describe('epsilIdioms', () => {
   test('lists each call checked alone against the source', () => {
     expect(epsilIdioms('And(p, Not(q)) + String(c)', { ce })).toEqual([
@@ -222,6 +286,14 @@ describe('epsil fix', () => {
     expect(await main(['fix', '--write', a, b], io)).toBe(0);
     expect(stdout()).toBe(`${a}\n`);
     expect(readFileSync(a, 'utf8')).toBe('a % b\n');
+  });
+
+  test('--pipes writes a chain of calls as a pipeline', async () => {
+    const { io, stdout } = makeIo('sum(map(f, integerDigits(n)))\n');
+    expect(await main(['fix', '--pipes'], io)).toBe(0);
+    expect(stdout()).toBe('integerDigits(n) |> map(f, _) |> sum\n');
+    const format = makeIo('x\n');
+    expect(await main(['format', '--pipes'], format.io)).toBe(2);
   });
 
   test('several files need --write or --check', async () => {

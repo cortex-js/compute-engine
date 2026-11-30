@@ -147,6 +147,8 @@ export function parseFormatArguments(
       'check': { type: 'boolean' },
       'write': { type: 'boolean' },
       'no-color': { type: 'boolean' },
+      // `epsil fix` only.
+      ...(verb === 'Fixing' ? { pipes: { type: 'boolean' as const } } : {}),
     },
     true
   );
@@ -172,6 +174,7 @@ export function parseFormatArguments(
     files: positionals,
     check,
     write,
+    pipes: values.pipes === true,
     color: values['no-color'] !== true && env.NO_COLOR === undefined,
   };
 }

@@ -1109,7 +1109,11 @@ The options are `margin` and `parseLatex`, as for `formatEpsil()`, and `ce`:
 the engine whose library resolves the names of the program, as when it runs.
 Without `ce`, a call is not rewritten to a lowercase library name:
 `Length(xs)` stays, and `length(xs)` needs the engine to tell that it is the
-same call.
+same call. The option `pipes` (`false` by default) also writes a chain of
+three or more nested calls as a pipeline, as `epsil fix --pipes` does; the
+guard then reads each stage that has one `_` as the call it stands for. It
+needs `ce`, whose library tells which functions read their operand as
+written; without `ce`, no pipeline is written.
 
 `epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
 rewrite, each checked alone against the source, with its offsets and its
