@@ -67,6 +67,7 @@ import {
   exactCompareNumbers,
   isExactRealLiteral,
   exactRealValueOf,
+  readsApproximatedParameter,
 } from '../boxed-expression/constraint-subject.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { inlineCallParameters } from '../function-utils.js';
@@ -240,7 +241,10 @@ function evaluateChainOperands(
       rawOps.length === 2 &&
       !rawOps.some(isCollectionShaped);
     const ops = rawOps.map((op) => op.evaluate(evalOptions));
-    if (nearTieTest) {
+    if (
+      nearTieTest ||
+      (rawOps.length === 2 && readsApproximatedPair(rawOps, ops, 0))
+    ) {
       const exact = exactPairAtNearTie(rawOps[0], ops[0], rawOps[1], ops[1]);
       if (exact !== undefined) return exact;
     }
@@ -286,7 +290,11 @@ function chainStep(
   ) => boolean
 ): Expression | undefined {
   if (!v.isValid) return v;
-  if (numericApproximation && ops.length > 0) {
+  if (
+    ops.length > 0 &&
+    (numericApproximation ||
+      readsApproximatedPair(rawOps, [ops[ops.length - 1], v], i - 1))
+  ) {
     const exact = exactPairAtNearTie(
       rawOps[i - 1],
       ops[ops.length - 1],
@@ -348,9 +356,9 @@ async function evaluateChainOperandsAsync(
     // (`evaluateChainOperands`).
     for (const op of rawOps) ops.push(await op.evaluateAsync(options));
     if (
-      numericApproximation &&
       ops.length === 2 &&
-      !rawOps.some(isCollectionShaped)
+      ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
+        inContext(() => readsApproximatedPair(rawOps, ops, 0)))
     ) {
       const exact = inContext(() =>
         exactPairAtNearTie(rawOps[0], ops[0], rawOps[1], ops[1])
@@ -367,6 +375,26 @@ async function evaluateChainOperandsAsync(
     if (stop !== undefined) return stop;
   }
   return ops;
+}
+
+/**
+ * True when the pair of operands at `i` and `i + 1` of a comparison, with
+ * the written operands `rawOps` and the values `pair`, reads a parameter
+ * bound to the float of its argument (`readsApproximatedParameter()`). Such
+ * a pair is decided exactly at a near tie (`exactPairAtNearTie()`) also in
+ * an exact evaluation: a comparison in a statement of a user function that
+ * runs exactly under `.N()` reads the exact argument, as one in the last
+ * statement does.
+ */
+function readsApproximatedPair(
+  rawOps: ReadonlyArray<Expression>,
+  pair: ReadonlyArray<Expression>,
+  i: number
+): boolean {
+  return (
+    readsApproximatedParameter(rawOps[i], pair[0]) ||
+    readsApproximatedParameter(rawOps[i + 1], pair[1])
+  );
 }
 
 /**

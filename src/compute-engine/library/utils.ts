@@ -4935,6 +4935,19 @@ function isVacuousIndexingSet(
   const index = set.op1.symbol;
   if (index === 'Nothing') return true;
   if (body.has(index)) return false;
+  // An index with the name of a parameter of an enclosing function literal
+  // is kept. In a hold function, a call replaces a `bind` parameter by the
+  // caller's symbol everywhere, also in this index, and replaces each held
+  // parameter of the body by the caller's expression, which can read that
+  // symbol: with `hold s(body, bind i, n) = Sum(body, (i, n, n))`, the body
+  // of `s(k, k, 2)` is `Sum(k, (k, 2, 2))`, which is 2, not `k`. The
+  // parameter of a lifted body (an integrand) is never replaced so.
+  const ce = set.engine;
+  if (
+    ce._isFunctionLiteralParameter(index) &&
+    !ce._isLiftedBodyParameter(index)
+  )
+    return false;
   for (const other of siblings) {
     if (other === set) continue;
     // A sibling that is not a function has no index operand to skip.

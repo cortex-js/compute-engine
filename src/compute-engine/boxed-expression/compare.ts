@@ -2170,11 +2170,23 @@ export function isExactConstantExpression(x: Expression): boolean {
   return hasOnlyExactLeaves(x);
 }
 
-function hasOnlyExactLeaves(x: Expression): boolean {
+/**
+ * True when every leaf of `x` is an exact number or a constant. A node that
+ * the walk met before (`seen`) is not walked again: an expression can use
+ * one node at many places, and the exact value of a loop that reads its
+ * variable twice in each pass has twice as many paths after each pass
+ * (CE-1673).
+ */
+function hasOnlyExactLeaves(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (isNumber(x)) return x.isExact;
   if (isSymbol(x)) return x.isConstant === true;
-  if (isFunction(x)) return x.ops.every((op) => hasOnlyExactLeaves(op));
-  return false;
+  if (!isFunction(x)) return false;
+  if (seen.has(x)) return true;
+  seen.add(x);
+  return x.ops.every((op) => hasOnlyExactLeaves(op, seen));
 }
 
 /**

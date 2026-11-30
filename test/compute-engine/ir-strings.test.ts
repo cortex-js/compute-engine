@@ -280,8 +280,22 @@ describe('declines', () => {
     // compile (CE-1556, `compile-ir-list-of-strings.test.ts`).
     ['At of a string', ['At', 's', 1]],
     ['a string and a number', ['If', ['Less', 'n', 0], 's', 1]],
-    ['String of a number', ['String', 's', 'n']],
-    // `N()` would give the decimal text, the interpreter gives `1/3`.
+    // The interpreter keeps the exact value, `3/2` at `n = 3`, where the
+    // compiled code has the double (CE-2080).
+    ['String of a rational', ['String', 's', ['Divide', 'n', 2]]],
+    [
+      'StringReplace of a function',
+      ['StringReplace', 's', ['RegExp', { str: 'a' }], ['Function', 'm', 'm']],
+    ],
+  ])('%s', (_, json) => {
+    expect(cause(json)).not.toBe('compiled');
+  });
+
+  // CE-2080: an integer is the text of its double; a number literal is
+  // the interpreter's text of it (`1/3`, where `N()` would give the decimal
+  // text).
+  test.each<[string, Json]>([
+    ['String of an integer', ['String', 's', 'n']],
     ['String of an exact number', ['String', ['Divide', 1, 3]]],
     [
       'Length of String of an exact number',
@@ -291,12 +305,9 @@ describe('declines', () => {
       'String of a string and of a number',
       ['String', 's', ['String', ['Divide', 1, 3]]],
     ],
-    [
-      'StringReplace of a function',
-      ['StringReplace', 's', ['RegExp', { str: 'a' }], ['Function', 'm', 'm']],
-    ],
-  ])('%s', (_, json) => {
-    expect(cause(json)).not.toBe('compiled');
+  ])('%s compiles', (_, json) => {
+    const vars = { s: 'a', n: -12 };
+    expect(run(json, vars)).toEqual(interpreted(json, vars));
   });
 
   test('a closed text node on GLSL', () => {

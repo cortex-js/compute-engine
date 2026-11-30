@@ -962,10 +962,12 @@ function colorsMatch(
  * `colorsMatch` with `COLOR_EQUALITY_TOLERANCE`, and `!=` is its negation.
  * A pair that is not two color values is left to the generic comparison:
  * an operand that is not evaluated yet (`Color("#ff0000")`) is compared
- * again after its evaluation, and a color and a value of another type have
- * no rule here.
+ * again after its evaluation. A color value and a string are not equal
+ * (`color("navy") == "navy"` is `False`), as a tuple and a string are not
+ * (CE-2084). A color and a value of another type have no rule here.
  */
 function colorEq(a: Expression, b: Expression): boolean | undefined {
+  if (isColorValue(a) && isString(b)) return false;
   if (!isColorValue(a) || !isColorValue(b)) return undefined;
   return colorsMatch(a, b, COLOR_EQUALITY_TOLERANCE);
 }

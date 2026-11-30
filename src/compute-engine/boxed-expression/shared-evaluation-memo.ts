@@ -54,7 +54,10 @@
  *   at the end does the same for a read after the node.
  * - the working precision, the precision that an enclosing `N(x, n)`
  *   requests (`_withTransientPrecision` changes neither without an event),
- *   and whether the assumptions are hidden (`_withoutFacts`).
+ *   and whether the assumptions are hidden (`_withoutFacts`). A node keeps
+ *   one entry for each working precision (`FrameMemo`), so that the
+ *   evaluations of an operand at two precisions, as the guard digits of
+ *   `.N()` make them, do not replace each other's entry.
  * - the angular unit: `_withTransientAngularUnit` (the symbolic integrator
  *   works in radians) changes it with no event and no new frame, so a
  *   `Sin(x)` evaluated in degrees must not be used inside the window.
@@ -168,7 +171,6 @@ type Entry<T> = {
   value: T;
   version: number;
   impure: number;
-  precision: number;
   requested: number | undefined;
   factsHidden: boolean;
   angularUnit: string;
@@ -178,10 +180,21 @@ type Entry<T> = {
   effects: object;
 };
 
-type FrameMemo<T> = {
+type PrecisionMemo<T> = {
   exact: WeakMap<object, Entry<T>>;
   numeric: WeakMap<object, Entry<T>>;
 };
+
+/**
+ * The entries of one frame, by working precision. A node keeps one entry
+ * for each precision it was evaluated at: the guard digits of an exact
+ * operand under `.N()` (`guardDigitsN()`, `exact-operands-under-n.ts`)
+ * evaluate the operand at the working precision, then again at a raised
+ * precision. With one entry for each node, each of the two evaluations
+ * replaced the entry of the other, a shared node was evaluated again at
+ * each path to it, and the time grew with the number of paths (CE-1673).
+ */
+type FrameMemo<T> = Map<number, PrecisionMemo<T>>;
 
 /**
  * The memo of the top-level evaluation in progress on an engine. One object
@@ -586,14 +599,15 @@ export function rememberedEvaluation<T>(
   if (frames === undefined) return undefined;
   const frame = engine.context;
   if (frame === undefined) return undefined;
-  const frameMemo = frames.get(frame);
-  if (frameMemo === undefined) return undefined;
-  const entry = (numeric ? frameMemo.numeric : frameMemo.exact).get(node);
+  const precisionMemo = frames.get(frame)?.get(engine.precision);
+  if (precisionMemo === undefined) return undefined;
+  const entry = (numeric ? precisionMemo.numeric : precisionMemo.exact).get(
+    node
+  );
   if (
     entry === undefined ||
     entry.version !== engine._evaluationVersion ||
     entry.impure !== memo.impure ||
-    entry.precision !== engine.precision ||
     entry.requested !== engine._requestedPrecision ||
     entry.factsHidden !== engine._factsHidden() ||
     entry.angularUnit !== engine.angularUnit ||
@@ -630,14 +644,18 @@ export function rememberEvaluation<T>(
   const frames = (memo.frames ??= new WeakMap());
   let frameMemo = frames.get(frame);
   if (frameMemo === undefined) {
-    frameMemo = { exact: new WeakMap(), numeric: new WeakMap() };
+    frameMemo = new Map();
     frames.set(frame, frameMemo);
   }
-  (numeric ? frameMemo.numeric : frameMemo.exact).set(node, {
+  let precisionMemo = frameMemo.get(engine.precision);
+  if (precisionMemo === undefined) {
+    precisionMemo = { exact: new WeakMap(), numeric: new WeakMap() };
+    frameMemo.set(engine.precision, precisionMemo);
+  }
+  (numeric ? precisionMemo.numeric : precisionMemo.exact).set(node, {
     value,
     version: engine._evaluationVersion,
     impure: memo.impure,
-    precision: engine.precision,
     requested: engine._requestedPrecision,
     factsHidden: engine._factsHidden(),
     angularUnit: engine.angularUnit,

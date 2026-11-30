@@ -76,10 +76,7 @@ import {
 import { isNumber } from '../boxed-expression/type-guards.js';
 import { simplifyTrig } from '../symbolic/simplify-trig.js';
 import { toTimesPower, recanonicalize } from './normal-form.js';
-import {
-  hasBranchCutFunction,
-  principalBranchPowers,
-} from './principal-powers.js';
+import { principalBranchPowers } from './principal-powers.js';
 import {
   logarithmicSubstitution,
   polynomialExponentialTrig,
@@ -629,16 +626,11 @@ export class RubiDriver {
       // rewrite runs outside the `rubi:integrate` span, so a spent step
       // budget does not discard an antiderivative that was found.
       //
-      // An integrand that holds such a function is left as the rules give
-      // it: a power next to that function can come from the integrand, with
-      // the convention of the integrand.
-      if (
-        result === null ||
-        NO_PRINCIPAL_POWERS ||
-        hasBranchCutFunction(integrand)
-      )
-        return result;
-      const rewritten = principalBranchPowers(this.ce, result);
+      // A cut of such a function of the integrand is left alone: a power of
+      // its base can come from the integrand, with the convention of the
+      // integrand. The cuts of the other functions are rewritten.
+      if (result === null || NO_PRINCIPAL_POWERS) return result;
+      const rewritten = principalBranchPowers(this.ce, result, integrand);
       if (rewritten !== result) this.principalPowersResult = rewritten;
       return rewritten;
     } catch (e) {

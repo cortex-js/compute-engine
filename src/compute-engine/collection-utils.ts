@@ -94,7 +94,10 @@ import {
   hasInferredType as hasInferredNameType,
 } from './boxed-expression/type-guards.js';
 import { restrictionParts } from './boxed-expression/conditional-value.js';
-import { isIndexReadTuple } from './boxed-expression/index-read-tuple.js';
+import {
+  holdsIndexReadTuple,
+  isIndexReadTuple,
+} from './boxed-expression/index-read-tuple.js';
 import { optionalParameterTarget } from './boxed-expression/function-literal.js';
 import {
   callbackParameterNames,
@@ -1896,6 +1899,16 @@ const SCALAR_LIFT_HEADS: ReadonlySet<string> = new Set([
   'Artanh',
 ]);
 
+/** True when `name` is one of the `SCALAR_LIFT_HEADS`. A type handler, which
+ * reads an operand descriptor and not a boxed node, cannot test the identity
+ * of the definition that `isScalarLiftApplication` tests, so a host operator
+ * that replaces `Negate` passes this test too. The one caller
+ * (`descriptorHoldsIndexReadTuple`, `library/arithmetic.ts`) can only remove
+ * a rejection with it, and the evaluation still rejects a real point. */
+export function isScalarLiftHead(name: string): boolean {
+  return SCALAR_LIFT_HEADS.has(name);
+}
+
 /**
  * How many levels of `SCALAR_LIFT_HEADS` applications
  * `operandTypeCannotBeTuple` descends before it reads a type. A derived type
@@ -1903,7 +1916,7 @@ const SCALAR_LIFT_HEADS: ReadonlySet<string> = new Set([
  * nested) linear; the structural descent has no memo and would visit a
  * shared node once per path. The budget bounds that at 2⁴ visits.
  */
-const SCALAR_LIFT_DESCENT = 4;
+export const SCALAR_LIFT_DESCENT = 4;
 
 /**
  * Is `expr` an application of a `SCALAR_LIFT_HEADS` head resolved to the
@@ -1985,6 +1998,23 @@ function isNumericTupleType(t: Type): boolean {
 }
 
 /**
+ * True when the type of `expr` holds a tuple that index reads only made
+ * (`holdsIndexReadTuple()`), or when `expr` is an arithmetic application
+ * (`SCALAR_LIFT_HEADS`) over such an operand, to `SCALAR_LIFT_DESCENT`
+ * levels. The type of `-L` or `2L` is a new tuple object, which has no mark,
+ * but it is a tuple only when `L` is one: `L ↦ L[1] - L` on the list
+ * `[3, 4]` is `[0, -1]`.
+ */
+export function operandHoldsIndexReadTuple(
+  expr: Expression,
+  depth = SCALAR_LIFT_DESCENT
+): boolean {
+  if (holdsIndexReadTuple(expr.type.type)) return true;
+  if (depth <= 0 || !isScalarLiftApplication(expr)) return false;
+  return expr.ops.some((op) => operandHoldsIndexReadTuple(op, depth - 1));
+}
+
+/**
  * `isNumericTuple`, read through an absence arm and across a union of tuple
  * spellings: true when every value the operand can take, other than the
  * absent one, is a numeric tuple. `q: missing | tuple<number, number>` (a
@@ -2016,6 +2046,7 @@ export function isNumericTupleCarrier(expr: Expression): boolean {
   // An operand typed `missing` alone has no non-absent value to be a tuple.
   if (t === 'never') return false;
   if (typeof t === 'string') return false;
+  if (operandHoldsIndexReadTuple(expr)) return false;
   if (t.kind === 'tuple') return isNumericTupleType(t);
   if (t.kind === 'union')
     return (
@@ -3029,6 +3060,47 @@ export function shapedBroadcastResultType(
 }
 
 /**
+ * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`. Such
+ * an operand can hold a point as well as a list (`u := (1, 2)` or
+ * `u := [1, 2]`).
+ */
+export function holdsNumericPoint(t: Readonly<Type>): boolean {
+  const r = resolveTypeAlias(t);
+  return (
+    typeof r !== 'string' &&
+    r.kind === 'indexed_collection' &&
+    isSubtype(r.elements, 'number')
+  );
+}
+
+/**
+ * The types of the lists of points that a product or a quotient can give
+ * when the operand `operandTypes[k]` holds a point, for each `k` where
+ * `canBePoint(k)` is true and `operandTypes[k]` is an
+ * `indexed_collection<E>` of numbers ({@link holdsNumericPoint}).
+ *
+ * `Multiply` and `Divide` scale a point by a number, so a point beside
+ * collections of numbers is scaled by each of their cells: with
+ * `u := (1, 2)`, `u · [1, 2]` is `[(1, 2), (2, 4)]`. The result has the
+ * shape of the other collections, with a point of unknown length (`tuple`)
+ * as its cell. A point beside no other collection gives no list.
+ */
+export function pointScaledByCollectionsTypes(
+  operandTypes: ReadonlyArray<Readonly<Type>>,
+  canBePoint: (k: number) => boolean,
+  absentCell?: Readonly<Type>
+): Type[] {
+  const result: Type[] = [];
+  operandTypes.forEach((t, k) => {
+    if (!canBePoint(k) || !holdsNumericPoint(t)) return;
+    const others = operandTypes.filter((_, j) => j !== k);
+    if (others.length > 0)
+      result.push(shapedBroadcastResultType(others, 'tuple', absentCell));
+  });
+  return result;
+}
+
+/**
  * True when `expr`'s TYPE is an **unbounded (dimensionless) 1-D** list or
  * indexed-collection — the exact shape the `Add`/`Multiply` value path folds
  * into a plain `List` (`broadcastOverIndexedCollections`, and the step-2/4b
@@ -4029,9 +4101,22 @@ export function isDeclaredScalarNumber(expr: Expression): boolean {
  * while `q + (1, 2)` stayed symbolic and bound (Tycho item 241).
  */
 export function isProvablyScalarNumber(expr: Expression): boolean {
+  return isProvablyScalarNumberIn(expr, new Set());
+}
+
+/** The walk of `isProvablyScalarNumber()`. `seen` holds the nodes already
+ * walked: a false answer ends the whole walk, so each of them gave true, and
+ * a node shared by several operands is walked once. */
+function isProvablyScalarNumberIn(
+  expr: Expression,
+  seen: Set<Expression>
+): boolean {
+  if (seen.has(expr)) return true;
   if (!isDeclaredScalarNumber(expr)) return false;
-  if (isFunction(expr) && expr.operatorDefinition?.broadcastable)
-    return expr.ops.every((op) => isProvablyScalarNumber(op));
+  if (isFunction(expr) && expr.operatorDefinition?.broadcastable) {
+    seen.add(expr);
+    return expr.ops.every((op) => isProvablyScalarNumberIn(op, seen));
+  }
   return true;
 }
 

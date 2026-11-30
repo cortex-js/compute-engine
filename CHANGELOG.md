@@ -148,6 +148,591 @@
   another type (`(x: real) ↦ x + 1`) declines, as the interpreter gives an
   `incompatible-type` error.
 
+- **A search in a list of lists compiles.** With `xss: list<list<integer>>`,
+  `Map(k ↦ Contains(xss, k), xss)`, `Contains(xss, [2, 3])`,
+  `IndexOf(xss, [2, 3])`, `Element([2, 3], xss)` and `Unique(xss)` declined
+  ("a list where a scalar is required") and ran in the interpreter. They now
+  compile on the `javascript` target: a row matches when it has the same
+  length and the same elements. A list or a needle that the interpreter holds
+  as a lazy view, such as `Contains(xss, Reverse([3, 2]))`, still declines, as
+  the interpreter does not find such a view equal to a list of the same
+  elements.
+
+- **A timer callback that gives the host a pixel function that reads a point
+  compiles.** A callback such as
+  `t => do { let p = (cos(t), sin(t)); picture.fill((x, y) => … p[1] … p[2] …) }`
+  declined ("the record of compiled code holds only a real, an integer, a
+  boolean or a colour of one space") and ran in the interpreter. A local that
+  holds a tuple of two or more real numbers (a point) is now held by the
+  record of compiled code, and with `compile(…, { references: true })` it is
+  a reference of the type `tuple<real, real>` (of integers when its declared
+  type holds only integers): `readReferences()` gives it as an array of
+  numbers, and on `glsl` it is a `vec2` to `vec4` uniform. The host compiles
+  the pixel function once. A tuple with named elements or with an element
+  that is not a real number keeps the rule of before.
+
+- **A pixel function that reads a list of points compiles once.** An animation
+  such as
+  `t => do { let sites = [(128 + 80 * cos(t / 500), 128), …]; picture.fill((x, y) => … sites[1][1] …) }`
+  compiled its pixel loop again at each tick, about ten times slower than the
+  same animation with the points as separate numbers: the code held the value
+  of the list. With `compile(…, { references: true })` on the target
+  `javascript`, a list of real numbers, or of tuples of real numbers, is now a
+  reference: `readReferences()` gives it as an array of numbers or of arrays of
+  numbers, and the code reads it, and its length, at each run. This applies to
+  a local of the function value (`kind: 'local'`) and to a variable of the
+  engine (`kind: 'variable'`). Compiled code also gives the host a function
+  literal that reads such a list local. Before, the literal declined ("the
+  record of compiled code holds only a real, an integer, a boolean or a colour
+  of one space") and the callback ran in the interpreter. A list of lists, an
+  empty list and a list of other values keep the rule of before; on `glsl` a
+  list local declines, and a list variable stays in the code.
+
+- **Compiled JavaScript gives the host a function that calls a protocol
+  method.** A timer callback such as
+  `t => do { dst.fill((x, y) => src.get(x, y)); draw(image(dst)) }`, whose
+  pixel function reads another bitmap through the protocol method `get`,
+  declined ("a function value given to a function that reads get, a name of
+  the compiled code or an input, which the engine does not hold") and ran in
+  the interpreter. So did a named function that calls the method, such as the
+  `next` of a Game of Life. It now compiles: the engine holds the method, and
+  the compiler reads the body of each implementation that the call can select,
+  as for a user function. An implementation that reads a name that the engine
+  does not hold still declines.
+
+- **Compiled JavaScript passes a list that `reduce` builds to a function of the
+  host.** A timer callback that draws a polyline through computed points, with
+  the points joined by a fold such as
+  `reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], [])`, declined
+  ("a list or a tuple that the interpreter can hold as a lazy collection … or
+  that the code does not know as a List or a Tuple literal") and ran in the
+  interpreter. It now compiles, and the host receives the `List` that the
+  interpreter gives, also through a function of the program and inside a tuple
+  or a record. This applies to a fold by a function literal whose step joins
+  the accumulator, at most once, with list literals, or whose step is a list or
+  a tuple literal; a named function as the reducer still declines there. When
+  the list has more than `ce.maxCollectionSize` elements (10,000 by default),
+  the interpreter keeps a lazy collection: the code then declines when it knows
+  the length at compilation, and otherwise passes the `List` of the same
+  elements.
+
+- **The global slot holds `functionLiteralKey`.** A host that finds the
+  Compute Engine through `globalThis[Symbol.for('io.cortexjs.compute-engine')]`
+  can now key the results of `compile(…, { references: true })` by function
+  literal, as a host that imports the package does. Before, it could only key
+  them by the MathJSON text of the function, so two literals with the same text
+  shared one result, and the second one compiled again on a stale reference.
+  The type `ComputeEngineGlobal` has the new member.
+
+- **Compiled JavaScript accepts an `if` that draws as the last statement of a
+  callback.** A callback such as
+  `t => do { if k < 3 { k = k + 1; draw(circle((0, 0), 1)) } }` declined ("a
+  call of draw, whose value Nothing is read"), because the value of the `if` is
+  the value of the callback. So the animation ran in the interpreter. It now
+  compiles, and so does an arm that ends in a loop or in an assignment
+  (`if t > 1 { for k in 1..n { screen[k] = t } }`). As for a callback that ends
+  in a call of `draw`, `run()` gives `NaN` where the interpreter gives
+  `Nothing`. A value `Nothing` that an operator reads still declines.
+
+- **The reference of `arrayFrom` says which cell types compile.** Only an
+  array of machine cells compiles: an integer type with a range such as
+  `"integer<0..255>"` or `"integer<-1..1>"`, `"real"`, a tuple of four bytes,
+  and `"color"`. With `"integer"` and no bound, each cell holds a value of the
+  engine, so a callback such as `t => do { a[1] = a[1] + 1 }` declines and runs
+  in the interpreter. The entry of `arrayFrom` now says so, and the message of
+  that decline names the cell types that compile.
+
+- **Compiled JavaScript copies a field of a union type into the payload of a
+  record type.** After `type T = record{a: string | nothing, b: real, n: real}`
+  with its constructor function, the call `T({a -> s.a, b -> s.b, n -> t})`
+  declined ("a read of the field a of S, of a union type, other than to copy it
+  into a record") when `s.a` could hold a string or `Nothing`, for example after
+  a loop that changes `s`, although the call `T(s.a, s.b, t)` compiled. So a
+  timer callback that draws a styled shape with the payload form ran in the
+  interpreter. It now compiles when the key of the payload is declared with a
+  union type that the static type of the field proves.
+
+- **Compiled JavaScript gives `N` of a pair of points.** `N(x, 15)` of a tuple
+  or a list whose elements are tuples or lists of real numbers, such as
+  `N(((-2, -2), (t, 2)), 15)` or `N([(0, 0), (t, 1)], 15)`, declined ("N of a
+  value of type tuple<tuple<integer, integer>, tuple<real, integer>>"), and so
+  did `N({bounds -> ((-2, -2), (2, 2))}, 15)` in a function that also calls a
+  function of the host. So a timer callback that draws a canvas with the
+  option `bounds` ran in the interpreter. These now compile.
+
+- **Compiled JavaScript removes an argument from the arguments of a
+  variadic function.** In a function such as
+  `function group(...items) { figureGroup(listFrom(items)) }`,
+  `deleteAt(parts, -1)` of the list of the arguments declined ("a scalar where
+  a list is required"), so a callback such as
+  `t => group(circle((t, 0), 1), rect((0, 0), 1, 1), {opacity -> 0.5})` ran in
+  the interpreter. It now compiles, also when the arguments are of several
+  types, such as shapes and a dictionary of options. `most(parts)` and
+  `rest(parts)` compile too. The index of `deleteAt` must be a constant:
+  another index still declines.
+
+- **Compiled JavaScript accepts a color value in a figure option.** A record
+  field declared with a union type, such as `fill: string | color | nothing`,
+  now holds a color as it holds a string or `Nothing`. So a callback such as
+  `t => circle((t, 0), 1, {fill -> color("navy")})` compiles, as the same
+  callback with `{fill -> "navy"}` did; before, it declined ("a value of type
+  … written to a local that holds a record") and ran in the interpreter. A
+  color that can be of two spaces at such a field still declines.
+
+- **A color and a string are not equal.** `color("navy") == "solid"` and
+  `rgb(1, 0, 0) == "#ff0000"` are now `False`, and `!=` is `True`, as for a
+  number or a tuple and a string; before, the comparison stayed unevaluated.
+  A test such as `if k == "dash" && v == "solid"` in a function whose `v` is a
+  color now compiles.
+
+- **Compiled JavaScript writes an integer or a number input in a string.**
+  `(t: real) => "t = \(t)"` and `(n: integer) => "score: \(n)"` declined
+  ("String of an operand that is not a string") and ran in the interpreter; they
+  now compile and give the interpreter's text, `"t = 1.5"` and `"score: 3"`. A
+  number literal compiles too (`String(1/3)` is `"1/3"`). Another number, such
+  as `"\(t / 1000)"`, still declines: the interpreter writes an exact value as a
+  fraction, `"2/125"` at `t = 16`, where compiled code has a decimal.
+
+- **Compiled JavaScript accepts a clamped integer at an integer parameter of a
+  protocol member.** A pixel function with untyped parameters that clamps a
+  coordinate before it reads a pixel, as in
+  `dst.fill((x, y) => src.get(min(x, 63), y))` or `src.get(max(x - 1, 0), y)`,
+  declined ("an argument of the protocol method get of type number, which does
+  not prove integer") and ran in the interpreter, about 100 times slower. A
+  minimum or a maximum of integers now proves an integer, as a sum or a product
+  of integers does, and the function compiles.
+
+- **Compiled JavaScript accepts a wrapped integer at an integer parameter of a
+  protocol member.** A helper with untyped parameters that wraps a coordinate
+  before it reads a cell, as in
+  `function at(x, y) { board.get((x + n) % n, y) }` with `let n = 64`, declined
+  ("an argument of the protocol method get of type nan | real, which does not
+  prove integer") and ran in the interpreter. A remainder (`%`, `Mod`,
+  `Remainder`) of an integer by an integer constant that is not 0 now proves an
+  integer, and the function compiles. A divisor that is not a constant still
+  declines.
+
+- **Compiled JavaScript decides a type test of one named option.** A function
+  that reads one option by its key, such as
+  `function op(opts: dictionary) -> real { if opts["opacity"] is real { opts["opacity"] } else { 0 } }`,
+  called as `op({smooth -> true, opacity -> t})` with `t: real`, declined
+  ("MatchesType of a value of type unknown, which neither proves nor excludes
+  real") and ran in the interpreter, while the same test of a boolean option
+  compiled. The test is now decided by the type of the value in the dictionary
+  literal, as in a loop over the keys. A value whose type does not prove the
+  test, such as `sqrt(t - 5)` for `real` or `t` for `integer`, still declines.
+
+- **Compiled JavaScript draws a picture at a place.** An animation such as
+  `timer(16, t => draw(image(b, ((0, 0), (t / 100 + 1, 4)))))` declined
+  ("MatchesType of a value of type any, which neither proves nor excludes
+  tuple<tuple<real, real>, tuple<real, real>>") and ran in the interpreter: the
+  test of the type of the rectangle was decided only where no value of the code
+  went to a function of the host. It is now decided there too, by the type of
+  the tuple literal. A rectangle whose type does not prove the test, such as
+  `((0, 0), (sqrt(t - 5), 1))`, still declines.
+
+### Behavior Changes
+
+- **A branch with an action needs a boolean condition** (CE-739). An `If` or a
+  `Which` whose condition is a list selects at each position, but an
+  assignment, a `Return`, a `Break` or a `Continue` has no value at each
+  position, and the result followed no rule: with `L = [-1, -2]`,
+  `Block(p ≔ 0, If(L < 0, p ≔ 5), 2p)` gave `10`, and with `L > 0` it gave
+  `0`. Both are now the `incompatible-type` error (`boolean` expected): in the
+  canonical form when the type of the condition is a list of booleans, and at
+  evaluation when only its value is a list. A branch with no action still
+  selects at each position: `If(L < 0, 1, 2)` is `[1, 1]`. So does a branch
+  that writes only a local that it declares, or that calls a function.
+
+- **The integral of a polynomial with numeric coefficients times
+  `e^{ax+b}`, `\sin(ax+b)` or `\cos(ax+b)` is expanded in the powers of
+  `x`.** `\int (x+1)^2\cos(x)\,dx` gives
+  `x^2\sin(x)+2x\sin(x)+2x\cos(x)+2\cos(x)-\sin(x)`, where it gave
+  `(x+1)^2\sin(x)+2x\cos(x)-2\sin(x)+2\cos(x)`. A polynomial with another
+  symbol, such as `(x+y)^2`, keeps the form of before.
+
+### Resolved Issues
+
+- **`solve()` finds the roots in a scope where a user function has the name
+  of a library operator** (CE-1784). In a scope that defines a function
+  `Divide`, `2x = 3` gave no root (`[]`), and `x^2 = 2` gave `±10√10`: the
+  solver built each root as a call of the user function. The `Solve`
+  operator gave `[]` too. Both now give the roots of the library operators,
+  `[3/2]` and `[√2, -√2]`. A call of the user function and a user variable
+  in the equation keep their values. The same applies to a user `Sqrt` or
+  another library name; a root that holds the library operator is written
+  `["Apply", ["Module", "Sqrt"], 2]` in MathJSON in that scope. With a user
+  value of `Pi`, `Solve` over an interval now gives the roots in terms of the
+  library π, written `["Module", "Pi"]` in MathJSON, where it stayed
+  unevaluated before.
+
+- **An exact number keeps its value in a scope where a user function has the
+  name of a library operator** (CE-1935). In a scope that defines a function
+  `Divide`, `n.simplify()` of the number `√2/2` gave the value of the user
+  function, and so did `n.json`, `["Divide", ["Sqrt", 2], 2]`, read back in
+  that scope. In such a scope, the MathJSON of the number now writes the
+  shadowed head as `["Apply", ["Module", "Divide"], …]`, which is read back as
+  the number, and `simplify()`, `explain()`, `replace()` and `match()` work on
+  the number as it is, not on its parts. The same applies to a user `Sqrt`,
+  `Multiply`, `Negate`, `Rational` or `Complex`. The LaTeX of the number does
+  not change.
+
+- **A product or a quotient of a numeric indexed collection and a list is
+  typed so that it holds a list of points** (CE-1841). With
+  `u: indexed_collection<number>`, `u · [1, 2]` was typed
+  `indexed_collection<number>` and `u / [1, 2]` was typed `list<number>`,
+  but for `u := (1, 2)` they give a list of points: `u · [1, 2]` is
+  `[(1, 2), (2, 4)]`. They are now typed
+  `indexed_collection<number> | list<tuple^2>` and
+  `list<number> | list<tuple^2>`. Beside a list, `Power`, `Mod`, `Log`,
+  `Root` and `Arctan2` read a point by position and give a list of numbers,
+  so `u ^ [1, 2]` is now typed `list<number>`, not
+  `indexed_collection<number>`.
+
+- **A function that passes its parameter to a function defined by clauses
+  binds a list whole when one clause takes a collection** (CE-1526). With
+  `function k(xs) { h(xs) }`, `function h(xs: number) { xs + 10 }` and
+  `function h(xs: list<number>) { mean(xs) }`, `k([1, 2, 3])` was
+  `[11, 12, 13]`: `k` was applied to each element. It is now `2`, as
+  `h([1, 2, 3])` is. The same applies when a `Program` that defines `h` with
+  `DefineFunction` runs again after `ce.assign()` replaced `h`: the
+  `DefineFunction` adds its clause to the function of the host, and the call
+  of `k` with a list gave the list in place of its mean.
+
+- **Under `.N()`, a recursive or looping user function that returns early
+  with a rounding function gives the correct integer** (CE-1438). With
+  `r := x ↦ Block(If(x < 30, Return(Floor(x))), r(x − 1))`,
+  `r((25! − 1)/24!).N()` was `25`, the floor of the float of the argument; it
+  is now `24`, as `r((25! − 1)/24!).evaluate()` is. The same applies to
+  `Ceil`, `Round`, `Truncate`, `Fract`, `Mod`, `Remainder` and the comparisons,
+  in a body with a loop or a recursion, when the operand is the parameter
+  itself. An operand computed from the parameter (`Floor(2x)`) still reads the
+  float of the argument in such a body. A parameter that the body assigns is no
+  longer read as the argument of the call: with
+  `q := x ↦ Block(x := x − 10, Floor(x))`, `q((25! − 1)/24!).N()` was `24`; it
+  is now `14`.
+
+- **`Sort` and `Ordering` compute each element of a large computed list
+  once** (CE-1409). Above `ce.maxCollectionSize` elements (10,000 by
+  default), a `Map` was read again at each comparison and once more for the
+  result. A function declared `pure: false`, such as a counter `Tick()`, was
+  then called twice per element, and the result was not in order:
+
+  ```
+  First(Sort(Map(k ↦ Tick(), Range(1, 10001))))  // was 10001, now 1
+  ```
+
+  A failed element after the 10,000th one now gives its error, as it does in
+  a shorter list; before, the sort stayed unevaluated.
+
+- **A sum over one point in the body of a hold function reads its `bind`
+  argument** (CE-1261). When the bounds of a `Sum` or a `Product` in the body
+  were the same, and the index was a `bind` parameter, the sum was replaced by
+  its body when the function was defined, so the index of the call was lost:
+
+  ```
+  hold rs(body, bind i, n) = if n <= 0 { 0 } else { Sum(body, (i, n, n)) + rs(body, i, n - 1) }
+  rs(k, k, 2)  // was k + k, now 3
+  ```
+
+  A sum whose index has the name of a parameter of the function is now kept.
+
+- **A summation in the body of a hold function no longer takes a name of the
+  caller** (CE-1260). When the body of a hold function had a second summation
+  index, and the held argument used a variable of the caller with that name,
+  the argument read the index in place of the variable:
+
+  ```
+  let j = 10
+  hold ss(body, bind i, n) = Sum(Sum(body, (j, 1, i)), (i, 1, n))
+  ss(k * j, k, 2)  // was 7, now 50
+  ```
+
+  This applies to each binder of the body that is not the variable of a `bind`
+  parameter: such a binder now gets a new name when a name of the argument is
+  the same.
+
+- **In a function, a call of a hold function inside the held argument of
+  another call reads the function's locals** (CE-1259). A local, a parameter
+  or a loop index of the function in the inner call's held operand stayed a
+  name in the result:
+
+  ```
+  hold mySum(body, bind i, n) = Sum(body, (i, 1, n))
+  function f(p) { let q = p; mySum(mySum(q * j, j, 2), k, 2) }
+  f(2)  // was 6q, now 12
+  ```
+
+  The same call at the top level already gave `12`. Such a name is replaced
+  where it is an operand of arithmetic, of a list, of a function that is not
+  lazy, or of another call of a hold function. Inside another held operator of
+  the inner call, such as a `Sum` or a block, it stays a name, as before.
+
+- **A function that reads an element of its list parameter and also adds the
+  list can be defined** (CE-1246). The read `L[1]` gives the parameter of
+  `L ↦ L[1] + L` the type `tuple<number>`, and the sum of that tuple and a
+  number was rejected as the sum of a point and a number:
+
+  ```js
+  ce.assign('m', ce.box(['Function', ['Add', ['At', 'L', 1], 'L'], 'L']));
+  // was: throws "Invalid function", now defined
+  ce.box(['m', ['List', 3, 4]]).evaluate(); // [6, 7]
+  ```
+
+  A read by index does not prove that the argument is a point, so such a sum is
+  no longer rejected. This applies also to `L[1] - L` and `L[1] + 2L`, and the
+  numeric evaluation (`N`) gives the same values. A call with a point,
+  `m((3, 4))`, is still an `incompatible-type` error.
+
+- **An integral with no variable written, whose formula holds another integral
+  of a variable that holds a formula, is computed over the right variable**
+  (CE-1828). With `G := sin(x)`, the inner integral of
+  `\int_0^1\int_0^1 G y` integrates over the `x` of `G`, and the outer
+  integral took the same `x`:
+
+  ```js
+  ce.assign('G', ce.parse('\\sin(x)'));
+  ce.parse('\\int_0^1\\int_0^1 G y').evaluate(); // was y - y cos(1), now 1/2 - cos(1)/2
+  ```
+
+  A name of the formula that a definite integral, `Limit`, `NIntegrate`, `ND`
+  or `NLimit` binds around every place where the variable is read is no
+  longer chosen as the variable of an enclosing integral, limit or
+  derivative.
+
+- **A product, a quotient, a power or a negation that holds a constant of value
+  0 is not read as a nonzero value** (CE-1611). With
+  `ce.declare('z', { value: 0, isConstant: true })`, the rules `0/a = 0`,
+  `a/a = 1` and `a^0 = 1` read `-z`, `2z`, `z·x` and `z^n` as nonzero values:
+
+  ```js
+  ce.box(['Power', ['Negate', 'z'], 0]); // was 1, now NaN
+  ce.box(['Divide', 0, ['Multiply', 'z', 'x']]).evaluate(); // was 0, now NaN
+  ce.box(['Power', ['Multiply', 2, 'z'], 0]).simplify(); // was 1, now NaN
+  ```
+
+  `0/(z·x)` and `(z·x)/(z·x)` stay quotients, and `evaluate()` gives `NaN`. A
+  sum that holds the constant (`(x + z)^0` simplifies to `1`) and a product with
+  a constant of a nonzero value are unchanged.
+
+- **The derivative of a call over a list has the shape of the call** (CE-1608).
+  With `L = [x^2, (x - 1)^2]`, `D(MatrixMultiply(L, L), x)` gave a list for a
+  number, `D(Quartiles(L), x)` a list of two tuples for one tuple, and
+  `D(CharacteristicPolynomial([[x, 1], [1, x^2]]), x)` a 2 by 2 matrix for a
+  number. The chain rule multiplied each element of the derivative of the list.
+  For a function with no derivative rule of its own, or with a `derivative` key,
+  the chain rule now applies to a collection argument only when the call is the
+  list of the calls on the elements (`Sin(L)`, a function declared
+  `(broadcastable<number>) -> number`). Any other call stays an unevaluated
+  `D`. This includes an argument whose type is a union with a
+  collection (`Min(x·U)` with `U: number | list<number>`), and a call that gives
+  a list but does not map, such as `Sort(L)` or a function declared
+  `(list<number>) -> list<number>`.
+
+- **A derivative evaluated at a point calls the function it was written with**
+  (CE-1147). With `h(t) = t^2`, the expression `D(h(x), x)`, boxed before a
+  scope that declares another function `h(t) = 100t`, gave `100` for
+  `subs({x: 1}).N()` in that scope: the derivative of the new `h`. It now
+  gives `2`. In the same way, `D(Sin(x), x)` with the library `Sin`, boxed
+  before a scope that declares a user function `Sin`, no longer gives the
+  derivative of the user function at the point.
+
+- **The derivative of a formula of `EllipticK`, `EllipticE`, `LambertW`,
+  `PolyLog` or `LerchPhi` has a value at 0** (CE-1353).
+  `Apply(Derivative(x ↦ EllipticK(2x)), 0)` and
+  `Apply(Derivative(x ↦ 2·EllipticK(x)), 0)` gave `NaN` and now give `π/4`.
+  When the closed form of the derivative of a function literal is `NaN` at an
+  exact point, the value comes from the Taylor series of the body at that
+  point. A body with a pole, a branch point or a symbol other than its
+  parameter and constants keeps `NaN`, and so does the substitution into the
+  closed form: `D(EllipticK(m), m)` at `m = 0`. Compiled code still computes
+  the closed form, and gives `NaN` there.
+
+- **`\max_{i=1}^{n} a_i` is the largest of `a_1` to `a_n`** (CE-1751), and the
+  same for `\min`, `\sup` and `\inf`. A range in the subscript,
+  `\max_{i=1}^{3} i` or `\max_{i=1..3} i`, gave an `expected-set-membership`
+  error; it is now `Max(Map(i ↦ i, Range(1, 3, 1)))`, which evaluates to `3`.
+  The step 1 makes `\max_{i=1}^{0}` a maximum over no values, as
+  `\sum_{i=1}^{0}` is a sum of no terms. The conditions after `x \in S` filter
+  the set: `\max_{x \in \{1,2,3\}, x < 3} x` is
+  `Max(Map(x ↦ x, Filter({1, 2, 3}, x ↦ x < 3)))`, which evaluates to `2`.
+  The LaTeX of these expressions is `\max_{i=1}^{3}i` and
+  `\max_{x\in S, x\lt3}x`. An inequality (`\max_{1 \le i \le 3}`,
+  `\sup_{0 \le x \le 1}`) is still an `expected-set-membership` error: under
+  `\sup` it usually names a real interval, and reading it as the integers in
+  the interval would give a wrong value. So are a variable alone
+  (`\min_x f(x)`), a range with one bound or a step, and a range with a
+  condition.
+
+- **Go to Definition and Rename follow a recursive call in a function that an
+  initializer selects** (CE-1889). In
+  `let f = if c { (n) => if n == 0 { 1 } else { n * f(n - 1) } } else { (n) => 0 }`,
+  the call `f(n - 1)` calls `f` when the program runs, but the Epsil editor
+  read it as a name with no definition: Go to Definition on it gave no result,
+  and a rename of `f` left it unchanged. The editor now resolves such a call
+  to the `let` when no other binding of the program, of the engine or of the
+  library has the name, as the engine does.
+
+- **`print` writes a boolean and an absence marker as a word, not as a
+  string** (CE-2072). `print("legal?", 2 < 1)` wrote `legal? "False"`, and
+  `print("value:", nothing)` wrote `value: "Nothing"`, so the value looked like
+  a string. `print` (the operator `Print`) now writes `true`, `false`,
+  `nothing` and `missing`, also inside a collection
+  (`print([true, nothing])` writes `[true,nothing]`). A string still prints its
+  content, without the quotes.
+
+- **`N()` of a sum or a product that calls a function which assigns a variable
+  gives the value of `evaluate()`** (CE-2068). With `total` 0 and a function
+  `bump(t)` that adds `t` to `total` and returns it, `N()` of `bump(3) + total`
+  gave `6` and `evaluate()` gave `3`, as an Epsil program and compiled code do:
+  under `N()`, the sum read `total` after the call. It now reads each operand
+  once, in the same order as `evaluate()`. The value of such an expression is
+  still not specified, because the order of the operands of a sum or a product
+  is not: call the function in a statement of its own (`let a = bump(3)`) to
+  read the variable after the call. The Epsil guide of the operators now says
+  so.
+
+- **`PolynomialGCD` finds the common factor of two polynomials in several
+  variables** (CE-2052). `PolynomialGCD` of the expansions of
+  `(x + y + 1)^3 (x - y)` and `(x + y + 1)^2 (x + 2y)`, in `x`, gave `1`
+  instead of `(x + y + 1)^2`, because the Euclidean algorithm stopped at a
+  coefficient in `y` that it could not divide. When it gives a constant, the
+  operator now uses the multivariate GCD, which is verified by exact division,
+  and makes the result monic in the variable. The GCD stays over the rational
+  functions of the other variables: `PolynomialGCD(xy, y^2, x)` is still `1`.
+
+- **A loop that grows a list of lists of tuples runs** (CE-2106). After
+  `let levels = [[(1, 0)]]`, the assignment
+  `levels = [...levels, listFrom(flatMap(…, j => [(2 * prev[j][1], j)]))]` in a
+  `for` loop was a static `assignment-type-mismatch` ("`levels` has the type
+  `list<list<tuple<number, number>>>`, and the value has the type
+  `list<list>`"), so the loop did not run and `levels` kept its first value. A
+  value whose inner lists have no known element type is now accepted where its
+  inner lists can be lists of tuples, and the loop gives
+  `[[(1, 0)], [(2, 1)], [(4, 1)]]`. A value with a number among its lists is
+  still refused at a list of lists.
+
+- **With the integration rules of `loadIntegrationRules()`, an incomplete gamma
+  function in an integrand no longer gives a wrong antiderivative of the other
+  terms** (CE-2038). In `∫ (∛(a+bx)/(c+dx)^(2/3) + Γ(s, z)) dx` with
+  `b·c − a·d < 0`, the power next to the hypergeometric function of the first
+  term kept its real root, so the derivative of the answer was not the
+  integrand. Now only a power of the argument of the gamma function of the
+  integrand keeps its form.
+
+- **A polynomial with a round coefficient of 10^18 or more is solved and
+  reduced** (CE-2048). `Solve` of the system `x^2 - x + 10^20 y = 0`,
+  `y^2 = 0`, `z = 0` gave no result, and `GroebnerBasis` declined, although
+  the same system with the coefficient `123456789012345678901` was solved.
+  Such a coefficient prints as `1e+20`, and its value was read from that
+  string. It is now read from the number.
+
+- **`IsPrime` no longer reports the strong pseudoprimes to the first 12 primes
+  as prime** (CE-2028). `IsPrime(318665857834031151167461)` was `True`, and
+  `PrimeFactors` of that number gave the number itself: it is
+  399165290221 × 798330580441, a composite that passes the Miller–Rabin test
+  for each of the first 12 primes. Above that number, the primality test is now
+  the Baillie–PSW test (a strong test to base 2, then a strong Lucas test),
+  which no known composite passes. Below it, the test stays exact.
+
+- **The derivative of a function applied to each element of a list is the
+  list of the derivatives at each element** (CE-2005). With `f` declared
+  `(broadcastable<number>) -> number`, `D(f([x^2, (x-1)^2]), x)` gave
+  `f′([x^2, (x-1)^2])` in each element; it now gives
+  `[2x·f′(x^2), (2x − 2)·f′((x-1)^2)]`. When the lists have different
+  lengths, the derivative stays unevaluated. A call of a function that is not
+  declared is one value, and its derivative over a list stays unevaluated too.
+- **A function that reads a point by index can be assigned to a symbol with a
+  `broadcastable` point parameter** (CE-2009). With `f` declared
+  `(broadcastable<tuple<number, number>>, integer) -> unknown`,
+  `ce.assign('f', ["Function", ["Add", ["At", "p", 1], "n"], "p", "n"])` threw a
+  `TypeCompatibilityError`, and so did the same function with `p` annotated
+  `tuple<number, number>`. Both are now accepted: a call with a point gives
+  `p[1] + n`, and a call with a list of points applies `f` to each point. A body
+  that reads a component past the declared point (`p[3]`) is still refused, and
+  so is a body that needs a collection where the declared element is a scalar
+  (`p ↦ Length(p)` under `(broadcastable<real>) -> unknown`).
+
+- **An Epsil type error at a variable operand of a sum of three terms
+  underlines the variable** (CE-1981). In the body
+  `let y = nr(t); figureDraw(1 + y + 2)`, with `nr` declared `-> nothing`, the
+  error "expected `number`, got `nothing` at `y`" underlined the `2`, an operand
+  that did not make the error. It now underlines the `y`. The same holds for a
+  product such as `2 * y * 3`, and for a call operand: `2 + nr(t) + 3`
+  underlines `nr(t)`. When the sum has the operand `y` twice, the whole sum is
+  underlined.
+- **With the integration rules loaded, the antiderivative of a cube root of
+  `x` times an exponential has the integrand as its derivative for `x > 0`.**
+  `\int\sqrt[3]{x}e^x\,dx` gave `-\Gamma(\frac43,-x)`. At `x = 0.3` its
+  derivative was `-0.452 - 0.783i` where the integrand is `0.904`. The rule
+  writes `\frac{\sqrt[3]{x}}{\sqrt[3]{-x}}\Gamma(\frac43,-x)`, and the
+  quotient of the two real cube roots became `-1` before the rewrite that
+  0.206.0 added could write `\sqrt[3]{-x}` as its principal value. The rule
+  now writes that power as the principal value when it applies, and the
+  answer is `\frac{\Gamma(\frac43,-x)\sqrt[3]{x}}{\exp(\frac13\ln(-x))}`.
+  `x^{-1/3}e^x`, `x^{4/3}e^x`, `\sqrt[3]{x}e^{-x}`, `x^{4/3}\sinh(x)` and
+  `e^{x^3}` are corrected the same way, and so is `x^me^x` in an integrand that
+  also holds an incomplete gamma function. In `expr.explain('Integrate')`, the
+  step of the rule shows the principal value, so for these integrals there is
+  no step `integrate.principal-powers`.
+- **The error of a refused element of a `broadcastable<T>` argument names the
+  call** (CE-2003). With `bump := (n: broadcastable<integer>) ↦ n + 1`, the
+  error at the second element of `bump([1, "b", 3])` had only the element-wise
+  entry (`ErrorBroadcast("bump", 2, 3)`) in its trace. It now also has the
+  frame `ErrorFrame("bump", 1)`, as the error of `bump("b")` does, so
+  `errorFrames()` reports the call and the argument position.
+
+- **Compiled JavaScript accepts an untyped time at a real parameter of a
+  protocol member.** A timer function such as `(t) => shape.rotate(t / 100)`
+  declined ("an argument of the protocol method rotate of type number, which
+  does not prove real") and ran in the interpreter, while
+  `(t: real) => shape.rotate(t / 100)` compiled. A parameter of no stated type
+  of the compiled function now has the type `real` there, as the compiled code
+  reads it: `sin(t / 100)`, `floor(t / 16)` and `t^2` compile too. A parameter
+  of no stated type of a helper (`let turn = (t) => …` or
+  `function step(t) { … }`) has the type `real` when the call gives it a real,
+  so `(t) => step(t)` compiles. `sqrt(t)` still declines, as it does for
+  `t: real`.
+
+### Performance
+
+- **`N()` of a function whose loop runs exactly on whole-number inputs no longer
+  takes time that doubles with each pass.** The statements of a function body
+  before the last one run exactly, also under `N()`. A loop that reads its
+  variable twice in each pass, such as
+  `for k in 1..n { let c = sqrt(1 + 1/r); r = max(sqrt(r + c), 1.01) }`, then
+  makes an exact value that holds the value of the pass before twice. `N()` of a
+  function of an exact value (`sin`, `sqrt`, `arctan2`) evaluates its operand at
+  the working precision and again with more digits, and each of the two
+  evaluations discarded the result that the other kept, so a value used at many
+  places was evaluated again at each place. A function of this form with 12
+  passes, at a point with whole-number coordinates, took about 21 s and now
+  takes about 1 s; at a point with decimal coordinates it takes about 0.1 s.
+
+- **An expression that uses one sub-expression several times is no longer
+  boxed, typed and compiled in time exponential in its depth.** An expression
+  built in code with one node as two operands, such as `t = If(t > 0, t, -t)`
+  repeated 20 times, took 43 s to box, because the type of each comparison
+  examined each path of the tree. Four checks now examine each node once: the
+  check for a value that can be absent in a comparison, the check for a
+  `Return` or a `Break` in the body of a `Loop`, the check that the operands of
+  a sum are numbers, and the check of the arguments that a user function takes
+  as a whole list. At depth 26 each case now takes less than 30 ms.
+
+- **A recursive function that calls itself three times on an exact value
+  returns, and `isConstant` examines each node once.** With
+  `f(k) = If(k = 0, 1, f(k-1) + sin(f(k-1)) cos(f(k-1)))`, the value of
+  `f(k)` holds the result of `f(k-1)` three times, and the sum and the product
+  of each level asked whether that tree is constant by examining each of its
+  paths. `f(20).evaluate()` did not return in 40 s, also inside
+  `withTimeLimit({ ms: 500 }, …)`, because the check did not stop at the
+  deadline. It now returns in less than 100 ms.
+
+- **The integral of a polynomial of high degree times `e^{ax+b}`,
+  `\sin(ax+b)` or `\cos(ax+b)` is fast.** `\int (x^2+1)^{100} e^x\,dx` took
+  more than a minute and `\int (x^2+1)^{50} e^x\,dx` about 8 s; each now takes
+  less than 0.3 s.
+
 ## 0.207.0 _2026-11-29_
 
 ### New Features

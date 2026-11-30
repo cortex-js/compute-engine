@@ -279,6 +279,156 @@ describe('a jump in a statement before the last one under .N()', () => {
   });
 });
 
+// CE-1438. A body that can iterate (a recursion, a loop) keeps the float of
+// its argument, and a statement before the last one, or every statement of
+// a recursive body, runs exactly. A jump there whose operand is the
+// parameter re-reads the written argument near the jump, as under the
+// numeric request (`readsApproximatedParameter` in
+// `boxed-expression/constraint-subject.ts`), and keeps the result form of
+// an exact evaluation.
+describe('a jump in a body that iterates under .N()', () => {
+  // `name(x) = If(x < 30, Return(early)); name(x − 1)`
+  const recursive = (name: string, early: unknown) => [
+    'Function',
+    [
+      'Block',
+      ['If', ['Less', 'x', 30], ['Return', early]],
+      [name, ['Subtract', 'x', 1]],
+    ],
+    'x',
+  ];
+
+  test('an early Return of a rounding function in a recursive body', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'r', recursive('r', ['Floor', 'x'])]).evaluate();
+    expect(ce.box(['r', Q]).N().toString()).toBe('24');
+    expect(ce.box(['r', Q]).evaluate().toString()).toBe('24');
+    ce.box(['Assign', 't', recursive('t', ['Truncate', 'x'])]).evaluate();
+    expect(ce.box(['t', Q]).N().toString()).toBe('24');
+    ce.box(['Assign', 's', recursive('s', ['Floor', 'x', 1])]).evaluate();
+    expect(ce.box(['s', Q]).N().toString()).toBe('24');
+    // A float argument is read as it is.
+    expect(
+      ce
+        .box(['r', { num: '25.0' }])
+        .N()
+        .toString()
+    ).toBe('25');
+  });
+
+  test('a call with a float of the same value, before and after', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'r', recursive('r', ['Floor', 'x'])]).evaluate();
+    const float = { num: '25.0' };
+    expect(ce.box(['r', float]).N().toString()).toBe('25');
+    expect(ce.box(['r', Q]).N().toString()).toBe('24');
+    expect(ce.box(['r', float]).N().toString()).toBe('25');
+    expect(ce.box(['r', float]).evaluate().toString()).toBe('25');
+  });
+
+  test('a jump in a nested activation', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'r', recursive('r', ['Floor', 'x'])]).evaluate();
+    // `32 − 1/31!` returns at depth 3, from `30 − 1/31!`.
+    const d = ['Divide', ['Subtract', ['Factorial', 32], 1], ['Factorial', 31]];
+    expect(ce.box(['r', d]).N().toString()).toBe('29');
+  });
+
+  // The recorded argument stands for the parameter only while the parameter
+  // holds the value it was bound to (`exact-argument-source.ts`).
+  test('a parameter that the body assigns', () => {
+    const ce = new ComputeEngine();
+    const lower = ['Assign', 'x', ['Subtract', 'x', 10]];
+    ce.assign('q', ce.box(['Function', ['Block', lower, ['Floor', 'x']], 'x']));
+    expect(ce.box(['q', Q]).N().toString()).toBe('14');
+    ce.assign(
+      'p',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          lower,
+          ['If', ['Less', 'x', 30], ['Return', ['Floor', 'x']]],
+          ['p', 'x'],
+        ],
+        'x',
+      ])
+    );
+    // The value of `x − 10` is read from its float, 15, where the value is
+    // 14 (CE-2150), never from the argument the caller wrote (24).
+    expect(['14', '15']).toContain(ce.box(['p', Q]).N().toString());
+  });
+
+  test('Mod and Fract', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'm', recursive('m', ['Mod', 'x', 1])]).evaluate();
+    ce.box(['Assign', 'p', recursive('p', ['Fract', 'x'])]).evaluate();
+    // The exact value is `1 − 1/24!`; the float of the argument gave 0.
+    expect(ce.box(['m', Q]).N().toString()).toBe('1');
+    expect(ce.box(['p', Q]).N().toString()).toBe('1');
+  });
+
+  test('a comparison and a chain', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'c', recursive('c', ['Less', 'x', 25])]).evaluate();
+    ce.box(['Assign', 'h', recursive('h', ['Less', 24, 'x', 25])]).evaluate();
+    expect(ce.box(['c', Q]).N().toString()).toBe('"True"');
+    expect(ce.box(['h', Q]).N().toString()).toBe('"True"');
+  });
+
+  test('a body with a loop', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 's', "'integer'", 0],
+          [
+            'Loop',
+            ['Assign', 's', ['Add', 's', 1]],
+            ['Element', 'k', ['Range', 1, 3]],
+          ],
+          ['If', ['Less', 'x', 30], ['Return', ['Floor', 'x']]],
+          's',
+        ],
+        'x',
+      ])
+    );
+    expect(ce.box(['g', Q]).N().toString()).toBe('24');
+  });
+
+  test('a local integer set from a jump in a recursive body', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'n',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 'k', "'integer'", ['Floor', 'x']],
+          ['If', ['Less', 'x', 0], ['Return', 0]],
+          ['n', ['Subtract', 'x', 100]],
+          'k',
+        ],
+        'x',
+      ])
+    );
+    const v = ce.box(['n', Q]).N();
+    expect(v.toString()).toBe('24');
+  });
+
+  test('the asynchronous route', async () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', 'r', recursive('r', ['Floor', 'x'])]).evaluate();
+    ce.box(['Assign', 'c', recursive('c', ['Less', 'x', 25])]).evaluate();
+    const n = { numericApproximation: true } as const;
+    expect((await ce.box(['r', Q]).evaluateAsync(n)).toString()).toBe('24');
+    expect((await ce.box(['c', Q]).evaluateAsync(n)).toString()).toBe('"True"');
+  });
+});
+
 // CE-1439. The caller records the written arguments after it evaluated all
 // of them, and a recorded argument is evaluated again later. An argument
 // that is not pure can assign a variable that another argument reads, so

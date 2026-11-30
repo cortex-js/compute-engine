@@ -17,7 +17,7 @@ import type {
   Scope,
 } from '../global-types.js';
 import { isFunction, isNumber, sym } from './type-guards.js';
-import { rewriteWithBinders } from './binders.js';
+import { rewriteWithBinders, withLibraryBindings } from './binders.js';
 import {
   conditionalValue,
   isRestriction,
@@ -610,6 +610,24 @@ function commonRoots(
  * its `missing` error operands from `canonicalSolve()`.
  */
 export function evaluateSolve(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  // The solver builds its roots by name (`Divide(3, 2)` for `2x = 3`). In a
+  // scope where a user definition shadows a library name (a user function
+  // `Divide`), it runs where each shadowed name that the operands do not
+  // name reads the library definition again (`withLibraryBindings()`, as
+  // `expr.solve()` does). A name of the operands, also in an operand held
+  // raw (`Simplify(Divide(x, 2))`), keeps the user binding. An equation that
+  // holds the topic `_` reads names that its operands do not show (those of
+  // the value of `_`), so it is solved in the current scope.
+  if (ops[0] === undefined || ops[0].has('_'))
+    return evaluateSolveInScope(ce, ops);
+  return withLibraryBindings(ce, ops, [], () => evaluateSolveInScope(ce, ops));
+}
+
+/** `evaluateSolve()` in the current scope. */
+function evaluateSolveInScope(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
 ): Expression {

@@ -18,7 +18,7 @@ import {
   polynomialDegree,
   getPolynomialCoefficients,
   polynomialDivide,
-  polynomialGCD,
+  polynomialGCDWithParameters,
   polynomialResultant,
   cancelCommonFactors,
   fromCoefficients,
@@ -587,7 +587,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         if (!resolved) return undefined;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
-        return polynomialGCD(left, right, variable);
+        return polynomialGCDWithParameters(left, right, variable);
       },
     },
 
@@ -716,7 +716,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           );
         } catch (e) {
           // The kernel refuses its characteristic when a modulus above
-          // 3.3·10²⁴ passed the probable-prime test but has a zero divisor.
+          // 3.19·10²³ passed the probable-prime test but has a zero divisor.
           // Any other error propagates, also V8's "Maximum BigInt size
           // exceeded": the budget is spent long before a coefficient nears
           // that size, unless an input coefficient already has hundreds of

@@ -232,10 +232,10 @@ export function locateError(
    * the index already counts written positions and is used directly. */
   frameIndexOrder: 'declaration' | 'written' = 'declaration',
   /** Maps the argument index of a frame of a reordered call back to the
-   * written operand (see {@link CanonicalOrder}). Without it, the index of a
-   * frame of `Add`, `Multiply`, `Xor` or `Set` is used as a written position
-   * when no inner frame names an operator of the statement, which is wrong
-   * when canonicalization moved the operand. */
+   * written operand (see {@link CanonicalOrder}). Without it, when no inner
+   * frame names an operator of the statement, a frame of `Add`, `Multiply`,
+   * `Xor` or `Set` selects the one written operand that is `offending`, or
+   * else the whole call. */
   canonicalOrder?: CanonicalOrder,
   /** The value that the error names as the cause (see
    * {@link offendingValue}), such as `"a"` for the error of `Ln("a")`. */
@@ -287,7 +287,8 @@ export function locateError(
         frameIndexOrder,
         slotNamesFor,
         canonicalOrder,
-        rejected
+        rejected,
+        offending
       ) ?? { call: clusterTop(stmt, call, name), arg: null };
     let found: { call: MathJsonExpression; arg: MathJsonExpression | null };
     if (matches.length === 1) {
@@ -302,7 +303,8 @@ export function locateError(
         slotNamesFor,
         canonicalOrder,
         rejected,
-        reached
+        reached,
+        offending
       );
       if (walked !== undefined) found = walked;
       else {
@@ -872,7 +874,9 @@ function walkToFrame(
   /** Set to the last argument that an outer frame selected, also when the
    * walk then stops with `undefined`. It stays `stmt` when no outer frame
    * selected a call. */
-  reached?: { scope: MathJsonExpression }
+  reached?: { scope: MathJsonExpression },
+  /** The value that the error names (see {@link offendingValue}). */
+  offending?: MathJsonExpression
 ): { call: MathJsonExpression; arg: MathJsonExpression | null } | undefined {
   let scope = stmt;
   // Whether an outer frame selected a call (and its argument is `scope`).
@@ -911,7 +915,8 @@ function walkToFrame(
       frameIndexOrder,
       slotNamesFor,
       canonicalOrder,
-      rejected
+      rejected,
+      offending
     );
     if (selected === undefined) return undefined;
     const { call, arg } = selected;
@@ -1098,8 +1103,11 @@ function isSubtractForNegate(call: MathJsonExpression, name: string): boolean {
  * `"a" + 1` gives `Add argument 1`. With `canonicalOrder`, the written
  * operand is the one whose source range the canonical operand has
  * ({@link writtenOperandAt}): in `Ln(w) * 2`, whose canonical form is
- * `2·Ln(w)`, the frame `Multiply argument 2` gives `Ln(w)`. Without it, the
- * index is used as a written position.
+ * `2·Ln(w)`, the frame `Multiply argument 2` gives `Ln(w)`. Without it (the
+ * static check), the argument is the one written operand that is the value
+ * `offending` that the error names ({@link operandWithValue}), or else the
+ * whole call: in `1 + y + 2`, the frame `Add argument 2` of the flat
+ * canonical sum gives `y` when the error names `y`.
  *
  * When frame `j` is not the innermost frame, the error came from a call
  * inside the argument. An argument that cannot fail when it is evaluated
@@ -1117,7 +1125,9 @@ function frameArgument(
     operatorName: string
   ) => readonly (string | undefined)[] | undefined,
   canonicalOrder?: CanonicalOrder,
-  rejected?: Rejected
+  rejected?: Rejected,
+  /** The value that the error names (see {@link offendingValue}). */
+  offending?: MathJsonExpression
 ): { call: MathJsonExpression; arg: MathJsonExpression | null } | undefined {
   const { name, index } = frames[j];
   let inner: string | undefined;
@@ -1149,6 +1159,16 @@ function frameArgument(
       call: top,
       arg: writtenOperandAt(top, name, index, canonicalOrder, rejected),
     };
+  } else if (
+    REORDERED_OPERATORS.has(name) &&
+    inner === undefined &&
+    canonicalOrder === undefined
+  ) {
+    // The index counts the operands of the canonical call, and nothing maps
+    // it to a written operand. The argument is the one written operand that
+    // is the value the error names, or else the whole call.
+    const top = clusterTop(scope, call, name);
+    result = { call: top, arg: operandWithValue(top, name, offending) };
   } else if (reordered && inner !== undefined) {
     const top = clusterTop(scope, call, name);
     const holders = clusterLeaves(top, name).filter((leaf) => {
@@ -1465,6 +1485,81 @@ function symbolArgument(
       slotNamesFor
     )
   );
+}
+
+/**
+ * The one written operand of the reordered call `top`, read through the
+ * nested calls that canonicalization merges with it ({@link clusterLeaves}),
+ * that is the value `value` that the error names: the symbol of that name,
+ * a literal equal to it, or a call written as the value
+ * ({@link sameExpression}): the error of `2 + nr(t) + 3`, with `nr` declared
+ * `-> nothing`, names `nr(t)`. The error names the canonical form, and the
+ * arguments of a written call can have another form: the error of
+ * `nr(1 + t) + 3` names `nr(t + 1)`. When no operand is the value and the
+ * value is a call, the operand is the one written call of the same operator
+ * with the same number of arguments. `null` when there is no such operand or
+ * more than one (`y + y + 1`), or when `value` is `undefined`: the caller
+ * then uses the whole call, which contains the error.
+ *
+ * The second operand of a written subtraction does not count: the canonical
+ * operand is its negation, not the value. Example: with `y` of type
+ * `nothing`, the static check gives `1 + y + 2`, written
+ * `Add(Add(1, y), 2)`, the frame `Add argument 2` of the flat canonical sum
+ * `Add(1, y, 2)`, and the error names `y`, so the operand is `y`.
+ */
+function operandWithValue(
+  top: MathJsonExpression,
+  name: string,
+  value: MathJsonExpression | undefined
+): MathJsonExpression | null {
+  if (value === undefined) return null;
+  const merged = clusterOperators(name);
+  const leaves: MathJsonExpression[] = [];
+  const visit = (node: MathJsonExpression): void => {
+    const ops = [...operands(node)];
+    if (operator(node) === 'Subtract') ops.length = Math.min(ops.length, 1);
+    for (const op of ops)
+      if (merged.includes(operator(op))) visit(op);
+      else leaves.push(op);
+  };
+  visit(top);
+  let found = leaves.filter((op) => sameExpression(op, value));
+  const head = operator(value);
+  if (found.length === 0 && head !== '') {
+    const arity = operands(value).length;
+    found = leaves.filter(
+      (op) => operator(op) === head && operands(op).length === arity
+    );
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
+/**
+ * Whether the written node `written` is the expression `value`, compared by
+ * operator, symbol name, string and number, so that the source ranges of a
+ * written node and the form of the MathJSON (`{fn: …}` or an array) do not
+ * count. A written call that canonicalization rewrites (`x - 1` is
+ * `Add(x, -1)`) is not its canonical form, and is not the value.
+ */
+function sameExpression(
+  written: MathJsonExpression,
+  value: MathJsonExpression
+): boolean {
+  const head = operator(written);
+  if (head !== operator(value)) return false;
+  if (head !== '') {
+    const a = operands(written);
+    const b = operands(value);
+    return (
+      a.length === b.length && a.every((op, i) => sameExpression(op, b[i]))
+    );
+  }
+  const name = symbol(written);
+  if (name !== null) return name === symbol(value);
+  const text = stringValue(written);
+  if (text !== null) return text === stringValue(value);
+  const number = machineValue(written);
+  return number !== null && Object.is(number, machineValue(value));
 }
 
 /** Collect the calls of `expr` that `accept` accepts and that are not inside

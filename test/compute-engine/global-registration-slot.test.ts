@@ -38,6 +38,7 @@ describe('global registration slot', () => {
       sym: 'function',
       compile: 'function',
       canCompile: 'function',
+      functionLiteralKey: 'function',
       createDocumentEnvironment: 'function',
     };
     for (const [name, type] of Object.entries(contract))
@@ -52,6 +53,21 @@ describe('global registration slot', () => {
     const result = compile('x + 1');
     expect(result.success).toBe(true);
     expect(result.run({ x: 2 })).toBe(3);
+  });
+
+  it('slot functionLiteralKey keys two literals of the same text apart', () => {
+    const functionLiteralKey = slot.functionLiteralKey as (
+      value: unknown
+    ) => object | undefined;
+    const ComputeEngine = slot.ComputeEngine as new () => {
+      box: (json: unknown) => unknown;
+    };
+    const ce = new ComputeEngine();
+    const f = ce.box(['Function', ['Add', 'x', 1], 'x']);
+    const g = ce.box(['Function', ['Add', 'x', 1], 'x']);
+    expect(functionLiteralKey(f)).toBeDefined();
+    expect(functionLiteralKey(f)).toBe(functionLiteralKey(f));
+    expect(functionLiteralKey(f)).not.toBe(functionLiteralKey(g));
   });
 
   it('slot canCompile answers for a string, usable without an engine', () => {

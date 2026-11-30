@@ -1453,6 +1453,13 @@ function installClauseList(
     ...(validationSignature !== undefined
       ? { _validationSignature: validationSignature }
       : {}),
+    // Lets the call-time broadcast arms treat this definition as user code
+    // (see `_BoxedOperatorDefinition._isMultiClause`). The definition has
+    // the marker from its construction: `updateDef()` derives again the
+    // functions that call `id` right after it builds the definition, and
+    // their parameter slots read the signatures of the clauses
+    // (`wholeCollectionSlotArm()`, `effects-inference.ts`).
+    _isMultiClause: true,
     // A clause set binds a collection argument whole (an overload set is
     // the exception to P3 of the parameter-binding model), as the
     // single-function assign route does (`engine-declarations.ts`): the flag
@@ -1472,9 +1479,6 @@ function installClauseList(
       effectRow,
       declared,
     };
-    // Lets the call-time broadcast arms treat this definition as user code
-    // (see `_BoxedOperatorDefinition._isMultiClause`).
-    (installed.operator as { _isMultiClause?: boolean })._isMultiClause = true;
   }
   // A multi-clause install mutates an operator definition in place.
   ce._noteStateEvent({

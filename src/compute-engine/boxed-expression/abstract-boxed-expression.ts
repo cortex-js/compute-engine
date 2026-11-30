@@ -45,7 +45,7 @@ import { collectionElementType } from '../../common/type/utils.js';
 import type { NumericValue } from '../numeric-value/types.js';
 import type { SmallInteger } from '../numerics/types.js';
 
-import { toAsciiMath } from './ascii-math.js';
+import { toAsciiMath, type AsciiMathOptions } from './ascii-math.js';
 // Dynamic import for serializeJson to avoid circular dependency
 import { cmp, eq, eqIdentical, same } from './compare.js';
 import { CancellationError } from '../../common/interruptible.js';
@@ -327,6 +327,42 @@ export const DISPLAY_MATERIALIZATION: readonly [number, number] = Object.freeze(
 );
 
 /**
+ * The textual form of `expr`, the text of `toString()`, written by
+ * `toAsciiMath` with `options`. A lazy collection shows the preview of
+ * `DISPLAY_MATERIALIZATION`. The function never throws: a failure, such as
+ * a time limit while a lazy collection is listed, gives the text of the
+ * error, and the collection is not listed a second time.
+ */
+export function textualForm(
+  expr: Expression,
+  options?: Partial<AsciiMathOptions>
+): string {
+  try {
+    // If this is a lazy collection, we need to force evaluation.
+    // Exception: a symbol always serializes as its name — its spelling must
+    // not depend on what the name currently holds (Tycho item 100).
+    if (expr.isLazyCollection && !isSymbol(expr)) {
+      const materialized = expr.evaluate({
+        materialization: DISPLAY_MATERIALIZATION,
+      });
+      if (!materialized.isLazyCollection)
+        return toAsciiMath(materialized, options);
+    }
+
+    return toAsciiMath(expr, options);
+  } catch (e) {
+    // Because `toString()` can be called by the debugger, we want to
+    // be extra robust.
+    if (e instanceof CancellationError) {
+      const msg = e.message ?? '<canceled>';
+      return e.cause ? `${msg}: ${e.cause}` : `${msg}`;
+    }
+    if (e instanceof Error && e.message) return e.message;
+    return '<error>';
+  }
+}
+
+/**
  * _BoxedExpression
  *
  * @internal
@@ -513,28 +549,7 @@ export abstract class _BoxedExpression implements Expression {
 
   /** Object.toString() */
   toString(): string {
-    try {
-      // If this is a lazy collection, we need to force evaluation.
-      // Exception: a symbol always serializes as its name — its spelling must
-      // not depend on what the name currently holds (Tycho item 100).
-      if (this.isLazyCollection && this.symbol === undefined) {
-        const materialized = this.evaluate({
-          materialization: DISPLAY_MATERIALIZATION,
-        });
-        if (!materialized.isLazyCollection) return toAsciiMath(materialized);
-      }
-
-      return toAsciiMath(this);
-    } catch (e) {
-      // Because `toString()` can be called by the debugger, we want to
-      // be extra robust.
-      if (e instanceof CancellationError) {
-        const msg = e.message ?? '<canceled>';
-        return e.cause ? `${msg}: ${e.cause}` : `${msg}`;
-      }
-      if (e instanceof Error && e.message) return e.message;
-      return '<error>';
-    }
+    return textualForm(this);
   }
 
   /**
@@ -617,6 +632,7 @@ export abstract class _BoxedExpression implements Expression {
       digits: (options.digits as JsonSerializationOptions['digits']) ?? 'auto',
       repeatingDecimal: jsonRepeatingDecimal(ce),
       _referenceJson: displayReferenceJson,
+      _display: true,
     };
     const json = this.toMathJson(jsonOptions);
     const latex = syntax.serialize(
@@ -709,6 +725,7 @@ export abstract class _BoxedExpression implements Expression {
       digits: options?.digits ?? this.engine.latexOptions.digits ?? 'auto',
       repeatingDecimal: jsonRepeatingDecimal(this.engine, options),
       _referenceJson: displayReferenceJson,
+      _display: true,
     };
     const json = this.toMathJson(jsonOptions);
 
@@ -2640,12 +2657,19 @@ function addBlockLocals(
  * modes. Each walk is given the memo that belongs to its walk of the
  * integrand, so that a chain of nested non-canonical integrals is walked
  * once per mode, not once per path: with new walks at each level, the cost
- * was exponential in the depth of the chain. A `WeakMap`, so the memos of a
- * walk are released with the memo of the walk.
+ * was exponential in the depth of the chain. `candidates` keeps the result
+ * of `implicitCandidatesInWalk()` for each integrand, which the read of the
+ * names bound around a symbol that holds a formula asks for each nested
+ * integral (`implicitVariableCandidatesFrom()`). A `WeakMap`, so the memos
+ * of a walk are released with the memo of the walk.
  */
 const siblingMemos = new WeakMap<
   ReferencesMemo,
-  { unknowns: ReferencesMemo; references: ReferencesMemo }
+  {
+    unknowns: ReferencesMemo;
+    references: ReferencesMemo;
+    candidates: Map<Expression, string[]>;
+  }
 >();
 
 /**
@@ -2663,6 +2687,7 @@ function implicitCandidatesInWalk(
     memos = {
       unknowns: mode === 'unknowns' ? memo : new Map(),
       references: mode === 'references' ? memo : new Map(),
+      candidates: new Map(),
     };
     siblingMemos.set(memo, memos);
     // The memo of the other mode gets the same siblings, so a walk in that
@@ -2672,6 +2697,8 @@ function implicitCandidatesInWalk(
       memos
     );
   }
+  const known = memos.candidates.get(integrand);
+  if (known !== undefined) return known;
   const unknowns = new Set<string>();
   getReferences(integrand, unknowns, new Set(), memos.unknowns, 'unknowns');
   // The `references` accessor: the names read and the applied functions,
@@ -2681,11 +2708,13 @@ function implicitCandidatesInWalk(
   getReferences(integrand, read, functions, memos.references, 'references');
   const defined = definitionOnlyNames(integrand);
   const references = [...read, ...functions].filter((s) => !defined.has(s));
-  return implicitVariableCandidatesFrom(integrand.engine, {
-    unknowns,
-    references,
-    referencedFunctions: functions,
-  });
+  const result = implicitVariableCandidatesFrom(
+    integrand,
+    { unknowns, references, referencedFunctions: functions },
+    (operand) => implicitCandidatesInWalk(operand, memo, mode)
+  );
+  memos.candidates.set(integrand, result);
+  return result;
 }
 
 /**

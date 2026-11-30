@@ -1466,6 +1466,11 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       this._setSignature(() => signature);
     }
 
+    // Set at construction: `updateDef()` derives the callers of `name` again
+    // right after it builds this definition, and they read
+    // `isUserFunctionDefinition` (`wholeCollectionSlotArm()`,
+    // `effects-inference.ts`).
+    if (def._isMultiClause === true) this._isMultiClause = true;
     this._installTimeProbes = options?.installTimeProbes === true;
     this._update(def);
     this._installTimeProbes = false;

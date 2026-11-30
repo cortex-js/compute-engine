@@ -139,16 +139,18 @@ describe('string comparisons fail closed', () => {
     expect(expr.evaluate().toString()).toBe('1');
   });
 
-  test('IndexOf with a NUMERIC-list needle declines too (same reference-identity hole)', () => {
-    // Not a text case, but the same failure mode: a `list<number>` needle
-    // compared by `===` is never found in a list of lists, so the compiled
-    // kernel answered 0 where the interpreter answers 1. Probed through
-    // symbols so constant folding cannot mask the compiled kernel.
+  test('IndexOf with a NUMERIC-list needle compares the rows element by element (CE-646)', () => {
+    // A `list<number>` needle compared by `===` would never be found in a
+    // list of lists (reference identity). Since CE-646 the compiled kernel
+    // compares each row element by element and agrees with the interpreter.
+    // Probed through symbols so constant folding cannot mask the kernel.
     const ce2 = new ComputeEngine();
     ce2.declare('xs', 'list<list<number>>');
     ce2.declare('n', 'list<number>');
     const expr = ce2.box(['IndexOf', 'xs', 'n']);
-    expect(compile(expr, { constantFold: false }).success).toBe(false);
+    const r = compile(expr, { constantFold: false });
+    expect(r.success).toBe(true);
+    expect(r.run!({ xs: [[1], [2]], n: [1] } as never)).toBe(1);
     ce2.assign('xs', ce2.box(['List', ['List', 1], ['List', 2]]));
     ce2.assign('n', ce2.box(['List', 1]));
     expect(expr.evaluate().toString()).toBe('1');

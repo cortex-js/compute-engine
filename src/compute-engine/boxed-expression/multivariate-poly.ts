@@ -3,6 +3,7 @@ import type {
   Expression,
 } from '../global-types.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { toBigint } from './numerics.js';
 
 /**
  * `MPoly` — a distributed, sparse **multivariate polynomial over ℤ**.
@@ -436,12 +437,10 @@ export function mpolyToBoxed(ce: ComputeEngine, poly: MPoly): Expression {
  * coefficient of a polynomial over ℚ. */
 function readInt(e: Expression): bigint | null {
   if (!e.isInteger) return null;
-  if (isNumber(e) && !e.isExact) return null;
-  try {
-    return BigInt(e.toString());
-  } catch {
-    return null;
-  }
+  if (!isNumber(e) || !e.isExact) return null;
+  // Read the numeric value, not the string: a round big integer prints as
+  // `1e+20`, which `BigInt()` does not accept.
+  return toBigint(e);
 }
 
 /**

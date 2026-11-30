@@ -65,6 +65,7 @@ import {
   type ParameterDoc,
 } from './doc-tags.js';
 import { tokenize } from './lexer.js';
+import { definedOutsideProgram } from './resolve-library-names.js';
 import {
   canonicalLibraryName,
   epsilLibraryNames,
@@ -424,7 +425,10 @@ export function epsilCompletions(
     if (findHole(retry.ast, retry.placeholder, start) !== undefined)
       ({ text, placeholder, ast } = retry);
   }
-  const groups = documentBindings(ast, text, { visibleAt: start });
+  const groups = documentBindings(ast, text, {
+    visibleAt: start,
+    defined: definedOutsideProgram(ce),
+  });
   const declarations = collectDeclarations(ast);
   const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
 
@@ -1193,7 +1197,10 @@ export function contextAt(
     indices: [],
     ast,
     visible: visibleBindings(
-      documentBindings(ast, text, { visibleAt: start }),
+      documentBindings(ast, text, {
+        visibleAt: start,
+        defined: definedOutsideProgram(ce),
+      }),
       placeholder,
       start
     ),

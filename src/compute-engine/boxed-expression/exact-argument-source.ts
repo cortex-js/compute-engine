@@ -23,31 +23,50 @@ import { activationValuesOf } from './ambient-chain.js';
  * the frame is the activation that holds the value of the parameter in the
  * call (`activationRecordOf()`, `ambient-chain.ts`), so a discarded frame
  * takes its entry with it.
+ *
+ * The entry holds the value the parameter was bound to, and it stands for
+ * the parameter only while the activation still holds that value: after
+ * `x := x − 10` in the body, the argument is not the value of `x`, and
+ * `Floor(x)` reads the value `x` holds. An assignment stores a new value
+ * object in the activation (`BoxedValueDefinition.value`), so the test is
+ * one comparison of identity.
  */
-const EXACT_ARGUMENT_SOURCES = new WeakMap<Scope, Map<object, Expression>>();
+const EXACT_ARGUMENT_SOURCES = new WeakMap<
+  Scope,
+  Map<object, { source: Expression; bound: unknown }>
+>();
 
 /** Record `source` as the written argument behind the parameter `def` in
- * the call frame `frame`. */
+ * the call frame `frame`, whose activation holds the value bound to `def`. */
 export function setExactArgumentSource(
   frame: Scope,
   def: object,
   source: Expression
 ): void {
+  const values = activationValuesOf(frame);
+  if (values === undefined || !values.has(def)) return;
   let sources = EXACT_ARGUMENT_SOURCES.get(frame);
   if (sources === undefined)
     EXACT_ARGUMENT_SOURCES.set(frame, (sources = new Map()));
-  sources.set(def, source);
+  sources.set(def, { source, bound: values.get(def) });
 }
 
 /** The written argument behind the parameter `def` in the call frame that
- * the scope `from` is in, or `undefined`. */
+ * the scope `from` is in, or `undefined`. `undefined` too when the body has
+ * assigned the parameter a value other than the one it was bound to. */
 export function exactArgumentSourceOf(
   def: object | undefined,
   from: Scope | null | undefined
 ): Expression | undefined {
   if (def === undefined) return undefined;
-  for (let s = from; s != null; s = s.parent)
-    if (activationValuesOf(s)?.has(def))
-      return EXACT_ARGUMENT_SOURCES.get(s)?.get(def);
+  for (let s = from; s != null; s = s.parent) {
+    const values = activationValuesOf(s);
+    if (values?.has(def)) {
+      const entry = EXACT_ARGUMENT_SOURCES.get(s)?.get(def);
+      return entry !== undefined && values.get(def) === entry.bound
+        ? entry.source
+        : undefined;
+    }
+  }
   return undefined;
 }

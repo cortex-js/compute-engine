@@ -860,19 +860,22 @@ conditions its result: `Length` of an operand of static type `string`
 `RegExp(source, flags)` (one constant: the flags of the host, `u` added as the
 interpreter adds it, `/`, the source), `StartsWith`, `EndsWith`,
 `StringCompare`, `String` of strings (of none, one, or several: their texts
-joined), `StringJoin(s, sep)` of a string `s` (its characters joined by `sep`),
-and `Equal` and `NotEqual` of two strings (`text.eq`, `text.ne`: `===` of two
-conditioned texts, the interpreter's equality of strings and characters;
-`KroneckerDelta` is `Boole` of it). `Less`, `LessEqual`, `Greater` and
-`GreaterEqual` of two strings compare `text.cmpu` (`_SYS.cmpu`: UTF-16 code
-units, the interpreter's `<` of two strings) with 0, and of two characters
-`text.compare` (`_SYS.cmpc`: code points, its order of characters);
-`textOrder()` of `lower-strings.ts` picks the order from the static types, as
-the compiled lane holds both as strings, and a character against a string, a
-type that admits both and a chain of three or more decline (CE-1574). An operand
-that the interpreter answers with an error value (a count below 0, or 1 for the
-count of `StringReplace`, or above 1,000,000; an empty pad or target) declines
-when it is a literal or when the engine proves it out of the domain
+joined) and of numbers (CE-2080, `stringOf()` of `lower-strings.ts`: a number
+literal is the interpreter's text of it, a constant; an operand of a static type
+of integer and an input of the entry are `text.num`, `_SYS.tnum`, the text of
+the double, `+oo` and `-oo` for the infinities), `StringJoin(s, sep)` of a
+string `s` (its characters joined by `sep`), and `Equal` and `NotEqual` of two
+strings (`text.eq`, `text.ne`: `===` of two conditioned texts, the interpreter's
+equality of strings and characters; `KroneckerDelta` is `Boole` of it). `Less`,
+`LessEqual`, `Greater` and `GreaterEqual` of two strings compare `text.cmpu`
+(`_SYS.cmpu`: UTF-16 code units, the interpreter's `<` of two strings) with 0,
+and of two characters `text.compare` (`_SYS.cmpc`: code points, its order of
+characters); `textOrder()` of `lower-strings.ts` picks the order from the static
+types, as the compiled lane holds both as strings, and a character against a
+string, a type that admits both and a chain of three or more decline (CE-1574).
+An operand that the interpreter answers with an error value (a count below 0, or
+1 for the count of `StringReplace`, or above 1,000,000; an empty pad or target)
+declines when it is a literal or when the engine proves it out of the domain
 (`TEXT_DOMAINS` of `lower-strings.ts`, which also lowers `StringReplace` of a
 pattern; the spellings are in `print-js-text.ts`); another is checked by the
 helper, which throws a `RangeError` that names the operator (such rows are
@@ -881,9 +884,11 @@ operand is text, is never evaluated at compile time (`isTextRow()` makes
 `facts().slice` false; `Equal` of numbers is evaluated): `N()` gives the decimal
 text of a number (`String(1/3)`), the interpreter its exact text. No pass has a
 case of its own for the lane. Declined: a string on GLSL, in the interval mode
-and in the bigint mode; a string of a `vars` name; `String` of a number (its
-text follows the engine's formatting options); a function as the replacement of
-`StringReplace`; a `RegExp` that is not the library operator.
+and in the bigint mode; a string of a `vars` name; `String` of another number
+(the interpreter keeps an exact value that is not an integer and writes it as a
+fraction or a radical: `String(t/1000)` is `2/125` at `t = 16`), of a boolean or
+of a list; a function as the replacement of `StringReplace`; a `RegExp` that is
+not the library operator.
 
 A tuple input whose parts are strings and numbers or Booleans
 (`tuple<string, integer>`, `tupleParts()` of `lower-functions.ts`; #640), or
@@ -2540,6 +2545,18 @@ interpreter's value for every length, also 0:
   declines; the compiled code tests every element (a predicate that fails after
   the deciding element is a known limitation). GLSL (a filter) and the interval
   mode decline them.
+- `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of lists of
+  real numbers and a list `v`, and `Unique(L)` of a list of lists (CE-646), are
+  the searches above with a row for an element: a row is the same as `v` when
+  it has the length of `v` and the same double at each index (`sameList()`),
+  read in place for a list of the lane `rows` (`rows.get`, no copy of the row).
+  The interpreter does not find a lazy view (a `Map`, a `Reverse`, the element
+  of such a list) equal to a list of the same elements, and the compiled code,
+  which holds a view as an array, would; so both operands must be lists that
+  the interpreter holds (`heldList()`): an input, a `List` literal of numbers
+  or of such lists, or the element that a `Map` or a `Filter` of one list binds
+  to its parameter. Another operand declines, as does a value that the
+  interpreter may hold exactly, under the rule of `Contains` above.
 - `Dot(u, v)` of two lists of real numbers or points of one length is the sum
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
@@ -3998,9 +4015,13 @@ program whose last statement is a definition is `Nothing` and declines.
 - `N(x)` and `N(x, p)` of a number (an integer, a rational, a real or a
   complex), a string or a boolean is `x`. `p`, when given, is a literal integer
   of at least 15: the interpreter rounds to `p` digits, and `N(1/3, 15)` is
-  `0.333333333333333`, 1e-15 from the double. Another precision, another operand
-  (`N([x, 2])`), a number in the interval mode (the enclosure of `x` need not
-  hold the rounded number) and the `bigint` mode decline.
+  `0.333333333333333`, 1e-15 from the double. On JavaScript, `N` of a list or a
+  tuple of real numbers, or of lists and tuples of them (a list of points, a
+  pair of points, `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is
+  `N` of a dictionary literal of such values (below, "Records"). Another
+  precision, another operand (`N([t, "a"])`), a number in the interval mode (the
+  enclosure of `x` need not hold the rounded number) and the `bigint` mode
+  decline.
 - `MatchesType(x, T)` (`x is T`) is the constant `True` when the static type of
   `x` is a subtype of `T`, `False` when the two types do not overlap
   (`x is string` of `x: real`); otherwise it declines (`x is integer` of
@@ -4101,14 +4122,18 @@ tuple, the discharges of `absent()`.
   operand of a real field is read as is); where it gives no single shape (`any`,
   `list`), the field has the shape of the operand. A field of a union type
   (`string | color | nothing`) is opaque on JavaScript (`FieldType.opaque`,
-  `opaqueLane()`): it holds a string, a boolean, `Nothing`, a number or a flat
-  list of numbers, `exact` while its lane and shape are those of its value, and
+  `opaqueLane()`): it holds a string, a boolean, `Nothing`, a number, a flat
+  list of numbers or a colour of one known space (CE-2084), `exact` while its
+  lane and shape are those of its value, and
   `mixed` once two records whose values there differ join (the arms of an `if`,
   a record local that statements replace; `sameFields()`, `commonConstants()`).
-  A `mixed` field is only copied into a constructor (`field()` declines any
-  other read) and is boxed by its run-time value at a host call (`boxOpaque()`
+  A `mixed` field is only copied into a constructor, or into the payload
+  of a declared record type at a key of a union type (`payload()`; CE-2092),
+  and proves no type by its lane (`laneProves()`); `field()` declines any
+  other read. It is boxed by its run-time value at a host call (`boxOpaque()`
   of `print-js.ts`). So a filled and an unfilled `Figure` are one record type,
-  where a colour at such a field still gives two. `Nothing` is a field of the
+  whether the fill is a string or a colour; a colour that can be of several
+  spaces at such a field still gives two. `Nothing` is a field of the
   type `nothing`. A `Tuple` or a `List` literal whose elements do not make a
   list (two lanes that do not join, lists of two lengths, a tuple and a list, a
   record) is a record with no names (`Tuple("a", t)`, `[t, "a"]`); a `Tuple` or
@@ -4170,7 +4195,8 @@ tuple, the discharges of `absent()`.
   dictionary when each value is its own `N` (`isOwnN()` of `numeric()`): a
   string, a boolean, `Nothing` or a number, a list, a tuple or a list of tuples
   of numbers, or a record of no names (a `Tuple` or a `List` literal of mixed
-  lanes) or a dictionary literal of such values (CE-1970:
+  lanes, also one that holds its head because it goes to a function of the host;
+  CE-2088) or a dictionary literal of such values (CE-1970:
   `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`); a complex number, a
   colour or a record of a nominal type declines. `N` of `Nothing` is `Nothing`.
   A `Tuple` pattern of a `Match` does not take a value of a named tuple type
@@ -4253,7 +4279,9 @@ tuple, the discharges of `absent()`.
   made of numbers and points (the box `((0, 0), (t, 1))`) whose static type
   proves a tuple of that structure:
   `b is tuple<tuple<real, real>, tuple<real, real>>` and `b is list` read it
-  (`pointsOf()`; CE-2044). Such a parameter's arguments are lowered before the
+  (`pointsOf()`; CE-2044), also where the record has the head `Tuple`, in code
+  that gives a value to a function of the host (CE-2098). Such a parameter's
+  arguments are lowered before the
   function is chosen at each call. A parameter of a nominal tuple type or of a
   declared record type (`isDeclaredRecordType()`, `f: Fig`) takes a record of
   that nominal type only, or of a nominal type that the static type of the

@@ -10,7 +10,10 @@ import { canonicalLibraryName } from './library-names.js';
 import { documentBindings, protocolFunctionMembers } from './occurrences.js';
 import type { BindingGroup, BindingKind } from './occurrences.js';
 import { parseEpsil } from './parse-epsil.js';
-import { binderSitesOf } from './resolve-library-names.js';
+import {
+  binderSitesOf,
+  definedOutsideProgram,
+} from './resolve-library-names.js';
 
 //
 // The sites of the names of an Epsil program (CE-1255.2, CE-1628): for each
@@ -324,11 +327,7 @@ export function epsilProgramSites(
   const groups = documentBindings(ast, source, {
     binderSites: (node, isBound, declarationOf) =>
       binderSitesOf(ce, node, source, members, isBound, declarationOf),
-    engineRules: {
-      defined: (name) =>
-        ce.lookupDefinition(name) !== undefined ||
-        canonicalLibraryName(name) !== undefined,
-    },
+    engineRules: { defined: definedOutsideProgram(ce) },
   });
 
   const statements = operator(ast) === 'Program' ? [...operands(ast)] : [ast];

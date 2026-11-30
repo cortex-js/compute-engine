@@ -1,5 +1,6 @@
-import type { Expression } from '../global-types.js';
-import { isNumber, isSymbol } from './type-guards.js';
+import type { Expression, SymbolInterface } from '../global-types.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { sgn } from './sgn.js';
 import { hasAssignedVariable } from './utils.js';
 
@@ -27,10 +28,12 @@ export function isProvablyNonZeroNumerator(x: Expression): boolean {
 }
 
 /**
- * Whether `x` is a constant symbol whose value may be zero. The rules that
- * are correct only for a nonzero operand do not apply to it: with `z` a
- * constant of value 0, `z/z` and `0/z` are `0/0` and `z^0` is `0^0`, which
- * have no value, so they are not `1`, `0` and `1`.
+ * Whether `x` is a constant symbol whose value may be zero, or a negation, a
+ * product, a quotient, a power, a square root or a root that holds one as a
+ * factor (see `holdsFactor()`). The rules that are correct only for a nonzero
+ * operand do not apply to it: with `z` a constant of value 0, `z/z` and `0/z`
+ * are `0/0` and `z^0` is `0^0`, which have no value, so they are not `1`, `0`
+ * and `1`; the same holds for `(-z)^0`, `0/(z·x)` and `z^n/z^n`.
  * The value of a constant does not change, so the canonical form may read it.
  * A constant with no value is not read: `c/c` is `1`, as `x/x` is for a free
  * variable. A value that is not a number and has no known sign (a sum with a
@@ -38,15 +41,58 @@ export function isProvablyNonZeroNumerator(x: Expression): boolean {
  * power of such a constant, and `evaluate()` reads the value.
  */
 export function isConstantThatMayBeZero(x: Expression): boolean {
-  if (!isSymbol(x) || !x.isConstant) return false;
-  const value = x.value;
-  return value !== undefined && !isProvablyNonZeroNumerator(value);
+  return holdsFactor(x, (s) => {
+    if (!s.isConstant) return false;
+    const value = s.value;
+    return value !== undefined && !isProvablyNonZeroNumerator(value);
+  });
 }
 
-/** Whether `x` is a constant symbol whose value is the number 0 (exact or
- * float). */
+/**
+ * Whether `x` is a constant symbol whose value is the number 0 (exact or
+ * float), or a negation, a product, a quotient, a power, a square root or a
+ * root that holds one as a factor (see `holdsFactor()`). The value of such an
+ * operand, when it is a number, is `0`, an infinity or `NaN` (`0·∞`, `x/0`,
+ * `0^{-1}`), so its power `0` is `NaN` in each case. An operand that may be a
+ * collection (`z·L` with `L` a list) has a collection value: a caller that
+ * folds to `NaN` checks that the type is a number, as `canonicalPower` does.
+ */
 export function isConstantZero(x: Expression): boolean {
-  if (!isSymbol(x) || !x.isConstant) return false;
-  const value = x.value;
-  return value !== undefined && isNumber(value) && value.isSame(0);
+  return holdsFactor(x, (s) => {
+    if (!s.isConstant) return false;
+    const value = s.value;
+    return value !== undefined && isNumber(value) && value.isSame(0);
+  });
+}
+
+/**
+ * Whether `x` is a symbol that passes `test`, or a call of the library
+ * operator `Negate`, `Multiply` or `Divide` with an operand that holds one, or
+ * of `Power`, `Sqrt` or `Root` (with a number index other than 0) whose base
+ * holds one. A zero factor makes the value of each of these, when it is a
+ * number, `0`, an infinity or `NaN`. A sum (`x + z`) and an
+ * exponent (`x^z`) do not hold the factor: with `z` 0 their value is the
+ * value of another operand, `x` and `1`.
+ */
+function holdsFactor(
+  x: Expression,
+  test: (s: Expression & SymbolInterface) => boolean
+): boolean {
+  if (isSymbol(x)) return test(x);
+  if (!isFunction(x) || !isLibraryOperator(x)) return false;
+  switch (x.operator) {
+    case 'Negate':
+    case 'Multiply':
+    case 'Divide':
+      return x.ops.some((op) => holdsFactor(op, test));
+    case 'Power':
+    case 'Sqrt':
+      return holdsFactor(x.op1, test);
+    case 'Root':
+      // A root of index 0 is an error, not a value: it is not read through
+      return isNumber(x.op2) && x.op2.isSame(0) === false
+        ? holdsFactor(x.op1, test)
+        : false;
+  }
+  return false;
 }

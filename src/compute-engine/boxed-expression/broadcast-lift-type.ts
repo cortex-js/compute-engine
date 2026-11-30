@@ -86,6 +86,8 @@ import {
   typeCouldBeCollection,
   mayCarryDimensions,
   shapedBroadcastResultType,
+  holdsNumericPoint,
+  pointScaledByCollectionsTypes,
   shapedOrPlainListType,
   broadcastCellTypeOf,
   broadcastElementTypeOf,
@@ -3485,7 +3487,20 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
       absentCell
     );
     if (input.armwiseTupleArms === true)
-      return asIndexedCollectionResult(shaped, types);
+      return asIndexedCollectionResult(
+        shaped,
+        input.operator,
+        types,
+        broadcasting.map((v) => views.indexOf(v)),
+        shapeTypes,
+        // A collection of a fixed shape, mapped cell by cell but not a
+        // trigger under a handler that owns its collection typing
+        // (`u · [1, 2]` under `Multiply`).
+        views
+          .filter((_, i) => fixedShapeLists[i] !== undefined)
+          .map((v) => v.type),
+        absentCell
+      );
     if (TUPLE_NORM_HEADS.has(input.operator))
       return withPointNormResult(input.operator, shaped, types);
     return shaped;
@@ -3732,17 +3747,56 @@ function hasTupleCell(t: Type, seen?: AliasDescent): boolean {
  * So `list<C>` does not hold the point, and `indexed_collection<C>`, which
  * holds both, does. The result keeps no dimensions.
  *
- * A list operand beside a trigger that holds a point gives a list of points
- * (`u · [1, 2]` for `u := (1, 2)` is `[(1, 2), (2, 4)]`), which neither type
- * holds (CE-1841).
+ * A trigger or a collection of a fixed shape (`fixedShapes`) typed as a
+ * plain list never holds a point, and the result is then a list: `result` is
+ * kept, and is not widened to `indexed_collection<C>`.
+ *
+ * Under `Multiply` and `Divide`, which scale a point by a number, a list
+ * beside a trigger that holds a point gives a list of points: with
+ * `u := (1, 2)`, `u / [1, 2]` is `[(1, 2), (0.5, 1)]`. The result is then
+ * joined with the shape of the other collection operands (`shapeTypes`
+ * without that trigger, and `fixedShapes`) with a point of unknown length,
+ * `tuple`, as its cell (`pointScaledByCollectionsTypes`): `u / [1, 2]` is
+ * `list<number> | list<tuple^2>`. Only the numerator of a `Divide` gives
+ * this arm: a quotient by a point is an error. The other heads read a point
+ * beside a list by position, and give a list of `C`.
+ *
+ * `triggers[k]` is the type of the operand at position `positions[k]`, and
+ * `shapeTypes[k]` its type in the shape of the result. `fixedShapes` are
+ * the types of the collections of a fixed shape that are mapped cell by
+ * cell but are not triggers.
  */
 function asIndexedCollectionResult(
   result: Type,
-  triggers: ReadonlyArray<Type>
+  operator: string,
+  triggers: ReadonlyArray<Type>,
+  positions: ReadonlyArray<number>,
+  shapeTypes: ReadonlyArray<Type>,
+  fixedShapes: ReadonlyArray<Type>,
+  absentCell: Type | undefined
 ): Type {
   const elements = numericListResultBesidePoint(result, triggers);
   if (elements === undefined) return result;
-  return { kind: 'indexed_collection', elements };
+  const besideList = [...triggers, ...fixedShapes].some((t) => {
+    const r = resolveTypeAlias(t);
+    return typeof r !== 'string' && r.kind === 'list';
+  });
+  const arms: Type[] = [
+    besideList ? result : { kind: 'indexed_collection', elements },
+  ];
+  if (operator === 'Multiply' || operator === 'Divide')
+    arms.push(
+      ...pointScaledByCollectionsTypes(
+        [...shapeTypes, ...fixedShapes],
+        (k) =>
+          k < triggers.length &&
+          (operator === 'Multiply' || positions[k] === 0),
+        absentCell
+      )
+    );
+  return arms.length === 1
+    ? arms[0]
+    : reduceType({ kind: 'union', types: arms });
 }
 
 /**
@@ -3786,15 +3840,7 @@ function numericListResultBesidePoint(
   result: Type,
   triggers: ReadonlyArray<Type>
 ): Type | undefined {
-  const holdsPoint = triggers.some((t) => {
-    const r = resolveTypeAlias(t);
-    return (
-      typeof r !== 'string' &&
-      r.kind === 'indexed_collection' &&
-      isSubtype(r.elements, 'number')
-    );
-  });
-  if (!holdsPoint) return undefined;
+  if (!triggers.some(holdsNumericPoint)) return undefined;
   const r = resolveTypeAlias(result);
   if (typeof r === 'string' || r.kind !== 'list') return undefined;
   if (r.dimensions != null && r.dimensions.length !== 1) return undefined;

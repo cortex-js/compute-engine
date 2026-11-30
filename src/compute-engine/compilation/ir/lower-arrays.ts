@@ -96,7 +96,7 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
   const { storage, tuple } = arrayStorageKind(cell);
   const c = throughTransparentAliases(cell) ?? cell;
   if (storage === 'expression')
-    return `an array of expression cells (array<${engineTypeToString(c)}>), which compiled code does not hold: only an array of machine cells compiles`;
+    return `an array of expression cells (array<${engineTypeToString(c)}>), which compiled code does not hold: only an array of machine cells compiles (an integer type with a range such as integer<0..255>, real, a tuple of four bytes, or color)`;
   const lane = storage === 'float64' ? 'real' : 'integer';
   // The `color` cell: four bytes R, G, B, A, whose read is an sRGB colour
   // (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, section 6).

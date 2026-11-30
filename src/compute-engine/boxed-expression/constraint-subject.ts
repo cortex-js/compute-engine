@@ -216,6 +216,35 @@ export function readsRecordedParameter(expr: Expression): boolean {
 }
 
 /**
+ * True when a jump evaluated with no numeric request must still read the
+ * exact argument behind its operand: `written`, the operand as written, is
+ * a parameter whose activation records the argument the caller wrote
+ * (`exact-argument-source.ts`), and `value`, the operand evaluated, is the
+ * float it is bound to.
+ *
+ * An activation records the written arguments only under `.N()`, and only
+ * the last statement of a body is evaluated with the numeric request
+ * (`resultStatementRequest` in `function-utils.ts`). A jump in another
+ * statement, or in a body that applies itself, runs exactly, and read the
+ * float: with `r := x ↦ Block(If(x < 30, Return(Floor(x))), r(x − 1))`,
+ * `r((25! − 1)/24!).N()` was 25, the floor of the float, where the value is
+ * 24. With this test, the jump re-reads the exact argument near the jump,
+ * as it does under the request, and keeps the result form of an exact
+ * evaluation.
+ *
+ * Only a bare parameter is read: an operand that computes from it
+ * (`Floor(2x)`) has no exact value (`readsRecordedParameter()`).
+ */
+export function readsApproximatedParameter(
+  written: Expression | undefined,
+  value: Expression
+): boolean {
+  if (written === undefined || !isSymbol(written)) return false;
+  if (!isNumber(value) || value.isExact) return false;
+  return readsRecordedParameter(written);
+}
+
+/**
  * True when the value bound to a parameter is exactly the argument it was
  * computed from: the bound value is itself exact, or the argument is an
  * integer literal that a double holds exactly (|n| < 2^53).

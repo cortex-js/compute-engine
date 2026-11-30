@@ -713,12 +713,22 @@ describe('Limitations of the rule, as they behave today', () => {
     ).toMatch(/^Error\(ErrorCode\("incompatible-type".*\[\[2,3\]\]\)$/);
     // An assignment in a branch of an `If` gives no evidence after the `If`,
     // and removes the record that the name had before it: the branch can
-    // replace the helper with an element-wise one.
+    // replace the helper with an element-wise one. The list `xs` binds
+    // whole, so `xs == 0` is a list of booleans, and a branch with an action
+    // needs a boolean condition (CE-739): the call with a list is an error.
     expect(
       value(
         'function f(xs) { let h = (t) => t * 2\nif xs == 0 { h = (t) => count(t) }\nh(xs) }\nf([1, 2])'
       )
-    ).toEqual(['[2,4]', '(xs: unknown) -> unknown']);
+    ).toEqual([
+      'Error(ErrorCode("incompatible-type", "boolean", "list<boolean^2>"), ["False","False"])',
+      '(xs: unknown) -> unknown',
+    ]);
+    expect(
+      value(
+        'function f(xs) { let h = (t) => t * 2\nif xs == 0 { h = (t) => count(t) }\nh(xs) }\nf(3)'
+      )[0]
+    ).toBe('6');
     expect(
       value(
         'function f(xs) { let h = (t) => count(t)\nif xs == 0 { h = (t) => [t] }\nh(xs) }\nf([1, 2])'
@@ -1059,5 +1069,69 @@ describe('Limitations of the rule, as they behave today', () => {
     expect(ce.symbol('r').type.toString()).toBe(
       '(xs: collection<number> | value, n: unknown) -> any'
     );
+  });
+});
+
+describe('A callee defined by clauses (CE-1526)', () => {
+  test('a clause that takes a collection makes the caller bind a list whole', () => {
+    const ce = new ComputeEngine();
+    expect(
+      epsilValue(
+        ce,
+        'function k(xs) { h(xs) }\nfunction h(xs: number) { xs + 10 }\nfunction h(xs: list<number>) { mean(xs) }\nk([1, 2, 3])'
+      )
+    ).toBe('2');
+    expect(ce.symbol('k').type.toString()).toBe(
+      '(xs: list<number> | value) -> number'
+    );
+  });
+
+  test('clauses that take scalars bind a list whole too', () => {
+    // A function defined by clauses takes its arguments whole (the
+    // exception to P3 of the parameter-binding model): the list matches the
+    // clause `f(n)`, not `f(0)` for its first element.
+    const ce = new ComputeEngine();
+    expect(
+      epsilValue(
+        ce,
+        'function f(0) { 1 }\nfunction f(n) { n * 2 }\nfunction g(n) { f(n) }\ng([0, 3])'
+      )
+    ).toBe('[0,6]');
+    expect(epsilValue(ce, 'f([0, 3])')).toBe('[0,6]');
+    expect(epsilValue(ce, 'map(f, [0, 3])')).toBe('[1,6]');
+  });
+
+  test('a program run again after the host replaced its helper', () => {
+    const ce = new ComputeEngine();
+    const items: MathJsonExpression = ['List', 1, 2, 3];
+    const source: MathJsonExpression = [
+      'Program',
+      ['DefineFunction', 'k', ['Function', ['h', 'xs'], 'xs']],
+      ['DefineFunction', 'h', ['Function', ['Mean', 'xs'], 'xs']],
+      ['k', items],
+    ];
+    const program = ce.box(source);
+    expect(program.evaluate().json).toBe(2);
+    ce.assign('h', ce.box(['Function', ['Add', 'xs', 10], 'xs']));
+    // The program adds its clause of `h` to the function of the host, and
+    // `k` is derived again when the clause is installed.
+    expect(program.evaluate().json).toBe(2);
+    expect(ce.box(['h', items]).evaluate().json).toBe(2);
+    expect(ce.box(source).evaluate().json).toBe(2);
+  });
+
+  test('the helper defined before the caller gives the same value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', ['Add', 'xs', 10], 'xs']));
+    expect(
+      ce
+        .box([
+          'Program',
+          ['DefineFunction', 'h', ['Function', ['Mean', 'xs'], 'xs']],
+          ['DefineFunction', 'k', ['Function', ['h', 'xs'], 'xs']],
+          ['k', ['List', 1, 2, 3]],
+        ])
+        .evaluate().json
+    ).toBe(2);
   });
 });

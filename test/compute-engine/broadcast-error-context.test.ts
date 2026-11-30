@@ -355,3 +355,107 @@ describe('BROADCAST ERROR CONTEXT — nothing else moves', () => {
     ]);
   });
 });
+
+describe('BROADCAST ERROR CONTEXT — declared `broadcastable<T>` parameter', () => {
+  // The element refused by the declared map has the frame of the call
+  // (`ErrorFrame`, with the argument position) before the broadcast entry,
+  // as the error of a direct call with the same argument has it.
+  function withDeclared(ce: ComputeEngine): void {
+    ce.assign(
+      'bump',
+      ce.box([
+        'Function',
+        ['Add', 'n', 1],
+        ['Typed', 'n', { str: 'broadcastable<integer>' }],
+      ])
+    );
+    ce.assign(
+      'add2',
+      ce.box([
+        'Function',
+        ['Add', 'a', 'b'],
+        ['Typed', 'a', { str: 'real' }],
+        ['Typed', 'b', { str: 'broadcastable<integer>' }],
+      ])
+    );
+  }
+
+  test('a refused element of a list names the call and the argument', () => {
+    const ce = new ComputeEngine();
+    withDeclared(ce);
+    const result = ce.box(['bump', ['List', 1, { str: 'b' }, 3]]).evaluate();
+    expect(result.json).toEqual([
+      'List',
+      2,
+      [
+        'Error',
+        [
+          'ErrorCode',
+          "'incompatible-type'",
+          "'broadcastable<integer>'",
+          "'string'",
+        ],
+        "'b'",
+        [
+          'ErrorTrace',
+          ['ErrorFrame', "'bump'", 1],
+          ['ErrorBroadcast', "'bump'", 2, 3],
+        ],
+      ],
+      4,
+    ]);
+    // The same frame as the error of the direct call `bump("b")`.
+    const direct = ce.box(['bump', { str: 'b' }]).evaluate();
+    expect(errorFrames(direct)).toEqual([{ operator: 'bump', index: 1 }]);
+    expect(errorFrames(result.ops![1])).toEqual(errorFrames(direct));
+  });
+
+  test('the frame holds the position of the mapped argument', () => {
+    const ce = new ComputeEngine();
+    withDeclared(ce);
+    const result = ce.box(['add2', 5, ['List', 1, { str: 'b' }, 3]]).evaluate();
+    expect(errorFrames(result.ops![1])).toEqual([
+      { operator: 'add2', index: 2 },
+    ]);
+    expect(broadcastFrames(result.ops![1])).toEqual([
+      { operator: 'add2', index: 2, length: 3 },
+    ]);
+  });
+
+  test('a refused element of a matrix names the call', () => {
+    const ce = new ComputeEngine();
+    withDeclared(ce);
+    const result = ce
+      .box(['bump', ['List', ['List', 1, { str: 'b' }], ['List', 3, 4]]])
+      .evaluate();
+    const err = result.op1.ops![1];
+    expect(errorFrames(err)).toEqual([{ operator: 'bump', index: 1 }]);
+    expect(broadcastFrames(err)).toEqual([
+      { operator: 'bump', index: 2, length: 2 },
+    ]);
+  });
+
+  test('the lazy route (more than 100 elements) gives one frame', () => {
+    const ce = new ComputeEngine();
+    withDeclared(ce);
+    const source = Array.from({ length: 101 }, (_, i) =>
+      i === 1 ? { str: 'b' } : i
+    );
+    const cell = ce.box(['At', ['bump', ['List', ...source]], 2]).evaluate();
+    expect(errorFrames(cell)).toEqual([{ operator: 'bump', index: 1 }]);
+  });
+
+  test('the async route gives the same trace', async () => {
+    const ce = new ComputeEngine();
+    withDeclared(ce);
+    const result = await ce
+      .box(['bump', ['List', 1, { str: 'b' }, 3]])
+      .evaluateAsync();
+    expect(errorFrames(result.ops![1])).toEqual([
+      { operator: 'bump', index: 1 },
+    ]);
+    expect(broadcastFrames(result.ops![1])).toEqual([
+      { operator: 'bump', index: 2, length: 3 },
+    ]);
+  });
+});

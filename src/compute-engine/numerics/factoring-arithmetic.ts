@@ -45,6 +45,23 @@ export function modInverse(a: bigint, n: bigint): bigint | undefined {
   return ((s0 % n) + n) % n;
 }
 
+/** The Jacobi symbol (a/n) for odd `n > 0`; returns -1, 0, or 1. */
+export function jacobiSymbol(a: bigint, n: bigint): number {
+  a = ((a % n) + n) % n;
+  let result = 1;
+  while (a !== 0n) {
+    while (a % 2n === 0n) {
+      a /= 2n;
+      const r = n % 8n;
+      if (r === 3n || r === 5n) result = -result;
+    }
+    [a, n] = [n, a];
+    if (a % 4n === 3n && n % 4n === 3n) result = -result;
+    a %= n;
+  }
+  return n === 1n ? result : 0;
+}
+
 /** The primes `p ≤ bound`, in increasing order (sieve of Eratosthenes). */
 export function primesUpTo(bound: number): number[] {
   const composite = new Uint8Array(bound + 1);

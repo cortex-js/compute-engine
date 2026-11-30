@@ -535,6 +535,47 @@ export function inSerializationScope<T>(
 }
 
 /**
+ * The MathJSON `json` of an exact number (`["Divide", ["Sqrt", 2], 2]` for
+ * `√2/2`, from `NumericValue.toJSON()` or the serializer), with each call
+ * whose head names a library operator that the scope hides
+ * ({@link hidesLibraryBinding}, with the library definition of the head)
+ * passed to `qualify`, which writes it as a call of the qualified name
+ * (`["Apply", ["Module", "Divide"], …]`). The heads of such a MathJSON are
+ * the library operators that the number stands for: written by name in a
+ * scope where the user defines `Divide`, the MathJSON boxed again would call
+ * the user function. Both the array form and the `{ fn: … }` form are read.
+ * `json` itself is returned when no head is hidden.
+ */
+export function qualifyHiddenHeads(
+  ce: Parameters<typeof hidesLibraryBinding>[0],
+  json: unknown,
+  isApplicable: (def: never) => boolean,
+  qualify: (name: string, json: unknown) => unknown
+): unknown {
+  if (Array.isArray(json)) {
+    const head: unknown = json[0];
+    if (typeof head !== 'string') return json;
+    let ops: unknown[] | undefined;
+    for (let i = 1; i < json.length; i++) {
+      const op = qualifyHiddenHeads(ce, json[i], isApplicable, qualify);
+      if (op !== json[i]) (ops ??= json.slice(1))[i - 1] = op;
+    }
+    const call = ops === undefined ? json : [head, ...ops];
+    const library = ce._evalContextStack[0]?.lexicalScope.bindings.get(head);
+    return library !== undefined &&
+      hidesLibraryBinding(ce, head, library, isApplicable)
+      ? qualify(head, call)
+      : call;
+  }
+  if (typeof json === 'object' && json !== null && 'fn' in json) {
+    const fn = (json as { fn: unknown }).fn;
+    const result = qualifyHiddenHeads(ce, fn, isApplicable, qualify);
+    return result === fn ? json : { ...json, fn: result };
+  }
+  return json;
+}
+
+/**
  * The local scope of the scoped node (a `Function` literal, a `Block`) whose
  * structural form is the key. A structural form has no local scope of its
  * own, and the serializers write the structural form of a node, so the

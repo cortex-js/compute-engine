@@ -312,7 +312,18 @@ describe('a rest parameter or a host argument that declines', () => {
   // The colour of the interpreter's space, whose head the code passes
   // (CE-1952 item D).
   test('a colour', () => {
-    expectHostAgrees('(t: real) => draw(circle((0, 0), 1).fill(rgb(t / 4, 0, 0)))');
+    expectHostAgrees(
+      '(t: real) => draw(circle((0, 0), 1).fill(rgb(t / 4, 0, 0)))'
+    );
+  });
+
+  // A colour at the opaque field `fillPaint`, which the code boxes by its
+  // run-time value, of the space of the interpreter's colour; a string at
+  // the same field of another figure (CE-2084).
+  test('a colour at an opaque field', () => {
+    expectHostAgrees(
+      '(t: real) => draw(circle((0, 0), 1).fill("red"), circle((t, 0), 1).fill(hsl(30, 1, t / 4)))'
+    );
   });
 
   test('a value of the static type Nothing that is read', () => {

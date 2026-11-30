@@ -18,6 +18,7 @@ import {
   sameBindingDef,
   withBorrowedBinding,
   withCallableBinding,
+  withLibraryBindings,
   readsActivation,
 } from './binders.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -868,10 +869,36 @@ let _transientSubs:
         canonical: CanonicalOptions | undefined;
         scope: Scope;
         capture: SubsCaptureMode;
+        keep: boolean;
         result: Expression;
       }[]
     >
   | undefined = undefined;
+
+/**
+ * The depth of the raw rebuilds that the substitution at a point
+ * (`_subsInParseScope()`, `D(f, x)` with `x` replaced by a value) makes of a
+ * canonical node, to box it again as the body of a function literal. While
+ * it is not 0, the raw rebuild of a bound call records its binding
+ * ({@link KEPT_BINDINGS}).
+ */
+let _keepingBindings = 0;
+
+/**
+ * The binding of the call that each raw call was rebuilt from, recorded by
+ * the raw rebuild of the substitution at a point when the current scope
+ * gives the name of the call another definition. A raw node is not bound,
+ * and its canonical form reads its name in the current scope, so without
+ * the record, `D(Sin(x), x)` (the library `Sin`) with `x` replaced by `1`,
+ * in a scope that declares a user function `Sin`, was the derivative of the
+ * user function at 1.
+ */
+const KEPT_BINDINGS = new WeakMap<object, BoxedDefinition>();
+
+/** The binding recorded for the raw call `x` ({@link KEPT_BINDINGS}). */
+function keptBindingOf(x: object): BoxedDefinition | undefined {
+  return KEPT_BINDINGS.get(x);
+}
 
 /** `CE_EFFECTS_PARANOID`: the effects-cache canary of the state-event
  * design's §6 (step 3) — on every served hit, `_effectsOf` recomputes the
@@ -2647,11 +2674,29 @@ export class BoxedFunction
   }
 
   get isConstant(): boolean {
+    return this._isConstantIn(new Set());
+  }
+
+  /** The walk of `isConstant`. `seen` holds the calls of this walk already
+   * found constant. A call can be reached by several paths (the sum that a
+   * function builds from three results of the same recursive call shares
+   * each result, so its number of paths is exponential in its depth), and
+   * each call is tested once. A call found not constant ends the whole walk,
+   * so only constant calls are recorded.
+   * @internal */
+  _isConstantIn(seen: Set<BoxedFunction>): boolean {
+    if (seen.has(this)) return true;
     // Operands first: the walk stops at the first free variable, which is
     // cheaper than the effect projection `isPure` runs. Same conjunction,
     // both sides side-effect free.
-    if (this._numericStore !== undefined) return this.isPure;
-    return this._ops.every((x) => x.isConstant) && this.isPure;
+    const constant =
+      this._numericStore !== undefined
+        ? this.isPure
+        : this._ops.every((x) =>
+            x instanceof BoxedFunction ? x._isConstantIn(seen) : x.isConstant
+          ) && this.isPure;
+    if (constant) seen.add(this);
+    return constant;
   }
 
   get json(): MathJsonExpression {
@@ -2942,6 +2987,16 @@ export class BoxedFunction
         // its binding. Every other node is rebuilt by its name in the
         // current scope, also when it is bound to the library definition
         // (`docs/SCOPING-MODEL.md`).
+        //
+        // A raw call that the substitution at a point made from a bound call
+        // (`keptBindingOf()`) is bound to the definition of that call when
+        // the current scope gives its name another definition.
+        const kept = keptBindingOf(this);
+        if (
+          kept !== undefined &&
+          this.engine.lookupDefinition(this._operator) !== kept
+        )
+          return this.engine._callBoundTo(this._operator, ops, kept);
         const def = this._def;
         if (
           isLibraryCall(this) &&
@@ -3519,6 +3574,7 @@ export class BoxedFunction
     const canonical = options?.canonical;
     const scope = this.engine.context.lexicalScope;
     const capture = subsCaptureMode();
+    const keep = _keepingBindings > 0;
     const owner = _transientSubs === undefined;
     if (owner) {
       _transientSubs = new Map();
@@ -3531,7 +3587,8 @@ export class BoxedFunction
             x.sub === sub &&
             x.canonical === canonical &&
             x.scope === scope &&
-            x.capture === capture
+            x.capture === capture &&
+            x.keep === keep
         );
       if (hit !== undefined) return hit.result;
     }
@@ -3540,7 +3597,7 @@ export class BoxedFunction
         this._subsInParseScope(sub, options)
       );
       const entries = _transientSubs!.get(this);
-      const entry = { sub, canonical, scope, capture, result };
+      const entry = { sub, canonical, scope, capture, keep, result };
       if (entries === undefined) _transientSubs!.set(this, [entry]);
       else entries.push(entry);
       return result;
@@ -3649,19 +3706,27 @@ export class BoxedFunction
       this.engine.expr(input, { form: pointForm })
     );
     if (atPoint !== undefined) {
-      const inner = this._subsInParseScope(
-        withoutNames(
-          sub,
-          atPoint.entries.map((x) => x.name)
-        ),
-        // The node is made raw, and canonicalized again as the body of the
-        // literal: its own scope is then a child of the scope of the body,
-        // and the value of the node (an expression in its variable) reads
-        // the parameter of the literal. A canonical node kept the scope it
-        // was made in: inside a `Sum`, `D(x^k, x)` with `x` replaced by `2`
-        // gave `3x^2 + 2x + 1`, not `17`.
-        pointForm === 'canonical' ? { canonical: false } : options
-      );
+      // The node is made raw, and canonicalized again as the body of the
+      // literal: its own scope is then a child of the scope of the body,
+      // and the value of the node (an expression in its variable) reads
+      // the parameter of the literal. A canonical node kept the scope it
+      // was made in: inside a `Sum`, `D(x^k, x)` with `x` replaced by `2`
+      // gave `3x^2 + 2x + 1`, not `17`. Each call of the raw node keeps the
+      // binding of the call it was made from (`KEPT_BINDINGS`).
+      const keep = pointForm === 'canonical';
+      if (keep) _keepingBindings += 1;
+      let inner: Expression;
+      try {
+        inner = this._subsInParseScope(
+          withoutNames(
+            sub,
+            atPoint.entries.map((x) => x.name)
+          ),
+          keep ? { canonical: false } : options
+        );
+      } finally {
+        if (keep) _keepingBindings -= 1;
+      }
       return valueAtPoint(this.engine, inner, atPoint.entries, pointForm);
     }
 
@@ -3927,7 +3992,7 @@ export class BoxedFunction
     // The rebuild runs in the default capture mode: a `subs()` call that a
     // canonical handler makes is not a part of this substitution
     // (`inDefaultSubsCaptureMode()`, `subs-capture-mode.ts`).
-    return inDefaultSubsCaptureMode(() =>
+    const result = inDefaultSubsCaptureMode(() =>
       withCallableBinding(this, () =>
         this.engine.function(
           this._operator,
@@ -3944,6 +4009,41 @@ export class BoxedFunction
         )
       )
     );
+    if (_keepingBindings > 0 && form === 'raw') this._keepBinding(result);
+    return result;
+  }
+
+  /**
+   * Record the binding of this call for `raw`, its raw rebuild by the
+   * substitution at a point ({@link KEPT_BINDINGS}), when the current scope
+   * gives the name of the call another definition. The binding is recorded
+   * only when a scope of the current chain (the system scope among them)
+   * holds it: a call bound to a parameter or to a local of a binder inside
+   * the node reads its name in the new scope of that binder when the raw node
+   * is canonicalized.
+   */
+  private _keepBinding(raw: Expression): void {
+    const def = this._def;
+    if (
+      !def ||
+      !this.isCanonical ||
+      raw === this ||
+      !(raw instanceof BoxedFunction) ||
+      raw._operator !== this._operator
+    )
+      return;
+    const ce = this.engine;
+    const name = this._operator;
+    if (ce.lookupDefinition(name) === def) return;
+    for (
+      let scope: Scope | null = ce.context.lexicalScope;
+      scope;
+      scope = scope.parent
+    )
+      if (scope.bindings.get(name) === def) {
+        KEPT_BINDINGS.set(raw, def);
+        return;
+      }
   }
 
   replace(
@@ -7216,10 +7316,18 @@ export class BoxedFunction
       vars === undefined || vars === null
         ? undefined
         : normalizedUnknownsForSolve(vars);
+    // The solver builds its roots by name (`Divide(3, 2)` for `2x = 3`): in
+    // a scope where a user function `Divide` shadows the library operator,
+    // it runs where each shadowed library name that the equation and the
+    // unknowns do not name reads the library definition again
+    // (`withLibraryBindings()`).
     return withArbitraryIndexes(
       this.engine,
       [this],
-      () => this._solveWithIndexes(names),
+      () =>
+        withLibraryBindings(this.engine, [this], names ?? [], () =>
+          this._solveWithIndexes(names)
+        ),
       { unknowns: names ?? [] }
     );
   }
@@ -20609,6 +20717,7 @@ function declaredBroadcast(
       if (mapsToCells(plan, value, setup.mask, isBroadcastOperand)) {
         const error = declaredElementError(
           ce,
+          operator,
           plan,
           value,
           setup.mask,
@@ -20631,11 +20740,11 @@ function declaredBroadcast(
           ) ??
             declaredBroadcastElement(
               ce,
+              operator,
               literal,
               plan,
               value,
-              setup.mask,
-              operator
+              setup.mask
             ).evaluate(options)
         );
         continue;
@@ -20643,11 +20752,11 @@ function declaredBroadcast(
       results.push(
         declaredBroadcastElement(
           ce,
+          operator,
           literal,
           plan,
           value,
-          setup.mask,
-          operator
+          setup.mask
         ).evaluate(options)
       );
     }
@@ -20981,6 +21090,7 @@ async function declaredBroadcastAsync(
         const error = toCells
           ? declaredElementError(
               ce,
+              operator,
               plan,
               value,
               setup.mask,
@@ -21013,21 +21123,21 @@ async function declaredBroadcastAsync(
                   ce.withEvaluationContext(options, () =>
                     declaredBroadcastElement(
                       ce,
+                      operator,
                       literal,
                       plan,
                       value,
-                      setup.mask,
-                      operator
+                      setup.mask
                     ).evaluateAsync(options)
                   )
               )
             : declaredBroadcastElement(
                 ce,
+                operator,
                 literal,
                 plan,
                 value,
-                setup.mask,
-                operator
+                setup.mask
               ).evaluateAsync(options)
           ).catch((e) => {
             throw withBroadcastThrowContext(e, operator, setup.mapped, index);
@@ -21143,6 +21253,7 @@ function mapsToCells(
  */
 function declaredElementError(
   ce: Expression['engine'],
+  operator: string,
   plan: BroadcastSlotPlan,
   row: ReadonlyArray<Expression>,
   mask: ReadonlyArray<boolean>,
@@ -21165,9 +21276,38 @@ function declaredElementError(
       continue;
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
-    return ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
+    return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
   return undefined;
+}
+
+/**
+ * The `incompatible-type` error of the element `el` at slot `i` of a call
+ * of `operator` that maps the slots `mask`. Its trace holds the frame of the
+ * call (`ErrorFrame(operator, i + 1)`), as the error of a direct call with
+ * the same argument does, so `errorFrames()` reports the call and the
+ * argument position. The map adds its `ErrorBroadcast` entry after it
+ * (`annotateBroadcastErrors`).
+ */
+function declaredSlotTypeError(
+  ce: Expression['engine'],
+  operator: string | undefined,
+  plan: BroadcastSlotPlan,
+  i: number,
+  t: Type,
+  mask: ReadonlyArray<boolean>,
+  el: Expression
+): Expression {
+  // The boxed element, not its rendering: a diagnostic raised while a
+  // broadcast cell is being computed reads a deliberately widened type,
+  // and `typeError` recovers the precise one by re-reading the operand it
+  // is given here (`createTypeErrorExpression`). A string `where` carries
+  // no type to re-read.
+  const error = ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
+  // A function literal applied in place has no name for a frame.
+  return operator === undefined
+    ? error
+    : withErrorFrames(error, [{ operator, index: i + 1 }]);
 }
 
 /**
@@ -21258,11 +21398,11 @@ function declaredSlotType(
  */
 export function declaredBroadcastElement(
   ce: Expression['engine'],
+  operator: string | undefined,
   literal: Expression,
   plan: BroadcastSlotPlan,
   row: ReadonlyArray<Expression>,
-  mask: ReadonlyArray<boolean>,
-  operator?: string
+  mask: ReadonlyArray<boolean>
 ): Expression {
   for (let i = 0; i < row.length; i++) {
     if (!mask[i]) continue;
@@ -21286,18 +21426,7 @@ export function declaredBroadcastElement(
     }
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
-    // The boxed element, not its rendering: a diagnostic raised while a
-    // broadcast cell is being computed reads a deliberately widened type,
-    // and `typeError` recovers the precise one by re-reading the operand it
-    // is given here (`createTypeErrorExpression`). A string `where` carries
-    // no type to re-read.
-    const error = ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
-    // The hop of the call that refuses the element, as for a refused
-    // argument of a direct call (`ErrorFrame`, before the `ErrorBroadcast`
-    // entry that the map adds).
-    return operator === undefined
-      ? error
-      : withErrorFrames(error, [{ operator, index: i + 1 }]);
+    return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
   // The element binds whole: a collection element is not mapped again
   // (`ApplyWhole`; `Apply` of a literal with a `broadcastable<T>` parameter

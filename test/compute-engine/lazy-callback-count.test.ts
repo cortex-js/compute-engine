@@ -715,3 +715,99 @@ describe('Max and Min look for an absent datum on the walk that folds', () => {
     expect(evaluated([head, ['Linspace', 1, 5, 0], 1])).toBe('1');
   });
 });
+
+describe('Sort reads a lazy source larger than maxCollectionSize once', () => {
+  // `Sort` and `Ordering` read a lazy source into a list before they compare
+  // (`sortSource()`). Above `ce.maxCollectionSize` the source stayed lazy,
+  // and the sort read each element at each comparison and once more for its
+  // result: a body that is not pure ran twice per element, and the result was
+  // not in order (CE-1409). The bound is lowered to 10 to keep the test fast.
+  function setup() {
+    const ce = new ComputeEngine();
+    ce.maxCollectionSize = 10;
+    let count = 0;
+    ce.declare('Tick', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => ce.number(++count),
+    });
+    const source = (n: number) => [
+      'Map',
+      ['Function', ['Tick'], 'k'],
+      ['Range', 1, n],
+    ];
+    const value = (expr: unknown) => {
+      count = 0;
+      return [ce.box(expr as any).evaluate().json, count];
+    };
+    return { source, value };
+  }
+
+  test.each([10, 11])('Sort of %d elements: one run per element', (n) => {
+    const { source, value } = setup();
+    expect(value(['Sort', source(n)])).toEqual([
+      ['List', ...Array.from({ length: n }, (_, i) => i + 1)],
+      n,
+    ]);
+  });
+
+  test('Sort with a key function, above the bound', () => {
+    const { source, value } = setup();
+    expect(
+      value(['First', ['Sort', source(11), ['Function', ['Negate', 'x'], 'x']]])
+    ).toEqual([11, 11]);
+  });
+
+  test('Ordering above the bound', () => {
+    const { source, value } = setup();
+    expect(value(['Ordering', source(11)])).toEqual([
+      ['List', ...Array.from({ length: 11 }, (_, i) => i + 1)],
+      11,
+    ]);
+  });
+
+  // The whole source is read, so a failed element after the bound gives its
+  // error, as in a shorter source. Before, the sort stayed unevaluated.
+  test.each(['Sort', 'Ordering'])(
+    '%s: a failed element after the bound gives its error',
+    (head) => {
+      const ce = new ComputeEngine();
+      ce.maxCollectionSize = 10;
+      ce.declare('h', {
+        signature: '(number) -> number',
+        evaluate: ([x]) => (x.is(11) ? ce.error('boom') : x),
+      });
+      expect(
+        ce
+          .box([head, ['Map', 'h', ['Range', 1, 11]]] as any)
+          .evaluate()
+          .toString()
+      ).toBe('Error("boom")');
+    }
+  );
+
+  // The read stops at the first failed element: the elements after it are
+  // not computed.
+  test.each(['Sort', 'Ordering'])(
+    '%s: the read stops at a failed element',
+    (head) => {
+      const ce = new ComputeEngine();
+      ce.maxCollectionSize = 10;
+      let calls = 0;
+      ce.declare('h', {
+        signature: '(number) -> number',
+        evaluate: ([x]) => {
+          calls += 1;
+          return x.is(2) ? ce.error('boom') : x;
+        },
+      });
+      expect(
+        ce
+          .box([head, ['Map', 'h', ['Range', 1, 1000]]] as any)
+          .evaluate()
+          .toString()
+      ).toBe('Error("boom")');
+      expect(calls).toBe(2);
+    }
+  );
+});

@@ -196,6 +196,18 @@ export function unitToString(
   return serialize(expr);
 }
 
+/** The words for the constants that the textual form quotes as if they were
+ * strings (`"True"`), as Epsil spells them: the `symbols` option of
+ * `toAsciiMath` for the text of `Print` and of the CLI's values. A null
+ * prototype, so that a symbol named `constructor` is not found. */
+export const LITERAL_CONSTANT_WORDS: Readonly<Record<string, string>> = {
+  __proto__: null as never,
+  True: 'true',
+  False: 'false',
+  Nothing: 'nothing',
+  Missing: 'missing',
+};
+
 export type AsciiMathSerializer = (
   expr: Expression,
   precedence?: number

@@ -195,7 +195,9 @@ describe('hold: contextual keyword and lowering', () => {
     const [expr, diags] = parseEpsil('hold f(e) = Head(e)');
     expect(diags).toHaveLength(0);
     const json = JSON.parse(
-      JSON.stringify(operand(expr, 1), (k, v) => (k === 'sourceOffsets' ? undefined : v))
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
     );
     expect(json).toEqual({
       fn: [
@@ -373,7 +375,9 @@ describe('bind: bound-variable parameters of a hold function', () => {
     const [expr, diags] = parseEpsil(src);
     expect(diags).toHaveLength(0);
     const json = JSON.parse(
-      JSON.stringify(operand(expr, 1), (k, v) => (k === 'sourceOffsets' ? undefined : v))
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
     );
     expect(json.fn[3].fn).toEqual([
       'Dictionary',
@@ -531,5 +535,217 @@ describe('doc comments become the definition description', () => {
     expect(definitionSites(expr).get('twice')?.description).toBe(
       'Doubles.\nReally.'
     );
+  });
+});
+
+// CE-1259: a name of the caller in the held operand of a call of a hold
+// function, inside the held argument of another call, denotes the caller's
+// binding, as it does in the argument itself.
+describe('hold: a caller local in a nested held call', () => {
+  const H = 'hold mySum(body, bind i, n) = Sum(body, (i, 1, n))\n';
+
+  test('a local, a parameter, a loop index and a block local', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H + 'function f(p) { let q = p; mySum(mySum(q * j, j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(H + 'function g(p) { mySum(mySum(p * j * k, j, 2), k, 2) }; g(2)')
+    ).toBe(18);
+    expect(
+      value(
+        H +
+          'function h() { [mySum(mySum(p * j, j, 2), k, 2) for p in 1..2] }; h()'
+      )
+    ).toEqual(['List', 6, 12]);
+    expect(
+      value(
+        H +
+          'function m(p) { do { let q = p; mySum(mySum(q * j, j, 2), k, 2) } }; m(2)'
+      )
+    ).toBe(12);
+  });
+
+  test('a hold function without a `bind` parameter', () => {
+    const { value } = fresh();
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(p + 1)) }; f(10)')
+    ).toBe(11);
+  });
+
+  test('a caller local that is the whole held operand of the inner call', () => {
+    const { value } = fresh();
+    expect(value('hold id(e) = e; function f(p) { id(id(p)) }; f(10)')).toBe(
+      10
+    );
+    expect(
+      value(H + 'function f(p) { mySum(mySum(p, j, 2), k, 2) }; f(3)')
+    ).toBe(12);
+    expect(
+      value(H + 'function f(m) { mySum(mySum(j, j, m), k, 2) }; f(3)')
+    ).toBe(12);
+    // The index of the inner call, with a parameter of the same name.
+    expect(
+      value(H + 'function f(j) { mySum(mySum(j, j, 2), k, 2) }; f(7)')
+    ).toBe(6);
+  });
+
+  test('an argument that shares its nodes is scanned once per node', () => {
+    const { ce, value } = fresh();
+    value('hold h(e) = head(e)');
+    let t = ce.box(['Add', 'x', 1]);
+    for (let i = 0; i < 40; i++) t = ce.function('Tuple', [t, t]);
+    expect(ce.box(['h', t]).evaluate().json).toBe('Tuple');
+  });
+
+  test('a local function in call position', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H +
+          'function f(p) { let g = (x) => p * x; mySum(mySum(g(j), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+  });
+
+  test('a name that a held node binds is not replaced', () => {
+    const { value } = fresh();
+    // The index of the inner call and of a call three levels down, each
+    // with a caller local of the same name.
+    expect(
+      value(
+        H +
+          'function f(p) { let j = 100; mySum(mySum(p * j, j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(p) { let i = 100; mySum(mySum(mySum(p * i, i, 2), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(24);
+  });
+
+  test('a name that is not a read is not replaced', () => {
+    const { value } = fresh();
+    // A qualified name, a local function of a held block, and the key of the
+    // attributes of a `let`, each with a caller local of the same name.
+    expect(
+      value('hold id(e) = e; function f() { let Pi = 3; id(id(std::pi)) }; f()')
+    ).toBe('Pi');
+    expect(
+      value(
+        'hold id(e) = e; function f() { let g = 100; id(id(do { function g(x) { x + 1 }; g(2) })) }; f()'
+      )
+    ).toBe(3);
+    expect(
+      value(
+        'hold id(e) = e; function f(value) { id(id(do { let q = 2; q })) }; f(10)'
+      )
+    ).toBe(2);
+  });
+
+  test('a name in the argument of a hold parameter is not read in the callee', () => {
+    const { value } = fresh();
+    // `wrap` forwards its parameter `e`, written at the top level: the `a`
+    // in it is not `wrap`'s local `a`.
+    expect(
+      value(
+        H +
+          'let a = 5; hold function wrap(e) { let a = 100; mySum(e, k, 2) }; wrap(mySum(a * j, j, 2))'
+      )
+    ).toBe(30);
+  });
+
+  test('a top-level name stays a name', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H + 'let a = 5; function f() { mySum(mySum(a * j, j, 2), k, 2) }; f()'
+      )
+    ).toBe(30);
+  });
+});
+
+// CE-1260: a binder of the body of a hold function that is not a `bind`
+// parameter does not bind a name of the caller in the held argument.
+describe('hold: a binder of the body and a name of the caller', () => {
+  const SS =
+    'hold ss(body, bind i, n) = Sum(Sum(body, (j, 1, i)), (i, 1, n))\n';
+
+  test('a top-level variable, a local and a free name', () => {
+    expect(fresh().value('let j = 10\n' + SS + 'ss(k * j, k, 2)')).toBe(50);
+    expect(
+      fresh().value(SS + 'function f() { let j = 10; ss(k * j, k, 2) }; f()')
+    ).toBe(50);
+    expect(fresh().value(SS + 'ss(5 * j, k, 2)')).toEqual([
+      'Multiply',
+      15,
+      'j',
+    ]);
+  });
+
+  test('a binder of the body with the name of the `bind` argument', () => {
+    const { value } = fresh();
+    // The `k` of the argument is the index of the outer `Sum`, not the
+    // index of the inner one.
+    expect(
+      value(
+        'hold s2(body, bind i, n) = Sum(Sum(i * k, (k, 1, 2)) + body, (i, 1, n))\ns2(k, k, 2)'
+      )
+    ).toBe(12);
+  });
+
+  test('a name of the argument that is a parameter of the hold function', () => {
+    expect(fresh().value('let n = 10\n' + SS + 'ss(k * n, k, 2)')).toBe(50);
+    expect(fresh().value(SS + 'ss(k * n, k, 2)')).toEqual(['Multiply', 5, 'n']);
+    expect(fresh().value('let body = 10\n' + SS + 'ss(k * body, k, 2)')).toBe(
+      50
+    );
+  });
+
+  test('the new name of a binder is not the name of a parameter', () => {
+    expect(
+      fresh().value(
+        'let j = 10\nhold ss(body, bind i, j_1) = Sum(Sum(body, (j, 1, i)), (i, 1, j_1))\nss(k * j, k, 2)'
+      )
+    ).toBe(50);
+  });
+
+  test('the `bind` parameter still binds the argument', () => {
+    const { value } = fresh();
+    expect(value('let j = 10\n' + SS + 'ss(j, j, 2)')).toBe(5);
+  });
+});
+
+// CE-1261: a sum over one point whose index is a `bind` parameter is kept
+// when the body is defined: a call replaces the index by the caller's symbol,
+// and the held argument can read it.
+describe('hold: a sum over one point with a `bind` index', () => {
+  test('the sum reads the held argument at the point', () => {
+    const { value } = fresh();
+    expect(
+      value('hold s(body, bind i, n) = Sum(body, (i, n, n))\ns(k, k, 3)')
+    ).toBe(3);
+    expect(
+      value(
+        'hold p(body, bind i, n) = Product(body, (i, n, n))\np(k + 1, k, 3)'
+      )
+    ).toBe(4);
+    // An argument that does not read the index is the value of the sum.
+    expect(value('s(q, k, 3)')).toBe('q');
+  });
+
+  test('a hold function that calls itself with its own held argument', () => {
+    const RS =
+      'hold rs(body, bind i, n) = if n <= 0 { 0 } else { Sum(body, (i, n, n)) + rs(body, i, n - 1) }\n';
+    expect(fresh().value(RS + 'rs(k, k, 2)')).toBe(3);
+    expect(fresh().value(RS + 'rs(k^2, k, 3)')).toBe(14);
+  });
+
+  test('a function that is not held gives the same value', () => {
+    expect(fresh().value('f(b, i) = Sum(b, (i, 1, 1))\nf(5, 2)')).toBe(5);
   });
 });

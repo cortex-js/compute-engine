@@ -972,6 +972,20 @@ let k = (i: integer) => h(a, i)`);
     expect(declined(ce, 'f')).toMatch(/an array of expression cells/);
     expect(declined(ce, 'k')).toMatch(/the bare type array/);
   });
+
+  // CE-2096: `"integer"` with no bound is an expression cell; the message
+  // names the cell types that compile, and a range makes machine cells.
+  test('an array of unbounded integer cells declines and names the remedy', () => {
+    const { ce } = engine(`let a = arrayFrom(repeat(0, 10), "integer")
+let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
+let f = (i: integer) => do { a[i] = a[i] + 1; a[i] }
+let g = (i: integer) => do { s[i] = -1; s[i] }`);
+    expect(declined(ce, 'f')).toMatch(
+      /array<integer>\).*an integer type with a range such as integer<0\.\.255>/
+    );
+    expect(compiled(ce, 'g').run(2)).toBe(-1);
+    expect(cells(ce, 's')).toEqual([0, -1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
 });
 
 describe('THE INVERSE OF A PIXEL', () => {

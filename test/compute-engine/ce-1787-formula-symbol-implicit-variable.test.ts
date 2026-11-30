@@ -24,12 +24,14 @@ function engineWithG(): ComputeEngine {
 describe('A formula that reads a symbol that holds a formula', () => {
   test('ND, NLimit and NIntegrate with no variable written', () => {
     const ce = engineWithG();
-    expect(
-      ce.expr(['ND', ['Multiply', 2, 'G'], 1]).evaluate().re
-    ).toBeCloseTo(2 * Math.cos(1), 8);
-    expect(
-      ce.expr(['NLimit', ['Add', 'G', 1], 0]).evaluate().re
-    ).toBeCloseTo(1, 10);
+    expect(ce.expr(['ND', ['Multiply', 2, 'G'], 1]).evaluate().re).toBeCloseTo(
+      2 * Math.cos(1),
+      8
+    );
+    expect(ce.expr(['NLimit', ['Add', 'G', 1], 0]).evaluate().re).toBeCloseTo(
+      1,
+      10
+    );
     expect(
       ce.expr(['NIntegrate', ['Multiply', 2, 'G'], 0, 1]).evaluate().re
     ).toBeCloseTo(2 * ONE_MINUS_COS_1, 10);
@@ -68,9 +70,12 @@ describe('A formula that reads a symbol that holds a formula', () => {
 
   test('D and Series with no variable written', () => {
     const ce = engineWithG();
-    expect(ce.expr(['D', ['Power', 'G', 2]]).evaluate().toString()).toBe(
-      '2sin(x) * cos(x)'
-    );
+    expect(
+      ce
+        .expr(['D', ['Power', 'G', 2]])
+        .evaluate()
+        .toString()
+    ).toBe('2sin(x) * cos(x)');
     expect(ce.expr(['Series', ['Power', 'G', 2]]).json).toEqual([
       'Series',
       ['Power', 'G', 2],
@@ -188,6 +193,192 @@ describe('The candidates of the implicit variable', () => {
       ['Limits', 'y', 0, 1],
     ]);
     expect(integral.evaluate().toString()).toBe('1/2');
+  });
+});
+
+// A name of the formula that a calculus operator binds around every
+// occurrence of the symbol is the variable of that operator, not a
+// candidate of an enclosing implicit form (CE-1828).
+describe('A symbol that holds a formula, read inside a calculus operator', () => {
+  test('an integral of an integral with no variable written', () => {
+    // The inner integral binds the `x` of `G`; the outer integral binds `y`.
+    // With `x`, the value was `y − y·cos(1)`.
+    const ce = engineWithG();
+    const integral = ce.parse('\\int_0^1\\int_0^1 G y');
+    expect(integral.json).toEqual([
+      'Integrate',
+      [
+        'Function',
+        [
+          'Block',
+          [
+            'Integrate',
+            ['Function', ['Block', ['Multiply', 'G', 'y']], 'x'],
+            ['Limits', 'Nothing', 0, 1],
+          ],
+        ],
+        'y',
+      ],
+      ['Limits', 'Nothing', 0, 1],
+    ]);
+    expect(integral.evaluate().toString()).toBe('1/2 - 1/2 * cos(1)');
+    expect(ce.parse('\\int_0^1\\int_0^1 G y \\,dx').evaluate().toString()).toBe(
+      '1/2 - 1/2 * cos(1)'
+    );
+  });
+
+  test('the canonical and the non-canonical form bind the same variables', () => {
+    const ce = engineWithG();
+    const raw = ce.parse('\\int_0^1\\int_0^1 G y', { form: 'raw' });
+    expect(raw.freeVariables).toEqual([]);
+    expect(ce.parse('\\int_0^1\\int_0^1 G y').freeVariables).toEqual([]);
+    expect(raw.subs({ y: 3 }).isSame(raw)).toBe(true);
+  });
+
+  test('the candidates of an expression with a calculus operator', () => {
+    const ce = engineWithG();
+    const inner = [
+      'Integrate',
+      ['Function', ['Multiply', 'G', 'y'], 'x'],
+      ['Limits', 'Nothing', 0, 1],
+    ];
+    const candidates = (json: unknown, form?: 'raw') =>
+      implicitVariableCandidates(
+        ce.box(json as never, form === undefined ? undefined : { form })
+      );
+    expect(candidates(inner)).toEqual(['y']);
+    expect(candidates(inner, 'raw')).toEqual(['y']);
+    // The implicit variable of a raw integral, and of a limit and an
+    // integral whose variable is written.
+    for (const json of [
+      ['Integrate', ['Multiply', 'G', 'y'], ['Limits', 'Nothing', 0, 1]],
+      ['Integrate', ['Multiply', 'G', 'y'], ['Tuple', 'x', 0, 1]],
+      ['Limit', ['Multiply', 'G', 'y'], 0],
+      ['NIntegrate', ['Multiply', 'G', 'y'], 0, 1],
+    ]) {
+      expect(candidates(json)).toEqual(['y']);
+      expect(candidates(json, 'raw')).toEqual(['y']);
+    }
+    // `G` is also read outside the integral, where its `x` is free.
+    expect(candidates(['Add', 'G', inner])).toEqual(['x', 'y']);
+    // A bound of a limit is outside the integral.
+    expect(
+      candidates(['Integrate', ['Function', 'y', 'x'], ['Limits', 'x', 0, 'G']])
+    ).toEqual(['x', 'y']);
+    // An integral over `y`, written as a bare symbol before
+    // canonicalization, does not bind the `x` of `G`.
+    expect(
+      candidates(['Integrate', ['Multiply', 'G', 'y'], 'y'], 'raw')
+    ).toEqual(['x', 'y']);
+    // An iteration binder does not read the formula: the `x` of `G` stays
+    // free in the sum (`Σ_{x=1}^{3} G` is `3sin(x)`).
+    expect(
+      candidates(['Sum', ['Multiply', 'G', 'y'], ['Limits', 'x', 1, 3]])
+    ).toEqual(['x', 'y']);
+    // The value of an indefinite integral, of `D` and of `Series` is a
+    // function of their variable: the `x` of `G` stays a candidate.
+    for (const json of [
+      [
+        'Integrate',
+        ['Function', ['Multiply', 'G', 'y'], 'x'],
+        ['Limits', 'Nothing', 'Nothing', 'Nothing'],
+      ],
+      ['Integrate', ['Multiply', 'G', 'y'], 'x'],
+      ['D', ['Multiply', 'G', 'y'], 'x'],
+      ['Series', ['Multiply', 'G', 'y'], 'x', 0, 2],
+    ]) {
+      expect(candidates(json)).toEqual(['x', 'y']);
+      expect(candidates(json, 'raw')).toEqual(['x', 'y']);
+    }
+  });
+
+  test('a literal with more parameters than its limits bind', () => {
+    // The integral binds `x` only; the `y` of `H` stays free.
+    const ce = engineWithG();
+    ce.assign('H', ce.parse('\\sin(y)'));
+    expect(
+      implicitVariableCandidates(
+        ce.box([
+          'Integrate',
+          ['Function', ['Multiply', 'H', 'x'], 'x', 'y'],
+          ['Limits', 'x', 0, 1],
+        ])
+      )
+    ).toEqual(['y']);
+  });
+
+  test('a limit whose variable is written after the formula', () => {
+    // `Limit(G·y, y, 0)` is the limit as y → 0: the `x` of `G` is free.
+    const ce = engineWithG();
+    for (const json of [
+      ['Limit', ['Multiply', 'G', 'y'], 'y', 0],
+      ['Limit', ['Multiply', 'G', 'y'], ['To', 'y', 0]],
+    ]) {
+      expect(implicitVariableCandidates(ce.box(json))).toEqual(['x']);
+      // The raw form also has the candidate `y`: its free-variable walk does
+      // not read the written variable (CE-2140).
+      expect(implicitVariableCandidates(ce.box(json, { form: 'raw' }))).toEqual(
+        ['x', 'y']
+      );
+    }
+  });
+
+  test('a chain of nested integrals is read once for each level', () => {
+    // Each level reads the variables of the levels below it once. Read again
+    // for each level above it, this chain of 16 took about 170 s; it takes
+    // about 1 ms. The bound is a hang guard only.
+    const ce = engineWithG();
+    let json: unknown = ['Multiply', 'G', 'y'];
+    for (let i = 0; i < 16; i++)
+      json = ['Integrate', json, ['Limits', 'Nothing', 0, 1]];
+    const start = Date.now();
+    const raw = ce.box(json as never, { form: 'raw' });
+    expect(raw.freeVariables).toEqual([]);
+    expect(implicitVariableCandidates(raw)).toEqual([]);
+    expect(Date.now() - start).toBeLessThan(30_000);
+  }, 60_000);
+
+  test('a one-sided limit names its variable in its literal', () => {
+    // In `Limit(Function(G·y, x), z, 1)`, `z` is the point: the limit binds
+    // the `x` of `G`.
+    const ce = engineWithG();
+    expect(
+      implicitVariableCandidates(
+        ce.box(['Limit', ['Function', ['Multiply', 'G', 'y'], 'x'], 'z', 1])
+      )
+    ).toEqual(['y', 'z']);
+  });
+
+  test('a user function with the name of a calculus operator binds nothing', () => {
+    const ce = engineWithG();
+    ce.declare('ND', { signature: '(any, any) -> any' });
+    ce.assign('ND', ce.box(['Function', 'f', 'f', 'p']));
+    expect(
+      implicitVariableCandidates(
+        ce.box(['ND', ['Function', ['Multiply', 'G', 'y'], 'x'], 0])
+      )
+    ).toEqual(['x', 'y']);
+  });
+
+  test('a limit inside an integral with no variable written', () => {
+    const ce = engineWithG();
+    const integral = ce.expr([
+      'Integrate',
+      ['Limit', ['Function', ['Multiply', 'G', 'y'], 'x'], 0],
+      ['Limits', 'Nothing', 0, 1],
+    ]);
+    expect(integral.json).toEqual([
+      'Integrate',
+      [
+        'Function',
+        [
+          'Block',
+          ['Limit', ['Function', ['Block', ['Multiply', 'G', 'y']], 'x'], 0],
+        ],
+        'y',
+      ],
+      ['Limits', 'Nothing', 0, 1],
+    ]);
   });
 });
 

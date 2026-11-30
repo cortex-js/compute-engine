@@ -8,6 +8,8 @@ import { parseType } from '../../common/type/parse.js';
 import { COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { collectionElementType } from '../../common/type/utils.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import { tuplePatternNames } from './tuple-pattern.js';
 import { isFunction, isSymbol } from './type-guards.js';
 
 /** The type of a condition that selects element-wise: an ordered
@@ -313,30 +315,45 @@ export function mayHoldRestriction(
 export function descriptorMayHoldRestriction(d: OperandDescriptor): boolean {
   const s = d.structureOf?.();
   if (s?.kind === 'application' && CONSTRUCTORS.has(s.head)) return false;
-  return descriptorHoldsRestriction(d);
+  return descriptorHoldsRestriction(d, new Set());
 }
 
 /** The walk of `descriptorMayHoldRestriction()` below the root, where a
- * collection constructor is entered like any other operator. */
-function descriptorHoldsRestriction(d: OperandDescriptor): boolean {
+ * collection constructor is entered like any other operator. `seen` holds
+ * the descriptors already walked, each of which gave false: a node shared
+ * by several operands has one descriptor per walk (`DescriptorMemo`), so
+ * the walk is linear in the number of nodes, not of paths. */
+function descriptorHoldsRestriction(
+  d: OperandDescriptor,
+  seen: Set<OperandDescriptor>
+): boolean {
+  if (seen.has(d)) return false;
+  seen.add(d);
   const s = d.structureOf?.();
   if (s?.kind !== 'application') return false;
   const h = s.head;
   if ((h === 'If' && s.children.length === 2) || h === 'Which') return true;
   if (ABSENT_READS.has(h)) return true;
   if (h === 'Function' || DISCHARGES.has(h)) return false;
-  return s.children.some((x) => descriptorHoldsRestriction(x));
+  return s.children.some((x) => descriptorHoldsRestriction(x, seen));
 }
 
 /** The walk of `mayHoldRestriction()` below the root, where a collection
- * constructor is entered like any other operator. */
-function holdsRestriction(expr: Expression | null | undefined): boolean {
+ * constructor is entered like any other operator. `seen` holds the nodes
+ * already walked, each of which gave false, so a shared node is walked
+ * once. */
+function holdsRestriction(
+  expr: Expression | null | undefined,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (!isFunction(expr)) return false;
+  if (seen.has(expr)) return false;
+  seen.add(expr);
   if (isRestriction(expr)) return true;
   const h = expr.operator;
   if (h === 'Which' || ABSENT_READS.has(h)) return true;
   if (h === 'Function' || DISCHARGES.has(h)) return false;
-  return expr.ops.some((x) => holdsRestriction(x));
+  return expr.ops.some((x) => holdsRestriction(x, seen));
 }
 
 /**
@@ -369,4 +386,57 @@ export function isStatementArm(arm: Expression | undefined): boolean {
     h === 'Break' ||
     h === 'Continue'
   );
+}
+
+/**
+ * Whether the arm `arm` of an `If` or a `Which` holds an action: an
+ * `Assign` or an `AddTo` of a name that the arm does not declare, a
+ * `Return` at any depth, or a `Break` or a `Continue` outside a loop of the
+ * arm. An action has no value at each position, so a branch with an action
+ * needs a boolean condition, and a list of conditions there is an error
+ * (user decision 2026-11-25). A write to a local that a `Block` of the arm
+ * declares (`Block(Declare(s, "real", 0), AddTo(s, 1), s)`) changes nothing
+ * outside the arm, so it is not an action. The arm is read as written: the
+ * body of a `Function` acts when the function is called, and a call of a
+ * function whose body acts is not an action of the arm (the selection
+ * evaluates the arm once, whole). A head bound to a user definition that
+ * shadows the library name (`isLibraryOperator()`) is a call, not an action.
+ */
+export function armHasAction(arm: Expression | undefined): boolean {
+  const visit = (
+    x: Expression,
+    inLoop: boolean,
+    locals: ReadonlySet<string>
+  ): boolean => {
+    if (!isFunction(x)) return false;
+    const h = x.operator;
+    // A head with no definition (`Return`, `Break`, `Continue`) is read by
+    // the evaluator itself; a head bound to a value (a function value of
+    // that name) is a call; one with an operator definition is the library
+    // operator only when no user binding shadows it.
+    const library =
+      x.operatorDefinition === undefined
+        ? x.valueDefinition === undefined
+        : isLibraryOperator(x);
+    if (library && h === 'Function') return false;
+    if (library && (h === 'Assign' || h === 'AddTo')) {
+      const target = x.ops[0];
+      if (!isSymbol(target) || !locals.has(target.symbol)) return true;
+    }
+    if (library && h === 'Return') return true;
+    if (library && (h === 'Break' || h === 'Continue') && !inLoop) return true;
+    const loop = inLoop || (library && (h === 'Loop' || h === 'ParallelLoop'));
+    let inner = locals;
+    if (library && h === 'Block') {
+      const declared: string[] = [];
+      for (const op of x.ops) {
+        if (!isFunction(op, 'Declare')) continue;
+        // A destructuring `Declare((a, b), …)` declares each leaf.
+        declared.push(...tuplePatternNames(op.ops[0]));
+      }
+      if (declared.length > 0) inner = new Set([...locals, ...declared]);
+    }
+    return x.ops.some((op) => visit(op, loop, inner));
+  };
+  return arm !== undefined && visit(arm, false, new Set());
 }

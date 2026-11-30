@@ -561,6 +561,40 @@ export function polynomialGCD(
   return makeMonic(p, variable);
 }
 
+/**
+ * The GCD of two polynomials in `variable` whose coefficients may hold other
+ * variables, monic in `variable`: the GCD over the field of rational
+ * functions of the other variables, as `polynomialGCD` defines it.
+ *
+ * `polynomialGCD` divides by symbolic coefficients and gives up with `1` when
+ * a remainder has a coefficient that it cannot read, which happens for most
+ * operands with two variables or more. When it gives a constant and the
+ * operands have another unknown, this function asks the multivariate GCD
+ * (Brown's algorithm, verified by exact division). A result of degree 1 or
+ * more in `variable` is a common factor, made monic in `variable`; a result
+ * that does not hold `variable` is a unit of that field, so the GCD stays `1`.
+ *
+ * Examples:
+ * - `(x + y + 1)³(x − y)` and `(x + y + 1)²(x + 2y)` → `(x + y + 1)²`, expanded
+ * - `x·y` and `y²` → `1` (`y` is a unit when the variable is `x`)
+ */
+export function polynomialGCDWithParameters(
+  a: Expression,
+  b: Expression,
+  variable: string
+): Expression {
+  const gcd = polynomialGCD(a, b, variable);
+  if (polynomialDegree(gcd, variable) !== 0) return gcd;
+  // An operand that is not a polynomial in `variable` has no GCD to find.
+  if (polynomialDegree(a, variable) < 0 || polynomialDegree(b, variable) < 0)
+    return gcd;
+  const unknowns = new Set([...a.unknowns, ...b.unknowns]);
+  if (unknowns.size < 2 || !unknowns.has(variable)) return gcd;
+  const g = multivariateBinaryGCD(a, b);
+  if (g === undefined || polynomialDegree(g, variable) < 1) return gcd;
+  return makeMonic(g, variable);
+}
+
 /** Index of the leading (highest-degree) non-zero coefficient, or -1 if the
  * coefficient array represents the zero polynomial. */
 function leadingIndex(coeffs: Expression[]): number {

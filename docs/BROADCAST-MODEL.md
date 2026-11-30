@@ -304,8 +304,23 @@ Corollary rules for the strict regime:
     definition has the type `unknown` and is one value, so it is a scalar
     arm: with `foo` undeclared, `Which(L < 2, foo(L), True, 0)` is
     `[foo([1, 3, 5]), 0, 0]`.
-  - A relation (a boolean arm) and a statement (an `Assign`, a definition,
-    a drawing head) are accepted under a list condition, as before:
+  - An arm with an action (an `Assign` or an `AddTo` of a name that the arm
+    does not declare, a `Return` at any depth, a `Break` or a `Continue`
+    outside a loop of the arm) needs a boolean condition: an action has no
+    value at each position. A list condition of such an arm, or of an
+    earlier clause of a `Which`, is the `incompatible-type` error, `boolean`
+    expected (user decision 2026-11-25, CE-739): in the canonical form when
+    the static type of the condition is a list of booleans, and at
+    evaluation when only its value is a list (`If(M[1], p ≔ 5)` with
+    `M: list<any>`). The rule reads the arm as written. A write to a local
+    that a block of the arm declares changes nothing outside the arm, and is
+    accepted. The body of a function literal in the arm acts when it is
+    called. A call of a function whose body acts (`If(L < 0, bump())`), or of
+    a user function that shadows an action name, is accepted, because the arm
+    is evaluated once, whole, when a position selects it (R2).
+  - A relation (a boolean arm) and a statement with no action (a
+    definition, a drawing head) are accepted under a list condition, as
+    before:
     `1 > 0 \text{ where } (x+2)^2 + y^2 \le (0..0.2..1.6)^2` is
     `If(… ≤ Range(0, 1.6, 0.2)^2, 0 < 1)`, a region of a plot. A position of
     a boolean arm that is not selected is `False`: the region is not drawn

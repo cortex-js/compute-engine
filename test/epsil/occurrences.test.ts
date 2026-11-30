@@ -193,6 +193,64 @@ describe('EPSIL OCCURRENCES — function definitions', () => {
     expect(groups.some((g) => g.name.startsWith('literalParam'))).toBe(false);
   });
 
+  describe('a recursive call in a function selected by an initializer', () => {
+    const src = [
+      'let f = if true {',
+      '  (n) => if n == 0 { 1 } else { n * f(n - 1) }',
+      '} else { (n) => 0 }',
+      'f(3)',
+    ].join('\n');
+
+    function bindings(
+      source: string,
+      defined?: (name: string) => boolean
+    ): BindingGroup[] {
+      const [ast] = parseEpsil(source);
+      return documentBindings(ast, source, { lexicalTargets: true, defined });
+    }
+
+    test('names the binding of the `let` when nothing else binds the name', () => {
+      const groups = bindings(src, () => false);
+      const f = groupAt(groups, at(src, 'f'));
+      expect(groupAt(groups, at(src, 'f(n - 1)'))).toBe(f);
+      expect(shape(src, f)).toEqual([
+        `definition:f@${at(src, 'f')}`,
+        `read:f@${at(src, 'f(n - 1)')}`,
+        `read:f@${at(src, 'f(3)')}`,
+      ]);
+    });
+
+    test('a name that the engine or the library binds stays free', () => {
+      const groups = bindings(src, (name) => name === 'f');
+      expect(groupAt(groups, at(src, 'f(n - 1)')).kind).toBe('free');
+    });
+
+    test('without `defined`, the call is a free name', () => {
+      const groups = bindings(src);
+      expect(groupAt(groups, at(src, 'f(n - 1)')).kind).toBe('free');
+    });
+
+    test('an outer binding of the name keeps precedence', () => {
+      const outer = [
+        'let f = (n) => 1',
+        'function g(m) {',
+        '  let f = if true { (n) => f(n) } else { (n) => 0 }',
+        '  f(m)',
+        '}',
+      ].join('\n');
+      const groups = bindings(outer, () => false);
+      expect(groupAt(groups, at(outer, 'f(n)'))).toBe(
+        groupAt(groups, at(outer, 'f'))
+      );
+    });
+
+    test('a read outside a function body of the initializer stays free', () => {
+      const eager = 'let k = k + 1';
+      const groups = bindings(eager, () => false);
+      expect(groupAt(groups, at(eager, 'k', 1)).kind).toBe('free');
+    });
+  });
+
   test('a call above the definition resolves to it', () => {
     const src = 'twice(3)\ntwice(x) = 2 * x';
     const groups = groupsOf(src);
