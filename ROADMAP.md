@@ -328,8 +328,8 @@ appears.
 **Status:** waits for user (design); design, L. Starts after step 1 of
 `docs/plans/2026-11-11-bound-once-spec.md` is on main. The user asked for the
 design pass on 2026-11-12. **Witness:** plausible; eight of the eighteen defects
-that the reviews of step 1 found, and `issues/CE-1251.md`, are a held argument
-whose names are bound where it is evaluated.
+that the reviews of step 1 found, and CE-1251 (no longer reproduces at
+`009ed199e2d11b9b3044a0d011c6beda8ba64c82`), are a held argument whose names are bound where it is evaluated.
 
 A held (not canonical) operand is the one place where a name is not bound in the
 scope the expression was boxed in: it is bound when the operand is evaluated, in
@@ -342,7 +342,7 @@ The design to examine: a held operand records the scope and the activation it
 was boxed in, as a function value does, and is evaluated there; a `bind`
 parameter supplies the value of one name for that evaluation. First step: a
 probe, with the lines it removes, the programs that change, and the programs of
-`issues/CE-1251.md` and of the list in
+CE-1251 (commit `05cdc84ca6c13ddbb8e4c2847c41e50e126ea3eb`) and of the list in
 `docs/plans/2026-11-11-bound-once-evidence/step1-state.md` (answers wrong before
 and after step 1).
 
