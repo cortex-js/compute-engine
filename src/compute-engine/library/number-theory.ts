@@ -27,6 +27,7 @@ import {
   modularInverse,
 } from '../numerics/numeric-bigint.js';
 import { bigPrimeFactors, isPrimeBigint, modPow } from '../numerics/primes.js';
+import { jacobiSymbol } from '../numerics/factoring-arithmetic.js';
 import {
   generalizedMultiplicativeOrder,
   leastPowerModRoot,
@@ -3500,23 +3501,6 @@ function carmichaelLambda(
     result = lcm(result, lambda);
   }
   return result;
-}
-
-/** The Jacobi symbol (a/n) for odd `n > 0`; returns -1, 0, or 1. */
-function jacobiSymbol(a: bigint, n: bigint): number {
-  a = ((a % n) + n) % n;
-  let result = 1;
-  while (a !== 0n) {
-    while (a % 2n === 0n) {
-      a /= 2n;
-      const r = n % 8n;
-      if (r === 3n || r === 5n) result = -result;
-    }
-    [a, n] = [n, a];
-    if (a % 4n === 3n && n % 4n === 3n) result = -result;
-    a %= n;
-  }
-  return n === 1n ? result : 0;
 }
 
 /**

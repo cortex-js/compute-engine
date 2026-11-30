@@ -45,6 +45,14 @@
 
 ### Resolved Issues
 
+- **`IsPrime` no longer reports the strong pseudoprimes to the first 12 primes
+  as prime** (CE-2028). `IsPrime(318665857834031151167461)` was `True`, and
+  `PrimeFactors` of that number gave the number itself: it is
+  399165290221 × 798330580441, a composite that passes the Miller–Rabin test
+  for each of the first 12 primes. Above that number, the primality test is now
+  the Baillie–PSW test (a strong test to base 2, then a strong Lucas test),
+  which no known composite passes. Below it, the test stays exact.
+
 - **The derivative of a function applied to each element of a list is the
   list of the derivatives at each element** (CE-2005). With `f` declared
   `(broadcastable<number>) -> number`, `D(f([x^2, (x-1)^2]), x)` gave

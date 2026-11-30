@@ -1,11 +1,11 @@
-import { bigint, bigintMaximalPerfectPower } from './bigint.js';
+import { bigint, bigintMaximalPerfectPower, bigintNthRoot } from './bigint.js';
 import {
   CancellationError,
   checkDeadline,
   type DeadlineFrame,
 } from '../../common/interruptible.js';
 import { ecmStage1 } from './ecm.js';
-import { gcd, modPow } from './factoring-arithmetic.js';
+import { gcd, jacobiSymbol, modPow } from './factoring-arithmetic.js';
 import { SIQS_MAX_DIGITS, siqs } from './siqs.js';
 
 export { modPow };
@@ -238,8 +238,8 @@ export function isPrime(n: number): boolean {
 const MILLER_RABIN_THRESHOLD = 1n << 32n;
 
 // The first 12 primes are a deterministic Miller–Rabin witness set for every
-// n < 3.3·10²⁴, so `isPrimeBigint` is exact across that range (and an
-// extremely reliable probable-prime test beyond it).
+// n < `MILLER_RABIN_EXACT_BOUND`. Above it, `isPrimeBigint` uses the
+// Baillie–PSW test instead (`bailliePSW`).
 const MILLER_RABIN_BASES = [
   2n,
   3n,
@@ -255,6 +255,16 @@ const MILLER_RABIN_BASES = [
   37n,
 ];
 
+// ψ₁₂, the smallest composite that is a strong probable prime to each of
+// `MILLER_RABIN_BASES` (Sorenson and Webster, 2015):
+// 399165290221 × 798330580441, about 3.19·10²³.
+const MILLER_RABIN_EXACT_BOUND = 318665857834031151167461n;
+
+/**
+ * Whether the integer `n` is prime. Exact below `MILLER_RABIN_EXACT_BOUND`;
+ * above it, the Baillie–PSW test, for which no composite that passes is
+ * known.
+ */
 export function isPrimeBigint(n: bigint): boolean {
   if (n < 2n) return false;
   if (n <= LARGEST_SMALL_PRIME) return SMALL_PRIMES.has(Number(n));
@@ -265,25 +275,23 @@ export function isPrimeBigint(n: bigint): boolean {
       if (n % i === 0n || n % (i + 2n) === 0n) return false;
     return true;
   }
-  return millerRabin(n);
+  for (const p of MILLER_RABIN_BASES) if (n % p === 0n) return false;
+  if (n < MILLER_RABIN_EXACT_BOUND) return millerRabin(n, MILLER_RABIN_BASES);
+  return bailliePSW(n);
 }
 
 /**
- * Deterministic Miller–Rabin primality test (exact for n < 3.3·10²⁴; see
- * `MILLER_RABIN_BASES`). This is the single Miller–Rabin implementation used
- * across the engine — `isPrime`/`isPrimeBigint` reach it above the trial-
- * division threshold, and the number-theory library shares it via
- * `isPrimeBigint`.
+ * Strong probable-prime (Miller–Rabin) test of the odd `n > 3` to each of
+ * `bases`: false when one base proves `n` composite.
  */
-function millerRabin(n: bigint): boolean {
-  for (const p of MILLER_RABIN_BASES) if (n % p === 0n) return n === p;
+function millerRabin(n: bigint, bases: readonly bigint[]): boolean {
   let d = n - 1n;
   let s = 0n;
   while (d % 2n === 0n) {
     d /= 2n;
     s += 1n;
   }
-  WitnessLoop: for (const a of MILLER_RABIN_BASES) {
+  WitnessLoop: for (const a of bases) {
     let x = modPow(a, d, n);
     if (x === 1n || x === n - 1n) continue;
     for (let r = 1n; r < s; r++) {
@@ -293,6 +301,78 @@ function millerRabin(n: bigint): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Baillie–PSW test of an odd `n` with no prime factor below 38: a strong
+ * probable-prime test to base 2, then a strong Lucas probable-prime test.
+ * No composite that passes both is known.
+ */
+function bailliePSW(n: bigint): boolean {
+  return millerRabin(n, [2n]) && strongLucas(n);
+}
+
+/**
+ * Strong Lucas probable-prime test of an odd `n > 3` with the parameters
+ * of Selfridge's method A: D is the first of 5, −7, 9, −11, … with the
+ * Jacobi symbol (D/n) = −1, P = 1 and Q = (1 − D)/4. False when `n` is
+ * proven composite. Exported for its tests.
+ */
+export function strongLucas(n: bigint): boolean {
+  // A perfect square has no D with (D/n) = −1: the search would not end.
+  if (bigintNthRoot(n, 2) !== null) return false;
+  let D = 5n;
+  for (;;) {
+    const j = jacobiSymbol(D, n);
+    if (j === -1) break;
+    // (D/n) = 0: gcd(|D|, n) > 1, a proper factor unless |D| = n.
+    if (j === 0 && (D < 0n ? -D : D) !== n) return false;
+    D = D > 0n ? -D - 2n : -D + 2n;
+  }
+  const Q = (1n - D) / 4n;
+
+  // n + 1 = d · 2^s with d odd.
+  let d = n + 1n;
+  let s = 0;
+  while ((d & 1n) === 0n) {
+    d >>= 1n;
+    s += 1;
+  }
+
+  const mod = (x: bigint) => {
+    const r = x % n;
+    return r < 0n ? r + n : r;
+  };
+  // x / 2 mod n, for x in [0, n).
+  const half = (x: bigint) => ((x & 1n) === 0n ? x : x + n) >> 1n;
+
+  // U_k, V_k and Q^k for k = the leading bits of d, from k = 1 (P = 1).
+  const Dm = mod(D);
+  const Qm = mod(Q);
+  let U = 1n;
+  let V = 1n;
+  let Qk = Qm;
+  for (let i = d.toString(2).length - 2; i >= 0; i--) {
+    // k → 2k
+    U = (U * V) % n;
+    V = mod(V * V - 2n * Qk);
+    Qk = (Qk * Qk) % n;
+    if ((d >> BigInt(i)) & 1n) {
+      // k → k + 1
+      const U1 = half(mod(U + V));
+      V = half(mod(Dm * U + V));
+      U = U1;
+      Qk = (Qk * Qm) % n;
+    }
+  }
+
+  if (U === 0n || V === 0n) return true;
+  for (let r = 1; r < s; r++) {
+    V = mod(V * V - 2n * Qk);
+    if (V === 0n) return true;
+    Qk = (Qk * Qk) % n;
+  }
+  return false;
 }
 
 /**
