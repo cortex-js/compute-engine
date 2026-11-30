@@ -2,6 +2,23 @@
 
 ### Improvements
 
+- **A pixel function that reads a list of points compiles once.** An animation
+  such as
+  `t => do { let sites = [(128 + 80 * cos(t / 500), 128), …]; picture.fill((x, y) => … sites[1][1] …) }`
+  compiled its pixel loop again at each tick, about ten times slower than the
+  same animation with the points as separate numbers: the code held the value
+  of the list. With `compile(…, { references: true })` on the target
+  `javascript`, a list of real numbers, or of tuples of real numbers, is now a
+  reference: `readReferences()` gives it as an array of numbers or of arrays of
+  numbers, and the code reads it, and its length, at each run. This applies to
+  a local of the function value (`kind: 'local'`) and to a variable of the
+  engine (`kind: 'variable'`). Compiled code also gives the host a function
+  literal that reads such a list local. Before, the literal declined ("the
+  record of compiled code holds only a real, an integer, a boolean or a colour
+  of one space") and the callback ran in the interpreter. A list of lists, an
+  empty list and a list of other values keep the rule of before; on `glsl` a
+  list local declines, and a list variable stays in the code.
+
 - **Compiled JavaScript gives the host a function that calls a protocol
   method.** A timer callback such as
   `t => do { dst.fill((x, y) => src.get(x, y)); draw(image(dst)) }`, whose

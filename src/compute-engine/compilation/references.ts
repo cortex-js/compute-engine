@@ -31,6 +31,7 @@ import { isLibraryLowering } from '../library-shadowing.js';
 import { isSubtype, asNumericRange } from '../../common/type/subtype.js';
 import { typeToString } from '../../common/type/serialize.js';
 import { resolveTypeAlias } from '../../common/type/utils.js';
+import { parseType } from '../../common/type/parse.js';
 
 /**
  * Thrown by `run()` of a result with references, before it runs any code,
@@ -87,10 +88,14 @@ export type LocalReference = {
   readonly type: Type;
 };
 
-export type ReferenceLane = 'real' | 'integer' | 'boolean' | 'color';
+/** `list`: a list of real numbers or of tuples of real numbers of one
+ *  length (`listReference()`), which the code reads as an array of numbers
+ *  or an array of arrays of numbers. */
+export type ReferenceLane = 'real' | 'integer' | 'boolean' | 'color' | 'list';
 
 /** The lane that the code reads a value of the type `t` as, when it is a
- *  reference lane. */
+ *  scalar reference lane. A list is a reference only with its value
+ *  (`listReference()`). */
 export function referenceLane(t: Type): ReferenceLane | undefined {
   if (t === 'never' || t === 'nothing') return undefined;
   if (isSubtype(t, 'boolean')) return 'boolean';
@@ -98,6 +103,88 @@ export function referenceLane(t: Type): ReferenceLane | undefined {
   if (isSubtype(t, 'real')) return 'real';
   if (isSubtype(t, 'color')) return 'color';
   return undefined;
+}
+
+/** The type of the list of the elements `element`, or of tuples of `arity`
+ *  such elements when `arity` is not 0. */
+function listType(element: 'integer' | 'real', arity: number): Type {
+  return parseType(
+    arity === 0
+      ? `list<${element}>`
+      : `list<tuple<${Array(arity).fill(element).join(', ')}>>`
+  );
+}
+
+/**
+ * The type of a `list` reference (CE-2100) for a local or a variable of the
+ * type `declared` whose value is `value`, or `undefined`: `value` is a
+ * `List` of one or more real numbers, or of tuples of one length of real
+ * numbers, and `declared` is a list type. The type is
+ * `list<integer>` (or of tuples of integers) when `declared` holds only
+ * integers, otherwise `list<real>` (or of tuples of reals); it has no
+ * length, so a later value of another length is read too. A list of
+ * another shape (a list of lists, an empty list, a list of strings) is not
+ * a reference.
+ */
+export function listReference(
+  declared: Type,
+  value: Expression | undefined
+): Type | undefined {
+  if (!isFunction(value, 'List') || value.nops === 0) return undefined;
+  if (!isSubtype(declared, 'list')) return undefined;
+  const real = (x: Expression) =>
+    isSubtype(x.type.type, 'real') && isConstantValue(x);
+  let arity: number;
+  if (value.ops.every(real)) arity = 0;
+  else {
+    const first = value.ops[0];
+    arity = isFunction(first, 'Tuple') ? first.nops : 0;
+    if (
+      arity === 0 ||
+      !value.ops.every(
+        (x) => isFunction(x, 'Tuple') && x.nops === arity && x.ops.every(real)
+      )
+    )
+      return undefined;
+  }
+  // The value has the structure above, so every value of `declared` that
+  // the interpreter can hold later is a list of reals or a value that the
+  // check of `readReferences()` refuses; a coordinate declared `integer`
+  // beside one declared `number` (`list<tuple<number, integer>>`) is read
+  // as a real, which holds the same numbers.
+  const integers = listType('integer', arity);
+  return isSubtype(declared, integers) ? integers : listType('real', arity);
+}
+
+/** Whether the engine's value `v` has the structure of the `list`
+ *  reference of the type `t`: a `List` of `Tuple`s of its tuple length, or
+ *  a `List` of no `Tuple` and no `List` for a list of numbers. An empty
+ *  `List` has every structure. The read of the value as arrays
+ *  (`readAssigned()`) gives the same arrays for a tuple and for a list, so
+ *  this test comes first. */
+export function listValueMatches(t: Type, v: Expression | undefined): boolean {
+  if (!isFunction(v, 'List')) return false;
+  const { arity } = listReferenceShape(t);
+  return v.ops.every((x) =>
+    arity === 0
+      ? !isFunction(x, 'Tuple') && !isFunction(x, 'List')
+      : isFunction(x, 'Tuple') && x.nops === arity
+  );
+}
+
+/** The element lane and the tuple length (0 for a list of numbers) of the
+ *  type of a `list` reference (`listReference()`). */
+export function listReferenceShape(t: Type): {
+  element: 'integer' | 'real';
+  arity: number;
+} {
+  const elements = typeof t === 'object' && t.kind === 'list' ? t.elements : t;
+  if (typeof elements === 'object' && elements.kind === 'tuple')
+    return {
+      element: elements.elements[0]?.type === 'integer' ? 'integer' : 'real',
+      arity: elements.elements.length,
+    };
+  return { element: elements === 'integer' ? 'integer' : 'real', arity: 0 };
 }
 
 // The operators that write the variable of their first operand.
@@ -356,9 +443,12 @@ export function localReferences(
       isSubtype(value.type.type, 'real')
     )
       [lane, type] = ['real', 'real'];
+    // A list of real numbers or of tuples of real numbers (CE-2100).
+    const list = lane === undefined ? listReference(type, value) : undefined;
+    if (list !== undefined) [lane, type] = ['list', list];
     if (lane === undefined)
       return {
-        decline: `the function reads the local ${symbol} of type ${typeToString(def.type.type)}, which is not of the type real, integer, boolean or color of a reference`,
+        decline: `the function reads the local ${symbol} of type ${typeToString(def.type.type)}, which is not of the type real, integer, boolean or color of a reference, nor a list of real numbers or of tuples of real numbers`,
       };
     found.set(def, { name: symbol, definition: def, record, lane, type });
   }
@@ -436,6 +526,13 @@ export function variableReferences(
         [lane, type] = ['real', 'real'];
       if (def.inferredType && (lane === 'integer' || lane === 'real'))
         [lane, type] = ['real', 'real'];
+      // A list of real numbers or of tuples of real numbers (CE-2100); of
+      // an inferred type, of reals, as for a number.
+      const list =
+        lane === undefined
+          ? listReference(def.inferredType ? 'list' : type, v)
+          : undefined;
+      if (list !== undefined) [lane, type] = ['list', list];
       if (lane !== undefined)
         result.push({ name, definition: def, scope: s, lane, type });
       break;
@@ -455,11 +552,33 @@ export function variableReferences(
 export function isLiteralReferenceValue(v: Expression): boolean {
   if (isNumber(v)) return true;
   if (isSymbol(v)) return v.symbol === 'True' || v.symbol === 'False';
+  // A list of exact values or of tuples of them (CE-2100).
+  if (isFunction(v, 'List'))
+    return v.ops.every(
+      (x) =>
+        isConstantValue(x) ||
+        (isFunction(x, 'Tuple') && x.ops.every(isConstantValue))
+    );
   return (
     isFunction(v) &&
     Object.hasOwn(INTERPRETED_COLOR_SPACES, v.operator) &&
     isLibraryLowering(v) &&
     v.ops.every((x) => isNumber(x))
+  );
+}
+
+/** Whether `x` depends on no name and has the same value wherever it is
+ *  read: a number, or a pure operator of the library applied to such values
+ *  (`32 + 20cos(4/125)`, the exact value that the interpreter keeps for an
+ *  element of a list). A symbol (a constant that holds a formula) and an
+ *  impure operator (`Random()`) are not. */
+function isConstantValue(x: Expression): boolean {
+  if (isNumber(x)) return true;
+  return (
+    isFunction(x) &&
+    x.isPure &&
+    isLibraryLowering(x) &&
+    x.ops.every(isConstantValue)
   );
 }
 
@@ -508,6 +627,22 @@ export function checkedReferenceValue(
 ): boolean {
   if (ref.lane === 'boolean') return typeof v === 'boolean';
   if (ref.lane === 'color') return typeof v === 'object' && v !== null;
+  if (ref.lane === 'list') {
+    // An array of numbers, or of arrays of `arity` numbers (CE-2100).
+    const { element, arity } = listReferenceShape(ref.typeOf);
+    const number = (y: unknown) =>
+      typeof y === 'number' &&
+      Number.isFinite(y) &&
+      (element === 'real' || Number.isInteger(y));
+    return (
+      Array.isArray(v) &&
+      v.every((y) =>
+        arity === 0
+          ? number(y)
+          : Array.isArray(y) && y.length === arity && y.every(number)
+      )
+    );
+  }
   if (typeof v !== 'number' || !Number.isFinite(v)) return false;
   if (ref.lane === 'integer' && !Number.isInteger(v)) return false;
   // A type alias (`type UnitInterval = real<0..1>`) is unfolded first.

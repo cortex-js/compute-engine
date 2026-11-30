@@ -917,6 +917,10 @@ type UserFunction = {
   mapsAt: (i: number, points: boolean) => boolean;
   ir: IRFunction;
   inputs: Type[];
+  /** The index in the parameters of `ir` of each of `inputs`: an input of
+   *  a run-time length has the parameter of its length before it
+   *  (`capture()`). */
+  inputAt: number[];
   /** The binding that the body reads for each of `inputs`: the
    *  definition of the occurrence, or none for a `vars` name. */
   defs: (BoxedValueDefinition | undefined)[];
@@ -1649,6 +1653,7 @@ export function functionLowering(
       mapsAt: sig.mapsAt,
       ir,
       inputs: [],
+      inputAt: [],
       defs: [],
       hidden: new Map(),
       called: false,
@@ -2666,19 +2671,29 @@ export function functionLowering(
       fn.called = true;
     }
     // The inputs that the body reads, read here (`free()`).
-    const inputs = (self ? [] : fn.inputs).map((t, j) => {
-      const k = fn.own + j;
+    const inputs = (self ? [] : fn.inputs).flatMap((t, j) => {
+      const k = fn.inputAt[j];
       const p = type(fn.ir.body.params[k]);
       const v = cx.widen(
         cx.free(e, fn.ir.paramNames[k], t, fn.defs[j]),
         p.lane
       );
-      if (!isSubType(type(v), p))
+      // An input of a run-time length (`capture()`): its length, then the
+      // list, of the same rank and tuple mark.
+      const sized = k > 0 && fn.ir.lengthOf[k - 1];
+      const n = type(v).shape[0];
+      const expected =
+        sized && n !== undefined ? withShape(p, [n, ...p.shape.slice(1)]) : p;
+      if (
+        !isSubType(type(v), expected) ||
+        (sized && cx.tuples.get(v) !== cx.tuples.get(fn.ir.body.params[k]))
+      )
         decline(
           e,
           `the input ${fn.ir.paramNames[k]} that ${e.operator} reads is not ${typeToString(p, -1)} here`
         );
-      return v;
+      if (!sized) return [v];
+      return [typeof n === 'number' ? b.constant(n, 'integer') : n!.v, v];
     });
     // A list result of a run-time length: its length is a result of the
     // call before it, the length of the returned list.
@@ -2848,18 +2863,43 @@ export function functionLowering(
           !cx.interval && !cx.bigint && read === 'color'
           ? COLOR_INPUT
           : tupleOrInputType(isUntyped(read) ? 'unknown' : read, cx.wide));
+    // A list of numbers, or of points of a stated length, of a run-time
+    // length, on a target that has run-time lengths (a `local` reference of
+    // the option `references`, CE-2100): a parameter of its length, then
+    // the list, as a list parameter of a run-time length takes it.
+    const points = tupleAxis(read) === 1;
+    const runtime =
+      ir !== undefined &&
+      ir.lane !== 'rows' &&
+      cx.runtimeLengths &&
+      !cx.interval &&
+      !cx.bigint &&
+      ir.shape[0] === 'run-time' &&
+      (ir.lane === 'real' || ir.lane === 'integer') &&
+      (ir.shape.length === 1 ||
+        (points && ir.shape.length === 2 && typeof ir.shape[1] === 'number'));
     if (
       ir === undefined ||
-      ir.shape.length > 1 ||
-      (ir.shape.length === 1 &&
-        (ir.shape[0] === 'run-time' || ir.lane === 'boolean'))
+      (!runtime &&
+        (ir.shape.length > 1 ||
+          (ir.shape.length === 1 &&
+            (ir.shape[0] === 'run-time' || ir.lane === 'boolean'))))
     )
       decline(
         e,
         `the function ${fn.ir.source} reads the input ${name} of type ${engineTypeToString(t)}, which is not a scalar or a list of numbers of a stated length`,
         hasUnsettledShape(t) ? UNSETTLED_SHAPE : undefined
       );
-    const v = param(fn.ir, name, ir as IRType);
+    const v = runtime
+      ? param(fn.ir, name, {
+          lane: ir.lane,
+          shape: [
+            { v: param(fn.ir, name, { lane: 'integer', shape: [] }, true) },
+            ...(ir.shape.slice(1) as number[]),
+          ],
+        })
+      : param(fn.ir, name, ir as IRType);
+    if (runtime && points) cx.tuples.set(v, 1);
     if (ir.lane === 'rows') {
       cx.rowsParams.add(v);
       cx.rowsElements.set(v, cx.rowsElementLane(read)!);
@@ -2874,6 +2914,7 @@ export function functionLowering(
     }
     if (tupleAxis(t) === 0 && ir.lane !== 'record') cx.tuples.set(v, 0);
     fn.inputs.push(t);
+    fn.inputAt.push(fn.ir.body.params.length - 1);
     fn.defs.push(def);
     if (hidden) fn.hidden.set(name, v);
     else cx.frames[0].names.set(name, { v, role: 'input' });

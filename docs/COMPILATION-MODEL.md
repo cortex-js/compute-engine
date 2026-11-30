@@ -1201,7 +1201,22 @@ of that type (`_.turn`), bound by its definition, not by its name
 (`compileWithReferences()`, `compilation/compile-expression.ts`;
 `localReferences()`, `compilation/references.ts`; `referenceTypeOf()` in
 `nameValue()` and `free()` of `compilation/ir/lower.ts`). A local of a wider numeric type that holds a
-real number (`let turn = t / 10` is a `number`) is a `real` reference. The
+real number (`let turn = t / 10` is a `number`) is a `real` reference. On
+`javascript`, a local whose value is a non-empty list of real numbers, or
+of tuples of one length of real numbers, is a `list` reference
+(`listReference()`, CE-2100): `let sites = [(1 + cos(t), 2), (3, sin(t))]`
+is of the type `list<tuple<real, real>>` (`list<integer>` and tuples of
+integers when the declared type holds only integers), with no stated
+length, `lowered` `array`. The code reads it as an array of numbers, or of
+arrays of numbers, and reads its length at each run; a function that the
+code calls and that reads it takes its length and the list as two
+parameters (`capture()` of `compilation/ir/lower-functions.ts`). A later
+value of another tuple length, a list of lists in place of a list of
+tuples, and a value that is not a list of real numbers fail the check of
+`readReferences()` (`listValueMatches()`, `checkedReferenceValue()`); a
+later empty list passes. A list of lists, an empty list and a list
+of other values are not references. On `glsl` a `list` reference declines:
+a shader has no uniform of a length known at run time. The
 result lists the references in `references`; a reference is not in
 `freeSymbols` nor in `symbolDeps`. `readReferences(functionValue)` reads
 each one from the record of the function value that the host received at
@@ -1245,7 +1260,8 @@ compilation reaches other than through the text of the primary (the value
 of another name, `G` holding the function value of an earlier run; the
 body of a named function; through the graph that `inputs` follows) reads
 a local of a record; when the primary reads a local of another type (a
-list, a string, a tuple, a `number` whose value is not real) or calls a
+list that is not a `list` reference, a string, a tuple, a `number` whose
+value is not real) or calls a
 function value held by a local (`let wave = (z) => z * t` in the callback,
 or a `function` declared in its block: the local can hold another function
 at the next run); when the name of a reference is also read as another
@@ -1272,7 +1288,12 @@ code (a name of its `symbolDeps`) is a reference when it is not a constant,
 no record holds its value, its scope is on the chain of the scope that
 `compile()` is called from, and its value is a real number, an integer, a
 boolean or a colour that depends on no other name: a number, `True` or
-`False`, a colour constructor of numbers. A variable that holds a formula
+`False`, a colour constructor of numbers; or, on `javascript`, a list of
+real numbers or of tuples of real numbers (a `list` reference, as a local
+above), whose elements are numbers and pure operators of the library
+applied to them (`[(0, 0), (1 + cos(2), 1)]`; not a symbol, not
+`Random()`; CE-2100); on
+`glsl` such a list stays in the code. A variable that holds a formula
 (`gain = 2 * x`) is not a reference: the interpreter evaluates the formula
 where the code reads the variable, with the inputs of the run, so the
 formula stays in the code, and `x` can be the reference. A reference that
@@ -1292,8 +1313,11 @@ as a machine number, where a compilation without the option folds an exact
 value (`sqrt(2)`, an integer beyond 2^53) exactly; and it is read once
 before the code runs. A name of `inputs`, `symbolic` or `vars`, a
 variable that the code assigns (`assigns`) and a variable of another type
-(a list, a string, a function) are not references: they keep the rule of a
-compilation without the option.
+(another list, a string, a function) are not references: they keep the
+rule of a compilation without the option. A list variable of a declared
+type that does not state its elements (`let sites: list = …`) read by a
+function that the code calls stays in the code: the body reads the
+declared type.
 
 A result with references has `run` and `readReferences` only: no
 `broadcast`, `broadcastAsync`, `runAsync`, `batch`, `willUsePool` or
@@ -3267,12 +3291,13 @@ its own. Each of these declines, with a reason that names it:
 - a literal in a user function that is on a cycle of calls: the function
   can be entered again between the store and the application by the host;
 - a name that the literal reads whose type is not of a reference lane: a
-  string, a list, a tuple (`let p = (cos(t), sin(t))`), a record or a
-  mutable array. Only a `real`, an `integer`, a `boolean` or a colour of one
-  space is captured (a local of an inferred type `number` that the code
-  holds as a real counts as `real`): the host that compiles the function
-  value can read only those from the record. A tuple of numbers (a point)
-  is CE-2066; a string and a list are crafted;
+  string, a list of lists, a tuple (`let p = (cos(t), sin(t))`), a record
+  or a mutable array. Only a `real`, an `integer`, a `boolean`, a colour of
+  one space, and a list of reals or integers or of points of them
+  (CE-2100) is captured (a local of an inferred type `number` that the
+  code holds as a real counts as `real`): the host that compiles the
+  function value can read only those from the record. A tuple of numbers
+  (a point) is CE-2066; a string is crafted;
 - a program with a `parallel for`; the targets `glsl` and `interval-js`
   and the `bigint` mode, which do not call the host;
 - a function literal inside a list given to the host, as before
@@ -3284,7 +3309,8 @@ A compilation by the host of a function value that compiled code gave it
 local of a record of compiled code: no scope of the engine holds the local
 during the call, so a value put in the code could not be seen to change. The
 reason names the option `references` for a local of the lane `real`,
-`integer`, `boolean` or `color`, and the type otherwise.
+`integer`, `boolean` or `color` or a list of numbers or of points, and the
+type otherwise.
 
 Every other function value declines, with a reason that names the form:
 

@@ -52,16 +52,22 @@ describe('CE-1988: VARIABLE REFERENCES', () => {
       n: ['variable', 'real', 'number'],
       flag: ['variable', 'boolean', 'boolean'],
       tint: ['variable', 'color', 'color'],
+      // A list of numbers (CE-2100).
+      table: ['variable', 'list<real>', 'array'],
     });
-    // A list and a function keep the rule of before: the value is in the
-    // code, and the name tells the host to compile again.
-    expect([...deps].sort()).toEqual(['half', 'kernel', 'table']);
+    // A function keeps the rule of before: the value is in the code, and
+    // the name tells the host to compile again.
+    expect([...deps].sort()).toEqual(['half', 'kernel']);
     expect(r.freeSymbols).toEqual([]);
     expect(r.run(2)).toBe(34);
     expect(r.run(2)).toBe(interpreted());
     // New values, with no new compilation.
     executeEpsil(ce, 'speed = 4\nn = 3.5\ntint = hsv(0, 1, 0.5)');
     expect(r.run(2)).toBe(40);
+    expect(r.run(2)).toBe(interpreted());
+    // A list of another length (CE-2100).
+    executeEpsil(ce, 'table = [11, 2, 3, 4]');
+    expect(r.run(2)).toBe(80);
     expect(r.run(2)).toBe(interpreted());
     executeEpsil(ce, 'flag = false');
     expect(r.run(2)).toBe(0);
@@ -76,6 +82,7 @@ describe('CE-1988: VARIABLE REFERENCES', () => {
       n: 3,
       flag: true,
       tint: { space: 'rgb', c0: 1, c1: 0, c2: 0, alpha: undefined },
+      table: [1, 2, 3],
     });
     // With `speed = 0`: half(x) is 0.
     expect(r.run(2, { speed: 0 })).toBe(28);

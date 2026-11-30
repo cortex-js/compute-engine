@@ -48,6 +48,8 @@ import {
   localReferences,
   chainKeyOf,
   isLiteralReferenceValue,
+  listReferenceShape,
+  listValueMatches,
   recordOfFunctionValue,
   stillBound,
   variableReferences,
@@ -145,15 +147,24 @@ export type CompileExpressionOptions<T extends string = string> = {
    * input of the shader, which the host declares as a uniform of the type
    * `lowered` and sets from `readReferences(functionValue)` before a draw.
    *
+   * On `javascript`, a local whose value is a non-empty list of real
+   * numbers, or of tuples of one length of real numbers (a list of
+   * points), is a reference too, of the type `list<real>` or
+   * `list<tuple<real, real>>` (of integers when the declared type holds
+   * only integers) and of no stated length: `readReferences()` gives an
+   * array of numbers or of arrays of numbers, and a new value of another
+   * length needs no new compilation. On `glsl` such a local declines.
+   *
    * A variable of the engine is a reference too (`kind: 'variable'`) when a
    * compilation without the option would put its value in the code and
    * list its name in `symbolDeps`, and its value is a real number, an
    * integer, a boolean or a colour that depends on no other name (not a
-   * formula such as `2 * x`): `run()` reads its current value from its
-   * definition at each call. A constant, a name of the options
-   * `inputs`, `symbolic` or `vars`, a variable that the code assigns and a
-   * variable of another type (a list, a string, a function) are not
-   * references and keep the rule of before.
+   * formula such as `2 * x`), or, on `javascript`, such a list of numbers
+   * or of points: `run()` reads its current value from its definition at
+   * each call. A constant, a name of the options `inputs`, `symbolic` or
+   * `vars`, a variable that the code assigns and a variable of another type
+   * (another list, a string, a function) are not references and keep the
+   * rule of before.
    *
    * A result with a reference of either kind has `run` and
    * `readReferences` only (no `broadcast`, `runAsync` or batch form, not
@@ -163,7 +174,8 @@ export type CompileExpressionOptions<T extends string = string> = {
    * in the inputs object.
    *
    * With the option, a local of a record is a reference or the compilation
-   * declines: a local of another type (a list, a string, a function value),
+   * declines: a local of another type (another list, a string, a function
+   * value),
    * a local read by another function than the one function value whose
    * text reads the references (the value of another name, the body of a
    * named function), and the cases of `docs/COMPILATION-MODEL.md`, "The
@@ -302,6 +314,12 @@ function compileWithReferences<T extends string, R>(
     return declined(
       `the option \`references\` on the target ${target}${options.mode === 'bigint' ? " in the mode 'bigint'" : ''} (the locals ${names})`
     );
+  // A shader has no uniform of a length known only at run time (CE-2100).
+  const list = found.find((r) => r.lane === 'list');
+  if (list !== undefined && target === 'glsl')
+    return declined(
+      `the local ${list.name}, a list, as a reference on the target glsl (a shader reads no list of a length known at run time)`
+    );
   // A local with the name of an input of the options: the code reads both
   // by that name.
   const given = new Set([
@@ -393,8 +411,14 @@ function compileWithReferences<T extends string, R>(
   ) {
     const excluded = new Set([...given, ...own, ...(result.assigns ?? [])]);
     const candidates = inCallerScope(expr, () => {
+      // A list stays in the code of a shader (CE-2100).
       const find = () =>
-        variableReferences(ce.context.lexicalScope, deps, excluded, caller);
+        variableReferences(
+          ce.context.lexicalScope,
+          deps,
+          excluded,
+          caller
+        ).filter((v) => target !== 'glsl' || v.lane !== 'list');
       return scope === undefined ? find() : ce._inScope(scope, find);
     });
     if (candidates.length > 0) {
@@ -485,13 +509,26 @@ function withReferences<T extends string, R>(
     v: Expression | undefined
   ): unknown => {
     let x: unknown;
+    // A list (CE-2100): an array of the numbers of its elements, or of
+    // arrays of the numbers of its tuples, read as the list or the rows of
+    // an assigned variable.
+    const shape = r.lane === 'list' ? listReferenceShape(r.typeOf) : undefined;
     try {
       x =
-        v === undefined
+        v === undefined ||
+        (shape !== undefined && !listValueMatches(r.typeOf, v))
           ? undefined
           : readAssigned(
               ce,
-              { name: r.name, definition: { value: v } as never, lane: r.lane },
+              {
+                name: r.name,
+                definition: { value: v } as never,
+                ...(shape === undefined
+                  ? { lane: r.lane as Exclude<typeof r.lane, 'list'> }
+                  : shape.arity === 0
+                    ? { lane: shape.element, list: true }
+                    : { lane: shape.element, rows: true }),
+              },
               false
             );
     } catch (e) {
