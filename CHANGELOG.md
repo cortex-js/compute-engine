@@ -23,6 +23,17 @@
   (`x^3 - 3x + 1 = 0, y = x, z = x`), or when the computation exceeds its work
   limit.
 
+### Improvements
+
+- **A test of the type of a tuple of points on a parameter of type `any`
+  compiles to JavaScript when the argument proves it.** With
+  `function rect(b: any) -> real { if b is tuple<tuple<real, real>, tuple<real, real>> { b[2][1] } else { 0 } }`,
+  `(t: real) => rect(((0, 0), (t, 1)))` declined ("neither proves nor excludes
+  tuple<tuple<real, real>, tuple<real, real>>"); it now compiles and gives `2`
+  at `t = 2`, as the interpreter does. `x is list` and `x is tuple` of such an
+  argument compile too. An argument whose type does not prove the test, such
+  as `((0, 0), (sqrt(t - 5), 1))`, still declines.
+
 ## 0.206.0 _2026-11-29_
 
 ### New Features

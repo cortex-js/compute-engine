@@ -4261,7 +4261,10 @@ tuple, the discharges of `absent()`.
   static type proves a tuple of numbers of its length (`(t, 1)`,
   `tuple<real, integer>`): `b is tuple<real, real>` reads it (CE-1968), and a
   point whose static type does not prove it (`(t, sqrt(t - 5))`) keeps the point
-  parameter of `define()`, where the test declines. Such a parameter's arguments
+  parameter of `define()`, where the test declines. So is a record of no names
+  made of numbers and points (the box `((0, 0), (t, 1))`) whose static type
+  proves a tuple of that structure: `b is tuple<tuple<real, real>, tuple<real,
+  real>>` and `b is list` read it (`pointsOf()`; CE-2044). Such a parameter's arguments
   are lowered before the function is chosen at each call. A parameter of a
   nominal tuple type or of a declared record type (`isDeclaredRecordType()`,
   `f: Fig`) takes a record of that nominal type only, or of a nominal type that
