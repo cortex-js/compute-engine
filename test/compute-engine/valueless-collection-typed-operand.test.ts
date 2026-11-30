@@ -866,12 +866,13 @@ describe('a collection-TYPED but valueless operand', () => {
           '(broadcastable<number>, broadcastable<number>, broadcastable<number>) -> tuple<number, number, number>'
         );
         ce.assign('h', ce.parse('(a, b, c) \\mapsto (a, b, c)'));
-        // The untyped parameters of `g` bind each list whole.
+        // The untyped parameters of `g` bind each list whole, and the LaTeX
+        // point of the body is a pairing `PointList`: with the valueless `s`
+        // it stays inert, as `PointList([1, 2], s)` does.
         expect(
-          ce
-            .box(['g', ['List', 1, 2], ['List', 3, 4, 5], 's'])
-            .evaluate().operator
-        ).toBe('Tuple');
+          ce.box(['g', ['List', 1, 2], ['List', 3, 4, 5], 's']).evaluate()
+            .operator
+        ).toBe('PointList');
         const result = ce
           .box(['h', ['List', 1, 2], ['List', 3, 4, 5], 's'])
           .evaluate();
@@ -1208,7 +1209,12 @@ describe('a big op over a body that MIGHT be a collection stays inert', () => {
     const ce = new ComputeEngine();
     expect(ce.box(['Sum', 5]).evaluate().toString()).toBe('5');
     ce.assign('m', 4);
-    expect(ce.box(['Sum', ['Add', 'm', 1]]).evaluate().toString()).toBe('5');
+    expect(
+      ce
+        .box(['Sum', ['Add', 'm', 1]])
+        .evaluate()
+        .toString()
+    ).toBe('5');
     // A no-index `Sum(y)` over a symbol with no type evidence yet infers
     // `y: collection` (use-site evidence, ruled 2026-09-08), so the sum is a
     // valueless collection reduction and stays inert, exactly as the cases

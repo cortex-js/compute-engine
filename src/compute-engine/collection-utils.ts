@@ -6662,8 +6662,17 @@ export function isListCoordinateType(type: Type): boolean {
  * A list with another coordinate, such as a string, a set, a boolean or a
  * matrix (`(A, "hi")`, `(A, {1, 2})`), stays a plain `Tuple`: it has no
  * reading as a list of points.
+ *
+ * `readsListParameter`, when given, tells whether an operand reads a
+ * parameter of the enclosing function that may receive a list (its
+ * declared type is `unknown` or admits a list). Such an operand is a list
+ * coordinate too when its type may be a number or a list of numbers
+ * ({@link mayBePointCoordinateType}): `(t, t^2)` in the body of `t ↦ …`.
  */
-export function isPointListReading(ops: ReadonlyArray<Expression>): boolean {
+export function isPointListReading(
+  ops: ReadonlyArray<Expression>,
+  readsListParameter?: (op: Expression) => boolean
+): boolean {
   let source = false;
   for (const op of ops) {
     if (isPointListCoordinateSource(op)) {
@@ -6671,9 +6680,33 @@ export function isPointListReading(ops: ReadonlyArray<Expression>): boolean {
       continue;
     }
     const t = stripMissingFromType(op.type.type);
+    if (readsListParameter?.(op) === true && mayBePointCoordinateType(t)) {
+      source = true;
+      continue;
+    }
     if (t !== 'unknown' && !isSubtype(t, 'number')) return false;
   }
   return source;
+}
+
+/**
+ * Whether a value of the type `t` may be a coordinate of a list of points:
+ * a number, a list of numbers ({@link isListCoordinateType}), a type that
+ * says nothing (`unknown`, `any`, `expression`, `value`), a
+ * `broadcastable<T>` or a union whose every arm is one of these.
+ */
+function mayBePointCoordinateType(t: Type, depth = 0): boolean {
+  if (depth > 8) return false;
+  const r = resolveTypeAlias(stripMissingFromType(t));
+  if (r === 'unknown' || r === 'any' || r === 'expression' || r === 'value')
+    return true;
+  if (isSubtype(r, 'number') || isListCoordinateType(r)) return true;
+  if (typeof r === 'string') return false;
+  if (r.kind === 'broadcastable')
+    return mayBePointCoordinateType(r.elements, depth + 1);
+  if (r.kind === 'union')
+    return r.types.every((x) => mayBePointCoordinateType(x, depth + 1));
+  return false;
 }
 
 /**

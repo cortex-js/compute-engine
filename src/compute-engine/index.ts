@@ -118,6 +118,7 @@ import {
 import {
   functionLiteralParameterName,
   markFunctionLiteralParameter,
+  markListReceivingParameter,
 } from './boxed-expression/function-literal.js';
 import { debugBindingsDefault } from './boxed-expression/binding-tombstone.js';
 import {
@@ -488,6 +489,27 @@ function collectAppliedNonFunctions(node: unknown, result: Set<string>): void {
 
 /** The type that the parse oracle answers for a macro (`_scopeResolution()`). */
 const MACRO_RESOLUTION_TYPE = new BoxedType('any');
+
+/** Record whether the parameter `name` of the function literal of `frame`,
+ * whose value definition is `def`, may receive a list
+ * (`markListReceivingParameter()`): its declared type is the annotation,
+ * else the type the declared signature of the name the literal is assigned
+ * to gives it. */
+function markFrameListReceiving(
+  frame: {
+    liftedBody: boolean;
+    types?: ReadonlyMap<string, Type>;
+    declaredTypes: ReadonlyMap<string, Type> | undefined;
+  },
+  name: string,
+  def: object
+): void {
+  markListReceivingParameter(
+    def,
+    frame.liftedBody,
+    frame.types?.get(name) ?? frame.declaredTypes?.get(name)
+  );
+}
 
 export class ComputeEngine implements IComputeEngine {
   /** @internal Factory for creating LatexSyntax instances. Registered by the
@@ -3459,6 +3481,10 @@ export class ComputeEngine implements IComputeEngine {
     /** For a function literal: what the uses of its parameters require,
      * recorded while the literal is boxed (`ParameterRecord`). */
     record: ParameterRecord | undefined;
+    /** For a function literal assigned to a name declared with a
+     * signature: the types that signature gives its bare parameters
+     * (`declaredParamTypes` of `canonicalFunctionLiteralArguments()`). */
+    declaredTypes: ReadonlyMap<string, Type> | undefined;
   }[] = [];
 
   /** @internal */
@@ -3468,9 +3494,11 @@ export class ComputeEngine implements IComputeEngine {
     inferredTypes?: ReadonlyMap<string, Type>,
     boundary?: Scope,
     functionLiteral = false,
-    liftedBody = false
+    liftedBody = false,
+    declaredTypes?: ReadonlyMap<string, Type>
   ): void {
     this._shadowedParameterStack.push({
+      declaredTypes,
       names: new Set(names),
       types,
       inferredTypes,
@@ -3576,6 +3604,20 @@ export class ComputeEngine implements IComputeEngine {
     return this._shadowFrame(name)?.types?.get(name);
   }
 
+  /** See `IComputeEngine._isEnclosingParameter`. The binding is found by
+   * identity, so a `Block` frame that repeats the binding of an outer
+   * parameter (`withOuterNames()`, `library/core.ts`) is skipped. */
+  _isEnclosingParameter(def: BoxedValueDefinition): boolean {
+    const stack = this._shadowedParameterStack;
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const frame = stack[i];
+      if (!frame.functionLiteral) continue;
+      for (const d of frame.defs.values())
+        if ('value' in d && d.value === def) return true;
+    }
+    return false;
+  }
+
   /** The scope enclosing the construct that shadows `name` — the scope a
    * function literal whose parameter is `name` is written in, or the scope
    * enclosing a `Block` that declares `name`. A resolution of `name` must stop
@@ -3634,7 +3676,10 @@ export class ComputeEngine implements IComputeEngine {
       frame.defs.set(name, def);
       if (existing === undefined && 'value' in def)
         frame.record?.created.add(def.value);
-      if ('value' in def) markFunctionLiteralParameter(this, def.value);
+      if ('value' in def) {
+        markFunctionLiteralParameter(this, def.value);
+        markFrameListReceiving(frame, name, def.value);
+      }
       return { def, body: bodyScope };
     }
     return undefined;
@@ -3655,8 +3700,10 @@ export class ComputeEngine implements IComputeEngine {
     if (created && 'value' in def) frame.record?.created.add(def.value);
     // Marked now, not only when the literal is complete: a nested literal in
     // the body can compute its type before that, and the type is then cached.
-    if (frame.functionLiteral && 'value' in def)
+    if (frame.functionLiteral && 'value' in def) {
       markFunctionLiteralParameter(this, def.value);
+      markFrameListReceiving(frame, name, def.value);
+    }
   }
 
   /** The bindings cached on the TOP shadowed-parameter frame — read by

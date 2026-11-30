@@ -2661,6 +2661,9 @@ export interface IComputeEngine {
    * Optional `liftedBody` is true when the function literal stands for a body
    * with bound variables (the integrand of `Integrate`, the body of a
    * `Limit`), not for a literal the user wrote (`_isLiftedBodyParameter`).
+   * Optional `declaredTypes` are the types that the declared signature of
+   * the name a literal is assigned to gives its bare parameters
+   * (`_enclosingParameterDeclaration`).
    * @internal */
   _pushShadowedParameters(
     names: ReadonlyArray<string>,
@@ -2668,7 +2671,8 @@ export interface IComputeEngine {
     inferredTypes?: ReadonlyMap<string, Type>,
     boundary?: Scope,
     functionLiteral?: boolean,
-    liftedBody?: boolean
+    liftedBody?: boolean,
+    declaredTypes?: ReadonlyMap<string, Type>
   ): void;
   /** The inferred type a caller supplied for an active bare shadowed
    * parameter, if any. @internal */
@@ -2729,6 +2733,9 @@ export interface IComputeEngine {
     ((symbol: MathJsonSymbol) => SymbolResolution | undefined) | undefined;
   /** The declared type of an active shadowed parameter, if any. @internal */
   _shadowedParameterType(name: string): Type | undefined;
+  /** True when `def` is the binding of a parameter of a function literal
+   * that is being boxed. @internal */
+  _isEnclosingParameter(def: BoxedValueDefinition): boolean;
   /** The scope enclosing the construct that shadows `name` — the scope a
    * function literal whose parameter is `name` is written in, or the scope
    * enclosing a `Block` that declares `name`. A resolution of `name` must stop

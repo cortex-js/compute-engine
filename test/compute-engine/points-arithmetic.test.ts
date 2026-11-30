@@ -1473,13 +1473,22 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
     expect(r.op1.json).toEqual(1);
   });
 
-  test('a non-indexed collection component (Set) is a type error', () => {
+  test('a non-indexed collection component (Set) is a type error beside a list', () => {
     // A coordinate is a number or a list of numbers. A set has no i-th
-    // element to pair with the other components: the boxing refuses it.
+    // element to pair with the other components: beside a list component,
+    // the boxing refuses it.
     const ce = new ComputeEngine();
-    const r = ce.box(['PointList', 1, ['Set', 1, 2]]).evaluate();
+    const r = ce.box(['PointList', ['List', 1, 2], ['Set', 1, 2]]).evaluate();
     expect(r.isValid).toBe(false);
     expect(JSON.stringify(r.json)).toContain("'incompatible-type'");
+  });
+
+  test('with no list component, a set component is held in the tuple', () => {
+    // A `PointList` with no list component is the plain tuple of its
+    // components, whatever they are.
+    const ce = new ComputeEngine();
+    const r = ce.box(['PointList', 1, ['Set', 1, 2]]).evaluate();
+    expect(r.json).toEqual(['Tuple', 1, ['Set', 1, 2]]);
   });
 
   test('PointList(1,2) compares equal to the Tuple it evaluates to', () => {
@@ -1866,9 +1875,17 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
       strict: false,
       canonical: false,
     });
+    // The parser keeps the delimited sequence, as in the `f(t) := …` form;
+    // its canonical form is the point (a `PointList`, since `t` has no
+    // declared type and may receive a list), not a `Block`.
     expect(f.json).toEqual([
       'Function',
-      ['Tuple', ['Cos', 't'], ['Sin', 't']],
+      ['Delimiter', ['Sequence', ['Cos', 't'], ['Sin', 't']], "'(,)'"],
+      't',
+    ]);
+    expect(f.canonical.json).toEqual([
+      'Function',
+      ['Block', ['PointList', ['Cos', 't'], ['Sin', 't']]],
       't',
     ]);
   });
@@ -1900,7 +1917,16 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
       strict: false,
       canonical: false,
     });
-    expect(f.json).toEqual(['Function', ['Tuple', 'a', 'b'], 't']);
+    expect(f.json).toEqual([
+      'Function',
+      ['Delimiter', ['Sequence', 'a', 'b'], "'(;)'"],
+      't',
+    ]);
+    expect(f.canonical.json).toEqual([
+      'Function',
+      ['Block', ['Tuple', 'a', 'b']],
+      't',
+    ]);
   });
 
   test('semicolon-separated rows agree with the bare literal', () => {
@@ -2685,9 +2711,7 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
   test('the scalar degenerate answers are unchanged', () => {
     const ce = new ComputeEngine();
     expect(ce.box(['Divide', 1, 0]).evaluate().toString()).toBe('~oo');
-    expect(ce.box(['Divide', 0, 0]).evaluate().toString()).toBe(
-      'NaN'
-    );
+    expect(ce.box(['Divide', 0, 0]).evaluate().toString()).toBe('NaN');
     // `x` may be zero, so the quotient waits for its value (ROADMAP CE-95).
     expect(ce.box(['Divide', 'x', 0]).evaluate().toString()).toBe('x / 0');
     expect(
@@ -2741,21 +2765,15 @@ describe('A zero element times a non-finite factor has no value on every route',
     const ce = new ComputeEngine();
     const zero = ce.number(0);
     const coo = ce.ComplexInfinity;
-    expect(ce._fn('Multiply', [coo, zero]).evaluate().toString()).toBe(
-      'NaN'
-    );
-    expect(ce._fn('Multiply', [zero, coo]).evaluate().toString()).toBe(
-      'NaN'
-    );
+    expect(ce._fn('Multiply', [coo, zero]).evaluate().toString()).toBe('NaN');
+    expect(ce._fn('Multiply', [zero, coo]).evaluate().toString()).toBe('NaN');
   });
 
   test('the .mul() method routes answer NaN for an infinite cofactor, NaN for NaN', () => {
     const ce = new ComputeEngine();
     const zero = ce.number(0);
     // Boxed-expression right-hand sides.
-    expect(zero.mul(ce.box('PositiveInfinity')).toString()).toBe(
-      'NaN'
-    );
+    expect(zero.mul(ce.box('PositiveInfinity')).toString()).toBe('NaN');
     expect(zero.mul(ce.ComplexInfinity).toString()).toBe('NaN');
     expect(zero.mul(ce.NaN).toString()).toBe('NaN');
     // JS-number right-hand sides.

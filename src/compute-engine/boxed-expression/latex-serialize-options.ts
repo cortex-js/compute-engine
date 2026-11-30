@@ -17,7 +17,10 @@ import {
 import { isNumberExpression, stringValue } from '../../math-json/utils.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { containsObject } from './object-walk.js';
-import { optionalParameterTarget } from './function-literal.js';
+import {
+  isListReceivingParameter,
+  optionalParameterTarget,
+} from './function-literal.js';
 import { mayBeMatrixPowerBase } from './matrix-operand.js';
 import { isFunctionSymbolName } from './implicit-variable-rule.js';
 
@@ -32,8 +35,10 @@ import { isFunctionSymbolName } from './implicit-variable-rule.js';
  * as a list of points (`PointList`) when an operand is a finite list of
  * numbers and every other operand is a number or has no known type
  * (`isPointListReading`, applied by the `Delimiter` canonical handler in
- * `library/core.ts`). For example, `Tuple(A, B)`, with `A` and `B` declared
- * `list<real>`, is spelled `\operatorname{Tuple}(A,B)`.
+ * `library/core.ts`), and in a function body when an operand reads a
+ * parameter that may receive a list. For example, `Tuple(A, B)`, with `A`
+ * and `B` declared `list<real>`, is spelled `\operatorname{Tuple}(A,B)`, and
+ * so is `Tuple(t, t)` in the body of `t ↦ …`.
  *
  * This function returns `true` when ANY operand is a list of numbers
  * (`isPointListCoordinateSource`), and does not check the other operands. The
@@ -198,6 +203,10 @@ function countOperandSources(
  * receives the MathJSON made with `jsonOptions`, and the default form is
  * kept for a caller that serializes `op.json`.
  *
+ * An operand that reads a parameter of a function literal that may receive a
+ * list (`readsListParameter()`) is a list too: the parser reads
+ * `(t, t^2)` in the body of `t ↦ …` as a list of points.
+ *
  * An expression that is not bound (neither canonical nor structural) has no
  * bindings to read, and gives an empty map.
  */
@@ -218,7 +227,8 @@ function tupleOperandSources(
         const keys = [JSON.stringify(op.json)];
         if (jsonOptions !== undefined)
           keys.push(JSON.stringify(op.toMathJson(jsonOptions)));
-        const isList = isPointListCoordinateSource(op);
+        const isList =
+          isPointListCoordinateSource(op) || readsListParameter(op);
         for (const key of keys)
           if (result.get(key) !== true) result.set(key, isList);
       }
@@ -227,6 +237,23 @@ function tupleOperandSources(
   };
   visit(expr);
   return result;
+}
+
+/**
+ * True when `x` reads a parameter of a function literal that may receive a
+ * list (`isListReceivingParameter()`), the predicate that the parse rule
+ * reads too (`readsListParameter()` in `library/core.ts`).
+ */
+function readsListParameter(x: Expression): boolean {
+  const pending: Expression[] = [x];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (isSymbol(e)) {
+      const def = e.valueDefinition;
+      if (isListReceivingParameter(def)) return true;
+    } else if (isFunction(e)) pending.push(...e.ops);
+  }
+  return false;
 }
 
 /**

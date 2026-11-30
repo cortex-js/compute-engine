@@ -106,6 +106,8 @@ import {
   isRestParameter,
   capturedSymbols,
   markFunctionLiteralParameter,
+  markListReceivingParameter,
+  copyListReceivingParameter,
   isFunctionLiteralParameter,
   markFunctionLiteralCaptures,
   mentionsQuantifiedVariable,
@@ -476,6 +478,9 @@ export function canonicalFunctionLiteral(
      * when the body is canonicalized (see `canonicalFunctionLiteralArguments`).
      * Read only for a raw `["Function", …]` literal. */
     inferredParamTypes?: ReadonlyMap<string, Type>;
+    /** See `canonicalFunctionLiteralArguments()`. Read only for a raw
+     * `["Function", …]` literal. */
+    declaredParamTypes?: ReadonlyMap<string, Type>;
     /** True when a raw `["Function", …]` literal stands for a bare body
      * with a bound variable, as the LaTeX parser writes the body of
      * `\lim_{x \to 0}`. Its parameters are then bound variables
@@ -574,6 +579,7 @@ export function canonicalFunctionLiteral(
   if (isFunction(expr, 'Function'))
     return canonicalFunctionLiteralOperands(expr.engine, expr.ops, {
       inferredParamTypes: options?.inferredParamTypes,
+      declaredParamTypes: options?.declaredParamTypes,
       liftedBody: options?.liftedBody,
     });
 
@@ -953,11 +959,31 @@ export function bindsAsInCurrentScope(
  * `canonicalFunctionLiteral`, whose `Function` branch forwarded the operands
  * unchanged.
  */
+/** The declared types of the bare parameters of a literal (the names of
+ * `names` with no annotation in `annotated`), from the declared signature of
+ * the name it is assigned to. In its body, a parameter declared
+ * `broadcastable<T>` is a `T`, as for an annotation. `undefined` when there
+ * is none. */
+function declaredSignatureHints(
+  declared: ReadonlyMap<string, Type> | undefined,
+  names: ReadonlyArray<string>,
+  annotated: ReadonlyMap<string, Type>
+): ReadonlyMap<string, Type> | undefined {
+  if (declared === undefined) return undefined;
+  const result = new Map<string, Type>();
+  for (const [name, t] of declared)
+    if (names.includes(name) && !annotated.has(name))
+      result.set(name, broadcastableElement(t) ?? t);
+  return result.size > 0 ? result : undefined;
+}
+
 export function canonicalFunctionLiteralOperands(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   options?: {
     inferredParamTypes?: ReadonlyMap<string, Type>;
+    /** See `canonicalFunctionLiteralArguments()`. */
+    declaredParamTypes?: ReadonlyMap<string, Type>;
     /** See `canonicalFunctionLiteralArguments()`. */
     liftedBody?: boolean;
   }
@@ -1106,6 +1132,14 @@ export function canonicalFunctionLiteralArguments(
      * to the fixpoint of its seed and its combiner's result
      * (`canonicalFoldCombiner`, `library/collections.ts`). */
     inferredParamTypes?: ReadonlyMap<string, Type>;
+    /** The types that the declared signature of the name the literal is
+     * assigned to gives its bare parameters, by name
+     * (`declaredSignatureParameterTypes()`, `library/core.ts`). They type the
+     * parameters as `inferredParamTypes` does, and they are the declared
+     * types that the reading of a LaTeX point in the body sees
+     * (`_enclosingParameterDeclaration()`): with `f` declared
+     * `(real) -> unknown`, `(t, t^2)` in `f(t) := (t, t^2)` is a `Tuple`. */
+    declaredParamTypes?: ReadonlyMap<string, Type>;
     /** True when the literal stands for a body with bound variables (the
      * integrand of `Integrate`, the body of a `Limit`), not for a literal the
      * user wrote. Its parameters are bound variables: `x(2)` in the body
@@ -1433,6 +1467,11 @@ export function canonicalFunctionLiteralArguments(
           )
         )
       : undefined;
+  const declaredHints = declaredSignatureHints(
+    options?.declaredParamTypes,
+    shadowNames,
+    shadowTypes
+  );
   ce._pushShadowedParameters(
     shadowNames,
     shadowTypes.size > 0 ? shadowTypes : undefined,
@@ -1441,7 +1480,8 @@ export function canonicalFunctionLiteralArguments(
       : undefined,
     undefined,
     true,
-    options?.liftedBody === true
+    options?.liftedBody === true,
+    declaredHints
   );
   // What a first boxing of the body that is discarded must leave as it was
   // (`typesToBoxAgain()`): the entries of the unit environments and the
@@ -1624,6 +1664,11 @@ export function canonicalFunctionLiteralArguments(
       const binding = blockScope.bindings.get(name);
       if (binding !== undefined && 'value' in binding) {
         markFunctionLiteralParameter(ce, binding.value);
+        markListReceivingParameter(
+          binding.value,
+          options?.liftedBody === true,
+          shadowTypes.get(name) ?? declaredHints?.get(name)
+        );
         parameterDefs.add(binding.value);
         parameterBindings.set(binding.value, binding);
       }
@@ -6458,8 +6503,10 @@ function renameBoundVariables(
       newScope
     );
     const def = newScope.bindings.get(id);
-    if (parameters.has(name) && def !== undefined && 'value' in def)
+    if (parameters.has(name) && def !== undefined && 'value' in def) {
       markFunctionLiteralParameter(ce, def.value);
+      if (old !== undefined) copyListReceivingParameter(old, def.value);
+    }
     // The renamed local of a block is a local of the block too.
     if (
       old?._blockLocal === true &&
@@ -9356,11 +9403,13 @@ function makeLambda(
             // A parameter declared `broadcastable<T>` is checked by the full
             // call, which maps a list or a tuple there (`applyLiteralMaps`,
             // `library/core.ts`): the residual holds the argument whole.
-            args: (fullSig.args ?? []).slice(0, args.length).map((p) =>
-              typeof p.type === 'object' && p.type.kind === 'broadcastable'
-                ? { ...p, type: 'any' as Type }
-                : p
-            ),
+            args: (fullSig.args ?? [])
+              .slice(0, args.length)
+              .map((p) =>
+                typeof p.type === 'object' && p.type.kind === 'broadcastable'
+                  ? { ...p, type: 'any' as Type }
+                  : p
+              ),
             // The arrow's `where` clause is an adjunct field: a signature
             // rebuilt field-by-field carries it (the rebuild invariant).
             ...(fullSig.typeParams !== undefined

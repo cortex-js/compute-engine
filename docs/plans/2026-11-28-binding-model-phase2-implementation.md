@@ -110,6 +110,48 @@ Section 6: the parse rule for a LaTeX point in a function body, the type of
 `PointList` computed per call site, the serializer boundary, the round-trip
 test, and a measurement of the blast radius (suite) before the rule lands.
 
+**Stage C is done** (in the working tree of the branch, not committed). What
+it settled:
+
+- The rule: a LaTeX point `(a, b)` in a function body is `PointList` when a
+  coordinate reads a parameter that may receive a list: no declared type,
+  or a declared type that is not `cannotHoldAList()` (`real | list<real>`,
+  `list<number>`, `any`, `value`). A scalar type and `broadcastable<T>` read
+  in the body as `T` keep `Tuple`, as do a free symbol, a point outside a
+  function and a MathJSON `Tuple`.
+- One predicate decides it on both sides: `isListReceivingParameter()` in
+  `boxed-expression/function-literal.ts`, a mark on the definition of the
+  parameter set when the parameter is bound. The parser reads it in the
+  `Delimiter` handler (`readsListParameter()` in `library/core.ts`), the
+  serializer in `tupleOperandSources()`
+  (`boxed-expression/latex-serialize-options.ts`), which writes a `Tuple`
+  that would re-parse as `PointList` as `\operatorname{Tuple}(…)`.
+- The variable of a binder is not such a parameter. The integrand of
+  `Integrate` and `Limit` is a lifted function literal, whose parameters are
+  not marked; the body of `Sum`, `Product`, `D` and `Series` is not a
+  function literal. `\int_0^1 (x, x^2) dx` serializes as before.
+- The declared signature reads where the types are known when the body is
+  canonicalized: `f(t) := (t, t^2)` after `ce.declare('f', '(real) ->
+  unknown')` keeps `Tuple` (the `Assign` handler passes the declared types
+  as `declaredParamTypes`). A literal parsed alone and assigned later keeps
+  the reading of its parse.
+- `\mapsto` keeps a delimited body as a `Delimiter`, so that the rule reads
+  it when the literal is canonicalized.
+- A `PointList` with no list component is the plain tuple of its
+  components, whatever they are, in `canonical`, `type` and `evaluate`
+  (option A): `PointList((5, 6), 3)` is `((5, 6), 3)`, and `Q((1, 2))` for
+  `Q := a ↦ (2a, 3a)` is `((2, 4), (3, 6))`. A point, a set or a list of
+  points is refused only beside a list component. The alternative, refusing
+  a point in every `PointList`, changed the value of every call of such a
+  body with a point argument.
+- The type of a call is the per-call-site type of stage B; `PointList` needs
+  no rule of its own. Compiled code gives the interpreter value for a scalar
+  argument and declines a list argument (stage D).
+- Not changed: a `PointList` is not a collection head, so an operand that
+  evaluates to an error makes the whole value that error (`f("s")` for
+  `f(x) := (-x, x)` is the error, not `(Error(…), "s")`); the type is
+  `error` in both cases.
+
 ## Stage D — compiled code
 
 Section 6a: a list call at an untyped callee compiles with the body typed

@@ -115,8 +115,11 @@ describe('CE-490: a string or boolean argument of an inferred signature', () => 
     expect(signature(ce, 'f')).toBe('(x: unknown) -> tuple<number, number>');
     const call = ce.parse('f("s")');
     expect(call.type.toString()).toBe('error');
+    // The LaTeX body `(-x, x)` is a `PointList` (`x` has no declared type),
+    // and a `PointList` passes the error of an operand on: the value is the
+    // error, not a tuple that holds it.
     expect(expectSound(call).toString()).toBe(
-      '(Error(ErrorCode("incompatible-type", "number", "string"), "s"), "s")'
+      'Error(ErrorCode("incompatible-type", "number", "string"), "s")'
     );
     const b = ce.parse('f(\\mathrm{True})');
     expect(b.type.toString()).toBe('error');

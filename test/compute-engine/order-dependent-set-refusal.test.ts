@@ -269,11 +269,6 @@ describe('a PointList coordinate is a number or a list of numbers', () => {
       0,
       "'list<tuple<integer, integer>^2>'",
     ],
-    [
-      ['PointList', ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]],
-      0,
-      "'list<tuple<integer, integer>^2>'",
-    ],
     [['PointList', ['List', 1, 2], 'Integers'], 1, "'set<integer>'"],
   ])('%j is refused when it is boxed', (input, index, actual) => {
     const ce = new ComputeEngine();
@@ -284,6 +279,17 @@ describe('a PointList coordinate is a number or a list of numbers', () => {
     expect(refused).toContain("'incompatible-type'");
     expect(refused).toContain(EXPECTED);
     expect(refused).toContain(actual);
+  });
+
+  test('with no list component, a list of points is held in the tuple', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box([
+      'PointList',
+      ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+    ]);
+    expect(expr.isValid).toBe(true);
+    expect(expr.type.toString()).toBe('tuple<list<tuple<integer, integer>^2>>');
+    expect(expr.evaluate().toString()).toBe('([(1, 2),(3, 4)])');
   });
 
   test('the parse route gives the same expression', () => {

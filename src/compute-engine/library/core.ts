@@ -119,6 +119,7 @@ import {
   freeAnonymousSlots,
   functionLiteralArity,
   functionLiteralParameterNames,
+  isListReceivingParameter,
   isUnknownParameterType,
   isWideParameterType,
 } from '../boxed-expression/function-literal.js';
@@ -809,6 +810,33 @@ function moduleBindingError(
   return name === MODULE_OPERATOR
     ? ce.error(['module-binding', name])
     : undefined;
+}
+
+/**
+ * Whether `x` reads a parameter of an enclosing function literal that is
+ * being boxed, and whose declared type may receive a list: a parameter with
+ * no declared type (or `unknown`), or one whose declared type admits a list
+ * (`real | list<real>`, `list<number>`, `any`). In its body a parameter
+ * declared `broadcastable<T>` is a `T`, so it qualifies only when `T` can
+ * hold a list. A free symbol, the variable of a binder (`Integrate`,
+ * `Limit`) and a local of a block are not parameters. The declared type is
+ * an annotation or, for `f(t) := …`, the signature declared for `f`. The
+ * mark on the parameter (`isListReceivingParameter()`) is the one the LaTeX
+ * serializer reads, so that a `Tuple` it writes in short form re-parses as a
+ * `Tuple`. Read by the `Delimiter` canonical handler.
+ */
+function readsListParameter(ce: ComputeEngine, x: Expression): boolean {
+  const pending: Expression[] = [x];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (isSymbol(e)) {
+      const def = e.valueDefinition;
+      if (def === undefined) continue;
+      if (ce._isEnclosingParameter(def) && isListReceivingParameter(def))
+        return true;
+    } else if (isFunction(e)) pending.push(...e.ops);
+  }
+  return false;
 }
 
 /**
@@ -5747,8 +5775,7 @@ function anonymousApplicationType(
       return { ...curried, result: 'any' } as Type;
     // Partial application can map to residual functions. Keep no single
     // callable claim when the existing mapping rules do not settle that.
-    if (applyLiteralMapType(fn, args, context) !== undefined)
-      return 'unknown';
+    if (applyLiteralMapType(fn, args, context) !== undefined) return 'unknown';
     return curried;
   }
   // A partial application of a literal with a parameter with a default or a
@@ -6183,6 +6210,21 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // that declares every head before parsing, and re-parses every row
         // after a change, always sees the current types).
         //
+        // In a function body, a coordinate that reads a parameter of an
+        // enclosing function counts as a list coordinate when the parameter
+        // may receive a list: its declared type is `unknown` (no
+        // declaration) or admits a list (`real | list<real>`,
+        // `list<number>`, `any`), and the type of the coordinate may be a
+        // number or a list of numbers (`readsListParameter`). Under P1 such
+        // a parameter receives a list whole, so `f(t) := (t, t^2)` gives
+        // the points `[(1, 1), (2, 4)]` for `f([1, 2])` and the point
+        // `(3, 9)` for `f(3)` (`PointList(3, 9)` is a plain point). A
+        // parameter declared with a scalar type, or `broadcastable<T>` with a
+        // `T` that cannot hold a list, keeps the `Tuple`: each call receives
+        // a scalar there. A free symbol, the variable of a binder
+        // (`Integrate`, `Limit`) and a local of a block are not parameters
+        // (`docs/plans/2026-11-28-parameter-binding-model.md`, section 6).
+        //
         // A coordinate that is not a number or a list of numbers (a string,
         // a set, a boolean, a matrix, a point list) is not in scope: that
         // list stays a `Tuple` whose coordinates are kept whole.
@@ -6209,7 +6251,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           );
           if (
             (delim === undefined || delim === '(,)') &&
-            isPointListReading(xs)
+            isPointListReading(xs, (x) => readsListParameter(ce, x))
           )
             return ce._fn('PointList', xs);
           return ce._fn('Tuple', xs);
@@ -8587,8 +8629,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // (`canonicalFunctionLiteral()` returns it unchanged).
           canonRhs =
             inferredParamTypes !== undefined && !args[1].isCanonical
-              ? (canonicalFunctionLiteral(args[1], { inferredParamTypes }) ??
-                args[1].canonical)
+              ? (canonicalFunctionLiteral(args[1], {
+                  inferredParamTypes,
+                  declaredParamTypes: inferredParamTypes,
+                }) ?? args[1].canonical)
               : args[1].canonical;
         } finally {
           restoreCtor?.();

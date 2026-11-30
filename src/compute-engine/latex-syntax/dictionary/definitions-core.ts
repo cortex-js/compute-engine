@@ -1846,7 +1846,8 @@ const LIST_LITERAL_OPERATORS = new Set(['List', 'Range', 'Linspace']);
  *
  * A parenthesized list with a list of numbers as an operand parses as a LIST
  * OF POINTS (`PointList`), not as a `Tuple`: `([1, 2], [3, 4])`, or `(A, B)`
- * when `A` and `B` hold lists of numbers (see the `Delimiter` canonical
+ * when `A` and `B` hold lists of numbers, or `(t, t)` in the body of
+ * `t ↦ …` (see the `Delimiter` canonical
  * handler in `library/core.ts`). Such a tuple is spelled
  * `\operatorname{Tuple}(…)`, which parses back as a `Tuple`.
  *
@@ -2057,7 +2058,19 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // all but the LAST component of a point-valued body — a `Block` evaluates
       // to its final statement — so `t \mapsto (\cos t, \sin t)` lost its
       // x-component on every compilation target.
+      // A delimited sequence is kept as the `Delimiter`, as in the
+      // `f(t) := …` form: its canonical handler makes it a `Tuple`, or a
+      // `PointList` when a coordinate reads a parameter that may receive a
+      // list (`t \mapsto (t, t^2)`, see the `Delimiter` canonical handler in
+      // `library/core.ts`).
       let delimited = false;
+      if (
+        operator(rhs) === 'Delimiter' &&
+        operator(operand(rhs, 1)) === 'Sequence'
+      ) {
+        parser._pruneUndeclared(names, diagCp);
+        return ['Function', rhs, ...params] as MathJsonExpression;
+      }
       if (operator(rhs) === 'Delimiter') {
         delimited = true;
         rhs = operand(rhs, 1) ?? 'Nothing';

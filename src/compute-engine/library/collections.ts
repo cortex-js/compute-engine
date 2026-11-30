@@ -7149,6 +7149,22 @@ function isPointListTupleComponentType(t: Type): boolean {
  * A type that is only possibly one of these (`unknown`, `collection<…>`,
  * `list<unknown>`) is not: the value decides.
  */
+/**
+ * Whether a component of type `t` is a LIST component of a `PointList`: with
+ * its `missing` arm removed, an indexed collection that is not a point, not
+ * a string, and not a refused component (a list of points). A `PointList`
+ * with no such component is the plain tuple of its components; beside one,
+ * a refused component is an error (see the `PointList` definition).
+ */
+function isPointListPairingComponentType(t: Type): boolean {
+  const present = stripMissingFromType(t);
+  if (present === 'string' || present === 'nothing' || present === 'never')
+    return false;
+  if (isPointElementType(present)) return false;
+  if (!isSubtype(present, INDEXED_COLLECTION_SHAPE_TYPE)) return false;
+  return !isRefusedPointListComponentType(present);
+}
+
 function isRefusedPointListComponentType(t: Type): boolean {
   if (isPointListTupleComponentType(t)) return true;
   if (t === 'missing') return false;
@@ -13350,33 +13366,62 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         sample: '[1, 2, 3]',
       },
     ],
-    // A component that is a point (a tuple), a collection without positions
-    // (a set) or a list of points is refused when the call is boxed
-    // (`isRefusedPointListComponentType`): a coordinate is a number or a
-    // list of numbers, and such a component in the place of one coordinate
-    // is almost certainly an error of the author. Before,
+    // A `PointList` with no LIST component (a component that is a list,
+    // and not a point, a set or a list of points) is the plain `Tuple` of
+    // its components, whatever they are: `PointList(3, 9)` is `(3, 9)` and
+    // `PointList((5, 6), 3)` is `((5, 6), 3)`. A parsed point in a function
+    // body is a `PointList` when a parameter may receive a list (the
+    // `Delimiter` canonical handler in `library/core.ts`), so a call with no
+    // list argument keeps the value of the `Tuple`: with
+    // `Q := a ↦ (2a, 3a)`, `Q((1, 2))` is `((2, 4), (3, 6))`.
+    //
+    // Beside a list component, a component that is a point (a tuple), a
+    // collection without positions (a set) or a list of points is refused
+    // (`isRefusedPointListComponentType`): a coordinate is a number or a list
+    // of numbers, and such a component in the place of one coordinate is
+    // almost certainly an error of the author. Before,
     // `PointList([1, 2], (5, 6))` put the whole point in each second
     // coordinate, `[(1, (5, 6)), (2, (5, 6))]`. The signature cannot say "not
-    // a tuple", so the refusal is here. The operands arrive
-    // canonical; `flatten` splices a `Sequence` (a `Nothing` is kept as a
-    // component), as the boxing does for an operator without a `canonical` handler. A component
-    // whose type is not provably one of these (`unknown`, a union with a
-    // list) is admitted, and its value is checked by `evaluate`. So is a
-    // symbol whose type was inferred from its value (a symbol declared
-    // `unknown` and assigned `(5, 6)`): a canonical form must not depend on
-    // the value assigned to a symbol, which can change before the call is
-    // evaluated.
-    canonical: (ops, { engine }) =>
-      engine._fn(
+    // a tuple", so the refusal is here: in `canonical` for a component whose
+    // type is refused beside a component whose type is a list, in `type` for
+    // the same types (a body typed at a call site reaches `type` with the
+    // type of the argument), and in `evaluate` for the values. The operands
+    // arrive canonical; `flatten` splices a `Sequence` (a `Nothing` is kept
+    // as a component), as the boxing does for an operator without a
+    // `canonical` handler. A component whose type is not provably one of
+    // these (`unknown`, a union with a list) is admitted, and its value is
+    // checked by `evaluate`. So is a symbol whose type was inferred from its
+    // value (a symbol declared `unknown` and assigned `(5, 6)`): a canonical
+    // form must not depend on the value assigned to a symbol, which can
+    // change before the call is evaluated.
+    canonical: (ops, { engine }) => {
+      const xs = flatten(ops);
+      if (!xs.some((op) => isPointListPairingComponentType(op.type.type)))
+        return engine._fn('PointList', xs);
+      return engine._fn(
         'PointList',
-        flatten(ops).map((op) =>
+        xs.map((op) =>
           !(isSymbol(op) && hasInferredType(op)) &&
           isRefusedPointListComponentType(op.type.type)
             ? engine.typeError(POINT_LIST_COMPONENT_TYPE, op.type, op)
             : op
         )
-      ),
+      );
+    },
     type: (operands, context) => {
+      // Beside a list component, a component typed as a point, a set or a
+      // list of points is refused: the value is an error. With no list
+      // component, the point list is the plain tuple of its components.
+      const hasList = operands.some((op) =>
+        isPointListPairingComponentType(op.type)
+      );
+      if (!hasList)
+        return BoxedType.forResult(
+          tupleTypeOfD(operands),
+          context.engine._typeResolver
+        );
+      if (operands.some((op) => isRefusedPointListComponentType(op.type)))
+        return BoxedType.forResult('error', context.engine._typeResolver);
       // A source that may be absent (`A\{0 < t\}`, typed `list<real> |
       // missing`) is typed as its present part, and the point list as a
       // whole may be absent (`isAbsentablePointListSourceType`).
@@ -13476,14 +13521,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         )
       )
         return ce.Missing;
-      // A component whose VALUE is a point, a set or a list of points (a
-      // symbol declared `unknown` that holds `(5, 6)` or `Set(3, 4)`) is
-      // refused, as the boxing refuses a component of such a type (see the
-      // `canonical` handler). The answer is the error, with the frame of the
-      // operator and the operand.
-      const pointIndex = ops.findIndex(
-        (op) => isTuple(op) || isRefusedPointListComponentType(op.type.type)
-      );
+      // With no list component, the value is the plain tuple of the
+      // components, whatever they are. A component whose VALUE is a point, a
+      // set or a list of points (a symbol declared `unknown` that holds
+      // `(5, 6)` or `Set(3, 4)`) is not a list component, and neither is
+      // a valueless symbol of such a type (`Q: broadcastable<tuple<real,
+      // real>>`), as in the `type` handler.
+      const refused = (op: Expression): boolean =>
+        isTuple(op) || isRefusedPointListComponentType(op.type.type);
+      if (
+        !ops.some(
+          (op) =>
+            !refused(op) &&
+            ((!isTextAtom(op) && op.isCollection) ||
+              isUnresolvedCollectionOperand(op))
+        )
+      )
+        return ce.tuple(...ops);
+      // Beside a list component, such a component is refused, as the boxing
+      // refuses a component of such a type (see the `canonical` handler).
+      // The answer is the error, with the frame of the operator and the
+      // operand.
+      const pointIndex = ops.findIndex(refused);
       if (pointIndex >= 0)
         return refusedOperandError(
           ce,
