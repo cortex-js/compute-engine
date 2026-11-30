@@ -128,7 +128,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | `randomExpression` | `RandomExpression` | `() entropy -> expression` | Generate a random expression. |
 | — | `ReleaseHold` | `(any) -> unknown` | Release an expression held by `Hold` |
 | `replaceAll` | `ReplaceAll` | `(any, any+) -> any` | ReplaceAll(expr, rules): apply one or more replacement rules to `expr`, then evaluate the result (Mathematica `expr /. rules`). |
-| — | `Rule` | `(match: expression, replace: expression, predicate: function?) -> expression` | Pattern replacement rule. |
+| — | `Rule` | `(match: expression, replace: expression, predicate: function?) -> expression` | Rule(match, replace, predicate): a pattern replacement rule. |
 | — | `RuntimeError` | `(expression<ErrorCode> \| string) -> never` | Construct an error value when evaluated: the runtime counterpart of a written `Error(…)`, which is a static diagnostic node. |
 | — | `Sequence` | `function` | Ordered sequence of expressions. |
 | — | `Signature` | `(symbol) -> nothing \| string` | Return the signature string of an operator. |
