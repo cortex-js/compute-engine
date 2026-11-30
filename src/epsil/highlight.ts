@@ -44,6 +44,9 @@ interface LineState {
   inIsland: boolean;
   /** The next line is the first line of the source (a shebang is possible). */
   firstLine: boolean;
+  /** Inside the parentheses of an `import (…)` list, where `as` is a
+   * keyword. */
+  inImportList: boolean;
 }
 
 /**
@@ -111,6 +114,8 @@ const ACTIVE_WORD_STYLES = new Map<string, string>([
   ['const', 'definitionKeyword'],
   ['function', 'definitionKeyword'],
   ['protocol', 'definitionKeyword'],
+  ['import', 'moduleKeyword'],
+  ['export', 'moduleKeyword'],
   ['in', 'operatorKeyword'],
 ]);
 
@@ -190,8 +195,32 @@ function highlightCode(
   const tokens = tokenize(src);
 
   let gapStart = prefix.length;
+  // Whether the current statement is an `import` or `export` statement,
+  // where `as` and `all` are keywords.
+  let inModule = st.inImportList;
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
+    if (tok.type === 'SEMICOLON') inModule = false;
+    else if (
+      !st.inImportList &&
+      tok.type === 'SYMBOL' &&
+      startsStatement(tokens, i)
+    ) {
+      inModule =
+        tok.text === 'import' ||
+        tok.text === 'export' ||
+        isFromKeyword(tokens, i);
+    }
+    if (st.inImportList && tok.type === 'CLOSE_PAREN') {
+      st.inImportList = false;
+      inModule = false;
+    } else if (
+      tok.type === 'OPEN_PAREN' &&
+      i > 0 &&
+      tokens[i - 1].type === 'SYMBOL' &&
+      tokens[i - 1].text === 'import'
+    )
+      st.inImportList = true;
     scanGap(src, gapStart, tok.start, offset, out);
     gapStart = tok.end;
     // The lexer can step one unit past the end of its source (a `\` that
@@ -210,7 +239,7 @@ function highlightCode(
         push(out, start, end, 'number');
         break;
       case 'SYMBOL':
-        push(out, start, end, symbolStyle(src, tokens, i));
+        push(out, start, end, symbolStyle(src, tokens, i, inModule));
         break;
       case 'VERBATIM_SYMBOL':
         push(
@@ -418,6 +447,7 @@ function scanStringBody(
         inString: false,
         inIsland: false,
         firstLine: false,
+        inImportList: false,
       };
       // Each level of strings nested in interpolations scans its inner code
       // again: past a few levels, the inner code is styled as string.
@@ -496,8 +526,14 @@ function isGlyphOperator(text: string): boolean {
   return FANCY_UNICODE.has(c) || ROOT_SIGN_UNICODE.has(c);
 }
 
-/** The style of the `SYMBOL` token `tokens[i]`. */
-function symbolStyle(src: string, tokens: Token[], i: number): string {
+/** The style of the `SYMBOL` token `tokens[i]`, in an `import` or `export`
+ * statement when `inModule`. */
+function symbolStyle(
+  src: string,
+  tokens: Token[],
+  i: number,
+  inModule: boolean
+): string {
   const tok = tokens[i];
   const word = tok.text;
   const raw = src.slice(tok.start, tok.end);
@@ -520,6 +556,8 @@ function symbolStyle(src: string, tokens: Token[], i: number): string {
     const contextual = CONTEXTUAL_KEYWORDS.get(word);
     if (contextual !== undefined && headsConstruct(tokens, i))
       return contextual;
+    if (word === 'from' && isFromKeyword(tokens, i)) return 'moduleKeyword';
+    if (inModule && isModuleWord(tokens, i)) return 'moduleKeyword';
     // The module qualifier of `std::name`.
     const next = tokens[i + 1];
     if (
@@ -531,6 +569,47 @@ function symbolStyle(src: string, tokens: Token[], i: number): string {
   }
 
   return isCallee(tokens, i) ? 'functionName' : 'variableName';
+}
+
+/** Does `tokens[i]` start a statement: is it the first token of the line,
+ * or the first after a `;` or a `{`? */
+function startsStatement(tokens: Token[], i: number): boolean {
+  if (i === 0 || tokens[i].precededByLinebreak) return true;
+  const prev = tokens[i - 1].type;
+  return prev === 'SEMICOLON' || prev === 'OPEN_BRACE';
+}
+
+/** Is `tokens[i]` the `from` of `from "…" import`: at the start of a
+ * statement and before a string on the same line (`parseStatement` in
+ * `parser.ts`)? */
+function isFromKeyword(tokens: Token[], i: number): boolean {
+  const next = tokens[i + 1];
+  return (
+    tokens[i].text === 'from' &&
+    startsStatement(tokens, i) &&
+    next?.type === 'STRING' &&
+    !next.precededByLinebreak
+  );
+}
+
+/** In an `import` or `export` statement, is `tokens[i]` the `as` between
+ * two names, or the `all` that is the whole list of `import all`? */
+function isModuleWord(tokens: Token[], i: number): boolean {
+  const prev = tokens[i - 1];
+  const next = tokens[i + 1];
+  const isName = (t: Token | undefined) =>
+    t !== undefined && (t.type === 'SYMBOL' || t.type === 'VERBATIM_SYMBOL');
+  if (tokens[i].text === 'as') return isName(prev) && isName(next);
+  if (tokens[i].text === 'all')
+    return (
+      prev?.type === 'SYMBOL' &&
+      prev.text === 'import' &&
+      (next === undefined ||
+        next.type === 'EOF' ||
+        next.type === 'SEMICOLON' ||
+        next.precededByLinebreak)
+    );
+  return false;
 }
 
 /** Is `raw` a single glyph of `FANCY_UNICODE`? */
@@ -595,6 +674,7 @@ function initialLineState(): LineState {
     inString: false,
     inIsland: false,
     firstLine: true,
+    inImportList: false,
   };
 }
 
@@ -605,6 +685,7 @@ function lineState(state: LineState): LineState {
     inString: state.inString,
     inIsland: state.inIsland,
     firstLine: state.firstLine,
+    inImportList: state.inImportList,
   };
 }
 

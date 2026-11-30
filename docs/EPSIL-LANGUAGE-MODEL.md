@@ -156,6 +156,81 @@ a sequence rule.
 The surface operator, API method, and serialized MathJSON share the same tier;
 there is no hidden stronger method behind a weaker operator.
 
+## Imports and exports
+
+`import` and `export` lower to two declaration operators of `Program`, both
+held, of type `nothing` and value `Nothing`
+(`parseImportStatement()`, `parseExportStatement()` in
+`src/epsil/parser.ts`):
+
+| Source                         | MathJSON                                      |
+| ------------------------------ | --------------------------------------------- |
+| `import a, b as c`             | `["Import", "Nothing", "a", ["Tuple", "b", "c"]]` |
+| `import (a, b,)`               | `["Import", "Nothing", "a", "b"]`             |
+| `from "./g.epsil" import area` | `["Import", {str: "./g.epsil"}, "area"]`      |
+| `from "./g.epsil" import all`  | `["Import", {str: "./g.epsil"}, "All"]`       |
+| `import All`                   | `["Import", "Nothing", ["Tuple", "All", "All"]]` |
+| `export a, b as c`             | `["Export", "a", ["Tuple", "b", "c"]]`        |
+| `export const k = 5`           | the `Declare` of `k`, then `["Export", "k"]`  |
+
+- An import item is `name` or `["Tuple", name, local]`; an export item is
+  `local` or `["Tuple", local, public]`. The source of an import is a string
+  or `Nothing` (the host). The symbol `All` as an item is `import all`; a
+  name `All` is always the pair, so the two do not collide.
+- The prefix form `export <declaration>` lowers to the declaration, followed
+  by an `Export` of the names that it binds: the name of a `DefineFunction`,
+  or the names of a `Declare`, `_` excepted in a destructuring pattern. Both
+  statements carry the source range from `export` to the end of the
+  declaration, and a doc comment before `export` documents the declaration.
+  The parser accepts `const`, `let` and every spelling of a function
+  definition after `export`; the engine refuses an export of a variable
+  (`invalid-export`).
+- `export type` and `export protocol` are the parse diagnostic
+  `unsupported-export`, and the declaration is lowered as if the prefix were
+  absent.
+- `import` and `export` are active words; the verbatim form (`` `import` ``)
+  names a symbol. `from` heads a statement only at the start of a statement
+  and before a string on the same line; `as` only between two names of a
+  list (in a list without parentheses, an `as` on a new line starts the next
+  statement); `all` only as the whole list of an `import`. Elsewhere the
+  three are ordinary names.
+- Parse diagnostics: `misplaced-import` and `misplaced-export` (not a direct
+  statement of the program), `import-not-first` (an import after a statement
+  that is not an import, a comment or a pragma), `import-all-without-from`,
+  `invalid-import-specifier` (an interpolated or a multi-line string),
+  `empty-import-list`, `empty-export-list`.
+- `serializeEpsil()` and the formatter print an `Export` whose items are
+  exactly the unrenamed names, in order, of the declaration it directly
+  follows as the prefix form; every other `Export` prints as a list.
+- `programInterface(source)` (`src/epsil/program-interface.ts`) reads the
+  `Import` and `Export` statements of the parsed program, with no engine: an
+  import is `{specifier?, name, local, range}` (`name` and `local` are `"*"`
+  for `import all`), an export `{local, name, range}`.
+
+The engine side (`Import` and `Export` in
+`src/compute-engine/library/control-structures.ts`): the canonical form of a
+`Program` handles its `Import` statements before every other statement,
+calling `ce.importResolver` with `{specifier?, name}` for each item, then
+`ce.bindImport()` for each item when every item of the program has resolved:
+a failed import binds nothing. Each `Export` item must name, in the scope of the program, a
+constant or a function that the program declares at its top level (before or
+after the `Export`), or an import view. A `Program` with an `Import` or
+`Export` statement in error evaluates no statement, and its value is the
+first such error: `unresolved-import` (no answer of the resolver, no own
+binding of the name in the scope of the answer, or no resolver for an import
+with no specifier; its arguments are the requested name, then the specifier
+when there is one), `import-conflict` (two imports of one local name, a
+top-level declaration of the program with that name, or a binding of the
+scope that is not a view), `unsupported-specifier` (a specifier when no
+resolver is set), `unsupported-import-all` (the item `All`),
+`invalid-export`, `duplicate-export`. The static check of an Epsil program
+(`src/epsil/static-diagnostics.ts`) reports these at the item, and reports an
+assignment to an imported name as `read-only-import` at the assignment. Outside a `Program`, or below
+its top level, the statements are `misplaced-import` and `misplaced-export`.
+A `Program` with an `Import` or an `Export` does not compile; it falls back
+to the interpreter. The views themselves are in `docs/SCOPING-MODEL.md`,
+"Import views".
+
 ## Open language work
 
 Only approved and active implementation work belongs under `plans/`. Broader

@@ -1,0 +1,5 @@
+// Nested loops over two lists, as in Python.
+let points = []
+for x in 1..2 { for y in 1..3 { points = append(points, (x, y)) } }
+length(points)
+// ➔ 6

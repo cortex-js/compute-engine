@@ -140,7 +140,7 @@ actually happens → write instead:**
 | A buffer written in place (`bytearray`, a NumPy array) | A list is rebuilt at each element write | An array: `let a = arrayFrom(repeat(0, n), "integer<0..255>")`, then `a[i] = v` stores in place, and every name that holds `a` sees it. Not a collection: `sum(listFrom(a))` ([Arrays](/epsil/evaluation/#arrays)) |
 | `and` / `or` / `not` | Parse diagnostics (reserved words) | `&&`, `\|\|`, `!` |
 | `x**0.5` habits: `x^1/2` | Parses as `(x^1)/2` — precedence, not a root | `sqrt(x)` or `x^(1/2)` |
-| `math.floor`, `np.mean` | No modules/namespaces | Everything is global: `floor`, `mean`, `sin`, … |
+| `math.floor`, `np.mean` | No namespaces; the library needs no import | Everything is global: `floor`, `mean`, `sin`, … |
 | `for` loop building a value | Loops are for **effect**; their value is `nothing` | Accumulate into a `let`, or use `map`/`filter`/`reduce` |
 | f-strings / template literals | Backtick is the verbatim-symbol quote; `${}` invalid | `"x is \(x)"` works in any string |
 

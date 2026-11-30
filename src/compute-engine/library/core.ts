@@ -204,9 +204,12 @@ import {
   evaluateSolve,
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
+import { isImportView, resolvesToImportView } from '../import-views.js';
 import {
   BLOCK_DEFINITION,
   PROGRAM_DEFINITION,
+  IMPORT_DEFINITION,
+  EXPORT_DEFINITION,
   declareHasValue,
   programStatementWrites,
   elementRebindingFailure,
@@ -5814,6 +5817,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // any function literal. Its handlers live in `control-structures.ts`.
     Block: BLOCK_DEFINITION,
     Program: PROGRAM_DEFINITION,
+    Import: IMPORT_DEFINITION,
+    Export: EXPORT_DEFINITION,
 
     // The sole member of the unit type, `nothing`
     Nothing: {
@@ -7911,8 +7916,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // at clause-install time is too late — the error is already baked into
         // the canonical body — which is why this sits before `args[1].canonical`
         // rather than in `defineFunctionClause`.
+        // A view of an OUTER scope (`ce.bindImport()`) is shadowed below
+        // (`isInheritedView`): the new function is not the imported one, and
+        // takes none of its declared signature.
+        const inheritsView =
+          symbolName !== undefined &&
+          !ce.context.lexicalScope.bindings.has(symbolName) &&
+          resolvesToImportView(symbolName, ce.context.lexicalScope);
         const declaredForParams =
-          symbolName === undefined
+          symbolName === undefined || inheritsView
             ? undefined
             : declaredSignatureOf(ce.lookupDefinition(symbolName));
 
@@ -7939,11 +7951,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const isInheritedDispatcher =
             isProtocolDispatcher(existing) &&
             ce.context.lexicalScope.bindings.get(symbolName) !== existing;
+          // A view of an OUTER scope (`ce.bindImport()`) is shadowed too: the
+          // install below must not write through to the imported definition.
+          const isInheritedView = inheritsView;
           if (existing === undefined) ce.symbol(symbolName);
-          else if (isBuiltin && isOperatorDef(existing) && isProgramStatement())
+          else if (
+            isInheritedView ||
+            (isBuiltin && isOperatorDef(existing) && isProgramStatement())
+          )
             // A Program function statement installs an ordinary clause.
             // Its shadow must be inferred so installation keeps the
-            // clause's parameter names.
+            // clause's parameter names (and, for a view, the effects of
+            // the clause).
             ce._declareSymbolValue(symbolName, {
               type: 'unknown',
               inferred: true,
@@ -15927,6 +15946,10 @@ function* declareValueSteps(
     const refused =
       absenceMarkerBindingError(ce, name) ?? moduleBindingError(ce, name);
     if (refused !== undefined) return refused;
+    // A declaration in the scope that holds the name as a view
+    // (`ce.bindImport()`) would replace the view.
+    if (name !== undefined && isImportView(ce.context.lexicalScope, name))
+      return ce.error(['read-only-import', name]);
   }
   // Separate an optional trailing attributes dictionary. When the last
   // operand (with arity ≥ 2) is a `Dictionary`, it carries definition

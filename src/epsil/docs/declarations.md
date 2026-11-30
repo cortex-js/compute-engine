@@ -419,7 +419,8 @@ Declarations live in the current scope. A program (a notebook cell or a
 chain of cells sharing one engine scope) declares at the top level; a block
 introduced by `if`/`else`/`while`/`for`, or a function body, pushes its own
 lexical scope, so a `let`/`const` inside a block does not leak into the
-enclosing scope.
+enclosing scope. A name that the program imports is declared for the whole
+program and is read-only (see [Imports and Exports](/epsil/modules/)).
 
 A top-level `function` statement defines its name for the **whole program**,
 including statements before its definition. In a block or function body,

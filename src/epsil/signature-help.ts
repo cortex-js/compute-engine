@@ -1,5 +1,6 @@
 import type { ComputeEngine } from '../compute-engine.js';
 import type { MathJsonExpression } from '../math-json/types.js';
+import type { ImportResolver } from '../compute-engine/global-types.js';
 import type {
   FunctionSignature,
   NamedElement,
@@ -237,6 +238,7 @@ export function epsilSignatureHelp(
     protocolNames?: readonly string[];
     sumVariants?: Readonly<Record<string, string>>;
     parseLatex?: (latex: string) => MathJsonExpression;
+    resolveImport?: ImportResolver;
   }
 ): EpsilSignatureHelp | null {
   options = { ...options, parseLatex: islandParser(ce, options?.parseLatex) };
@@ -564,7 +566,8 @@ function bareCallSignaturesOf(
         context.text,
         context.typeNames,
         context.sourceTypes,
-        context.visible
+        context.visible,
+        context.declarations
       )
     );
   const member =
@@ -690,13 +693,16 @@ function signaturesOf(
   text: string,
   typeNames: ReadonlySet<string>,
   sourceTypes: ReadonlyMap<string, SourceType>,
-  visible?: { has(name: string): boolean }
+  visible?: { has(name: string): boolean },
+  /** The declarations of the source (`collectDeclarations()`), with the
+   * types of its imported names. */
+  known?: ReadonlyMap<number, Declaration>
 ): (Candidate[] & { callee: string }) | undefined {
   const withCallee = (candidates: Candidate[], callee: string) =>
     Object.assign(candidates, { callee });
 
   if (group !== undefined) {
-    const declarations = collectDeclarations(ast);
+    const declarations = known ?? collectDeclarations(ast);
     // A function with several clauses: one signature per clause, each with
     // the `///` comment of its own definition.
     const clauses = group.occurrences

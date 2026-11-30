@@ -202,6 +202,23 @@ export function createScope(
   return scope;
 }
 
+/**
+ * Record that `scope` holds, under `name`, a definition that it does not own
+ * (`borrowed`), or that it no longer does: a view (`bindImport()`,
+ * `import-views.ts`), as for a definition given to `createScope()`. Only a
+ * `createScope()` product releases its definitions in `dispose()`, so other
+ * scopes need no record.
+ */
+export function noteBorrowedBinding(
+  scope: Scope,
+  name: string,
+  borrowed: boolean
+): void {
+  if (!isInspectableScope(scope)) return;
+  if (borrowed) (scope._borrowed ??= new Set()).add(name);
+  else scope._borrowed?.delete(name);
+}
+
 /** Is `scope` a `createScope()` product (and so a narrowing sink)? */
 function isInspectableScope(
   scope: Scope | undefined

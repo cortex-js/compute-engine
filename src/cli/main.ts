@@ -23,7 +23,7 @@ export type { CliIo } from './io.js';
 const HELP = `Usage: epsil [options] [file]
        epsil check [options] [file]
        epsil format [--check | --write] [files]
-       epsil fix [--check | --write] [--pipes] [files]
+       epsil fix [--check | --write] [--pipes] [--loops] [files]
        epsil doc [options] <name or keywords>
        epsil mcp [options]
 
@@ -44,7 +44,9 @@ Commands:
                           "p && !q") when the program keeps its meaning, then
                           format; the same options as "format"; "--pipes"
                           also writes a chain of three or more nested calls
-                          as a pipeline ("xs |> f(_, a) |> g")
+                          as a pipeline ("xs |> f(_, a) |> g"); "--loops"
+                          also writes a loop that builds a list or counts as
+                          a comprehension
   doc                     show documentation for a library symbol, search the
                           library by keyword, or explain a diagnostic code
                           (e.g. "epsil doc zero-index"); "--json" for JSON,

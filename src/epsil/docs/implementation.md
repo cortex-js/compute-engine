@@ -276,6 +276,15 @@ Host-state pragmas remain disabled unless
 `allowHostPragmas: true` is explicitly supplied. Pragma values are computed by
 the parser and inserted into the produced MathJSON before execution begins.
 
+The `resolveImport` option resolves the `import` statements of the program:
+given `{ specifier?, name }`, it returns the scope that holds the definition
+(`{ scope, name? }`), or `undefined`. It is set as `ce.importResolver` for the
+run, and the previous resolver is put back when the run ends, also when it
+throws. `executeEpsilAsync()`, `checkEpsil()` and the editor functions
+(`epsilCompletions()`, `epsilHover()`, `epsilDefinition()`,
+`epsilSignatureHelp()`) take the same option; the editor functions read the
+type of an imported name from the definition that it resolves to.
+
 A host can give an evaluation an explicit time budget by wrapping it in the
 engine's `withTimeLimit()` span:
 
@@ -1113,7 +1122,13 @@ same call. The option `pipes` (`false` by default) also writes a chain of
 three or more nested calls as a pipeline, as `epsil fix --pipes` does; the
 guard then reads each stage that has one `_` as the call it stands for. It
 needs `ce`, whose library tells which functions read their operand as
-written; without `ce`, no pipeline is written.
+written; without `ce`, no pipeline is written. The option `loops` (`false` by
+default) also writes a loop that builds a list or counts as a comprehension or
+the length of a comprehension, as `epsil fix --loops` does. The two forms parse to different
+MathJSON, so the rule checks conditions instead (the body and the collection
+call only library functions without effect, the variable is written nowhere else) and the
+program must have no new static error. `epsilIdioms()` lists these rewrites
+when `ce` is given.
 
 `epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
 rewrite, each checked alone against the source, with its offsets and its

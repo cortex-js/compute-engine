@@ -74,13 +74,19 @@ export function checkEpsil(
     // an error.
     const enclosingBatch = ce._epsilBatchId;
     const enclosingLibraryName = ce._epsilLibraryName;
+    // The resolver of the `import` statements, as in `executeEpsil`. The
+    // imports are bound in the scope of the pass, which the pass pops.
+    const enclosingResolver = ce.importResolver;
     ce._epsilBatchId = nextEpsilBatchId();
     ce._epsilLibraryName = canonicalLibraryName;
+    if (options?.resolveImport !== undefined)
+      ce.importResolver = options.resolveImport;
     try {
       staticDiagnostics(ce, ast, source, diagnostics);
     } finally {
       ce._epsilBatchId = enclosingBatch;
       ce._epsilLibraryName = enclosingLibraryName;
+      ce.importResolver = enclosingResolver;
     }
   }
   return { diagnostics };

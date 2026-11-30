@@ -309,6 +309,47 @@ To change the value, declare the name with \`let\` instead of \`const\`. To hold
 
 A host that calls \`ce.assign()\` on a constant gets a thrown error with the same message, whose \`code\` property is \`constant-assignment\`.`,
 
+  'read-only-import': `A name that the program imports was assigned. An \`import\` makes the name a read-only view of a definition of another program: a read gives the current value of the definition, and a call of an imported function runs in the scope where it was defined. So \`scale = 3\`, \`scale := 3\`, \`scale += 1\` and a \`function scale(…)\` statement of the program are refused.
+
+\`epsil check\` reports an assignment to an imported name before anything runs, at the assignment, wherever it is: at the top level, in a block, a loop body or a function body. A \`let\`, a parameter or a loop variable of the same name in a block or a function makes a new binding that shadows the import, and an assignment to it is valid.
+
+To hold another value, declare another name. To change the value itself, change it in the program that exports it.`,
+
+  'unresolved-import': `An \`import\` names a name that no host or source supplies. The program does not run: the imports of a program are resolved before any of its statements runs.
+
+An \`import\` with no \`from\` (\`import gain\`) asks the host that runs the program, such as a notebook, for the name. A host with no names to give, such as the \`epsil\` command line, gives this error for every such import. With \`from "…"\`, the host or the loader finds the name in that source.
+
+Check the spelling of the name, and that the program that defines it exports it (\`export const gain = 2\`). A host that runs Epsil passes the option \`resolveImport\` to \`executeEpsil()\` and \`checkEpsil()\`: it gives the scope that holds each name.`,
+
+  'import-conflict': `A name of an \`import\` is declared a second time in the same program: by a second import of the same local name, or by a \`let\` or a \`const\` at the top level of the program. The program does not run.
+
+Rename the import with \`as\`: \`import scale as scaleOf\`. A \`let\` in a block or a function body can shadow an imported name: it makes a new local.`,
+
+  'unsupported-specifier': `The source of this \`import\` is not supported. The string after \`from\` goes to the host that runs the program (a notebook, an application), which decides what it names. This program runs with no such host, and a file cannot be imported yet: \`from "./shapes.epsil" import area\` is reserved for a later version.`,
+  'unsupported-import-all': `\`from "…" import all\`, which imports every exported name of a source, is reserved for a later version: name each name that the program imports, \`from "./shapes.epsil" import area, perimeter\`.`,
+
+  'invalid-export': `An \`export\` names a name that the program cannot export. An export names a \`const\` or a function declared at the top level of the program (before or after the \`export\`), or a name that the program imports (a re-export). A \`let\` variable is not exported: an importer reads the value of an export as the exporter has it, so the value must not change. The program does not run.
+
+Declare the name with \`const\` (\`export const n = 1\`), or export a function that gives the value.`,
+
+  'duplicate-export': `Two exports of a program have the same public name: \`export a as size, b as size\`. An importer would not know which one it gets. The program does not run. Rename one of them with \`as\`.`,
+
+  'misplaced-import': `An \`import\` statement is in a block, a function body or a string interpolation. Imports are declarations of a program: the names that it imports are visible in the whole program, and they are resolved before any statement runs. Write the \`import\` at the top level, before the other statements.`,
+
+  'misplaced-export': `An \`export\` statement is in a block, a function body or a string interpolation. Exports are declarations of a program: only a name declared at the top level of the program can be exported. Write the \`export\` at the top level.`,
+
+  'import-not-first': `An \`import\` statement comes after a statement that is not an import. The imports of a program come first (comments and pragmas excepted), so that a reader finds every name that the program takes from outside at its top. Move the \`import\` above the other statements.`,
+
+  'import-all-without-from': `\`import all\` with no \`from\` would import every name that the host supplies. A program names each name that it takes from the host (\`import gain, samples\`), so that the host knows on which names the program depends: in a notebook, a cell that imported every name would depend on every other cell. \`all\` is valid only with a source, \`from "./shapes.epsil" import all\`.`,
+
+  'invalid-import-specifier': `The source of a \`from "…" import\` statement is a string on one line, with no interpolation (\`"\\(…)"\`). The host or the loader reads it before the program runs, so it cannot depend on a value of the program.`,
+
+  'empty-import-list': `An \`import\` statement names no name. Write the names after \`import\`, separated by commas: \`import a, b as c\`. In parentheses, the list can be on several lines: \`import (a, b,)\`.`,
+
+  'empty-export-list': `An \`export\` statement names no name. Write the names after \`export\`, separated by commas (\`export a, b as c\`), or write \`export\` before a declaration: \`export const k = 5\`, \`export function f(x) { … }\`.`,
+
+  'unsupported-export': `A \`type\` or a \`protocol\` declaration has the prefix \`export\`. Types and protocols are declared for the whole engine: every program sees them without an import. Only a \`const\` and a function are exported. Remove \`export\`; the declaration is valid without it.`,
+
   'function-redefinition': `Two clauses of one function in a single program have the same dispatch domain, so the second would silently replace the first — \`f(x) = x\` followed by \`f(x) = 2 * x\`. Parameter NAMES are not part of a clause's identity: \`g(n) = n\` then \`g(m) = 2 * m\` collides all the same, so renaming a parameter never resolves this error.
 
 Only replacement is refused. Clauses that dispatch on genuinely different domains accumulate — a different arity (\`k(x)\` and \`k(x, y)\`), different parameter types (\`h(x: integer)\` and \`h(x: string)\`), or a literal pattern (\`g(0) = 99\` alongside \`g(x) = x\`). That is what multi-clause definitions are for.

@@ -46,6 +46,14 @@ export type DiagnosticCode =
   | 'protocol-extends-member-conflict' // %0 = protocol name, %1 = the conflict (the member and its two declaring protocols) — at the end of a `ce.parse()` batch, a protocol whose closure declares one member name twice, left by the replacement of a protocol it extends; reported by every batch until resolved
   | 'protocol-implementation-pending' // (warning) %0 = conformance target, %1 = protocol name, %2 = why it is pending ('' for the ordinary declare-then-implement case; a description of what moved when a protocol replacement or a target-type redefinition left the edge unsatisfied) — a conformance still without an implementation at the end of a `ce.parse()` batch
   | 'protocol-in-type-position' // %0 = protocol name — a PROTOCOL used where a type is expected (`function f(x: Comparable)`); protocols are not types (ruling P8), so the annotation must be a constrained variable instead
+  | 'misplaced-import' // an `import` statement that is not a direct statement of a program (inside a block, a function body or an interpolation); imports are declarations of the program
+  | 'misplaced-export' // an `export` statement that is not a direct statement of a program; exports are declarations of the program
+  | 'import-not-first' // an `import` statement after a statement that is not an import (comments and pragmas excepted): the imports of a program come first
+  | 'import-all-without-from' // `import all` with no `from "…"`: an import of the names that the host supplies names each name
+  | 'invalid-import-specifier' // %0 = `multiline` or `interpolated` — the specifier of `from "…" import` is a single-line string with no `\(…)` interpolation
+  | 'empty-import-list' // an `import` statement that names nothing (`import`, `import ()`)
+  | 'empty-export-list' // an `export` statement that names nothing
+  | 'unsupported-export' // %0 = `type` or `protocol` — types and protocols are engine-wide, so a program sees them without an import; only a `const` and a function are exported
   | 'host-pragma-disabled' // %0 = pragma name (host-state pragmas gated off)
   | 'error-directive' // %0 = message from a `#error` pragma
   | 'format-directive-ignored' // %0 = the comment — a `// epsil-format:` comment that `formatEpsil` did not apply: its value is not `off` or `on`, or it is not on a line of its own between statements

@@ -73,9 +73,18 @@ export type Occurrence = {
 };
 
 /** What form of construct bound the group's name — or `free` when nothing in
- * the document did (an undeclared symbol, or a library name). */
+ * the document did (an undeclared symbol, or a library name). `import` is a
+ * local name of an `import` statement: a read-only view of a definition that
+ * the host resolves, whose kind the source does not tell. */
 export type BindingKind =
-  'function' | 'parameter' | 'variable' | 'loop' | 'pattern' | 'type' | 'free';
+  | 'function'
+  | 'parameter'
+  | 'variable'
+  | 'loop'
+  | 'pattern'
+  | 'type'
+  | 'import'
+  | 'free';
 
 /**
  * Every occurrence in the document that resolves to ONE binding — renaming
@@ -654,6 +663,42 @@ export function documentBindings(
         bindFunctionName(statement, scope, false);
   }
 
+  /**
+   * Bind the local names of an `import` statement into `scope`:
+   * `["Import", source, item, …]`, where an item is `name` or `["Tuple",
+   * name, local]`. A local name is visible in the whole scope, as a
+   * `function` is (the imports come before every other statement). The
+   * first name of a pair names a definition of the exporter, not a binding
+   * of this document, and is not an occurrence; `import all` (the symbol
+   * `All`, spelled `all`) binds nothing.
+   */
+  function bindImportItems(
+    node: MathJsonExpression,
+    scope: Scope,
+    withOccurrence: boolean
+  ): void {
+    const ops = [...operands(node)];
+    for (let i = 1; i < ops.length; i++) {
+      const item = ops[i];
+      const local = operator(item) === 'Tuple' ? operand(item, 2) : item;
+      const written = writtenSymbol(local);
+      if (written === undefined) continue;
+      const group = ensureBinding(
+        scope,
+        written.name,
+        'import',
+        spanOf(item) ?? written.span,
+        scope.span[0]
+      );
+      if (withOccurrence)
+        group.occurrences.push({
+          start: written.span[0],
+          end: written.span[1],
+          role: 'definition',
+        });
+    }
+  }
+
   /** Bind the name a `type` or `protocol` statement declares into `scope`,
    * visible scope-wide. */
   function bindTypeName(
@@ -1064,6 +1109,34 @@ export function documentBindings(
         // The type operand of a type test (`v is point`, a typed `match`
         // pattern).
         typeText(operand(node, 1), scope);
+        return;
+      }
+
+      case 'Import':
+        bindImportItems(node, scope, true);
+        return;
+
+      case 'Export': {
+        // `["Export", item, …]`: the local name of each item (`local`, or the
+        // first name of `["Tuple", local, public]`) is a read of a binding of
+        // the program. The public name is a name for the importers.
+        // The `Export` of the prefix form (`export const k = 2`) follows its
+        // declaration, and its item has the span of the declared name: that
+        // span is already the definition occurrence, and records nothing.
+        for (const item of operands(node)) {
+          const local = operator(item) === 'Tuple' ? operand(item, 1) : item;
+          const written = writtenSymbol(local);
+          if (
+            written !== undefined &&
+            scope.bindings
+              .get(written.name)
+              ?.occurrences.some(
+                (o) => o.role === 'definition' && o.start === written.span[0]
+              ) === true
+          )
+            continue;
+          walk(local, scope);
+        }
         return;
       }
 
@@ -1561,6 +1634,11 @@ export function documentBindings(
   if (ast !== null) {
     if (operator(ast) === 'Program') {
       const statements = [...operands(ast)];
+      // The imports first: a top-level declaration of an imported name
+      // joins the group of the import, whose kind stays `import`.
+      for (const statement of statements)
+        if (statement !== null && operator(statement) === 'Import')
+          bindImportItems(statement, root, false);
       hoistFunctions(statements, root);
       hoistDeclarations(statements, root);
       for (const statement of statements) walk(statement, root);

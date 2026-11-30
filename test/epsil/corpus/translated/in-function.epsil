@@ -1,0 +1,8 @@
+// A loop that builds a list inside a function.
+function evens(xs) {
+  let result = []
+  for x in xs { if x % 2 == 0 { result = append(result, x) } }
+  result
+}
+evens(1..10)
+// ➔ [2,4,6,8,10]

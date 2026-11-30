@@ -33,7 +33,51 @@
   `epsil mcp` server has a `fix` tool; in VS Code, the light bulb on such a
   call offers its rewrite. With `--pipes`, a chain of three or more nested
   calls becomes a pipeline: `sum(map(f, integerDigits(n)))` becomes
-  `integerDigits(n) |> map(f, _) |> sum`.
+  `integerDigits(n) |> map(f, _) |> sum`. With `--loops`, a loop that builds a
+  list or counts becomes a comprehension:
+  `let out = []` followed by `for x in xs { out = append(out, x^2) }` becomes
+  `let out = [x^2 for x in xs]`. The VS Code light bulb offers the same
+  rewrite on such a loop.
+
+- **Epsil has `import` and `export`.** A program imports a name that its host
+  supplies and exports the names that it makes available to other programs:
+
+  ```epsil
+  import samples, gain as g
+
+  export const threshold = 0.5
+  export function scale(xs: list<real>) { xs |> map(x => g * x) }
+  ```
+
+  An import with no `from` asks the host for the name: a notebook supplies the
+  names that its other cells export. An imported name is a read-only view of
+  the definition: a read gives its current value, and an imported function
+  runs in the scope where it was defined. An assignment to it is the error
+  `read-only-import`. Only a `const` and a function are exported
+  (`invalid-export` otherwise). Every import is resolved before the program
+  runs: a name that does not resolve is the error `unresolved-import`, and no
+  statement runs. The list form `export a, b as c` exports names declared
+  elsewhere in the program, and re-exports an import. `from "…" import …`
+  passes its string to the host; a file cannot be imported yet
+  (`unsupported-specifier` with no host), and types and protocols are not
+  exported yet (`unsupported-export`).
+
+  For a host: `programInterface(source)` lists the imports and the exports of
+  a source with no evaluation; the option `resolveImport` of `executeEpsil()`
+  and `checkEpsil()` gives, for each import, the scope that holds the
+  definition; `ce.bindImport(name, { scope }, target)` binds a read-only view
+  of a definition of one scope in another scope, `ce.unbindImport(name,
+  target)` removes it, and `ce.importResolver` is the resolver of the
+  `Import` statements of a `Program`. The MathJSON forms
+  are `["Import", source, …items]` and `["Export", …items]`.
+
+### Behavior Changes
+
+- **`import` and `export` are keywords of Epsil.** They were reserved and not
+  in use, so each was an ordinary name. A statement that starts with `import`
+  or `export` is now an import or an export (`import = 3` is a syntax error),
+  and a use of the name in an expression is reported as `reserved-word`.
+  Write such a name in its verbatim form: `` `import` ``.
 
 ## 0.208.0 _2026-11-30_
 

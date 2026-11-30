@@ -109,6 +109,28 @@ type AssignValue = KernelAssignValue<
 >;
 type Scope = KernelScope<BoxedDefinition>;
 type InspectableScope = KernelInspectableScope<BoxedDefinition>;
+
+/** The request of an `Import` statement to `ce.importResolver`: the name
+ * `name`, from the source `specifier`, or from the host when there is no
+ * specifier.
+ *
+ * @category Definitions */
+export type ImportRequest = { specifier?: string; name: string };
+
+/** The answer of `ce.importResolver`: the scope that holds the definition,
+ * and the name of the definition in that scope (by default, the requested
+ * name).
+ *
+ * @category Definitions */
+export type ImportSource = { scope: Scope; name?: string };
+
+/** A function that finds the scope of an imported name, or `undefined` when
+ * the name does not resolve. See `ce.importResolver`.
+ *
+ * @category Definitions */
+export type ImportResolver = (
+  request: ImportRequest
+) => ImportSource | undefined;
 type NarrowingSink = KernelNarrowingSink<BoxedDefinition>;
 type EvalContext = KernelEvalContext<
   Expression,
@@ -2475,6 +2497,48 @@ export interface IComputeEngine {
     bindings?: Record<string, Type | TypeString | BoxedDefinition>,
     parent?: Scope
   ): InspectableScope;
+
+  /**
+   * The function that an `Import` statement of a `Program` calls to find
+   * the scope that holds an imported name, or `undefined` when no host
+   * supplies names: the import is then the error `unresolved-import`.
+   *
+   * A host (a notebook) keeps the scope in which it ran a program, and
+   * answers with that scope for a name that the program exports.
+   */
+  importResolver: ImportResolver | undefined;
+
+  /**
+   * Bind `name` in `scope` (by default, the current lexical scope) as a
+   * read-only VIEW of the definition that `source.scope` holds under
+   * `source.name` (by default, `name`). The two scopes hold the same
+   * definition: a read gives the current value of the source binding, and a
+   * call of a function runs its body in the scope where it was defined.
+   *
+   * An `Assign`, an `AddTo`, a `DefineFunction` or a `Declare` of the name
+   * whose binding, found from the current scope, is the view gives the error
+   * `read-only-import` and changes nothing. The scope that owns the
+   * definition still writes it. A declaration in a nested scope shadows the
+   * view.
+   *
+   * Throws when `source.scope` has no own binding of that name, and when
+   * `scope` has an own binding of `name` that is not a view. A view can be
+   * bound again, to the same definition or to another one. `unbindImport()`
+   * removes it.
+   */
+  bindImport(name: string, source: ImportSource, scope?: Scope): void;
+
+  /**
+   * Remove the view `name` that `bindImport()` bound in `scope` (by default,
+   * the current lexical scope). The definition is left as it is, in the
+   * scope that owns it; the name is then unbound in `scope`, and can be
+   * declared there. Returns `false`, and changes nothing, when `scope` has
+   * no view of that name (`ce.undeclare()` refuses a view).
+   *
+   * An expression boxed before the call can keep the definition it was
+   * bound to: box the expression again to read the scope as it is now.
+   */
+  unbindImport(name: string, scope?: Scope): boolean;
 
   /**
    *

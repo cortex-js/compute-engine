@@ -1,0 +1,5 @@
+// The JavaScript spread idiom: `out = [...out, x]` in a loop.
+let out = []
+for i in 1..5 { out = [...out, i * i] }
+out
+// ➔ [1,4,9,16,25]

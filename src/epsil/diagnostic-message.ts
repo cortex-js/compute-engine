@@ -68,6 +68,24 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `"${args[0]}" declares its type variables twice: "function ${args[0]}<T>(…)" and "… where T" are the same binding site, so use one or the other`;
     case 'generic-clause-unsupported':
       return `"${args[0]}" is generic; generic functions are single-clause — they cannot use literal parameters or be extended with more clauses`;
+    case 'misplaced-import':
+      return `An "import" statement is valid only at the top level of a program, not in a block or a function body`;
+    case 'misplaced-export':
+      return `An "export" statement is valid only at the top level of a program, not in a block or a function body`;
+    case 'import-not-first':
+      return `The "import" statements of a program come before every other statement; move this one up`;
+    case 'import-all-without-from':
+      return `"import all" needs a source, as in 'from "./shapes.epsil" import all'; to import names that the host supplies, name each one: "import a, b"`;
+    case 'invalid-import-specifier':
+      return args[0] === 'interpolated'
+        ? `The source after "from" is a plain string: it cannot hold an interpolation "\\(…)"`
+        : `The source after "from" is a string on one line`;
+    case 'empty-import-list':
+      return `Expected a name after "import"`;
+    case 'empty-export-list':
+      return `Expected a name or a declaration after "export"`;
+    case 'unsupported-export':
+      return `A ${args[0] === 'protocol' ? 'protocol' : 'type'} cannot be exported: types and protocols are visible to every program without an import. Remove "export"`;
     case 'control-outside-loop':
       return `"${args[0]}" is only valid inside a "while" or "for" body; the loop context resets at every function and lambda boundary`;
     case 'assign-in-condition':

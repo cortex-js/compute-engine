@@ -1,0 +1,11 @@
+// A running total: each element depends on the one before it, so the loop
+// is not a comprehension and stays as written.
+let values = [5, 3, 8, 2]
+let totals = []
+let acc = 0
+for v in values {
+  acc += v
+  totals = append(totals, acc)
+}
+totals
+// ➔ [5,8,16,18]
