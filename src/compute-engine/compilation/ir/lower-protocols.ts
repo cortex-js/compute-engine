@@ -78,6 +78,38 @@ export function protocolLowering(cx: Lowering) {
   const implementations = (
     e: Fn
   ): { key: object; literal: Fn; implementation: true }[] | undefined => {
+    const all = candidates(e);
+    return all === undefined
+      ? undefined
+      : (all ?? []).filter((b) => b !== undefined);
+  };
+
+  /** As `implementations()`, but `null` when one of the implementations
+   *  that the call can select has no body that the compiler reads (a
+   *  conditional conformance, an implementation that is not a function
+   *  literal), or the dispatcher has no candidates: a check of what those
+   *  bodies read then fails closed (`engineArgument()` of `lower.ts`,
+   *  CE-2112). */
+  const readImplementations = (
+    e: Fn
+  ):
+    { key: object; literal: Fn; implementation: true }[] | null | undefined => {
+    const all = candidates(e);
+    if (all === undefined) return undefined;
+    if (all === null || all.some((b) => b === undefined)) return null;
+    return all as { key: object; literal: Fn; implementation: true }[];
+  };
+
+  /** The binding of each implementation, not of the host, that a call `e`
+   *  of a dispatcher can select, or `undefined` for one with no function
+   *  literal; `null` when the dispatcher lists no candidates, `undefined`
+   *  when the head of `e` is not a dispatcher. */
+  const candidates = (
+    e: Fn
+  ):
+    | ({ key: object; literal: Fn; implementation: true } | undefined)[]
+    | null
+    | undefined => {
     if (
       e.operatorDefinition === undefined ||
       !isProtocolDispatcher({ operator: e.operatorDefinition } as never)
@@ -85,8 +117,12 @@ export function protocolLowering(cx: Lowering) {
       return undefined;
     const ce = e.engine as unknown as IComputeEngine;
     const receiver = e.ops[0]?.type.type;
-    const out: { key: object; literal: Fn; implementation: true }[] = [];
-    for (const c of protocolDispatchCandidates(ce, e.operator) ?? []) {
+    const listed = protocolDispatchCandidates(ce, e.operator);
+    if (listed === null) return null;
+    const out: (
+      { key: object; literal: Fn; implementation: true } | undefined
+    )[] = [];
+    for (const c of listed) {
       if (c.host) continue;
       if (
         receiver !== undefined &&
@@ -94,8 +130,7 @@ export function protocolLowering(cx: Lowering) {
         !typesOverlap(c.widest, receiver)
       )
         continue;
-      const binding = implementation(ce, c.edge, e.operator);
-      if (binding !== undefined) out.push(binding);
+      out.push(implementation(ce, c.edge, e.operator));
     }
     return out;
   };
@@ -294,5 +329,5 @@ export function protocolLowering(cx: Lowering) {
     return { call: ce._fn(member, args) as Fn, binding, values };
   };
 
-  return { dispatch, implementations };
+  return { dispatch, implementations, readImplementations };
 }

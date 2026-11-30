@@ -3212,9 +3212,15 @@ or of a protocol method that passes it on to the host
 function when the host calls it, so the function reads only names that the
 engine holds: a name of the engine with a value, read at that time (a variable
 that the compiled code assigns is published before the call), its own
-parameters and locals, and the functions it calls. A function that reads a
-parameter or a local of the compiled code (`box.apply((i) => i + t)` in
-`(t: integer) => …`) declines, unless the host declares the position
+parameters and locals, and the functions it calls: a user function, or a
+protocol method (`src.get(x, y)`, CE-2112) when the body of each
+implementation that the call can select by the static type of its receiver
+(each one, for a receiver of no stated type) reads only such names. An
+implementation of the host is held by the engine; a call that can select an
+implementation whose body the compiler does not read (a conditional
+conformance) declines. A function that reads a parameter or a local of the
+compiled code (`box.apply((i) => i + t)` in `(t: integer) => …`) declines,
+unless the host declares the position
 `keeps: false` (below). A function that reads an input of the compilation (a
 name with no value) declines, and so does any other use of the parameter
 that holds a function value (`f(3)`, `f + 1`).

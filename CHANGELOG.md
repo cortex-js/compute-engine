@@ -2,6 +2,18 @@
 
 ### Improvements
 
+- **Compiled JavaScript gives the host a function that calls a protocol
+  method.** A timer callback such as
+  `t => do { dst.fill((x, y) => src.get(x, y)); draw(image(dst)) }`, whose
+  pixel function reads another bitmap through the protocol method `get`,
+  declined ("a function value given to a function that reads get, a name of
+  the compiled code or an input, which the engine does not hold") and ran in
+  the interpreter. So did a named function that calls the method, such as the
+  `next` of a Game of Life. It now compiles: the engine holds the method, and
+  the compiler reads the body of each implementation that the call can select,
+  as for a user function. An implementation that reads a name that the engine
+  does not hold still declines.
+
 - **Compiled JavaScript passes a list that `reduce` builds to a function of the
   host.** A timer callback that draws a polyline through computed points, with
   the points joined by a fold such as

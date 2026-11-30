@@ -10257,14 +10257,14 @@ function lowerOnce(
     type Lambda = { _isLambda?: boolean; _lambdaLiteral?: Expression };
     /** Why the engine does not hold the name `n`, of the definitions `od`
      *  and `vd`, read in a function of the binders `bound`, or `undefined`.
-     *  `head`: the head of a call, which can be a structural form of no
-     *  definition (`Typed`). */
+     *  `call`: the call whose head is `n`, which can be a structural form
+     *  of no definition (`Typed`). */
     const held = (
       n: string,
       od: object | undefined,
       vd: { value?: unknown; isConstant?: boolean } | undefined,
       bound: Set<string>,
-      head = false
+      call?: Expression
     ): string | undefined => {
       if (published(n)) return undefined;
       if (given(n)) {
@@ -10284,9 +10284,27 @@ function lowerOnce(
         if (library(od)) return undefined;
         const l = od as Lambda;
         if (l._isLambda) return follow(n, l._lambdaLiteral);
+        // A call of a protocol method: the engine holds the dispatcher, and
+        // the body of each implementation that it can select is followed
+        // as the body of a user function (CE-2112). An implementation of
+        // the host is not in the list: the engine holds it. One whose body
+        // the compiler does not read (a conditional conformance) declines.
+        const dispatched = isFunction(call)
+          ? protocols.readImplementations(call)
+          : undefined;
+        if (dispatched === null)
+          decline(
+            op,
+            `a function value given to a function that calls ${n}, a protocol method with an implementation whose body the compiler does not read (a conditional conformance)`
+          );
+        if (dispatched !== undefined)
+          return dispatched.reduce<string | undefined>(
+            (m, c) => m ?? follow(n, c.literal),
+            undefined
+          );
         return isHostFunctionDefinition(od as never) ? undefined : n;
       }
-      if (vd === undefined) return head ? undefined : n;
+      if (vd === undefined) return call !== undefined ? undefined : n;
       const v = vd.value as Expression | undefined;
       if (v === undefined) return vd.isConstant ? undefined : n;
       return isFunction(v, 'Function') ? follow(n, v) : undefined;
@@ -10307,7 +10325,7 @@ function lowerOnce(
         return held(x.symbol, x.operatorDefinition, x.valueDefinition, bound);
       const parts = isFunction(x) ? x.ops : isDictionary(x) ? x.values : [];
       const head = isFunction(x)
-        ? held(x.operator, x.operatorDefinition, x.valueDefinition, bound, true)
+        ? held(x.operator, x.operatorDefinition, x.valueDefinition, bound, x)
         : undefined;
       return parts.reduce<string | undefined>(
         (n, y) => n ?? read(y, bound),
