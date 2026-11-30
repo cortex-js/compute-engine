@@ -301,7 +301,10 @@ style has no options:
   (`list<real>`).
 - A list, a tuple or an argument list that does not fit has one element per
   line and a trailing comma. A list of literals (numbers, strings, names, and
-  lists or tuples of them) fills each line instead.
+  lists or tuples of them) fills each line instead. When the last argument of
+  a call is a list or a function with a body, and the call up to it fits, it
+  opens on the line of the call: `map(isValid, [` … `])`,
+  `any(xs, x => do {` … `})`.
 - A long right side of `=` moves to the next line when it fits there whole;
   otherwise it breaks inside its brackets.
 - A chain of operators that does not fit breaks before each operator, so each
@@ -387,6 +390,7 @@ client from a non-local origin.
 | :---------- | :------------------------------------------------------------- |
 | `evaluate`  | Run a complete program; returns the value as display text, Epsil source and MathJSON, plus diagnostics |
 | `check`     | Parse and report diagnostics without evaluating                |
+| `format`    | Write a program in the Epsil style (see [Formatting a Program](#formatting-a-program)); a `margin` argument changes the 80-column limit |
 | `doc`       | Look up a library symbol, or search the library by keywords    |
 | `parse`     | Convert Epsil source to MathJSON                              |
 | `serialize` | Convert MathJSON to Epsil source                              |

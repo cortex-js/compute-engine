@@ -16,6 +16,7 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { explainErrorCode } from '../epsil/error-explanations.js';
+import { formatEpsil } from '../epsil/format-epsil.js';
 import {
   budgetCauseOf,
   checkDeadline,
@@ -42,7 +43,7 @@ import type { EpsilSession, EvaluationResult, McpOptions } from './types.js';
 /**
  * `epsil mcp` — a Model Context Protocol server over stdio or Streamable
  * HTTP, exposing the same operations as the CLI as tools (`evaluate`,
- * `check`, `doc`, `parse`, `serialize`), a `compile` tool that shows the code
+ * `check`, `format`, `doc`, `parse`, `serialize`), a `compile` tool that shows the code
  * a compilation target generates for an expression, and the agent-facing
  * cards as resources. It is implemented directly rather than through the MCP SDK
  * to keep the package dependency-free.
@@ -120,6 +121,23 @@ const TOOLS = [
           type: 'boolean',
           description:
             'Also report the effects inferred for each top-level function definition',
+        },
+      },
+      required: ['source'],
+    },
+    annotations: readOnlyAnnotations(),
+  },
+  {
+    name: 'format',
+    description:
+      'Write an Epsil program in the Epsil style (2-space indent, lines within 80 columns, spaced operators except ^ and ..). Only whitespace, line breaks, trailing commas and the ; between statements change; comments are kept. Returns the formatted text, and "changed": false when the source was already formatted. A program with a syntax error is not formatted: the result has "ok": false and the diagnostics.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', description: 'Epsil source code' },
+        margin: {
+          type: 'number',
+          description: 'The column that a line should not pass (default: 80)',
         },
       },
       required: ['source'],
@@ -728,6 +746,8 @@ class McpServer {
           return await this.evaluate(args);
         case 'check':
           return this.check(args);
+        case 'format':
+          return this.format(args);
         case 'doc':
           return this.doc(args);
         case 'parse':
@@ -808,6 +828,25 @@ class McpServer {
             }),
       });
     });
+  }
+
+  private format(args: Record<string, unknown>): unknown {
+    const source = requireString(args, 'source');
+    const margin = args.margin;
+    if (
+      margin !== undefined &&
+      (typeof margin !== 'number' ||
+        !Number.isSafeInteger(margin) ||
+        margin < 1)
+    )
+      throw new Error('Expected "margin" to be a positive integer (columns).');
+    const result = formatEpsil(source, { margin });
+    if (!result.ok)
+      return toolResult({
+        ok: false,
+        diagnostics: result.diagnostics.map((x) => diagnosticToJson(x, source)),
+      });
+    return toolResult({ ok: true, text: result.text, changed: result.changed });
   }
 
   private doc(args: Record<string, unknown>): unknown {

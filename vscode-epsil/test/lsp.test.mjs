@@ -1561,5 +1561,40 @@ await scenario(
   }
 );
 
+// ── Formatting ──────────────────────────────────────────────────────────
+await scenario('formatting', undefined, async (c) => {
+  await c.open(URI, 'let   x=1+2 // sum\nf(x)=x^2');
+  const edits = await c.request('textDocument/formatting', {
+    textDocument: { uri: URI },
+    options: { tabSize: 4, insertSpaces: true },
+  });
+  check(
+    'the document is replaced by its formatted text',
+    edits?.length === 1 &&
+      edits[0].newText === 'let x = 1 + 2 // sum\nf(x) = x^2\n' &&
+      edits[0].range.start.line === 0 &&
+      edits[0].range.end.line === 1 &&
+      edits[0].range.end.character === 8,
+    JSON.stringify(edits)
+  );
+});
+
+await scenario(
+  'formatting leaves a program with a syntax error',
+  undefined,
+  async (c) => {
+    await c.open(URI, 'let = 3');
+    const edits = await c.request('textDocument/formatting', {
+      textDocument: { uri: URI },
+      options: { tabSize: 2, insertSpaces: true },
+    });
+    check(
+      'no edit',
+      Array.isArray(edits) && edits.length === 0,
+      JSON.stringify(edits)
+    );
+  }
+);
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

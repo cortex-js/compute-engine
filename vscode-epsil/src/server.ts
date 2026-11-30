@@ -44,6 +44,7 @@ import {
   ComputeEngine,
   epsilCompletions,
   epsilSignatureHelp,
+  formatEpsil,
   resolveLibraryNames,
   type EpsilCompletionItem,
 } from '../../src/epsil.js';
@@ -188,6 +189,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
       renameProvider: { prepareProvider: true },
       completionProvider: {},
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
+      documentFormattingProvider: true,
     },
   };
 });
@@ -1222,6 +1224,40 @@ function outlineKind(group: BindingGroup): SymbolKind | undefined {
   if (group.kind === 'type') return SymbolKind.Struct;
   return undefined;
 }
+
+/**
+ * Format Document: the whole program in the Epsil style, as `epsil format`
+ * writes it. The style is fixed, so the editor's tab size and other options
+ * are ignored. A program with a syntax error is left as it is: its
+ * diagnostics are already shown.
+ */
+connection.onDocumentFormatting(({ textDocument }): TextEdit[] | null => {
+  const document = documents.get(textDocument.uri);
+  if (document === undefined) return null;
+  const source = document.getText();
+  const result = formatEpsil(source);
+  if (!result.ok) {
+    // A defect of the formatter, not of the program: say why nothing changed.
+    const failed = result.diagnostics.find(
+      (d) => d.message[0] === 'format-failed'
+    );
+    if (failed !== undefined)
+      void connection.window.showWarningMessage(
+        `Epsil: the document was not formatted (${failed.message[1]}).`
+      );
+    return [];
+  }
+  if (!result.changed) return [];
+  return [
+    {
+      range: {
+        start: document.positionAt(0),
+        end: document.positionAt(source.length),
+      },
+      newText: result.text,
+    },
+  ];
+});
 
 connection.onDocumentSymbol(
   ({ textDocument }): DocumentSymbol[] | SymbolInformation[] | null => {

@@ -13,6 +13,10 @@
   JavaScript, `formatEpsil(source, { margin, cursor })` returns the text, or
   the syntax errors of a program it does not format, and maps an editor
   cursor to the same place of the formatted text.
+  When the last argument of a call is a list or a function with a body, it
+  opens on the line of the call: `map(isValid, [` … `])`. In VS Code, the
+  Epsil extension formats with **Format Document** (and `editor.formatOnSave`),
+  and the `epsil mcp` server has a `format` tool.
 
 ## 0.208.0 _2026-11-30_
 

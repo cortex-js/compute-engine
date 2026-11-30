@@ -58,6 +58,94 @@ describe('formatEpsil: the style', () => {
     );
   });
 
+  test('the last argument of a call, a list or a function with a body, opens on the line of the call', () => {
+    expect(
+      format(
+        'map(isValidIsbn, ["3-598-21508-8", "3-598-21508-9", "3-598-21507-X", "3598215088", "3-598-2X507-9"])'
+      )
+    ).toBe(
+      [
+        'map(isValidIsbn, [',
+        '  "3-598-21508-8", "3-598-21508-9", "3-598-21507-X", "3598215088",',
+        '  "3-598-2X507-9",',
+        '])',
+        '',
+      ].join('\n')
+    );
+    expect(
+      format(
+        'any(1..(length(ds) - 1), i => do { let lo = fromDigits(drop(ds, i)); lo > 0 && fromDigits(take(ds, i)) + lo == n })'
+      )
+    ).toBe(
+      [
+        'any(1..(length(ds) - 1), i => do {',
+        '  let lo = fromDigits(drop(ds, i))',
+        '  lo > 0 && fromDigits(take(ds, i)) + lo == n',
+        '})',
+        '',
+      ].join('\n')
+    );
+    // When the call up to the list does not fit, the arguments break as usual
+    // (here they are literals, so they fill the line).
+    expect(
+      format(
+        'someVeryLongFunctionName(anArgumentWithALongName, anotherArgumentWithALongName, [1, 2])'
+      )
+    ).toBe(
+      [
+        'someVeryLongFunctionName(',
+        '  anArgumentWithALongName, anotherArgumentWithALongName, [1, 2],',
+        ')',
+        '',
+      ].join('\n')
+    );
+    // A comment inside the body does not change the layout; a comment
+    // between the arguments does.
+    expect(
+      format('map(xs, x => do {\n  // note\n  let y = x + 1\n  y * 2\n})')
+    ).toBe('map(xs, x => do {\n  // note\n  let y = x + 1\n  y * 2\n})\n');
+    expect(
+      format('map(xs, // the values\n  x => do { let y = x + 1; y * 2 })')
+    ).toBe(
+      [
+        'map(',
+        '  xs, // the values',
+        '  x => do {',
+        '    let y = x + 1',
+        '    y * 2',
+        '  },',
+        ')',
+        '',
+      ].join('\n')
+    );
+    // Parameters that do not fit on the line of the call: no hug.
+    expect(
+      format(
+        'let r = map(xs, (aaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb) => do { let y = 1; y })'
+      )
+    ).toMatch(/^let r = map\(\n  xs,\n/);
+    // A body that is not the block itself: no hug.
+    expect(
+      format(
+        'f(xs, x => x + do { let y = 1; let zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz = 2; y })'
+      )
+    ).toMatch(/^f\(\n  xs,\n/);
+    // Two lists: neither opens on the line of the call.
+    expect(
+      format(
+        'zip(["aaaaaaaa", "bbbbbbbbbb", "cccccccccc"], ["dddddddddd", "eeeeeeeeee", "ffffffffff"])'
+      )
+    ).toBe(
+      [
+        'zip(',
+        '  ["aaaaaaaa", "bbbbbbbbbb", "cccccccccc"],',
+        '  ["dddddddddd", "eeeeeeeeee", "ffffffffff"],',
+        ')',
+        '',
+      ].join('\n')
+    );
+  });
+
   test('a long right side of `=` moves to the next line when it fits there', () => {
     expect(
       format(

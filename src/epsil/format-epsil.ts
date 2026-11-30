@@ -413,7 +413,12 @@ type Doc =
   | { k: 'ifBreak'; b: Doc; f: Doc; id?: symbol }
   | { k: 'suffix'; text: string }
   | { k: 'breakParent' }
-  | { k: 'rhs'; head: Doc; rhs: Doc };
+  | { k: 'rhs'; head: Doc; rhs: Doc }
+  /** A call whose last argument can open on the line of the call: `expanded`
+   * when it fits on one line; otherwise `head` (the call up to its last
+   * argument, flat) then `last`, when `head` and the first line of `last`
+   * fit; otherwise `expanded`, broken. */
+  | { k: 'choice'; expanded: Doc; head: Doc; last: Doc; lastMode: Mode };
 
 const line: Doc = { k: 'line', hard: false, soft: false };
 const softline: Doc = { k: 'line', hard: false, soft: true };
@@ -1053,6 +1058,9 @@ class Formatter {
     if (g.comprehension && g.items.length === 1)
       return this.comprehension(g.items[0], open, close, closeLead, child);
 
+    // A comment before the last argument keeps it off the line of the call.
+    const lastLead =
+      (firstTok(g.items[g.items.length - 1] ?? [])?.lead.length ?? 0) > 0;
     const items = g.items.map((item) => {
       const last = lastTok(item);
       const trail = last ? last.trail.splice(0) : [];
@@ -1108,13 +1116,41 @@ class Formatter {
       !g.hasComments &&
       g.items.every((item) => isLiteralItem(item));
     const body: Doc = fillable ? { k: 'fill', parts, reserve: 1 } : parts;
-    return group([
+    const expanded = group([
       open,
       force,
       indent([softline, body, trailingComma, ...lastComments, ...closing]),
       softline,
       close,
     ]);
+
+    // The last argument of a call, when it is a list or a function with a
+    // body, opens on the line of the call: `map(xs, [` … `])`.
+    const leading = items.slice(0, -1);
+    if (
+      g.isCall &&
+      // Comments at the level of the call (a comment inside the last
+      // argument is printed with it).
+      !hasHard(open) &&
+      !lastLead &&
+      items.every(({ trail }) => trail.length === 0) &&
+      closeLead.length === 0 &&
+      !comprehension &&
+      isHuggable(g.items[g.items.length - 1]) &&
+      !g.items.slice(0, -1).some(isHuggable) &&
+      !leading.some(({ doc }) => hasHard(doc))
+    ) {
+      return {
+        k: 'choice',
+        expanded,
+        head: [open, ...leading.map(({ doc }) => [doc, ', '])],
+        last: [items[items.length - 1].doc, close],
+        // A list opens on the line of the call; a function opens there with
+        // its parameters on one line, up to its body.
+        lastMode: isList(g.items[g.items.length - 1]) ? 'break' : 'flat',
+      };
+    }
+    return expanded;
   }
 
   /**
@@ -1242,6 +1278,29 @@ function isListOrCall(elems: Elem[]): boolean {
     a.tok.type === 'SYMBOL' &&
     b.kind === 'group' &&
     b.isCall
+  );
+}
+
+/** Whether an argument can open on the line of its call: a list
+ * (`[…]`), or a function whose body is a block (`x => do { … }`). */
+function isHuggable(item: Elem[]): boolean {
+  if (isList(item)) return true;
+  let arrow = item.length - 1;
+  while (arrow >= 0 && !isOperator(item[arrow], '=>')) arrow -= 1;
+  if (arrow < 0) return false;
+  const body = item.slice(arrow + 1);
+  if (body.length === 2 && isWord(body[0], 'do')) return isBlock(body[1]);
+  return body.length === 1 && isBlock(body[0]);
+}
+
+/** Whether `item` is one list that is not empty. */
+function isList(item: Elem[]): boolean {
+  const [e] = item;
+  return (
+    item.length === 1 &&
+    e.kind === 'group' &&
+    e.open.tok.type === 'OPEN_BRACKET' &&
+    e.items.length > 0
   );
 }
 
@@ -1489,6 +1548,9 @@ function hasHard(doc: Doc): boolean {
       case 'rhs':
         result = hasHard(doc.head) || hasHard(doc.rhs);
         break;
+      case 'choice':
+        result = hasHard(doc.expanded);
+        break;
       default:
         result = false;
     }
@@ -1512,6 +1574,7 @@ function hasLine(doc: Doc): boolean {
     case 'ifBreak':
       return hasLine(doc.b);
     case 'rhs':
+    case 'choice':
       return true;
     default:
       return false;
@@ -1575,6 +1638,9 @@ function fits(
         break;
       case 'rhs':
         cmds.push([ind, mode, [doc.head, ' ', doc.rhs]]);
+        break;
+      case 'choice':
+        cmds.push([ind, mode, doc.expanded]);
         break;
       default:
         break;
@@ -1705,6 +1771,30 @@ function printDoc(doc: Doc, width: number): string {
         trim();
         out.push('\n' + ' '.repeat(ind));
         pos = ind;
+        break;
+      }
+      case 'choice': {
+        if (
+          mode === 'flat' ||
+          (!hasHard(d.expanded) &&
+            fits([ind, 'flat', d.expanded], cmds, width - pos, false))
+        ) {
+          cmds.push([ind, 'flat', d.expanded]);
+          break;
+        }
+        // The head flat, then the last argument up to its first line break.
+        if (
+          fits(
+            [ind, 'flat', d.head],
+            [...cmds, [ind, d.lastMode, d.last]],
+            width - pos,
+            false
+          )
+        ) {
+          cmds.push([ind, 'break', d.last], [ind, 'flat', d.head]);
+          break;
+        }
+        cmds.push([ind, 'break', d.expanded]);
         break;
       }
       case 'rhs': {

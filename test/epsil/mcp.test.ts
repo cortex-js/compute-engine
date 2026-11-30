@@ -133,11 +133,12 @@ describe('MCP server protocol', () => {
     expect(response.result.protocolVersion).toBe('2025-11-25');
   });
 
-  test('lists the six tools', async () => {
+  test('lists the seven tools', async () => {
     const [response] = await runServer([request(1, 'tools/list')]);
     expect(response.result.tools.map((x: any) => x.name)).toEqual([
       'evaluate',
       'check',
+      'format',
       'doc',
       'parse',
       'serialize',
@@ -283,6 +284,35 @@ describe('MCP server tools', () => {
       fixits: [{ start: 1, end: 2, value: ' + ' }],
     });
     expect(payload(responses[1]).ok).toBe(false);
+  });
+
+  test('format writes a program in the Epsil style', async () => {
+    const responses = await runServer([
+      callTool(1, 'format', { source: 'f(x)=x^2+2*x+1' }),
+      callTool(2, 'format', { source: 'let x = 1\n' }),
+      callTool(3, 'format', { source: 'let = 3' }),
+      callTool(4, 'format', {
+        source: 'let total = alpha + beta + gamma',
+        margin: 24,
+      }),
+      callTool(5, 'format', { source: 'x', margin: '80' }),
+    ]);
+    expect(payload(responses[0])).toMatchObject({
+      ok: true,
+      text: 'f(x) = x^2 + 2 * x + 1\n',
+      changed: true,
+    });
+    expect(payload(responses[1])).toMatchObject({ ok: true, changed: false });
+    const failed = payload(responses[2]);
+    expect(failed.ok).toBe(false);
+    expect(failed.diagnostics[0]).toMatchObject({
+      severity: 'error',
+      code: 'symbol-expected',
+    });
+    expect(payload(responses[3]).text).toBe(
+      'let total =\n  alpha + beta + gamma\n'
+    );
+    expect(responses[4].result.isError).toBe(true);
   });
 
   test('check reports canonicalization-time type errors', async () => {
@@ -747,7 +777,15 @@ describe('MCP Streamable HTTP transport', () => {
       expect(listed.status).toBe(200);
       expect(
         ((await listed.json()) as any).result.tools.map((x: any) => x.name)
-      ).toEqual(['evaluate', 'check', 'doc', 'parse', 'serialize', 'compile']);
+      ).toEqual([
+        'evaluate',
+        'check',
+        'format',
+        'doc',
+        'parse',
+        'serialize',
+        'compile',
+      ]);
 
       const evaluated = await postMcp(
         endpoint,

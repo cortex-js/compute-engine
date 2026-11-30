@@ -71,6 +71,10 @@ solve(x^2 - 2, x) |> N()  // -> [1.4142135623730951, -1.4142135623730951]
 - **Navigation and rename** — Go to Definition, Find All References, occurrence
   highlighting, an Outline (with breadcrumbs and _Go to Symbol_), and Rename
   Symbol (<kbd>F2</kbd>).
+- **Format Document** (<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>, or
+  `editor.formatOnSave`) writes the program in the Epsil style, as
+  `epsil format` does: a 2-space indent and lines within 80 columns. A program
+  with a syntax error is left as it is.
 - **Epsil: Show Representation** (the `{}` button in the editor title bar) —
   opens a read-only pane beside your file showing what the engine makes of it:
   the **MathJSON** it parses to, its **canonical form**, or the program as
