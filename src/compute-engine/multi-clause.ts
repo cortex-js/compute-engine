@@ -43,6 +43,7 @@ import type {
 
 import { isFunction, isSymbol } from './boxed-expression/type-guards.js';
 import { _BoxedOperatorDefinition } from './boxed-expression/boxed-operator-definition.js';
+import { signatureMapsEveryPositionToCells } from './boxed-expression/callback-broadcast-admission.js';
 import { BOUND_ROLE, RAW_ROLE } from './library/operand-roles.js';
 import {
   armAdmission,
@@ -1460,11 +1461,18 @@ function installClauseList(
     // their parameter slots read the signatures of the clauses
     // (`wholeCollectionSlotArm()`, `effects-inference.ts`).
     _isMultiClause: true,
-    // A clause set binds a collection argument whole (an overload set is
-    // the exception to P3 of the parameter-binding model), as the
-    // single-function assign route does (`engine-declarations.ts`): the flag
-    // is `false`.
-    broadcastable: false,
+    // The clauses of one name bind a collection argument whole (an overload
+    // set is the exception to P3 of the parameter-binding model): the
+    // argument selects the clause, so the annotation of one clause does not
+    // split it. One signature maps: a signature of one arm, declared on the
+    // name (`ce.declare('fib', '(broadcastable<integer>) -> integer')`) or
+    // of a lone clause, whose every parameter is `broadcastable<T>` with a
+    // `T` that holds no list and no tuple. Each element then selects its
+    // clause. A hold or binder definition never maps.
+    broadcastable:
+      !hold &&
+      bindPositions.length === 0 &&
+      signatureMapsEveryPositionToCells(signature),
     _derivedBroadcastable: true,
     evaluate: selectingEvaluate(ce, id, frozen, hold, attrs),
   };

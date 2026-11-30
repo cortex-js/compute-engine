@@ -39,7 +39,7 @@
  * with an effect, no parameter is pointwise.
  */
 
-import type { Expression } from '../../global-types.js';
+import type { Expression, FunctionInterface } from '../../global-types.js';
 import type { Type } from '../../../common/type/types.js';
 import { cannotHoldAList } from '../../../common/type/subtype.js';
 import { isFunction, isSymbol } from '../../boxed-expression/type-guards.js';
@@ -132,7 +132,7 @@ function pointwiseOf(
               (n, i): n is string => n !== undefined && lists.has(i)
             )
           );
-    const use = walk(literal.ops[0], names, listNames, running);
+    const use = walk(literal.ops[0], names, listNames, running, new Map());
     result = untyped.map((u, i) => {
       const name = nameAt[i];
       return (
@@ -206,28 +206,40 @@ function branchOnlyOf(
 function readOutsideBranch(
   e: Expression,
   name: string,
-  running: Set<Expression>
+  running: Set<Expression>,
+  seen: Set<Expression> = new Set()
 ): boolean {
   if (isSymbol(e)) return e.symbol === name;
   if (!isFunction(e)) return false;
+  // `seen` holds the nodes already searched, each of which gave false.
+  if (seen.has(e)) return false;
+  seen.add(e);
   if (e.operator === 'If' || e.operator === 'Which')
-    return e.nops > 0 && readOutsideBranch(e.ops[0], name, running);
+    return e.nops > 0 && readOutsideBranch(e.ops[0], name, running, seen);
   const callee = calleeLiteral(e);
   if (callee !== undefined) {
     const declared =
       e.operatorDefinition?.signature?.type ?? e.valueDefinition?.type?.type;
     const inner = branchOnlyOf(callee, declared, running);
     return e.ops.some(
-      (x, i) => inner[i] === false && readOutsideBranch(x, name, running)
+      (x, i) => inner[i] === false && readOutsideBranch(x, name, running, seen)
     );
   }
-  return e.ops.some((x) => readOutsideBranch(x, name, running));
+  return e.ops.some((x) => readOutsideBranch(x, name, running, seen));
 }
 
 /** Whether the symbol `name` occurs in `e`. */
-function occurs(e: Expression, name: string): boolean {
+function occurs(
+  e: Expression,
+  name: string,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (isSymbol(e)) return e.symbol === name;
-  return isFunction(e) && e.ops.some((x) => occurs(x, name));
+  if (!isFunction(e)) return false;
+  // `seen` holds the nodes already searched, each of which gave false.
+  if (seen.has(e)) return false;
+  seen.add(e);
+  return e.ops.some((x) => occurs(x, name, seen));
 }
 
 function join(uses: Use[]): Use {
@@ -249,11 +261,28 @@ function walk(
   e: Expression,
   names: ReadonlySet<string>,
   listNames: ReadonlySet<string>,
-  running: Set<Expression>
+  running: Set<Expression>,
+  memo: Map<Expression, Use>
 ): Use {
   if (isSymbol(e)) return names.has(e.symbol) ? 'pointwise' : 'absent';
   if (!isFunction(e)) return 'absent';
-  const uses = e.ops.map((x) => walk(x, names, listNames, running));
+  // A node that several operands share is visited once: the use of a node
+  // depends only on the node, for one analysis of one literal.
+  const known = memo.get(e);
+  if (known !== undefined) return known;
+  const use = walkNode(e, names, listNames, running, memo);
+  memo.set(e, use);
+  return use;
+}
+
+function walkNode(
+  e: Expression & FunctionInterface,
+  names: ReadonlySet<string>,
+  listNames: ReadonlySet<string>,
+  running: Set<Expression>,
+  memo: Map<Expression, Use>
+): Use {
+  const uses = e.ops.map((x) => walk(x, names, listNames, running, memo));
   const all = join(uses);
   if (all === 'absent') return 'absent';
   if (all === 'whole') return 'whole';
@@ -263,9 +292,7 @@ function walk(
   if (op === 'Typed') return uses[0];
 
   const siblingsOk = (mapped: (i: number) => boolean): Use =>
-    e.ops.every((x, i) =>
-      uses[i] === 'absent' ? scalarSibling(x) : mapped(i)
-    )
+    e.ops.every((x, i) => (uses[i] === 'absent' ? scalarSibling(x) : mapped(i)))
       ? 'pointwise'
       : 'whole';
 
@@ -345,7 +372,10 @@ function walk(
   const def = e.operatorDefinition;
   // Another user function (a clause set) binds its own arguments.
   if (def === undefined || def.isUserFunctionDefinition) return 'whole';
-  if ((op === 'Equal' || op === 'NotEqual') && uses.filter((u) => u !== 'absent').length > 1)
+  if (
+    (op === 'Equal' || op === 'NotEqual') &&
+    uses.filter((u) => u !== 'absent').length > 1
+  )
     return 'whole';
   if (def.broadcastable === true) return siblingsOk(() => true);
   const plan = handlerBroadcastPlan(def);

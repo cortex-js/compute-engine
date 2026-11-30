@@ -65,7 +65,12 @@ wrote**, not by the operand shapes:
    - **The clauses of one name bind whole**, also when a clause declares
      `broadcastable<T>`: the argument selects the clause, so it cannot be
      split before the selection. `Map(f, L)` applies such a function to
-     each element.
+     each element. A signature declared on the name maps: with
+     `ce.declare('fib', '(broadcastable<integer>) -> integer')` before the
+     clauses `fib(0)`, `fib(1)` and `fib(n)`, `fib([5, 6])` is `[5, 8]`,
+     and each element selects its clause. The condition is that every
+     parameter of that signature is `broadcastable<T>` with a `T` that
+     holds no list and no tuple (`installClauseList()`, `multi-clause.ts`).
 
    A built-in operator follows the same rule: it maps at the parameters
    that its signature declares `broadcastable<T>`. `[[1, 2], [3, 4]]^2`

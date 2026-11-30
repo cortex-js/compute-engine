@@ -45,7 +45,12 @@
     list of two functions and is now one function that holds the list, and
     `L([1, 2])(10)` is `[11, 12]`.
   - A function defined by several clauses takes its arguments whole, also
-    when a clause declares `broadcastable<T>`.
+    when a clause declares `broadcastable<T>`. In Epsil, with
+    `function f(0) { 1 }` and `function f(n) { n * 2 }`, `f([0, 3])` was
+    `[1, 6]` and is now `[0, 6]`; `map(f, [0, 3])` is `[1, 6]`. A signature
+    declared on the name still maps: after
+    `ce.declare('fib', '(broadcastable<integer>) -> integer')`, the clauses
+    of `fib` are selected for each element of a list.
 
   To keep the old result, declare the parameter, or map explicitly. In
   LaTeX, `g \coloneq (A\colon broadcastable<number>) \mapsto A^2`; in Epsil,
