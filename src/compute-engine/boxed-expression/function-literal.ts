@@ -699,9 +699,8 @@ export function isScalarType(t: Type, seen?: Set<TypeReference>): boolean {
     t.kind === 'dictionary' ||
     t.kind === 'record' ||
     t.kind === 'signature' ||
-    // A `broadcastable<T>` parameter accepts a collection whole (it handles
-    // collections natively), so it is NOT a scalar — a lambda with such a
-    // parameter must not be mapped/broadcast over a collection argument.
+    // A `broadcastable<T>` parameter accepts a collection (it maps over it,
+    // `broadcastableParamSlots`), so it is NOT a scalar.
     t.kind === 'broadcastable'
   )
     return false;
@@ -709,15 +708,12 @@ export function isScalarType(t: Type, seen?: Set<TypeReference>): boolean {
     return t.types.every((x) => isScalarType(x, seen));
   if (t.kind === 'negation') return isScalarType(t.type, seen);
   // A STRUCTURAL alias IS its definition, so an alias of a collection type is
-  // NOT scalar — the same unfold rule `isSubtype` applies. Without it,
-  // `type alias u = list<number>` read as scalar and a `(u) -> …` function
-  // BROADCAST over its list argument instead of binding it whole (each element
-  // then failing the parameter check), while the inline `(list<number>) -> …`
-  // spelling bound correctly.
+  // NOT scalar — the same unfold rule `isSubtype` applies: with
+  // `type alias u = list<number>`, a `(u) -> …` function binds its list
+  // argument whole, as the inline `(list<number>) -> …` spelling does.
   //
   // A NOMINAL reference stays opaque, and opaque means scalar: its values are
-  // tagged applications, never collections, so a list of them is a genuine
-  // broadcast (`norm([p1, p2])` maps a `(point) -> …` over the list).
+  // tagged applications, never collections.
   if (t.kind === 'reference') {
     if (t.alias !== true || t.def === undefined) return true;
     // Cycle guard (mirrors `beginUnfold` in `common/type/subtype.ts`). A pure

@@ -214,8 +214,7 @@ export function createSymbolExpression(
     // infers `cs: indexed_collection` onto the SAME binding the literal's
     // parameter operand ends up bound to (see the adoption step in
     // `canonicalFunctionLiteralArguments`), so the inferred signature reflects
-    // the use and the lambda auto-broadcast doesn't misfire on a collection
-    // argument.
+    // the use.
     const cachedBare = engine._shadowedParameterDef(name);
     if (cachedBare !== undefined)
       return new BoxedSymbol(engine, name, { metadata, def: cachedBare });

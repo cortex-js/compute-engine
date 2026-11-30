@@ -2445,14 +2445,15 @@ export function broadcastResultType(elementType: Readonly<Type>): Type {
 
 /**
  * The type of a broadcast whose per-element result `elementType` is itself a
- * collection (`x ↦ (x, x)` gives a tuple): one `list` level around it for
- * each rank the broadcast descends in the deepest operand of
- * `operandTypes`. A broadcast of a scalar-parameter function descends into
- * every rank of a nested list (a list of lists is mapped at the leaves), and
- * stops at a tuple, a string, or a collection with no indexed element type.
- * So `x ↦ (x, x)` over `list<list<integer>>` is
- * `list<list<tuple<…>>>`; {@link broadcastResultType} alone gave one level,
- * a type the value is not a member of.
+ * collection (`(x: broadcastable<integer>) ↦ (x, x)` gives a tuple): one
+ * `list` level around it for each rank the broadcast descends in the
+ * deepest operand of `operandTypes`. A broadcast at a `broadcastable<T>`
+ * parameter whose `T` cannot hold a list descends into every rank of a
+ * nested list (a list of lists is mapped at the leaves), and stops at a
+ * tuple, a string, or a collection with no indexed element type. So that
+ * function over `list<list<integer>>` is `list<list<tuple<…>>>`;
+ * {@link broadcastResultType} alone gives one level, a type the value is
+ * not a member of.
  */
 export function nestedBroadcastResultType(
   operandTypes: ReadonlyArray<Readonly<Type>>,

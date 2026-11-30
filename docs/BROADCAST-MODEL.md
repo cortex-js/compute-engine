@@ -173,9 +173,8 @@ Corollary rules for the strict regime:
   `n = 2`.)
 - A lone **empty** operand broadcasts to the EMPTY LIST: `Not([])`, `Sin([])`,
   `-[]`, `|[]|`, `[] < 3`, `2·[]` and `[] + 1` all evaluate to `[]`, under
-  `evaluate()` and under `.N()` alike (ruled 2026-09-21; the answer used to be
-  the erasure marker `Nothing` for the unary and element-wise heads, while
-  `Add` and `Multiply` already answered `[]`). An empty operand alongside a
+  `evaluate()` and under `.N()` alike (ruled 2026-09-21). An empty operand
+  alongside a
   NON-empty one is an ordinary length mismatch, not an erasure:
   `Sin([]) + [1, 2]` is `incompatible-dimensions` (`0 vs 2`), exactly as
   `Sin([1,2,3]) + [1,2]` is. The pairing constructors are unaffected —
@@ -357,8 +356,7 @@ Corollary rules for the strict regime:
     `If(c, Sin(L))`, `liftWholeRestrictions()` in
     `boxed-expression/boxed-function.ts`), so `\sin([1,2,3]\{0<t\})`,
     `2[1,2,3]\{0<t\}` and `[1,2,3]\{0<t\}+1` are `Missing` at
-    `t = -1`. Before, such an operator mapped over the restricted cells and
-    gave `[NaN, NaN, NaN]`. When the condition is false, the other operands
+    `t = -1`. When the condition is false, the other operands
     of the operator are not evaluated: `[1,2,3]\{t>0\} + [1,2,3,4]` at
     `t = -1` is `Missing`, not `incompatible-dimensions`. The conditions of
     all the restrictions of one call are evaluated, each once, before any of

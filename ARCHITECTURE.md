@@ -572,7 +572,10 @@ the types of mathematical expressions. It models:
   and `list<T> <: broadcastable<T>`, but `broadcastable<T>` is not a subtype of
   `T`, of `list<T>` or of `T | list<T>` (a matrix is not a `list<number>`): a
   parameter that accepts a number or a numeric array of any rank is spelled
-  `number | tensor`. Produced by the `Add`/`Multiply` type handlers and the
+  `number | tensor`. As the type of a parameter, it is the only one that
+  maps: a call maps over a collection argument at a parameter declared
+  `broadcastable<T>`, and binds every other argument whole
+  (`docs/BROADCAST-MODEL.md`). Produced by the `Add`/`Multiply` type handlers and the
   generic broadcast typing (`broadcastLiftType()` in
   `boxed-expression/broadcast-lift-type.ts`, called from `boxed-function.ts`);
   the trigger is applications-only (a bare symbol's `unknown` is

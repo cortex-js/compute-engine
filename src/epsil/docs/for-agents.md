@@ -161,9 +161,11 @@ functions, and a hand-written loop for one of them is longer and slower.
 1. **A library function**: `gcd(1071, 462)`, `nthPrime(100)`,
    `count(xs, pred)`, `sum`, `mean`, `max`.
 2. **Broadcasting**: arithmetic (`+ - * / ^`), the ordering comparisons
-   (`< <= > >=`) and a function whose parameters are numbers (`sqrt`, `sin`,
-   `abs`, `floor`, `Mod`, `isPrime`, `nthPrime`, …) apply to each element of a
-   list or a range, and give a list. An aggregate (`sum`, `max`, `length`,
+   (`< <= > >=`) and a library function whose parameters are numbers
+   (`sqrt`, `sin`, `abs`, `floor`, `Mod`, `isPrime`, `nthPrime`, …) apply to
+   each element of a list or a range, and give a list. A function you write
+   does so only at a parameter declared `broadcastable<number>`: at
+   `x: number`, a list is an `incompatible-type` error. An aggregate (`sum`, `max`, `length`,
    `gcd`) takes the whole list. When you are not sure that a function
    broadcasts, evaluate it on a short list.
 3. **A pipeline**: `map(f, xs)` and `filter(xs, pred)` (note the argument

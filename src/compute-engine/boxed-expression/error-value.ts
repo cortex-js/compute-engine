@@ -765,10 +765,10 @@ export function withErrorFrames(
 //
 // ─── Element-wise (broadcast) context ─────────────────────────────────────
 //
-// A user function with scalar parameters is auto-broadcast over an indexed
-// collection argument (the vectorization default). When that fires
-// unexpectedly, an element's failure reads as a bare error with no hint that
-// a broadcast was in flight. The context is recorded as an extra entry in the
+// A user function maps over an indexed collection argument at a parameter
+// declared `broadcastable<T>`. When an element fails, its error would read
+// as a bare error with no hint that a broadcast was in flight. The context
+// is recorded as an extra entry in the
 // SAME `ErrorTrace` breadcrumb (§2a):
 //
 //   ["ErrorBroadcast", "'skipWs'", index, length]

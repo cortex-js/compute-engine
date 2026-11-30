@@ -7228,14 +7228,15 @@ type PointListComponentRole = 'list' | 'refused' | 'maybe' | 'other';
 /**
  * The role of a component of type `t` ({@link PointListComponentRole}).
  *
- * A component of type `unknown` is `'other'`, as before: a free symbol (a
- * plot variable) is a number for the compiled code and for the `List` type
+ * A component of type `unknown` is `'other'`: a free symbol (a plot
+ * variable) is a number for the compiled code and for the `List` type
  * handler, and a parameter of a function literal with no declared type is
  * `unknown` in the body, where every call is typed again from the type of
  * its argument (P1 of the parameter-binding model). Read as `'maybe'`, it
- * made the type of every such literal with a point body `any`: the callback
- * of `Map((u, v) ↦ (u, v), A, B)` lost its point type, and the map of a
- * `broadcastable<tuple<…>>` function over the result stopped being lazy.
+ * would make the type of every such literal with a point body `any`: the
+ * callback of `Map((u, v) ↦ (u, v), A, B)` would lose its point type, and
+ * the map of a `broadcastable<tuple<…>>` function over the result would not
+ * be lazy.
  */
 function pointListComponentRole(t: Type): PointListComponentRole {
   if (isPointListPairingComponentType(t)) return 'list';
@@ -13272,8 +13273,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // validation contributes no type inference. Yet `Length(x)` on a
       // not-yet-typed symbol is collection evidence in the same way `x[i]`
       // is: narrow it, so a function parameter whose only use is
-      // `Length(cs)` types as a collection (and the lambda auto-broadcast
-      // then binds a collection argument whole instead of mapping over it).
+      // `Length(cs)` types as a collection.
       // The guard runs fact-blind with the write it gates: it reads the
       // target's EFFECTIVE type, so an assumption that gives the target a
       // tier would suppress a narrowing that outlives the assumption.
@@ -13442,7 +13442,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   PointList: {
     examples: ['PointList([1, 2, 3], [4, 5, 6])'],
     description:
-      'A list of points: zips collection components into a List of point-tuples (Desmos point-list idiom); a plain point when no component is a collection.',
+      'A list of points: zips list components into a List of point-tuples (Desmos point-list idiom); the plain tuple of the components when no component is a list.',
     complexity: 8200,
     signature: '(any+) -> any',
     parameters: [
@@ -13465,9 +13465,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // collection without positions (a set) or a list of points is refused
     // (`isRefusedPointListComponentType`): a coordinate is a number or a list
     // of numbers, and such a component in the place of one coordinate is
-    // almost certainly an error of the author. Before,
-    // `PointList([1, 2], (5, 6))` put the whole point in each second
-    // coordinate, `[(1, (5, 6)), (2, (5, 6))]`. The signature cannot say "not
+    // almost certainly an error of the author. The signature cannot say "not
     // a tuple", so the refusal is here: in `canonical` for a component whose
     // type is refused beside a component whose type is a list, in `type` for
     // the same types (a body typed at a call site reaches `type` with the
@@ -26165,10 +26163,8 @@ function canonicalList(
     // its signature. That validation is what records the use-site type
     // evidence on an untyped symbol: in a function body `(a) ↦ [...a, 0]`,
     // the parameter `a` is then inferred as `collection<any>`, exactly as it
-    // is for the body `Join(a, [0])`. With `ce._fn` the parameter stayed
-    // `unknown`, and a call such as `g([9])` then auto-broadcast the function
-    // over the elements of its list argument (`[[9, 0]]` instead of
-    // `[9, 0]`). The segments are already canonical, so the operand pass of
+    // is for the body `Join(a, [0])`. With `ce._fn` the parameter would stay
+    // `unknown`. The segments are already canonical, so the operand pass of
     // `ce.function` leaves them as they are; what runs anew is the canonical
     // handler, which is the point.
     return ce.function('ListJoin', segments);
@@ -26245,9 +26241,7 @@ function canonicalSet(
     // `Join` is built through `engine.function` so that its canonical
     // handler validates the segments and infers an untyped spread operand
     // (a function parameter) as a collection. See the same construction at
-    // the end of the spread branch of `canonicalList` for the defect this
-    // prevents: an `unknown` parameter makes the function auto-broadcast
-    // over the elements of a list argument.
+    // the end of the spread branch of `canonicalList`.
     return engine._fn('SetFrom', [engine.function('Join', segments)]);
   }
 

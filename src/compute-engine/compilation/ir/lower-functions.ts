@@ -2411,8 +2411,8 @@ export function functionLowering(
         e,
         `a recursive call of ${e.operator} between the lanes of its parameters`
       );
-    // Each argument is lowered once, in order; `mapped`, a list for a
-    // scalar parameter, which the call maps over (`mapOver()`).
+    // Each argument is lowered once, in order; `mapped`, a list at a
+    // parameter where the call maps (`listMapsAt()`, `mapOver()`).
     const values: V[] = [];
     let mapped = false;
     // The positions that can receive a list at this call, from the static
@@ -2533,7 +2533,9 @@ export function functionLowering(
             : p.type
       ) as IRType;
       if (p.shape.length === 0 && t.shape.length > 0) {
-        // A list that the interpreter binds whole at a scalar parameter.
+        // A list at a parameter of scalar shape where the call does not map
+        // (`listMapsAt()`): the interpreter binds it whole (no stated type)
+        // or refuses it (a declared type).
         if (!fn.mapsAt(i, false, listArgs))
           decline(
             op,
@@ -2728,8 +2730,8 @@ export function functionLowering(
   };
 
   /** The call `e` of the arguments `args`, some of them lists that the
-   *  call maps over (`maps`): a flat list for a scalar parameter
-   *  (`'list'`), a list of points for a point parameter (`'points'`). As
+   *  call maps over (`maps`): a flat list at a parameter of scalar shape
+   *  (`'list'`), a list of points at a point parameter (`'points'`). As
    *  the interpreter maps it, a build of the calls of the elements at each
    *  index, zipped, and of the other arguments, bound whole. The lists
    *  are of one length (lists of different lengths give

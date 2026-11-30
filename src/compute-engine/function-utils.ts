@@ -1266,9 +1266,8 @@ export function canonicalFunctionLiteralArguments(
     // parameter with no declaration (user decision 2026-10-30, recorded
     // with GitHub issue #488). The annotation is removed here, so every
     // later step sees a bare parameter: the body can narrow its type
-    // (`t[1]` makes `t` an indexed collection, so a list argument is bound
-    // whole), and a collection argument is mapped or bound whole exactly
-    // as for `t`.
+    // (`t[1]` makes `t` an indexed collection), and a collection argument
+    // is bound whole, as for `t`.
     if (isUnknownTypedParameter(normalized)) return x.op1;
     return normalized;
   };
@@ -1619,11 +1618,10 @@ export function canonicalFunctionLiteralArguments(
       // the parameter's: it is the one every body occurrence resolves to, and
       // the one that carries the type evidence inference wrote (e.g. `cs[j]` ⇒
       // `cs: indexed_collection`). Declaring a fresh binding instead severs the
-      // signature from the body's evidence: the lambda auto-broadcast then
-      // wrongly maps the function over a collection argument that the body
-      // consumes whole, and — for a parameter named after a library constant —
-      // the parameter-repair rewrite below re-boxes the body occurrences, which
-      // turns a nested `i` back into the imaginary unit.
+      // signature from the body's evidence, and — for a parameter named after
+      // a library constant — the parameter-repair rewrite below re-boxes the
+      // body occurrences, which turns a nested `i` back into the imaginary
+      // unit.
       // An ANNOTATED parameter's shared binding already carries the declared
       // type: the first reference creates it with that type, non-inferred (see
       // the annotated branch of the shadowed-parameter resolution in
@@ -3374,8 +3372,8 @@ function isRawFunctionValuedApplication(e: Expression): boolean {
 export type ApplyOptions = Partial<EvaluateOptions> & {
   holdArguments?: boolean;
   /**
-   * The application is one element of the map of a `broadcastable<T>` or a
-   * point-list parameter (`ApplyWhole`). An argument with no value does not
+   * The application is one element of the map of a `broadcastable<T>`
+   * parameter (`ApplyWhole`). An argument with no value does not
    * make it wait (`docs/ERROR-MODEL.md`, "A symbolic argument whose type does
    * not decide"): a length error of the mapped arguments needs the map to run.
    */
@@ -5188,8 +5186,10 @@ function hasReferencedName(
  * list, a tuple, a range, …, not a string). A declared result of the called
  * function is judged with the broadcast allowance only in such a frame
  * (`callFrameReceivedCollection()`, read by the `Typed` evaluate handler):
- * a function computed once per element of a list argument returns a list
- * of results, while a function with no collection argument whose body
+ * a function whose body maps over a list argument, or that maps over it at
+ * a `broadcastable<T>` parameter, returns a list of results (with `h`
+ * declared `(list) -> number` and assigned `t ↦ 2t`, `h([1, 2, 3])` is
+ * `[2, 4, 6]`), while a function with no collection argument whose body
  * builds a list breaks its declared scalar result.
  */
 const COLLECTION_ARGUMENT_FRAMES = new WeakSet<Scope>();

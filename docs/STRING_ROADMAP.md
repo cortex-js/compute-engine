@@ -155,8 +155,8 @@ part of the Phase 1 contract.
    as it excludes tuples ("tuples carry point/vector semantics and stay
    atomic"). Otherwise every broadcastable operator — including `String`
    itself — starts mapping over the graphemes of any string operand, and a
-   scalar-parameter lambda applied to a string maps instead of receiving
-   the string. (This constraint governs STRING operands; the
+   lambda with a `broadcastable<string>` parameter applied to a string maps
+   instead of receiving the string. (This constraint governs STRING operands; the
    single-collection join carve-out in constraint 3 governs a LIST-valued
    argument to `String` specifically, and takes precedence there.)
 

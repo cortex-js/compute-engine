@@ -6132,9 +6132,7 @@ function canonicalLoopLike(
       // canonical handler — so nothing narrows the iterated operand. Yet
       // iterating over a not-yet-typed symbol is collection evidence in the
       // same way `Length(x)` or `x[i]` is: narrow it, so a function parameter
-      // whose only use is `for c in cs` types as a collection (and the lambda
-      // auto-broadcast then binds a collection argument whole instead of
-      // mapping over it).
+      // whose only use is `for c in cs` types as a collection.
       // The guard reads an EFFECTIVE type, so it runs fact-blind together
       // with the write it gates: an assumption that gives the operand a type
       // would otherwise decide whether this contract-bearing narrowing

@@ -122,6 +122,13 @@ there.
 - **An operator that binds a variable** declares it with the `bound` or
   `clause` role of its `operands` handler; binding symbols come from
   `ce._bindingSymbol`, never `ce.symbol(name)`.
+- **How a call of a user function binds its arguments** follows
+  `docs/plans/2026-11-28-parameter-binding-model.md`: a parameter with no
+  declared type binds its argument whole, a declared type other than
+  `broadcastable<T>` is strict, and only a `broadcastable<T>` parameter maps.
+  A change that maps a collection at another parameter (from an inferred
+  type or a scalar declared type) contradicts the model. Test a new binding
+  case on the function-literal, named-function and `Apply` routes.
 - **`BigDecimal.precision` is global**: code that changes it saves and restores
   it.
 - **Plugin bundles**: no `instanceof` or `constructor.name` check across the

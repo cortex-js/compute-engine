@@ -955,8 +955,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       // `Length(cs)` writes onto its operand (see the `Length` canonical
       // handler): narrow the parameter to the collection's element type.
       // Binding-only — a scalar element type never surfaces on a function
-      // literal's arrow (`inferredCollectionParameterType` filters it), so
-      // the lambda auto-broadcast default is unaffected.
+      // literal's arrow (`inferredCollectionParameterType` filters it).
       //
       // Two deliberate confinements:
       // - PARAMETERS ONLY (the shadowed-parameter stack is populated exactly

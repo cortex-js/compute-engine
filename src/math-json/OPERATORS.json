@@ -5179,12 +5179,12 @@
       "name": "Julia",
       "category": "fractals",
       "arity": "3",
-      "signature": "(z: broadcastable<complex>, c: broadcastable<complex>, maxIterations: broadcastable<integer>) -> real",
+      "signature": "(z: complex, c: complex, maxIterations: integer) -> real",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": true,
+      "broadcastable": false,
       "description": "Smooth escape-time value for a Julia set with parameter c. Returns 1 for points inside the set, values in [0,1) for escaping points.",
       "examples": [
         "Julia(0, -0.4 + 0.6i, 100)",
@@ -5774,12 +5774,12 @@
       "name": "Mandelbrot",
       "category": "fractals",
       "arity": "2",
-      "signature": "(c: broadcastable<complex>, maxIterations: broadcastable<integer>) -> real",
+      "signature": "(c: complex, maxIterations: integer) -> real",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": true,
+      "broadcastable": false,
       "description": "Smooth escape-time value for the Mandelbrot set. Returns 1 for points inside the set, values in [0,1) for escaping points.",
       "examples": [
         "Mandelbrot(0, 100)",
@@ -7331,7 +7331,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "A list of points: zips collection components into a List of point-tuples (Desmos point-list idiom); a plain point when no component is a collection.",
+      "description": "A list of points: zips list components into a List of point-tuples (Desmos point-list idiom); the plain tuple of the components when no component is a list.",
       "examples": [
         "PointList([1, 2, 3], [4, 5, 6])"
       ]

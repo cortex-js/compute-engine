@@ -2019,9 +2019,11 @@ arguments are now checked against the scalar parameter types of the
 declaration before the function is applied (`declaredScalarConformance`,
 `boxed-expression/boxed-function.ts`), and a value that does not fit is the
 `incompatible-type` error an Epsil `function` with the same annotation
-answers. Not checked: a collection or a point at a scalar parameter of a
-function that broadcasts (the function is applied to the elements); a slot
-declared `unknown` or `any`; `NaN`, and an absent value, at a numeric
+answers. A collection or a point at a scalar parameter is refused (the
+parameter is strict, P2 of `docs/plans/2026-11-28-parameter-binding-model.md`).
+Not checked here: a collection or a point at a parameter declared
+`broadcastable<T>` (the function is applied to each element, and each element
+is checked against `T`); a slot declared `unknown` or `any`; `NaN`, and an absent value, at a numeric
 parameter. An absent value at another scalar parameter is refused unless the
 declared type has a `missing` member.
 

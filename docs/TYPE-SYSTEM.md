@@ -685,20 +685,15 @@ because booleans and strings are meant to join once their literals carry
 singleton types; arithmetic between lengths (`^(M+N)`) is not supported.
 Design record: `docs/plans/2026-09-29-dimension-variables-design.md`.
 
-A generic function whose parameter is a bare type variable maps over a
-collection operand at its leaves, and the call type puts back every list level
-it went through (`genericLiftLevels()`, `boxed-expression/boxed-function.ts`,
-with `liftedElementTypeOf()` in `instantiate.ts`). With
+A parameter whose type is a bare type variable is strict, as every declared
+type other than `broadcastable<T>` is (P2 of
+`docs/plans/2026-11-28-parameter-binding-model.md`): the call binds the
+argument whole and solves the variable from its type. With
 `f: (x: T) -> tuple<T, T> where T`, `f(h)` for `h: list<list<integer>>` is
-`list<list<tuple<integer, integer>>>`, and an `indexed_collection` or
-`broadcastable` operand is read the same way. When the operand type is a union
-whose options the call reads differently (a list is mapped, a set or a scalar is
-passed whole), the result is the join of one answer per option:
-`f(u)` for `u: list<integer> | set<integer>` is
-`list<tuple<integer, integer>> | tuple<set<integer>, set<integer>>`. A
-`collection<E>` operand can be either, so it gets both answers. With several
-such operands, every combination is typed; above eight combinations the result
-is `any` (`operandArms()`, `boxed-function.ts`).
+`tuple<list<list<integer>>, list<list<integer>>>`, `f([1, 2])` is
+`tuple<vector<integer^2>, vector<integer^2>>`, and `f(u)` for
+`u: list<integer> | set<integer>` is
+`tuple<list<integer> | set<integer>, list<integer> | set<integer>>`.
 
 Transparent aliases substitute their arguments into their body. Nominal types
 mint identity: structural equality with the body is not membership. A

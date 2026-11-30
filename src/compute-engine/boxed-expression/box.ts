@@ -2614,16 +2614,17 @@ function candidateParamsAt(valueType: Type, idx: number): Type[] {
  * `whenUndeclared` is the pre-existing signature-wide answer (the
  * `opDef.broadcastable` flag, or `false` on the value-definition route);
  * it is returned unchanged for every signature that declares no
- * `broadcastable<T>` parameter, which is every built-in and every inferred
- * lambda.
+ * `broadcastable<T>` parameter, which is every built-in and every signature
+ * with no such annotation.
  *
- * A signature that DOES declare one answers PER POSITION (Option A,
- * `docs/plans/2026-08-08-broadcastable-param-semantics.md`): the slots the
- * declaration maps elementwise admit a collection operand — the contract is
- * checked per ELEMENT, where the elements exist — while a sibling slot that
- * binds its argument WHOLE (`list<…>`, `tuple<…>`, a callback) is validated
- * exactly as it would be without the declaration. A signature-wide `true`
- * there admitted a collection at every slot unchecked.
+ * A signature that DOES declare one answers PER POSITION
+ * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2b): the
+ * slots the declaration maps elementwise admit a collection operand — the
+ * contract is checked per ELEMENT, where the elements exist — while a
+ * sibling slot that binds its argument WHOLE (a scalar, `list<…>`,
+ * `tuple<…>`, a callback) is validated exactly as it would be without the
+ * declaration. A signature-wide `true` there would admit a collection at
+ * every slot unchecked.
  */
 export function threadableGate(
   sig: Type,
@@ -2638,8 +2639,9 @@ export function threadableGate(
   if (whenUndeclared) return true;
   // An operator with an `evaluate` handler (`declaredOnly`) maps only the
   // positions declared `broadcastable<T>` (`handlerBroadcastPlan`), and
-  // checks every other argument whole. Any other callee maps a scalar
-  // sibling of a `broadcastable<T>` parameter too (`broadcastableParamSlots`).
+  // checks every other argument whole. Any other callee maps the same
+  // positions: a slot of its plan is `mappable` only when it is declared
+  // `broadcastable<T>` (`broadcastableParamSlots`).
   return declaredOnly
     ? (i: number) => plan.at(i).declared === true
     : (i: number) => plan.at(i).mappable;
@@ -2704,8 +2706,8 @@ type DeclaredCallbackSlot = {
 
 /** A declared callback-parameter type that is worth stamping on a literal, or
  * `undefined`. Only positive evidence qualifies: `unknown`/`any` say nothing,
- * and a `broadcastable<T>` slot is a callee-side APPLICATION contract
- * (2026-08-08 broadcastable-param ruling) — stamping it on a literal would
+ * and a `broadcastable<T>` slot is a callee-side APPLICATION contract —
+ * stamping it on a literal would
  * give it an elementwise contract its author never wrote. The containment test
  * is on the SPELLING so a nested occurrence declines too; a false positive
  * only means "no annotation", which is the safe direction. */
@@ -4547,22 +4549,21 @@ function makeCanonicalFunctionCore(
         boxedOps,
         checkedType,
         undefined,
-        // A DECLARED `broadcastable<T>` slot is threadable BY DECLARATION
-        // (Option A, 2026-08-08): the application MAPS a collection argument
-        // there, so the whole-argument check against `broadcastable<T>` is the
-        // wrong one — the contract is per ELEMENT, and it is checked where the
-        // elements exist (`declaredBroadcastElement`). Without this the
-        // declared spelling rejected a mixed-element list that the plain
-        // `(T)` spelling admits and diagnoses element by element.
+        // A DECLARED `broadcastable<T>` slot is threadable BY DECLARATION:
+        // the application MAPS a collection argument there, so the
+        // whole-argument check against `broadcastable<T>` is the wrong one —
+        // the contract is per ELEMENT, and it is checked where the elements
+        // exist (`declaredBroadcastElement`). Without this a mixed-element
+        // list would be refused as a whole, where the map diagnoses it
+        // element by element.
         //
         // PER POSITION, not signature-wide: a sibling slot the declaration
-        // binds WHOLE (`list<…>`, `tuple<…>`, a callback) is validated as
-        // usual, or `(broadcastable<number>, list<string>)` would admit a
-        // `list<number>` at the second slot unchecked.
-        // The gate reads the signature as reported: a placeholder slot read
-        // as `any` for validation is still a scalar slot for threading when
-        // its refined type is one, and so is a bare parameter of a pinned
-        // literal, which `pinnedValidationSignature` relaxes to `any`.
+        // binds WHOLE (a scalar, `list<…>`, `tuple<…>`, a callback) is
+        // validated as usual, or `(broadcastable<number>, list<string>)`
+        // would admit a `list<number>` at the second slot unchecked.
+        // The gate reads the signature as reported (`valueType`), not the
+        // one that `pinnedValidationSignature` relaxes to `any`: only its
+        // `broadcastable<T>` slots map.
         threadableGate(valueType, false),
         undefined,
         {
@@ -4842,8 +4843,8 @@ function hasNarrowableArg(args: ReadonlyArray<Expression>): boolean {
  * parameter's type. Without it, a function that merely FORWARDS its parameter
  * (`g(xs) = f(xs)` where `f`'s body indexes its parameter) accumulates no
  * collection evidence on `xs`, its inferred signature stays `(unknown)`, and
- * the lambda auto-broadcast then maps `g` over a collection argument that `f`
- * consumes whole.
+ * the type of a call of `g` does not show that `f` consumes a collection
+ * argument whole.
  *
  * Propagate just that side-channel here: an argument that is a symbol whose
  * type is inferred and still `unknown` narrows to the callee's inferred
@@ -5728,8 +5729,9 @@ function applyOperatorDefinition(
           // (`Abs(["a", "b"])`), as the numeric fast path and the
           // canonical-handler seam do. A user function promoted to an
           // operator definition (an assigned lambda, a multi-clause
-          // function) is `broadcastable` too — the vectorization default
-          // sets the flag — but its broadcast runs per element at
+          // function) can be `broadcastable` too — the engine derives the
+          // flag from its `broadcastable<T>` parameters — but its broadcast
+          // runs per element at
           // evaluation, and each failing cell reports its own error with a
           // broadcast frame, so it stays fail-open here
           // (`isUserFunctionDefinition`).

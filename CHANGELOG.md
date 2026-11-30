@@ -5,44 +5,59 @@
 - **A function maps over a list only at a parameter declared
   `broadcastable<T>`.** A function called with a list used to be applied to
   each element unless one of several rules said otherwise. Now the declared
-  type of each parameter decides ([#665](https://github.com/cortex-js/compute-engine/issues/665)):
-  - A parameter with no declared type takes its argument whole. With
-    `g(A) := A^2`, `g([[1, 2], [3, 4]])` was `[[1, 4], [9, 16]]` and is now
-    the matrix power `[[7, 10], [15, 22]]`.
-    `Apply(Function(s, s, r), [1, 2, 3], [])` was an
-    `incompatible-dimensions` error and is now `[1, 2, 3]`. A body whose
-    operators work element by element gives the same value as before:
+  type of each parameter decides
+  ([#665](https://github.com/cortex-js/compute-engine/issues/665)):
+  - A parameter with no declared type takes its argument whole, and the
+    operators of the body decide what happens to it. With `g(A) := A^2`,
+    `g([[1, 2], [3, 4]])` was `[[1, 4], [9, 16]]` and is now the matrix
+    power `[[7, 10], [15, 22]]`. `Apply(Function(s, s, r), [1, 2, 3], [])`
+    was an `incompatible-dimensions` error and is now `[1, 2, 3]`. A body
+    whose operators work element by element gives the same value as before:
     `f(x) := x^2 + 1` gives `[2, 5, 10]` for `f([1, 2, 3])`.
   - A parameter declared with a type other than `broadcastable<T>` accepts
     only that type. `((u: real) ↦ 2u)([1, 2])` was `[2, 4]` and
     `((u: real) ↦ 2u)((1, 2))` was `(2, 4)`; both are now
     `incompatible-type` errors. A parameter declared as a point,
-    `tuple<number, number>`, no longer maps over a list of points. In Epsil,
+    `tuple<number, number>`, does not map over a list of points. In Epsil,
     with `let f = (p, x: real) => p[1] + x`, `f([1, 2], [10, 20])` was
-    `[11, 21]` and is now an `incompatible-type` error; with
-    `x: broadcastable<real>` it is `[11, 21]`.
+    `[11, 21]` and is now an `incompatible-type` error.
   - A parameter declared `broadcastable<T>` maps: over the cells of a list
-    at every depth when `T` cannot hold a list, over the components of a
-    tuple when `T` cannot hold a tuple, and one point per call for a list
-    of points at `broadcastable<tuple<number, number>>`. The other
-    parameters of the function are passed whole to each call. Two lists at
-    mapped parameters must have the same length.
+    at every depth when `T` cannot hold a list, one level down when it can,
+    over the components of a tuple when `T` cannot hold a tuple, and one
+    point per call for a list of points at
+    `broadcastable<tuple<number, number>>`. The other parameters of the
+    function are passed whole to each call. Two lists at mapped parameters
+    must have the same length. In Epsil, with
+    `let f = (p, x: broadcastable<real>) => p[1] + x`, `f([1, 2], [10, 20])`
+    is `[11, 21]`. With `let k = (x: broadcastable<number>) => [x, x]`,
+    `k((1, 2))` was an `incompatible-type` error and is now
+    `([1, 1], [2, 2])`.
   - A function defined by several clauses takes its arguments whole, also
     when a clause declares `broadcastable<T>`.
 
-  To keep the old result, declare the parameter: `g(A: broadcastable<number>)
-  := A^2`, or map explicitly with `Map(g, L)`. In Epsil, a lambda stage of a
-  pipe takes the whole list: `[1, 2, 3] |> (x => length(x))` is `3`, and
-  `[[1], [2, 3]] |> map(x => length(x))` is `[1, 2]`. An operator defined with a
-  JavaScript `evaluate` handler maps at the parameters that its signature
-  declares `broadcastable<T>`; the `broadcastable: true` flag still works and
-  is deprecated. Without the flag, such an operator used to receive a list
-  whole: with `k` declared `(a: broadcastable<value>) -> value`, `k([1, 2])`
-  called the handler once with the list, and now calls it once per element;
-  its type is `list<value^2>`.
+  To keep the old result, declare the parameter, or map explicitly. In
+  LaTeX, `g \coloneq (A\colon broadcastable<number>) \mapsto A^2`; in Epsil,
+  `g(A: broadcastable<number>) = A^2`; with either, `g([[1, 2], [3, 4]])` is
+  `[[1, 4], [9, 16]]`. `Map(g, L)` applies `g` to each element of `L`. In
+  Epsil, a lambda stage of a pipe takes the whole list:
+  `[1, 2, 3] |> (x => length(x))` is `3`, and
+  `[[1], [2, 3]] |> map(x => length(x))` is `[1, 2]`.
+
+- **An operator defined with an `evaluate` handler maps at the parameters
+  that its signature declares `broadcastable<T>`, and the `broadcastable:
+  true` flag is deprecated.** The flag still works (it maps every
+  parameter), and the engine warns once for each operator that sets it.
+  Without the flag, such an operator received a list whole: with `k`
+  declared `(a: broadcastable<value>) -> value`, `k([1, 2])` called the
+  handler once with the list, and now calls it once for each element; its
+  type was `value` and is now `list<value^2>`. A parameter of another type
+  receives its argument whole. `Mandelbrot` and `Julia` declare plain
+  parameters: `Mandelbrot([0, 1], 100)` was `[1, 0.0376…]` and is now an
+  `incompatible-type` error. Map explicitly:
+  `Map(c ↦ Mandelbrot(c, 100), [0, 1])`.
 
 - **A tuple beside a list is repeated whole in each element of the result.**
-  An element-wise operator applied to a tuple and a list no longer pairs the
+  An element-wise operator applied to a tuple and a list does not pair the
   components of the tuple with the elements of the list: each element of the
   result is the operator applied to the whole tuple and one element of the
   list, and the lengths of the tuple and the list are not compared.
@@ -54,28 +69,31 @@
   typed `vector<2>` and is now typed `list<tuple<number, number>^2>`. The
   same holds for a function whose parameters are declared
   `broadcastable<number>`. A comparison keeps the point whole in each
-  element, which stays unevaluated: `Less((1, 2), [3, 4])` is
-  `[(1, 2) < 3, (1, 2) < 4]`. Operators applied to tuples only are
-  unchanged: `Sin((1, 2))` is `(sin(1), sin(2))` and `Power((1, 2), (3, 4))`
-  is `(1, 16)`. Compiled code declines a tuple beside a list.
+  element, which stays unevaluated: `Less((1, 2), [3, 4])` was
+  `[True, True]` and is now `[(1, 2) < 3, (1, 2) < 4]`. Operators applied to
+  tuples only are unchanged: `Sin((1, 2))` is `(sin(1), sin(2))` and
+  `Power((1, 2), (3, 4))` is `(1, 16)`. Compiled code declines a tuple
+  beside a list.
 
 - **A LaTeX point built from a parameter is a list of points when the parameter
   may receive a list.** In a function body, `(a, b)` parses to `PointList(a, b)`
   when a coordinate reads a parameter of the function with no declared type, or
   with a declared type that admits a list (`real | list<real>`, `list<number>`,
-  `any`), as it already did when a coordinate is a list of numbers. With
-  `f(t) := (t, t^2)`, `f([1, 2])` was the pair of lists `([1, 2], [1, 4])` and
-  is now the list of points `[(1, 1), (2, 4)]`, typed
-  `list<tuple<integer, number>^2>`; `f(3)` is still `(3, 9)`. A coordinate that
-  is a parameter with no declared type counts whatever the body reads it as:
-  with `f(t) := (t, \operatorname{Sum}(t))`, `f([1, 2, 3])` is
-  `[(1, 6), (2, 6), (3, 6)]`, as in Desmos, and `f(3)` is `(3, 3)`. Lists of different
-  lengths pair up to the shorter one, as in `PointList`. A parameter declared
-  with a scalar type (`(t\colon real) \mapsto (t, t^2)`), a free symbol, and a
-  point written outside a function keep `Tuple`, and so does a MathJSON `Tuple`.
-  At a parameter declared with a type that admits a list, the type of a call is
-  computed from the argument: with
-  `h := (t\colon real | list<real>) \mapsto (t, t^2)`, `h([1, 2])` is typed
+  `any`), as it already did when a coordinate is a list of numbers. Since a
+  parameter with no declared type takes a list whole, this keeps the value of
+  `f(t) := (t, t^2)`: `f([1, 2])` is the list of points `[(1, 1), (2, 4)]`,
+  typed `list<tuple<integer, number>^2>`, and `f(3)` is `(3, 9)`. With
+  `h := (t\colon real | list<real>) \mapsto (t, t^2)`, `h([1, 2])` was the
+  pair of lists `([1, 2], [1, 4])` and is now `[(1, 1), (2, 4)]`. A coordinate
+  that is a parameter with no declared type counts whatever the body reads it
+  as: with `f(t) := (t, \operatorname{Sum}(t))`, `f([1, 2, 3])` was
+  `([1, 2, 3], 6)` and is now `[(1, 6), (2, 6), (3, 6)]`, as in Desmos, and
+  `f(3)` is `(3, 3)`. Lists of different lengths pair up to the shorter one,
+  as in `PointList`. A parameter declared with a scalar type
+  (`(t\colon real) \mapsto (t, t^2)`), a free symbol, and a point written
+  outside a function keep `Tuple`, and so does a MathJSON `Tuple`. At a
+  parameter declared with a type that admits a list, the type of a call is
+  computed from the argument: `h([1, 2])` is typed
   `list<tuple<integer, number>^2>` and `h(3)` `tuple<integer, integer<0..>>`;
   an argument whose type is `real | list<real>` gives the type `any`.
   A point that parses back as a list of points is serialized as written:
@@ -85,10 +103,10 @@
   `t \mapsto \operatorname{Tuple}(t, t)`. The re-parse reads only the annotation
   that the serialized literal shows: with `F` declared `(real) -> unknown`, the
   body of `F(t) := (t, t^2)` is a `Tuple`, and `F` is serialized as
-  `t\mapsto\operatorname{Tuple}(t,t^2)`. Compiled JavaScript gives the list of points
-  for a list argument. A call whose argument cannot be a coordinate (`f("s")`) is
-  still typed `error`, and its value is now the error of the cell instead of a
-  tuple that holds it.
+  `t\mapsto\operatorname{Tuple}(t,t^2)`. Compiled JavaScript gives the list of
+  points for a list argument. A call whose argument cannot be a coordinate
+  (`f("s")`) is still typed `error`, and its value is now the error of the cell
+  instead of a tuple that holds it.
 
 - **A `PointList` with no list component is the tuple of its components,
   whatever they are.** `PointList((5, 6), 3)` was an `incompatible-type` error
@@ -100,8 +118,8 @@
   may be a list (`z` declared `real | list<real>`, a symbol declared `any`),
   the value is a tuple, a list of points or an error, and `PointList(z, (5, 6))`
   is typed `any`. `count` and `at()` of a `PointList` read it as `evaluate()`
-  does: `PointList([(1, 2), (3, 4)], 7)` is the pair `([(1, 2), (3, 4)], 7)`,
-  and its element 2 is `7`.
+  does: `PointList([(1, 2), (3, 4)], 7)` was an `incompatible-type` error and
+  is now the pair `([(1, 2), (3, 4)], 7)`, and its element 2 is `7`.
 
 ### New Features
 

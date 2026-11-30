@@ -1321,7 +1321,8 @@ export function enumerableFromAllSources(
  * is not a tuple (tuples carry point/vector semantics and stay atomic). Unlike
  * `isFiniteIndexedCollection`, this covers finite, unknown-length AND infinite
  * indexed collections — the element-wise operators (`Add`/`Multiply`, `Sin`, a
- * scalar-parameter lambda) broadcast over all of them; the known-finite vs.
+ * lambda with a `broadcastable<T>` parameter) broadcast over all of them; the
+ * known-finite vs.
  * unknown/infinite split (below) decides eager materialization vs. the lazy
  * `Map` form.
  *
@@ -1371,8 +1372,8 @@ export function isTextAtom(expr: Expression): boolean {
  *
  * This is `isFiniteIndexedCollection` narrowed by the same two atomicity
  * exclusions {@link isBroadcastableCollection} applies — tuples carry
- * point/vector semantics, and strings are atomic under broadcast (a
- * scalar-parameter operator applied to a string must receive the WHOLE
+ * point/vector semantics, and strings are atomic under broadcast (an
+ * element-wise operator applied to a string must receive the WHOLE
  * string, never one grapheme cluster at a time; `docs/STRING_ROADMAP.md`
  * design constraint 5). It exists so that rule lives in ONE place instead of
  * being re-spelled at every eager broadcast site.
@@ -5082,15 +5083,17 @@ export function broadcastOverIndexedCollections(
  * `broadcastOverIndexedCollections`), whose shortest-zip is their contract.
  *
  * `callee` is the one-rank ARREST hook for a DECLARED `broadcastable<T>`
- * parameter (`docs/plans/2026-08-08-broadcastable-param-semantics.md`, rule 2):
- * the body becomes `ApplyWhole(⟨literal⟩, …)` instead of `operator(…)`, and
+ * parameter whose `T` can hold a list
+ * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2b): the body
+ * becomes `ApplyWhole(⟨literal⟩, …)` instead of `operator(…)`, and
  * `ApplyWhole` binds every argument WHOLE — so a nested-collection element is
  * passed to the function intact instead of re-entering the broadcast gate by
  * name and descending another rank. (`Apply` would not do: it maps a function
- * literal with scalar parameters over a collection argument.) Without it a lazified declared broadcast would
- * disagree with the eager one purely because of the source's SIZE.
+ * literal over a collection argument at its `broadcastable<T>` parameters.)
+ * Without it a lazified declared broadcast would disagree with the eager one
+ * purely because of the source's SIZE.
  *
- * `paramTypes` is the same declaration's rule 3, per element: the mapping
+ * `paramTypes` is the per-element contract of the same declaration: the mapping
  * function's parameter for operand `i` is DECLARED that type (`_1: number`),
  * so the ordinary application check rejects a violating element loudly —
  * eagerly at the `Map`'s own element evaluation, lazily at access. The check
@@ -5151,9 +5154,9 @@ export function lazyBroadcastMap(
   }
 
   // The per-element call of a `callee` binds its element WHOLE (the one-rank
-  // arrest): `ApplyWhole`, since `Apply` maps a function literal with scalar
-  // parameters over a collection element (`applyLiteralMaps`,
-  // `library/core.ts`).
+  // arrest): `ApplyWhole`, since `Apply` maps a function literal over a
+  // collection element at its `broadcastable<T>` parameters
+  // (`applyLiteralMaps`, `library/core.ts`).
   let body = callee
     ? ce._fn('ApplyWhole', [callee, ...bodyArgs], { canonical: false })
     : ce._fn(operator, bodyArgs, { canonical: false });

@@ -4308,7 +4308,8 @@ export function validateArguments(
   /** Global (`opDef.broadcastable`) or PER-POSITION: a
    * declared `broadcastable<T>` signature threads only the slots it marks
    * elementwise, so a sibling slot that binds its argument whole is validated
-   * as usual (`docs/plans/2026-08-08-broadcastable-param-semantics.md`). */
+   * as usual (`docs/plans/2026-11-28-parameter-binding-model.md`,
+   * section 2b). */
   threadable?: Threadable,
   /** Strip-before-validate (§3.B of the missing-value typing design): for a
    * position where this predicate returns `true`, an operand carrying a

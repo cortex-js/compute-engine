@@ -848,7 +848,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
   /** True if this operator definition was created from a user-defined
    * function literal (e.g. via `ce.assign('f', ce.parse('x \\mapsto x^2'))`).
-   * Used to enable auto-broadcasting when applied to indexed collections.
    * @internal
    */
   _isLambda = false;
@@ -870,10 +869,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    *
    * Read by `isUserFunctionDef()` (`boxed-function.ts`): a multi-clause
    * function is user code exactly like a function-literal one (`_isLambda`),
-   * so a call whose argument is a finite indexed collection auto-broadcasts
-   * over it — `fib(5..10)` maps `fib` per element instead of binding the
-   * whole range to `n` (which for a recursive body never reaches a base
-   * clause). Hold (`lazy`) and binder (`scoped`) definitions are excluded by
+   * so its arguments bind as those of a function literal do (P1 to P3 of
+   * `docs/plans/2026-11-28-parameter-binding-model.md`): a collection
+   * argument maps only at a parameter declared `broadcastable<T>`. Hold
+   * (`lazy`) and binder (`scoped`) definitions are excluded by
    * the predicate, not by this flag: their operands are expressions/symbols,
    * never elements to map over.
    * @internal
@@ -2813,7 +2812,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       }
 
       // Mark this operator definition as backed by a user-defined function
-      // literal. Enables auto-broadcasting at apply time.
+      // literal.
       if (isFunction(boxedFn) && boxedFn.operator === 'Function') {
         this._isLambda = true;
         this._lambdaLiteral = boxedFn;

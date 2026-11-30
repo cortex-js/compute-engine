@@ -160,7 +160,8 @@ export interface BroadcastLiftHooks {
   readonly isLambda: (def: BoxedOperatorDefinition) => boolean;
   /** The type of a call of a user function literal, from the steps of the
    * expression route that type such a call before the derivation from the
-   * body: a tuple at a declared scalar parameter, a partial application,
+   * body: a tuple at a `broadcastable<T>` parameter that maps tuples, a
+   * partial application,
    * and the broadcast over a collection operand
    * (`lambdaCallTypeOverDescriptors`, `boxed-function.ts`). `undefined` when
    * no step applies. */
@@ -607,8 +608,9 @@ export function parameterReachesBody(
 }
 
 /**
- * Whether an argument of type `t` is a tuple that is bound whole at a scalar
- * or open parameter of a function literal: a numeric tuple, a tuple that
+ * Whether an argument of type `t` is a tuple that is bound whole at an open
+ * parameter of a function literal (no declared type, or a
+ * `broadcastable<T>` whose `T` can hold it): a numeric tuple, a tuple that
  * may be one (`mayBeNumericTupleType`), or any other tuple (a tuple with a
  * tuple or a list component, or a component that is not a number). An
  * argument that may be absent as a whole (`missing | tuple<…>`) is not one:
@@ -617,7 +619,7 @@ export function parameterReachesBody(
  *
  * The signature result of the literal describes a scalar argument, so it
  * does not describe the value for such an argument. With `h := x ↦ 2x`,
- * `h(((1, 2), 3))` is `((2, 4), 6)`, and it was typed `number`.
+ * `h(((1, 2), 3))` is `((2, 4), 6)`, not a `number`.
  */
 export function isTupleArgumentType(t: Type): boolean {
   if (isNumericTupleType(t) || mayBeNumericTupleType(t)) return true;
@@ -626,7 +628,7 @@ export function isTupleArgumentType(t: Type): boolean {
 
 /** Whether parameter `i` of the signature `ft` is typed to take a tuple
  * (a tuple, a collection, or any type a tuple inhabits other than the open
- * `unknown`/`any`, which bind a tuple whole as a scalar parameter does). */
+ * `unknown`/`any`, which bind a tuple whole whatever it is). */
 export function parameterAdmitsTuple(
   ft: Type,
   i: number,
@@ -723,7 +725,8 @@ export function runsLibraryCanonicalForm(
  * empty type) makes the application `never`, as at the call site. A call of
  * a user function literal is typed first by the steps of the call site that
  * type such a call (`BroadcastLiftHooks.lambdaCallType`): its map over a
- * collection operand, a tuple at a declared scalar parameter, and a partial
+ * collection operand, a tuple at a `broadcastable<T>` parameter that maps
+ * tuples, and a partial
  * application.
  *
  * Absent operands are handled as at the call site: for a `propagate`

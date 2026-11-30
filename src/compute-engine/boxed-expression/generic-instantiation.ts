@@ -84,11 +84,11 @@ export function substituteDeclaredBounds(
  * `opDef.broadcastable` flag), or a PER-POSITION answer.
  *
  * The per-position spelling is what a DECLARED `broadcastable<T>` signature
- * needs (`docs/plans/2026-08-08-broadcastable-param-semantics.md`): such a
- * signature maps a collection argument at the slots it marks elementwise, but
- * a sibling slot declared `list<…>`/`tuple<…>` binds its argument WHOLE and
- * must be validated as usual. A global `true` there admitted a collection at
- * EVERY slot unchecked.
+ * needs (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2b):
+ * such a signature maps a collection argument at the slots it marks
+ * elementwise, but a sibling slot of any other type binds its argument WHOLE
+ * and must be validated as usual. A global `true` there would admit a
+ * collection at EVERY slot unchecked.
  */
 export type Threadable = boolean | ((paramIndex: number) => boolean);
 

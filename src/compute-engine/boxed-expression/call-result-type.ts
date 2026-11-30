@@ -233,8 +233,10 @@ function wideParameterArgument(type: Type): 'top' | 'collection' | undefined {
 /**
  * Does a call of `head` hand each argument to the body WHOLE, a collection
  * argument included? It does when the signature that decides the binding has
- * a parameter that is not a scalar (a collection, a point): the interpreter
- * then maps over no argument (`applyFunctionLiteral`). The deciding signature
+ * a parameter that is not a scalar type (no declared type, a collection, a
+ * point). When every parameter is a scalar type, a collection argument is
+ * an `incompatible-type` error, and the body does not describe the call.
+ * The deciding signature
  * is the declared one when there is one, the literal's own type otherwise
  * (a bare `function` declaration, whose literal infers `l: collection` from
  * a use such as `Length(l)`). A generic signature is not read here: its
@@ -720,8 +722,8 @@ const ANY_LIST: Type = { kind: 'list', elements: 'any' };
  * signature is not checked, and is not one), and an argument that can be a
  * list meets a parameter that receives it whole: a parameter that is not a
  * scalar (`list`, `list<tuple<number, number>>`), as the literal annotates
- * it, else as the declared signature types it. A scalar parameter maps over
- * a list argument, and the broadcast rules type that call. A free symbol of
+ * it, else as the declared signature types it. A scalar parameter refuses a
+ * list argument (`incompatible-type`), so it does not count. A free symbol of
  * type `unknown` is read as a generic value, as in `wideArgumentKind`, and
  * does not count.
  */
@@ -1394,18 +1396,16 @@ export function inferredCallSignature(
  *
  * The engine infers a parameter type from the uses of the parameter in the
  * body, and the inferred result is the result for such arguments only. An
- * argument outside the parameter type can give another value. With `k`
- * declared `(tuple<number, number>) -> number` and `U(L) := k(First(L))`,
- * the inferred signature of `U` is
- * `(L: indexed_collection<tuple<number, number>>) -> number`. With the
- * argument `[[(1, 2), (3, 4)]]`, `First(L)` is a list of points, the call of
- * `k` maps over it, and the value of `U([[(1, 2), (3, 4)]])` is `[3, 7]`,
- * which the inferred result `number` does not hold. A
- * caller then types the call from the body.
+ * argument outside the parameter type can give another value: the
+ * parameter binds it whole, and the inferred type types the body only. With
+ * `h := v ↦ v[1] + v[2]`, the inferred signature of `h` is
+ * `(v: tuple<number, number>) -> number`, and `h([(1, 2), (3, 4)])` is
+ * `(4, 6)`, the first point plus the second, which the inferred result
+ * `number` does not hold. A caller then types the call from the body.
  *
  * An argument typed `unknown`, `any` or `error` shows nothing, and a
- * scalar parameter maps over a collection argument, which the broadcast
- * rules type: neither is read here.
+ * scalar parameter refuses a collection argument (`incompatible-type`):
+ * neither is read here.
  */
 function argumentOutsideInferredSignature(
   binding: BoxedDefinition | undefined,
@@ -1430,8 +1430,9 @@ function argumentOutsideInferredSignature(
   });
 }
 
-/** True when a call maps over a collection argument at a parameter of type
- * `t` (`signatureParamsAreScalar`, read for one parameter). */
+/** True when a parameter of type `t` is a scalar type, which refuses a
+ * collection argument (`signatureParamsAreScalar`, read for one
+ * parameter). */
 function isScalarParameter(t: Type): boolean {
   return signatureParamsAreScalar({
     kind: 'signature',
@@ -1489,8 +1490,9 @@ function declaredValueOf(
  *
  * `undefined` (the caller keeps `declared`) when `fn` is not a canonical
  * function literal, when the signature is generic (its instantiation types
- * the call), when the literal maps over a collection argument (its
- * parameters are scalars: the mapping types the call), and when an argument
+ * the call), when an argument may be a collection and every parameter is a
+ * scalar type (the application is then an `incompatible-type` error), and
+ * when an argument
  * does not fit the type of its parameter, the contract of the literal.
  * There is one exception to the last case, and it is the only case in which
  * a scalar result is not kept: when the result is a scalar and an argument
@@ -1671,14 +1673,12 @@ export function appliedLiteralResultType(
  * hold no string, boolean or character (`mayHoldDatum`). The other
  * arguments keep the inferred result, because the walk of the body does not
  * describe their value:
- * - a tuple binds whole to a scalar parameter, and the call is typed by the
- *   rules for that case (`lambdaBroadcastType`, `boxed-function.ts`, which
- *   answers `any`, and `componentwiseTupleCallType`). Typing such a call
- *   from the body gave wrong narrow types for a nested user call in a list
- *   when it was tried on 2026-09-26 (the comment in `lambdaBroadcastType`
- *   has the record);
- * - a call does not map over a set: `f(Set(1, 2))` for `f := x ↦ x + 1` is
- *   an `incompatible-type` error, which the walk types as a set;
+ * - a tuple binds whole, and the call is typed by the rules for a tuple
+ *   argument (`componentwiseTupleCallType`): this walk gives wrong narrow
+ *   types for a nested user call in a list;
+ * - an operator of the body does not map over a set: `f(Set(1, 2))` for
+ *   `f := x ↦ x + 1` is an `incompatible-type` error, which the walk types
+ *   as a set;
  * - an abstract collection (`collection<integer>`) may hold a tuple or a
  *   set;
  * - a numeric operation on a string, a boolean or a character is an error

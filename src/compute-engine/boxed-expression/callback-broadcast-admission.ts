@@ -115,13 +115,15 @@ const isBroadcastableSlot = (t: Type): boolean =>
  * parameter declared `broadcastable<T>` read as `T`, and the slots that were
  * declared so. `undefined` when no parameter is `broadcastable<T>`.
  *
- * In phase 1 of the parameter-binding model
- * (`docs/plans/2026-11-28-binding-model-phase1-implementation.md`) a library
- * definition declares its mapped parameters `broadcastable<T>`, and its
- * `broadcastable` flag is derived from them. The engine validates and types
- * its applications with the working signature, so values, types and error
- * texts are those of the flag with the parameter types `T`; the declared
- * signature is only printed (`declaredSignature`).
+ * A standard-library definition whose every parameter is
+ * `broadcastable<T>` derives its `broadcastable` flag from them. The
+ * engine validates and
+ * types its applications with the working signature, so values, types and
+ * error texts are those of the flag with the parameter types `T`; the
+ * declared signature is only printed (`declaredSignature`). Both
+ * signatures map the same positions there. A definition with a mixed
+ * signature reads the declared one through its per-position plan
+ * (`handlerBroadcastPlan`).
  */
 export function unwrapBroadcastableParams(
   sigType: Type
@@ -523,10 +525,8 @@ export function broadcastCallbackResultType(
  *   verdict an untyped lambda already got at that slot, whose inferred result
  *   type is the list.
  *
- * `signatureParamsAreScalar` is the gate, the predicate the direct application
- * uses (`applyFunctionLiteral`, `boxed-expression/boxed-function.ts`): a
- * callback with a collection-, tuple- or `broadcastable<T>`-typed parameter
- * binds its argument whole and is therefore never admitted here.
+ * `signatureParamsAreScalar` is the gate: a callback with a collection-,
+ * tuple- or `broadcastable<T>`-typed parameter is never admitted here.
  *
  * `elementPositions`, when given, marks which of the `args` positions carry a
  * SOURCE ELEMENT; a position it does not mark is left alone. The lazy route

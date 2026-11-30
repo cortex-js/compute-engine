@@ -2,7 +2,10 @@
 
 **Status: APPROVED 2026-11-28 (P1–P5, the three phases of section 7). Phase 1
 is on `main` (`a4b63ebe0`). Phase 2 is approved (user, 2026-11-28; the
-decisions are in `issues/CE-1962.md`) and in progress on a branch. The
+decisions are in `issues/CE-1962.md`), and all its stages are done on the
+branch `binding-model-phase2`, which merges to `main` after phase 1 has
+shipped and Tycho's corpus run has passed; the cortexjs.io pages and the
+Tycho row are published and answered at the merge. The
 decisions this reverses (section 2a) are approved as a group.** Prompted by GitHub
 issue #665. Reviewed 2026-11-28
 (Claude and Codex; 19 findings, all applied in this version).

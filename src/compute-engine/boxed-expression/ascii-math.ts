@@ -826,7 +826,7 @@ const FUNCTIONS: Record<
     // reads the same whether or not it bubbled.
     const ops = errorOpsWithoutTrace(expr);
     // …with ONE exception: an element-wise (broadcast) entry is not provenance
-    // but the reason the error exists at all — a lambda auto-broadcast over a
+    // but the reason the error exists at all — a function mapped over a
     // collection argument is otherwise invisible, and the failure it produces
     // is unreadable without it. Rendered in the `where` position.
     // Built as a list of already-serialized arguments rather than a pre-comma'd

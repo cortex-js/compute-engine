@@ -1616,8 +1616,7 @@ function compositionRefusesArgument(
  * typed as a list of the result of the signature of `fn` (`list<number>`), with the
  * depth of the list argument. An argument that can hold a scalar or a list
  * (`number | list<list<number>>`) gives the union of the types for each of
- * its members. Before, the call was typed as the scalar result (`number`)
- * for a list value.
+ * its members.
  *
  * A tuple argument is bound whole, and the body of the derivative decides
  * the shape of the value (`Apply(Derivative(x ↦ x^2), (1, 2))` is
@@ -1768,15 +1767,18 @@ function applyLiteralMapType(
 
 /**
  * The value of `Apply(fn, …args)` when it maps (`applyLiteralMaps`), built as
- * the named route builds the broadcast of a scalar-parameter user function
- * (`BoxedFunction` evaluation, step 4b): collections of different lengths
+ * the named route builds the map of a user function with a
+ * `broadcastable<T>` parameter (`BoxedFunction` evaluation, step 2c):
+ * collections of different lengths
  * are the `incompatible-dimensions` error; a large source, or one of unknown
  * length (a `Filter`), gives the lazy `Map` form
  * (`lazyBroadcastMapIfNeeded`); otherwise the mapped arguments are
  * zipped into one `Apply(fn, …row)` per cell, a scalar argument, a tuple (a
  * point) or a string repeated whole in every cell. The per-cell `Apply` maps
- * again over a cell that is itself a collection, as the named route does, so
- * a nested list is mapped at every depth.
+ * again over a cell that is itself a collection when `T` cannot hold a list,
+ * as the named route does, so a nested list is mapped to its cells:
+ * `Apply((x: broadcastable<number>) ↦ 2x, [[1, 2], [3, 4]])` is
+ * `[[2, 4], [6, 8]]`.
  *
  * The cells are returned unevaluated (`ApplyCells`), so that the
  * synchronous and the asynchronous handlers of `Apply` each evaluate them
@@ -1979,8 +1981,9 @@ function applyBeforeApplication(
   ops: ReadonlyArray<Expression>,
   numericApproximation: boolean | undefined
 ): Expression | ApplyCells | undefined {
-  // A function literal with scalar parameters maps over a collection
-  // argument, like a named user function (`applyLiteralMaps`). An error
+  // A function literal maps over a collection argument at a parameter
+  // declared `broadcastable<T>`, like a named user function
+  // (`applyLiteralMaps`). An error
   // callee or argument bubbles first, as `apply()` does; an error inside a
   // collection's cell is not an error argument (`errorValue` stops at a
   // collection literal) and stays in its cell.
@@ -3726,7 +3729,8 @@ function statementAscriptionValue(
  * value that conforms? A value conforms when its admission is not refuted. A
  * `List` conforms when each of its elements conforms under broadcast to the
  * element type of a list type in `type`, or to `type` itself (the declared
- * result, computed once per element of a list argument). A `Tuple`
+ * result, which the operators of the body compute for each element of a
+ * list argument). A `Tuple`
  * conforms when some tuple of the same length in `type` has components that
  * the tuple's components conform to under broadcast (a point whose
  * coordinates were computed over a list of points is a tuple of lists). The
@@ -7512,7 +7516,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
         {
           description:
-            'An argument; a function literal with scalar parameters maps over a list argument.',
+            'An argument; a function literal maps over a list argument at a parameter declared broadcastable<T>.',
           sample: '16',
         },
       ],
@@ -7736,9 +7740,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // per-element call of a declared `broadcastable<T>` map uses it (the
     // eager loop, `declaredBroadcastElement` in `boxed-function.ts`, and the
     // lazy `Map`, `lazyBroadcastMap` in `collection-utils.ts`): its element is
-    // bound whole by the declaration, whatever its shape, while `Apply` maps
-    // a function literal with scalar parameters over a collection argument
-    // (`applyLiteralMaps`, user decision 2026-09-26). `(broadcastable<value>)
+    // bound whole by the declaration, whatever its shape, while `Apply` of a
+    // function literal maps over a collection argument at its
+    // `broadcastable<T>` parameters (`applyLiteralMaps`). `(broadcastable<value>)
     // -> unknown` assigned `x ↦ (x, x)` and called with `[[1, 2], [3, 4, 5]]`
     // is `[([1,2], [1,2]), ([3,4,5], [3,4,5])]` for any size of the source.
     ApplyWhole: {

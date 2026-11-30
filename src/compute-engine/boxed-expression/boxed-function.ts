@@ -9637,10 +9637,11 @@ export class BoxedFunction
       }
       //
       // 2c/ Broadcast over the slots a DECLARED `broadcastable<T>` signature
-      // marks elementwise (Option A, ratified 2026-08-08 —
-      // docs/plans/2026-08-08-broadcastable-param-semantics.md). The gate is
-      // the DECLARATION, per slot. Rule 1 (broadcast-wins): a collection argument maps even when `T` would admit
-      // it whole. Rule 2 (one rank down) lives in `declaredBroadcastElement`.
+      // marks elementwise (`docs/plans/2026-11-28-parameter-binding-model.md`,
+      // section 2b). The gate is the DECLARATION, per slot. A collection
+      // argument maps even when `T` would admit it whole ("broadcast wins").
+      // The rank of the map (one rank when `T` can hold a list, the cells
+      // otherwise) lives in `declaredBroadcastElement`.
       //
       const { plan: declaredPlan, literal: declaredLiteral } = declaredMapOf(
         this,
@@ -14560,12 +14561,12 @@ interface LambdaCallOperand {
  * body is evaluated, the symbol reads the value that an outer scope holds at
  * that time, which can be a list.
  *
- * A call of a function literal maps over such an operand when it holds a
- * list, and the call does not refine the symbol from the parameter it
- * binds. So the call may be a collection, and its type must admit the
- * broadcast. With `g := s ↦ 2s` and `f := t ↦ g(y)`, `f` was typed
- * `(t: unknown) -> number`, and after `y := [1, 2, 3]` the call `f(1)` was
- * typed `number` while its value is `[2, 4, 6]` (ROADMAP CE-478).
+ * A call of a function literal binds such an operand whole, and its body
+ * maps over it when it holds a list; the call does not refine the symbol
+ * from the parameter it binds. So the call may be a collection, and its
+ * type must admit one. With `g := s ↦ 2s` and `f := t ↦ g(y)`, after
+ * `y := [1, 2, 3]` the call `f(1)` is `[2, 4, 6]`, typed
+ * `vector<integer^3>` (ROADMAP CE-478).
  *
  * Three other symbols of type `unknown` are not read this way. A parameter
  * of the enclosing literal: a call of that literal types its body again,
@@ -14646,7 +14647,7 @@ function lambdaCallOperandOfDescriptor(
   // When that type is `any` or `value`, the operand can be any value, also
   // a list, which the call maps over. So the operand may be a collection,
   // as a symbol declared `any` is on the expression route: the call
-  // `k(w)` with `k: (real) -> real` holding `x ↦ 2x` and `w: any` is typed
+  // `k(w)` with `k := (x: broadcastable<real>) ↦ 2x` and `w: any` is typed
   // `any`, and its value is `[2, 4]` for `w := [1, 2]` (ROADMAP CE-485).
   // `descriptorMayBeOpenCollection` reads this fact, the `unknownCapture`
   // fact and `isPossiblyCollectionTypedView`.
@@ -14758,15 +14759,17 @@ function isVacuousLiftOperand(op: Expression): boolean {
  *
  * `perElementResult` is the already-instantiated signature result. For a
  * lambda application the per-element result IS the signature result
- * (`f := x ↦ [x, -x]` maps EACH element to `[x, -x]`, so the element type is
+ * (`f := (x: broadcastable<number>) ↦ [x, -x]` maps EACH element to
+ * `[x, -x]`, so the element type is
  * `list<number>`, not its unwrapped `number`) — callers pass it verbatim,
  * never `broadcastElementType` of it, which would unwrap a collection-valued
  * return and mis-type `f([1, 2])` as `list<number>` instead of
  * `list<list<number>>`.
  *
- * `slots` is the declared `broadcastable<T>` slot plan when the signature
- * declares one (Option A): a collection-typed slot binds its argument whole
- * and never lifts. `inferredResult` is true when the signature result was
+ * `slots` is the declared `broadcastable<T>` slot plan of the signature:
+ * only such a parameter maps, and every caller passes the plan. A slot of
+ * any other type binds its argument whole and never lifts.
+ * `inferredResult` is true when the signature result was
  * inferred from the body rather than declared by the user.
  *
  * Returns the broadcast-typed result, or `undefined` when no broadcast
@@ -14835,14 +14838,15 @@ function lambdaBroadcastType(
     }
   }
   const typeAt = (i: number): Type => operandTypes?.[i] ?? ops[i].type;
-  // A numeric-tuple argument binds WHOLE to a scalar parameter (atomic,
-  // never mapped), then the body's own arithmetic decides the shape:
-  // `g := x ↦ 2x` gives `g((1,2)) = 2·(1,2) = (2,4)`, a tuple, while
-  // `x ↦ Abs(x)` gives the norm, a scalar. The signature result describes a
-  // scalar argument, whether it was inferred or declared (a declared
-  // `(real) -> real` called with a tuple evaluates to a tuple), so it does
-  // not bound the value, and the body's shape is not statically knowable —
-  // return `any`. (Typing the body with the parameter typed as the tuple was
+  // A numeric-tuple argument at a mapped slot whose `T` can hold a tuple
+  // (`broadcastable<value>`) binds WHOLE (a tuple that `T` cannot hold maps
+  // over its components, and the callers type that case first,
+  // `declaredScalarTupleType`). The body's own arithmetic then decides the
+  // shape: with `g := (x: broadcastable<value>) ↦ 2x`, `g((1, 2))` is
+  // `(2, 4)`, a tuple, while the body `Abs(x)` gives the norm, a scalar. The
+  // signature result describes a scalar argument, whether it was inferred or
+  // declared, so it does not bound the value, and the body's shape is not
+  // statically knowable — return `any`. (Typing the body with the parameter typed as the tuple was
   // tried on 2026-09-26: the descriptor-based derivation gave wrong narrow
   // types for a nested user call inside a list. It also gave them for
   // `P·Norm(P)`, but that one is fixed: the `Multiply` type handler now
@@ -14863,7 +14867,8 @@ function lambdaBroadcastType(
   // here: the derivation from the body (`callResultType`) types it first,
   // and `wholeAbsentTupleArgumentType` applies this rule only when that
   // derivation declines.
-  // The rule is for a SCALAR parameter only. A tuple at a slot of the
+  // The rule is for a mapped slot whose element type is not a point only. A
+  // tuple at a slot of the
   // declared plan `slots` that binds whole (a parameter declared as a point
   // or as a collection), or that is one element of a declared
   // `broadcastable<P>` with `P` a point type, binds to a parameter of the
@@ -15150,7 +15155,7 @@ function lambdaBroadcastType(
     // LONE scalar-or-collection union (a valueless `u: number |
     // list<number>`, with no operand that is definitely a collection), the
     // application is not a collection and the result carries the union
-    // through — `f(u)` for `f := x ↦ 2x` types
+    // through — `f(u)` for `f := (x: broadcastable<number>) ↦ 2x` types
     // `number | list<number>`, the same as `2u`, instead of
     // the definite `list<E>` that `u := 5` contradicts.
     const loneUnionResult = loneUnionBroadcastResultType(
@@ -15249,7 +15254,8 @@ function lambdaBroadcastType(
         ) ?? perElementResult;
 
     // A collection-valued per-element result keeps the plain nested lift
-    // (`f := x ↦ [x,-x]` over `[1,2]` → `list<vector<2>>`): installing the
+    // (`f := (x: broadcastable<number>) ↦ [x, -x]` over `[1, 2]` →
+    // `list<vector<integer^2>>`): installing the
     // collection result as the element of a dimensioned list mixes
     // encodings and breaks `evaluated ⊆ declared` (the value is a rank-2
     // tensor with scalar leaves).
@@ -15475,9 +15481,9 @@ function lambdaBroadcastType(
     }
     // An operand typed `unknown` (an element read `L[1]` of `L:
     // list<unknown>`, a call of an undeclared function) can hold a ragged
-    // list, which the call maps at its leaves, or a point, which binds whole
-    // to the parameter and which a numeric body maps: with `k: (real) ->
-    // real` holding `x ↦ 2x`, `k(L[1])` is `[[2], [4, 6]]` for
+    // list, which the call maps at its leaves, or a point, whose components
+    // the call maps: with `k := (x: broadcastable<real>) ↦ 2x`,
+    // `k(L[1])` is `[[2], [4, 6]]` for
     // `L := [[[1], [2, 3]]]` and `(2, 4)` for `L := [(1, 2)]`.
     // `broadcastable<R>` holds neither value (ROADMAP CE-502). An operand
     // typed `broadcastable<unknown>` (`unknown | list<unknown>`), or with
@@ -15833,8 +15839,8 @@ function derivedBroadcastElementResultOver(
     if (mappedAt[i]) {
       // A declared `broadcastable<T>` slot whose `T` can hold a list maps
       // exactly one rank (a nested row binds whole), so the cell is the
-      // element one rank down (`slotMapsOneRank`); another slot, and a
-      // scalar-parameter broadcast, descend to the leaves.
+      // element one rank down (`slotMapsOneRank`); another mapped slot
+      // descends to the leaves.
       const cell = oneRankCall
         ? collectionElementType(resolveTypeAlias(t ?? typeAt(i)))
         : broadcastLeafType(t ?? typeAt(i));
@@ -15915,18 +15921,18 @@ function armResultWithinBounds(
  * their descriptors, for the descriptor route (`deriveApplicationType`,
  * which reaches it as `BroadcastLiftHooks.lambdaCallType`). It is the part
  * of `type()` that types a call of a function literal, from the step that
- * types a tuple at a declared scalar parameter (`declaredScalarTupleType`)
- * and the step that types a partial application as the function of the
+ * types a tuple at a `broadcastable<T>` slot that maps tuples
+ * (`declaredScalarTupleType`) and the step that types a partial application as the function of the
  * remaining parameters (`curriedSignature`), to the broadcast typing
  * (`lambdaBroadcastType`), read from the operand descriptors. `undefined`
  * when no step applies, and the caller then types the call from the body or
  * from the signature result.
  *
- * With `f := x ↦ (-x, x)` and an operand typed `list<integer>`, the call
- * maps `f` over the list, and the call expression is typed
- * `list<tuple<integer, integer>>`. Without this function the descriptor
- * route typed the body with the parameter typed as the whole list, and
- * answered `tuple<number, number>`, the type of one element of the value.
+ * With `f := (x: broadcastable<integer>) ↦ (-x, x)` and an operand typed
+ * `list<integer>`, the call maps `f` over the list, and the call is typed
+ * `list<tuple<integer, integer>>` on both routes. Typing the body with the
+ * parameter typed as the whole list would answer `tuple<number, number>`,
+ * the type of one element of the value.
  *
  * The function literal is held by an operator definition (an assignment to
  * an undeclared name) or by a value definition (a name declared `function`
@@ -15934,8 +15940,9 @@ function armResultWithinBounds(
  * route. The answer is `undefined` for two calls that the expression route
  * types from facts that a descriptor does not carry: a call of an overload
  * set (the arm is resolved from the operand expressions, `resolvedArm`), and
- * a call of a function with a point parameter, whose map over a list of
- * points reads the operand expressions (`pointListApplicationType`). It is
+ * a call of a function with a `broadcastable<P>` parameter, `P` a point
+ * type, whose map over a list of points reads the operand expressions
+ * (`pointListApplicationType`). It is
  * also `undefined` for a call with a numeric-tuple operand, which the
  * descriptor route types in its own order (see `hasNumericTupleOperand`
  * below).
@@ -15954,7 +15961,8 @@ function lambdaCallTypeOverDescriptors(
   const resolver = engine._typeResolver;
   const actuals = operands.map(actualOfDescriptor);
   // A numeric tuple (or a tuple that is one when its open components hold
-  // numbers) binds whole to a scalar parameter, and the body decides the
+  // numbers) binds whole at a parameter with no declared type, and at a
+  // `broadcastable<T>` whose `T` can hold a tuple, and the body decides the
   // shape of the value. The expression route then answers `any`
   // (`lambdaBroadcastType`). The descriptor route first derives the type
   // from the body with the parameter typed as the tuple (`callResultType`),
@@ -16159,7 +16167,8 @@ function lambdaCallTypeOverDescriptors(
 }
 
 /**
- * The type of the cells a scalar-parameter broadcast maps over in a
+ * The type of the cells that a broadcast to the cells at every rank (a
+ * `broadcastable<T>` slot whose `T` cannot hold a list) maps over in a
  * collection of type `t`: the element type, descended through nested
  * indexed collections to the leaves, as `nestedBroadcastResultType`
  * descends them (a list of lists is mapped at its leaves; a tuple, a string
@@ -16291,7 +16300,7 @@ function operandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
  * types and tuple types (`isTupleArgumentType`), with at least one tuple
  * arm: one arm for the union of the number arms, if there are any, and one
  * arm for each tuple arm. The call binds a value of every such arm whole
- * (`mapped: false`): a number at a scalar parameter, and a tuple as one
+ * (`mapped: false`): a number as a cell of its own, and a tuple as one
  * value. `undefined` for another type.
  *
  * With `y: number | tuple<real, real>`, the arms are `number` and
@@ -16324,8 +16333,8 @@ function numberOrTupleArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
 
 /**
  * The arms of the cell type of an operand of type `t0` that a call of a
- * function literal maps, when a cell may be a tuple that the call binds
- * whole to a scalar parameter. The cell is the leaf that the broadcast
+ * function literal maps, when a cell may be a tuple that the list map binds
+ * whole at the mapped slot. The cell is the leaf that the broadcast
  * reaches through the lists of `t0`, or the element one rank down when the
  * call maps one rank (`oneRank`). The broadcast does not descend into a
  * tuple, so a tuple cell is bound whole.
@@ -16721,11 +16730,12 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         : typeof def.signature === 'string'
           ? parseType(def.signature, expr.engine._typeResolver)
           : def.signature;
-    // The DECLARED `broadcastable<T>` slot plan of this definition (Option A,
-    // ratified 2026-08-08 — see `broadcastableParamSlots`). `undefined` for
-    // every built-in and every inferred lambda, and for an OVERLOAD set, whose
-    // evaluation and typing both stay on the pre-declaration path (a known gap,
-    // recorded in the plan doc's open rulings).
+    // The DECLARED `broadcastable<T>` slot plan of this definition
+    // (`broadcastableParamSlots`). `undefined` for every built-in, for a
+    // lambda with no `broadcastable<T>` parameter, and for an OVERLOAD set,
+    // which binds a collection whole even when a clause declares
+    // `broadcastable<T>` (`docs/plans/2026-11-28-parameter-binding-model.md`,
+    // section 2).
     const declaredSlots = broadcastableParamSlots(def);
 
     // An overload set resolves to its most-specific viable arm, and the result
@@ -17238,14 +17248,14 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // literal has its OWN broadcast arm below. The lambda arm types the result
     // from the body of the literal, and keeps a collection-valued result as
     // the result for one element:
-    // `f := (x: number) -> list<number>` applied to `[1,2]` evaluates to
-    // `[[1,1],[2,2]]` and must type `list<list<number>>`, not `vector<2>`.
-    // This arm keeps such a result only when it is shown to be the result
-    // for one element (`perElementCollection` in `broadcastLiftType`).
-    // A DECLARED `broadcastable<T>` parameter is an elementwise contract too
-    // (Option A, ratified 2026-08-08 — Tycho defect 157(1)), so its application
-    // must type exactly like the inferred path: definite collection → `list<R>`
-    // (arm 1), possibly-collection → `broadcastable<R>` (arm 2).
+    // `f := (x: broadcastable<number>) ↦ [x, x]` applied to `[1,2]`
+    // evaluates to `[[1,1],[2,2]]` and must type a list of lists, not
+    // `vector<2>`. This arm keeps such a result only when it is shown to be
+    // the result for one element (`perElementCollection` in
+    // `broadcastLiftType`). A DECLARED `broadcastable<T>` parameter is the
+    // elementwise contract of a user function, so its application types as a
+    // broadcast: definite collection → `list<R>` (arm 1), possibly-collection
+    // → `broadcastable<R>` (arm 2).
     // (`declaredSlots` is computed above, next to the arm resolution.)
     // A call with a surplus operand evaluates to one error, so its value is
     // not a collection: it keeps the handler's type (`hasSurplusOperands`).
@@ -17432,8 +17442,9 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // A PARTIAL application of a function literal held by an operator
     // definition is typed as the function of its remaining parameters
     // (`curriedSignature`), for the reason given on the value-definition
-    // route below. It comes before the point-list map below, which types
-    // a call with all its arguments (`partialApplicationType`).
+    // route below. It comes before the typing of a list of points at a
+    // `broadcastable<P>` parameter below, which types a call with all its
+    // arguments (`partialApplicationType`).
     if (def instanceof _BoxedOperatorDefinition && def._isLambda) {
       const base = resolvedOf() ?? sig;
       const curried =
@@ -17553,7 +17564,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       if (inferred !== undefined) return maybeAbsorb(inferred);
     }
     // An argument that may be absent as a whole and is otherwise a numeric
-    // tuple, at a scalar parameter of a function literal: `any`, when the
+    // tuple, at a `broadcastable<T>` slot of a function literal: `any`, when the
     // derivation from the body declined (`wholeAbsentTupleArgumentType`).
     if (
       def instanceof _BoxedOperatorDefinition &&
@@ -19253,23 +19264,19 @@ function tuplesBesideListsType(
 
 /**
  * One parameter slot's role in a DECLARED-`broadcastable<T>` application
- * (`docs/plans/2026-08-08-broadcastable-param-semantics.md`).
+ * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2b).
  *
  * - `mappable`: a collection argument at this slot is MAPPED element-wise.
- *   True for a declared `broadcastable<T>` slot (rule 1, broadcast-wins) and
- *   for a plain SCALAR slot (which is what the inferred all-scalar route
- *   already does). False for a collection-, tuple- or function-typed slot:
- *   those consume their argument WHOLE.
+ *   True for a declared `broadcastable<T>` slot only, also when `T` admits
+ *   the collection whole ("broadcast wins"). Every other slot (a scalar, a
+ *   collection, a tuple or a function type) binds its argument WHOLE, and
+ *   a list there is checked against its declared type.
  * - `elements`: the type an ELEMENT mapped through this slot must satisfy —
- *   the declared `T` for a `broadcastable<T>` slot, and the slot's own
- *   declared type for a plain scalar sibling (an element mapped through it
- *   binds to that parameter, so it must satisfy exactly what a whole argument
- *   would have had to). This is the per-element contract rule 3 checks after
- *   the one rank of descent. `undefined` only for a whole-bound slot, whose
+ *   the declared `T`. Each mapped element that is not a `T` is an
+ *   `incompatible-type` error. `undefined` for a whole-bound slot, whose
  *   argument `validateArguments` checks as usual.
  * - `declared`: this slot was written `broadcastable<T>`. It is what puts the
- *   whole signature on the declared-broadcast route; a scalar slot alone
- *   never does.
+ *   whole signature on the declared-broadcast route.
  */
 type BroadcastSlot = {
   mappable: boolean;
@@ -19298,11 +19305,12 @@ const BROADCAST_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan | null>();
 /**
  * The per-slot broadcast plan of `source`, or `undefined` when its signature
  * declares NO `broadcastable<T>` parameter — which is every built-in and every
- * inferred lambda signature, so such a caller pays only this lookup.
+ * signature with no such annotation, so such a caller pays only this lookup.
  *
- * A DECLARED `broadcastable<T>` parameter is an elementwise contract (Option A,
- * ratified 2026-08-08): the slot maps an indexed-collection argument even when
- * `T` would admit the collection whole.
+ * A DECLARED `broadcastable<T>` parameter is an elementwise contract: the slot
+ * maps an indexed-collection argument even when `T` would admit the
+ * collection whole (`docs/plans/2026-11-28-parameter-binding-model.md`,
+ * section 2b).
  * @internal
  */
 export function broadcastableParamSlots(
@@ -19411,7 +19419,8 @@ function pointTypingPlan(
 }
 
 /**
- * What the typing of the point-list map reads from an operand: its type,
+ * What the typing of the map over a list of points at a `broadcastable<P>`
+ * slot reads from an operand: its type,
  * and whether it is a tuple (`isTuple`). The expression route reads them
  * from the operand expression (`pointListOperandOf`), and the descriptor
  * route from the operand descriptor (`viewOfDescriptor`), so that both
@@ -19503,8 +19512,8 @@ function pointListApplicationType(
   // an operand that is one point or a list of points
   // (`mapsAsPointOrPointList`) may be one list level or none.
   //
-  // A list at a scalar slot maps to the cells, as a function whose
-  // parameters are all scalar does, so its shape follows its type at every
+  // A list at a mapped slot whose `T` cannot hold a list maps to the
+  // cells, so its shape follows its type at every
   // depth (`operandMapShape`): a list of lists gives a list of lists of
   // results, `real | list<list<real>>` gives `R | list<list<R>>`, and a
   // ragged `list<real | list<real>>` gives `list<R | list<R>>`. Before, the
@@ -20002,7 +20011,8 @@ function mapsAsPointOrPointList(
   return isPointOrPointListArgumentType(x.type, slot.elements);
 }
 
-/** The type `list<R>` of the point-list map over the operands `mapped`, with
+/** The type `list<R>` of the map over a list of points over the operands
+ * `mapped`, with
  * the absences they may carry (see `pointListApplicationType`). */
 function pointListMapType(
   mapped: ReadonlyArray<Type>,
@@ -20856,7 +20866,8 @@ async function declaredBroadcastAsync(
 
 /** Whether slot `i` of the declared plan `slots` maps exactly one rank: its
  * element type can hold a list (`broadcastable<value>`), so an element binds
- * whole (rule 2 of the 2026-08-08 decision). A slot whose element type
+ * whole (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2b).
+ * A slot whose element type
  * cannot hold a list maps to the cells (`mapsToCells`), and so does every
  * slot of a call with no declared plan. */
 function slotMapsOneRank(
@@ -20899,15 +20910,13 @@ function handlerSlotElements(
  * that cannot hold a list (`cannotHoldAList`: a number, a boolean, a
  * string, a tuple).
  *
- * Such a slot maps to the cells (user decision 2026-10-24, ROADMAP CE-405,
- * Tycho row 434): since 0.162.0 `broadcastable<T>` is `T | tensor<T>`, so a
- * `broadcastable<number>` parameter called with a matrix maps to its numbers,
- * as an undeclared function and the compile targets do:
- * `f([[1, 2], [3, 4]])` is `[[f(1), f(2)], [f(3), f(4)]]`. Before, the map
- * stopped one rank down and each row was an `incompatible-type` error. A
- * tuple is not a collection the map enters, so a list of points maps one
- * point per call. A slot whose element type can hold a list
- * (`broadcastable<value>`) keeps the one-rank rule of 2026-08-08: each
+ * Such a slot maps to the cells (`docs/plans/2026-11-28-parameter-binding-model.md`,
+ * section 2b): `broadcastable<T>` is `T | tensor<T>`, so a
+ * `broadcastable<number>` parameter called with a matrix maps to its
+ * numbers, as the compile targets do: `f([[1, 2], [3, 4]])` is
+ * `[[f(1), f(2)], [f(3), f(4)]]`. A tuple is not a collection the map
+ * enters, so a list of points maps one point per call. A slot whose
+ * element type can hold a list (`broadcastable<value>`) maps one rank: each
  * element binds whole (`declaredBroadcastElement`). A call that maps such a
  * slot keeps the one-rank rule for every slot: mapping some operands to the
  * cells and others one rank down gave results that depended on the size of
@@ -21096,7 +21105,8 @@ export function declaredBroadcastElement(
       : withErrorFrames(error, [{ operator, index: i + 1 }]);
   }
   // The element binds whole: a collection element is not mapped again
-  // (`ApplyWhole`; `Apply` maps a scalar-parameter literal over it).
+  // (`ApplyWhole`; `Apply` of a literal with a `broadcastable<T>` parameter
+  // maps over it).
   return ce._fn('ApplyWhole', [literal, ...row]);
 }
 
@@ -21127,7 +21137,7 @@ const HANDLER_SLOT_PLANS = new WeakMap<object, BroadcastSlotPlan>();
  *
  * With `h: (a: broadcastable<number>, L: list<number>) -> number`,
  * `h([1, 2], [1, 2, 3])` is `[h(1, [1, 2, 3]), h(2, [1, 2, 3])]`, as its
- * type says (CE-1966). Before, the handler received the list at `a`.
+ * type says (CE-1966).
  * @internal
  */
 export function handlerBroadcastPlan(

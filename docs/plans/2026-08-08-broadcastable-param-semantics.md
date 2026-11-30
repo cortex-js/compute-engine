@@ -1,5 +1,10 @@
 # `broadcastable<T>` as a Parameter Declaration — Elementwise Contract (Option A)
 
+**Superseded by `docs/plans/2026-11-28-parameter-binding-model.md`.** Rule 1
+("broadcast wins") still holds. Rule 4 on tuples ("tuples stay atomic") does
+not: a tuple at a `broadcastable<T>` parameter maps over its components when
+`T` cannot hold a tuple, and beside a list it is repeated whole.
+
 **Status: RATIFIED 2026-08-08 (user decision, in-session; responds to Tycho
 item 157). Implementation in progress.**
 

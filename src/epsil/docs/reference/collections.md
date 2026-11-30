@@ -1438,7 +1438,7 @@ MathJSON `PointList` · `(any+) -> any`
 
 - arguments 1, … — A component of the points: a collection gives one coordinate per point, a single value the same coordinate for every point. Sample: `[1, 2, 3]`.
 
-A list of points: zips collection components into a List of point-tuples (Desmos point-list idiom); a plain point when no component is a collection.
+A list of points: zips list components into a List of point-tuples (Desmos point-list idiom); the plain tuple of the components when no component is a list.
 
 ```epsil
 pointList([1, 2, 3], [4, 5, 6])

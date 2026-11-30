@@ -1,7 +1,9 @@
 # Phase 2 of the parameter-binding model: implementation stages
 
-**Status: IN PROGRESS on branch `binding-model-phase2`** (worktree
-`../ce-binding-phase2`). Implements phase 2 of
+**Status: ALL STAGES DONE on branch `binding-model-phase2`** (worktree
+`../ce-binding-phase2`). The branch merges to `main` after phase 1 has
+shipped and Tycho's corpus run has passed against it; the cortexjs.io pages
+and the Tycho row are published and answered at the merge. Implements phase 2 of
 `2026-11-28-parameter-binding-model.md`, approved by the user on
 2026-11-28 (`issues/CE-1962.md`, "Decision"). The branch merges to `main`
 after phase 1 has shipped and Tycho's corpus run has passed against it.
@@ -72,8 +74,10 @@ parameter: those rules are stage B.
   `Element`, `Range`, `Take`, `Mean(L) + L·k` are decided per operator.
 - Acceptance: the rows of sections 2a, 2d and 3 as named tests.
 
-**Stage B is done** (commits `34df275c3` to `df35daefd` on the branch; the
-full suite passes). What it settled beyond the bullets above:
+**Stage B is done** (commits `34df275c3` to `1883d83c3` on the branch. The
+full suite passed at `df35daefd`; stages C, D and E changed the code and the
+tests after it, so that statement does not cover the branch, and the full
+suite runs again before the merge). What it settled beyond the bullets above:
 
 - A list at `broadcastable<T>` is always mapped, also when `T` admits it
   whole (rule 1 of the 2026-08-08 plan is kept; section 2b of the model says
@@ -281,3 +285,25 @@ sections; `13-guide-compile.md`: `broadcast()`; `87-reference-functions.md`),
 `CHANGELOG.md` (the breaking change and the migration note), the
 regenerated `OPERATORS.json` and Epsil reference pages, and Tycho's request
 row answered.
+
+**Stage E is done.** What it did:
+
+- Comments in `src/` that described the removed rules (an untyped or a
+  scalar parameter that maps, the point-list map, the rules of the
+  2026-08-08 plan) state P1, P2 and P3, or are deleted. The public doc of
+  `signature` states how an argument binds, and the doc of the
+  `broadcastable` flag states its deprecation.
+- `docs/BROADCAST-MODEL.md` item 1 was probed statement by statement; the
+  other model documents (`ERROR-MODEL`, `COLLECTIONS-MODEL`, `TYPE-SYSTEM`,
+  `ARCHITECTURE`, `REVIEW-CHECKLIST`, `COMPILATION-MODEL`, `STRING_ROADMAP`)
+  state the binding rules. A bare type variable is a strict parameter
+  (`TYPE-SYSTEM.md`). The 2026-08-08 plan is marked superseded.
+- `OPERATORS.json`, the Epsil reference pages, `library.md` and
+  `search-symbols.json` are regenerated (`Mandelbrot` and `Julia` declare
+  plain parameters, the `PointList` and `Apply` descriptions).
+- `CHANGELOG.md`: one "Breaking Changes" story (P1, P2, P3 with the
+  migration; the host operator with a handler and the deprecated flag; a
+  tuple beside a list; the parsed point; `PointList` with no list
+  component), every example run on `main` and on the branch.
+- The cortexjs.io pages are edited in place; they are published at the
+  merge. The answer of the Tycho row is written at the merge.

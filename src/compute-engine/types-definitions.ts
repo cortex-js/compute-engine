@@ -902,6 +902,18 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      * If a `type` handler is provided, the return type of the function should
      * be a subtype of the return type in the signature.
      *
+     * **How an argument binds.** A parameter declared `broadcastable<T>` maps
+     * the call over a collection argument, position by position: the
+     * operator is applied once per element, each element must be a `T`, and
+     * the results form a collection of the same shape. When `T` cannot hold
+     * a list, the map goes to the cells at every rank; when it can, one rank
+     * down. A tuple maps over its components when `T` cannot hold a tuple;
+     * beside a list, a tuple is repeated whole in each application. A
+     * parameter of any other type takes its argument whole, and an argument
+     * that is not of that type is an `incompatible-type` error. With
+     * `(x: broadcastable<number>, L: list<number>) -> number`, a list at `x`
+     * gives one application per element, each with the whole `L`.
+     *
      * **Default values.** An optional parameter can have a default value,
      * written after its type: `(x: number, factor: number = 2) -> number`.
      * A parameter with a default is optional (it is not also marked `?`).

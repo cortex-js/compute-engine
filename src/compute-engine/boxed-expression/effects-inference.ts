@@ -352,8 +352,7 @@ export function withArrowEffects(t: Type, effects: EffectSet): Type {
  * compatibility check, and the binding of the arguments all see the concrete
  * signature) and persist the refined type onto the definition —
  * a check-time-only refinement here would accept the definition but leave the
- * stored `(unknown) -> …` signature driving call-site broadcasting, so
- * `l_P([3,4])` broadcast elementwise instead of passing the list whole.
+ * stored `(unknown) -> …` signature as the one that its calls read.
  */
 export function refineDeclaredPlaceholders(declared: Type, value: Type): Type {
   if (typeof declared !== 'object' || declared.kind !== 'signature')
@@ -1071,8 +1070,8 @@ function acceptsGenericFunctionLiteral(
  *
  * Deliberately narrow: the inferred type must EXCLUDE every scalar, so only a
  * parameter that cannot be a scalar is lifted. A parameter inferred `number`
- * (the overwhelmingly common case, `x ↦ 2x`) keeps an `unknown` slot so the
- * `broadcastable<T>` lift still fires; so does a function-typed one (a
+ * (the overwhelmingly common case, `x ↦ 2x`) keeps an `unknown` slot, whose
+ * call is typed from the body at each call site; so does a function-typed one (a
  * higher-order callback slot), and — the trap — so does an INDEX parameter:
  * `At`'s index slot is
  * `boolean | character | indexed_collection | number | string` (a gather
@@ -1123,16 +1122,17 @@ function excludesEveryScalar(t: Type): boolean {
  * The signature type of a bare parameter that the body CONSUMES WHOLE, or
  * `undefined` when no use of the parameter does.
  *
- * A user function whose parameter slot reads as a scalar is applied to each
- * element of a list argument (auto-broadcast). That is only right when every
- * use of the parameter is element-wise. The body of
+ * A parameter with no declared type binds its argument whole (P1 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`): the function applied
+ * to a list gives the same value as its body with that list in place of
+ * the parameter. The type that the uses give the parameter types the body
+ * and the printed signature only. This function gives that type for a
+ * parameter that a use reads as one data set: the body of
  * `function h(xs) { mean(xs) }` reads a list argument as one data set, so
- * `h([1, 2, 3])` must be `2`, not `[1, 2, 3]` (user decision 2026-09-29).
- * The reference is the body with the argument substituted: the function
- * applied to a list gives the same value as its body with that list in
- * place of the parameter. So a parameter that is used both whole and
- * element-wise (`mean(xs) + xs`) is consumed whole too: the element-wise
- * use then broadcasts inside the body, as it does in the substituted body.
+ * the slot of `xs` admits a collection, and `h([1, 2, 3])` is `2`. A
+ * parameter that is used both whole and element-wise (`mean(xs) + xs`) is
+ * consumed whole too: the element-wise use broadcasts inside the body, and
+ * `h([1, 2, 3])` is `[3, 4, 5]`.
  *
  * A use is WHOLE only when all of these hold:
  * - The operand REACHES the parameter: it is the parameter itself, or an
@@ -1146,30 +1146,23 @@ function excludesEveryScalar(t: Type): boolean {
  *   so the two routes agree.
  * - The operand is the ONLY operand of that application: `mean(xs)`
  *   counts, `mean(x, 1)`, `max(x, 0)` and `hypot(x, 1)` do not. With several
- *   operands the operator reads each operand as one datum, and a function
- *   such as `g(x) = mean(x, 1)` called with a list of sample values must give
- *   one value per sample (`[1, 1.5, 2]` for `[1, 2, 3]`).
+ *   operands the operator reads each operand as one datum.
  * - The operator is not element-wise (`broadcastable`), and its declared
  *   slot type has a collection arm. A tuple, record or function arm does not
  *   count: a tuple is a point or a color read as one atomic value, which the
  *   broadcast never descends into. A slot typed only by a top type (`value`,
  *   `any`) does not count either: those are containers and structural
- *   operators such as `List`, `Tuple` or `Equal`, and `(t) ↦ (cos(t),
- *   sin(t))` must keep mapping over a list of parameters. The exceptions are
+ *   operators such as `List`, `Tuple` or `Equal`, which hold any value as one
+ *   element. The exceptions are
  *   the operators in {@link TOP_SLOT_WHOLE_COLLECTION_OPERATORS}.
  * - The operator is not `Norm`. Its slot (`number | tensor | tuple |
- *   list<tuple>`) has collection arms, but a graphing application calls
- *   `d(p) = norm(p)` with a LIST OF POINTS and expects one norm per point,
- *   and the compiled form reduces a whole array to one scalar
- *   (`_SYS.norm`). A list of vectors given to `len(v) = norm(v)` is also
- *   applied element by element on both routes, and must not become one
- *   norm of the whole matrix.
+ *   list<tuple>`) has collection arms, but `Norm` gives one norm per point
+ *   of a list of points: with `d(p) = norm(p)`, `d([(3, 4), (6, 8)])` is
+ *   `[5, 10]`.
  *
  * So the operators covered are `Mean`, `Median`, `Variance`,
  * `StandardDeviation`, `Mode`, `Quartiles`, `Max`, `Min`, `GCD`, `LCM`,
- * `Sum`, `Product`, `Flatten`, `ListFrom`, `SetFrom` and `TupleFrom`. `String` is
- * element-wise: `label(p) = String(p)` over a list gives one string per
- * element.
+ * `Sum`, `Product`, `Flatten`, `ListFrom`, `SetFrom` and `TupleFrom`.
  *
  * The returned slot is the unreduced union `collection<any> | value`. The
  * collection arm says that the slot admits a collection, which it binds
@@ -1186,13 +1179,11 @@ function excludesEveryScalar(t: Type): boolean {
  *
  * Limitations:
  * - A parameter that the body writes (`Assign(n, …)`, at any depth) is never
- *   lifted, and no use of it is evidence, before or after the write: with
- *   `g(n) := Block(Assign(n, Range(1, n)), Sum(n))`, `g([3, 4])` is applied
- *   to each element and gives `[6, 10]`. `g(n: list)` takes it whole.
- * - A copy of the parameter into a local is not a use of the parameter:
- *   `function h(xs) { let ys = xs; mean(ys) }` is applied to each element of
- *   a list (user decision 2026-11-14); `h(xs: list)` takes it whole. A
- *   call to another user function is a
+ *   lifted, and no use of it is evidence, before or after the write.
+ * - A copy of the parameter into a local is not a use of the parameter: in
+ *   `function h(xs) { let ys = xs; mean(ys) }` the slot of `xs` is not
+ *   lifted (the call `h([1, 2, 3])` still binds the list whole, and is
+ *   `2`). A call to another user function is a
  *   use like any other: `k(xs) = h(xs)` is lifted when the slot of `h` is lifted, because
  *   that slot then has a collection arm. It is the only way the lift reaches
  *   through a function, and it reads the signature of `h` as it is when the
@@ -1229,9 +1220,6 @@ function excludesEveryScalar(t: Type): boolean {
  * - An operator whose signature is an overload set (an intersection of
  *   arms, such as `Take` and `Drop`) is not read. Those two check their
  *   operands with their own validation.
- * - Once one parameter is bound whole, NO parameter of the function is
- *   applied element by element: a list given to another parameter is bound
- *   whole too.
  */
 export function wholeCollectionParameterType(
   param: Expression | undefined,
@@ -1385,14 +1373,12 @@ export function wholeCollectionParameterType(
  * `F = (x, p) ↦ x + p[1] + p[2]`, `F(1)` is `(_1) ↦ Apply(F, 1, _1)`, where
  * `F` is the literal (`makeLambda` in `function-utils.ts`). The only use of
  * `_1` is an argument of `Apply`, so the other rules find no collection use
- * of it, and its slot was `unknown`. A list argument was then applied to the
- * residual element by element: `Apply(F(1), [2, 3])` was a list of two
- * `incompatible-type` errors, while the full call `F(1, [2, 3])` binds the
- * list whole to `p` and is `6`. Now the parameter takes the slot type that
- * the same rules give to the parameter of the called literal at its
- * position (`p` here), so a list argument is bound whole exactly when the
- * full call binds it whole. Like the other inferred slot types, it is not an
- * annotation, and an argument is not validated against it.
+ * of it. The parameter takes the slot type that the same rules give to the
+ * parameter of the called literal at its position (`p` here), so the
+ * residual types its slot as the full call does: `Apply(F(1), [2, 3])` and
+ * `F(1, [2, 3])` both bind the list whole to `p`, and are `6`. Like the
+ * other inferred slot types, it is not an annotation, and an argument is
+ * not validated against it.
  *
  * The parameter must be one operand of the application, and must not occur
  * in another operand. An operand before it that is a `Spread`, or a slot of
@@ -1476,16 +1462,14 @@ function declaredValueOf(spec: Expression): Expression | undefined {
  * `boxed-function.ts`). The same lookup here lets the signature of the
  * second function read the slot of `h`: with
  * `Block(Assign(h, t ↦ Count(t)), Assign(q, a ↦ h(a)), q([1, 2]))`, the slot
- * of `a` takes the collection arm of the slot of `t`, and the list is bound
- * whole (`2`), as it is when `ce.assign()` defines both functions. Without
- * it, `q` is applied to each element, and each element gives an
- * `incompatible-type` error.
+ * of `a` takes the collection arm of the slot of `t`, as it does when
+ * `ce.assign()` defines both functions.
  *
  * The lookup reads the definitions in the current scope chain, so the
  * result depends on the time the signature is derived. When the callee has
  * no operator definition at that time (`h` is assigned AFTER `q` in the
- * block), the call gives no evidence, and the slot is element-wise until
- * the `Assign` of `h` derives the signature of `q` again
+ * block), the call gives no evidence, and the slot keeps the type of the
+ * other uses until the `Assign` of `h` derives the signature of `q` again
  * (`afterFunctionAssignment()`, `function-utils.ts`).
  */
 function calledOperatorDefinition(
@@ -1543,10 +1527,10 @@ function calledValueSlotArm(expr: Expression): Type | undefined {
  * function is derived when that function is defined, before its body runs,
  * so the call is bound to the body-local placeholder of `h`, which has no
  * definition, and {@link calledOperatorDefinition} finds none. With this
- * evidence, `function f(xs) { let h = (t) => count(t); h(xs) }` binds the
- * list of `f([1, 2])` whole and gives `2`, as it does when `h` is declared
- * with `function h(t) { count(t) }`. Without it, `f` is applied to each
- * element, and each element gives an `incompatible-type` error.
+ * evidence, the slot of `xs` in
+ * `function f(xs) { let h = (t) => count(t); h(xs) }` admits a collection,
+ * as it does when `h` is declared with `function h(t) { count(t) }`; in both
+ * cases `f([1, 2])` binds the list whole and is `2`.
  *
  * The slot is first read from the declared signature of the literal, or
  * from its parameter slots ({@link functionLiteralParameterSlots}), which

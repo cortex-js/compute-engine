@@ -376,7 +376,7 @@ Annotated(x^2, {"color" -> "blue"})
 MathJSON `Apply` · `(name: any, arguments: any*) -> unknown`
 
 - `name` — The function: a name or a function literal; another expression is read as a function of its free variables. Sample: `sqrt`.
-- `arguments` — An argument; a function literal with scalar parameters maps over a list argument. Sample: `16`.
+- `arguments` — An argument; a function literal maps over a list argument at a parameter declared broadcastable&lt;T&gt;. Sample: `16`.
 
 Apply a function to a list of arguments
 

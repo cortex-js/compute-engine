@@ -6160,20 +6160,19 @@ export function ascribeDeclaredParameterTypes(
     if (t === 'unknown' || t === 'any') return p.json;
     if (mentionsQuantifiedVariable(t, declaredType)) return p.json;
     // Only a NON-SCALAR parameter is ascribed, unless the caller asks for
-    // scalars too. The disagreement this repairs is about whole binding:
-    // the call site consults the DECLARED type to decide whether to pass a
-    // collection argument whole, so only a parameter that binds whole can be
-    // handed a value the scalar-compiled body cannot read. Stamping a scalar
-    // type buys nothing there and is not inert — it re-canonicalizes the body
-    // against a narrower parameter, which changed how a tuple argument
-    // broadcasts through `x ↦ 2x`. The clause route needs it anyway, because
+    // scalars too. A non-scalar parameter receives a collection whole, so
+    // the body must be read with the declared type, or it is handed a value
+    // that a body read as a scalar cannot read. A declared scalar parameter
+    // is checked at the call (`declaredScalarConformance`), and stamping its
+    // type is not inert: it re-canonicalizes the body against a narrower
+    // parameter. The clause route needs it anyway, because
     // there the body's TYPE is what a recursive self-call is checked against
     // (see `includeScalar` in this function's contract above).
     if (isScalarType(t) && options?.includeScalar !== true) return p.json;
     // `broadcastable<T>` is not a parameter type to stamp: it is a
-    // DECLARATION-level contract with its own assignment enforcement (ratified
-    // 2026-08-08, item 157), and ascribing it onto the literal made a
-    // consuming body satisfy a broadcastable slot that must be rejected.
+    // DECLARATION-level contract with its own assignment enforcement (Tycho
+    // item 157), and ascribing it onto the literal would make a consuming
+    // body satisfy a broadcastable slot that must be rejected.
     if (typeof t === 'object' && t.kind === 'broadcastable') return p.json;
     changed = true;
     return ['Typed', p.json, `'${returnTypeText(t)}'`] as MathJsonExpression;

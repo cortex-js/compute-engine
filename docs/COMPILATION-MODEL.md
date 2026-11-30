@@ -2343,8 +2343,8 @@ Two flat lists that an operation reads at each index, whose lengths the
 compiler does not prove equal (one value, or equal constants), are compared
 the same way on `javascript` (not in the bigint and interval modes): an
 element-wise operation (`L + M`, `L < M`, `Arctan2(L, M)`, `L + [1, 2, 3]`),
-`Dot(L, M)`, and a user function of scalar parameters mapped over two lists
-(`h(L, M)`). The comparison runs once, before the loops of the operation,
+`Dot(L, M)`, and a user function mapped over two lists at its
+`broadcastable<real>` parameters (`h(L, M)`). The comparison runs once, before the loops of the operation,
 also where a reduction reads its result (`Sum((L − M)^2)`, `Mean(L·M)`), and
 the later operations on the two lists read it again: `(L + M)·(L − M)`
 compares the lengths once, `L + M + N` twice. With `L, M: list<real>`,
