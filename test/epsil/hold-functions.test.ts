@@ -694,3 +694,33 @@ describe('hold: a binder of the body and a name of the caller', () => {
     expect(value('let j = 10\n' + SS + 'ss(j, j, 2)')).toBe(5);
   });
 });
+
+// CE-1261: a sum over one point whose index is a `bind` parameter is kept
+// when the body is defined: a call replaces the index by the caller's symbol,
+// and the held argument can read it.
+describe('hold: a sum over one point with a `bind` index', () => {
+  test('the sum reads the held argument at the point', () => {
+    const { value } = fresh();
+    expect(
+      value('hold s(body, bind i, n) = Sum(body, (i, n, n))\ns(k, k, 3)')
+    ).toBe(3);
+    expect(
+      value(
+        'hold p(body, bind i, n) = Product(body, (i, n, n))\np(k + 1, k, 3)'
+      )
+    ).toBe(4);
+    // An argument that does not read the index is the value of the sum.
+    expect(value('s(q, k, 3)')).toBe('q');
+  });
+
+  test('a hold function that calls itself with its own held argument', () => {
+    const RS =
+      'hold rs(body, bind i, n) = if n <= 0 { 0 } else { Sum(body, (i, n, n)) + rs(body, i, n - 1) }\n';
+    expect(fresh().value(RS + 'rs(k, k, 2)')).toBe(3);
+    expect(fresh().value(RS + 'rs(k^2, k, 3)')).toBe(14);
+  });
+
+  test('a function that is not held gives the same value', () => {
+    expect(fresh().value('f(b, i) = Sum(b, (i, 1, 1))\nf(5, 2)')).toBe(5);
+  });
+});

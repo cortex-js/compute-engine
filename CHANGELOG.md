@@ -207,6 +207,18 @@
 
 ### Resolved Issues
 
+- **A sum over one point in the body of a hold function reads its `bind`
+  argument** (CE-1261). When the bounds of a `Sum` or a `Product` in the body
+  were the same, and the index was a `bind` parameter, the sum was replaced by
+  its body when the function was defined, so the index of the call was lost:
+
+  ```
+  hold rs(body, bind i, n) = if n <= 0 { 0 } else { Sum(body, (i, n, n)) + rs(body, i, n - 1) }
+  rs(k, k, 2)  // was k + k, now 3
+  ```
+
+  A sum whose index has the name of a parameter of the function is now kept.
+
 - **A summation in the body of a hold function no longer takes a name of the
   caller** (CE-1260). When the body of a hold function had a second summation
   index, and the held argument used a variable of the caller with that name,
