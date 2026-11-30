@@ -2,6 +2,34 @@
 
 ### New Features
 
+- **A compiled function can give a host function a function literal that
+  reads its locals, and a host can compile such a function once.** Three
+  additions work together:
+  - A host function declares `keeps: false` (a boolean, or one for each
+    operand, as `invokes`) when it applies a function argument only before it
+    returns. Compiled JavaScript then accepts a function literal that reads or
+    assigns a parameter or a local of the compiled code, when that name is a
+    real number, an integer, a boolean or a color:
+    `(t: real) => do { let turn = t / 10; hostSample((x: real) => x + turn) }`
+    declined before, and now compiles. The host function receives one
+    function value for the program, the same object at each run. Without the
+    declaration the compilation declines, as before.
+  - `compile(f, { references: true })` compiles a function value that reads a
+    local of the code that made it, without putting the value in the code.
+    The result lists each such local in `references`, and
+    `readReferences(functionValue)` returns their current values for the
+    inputs object of `run()`: `code.run(x, y, code.readReferences(f))`. A
+    value of another type than the code was compiled for throws a
+    `StaleReferenceError`. A new value of the local needs no new compilation.
+  - `functionLiteralKey(f)` returns an object that is the same for every
+    function value made from one function literal, to key the compiled code
+    in a `WeakMap`.
+
+  A host that compiles a function it received from compiled code must pass
+  `references: true`: without the option that compilation declines, because
+  no scope of the engine holds the local, and the function then runs on the
+  interpreter.
+
 - **`Solve` solves systems of polynomial equations in any number of unknowns
   with a Gröbner basis.** A system whose equations are polynomials with rational
   coefficients in the unknowns, and which has finitely many solutions, is solved

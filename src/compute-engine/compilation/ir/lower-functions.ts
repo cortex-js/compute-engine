@@ -2172,7 +2172,10 @@ export function functionLowering(
                 !cx.runtimeLengths &&
                 p.shape[0] === 'run-time')
           ))
-      )
+      ) {
+        // The stores of the record of compiled code of the function
+        // literals among the arguments, after the last one (CE-1988).
+        const stores = cx.recordStores();
         early = e.ops.map((op, i) => {
           // `Nothing` at a parameter of no stated type or of type `any`: a
           // value of the type `nothing`, which the parameter holds
@@ -2202,6 +2205,8 @@ export function functionLowering(
             ? records.copying(op, lowered)
             : lowered();
         });
+        stores();
+      }
       // The interpreter lists an argument after it evaluated all of them:
       // with an effect in one of them, no argument is taken as listed
       // (`listedByConstructor()` of `lower.ts`).

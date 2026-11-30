@@ -3,7 +3,10 @@ import {
   compile,
   functionLiteralKey,
 } from '../../src/compute-engine';
-import { StaleReferenceError } from '../../src/compute-engine/compilation/references';
+import {
+  StaleReferenceError,
+  withReferenceDefinitions,
+} from '../../src/compute-engine/compilation/references';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { activationRecordOf } from '../../src/compute-engine/boxed-expression/ambient-chain';
 
@@ -331,7 +334,7 @@ describe('CE-1988 references: the declines of section 5.1', () => {
       compile(ce.parse('g(0) + h(0)'), { references: true })
     );
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/records of more than one function value/);
+    expect(r.error).toMatch(/2 function values read locals of function values/);
   });
 
   test('locals of one function value in several records compile', () => {
@@ -358,6 +361,8 @@ describe('CE-1988 references: the declines of section 5.1', () => {
     }
   });
 
+  // Two references with one name can be read only by two function values,
+  // which is the decline of two primaries.
   test('two references with the same name and two definitions', () => {
     const { ce } = engine();
     const fvs: any[] = [];
@@ -378,7 +383,7 @@ describe('CE-1988 references: the declines of section 5.1', () => {
       compile(ce.parse('g(0) + h(0)'), { references: true })
     );
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/two references named turn/);
+    expect(r.error).toMatch(/2 function values read locals of function values/);
   });
 
   test('a local with the name of an input of the options', () => {
@@ -434,7 +439,7 @@ describe('CE-1988 references: the declines of section 5.1', () => {
       const r = quiet(() => compile(loop, { references: true })) as any;
       expect(r.success).toBe(false);
       expect(r.error).toMatch(
-        /the name turn is the local of a function value and another variable/
+        /turn, the name of a local of a function value that is a reference, read as another variable/
       );
       const interpreted = ce
         .function('Apply', [loop, ce.number(0)])
@@ -446,13 +451,18 @@ describe('CE-1988 references: the declines of section 5.1', () => {
     }
   });
 
-  test('the name of the local and of another variable: the root form', () => {
-    const { fvs } = functionValues(
-      'let c = (t: real) => do { let turn = t; hostApply((x: real) => x + turn + (do { let turn = 7; turn })) }\nc(1)'
+  test('the name of the local and of a local of the function: the root form', () => {
+    // The inner `turn` is a local of the compiled code, bound by its block:
+    // the reference is read by its definition, the local by the code.
+    const { ce, fvs } = functionValues(
+      'let c = (t: real) => do { let turn = t; hostApply((x: real) => x + turn + (do { let turn = 7; turn })) }\nc(1); c(2)'
     );
-    const r = quiet(() => compile(fvs[0], { references: true }));
-    expect(r.success).toBe(false);
-    expect(r.error).toMatch(/the name turn is the local of a function value/);
+    const r = compile(fvs[0], { references: true }) as any;
+    expect(r.success).toBe(true);
+    for (const fv of fvs)
+      expect(r.run(1, r.readReferences(fv))).toBe(
+        ce.function('Apply', [fv, ce.number(1)]).evaluate().re
+      );
   });
 
   test('a target other than javascript', () => {
@@ -482,7 +492,7 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
     return { ce, fvs };
   }
 
-  test('a function value reached through the body of a named function', () => {
+  test('a function value reached through the body of a named function declines', () => {
     const { ce, fvs } = keeping();
     executeEpsil(
       ce,
@@ -492,13 +502,15 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
     try {
       ce.declare('kernelFn', { value: fvs[0] });
       executeEpsil(ce, 'function row(y: integer) -> real { kernelFn(1, y) }');
-      const r = compile(ce.parse('\\operatorname{row}(0)'), {
-        references: true,
-      }) as any;
-      expect(r.success).toBe(true);
-      expect(r.references.map((x: any) => x.name)).toEqual(['turn']);
-      // 1 + 0 + 2: the `turn` of the second tick.
-      expect(r.run(r.readReferences(fvs[1]))).toBe(3);
+      const r = quiet(() =>
+        compile(ce.parse('\\operatorname{row}(0)'), { references: true })
+      ) as any;
+      // `kernelFn` is not read by the text of the expression compiled: its
+      // value is not the primary function value.
+      expect(r.success).toBe(false);
+      expect(r.error).toMatch(
+        /is read in a function that is not the function value of the compilation/
+      );
     } finally {
       ce.popScope();
     }
@@ -519,7 +531,7 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
       const r = quiet(() => compile(e, { references: true })) as any;
       expect(r.success).toBe(false);
       expect(r.error).toMatch(
-        /the name turn is the local of a function value and another variable/
+        /turn, the name of a local of a function value that is a reference, read as another variable/
       );
       // The interpreter: (1 + 0 + 1) + (0 + 100).
       expect(quiet(() => r.run(0))).toBe(102);
@@ -540,7 +552,7 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
       compile(ce.parse('g(0) + h(0)'), { references: true })
     ) as any;
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/the local turn is read in two records/);
+    expect(r.error).toMatch(/2 function values read locals of function values/);
     expect(quiet(() => r.run({}))).toBe(3);
   });
 
@@ -555,7 +567,7 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
     expect(r.error).toMatch(/reads the local L of type list<number>/);
   });
 
-  test('a local of another type: the loop form puts the value in the code', () => {
+  test('a local of another type: the loop form declines, and without the option the value is in the code', () => {
     const { ce } = keeping();
     const results: any[] = [];
     ce.declare('hostFill', {
@@ -564,12 +576,12 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
         ce.pushScope();
         try {
           ce.declare('kernelFn', { value: f });
+          const call = ce.parse('\\operatorname{kernelFn}(1, 2)');
+          const r = quiet(() => compile(call, { references: true })) as any;
+          results.push([r.success, r.error, r.run({})]);
           const deps = new Set<string>();
-          const r = compile(ce.parse('\\operatorname{kernelFn}(1, 2)'), {
-            references: true,
-            symbolDeps: deps,
-          }) as any;
-          results.push([r.success, r.references, [...deps].sort(), r.run({})]);
+          const before = compile(call, { symbolDeps: deps }) as any;
+          results.push([before.success, [...deps].sort(), before.run({})]);
         } finally {
           ce.popScope();
         }
@@ -580,7 +592,227 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
       ce,
       'let d = (t: real) => do { let L = [t, t]; hostFill((x, y) => x + y + L[1]) }\nd(5)'
     );
-    expect(results).toEqual([[true, [], ['L', 'kernelFn'], 8]]);
+    expect(results).toEqual([
+      [
+        false,
+        expect.stringMatching(/reads the local L of type list<number>/),
+        8,
+      ],
+      [true, ['L', 'kernelFn'], 8],
+    ]);
+  });
+});
+
+/**
+ * The host loop of `LOOP` compiled with the option at each tick of the
+ * timer callback `tick` of `source`, run for each of `ticks`: for each tick,
+ * whether it compiled, the reason of a decline, the value of the result
+ * (its fallback after a decline) and the interpreter's value. The whole
+ * loop function is compiled, so that the fallback is the interpreter.
+ */
+function hostLoopTicks(source: string, ticks: number[]) {
+  const ce = new ComputeEngine();
+  const rows: [boolean, string | undefined, number, number][] = [];
+  ce.declare('hostFill', {
+    signature: '(any) -> real',
+    evaluate: ([f]) => {
+      ce.pushScope();
+      try {
+        ce.declare('kernelFn', { value: f });
+        const loop = executeEpsil(ce, LOOP).value;
+        const r = quiet(() => compile(loop, { references: true })) as any;
+        const value = quiet(() =>
+          r.success ? r.run(2, r.readReferences(f)) : r.run(2)
+        );
+        rows.push([
+          r.success,
+          r.success ? undefined : r.error,
+          value,
+          ce.function('Apply', [loop, ce.number(2)]).evaluate().re,
+        ]);
+      } finally {
+        ce.popScope();
+      }
+      return ce.number(0);
+    },
+  });
+  executeEpsil(ce, source);
+  for (const t of ticks) executeEpsil(ce, `tick(${t})`);
+  return rows;
+}
+
+describe('CE-1988 references: the text of the function value', () => {
+  test.each([
+    [
+      'a local of the body that reads the reference',
+      '(x: real, y: real) => do { let u = turn * 2; u + x }',
+    ],
+    [
+      'a declared local of the body',
+      '(x: real, y: real) => do { let u: real = turn + x; u }',
+    ],
+  ])('%s', (_, kernel) => {
+    const rows = hostLoopTicks(
+      `let tick = (t: real) => do { let turn = t; hostFill(${kernel}) }`,
+      [1, 2.5]
+    );
+    for (const [success, , value, interpreted] of rows) {
+      expect(success).toBe(true);
+      expect(value).toBe(interpreted);
+    }
+  });
+
+  test('a record literal that reads the reference', () => {
+    const rows = hostLoopTicks(
+      'let tick = (t: real) => do { let turn = t; hostFill((x: real, y: real) => {a: turn, b: x}.a + x) }',
+      [1, 2.5]
+    );
+    // Compiled or declined, the value is the interpreter's.
+    for (const [, , value, interpreted] of rows)
+      expect(value).toBe(interpreted);
+  });
+
+  test('the root form of the three programs', () => {
+    for (const kernel of [
+      '(x: real) => do { let u = turn * 2; u + x }',
+      '(x: real) => do { let u: real = turn + x; u }',
+      '(x: real) => {a: turn, b: x}.a + x',
+    ]) {
+      const { ce, fvs } = functionValues(
+        `let c = (t: real) => do { let turn = t; hostApply(${kernel}) }\nc(1); c(2.5)`
+      );
+      const r = quiet(() => compile(fvs[0], { references: true })) as any;
+      for (const fv of fvs)
+        expect(
+          quiet(() => (r.success ? r.run(1, r.readReferences(fv)) : r.run(1)))
+        ).toBe(ce.function('Apply', [fv, ce.number(1)]).evaluate().re);
+      if (!kernel.includes('{a:')) expect(r.success).toBe(true);
+    }
+  });
+
+  test.each([
+    ['G(x) + y', '(x: real, y: real) => G(x) + y'],
+    ['G(x) + turn', '(x: real, y: real) => G(x) + turn'],
+  ])(
+    'a function value of an earlier run held by a variable of the engine: %s',
+    (_, kernel) => {
+      const rows = hostLoopTicks(
+        `let G = (z: real) => z\nlet tick = (t: real) => do { let turn = t; let g = (z: real) => z * turn; if t < 2 { G = g } else { 0 }; hostFill(${kernel}) }`,
+        [1, 2.5]
+      );
+      for (const [success, error, value, interpreted] of rows) {
+        expect(success).toBe(false);
+        expect(error).toMatch(
+          /is read in a function that is not the function value of the compilation/
+        );
+        expect(value).toBe(interpreted);
+      }
+    }
+  );
+
+  test('a function value held by a local of the record (a helper)', () => {
+    const rows = hostLoopTicks(
+      'let tick = (t: real) => do { let wave = (z: real) => z * t; hostFill((x: real, y: real) => wave(x) + y) }',
+      [1, 2.5]
+    );
+    for (const [success, error, value, interpreted] of rows) {
+      expect(success).toBe(false);
+      expect(error).toMatch(/calls wave, a function value held by a local/);
+      expect(value).toBe(interpreted);
+    }
+  });
+
+  test('a named function of the tick that reads the local', () => {
+    const rows = hostLoopTicks(
+      'let tick = (t: real) => do { let turn = t; function bump(z: real) -> real { z + turn }; hostFill((x: real, y: real) => bump(x) + y) }',
+      [1, 2.5]
+    );
+    for (const [success, error, value, interpreted] of rows) {
+      expect(success).toBe(false);
+      expect(error).toMatch(/calls bump, a function value held by a local/);
+      expect(value).toBe(interpreted);
+    }
+  });
+
+  test('a call of a function value held by a local that the search misses declines in the lowering', () => {
+    const ce = new ComputeEngine();
+    const errors: string[] = [];
+    ce.declare('hostFill', {
+      signature: '(any) -> real',
+      evaluate: ([f]) => {
+        ce.pushScope();
+        try {
+          ce.declare('kernelFn', { value: f });
+          const loop = executeEpsil(ce, LOOP).value;
+          try {
+            withReferenceDefinitions(new Map(), new Set(), () =>
+              compile(loop, { fallback: false })
+            );
+          } catch (e) {
+            errors.push(String((e as Error).message));
+          }
+        } finally {
+          ce.popScope();
+        }
+        return ce.number(0);
+      },
+    });
+    executeEpsil(
+      ce,
+      'let tick = (t: real) => do { let wave = (z: real) => z * t; hostFill((x: real, y: real) => wave(x) + y) }\ntick(1)'
+    );
+    expect(errors).toEqual([
+      expect.stringMatching(
+        /a call of wave, a function value held by a local of a function value/
+      ),
+    ]);
+  });
+
+  test('a local of another type declines in both forms', () => {
+    const rows = hostLoopTicks(
+      'let tick = (t: real) => do { let name = "a"; hostFill((x: real, y: real) => x + y + t + StringLength(name)) }',
+      [1]
+    );
+    expect(rows[0][0]).toBe(false);
+    expect(rows[0][1]).toMatch(/reads the local name of type string/);
+    expect(rows[0][2]).toBe(rows[0][3]);
+  });
+
+  test('a local that the search misses declines in the lowering', () => {
+    // The option in force with no reference: the lowering finds the local
+    // by its definition.
+    const { fvs } = functionValues(
+      'let c = (t: real) => do { let turn = t; hostApply((x: real) => x + turn) }\nc(1)'
+    );
+    let error: any;
+    try {
+      withReferenceDefinitions(new Map(), new Set(), () =>
+        compile(fvs[0], { fallback: false })
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(String(error?.message)).toMatch(
+      /the local turn of a function value is not a reference of the compilation/
+    );
+  });
+});
+
+describe('CE-1988 references: a type alias', () => {
+  test('the range of an alias is checked', () => {
+    const { ce, fvs } = functionValues(
+      'type alias UnitInterval = real<0..1>\nlet c = (t: real) => do { let turn: UnitInterval = t; hostApply((x: real) => x + turn) }\nc(0.5)'
+    );
+    const g = fvs[0];
+    const r = compile(g, { references: true }) as any;
+    expect(r.success).toBe(true);
+    expect(r.references[0].type).toBe('UnitInterval');
+    expect(r.readReferences(g)).toEqual({ turn: 0.5 });
+    const turn = g.ops[0].ops[0].ops[0];
+    const def = turn.valueDefinition;
+    const record = activationRecordOf(def, g.ops[0].localScope)!;
+    record.set(def, ce.number(2));
+    expect(() => r.readReferences(g)).toThrow(StaleReferenceError);
   });
 });
 
@@ -733,5 +965,91 @@ describe('CE-1988 functionLiteralKey', () => {
     expect(functionLiteralKey(f)).toBeDefined();
     expect(functionLiteralKey(f)).toBe(functionLiteralKey(f));
     expect(functionLiteralKey(f)).not.toBe(functionLiteralKey(g));
+  });
+});
+
+describe('CE-1988 references: a loop that the host boxes during an interpreted call', () => {
+  // The loop of the host is boxed in a scope inside the call in progress, so
+  // a name of its text can be a local of that call: written in the loop, or
+  // added by the canonical form (the default value of a parameter of the
+  // kernel). Such a local is not read through a function value, and the
+  // function value of a later call can keep another record: a decline. When
+  // the loop is itself a function value (written in a `do` block), it
+  // compiles, and `readReferences()` refuses the kernel, which is a value
+  // of another literal.
+  const SCALE =
+    'let saved = (x: real, y: real) => 0\nlet tick = (t: real) => do { let scale = t; let f = (x: real, y: real) => x + y; if t < 2 { saved = f } else { 0 }; hostLoop(saved) }\n[tick(1), tick(2.5), tick(7)]';
+  const DEFAULT =
+    'let saved = (x: real, y: real = 0) => 0\nlet tick = (t: real) => do { const k = t; let f = (x: real, y: real = k) => x + y; if t < 2 { saved = f } else { 0 }; hostLoop(saved) }\n[tick(1), tick(2.5), tick(7)]';
+  test.each([
+    [
+      'the loop names a local of the call',
+      '(y: real) => kernelFn(y, 1) + scale',
+      SCALE,
+      false,
+    ],
+    [
+      'the default value of a parameter of the kernel',
+      '(y: real) => kernelFn(y)',
+      DEFAULT,
+      false,
+    ],
+    [
+      'the loop is a function value that names a local of the call',
+      'do { (y: real) => kernelFn(y, 1) + scale }',
+      SCALE,
+      true,
+    ],
+    [
+      'the loop is a function value, the default value of a parameter',
+      'do { (y: real) => kernelFn(y) }',
+      DEFAULT,
+      true,
+    ],
+  ])('%s', (_, loopSource, program, compiles) => {
+    const ce = new ComputeEngine();
+    const rows = new WeakMap<object, any>();
+    const values: { compiled: number; interpreted: number }[] = [];
+    const successes: boolean[] = [];
+    let stale = 0;
+    ce.declare('hostLoop', {
+      signature: '(any) -> real',
+      evaluate: ([f]) => {
+        ce.pushScope();
+        try {
+          ce.declare('kernelFn', { value: f });
+          const loop = executeEpsil(ce, loopSource).value;
+          const key = functionLiteralKey(f)!;
+          let row = rows.get(key);
+          if (row === undefined) {
+            row = quiet(() => compile(loop, { references: true }));
+            rows.set(key, row);
+            successes.push(row.success);
+          }
+          const interpreted = ce
+            .function('Apply', [loop, ce.number(2)])
+            .N().re;
+          // A host runs the code of a result that compiled, and the
+          // interpreter otherwise, also when the references are stale.
+          let compiled = interpreted;
+          if (row.success)
+            try {
+              compiled = row.run(2, row.readReferences(f)) as number;
+            } catch (e) {
+              if (!(e instanceof StaleReferenceError)) throw e;
+              stale += 1;
+            }
+          values.push({ compiled, interpreted });
+          return ce.number(compiled);
+        } finally {
+          ce.popScope();
+        }
+      },
+    });
+    executeEpsil(ce, program);
+    expect(values).toHaveLength(3);
+    for (const v of values) expect(v.compiled).toBe(v.interpreted);
+    expect(successes).toEqual([compiles]);
+    expect(stale).toBe(compiles ? 3 : 0);
   });
 });

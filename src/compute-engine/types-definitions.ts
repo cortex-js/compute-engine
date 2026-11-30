@@ -3408,6 +3408,30 @@ export type OperatorDefinitionFlags = {
   invokes: boolean | { readonly [operandIndex: number]: boolean };
 
   /**
+   * Whether the operator can apply a function value that it received at
+   * this position after it returned. Default: true. Code that the operator
+   * compiled from the function value with the option `references`, and that
+   * it runs at a later call with the references of the function value of
+   * that call, does not count.
+   *
+   * The position covers a function value anywhere inside the value given
+   * there (a function in a `List` argument). Compiled JavaScript gives a
+   * function literal that reads a local of the code to a position declared
+   * `false` with one record of the locals for the program
+   * (`docs/COMPILATION-MODEL.md`, "Function values"); at a position that
+   * can keep, it declines. A wrong `false` gives wrong values, as a wrong
+   * type of an input does. A `false` also says that no function made by
+   * the function value while the operator applies it is applied after the
+   * operator returned.
+   *
+   * The two spellings of {@link invokes}: a boolean, or a map from 0-based
+   * operand index to a boolean whose missing indices default to `true`.
+   *
+   * **Default:** `true`
+   */
+  keeps: boolean | { readonly [operandIndex: number]: boolean };
+
+  /**
    * The effects this operator **absorbs** rather than re-emits, per operand
    * position: a map from 0-based operand index to the labels discharged at
    * that position (`docs/EFFECTS-MODEL.md`, "Projection and discharge").
@@ -3756,6 +3780,12 @@ export interface BoxedOperatorDefinition
    * map indices default to `true`. Every consumer of the metadata goes
    * through this accessor (or {@link invokesNone}), never the raw field. */
   invokesAt(i: number): boolean;
+
+  /** True if the operator can apply a function value received at operand
+   * position `i` after it returned — the per-position reader for the
+   * `keeps` flag of {@link OperatorDefinitionFlags}. Missing map indices
+   * default to `true`. */
+  keepsAt(i: number): boolean;
 
   /** True when NO operand position invokes — the cheap operator-level
    * pre-gate for the latent half of the projection rule. */

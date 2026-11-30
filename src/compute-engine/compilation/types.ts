@@ -1391,10 +1391,13 @@ export type CompilationResult<
    * JavaScript only, with the option `references`. The names whose value
    * the code reads at each run, where a compilation without the option puts
    * the value in the code (`CompiledReference`). A `local` reference is a
-   * local of the record of locals that a function value keeps, read through
-   * a function value that the compilation reads: the root, or the value of
-   * a name that the code calls. It is read as an input of the code (`_.turn`
-   * on JavaScript), and it is not in `freeSymbols` nor in `symbolDeps`.
+   * local of the record of locals that a function value keeps, read in the
+   * text of one function value that the compilation reads: the root, or the
+   * value of a name that the text of the root reads. It is read as an input
+   * of the code (`_.turn` on JavaScript), bound by its definition, and it is
+   * not in `freeSymbols` nor in `symbolDeps`. A compilation with the option
+   * that reads another local of a record declines; a declined result has no
+   * `references` and no `readReferences`.
    *
    * Empty when the code reads no reference. A result with references has
    * `run` and `readReferences` but no `broadcast`, `broadcastAsync`,
@@ -1417,9 +1420,11 @@ export type CompilationResult<
    * number of a number, a boolean, the colour object of a colour.
    *
    * Throws a `StaleReferenceError` (a `TypeError` whose field `reference`
-   * is the name) when no record of the function value holds a local, when
-   * no function value is given and the result has a `local` reference, and
-   * when a value is not of the type of its reference.
+   * is the name) when the function value is not a value of the function
+   * literal that the code was compiled for (or a copy boxed in the body
+   * scope of such a value), when no record of the function value holds a
+   * local, when no function value is given and the result has a `local`
+   * reference, and when a value is not of the type of its reference.
    */
   readReferences?: (functionValue?: Expression) => Record<string, unknown>;
 

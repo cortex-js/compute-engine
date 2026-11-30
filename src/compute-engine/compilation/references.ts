@@ -21,11 +21,13 @@ import {
 } from '../boxed-expression/type-guards.js';
 import {
   activationRecordOf,
+  activationValuesOf,
   functionValueTemplateOf,
   isActivatedDefinition,
 } from '../boxed-expression/ambient-chain.js';
 import { isSubtype, asNumericRange } from '../../common/type/subtype.js';
 import { typeToString } from '../../common/type/serialize.js';
+import { resolveTypeAlias } from '../../common/type/utils.js';
 
 /**
  * Thrown by `run()` of a result with references, before it runs any code,
@@ -106,41 +108,151 @@ const WRITES = new Set([
   'Decrement',
 ]);
 
+/** The children of the node `x` that the walks of this file visit: the
+ *  operands of a function, the values of a dictionary (the value of a
+ *  `Declare`, a record literal), the slots of an object. */
+function children(x: Expression): readonly Expression[] {
+  if (isFunction(x)) return x.ops;
+  if (isDictionary(x)) return [...x.values];
+  if (isObject(x)) return [...x._slots.values()];
+  return [];
+}
+
+/** An occurrence, in the text of a function, of a local that a record on
+ *  the chain of the scopes of its body holds. */
+type LocalRead = {
+  readonly symbol: string;
+  readonly definition: BoxedValueDefinition;
+  readonly record: Map<object, unknown>;
+};
+
+/** The locals of records that the text of the function `f` reads (its
+ *  body, and the function literals written in it), and the names that the
+ *  text writes. */
+function localsReadBy(f: Expression): {
+  reads: LocalRead[];
+  writes: Set<string>;
+} {
+  const reads: LocalRead[] = [];
+  const writes = new Set<string>();
+  const from = bodyScopeOf(f);
+  if (from === undefined || !isFunction(f)) return { reads, writes };
+  const walked = new Set<Expression>();
+  const walk = (x: Expression): void => {
+    if (walked.has(x) || isNumber(x)) return;
+    walked.add(x);
+    if (isFunction(x) && WRITES.has(x.operator) && isSymbol(x.ops[0]))
+      writes.add(x.ops[0].symbol);
+    if (isSymbol(x) || isFunction(x)) {
+      // A symbol, or the head of a call (a function value held by a local).
+      const def = x.valueDefinition;
+      if (def !== undefined && isActivatedDefinition(def)) {
+        const record = activationRecordOf(def, from);
+        if (record !== undefined)
+          reads.push({
+            symbol: isSymbol(x) ? x.symbol : x.operator,
+            definition: def,
+            record,
+          });
+      }
+    }
+    for (const y of children(x)) walk(y);
+  };
+  walk(f.ops[0]);
+  return { reads, writes };
+}
+
+/** Whether the chain of the scopes from `from` reaches `record` through
+ *  the body scope of a function value (`functionValueTemplateOf()`), `from`
+ *  included: the record is one that the function value keeps. */
+function throughFunctionValue(
+  from: Scope | undefined,
+  record: Map<object, unknown>
+): boolean {
+  let kept = false;
+  for (let s: Scope | null | undefined = from; s; s = s.parent) {
+    if (functionValueTemplateOf(s) !== undefined) kept = true;
+    if (activationValuesOf(s) === record) return kept;
+  }
+  return false;
+}
+
+/**
+ * The key (`functionLiteralKey()`) of the function value through whose body
+ * scope the function `f` (or the value of the symbol `f`) reaches the
+ * records that it reads: the literal of the first body scope of a function
+ * value on the chain of the scopes of the body of `f`. For a function value
+ * it is the key of its own literal; for a copy boxed in the body scope of a
+ * function value, the key of that value. `undefined` when the chain holds
+ * no function value.
+ */
+export function chainKeyOf(f: Expression): object | undefined {
+  const g = functionOf(f);
+  for (let s = (g && bodyScopeOf(g)) ?? null; s; s = s.parent) {
+    const template = functionValueTemplateOf(s);
+    if (template !== undefined) return template;
+  }
+  return undefined;
+}
+
+/** The text of `x`: its nodes, through `children()`, without the values of
+ *  names. */
+function textNodes(
+  x: Expression,
+  out = new Set<Expression>()
+): Set<Expression> {
+  if (out.has(x) || isNumber(x)) return out;
+  out.add(x);
+  for (const y of children(x)) textNodes(y, out);
+  return out;
+}
+
+/** What `localReferences()` finds: the references, and the primary
+ *  function value, whose text reads them (`undefined` when no function
+ *  reads a local of a record). */
+export type FoundReferences = {
+  readonly references: LocalReference[];
+  readonly primary: Expression | undefined;
+  /** The key of the literal of the function value through whose body scope
+   *  the primary reads its records (`chainKeyOf()`). */
+  readonly key: object | undefined;
+};
+
 /**
  * The `local` references that a compilation of `expr` reads, or the reason
- * of a decline (section 5.1 of the design note). The function values read
- * are the function literals and values that the compilation reaches from
- * `expr`, through the graph that the option `inputs` follows
- * (`reachedInputDefinitions()` of `vars-inputs.ts`): the operands, the
- * value of each name, the body of each user function called, the values of
- * a dictionary and the slots of an object. A local of such a function is a
- * name whose definition a record on the chain of the scopes of its body
- * holds (`activationRecordOf()`). A local whose type has no reference lane
- * (`referenceLane()`) is not a reference: it keeps the rule of a
- * compilation without the option, but when `expr` is the function that
- * reads it (the root form), the compilation declines: its value would be
- * put in the code, and no name of `symbolDeps` tells a host that reuses the
- * code with another function value of the literal.
+ * of a decline (section 5.1 of the design note, CE-1988).
+ *
+ * A reference is read only in the text of the primary function value: the
+ * root, when it is a function whose text reads a local of a record on the
+ * chain of the scopes of its body (`activationRecordOf()`), otherwise the
+ * one function value that is the value of a name that the text of `expr`
+ * reads and whose text reads such a local. The text of a function is its
+ * body and the function literals written in it (`children()`).
+ *
+ * The compilation declines when two such function values read locals, when
+ * a function that the compilation reaches other than through the text of
+ * the primary reads a local of a record (the value of another name, the
+ * body of a named function, through the graph that the option `inputs`
+ * follows, `reachedInputDefinitions()` of `vars-inputs.ts`), when the
+ * primary reads a local of a record that is not of a reference lane
+ * (`referenceLane()`: a list, a string, a function value), when two
+ * references have one name, and when the text writes a reference.
+ *
+ * The search only finds the references: the lowering declines each free
+ * name whose definition is a local of a record and not a reference
+ * (`referencesInForce()`), so a node that the search misses gives a
+ * decline, never a value in the code.
  */
 export function localReferences(
   expr: Expression
-): LocalReference[] | { decline: string } {
+): FoundReferences | { decline: string } {
+  // The function literals and values that the compilation reaches.
   const sources: Expression[] = [];
   const seen = new Set<object>();
-  // The definitions that the occurrences of each name read, bound or free,
-  // in `expr` and in the function values reached (`null`: no definition).
-  const definitionsOf = new Map<string, Set<object | null>>();
   const visit = (x: Expression | undefined): void => {
     if (x === undefined || seen.has(x) || isNumber(x)) return;
     seen.add(x);
     if (isFunction(x, 'Function')) sources.push(x);
-    if (isSymbol(x)) {
-      let defs = definitionsOf.get(x.symbol);
-      if (defs === undefined) definitionsOf.set(x.symbol, (defs = new Set()));
-      defs.add(x.valueDefinition ?? null);
-    }
-    if (isDictionary(x)) for (const v of x.values) visit(v);
-    if (isObject(x)) for (const v of x._slots.values()) visit(v);
     if (isSymbol(x) || isFunction(x)) {
       const def = x.valueDefinition;
       if (def !== undefined && !seen.has(def)) {
@@ -156,113 +268,128 @@ export function localReferences(
         seen.add(op);
         visit(op._lambdaLiteral);
       }
-      for (const y of x.ops) visit(y);
     }
+    for (const y of children(x)) visit(y);
   };
   visit(expr);
 
-  const found = new Map<BoxedValueDefinition, LocalReference>();
-  // The names that the function values write: the target of a write is
-  // not always bound to the definition of the local (a held name).
-  const written = new Set<string>();
-  // A local read in two records (two function values of one literal, made
-  // by two runs), and a local of the root form with no reference lane.
-  let twoRecords: string | undefined;
-  let unread: string | undefined;
-  for (const f of sources) {
-    const from = bodyScopeOf(f);
-    if (from === undefined) continue;
-    const root = f === expr;
-    const walked = new Set<Expression>();
-    const walk = (x: Expression): void => {
-      if (walked.has(x)) return;
-      walked.add(x);
-      if (isFunction(x)) {
-        const target = x.ops[0];
-        if (WRITES.has(x.operator) && isSymbol(target))
-          written.add(target.symbol);
-        for (const op of x.ops) walk(op);
-        return;
-      }
-      if (!isSymbol(x) || !x.isCanonical) return;
-      const def = x.valueDefinition;
-      if (def === undefined || !isActivatedDefinition(def)) return;
-      const record = activationRecordOf(def, from);
-      if (record === undefined) return;
-      const known = found.get(def);
-      if (known !== undefined) {
-        if (known.record !== record) twoRecords ??= x.symbol;
-        return;
-      }
-      let type = def.type.type;
-      let lane = referenceLane(type);
-      // A local of a wider type that holds a real number (`let turn = t / 10`
-      // is a `number`) is a `real` reference: a later value that is not a
-      // real fails the check of `readReferences()`.
-      if (lane === undefined && isSubtype('real', type)) {
-        const v = record.get(def) as Expression | undefined;
-        if (v !== undefined && isSubtype(v.type.type, 'real'))
-          [lane, type] = ['real', 'real'];
-      }
-      if (lane === undefined) {
-        if (root)
-          unread ??= `${x.symbol} of type ${typeToString(def.type.type)}`;
-        return;
-      }
-      found.set(def, { name: x.symbol, definition: def, record, lane, type });
-    };
-    if (isFunction(f)) walk(f.ops[0]);
+  const reading = new Map<Expression, ReturnType<typeof localsReadBy>>();
+  const readsOf = (f: Expression) => {
+    let r = reading.get(f);
+    if (r === undefined) reading.set(f, (r = localsReadBy(f)));
+    return r;
+  };
+
+  // The primary function value.
+  let primary: Expression | undefined;
+  if (isFunction(expr, 'Function') && readsOf(expr).reads.length > 0)
+    primary = expr;
+  else {
+    const candidates = new Set<Expression>();
+    for (const x of textNodes(expr)) {
+      if (!isSymbol(x) && !isFunction(x)) continue;
+      const v = x.valueDefinition?.value;
+      if (isFunction(v, 'Function') && readsOf(v).reads.length > 0)
+        candidates.add(v);
+    }
+    if (candidates.size > 1)
+      return {
+        decline: `${candidates.size} function values read locals of function values (one function value is read at a run)`,
+      };
+    primary = [...candidates][0];
   }
 
-  if (twoRecords !== undefined)
+  // Every function reached other than through the text of the primary
+  // reads no local of a record.
+  const others = (): { decline: string } | undefined => {
+    const text = primary === undefined ? new Set() : textNodes(primary);
+    for (const f of sources) {
+      if (text.has(f)) continue;
+      const other = readsOf(f).reads[0];
+      if (other !== undefined)
+        return {
+          decline: `the local ${other.symbol} of a function value is read in a function that is not the function value of the compilation (the value of another name, the body of a named function)`,
+        };
+    }
+    return undefined;
+  };
+  if (primary === undefined)
+    return others() ?? { references: [], primary, key: undefined };
+
+  const { reads, writes } = readsOf(primary);
+  // The primary reaches each record through the body scope of a function
+  // value: it is a function value, or a copy boxed in the body scope of
+  // one. `readReferences(fv)` reads each local from the chain of `fv`, and
+  // accepts only a function value of that literal (`key`). A primary that
+  // reaches a record another way reads a local of the call in progress (a
+  // loop that the host boxed during an interpreted call and that names a
+  // local of that call): the function value of a later call can keep
+  // another record.
+  const direct = reads.find(
+    (r) => !throughFunctionValue(bodyScopeOf(primary), r.record)
+  );
+  if (direct !== undefined)
     return {
-      decline: `the local ${twoRecords} is read in two records of function values (two values of one function literal)`,
+      decline: `the local ${direct.symbol} of a call in progress is read in the text of the compilation, not through a function value`,
     };
-  if (unread !== undefined)
-    return {
-      decline: `the function reads the local ${unread}, which is not of the type real, integer, boolean or color of a reference`,
-    };
+  const key = chainKeyOf(primary);
+  const found = new Map<BoxedValueDefinition, LocalReference>();
+  for (const { symbol, definition: def, record } of reads) {
+    if (found.has(def)) continue;
+    const value = record.get(def) as Expression | undefined;
+    if (isFunction(value, 'Function'))
+      return {
+        decline: `the function value of the compilation calls ${symbol}, a function value held by a local of a record: its body is not put in the code`,
+      };
+    let type = def.type.type;
+    let lane = referenceLane(type);
+    // A local of a wider type that holds a real number (`let turn = t / 10`
+    // is a `number`) is a `real` reference: a later value that is not a
+    // real fails the check of `readReferences()`.
+    if (
+      lane === undefined &&
+      isSubtype('real', type) &&
+      value !== undefined &&
+      isSubtype(value.type.type, 'real')
+    )
+      [lane, type] = ['real', 'real'];
+    if (lane === undefined)
+      return {
+        decline: `the function reads the local ${symbol} of type ${typeToString(def.type.type)}, which is not of the type real, integer, boolean or color of a reference`,
+      };
+    found.set(def, { name: symbol, definition: def, record, lane, type });
+  }
   const refs = [...found.values()];
-  const byName = new Map<string, LocalReference>();
+  const byName = new Set<string>();
   for (const r of refs) {
-    const other = byName.get(r.name);
-    if (other !== undefined)
+    if (byName.has(r.name))
       return {
         decline: `two references named ${r.name} have two definitions`,
       };
-    byName.set(r.name, r);
+    byName.add(r.name);
   }
-  // `readReferences()` reads every local from the chain of the scopes of
-  // one function value. The locals of one function value can be in several
-  // records (a local of a block and one of a block inside it, a variable of
-  // a loop); those of two function values with two chains cannot be read
-  // from one of them.
-  const oneChain = sources.some((f) => {
-    const from = bodyScopeOf(f);
-    return (
-      from !== undefined &&
-      refs.every((r) => activationRecordOf(r.definition, from) === r.record)
-    );
-  });
-  if (refs.length > 0 && !oneChain)
-    return {
-      decline: `the locals ${refs.map((r) => r.name).join(', ')} belong to the records of more than one function value (one function value is read at a run)`,
-    };
-  const write = refs.find((r) => written.has(r.name));
+  const write = refs.find((r) => writes.has(r.name));
   if (write !== undefined)
     return {
       decline: `the code writes the local ${write.name} of a function value (a reference is read only; apply the function value on the interpreter)`,
     };
-  // A reference is an input of the code read by its name: another
-  // occurrence of the name that reads another variable would read it too.
-  const shadowed = refs.find((r) =>
-    [...(definitionsOf.get(r.name) ?? [])].some((d) => d !== r.definition)
-  );
-  if (shadowed !== undefined)
-    return {
-      decline: `the name ${shadowed.name} is the local of a function value and another variable`,
-    };
-  return refs;
+  return others() ?? { references: refs, primary, key };
+}
+
+/** The definitions that the records on the chain of the scopes of the body
+ *  of the function value `f` hold, but those whose value is a function
+ *  (`activationValuesOf()`): the locals that the compilation of a reference
+ *  hides (`withShieldedValues()`), whether or not it reads them. */
+export function chainLocals(f: Expression): Set<BoxedValueDefinition> {
+  const result = new Set<BoxedValueDefinition>();
+  for (let s = bodyScopeOf(f) ?? null; s; s = s.parent) {
+    const values = activationValuesOf(s);
+    if (values === undefined) continue;
+    for (const [def, v] of values)
+      if (!isFunction(v as Expression | undefined, 'Function'))
+        result.add(def as BoxedValueDefinition);
+  }
+  return result;
 }
 
 /** Whether `v`, the value of the local of `ref` as the code reads it
@@ -277,7 +404,8 @@ export function checkedReferenceValue(
   if (ref.lane === 'color') return typeof v === 'object' && v !== null;
   if (typeof v !== 'number' || !Number.isFinite(v)) return false;
   if (ref.lane === 'integer' && !Number.isInteger(v)) return false;
-  const range = asNumericRange(ref.typeOf);
+  // A type alias (`type UnitInterval = real<0..1>`) is unfolded first.
+  const range = asNumericRange(resolveTypeAlias(ref.typeOf));
   if (range === null) return true;
   if (range.lower !== undefined)
     if (range.lowerOpen === true ? !(v > range.lower) : !(v >= range.lower))
@@ -302,30 +430,44 @@ export function recordOfFunctionValue(
   return body === undefined ? undefined : activationRecordOf(def, body);
 }
 
-/** The definitions of the `local` references of the compilation in
- *  progress, each with the type that the code reads it as
- *  (`withReferenceDefinitions()`), or `undefined`. */
-let referenceDefinitions: ReadonlyMap<object, Type> | undefined;
+/** The `local` references of the compilation in progress
+ *  (`withReferenceDefinitions()`): the type of each, by its definition, and
+ *  their names; `undefined` when the option `references` is not in force. */
+let referenceContext:
+  { types: ReadonlyMap<object, Type>; names: ReadonlySet<string> } | undefined;
 
 /** The type of the `local` reference whose definition is `def` in the
  *  compilation in progress, or `undefined` when `def` is not one. The
- *  lowering reads such a name as an input of that type, also in the body
- *  of a function that the code calls, and does not read its value. */
+ *  lowering reads such a name as an input of that type, by its definition,
+ *  at the entry and in the body of a function that the code calls, and
+ *  does not read its value. */
 export function referenceTypeOf(def: object | undefined): Type | undefined {
-  return def === undefined ? undefined : referenceDefinitions?.get(def);
+  return def === undefined ? undefined : referenceContext?.types.get(def);
 }
 
-/** Run `fn` (one compilation) with the definitions `defs` of its `local`
- *  references, each with its type, in force (`referenceTypeOf()`). */
+/** The names of the `local` references when the option `references` is in
+ *  force, or `undefined`. With the option, the lowering declines a free
+ *  name whose definition is a local of a record (`isActivatedDefinition()`)
+ *  and not a reference, and a free name that has the name of a reference
+ *  and another definition. */
+export function referencesInForce(): ReadonlySet<string> | undefined {
+  return referenceContext?.names;
+}
+
+/** Run `fn` (one compilation with the option `references`) with the
+ *  definitions `defs` of its `local` references, each with its type, in
+ *  force (`referenceTypeOf()`, `referencesInForce()`); `defs` can be
+ *  empty. */
 export function withReferenceDefinitions<T>(
   defs: ReadonlyMap<object, Type>,
+  names: ReadonlySet<string>,
   fn: () => T
 ): T {
-  const saved = referenceDefinitions;
-  referenceDefinitions = defs;
+  const saved = referenceContext;
+  referenceContext = { types: defs, names };
   try {
     return fn();
   } finally {
-    referenceDefinitions = saved;
+    referenceContext = saved;
   }
 }

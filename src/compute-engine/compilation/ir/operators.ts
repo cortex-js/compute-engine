@@ -494,6 +494,14 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // (`state.stage`, whose value NaN is not read), and its read after the call
   // (`state.get`), on its lane. Both keep their place and order.
   row(undefined,      2,          [[[I, R], R, 'state.stage'], [[I, B], R, 'state.stage.bool'], [[I, 'array'], R, 'state.stage.arr'], [[I, K], R, 'state.stage.color']], { ...list, effect: 'effectful' }),
+  // A slot of the record of compiled code (CE-1988, `engineArgument()` of
+  // `lower.ts`): the store of the value of a local that a function literal
+  // given to the host reads (`slots.store`, of a value of any type, which
+  // `verify()` admits; its value NaN is not read), and the read of a slot
+  // that the literal writes, after the call (`slots.read`), on its lane.
+  // Both keep their place and order.
+  row(undefined,      2,          [[[I, R], R, 'slots.store']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[[I], R, 'slots.read'], [[I], I, 'slots.read.int'], [[I], B, 'slots.read.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[[I], R, 'state.get'], [[I], I, 'state.get.int'], [[I], B, 'state.get.bool'], [[I], 'array', 'state.get.arr'], [[I], K, 'state.get.color']], { ...list, effect: 'effectful' }),
   // The discharges (`absent()` of `lower.ts`): the test of an absent
   // number (NaN) and, on JavaScript, of an absent boolean (`undefined`);

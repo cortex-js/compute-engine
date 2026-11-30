@@ -4401,7 +4401,20 @@ tuple, the discharges of `absent()`.
   per value (`held()`, `laneKey()`), and passes it on to the host or to another
   such function. Any other read of it declines (`nameValue()`), and so does a
   call of it (`f(3)`) and a value of the lane `nothing` that the program reads
-  elsewhere (`nothingRefusal()` of `index.ts`).
+  elsewhere (`nothingRefusal()` of `index.ts`). A literal that reads a
+  parameter or a local of the program, given to a position of the host
+  declared `keeps: false`, is given over the record of compiled code
+  (CE-1988, `recordLiteral()` of `lower.ts`): `Program.record` lists a slot
+  for each such name (`RecordSlot`) and the literals; the operation
+  `slots.store` stores a name before the call (where the literal is lowered,
+  after the other arguments), and `slots.read` reads back after the call of
+  the host each local that the literal writes. `recordRuntime()` of
+  `print-js.ts` makes the record (`CompiledRecord` of `compiled-record.ts`),
+  its activations and the function values once when the code is loaded, and
+  `hostCaller()` gives the function value in place of the literal.
+  `hostCall()` declines such a value at a position that can keep it. A
+  compilation that reads a local of such a record declines
+  (`recordLocal()`).
 - **Protocol methods.** A call whose head is the dispatcher of a protocol member
   (`rotateAbout(c, a, p)`, and the member call `c.rotateAbout(a, p)`, which has
   the same canonical form) and whose first operand is a record of a named type

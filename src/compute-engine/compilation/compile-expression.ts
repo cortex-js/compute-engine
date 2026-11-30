@@ -44,7 +44,9 @@ import { BUILT_IN_TARGETS } from './targets.js';
 import { isLibraryLowering } from '../library-shadowing.js';
 import {
   checkedReferenceValue,
+  chainLocals,
   localReferences,
+  chainKeyOf,
   recordOfFunctionValue,
   referenceTypeString,
   StaleReferenceError,
@@ -52,6 +54,7 @@ import {
   type LocalReference,
 } from './references.js';
 import { readAssigned } from './ir/print-js.js';
+import { withShieldedValues } from '../boxed-expression/constraint-subject.js';
 
 /** The answer of `canCompile()`. A positive answer also carries the
  *  `shippable` field of the result that `compile()` gives
@@ -135,11 +138,18 @@ export type CompileExpressionOptions<T extends string = string> = {
    * gives their values for the inputs object of `run()`. A new value of a
    * reference needs no new compilation.
    *
-   * A local of another type is put in the code, as without the option, and
-   * its name is in `symbolDeps` when the function that reads it is the value
-   * of a name that the code calls. When the function is the expression
-   * compiled (the root), the compilation declines instead: no name would
-   * tell a host that reuses the code that the value changed.
+   * With the option, a local of a record is a reference or the compilation
+   * declines: a local of another type (a list, a string, a function value),
+   * a local read by another function than the one function value whose
+   * text reads the references (the value of another name, the body of a
+   * named function), and the cases of `docs/COMPILATION-MODEL.md`, "The
+   * scope a compilation reads", decline. Its value is never put in the
+   * code.
+   *
+   * A declined result has no `readReferences()`: check `success` before
+   * keeping the result. After a decline, compile without the option (the
+   * value of the local is then in the code and its name in `symbolDeps`),
+   * or apply the function value on the interpreter.
    */
   references?: boolean;
 };
@@ -255,20 +265,15 @@ function compileWithReferences<T extends string, R>(
         message: `Could not compile: ${message}`,
       })
     );
-  const found = localReferences(expr);
-  if (!Array.isArray(found)) return declined(found.decline);
-  if (found.length === 0) {
-    const result = compileExpression<T, R>(expr, rest);
-    if (result.success === false) return result;
-    return {
-      ...result,
-      references: [],
-      readReferences: () => ({}),
-    };
-  }
+  const search = localReferences(expr);
+  if ('decline' in search) return declined(search.decline);
+  const found = search.references;
   const names = found.map((r) => r.name).join(', ');
   const target = options.to ?? 'javascript';
-  if (target !== 'javascript' || options.mode === 'bigint')
+  if (
+    found.length > 0 &&
+    (target !== 'javascript' || options.mode === 'bigint')
+  )
     return declined(
       `the option \`references\` on the target ${target}${options.mode === 'bigint' ? " in the mode 'bigint'" : ''} (the locals ${names})`
     );
@@ -284,21 +289,42 @@ function compileWithReferences<T extends string, R>(
     return declined(
       `the local ${clash.name} of a function value has the name of an input of the options \`inputs\`, \`symbolic\` or \`vars\``
     );
-  const inputs: Record<string, string> = { ...options.inputs };
-  for (const r of found) inputs[r.name] = referenceTypeString(r.type);
   const deps = new Set<string>();
+  // Each local of a record on the chain of the primary function value
+  // whose value is not a function (`chainLocals()`), read by the
+  // compilation or not.
+  const hidden =
+    search.primary === undefined ? new Set() : chainLocals(search.primary);
   let result: CompilationResult<T, R>;
   try {
-    result = withReferenceDefinitions(
-      new Map(found.map((r) => [r.definition, r.type])),
-      () =>
-        compileExpression<T, R>(expr, {
-          ...rest,
-          inputs,
-          symbolDeps: deps,
-          fallback: false,
-        })
-    );
+    // The values of the locals of the chain are hidden for the compilation
+    // (`withShieldedValues()`): during an interpreted call the record that
+    // holds them is the current scope, so an evaluation of a sub-expression
+    // of the body (`i * t` of two references) would put the values of this
+    // call in the code. The state event on entry and on exit moves the
+    // cache generation, as for the shield of `withVarsValuesHidden()`. A
+    // reference is not a name of `inputs`, which binds by name: the
+    // lowering reads it by its definition (`referenceTypeOf()`).
+    const compileIt = (): CompilationResult<T, R> =>
+      withReferenceDefinitions(
+        new Map(found.map((r) => [r.definition, r.type])),
+        new Set(found.map((r) => r.name)),
+        () =>
+          compileExpression<T, R>(expr, {
+            ...rest,
+            symbolDeps: deps,
+            fallback: false,
+          })
+      );
+    if (hidden.size === 0) result = compileIt();
+    else {
+      ce._noteStateEvent({ kind: 'assumption' });
+      try {
+        result = withShieldedValues(hidden as never, compileIt);
+      } finally {
+        ce._noteStateEvent({ kind: 'assumption' });
+      }
+    }
   } catch (e) {
     throwIfCallerCancellation(e, ce._deadlineFrame);
     if (options.fallback === false) throw e;
@@ -316,7 +342,9 @@ function compileWithReferences<T extends string, R>(
   }
   const own = new Set(found.map((r) => r.name));
   for (const n of deps) if (!own.has(n)) options.symbolDeps?.add(n);
-  return withReferences(expr, result, found);
+  if (found.length === 0)
+    return { ...result, references: [], readReferences: () => ({}) };
+  return withReferences(expr, result, found, search.key);
 }
 
 /**
@@ -328,7 +356,8 @@ function compileWithReferences<T extends string, R>(
 function withReferences<T extends string, R>(
   expr: Expression,
   result: CompilationResult<T, R>,
-  refs: readonly LocalReference[]
+  refs: readonly LocalReference[],
+  key: object | undefined
 ): CompilationResult<T, R> {
   const ce = expr.engine;
   const own = new Set(refs.map((r) => r.name));
@@ -356,6 +385,16 @@ function withReferences<T extends string, R>(
   }));
   const readReferences = (functionValue?: Expression) => {
     const values: Record<string, unknown> = {};
+    // The function value is of the literal whose locals the code was
+    // compiled for (or a copy boxed in the body scope of such a value): the
+    // records on the chain of a function value of another literal are not
+    // those that the interpreter reads for this code, also when one of them
+    // holds the definition of a reference.
+    if (functionValue !== undefined && chainKeyOf(functionValue) !== key)
+      throw new StaleReferenceError(
+        reads[0].name,
+        `The reference "${reads[0].name}": the function value given to readReferences() is not a value of the function literal that the code was compiled for.`
+      );
     for (const r of reads) {
       const record =
         functionValue === undefined

@@ -199,6 +199,18 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
   the lower-tail kernel. CE-1590.
 
+- `plausible?` — `javascript`, the interpreter fallback: the body of a
+  function literal compiled alone, with `inputs` that names a parameter of
+  the literal, when the body declines. With
+  `f = (k: integer) => k + hostApply1((x: real) => x + k)` (a host function
+  that can keep its argument, so the body declines),
+  `compile(f.op1, { inputs: { k: 'integer' } }).run({ k: 2 })` gives `NaN`;
+  the fallback of the whole function gives `5`, and a body that compiles
+  gives its value. The fallback assigns `k` in the scope of the caller, and
+  the body reads the definition of the parameter. A host that checks
+  `success` does not run this fallback. Instrument:
+  `scripts/repros/2026-11-29-fallback-body-out-of-function-input.mts`.
+
 - `javascript` (crafted): a `Match` case of a number that is not an integer
   compares the subject exactly; the interpreter compares with the tolerance of
   `isEqual`. `Match(x, MatchCase(0.3, 1), MatchCase(_, 0))` at
@@ -857,6 +869,15 @@ interpreter's value. A line is removed when the case declines or is fixed.
   pass of 64,000 cells `px[x] = toPixel(shade(cell, t))` takes about
   11 ms, and 8 ms with `colorMix(cell, tint, t)` written in the loop (one
   machine). The values are the interpreter's.
+- `javascript` (crafted), `t: real`, with `hostApply` declared
+  `keeps: false` and `hostKeep` keeping its function value: a function
+  that the function value makes while the host applies it, kept after the
+  call, reads the record of the next run.
+  `(t: real) => do { let k = t; hostApply((x: real) => hostKeep((y: real) => y + k)) }`
+  run at `t = 2` and then at `t = 7`, with each kept function applied to 0
+  after the second run, gives `7, 7`; the interpreter gives `2, 7`. The
+  declaration `keeps: false` also says that no such function is applied
+  after the operator returned. CE-1988.
 
 - `plausible?` — `javascript`, `x: real`, `y: real`, `z: real`:
   `List(List(x, y), List(z))` as the result declines ("elements of two
@@ -1136,9 +1157,10 @@ new value of the local needs a new compilation. With
 `references: true`, a local whose definition a record on the chain of the
 scopes of the function body holds, of the type `real`, `integer`,
 `boolean` or `color`, is a `local` reference: the code reads it as an input
-of that type (`_.turn`), as a name of `inputs` (`compileWithReferences()`,
-`compilation/compile-expression.ts`; `localReferences()`,
-`compilation/references.ts`). A local of a wider numeric type that holds a
+of that type (`_.turn`), bound by its definition, not by its name
+(`compileWithReferences()`, `compilation/compile-expression.ts`;
+`localReferences()`, `compilation/references.ts`; `referenceTypeOf()` in
+`nameValue()` and `free()` of `compilation/ir/lower.ts`). A local of a wider numeric type that holds a
 real number (`let turn = t / 10` is a `number`) is a `real` reference. The
 result lists the references in `references`; a reference is not in
 `freeSymbols` nor in `symbolDeps`. `readReferences(functionValue)` reads
@@ -1161,23 +1183,51 @@ const refs = row.readReferences(callback);
 for (let y = 0; y < height; y++) row.run({ ...refs, y });
 ```
 
-The function values are those that the compilation reaches, through the
-graph that `inputs` follows (the values of names, the bodies of the user
-functions called). The compilation declines when the references belong to
-the records of more than one function value (the locals of one function
-value can be in several records: a local of a block and a variable of a
-loop inside it), when one local is read in the records of two function
-values of one literal, when two references have one name and two
-definitions, when the name of a reference is also read as another
-variable, when a reference has the name of a name of `inputs`, `symbolic`
-or `vars`, when the code writes a reference, and on another target. A
-result with references has `run` and `readReferences` only: no
+A reference is read only in the text of one function value, the primary:
+the root, when it is the function that reads the locals, otherwise the one
+function value that is the value of a name that the text of the root
+reads (`kernelFn`). A root is the primary only when it reaches each record
+through the body scope of a function value: it is a function value, or a
+copy boxed in the body scope of one. A loop that the host boxes during an
+interpreted call, and whose own text reads a local of that call (written
+there, or added by the canonical form as the default value of a parameter
+of the kernel), declines: `readReferences(fv)` reads the chain of `fv`,
+and a function value kept from an earlier call keeps another record.
+`readReferences(fv)` accepts only a function value of the literal through
+whose body scope the primary reads its records (`chainKeyOf()`), and throws
+a `StaleReferenceError` for a value of another literal. The
+text of a function is its body and the function
+literals written in it, the values of a `Declare` and of a record literal
+included. With the option, a local of a record is a reference or the
+compilation declines; its value is never put in the code. The compilation
+declines when two function values read locals; when a function that the
+compilation reaches other than through the text of the primary (the value
+of another name, `G` holding the function value of an earlier run; the
+body of a named function; through the graph that `inputs` follows) reads
+a local of a record; when the primary reads a local of another type (a
+list, a string, a tuple, a `number` whose value is not real) or calls a
+function value held by a local (`let wave = (z) => z * t` in the callback,
+or a `function` declared in its block: the local can hold another function
+at the next run); when the name of a reference is also read as another
+variable; when a reference has the name of a name of `inputs`, `symbolic`
+or `vars`; when the code writes a reference; and on another target. The
+search only finds the references: while the option is in force, the
+lowering declines each free name whose definition is a local of a record
+and not a reference (`referencesInForce()`), and each call of a function
+value held by such a local (`userBinding()` of `lower-context.ts`), so a
+node that the search misses gives a decline, never a value in the code. For
+the time of the compilation, the value of every local of the records on the
+chain of the primary is hidden (`chainLocals()`, `withShieldedValues()`),
+so that no evaluation of a sub-expression of references (`i * t`,
+`sin(turn)`) puts the values of the current call in the code.
+
+A result with references has `run` and `readReferences` only: no
 `broadcast`, `broadcastAsync`, `runAsync`, `batch`, `willUsePool` or
-`entryPlan`, and it is not `shippable`. A local of another type keeps the
-rule without the option (its value is in the code, and its name in
-`symbolDeps`), except when the function that reads it is the expression
-compiled: the compilation then declines, since no name would tell a host
-that reuses the code that the value changed.
+`entryPlan`, and it is not `shippable`. A declined result has no
+`readReferences`: a host checks `success` before it keeps the result, and
+after a decline it compiles without the option, which puts the value of the
+local in the code and its name in `symbolDeps` (the behaviour without the
+option), or it applies the function value on the interpreter.
 
 The value of a `Declare` that reads the name of its own local reads the
 enclosing binding of that name, as in the interpreter: with an outer `k`,
@@ -3085,9 +3135,70 @@ engine holds: a name of the engine with a value, read at that time (a variable
 that the compiled code assigns is published before the call), its own
 parameters and locals, and the functions it calls. A function that reads a
 parameter or a local of the compiled code (`box.apply((i) => i + t)` in
-`(t: integer) => …`) or an input of the compilation (a name with no value)
-declines, and so does any other use of the parameter that holds a function
-value (`f(3)`, `f + 1`).
+`(t: integer) => …`) declines, unless the host declares the position
+`keeps: false` (below). A function that reads an input of the compilation (a
+name with no value) declines, and so does any other use of the parameter
+that holds a function value (`f(3)`, `f + 1`).
+
+A function literal that reads a parameter or a local of the compiled code
+compiles on plain JavaScript when each position of the host that it reaches
+is declared `keeps: false` (CE-1988; the flag of an operator definition,
+`docs/EFFECTS-MODEL.md`): the host applies the function only before it
+returns. The code gives the host a function value over the *record of
+compiled code*, one slot for each local or parameter that a literal reads,
+made once when the code is loaded with the activation and the function
+value: a run allocates no object of the engine. The function value is the
+one that the interpreter makes for the same literal (its type, its `json`),
+and the same object at each run. The code stores each name in its slot
+after the last argument of the call that receives the literal, immediately
+before the call (`_SYS.slots.store`), and after a call of the host that
+receives the literal it reads back the slot of each local that the literal
+writes (`_SYS.slots.read`). The interpreter reads a slot as the engine's
+value of the local, and its write is kept in the slot. A store that changes
+a slot advances the version of the definition of the local, as its setter
+does, so the memo of an application of the function value does not give the
+value of an earlier run. With `hostApply` declared `keeps: false`,
+`(t: real) => do { let turn = t / 10; hostApply((x: real) => x + turn) }`
+compiles to
+`const v3 = null; const v5 = _SYS.slots.store(0, (a0 / 10)); const v6 = _SYS.hosts[0](v3);`,
+and `do { let turn = t; hostApply((x) => do { turn = turn + x; turn }); turn }`
+gives 11 at `t = 10`, as the interpreter does. A run of the code that starts
+while another run is in a call of the host (a function of the host that runs
+the code that called it) runs another instance of the code, with a record of
+its own. Each of these declines, with a reason that names it:
+
+- a position that can keep the function (the default): a record for each run
+  is not built;
+- a literal in a body that is evaluated several times (a callback of `Map`
+  or `Filter`, the body of a `Sum`);
+- a literal that writes a parameter of the compiled function, a local of
+  another lane than `real`, `integer` or `boolean`, or that is given to a
+  user function or a protocol method and writes a local (the code reads a
+  local back only after the call of the host that receives the literal);
+- a call whose other argument writes a name that the literal reads;
+- a literal that calls a function (directly or through the functions that
+  it calls) whose body reads or writes a parameter or a local of the
+  compiled code: a name is captured only in the text of the literal;
+- a literal in a user function that is on a cycle of calls: the function
+  can be entered again between the store and the application by the host;
+- a name that the literal reads whose type is not of a reference lane: a
+  string, a list, a tuple (`let p = (cos(t), sin(t))`), a record or a
+  mutable array. Only a `real`, an `integer`, a `boolean` or a colour of one
+  space is captured (a local of an inferred type `number` that the code
+  holds as a real counts as `real`): the host that compiles the function
+  value can read only those from the record;
+- a program with a `parallel for`; the targets `glsl` and `interval-js`
+  and the `bigint` mode, which do not call the host;
+- a function literal inside a list given to the host, as before
+  ("a function value that is not the program or the literal of a Map, a
+  Filter or an Apply").
+
+A compilation by the host of a function value that compiled code gave it
+(as the root, or as a name that a loop calls) declines when it reads a
+local of a record of compiled code: no scope of the engine holds the local
+during the call, so a value put in the code could not be seen to change. The
+reason names the option `references` for a local of the lane `real`,
+`integer`, `boolean` or `color`, and the type otherwise.
 
 Every other function value declines, with a reason that names the form:
 
@@ -3379,6 +3490,12 @@ engine, so `load()` and the batch loaders refuse it with an error that names
 the functions, and the result is not `shippable`. The
 engine's own compilations (`Map`, the quadrature and the other implicit
 callers) interpret the function, as for `assigns`.
+
+A function of the host that applies a function argument only before it
+returns declares it with the flag `keeps: false` (all positions) or
+`keeps: { 0: false }` (by operand), beside `signature` and `evaluate`
+(`docs/EFFECTS-MODEL.md`). A function literal that reads a local of the
+code compiles only at such a position ("Function values").
 
 A function of the host is a definition with an `evaluate` function that is
 not of the library, not lazy, and not a function literal, a definition with
