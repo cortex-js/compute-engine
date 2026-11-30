@@ -177,6 +177,22 @@
 
 ### Resolved Issues
 
+- **`\max_{i=1}^{n} a_i` is the largest of `a_1` to `a_n`** (CE-1751), and the
+  same for `\min`, `\sup` and `\inf`. A range in the subscript,
+  `\max_{i=1}^{3} i` or `\max_{i=1..3} i`, gave an `expected-set-membership`
+  error; it is now `Max(Map(i ↦ i, Range(1, 3, 1)))`, which evaluates to `3`.
+  The step 1 makes `\max_{i=1}^{0}` a maximum over no values, as
+  `\sum_{i=1}^{0}` is a sum of no terms. The conditions after `x \in S` filter
+  the set: `\max_{x \in \{1,2,3\}, x < 3} x` is
+  `Max(Map(x ↦ x, Filter({1, 2, 3}, x ↦ x < 3)))`, which evaluates to `2`.
+  The LaTeX of these expressions is `\max_{i=1}^{3}i` and
+  `\max_{x\in S, x\lt3}x`. An inequality (`\max_{1 \le i \le 3}`,
+  `\sup_{0 \le x \le 1}`) is still an `expected-set-membership` error: under
+  `\sup` it usually names a real interval, and reading it as the integers in
+  the interval would give a wrong value. So are a variable alone
+  (`\min_x f(x)`), a range with one bound or a step, and a range with a
+  condition.
+
 - **Go to Definition and Rename follow a recursive call in a function that an
   initializer selects** (CE-1889). In
   `let f = if c { (n) => if n == 0 { 1 } else { n * f(n - 1) } } else { (n) => 0 }`,
