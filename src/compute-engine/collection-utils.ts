@@ -93,7 +93,10 @@ import {
   hasInferredType as hasInferredNameType,
 } from './boxed-expression/type-guards.js';
 import { restrictionParts } from './boxed-expression/conditional-value.js';
-import { isIndexReadTuple } from './boxed-expression/index-read-tuple.js';
+import {
+  holdsIndexReadTuple,
+  isIndexReadTuple,
+} from './boxed-expression/index-read-tuple.js';
 import { optionalParameterTarget } from './boxed-expression/function-literal.js';
 import {
   callbackParameterNames,
@@ -1831,6 +1834,16 @@ const SCALAR_LIFT_HEADS: ReadonlySet<string> = new Set([
   'Artanh',
 ]);
 
+/** True when `name` is one of the `SCALAR_LIFT_HEADS`. A type handler, which
+ * reads an operand descriptor and not a boxed node, cannot test the identity
+ * of the definition that `isScalarLiftApplication` tests, so a host operator
+ * that replaces `Negate` passes this test too. The one caller
+ * (`descriptorHoldsIndexReadTuple`, `library/arithmetic.ts`) can only remove
+ * a rejection with it, and the evaluation still rejects a real point. */
+export function isScalarLiftHead(name: string): boolean {
+  return SCALAR_LIFT_HEADS.has(name);
+}
+
 /**
  * How many levels of `SCALAR_LIFT_HEADS` applications
  * `operandTypeCannotBeTuple` descends before it reads a type. A derived type
@@ -1838,7 +1851,7 @@ const SCALAR_LIFT_HEADS: ReadonlySet<string> = new Set([
  * nested) linear; the structural descent has no memo and would visit a
  * shared node once per path. The budget bounds that at 2⁴ visits.
  */
-const SCALAR_LIFT_DESCENT = 4;
+export const SCALAR_LIFT_DESCENT = 4;
 
 /**
  * Is `expr` an application of a `SCALAR_LIFT_HEADS` head resolved to the
@@ -1920,6 +1933,23 @@ function isNumericTupleType(t: Type): boolean {
 }
 
 /**
+ * True when the type of `expr` holds a tuple that index reads only made
+ * (`holdsIndexReadTuple()`), or when `expr` is an arithmetic application
+ * (`SCALAR_LIFT_HEADS`) over such an operand, to `SCALAR_LIFT_DESCENT`
+ * levels. The type of `-L` or `2L` is a new tuple object, which has no mark,
+ * but it is a tuple only when `L` is one: `L ↦ L[1] - L` on the list
+ * `[3, 4]` is `[0, -1]`.
+ */
+export function operandHoldsIndexReadTuple(
+  expr: Expression,
+  depth = SCALAR_LIFT_DESCENT
+): boolean {
+  if (holdsIndexReadTuple(expr.type.type)) return true;
+  if (depth <= 0 || !isScalarLiftApplication(expr)) return false;
+  return expr.ops.some((op) => operandHoldsIndexReadTuple(op, depth - 1));
+}
+
+/**
  * `isNumericTuple`, read through an absence arm and across a union of tuple
  * spellings: true when every value the operand can take, other than the
  * absent one, is a numeric tuple. `q: missing | tuple<number, number>` (a
@@ -1951,6 +1981,7 @@ export function isNumericTupleCarrier(expr: Expression): boolean {
   // An operand typed `missing` alone has no non-absent value to be a tuple.
   if (t === 'never') return false;
   if (typeof t === 'string') return false;
+  if (operandHoldsIndexReadTuple(expr)) return false;
   if (t.kind === 'tuple') return isNumericTupleType(t);
   if (t.kind === 'union')
     return (

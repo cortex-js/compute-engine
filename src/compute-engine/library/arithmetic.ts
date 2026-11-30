@@ -39,6 +39,7 @@ import {
   hasAsyncOnlyApplication,
 } from '../boxed-expression/async-only-descendants.js';
 import { withCallableBinding } from '../boxed-expression/binders.js';
+import { holdsIndexReadTuple } from '../boxed-expression/index-read-tuple.js';
 import {
   assignedVariableNames,
   bignumPreferred,
@@ -563,6 +564,8 @@ import {
   listedFlatMapViewAsync,
   isInfiniteListing,
   shapedOrPlainListType,
+  isScalarLiftHead,
+  SCALAR_LIFT_DESCENT,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
 import { complexParts } from './complex-parts.js';
@@ -3640,6 +3643,31 @@ function isNumericTupleCarrierType(t0: Type): boolean {
   return t.types.every((arm) => isNumericTupleType(arm));
 }
 
+/** Twin of `isNumericTupleCarrier` on an operand descriptor: the type is a
+ * numeric tuple carrier, and it is not one that index reads only made
+ * (`descriptorHoldsIndexReadTuple`), whose argument can be a list. */
+function isPointCarrierOperand(d: OperandDescriptor): boolean {
+  return isNumericTupleCarrierType(d.type) && !descriptorHoldsIndexReadTuple(d);
+}
+
+/** Twin of `operandHoldsIndexReadTuple` (`collection-utils.ts`) on an
+ * operand descriptor: its type holds a tuple that index reads only made, or
+ * it is an arithmetic application over such an operand (`-L`, `2L`), to
+ * `depth` levels. */
+function descriptorHoldsIndexReadTuple(
+  d: OperandDescriptor,
+  depth = SCALAR_LIFT_DESCENT
+): boolean {
+  if (holdsIndexReadTuple(d.type)) return true;
+  if (depth <= 0) return false;
+  const s = d.structureOf?.();
+  return (
+    s?.kind === 'application' &&
+    isScalarLiftHead(s.head) &&
+    s.children.some((c) => descriptorHoldsIndexReadTuple(c, depth - 1))
+  );
+}
+
 /** Whether every value of the type `t0` that is not absent is a point or a
  * list of points. A point is a tuple of any components or the bare `tuple`
  * (a point of no stated arity). A list of points is a `list` whose every
@@ -4774,7 +4802,7 @@ function addTypeOnTypes(
     // such an operand (`-q`, `2q`), may still hold a tuple and is not
     // rejected (Tycho item 241).
     if (
-      args.some((x) => isNumericTupleCarrierType(x.type)) &&
+      args.some((x) => isPointCarrierOperand(x)) &&
       args.some(
         (x) =>
           isProvenScalarNumberOperand(x, engine) ||
@@ -4788,7 +4816,7 @@ function addTypeOnTypes(
     // number `b`, a tensor of errors for a tensor `b`, and `[]` for `b = []`.
     // `broadcastable<error>` holds each of these values.
     if (
-      args.some((x) => isNumericTupleCarrierType(x.type)) &&
+      args.some((x) => isPointCarrierOperand(x)) &&
       args.some((x) => isDeclaredNumberTensorOperand(x, engine))
     )
       return { kind: 'broadcastable', elements: 'error' };

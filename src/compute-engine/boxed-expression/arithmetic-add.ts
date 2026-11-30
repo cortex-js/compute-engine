@@ -49,6 +49,7 @@ import {
 import {
   isBroadcastCollectionType,
   isNumericTupleCarrier,
+  operandHoldsIndexReadTuple,
   isPointListCarrier,
   isProvablyNumberList,
   isProvablyNumberOrNumberList,
@@ -889,6 +890,22 @@ export function addNEvaluated(
       'Add',
       xs.map((x) => x.canonical)
     );
+
+  // An operand typed by index reads only (`operandHoldsIndexReadTuple()`) is
+  // evaluated before any dispatch: its type says `tuple`, and the
+  // collection dispatches below would hold it whole, as a point, while its
+  // value can be a list. `L ↦ L[1] + L + Range(1, 2)` on `[3, 4]` is
+  // `[7, 9]`, not `[[7, 8], [8, 9]]`. The operand is then marked numeric, so
+  // a valueless one is not evaluated again.
+  if (xs.some((x, i) => !numeric?.[i] && operandHoldsIndexReadTuple(x))) {
+    const marked = xs.map(
+      (x, i) => numeric?.[i] === true || operandHoldsIndexReadTuple(x)
+    );
+    return addNEvaluated(
+      xs.map((x, i) => (marked[i] && !numeric?.[i] ? x.N() : x)),
+      marked
+    );
+  }
 
   // A collection-TYPED but valueless term vetoes the element-wise dispatch
   // here exactly as it does on the exact route (see `add`).

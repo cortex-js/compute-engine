@@ -207,6 +207,22 @@
 
 ### Resolved Issues
 
+- **A function that reads an element of its list parameter and also adds the
+  list can be defined** (CE-1246). The read `L[1]` gives the parameter of
+  `L ↦ L[1] + L` the type `tuple<number>`, and the sum of that tuple and a
+  number was rejected as the sum of a point and a number:
+
+  ```js
+  ce.assign('m', ce.box(['Function', ['Add', ['At', 'L', 1], 'L'], 'L']));
+  // was: throws "Invalid function", now defined
+  ce.box(['m', ['List', 3, 4]]).evaluate(); // [6, 7]
+  ```
+
+  A read by index does not prove that the argument is a point, so such a sum is
+  no longer rejected. This applies also to `L[1] - L` and `L[1] + 2L`, and the
+  numeric evaluation (`N`) gives the same values. A call with a point,
+  `m((3, 4))`, is still an `incompatible-type` error.
+
 - **An integral with no variable written, whose formula holds another integral
   of a variable that holds a formula, is computed over the right variable**
   (CE-1828). With `G := sin(x)`, the inner integral of

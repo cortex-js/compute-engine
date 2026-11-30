@@ -84,6 +84,24 @@ export function isIndexReadTuple(t: Readonly<Type>): boolean {
 }
 
 /**
+ * True when `t`, or a member of the union `t`, is a tuple that index reads
+ * only made. Such a tuple does not prove that the argument is a point:
+ * `L ↦ L[1] + L` types `L` as `tuple<number>`, and the argument `[3, 4]` is
+ * a list, so the sum is `[6, 7]`. A caller reads it on the type of the
+ * operand before `stripMissingFromType`, which copies a tuple and so drops
+ * the mark.
+ */
+export function holdsIndexReadTuple(t0: Readonly<Type>): boolean {
+  const t = resolveTypeAlias(t0 as Type);
+  if (isIndexReadTuple(t)) return true;
+  return (
+    typeof t === 'object' &&
+    t.kind === 'union' &&
+    t.types.some((m) => isIndexReadTuple(resolveTypeAlias(m)))
+  );
+}
+
+/**
  * The type that a narrow write with the requirement `requirement` stores,
  * given the meet `t` of the current type and the requirement.
  *
