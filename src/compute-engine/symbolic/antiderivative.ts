@@ -901,15 +901,30 @@ export const unstableClosedForms = { count: 0 };
 
 /**
  * ∫ p(x)·f(a·x + b) dx for a polynomial `p` and `f` one of exp, sin and cos,
- * with `a` a non-zero constant: integration by parts repeated until the
- * derivative of `p` is 0, in closed form,
+ * with `a` a non-zero constant, in closed form: the result of integration by
+ * parts repeated until the derivative of `p` is 0. The by-parts search grows
+ * faster than linearly in the degree and spent its whole step budget on
+ * `x¹⁰·e⁻ˣ` (CE-1282).
  *
- *   ∫ p·f(u) dx = Σₖ (−1)ᵏ p⁽ᵏ⁾(x)·Fₖ₊₁(x),   k = 0 … deg p,
+ * The antiderivative is `Q(x)·e^u` for exp, and `A(x)·sin(u) + B(x)·cos(u)`
+ * for sin and cos, with polynomials `Q`, `A` and `B` of the degree n of `p`.
+ * Their coefficients come from the coefficients `pⱼ` of `p`, from the top
+ * coefficient down, by equating the derivative of the antiderivative with
+ * the integrand (with `qₙ₊₁ = aₙ₊₁ = bₙ₊₁ = 0`):
  *
- * where Fⱼ is the j-th antiderivative of f(u): e^u/aʲ, and for sin and cos
- * the cycle −cos, −sin, cos, sin (sin, −cos, −sin, cos) over aʲ. It takes
- * deg p derivatives; the by-parts search grows faster than linearly in the
- * degree and spent its whole step budget on `x¹⁰·e⁻ˣ` (CE-1282).
+ *   exp: Q′ + a·Q = p        qⱼ = (pⱼ − (j+1)·qⱼ₊₁)/a
+ *   sin: A′ − a·B = p,       bⱼ = ((j+1)·aⱼ₊₁ − pⱼ)/a,
+ *        B′ + a·A = 0        aⱼ = −(j+1)·bⱼ₊₁/a
+ *   cos: A′ − a·B = 0,       aⱼ = (pⱼ − (j+1)·bⱼ₊₁)/a,
+ *        B′ + a·A = p        bⱼ = (j+1)·aⱼ₊₁/a
+ *
+ * This takes O(n) operations on coefficients, and the result is expanded:
+ * one term `cⱼ·xʲ·f` for each non-zero coefficient. The sum of the n
+ * derivatives of `p` times the antiderivatives of f leaves each derivative
+ * unexpanded, and the simplification of that sum took more than a minute for
+ * `(x² + 1)¹⁰⁰·eˣ` (CE-1671). That sum serves only a `p` with a symbol other
+ * than x (see {@link closedFormFromDerivatives}).
+ *
  * Returns null unless the factors are exactly one such f and a polynomial.
  */
 function tryPolyTimesLinearExpTrig(
@@ -917,7 +932,6 @@ function tryPolyTimesLinearExpTrig(
   index: string
 ): Expression | null {
   if (factors.length < 2) return null;
-  const ce = factors[0].engine;
 
   let kernel: Expression | null = null;
   let arg: Expression | null = null;
@@ -943,12 +957,120 @@ function tryPolyTimesLinearExpTrig(
   if (!a) return null;
 
   const p = polyFactors.length === 1 ? polyFactors[0] : mul(...polyFactors);
-  // The degree, read without expanding `p`: `(x^65536 + 1)^65536` has a
+  // The degree, read before `p` is expanded: `(x^65536 + 1)^65536` has a
   // degree too large for an array of coefficients. Above the bound, the rule
-  // declines (n derivatives and n + 1 terms).
+  // declines.
   const n = polynomialDegree(p, index);
   if (n < 1 || n > MAX_POLY_TIMES_LINEAR_KERNEL_DEGREE) return null;
 
+  // The coefficients of `p` only when they are constants: `getPolynomialCoefficients`
+  // expands `p` in every symbol, so `(x + y)⁶⁰` would give a result much
+  // larger than the sum of derivatives, and `(x + y + z + w + 1)²⁰` exceeds
+  // the term limit of `expand()` and gives no coefficients.
+  const pc = p.unknowns.every((s) => s === index)
+    ? getPolynomialCoefficients(p, index)
+    : null;
+  const result = pc
+    ? closedFormFromCoefficients(pc, kernel, arg, a, index)
+    : closedFormFromDerivatives(p, n, kernel, arg, a, index);
+  if (result && n > MAX_COMPILED_POLY_KERNEL_DEGREE)
+    unstableClosedForms.count += 1;
+  return result;
+}
+
+/**
+ * The closed form of `tryPolyTimesLinearExpTrig()` from the coefficients
+ * `pc` of `p`, by the recurrences of its doc comment. `kernel` is the
+ * function f, `arg` its argument `u` and `a` the derivative of `u`.
+ */
+function closedFormFromCoefficients(
+  pc: ReadonlyArray<Expression>,
+  kernel: Expression,
+  arg: Expression,
+  a: Expression,
+  index: string
+): Expression {
+  const ce = kernel.engine;
+  // (c − k·d)/a, evaluated so that each coefficient stays one flat value
+  const step = (c: Expression, k: number, d: Expression) =>
+    ce
+      .function('Divide', [
+        ce.function('Subtract', [
+          c,
+          ce.function('Multiply', [ce.number(k), d]),
+        ]),
+        a,
+      ])
+      .evaluate();
+
+  // Each entry is a polynomial (its coefficients) and the function it
+  // multiplies.
+  const parts: [Expression[], Expression][] = [];
+  const op = kernel.operator;
+  if (op === 'Sin' || op === 'Cos') {
+    // `As` and `Bs` are the coefficients of `A` and `B`, from the top down.
+    const As: Expression[] = [];
+    const Bs: Expression[] = [];
+    let aNext: Expression = ce.Zero;
+    let bNext: Expression = ce.Zero;
+    for (let j = pc.length - 1; j >= 0; j--) {
+      const [aj, bj] =
+        op === 'Sin'
+          ? [step(ce.Zero, j + 1, bNext), step(pc[j], j + 1, aNext).neg()]
+          : [step(pc[j], j + 1, bNext), step(ce.Zero, j + 1, aNext).neg()];
+      As[j] = aj;
+      Bs[j] = bj;
+      aNext = aj;
+      bNext = bj;
+    }
+    parts.push(
+      [As, ce.function('Sin', [arg])],
+      [Bs, ce.function('Cos', [arg])]
+    );
+  } else {
+    const Qs: Expression[] = [];
+    let qNext: Expression = ce.Zero;
+    for (let j = pc.length - 1; j >= 0; j--) {
+      qNext = step(pc[j], j + 1, qNext);
+      Qs[j] = qNext;
+    }
+    parts.push([Qs, kernel]);
+  }
+
+  const x = ce.symbol(index);
+  const terms: Expression[] = [];
+  for (const [cs, f] of parts) {
+    for (let j = cs.length - 1; j >= 0; j--) {
+      if (cs[j].isSame(0)) continue;
+      terms.push(
+        j === 0 ? mul(cs[j], f) : mul(cs[j], j === 1 ? x : x.pow(j), f)
+      );
+    }
+  }
+  return terms.length === 0 ? ce.Zero : add(...terms).evaluate();
+}
+
+/**
+ * The closed form of `tryPolyTimesLinearExpTrig()` as the sum of the
+ * derivatives of `p` (of degree `n`) times the antiderivatives of f,
+ *
+ *   ∫ p·f(u) dx = Σₖ (−1)ᵏ p⁽ᵏ⁾(x)·Fₖ₊₁(x),   k = 0 … n,
+ *
+ * where Fⱼ is the j-th antiderivative of f(u): e^u/aʲ, and for sin and cos
+ * the cycle −cos, −sin, cos, sin (sin, −cos, −sin, cos) over aʲ. It serves a
+ * polynomial whose coefficients are not constants: each derivative stays
+ * unexpanded, so the result is smaller than the expansion in every symbol.
+ * Returns null when a derivative is not available.
+ */
+function closedFormFromDerivatives(
+  p: Expression,
+  n: number,
+  kernel: Expression,
+  arg: Expression,
+  a: Expression,
+  index: string
+): Expression | null {
+  const ce = kernel.engine;
   // Fⱼ, the j-th antiderivative of the kernel
   const op = kernel.operator;
   const cycle =
@@ -979,7 +1101,6 @@ function tryPolyTimesLinearExpTrig(
     );
     derivative = differentiate(derivative, index)?.evaluate();
   }
-  if (n > MAX_COMPILED_POLY_KERNEL_DEGREE) unstableClosedForms.count += 1;
   return add(...terms).evaluate();
 }
 

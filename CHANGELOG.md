@@ -198,6 +198,13 @@
   selects at each position: `If(L < 0, 1, 2)` is `[1, 1]`. So does a branch
   that writes only a local that it declares, or that calls a function.
 
+- **The integral of a polynomial with numeric coefficients times
+  `e^{ax+b}`, `\sin(ax+b)` or `\cos(ax+b)` is expanded in the powers of
+  `x`.** `\int (x+1)^2\cos(x)\,dx` gives
+  `x^2\sin(x)+2x\sin(x)+2x\cos(x)+2\cos(x)-\sin(x)`, where it gave
+  `(x+1)^2\sin(x)+2x\cos(x)-2\sin(x)+2\cos(x)`. A polynomial with another
+  symbol, such as `(x+y)^2`, keeps the form of before.
+
 ### Resolved Issues
 
 - **A product, a quotient, a power or a negation that holds a constant of value
@@ -415,6 +422,11 @@
   paths. `f(20).evaluate()` did not return in 40 s, also inside
   `withTimeLimit({ ms: 500 }, …)`, because the check did not stop at the
   deadline. It now returns in less than 100 ms.
+
+- **The integral of a polynomial of high degree times `e^{ax+b}`,
+  `\sin(ax+b)` or `\cos(ax+b)` is fast.** `\int (x^2+1)^{100} e^x\,dx` took
+  more than a minute and `\int (x^2+1)^{50} e^x\,dx` about 8 s; each now takes
+  less than 0.3 s.
 
 ## 0.207.0 _2026-11-29_
 
