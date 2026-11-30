@@ -23,10 +23,16 @@
  *   one of their operands may hold such a parameter;
  * - `If` and `Which` whose every condition holds such a parameter
  *   pointwise (a list condition maps the branches), each other operand as
- *   above, and whose every condition holds each parameter that the
- *   conditional holds (a scalar condition picks a branch whole);
+ *   above, and whose every condition is a list where the conditional holds
+ *   a list (a scalar condition picks a branch whole): with no call, every
+ *   condition holds each parameter that the conditional holds; at a call
+ *   whose arguments are lists at some positions and scalars at the others,
+ *   every condition holds a parameter that receives a list, when the
+ *   conditional holds one;
  * - a call of a user function whose parameter at that position has no
- *   stated type and is pointwise in its body.
+ *   stated type and is pointwise in its body, or is declared
+ *   `broadcastable<T>` of a `T` that is not a point (the call maps over a
+ *   flat list there).
  *
  * Anything else (a reducer such as `Max` or `Length`, a local, a nested
  * function literal) is not pointwise, and the list binds whole.
@@ -43,7 +49,11 @@ import {
   isRestParameter,
   isUnknownParameterType,
 } from '../../boxed-expression/function-literal.js';
-import { handlerBroadcastPlan } from '../../boxed-expression/boxed-function.js';
+import {
+  broadcastableParamSlots,
+  handlerBroadcastPlan,
+} from '../../boxed-expression/boxed-function.js';
+import { isPointParameterType } from '../../collection-utils.js';
 
 type Use = 'absent' | 'pointwise' | 'whole';
 
@@ -53,21 +63,26 @@ const MEMO = new WeakMap<Expression, readonly boolean[]>();
  * no stated type and every use of it in the body is pointwise (see the
  * header). `sig` is the signature that decides the parameter types (the
  * declared one, else the literal's), read for a parameter that the literal
- * does not annotate. */
+ * does not annotate. `lists`: at a known call, the positions that receive
+ * a list; a parameter at another position receives a scalar there.
+ * Without it, every parameter can receive a list or a scalar. */
 export function pointwiseUntypedParameters(
   literal: Expression,
-  sig?: Type
+  sig?: Type,
+  lists?: ReadonlySet<number>
 ): readonly boolean[] {
-  return pointwiseOf(literal, sig, new Set());
+  return pointwiseOf(literal, sig, new Set(), lists);
 }
 
 function pointwiseOf(
   literal: Expression,
   sig: Type | undefined,
-  running: Set<Expression>
+  running: Set<Expression>,
+  lists?: ReadonlySet<number>
 ): readonly boolean[] {
   if (!isFunction(literal, 'Function')) return [];
-  const memo = sig === undefined ? MEMO.get(literal) : undefined;
+  const memo =
+    sig === undefined && lists === undefined ? MEMO.get(literal) : undefined;
   if (memo !== undefined) return memo;
   const params = literal.ops.slice(1);
   const sigArgs =
@@ -100,7 +115,15 @@ function pointwiseOf(
     // sibling that holds another one is not a scalar. A parameter that the
     // body does not use binds its argument whole: with `(x, y) ↦ x`, the
     // value of a call is `x`, also when `y` is a list.
-    const use = walk(literal.ops[0], names, running);
+    const listNames: ReadonlySet<string> =
+      lists === undefined
+        ? names
+        : new Set(
+            nameAt.filter(
+              (n, i): n is string => n !== undefined && lists.has(i)
+            )
+          );
+    const use = walk(literal.ops[0], names, listNames, running);
     result = untyped.map((u, i) => {
       const name = nameAt[i];
       return (
@@ -113,7 +136,7 @@ function pointwiseOf(
   } finally {
     running.delete(literal);
   }
-  if (sig === undefined) MEMO.set(literal, result);
+  if (sig === undefined && lists === undefined) MEMO.set(literal, result);
   return result;
 }
 
@@ -136,14 +159,17 @@ function scalarSibling(x: Expression): boolean {
   return x.isPure && cannotHoldAList(x.type.type);
 }
 
+/** `listNames`: the names of `names` that receive a list at the call, and
+ * the others a scalar; `names` itself when the call is not known. */
 function walk(
   e: Expression,
   names: ReadonlySet<string>,
+  listNames: ReadonlySet<string>,
   running: Set<Expression>
 ): Use {
   if (isSymbol(e)) return names.has(e.symbol) ? 'pointwise' : 'absent';
   if (!isFunction(e)) return 'absent';
-  const uses = e.ops.map((x) => walk(x, names, running));
+  const uses = e.ops.map((x) => walk(x, names, listNames, running));
   const all = join(uses);
   if (all === 'absent') return 'absent';
   if (all === 'whole') return 'whole';
@@ -160,30 +186,68 @@ function walk(
       : 'whole';
 
   if (op === 'If' || op === 'Which') {
+    // A condition `True` (the last one of a piecewise `Which`) picks its
+    // branch in every cell, as it does whole.
     const conditions =
       op === 'If'
         ? [0]
-        : e.ops.map((_, i) => i).filter((i) => i % 2 === 0);
+        : e.ops
+            .map((_, i) => i)
+            .filter((i) => i % 2 === 0 && !isSymbol(e.ops[i], 'True'));
     if (!conditions.every((i) => uses[i] === 'pointwise')) return 'whole';
     // A list condition maps the branches; a scalar one picks a branch,
-    // whole. A parameter that the conditional holds must then occur in
-    // every condition: with `If(a > 0, b, 0)`, a scalar `a` and a list `b`,
-    // the value is `0`, not a list.
-    const held = [...names].filter((n) => occurs(e, n));
-    if (!held.every((n) => conditions.every((i) => occurs(e.ops[i], n))))
-      return 'whole';
+    // whole. When the conditional holds a parameter that can receive a
+    // list, every condition must hold one, so that it is a list: with
+    // `If(a > 0, b, 0)`, a scalar `a` and a list `b`, the value is `0`, not
+    // a list. With a list `a`, the condition maps the branches, and `b`,
+    // a list or a scalar, gives the value of each cell.
+    if (listNames === names) {
+      const held = [...names].filter((n) => occurs(e, n));
+      if (!held.every((n) => conditions.every((i) => occurs(e.ops[i], n))))
+        return 'whole';
+    } else {
+      const held = [...listNames].filter((n) => occurs(e, n));
+      if (
+        held.length > 0 &&
+        !conditions.every((i) => held.some((n) => occurs(e.ops[i], n)))
+      )
+        return 'whole';
+    }
     return siblingsOk(() => true);
   }
 
   // A call of a user function: the callee's own parameter decides. A
   // parameter that its declared signature types is strict (P2): it refuses
-  // a list, so the list is not mapped there.
+  // a list, so the list is not mapped there. A parameter declared
+  // `broadcastable<T>` maps a flat list, one element per call (P3), unless
+  // `T` is a point, which a flat list does not hold.
   const callee = calleeLiteral(e);
   if (callee !== undefined) {
     const declared =
       e.operatorDefinition?.signature?.type ?? e.valueDefinition?.type?.type;
-    const at = pointwiseOf(callee, declared, running);
-    return siblingsOk((i) => at[i] === true);
+    // At a known call, the positions of the callee that receive a list:
+    // those whose operand holds a parameter that receives one. An operand
+    // that holds no such parameter is a scalar (`siblingsOk()`, or a
+    // parameter that receives a scalar).
+    const lists =
+      listNames === names
+        ? undefined
+        : new Set(
+            e.ops.flatMap((x, i) =>
+              [...listNames].some((n) => occurs(x, n)) ? [i] : []
+            )
+          );
+    const at = pointwiseOf(callee, declared, running, lists);
+    const plan = broadcastableParamSlots(declared ?? callee.type.type);
+    return siblingsOk((i) => {
+      if (at[i] === true) return true;
+      const slot = plan?.at(i);
+      return (
+        slot?.declared === true &&
+        slot.elements !== undefined &&
+        !isPointParameterType(slot.elements)
+      );
+    });
   }
 
   const def = e.operatorDefinition;

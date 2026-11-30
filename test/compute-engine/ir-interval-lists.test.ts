@@ -209,6 +209,10 @@ const CASES: Case[] = [
   // and `Sum`, a list bound whole.
   C(['At', ['vv', x, y], 2]), C(['Sum', ['Multiply', ['vv', x, y], ['List', 0.64, 0.768]]]),
   C(['Sum', ['Power', ['RR', ['Add', ['vv', x, y], ['List', -0.57, 2.8]], y], 2]]),
+  // An untyped parameter bound to a list and read by the conditions of a
+  // `Which` whose last condition is `True`: the call is point-wise.
+  C(['Min', ['Apply', K(['Which', ['Equal', 'k', y], 1e9, 'True', 'k']), squares]]),
+  C(['At', ['HH', x], 1]), C(['Sum', ['HH', x]]),
 ];
 
 // A seeded generator (mulberry32).
@@ -602,11 +606,6 @@ describe('the interval mode, lists: declines', () => {
     [['Apply', K(['Multiply', 'k', x]), ['List', ['List', 1, 2], ['List', 3, 4]]], /a list or a tuple argument of Apply/],
     [['Apply', K(['Multiply', 'k', x]), 'P'], /a list or a tuple argument of Apply/],
     [['Apply', K(['Multiply', 'k', x]), ['Tuple', x, y]], /a list or a tuple argument of Apply/],
-    // An untyped parameter bound to a list and read by a condition: the
-    // call is not point-wise.
-    [['Min', ['Apply', K(['Which', ['Equal', 'k', y], 1e9, 'True', 'k']), squares]], /a list where a scalar is required/],
-    [['At', ['HH', x], 1], /a list where a scalar is required/],
-    [['Sum', ['HH', x]], /a list where a scalar is required/],
     // A `Break` that is not a statement of a `Loop` body, and a `Return`,
     // decline in the pipeline.
     [loopOf(['Loop', addTo(['If', ['Greater', 't', 3], ['Break'], x]), ['Element', 'k', ['Range', 1, 9]]]), /a Break that is not a statement of a Loop body/],

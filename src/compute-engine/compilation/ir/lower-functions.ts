@@ -17,7 +17,7 @@ import type {
   TypeReference,
 } from '../../../common/type/types.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
-import { isSubtype } from '../../../common/type/subtype.js';
+import { cannotHoldAList, isSubtype } from '../../../common/type/subtype.js';
 import { resolveTypeAlias } from '../../../common/type/utils.js';
 import type {
   BoxedValueDefinition,
@@ -68,6 +68,8 @@ import {
   userBinding,
 } from './lower-context.js';
 import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
+import { isPointParameterType } from '../../collection-utils.js';
+import { isUnknownParameterType } from '../../boxed-expression/function-literal.js';
 import { isHostFunctionDefinition } from '../../boxed-expression/definition-guards.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import { parameterName, type listLowering } from './lower-lists.js';
@@ -707,6 +709,33 @@ function signatureTypes(
       ? present(own.result)
       : undefined
     : signature?.result && present(signature.result);
+  // The result is the type that the engine inferred from the body, not a
+  // stated one: the signature of a literal that declares none, or a result
+  // written `unknown`. The engine types the body with each parameter of no
+  // stated type read as a scalar; at a call that binds a list there whole
+  // (P1), the body decides the result (`define()`).
+  const inferredResult =
+    !implementation &&
+    !typedBody &&
+    (od?._isLambda
+      ? od.inferredSignature === true
+      : vd !== undefined &&
+        ((vd as { inferredType?: boolean }).inferredType === true ||
+          (typeof written === 'object' &&
+            written.kind === 'signature' &&
+            loose(present(written.result)))));
+  // The parameters of no stated type: no declared type (or `unknown`), and,
+  // in a signature that the engine inferred, no annotation in the literal.
+  // An inferred parameter type types the body only (P1).
+  const inferredParams = od?._isLambda
+    ? od.inferredSignature === true
+    : (vd as { inferredType?: boolean } | undefined)?.inferredType === true;
+  const untypedAt = names.map(
+    (_, i) =>
+      rest === undefined &&
+      annotated(i) === undefined &&
+      (inferredParams || isUnknownParameterType(present(declaredTypes[i])))
+  );
   // A list of reals, integers or booleans: the type of the body, whose
   // length can be a value of the body; or a tuple of them (a point), whose
   // body is a tuple; or a list of points (`tuple` is the axis of the mark).
@@ -760,6 +789,7 @@ function signatureTypes(
   // Where the interpreter maps a call over a list argument: the signature
   // of the binding, or of the literal for a name declared `function`.
   const mapsAt = listMapsAt(signature ?? literal.type.type, literal);
+  const pointsAt = pointsMapAt(signature ?? literal.type.type);
   // A colour result is on the colour lane, of the space of the body; a
   // colour parameter holds the colour of its argument (`held()`).
   // Another result that is not a scalar (a named tuple type, a list of
@@ -804,6 +834,9 @@ function signatureTypes(
     shaped,
     grid,
     mapsAt,
+    pointsAt,
+    inferredResult,
+    untypedAt,
   };
 }
 
@@ -815,15 +848,57 @@ function signatureTypes(
  *  binds a list whole at every other parameter; at a parameter of no stated
  *  type whose every use in the body is pointwise
  *  (`pointwiseUntypedParameters()`) the map gives the same value, and the
- *  call is lowered as a map. Every other list binds whole. */
+ *  call is lowered as a map; a list of points (`points`) binds whole
+ *  there. Every other list binds whole. `lists`: the positions of the
+ *  call that receive a list, read from the static types of its arguments
+ *  (`listPositions()`); a parameter at another position receives a scalar
+ *  at this call (`pointwiseUntypedParameters()`). */
 function listMapsAt(
   sig: Type,
   literal: Expression
-): (i: number, points: boolean) => boolean {
+): (i: number, points: boolean, lists?: ReadonlySet<number>) => boolean {
   const declared = broadcastableParamSlots(sig);
   if (declared !== undefined) return (i) => declared.at(i).declared === true;
   const pointwise = pointwiseUntypedParameters(literal, sig);
-  return (i) => pointwise[i] === true;
+  // A list of points binds whole there: the map is over a flat list only.
+  return (i, points, lists) =>
+    !points &&
+    (pointwise[i] === true ||
+      (lists !== undefined &&
+        pointwiseUntypedParameters(literal, sig, lists)[i] === true));
+}
+
+/** The positions of the arguments `ops` of a call whose static type is a
+ *  list type (`listMapsAt()`), when the static type of every other one
+ *  cannot hold a list; otherwise `undefined`. */
+function listPositions(
+  ops: readonly Expression[]
+): ReadonlySet<number> | undefined {
+  const lists = new Set<number>();
+  for (const [j, op] of ops.entries()) {
+    const t = op.type.type;
+    if (isSubtype(t, 'list')) lists.add(j);
+    else if (!cannotHoldAList(t)) return undefined;
+  }
+  return lists;
+}
+
+/** Whether a call of a user function of the signature `sig` over a list of
+ *  points at the parameter `i` is lowered as a map, one point per call: a
+ *  parameter declared `broadcastable<T>` of a point type `T`, which the
+ *  interpreter maps over a list of points (section 2b of
+ *  `docs/plans/2026-11-28-parameter-binding-model.md`). */
+function pointsMapAt(sig: Type): (i: number) => boolean {
+  const declared = broadcastableParamSlots(sig);
+  if (declared === undefined) return () => false;
+  return (i) => {
+    const slot = declared.at(i);
+    return (
+      slot.declared === true &&
+      slot.elements !== undefined &&
+      isPointParameterType(slot.elements)
+    );
+  };
 }
 
 /** A user function: the IR function, its parameter types and its result
@@ -870,7 +945,7 @@ type UserFunction = {
   list: boolean;
   /** The interpreter maps a call over a list at a parameter
    *  (`listMapsAt()`). */
-  mapsAt: (i: number, points: boolean) => boolean;
+  mapsAt: (i: number, points: boolean, lists?: ReadonlySet<number>) => boolean;
   ir: IRFunction;
   inputs: Type[];
   /** The binding that the body reads for each of `inputs`: the
@@ -994,7 +1069,13 @@ export function functionLowering(
         const v = args?.[i];
         const s = v === undefined ? undefined : type(v);
         const whole =
-          v !== undefined && !cx.tuples.has(v) && !sig.mapsAt(i, false);
+          v !== undefined &&
+          !cx.tuples.has(v) &&
+          !sig.mapsAt(
+            i,
+            false,
+            ops === undefined ? undefined : listPositions(ops)
+          );
         const point =
           'point' in p &&
           p.point !== undefined &&
@@ -1321,18 +1402,7 @@ export function functionLowering(
     listedAt: (v: V) => Listed = (v) => listedOf(cx, v)
   ): UserFunction => {
     begun += 1;
-    const {
-      names,
-      result,
-      record,
-      list,
-      tuple,
-      r,
-      open,
-      points,
-      shaped,
-      grid,
-    } = sig;
+    const { names } = sig;
     const params = sig.params.map((declared, i) => {
       // A record (or, at a parameter of no stated type or `any`, a string
       // or a colour): the parameter has the type of the argument, and the
@@ -1345,7 +1415,8 @@ export function functionLowering(
       // point of a proven static type (CE-1968): a point parameter.
       if (h?.proven !== undefined && h.lane !== 'record') {
         const point = cx.tuples.get(args![i]) === 0;
-        if (!point && sig.mapsAt(i, false)) return declared;
+        if (!point && sig.mapsAt(i, false, listPositions(e.ops)))
+          return declared;
         const n = h.shape[0];
         return {
           lane: h.lane,
@@ -1450,7 +1521,7 @@ export function functionLowering(
       // a run-time length on a target that has them, as a parameter
       // declared `list<real>` (CE-1908).
       if (
-        !sig.mapsAt(i, false) &&
+        !sig.mapsAt(i, false, listPositions(e.ops)) &&
         !cx.tuples.has(v!) &&
         t?.shape.length === 1 &&
         (typeof n === 'number' ||
@@ -1477,6 +1548,28 @@ export function functionLowering(
         );
       return p;
     });
+    // A parameter of no stated type that binds a list or a point whole
+    // (P1): the engine inferred the result with that parameter read as a
+    // scalar, so the body decides the result, as with no stated result.
+    // With `f := t ↦ (t, t^2)` and `L: list<real>`, `f(L)` is the list of
+    // points of the body, not the point of the inferred signature.
+    const wholeAtUntyped =
+      sig.inferredResult &&
+      params.some((p, i) => p.shape.length > 0 && sig.untypedAt[i]);
+    const { result, record, list, tuple, r, open, points, shaped, grid } =
+      wholeAtUntyped
+        ? {
+            result: undefined,
+            record: false,
+            list: undefined,
+            tuple: undefined,
+            r: undefined,
+            open: true,
+            points: undefined,
+            shaped: undefined,
+            grid: undefined,
+          }
+        : sig;
     // The variables of the engine that the body reads or writes (CE-1776).
     const state = cx.stateOf(key);
     const ir: IRFunction = {
@@ -2112,6 +2205,9 @@ export function functionLowering(
         // the interpreter lists (`listedArguments()`): `define()` reads
         // the `Listed` of each one.
         (listed !== undefined ||
+          // A parameter `broadcastable<T>` of a point type `T`, which maps
+          // over a list of points (`pointsMapAt()`).
+          sig.params.some((_, i) => sig.pointsAt(i)) ||
           sig.params.some(
             (p) =>
               ('open' in p && p.open) ||
@@ -2174,6 +2270,49 @@ export function functionLowering(
       // (`listedByConstructor()` of `lower.ts`).
       if (b.changes() > before) listed?.taken.clear();
       const lowered = early;
+      // A list of points at a parameter `broadcastable<T>` of a point type
+      // `T`: the call maps, one point per call, zipped with the lists at the
+      // other `broadcastable<T>` parameters; each other argument is bound
+      // whole (`mapOver()`).
+      if (
+        given === undefined &&
+        lowered !== undefined &&
+        !sig.rest &&
+        lowered.some((v, i) => sig.pointsAt(i) && cx.tuples.get(v) === 1)
+      ) {
+        // An argument whose static type settles no shape (`unknown`) at a
+        // position that maps: the interpreter zips it with the points when
+        // it is a list and binds it whole otherwise (R3).
+        e.ops.forEach((op, i) => {
+          if (
+            sig.mapsAt(i, false) &&
+            !sig.pointsAt(i) &&
+            hasUnsettledShape(op.type.type)
+          )
+            decline(
+              op,
+              `an argument of ${e.operator} of type ${engineTypeToString(op.type.type)} beside a list of points (the interpreter zips it with the points when it is a list)`,
+              UNSETTLED_SHAPE
+            );
+        });
+        return mapOver(
+          e,
+          binding,
+          [...(functions.get(binding.key)?.values() ?? [])].some((f) =>
+            lowering.has(f)
+          ),
+          lowered,
+          (i) => {
+            const v = lowered[i];
+            if (sig.pointsAt(i) && cx.tuples.get(v) === 1) return 'points';
+            return type(v).shape.length > 0 &&
+              !cx.tuples.has(v) &&
+              sig.mapsAt(i, false)
+              ? 'list'
+              : undefined;
+          }
+        );
+      }
       // A list of elements of two lanes (a record, `lower.ts`) at a
       // parameter that the interpreter maps over a list: the interpreter
       // maps the function over the elements, the parameter would hold the
@@ -2273,6 +2412,10 @@ export function functionLowering(
     // scalar parameter, which the call maps over (`mapOver()`).
     const values: V[] = [];
     let mapped = false;
+    // The positions that can receive a list at this call, from the static
+    // types of the arguments: a parameter at another one receives a scalar
+    // (`listMapsAt()`).
+    const listArgs = listPositions(e.ops);
     const args = ops.flatMap((op, i) => {
       const p = fn.params[i];
       values.push(
@@ -2388,7 +2531,7 @@ export function functionLowering(
       ) as IRType;
       if (p.shape.length === 0 && t.shape.length > 0) {
         // A list that the interpreter binds whole at a scalar parameter.
-        if (!fn.mapsAt(i, false))
+        if (!fn.mapsAt(i, false, listArgs))
           decline(
             op,
             `a list argument of ${e.operator} that the scalar parameter ${i + 1} would take (the interpreter binds the list whole)`
@@ -2605,7 +2748,7 @@ export function functionLowering(
       if (how === 'list' && (t.shape.length > 1 || cx.tuples.has(v)))
         decline(
           e,
-          `a list argument of ${e.operator} that is not a flat list (the interpreter maps the function to the leaves of a nested list)`
+          `a list argument of ${e.operator} that is not a flat list (the compiled map takes a flat list only)`
         );
       return lists.listSource(v);
     });

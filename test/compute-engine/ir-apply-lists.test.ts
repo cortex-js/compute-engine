@@ -180,27 +180,24 @@ describe('IR profile, batch G18: Min and Max of one operand', () => {
 });
 
 describe('IR profile, batch G18: Apply of a literal over a list (CE-1344)', () => {
-  // `W` has an untyped parameter: `Apply` binds a list argument whole, and
-  // `Equal(k, m)` does not read a list point-wise, so a list argument
-  // declines.
-  const DECLINE = /Equal\(k, m\): a list where a scalar is required/;
+  // `W` has an untyped parameter: `Apply` binds a list argument whole.
+  // `Equal(k, m)` maps over the list, and the `Which` picks its branch in
+  // each element (its last condition is `True`), so the call is point-wise.
 
-  test('the witness: a scalar compiles, a literal list, an input list<real^3>, a list of 6 decline', () => {
+  test('the witness: a scalar, a literal list, an input list<real^3>, a list of 6', () => {
     const r = check(witness('Apply', ['Square', 'x']), POINTS);
     expect(r.run!({ x: 0.3, m: 0.09 } as never)).toBe(1e9);
-    for (const d of [LIST3, 'L', LIST6])
-      expect(failure(() => js(witness('Apply', d)))).toMatch(DECLINE);
-    expect(failure(() => js(['Apply', W, LIST3]))).toMatch(DECLINE);
-    expect(failure(() => js(['Apply', W, 'L']))).toMatch(DECLINE);
+    for (const d of [LIST3, 'L', LIST6]) check(witness('Apply', d), POINTS);
+    check(['Apply', W, LIST3], POINTS);
+    check(['Apply', W, 'L'], POINTS);
   });
 
-  test('declines where Map compiles', () => {
+  test('compiles where Map compiles', () => {
     for (const d of [LIST3, 'L', LIST6]) {
-      expect(failure(() => js(witness('Apply', d)))).toMatch(DECLINE);
-      expect(failure(() => glsl(witness('Apply', d)))).toMatch(DECLINE);
+      expect(js(witness('Apply', d)).success).toBe(true);
+      expect(glsl(witness('Apply', d)).success).toBe(true);
       expect(js(witness('Map', d)).success).toBe(true);
     }
-    expect(failure(() => js(['Apply', W, 'D']))).toMatch(DECLINE);
   });
 
   test('in the body of a Sum that reads the index, and a list that reads it', () => {
@@ -221,12 +218,12 @@ describe('IR profile, batch G18: Apply of a literal over a list (CE-1344)', () =
     // prettier-ignore
     const draws = ['WithRandomSeed', 5, ['Apply', ['Function', ['Add', 'k', 1], 'k'], ['List', ['Random'], ['Random']]]];
     expect(agree(js(draws).run!(), interpreted(draws, {}))).toBe(true);
-    // A read of a host name: `Apply` declines (`W` takes the list whole).
+    // A read of a host name.
     const host = (op: string) => () =>
       js(['Min', [op, W, ['List', 'T', ['Square', 'T'], 'x']]], {
         vars: { T: 'T' },
       }).code;
-    expect(failure(host('Apply'))).toMatch(DECLINE);
+    expect(failure(host('Apply'))).toBeUndefined();
     expect(failure(host('Map'))).toBeUndefined();
   });
 
@@ -237,8 +234,12 @@ describe('IR profile, batch G18: Apply of a literal over a list (CE-1344)', () =
     expect((r.run!({ x: 0.5 } as never) as number[]).length).toBe(3);
   });
 
-  test('an argument of run-time length (JavaScript) declines', () => {
-    expect(failure(() => js(['Apply', W, 'D']))).toMatch(DECLINE);
+  test('an argument of run-time length (JavaScript)', () => {
+    check(['Apply', W, 'D'], [
+      { m: 0.09, D: [0.09, 1] },
+      { m: 7, D: [] },
+      { m: 0.25, D: [3, 0.25, 3] },
+    ]);
   });
 
   // Each name gives the interpreter's value.
@@ -271,6 +272,9 @@ describe('IR profile, batch G18: Map of a list of a constant length on GLSL', ()
   // prettier-ignore
   test.each([
     ['the witness, Apply of a scalar', witness('Apply', ['Square', 'x'])],
+    ['the witness, Apply of a literal list', witness('Apply', LIST3)],
+    ['the witness, Apply of a list<real^3>', witness('Apply', 'L')],
+    ['the witness, Apply of a list of 6', witness('Apply', LIST6)],
     ['the control, Map of a literal list', witness('Map', LIST3)],
     ['a list result, a vec3', ['Map', W, 'L']],
     ['a body that calls a user function', ['Sum', ['Map', ['Function', ['g', 'k'], 'k'], LIST3]]],
@@ -318,9 +322,6 @@ describe('IR profile, batch G18: Map of a list of a constant length on GLSL', ()
 
   // prettier-ignore
   test.each([
-    ['the witness, Apply of a literal list', witness('Apply', LIST3), /a list where a scalar is required/],
-    ['the witness, Apply of a list<real^3>', witness('Apply', 'L'), /a list where a scalar is required/],
-    ['the witness, Apply of a list of 6', witness('Apply', LIST6), /a list where a scalar is required/],
     ['a list of run-time length', ['Sum', ['Map', W, 'D']], /it needs a stated length/],
     ['a Range of a run-time length', ['Sum', ['Map', W, ['Range', 1, 'n']]], /rangecount/],
     ['a Range of real operands', ['Sum', ['Map', W, ['Range', 0.5, 3.7]]], /the region build/],
@@ -447,6 +448,8 @@ function chromiumAvailable(): boolean {
     const programs: [string, Json][] = [
       ['Apply of a scalar', witness('Apply', ['Square', 'x'])],
       ['Map of a literal list', witness('Map', LIST3)],
+      ['Apply of a literal list', witness('Apply', LIST3)],
+      ['Apply of a list<real^3>', witness('Apply', 'L')],
       ['a body that calls a user function', ['Sum', ['Map', ['Function', ['g', 'k'], 'k'], LIST3]]],
       ['a list of 4', ['Sum', ['Map', W, ['List', 'x', 1, 2, 'm']]]],
       ['a list of 5', ['Sum', ['Map', W, ['List', 'x', 1, 2, 'm', 4]]]],

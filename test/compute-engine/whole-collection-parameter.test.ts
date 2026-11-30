@@ -505,14 +505,14 @@ const ROUTE_CASES: [string, string, Arg[], string, unknown][] = [
   // With a second operand, `Mean` reads each operand as one datum: one
   // value per sample.
   // `Norm` is excluded: one norm per point.
-  // The JavaScript target declines a point argument at an untyped parameter
-  // (`q`): the emitted definition would treat it as a scalar.
+  // The JavaScript target binds both arguments whole, and the body is
+  // lowered for a list of points and a point.
   [
     'norm(p - q) over a list of points',
     'function h(p, q) { norm(p - q) }',
     [POINTS, ORIGIN],
     '[5,10]',
-    'decline',
+    [5, 10],
   ],
   // A list of vectors is applied element by element down to the numbers,
   // on both routes, as before the rule: the norm of each number is itself.

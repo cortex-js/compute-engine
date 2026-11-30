@@ -483,13 +483,27 @@ describe('CE-418: A broadcastable<tuple<…>> PARAMETER BESIDE A BARE tuple<…>
     }
   });
 
-  test('the compiled call declines when a slot is broadcastable or receives a list', () => {
+  test('the compiled call declines when a bare slot receives a list', () => {
     const latex = 'f([(1,2),(3,4)], [(10,20),(30,40)])';
-    for (const sig of Object.values(SIGS)) declines(engine(sig), latex);
+    for (const [, sig] of BARE) declines(engine(sig), latex);
     declines(
       engine(SIGS['both bare']),
       'f([(1,2),(3,4),(5,6)], [(10,20),(30,40)])'
     );
+  });
+
+  test('the compiled call pairs the points (both broadcastable)', () => {
+    const ce = engine(SIGS['both broadcastable']);
+    const r = compile(ce.parse('f([(1,2),(3,4)], [(10,20),(30,40)])'), {
+      fallback: false,
+    } as never);
+    expect(r.run!({} as never)).toEqual([
+      [11, 22],
+      [33, 44],
+    ]);
+    // Two literal lists of unequal lengths: the interpreter gives an
+    // `incompatible-dimensions` error.
+    declines(ce, 'f([(1,2),(3,4),(5,6)], [(10,20),(30,40)])');
   });
 });
 

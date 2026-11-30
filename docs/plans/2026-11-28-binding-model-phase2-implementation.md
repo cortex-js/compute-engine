@@ -185,6 +185,60 @@ Section 6a: a list call at an untyped callee compiles with the body typed
 per call site; P2 declines; P3 drives `_SYS.bcastFn` from the per-position
 plan. The COMPILATION-MODEL passages are rewritten in this stage.
 
+**Stage D is done.** What it settled:
+
+- The element-wise call is `mapOver()` in `ir/lower-functions.ts`, built
+  from `lists.over` and `lists.listSource`; there is no `_SYS.bcastFn`. A
+  user function is lowered once for each lane key (`laneKey()`), and the
+  key holds, for each position, whether the call maps there.
+- P1: a list at a parameter of no stated type is bound whole, and the body
+  is lowered for the static type of the argument at that call. When every
+  read of the parameter in the body is point-wise
+  (`pointwiseUntypedParameters()` in `ir/pointwise-parameters.ts`), the call
+  is the element-wise loop, with the same value. The positions that hold a
+  list at a call (`listPositions()`) are given to that analysis only when
+  each one is a list for certain; when another argument may hold a list,
+  the analysis has no call site.
+- The analysis of `If` and `Which`: a `True` condition picks its branch in
+  every element and is not read. With no call site, every list-bound name
+  that the conditional holds must occur in every condition. At a call site,
+  each condition must read one of the list-bound names that the
+  conditional holds: `(a, b) ↦ If(a > 0, b, 0)` maps over a list `a` and
+  binds a scalar or a list `b`; with a scalar `a` and a list `b` the arms
+  have two shapes, and the call declines (R3). A call of a
+  `broadcastable<T>` function in the body is point-wise at a slot whose `T`
+  is a scalar, not at a point slot.
+- An inferred result type is not the shape of a call that binds a list
+  whole at a parameter of no stated type: the result is the shape of the
+  lowered body (`inferredResult` and `untypedAt` of `signatureTypes()`).
+  With `f(t) := (t, t^2)`, `f(L)` is the list of points `[(1, 1), (2, 4)]`
+  for `L = [1, 2]`; `t ↦ Reverse(t)`, `t ↦ t/Sum(t)` and
+  `t ↦ t + Length(t)` compile with a list.
+- P3: a list of points at `broadcastable<tuple<…>>` maps one point per call
+  (`pointsMapAt()`), zipped with the flat lists at `broadcastable<real>`
+  parameters, each other argument bound whole; a sibling whose shape the
+  call does not settle declines. GLSL writes out a list of points of a
+  constant length.
+- P2: a list at a parameter of another declared type is a call of the
+  static type `error`, and every target declines with `static-type-error`.
+- A nested list at a position that maps a flat list declines ("the compiled
+  map takes a flat list only"): at a parameter of no stated type the
+  interpreter binds it whole, at `broadcastable<number>` it maps to the
+  cells.
+- Kept declines: the crafted and `plausible?` cases are lines of the
+  known-limitations list of `docs/COMPILATION-MODEL.md`. The declines that a
+  rule requires are not listed there: a scalar condition with arms of two
+  shapes (R3), a union of shapes at an input or a parameter (R4), two lists
+  of run-time lengths on `interval-js` and GLSL, a write to a parameter,
+  and a host function whose result is typed `number`.
+- The `bigint` mode lowers a parameter of no stated type on the real lane,
+  so almost every such call declines there (`bigint-lane`, or "a parameter:
+  the lane real").
+- The tests are `binding-model-phase2-compile.test.ts`: 193 programs on
+  five targets (`javascript` in the modes strict, complex and bigint,
+  `interval-js`, GLSL compiled but not run), each the interpreter's value,
+  a caveat of an interpreter error, or a decline with its code and cause.
+
 ## Stage E — documentation and release note
 
 `docs/BROADCAST-MODEL.md` item 1, the 2026-08-08 plan marked superseded,

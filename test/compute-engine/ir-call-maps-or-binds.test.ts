@@ -222,7 +222,8 @@ const CASES: Case[] = [
   },
   {
     name: 'a name declared `function` with an untyped parameter, a list of points',
-    // The interpreter maps to the numbers of the points.
+    // The parameter binds the list of points whole, and `Multiply` maps over
+    // it (stage D of the binding model).
     setup: (ce) => {
       ce.declare('g', 'function');
       ce.assign('g', ce.box(['Function', ['Multiply', 2, 'x'], 'x'] as never));
@@ -231,7 +232,10 @@ const CASES: Case[] = [
     expr: ['g', 'B'],
     inputs: { B },
     interpreted: '[(2, 4),(6, 8)]',
-    js: undefined,
+    js: [
+      [2, 4],
+      [6, 8],
+    ],
     glsl: false,
   },
   {
@@ -416,8 +420,8 @@ const ANNOTATED: Case[] = [
 ];
 
 // A parameter declared `broadcastable<T>` maps (`broadcastableParamSlots()`):
-// a flat list at `broadcastable<real>` as at a scalar parameter; a list of
-// points at `broadcastable<tuple<…>>` declines.
+// a flat list at `broadcastable<real>`, one element per call; a list of
+// points at `broadcastable<tuple<…>>`, one point per call (`pointsMapAt()`).
 const BROADCASTABLE: Case[] = [false, true].flatMap((declare): Case[] => {
   const setup = (body: Json, type: string) => (ce: ComputeEngine) => {
     if (declare) ce.declare('g', 'function');
@@ -438,7 +442,8 @@ const BROADCASTABLE: Case[] = [false, true].flatMap((declare): Case[] => {
       expr: ['g', 'B'],
       inputs: { B },
       interpreted: '[3,7]',
-      js: undefined,
+      js: [3, 7],
+      // A list of a run-time length.
       glsl: false,
     },
     {
@@ -517,7 +522,12 @@ describe('CE-1422: A CALL OF A USER FUNCTION MAPS OR BINDS AS THE INTERPRETER', 
     expect(iv !== undefined).toBe(c.js !== undefined && !c.intervalDeclines);
     if (iv !== undefined) {
       const out = iv.run(c.inputs ?? {});
-      const boxes = (Array.isArray(out) ? out : [out]).map((b: any) => b.value);
+      // A list of points: an array of the boxes of each point.
+      const boxes = leaves(
+        (Array.isArray(out) ? out : [out]).map((b: any) =>
+          Array.isArray(b) ? b.map((x: any) => x.value) : b.value
+        )
+      ) as unknown as { lo: number; hi: number }[];
       const expected = leaves(c.js);
       expect(boxes.length).toBe(expected.length);
       boxes.forEach((b: { lo: number; hi: number }, i: number) => {
@@ -525,22 +535,6 @@ describe('CE-1422: A CALL OF A USER FUNCTION MAPS OR BINDS AS THE INTERPRETER', 
         expect(b.hi).toBeGreaterThanOrEqual(expected[i]);
       });
     }
-  });
-
-  test('the decline of a list of points that the interpreter maps to its numbers names the case', () => {
-    const c = CASES.find(
-      (c) =>
-        c.name ===
-        'a name declared `function` with an untyped parameter, a list of points'
-    )!;
-    expect(() =>
-      compile(engine(c).box(c.expr as never), {
-        profile: 'ir',
-        fallback: false,
-      } as never)
-    ).toThrow(
-      /a list argument of g that the parameter 1, a list or a point, would take whole \(the interpreter maps the function over the list\)/
-    );
   });
 
   // The interpreter gives an `incompatible-type` error; the decline names

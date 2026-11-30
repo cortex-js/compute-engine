@@ -159,6 +159,18 @@
 
 ### Improvements
 
+- **Compiled code follows the new binding rules, and more calls with a list
+  compile.** A call that declined and ran on the interpreter now compiles to
+  JavaScript and `interval-js` and gives the interpreter's value: with
+  `f(t) := (t, t^2)` and `L: list<real>`, `f(L)` is the list of points
+  `[(1, 1), (2, 4)]` for `L = [1, 2]`; with
+  `p := (a, b) ↦ If(a > 0, b, 0)`, `p(L, b)` is `[7, 0, 7]` for
+  `L = [1, -2, 3]` and `b = 7`; a list of points at a parameter declared
+  `broadcastable<tuple<real, real>>` maps one point per call; and
+  `Apply(k ↦ Which(k = m, 10^9, True, k), L)` maps over `L`, also on GLSL
+  for a list of a constant length. A list at a parameter declared with
+  another type (`(x: real) ↦ x + 1`) declines, as the interpreter gives an
+  `incompatible-type` error.
 - **A call of `matches` or `update` on a colour parameter with no type
   compiles to JavaScript.** With `let ink = c => if c.matches(rgb(1, 0, 0), 0.02) { rgb(0, 0, 0) } else { c }`,
   a compiled call `ink(rgb(t, 0, 0))`, or a loop over the cells of an

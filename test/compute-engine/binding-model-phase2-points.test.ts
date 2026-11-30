@@ -590,11 +590,15 @@ describe('compiled code', () => {
     expect(r!.run!({ a: 3 } as any)).toEqual([3, 9]);
   });
 
-  test('a list argument declines', () => {
-    // The interpreter gives `[(1, 1), (2, 4)]` for `L = [1, 2]`.
-    expect(() => compile(ce.parse('f(L)'), { fallback: false })).toThrow(
-      /Could not compile/
-    );
+  test('a list argument gives the interpreter value', () => {
+    // The interpreter gives `[(1, 1), (2, 4)]` for `L = [1, 2]`: the
+    // parameter binds the list whole, and the body is the list of points.
+    const r = compile(ce.parse('f(L)'), { fallback: false });
+    expect(r?.success).toBe(true);
+    expect(r!.run!({ L: [1, 2] } as any)).toEqual([
+      [1, 1],
+      [2, 4],
+    ]);
   });
 
   test('a call at a parameter that may receive a list declines', () => {

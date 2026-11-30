@@ -921,6 +921,65 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `5` and the compiled `f(2)` gives `6`. The remedy is to declare `Q` as an
   input of the imports (`input('Q', 'real')`): the fallback then gives `5`
   and `6` (CE-1666).
+- `plausible?` — every target: a matrix at a parameter of no stated type,
+  `g := A ↦ A^2` with `g([[1, 2], [3, 4]])`, declines ("a list argument of g
+  that is not a flat list"); the interpreter binds the matrix whole and
+  gives `[[7, 10], [15, 22]]`.
+- `plausible?` — every target: a `Which` mapped over a list with a
+  condition on a scalar parameter,
+  `f := (a, b, c) ↦ Which(a > 0, b, c > 0, 1, True, 0)` with
+  `f([1, -2, 3], 7, 5)`, declines (on JavaScript, "a list where a scalar is
+  required"); the interpreter gives `[7, 1, 7]`.
+- every target (crafted): a body that builds a list of a list parameter,
+  `f := t ↦ [t, t]` with `f([1, -2, 3])`, declines; the interpreter gives
+  `[[1, -2, 3], [1, -2, 3]]`.
+- every target (crafted): a recursion with a list argument,
+  `r := (t, n) ↦ If(n ≤ 0, t, 2·r(t, n − 1))` with `r([1, -2, 3], 3)`,
+  declines ("arms of two types"); the interpreter gives `[8, -16, 24]`.
+- every target (crafted): a reduction of a scalar argument,
+  `f := t ↦ Sum(t)` (or `Max(t)`, or `t ↦ t/Sum(t)`) with `a: real`,
+  `f(a)` declines ("the parameter t of f is not a scalar"); the interpreter
+  gives `3` for `a = 3`.
+- every target (crafted): a tuple at a `broadcastable<number>` parameter,
+  `g := (x: broadcastable<number>) ↦ x + 1`: `g((1, 2))` declines ("a list
+  argument of g"), and the interpreter gives `(2, 3)`; beside a list, with
+  `h := (a: broadcastable<number>, b: broadcastable<number>) ↦ a + b`,
+  `h((1, 2), [3, 4])` declines, and the interpreter gives
+  `[(4, 5), (5, 6)]`; a list of points, `g([(1, 2), (3, 4)])`, declines, and
+  the interpreter gives `[(2, 3), (4, 5)]`, also through a wrapper of no
+  stated type (`w := t ↦ g(t)`).
+- every target (crafted): a matrix at a `broadcastable<number>` parameter,
+  `g([[1, 2], [3, 4]])` with the `g` above, declines ("a list argument of g
+  that is not a flat list"); the interpreter maps over the cells and gives
+  `[[2, 3], [4, 5]]`.
+- every target (crafted): a parameter declared `broadcastable<value>` or
+  `broadcastable<number | list<number>>`: `(x: broadcastable<value>) ↦ 2x`
+  of `L: list<real>` declines ("the parameter x of g is not a scalar"), and
+  the interpreter gives `[2, 4]` for `L = [1, 2]`;
+  `(x: broadcastable<value>) ↦ Length(x)` of `[[1, 2], [3, 4, 5]]` declines,
+  and the interpreter gives `[2, 3]`.
+- every target (crafted): `(s: broadcastable<string>) ↦ (s, s)` of `"abc"`
+  declines ("the result of h is not a scalar"); the interpreter gives
+  `("abc", "abc")`.
+- every target (crafted): an empty list at a `broadcastable<integer>`
+  parameter, `(s: broadcastable<integer>) ↦ 5` of `[]`, declines; the
+  interpreter gives `[]`.
+- every target (crafted): an overload set of `DefineFunction` whose clause
+  has a `broadcastable<value>` parameter, `m := (x: broadcastable<value>) ↦
+  (x, x)` and `m := (s: string) ↦ s`, with `m([1, 2])`, declines ("m is not
+  the library operator here"); the interpreter gives `([1, 2], [1, 2])`.
+- every target (crafted): a point at a function whose body builds a point
+  of its parameter, `f(t) := (t, t^2)` with `f((1, 2))` (or
+  `Q := a ↦ (2a, 3a)` with `Q((1, 2))`), declines ("a component that is a
+  point or a list of lists"); the interpreter gives `((1, 2), (1, 4))`.
+- `interval-js` (crafted): a tuple of a list and a number,
+  `f(t) := (t, \operatorname{Sum}(t))` with `L: list<real>`, `f(L)`,
+  declines ("elements of two types"); the interpreter gives
+  `([1, 2, 3], 6)` for `L = [1, 2, 3]`, which JavaScript gives too.
+- every target (crafted): a function passed to itself as an accumulator,
+  `f := (g, L, a) ↦ If(Length(L) = 0, a, g(g, Rest(L), [First(L), a]))`
+  with `f(f, [1, 2, 3], [])`, declines ("g is not the library operator
+  here"); the interpreter gives `[3, [2, [1, []]]]`.
 
 ## `parallel for` and `runAsync()`
 
@@ -1333,17 +1392,35 @@ declared type has the type that the compiled expression requires of it
 shapes (`real | list<real>`) is a type, and declines (R4). "An input with no
 type declines", under "Fail closed", gives the details.
 
-**R2. The static type of an argument selects the code of a call.** The
-static types of the arguments decide, at compile time, whether a call maps
-over a list or binds it whole, as the interpreter decides for that
-parameter (`compilation/ir/README.md`, "User functions"). With
-`f := t ↦ 2t`:
+**R2. The declared types of the parameters and the static types of the
+arguments select the code of a call.** They decide, at compile time,
+whether a call maps over a list or binds it whole, by the binding rules of
+the interpreter (`docs/plans/2026-11-28-parameter-binding-model.md`, P1 to
+P3; `compilation/ir/README.md`, "User functions"):
 
-- with `u: real`, `f(u)` is a call of the compiled function of `f`;
-- with `L: list<real>`, `f(L)` maps the body over the list, as the
-  interpreter maps it: a loop that fills an array, `[2, 4]` for
-  `L = [1, 2]`;
-- with `P: tuple<real, real>`, `f(P)` gives `[2·P[0], 2·P[1]]`.
+- P1: a parameter of no stated type (or of type `unknown`) binds its
+  argument whole, and the body is lowered for the static type of the
+  argument at that call. With `f := t ↦ 2t`: with `u: real`, `f(u)` is a
+  call of the compiled function of `f`; with `L: list<real>`, `f(L)` is
+  `2L`, `[2, 4]` for `L = [1, 2]`; with `P: tuple<real, real>`, `f(P)` is
+  `[2, 4]` for `P = (1, 2)`. With `g := t ↦ Sum(t)`, `g(L)` is `2` for
+  `L = [1, -2, 3]`. When the body reads the parameter only point-wise, the
+  code is a loop over the elements, with the same value.
+- P2: a parameter of another declared type is strict. A list at
+  `(x: real) ↦ x + 1` is a call of the static type `error` (the interpreter
+  gives an `incompatible-type` error), and the compilation declines with
+  `static-type-error`.
+- P3: a parameter declared `broadcastable<T>` maps, from the plan of each
+  position (`broadcastableParamSlots()`): one call for each element of a
+  flat list at `broadcastable<real>`, one call for each point of a list of
+  points at `broadcastable<tuple<real, real>>`. Lists at two such
+  parameters are zipped, and an argument at another parameter is bound
+  whole. With `h := (a: broadcastable<real>, b: broadcastable<real>) ↦
+  a + b`, `h(L, M)` gives `[11, 22]` for `L = [1, 2]` and `M = [10, 20]`.
+  For lists of the lengths 3 and 2 the interpreter gives an
+  `incompatible-dimensions` error, and the JavaScript code throws
+  `incompatible-dimensions`; `interval-js` and GLSL decline two lists of
+  run-time lengths.
 
 No test of a shape runs in these calls. A parameter or an input that the
 host declares with a union of shapes declines (R4): an input declared
@@ -1650,9 +1727,8 @@ give it a type that admits a list, the compilation declines with
 `'untyped-input'` and the name of the parameter in `unsupported`, as for an
 input: `A ↦ Transpose(A)` (`A` is `value`) and `v ↦ Norm(v)` (a union of a
 number and a tensor) decline, where the code read a list there as a number
-(`v ↦ Norm(v)` gave `NaN` for `[3, 4]`; the interpreter applies the function
-to each element of a list passed to an untyped parameter and gives
-`[3, 4]`). The host declares the parameter:
+(`v ↦ Norm(v)` gave `NaN` for `[3, 4]`; the interpreter binds a list at an
+untyped parameter whole and gives `5`). The host declares the parameter:
 `(A: matrix<real>) ↦ Transpose(A)` compiles and gives `[[1, 3], [2, 4]]`
 for `[[1, 2], [3, 4]]`. When its uses give it the type `matrix`
 (`A ↦ Determinant(A)`, `A ↦ Inverse(A)`: the type of the literal is
@@ -3951,10 +4027,10 @@ takes a record of that type only (R5). A parameter or a result declared
 `list` (or a list type whose elements admit the elements, `list<real | string>`)
 takes a list of elements of several lanes and a list of records (CE-1921):
 with `figureOf(kind: string, geom: list) = Figure(kind, geom)`,
-`figureOf("label", [t, 2, "a"])` compiles. A list of elements of several lanes
-given to a parameter that the interpreter maps over a list
-(`tag(x) = ("sample", x)`, `tag([t, "a"])`) declines; a tuple there is passed
-whole (`tag((t, "a"))` compiles). A local declared with no type widens a real
+`figureOf("label", [t, 2, "a"])` compiles. A parameter of no stated type
+takes such a list whole too (P1, R2): with `tag(x) = ("sample", x)`,
+`tag([t, "a"])` gives `("sample", [t, "a"])`, and `tag((t, "a"))` passes the
+tuple whole. A local declared with no type widens a real
 to `number` (`docs/TYPE-SYSTEM.md`, "Initialization-defined Program and Block
 contracts"), so `let m = fig.matrix` is a `tuple<number, …>`, and a field
 typed `real` given `m[1]` declines (R5). A local declared with a tuple type
@@ -4119,22 +4195,38 @@ an input: its value is folded, and the expression compiles. A parameter
 declared `expression` declines in the shapes that ROADMAP CE-693 lists.
 
 **Calls.** A compiled call of a user function or of a function literal
-decides at compile time, from the static types of its arguments, whether it
-maps over a list argument or binds it whole, and emits no run-time test of
-their shape (R2 in "Shapes are settled at compile time";
-`compilation/ir/README.md`, "User functions"). With `f := t ↦ 2t`:
+decides at compile time, from the declared types of the parameters and the
+static types of the arguments, whether it maps over a list argument or binds
+it whole, and emits no run-time test of their shape (R2 in "Shapes are
+settled at compile time"; `compilation/ir/README.md`, "User functions").
+With `f := t ↦ 2t`:
 
 - An argument of a scalar type calls the compiled function: with
   `a: real`, `1 + f(a)` is `1` plus that call.
-- An argument of a list type, at a parameter that the body reads as a
-  scalar, maps the body over the list, as the interpreter maps it: with
-  `L: list<real>`, `f(L)` is `[2, 4]` and `1 + f(L)` is `[3, 5]` for
-  `L = [1, 2]`.
-- A point (a tuple) is bound whole beside a mapped list, as the
-  interpreter binds it: with `P: tuple<real, real>` and
-  `g := (p, x) ↦ x + 1`, `g(P, L)` gives `[2, 3]` for `L = [1, 2]`.
+- A list at a parameter of no stated type is bound whole (P1), and the body
+  is lowered for a list: with `L: list<real>`, `f(L)` is `[2, 4]` and
+  `1 + f(L)` is `[3, 5]` for `L = [1, 2]`. With
+  `p := (a, b) ↦ If(a > 0, b, 0)`, `p(L, b)` is `[7, 0, 7]` for
+  `L = [1, -2, 3]` and `b = 7`: the condition reads the list element-wise,
+  and the `If` picks its branch in each element. A body that needs a scalar
+  where the list is declines with `a list where a scalar is required`.
+- A body that builds a point of such a parameter gives a list of points:
+  with `f(t) := (t, t^2)`, `f(L)` is `[(1, 1), (2, 4)]` for `L = [1, 2]`.
+- A point (a tuple) at a parameter of no stated type is bound whole too:
+  with `P: tuple<real, real>` and `g := (p, x) ↦ x + 1`, `g(P, L)` gives
+  `[2, 3]` for `L = [1, 2]`.
 - A parameter whose type is a collection type (`k := (L: list<real>) ↦
-  Sum(L)`) takes the list whole, with no map.
+  Sum(L)`) takes the list whole, with no map: `k(L)` is `6` for
+  `L = [1, 2, 3]`.
+- A parameter declared `broadcastable<T>` maps (P3), zipped with the other
+  lists at such parameters, each other argument bound whole: with
+  `k := (L: list<real>, n: broadcastable<real>) ↦ Sum(L) + n`, `k(L, N)` is
+  `[16, 26]` for `L = [1, 2, 3]` and `N = [10, 20]`. A tuple at
+  `broadcastable<number>`, which the interpreter maps over its components,
+  declines.
+- A list at a parameter of another declared type (`(x: real) ↦ x + 1`) is
+  a call of the static type `error` (P2), and declines with
+  `static-type-error`.
 
 **Callbacks.** The callback of `Map` or `Filter` compiles when it is a
 literal of one parameter or the name of a library operator (`Map(Sin, L)`);

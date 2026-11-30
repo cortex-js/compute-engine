@@ -2017,7 +2017,7 @@ describe('a list argument of a user function of scalar parameters: the function 
     ['a nested list (the interpreter maps to the leaves)', ['f', ['List', ['List', 1.5, 2.25], ['List', 3.5, 'x']]], /a list argument of f that is not a flat list/],
     ['a tuple, bound whole', ['twice', ['Tuple', 1.5, 'x']], /a list argument of twice \(the interpreter maps the function over the list\)/],
     ['a list of points', ['twice', ['List', ['Tuple', 1, 'x'], ['Tuple', 3, 4]]], /a list argument of twice \(the interpreter maps the function over the list\)/],
-    ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a body of two that is not vector<2>/],
+    ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a body of two that is not a scalar, a point, or a list of numbers, booleans or points/],
     ['a recursive call', ['rec', 'x'], /a list argument of a recursive call of rec/],
     ['a list of booleans bound whole (the interpreter: an error)', ['f', ['List', 'True', ['Less', 'x', 0]]], /a sub-expression of the static type error/],
   ])('%s declines', (_, json, cause) => {

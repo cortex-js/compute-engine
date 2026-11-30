@@ -7,8 +7,11 @@
  * there is an `incompatible-type` error.
  *
  * Each case states the interpreter's value, which the test checks, and the
- * value of the code on JavaScript (or a decline). The compiler declines a
- * list at a `broadcastable` parameter, on JavaScript and on GLSL.
+ * value of the code on JavaScript (or a decline). The compiled call is a
+ * build of the calls of the point at each index, zipped with the other lists
+ * at a `broadcastable` parameter, each other argument bound whole
+ * (`pointsMapAt()` and `mapOver()` in `ir/lower-functions.ts`). On GLSL a
+ * list of points of a constant length is written out (CE-1474).
  */
 
 import { ComputeEngine } from '../../src/compute-engine';
@@ -127,10 +130,6 @@ const NQ = both(
 );
 const XY_LIST = ['List', ['Tuple', 1, 2], ['Tuple', 'x', 'y']];
 
-/** The decline of a list at a `broadcastable` parameter. */
-const WHOLE =
-  /would take whole \(the interpreter maps the function over the list\)/;
-
 const CASES: Case[] = [
   {
     name: 'the witness: a point result, a list of points of a run-time length',
@@ -144,16 +143,21 @@ const CASES: Case[] = [
     expr: ['f', 'P'],
     inputs: { P: B },
     interpreted: '[(2, 2),(4, 4)]',
-    js: undefined,
-    cause: WHOLE,
+    js: [
+      [2, 2],
+      [4, 4],
+    ],
   },
   {
     name: 'Tycho D-358: f(P) + (1, 1) of a list of points of a value',
     setup: D358,
     expr: ['Add', ['f', 'P'], ['Tuple', 1, 1]],
     interpreted: '[(3, 4),(5, 6),(7, 8)]',
-    js: undefined,
-    cause: WHOLE,
+    js: [
+      [3, 4],
+      [5, 6],
+      [7, 8],
+    ],
   },
   {
     name: 'Tycho: n([(1, 2), (x, y)], 4, 2) + (1, 1)',
@@ -161,8 +165,10 @@ const CASES: Case[] = [
     expr: ['Add', ['n', XY_LIST, 4, 2], ['Tuple', 1, 1]],
     inputs: { x: 3, y: 4 },
     interpreted: '[(3, 3),(5, 5)]',
-    js: undefined,
-    cause: WHOLE,
+    js: [
+      [3, 3],
+      [5, 5],
+    ],
   },
   {
     name: 'Tycho: n([(1, 2), (x, y)], 4, 2) + [(10, 10), (20, 20)] zips',
@@ -174,8 +180,10 @@ const CASES: Case[] = [
     ],
     inputs: { x: 3, y: 4 },
     interpreted: '[(12, 12),(24, 24)]',
-    js: undefined,
-    cause: WHOLE,
+    js: [
+      [12, 12],
+      [24, 24],
+    ],
   },
   {
     name: 'a scalar result',
@@ -184,8 +192,7 @@ const CASES: Case[] = [
     expr: ['f', 'P'],
     inputs: { P: B },
     interpreted: '[3,7]',
-    js: undefined,
-    cause: WHOLE,
+    js: [3, 7],
   },
   {
     name: 'a scalar result, a list of points of a stated length',
@@ -194,8 +201,7 @@ const CASES: Case[] = [
     expr: ['f', 'P'],
     inputs: { P: B },
     interpreted: '[3,7]',
-    js: undefined,
-    cause: WHOLE,
+    js: [3, 7],
   },
   {
     name: 'a parameter annotated in the literal, not declared',
@@ -204,8 +210,7 @@ const CASES: Case[] = [
     expr: ['f', 'P'],
     inputs: { P: B },
     interpreted: '[3,7]',
-    js: undefined,
-    cause: WHOLE,
+    js: [3, 7],
   },
   {
     name: 'PointX of the parameter',
@@ -219,8 +224,7 @@ const CASES: Case[] = [
     expr: ['f', 'P'],
     inputs: { P: B },
     interpreted: '[2,6]',
-    js: undefined,
-    cause: WHOLE,
+    js: [2, 6],
   },
   {
     name: 'a literal list of points',
@@ -228,8 +232,7 @@ const CASES: Case[] = [
     expr: ['f', ['List', ['Tuple', 'x', 1], ['Tuple', 2, 3]]],
     inputs: { x: 5 },
     interpreted: '[6,5]',
-    js: undefined,
-    cause: WHOLE,
+    js: [6, 5],
   },
   {
     name: 'the mapped call read in a Sum',
@@ -238,8 +241,7 @@ const CASES: Case[] = [
     expr: ['Sum', ['At', ['f', 'P'], 'i'], ['Limits', 'i', 1, 2]],
     inputs: { P: B },
     interpreted: '10',
-    js: undefined,
-    cause: WHOLE,
+    js: 10,
   },
   {
     name: 'a call with a point and a call with a list of points',
@@ -248,8 +250,7 @@ const CASES: Case[] = [
     expr: ['Add', ['f', ['Tuple', 1, 1]], ['At', ['f', 'P'], 2]],
     inputs: { P: B },
     interpreted: '9',
-    js: undefined,
-    cause: WHOLE,
+    js: 9,
   },
   {
     name: 'a point bound whole beside a list of points',
@@ -258,8 +259,7 @@ const CASES: Case[] = [
     expr: ['f', 'P', ['Tuple', 10, 20]],
     inputs: { P: B },
     interpreted: '[21,23]',
-    js: undefined,
-    cause: WHOLE,
+    js: [21, 23],
   },
   {
     name: 'two lists of points of one stated length zip',
@@ -268,8 +268,7 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'Q'],
     inputs: { P: B, Q: C },
     interpreted: '[21,43]',
-    js: undefined,
-    cause: WHOLE,
+    js: [21, 43],
   },
   {
     name: 'one list of points at both parameters',
@@ -278,8 +277,7 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'P'],
     inputs: { P: B },
     interpreted: '[3,7]',
-    js: undefined,
-    cause: WHOLE,
+    js: [3, 7],
   },
   {
     name: 'a scalar bound whole beside a list of points',
@@ -288,10 +286,7 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'x'],
     inputs: { P: B, x: 5 },
     interpreted: '[6,8]',
-    // In the body, `p` is typed `T`; the compiled map over a
-    // `broadcastable<T>` parameter of a user function is stage D.
-    js: undefined,
-    cause: WHOLE,
+    js: [6, 8],
   },
   {
     name: 'a flat list of the same stated length zips',
@@ -300,10 +295,7 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'L'],
     inputs: { P: B, L: [10, 20] },
     interpreted: '[11,23]',
-    // In the body, `p` is typed `T`; the compiled map over a
-    // `broadcastable<T>` parameter of a user function is stage D.
-    js: undefined,
-    cause: WHOLE,
+    js: [11, 23],
   },
   {
     name: 'a point result beside a scalar',
@@ -321,8 +313,10 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'x'],
     inputs: { P: B, x: 5 },
     interpreted: '[(6, 2),(8, 4)]',
-    js: undefined,
-    cause: WHOLE,
+    js: [
+      [6, 2],
+      [8, 4],
+    ],
   },
   {
     // A flat list at a scalar parameter (`mapOver()`), whose result is a
@@ -353,7 +347,7 @@ const CASES: Case[] = [
     inputs: { P: B, Q: [...C, [50, 60]] },
     interpreted: 'Error("incompatible-dimensions", "2 vs 3")',
     js: undefined,
-    cause: WHOLE,
+    cause: /whose lengths are not one value/,
   },
   {
     // The lengths are not proved equal (as for flat lists, `h(D, G)`).
@@ -363,8 +357,9 @@ const CASES: Case[] = [
     expr: ['f', 'P', 'Q'],
     inputs: { P: B, Q: C },
     interpreted: '[21,43]',
-    js: undefined,
-    cause: WHOLE,
+    js: [21, 43],
+    // The interval mode compares no run-time lengths.
+    intervalDeclines: true,
   },
   {
     name: 'a list result (a list of lists)',
@@ -379,7 +374,7 @@ const CASES: Case[] = [
     inputs: { P: B },
     interpreted: '[[1,2,0],[3,4,0]]',
     js: undefined,
-    cause: WHOLE,
+    cause: /whose result is not a scalar or a point/,
   },
   {
     // The interpreter maps to the numbers of the points.
@@ -392,9 +387,10 @@ const CASES: Case[] = [
     expr: ['f', 'P'],
     inputs: { P: B },
     interpreted: '[(2, 4),(6, 8)]',
-    js: undefined,
-    cause:
-      /would take whole \(the interpreter maps the function over the list\)/,
+    js: [
+      [2, 4],
+      [6, 8],
+    ],
   },
   {
     name: 'a parameter declared broadcastable<tuple<real, real>>',
@@ -403,7 +399,7 @@ const CASES: Case[] = [
     expr: ['f', 'P'],
     inputs: { P: B },
     interpreted: '[3,7]',
-    js: undefined,
+    js: [3, 7],
   },
 ];
 
@@ -515,8 +511,8 @@ describe('CE-1477 on GLSL', () => {
     ['Min of f of a literal list of points', ['Min', ['f', XY_GLSL]]],
     // An array of vectors (CE-1538).
     ['a list of points as the result', ['g', XY_GLSL]],
-  ])('%s declines', (_, json) => {
-    expect(() => glsl(json)).toThrow(/would take whole/);
+  ])('%s compiles', (_, json) => {
+    expect(glsl(json).success).toBe(true);
   });
 
   test('a list of points of a run-time length declines', () => {

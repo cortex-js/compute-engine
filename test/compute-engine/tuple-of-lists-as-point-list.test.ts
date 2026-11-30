@@ -662,9 +662,10 @@ describe('A point parameter called with a list of points maps over the points', 
     }
   });
 
-  test('the interval-js target declines over the points', () => {
+  test('the interval-js target maps over the points', () => {
     // At a bare tuple parameter the call is an error; at a
-    // `broadcastable<tuple<…>>` parameter the compiled call declines.
+    // `broadcastable<tuple<…>>` parameter the compiled call maps over the
+    // points, one point per call, as the interpreter does.
     expect(() =>
       compile(
         pointEngine('tuple<real, real>', 'real', false).parse(
@@ -675,9 +676,13 @@ describe('A point parameter called with a list of points maps over the points', 
     ).toThrow(/of the static type error/);
     const ce = pointEngine('broadcastable<tuple<real, real>>', 'real', false);
     const call = ce.parse('k\\left(\\left(x,y\\right)\\right)');
-    expect(() =>
-      compile(call, { to: 'interval-js', fallback: false } as any)
-    ).toThrow(/a list argument of k/);
+    const r = compile(call, { to: 'interval-js', fallback: false } as any);
+    const out = r.run!({ x: [1, 2], y: 3 } as any) as any[];
+    // The interpreter gives `[3sqrt(2), sqrt(13)]` for x = [1, 2], y = 3.
+    [Math.sqrt(18), Math.sqrt(13)].forEach((v, i) => {
+      expect(out[i].value.lo).toBeLessThanOrEqual(v);
+      expect(out[i].value.hi).toBeGreaterThanOrEqual(v);
+    });
   });
 
   test.each([['glsl']])(
@@ -904,8 +909,9 @@ describe('A list of points at a parameter that also admits a matrix', () => {
   // `k := P ↦ Dot(P, P)` has the inferred parameter type
   // `list<tuple> | matrix | tuple | vector`. The interpreter binds a list of
   // points whole, and `Dot` of a list of points pairs the points. On
-  // JavaScript a list of points and a matrix are both arrays of arrays, so
-  // the compiled definition cannot tell them apart: the call declines.
+  // JavaScript a list of points and a matrix are both arrays of arrays: the
+  // definition is lowered for the type of the argument at the call, a list
+  // of points compiles, and a matrix declines.
   function dotEngine(valued: boolean): ComputeEngine {
     const ce = new ComputeEngine();
     ce.assign('k', ce.parse('P\\mapsto\\operatorname{Dot}(P, P)'));
@@ -927,13 +933,20 @@ describe('A list of points at a parameter that also admits a matrix', () => {
     ).toBe('[10,13]');
   });
 
-  test('the compiled call declines', () => {
+  test('the compiled call pairs the points', () => {
+    const r = compile(dotEngine(false).box(['k', ['PointList', 'x', 'y']]), {
+      to: 'javascript',
+      fallback: false,
+    } as any);
+    expect(r.run!({ x: [1, 2], y: 3 } as any)).toEqual([10, 13]);
+  });
+
+  test('the compiled call of a matrix declines', () => {
+    const ce = dotEngine(false);
+    ce.declare('M', 'matrix<real^(2x2)>');
     expect(() =>
-      compile(dotEngine(false).box(['k', ['PointList', 'x', 'y']]), {
-        to: 'javascript',
-        fallback: false,
-      } as any)
-    ).toThrow(/a body of k that is not a scalar/);
+      compile(ce.box(['k', 'M']), { to: 'javascript', fallback: false } as any)
+    ).toThrow(/the parameter P of k is not a scalar/);
   });
 
 });
