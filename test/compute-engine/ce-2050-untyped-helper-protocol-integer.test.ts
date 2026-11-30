@@ -9,6 +9,10 @@
  * CE-2094: a minimum or a maximum of proven integers is a proven integer,
  * so a pixel function that clamps a coordinate (`min(x, 63)`,
  * `max(x - 1, 0)`) compiles.
+ *
+ * CE-2076: a remainder (`%`, `Mod`, `Remainder`) of a proven integer by an
+ * integer constant that is not 0 is a proven integer, so a pixel function
+ * that wraps a coordinate (`(x + 1) % 64`) compiles.
  */
 
 import { ComputeEngine } from '../../src/compute-engine';
@@ -157,6 +161,51 @@ describe('CE-2094: a clamped coordinate given to a protocol member with integer 
   test('a minimum with a floor of a real still declines', () => {
     expect(() =>
       compiled('let frame = (t: real) => grid.get(min(floor(ln(t)), 63), 1)')
+    ).toThrow(/does not prove integer/);
+  });
+});
+
+describe('CE-2076: a wrapped coordinate given to a protocol member with integer parameters', () => {
+  test.each([
+    ['% of a sum (the witness)', '(x, y) => grid.get((x + 1) % 4, y)'],
+    ['% of the parameter', '(x, y) => grid.get(x % 4, y)'],
+    ['% by a negative constant', '(x, y) => grid.get((x - 2) % -3, y)'],
+    ['Remainder', '(x, y) => grid.get(Remainder(x - 2, 3), y)'],
+    [
+      '% by a declared constant, both coordinates',
+      '(x, y) => grid.get((x + n) % n, (y - 1 + n) % n)',
+    ],
+  ])('%s compiles and gives the interpreter value', (_, kernel) => {
+    const { ce, result } = compiled(
+      `let n = 4\nlet kernel = ${kernel}\nlet frame = (x: integer, y: integer) => kernel(x, y)`
+    );
+    expect(result.success).toBe(true);
+    for (const [x, y] of [
+      [3, 2],
+      [0, 0],
+      [70, 63],
+      [-4, 7],
+      [-9, -5],
+    ])
+      expect(result.run!(x, y)).toBe(interpreted(ce, [x, y]));
+  });
+
+  // The interpreter's value of a remainder by 0 is `NaN`, and a divisor
+  // that is not a constant can be 0.
+  test.each([
+    ['by 0', '(x, y) => grid.get((x + 1) % (4 - 4), y)'],
+    ['by a parameter', '(x, y) => grid.get((x + 4) % (y + 3), y)'],
+  ])('a remainder %s still declines', (_, kernel) => {
+    expect(() =>
+      compiled(
+        `let kernel = ${kernel}\nlet frame = (x: integer, y: integer) => kernel(x, y)`
+      )
+    ).toThrow(/does not prove integer/);
+  });
+
+  test('a remainder of a floor of a real still declines', () => {
+    expect(() =>
+      compiled('let frame = (t: real) => grid.get(floor(ln(t)) % 4, 1)')
     ).toThrow(/does not prove integer/);
   });
 });

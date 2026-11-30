@@ -33,6 +33,16 @@
   minimum or a maximum of integers now proves an integer, as a sum or a product
   of integers does, and the function compiles.
 
+- **Compiled JavaScript accepts a wrapped integer at an integer parameter of a
+  protocol member.** A helper with untyped parameters that wraps a coordinate
+  before it reads a cell, as in
+  `function at(x, y) { board.get((x + n) % n, y) }` with `let n = 64`, declined
+  ("an argument of the protocol method get of type nan | real, which does not
+  prove integer") and ran in the interpreter. A remainder (`%`, `Mod`,
+  `Remainder`) of an integer by an integer constant that is not 0 now proves an
+  integer, and the function compiles. A divisor that is not a constant still
+  declines.
+
 - **Compiled JavaScript decides a type test of one named option.** A function
   that reads one option by its key, such as
   `function op(opts: dictionary) -> real { if opts["opacity"] is real { opts["opacity"] } else { 0 } }`,

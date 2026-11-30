@@ -384,8 +384,10 @@ export function coversListed(a: Listed, p: Listed): boolean {
  *  `lower-functions.ts`, which holds the integer lane on such a proof), an
  *  integer constant, or a sum, difference, product, negation, absolute
  *  value, minimum or maximum of such values (CE-2050, CE-2094: a clamped
- *  coordinate `min(x, 63)`). The integer lane alone is not a proof: on JavaScript
- *  `Floor(Ln(t))` is on that lane and is `-Infinity` at `t = 0`. */
+ *  coordinate `min(x, 63)`), or a remainder (`Mod`, `Remainder`) of such a
+ *  value by an integer constant that is not 0 (CE-2076). The integer lane
+ *  alone is not a proof: on JavaScript `Floor(Ln(t))` is on that lane and
+ *  is `-Infinity` at `t = 0`. */
 export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
   const t = cx.b.types[v];
   if (t?.lane !== 'integer' || t.shape.length > 0 || cx.tuples.has(v))
@@ -397,9 +399,19 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
       typeof c === 'bigint' || (typeof c === 'number' && Number.isInteger(c))
     );
   const def = cx.b.defs.get(v);
+  if (def === undefined || depth >= 32) return false;
+  // A remainder by an integer constant that is not 0 (CE-2076: a wrapped
+  // coordinate `(x + 1) % 64`): the interpreter's value is `NaN` for a
+  // divisor 0. Only a constant divisor is checked, so a divisor that is
+  // not a constant declines even when it cannot be 0.
+  if (def.op === 'mod.int' || def.op === 'remainder.int') {
+    const d = cx.b.constants.get(def.args[1]);
+    return (
+      (typeof d === 'bigint' ? d !== 0n : Number.isInteger(d) && d !== 0) &&
+      provenInteger(cx, def.args[0], depth + 1)
+    );
+  }
   return (
-    def !== undefined &&
-    depth < 32 &&
     [
       'add.int',
       'sub.int',
@@ -408,8 +420,7 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
       'abs.int',
       'min.int',
       'max.int',
-    ].includes(def.op) &&
-    def.args.every((a) => provenInteger(cx, a, depth + 1))
+    ].includes(def.op) && def.args.every((a) => provenInteger(cx, a, depth + 1))
   );
 }
 
