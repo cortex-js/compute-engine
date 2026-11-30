@@ -3,8 +3,8 @@
  * the integer lane on JavaScript (`heldOf()` of `lower-functions.ts`), so
  * that a helper with untyped parameters can give it to a protocol member
  * whose parameter is `integer`. An integer computed from it (`x + 1`), of
- * the static type `number`, proves `integer` by its lane
- * (`lower-protocols.ts`).
+ * the static type `number`, proves `integer` when `provenInteger()` of
+ * `lower-context.ts` proves it; the integer lane alone does not.
  */
 
 import { ComputeEngine } from '../../src/compute-engine';
