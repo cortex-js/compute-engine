@@ -164,6 +164,14 @@
 
 ### Resolved Issues
 
+- **`print` writes a boolean and an absence marker as a word, not as a
+  string** (CE-2072). `print("legal?", 2 < 1)` wrote `legal? "False"`, and
+  `print("value:", nothing)` wrote `value: "Nothing"`, so the value looked like
+  a string. `print` (the operator `Print`) now writes `true`, `false`,
+  `nothing` and `missing`, also inside a collection
+  (`print([true, nothing])` writes `[true,nothing]`). A string still prints its
+  content, without the quotes.
+
 - **`N()` of a sum or a product that calls a function which assigns a variable
   gives the value of `evaluate()`** (CE-2068). With `total` 0 and a function
   `bump(t)` that adds `t` to `total` and returns it, `N()` of `bump(3) + total`

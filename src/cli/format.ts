@@ -1,6 +1,7 @@
 import { serializeEpsil } from '../epsil.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import {
+  LITERAL_CONSTANT_WORDS,
   toAsciiMath,
   type AsciiMathSerializer,
 } from '../compute-engine/boxed-expression/ascii-math.js';
@@ -90,16 +91,6 @@ export function formatValue(
   return epsilValueText(result.value);
 }
 
-/** The Epsil words of the constants that the engine's textual form quotes.
- * A null prototype, so that a symbol named `constructor` is not found. */
-const LITERAL_WORDS: Readonly<Record<string, string>> = {
-  __proto__: null as never,
-  True: 'true',
-  False: 'false',
-  Nothing: 'nothing',
-  Missing: 'missing',
-};
-
 /** The functions that the value mode writes as a call, not in the notation of
  * the engine's textual form. */
 const CALL_FORM_FUNCTIONS = ['Abs', 'Norm', 'Root'] as const;
@@ -186,7 +177,8 @@ export function epsilValueText(value: Expression): string {
         const name = node.symbol;
         if (Object.hasOwn(symbols, name)) return;
         if (!toAsciiMath(node).startsWith('"')) return;
-        symbols[name] = LITERAL_WORDS[name] ?? serializeEpsil(name, spelling);
+        symbols[name] =
+          LITERAL_CONSTANT_WORDS[name] ?? serializeEpsil(name, spelling);
       } else if (isFunction(node)) node.ops.forEach(collect);
       else if (isDictionary(node)) node.values.forEach(collect);
       else if (isObject(node)) node._slots.forEach(collect);

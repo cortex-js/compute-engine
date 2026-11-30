@@ -673,8 +673,9 @@ program*, `RuntimeError` is a failure *produced by running it*.
 `print` writes its operands to the host console — the terminal for the
 command-line tools, the developer console in a browser — separated by
 spaces and followed by a newline. Strings print their content, without the
-quotes; every other value prints its ordinary textual form. It evaluates to
-`nothing`:
+quotes; every other value prints its ordinary textual form, with the booleans
+and the absence markers written `true`, `false`, `nothing` and `missing`. It
+evaluates to `nothing`:
 
 ```epsil
 let x = 6

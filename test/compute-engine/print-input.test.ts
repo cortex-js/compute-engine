@@ -43,6 +43,24 @@ describe('Print', () => {
     expect(result.symbol).toBe('Nothing');
   });
 
+  test('prints the booleans and the absence markers as words, not as strings (CE-2072)', () => {
+    ce.box([
+      'Print',
+      'True',
+      'False',
+      'Nothing',
+      'Missing',
+      ['List', 'True', 'Nothing'],
+      { str: 'True' },
+    ]).evaluate();
+    expect(logged).toEqual(['true false nothing missing [true,nothing] True']);
+  });
+
+  test('a lazy collection prints the preview of `toString()`', () => {
+    ce.box(['Print', ['Range', 1, 30]]).evaluate();
+    expect(logged).toEqual(['[1,2,3,4,5,...,26,27,28,29,30]']);
+  });
+
   test('no operands prints an empty line', () => {
     ce.box(['Print']).evaluate();
     expect(logged).toEqual(['']);

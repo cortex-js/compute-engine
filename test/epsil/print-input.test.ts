@@ -43,6 +43,28 @@ describe('EPSIL print', () => {
     expect(logged).toEqual(['x is 42']);
   });
 
+  test('prints a boolean and an absence marker as the Epsil words, not as strings (CE-2072)', () => {
+    const { diagnostics } = run(
+      [
+        'print("legal?", 1 < 2)',
+        'print("legal?", 2 < 1)',
+        'print("state:", missing)',
+        'print("value:", nothing)',
+        'print([true, nothing], (1, false), "True")',
+        'print(map(u => u > 2, [1, 5]))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual([
+      'legal? true',
+      'legal? false',
+      'state: missing',
+      'value: nothing',
+      '[true,nothing] (1, false) True',
+      '[false,true]',
+    ]);
+  });
+
   test('the capitalized operator spelling works too', () => {
     const { diagnostics } = run('Print("caps")');
     expect(diagnostics).toEqual([]);

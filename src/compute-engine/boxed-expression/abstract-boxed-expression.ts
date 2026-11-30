@@ -45,7 +45,7 @@ import { collectionElementType } from '../../common/type/utils.js';
 import type { NumericValue } from '../numeric-value/types.js';
 import type { SmallInteger } from '../numerics/types.js';
 
-import { toAsciiMath } from './ascii-math.js';
+import { toAsciiMath, type AsciiMathOptions } from './ascii-math.js';
 // Dynamic import for serializeJson to avoid circular dependency
 import { cmp, eq, eqIdentical, same } from './compare.js';
 import { CancellationError } from '../../common/interruptible.js';
@@ -327,6 +327,42 @@ export const DISPLAY_MATERIALIZATION: readonly [number, number] = Object.freeze(
 );
 
 /**
+ * The textual form of `expr`, the text of `toString()`, written by
+ * `toAsciiMath` with `options`. A lazy collection shows the preview of
+ * `DISPLAY_MATERIALIZATION`. The function never throws: a failure, such as
+ * a time limit while a lazy collection is listed, gives the text of the
+ * error, and the collection is not listed a second time.
+ */
+export function textualForm(
+  expr: Expression,
+  options?: Partial<AsciiMathOptions>
+): string {
+  try {
+    // If this is a lazy collection, we need to force evaluation.
+    // Exception: a symbol always serializes as its name — its spelling must
+    // not depend on what the name currently holds (Tycho item 100).
+    if (expr.isLazyCollection && !isSymbol(expr)) {
+      const materialized = expr.evaluate({
+        materialization: DISPLAY_MATERIALIZATION,
+      });
+      if (!materialized.isLazyCollection)
+        return toAsciiMath(materialized, options);
+    }
+
+    return toAsciiMath(expr, options);
+  } catch (e) {
+    // Because `toString()` can be called by the debugger, we want to
+    // be extra robust.
+    if (e instanceof CancellationError) {
+      const msg = e.message ?? '<canceled>';
+      return e.cause ? `${msg}: ${e.cause}` : `${msg}`;
+    }
+    if (e instanceof Error && e.message) return e.message;
+    return '<error>';
+  }
+}
+
+/**
  * _BoxedExpression
  *
  * @internal
@@ -513,28 +549,7 @@ export abstract class _BoxedExpression implements Expression {
 
   /** Object.toString() */
   toString(): string {
-    try {
-      // If this is a lazy collection, we need to force evaluation.
-      // Exception: a symbol always serializes as its name — its spelling must
-      // not depend on what the name currently holds (Tycho item 100).
-      if (this.isLazyCollection && this.symbol === undefined) {
-        const materialized = this.evaluate({
-          materialization: DISPLAY_MATERIALIZATION,
-        });
-        if (!materialized.isLazyCollection) return toAsciiMath(materialized);
-      }
-
-      return toAsciiMath(this);
-    } catch (e) {
-      // Because `toString()` can be called by the debugger, we want to
-      // be extra robust.
-      if (e instanceof CancellationError) {
-        const msg = e.message ?? '<canceled>';
-        return e.cause ? `${msg}: ${e.cause}` : `${msg}`;
-      }
-      if (e instanceof Error && e.message) return e.message;
-      return '<error>';
-    }
+    return textualForm(this);
   }
 
   /**
