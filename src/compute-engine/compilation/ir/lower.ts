@@ -93,6 +93,7 @@ import {
   pipeStageAsCall,
 } from '../../library/core.js';
 import { fixedListIntegrals } from '../../library/calculus.js';
+import { COLOR_MEMBERS } from '../../library/colors.js';
 import {
   Builder,
   elementIndex,
@@ -1420,6 +1421,34 @@ function lowerOnce(
     } finally {
       frames.pop();
     }
+  };
+
+  /** A call of a built-in function member of a colour (`matches`,
+   *  `update`) on a name with no static type, `c => c.matches(d, 0.1)`:
+   *  `Apply(Field(c, "matches"), d, 0.1)`, or `MemberCall(c, "update", …)`
+   *  when a protocol has a function member of that name (CE-1956). In a
+   *  function lowered for a colour argument (`held()` of
+   *  `lower-functions.ts`) the name holds a colour, and the call is the
+   *  library operator of the member with the receiver first, which is the
+   *  interpreter's call for a colour (`colorFunctionMemberValue()` of
+   *  `library/colors.ts`, `memberCallOfValue()` of
+   *  `library/collections.ts`; CE-2000). `undefined` for another receiver
+   *  or member. */
+  const colorMemberCall = (
+    receiver: Expression,
+    member: Expression | undefined,
+    args: readonly Expression[]
+  ): V | undefined => {
+    if (!isSymbol(receiver) || member === undefined || !isString(member))
+      return undefined;
+    const built = COLOR_MEMBERS.get(member.string);
+    if (built?.kind !== 'function') return undefined;
+    const v = value(receiver)!;
+    if (type(v).lane !== 'color' || type(v).shape.length > 0 || tuples.has(v))
+      return undefined;
+    return colors.operator(
+      ce._fn(built.operator, [receiver, ...args]) as Fn
+    );
   };
 
   const isLibrary = (e: Fn) =>
@@ -3838,6 +3867,10 @@ function lowerOnce(
         // value.
         const wholeValue = passesWhole(e);
         const [g, ...args] = e.ops;
+        if (isFunction(g, 'Field') && g.nops === 2) {
+          const member = colorMemberCall(g.ops[0], g.ops[1], args);
+          if (member !== undefined) return member;
+        }
         let f: Expression | undefined = g;
         if (isFunction(g, 'Derivative')) {
           const h = g.ops[0];
@@ -4209,6 +4242,28 @@ function lowerOnce(
       // The mutable arrays (`lower-arrays.ts`): the exchange of the cells of
       // two arrays, whose value `Nothing` the code does not read, and a
       // construction of the engine.
+      // `c.update(…)` of a name with no static type, where a protocol has
+      // a member `update` (CE-1956): on a colour, the member of the colour
+      // (CE-2000).
+      case 'MemberCall': {
+        // The operator holds its operands as written: their canonical
+        // forms in the innermost local scope of the walk.
+        const scope = scopes.at(-1);
+        const [receiver, member, ...args] = e.ops.map((x) =>
+          scope === undefined
+            ? x.canonical
+            : ce._inScope(scope, () => x.canonical)
+        );
+        const call =
+          receiver === undefined
+            ? undefined
+            : colorMemberCall(receiver, member, args);
+        if (call !== undefined) return call;
+        decline(
+          e,
+          'a member call of a receiver with no static type that is not a colour'
+        );
+      }
       case 'Swap': {
         if (want && !swapPlace(e))
           decline(e, 'the value of Swap (Nothing) read', POSSIBLE_NOTHING);

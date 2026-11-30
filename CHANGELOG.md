@@ -56,6 +56,16 @@
 
 ### Improvements
 
+- **A call of `matches` or `update` on a colour parameter with no type
+  compiles to JavaScript.** With `let ink = c => if c.matches(rgb(1, 0, 0), 0.02) { rgb(0, 0, 0) } else { c }`,
+  a compiled call `ink(rgb(t, 0, 0))`, or a loop over the cells of an
+  `array<color>`, declined ("Apply of a value that is not a function literal
+  of one parameter per argument"), and `c.update({alpha -> 0.5})` declined
+  where a protocol has a member `update` ("the operator MemberCall is not
+  supported by the compiler"); both now compile and give the interpreter's
+  colour. The parameter no longer needs the type `color` for this. A member
+  call on an untyped parameter that holds another value, such as a record
+  whose type conforms to the protocol, still declines.
 - **A test of the type of a tuple of points on a parameter of type `any`
   compiles to JavaScript when the argument proves it.** With
   `function rect(b: any) -> real { if b is tuple<tuple<real, real>, tuple<real, real>> { b[2][1] } else { 0 } }`,

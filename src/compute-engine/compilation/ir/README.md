@@ -782,7 +782,12 @@ holds the type of its colour argument, its space and `mixed` included (`held()`
 of `lower-functions.ts`), so a function is compiled once per space of its
 argument; another argument at a parameter declared `color` declines
 (`LANE_MISMATCH`). A result has the space of the body; a declared result `color`
-takes any space. A recursive call of a function with a colour result declines:
+takes any space. In such a function, a member call on a parameter of no stated
+type, `c.matches(d, tol)` (`Apply(Field(c, "matches"), …)`) or `c.update({…})`
+(`MemberCall` where a protocol has a member `update`, CE-1956), is the member's
+operator `ColorMatches` or `ColorUpdate` with the receiver first, as the
+interpreter calls it on a colour (`colorMemberCall()` of `lower.ts`; CE-2000);
+another receiver of a `MemberCall` declines. A recursive call of a function with a colour result declines:
 its space is not known while the body is lowered. Through a call that `inline`
 copies, `fold` reads the parts of the argument.
 
