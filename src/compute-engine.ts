@@ -99,6 +99,8 @@ export type {
 
 // The references of a compile result (the option `references`): the key of
 // the literal of a function value, and the error of a stale reference.
+// `functionLiteralKey` is also imported as a value for the global slot below.
+import { functionLiteralKey } from './compute-engine/compilation/references.js';
 export {
   functionLiteralKey,
   StaleReferenceError,
@@ -261,6 +263,10 @@ const COMPUTE_ENGINE_GLOBAL: ComputeEngineGlobal = {
   // consumer must discover at runtime.
   compile,
   canCompile,
+  // The key of the literal of a function value, to key the results of
+  // `compile(…, { references: true })` by literal. It works on an expression
+  // of the copy of the bundle that owns the slot.
+  functionLiteralKey,
   // The Document API: a host that discovers CE at runtime prepares its
   // documents with it.
   createDocumentEnvironment,
@@ -313,6 +319,7 @@ export interface ComputeEngineGlobal {
   sym: typeof sym;
   compile: typeof compile;
   canCompile: typeof canCompile;
+  functionLiteralKey: typeof functionLiteralKey;
   createDocumentEnvironment: typeof createDocumentEnvironment;
 }
 

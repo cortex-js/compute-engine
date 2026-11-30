@@ -2,6 +2,14 @@
 
 ### Improvements
 
+- **The global slot holds `functionLiteralKey`.** A host that finds the
+  Compute Engine through `globalThis[Symbol.for('io.cortexjs.compute-engine')]`
+  can now key the results of `compile(…, { references: true })` by function
+  literal, as a host that imports the package does. Before, it could only key
+  them by the MathJSON text of the function, so two literals with the same text
+  shared one result, and the second one compiled again on a stale reference.
+  The type `ComputeEngineGlobal` has the new member.
+
 - **Compiled JavaScript accepts an `if` that draws as the last statement of a
   callback.** A callback such as
   `t => do { if k < 3 { k = k + 1; draw(circle((0, 0), 1)) } }` declined ("a
