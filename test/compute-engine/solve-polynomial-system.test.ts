@@ -191,6 +191,28 @@ describe('SOLVE A POLYNOMIAL SYSTEM BY A GRÖBNER BASIS', () => {
     ]);
   });
 
+  test('a round coefficient of 10^18 or more', () => {
+    // A round big integer prints as `1e+20`: its coefficient is read from
+    // its numeric value, not from its string.
+    const expected = [
+      { x: '0', y: '0', z: '0' },
+      { x: '1', y: '0', z: '0' },
+    ];
+    for (const term of ['+100000000000000000000y', '+10^{20}y', '-10^{18}y'])
+      expect(
+        show(system(`x^2-x${term}=0\\\\y^2=0\\\\z=0`).solve(['x', 'y', 'z']))
+      ).toEqual(expected);
+    // A coefficient past the precision of a double keeps every digit.
+    expect(
+      byGroebner('x=100000000000000000000000000000001\\\\y=x', ['x', 'y'])
+    ).toEqual([
+      {
+        x: '100000000000000000000000000000001',
+        y: '100000000000000000000000000000001',
+      },
+    ]);
+  });
+
   test('an unknown declared complex keeps its complex values', () => {
     const engine = new ComputeEngine();
     engine.declare('x', 'complex');

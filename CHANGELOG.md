@@ -55,6 +55,13 @@
 
 ### Resolved Issues
 
+- **A polynomial with a round coefficient of 10^18 or more is solved and
+  reduced** (CE-2048). `Solve` of the system `x^2 - x + 10^20 y = 0`,
+  `y^2 = 0`, `z = 0` gave no result, and `GroebnerBasis` declined, although
+  the same system with the coefficient `123456789012345678901` was solved.
+  Such a coefficient prints as `1e+20`, and its value was read from that
+  string. It is now read from the number.
+
 - **`IsPrime` no longer reports the strong pseudoprimes to the first 12 primes
   as prime** (CE-2028). `IsPrime(318665857834031151167461)` was `True`, and
   `PrimeFactors` of that number gave the number itself: it is

@@ -473,6 +473,16 @@ describe('GROEBNER BASIS OPERATOR', () => {
     ]);
   });
 
+  test('a round coefficient of 10^18 or more', () => {
+    // `1e+20` is the string of the coefficient, not a `BigInt()` literal.
+    expect(
+      ce
+        .parse('\\operatorname{GroebnerBasis}([x^2-x+10^{20}y, y^2], [x, y])')
+        .evaluate()
+        .toString()
+    ).toBe('[x^2 - x + 1e+20 * y,y^2]');
+  });
+
   test('parse route', () => {
     expect(
       ce
