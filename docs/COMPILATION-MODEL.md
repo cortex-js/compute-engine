@@ -1825,8 +1825,12 @@ effect:
 - In a function literal, an assignment of the index of a `Loop`, a `Sum`, a
   `Product`, a `Comprehension` or an `Integrate` that encloses the literal
   (CE-723).
-- In a branch of an `If` or a `Which` whose condition is or can be a
-  collection, an assignment, a `Return`, a `Break` or a `Continue` (CE-722).
+- In a branch of an `If` or a `Which` whose condition can be a collection,
+  an assignment, a `Return`, a `Break` or a `Continue` (CE-722). When the
+  static type of the condition is a list of booleans, the canonical form is
+  the `incompatible-type` error (a branch with an action needs a boolean
+  condition, CE-739), so the compilation declines as for any invalid
+  expression.
 - A `Return` inside a `Loop`, unless that loop is the only loop around it, is
   the last statement of the function (or of the root), and has no indexing
   set: the compiled loop is a function of its own, so the `Return` ends only

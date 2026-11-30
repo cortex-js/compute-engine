@@ -162,6 +162,19 @@
   the tuple literal. A rectangle whose type does not prove the test, such as
   `((0, 0), (sqrt(t - 5), 1))`, still declines.
 
+### Behavior Changes
+
+- **A branch with an action needs a boolean condition** (CE-739). An `If` or a
+  `Which` whose condition is a list selects at each position, but an
+  assignment, a `Return`, a `Break` or a `Continue` has no value at each
+  position, and the result followed no rule: with `L = [-1, -2]`,
+  `Block(p ≔ 0, If(L < 0, p ≔ 5), 2p)` gave `10`, and with `L > 0` it gave
+  `0`. Both are now the `incompatible-type` error (`boolean` expected): in the
+  canonical form when the type of the condition is a list of booleans, and at
+  evaluation when only its value is a list. A branch with no action still
+  selects at each position: `If(L < 0, 1, 2)` is `[1, 1]`. So does a branch
+  that writes only a local that it declares, or that calls a function.
+
 ### Resolved Issues
 
 - **`print` writes a boolean and an absence marker as a word, not as a
