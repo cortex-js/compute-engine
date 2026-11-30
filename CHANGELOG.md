@@ -177,6 +177,20 @@
 
 ### Resolved Issues
 
+- **The derivative of a call over a list has the shape of the call** (CE-1608).
+  With `L = [x^2, (x - 1)^2]`, `D(MatrixMultiply(L, L), x)` gave a list for a
+  number, `D(Quartiles(L), x)` a list of two tuples for one tuple, and
+  `D(CharacteristicPolynomial([[x, 1], [1, x^2]]), x)` a 2 by 2 matrix for a
+  number. The chain rule multiplied each element of the derivative of the list.
+  For a function with no derivative rule of its own, or with a `derivative` key,
+  the chain rule now applies to a collection argument only when the call is the
+  list of the calls on the elements (`Sin(L)`, a function declared
+  `(number) -> number`, a function that is not declared). Any other call stays
+  an unevaluated `D`. This includes an argument whose type is a union with a
+  collection (`Min(x·U)` with `U: number | list<number>`), and a call that gives
+  a list but does not map, such as `Sort(L)` or a function declared
+  `(list<number>) -> list<number>`.
+
 - **A derivative evaluated at a point calls the function it was written with**
   (CE-1147). With `h(t) = t^2`, the expression `D(h(x), x)`, boxed before a
   scope that declares another function `h(t) = 100t`, gave `100` for

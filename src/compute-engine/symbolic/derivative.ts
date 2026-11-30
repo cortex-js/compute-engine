@@ -2242,7 +2242,8 @@ function differentiateApplied(
     if (!argPrime.isValid) return undefined;
     if (argPrime.isSame(0)) continue;
     if (isPointDerivative(arg, argPrime)) return decline();
-    if (isReducedCollectionDerivative(node, arg, argPrime)) return decline();
+    if (isUnmappedCollectionDerivative(fn, i, node, arg, argPrime))
+      return decline();
     const nextOrders = orders.slice();
     nextOrders[i] = (nextOrders[i] ?? 0) + 1;
     const nextDeriv = ce._fn('Derivative', [
@@ -2749,31 +2750,56 @@ function isPointDerivative(arg: Expression, argPrime: Expression): boolean {
 }
 
 /**
- * Whether `call`, a call with the argument `arg`, is a number while `arg`,
- * or `argPrime`, the derivative of `arg`, is a collection: then the chain
+ * Whether `call`, a call of `fn` with the argument `arg` at slot `slot`, is
+ * not known to apply `fn` to each element of `arg` while `arg`, or
+ * `argPrime`, the derivative of `arg`, can be a collection: then the chain
  * rule `F′(g)·g′` has no correct form, and the derivative of the call
  * declines, as for a point argument (`isPointDerivative()`).
  *
- * Such a call reduces the collection to one number (`Min`, `Max`, `Mean`,
- * `Norm` of a list, or a function declared `(list<number>) -> number`). Its
- * partial derivative with respect to the collection is a gradient, and its
- * product with the derivative of the collection is a dot product. The
- * `Multiply` of the chain rule multiplies each element instead: it would
- * give the list `[2x·Min′(…), (2x - 2)·Min′(…)]` for the derivative of the
- * number `Min([x^2, (x - 1)^2])`.
+ * The `Multiply` of the chain rule multiplies each element of `g′`. That is
+ * correct only when the call is the list of the calls on the elements: its
+ * type is a collection and the slot maps to the cells (`mappedSlots()`:
+ * `Sin`, a function with a number parameter, a function that is not
+ * declared). For any other call, the product has the wrong shape:
+ * - A call that reduces the collection to one number (`Min`, `Norm`, a
+ *   function declared `(list<number>) -> number`) has a gradient as its
+ *   partial derivative, and the product with `g′` is a dot product: the
+ *   `Multiply` gives the list `[2x·Min′(…), (2x - 2)·Min′(…)]` for the
+ *   derivative of the number `Min([x^2, (x - 1)^2])`.
+ * - A call whose type is a union or `expression` (`MatrixMultiply(L, L)`,
+ *   `CharacteristicPolynomial(M)` inside `D`), a tuple (`Quartiles(L)`) or a
+ *   collection that is not the list of the element calls (`Sort(L)`, a
+ *   function declared `(list<number>) -> list<number>`).
  *
- * An operator that is applied to each element of a list (`Sin`, a function
- * with a number parameter) gives a list, so its call is not a number and the
- * chain rule applies, element by element. So does a call whose type is not
- * known (an undeclared function), and a caller that gives no `call`.
+ * An argument can be a collection when its type is a collection or a union
+ * with a collection member (`x·U`, with `U: number | list<number>`).
  */
-function isReducedCollectionDerivative(
+function isUnmappedCollectionDerivative(
+  fn: Expression,
+  slot: number,
   call: Expression | undefined,
   arg: Expression,
   argPrime: Expression
 ): boolean {
-  if (call === undefined || !call.type.matches('number')) return false;
-  return arg.type.matches('collection') || argPrime.type.matches('collection');
+  if (!canBeCollection(arg.type.type) && !canBeCollection(argPrime.type.type))
+    return false;
+  if (call === undefined || !call.type.matches('collection')) return true;
+  return mappedSlots(fn)?.(slot) !== 'cells';
+}
+
+/** Whether `t` is a collection type or a union with a collection member.
+ * A string is not a collection here, as in `differentiateMappedCall()`, and
+ * neither is `never`. A transparent alias is unfolded
+ * (`unfoldAliasOnDescent()`), once per path of the walk; a nominal
+ * reference stays folded. */
+function canBeCollection(t: Type, seen: AliasDescent = undefined): boolean {
+  if (t === 'never' || isSubtype(t, 'string')) return false;
+  if (isSubtype(t, 'collection')) return true;
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (typeof r !== 'object' || r.kind !== 'union') return false;
+  return r.types.some((arm) => canBeCollection(arm, unfolded.seen));
 }
 
 /** Whether the type of `expr` is a point or a list of points. */
@@ -3540,7 +3566,7 @@ function differentiateNode(
   // `differentiateApplied()`.
   //
   // The generic chain rule has no correct form for a list argument
-  // (`isReducedCollectionDerivative()`). `Min` or `Max` with several
+  // (`isUnmappedCollectionDerivative()`). `Min` or `Max` with several
   // arguments is left to it: it declines when one of them is a list.
   if (
     (expr.operator === 'Min' || expr.operator === 'Max') &&
@@ -5654,6 +5680,7 @@ function differentiateUnknownApplication(
   // it is what the author of the operator stated, and it has precedence over
   // differentiating the body of a function-literal `evaluate` handler.
   const keyed = differentiateWithDerivativeKey(expr, opSym, v, depth, trace);
+  if (keyed === null) return undefined;
   if (keyed !== undefined) return keyed;
 
   // Try resolving user-defined function calls before falling back to
@@ -5858,7 +5885,10 @@ function scalarSlots(
  *
  * Returns `undefined` when the definition has no `derivative` key, or the
  * application has no arguments. The caller then continues with its other
- * rules.
+ * rules. Returns `null` when the key applies but the chain rule has no
+ * correct form (a point or a collection argument, see below): the
+ * derivative stays unevaluated, and the caller does not differentiate the
+ * body of the `evaluate` handler in place of the key.
  */
 function differentiateWithDerivativeKey(
   expr: Expression & FunctionInterface,
@@ -5866,7 +5896,7 @@ function differentiateWithDerivativeKey(
   v: string,
   depth: number,
   trace: DerivativeTrace | undefined
-): Expression | undefined {
+): Expression | undefined | null {
   const key = opSym.operatorDefinition?.derivative;
   if (key === undefined) return undefined;
   const args = expr.ops;
@@ -5901,9 +5931,9 @@ function differentiateWithDerivativeKey(
   // A decline removes the steps recorded from here on, as in
   // `differentiateApplied()`.
   const recorded = trace?.length ?? 0;
-  const decline = (): undefined => {
+  const decline = (): null => {
     if (trace) trace.length = recorded;
-    return undefined;
+    return null;
   };
 
   recordD(trace, expr, v, 'derivative.chain-rule', () => {
@@ -5932,16 +5962,19 @@ function differentiateWithDerivativeKey(
     // that the `derivative` key gives is a number `c`: the Jacobian is then
     // `c·I`. A partial that is a point (a gradient), or that the key does
     // not give (the symbolic `Apply(Derivative(F, …), …)`), declines
-    // (`isPointDerivative()`). For a list argument of an application that
-    // is a number, the product is never correct
-    // (`isReducedCollectionDerivative()`).
-    if (
-      isPointDerivative(arg, argPrime) &&
-      (isPointValued(p) ||
-        (isFunction(p, 'Apply') && isFunction(p.op1, 'Derivative')))
-    )
+    // (`isPointDerivative()`), and so does an application that is not a
+    // collection (`c·I` gives a point, not a number). For any other
+    // collection argument, the product is correct only when the application
+    // maps `F` to each element (`isUnmappedCollectionDerivative()`).
+    if (isPointDerivative(arg, argPrime)) {
+      if (
+        isPointValued(p) ||
+        (isFunction(p, 'Apply') && isFunction(p.op1, 'Derivative')) ||
+        !expr.type.matches('collection')
+      )
+        return decline();
+    } else if (isUnmappedCollectionDerivative(opSym, i, expr, arg, argPrime))
       return decline();
-    if (isReducedCollectionDerivative(expr, arg, argPrime)) return decline();
     terms.push(p.mul(argPrime));
   }
   if (terms.length === 0) return ce.Zero;
