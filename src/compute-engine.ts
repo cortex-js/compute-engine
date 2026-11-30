@@ -86,6 +86,7 @@ export type {
   RunnerListInput,
   CompiledColor,
   CompiledColorSpace,
+  CompiledReference,
   CompiledValue,
   CompiledRunner,
   ExpressionRunner,
@@ -95,6 +96,13 @@ export type {
   StorageHint,
   StorageKind,
 } from './compute-engine/compilation/types.js';
+
+// The references of a compile result (the option `references`): the key of
+// the literal of a function value, and the error of a stale reference.
+export {
+  functionLiteralKey,
+  StaleReferenceError,
+} from './compute-engine/compilation/references.js';
 
 // ── Interval types ──────────────────────────────────────────────────
 export type {

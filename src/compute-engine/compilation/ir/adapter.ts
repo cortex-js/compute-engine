@@ -49,6 +49,7 @@ import {
 } from '../run-async.js';
 import { broadcastStrideOfType, declaredTypeText } from '../type-facts.js';
 import { readsVarsObject } from '../vars-inputs.js';
+import { referencesInForce } from '../references.js';
 import { withIntegralClosedFormBudgets } from '../interval-quadrature.js';
 import { realPowerReconstructionDigits } from '../../numerics/real-power.js';
 import { ALL_PASSES } from './passes.js';
@@ -101,6 +102,8 @@ export const IR_OPTIONS = {
   vars: 'mapped',
   symbolic: 'mapped',
   inputs: 'mapped',
+  // Applied by `compile()` (`compileWithReferences()`).
+  references: 'mapped',
 } as const;
 
 type IrOptionName = keyof typeof IR_OPTIONS;
@@ -350,10 +353,14 @@ export function entryInputs(
   const inputs = entry.paramNames.filter((_, k) => k >= positional && keep(k));
   for (const name of inputs) options?.varsObjectRefs?.add(name);
   if (entry.literal === true) {
-    const given =
-      hostInputs && Array.isArray(options?.symbolic)
+    // A `local` reference of the option `references` (CE-1988), which
+    // `run()` takes in the inputs object too.
+    const given = [
+      ...(hostInputs && Array.isArray(options?.symbolic)
         ? (options.symbolic as readonly unknown[])
-        : [];
+        : []),
+      ...(referencesInForce() ?? []),
+    ];
     const free = inputs.find((name) => !given.includes(name));
     if (free !== undefined)
       throw decline(

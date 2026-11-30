@@ -591,32 +591,6 @@ Open items, in priority order:
     the ₚFq row #518, and the `√(Sinh·Tanh)`/`√(Cosh·Coth)` quarter-power rows
     (6.7.1 #560/#563).
 
-### CE-2022. Gröbner bases over Q and prime fields
-
-**Status:** ready; capability, L. Approved 2026-11-29.
-**Witness:** corpus; casbench bench G (`G_groebner`, 37 systems), where CE has
-no entry point.
-
-The engine has no Gröbner basis. `solvePolynomialSystem`
-(`src/compute-engine/boxed-expression/solve-linear-system.ts`) solves a
-nonlinear system only in two patterns: `xy = p, x + y = s`, and a system where
-one equation is linear in one variable. A starting point
-is `~/dev/seb-contrib/cas/groebner.ts` (MIT, about 390 lines): Buchberger's
-algorithm over Q or GF(p), grevlex order only, the product criterion, a budget
-of term operations, and a separate verifier that reduces each input polynomial
-to zero and each S-pair to zero. It runs on its own sparse rational polynomial
-(`cas/sparse.ts`). The work is a rewrite on `multivariate-poly.ts`, not a
-copy, and adds what that code lacks: the chain criterion, lex order for
-elimination, and a reduced basis.
-
-- **CE-2022.2** Use a lex basis in `Solve` for a system of polynomial
-  equations (elimination, then back-substitution through the univariate
-  solver). `groebnerBasis` (`src/compute-engine/polynomial/groebner.ts`)
-  computes lex directly only for small systems: katsura-3 in 2 ms, cyclic-5
-  in about 1 s, eco-7 in about 7 s; katsura-5 and noon-4 do not finish in
-  20 s, where grevlex takes milliseconds. For a zero-dimensional ideal,
-  compute grevlex and convert to lex with FGLM.
-
 ### CE-2024. Guided integration: check the steps a learner proposes
 
 **Status:** waits for user (design); capability, M.

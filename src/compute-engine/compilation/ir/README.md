@@ -782,7 +782,12 @@ holds the type of its colour argument, its space and `mixed` included (`held()`
 of `lower-functions.ts`), so a function is compiled once per space of its
 argument; another argument at a parameter declared `color` declines
 (`LANE_MISMATCH`). A result has the space of the body; a declared result `color`
-takes any space. A recursive call of a function with a colour result declines:
+takes any space. In such a function, a member call on a parameter of no stated
+type, `c.matches(d, tol)` (`Apply(Field(c, "matches"), …)`) or `c.update({…})`
+(`MemberCall` where a protocol has a member `update`, CE-1956), is the member's
+operator `ColorMatches` or `ColorUpdate` with the receiver first, as the
+interpreter calls it on a colour (`colorMemberCall()` of `lower.ts`; CE-2000);
+another receiver of a `MemberCall` declines. A recursive call of a function with a colour result declines:
 its space is not known while the body is lowered. Through a call that `inline`
 copies, `fold` reads the parts of the argument.
 
@@ -4261,7 +4266,10 @@ tuple, the discharges of `absent()`.
   static type proves a tuple of numbers of its length (`(t, 1)`,
   `tuple<real, integer>`): `b is tuple<real, real>` reads it (CE-1968), and a
   point whose static type does not prove it (`(t, sqrt(t - 5))`) keeps the point
-  parameter of `define()`, where the test declines. Such a parameter's arguments
+  parameter of `define()`, where the test declines. So is a record of no names
+  made of numbers and points (the box `((0, 0), (t, 1))`) whose static type
+  proves a tuple of that structure: `b is tuple<tuple<real, real>, tuple<real,
+  real>>` and `b is list` read it (`pointsOf()`; CE-2044). Such a parameter's arguments
   are lowered before the function is chosen at each call. A parameter of a
   nominal tuple type or of a declared record type (`isDeclaredRecordType()`,
   `f: Fig`) takes a record of that nominal type only, or of a nominal type that
@@ -4398,7 +4406,20 @@ tuple, the discharges of `absent()`.
   per value (`held()`, `laneKey()`), and passes it on to the host or to another
   such function. Any other read of it declines (`nameValue()`), and so does a
   call of it (`f(3)`) and a value of the lane `nothing` that the program reads
-  elsewhere (`nothingRefusal()` of `index.ts`).
+  elsewhere (`nothingRefusal()` of `index.ts`). A literal that reads a
+  parameter or a local of the program, given to a position of the host
+  declared `keeps: false`, is given over the record of compiled code
+  (CE-1988, `recordLiteral()` of `lower.ts`): `Program.record` lists a slot
+  for each such name (`RecordSlot`) and the literals; the operation
+  `slots.store` stores a name before the call (where the literal is lowered,
+  after the other arguments), and `slots.read` reads back after the call of
+  the host each local that the literal writes. `recordRuntime()` of
+  `print-js.ts` makes the record (`CompiledRecord` of `compiled-record.ts`),
+  its activations and the function values once when the code is loaded, and
+  `hostCaller()` gives the function value in place of the literal.
+  `hostCall()` declines such a value at a position that can keep it. A
+  compilation that reads a local of such a record declines
+  (`recordLocal()`).
 - **Protocol methods.** A call whose head is the dispatcher of a protocol member
   (`rotateAbout(c, a, p)`, and the member call `c.rotateAbout(a, p)`, which has
   the same canonical form) and whose first operand is a record of a named type

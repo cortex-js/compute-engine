@@ -1,3 +1,83 @@
+## [Unreleased]
+
+### New Features
+
+- **A compiled function can give a host function a function literal that
+  reads its locals, and a host can compile such a function once.** Three
+  additions work together:
+  - A host function declares `keeps: false` (a boolean, or one for each
+    operand, as `invokes`) when it applies a function argument only before it
+    returns. Compiled JavaScript then accepts a function literal that reads or
+    assigns a parameter or a local of the compiled code, when that name is a
+    real number, an integer, a boolean or a color:
+    `(t: real) => do { let turn = t / 10; hostSample((x: real) => x + turn) }`
+    declined before, and now compiles. The host function receives one
+    function value for the program, the same object at each run. Without the
+    declaration the compilation declines, as before.
+  - `compile(f, { references: true })` compiles a function value that reads a
+    local of the code that made it, without putting the value in the code.
+    The result lists each such local in `references`, and
+    `readReferences(functionValue)` returns their current values for the
+    inputs object of `run()`: `code.run(x, y, code.readReferences(f))`. A
+    value of another type than the code was compiled for throws a
+    `StaleReferenceError`. A new value of the local needs no new compilation.
+    On `glsl` each reference is an input of the shader, a uniform of the
+    type that `references` gives (`float`, `bool`, `vec4`), and
+    `readReferences()` gives its value. With the option, a variable of the
+    engine whose value is a number, a boolean or a color is a reference too
+    (`kind: "variable"`): `run()` reads its current value at each call, and
+    its name is no longer in `symbolDeps`.
+  - `functionLiteralKey(f)` returns an object that is the same for every
+    function value made from one function literal, to key the compiled code
+    in a `WeakMap`.
+
+  A host that compiles a function it received from compiled code must pass
+  `references: true`: without the option that compilation declines, because
+  no scope of the engine holds the local, and the function then runs on the
+  interpreter.
+
+- **`Solve` solves systems of polynomial equations in any number of unknowns
+  with a Gröbner basis.** A system whose equations are polynomials with rational
+  coefficients in the unknowns, and which has finitely many solutions, is solved
+  when the univariate solver gives the values of each unknown exactly.
+  `Solve([x + y + z = 6, xy + yz + zx = 11, xyz = 6], [x, y, z])` gives the six
+  permutations of `(1, 2, 3)`, and
+  `Solve([x^2 + y^2 = 1, 4x^2 + y^2 = 2], [x, y])` gives `(±√3/3, ±√6/3)`.
+  Before, only systems of two equations in two unknowns of the form
+  `xy = p, x + y = s`, or with an equation linear in one unknown, were solved. A
+  system with no solution now gives `[]` instead of staying unevaluated:
+  `x + y = 1, x + y = 2`, `x^2 + y^2 = 1, x^2 + y^2 = 4`, and
+  `x^2 + y^2 = -1, x = y`, which has only complex solutions (as before, only the
+  real solutions are returned, except for unknowns declared `complex`:
+  `x^2 + y^2 = -2, x = y` then gives `x = y = ±i`). Each solution is checked
+  exactly in the equations. The system stays unevaluated when it has infinitely many solutions
+  (`x^2 + y^2 + z^2 = 1, x = y^2` in `x`, `y`, `z`), when an equation has a
+  parameter or a floating-point coefficient, when the univariate solver gives
+  the values of an unknown only as floating-point numbers
+  (`x^3 - 3x + 1 = 0, y = x, z = x`), or when the computation exceeds its work
+  limit.
+
+### Improvements
+
+- **A call of `matches` or `update` on a colour parameter with no type
+  compiles to JavaScript.** With `let ink = c => if c.matches(rgb(1, 0, 0), 0.02) { rgb(0, 0, 0) } else { c }`,
+  a compiled call `ink(rgb(t, 0, 0))`, or a loop over the cells of an
+  `array<color>`, declined ("Apply of a value that is not a function literal
+  of one parameter per argument"), and `c.update({alpha -> 0.5})` declined
+  where a protocol has a member `update` ("the operator MemberCall is not
+  supported by the compiler"); both now compile and give the interpreter's
+  colour. The parameter no longer needs the type `color` for this. A member
+  call on an untyped parameter that holds another value, such as a record
+  whose type conforms to the protocol, still declines.
+- **A test of the type of a tuple of points on a parameter of type `any`
+  compiles to JavaScript when the argument proves it.** With
+  `function rect(b: any) -> real { if b is tuple<tuple<real, real>, tuple<real, real>> { b[2][1] } else { 0 } }`,
+  `(t: real) => rect(((0, 0), (t, 1)))` declined ("neither proves nor excludes
+  tuple<tuple<real, real>, tuple<real, real>>"); it now compiles and gives `2`
+  at `t = 2`, as the interpreter does. `x is list` and `x is tuple` of such an
+  argument compile too. An argument whose type does not prove the test, such
+  as `((0, 0), (sqrt(t - 5), 1))`, still declines.
+
 ## 0.206.0 _2026-11-29_
 
 ### New Features

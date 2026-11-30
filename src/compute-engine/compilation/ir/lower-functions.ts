@@ -503,6 +503,39 @@ function pointLength(t: Type): number | undefined {
  *  as the engine infers a result for parameters of no stated type): its
  *  length when stated, and the length of a tuple element (a list of
  *  points). Otherwise `undefined`. */
+/** The tuple type of the values of the record of no names `t` whose fields
+ *  are numbers and points of numbers (CE-2044): `tuple<tuple<number,
+ *  number>, tuple<number, number>>` of `((0, 0), (t, 1))`. Otherwise
+ *  `undefined`. */
+function pointsOf(t: IRType): TupleType | undefined {
+  if (!isRecord(t) || t.nominal !== undefined || t.head !== undefined)
+    return undefined;
+  const fields = t.fields ?? [];
+  if (fields.length === 0) return undefined;
+  const elements: { type: Type }[] = [];
+  for (const [k, f] of fields.entries()) {
+    if (f.opaque !== undefined || (f.lane !== 'real' && f.lane !== 'integer'))
+      return undefined;
+    if (f.shape.length === 0 && t.marks?.[k] === undefined)
+      elements.push({ type: 'number' });
+    else if (
+      f.shape.length === 1 &&
+      typeof f.shape[0] === 'number' &&
+      t.marks?.[k] === 0
+    )
+      elements.push({
+        type: {
+          kind: 'tuple',
+          elements: Array.from({ length: f.shape[0] }, () => ({
+            type: 'number' as Type,
+          })),
+        },
+      });
+    else return undefined;
+  }
+  return { kind: 'tuple', elements };
+}
+
 function openList(t: Type): { length?: number; point?: number } | undefined {
   if (typeof t !== 'object' || t.kind !== 'list') return undefined;
   const x = present(t.elements);
@@ -1147,7 +1180,23 @@ export function functionLowering(
         ? undefined
         : { lane: 'string', shape: [], constant: known };
     }
-    if (t.lane === 'record') return t;
+    if (t.lane === 'record') {
+      // A `Tuple` literal of numbers and points of numbers at a parameter
+      // of type `any` (`((0, 0), (t, 1))`; CE-2044): the static type of the
+      // argument, where it proves a tuple of that structure, decides `x is
+      // T` (`IRType.proven`). The IR type alone does not say whether a
+      // `Tuple` or a `List` literal made the record, nor that its numbers
+      // are real.
+      const s = op?.type.type;
+      const shape = javascript && 'any' in p && p.any ? pointsOf(t) : undefined;
+      return t.proven === undefined &&
+        shape !== undefined &&
+        s !== undefined &&
+        !isUntyped(s) &&
+        isSubtype(s, shape)
+        ? { ...t, proven: s }
+        : t;
+    }
     // A flat list of numbers at a parameter of type `any`, of a static type
     // that proves more than its lane (`IRType.proven`; CE-1923): one
     // function per such type, where `x is T` reads it. The static type of
@@ -1328,7 +1377,7 @@ export function functionLowering(
       // A flat list of numbers of a proven static type (CE-1923), bound
       // whole: a list parameter of its length, which holds that type. A
       // point of a proven static type (CE-1968): a point parameter.
-      if (h?.proven !== undefined) {
+      if (h?.proven !== undefined && h.lane !== 'record') {
         const point = cx.tuples.get(args![i]) === 0;
         if (!point && sig.mapsAt(i, false)) return declared;
         const n = h.shape[0];
@@ -2123,7 +2172,10 @@ export function functionLowering(
                 !cx.runtimeLengths &&
                 p.shape[0] === 'run-time')
           ))
-      )
+      ) {
+        // The stores of the record of compiled code of the function
+        // literals among the arguments, after the last one (CE-1988).
+        const stores = cx.recordStores();
         early = e.ops.map((op, i) => {
           // `Nothing` at a parameter of no stated type or of type `any`: a
           // value of the type `nothing`, which the parameter holds
@@ -2153,6 +2205,8 @@ export function functionLowering(
             ? records.copying(op, lowered)
             : lowered();
         });
+        stores();
+      }
       // The interpreter lists an argument after it evaluated all of them:
       // with an effect in one of them, no argument is taken as listed
       // (`listedByConstructor()` of `lower.ts`).

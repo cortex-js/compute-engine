@@ -29,6 +29,7 @@ import { isCancellationError } from '../../interval/run-support.js';
 import type { CompiledColor } from '../types.js';
 import { interpretedColorValue } from '../compiler-tables.js';
 import {
+  isFunction,
   isMutableArray,
   isNumber,
   isString,
@@ -56,9 +57,15 @@ import {
   type Instr,
   type FieldType,
   type Program,
+  type RecordPlan,
   type Region,
   type V,
 } from './ir.js';
+import { CompiledRecord } from './compiled-record.js';
+import {
+  registerCallFrame,
+  registerFunctionValueScope,
+} from '../../boxed-expression/ambient-chain.js';
 import {
   COLOR_SPACES,
   COMPLEX_FUNCTIONS,
@@ -391,6 +398,11 @@ export const JS: Syntax = deepFreeze({
     'state.stage.bool': '_SYS.state.stage($0, $1)',
     'state.stage.arr': '_SYS.state.stage($0, $1)',
     'state.stage.color': '_SYS.state.stage($0, $1)',
+    // A slot of the record of compiled code (`recordRuntime()`).
+    'slots.store': '_SYS.slots.store($0, $1)',
+    'slots.read': '_SYS.slots.read($0)',
+    'slots.read.int': '_SYS.slots.read($0)',
+    'slots.read.bool': '_SYS.slots.read($0)',
     'state.get': '_SYS.state.get($0)',
     'state.get.int': '_SYS.state.get($0)',
     'state.get.bool': '_SYS.state.get($0)',
@@ -821,14 +833,17 @@ export type JavaScriptResult = {
  *  a unit (`arrayNote()`), which a call of the host runs first. With
  *  `hosts` and `assigns`, the write and the read of each variable that the
  *  code makes around a call of the host, as `_SYS.state` (`readAssigned()`,
- *  `writeAssigned()`). */
+ *  `writeAssigned()`). With `record`, the record of compiled code, as
+ *  `_SYS.slots`, and the function values over it that the calls of the host
+ *  receive (`recordRuntime()`). */
 export function runtimeOf(
   ce?: ComputeEngine,
   hosts?: readonly HostCall[],
   arrays?: ArrayUse,
   assigns?: readonly Assigned[],
   pending?: ReturnType<typeof assignmentState>,
-  sync?: ArraySync
+  sync?: ArraySync,
+  record?: RecordPlan
 ): SysHelpers {
   if (ce === undefined) {
     if (hosts !== undefined)
@@ -838,6 +853,9 @@ export function runtimeOf(
     return createSysRuntime();
   }
   const sys = makeSysHelpers(engineRuntimeSource(ce));
+  const recorded = record === undefined ? undefined : recordRuntime(ce, record);
+  if (recorded !== undefined)
+    Object.defineProperty(sys, 'slots', { value: recorded.slots });
   const note = arrays?.stores === true ? arrayNote(ce) : undefined;
   const before =
     pending === undefined
@@ -849,7 +867,9 @@ export function runtimeOf(
   if (hosts !== undefined)
     Object.defineProperty(sys, 'hosts', {
       value: Object.freeze(
-        hosts.map((h) => hostCaller(ce, h, before, sync?.after))
+        hosts.map((h) =>
+          hostCaller(ce, h, before, sync?.after, recorded?.values)
+        )
       ),
     });
   if (
@@ -897,6 +917,106 @@ export function runtimeOf(
       }),
     });
   return sys;
+}
+
+/**
+ * The entries of `_SYS` that `runtimeOf()` binds to the engine, each of
+ * which can evaluate an expression of the engine, and so run a function
+ * value that the code gave to the host (CE-1988; `docs/COMPILATION-MODEL.md`,
+ * "Function values"). Each one is a point of store and read of the record
+ * of compiled code: the code stores the locals that a function literal
+ * reads before the call of the host that receives it, and reads back the
+ * ones that it writes after the call. A function value given to a position
+ * declared `keeps: false` runs only during that call, so the other entries
+ * run none: an allocation of an array, and the read of a variable of the
+ * engine after a call of the host. The other entries of `_SYS`
+ * (`makeSysHelpers()`) read no engine. A test lists the entries that
+ * `runtimeOf()` adds and fails for one that is not here.
+ */
+export const ENGINE_ENTRIES: Readonly<Record<string, string>> = Object.freeze({
+  hosts: 'a call of the host: the record is stored before it and read after it',
+  arrays:
+    'an allocation of an array (`ArrayFrom`): it runs no function value of a keeps: false position',
+  state:
+    'a variable of the engine around a call of the host: it runs no function value of a keeps: false position',
+  slots: 'the store and the read of the record',
+});
+
+/**
+ * The record of compiled code of the plan `plan` (CE-1988), made once when
+ * the code is loaded: `slots`, the store and the read of the code
+ * (`_SYS.slots`), and `values`, the function value of each literal of the
+ * plan, which a call of the host gives in place of the literal
+ * (`hostCaller()`).
+ *
+ * Each function value is made as the interpreter makes one
+ * (`captureNestedLocals()` of `function-utils.ts`): the literal with a new
+ * body `Block` whose scope stands for the body scope of the literal
+ * (`registerFunctionValueScope()`) and has as its parent an activation of
+ * the scope around the literal, registered as a call frame over the record
+ * (`registerCallFrame()`). The record holds the locals of every block of
+ * the code that the literals read: the interpreter finds a local by its
+ * definition in the first activation on the chain that has it.
+ */
+function recordRuntime(
+  ce: ComputeEngine,
+  plan: RecordPlan
+): {
+  slots: {
+    store: (k: number, x: unknown) => number;
+    read: (k: number) => unknown;
+  };
+  values: ReadonlyMap<Expression, Expression>;
+} {
+  const { slots } = plan;
+  const record = new CompiledRecord(
+    ce,
+    slots.map((s) => s.definition),
+    slots.map((s) => s.name),
+    slots.map((s) => s.written ?? s.type.lane),
+    (k, x) => boxValue(ce, slots[k].type, slots[k].mark, x),
+    (k, v) => {
+      const lane = slots[k].written;
+      if (lane === 'boolean')
+        return isSymbol(v, 'True')
+          ? true
+          : isSymbol(v, 'False')
+            ? false
+            : undefined;
+      if (lane === undefined) return undefined;
+      const n = v.N();
+      return isNumber(n) && n.im === 0 ? n.re : undefined;
+    }
+  );
+  const values = new Map<Expression, Expression>();
+  for (const literal of plan.literals) {
+    const block = isFunction(literal) ? literal.ops[0] : undefined;
+    if (!isFunction(literal) || !isFunction(block))
+      throw new Error('slice: a captured function value that is not a literal');
+    const scope = block.localScope!;
+    const around = scope.parent!;
+    const frame = { ...around };
+    registerCallFrame(frame, around, record);
+    const valueScope = { ...scope, parent: frame };
+    registerFunctionValueScope(valueScope, scope);
+    const body = ce._fn('Block', block.ops, {
+      scope: valueScope,
+      metadata: { sourceOffsets: block.sourceOffsets },
+    });
+    values.set(
+      literal,
+      ce._fn('Function', [body, ...literal.ops.slice(1)], {
+        metadata: { sourceOffsets: literal.sourceOffsets },
+      })
+    );
+  }
+  return {
+    slots: Object.freeze({
+      store: (k: number, x: unknown) => record.store(k, x),
+      read: (k: number) => record.read(k),
+    }),
+    values,
+  };
 }
 
 /** The synchronization of the arrays that the code reads or stores with a
@@ -1248,7 +1368,8 @@ function hostCaller(
   ce: ComputeEngine,
   h: HostCall,
   before?: () => void,
-  after?: () => void
+  after?: () => void,
+  recorded?: ReadonlyMap<Expression, Expression>
 ): (...args: unknown[]) => number | boolean {
   const call = h.call as unknown as {
     _withSameBinding(ops: ReadonlyArray<Expression>): Expression;
@@ -1265,10 +1386,12 @@ function hostCaller(
     // The stores of the unit before the call (`arrayNote()`).
     before?.();
     // A function value (`IRType.engine`; CE-1911): its expression, which
-    // the evaluation of the call evaluates, as the interpreter's does.
+    // the evaluation of the call evaluates, as the interpreter's does; for
+    // a literal that reads a local of the code, the function value over
+    // the record of the code (CE-1988, `recordRuntime()`).
     const ops = args.map((x, k) =>
       h.values?.[k] !== undefined
-        ? h.values[k]
+        ? (recorded?.get(h.values[k]) ?? h.values[k])
         : h.types[k].shape.length > 0 ||
             h.marks[k] !== undefined ||
             h.types[k].lane === 'record' ||
@@ -1625,7 +1748,15 @@ export function printJavaScript(
           ? assignmentState(ce, p.assigns!)
           : undefined;
       const sync = ce !== undefined ? arraySync(ce, p) : undefined;
-      const sys = runtimeOf(ce, p.hosts, p.arrays, p.assigns, pending, sync);
+      const sys = runtimeOf(
+        ce,
+        p.hosts,
+        p.arrays,
+        p.assigns,
+        pending,
+        sync,
+        p.record
+      );
       const raw = (
         literal
           ? twoStageRunner(sys, preambleOnce, [], `return (${code});`)()
@@ -1648,9 +1779,28 @@ export function printJavaScript(
   // `lazy`: built at the first call (a worker program, which the calling
   // thread runs only for a sub-range that the pool did not complete).
   let built: JavaScriptResult['run'] | undefined = lazy ? undefined : make();
-  const run: JavaScriptResult['run'] = lazy
+  let run: JavaScriptResult['run'] = lazy
     ? (...args) => (built ??= make())(...args)
     : built!;
+  // A program with a record of compiled code (CE-1988): a run that starts
+  // while another run is in progress (a function of the host that runs the
+  // code that called it) would store over the slots of the outer run, so
+  // it runs another instance of the code, with a record of its own, made
+  // at the first such run of each depth.
+  if (p.record !== undefined) {
+    const first = run;
+    const instances: JavaScriptResult['run'][] = [];
+    let depth = 0;
+    run = (...args) => {
+      const r = depth === 0 ? first : (instances[depth - 1] ??= make());
+      depth += 1;
+      try {
+        return r(...args);
+      } finally {
+        depth -= 1;
+      }
+    };
+  }
   return {
     code,
     preambleOnce,

@@ -342,6 +342,11 @@ type OperatorDefinitionFlags = {
    * indices default to `true`. Read it through `invokesAt`/`invokesNone`. See
    * `types-definitions.ts`. */
   invokes: boolean | { readonly [operandIndex: number]: boolean };
+  /** Whether the operator can apply a function value that it received at
+   * an operand position after it returned: a uniform boolean, or a map from
+   * 0-based operand index to a boolean whose missing indices default to
+   * `true`. Read it through `keepsAt`. See `types-definitions.ts`. */
+  keeps: boolean | { readonly [operandIndex: number]: boolean };
   /** Per operand position (0-based index), the effects this operator ABSORBS
    * rather than re-emits. See `types-definitions.ts`. */
   discharges:
@@ -601,6 +606,9 @@ interface BoxedOperatorDefinition
   /** True if operand position `i` may INVOKE a function-valued operand.
    * See `types-definitions.ts`. */
   invokesAt(i: number): boolean;
+  /** True if the operator can apply a function value received at operand
+   * position `i` after it returned. See `types-definitions.ts`. */
+  keepsAt(i: number): boolean;
   /** True when NO operand position invokes — the operator-level pre-gate.
    * See `types-definitions.ts`. */
   readonly invokesNone: boolean;

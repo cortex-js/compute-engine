@@ -61,6 +61,9 @@ describe('IR slice: GLSL text', () => {
       // The write and the read of a variable of the engine around a call of
       // the host.
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('state.')),
+      // The store and the read of a slot of the record of compiled code
+      // around a call of the host (CE-1988).
+      ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('slots.')),
       'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int',
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',

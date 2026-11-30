@@ -4,6 +4,7 @@ import type {
   Interval,
   IntervalResult,
 } from '../interval/types.js';
+import type { Expression } from '../types-expression.js';
 
 /**
  * The arithmetic discipline a compilation runs under: how a numeric binding
@@ -568,6 +569,25 @@ export type FreeSymbolType = {
    * no definition at all).
    */
   provenance: 'declared' | 'inferred';
+};
+
+/**
+ * A reference of a compile result (`CompilationResult.references`): a name
+ * whose value the code reads at each run, from the inputs object that the
+ * caller gives `run()`.
+ */
+export type CompiledReference = {
+  /** The name, which is the key of the value in the inputs object. */
+  name: string;
+  /** `local`: a local of the record of locals that a function value
+   *  keeps. `variable`: a variable of the engine, which `run()` reads from
+   *  its definition when the inputs object does not give it. */
+  kind: 'local' | 'variable';
+  /** The type that the code was compiled for, as a type string. */
+  type: string;
+  /** The type that the code reads it as on this target (as
+   *  `FreeSymbolType.lowered`). */
+  lowered: string;
 };
 
 /**
@@ -1367,6 +1387,54 @@ export type CompilationResult<
    * Absent when the code calls no function of the host.
    */
   hostCalls?: string[];
+
+  /**
+   * JavaScript and GLSL, with the option `references`. The names whose
+   * value the code reads at each run, where a compilation without the option puts
+   * the value in the code (`CompiledReference`). A `local` reference is a
+   * local of the record of locals that a function value keeps, read in the
+   * text of one function value that the compilation reads: the root, or the
+   * value of a name that the text of the root reads. It is read as an input
+   * of the code (`_.turn` on JavaScript, the name `turn` of a uniform of
+   * the type `lowered` on GLSL), bound by its definition, and it is not in
+   * `freeSymbols` nor in `symbolDeps`. A compilation with the option
+   * that reads another local of a record declines; a declined result has no
+   * `references` and no `readReferences`.
+   *
+   * Empty when the code reads no reference. A result with references has
+   * `run` and `readReferences` but no `broadcast`, `broadcastAsync`,
+   * `runAsync`, `batch`, `willUsePool` or `entryPlan` (each would run or
+   * describe the code without the check of the references), and it is not
+   * `shippable`.
+   */
+  references?: CompiledReference[];
+
+  /**
+   * JavaScript and GLSL, with the option `references`. The values of the
+   * references, by name, read and checked as `run()` needs them: give the
+   * result in the inputs object of `run()`. On GLSL they are the values of
+   * the uniforms: a number, a boolean, and for a colour the array of its
+   * sRGB channels and its alpha (a `vec4`).
+   *
+   * With a function value, each `local` reference is read from the first
+   * record on the chain of the body scope of that value that holds the
+   * definition of the local: the function value that the host received at
+   * this call, of the literal that was compiled or a copy of it. A value
+   * is converted as `run()` converts a variable of `assigns`: the machine
+   * number of a number, a boolean, the colour object of a colour.
+   *
+   * A `variable` reference is read from its definition, with or without a
+   * function value.
+   *
+   * Throws a `StaleReferenceError` (a `TypeError` whose field `reference`
+   * is the name) when a variable was declared again since the code was
+   * compiled, when the function value is not a value of the function
+   * literal that the code was compiled for (or a copy boxed in the body
+   * scope of such a value), when no record of the function value holds a
+   * local, when no function value is given and the result has a `local`
+   * reference, and when a value is not of the type of its reference.
+   */
+  readReferences?: (functionValue?: Expression) => Record<string, unknown>;
 
   /**
    * JavaScript only. Present when the code reads or writes a mutable array

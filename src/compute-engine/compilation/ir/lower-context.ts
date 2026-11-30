@@ -40,6 +40,8 @@ import type {
 } from './ir.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
+import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
+import { referencesInForce } from '../references.js';
 
 export type Fn = Expression & FunctionInterface;
 
@@ -446,9 +448,17 @@ export type Lowering = {
    *  not a function value. A function value is a name whose static type is
    *  a function type and that the program does not bind, a function
    *  literal, or a parameter that holds such a value. A function literal
-   *  that reads a name that the program binds (a parameter, a local)
-   *  declines: the engine does not see the value of that name. */
+   *  that reads a name that the program binds (a parameter, a local) is
+   *  given over the record of compiled code on plain JavaScript, when each
+   *  position of the host that it reaches is declared `keeps: false`
+   *  (CE-1988); otherwise it declines: the engine does not see the value of
+   *  that name. */
   engineArgument(op: Expression): V | undefined;
+  /** Before the arguments of a call of a user function or of a protocol
+   *  method are lowered: the function that emits, after the last one and
+   *  before the call, the stores of the record of compiled code of their
+   *  function literals (CE-1988, `recordStores()` of `lower.ts`). */
+  recordStores(): () => void;
   /** The value of the known string `v` that the place `place` (a
    *  parameter `f#i`, a record field `T.k`) keeps in its type, or
    *  `undefined`: the last lowering keeps a constant only at a place whose
@@ -751,6 +761,18 @@ export function userBinding(
     ? od._lambdaLiteral
     : (e.valueDefinition?.value as Expression | undefined);
   if (key === undefined || !isFunction(value, 'Function')) return undefined;
+  // With the option `references` (CE-1988), a function value held by a
+  // local of a record is not put in the code: the local can hold another
+  // function at the next run.
+  if (
+    !od?._isLambda &&
+    referencesInForce() !== undefined &&
+    isActivatedDefinition(key)
+  )
+    decline(
+      e,
+      `a call of ${e.operator}, a function value held by a local of a function value (the option references)`
+    );
   return { key, literal: value as Fn };
 }
 

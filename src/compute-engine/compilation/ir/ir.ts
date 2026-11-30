@@ -371,6 +371,10 @@ export type Program = {
    *  operation `hostCallOp(k)` of `lower.ts` calls the entry `k`
    *  (`hostCall()` of `lower.ts`). */
   readonly hosts?: readonly HostCall[];
+  /** The record of the locals that the function literals given to a
+   *  function of the host read (CE-1988, `engineArgument()` of `lower.ts`);
+   *  absent when no such literal reads a local of the code. */
+  readonly record?: RecordPlan;
   /** The mutable arrays that the program reads or writes
    *  (`lower-arrays.ts`); absent when it touches none. */
   readonly arrays?: ArrayUse;
@@ -443,6 +447,32 @@ export type HostCall = {
    *  evaluates the argument (CE-1911). */
   readonly values?: readonly (Expression | undefined)[];
   readonly result: Lane | 'nothing';
+};
+
+/** The record of compiled code (CE-1988; `docs/COMPILATION-MODEL.md`,
+ *  "Function values"): one slot for each local or parameter of the code
+ *  that a function literal given to a function of the host reads, at a
+ *  position declared `keeps: false`. The code stores each one in its slot
+ *  before the call (`slots.store`) and reads the slot of each one that a
+ *  literal writes after it (`slots.read`). `literals`: the literals whose
+ *  function value is made over the record, once when the code is loaded
+ *  (`recordRuntime()` of `print-js.ts`). */
+export type RecordPlan = {
+  readonly slots: readonly RecordSlot[];
+  readonly literals: readonly Expression[];
+};
+
+/** A slot of a record of compiled code: the name of the local, its
+ *  definition, the IR type of its value (a run-time length is `-1`) and its
+ *  tuple mark, from which the engine's value is made when the interpreter
+ *  reads it (`boxValue()` of `print-js.ts`), and `written`, the lane of a
+ *  local that a literal writes, which the code reads back. */
+export type RecordSlot = {
+  readonly name: string;
+  readonly definition: BoxedValueDefinition;
+  readonly type: IRType;
+  readonly mark: number | undefined;
+  readonly written?: 'real' | 'integer' | 'boolean';
 };
 
 /** A variable of the engine that a root function literal assigns: its name,

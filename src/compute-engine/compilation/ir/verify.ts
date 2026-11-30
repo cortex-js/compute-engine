@@ -263,6 +263,16 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             fail(`${i.op} v${i.out}: the result is not ${typeToString(r)}`);
           return;
         }
+        // The store of a slot of the record of compiled code (CE-1988): an
+        // integer index and a value of any type, which the slot holds as
+        // it is.
+        if (i.op === 'slots.store') {
+          if (i.args.length !== 2 || type(i.args[0]).lane !== 'integer')
+            fail(`${i.op}: not an index and a value`);
+          if (!equal(type(i.out), scalarType('real')))
+            fail(`${i.op} v${i.out}: the result is not real`);
+          return;
+        }
         // An array (`arr.ref`, a construction): the verifier reads the
         // cells from its type, which the signature does not state.
         if (rowOfOp(rows, i.op)?.signature[1] === 'array') {

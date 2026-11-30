@@ -278,7 +278,7 @@ fi
 # that other sessions made after it (warn_unchecked).
 CHECKED_SHA=$(git rev-parse HEAD)
 # warn_unchecked <commit>: when other sessions committed between the release
-# checks and <commit>, name those commits and continue. The release checks
+# checks and <commit> (included), name those commits and continue. The release checks
 # read the files of the main tree, which hold the uncommitted work of other
 # sessions too, so they never checked exactly one commit; what they check
 # (formatting, lint, documentation references, circular imports, the script
@@ -406,7 +406,8 @@ else
   done < <(git log --format='%H%x09%s' "$BEFORE_SHA..HEAD")
   [ -n "$RELEASE_SHA" ] ||
     fail "git commit succeeded, but no commit after ${BEFORE_SHA:0:9} has the message \"$COMMIT_MESSAGE\". Nothing was published. Find the release commit with 'git log'."
-  warn_unchecked "$RELEASE_SHA"
+  # The parent: the release commit is not a commit of another session.
+  warn_unchecked "$RELEASE_SHA^"
   echo "✓ Committed ${RELEASE_SHA:0:9} \"$COMMIT_MESSAGE\""
 fi
 

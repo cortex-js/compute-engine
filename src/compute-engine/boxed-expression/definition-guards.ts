@@ -109,6 +109,7 @@ function isDefaultOperatorFlags(def: BoxedOperatorDefinition): boolean {
     missingStrip?: unknown;
     frameProtocol?: unknown;
     invokes?: unknown;
+    keeps?: unknown;
     discharges?: unknown;
     holdClass?: unknown;
     readsRandomFrame?: unknown;
@@ -157,6 +158,7 @@ function isDefaultOperatorFlags(def: BoxedOperatorDefinition): boolean {
     d.effects === undefined &&
     d.frameProtocol === undefined &&
     (d.invokes === undefined || d.invokes === true) &&
+    (d.keeps === undefined || d.keeps === true) &&
     d.discharges === undefined &&
     (d.holdClass === undefined || d.holdClass === 'evaluate') &&
     !d.readsRandomFrame

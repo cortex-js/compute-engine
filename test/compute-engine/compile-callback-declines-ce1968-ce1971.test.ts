@@ -6,7 +6,8 @@
  *   `Tuple` literal of numbers. The test is decided by the static type of
  *   the argument (`IRType.proven`, `heldOf()` of `lower-functions.ts`);
  *   where it does not prove the type (`(t, sqrt(t - 5))`), the compilation
- *   declines.
+ *   declines. CE-2044: the same for a `Tuple` literal of points
+ *   (`((0, 0), (t, 1))`, the rectangle of `image`).
  * - CE-1970: `N(options, 15)` of a dictionary literal whose values are
  *   tuples, lists, strings and booleans (`numeric()` of `lower-match.ts`).
  * - CE-1971: `length(listFrom(parts))` of a rest parameter `...parts`.
@@ -35,6 +36,11 @@ function tested(b: any) -> real { if b is tuple<real, real> { b[1] } else { 0 } 
 function testedInt(b: any) -> real { if b is tuple<integer, integer> { b[1] } else { 0 } }
 function sum2(b: any) -> real { if b is tuple<real, real> { b[1] + b[2] } else { -1 } }
 function forward(b: any) -> real { tested(b) }
+function rect(b: any) -> real { if b is tuple<tuple<real, real>, tuple<real, real>> { b[2][1] } else { 0 } }
+function rectInt(b: any) -> real { if b is tuple<tuple<integer, integer>, tuple<real, real>> { 1 } else { 0 } }
+function listed(b: any) -> real { if b is list<tuple<real, real>> { 1 } else { 0 } }
+function mixed(b: any) -> real { if b is tuple<real, tuple<real, real>> { b[1] + b[2][2] } else { -1 } }
+function forwardRect(b: any) -> real { rect(b) }
 function rounded(options: any) -> R { R("canvas", [N(options, 15)]) }
 function numeric(options: any) { N(options, 15) }
 function variadic(...parts) -> real { length(listFrom(parts)) }
@@ -131,6 +137,30 @@ describe('CE-1968: a tuple type test of a parameter of type any', () => {
     );
     // `(t, 1)` is `tuple<real, integer>`, which proves no integer at `t`.
     declines('testedInt((t, 1))', 'neither proves nor excludes');
+  });
+});
+
+describe('CE-2044: a type test of a tuple of points at a parameter of type any', () => {
+  test('a tuple of points whose static type proves the type', () => {
+    same('rect(((0, 0), (t, 1)))');
+    same('rectInt(((0, 0), (t, 1)))');
+    same('mixed((t, (1, t)))');
+    same('forwardRect(((0, 0), (t, 1)))');
+  });
+  test('two calls with tuples of two proofs, and a list: one function each', () => {
+    same('rect(((0, 0), (t, 1))) + rect(((1, 1), (2 * t, 1)))');
+    same('rect(((0, 0), (t, 1))) + rect([(0, 0), (t, 1)])');
+  });
+  test('a list of points, and another tuple type, are excluded', () => {
+    same('rect([(0, 0), (t, 1)])');
+    same('listed(((0, 0), (t, 1)))');
+    same('tested(((0, 0), (t, 1)))');
+  });
+  test('a tuple whose static type does not prove the type declines', () => {
+    // `sqrt(t - 5)` is complex in the interpreter.
+    declines('rect(((0, 0), (sqrt(t - 5), 1)))', 'neither proves nor excludes');
+    // `(t, 0)` is `tuple<real, integer>`, which proves no integer at `t`.
+    declines('rectInt(((t, 0), (t, 1)))', 'neither proves nor excludes');
   });
 });
 

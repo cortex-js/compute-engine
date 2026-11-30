@@ -286,6 +286,8 @@ registerStepLabels({
   'solve.system.substitute': 'Substitute into the remaining equations',
   'solve.system.product-sum':
     'Rewrite the sum and product conditions as a quadratic',
+  'solve.system.groebner':
+    'Compute a Gröbner basis: a triangular system with the same solutions',
   'solve.case': 'Consider the next case',
   // System-of-inequalities phases
   'solve.system.normalize-inequality':
