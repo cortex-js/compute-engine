@@ -2,6 +2,16 @@
 
 ### Improvements
 
+- **A search in a list of lists compiles.** With `xss: list<list<integer>>`,
+  `Map(k ↦ Contains(xss, k), xss)`, `Contains(xss, [2, 3])`,
+  `IndexOf(xss, [2, 3])`, `Element([2, 3], xss)` and `Unique(xss)` declined
+  ("a list where a scalar is required") and ran in the interpreter. They now
+  compile on the `javascript` target: a row matches when it has the same
+  length and the same elements. A list or a needle that the interpreter holds
+  as a lazy view, such as `Contains(xss, Reverse([3, 2]))`, still declines, as
+  the interpreter does not find such a view equal to a list of the same
+  elements.
+
 - **A timer callback that gives the host a pixel function that reads a point
   compiles.** A callback such as
   `t => do { let p = (cos(t), sin(t)); picture.fill((x, y) => … p[1] … p[2] …) }`

@@ -53,6 +53,7 @@ import {
   LANE_MISMATCH,
   listedOf,
   WidenList,
+  type Binding,
   type Fn,
   type Lowering,
   type Source,
@@ -1166,7 +1167,17 @@ export function listLowering(cx: Lowering) {
         e,
         `${e.operator} of a function that is not a literal of one parameter`
       );
-    return over(e, source(l), param, f.ops[0], filter, f);
+    const s = source(l);
+    // The element of a list that the interpreter holds is a value that it
+    // holds (`heldList()`): a search can read it as a list (CE-646).
+    if (!heldList(l)) return over(e, s, param, f.ops[0], filter, f);
+    const exact = exactDoubles(l);
+    const at = (k: V): V => {
+      const x = s.at(k);
+      heldElements.set(x, exact);
+      return x;
+    };
+    return over(e, { length: s.length, at }, param, f.ops[0], filter, f);
   };
 
   /** `Map(f, L1, …, Ln)` of two lists or more and a function literal of
@@ -1947,6 +1958,204 @@ export function listLowering(cx: Lowering) {
       ]),
     ]);
 
+  /** The binding of `name` in the frames, the innermost first. */
+  const bindingOf = (name: string): Binding | undefined => {
+    for (let i = cx.frames.length - 1; i >= 0; i--) {
+      const binding = cx.frames[i].names.get(name);
+      if (binding !== undefined) return binding;
+    }
+    return undefined;
+  };
+
+  /** The elements of a list that the interpreter holds (`heldList()`),
+   *  which `build()` binds to the parameter of a `Map` or a `Filter`, and
+   *  whether their numbers are the doubles that it holds
+   *  (`exactDoubles()`). */
+  const heldElements = new Map<V, boolean>();
+
+  /** The interpreter holds the value of `x` as a list, never as a lazy
+   *  view: an input (a free name with no value), the element of such a list
+   *  that a `Map` or a `Filter` binds (`heldElements`), or a `List` literal
+   *  whose elements are numbers or such lists. Its `isSame()` does not
+   *  find a lazy view (`Map(e ↦ e, [Map(j ↦ j + 1, ys), [9]])`, the
+   *  argument `Reverse([3, 2])` of a parameter) equal to a list with the
+   *  same elements, and compiled code, which holds a view as an array,
+   *  would (CE-646). */
+  const heldList = (x: Expression): boolean => {
+    if (isSymbol(x)) {
+      // A variable of the engine that holds a value is read as an input
+      // too, and its value can be a view: it declines.
+      const binding = bindingOf(x.symbol);
+      if (binding === undefined || binding.role === 'input')
+        return x.isConstant !== true && x.value === undefined;
+      return heldElements.has(binding.v);
+    }
+    return (
+      literalList(cx, x) &&
+      x.ops.every((y) => y.type.matches('number') || heldList(y))
+    );
+  };
+
+  /** The numbers of the held list `x` (`heldList()`) are the doubles that
+   *  the interpreter holds: of an input, of an element whose list has
+   *  doubles, or float and integer literals (the interpreter compares
+   *  exact values, and `1/3` is not its double). */
+  const exactDoubles = (x: Expression): boolean => {
+    if (isSymbol(x)) {
+      // A constant (`Pi`, a declared constant of value `1/3`) or a
+      // variable with a value holds an exact value, not its double.
+      const binding = bindingOf(x.symbol);
+      return binding === undefined || binding.role === 'input'
+        ? x.isConstant !== true && x.value === undefined
+        : heldElements.get(binding.v) === true;
+    }
+    if (isNumber(x)) return x.isExact !== true || x.type.matches('integer');
+    return isFunction(x, 'List') && x.ops.every(exactDoubles);
+  };
+
+  /** The value of `x` is a list whose elements are lists of numbers. */
+  const listOfLists = (x: Expression): boolean =>
+    x.type.matches('list<list<number>>');
+
+  /** The lists `sx` and `sy` are the same list of doubles: of one length,
+   *  and the same double (`same()`, equal for two integers) at each index
+   *  (the interpreter's `isSame()` of two lists that it holds). */
+  const sameList = (e: Fn, sx: Source, sy: Source): V => {
+    const and = rowOfHead(cx.rows, 'And')!;
+    const n = int(e, 'Min', sx.length, sy.length);
+    const each = accumulate(
+      e,
+      and,
+      b.constant(true, 'boolean'),
+      integer(0),
+      int(e, 'Subtract', n, integer(1)),
+      (j) => {
+        const [p, q] = [sx.at(j), sy.at(j)];
+        if (!real(p) || !real(q))
+          decline(e, `${e.operator} of other than lists of real numbers`);
+        return type(p).lane === 'integer' && type(q).lane === 'integer'
+          ? cx.apply(e, 'Equal', [p, q])
+          : same(e, p, q);
+      }
+    );
+    return cx.apply(e, 'And', [
+      cx.apply(e, 'Equal', [sx.length, sy.length]),
+      each,
+    ]);
+  };
+
+  /** The rows of the list of lists `l`, each read where it is read: of a
+   *  value of the lane `rows`, its elements in place (`rows.get`), with no
+   *  copy of the row that `source()` makes; of another list, the element
+   *  of `source()`. */
+  const rowReader = (
+    l: Expression
+  ): { length: V; row: (i: V) => Source; source: Source } => {
+    // `l` lowered once: `source()` reads `chunks()` as here.
+    const r = chunks(l);
+    if (typeof r === 'number' && type(r).shape.length === 0)
+      decline(l, 'a scalar where a list is required');
+    const s =
+      r === undefined
+        ? source(l)
+        : typeof r === 'number'
+          ? listSource(r)
+          : r.source();
+    // The rows of a `Chunk` or a `Partition` (no `lane`) are made each where
+    // it is read.
+    const g =
+      typeof r === 'number' ? r : r?.lane !== undefined ? r.rows() : undefined;
+    const lane = g === undefined ? undefined : cx.rowsElements.get(g);
+    if (g === undefined || lane === undefined || type(g).lane !== 'rows')
+      return { length: s.length, row: (i) => listSource(s.at(i)), source: s };
+    const get = lane === 'integer' ? 'rows.get.int' : 'rows.get';
+    return {
+      length: s.length,
+      row: (i) => ({
+        length:
+          cx.rowWidths.get(g) ??
+          b.op('rows.len', [g, i], scalarType('integer')),
+        at: (j) => b.op(get, [g, i, j], scalarType(lane)),
+      }),
+      source: s,
+    };
+  };
+
+  /** `x` is a real number. */
+  const real = (x: V): boolean =>
+    isSubLane(type(x).lane, 'real') && type(x).shape.length === 0;
+
+  /** The list of lists `l` of `Contains`, `IndexOf`, `Element` or `Unique`
+   *  (and its needle), held by the interpreter (`heldList()`) with numbers
+   *  that compare as it compares them: integers, or the doubles that it
+   *  holds (`exactDoubles()`); a decline otherwise. */
+  const heldRows = (e: Fn, l: Expression, needle?: Expression): void => {
+    const xs = needle === undefined ? [l] : [l, needle];
+    if (!xs.every(heldList))
+      decline(
+        e,
+        `${e.operator} of a list of lists that the interpreter may hold as a lazy view`
+      );
+    const integers =
+      l.type.matches('list<list<integer>>') &&
+      (needle === undefined || needle.type.matches('list<integer>'));
+    if (!integers && !xs.every(exactDoubles))
+      decline(
+        e,
+        `${e.operator} of a value that the interpreter may hold exactly`
+      );
+  };
+
+  /** `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of
+   *  lists of real numbers and a list of real numbers, both held by the
+   *  interpreter (`heldRows()`): a filter of the indices from 0 whose row
+   *  is the same list as `v` (`sameList()`), as `search()` of a number
+   *  (CE-646). */
+  const searchRows = (e: Fn, l: Expression, needle: Expression): V => {
+    heldRows(e, l, needle);
+    const effects = b.changes();
+    const rows = rowReader(l);
+    const v = cx.value(needle)!;
+    // A tuple is not the same as a list (`Contains([[1, 2]], (1, 2))` is
+    // `False`).
+    if (type(v).shape.length !== 1 || cx.tuples.get(v) !== undefined)
+      decline(needle, 'a needle that is not a list of real numbers');
+    const sv = listSource(v);
+    const kept = over(
+      e,
+      { length: rows.length, at: (k) => k },
+      '',
+      (_x, k) => sameList(e, rows.row(k), sv),
+      true,
+      e
+    );
+    if (b.changes() > effects)
+      decline(
+        e,
+        `${e.operator} of a list with an effect (the interpreter stops at the first match)`
+      );
+    return found(e, kept);
+  };
+
+  /** Of the filter `kept` of the indices from 0 whose element matches:
+   *  `Contains` (`Element`) is a count above 0, `IndexOf` the first index
+   *  kept plus 1, or 0. */
+  const found = (e: Fn, kept: V): V => {
+    const any = cx.apply(e, 'Less', [integer(0), listSource(kept).length]);
+    if (e.operator !== 'IndexOf') return any;
+    return cx.branch(
+      e,
+      any,
+      () =>
+        cx.apply(e, 'Add', [
+          b.op('elem', [kept, integer(0)], elementType(type(kept))),
+          integer(1),
+        ]),
+      () => integer(0),
+      true
+    )!;
+  };
+
   /** `Any(L, p)` and `All(L, p)`, and of a list of booleans `Any(L)` and
    *  `All(L)`: the count of a filter of `L` by `p` (by its elements with no
    *  `p`), compared with 0 or with the length. The interpreter stops at the
@@ -2015,6 +2224,9 @@ export function listLowering(cx: Lowering) {
         return b.constant(verdict, 'boolean');
       }
     }
+    // A list in a list of lists (CE-646).
+    if (listOfLists(l) && needle.type.matches('list<number>'))
+      return searchRows(e, l, needle);
     // The interpreter compares exact values (`1/3` is not its double, and
     // `3·0.1` in a `Range` is `0.3`): the doubles compare as it does for
     // integers, and for inputs and float literals.
@@ -2079,8 +2291,6 @@ export function listLowering(cx: Lowering) {
         e,
         `${e.operator} of a value that the interpreter may hold exactly`
       );
-    const real = (x: V) =>
-      isSubLane(type(x).lane, 'real') && type(x).shape.length === 0;
     if (!real(v)) decline(e, `${e.operator} of other than real numbers`);
     const kept = over(
       e,
@@ -2099,20 +2309,7 @@ export function listLowering(cx: Lowering) {
         e,
         `${e.operator} of a list with an effect (the interpreter stops at the first match)`
       );
-    const n = listSource(kept).length;
-    const found = cx.apply(e, 'Less', [integer(0), n]);
-    if (e.operator !== 'IndexOf') return found;
-    return cx.branch(
-      e,
-      found,
-      () =>
-        cx.apply(e, 'Add', [
-          b.op('elem', [kept, integer(0)], elementType(type(kept))),
-          integer(1),
-        ]),
-      () => integer(0),
-      true
-    )!;
+    return found(e, kept);
   };
 
   /** `Sort(L, f)`. Of a function of one parameter, a sort key: the
@@ -4009,7 +4206,35 @@ export function listLowering(cx: Lowering) {
     if (h === 'Unique') {
       // The elements that no earlier element equals (NaN equals NaN, as
       // the interpreter's; a string by its text, CE-1574), in order: a
-      // filter whose test is a loop over the elements before.
+      // filter whose test is a loop over the elements before. Of a list of
+      // lists held by the interpreter, a row is the same list as an earlier
+      // row (`sameList()`, CE-646).
+      if (listOfLists(e.ops[0])) {
+        heldRows(e, e.ops[0]);
+        const effects = b.changes();
+        const rows = rowReader(e.ops[0]);
+        if (b.changes() > effects) decline(e, 'Unique of a list with an effect');
+        // The element kept is the row of `source()`; the rows compared
+        // are read in place.
+        return over(
+          e,
+          rows.source,
+          '',
+          (_x, k) =>
+            cx.apply(e, 'Not', [
+              accumulate(
+                e,
+                rowOfHead(cx.rows, 'Or')!,
+                b.constant(false, 'boolean'),
+                integer(0),
+                cx.apply(e, 'Subtract', [k, integer(1)]),
+                (j) => sameList(e, rows.row(j), rows.row(k))
+              ),
+            ]),
+          true,
+          e
+        );
+      }
       const l = cx.value(e.ops[0])!;
       const text = texts(l);
       const s = listSource(text ? l : reals(e, l));

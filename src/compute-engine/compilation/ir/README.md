@@ -2545,6 +2545,18 @@ interpreter's value for every length, also 0:
   declines; the compiled code tests every element (a predicate that fails after
   the deciding element is a known limitation). GLSL (a filter) and the interval
   mode decline them.
+- `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of lists of
+  real numbers and a list `v`, and `Unique(L)` of a list of lists (CE-646), are
+  the searches above with a row for an element: a row is the same as `v` when
+  it has the length of `v` and the same double at each index (`sameList()`),
+  read in place for a list of the lane `rows` (`rows.get`, no copy of the row).
+  The interpreter does not find a lazy view (a `Map`, a `Reverse`, the element
+  of such a list) equal to a list of the same elements, and the compiled code,
+  which holds a view as an array, would; so both operands must be lists that
+  the interpreter holds (`heldList()`): an input, a `List` literal of numbers
+  or of such lists, or the element that a `Map` or a `Filter` of one list binds
+  to its parameter. Another operand declines, as does a value that the
+  interpreter may hold exactly, under the rule of `Contains` above.
 - `Dot(u, v)` of two lists of real numbers or points of one length is the sum
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
