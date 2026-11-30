@@ -997,28 +997,35 @@ export function functionLowering(
     type(v).shape.length === 1 &&
     type(v).lane === 'real';
   /** A scalar number `v` (of the expression `op`) whose static type proves
-   *  `real` (`cx.staticType()`; CE-2104). */
-  const provesReal = (v: V | undefined, op: Expression | undefined) =>
+   *  `real` (`cx.staticType()`; CE-2104), the argument of the parameter
+   *  `param`, which holds a real by this proof. */
+  const provesReal = (
+    v: V | undefined,
+    op: Expression | undefined,
+    param: V
+  ) =>
     v !== undefined &&
     op !== undefined &&
     type(v).shape.length === 0 &&
     (type(v).lane === 'real' || type(v).lane === 'integer') &&
     !cx.tuples.has(v) &&
-    isSubtype(cx.staticType(op), 'real');
+    isSubtype(cx.staticType(op, param), 'real');
   /** On JavaScript, a parameter of no stated type whose argument `v` (of
    *  the expression `op`) proves `real` (`provesReal()`): the parameter
    *  holds a real (`Lowering.realParams`) in the function lowered for this
-   *  call, until a later call proves less (`call()`; CE-2104). */
+   *  call, until a later call proves less (`call()`; CE-2104). `param` is
+   *  the value of the parameter. */
   const realAt = (
     p: ReturnType<typeof signatureTypes>['params'][number],
     v: V | undefined,
-    op: Expression | undefined
+    op: Expression | undefined,
+    param: V
   ) =>
     javascript &&
     'open' in p &&
     p.open &&
     !('any' in p && p.any) &&
-    provesReal(v, op);
+    provesReal(v, op, param);
   /** The lanes of the open parameters at a call of the arguments `args`:
    *  one IR function per key, so that a call with a real and a call with a
    *  complex argument each call a function of the lane of its argument,
@@ -1610,7 +1617,7 @@ export function functionLowering(
         paramType.lane === 'real' &&
         paramType.shape.length === 0 &&
         !('tuple' in t && t.tuple !== undefined) &&
-        realAt(declared, args?.[i], e.ops[i])
+        realAt(declared, args?.[i], e.ops[i], v)
       ) {
         cx.realParams.add(v);
         real[i] = v;
@@ -2555,7 +2562,7 @@ export function functionLowering(
       if (
         real !== undefined &&
         cx.realParams.has(real) &&
-        !provesReal(values[i], op) &&
+        !provesReal(values[i], op, real) &&
         !cx.revokeReal(real)
       )
         decline(

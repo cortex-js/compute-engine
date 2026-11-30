@@ -454,11 +454,14 @@ export type Lowering = {
   /** The static type of `e`, where each name bound to a value of
    *  `realParams` has the type `real`: `t / 100` of such a `t` is `real`,
    *  as it is for `t: real`. The static type of `e` itself when it proves
-   *  `real` or reads no such name (CE-2104). */
-  staticType(e: Expression): Type;
+   *  `real` or reads no such name (CE-2104). With `via`, a value of
+   *  `realParams` that holds a real because `e` proves `real`: the names
+   *  of `e` give that proof, and no static type relies on them yet. */
+  staticType(e: Expression, via?: V): Type;
   /** Removes `v` from `realParams`, where a later call of the function
-   *  gives it a value that proves less. `false`, and `v` stays, when a
-   *  static type of `staticType()` has already relied on it (CE-2104). */
+   *  gives it a value that proves less, with each value whose proof it gave
+   *  (`staticType(e, via)`). `false`, and every value stays, when a static
+   *  type of `staticType()` has already relied on one of them (CE-2104). */
   revokeReal(v: V): boolean;
   /** The tests decided from the IR types of their operands in the function
    *  lowered for them (CE-1652, step 4b): `x is T` of a parameter of

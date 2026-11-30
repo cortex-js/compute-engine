@@ -1413,12 +1413,16 @@ function lowerOnce(
   /** The values of `realParams` that a static type of `staticType()` has
    *  relied on (`Lowering.revokeReal()`). */
   const reliedReal = new Set<V>();
+  /** For a value of `realParams`, the values of `realParams` whose proof
+   *  `staticType(e, via)` took from it: a revoke of the value revokes them
+   *  (`Lowering.revokeReal()`). */
+  const derivedReal = new Map<V, Set<V>>();
   /** `Lowering.staticType()`: `e` boxed again in a scope that declares
    *  each such name `real`, inside the innermost scope of the walk, as the
    *  host would box the program with `t: real`. Only where the static type
    *  of `e` does not prove `real`, so a program that compiles today boxes
    *  nothing again. */
-  const staticType = (e: Expression): Type => {
+  const staticType = (e: Expression, via?: V): Type => {
     const t = e.type.type;
     if (realParams.size === 0 || isSubtype(t, 'real')) return t;
     // A node that shares its operands has a text of exponential length
@@ -1429,16 +1433,40 @@ function lowerOnce(
       return v !== undefined && realParams.has(v);
     });
     if (names.length === 0) return t;
-    for (const n of names) reliedReal.add(bound(n)!);
+    if (via === undefined) for (const n of names) reliedReal.add(bound(n)!);
+    let result = t;
     try {
       const scope = ce.createScope(
         Object.fromEntries(names.map((n) => [n, 'real'])),
         scopes.at(-1) ?? ce.context?.lexicalScope
       );
-      return ce.expr(e.json, { scope }).type.type;
+      result = ce.expr(e.json, { scope }).type.type;
     } catch {
       return t;
     }
+    if (via !== undefined && isSubtype(result, 'real'))
+      for (const n of names) {
+        const v = bound(n)!;
+        if (!derivedReal.has(v)) derivedReal.set(v, new Set());
+        derivedReal.get(v)!.add(via);
+      }
+    return result;
+  };
+  /** `Lowering.revokeReal()`: `v` and the values whose proof it gave
+   *  (`derivedReal`), when no static type has relied on any of them. */
+  const revokeReal = (v: V): boolean => {
+    const seen = new Set<V>();
+    const revocable = (u: V): boolean => {
+      if (seen.has(u)) return true;
+      seen.add(u);
+      if (reliedReal.has(u)) return false;
+      for (const d of derivedReal.get(u) ?? [])
+        if (realParams.has(d) && !revocable(d)) return false;
+      return true;
+    };
+    if (!revocable(v)) return false;
+    for (const u of seen) realParams.delete(u);
+    return true;
   };
 
   /** `Lowering.rowsLaneOf()`. */
@@ -9574,11 +9602,7 @@ function lowerOnce(
     heldParams: new Set<V>(),
     realParams,
     staticType,
-    revokeReal: (v) => {
-      if (reliedReal.has(v)) return false;
-      realParams.delete(v);
-      return true;
-    },
+    revokeReal,
     typeTests,
     listed: new Map(),
     trackListed,

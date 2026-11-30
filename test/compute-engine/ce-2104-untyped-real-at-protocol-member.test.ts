@@ -127,6 +127,25 @@ describe('CE-2104: an untyped real given to a protocol member with a real parame
       expect(result.run!(u)).toBeCloseTo(interpreted(ce, [u]), 12);
   });
 
+  test('a helper that only passes the real to a helper that does not rely on it takes a square root at a later call', () => {
+    // The proof of `x` comes from `t`: a later call that proves less
+    // revokes both.
+    const { ce, result } = compiled(
+      'let inner = (x) => 2 * x\nlet outer = (t) => inner(t) + 1\nlet frame = (u: real) => s.rot(u).angle + outer(u) + outer(sqrt(u))'
+    );
+    expect(result.success).toBe(true);
+    for (const u of [0, 2.25, 16])
+      expect(result.run!(u)).toBeCloseTo(interpreted(ce, [u]), 12);
+  });
+
+  test('a helper that passes the real to a helper that relies on it declines at a later call with a square root', () => {
+    expect(() =>
+      compiled(
+        'let turn = (t) => s.rot(t / 100).angle\nlet outer = (x) => turn(x)\nlet frame = (u: real) => [outer(u), outer(sqrt(u))]'
+      )
+    ).toThrow(/outer of type .*relies on a real at the parameter 1/);
+  });
+
   test('a parameter declared number still declines', () => {
     expect(() =>
       compiled('let frame = (t: number) => s.rot(t / 100).angle')
