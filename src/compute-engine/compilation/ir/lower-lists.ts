@@ -4213,7 +4213,8 @@ export function listLowering(cx: Lowering) {
         heldRows(e, e.ops[0]);
         const effects = b.changes();
         const rows = rowReader(e.ops[0]);
-        if (b.changes() > effects) decline(e, 'Unique of a list with an effect');
+        if (b.changes() > effects)
+          decline(e, 'Unique of a list with an effect');
         // The element kept is the row of `source()`; the rows compared
         // are read in place.
         return over(

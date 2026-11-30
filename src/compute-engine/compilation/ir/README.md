@@ -2547,16 +2547,16 @@ interpreter's value for every length, also 0:
   mode decline them.
 - `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of lists of
   real numbers and a list `v`, and `Unique(L)` of a list of lists (CE-646), are
-  the searches above with a row for an element: a row is the same as `v` when
-  it has the length of `v` and the same double at each index (`sameList()`),
-  read in place for a list of the lane `rows` (`rows.get`, no copy of the row).
-  The interpreter does not find a lazy view (a `Map`, a `Reverse`, the element
-  of such a list) equal to a list of the same elements, and the compiled code,
-  which holds a view as an array, would; so both operands must be lists that
-  the interpreter holds (`heldList()`): an input, a `List` literal of numbers
-  or of such lists, or the element that a `Map` or a `Filter` of one list binds
-  to its parameter. Another operand declines, as does a value that the
-  interpreter may hold exactly, under the rule of `Contains` above.
+  the searches above with a row for an element: a row is the same as `v` when it
+  has the length of `v` and the same double at each index (`sameList()`), read
+  in place for a list of the lane `rows` (`rows.get`, no copy of the row). The
+  interpreter does not find a lazy view (a `Map`, a `Reverse`, the element of
+  such a list) equal to a list of the same elements, and the compiled code,
+  which holds a view as an array, would; so both operands must be lists that the
+  interpreter holds (`heldList()`): an input, a `List` literal of numbers or of
+  such lists, or the element that a `Map` or a `Filter` of one list binds to its
+  parameter. Another operand declines, as does a value that the interpreter may
+  hold exactly, under the rule of `Contains` above.
 - `Dot(u, v)` of two lists of real numbers or points of one length is the sum
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
@@ -4141,26 +4141,25 @@ tuple, the discharges of `absent()`.
   (`string | color | nothing`) is opaque on JavaScript (`FieldType.opaque`,
   `opaqueLane()`): it holds a string, a boolean, `Nothing`, a number, a flat
   list of numbers or a colour of one known space (CE-2084), `exact` while its
-  lane and shape are those of its value, and
-  `mixed` once two records whose values there differ join (the arms of an `if`,
-  a record local that statements replace; `sameFields()`, `commonConstants()`).
-  A `mixed` field is only copied into a constructor, or into the payload
-  of a declared record type at a key of a union type (`payload()`; CE-2092),
-  and proves no type by its lane (`laneProves()`); `field()` declines any
-  other read. It is boxed by its run-time value at a host call (`boxOpaque()`
-  of `print-js.ts`). So a filled and an unfilled `Figure` are one record type,
-  whether the fill is a string or a colour; a colour that can be of several
-  spaces at such a field still gives two. `Nothing` is a field of the
-  type `nothing`. A `Tuple` or a `List` literal whose elements do not make a
-  list (two lanes that do not join, lists of two lengths, a tuple and a list, a
-  record) is a record with no names (`Tuple("a", t)`, `[t, "a"]`); a `Tuple` or
-  `List` of one lane stays the tuple or the list of "Tuples" and "Lists". On
-  JavaScript a `List` of flat lists of numbers, one of them of a run-time
-  length, is a list of lists of the lane `rows` ("The rows lane"), not a record.
-  A field declared a list of numbers or booleans of no stated length
-  (`list<real>`, `list<tuple<real, real>>`; `settledList()`) has the declared
-  lane and the length of its operand, and `List()` there is the empty list of
-  the lane.
+  lane and shape are those of its value, and `mixed` once two records whose
+  values there differ join (the arms of an `if`, a record local that statements
+  replace; `sameFields()`, `commonConstants()`). A `mixed` field is only copied
+  into a constructor, or into the payload of a declared record type at a key of
+  a union type (`payload()`; CE-2092), and proves no type by its lane
+  (`laneProves()`); `field()` declines any other read. It is boxed by its
+  run-time value at a host call (`boxOpaque()` of `print-js.ts`). So a filled
+  and an unfilled `Figure` are one record type, whether the fill is a string or
+  a colour; a colour that can be of several spaces at such a field still gives
+  two. `Nothing` is a field of the type `nothing`. A `Tuple` or a `List` literal
+  whose elements do not make a list (two lanes that do not join, lists of two
+  lengths, a tuple and a list, a record) is a record with no names
+  (`Tuple("a", t)`, `[t, "a"]`); a `Tuple` or `List` of one lane stays the tuple
+  or the list of "Tuples" and "Lists". On JavaScript a `List` of flat lists of
+  numbers, one of them of a run-time length, is a list of lists of the lane
+  `rows` ("The rows lane"), not a record. A field declared a list of numbers or
+  booleans of no stated length (`list<real>`, `list<tuple<real, real>>`;
+  `settledList()`) has the declared lane and the length of its operand, and
+  `List()` there is the empty list of the lane.
 - **Carried lengths** (approved by the user on 2026-11-27, stage 2 of
   `docs/plans/2026-11-27-records-objects-and-held-lengths.md`). The first length
   of a list field that is not a constant is `'carried'` (`FieldLength` of
@@ -4298,35 +4297,35 @@ tuple, the discharges of `absent()`.
   `b is tuple<tuple<real, real>, tuple<real, real>>` and `b is list` read it
   (`pointsOf()`; CE-2044), also where the record has the head `Tuple`, in code
   that gives a value to a function of the host (CE-2098). Such a parameter's
-  arguments are lowered before the
-  function is chosen at each call. A parameter of a nominal tuple type or of a
-  declared record type (`isDeclaredRecordType()`, `f: Fig`) takes a record of
-  that nominal type only, or of a nominal type that the static type of the
-  argument proves a subtype of it; any other record declines (R5). A parameter
-  of a list type that settles no IR type (`list`, `list<real | string>`;
-  `listType` of `signatureTypes()`, CE-1921) holds the type of a record of no
-  names (a `List` literal of mixed lanes, not a dictionary or the arguments of a
-  rest parameter) or of a list of records, as a parameter of type `any` does,
-  when the type admits its lanes (`listProves()` of `lower-records.ts`: each
-  field a scalar whose lane proves the element type, any field for `list`) and
-  the static type of the argument, when it has one, is within the declared type:
-  Tycho's `label` passes `[x, y, text]` to `figureOf(kind: string, geom: list)`.
-  A `Tuple` of mixed lanes has the same IR type, so one held at `any` is
-  admitted where the interpreter gives `incompatible-type`; that error is one
-  the static type does not show, and the value is unspecified. A result of such
-  a type takes the record of its body, and a flat list of numbers, booleans or
-  strings whose lane the type admits (`g(geom: list) { geom }` of `[t, 2]`). In
-  a constructor, an operand of no stated type or of type `any` (such a
-  parameter) proves the declared type of its field by its lane (a string, a
-  colour, a boolean, a number, `nothing`) in the function lowered for it, and a
-  field of a list type by `listProves()`. A field of a record parameter is read
-  as on a local record (the operation `field`), so `x is T` of a field is
-  decided by its lane and a `match` on a field compares at run time. A recursive
-  call on a cycle of calls through a function whose parameter or declared result
-  is a record, or whose arguments hold a record, declines before a function is
-  lowered for it (`recordCycle()`): the type of a record on a cycle is a fixed
-  point that the lowering does not compute, and a record that grows at each call
-  would lower a new function at each.
+  arguments are lowered before the function is chosen at each call. A parameter
+  of a nominal tuple type or of a declared record type
+  (`isDeclaredRecordType()`, `f: Fig`) takes a record of that nominal type only,
+  or of a nominal type that the static type of the argument proves a subtype of
+  it; any other record declines (R5). A parameter of a list type that settles no
+  IR type (`list`, `list<real | string>`; `listType` of `signatureTypes()`,
+  CE-1921) holds the type of a record of no names (a `List` literal of mixed
+  lanes, not a dictionary or the arguments of a rest parameter) or of a list of
+  records, as a parameter of type `any` does, when the type admits its lanes
+  (`listProves()` of `lower-records.ts`: each field a scalar whose lane proves
+  the element type, any field for `list`) and the static type of the argument,
+  when it has one, is within the declared type: Tycho's `label` passes
+  `[x, y, text]` to `figureOf(kind: string, geom: list)`. A `Tuple` of mixed
+  lanes has the same IR type, so one held at `any` is admitted where the
+  interpreter gives `incompatible-type`; that error is one the static type does
+  not show, and the value is unspecified. A result of such a type takes the
+  record of its body, and a flat list of numbers, booleans or strings whose lane
+  the type admits (`g(geom: list) { geom }` of `[t, 2]`). In a constructor, an
+  operand of no stated type or of type `any` (such a parameter) proves the
+  declared type of its field by its lane (a string, a colour, a boolean, a
+  number, `nothing`) in the function lowered for it, and a field of a list type
+  by `listProves()`. A field of a record parameter is read as on a local record
+  (the operation `field`), so `x is T` of a field is decided by its lane and a
+  `match` on a field compares at run time. A recursive call on a cycle of calls
+  through a function whose parameter or declared result is a record, or whose
+  arguments hold a record, declines before a function is lowered for it
+  (`recordCycle()`): the type of a record on a cycle is a fixed point that the
+  lowering does not compute, and a record that grows at each call would lower a
+  new function at each.
 - **Record locals** (CE-1919). A block local whose first value is a record, and
   which the later statements write with whole values only (`rebuiltOnly()`), is
   a local of the lane `record` (`Binding.record`): a loop carries it as a value

@@ -1009,11 +1009,7 @@ export function functionLowering(
   /** A scalar number `v` (of the expression `op`) whose static type proves
    *  `real` (`cx.staticType()`; CE-2104), the argument of the parameter
    *  `param`, which holds a real by this proof. */
-  const provesReal = (
-    v: V | undefined,
-    op: Expression | undefined,
-    param: V
-  ) =>
+  const provesReal = (v: V | undefined, op: Expression | undefined, param: V) =>
     v !== undefined &&
     op !== undefined &&
     type(v).shape.length === 0 &&
