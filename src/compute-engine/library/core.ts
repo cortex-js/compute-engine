@@ -5769,6 +5769,10 @@ function anonymousApplicationType(
 ): Type {
   const { engine } = context;
   const t = fn.type;
+  // A callee whose value is an error is applied as that error (`apply()`
+  // bubbles it): with `L := (x: real, y: broadcastable<real>) ↦ x + y`,
+  // `L([1, 2])` is the `incompatible-type` error, and so is `L([1, 2])(10)`.
+  if (t === 'error') return 'error';
   const curried = curriedSignature(
     t,
     args.map((arg) => {

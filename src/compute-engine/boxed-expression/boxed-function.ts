@@ -15918,6 +15918,9 @@ function lambdaCallTypeOverDescriptors(
           ? declaredType
           : declaredType;
   if (overloadArms(sig) !== undefined) return undefined;
+  // An argument that an annotation of the held literal refuses, in a full
+  // or a partial application (`literalAnnotationsRefuse`).
+  if (literalAnnotationsRefuse(heldValue, heads, operands)) return 'error';
   const curried = curriedSignature(sig, heads);
   if (curried !== undefined)
     return partialApplicationType(
@@ -15928,13 +15931,8 @@ function lambdaCallTypeOverDescriptors(
       (h, a) => deriveApplicationType(engine, h, a),
       sig
     );
-  const residual = partialLiteralCallType(
-    heldValue,
-    heads,
-    operands.map((d) => d.type)
-  );
+  const residual = partialLiteralCallType(heldValue, heads, operands);
   if (residual !== undefined) return residual;
-  if (literalAnnotationsRefuse(heldValue, heads, operands)) return 'error';
   const pointPlan = pointTypingPlan(
     sig,
     operands.map((x) => x.type)
@@ -17457,12 +17455,18 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // `makeLambda` does NOT curry are excluded: a rest parameter (the
     // variadic tail collects a short argument list), an optional parameter,
     // and a generic literal (refused with an error).
+    const described = expr.ops.map((x) => describeOperand(x));
+    // An argument that an annotation of the held literal refuses, in a full
+    // or a partial application (`literalAnnotationsRefuse`): the call is
+    // the `incompatible-type` error.
+    if (literalAnnotationsRefuse(heldValue, expr.ops, described))
+      return 'error';
     const curried = curriedSignature(sig, expr.ops);
     if (curried !== undefined)
       return partialApplicationType(
         expr.engine,
         { value: expr.valueDefinition },
-        expr.ops.map((x) => describeOperand(x)),
+        described,
         curried,
         (h, a) => deriveApplicationType(expr.engine, h, a),
         sig
@@ -17470,20 +17474,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // A partial application that `curriedSignature` does not describe (a
     // parameter with a default, a rest parameter) is a residual function
     // too (`partialLiteralCallType`).
-    const residual = partialLiteralCallType(
-      heldValue,
-      expr.ops,
-      expr.ops.map((x) => x.type.type)
-    );
+    const residual = partialLiteralCallType(heldValue, expr.ops, described);
     if (residual !== undefined) return residual;
-    if (
-      literalAnnotationsRefuse(
-        heldValue,
-        expr.ops,
-        expr.ops.map((x) => describeOperand(x))
-      )
-    )
-      return 'error';
     // As on the operator-def route: a polytype arm is instantiated at the call
     // site so no open type escapes as the expression's `.type` (§4.2). The
     // solve sees the SAME `threadable` gate this route hands
@@ -17822,7 +17814,7 @@ export function isPartialLiteralApplication(sig: Type, count: number): boolean {
 function partialLiteralCallType(
   value: Expression | undefined,
   ops: ReadonlyArray<{ readonly operator: string }>,
-  types: ReadonlyArray<Type>
+  operands: ReadonlyArray<OperandDescriptor>
 ): Type | undefined {
   if (value === undefined || !isFunction(value, 'Function')) return undefined;
   if (ops.some((x) => x.operator === 'Spread')) return undefined;
@@ -17831,7 +17823,11 @@ function partialLiteralCallType(
   if (sig.typeParams !== undefined && sig.typeParams.length > 0)
     return undefined;
   if (!isPartialLiteralApplication(sig, ops.length)) return undefined;
-  return types.some((t) => t === 'error') ? 'error' : 'function';
+  // The supplied arguments are checked against the annotations at once, by
+  // the caller (`literalAnnotationsRefuse`): with
+  // `L := (x: real, y: real, k = 2) ↦ 7`, `L("ab")` is the
+  // `incompatible-type` error, not a function.
+  return operands.some((d) => d.type === 'error') ? 'error' : 'function';
 }
 
 /**
@@ -17844,7 +17840,11 @@ function partialLiteralCallType(
  * `(x: broadcastable<real>, y: real) ↦ x + y`, `L(10, [1, 2])` is typed
  * `error`, and `L([1, 2], 10)` keeps its type. A parameter with no
  * annotation binds any argument (P1), and a rest parameter is not checked
- * here. False in non-strict mode and for a call with a `Spread` argument.
+ * here. The absent value `Missing` is refused as at boxing
+ * (`refusesAbsentArgument`): not at a numeric or a point parameter, where
+ * the call gives `Missing`; an argument that only may be absent (`Nothing`,
+ * a type with a `missing` arm) is not refused here. False in non-strict
+ * mode and for a call with a `Spread` argument.
  */
 function literalAnnotationsRefuse(
   value: Expression | undefined,
@@ -17859,13 +17859,44 @@ function literalAnnotationsRefuse(
     .filter((p) => !isRestParameter(p))
     .map((p) => declaredParamType(p) ?? 'any');
   if (types.every((t) => t === 'any')) return false;
+  return operands.slice(0, types.length).some((d, i) => {
+    const p = types[i];
+    if (p === 'any') return false;
+    const t = resolveTypeAlias(d.type);
+    // The absent value is refused as at boxing (`refusesAbsentArgument`):
+    // not at a numeric or a point parameter, where the call gives
+    // `Missing`, nor at one that admits it. An argument that only may be
+    // absent is decided by its value.
+    if (t === 'missing') {
+      const q =
+        typeof p === 'object' && p.kind === 'broadcastable' ? p.elements : p;
+      return !(
+        q === 'unknown' ||
+        isSubtype('missing', q) ||
+        isSubtype(q, 'number') ||
+        pointArity(q) !== undefined
+      );
+    }
+    if (mayBeAbsentType(t)) return false;
+    return typeRefusedAt(d.type, p);
+  });
+}
+
+/** True when a value of the type `t` may be absent: `missing`, `nothing`,
+ * or a union with such an arm. */
+function mayBeAbsentType(t: Type): boolean {
+  if (t === 'missing' || t === 'nothing') return true;
+  return (
+    typeof t === 'object' && t.kind === 'union' && t.types.some(mayBeAbsentType)
+  );
+}
+
+/** True when the parameter type `p` refuses every value of the type `t`
+ * (`declaredSignatureRefusesOperand`, the static check of a call). */
+function typeRefusedAt(t: Type, p: Type): boolean {
   return declaredSignatureRefusesOperand(
-    {
-      kind: 'signature',
-      optArgs: types.map((type) => ({ type })),
-      result: 'unknown',
-    },
-    operands.slice(0, types.length)
+    { kind: 'signature', args: [{ type: p }], result: 'unknown' },
+    [describeType(t)]
   );
 }
 
@@ -18023,18 +18054,19 @@ function isCollectionShapedValue(x: Expression): boolean {
 
 /**
  * True when ONE argument at a position that binds whole (`maps(i)` is
- * false) both:
- * - binds at a parameter of `declared` whose type cannot hold a collection
- *   (a collection at a collection parameter is no reason to hold), and
- * - has no value, a type that may be a collection, and a type that does not
- *   decide the parameter type (`declaredArgumentUndecidedAt`).
+ * false) has no value and an admission at its parameter of `declared` that
+ * is undecided: an arm of its type is refused there (`typeRefusedAt`) and
+ * another arm is not.
  *
  * The call is then held: with `u: number | list<number>` at `b: number`
  * beside a map, the map would bind `u` in each cell, and `u := [3, 4]`
- * would then give a list of lists. A symbol with no declared type stands
- * for a number, and the map applies the body to it: `h(m, [1, 2])` with
- * `h(k: integer, x: broadcastable<real>) := k x` is `[m, 2m]`, also beside
- * a valueless `L: list<number>` at a parameter `list<number>`.
+ * would then give a list of lists; with `u: real | list<real>` at
+ * `b: boolean | list<real>` and the body `7`, the map would give `[7, 7]`,
+ * and `u := 3` would not be refused. A type with one arm decides: a symbol
+ * with no declared type stands for a number, and the map applies the body
+ * to it (`h(m, [1, 2])` with `h(k: integer, x: broadcastable<real>) := k x`
+ * is `[m, 2m]`), and a valueless `L: list<number>` at a parameter
+ * `list<number>` is admitted.
  */
 function wholeArgumentHolds(
   declared: Type,
@@ -18042,18 +18074,18 @@ function wholeArgumentHolds(
   maps: (i: number) => boolean
 ): boolean {
   return ops.some((op, i) => {
-    if (maps(i)) return false;
+    if (maps(i) || !op.isValid) return false;
     const p = signatureParamAt(declared, i);
-    if (
-      p === undefined ||
-      runtimeCheckExemptParam(p) ||
-      typeCouldBeUnkeyedCollection(p)
-    )
-      return false;
+    if (p === undefined || runtimeCheckExemptParam(p)) return false;
     if (concreteValueOf(op) !== undefined || isSymbol(op, 'Nothing'))
       return false;
-    if (!typeCouldBeUnkeyedCollection(op.type.type)) return false;
-    return declaredArgumentUndecidedAt(declared, op, i);
+    if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
+    // The admission is undecided when an arm of the type of the argument
+    // is refused and another is not.
+    const t = op.type.type;
+    const arms = typeof t === 'object' && t.kind === 'union' ? t.types : [t];
+    const refused = arms.map((arm) => typeRefusedAt(arm, p));
+    return refused.some((r) => r) && refused.some((r) => !r);
   });
 }
 

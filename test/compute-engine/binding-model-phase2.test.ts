@@ -1577,6 +1577,123 @@ describe('THE FULL CALL OF A NAME DECLARED WITH AN ANNOTATED LITERAL AS ITS VALU
   });
 });
 
+describe('A HOLD BESIDE A MAP WHEN THE ADMISSION IS UNDECIDED', () => {
+  // `u: real | list<real>` with no value at `b: boolean | list<real>`: the
+  // `real` arm is refused and the `list<real>` arm is not, so the call is
+  // held, and `u := 3` is then the `incompatible-type` error of the call.
+  // It was `[7, 7]`, which the assignment did not change.
+  const literal = fn(
+    7,
+    typed('a', 'broadcastable<real>'),
+    typed('b', 'boolean | list<real>')
+  );
+  const signature = '(broadcastable<real>, boolean | list<real>) -> integer';
+  const routes: [string, (ce: ComputeEngine) => Json][] = [
+    [
+      'an annotated literal',
+      (ce) => {
+        define(ce, 'f', literal);
+        return ['f', ['List', 1, 2], 'u'];
+      },
+    ],
+    [
+      'a declared signature',
+      (ce) => {
+        ce.declare('f', signature);
+        define(ce, 'f', fn(7, 'a', 'b'));
+        return ['f', ['List', 1, 2], 'u'];
+      },
+    ],
+    [
+      'ce.declare with a signature and an evaluate literal',
+      (ce) => {
+        ce.declare('f', { signature, evaluate: fn(7, 'a', 'b') } as never);
+        return ['f', ['List', 1, 2], 'u'];
+      },
+    ],
+    ['Apply', () => ['Apply', literal, ['List', 1, 2], 'u']],
+  ];
+  for (const [what, route] of routes)
+    test(what, async () => {
+      const ce = engine();
+      ce.declare('u', 'real | list<real>');
+      const json = route(ce);
+      const x = ce.box(json as never);
+      expect(x.evaluate().json).toEqual(x.json);
+      expect((await x.evaluateAsync()).json).toEqual(x.json);
+      ce.assign('u', 3);
+      expect(errorCode(x.evaluate())).toBe('incompatible-type');
+      ce.assign('u', ce.box(['List', 1.5]));
+      expect(x.evaluate().json).toEqual(['List', 7, 7]);
+    });
+
+  test('a symbol declared string at b: number is refused at once', () => {
+    const ce = engine();
+    ce.declare('v', 'string');
+    define(
+      ce,
+      'f',
+      fn(
+        ['Add', 'a', 'b'],
+        typed('a', 'broadcastable<number>'),
+        typed('b', 'number')
+      )
+    );
+    const x = ce.box(['f', ['List', 1, 2], 'v']);
+    expect(x.type.toString()).toBe('error');
+    expect(errorCode(x.evaluate())).toBe('incompatible-type');
+  });
+});
+
+describe('A PARTIAL APPLICATION WITH A REFUSED ARGUMENT', () => {
+  // The supplied arguments of a partial application are checked against the
+  // annotations at once: with `L := (x: real, y: real, k = 2) ↦ 7`, `L("ab")`
+  // is the `incompatible-type` error, and is typed `error`. It was typed
+  // `function` with a default or a rest parameter, and `(y: real) -> integer`
+  // with neither.
+  for (const [what, last] of [
+    ['a parameter with a default', ['Optional', 'k', 2]],
+    ['a rest parameter', ['Spread', 'r']],
+    ['two plain parameters', undefined],
+  ] as [string, Json][])
+    test(what, async () => {
+      const ce = engine();
+      const params = [typed('x', 'real'), typed('y', 'real')];
+      if (last !== undefined) params.push(last);
+      ce.declare('L', { value: ce.box(fn(7, ...params) as never) } as never);
+      const x = ce.box(['L', "'ab'"]);
+      expect(x.type.toString()).toBe('error');
+      expect(errorCode(x.evaluate())).toBe('incompatible-type');
+      expect(errorCode(await x.evaluateAsync())).toBe('incompatible-type');
+      // A number is accepted: the residual is a function.
+      const y = ce.box(['L', 5]);
+      expect(y.type.toString()).not.toBe('error');
+      expect(y.evaluate().operator).toBe('Function');
+    });
+});
+
+describe('AN ABSENT ARGUMENT AT AN ANNOTATED PARAMETER OF A DECLARED LITERAL', () => {
+  // The call gives `Missing` at a numeric or a point parameter, and is typed
+  // `missing`; at a `string` parameter it is the `incompatible-type` error,
+  // typed `error`, as at boxing (`refusesAbsentArgument`).
+  for (const [param, type, want] of [
+    ['tuple<number, number>', 'missing', '"Missing"'],
+    ['real', 'missing', '"Missing"'],
+    ['string', 'error', 'incompatible-type'],
+  ] as [string, string, string][])
+    test(param, () => {
+      const ce = engine();
+      const literal = fn(['Tuple', 'a', 1], typed('a', param));
+      ce.declare('f', { value: ce.box(literal as never) } as never);
+      const x = ce.box(['f', 'Missing']);
+      const v = x.evaluate();
+      expect(x.type.toString()).toBe(type);
+      if (want === 'incompatible-type') expect(errorCode(v)).toBe(want);
+      else expect(v.toString()).toBe(want);
+      expect(v.type.matches(x.type)).toBe(true);
+    });
+});
+
 describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
   // `f(If(0 < t, [1, 2, 3]))` maps over the list and keeps the restriction
   // in each cell, where `Sin` lifts it over the call. With `t := 1` both

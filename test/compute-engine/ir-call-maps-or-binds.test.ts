@@ -537,10 +537,11 @@ describe('CE-1422: A CALL OF A USER FUNCTION MAPS OR BINDS AS THE INTERPRETER', 
     }
   });
 
-  // The interpreter gives an `incompatible-type` error; the decline names
-  // the argument (CE-1423).
+  // The interpreter gives an `incompatible-type` error for every value of
+  // `x: real` (P2), so the call has the static type `error`, and the
+  // compilation declines for that type.
   test.each(['javascript', 'glsl', 'interval-js'])(
-    'a number at a list parameter declines on %s, naming the argument',
+    'a number at a list parameter declines on %s: the call has the static type error',
     (to) => {
       const ce = new ComputeEngine();
       ce.declare('x', 'real');
@@ -551,9 +552,7 @@ describe('CE-1422: A CALL OF A USER FUNCTION MAPS OR BINDS AS THE INTERPRETER', 
       );
       expect(() =>
         compile(ce.box(['f', 'x']), { to, fallback: false } as never)
-      ).toThrow(
-        'x: a scalar argument of f for the parameter 1, a list or a point'
-      );
+      ).toThrow('f(x): a sub-expression of the static type error');
     }
   );
 

@@ -176,6 +176,9 @@ describe('THE TYPE OF A CALL FOLLOWS A REASSIGNMENT OF ITS FUNCTION', () => {
   // An unannotated Program variable keeps the coarse function contract.
   // Reassignment changes the stored literal; old and fresh calls must agree
   // when its current parameter contract refuses the argument at evaluation.
+  // The type of the call reads the annotations of the literal that the
+  // variable holds when the type is read: `"abc"` at `u: real` is typed
+  // `error`, as its value is the `incompatible-type` error.
   test('Epsil: a call boxed before the reassignment of a `let`', async () => {
     const ce = new ComputeEngine();
     expect(executeEpsil(ce, 'let g = (u: string) => 1').diagnostics).toEqual(
@@ -185,7 +188,7 @@ describe('THE TYPE OF A CALL FOLLOWS A REASSIGNMENT OF ITS FUNCTION', () => {
     expect(call.type.toString()).toBe('integer');
     expect(executeEpsil(ce, 'g = (u: real) => 7').diagnostics).toEqual([]);
     const fresh = ce.box(['g', "'abc'"]);
-    expect(fresh.type.toString()).toBe('integer');
+    expect(fresh.type.toString()).toBe('error');
     expect(await observe(call)).toEqual(await observe(fresh));
   });
 
