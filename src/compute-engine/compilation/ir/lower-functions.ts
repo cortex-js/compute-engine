@@ -891,6 +891,9 @@ type UserFunction = {
   /** The `Listed` of the argument of the first call at each parameter
    *  (CE-1652, step 5). */
   paramsListed: Listed[];
+  /** At each parameter that holds a proven real (`realAt()`), its value
+   *  in `Lowering.realParams` (CE-2104). */
+  real: (V | undefined)[];
   /** A parameter or the declared result is a record: a recursive call
    *  declines (`call()`). */
   record: boolean;
@@ -993,6 +996,29 @@ export function functionLowering(
     !cx.tuples.has(v) &&
     type(v).shape.length === 1 &&
     type(v).lane === 'real';
+  /** A scalar number `v` (of the expression `op`) whose static type proves
+   *  `real` (`cx.staticType()`; CE-2104). */
+  const provesReal = (v: V | undefined, op: Expression | undefined) =>
+    v !== undefined &&
+    op !== undefined &&
+    type(v).shape.length === 0 &&
+    (type(v).lane === 'real' || type(v).lane === 'integer') &&
+    !cx.tuples.has(v) &&
+    isSubtype(cx.staticType(op), 'real');
+  /** On JavaScript, a parameter of no stated type whose argument `v` (of
+   *  the expression `op`) proves `real` (`provesReal()`): the parameter
+   *  holds a real (`Lowering.realParams`) in the function lowered for this
+   *  call, until a later call proves less (`call()`; CE-2104). */
+  const realAt = (
+    p: ReturnType<typeof signatureTypes>['params'][number],
+    v: V | undefined,
+    op: Expression | undefined
+  ) =>
+    javascript &&
+    'open' in p &&
+    p.open &&
+    !('any' in p && p.any) &&
+    provesReal(v, op);
   /** The lanes of the open parameters at a call of the arguments `args`:
    *  one IR function per key, so that a call with a real and a call with a
    *  complex argument each call a function of the lane of its argument,
@@ -1535,6 +1561,7 @@ export function functionLowering(
       results: [],
     };
     const paramsListed: Listed[] = params.map(() => true);
+    const real: (V | undefined)[] = params.map(() => undefined);
     const values = params.map((t, i) => {
       const shape = t.shape.map((n) =>
         n === 'run-time'
@@ -1577,6 +1604,17 @@ export function functionLowering(
           declared.point !== undefined)
       )
         cx.heldParams.add(v);
+      // Of no stated type, given a proven real (CE-2104): its uses have
+      // the static types of a parameter `real`.
+      if (
+        paramType.lane === 'real' &&
+        paramType.shape.length === 0 &&
+        !('tuple' in t && t.tuple !== undefined) &&
+        realAt(declared, args?.[i], e.ops[i])
+      ) {
+        cx.realParams.add(v);
+        real[i] = v;
+      }
       if ('element' in t && t.element !== undefined)
         cx.rowsElements.set(v, t.element);
       return v;
@@ -1586,6 +1624,7 @@ export function functionLowering(
       params,
       own: (ir.lifted = ir.body.params.length),
       paramsListed,
+      real,
       result,
       record: record || params.some((p) => p.lane === 'record'),
       nothing: sig.nothing,
@@ -2508,6 +2547,20 @@ export function functionLowering(
             sameShape(t.shape, declared.shape)
             ? LANE_MISMATCH
             : undefined
+        );
+      // A parameter that holds a proven real (`realAt()`): an argument that
+      // proves less revokes the proof, or declines where a static type of
+      // the body has relied on it (CE-2104).
+      const real = fn.real[i];
+      if (
+        real !== undefined &&
+        cx.realParams.has(real) &&
+        !provesReal(values[i], op) &&
+        !cx.revokeReal(real)
+      )
+        decline(
+          op,
+          `an argument of ${e.operator} of type ${engineTypeToString(cx.staticType(op))}, where the function lowered for its first call relies on a real at the parameter ${i + 1}`
         );
       // A function lowered for a listed argument (`Listed`) takes a
       // listed argument only, in a lowering that tracks it.

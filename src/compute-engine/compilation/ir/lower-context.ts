@@ -445,6 +445,21 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** On JavaScript, the parameters of no stated type whose value is a real
+   *  number for every input of its declared type (CE-2104): a positional
+   *  input of the root function literal outside the complex mode, and a
+   *  parameter of a user function whose argument has a static type that
+   *  proves `real` (`staticType()`). */
+  readonly realParams: Set<V>;
+  /** The static type of `e`, where each name bound to a value of
+   *  `realParams` has the type `real`: `t / 100` of such a `t` is `real`,
+   *  as it is for `t: real`. The static type of `e` itself when it proves
+   *  `real` or reads no such name (CE-2104). */
+  staticType(e: Expression): Type;
+  /** Removes `v` from `realParams`, where a later call of the function
+   *  gives it a value that proves less. `false`, and `v` stays, when a
+   *  static type of `staticType()` has already relied on it (CE-2104). */
+  revokeReal(v: V): boolean;
   /** The tests decided from the IR types of their operands in the function
    *  lowered for them (CE-1652, step 4b): `x is T` of a parameter of
    *  `heldParams`, and `a == b` of a string and a value that is never one.

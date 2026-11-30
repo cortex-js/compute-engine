@@ -255,10 +255,16 @@ export function protocolLowering(cx: Lowering) {
       // integer (`x + 1` of a parameter of no stated type given an
       // integer; CE-2050). A lane proves no wider static type by itself:
       // `sqrt(t)` of type `number` is complex in the interpreter for a
-      // negative `t`, and `floor(ln(t))` is `-oo` at `t = 0`.
+      // negative `t`, and `floor(ln(t))` is `-oo` at `t = 0`. A parameter
+      // of no stated type that holds a real has the static type `real`
+      // there (`cx.staticType()`; CE-2104).
+      const s =
+        d === undefined || isSubtype(op.type.type, d)
+          ? op.type.type
+          : cx.staticType(op);
       if (
         d !== undefined &&
-        !isSubtype(op.type.type, d) &&
+        !isSubtype(s!, d) &&
         !(
           isUntyped(op.type.type) && laneProves(type(v), cx.tuples.has(v), d)
         ) &&
@@ -266,7 +272,7 @@ export function protocolLowering(cx: Lowering) {
       )
         decline(
           op,
-          `an argument of ${what} of type ${engineTypeToString(op.type.type)}, which does not prove ${engineTypeToString(d)}`
+          `an argument of ${what} of type ${engineTypeToString(s!)}, which does not prove ${engineTypeToString(d)}`
         );
       // The interpreter binds a list whole: at a parameter of the
       // implementation that is not a list, a user function would map over

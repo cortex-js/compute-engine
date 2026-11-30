@@ -64,6 +64,18 @@
   frame `ErrorFrame("bump", 1)`, as the error of `bump("b")` does, so
   `errorFrames()` reports the call and the argument position.
 
+- **Compiled JavaScript accepts an untyped time at a real parameter of a
+  protocol member.** A timer function such as `(t) => shape.rotate(t / 100)`
+  declined ("an argument of the protocol method rotate of type number, which
+  does not prove real") and ran in the interpreter, while
+  `(t: real) => shape.rotate(t / 100)` compiled. A parameter of no stated type
+  of the compiled function now has the type `real` there, as the compiled code
+  reads it: `sin(t / 100)`, `floor(t / 16)` and `t^2` compile too. A parameter
+  of no stated type of a helper (`let turn = (t) => …` or
+  `function step(t) { … }`) has the type `real` when the call gives it a real,
+  so `(t) => step(t)` compiles. `sqrt(t)` still declines, as it does for
+  `t: real`.
+
 ## 0.207.0 _2026-11-29_
 
 ### New Features

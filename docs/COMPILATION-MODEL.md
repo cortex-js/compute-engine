@@ -3988,7 +3988,16 @@ integer: by its static type, or as a parameter of no stated type given a
 proven integer, an integer constant, or a sum, difference, product, negation
 or absolute value of such values (`x + 1`; CE-2050). `x / 2` and
 `floor(ln(t))` there decline: on JavaScript the floor is `-Infinity` at
-`t = 0`, where the interpreter gives an error. Two protocols that implement
+`t = 0`, where the interpreter gives an error. An argument at another
+parameter must have a static type that proves the parameter's. On
+JavaScript, a parameter of no stated type that holds a real for every input
+has the static type `real` there: a positional parameter of the root
+function literal outside the complex mode, and a parameter of a user function
+whose argument has a static type that proves `real` (CE-2104). So
+`(t) => s.rot(t / 100)`, `sin(t / 100)`, `floor(t / 16)` and `t^2` at a
+parameter `real` compile as they do for `t: real`, and so does
+`(u: real) => turn(u)` with `let turn = (t) => s.rot(t / 100)`; `sqrt(t)`
+declines, of type `complex`. Two protocols that implement
 the member for `T`, a conditional conformance, an implementation of the host,
 a first operand that is not a record, and a record of no named type decline.
 

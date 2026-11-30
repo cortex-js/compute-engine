@@ -1408,6 +1408,39 @@ function lowerOnce(
   };
   const bound = (name: string) => lookup(name)?.binding.v;
 
+  /** `Lowering.realParams`. */
+  const realParams = new Set<V>();
+  /** The values of `realParams` that a static type of `staticType()` has
+   *  relied on (`Lowering.revokeReal()`). */
+  const reliedReal = new Set<V>();
+  /** `Lowering.staticType()`: `e` boxed again in a scope that declares
+   *  each such name `real`, inside the innermost scope of the walk, as the
+   *  host would box the program with `t: real`. Only where the static type
+   *  of `e` does not prove `real`, so a program that compiles today boxes
+   *  nothing again. */
+  const staticType = (e: Expression): Type => {
+    const t = e.type.type;
+    if (realParams.size === 0 || isSubtype(t, 'real')) return t;
+    // A node that shares its operands has a text of exponential length
+    // (`size()`): its static type stays.
+    if (size(e) > MAX_FOLD_EXPANDED_NODES) return t;
+    const names = e.symbols.filter((n) => {
+      const v = bound(n);
+      return v !== undefined && realParams.has(v);
+    });
+    if (names.length === 0) return t;
+    for (const n of names) reliedReal.add(bound(n)!);
+    try {
+      const scope = ce.createScope(
+        Object.fromEntries(names.map((n) => [n, 'real'])),
+        scopes.at(-1) ?? ce.context?.lexicalScope
+      );
+      return ce.expr(e.json, { scope }).type.type;
+    } catch {
+      return t;
+    }
+  };
+
   /** `Lowering.rowsLaneOf()`. */
   const rowsLaneOf = (e: Expression): 'integer' | 'real' | undefined => {
     const v = isSymbol(e) ? bound(e.symbol) : undefined;
@@ -9539,6 +9572,13 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    realParams,
+    staticType,
+    revokeReal: (v) => {
+      if (reliedReal.has(v)) return false;
+      realParams.delete(v);
+      return true;
+    },
     typeTests,
     listed: new Map(),
     trackListed,
@@ -10916,7 +10956,19 @@ function lowerOnce(
             undefined,
             UNTYPED_PARAMETER
           );
-        input(p, name, declared, true);
+        const v = input(p, name, declared, true);
+        // On JavaScript, outside the complex mode, the host gives a real
+        // number to a parameter of no declared type: its uses have the
+        // static types of `t: real` (CE-2104).
+        if (
+          declared === 'unknown' &&
+          options.javascript &&
+          cx.wide !== 'complex' &&
+          b.types[v]?.lane === 'real' &&
+          b.types[v].shape.length === 0 &&
+          !tuples.has(v)
+        )
+          realParams.add(v);
       });
       const states = assignedNames(root);
       const hiddenState = states.find((state) =>
