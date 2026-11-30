@@ -1004,7 +1004,8 @@ serializeEpsil(["Add", ["Multiply", 2, "x"], 1]);
 
 The serializer formats an expression; it does not execute it. Comments are
 currently lossy on the parse side, so parsing and then serializing source code
-does not preserve comments or the author's original whitespace. The serializer
+does not preserve comments or the author's original whitespace; to rewrite
+source code, use [`formatEpsil()`](#formatting). The serializer
 can still *emit* a `/* … */` comment when an expression carries a `comment`
 metadata field, but nothing on the parse side populates that field.
 
@@ -1037,6 +1038,92 @@ serializeEpsil(3811);
 // ➔ "3_811"
 serializeEpsil(3811, { numberFormat: { digitGroup: 0 } });
 // ➔ "3811"
+```
+
+### Formatting
+
+`formatEpsil(source, options?)` writes a program in the Epsil style, the one
+`epsil format` applies (see [Formatting a Program](/epsil/cli/#formatting-a-program)).
+It works on the source, not on its MathJSON: comments, names, numbers,
+strings and operator spellings are kept, and only the space between tokens,
+the line breaks, the trailing commas and the `;` between statements change.
+
+```js
+import { formatEpsil } from "@cortex-js/compute-engine/epsil";
+
+formatEpsil("let   total=1+2 // sum");
+// ➔ { ok: true, text: "let total = 1 + 2 // sum\n", changed: true }
+```
+
+A program with a syntax error is not formatted: the result is
+`{ ok: false, diagnostics }`, with the diagnostics of `parseEpsil()`. Before it
+returns, `formatEpsil()` parses its output and checks that it is the same
+program with the same comments; when it is not (a defect of the formatter),
+the result is `ok: false` with a `format-failed` diagnostic, and the source
+should be left as it is. Formatting is idempotent: the formatted text formats
+to itself.
+
+The statements between `// epsil-format: off` and `// epsil-format: on` are
+copied as written. A directive that changes nothing (a misspelled value, or a
+directive that is not on a line of its own between statements) gives a
+`format-directive-ignored` warning in the `warnings` field of the result; the
+field is absent when there is no warning.
+
+The options:
+
+- `margin`: the column that a line should not pass, 80 by default.
+- `cursor`: an offset in the source, such as the position of the cursor in an
+  editor. The result gives the matching offset in the formatted text, at the
+  same place of the same token, in `cursor`.
+- `parseLatex`: the LaTeX parser used for the `$…$` islands when the program
+  is parsed to check the result. By default an island is kept as its text,
+  which is enough to compare the two parses.
+
+```js
+formatEpsil("let   total=1+2", { cursor: 11 });
+// ➔ { ok: true, text: "let total = 1 + 2\n", changed: true, cursor: 10 }
+```
+
+### Fixing
+
+`fixEpsil(source, options?)` rewrites each call written in its MathJSON
+spelling to its Epsil spelling, then formats the result with `formatEpsil()`;
+`epsil fix` runs it (see [Fixing a Program](/epsil/cli/#fixing-a-program)).
+
+```js
+import { ComputeEngine, fixEpsil } from "@cortex-js/compute-engine/epsil";
+
+const ce = new ComputeEngine();
+fixEpsil("And(p, Not(q))", { ce });
+// ➔ { ok: true, text: "p && !q\n", changed: true, fixes: 2 }
+```
+
+A rewrite is kept only when the program, parsed again, gives the same MathJSON
+as before; otherwise the call stays as written. `fixes` counts the calls
+rewritten. The result otherwise has the shape of the result of `formatEpsil()`,
+`warnings` included, and a program with a syntax error gives
+`{ ok: false, diagnostics }`. The statements between `// epsil-format: off`
+and `// epsil-format: on` are left as written.
+
+The options are `margin` and `parseLatex`, as for `formatEpsil()`, and `ce`:
+the engine whose library resolves the names of the program, as when it runs.
+Without `ce`, a call is not rewritten to a lowercase library name:
+`Length(xs)` stays, and `length(xs)` needs the engine to tell that it is the
+same call. The option `pipes` (`false` by default) also writes a chain of
+three or more nested calls as a pipeline, as `epsil fix --pipes` does; the
+guard then reads each stage that has one `_` as the call it stands for. It
+needs `ce`, whose library tells which functions read their operand as
+written; without `ce`, no pipeline is written.
+
+`epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
+rewrite, each checked alone against the source, with its offsets and its
+replacement. An editor offers each one as a rewrite. Each call costs a parse
+of the whole program, so an editor passes the option `range`, the offsets of
+its selection, and gets only the calls that overlap it:
+
+```js
+epsilIdioms("Mod(a, b) + 1", { ce });
+// ➔ [{ start: 0, end: 9, text: "Mod(a, b)", replacement: "a % b" }]
 ```
 
 ### Syntax highlighting

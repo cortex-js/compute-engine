@@ -3,6 +3,7 @@ import { version } from '../epsil.js';
 import { CliUsageError, parseCliArguments } from './arguments.js';
 import { runCheck } from './check.js';
 import { runDoc } from './doc.js';
+import { runFormat } from './format-command.js';
 import {
   diagnosticToJson,
   formatDiagnostics,
@@ -21,6 +22,8 @@ export type { CliIo } from './io.js';
 
 const HELP = `Usage: epsil [options] [file]
        epsil check [options] [file]
+       epsil format [--check | --write] [files]
+       epsil fix [--check | --write] [--pipes] [files]
        epsil doc [options] <name or keywords>
        epsil mcp [options]
 
@@ -31,6 +34,17 @@ Commands:
                           evaluating it; "--json" prints them as JSON;
                           "--effects" also reports the effects inferred for
                           each top-level function (pure, random, console, …)
+  format                  write a program in the Epsil style, within 80
+                          columns; without a file, read the standard input
+                          and write to the standard output; "--write"
+                          rewrites each file in place, "--check" lists the
+                          files that are not formatted and changes nothing
+  fix                     rewrite each call written in its MathJSON spelling
+                          to its Epsil spelling ("And(p, Not(q))" becomes
+                          "p && !q") when the program keeps its meaning, then
+                          format; the same options as "format"; "--pipes"
+                          also writes a chain of three or more nested calls
+                          as a pipeline ("xs |> f(_, a) |> g")
   doc                     show documentation for a library symbol, search the
                           library by keyword, or explain a diagnostic code
                           (e.g. "epsil doc zero-index"); "--json" for JSON,
@@ -95,6 +109,8 @@ export async function main(
 ): Promise<number> {
   if (args[0] === 'check') return runCheck(args.slice(1), io);
   if (args[0] === 'doc') return runDoc(args.slice(1), io);
+  if (args[0] === 'format') return runFormat(args.slice(1), io);
+  if (args[0] === 'fix') return runFormat(args.slice(1), io, 'fix');
   if (args[0] === 'mcp') return runMcp(args.slice(1), io);
 
   let options;

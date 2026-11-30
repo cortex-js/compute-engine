@@ -16,5 +16,10 @@ bubbleSort(xs: list) = do {
   ys
 }
 let data = [5, 3, 8, 1, 9, 2, 7]
-(bubbleSort(data), bubbleSort(data) == sort(data), bubbleSort([]), bubbleSort([1]))
+(
+  bubbleSort(data),
+  bubbleSort(data) == sort(data),
+  bubbleSort([]),
+  bubbleSort([1]),
+)
 // ➔ ([1, 2, 3, 5, 7, 8, 9], True, [], [1])

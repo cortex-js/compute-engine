@@ -7,6 +7,7 @@ import type {
   CliOptions,
   DiagnosticsFormat,
   DocOptions,
+  FormatOptions,
   InputFormat,
   McpOptions,
   OutputMode,
@@ -131,6 +132,49 @@ export function parseCheckArguments(
     file: positionals[0],
     json: values.json === true,
     effects: values.effects === true,
+    color: values['no-color'] !== true && env.NO_COLOR === undefined,
+  };
+}
+
+export function parseFormatArguments(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  verb = 'Formatting'
+): FormatOptions {
+  const parsed = parseOptions(
+    args,
+    {
+      'check': { type: 'boolean' },
+      'write': { type: 'boolean' },
+      'no-color': { type: 'boolean' },
+      // `epsil fix` only.
+      ...(verb === 'Fixing' ? { pipes: { type: 'boolean' as const } } : {}),
+    },
+    true
+  );
+  const { values, positionals } = parsed;
+  const check = values.check === true;
+  const write = values.write === true;
+  if (check && write)
+    throw new CliUsageError(
+      'The --check and --write options exclude each other.'
+    );
+  if (write && positionals.length === 0)
+    throw new CliUsageError('The --write option needs a file.');
+  // The standard input cannot be rewritten, and it can be read once.
+  if (write && positionals.includes('-'))
+    throw new CliUsageError(
+      'The --write option cannot rewrite the standard input; write ./- for a file named "-".'
+    );
+  if (positionals.filter((f) => f === '-').length > 1)
+    throw new CliUsageError('The standard input can be given once.');
+  if (!check && !write && positionals.length > 1)
+    throw new CliUsageError(`${verb} several files needs --write or --check.`);
+  return {
+    files: positionals,
+    check,
+    write,
+    pipes: values.pipes === true,
     color: values['no-color'] !== true && env.NO_COLOR === undefined,
   };
 }

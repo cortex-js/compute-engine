@@ -2,7 +2,7 @@
 title: Epsil CLI
 sidebar_label: CLI
 slug: /epsil/cli/
-description: "The epsil command-line interface: run files, evaluate inline programs, or start an interactive REPL."
+description: "The epsil command-line interface: run files, evaluate inline programs, format and check programs, or start an interactive REPL."
 hide_title: true
 date: Last Modified
 ---
@@ -264,6 +264,168 @@ Because `check` does not evaluate, it does not report runtime problems —
 unknown-function suggestions, type mismatches at call sites, or error values.
 Those surface when the program runs.
 
+## Formatting a Program
+
+`epsil format` writes a program in the Epsil style, within 80 columns. Without
+a file, it reads the program from standard input and writes the formatted text
+to standard output:
+
+```shell
+$ echo 'f(x)=x^2+2*x+1' | npx epsil format
+f(x) = x^2 + 2 * x + 1
+```
+
+With `--write`, each file is rewritten in place, and the name of each file
+that changed is printed. With `--check`, nothing is written: the name of each
+file that is not formatted is printed, and the exit status is `1` when there
+is one, which suits a continuous-integration step.
+
+```shell
+npx epsil format --write *.epsil
+npx epsil format --check *.epsil
+```
+
+A program with a syntax error is not formatted: its diagnostics are printed
+and the exit status is `1`. Formatting changes only the space between tokens,
+the line breaks, the trailing commas and the `;` between statements. Names,
+numbers, strings, comments, LaTeX islands and the spelling of each operator
+(`:=` stays `:=`) are kept. Before it writes anything, the formatter parses its
+output and checks that it is the same program with the same comments. The
+style has no options:
+
+- An indent is two spaces. A line breaks only where it does not fit in 80
+  columns; a line longer than that remains only when nothing in it can break
+  (a long string, a comment).
+- `^` and `..` are written tight (`x^2`, `1..10`); every other infix operator
+  has a space on each side (`1 / k`, `2 * x`). A type keeps its spelling
+  (`list<real>`).
+- A list, a tuple or an argument list that does not fit has one element per
+  line and a trailing comma. A list of literals (numbers, strings, names, and
+  lists or tuples of them) fills each line instead. When the last argument of
+  a call is a list or a function with a body, and the call up to it fits, it
+  opens on the line of the call: `map(isValid, [` … `])`,
+  `any(xs, x => do {` … `})`.
+- A long right side of `=` moves to the next line when it fits there whole;
+  otherwise it breaks inside its brackets.
+- A chain of operators that does not fit breaks before each operator, so each
+  continuation line starts with the operator. In the condition of `if`,
+  `while` and `for`, the continuation lines are indented by four spaces, so
+  they stand apart from the body.
+- A body with one statement is on one line when it fits; a body with several
+  statements has one statement per line. `else` follows `}` on the same line.
+  A dictionary is written tight against its braces (`{a -> 1}`), a body with a
+  space inside them (`{ x + 1 }`).
+- Comments at the end of consecutive lines are aligned. A comment is never
+  re-wrapped. At most one blank line separates two statements.
+
+For example:
+
+```shell
+$ cat sample.epsil
+let table = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+if abs(e[1] - k) < 1e-6 && abs(e[2] - x) < 1e-6 && abs(e[3] - y) < 1e-6 && abs(e[4] - z) < 1e-6 { good = false }
+$ npx epsil format sample.epsil
+let table = [
+  (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+  (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+]
+if abs(e[1] - k) < 1e-6
+    && abs(e[2] - x) < 1e-6
+    && abs(e[3] - y) < 1e-6
+    && abs(e[4] - z) < 1e-6 {
+  good = false
+}
+```
+
+To keep a layout that the style would change, such as a matrix written as
+aligned rows, put the statements between `// epsil-format: off` and
+`// epsil-format: on`. Each directive is a comment on a line of its own,
+between two statements. The statements between them are copied as written,
+except that they move with the indentation of their body, and their line
+breaks become `\n`. (A line inside a string or a comment that spans lines does
+not move, since that would change it, and nothing moves when a tab indents a
+line.) A directive `off` with no `on` runs to the end of its body, or of the
+file. `epsil fix` leaves these statements as written too.
+
+```epsil
+// epsil-format: off
+let rotation = [
+  [cos(t), -sin(t), 0],
+  [sin(t),  cos(t), 0],
+  [0,       0,      1],
+]
+// epsil-format: on
+```
+
+A directive that changes nothing (a value other than `off` or `on`, or a
+directive at the end of a line of code or inside an expression) is reported as
+a warning on standard error.
+
+A host formats a program with `formatEpsil()`; see
+[Formatting](/epsil/implementation/#formatting).
+
+## Fixing a Program
+
+`epsil fix` rewrites each call written in its MathJSON spelling to its Epsil
+spelling, then formats the program as `epsil format` does. It takes the same
+options: without a file it writes to standard output, `--write` rewrites each
+file, and `--check` lists the files that would change.
+
+```shell
+$ cat sample.epsil
+let xs = List(3, 1, 4)
+let ok = And(Element(1, xs), Not(IsEmpty(xs)))
+Range(1, 5) |> Map(_, k => Mod(k, 3))
+let n = Length(xs)
+String(n)
+$ npx epsil fix sample.epsil
+let xs = [3, 1, 4]
+let ok = 1 in xs && !isEmpty(xs)
+1..5 |> map(_, k => k % 3)
+let n = length(xs)
+String(n)
+```
+
+A call is rewritten only when the program keeps its meaning: after each
+rewrite, the program is parsed again, with its library names resolved as when
+it runs, and it must give the same MathJSON as before. Otherwise the call stays
+as written. `String(n)` stays, because `"\(n)"` is a different expression
+with the same value; `Typed(x, "integer")` stays, because `x` would lose its
+type; `Range(a, b)` becomes `a..b` only when `a` and `b` are integers with
+`a ≤ b`, because with no step `Range(5, 1)` counts down and `5..1` is empty;
+`Length(xs)` stays when the program defines `length`. Each operand keeps its
+text, its comments and its LaTeX islands.
+
+The MathJSON spelling is valid Epsil: `epsil fix` changes the style of a
+program, and `epsil check` does not report it. In VS Code, the light bulb on
+such a call offers its rewrite.
+
+`epsil fix` resolves the names of the program with the standard library, as
+`epsil` runs it. A program written for a host that defines a lowercase name
+of the library (its own `length`) should be fixed by the host, which passes
+its engine to `fixEpsil()`.
+
+With `--pipes`, `epsil fix` also writes a chain of three or more nested calls
+as a pipeline, which reads in the order the steps happen:
+
+```shell
+$ echo 'sum(filter(takeWhile(map(fibonacci, 1..100), f => f <= 4000000), isEven))' | npx epsil fix --pipes
+map(fibonacci, 1..100)
+  |> takeWhile(_, f => f <= 4000000)
+  |> filter(_, isEven)
+  |> sum
+```
+
+The innermost call starts the pipeline, and each call around it is a stage
+with `_` in the place of the inner call (or its bare name, when the inner call
+is its only argument). A chain is rewritten only when each call has exactly
+one call among its arguments, and not when the pipeline would need parentheses
+around it, as inside a comparison. Two nested calls, such as
+`sum(filter(xs, p))`, stay as they are.
+
+A host fixes a program with `fixEpsil()`; see
+[Fixing](/epsil/implementation/#fixing).
+
 ## Looking Up Documentation
 
 `epsil doc` shows the definition of a library symbol — its kind, signature
@@ -314,6 +476,8 @@ client from a non-local origin.
 | :---------- | :------------------------------------------------------------- |
 | `evaluate`  | Run a complete program; returns the value as display text, Epsil source and MathJSON, plus diagnostics |
 | `check`     | Parse and report diagnostics without evaluating                |
+| `format`    | Write a program in the Epsil style (see [Formatting a Program](#formatting-a-program)); a `margin` argument changes the 80-column limit |
+| `fix`       | Rewrite the calls written in their MathJSON spelling, then format (see [Fixing a Program](#fixing-a-program)) |
 | `doc`       | Look up a library symbol, or search the library by keywords    |
 | `parse`     | Convert Epsil source to MathJSON                              |
 | `serialize` | Convert MathJSON to Epsil source                              |

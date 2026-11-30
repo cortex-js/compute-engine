@@ -138,6 +138,41 @@
   does: `PointList([(1, 2), (3, 4)], 7)` was an `incompatible-type` error and
   is now the pair `([(1, 2), (3, 4)], 7)`, and its element 2 is `7`.
 
+### New Features
+
+- **`epsil format` and `formatEpsil()` write a program in the Epsil style.**
+  The style is fixed: an indent of two spaces, lines within 80 columns,
+  `x^2` and `1..10` tight and the other operators spaced, one element per
+  line (with a trailing comma) for a list that does not fit, except a list of
+  literals, which fills its lines. Comments, names, numbers, strings and
+  operator spellings are kept. `f(x)=x^2+2*x+1` becomes
+  `f(x) = x^2 + 2 * x + 1`. `epsil format --write` rewrites files in place,
+  `epsil format --check` lists the files that are not formatted. From
+  JavaScript, `formatEpsil(source, { margin, cursor })` returns the text, or
+  the syntax errors of a program it does not format, and maps an editor
+  cursor to the same place of the formatted text.
+  When the last argument of a call is a list or a function with a body, it
+  opens on the line of the call: `map(isValid, [` … `])`. In VS Code, the
+  Epsil extension formats with **Format Document** (and `editor.formatOnSave`),
+  and the `epsil mcp` server has a `format` tool.
+
+- **`// epsil-format: off` and `// epsil-format: on` keep a layout as written.**
+  The statements between the two comments are not formatted: a matrix written
+  as aligned rows stays aligned. A directive that changes nothing, such as a
+  misspelled value, is reported as a warning.
+
+- **`epsil fix` rewrites a call written in its MathJSON spelling to the Epsil
+  spelling.** `And(p, Not(q))` becomes `p && !q`, `Mod(a, b)` becomes
+  `a % b`, `Length(xs)` becomes `length(xs)` and `Range(1, 5)` becomes
+  `1..5`; then the program is formatted. A call is rewritten only when the
+  program keeps its meaning: `String(n)` and `Range(5, 1)`, which counts down,
+  stay as written. `epsil fix` takes the options of `epsil format`. A host
+  calls `fixEpsil()`, or `epsilIdioms()` for the list of calls; the
+  `epsil mcp` server has a `fix` tool; in VS Code, the light bulb on such a
+  call offers its rewrite. With `--pipes`, a chain of three or more nested
+  calls becomes a pipeline: `sum(map(f, integerDigits(n)))` becomes
+  `integerDigits(n) |> map(f, _) |> sum`.
+
 ### Improvements
 
 - **Compiled code follows the new binding rules, and more calls with a list
@@ -152,6 +187,10 @@
   for a list of a constant length. A list at a parameter declared with
   another type (`(x: real) ↦ x + 1`) declines, as the interpreter gives an
   `incompatible-type` error.
+
+## 0.208.0 _2026-11-30_
+
+### Improvements
 
 - **A search in a list of lists compiles.** With `xss: list<list<integer>>`,
   `Map(k ↦ Contains(xss, k), xss)`, `Contains(xss, [2, 3])`,
@@ -402,7 +441,8 @@
   `h([1, 2, 3])` is. The same applies when a `Program` that defines `h` with
   `DefineFunction` runs again after `ce.assign()` replaced `h`: the
   `DefineFunction` adds its clause to the function of the host, and the call
-  of `k` with a list gave the list in place of its mean.
+  of `k` with a list gave the list in place of its mean. A function whose
+  clauses all take scalars is still applied to each element.
 
 - **Under `.N()`, a recursive or looping user function that returns early
   with a rounding function gives the correct integer** (CE-1438). With
@@ -528,8 +568,8 @@
   For a function with no derivative rule of its own, or with a `derivative` key,
   the chain rule now applies to a collection argument only when the call is the
   list of the calls on the elements (`Sin(L)`, a function declared
-  `(broadcastable<number>) -> number`). Any other call stays an unevaluated
-  `D`. This includes an argument whose type is a union with a
+  `(number) -> number`, a function that is not declared). Any other call stays
+  an unevaluated `D`. This includes an argument whose type is a union with a
   collection (`Min(x·U)` with `U: number | list<number>`), and a call that gives
   a list but does not map, such as `Sort(L)` or a function declared
   `(list<number>) -> list<number>`.
@@ -644,9 +684,10 @@
   list of the derivatives at each element** (CE-2005). With `f` declared
   `(broadcastable<number>) -> number`, `D(f([x^2, (x-1)^2]), x)` gave
   `f′([x^2, (x-1)^2])` in each element; it now gives
-  `[2x·f′(x^2), (2x − 2)·f′((x-1)^2)]`. When the lists have different
-  lengths, the derivative stays unevaluated. A call of a function that is not
-  declared is one value, and its derivative over a list stays unevaluated too.
+  `[2x·f′(x^2), (2x − 2)·f′((x-1)^2)]`. The same holds for a function whose
+  parameters are all scalar, such as `(number) -> number`, and for a function
+  that is not declared. When the lists have different lengths, the derivative
+  stays unevaluated.
 - **A function that reads a point by index can be assigned to a symbol with a
   `broadcastable` point parameter** (CE-2009). With `f` declared
   `(broadcastable<tuple<number, number>>, integer) -> unknown`,

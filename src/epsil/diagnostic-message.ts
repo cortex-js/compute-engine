@@ -173,6 +173,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
           : 'Braces make a dictionary; write a set as "set(…)"';
     case 'mapsto-arrow-legacy':
       return `"|->" is the old spelling of the mapsto arrow; write "=>"`;
+    case 'format-directive-ignored':
+      return `\`${args[0]}\` has no effect. Write \`// epsil-format: off\` or \`// epsil-format: on\` on a line of its own, between two statements`;
+    case 'format-failed':
+      return `The program was not formatted: ${args[0]}. This is a defect of the formatter; the source is unchanged`;
     case 'parameter-name-mismatch':
       return `The parameter is named "${args[0]}" in the lambda but "${args[1]}" in the type annotation; a parameter name binds wherever it is written, so the two must agree — rename one side, or leave the annotation's parameters unnamed`;
     case 'unexpected-symbol':

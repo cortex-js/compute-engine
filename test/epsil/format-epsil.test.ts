@@ -1,0 +1,823 @@
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { parseFormatArguments, CliUsageError } from '../../src/cli/arguments';
+import { main, type CliIo } from '../../src/cli/main';
+import { formatEpsil } from '../../src/epsil';
+
+/** The formatted text of `source`; fails the test when it is not formatted. */
+function format(source: string, margin?: number): string {
+  const result = formatEpsil(source, { margin });
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  return result.text;
+}
+
+describe('formatEpsil: the style', () => {
+  test('spaces around operators: `^` and `..` tight, the others spaced', () => {
+    expect(
+      format(
+        'fold((acc, k) => acc + 1/k, 0, 1..10)\nh(x) = x^2 + 2*x + 1\nlet mid = (lo + hi)/2'
+      )
+    ).toBe(
+      'fold((acc, k) => acc + 1 / k, 0, 1..10)\nh(x) = x^2 + 2 * x + 1\nlet mid = (lo + hi) / 2\n'
+    );
+    expect(format('let y = x ^ 2 + 1 .. 3')).toBe('let y = x^2 + 1..3\n');
+  });
+
+  test('`^` against an operator keeps its spaces: `^-` would be one token', () => {
+    expect(format('[[1, 2], [3, 4]] ^ -1')).toBe('[[1, 2], [3, 4]] ^ -1\n');
+  });
+
+  test('a list of literals fills its lines; a list of calls has one per line', () => {
+    expect(
+      format(
+        'let table = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]\n' +
+          '(acronym("Portable Network Graphics"), acronym("Complementary metal-oxide semiconductor"), acronym("Ruby on Rails"))'
+      )
+    ).toBe(
+      [
+        'let table = [',
+        '  (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),',
+        '  (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),',
+        ']',
+        '(',
+        '  acronym("Portable Network Graphics"),',
+        '  acronym("Complementary metal-oxide semiconductor"),',
+        '  acronym("Ruby on Rails"),',
+        ')',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('the last argument of a call, a list or a function with a body, opens on the line of the call', () => {
+    expect(
+      format(
+        'map(isValidIsbn, ["3-598-21508-8", "3-598-21508-9", "3-598-21507-X", "3598215088", "3-598-2X507-9"])'
+      )
+    ).toBe(
+      [
+        'map(isValidIsbn, [',
+        '  "3-598-21508-8", "3-598-21508-9", "3-598-21507-X", "3598215088",',
+        '  "3-598-2X507-9",',
+        '])',
+        '',
+      ].join('\n')
+    );
+    expect(
+      format(
+        'any(1..(length(ds) - 1), i => do { let lo = fromDigits(drop(ds, i)); lo > 0 && fromDigits(take(ds, i)) + lo == n })'
+      )
+    ).toBe(
+      [
+        'any(1..(length(ds) - 1), i => do {',
+        '  let lo = fromDigits(drop(ds, i))',
+        '  lo > 0 && fromDigits(take(ds, i)) + lo == n',
+        '})',
+        '',
+      ].join('\n')
+    );
+    // When the call up to the list does not fit, the arguments break as usual
+    // (here they are literals, so they fill the line).
+    expect(
+      format(
+        'someVeryLongFunctionName(anArgumentWithALongName, anotherArgumentWithALongName, [1, 2])'
+      )
+    ).toBe(
+      [
+        'someVeryLongFunctionName(',
+        '  anArgumentWithALongName, anotherArgumentWithALongName, [1, 2],',
+        ')',
+        '',
+      ].join('\n')
+    );
+    // A comment inside the body does not change the layout; a comment
+    // between the arguments does.
+    expect(
+      format('map(xs, x => do {\n  // note\n  let y = x + 1\n  y * 2\n})')
+    ).toBe('map(xs, x => do {\n  // note\n  let y = x + 1\n  y * 2\n})\n');
+    expect(
+      format('map(xs, // the values\n  x => do { let y = x + 1; y * 2 })')
+    ).toBe(
+      [
+        'map(',
+        '  xs, // the values',
+        '  x => do {',
+        '    let y = x + 1',
+        '    y * 2',
+        '  },',
+        ')',
+        '',
+      ].join('\n')
+    );
+    // Parameters that do not fit on the line of the call: no hug.
+    expect(
+      format(
+        'let r = map(xs, (aaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb) => do { let y = 1; y })'
+      )
+    ).toMatch(/^let r = map\(\n  xs,\n/);
+    // A body that is not the block itself: no hug.
+    expect(
+      format(
+        'f(xs, x => x + do { let y = 1; let zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz = 2; y })'
+      )
+    ).toMatch(/^f\(\n  xs,\n/);
+    // Two lists: neither opens on the line of the call.
+    expect(
+      format(
+        'zip(["aaaaaaaa", "bbbbbbbbbb", "cccccccccc"], ["dddddddddd", "eeeeeeeeee", "ffffffffff"])'
+      )
+    ).toBe(
+      [
+        'zip(',
+        '  ["aaaaaaaa", "bbbbbbbbbb", "cccccccccc"],',
+        '  ["dddddddddd", "eeeeeeeeee", "ffffffffff"],',
+        ')',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a long right side of `=` moves to the next line when it fits there', () => {
+    expect(
+      format(
+        'let distanceInMeters = sqrt((p.x - q.x)^2 + (p.y - q.y)^2 + (p.z - q.z)^2) * scale\n' +
+          'acronym(s) = stringJoin(map(w => toUpperCase(w[1]?!), stringSplit(stringReplace(s, "-", " "))), "")'
+      )
+    ).toBe(
+      [
+        'let distanceInMeters =',
+        '  sqrt((p.x - q.x)^2 + (p.y - q.y)^2 + (p.z - q.z)^2) * scale',
+        'acronym(s) = stringJoin(',
+        '  map(w => toUpperCase(w[1]?!), stringSplit(stringReplace(s, "-", " "))),',
+        '  "",',
+        ')',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a chain that does not fit breaks before each operator', () => {
+    expect(
+      format(
+        'let isCloseEnough = abs(e[1] - k) < 1e-6 && abs(e[2] - x) < 1e-6 && abs(e[3] - y) < 1e-6 && abs(e[4] - z) < 1e-6'
+      )
+    ).toBe(
+      [
+        'let isCloseEnough = abs(e[1] - k) < 1e-6',
+        '  && abs(e[2] - x) < 1e-6',
+        '  && abs(e[3] - y) < 1e-6',
+        '  && abs(e[4] - z) < 1e-6',
+        '',
+      ].join('\n')
+    );
+    expect(
+      format(
+        'readings |> filter(_, r => r > threshold) |> map(r => (r - mean)^2, _) |> sum |> sqrt'
+      )
+    ).toBe(
+      [
+        'readings',
+        '  |> filter(_, r => r > threshold)',
+        '  |> map(r => (r - mean)^2, _)',
+        '  |> sum',
+        '  |> sqrt',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('the continuation lines of a condition are indented by 4', () => {
+    expect(
+      format(
+        'if abs(e[1] - k) < 1e-6 && abs(e[2] - x) < 1e-6 && abs(e[3] - y) < 1e-6 && abs(e[4] - z) < 1e-6 { good = false }'
+      )
+    ).toBe(
+      [
+        'if abs(e[1] - k) < 1e-6',
+        '    && abs(e[2] - x) < 1e-6',
+        '    && abs(e[3] - y) < 1e-6',
+        '    && abs(e[4] - z) < 1e-6 {',
+        '  good = false',
+        '}',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a body with one statement that fits is on one line; several are expanded', () => {
+    expect(
+      format(
+        'for (value, letters) in table {\n  while m >= value { out = "\\(out)\\(letters)"; m = m - value }\n}\nfor x in xs {\n  total = total + x\n}\nif c == prev { run = run + 1 } else { run = 1 }'
+      )
+    ).toBe(
+      [
+        'for (value, letters) in table {',
+        '  while m >= value {',
+        '    out = "\\(out)\\(letters)"',
+        '    m = m - value',
+        '  }',
+        '}',
+        'for x in xs { total = total + x }',
+        'if c == prev { run = run + 1 } else { run = 1 }',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a body has spaces inside its braces; a dictionary has none', () => {
+    expect(
+      format(
+        'if good {count = count + 1}\nlet codons = { AUG -> "Methionine", UAA -> "STOP" }'
+      )
+    ).toBe(
+      'if good { count = count + 1 }\nlet codons = {AUG -> "Methionine", UAA -> "STOP"}\n'
+    );
+  });
+
+  test('a `match` has a case per line', () => {
+    expect(format('match n { 0 => "zero"; 1 => "one"; _ => "many" }')).toBe(
+      'match n {\n  0 => "zero"\n  1 => "one"\n  _ => "many"\n}\n'
+    );
+  });
+
+  test('`else do { … }` stays on the line of its condition', () => {
+    expect(
+      format(
+        'quicksort(xs) = xs if length(xs) <= 1 else do {\n  let pivot = first(xs)\n  pivot\n}'
+      )
+    ).toBe(
+      'quicksort(xs) = xs if length(xs) <= 1 else do {\n  let pivot = first(xs)\n  pivot\n}\n'
+    );
+  });
+
+  test('a comprehension that does not fit has its clauses on lines of their own', () => {
+    expect(
+      format(
+        'saddle(m) = [(i, j) for i in 1..length(m), j in 1..length(m[1]) if m[i, j] == max(m[i]) && m[i, j] == min(t[j])]'
+      )
+    ).toBe(
+      [
+        'saddle(m) = [',
+        '  (i, j)',
+        '  for i in 1..length(m), j in 1..length(m[1])',
+        '  if m[i, j] == max(m[i]) && m[i, j] == min(t[j])',
+        ']',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a trailing comma when broken, none on one line; a tuple of one keeps it', () => {
+    expect(
+      format('let v = [1, 2,]\nf(x,)\nlet t = (1,)\nlet u = (a + b)')
+    ).toBe('let v = [1, 2]\nf(x)\nlet t = (1,)\nlet u = (a + b)\n');
+  });
+
+  test('the margin is an option', () => {
+    expect(format('let total = alpha + beta + gamma', 24)).toBe(
+      'let total =\n  alpha + beta + gamma\n'
+    );
+    expect(format('let total = alpha + beta + gamma', 20)).toBe(
+      'let total = alpha\n  + beta\n  + gamma\n'
+    );
+  });
+});
+
+describe('formatEpsil: comments and blank lines', () => {
+  test('comments are kept where they are', () => {
+    expect(
+      format(
+        [
+          '// header',
+          '',
+          '',
+          'let a = 1   // one',
+          '/* block */ let b = 2',
+          'let xs = [',
+          '  1, // first',
+          '  2,',
+          '  // before close',
+          ']',
+          'function f(x) {',
+          '  // inside',
+          '  x + 1',
+          '}',
+          'g(x) = x /* inline */ + 1',
+          '// end',
+        ].join('\n')
+      )
+    ).toBe(
+      [
+        '// header',
+        '',
+        'let a = 1 // one',
+        '/* block */ let b = 2',
+        'let xs = [',
+        '  1, // first',
+        '  2,',
+        '  // before close',
+        ']',
+        'function f(x) {',
+        '  // inside',
+        '  x + 1',
+        '}',
+        'g(x) = x /* inline */ + 1',
+        '// end',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('the comments at the end of consecutive lines are aligned', () => {
+    expect(
+      format(
+        'const g = 9.81 // m/s^2\nconst c = 299792458   // m/s\nconst h = 6.62607015e-34 // J s\n\nlet total = 0 // running sum'
+      )
+    ).toBe(
+      [
+        'const g = 9.81           // m/s^2',
+        'const c = 299792458      // m/s',
+        'const h = 6.62607015e-34 // J s',
+        '',
+        'let total = 0 // running sum',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a long comment is not wrapped', () => {
+    const comment = `// ${'word '.repeat(25).trim()}`;
+    expect(format(`${comment}\nx = 0`)).toBe(`${comment}\nx = 0\n`);
+  });
+
+  test('at most one blank line, none at the start or end of a body', () => {
+    expect(
+      format(
+        'let a = 1\n\n\n\nlet b = 2\nfunction f(x) {\n\n  let y = 1\n\n  y\n\n}'
+      )
+    ).toBe('let a = 1\n\nlet b = 2\nfunction f(x) {\n  let y = 1\n\n  y\n}\n');
+  });
+});
+
+describe('formatEpsil: // epsil-format: off and on', () => {
+  test('the statements between the two directives are copied as written', () => {
+    const source = [
+      'let a=1',
+      '// epsil-format: off',
+      'let rotation = [',
+      '  [cos(t), -sin(t), 0],',
+      '  [sin(t),  cos(t), 0],',
+      '  [0,       0,      1],',
+      ']   // aligned',
+      'let b  =  2; let c=3',
+      '// epsil-format: on',
+      'let d=4',
+    ].join('\n');
+    const result = formatEpsil(source);
+    expect(result).toMatchObject({
+      ok: true,
+      text: source
+        .replace('let a=1', 'let a = 1')
+        .replace('let d=4', 'let d = 4')
+        .concat('\n'),
+    });
+    expect(result.ok && result.warnings).toBeFalsy();
+  });
+
+  test('`off` without `on` runs to the end of the body', () => {
+    expect(
+      format(
+        'function f(x) {\n  let a=1\n  // epsil-format: off\n  let b  =  2\n}\nlet e=5'
+      )
+    ).toBe(
+      'function f(x) {\n  let a = 1\n  // epsil-format: off\n  let b  =  2\n}\nlet e = 5\n'
+    );
+  });
+
+  test('a region keeps its alignment when its body moves, and its line breaks become \\n', () => {
+    expect(
+      format(
+        'function g(x) {\n        // epsil-format: off\n        let m = [1,  0,\n                 0,  1]\n}'
+      )
+    ).toBe(
+      'function g(x) {\n  // epsil-format: off\n  let m = [1,  0,\n           0,  1]\n}\n'
+    );
+    expect(
+      format(
+        'x  = 1\r\n// epsil-format: off\r\na  =  [1,\r\n  2]\r\n// epsil-format: on\r\nb  = 2\r\n'
+      )
+    ).toBe(
+      'x = 1\n// epsil-format: off\na  =  [1,\n  2]\n// epsil-format: on\nb = 2\n'
+    );
+  });
+
+  test('a token or a comment that spans lines keeps its text in a region', () => {
+    const cases = [
+      'function f() {\n// epsil-format: off\nlet m = [1,\n  /* a\n  b */ 2]\n// epsil-format: on\n}\n',
+      '// epsil-format: off\r\nlet m = 1 /* a\r\nb */\r\n// epsil-format: on\r\nlet z = 2\r\n',
+      '// epsil-format: off\r\nlet x = $a\r\n+b$\r\nlet y  = [1,\r\n 2]\r\n',
+      'function g() {\n\t// epsil-format: off\n\tlet m = [1,\n\t\t2]\n\t// epsil-format: on\n}\n',
+    ];
+    for (const source of cases) {
+      const result = formatEpsil(source);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(format(result.text)).toBe(result.text);
+    }
+    expect(format(cases[1])).toBe(
+      '// epsil-format: off\nlet m = 1 /* a\r\nb */\n// epsil-format: on\nlet z = 2\n'
+    );
+  });
+
+  test('the lines of a region outside a multi-line string still move', () => {
+    expect(
+      format(
+        'function f() {\n      // epsil-format: off\n      let a = [1,\n               2]\n      let s = """\n  x\n  """\n}\n'
+      )
+    ).toBe(
+      'function f() {\n  // epsil-format: off\n  let a = [1,\n           2]\n  let s = """\n  x\n  """\n}\n'
+    );
+  });
+
+  test('a body written against its header holds a region', () => {
+    expect(
+      format('function f(){\n// epsil-format: off\nlet x  =  [1,2]\n}')
+    ).toBe('function f() {\n  // epsil-format: off\n  let x  =  [1,2]\n}\n');
+  });
+
+  test('a misspelled `on` inside a region is a warning', () => {
+    const result = formatEpsil(
+      '// epsil-format: off\na  =  1\n// epsil-format: onn\nb  =  2\n'
+    );
+    expect(result.ok && result.warnings?.map((w) => w.message[1])).toEqual([
+      '// epsil-format: onn',
+    ]);
+  });
+
+  test('a directive that changes nothing is a warning', () => {
+    const result = formatEpsil(
+      'let x=1 // epsil-format: off\n// epsil-format: of\nlet y=2\nlet z = [1, // epsil-format: off\n  2]'
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.text).toBe(
+      'let x = 1 // epsil-format: off\n// epsil-format: of\nlet y = 2\nlet z = [\n  1, // epsil-format: off\n  2,\n]\n'
+    );
+    expect(result.warnings?.map((w) => [w.message[0], w.range[0]])).toEqual([
+      ['format-directive-ignored', 8],
+      ['format-directive-ignored', 29],
+      ['format-directive-ignored', 69],
+    ]);
+  });
+
+  test('a directive inside the copied text, or before the end of a body, is not reported', () => {
+    const result = formatEpsil(
+      '// epsil-format: off\nlet q = [ 1,2 ]\nfunction g(x) {\n  // epsil-format: on\n  let r=1\n}\nlet s = 1\n// epsil-format: on'
+    );
+    expect(result.ok && result.warnings).toBeFalsy();
+  });
+});
+
+describe('formatEpsil: forms written as they are', () => {
+  test('types keep their spelling', () => {
+    expect(
+      format(
+        [
+          'type alias Pair<T> = tuple<T, T>',
+          'type point = tuple<x: number, y: number>',
+          'let p: string|character = ""',
+          'let cs: list<character> = []',
+          'function g<T>(xs: list<T>, n: integer) -> list<T> { take(xs, n) }',
+          'x is list<number>',
+        ].join('\n')
+      )
+    ).toBe(
+      [
+        'type alias Pair<T> = tuple<T, T>',
+        'type point = tuple<x: number, y: number>',
+        'let p: string|character = ""',
+        'let cs: list<character> = []',
+        'function g<T>(xs: list<T>, n: integer) -> list<T> { take(xs, n) }',
+        'x is list<number>',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a comma inside the `<…>` of a type does not separate items', () => {
+    expect(format('function f(x: tuple<real,real>) { x }')).toBe(
+      'function f(x: tuple<real,real>) { x }\n'
+    );
+    expect(
+      format(
+        'function f(a: tuple<real, real>, b: list<list<integer>>, c: integer, d: string, e: real) { a }'
+      )
+    ).toBe(
+      [
+        'function f(',
+        '  a: tuple<real, real>,',
+        '  b: list<list<integer>>,',
+        '  c: integer,',
+        '  d: string,',
+        '  e: real,',
+        ') {',
+        '  a',
+        '}',
+        '',
+      ].join('\n')
+    );
+    expect(format('for x in xs { let p: tuple<real, real> = (1, 2) }')).toBe(
+      'for x in xs { let p: tuple<real, real> = (1, 2) }\n'
+    );
+  });
+
+  test('a comparison written without spaces still has its commas', () => {
+    expect(format('[a<b,c]')).toBe('[a < b, c]\n');
+    expect(format('f(a<b, x, y)')).toBe('f(a < b, x, y)\n');
+    expect(format('let d = {"x" -> a<b, "y" -> 2}')).toBe(
+      'let d = {"x" -> a < b, "y" -> 2}\n'
+    );
+    expect(format('function f(v) {\n  v is tuple<real, real>\n}')).toBe(
+      'function f(v) { v is tuple<real, real> }\n'
+    );
+    expect(format('f(x is tuple<real,real>)')).toBe(
+      'f(x is tuple<real,real>)\n'
+    );
+  });
+
+  test('the body of a function can start on the line after its type', () => {
+    expect(
+      format('function f() -> list<list<real>>\n{ let xs = [[1]]; xs }')
+    ).toBe('function f() -> list<list<real>> {\n  let xs = [[1]]\n  xs\n}\n');
+    expect(format('function f() -> list<real>\n{ 1 }')).toBe(
+      'function f() -> list<real> { 1 }\n'
+    );
+  });
+
+  test('a return type that ends with `>>` or `>?` is followed by the body', () => {
+    expect(format('function g(x) -> list<list<real>> {x}')).toBe(
+      'function g(x) -> list<list<real>> { x }\n'
+    );
+    expect(format('function h(x) -> list<real>? {x}')).toBe(
+      'function h(x) -> list<real>? { x }\n'
+    );
+  });
+
+  test('the value of a named argument breaks as any value', () => {
+    expect(
+      format(
+        'plot(xs, data: [111111, 222222, 333333, 444444, 555555, 666666, 777777, 888888, 999999, 101010, 111111])'
+      )
+    ).toBe(
+      [
+        'plot(',
+        '  xs,',
+        '  data: [',
+        '    111111, 222222, 333333, 444444, 555555, 666666, 777777, 888888, 999999,',
+        '    101010, 111111,',
+        '  ],',
+        ')',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('an operator that the parser accepts with space on one side is spaced', () => {
+    expect(format('let x= 1\nlet y =2\nlet z = a* b')).toBe(
+      'let x = 1\nlet y = 2\nlet z = a * b\n'
+    );
+  });
+
+  test('`!in`, implicit products, prefix and postfix operators', () => {
+    expect(
+      format(
+        'if p !in composite { 1 }\nlet y = 2x + 3x^2\nlet a = [-1, ...xs]\nlet b = -x^2 + 3!'
+      )
+    ).toBe(
+      'if p !in composite { 1 }\nlet y = 2x + 3x^2\nlet a = [-1, ...xs]\nlet b = -x^2 + 3!\n'
+    );
+  });
+
+  test('a statement that starts with a prefix operator stays a statement', () => {
+    expect(format('√√2\n-√2')).toBe('√√2\n-√2\n');
+    expect(format('a\n  + b')).toBe('a + b\n');
+  });
+
+  test('strings, LaTeX islands and a shebang are not changed', () => {
+    expect(
+      format(
+        '#!/usr/bin/env epsil\nlet s = """\n  hello\n    world\n  """\nlet v = $\\frac{1}{2}$+1'
+      )
+    ).toBe(
+      '#!/usr/bin/env epsil\nlet s = """\n  hello\n    world\n  """\nlet v = $\\frac{1}{2}$ + 1\n'
+    );
+  });
+
+  test('`;` between statements becomes a line break', () => {
+    expect(format('let a = 1; let b = 2')).toBe('let a = 1\nlet b = 2\n');
+  });
+});
+
+describe('formatEpsil: the result', () => {
+  test('a syntax error gives the diagnostics and no text', () => {
+    const result = formatEpsil('let = 3');
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.diagnostics[0].message[0]).toBe('symbol-expected');
+  });
+
+  test('an `#error` directive is a diagnostic, not an exception', () => {
+    const result = formatEpsil('#error("no")');
+    expect(result.ok).toBe(false);
+  });
+
+  test('`changed` says whether the text differs from the source', () => {
+    expect(formatEpsil('let x = 1\n')).toMatchObject({
+      ok: true,
+      changed: false,
+    });
+    expect(formatEpsil('let x=1')).toMatchObject({ ok: true, changed: true });
+  });
+
+  test('the cursor stays at the same place of the same token', () => {
+    // Offset 11 is the `=` of the source.
+    const result = formatEpsil('let   total=1+2', { cursor: 11 });
+    expect(result).toMatchObject({
+      ok: true,
+      text: 'let total = 1 + 2\n',
+      cursor: 10,
+    });
+    expect(formatEpsil('let   total=1+2', { cursor: 8 })).toMatchObject({
+      cursor: 6,
+    });
+  });
+});
+
+/** The Epsil programs of the corpus and of the documentation. */
+function programs(): { name: string; source: string }[] {
+  const result: { name: string; source: string }[] = [];
+  const walk = (dir: string, visit: (path: string) => void) => {
+    for (const f of readdirSync(dir)) {
+      const p = join(dir, f);
+      if (statSync(p).isDirectory()) walk(p, visit);
+      else visit(p);
+    }
+  };
+  for (const dir of ['test/epsil/corpus', 'test/compute-engine/fixtures']) {
+    walk(dir, (p) => {
+      if (p.endsWith('.epsil'))
+        result.push({ name: p, source: readFileSync(p, 'utf8') });
+    });
+  }
+  walk('src/epsil/docs', (p) => {
+    if (!p.endsWith('.md')) return;
+    const md = readFileSync(p, 'utf8');
+    let i = 0;
+    for (const m of md.matchAll(/```epsil\n([\s\S]*?)```/g)) {
+      i += 1;
+      result.push({ name: `${p} block ${i}`, source: m[1] });
+    }
+  });
+  return result;
+}
+
+describe('formatEpsil: the corpus and the documentation', () => {
+  // `formatEpsil` checks that its output parses to the same program with the
+  // same comments; a program it cannot format so is a `format-failed`.
+  test('every program formats, and formatting twice changes nothing', () => {
+    const failures: string[] = [];
+    let formatted = 0;
+    for (const { name, source } of programs()) {
+      const result = formatEpsil(source);
+      if (!result.ok) {
+        if (result.diagnostics[0].message[0] === 'format-failed')
+          failures.push(`${name}: ${result.diagnostics[0].message[1]}`);
+        continue;
+      }
+      formatted += 1;
+      const again = formatEpsil(result.text);
+      if (!again.ok || again.text !== result.text)
+        failures.push(`${name}: not idempotent`);
+    }
+    expect(failures).toEqual([]);
+    expect(formatted).toBeGreaterThan(1500);
+  });
+});
+
+function makeIo(stdin = ''): {
+  io: CliIo;
+  stdout: () => string;
+  stderr: () => string;
+} {
+  let out = '';
+  let err = '';
+  const io: CliIo = {
+    stdin: {
+      isTTY: false,
+      setEncoding() {},
+      async *[Symbol.asyncIterator]() {
+        if (stdin) yield stdin;
+      },
+    } as unknown as NodeJS.ReadStream,
+    stdout: {
+      isTTY: false,
+      write: (s: string) => ((out += s), true),
+    } as unknown as NodeJS.WriteStream,
+    stderr: {
+      isTTY: false,
+      write: (s: string) => ((err += s), true),
+    } as unknown as NodeJS.WriteStream,
+    env: {},
+  };
+  return { io, stdout: () => out, stderr: () => err };
+}
+
+describe('epsil format', () => {
+  test('parses its options', () => {
+    expect(
+      parseFormatArguments(['--check', 'a.epsil', 'b.epsil'], {})
+    ).toMatchObject({
+      files: ['a.epsil', 'b.epsil'],
+      check: true,
+      write: false,
+    });
+    expect(() =>
+      parseFormatArguments(['--check', '--write', 'a.epsil'], {})
+    ).toThrow(CliUsageError);
+    expect(() => parseFormatArguments(['--write'], {})).toThrow(CliUsageError);
+    expect(() => parseFormatArguments(['a.epsil', 'b.epsil'], {})).toThrow(
+      CliUsageError
+    );
+    // The standard input cannot be rewritten, nor read twice.
+    expect(() => parseFormatArguments(['--write', 'a.epsil', '-'], {})).toThrow(
+      CliUsageError
+    );
+    expect(() => parseFormatArguments(['--check', '-', '-'], {})).toThrow(
+      CliUsageError
+    );
+  });
+
+  test('formats the standard input to the standard output', async () => {
+    const { io, stdout } = makeIo('f(x)=x^2+1\n');
+    expect(await main(['format'], io)).toBe(0);
+    expect(stdout()).toBe('f(x) = x^2 + 1\n');
+  });
+
+  test('--check lists the files that are not formatted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'epsil-format-'));
+    const a = join(dir, 'a.epsil');
+    const b = join(dir, 'b.epsil');
+    writeFileSync(a, 'let   x=1\n');
+    writeFileSync(b, 'let x = 1\n');
+    const { io, stdout } = makeIo();
+    expect(await main(['format', '--check', a, b], io)).toBe(1);
+    expect(stdout()).toBe(`${a}\n`);
+    expect(readFileSync(a, 'utf8')).toBe('let   x=1\n');
+  });
+
+  test('--write rewrites the files that are not formatted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'epsil-format-'));
+    const a = join(dir, 'a.epsil');
+    writeFileSync(a, 'let   x=1\n');
+    const { io, stdout } = makeIo();
+    expect(await main(['format', '--write', a], io)).toBe(0);
+    expect(stdout()).toBe(`${a}\n`);
+    expect(readFileSync(a, 'utf8')).toBe('let x = 1\n');
+  });
+
+  test('a file that cannot be written is reported, and the others are formatted', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'epsil-format-'));
+    const a = join(dir, 'a.epsil');
+    const b = join(dir, 'b.epsil');
+    writeFileSync(a, 'let   x=1\n');
+    writeFileSync(b, 'let   y=2\n');
+    chmodSync(a, 0o444);
+    const { io, stdout, stderr } = makeIo();
+    expect(await main(['format', '--write', a, b], io)).toBe(1);
+    expect(stderr()).toContain('epsil: ');
+    expect(stdout()).toBe(`${b}\n`);
+    expect(readFileSync(b, 'utf8')).toBe('let y = 2\n');
+  });
+
+  test('a directive that changes nothing is a warning on the standard error', async () => {
+    const { io, stdout, stderr } = makeIo('// epsil-format: of\nlet x=1\n');
+    expect(await main(['format', '--no-color'], io)).toBe(0);
+    expect(stdout()).toBe('// epsil-format: of\nlet x = 1\n');
+    expect(stderr()).toContain('has no effect');
+  });
+
+  test('a syntax error prints the diagnostics and exits with 1', async () => {
+    const { io, stdout, stderr } = makeIo('let = 3\n');
+    expect(await main(['format', '--no-color'], io)).toBe(1);
+    expect(stdout()).toBe('');
+    expect(stderr()).toContain('symbol expected');
+  });
+});
