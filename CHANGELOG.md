@@ -528,6 +528,19 @@
 
 ### Performance
 
+- **`N()` of a function whose loop runs exactly on whole-number inputs no longer
+  takes time that doubles with each pass.** The statements of a function body
+  before the last one run exactly, also under `N()`. A loop that reads its
+  variable twice in each pass, such as
+  `for k in 1..n { let c = sqrt(1 + 1/r); r = max(sqrt(r + c), 1.01) }`, then
+  makes an exact value that holds the value of the pass before twice. `N()` of a
+  function of an exact value (`sin`, `sqrt`, `arctan2`) evaluates its operand at
+  the working precision and again with more digits, and each of the two
+  evaluations discarded the result that the other kept, so a value used at many
+  places was evaluated again at each place. A function of this form with 12
+  passes, at a point with whole-number coordinates, took about 21 s and now
+  takes about 1 s; at a point with decimal coordinates it takes about 0.1 s.
+
 - **An expression that uses one sub-expression several times is no longer
   boxed, typed and compiled in time exponential in its depth.** An expression
   built in code with one node as two operands, such as `t = If(t > 0, t, -t)`
