@@ -46,6 +46,16 @@ export interface CheckOptions {
   color: boolean;
 }
 
+export interface FormatOptions {
+  /** The files to format; none means the standard input. */
+  files: string[];
+  /** Report the files that are not formatted, and change nothing. */
+  check: boolean;
+  /** Rewrite each file in place. */
+  write: boolean;
+  color: boolean;
+}
+
 export interface DocOptions {
   query: string;
   json: boolean;

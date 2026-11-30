@@ -1004,7 +1004,8 @@ serializeEpsil(["Add", ["Multiply", 2, "x"], 1]);
 
 The serializer formats an expression; it does not execute it. Comments are
 currently lossy on the parse side, so parsing and then serializing source code
-does not preserve comments or the author's original whitespace. The serializer
+does not preserve comments or the author's original whitespace; to rewrite
+source code, use [`formatEpsil()`](#formatting). The serializer
 can still *emit* a `/* … */` comment when an expression carries a `comment`
 metadata field, but nothing on the parse side populates that field.
 
@@ -1037,6 +1038,44 @@ serializeEpsil(3811);
 // ➔ "3_811"
 serializeEpsil(3811, { numberFormat: { digitGroup: 0 } });
 // ➔ "3811"
+```
+
+### Formatting
+
+`formatEpsil(source, options?)` writes a program in the Epsil style, the one
+`epsil format` applies (see [Formatting a Program](/epsil/cli/#formatting-a-program)).
+It works on the source, not on its MathJSON: comments, names, numbers,
+strings and operator spellings are kept, and only the space between tokens,
+the line breaks, the trailing commas and the `;` between statements change.
+
+```js
+import { formatEpsil } from "@cortex-js/compute-engine/epsil";
+
+formatEpsil("let   total=1+2 // sum");
+// ➔ { ok: true, text: "let total = 1 + 2 // sum\n", changed: true }
+```
+
+A program with a syntax error is not formatted: the result is
+`{ ok: false, diagnostics }`, with the diagnostics of `parseEpsil()`. Before it
+returns, `formatEpsil()` parses its output and checks that it is the same
+program with the same comments; when it is not (a defect of the formatter),
+the result is `ok: false` with a `format-failed` diagnostic, and the source
+should be left as it is. Formatting is idempotent: the formatted text formats
+to itself.
+
+The options:
+
+- `margin`: the column that a line should not pass, 80 by default.
+- `cursor`: an offset in the source, such as the position of the cursor in an
+  editor. The result gives the matching offset in the formatted text, at the
+  same place of the same token, in `cursor`.
+- `parseLatex`: the LaTeX parser used for the `$…$` islands when the program
+  is parsed to check the result. By default an island is kept as its text,
+  which is enough to compare the two parses.
+
+```js
+formatEpsil("let   total=1+2", { cursor: 11 });
+// ➔ { ok: true, text: "let total = 1 + 2\n", changed: true, cursor: 10 }
 ```
 
 ### Syntax highlighting

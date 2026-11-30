@@ -1,3 +1,19 @@
+## [Unreleased]
+
+### New Features
+
+- **`epsil format` and `formatEpsil()` write a program in the Epsil style.**
+  The style is fixed: an indent of two spaces, lines within 80 columns,
+  `x^2` and `1..10` tight and the other operators spaced, one element per
+  line (with a trailing comma) for a list that does not fit, except a list of
+  literals, which fills its lines. Comments, names, numbers, strings and
+  operator spellings are kept. `f(x)=x^2+2*x+1` becomes
+  `f(x) = x^2 + 2 * x + 1`. `epsil format --write` rewrites files in place,
+  `epsil format --check` lists the files that are not formatted. From
+  JavaScript, `formatEpsil(source, { margin, cursor })` returns the text, or
+  the syntax errors of a program it does not format, and maps an editor
+  cursor to the same place of the formatted text.
+
 ## 0.208.0 _2026-11-30_
 
 ### Improvements

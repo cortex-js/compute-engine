@@ -15,6 +15,11 @@ export { ComputeEngine } from './compute-engine.js';
 //
 export { parseEpsil } from './epsil/parse-epsil.js';
 export { serializeEpsil } from './epsil/serialize-epsil.js';
+export { formatEpsil } from './epsil/format-epsil.js';
+export type {
+  FormatEpsilOptions,
+  FormatEpsilResult,
+} from './epsil/format-epsil.js';
 export type { EpsilNumberFormat } from './epsil/serialize-epsil.js';
 export {
   applyEpsilAsync,

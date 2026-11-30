@@ -2,7 +2,7 @@
 title: Epsil CLI
 sidebar_label: CLI
 slug: /epsil/cli/
-description: "The epsil command-line interface: run files, evaluate inline programs, or start an interactive REPL."
+description: "The epsil command-line interface: run files, evaluate inline programs, format and check programs, or start an interactive REPL."
 hide_title: true
 date: Last Modified
 ---
@@ -263,6 +263,79 @@ the same array.
 Because `check` does not evaluate, it does not report runtime problems —
 unknown-function suggestions, type mismatches at call sites, or error values.
 Those surface when the program runs.
+
+## Formatting a Program
+
+`epsil format` writes a program in the Epsil style, within 80 columns. Without
+a file, it reads the program from standard input and writes the formatted text
+to standard output:
+
+```shell
+$ echo 'f(x)=x^2+2*x+1' | npx epsil format
+f(x) = x^2 + 2 * x + 1
+```
+
+With `--write`, each file is rewritten in place, and the name of each file
+that changed is printed. With `--check`, nothing is written: the name of each
+file that is not formatted is printed, and the exit status is `1` when there
+is one, which suits a continuous-integration step.
+
+```shell
+npx epsil format --write *.epsil
+npx epsil format --check *.epsil
+```
+
+A program with a syntax error is not formatted: its diagnostics are printed
+and the exit status is `1`. Formatting changes only the space between tokens,
+the line breaks, the trailing commas and the `;` between statements. Names,
+numbers, strings, comments, LaTeX islands and the spelling of each operator
+(`:=` stays `:=`) are kept. Before it writes anything, the formatter parses its
+output and checks that it is the same program with the same comments. The
+style has no options:
+
+- An indent is two spaces. A line breaks only where it does not fit in 80
+  columns; a line longer than that remains only when nothing in it can break
+  (a long string, a comment).
+- `^` and `..` are written tight (`x^2`, `1..10`); every other infix operator
+  has a space on each side (`1 / k`, `2 * x`). A type keeps its spelling
+  (`list<real>`).
+- A list, a tuple or an argument list that does not fit has one element per
+  line and a trailing comma. A list of literals (numbers, strings, names, and
+  lists or tuples of them) fills each line instead.
+- A long right side of `=` moves to the next line when it fits there whole;
+  otherwise it breaks inside its brackets.
+- A chain of operators that does not fit breaks before each operator, so each
+  continuation line starts with the operator. In the condition of `if`,
+  `while` and `for`, the continuation lines are indented by four spaces, so
+  they stand apart from the body.
+- A body with one statement is on one line when it fits; a body with several
+  statements has one statement per line. `else` follows `}` on the same line.
+  A dictionary is written tight against its braces (`{a -> 1}`), a body with a
+  space inside them (`{ x + 1 }`).
+- Comments at the end of consecutive lines are aligned. A comment is never
+  re-wrapped. At most one blank line separates two statements.
+
+For example:
+
+```shell
+$ cat sample.epsil
+let table = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+if abs(e[1] - k) < 1e-6 && abs(e[2] - x) < 1e-6 && abs(e[3] - y) < 1e-6 && abs(e[4] - z) < 1e-6 { good = false }
+$ npx epsil format sample.epsil
+let table = [
+  (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+  (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+]
+if abs(e[1] - k) < 1e-6
+    && abs(e[2] - x) < 1e-6
+    && abs(e[3] - y) < 1e-6
+    && abs(e[4] - z) < 1e-6 {
+  good = false
+}
+```
+
+A host formats a program with `formatEpsil()`; see
+[Formatting](/epsil/implementation/#formatting).
 
 ## Looking Up Documentation
 
