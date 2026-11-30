@@ -1210,7 +1210,12 @@ function value held by a local (`let wave = (z) => z * t` in the callback,
 or a `function` declared in its block: the local can hold another function
 at the next run); when the name of a reference is also read as another
 variable; when a reference has the name of a name of `inputs`, `symbolic`
-or `vars`; when the code writes a reference; and on another target. The
+or `vars`; when the code writes a reference; and on a target other than
+`javascript` and `glsl`. On `glsl` each reference is an input of the
+shader: the code reads it by its name, the host declares a uniform of the
+type `lowered` (`float`, `bool`, `vec4` for a colour) and sets it from
+`readReferences(fv)`, which gives a colour as the array of its sRGB
+channels and its alpha. The
 search only finds the references: while the option is in force, the
 lowering declines each free name whose definition is a local of a record
 and not a reference (`referencesInForce()`), and each call of a function

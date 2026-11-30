@@ -1388,14 +1388,15 @@ export type CompilationResult<
   hostCalls?: string[];
 
   /**
-   * JavaScript only, with the option `references`. The names whose value
-   * the code reads at each run, where a compilation without the option puts
+   * JavaScript and GLSL, with the option `references`. The names whose
+   * value the code reads at each run, where a compilation without the option puts
    * the value in the code (`CompiledReference`). A `local` reference is a
    * local of the record of locals that a function value keeps, read in the
    * text of one function value that the compilation reads: the root, or the
    * value of a name that the text of the root reads. It is read as an input
-   * of the code (`_.turn` on JavaScript), bound by its definition, and it is
-   * not in `freeSymbols` nor in `symbolDeps`. A compilation with the option
+   * of the code (`_.turn` on JavaScript, the name `turn` of a uniform of
+   * the type `lowered` on GLSL), bound by its definition, and it is not in
+   * `freeSymbols` nor in `symbolDeps`. A compilation with the option
    * that reads another local of a record declines; a declined result has no
    * `references` and no `readReferences`.
    *
@@ -1408,9 +1409,11 @@ export type CompilationResult<
   references?: CompiledReference[];
 
   /**
-   * JavaScript only, with the option `references`. The values of the
+   * JavaScript and GLSL, with the option `references`. The values of the
    * references, by name, read and checked as `run()` needs them: give the
-   * result in the inputs object of `run()`.
+   * result in the inputs object of `run()`. On GLSL they are the values of
+   * the uniforms: a number, a boolean, and for a colour the array of its
+   * sRGB channels and its alpha (a `vec4`).
    *
    * With a function value, each `local` reference is read from the first
    * record on the chain of the body scope of that value that holds the

@@ -54,6 +54,7 @@ import {
   type LocalReference,
 } from './references.js';
 import { readAssigned } from './ir/print-js.js';
+import { colorHelpers } from './javascript-runtime.js';
 import { withShieldedValues } from '../boxed-expression/constraint-subject.js';
 
 /** The answer of `canCompile()`. A positive answer also carries the
@@ -128,15 +129,17 @@ export type CompileExpressionOptions<T extends string = string> = {
    *  profile `ir`. */
   profile?: 'ir';
   /**
-   * The `javascript` target only. A local of the record of locals that a
-   * function value keeps, of the type `real`, `integer`, `boolean` or
+   * The targets `javascript` and `glsl`. A local of the record of locals
+   * that a function value keeps, of the type `real`, `integer`, `boolean` or
    * `color`, read through a function value that the compilation reads (the
    * root, or the value of a name that the code calls), is a reference: the
    * code reads it as an input, where a compilation without the option puts
    * its value in the code. The result lists the references
    * (`CompilationResult.references`), and `readReferences(functionValue)`
    * gives their values for the inputs object of `run()`. A new value of a
-   * reference needs no new compilation.
+   * reference needs no new compilation. On `glsl` each reference is an
+   * input of the shader, which the host declares as a uniform of the type
+   * `lowered` and sets from `readReferences(functionValue)` before a draw.
    *
    * With the option, a local of a record is a reference or the compilation
    * declines: a local of another type (a list, a string, a function value),
@@ -272,7 +275,8 @@ function compileWithReferences<T extends string, R>(
   const target = options.to ?? 'javascript';
   if (
     found.length > 0 &&
-    (target !== 'javascript' || options.mode === 'bigint')
+    ((target !== 'javascript' && target !== 'glsl') ||
+      options.mode === 'bigint')
   )
     return declined(
       `the option \`references\` on the target ${target}${options.mode === 'bigint' ? " in the mode 'bigint'" : ''} (the locals ${names})`
@@ -344,7 +348,7 @@ function compileWithReferences<T extends string, R>(
   for (const n of deps) if (!own.has(n)) options.symbolDeps?.add(n);
   if (found.length === 0)
     return { ...result, references: [], readReferences: () => ({}) };
-  return withReferences(expr, result, found, search.key);
+  return withReferences(expr, result, found, search.key, target === 'glsl');
 }
 
 /**
@@ -357,7 +361,8 @@ function withReferences<T extends string, R>(
   expr: Expression,
   result: CompilationResult<T, R>,
   refs: readonly LocalReference[],
-  key: object | undefined
+  key: object | undefined,
+  shader: boolean
 ): CompilationResult<T, R> {
   const ce = expr.engine;
   const own = new Set(refs.map((r) => r.name));
@@ -432,6 +437,13 @@ function withReferences<T extends string, R>(
           r.name,
           `The reference "${r.name}" holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type ${referenceTypeString(r.typeOf)}.`
         );
+      // On a shader target a colour is the value of its `vec4` uniform: its
+      // sRGB channels and its alpha, as the shader reads a colour input
+      // (the conversion of `colorIn()` of the JavaScript runtime).
+      if (shader && r.lane === 'color') {
+        const c = colorHelpers.colorIn(x);
+        x = [c.c0, c.c1, c.c2, c.alpha ?? 1];
+      }
       values[r.name] = x;
     }
     return values;

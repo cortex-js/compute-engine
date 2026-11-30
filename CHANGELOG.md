@@ -21,6 +21,9 @@
     inputs object of `run()`: `code.run(x, y, code.readReferences(f))`. A
     value of another type than the code was compiled for throws a
     `StaleReferenceError`. A new value of the local needs no new compilation.
+    On `glsl` each reference is an input of the shader, a uniform of the
+    type that `references` gives (`float`, `bool`, `vec4`), and
+    `readReferences()` gives its value.
   - `functionLiteralKey(f)` returns an object that is the same for every
     function value made from one function literal, to key the compiled code
     in a `WeakMap`.

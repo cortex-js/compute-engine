@@ -465,15 +465,16 @@ describe('CE-1988 references: the declines of section 5.1', () => {
       );
   });
 
-  test('a target other than javascript', () => {
+  // `glsl` takes the option (`compile-ce1988-glsl-references.test.ts`).
+  test('a target other than javascript and glsl', () => {
     const { fvs } = functionValues(
       'let c = (t: real) => do { let turn = t; hostApply((x: real) => x + turn) }\nc(1)'
     );
     const r = quiet(() =>
-      compile(fvs[0], { references: true, to: 'glsl' } as any)
+      compile(fvs[0], { references: true, to: 'interval-js' } as any)
     );
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/option `references` on the target glsl/);
+    expect(r.error).toMatch(/option `references` on the target interval-js/);
   });
 });
 

@@ -4,8 +4,8 @@
 choice of each decision of section 10.** Issue `issues/CE-1988.md`
 (`in-progress`). Revision 2 answers the dual review of the first revision
 and the user's request for a binding that allocates no memory at a run.
-Stages A and B are implemented; section 12 lists where the code differs from
-the text of sections 3 and 5.
+Stages A, B and C are implemented; section 12 lists where the code differs
+from the text of sections 3, 5 and 6.
 
 This note settles the five points of the issue's Decision section: how the
 function value carries its bindings to the host (sections 2 and 3), that the
@@ -673,7 +673,7 @@ Each line gives the choice of this note first.
   function value, in the interpreter and in stage E) as fields of the scope
   object: a change of the interpreter, with its own measurement.
 
-## 12. As implemented (stages A and B, 2026-11-29)
+## 12. As implemented (stages A, B and C, 2026-11-29)
 
 Where the code differs from the text above, the code and
 `docs/COMPILATION-MODEL.md` ("Function values", "The scope a compilation
@@ -742,3 +742,9 @@ reads") are right.
   throws for a result with a `local`.
 - **Section 5.5.** The result also has no `batch`, `willUsePool`,
   `entryPlan`, `broadcastOutputs` or `willParallelize`.
+- **Section 6, the shader target.** On `glsl` the option gives the same
+  list, with the GLSL type of each uniform in `lowered` (`float`, `bool`,
+  `vec4`). `readReferences()` gives a colour as the array of its sRGB
+  channels and its alpha, the value of the `vec4`. A function literal as the
+  root does not compile on `glsl` (as before), so the host compiles a call
+  of the function value. Another target declines when it finds a reference.
