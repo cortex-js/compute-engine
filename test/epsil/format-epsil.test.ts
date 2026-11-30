@@ -368,6 +368,124 @@ describe('formatEpsil: comments and blank lines', () => {
   });
 });
 
+describe('formatEpsil: // epsil-format: off and on', () => {
+  test('the statements between the two directives are copied as written', () => {
+    const source = [
+      'let a=1',
+      '// epsil-format: off',
+      'let rotation = [',
+      '  [cos(t), -sin(t), 0],',
+      '  [sin(t),  cos(t), 0],',
+      '  [0,       0,      1],',
+      ']   // aligned',
+      'let b  =  2; let c=3',
+      '// epsil-format: on',
+      'let d=4',
+    ].join('\n');
+    const result = formatEpsil(source);
+    expect(result).toMatchObject({
+      ok: true,
+      text: source
+        .replace('let a=1', 'let a = 1')
+        .replace('let d=4', 'let d = 4')
+        .concat('\n'),
+    });
+    expect(result.ok && result.warnings).toBeFalsy();
+  });
+
+  test('`off` without `on` runs to the end of the body', () => {
+    expect(
+      format(
+        'function f(x) {\n  let a=1\n  // epsil-format: off\n  let b  =  2\n}\nlet e=5'
+      )
+    ).toBe(
+      'function f(x) {\n  let a = 1\n  // epsil-format: off\n  let b  =  2\n}\nlet e = 5\n'
+    );
+  });
+
+  test('a region keeps its alignment when its body moves, and its line breaks become \\n', () => {
+    expect(
+      format(
+        'function g(x) {\n        // epsil-format: off\n        let m = [1,  0,\n                 0,  1]\n}'
+      )
+    ).toBe(
+      'function g(x) {\n  // epsil-format: off\n  let m = [1,  0,\n           0,  1]\n}\n'
+    );
+    expect(
+      format(
+        'x  = 1\r\n// epsil-format: off\r\na  =  [1,\r\n  2]\r\n// epsil-format: on\r\nb  = 2\r\n'
+      )
+    ).toBe(
+      'x = 1\n// epsil-format: off\na  =  [1,\n  2]\n// epsil-format: on\nb = 2\n'
+    );
+  });
+
+  test('a token or a comment that spans lines keeps its text in a region', () => {
+    const cases = [
+      'function f() {\n// epsil-format: off\nlet m = [1,\n  /* a\n  b */ 2]\n// epsil-format: on\n}\n',
+      '// epsil-format: off\r\nlet m = 1 /* a\r\nb */\r\n// epsil-format: on\r\nlet z = 2\r\n',
+      '// epsil-format: off\r\nlet x = $a\r\n+b$\r\nlet y  = [1,\r\n 2]\r\n',
+      'function g() {\n\t// epsil-format: off\n\tlet m = [1,\n\t\t2]\n\t// epsil-format: on\n}\n',
+    ];
+    for (const source of cases) {
+      const result = formatEpsil(source);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(format(result.text)).toBe(result.text);
+    }
+    expect(format(cases[1])).toBe(
+      '// epsil-format: off\nlet m = 1 /* a\r\nb */\n// epsil-format: on\nlet z = 2\n'
+    );
+  });
+
+  test('the lines of a region outside a multi-line string still move', () => {
+    expect(
+      format(
+        'function f() {\n      // epsil-format: off\n      let a = [1,\n               2]\n      let s = """\n  x\n  """\n}\n'
+      )
+    ).toBe(
+      'function f() {\n  // epsil-format: off\n  let a = [1,\n           2]\n  let s = """\n  x\n  """\n}\n'
+    );
+  });
+
+  test('a body written against its header holds a region', () => {
+    expect(
+      format('function f(){\n// epsil-format: off\nlet x  =  [1,2]\n}')
+    ).toBe('function f() {\n  // epsil-format: off\n  let x  =  [1,2]\n}\n');
+  });
+
+  test('a misspelled `on` inside a region is a warning', () => {
+    const result = formatEpsil(
+      '// epsil-format: off\na  =  1\n// epsil-format: onn\nb  =  2\n'
+    );
+    expect(result.ok && result.warnings?.map((w) => w.message[1])).toEqual([
+      '// epsil-format: onn',
+    ]);
+  });
+
+  test('a directive that changes nothing is a warning', () => {
+    const result = formatEpsil(
+      'let x=1 // epsil-format: off\n// epsil-format: of\nlet y=2\nlet z = [1, // epsil-format: off\n  2]'
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.text).toBe(
+      'let x = 1 // epsil-format: off\n// epsil-format: of\nlet y = 2\nlet z = [\n  1, // epsil-format: off\n  2,\n]\n'
+    );
+    expect(result.warnings?.map((w) => [w.message[0], w.range[0]])).toEqual([
+      ['format-directive-ignored', 8],
+      ['format-directive-ignored', 29],
+      ['format-directive-ignored', 69],
+    ]);
+  });
+
+  test('a directive inside the copied text, or before the end of a body, is not reported', () => {
+    const result = formatEpsil(
+      '// epsil-format: off\nlet q = [ 1,2 ]\nfunction g(x) {\n  // epsil-format: on\n  let r=1\n}\nlet s = 1\n// epsil-format: on'
+    );
+    expect(result.ok && result.warnings).toBeFalsy();
+  });
+});
+
 describe('formatEpsil: forms written as they are', () => {
   test('types keep their spelling', () => {
     expect(
@@ -687,6 +805,13 @@ describe('epsil format', () => {
     expect(stderr()).toContain('epsil: ');
     expect(stdout()).toBe(`${b}\n`);
     expect(readFileSync(b, 'utf8')).toBe('let y = 2\n');
+  });
+
+  test('a directive that changes nothing is a warning on the standard error', async () => {
+    const { io, stdout, stderr } = makeIo('// epsil-format: of\nlet x=1\n');
+    expect(await main(['format', '--no-color'], io)).toBe(0);
+    expect(stdout()).toBe('// epsil-format: of\nlet x = 1\n');
+    expect(stderr()).toContain('has no effect');
   });
 
   test('a syntax error prints the diagnostics and exits with 1', async () => {

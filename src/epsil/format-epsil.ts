@@ -62,6 +62,11 @@ export type FormatEpsilResult =
       changed: boolean;
       /** The offset in `text` that matches `options.cursor`, when given. */
       cursor?: number;
+      /** A `// epsil-format:` comment that changed nothing (a value other
+       * than `off` or `on`, or not on a line of its own between
+       * statements), with a `format-directive-ignored` warning. Absent when
+       * there is none. */
+      warnings?: ParsingDiagnostic[];
     }
   | {
       ok: false;
@@ -115,12 +120,10 @@ export function formatEpsil(
   let text: string;
   let ast2: MathJsonExpression;
   let diagnostics2: ParsingDiagnostic[];
+  let formatter: Formatter;
   try {
-    text = new Formatter(
-      source,
-      tokens,
-      asymmetricOperators(diagnostics)
-    ).format(margin);
+    formatter = new Formatter(source, tokens, asymmetricOperators(diagnostics));
+    text = formatter.format(margin);
     [ast2, diagnostics2] = parseEpsil(text, undefined, { parseLatex });
   } catch (error) {
     return formatFailed(
@@ -144,11 +147,21 @@ export function formatEpsil(
     );
   }
 
+  // A directive that changed nothing is reported: it is misspelled, or not
+  // on a line of its own between statements.
+  const warnings: ParsingDiagnostic[] = formatter.directives
+    .filter((d) => !formatter.usedDirectives.has(d.start))
+    .map((d) => ({
+      severity: 'warning',
+      message: ['format-directive-ignored', d.text],
+      range: [d.start, d.start + d.text.length],
+    }));
   const result: FormatEpsilResult = {
     ok: true,
     text,
     changed: text !== source,
   };
+  if (warnings.length > 0) result.warnings = warnings;
   if (options?.cursor !== undefined)
     result.cursor = mapCursor(tokens, text, options.cursor);
   return result;
@@ -164,6 +177,47 @@ function asymmetricOperators(
       .filter((d) => d.message[0] === 'asymmetric-operator-whitespace')
       .map((d) => d.range[0])
   );
+}
+
+/** `text` with its later lines moved by `to - from` columns, except the
+ * lines that `fixed` marks, when every other line that is not blank has the
+ * spaces to remove. */
+function shiftLines(
+  text: string,
+  from: number | undefined,
+  to: number,
+  fixed: readonly boolean[]
+): string {
+  if (from === undefined || from === to) return text;
+  const lines = text.split('\n');
+  const delta = to - from;
+  if (
+    delta < 0 &&
+    lines.some(
+      (l, i) =>
+        i > 0 &&
+        !fixed[i] &&
+        l.trim() !== '' &&
+        !l.startsWith(' '.repeat(-delta))
+    )
+  )
+    return text;
+  return lines
+    .map((l, i) => {
+      if (i === 0 || fixed[i] || l.trim() === '') return l;
+      return delta > 0 ? ' '.repeat(delta) + l : l.slice(-delta);
+    })
+    .join('\n');
+}
+
+/** A comment that turns formatting off or on: `// epsil-format: off`. */
+const DIRECTIVE = /^\/\/\s*epsil-format:/;
+
+/** `off` or `on` for a directive, `undefined` for any other comment
+ * (a directive with another value included). */
+function directiveValue(text: string): 'off' | 'on' | undefined {
+  const m = /^\/\/\s*epsil-format:\s*(off|on)\s*$/.exec(text);
+  return m ? (m[1] as 'off' | 'on') : undefined;
 }
 
 /** The result for a defect of the formatter: the source stays as it is. */
@@ -198,17 +252,25 @@ type Comment = {
   blankBefore: boolean;
   /** A `/* … *\/` comment with code after it on the same line. */
   inline: boolean;
+  /** The offset of the comment in the source. */
+  start: number;
 };
 
 /** The comments in the trivia `gap`, with the line breaks around them. */
 function scanGap(gap: string): {
-  comments: { text: string; newlinesBefore: number; newlineAfter: boolean }[];
+  comments: {
+    text: string;
+    newlinesBefore: number;
+    newlineAfter: boolean;
+    start: number;
+  }[];
   newlinesAtEnd: number;
 } {
   const comments: {
     text: string;
     newlinesBefore: number;
     newlineAfter: boolean;
+    start: number;
   }[] = [];
   let newlines = 0;
   let i = 0;
@@ -226,6 +288,7 @@ function scanGap(gap: string): {
         text: gap.slice(i, end).trimEnd(),
         newlinesBefore: newlines,
         newlineAfter: false,
+        start: i,
       });
       newlines = 0;
       i = end;
@@ -247,6 +310,7 @@ function scanGap(gap: string): {
         text: gap.slice(i, j),
         newlinesBefore: newlines,
         newlineAfter: false,
+        start: i,
       });
       newlines = 0;
       i = j;
@@ -418,6 +482,10 @@ type Doc =
    * when it fits on one line; otherwise `head` (the call up to its last
    * argument, flat) then `last`, when `head` and the first line of `last`
    * fit; otherwise `expanded`, broken. */
+  /** Text copied from the source. When `column` (the column of its first
+   * line in the source) is given, its later lines move by as many columns as
+   * its first line moves. */
+  | { k: 'verbatim'; text: string; column?: number; fixed: boolean[] }
   | { k: 'choice'; expanded: Doc; head: Doc; last: Doc; lastMode: Mode };
 
 const line: Doc = { k: 'line', hard: false, soft: false };
@@ -470,9 +538,14 @@ const DEFAULT_CONTEXT: Context = { chainIndent: 2, verbatim: false };
 class Formatter {
   private pos = 0;
   private nodes: TokNode[] = [];
+  /** The `// epsil-format: …` comments of the source. */
+  readonly directives: { text: string; start: number }[] = [];
+  /** The offsets of the directives that took effect, or that are in a place
+   * where they need none (before the end of a body). */
+  readonly usedDirectives = new Set<number>();
 
   constructor(
-    source: string,
+    private readonly source: string,
     tokens: Token[],
     /** The offsets of the infix operators written with space on one side. */
     private readonly asymmetric: ReadonlySet<number> = new Set()
@@ -492,9 +565,17 @@ class Formatter {
         blankBefore: false,
       };
       for (const [i, c] of comments.entries()) {
+        const start = prevEnd + c.start;
+        if (DIRECTIVE.test(c.text))
+          this.directives.push({ text: c.text, start });
         if (i === 0 && c.newlinesBefore === 0 && prev !== undefined) {
           // On the line of the previous token.
-          prev.trail.push({ text: c.text, blankBefore: false, inline: false });
+          prev.trail.push({
+            text: c.text,
+            blankBefore: false,
+            inline: false,
+            start,
+          });
         } else if (
           !c.newlineAfter &&
           i === comments.length - 1 &&
@@ -505,12 +586,14 @@ class Formatter {
             text: c.text,
             blankBefore: c.newlinesBefore >= 2,
             inline: true,
+            start,
           });
         } else {
           node.lead.push({
             text: c.text,
             blankBefore: c.newlinesBefore >= 2,
             inline: false,
+            start,
           });
         }
       }
@@ -526,11 +609,8 @@ class Formatter {
     const program = this.parseItems(undefined);
     const eof = this.nodes[this.nodes.length - 1];
 
-    const docs: Doc[] = [];
-    program.items.forEach((item, i) => {
-      if (i > 0) docs.push(hardline);
-      docs.push(this.statement(item, i === 0));
-    });
+    const docs: Doc[] = this.statements(program.items);
+    this.useDirectives(eof.lead);
     // Comments after the last statement.
     eof.lead.forEach((c, i) => {
       if (docs.length > 0 || i > 0) {
@@ -661,7 +741,10 @@ class Formatter {
           (inner.items.length > 1 ||
             (node.tok.precededByWhitespace &&
               (endsOperandOrWord(cur[cur.length - 1]) ||
-                endsTypeOfHeader(cur))));
+                endsTypeOfHeader(cur))) ||
+            // `function f(){ x }`, `else{ x }`: a body written against
+            // its header.
+            opensBodyWithoutSpace(cur));
         g.isCall =
           type === 'OPEN_PAREN' &&
           !node.tok.precededByWhitespace &&
@@ -737,10 +820,128 @@ class Formatter {
   // Statements and expressions.
   //
 
-  private statement(item: Elem[], first: boolean): Doc {
-    // The comments on the lines before the statement, and a blank line, are
-    // printed before it, out of its groups: a group measures its first line
-    // only, which would end at such a comment.
+  /** The statements of a program or of a body, one per line. The statements
+   * between `// epsil-format: off` and `// epsil-format: on` (or the end of
+   * the body) are copied from the source. */
+  private statements(items: Elem[][]): Doc[] {
+    const docs: Doc[] = [];
+    let on = true;
+    let i = 0;
+    while (i < items.length) {
+      if (i > 0) docs.push(hardline);
+      on = this.directiveState(items[i], on);
+      if (on) {
+        docs.push(this.statement(items[i], i === 0));
+        i += 1;
+        continue;
+      }
+      let j = i + 1;
+      while (j < items.length && !this.directiveState(items[j], false)) j += 1;
+      docs.push(this.verbatim(items.slice(i, j), i === 0));
+      i = j;
+    }
+    return docs;
+  }
+
+  /** Whether formatting is on for `item`, after the directives in the
+   * comments on the lines before it, given `on` before them. */
+  private directiveState(item: Elem[], on: boolean): boolean {
+    const head = firstTok(item);
+    if (head === undefined) return on;
+    for (const c of head.lead) {
+      const value = directiveValue(c.text);
+      if (value === undefined || c.inline) continue;
+      this.usedDirectives.add(c.start);
+      on = value === 'on';
+    }
+    return on;
+  }
+
+  /** Directives before the end of a body or of the program have nothing
+   * left to change. */
+  private useDirectives(comments: Comment[]): void {
+    for (const c of comments)
+      if (directiveValue(c.text) !== undefined)
+        this.usedDirectives.add(c.start);
+  }
+
+  /** Statements copied from the source, from the start of the first to the
+   * end of the last (and of the comment at the end of its line), after the
+   * comments on the lines before them. */
+  private verbatim(items: Elem[][], first: boolean): Doc {
+    const before = this.leadingComments(items[0], first);
+    const head = firstTok(items[0])!;
+    const last = lastTok(items[items.length - 1])!;
+    const inline = head.lead.map((c) => [c.text, ' ']);
+    // The copy runs to the end of the comment at the end of the last line.
+    const trail = last.trail.splice(0);
+    const end =
+      trail.length > 0
+        ? trail[trail.length - 1].start + trail[trail.length - 1].text.length
+        : last.tok.end;
+    // The tokens and the comments of the region that span lines: their text
+    // does not change.
+    const headIndex = this.nodes.indexOf(head);
+    const lastIndex = this.nodes.indexOf(last);
+    const kept: [number, number][] = [];
+    for (const n of this.nodes.slice(headIndex, lastIndex + 1)) {
+      if (/[\r\n]/.test(n.text)) kept.push([n.tok.start, n.tok.end]);
+      for (const c of [...n.lead, ...n.trail])
+        if (/[\r\n]/.test(c.text))
+          kept.push([c.start, c.start + c.text.length]);
+    }
+    for (const c of trail)
+      if (/[\r\n]/.test(c.text)) kept.push([c.start, c.start + c.text.length]);
+    // The other line breaks of the output are `\n`.
+    const start = head.tok.start;
+    const text = this.source
+      .slice(start, end)
+      .replace(/\r\n?/g, (m, at: number) =>
+        kept.some(([s, e]) => start + at >= s && start + at < e) ? m : '\n'
+      );
+    // A valid directive inside the copied text changes nothing more; a
+    // misspelled one (a mistyped `on`) is reported.
+    for (const d of this.directives)
+      if (
+        d.start >= head.tok.start &&
+        d.start < end &&
+        directiveValue(d.text) !== undefined
+      )
+        this.usedDirectives.add(d.start);
+    // The later lines move with the first, to keep their alignment, except
+    // a line that starts inside a token or a comment that spans lines (moving
+    // it would change that text). Nothing moves when a tab indents a line
+    // (its width is not known).
+    const inKept = (at: number): boolean =>
+      kept.some(([s, e]) => at >= s && at < e);
+    const fixed: boolean[] = [false];
+    for (const m of this.source.slice(start, end).matchAll(/\r\n?|\n/g)) {
+      const at = start + m.index;
+      // A `\r` kept as it is does not start a line of the output.
+      if (inKept(at) && m[0] === '\r') continue;
+      fixed.push(inKept(at));
+    }
+    const lineStart = this.source.lastIndexOf('\n', start - 1) + 1;
+    const indents = [
+      this.source.slice(lineStart, start),
+      ...text.split('\n').slice(1),
+    ];
+    const column = indents.some((l) => /^ *\t/.test(l))
+      ? undefined
+      : start - lineStart;
+    return [
+      ...before,
+      ...inline,
+      { k: 'verbatim', text, column, fixed },
+      breakParent,
+    ];
+  }
+
+  /** The comments on the lines before a statement, and a blank line: they
+   * are printed before it, out of its groups (a group measures its first
+   * line only, which would end at such a comment). The inline comments stay
+   * with the first token. */
+  private leadingComments(item: Elem[], first: boolean): Doc[] {
     const before: Doc[] = [];
     const head = firstTok(item);
     if (head) {
@@ -754,6 +955,11 @@ class Formatter {
       head.lead = head.lead.filter((c) => c.inline);
       head.blankBefore = false;
     }
+    return before;
+  }
+
+  private statement(item: Elem[], first: boolean): Doc {
+    const before = this.leadingComments(item, first);
     // A comment at the end of the statement's last line stays there, out of
     // the groups of the statement.
     const last = lastTok(item);
@@ -903,11 +1109,8 @@ class Formatter {
     if (g.items.length === 0 && closeLead.length === 0 && !g.hasComments)
       return [open, closeDoc];
 
-    const stmts: Doc[] = [];
-    g.items.forEach((item, i) => {
-      if (i > 0) stmts.push(hardline);
-      stmts.push(this.statement(item, i === 0));
-    });
+    const stmts: Doc[] = this.statements(g.items);
+    this.useDirectives(closeLead);
     for (const c of closeLead) stmts.push(hardline, c.text);
 
     if (g.items.length === 1 && !g.hasComments && closeLead.length === 0)
@@ -1360,6 +1563,22 @@ function hasCommaOutsideTypeArguments(item: Elem[]): boolean {
   );
 }
 
+/** Whether a `{` written right after `elems` opens a body: `elems` is
+ * the header of a construct up to its `)` (`function f()`, `while (c)`),
+ * or ends with `else` or `do`. */
+function opensBodyWithoutSpace(elems: Elem[]): boolean {
+  const last = elems[elems.length - 1];
+  if (isWord(last, 'else') || isWord(last, 'do')) return true;
+  if (last?.kind !== 'group' || last.open.tok.type !== 'OPEN_PAREN')
+    return false;
+  const head = isWord(elems[0], 'hold') ? elems[1] : elems[0];
+  return (
+    head?.kind === 'tok' &&
+    head.tok.type === 'SYMBOL' &&
+    (CONSTRUCT_WORDS.has(head.text) || head.text === 'if')
+  );
+}
+
 /** Whether `elems`, the start of a `function` or `protocol` statement,
  * ends with a type that ends with `>` or `?` (`-> list<T>`): the brace
  * after it opens the body. */
@@ -1551,6 +1770,9 @@ function hasHard(doc: Doc): boolean {
       case 'choice':
         result = hasHard(doc.expanded);
         break;
+      case 'verbatim':
+        result = doc.text.includes('\n');
+        break;
       default:
         result = false;
     }
@@ -1641,6 +1863,9 @@ function fits(
         break;
       case 'choice':
         cmds.push([ind, mode, doc.expanded]);
+        break;
+      case 'verbatim':
+        cmds.push([ind, mode, doc.text]);
         break;
       default:
         break;
@@ -1771,6 +1996,10 @@ function printDoc(doc: Doc, width: number): string {
         trim();
         out.push('\n' + ' '.repeat(ind));
         pos = ind;
+        break;
+      }
+      case 'verbatim': {
+        cmds.push([ind, mode, shiftLines(d.text, d.column, pos, d.fixed)]);
         break;
       }
       case 'choice': {

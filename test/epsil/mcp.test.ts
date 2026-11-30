@@ -296,7 +296,13 @@ describe('MCP server tools', () => {
         margin: 24,
       }),
       callTool(5, 'format', { source: 'x', margin: '80' }),
+      callTool(6, 'format', { source: '// epsil-format: of\nx' }),
     ]);
+    expect(payload(responses[5]).warnings[0]).toMatchObject({
+      severity: 'warning',
+      code: 'format-directive-ignored',
+      line: 1,
+    });
     expect(payload(responses[0])).toMatchObject({
       ok: true,
       text: 'f(x) = x^2 + 2 * x + 1\n',

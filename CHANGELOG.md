@@ -18,6 +18,11 @@
   Epsil extension formats with **Format Document** (and `editor.formatOnSave`),
   and the `epsil mcp` server has a `format` tool.
 
+- **`// epsil-format: off` and `// epsil-format: on` keep a layout as written.**
+  The statements between the two comments are not formatted: a matrix written
+  as aligned rows stays aligned. A directive that changes nothing, such as a
+  misspelled value, is reported as a warning.
+
 ## 0.208.0 _2026-11-30_
 
 ### Improvements

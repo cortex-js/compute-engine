@@ -846,7 +846,16 @@ class McpServer {
         ok: false,
         diagnostics: result.diagnostics.map((x) => diagnosticToJson(x, source)),
       });
-    return toolResult({ ok: true, text: result.text, changed: result.changed });
+    return toolResult({
+      ok: true,
+      text: result.text,
+      changed: result.changed,
+      ...(result.warnings
+        ? {
+            warnings: result.warnings.map((x) => diagnosticToJson(x, source)),
+          }
+        : {}),
+    });
   }
 
   private doc(args: Record<string, unknown>): unknown {

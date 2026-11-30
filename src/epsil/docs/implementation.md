@@ -1063,6 +1063,12 @@ the result is `ok: false` with a `format-failed` diagnostic, and the source
 should be left as it is. Formatting is idempotent: the formatted text formats
 to itself.
 
+The statements between `// epsil-format: off` and `// epsil-format: on` are
+copied as written. A directive that changes nothing (a misspelled value, or a
+directive that is not on a line of its own between statements) gives a
+`format-directive-ignored` warning in the `warnings` field of the result; the
+field is absent when there is no warning.
+
 The options:
 
 - `margin`: the column that a line should not pass, 80 by default.

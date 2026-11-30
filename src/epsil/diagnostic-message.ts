@@ -173,6 +173,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
           : 'Braces make a dictionary; write a set as "set(…)"';
     case 'mapsto-arrow-legacy':
       return `"|->" is the old spelling of the mapsto arrow; write "=>"`;
+    case 'format-directive-ignored':
+      return `\`${args[0]}\` has no effect. Write \`// epsil-format: off\` or \`// epsil-format: on\` on a line of its own, between two statements`;
     case 'format-failed':
       return `The program was not formatted: ${args[0]}. This is a defect of the formatter; the source is unchanged`;
     case 'parameter-name-mismatch':

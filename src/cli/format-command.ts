@@ -63,6 +63,11 @@ export async function runFormat(
       continue;
     }
 
+    if (result.warnings)
+      io.stderr.write(
+        `${formatDiagnostics(result.warnings, source, url, options.color)}\n`
+      );
+
     const name = fromStdin ? '(standard input)' : file;
     if (options.check) {
       if (result.changed) {

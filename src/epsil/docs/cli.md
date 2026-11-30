@@ -337,6 +337,29 @@ if abs(e[1] - k) < 1e-6
 }
 ```
 
+To keep a layout that the style would change, such as a matrix written as
+aligned rows, put the statements between `// epsil-format: off` and
+`// epsil-format: on`. Each directive is a comment on a line of its own,
+between two statements. The statements between them are copied as written,
+except that they move with the indentation of their body, and their line
+breaks become `\n`. (They do not move when a `"""` string in them spans
+lines, since that would change the string.) A directive `off` with no
+`on` runs to the end of its body, or of the file.
+
+```epsil
+// epsil-format: off
+let rotation = [
+  [cos(t), -sin(t), 0],
+  [sin(t),  cos(t), 0],
+  [0,       0,      1],
+]
+// epsil-format: on
+```
+
+A directive that changes nothing (a value other than `off` or `on`, or a
+directive at the end of a line of code or inside an expression) is reported as
+a warning on standard error.
+
 A host formats a program with `formatEpsil()`; see
 [Formatting](/epsil/implementation/#formatting).
 
