@@ -2,6 +2,14 @@
 
 ### Improvements
 
+- **The reference of `arrayFrom` says which cell types compile.** Only an
+  array of machine cells compiles: an integer type with a range such as
+  `"integer<0..255>"` or `"integer<-1..1>"`, `"real"`, a tuple of four bytes,
+  and `"color"`. With `"integer"` and no bound, each cell holds a value of the
+  engine, so a callback such as `t => do { a[1] = a[1] + 1 }` declines and runs
+  in the interpreter. The entry of `arrayFrom` now says so, and the message of
+  that decline names the cell types that compile.
+
 - **Compiled JavaScript copies a field of a union type into the payload of a
   record type.** After `type T = record{a: string | nothing, b: real, n: real}`
   with its constructor function, the call `T({a -> s.a, b -> s.b, n -> t})`
