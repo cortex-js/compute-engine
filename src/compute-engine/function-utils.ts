@@ -4006,6 +4006,10 @@ function programFailureValue(ce: ComputeEngine, error: unknown): Expression {
     const name = (error as Error & { constantName: string }).constantName;
     return ce.error(['constant-assignment', name]);
   }
+  if (error instanceof Error && error.name === 'ReadOnlyImportError') {
+    const name = (error as Error & { importName: string }).importName;
+    return ce.error(['read-only-import', name]);
+  }
   return ce._fn('Error', [ce.string(message)]);
 }
 

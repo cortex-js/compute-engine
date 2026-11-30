@@ -1,5 +1,11 @@
 import type { ComputeEngine } from '../compute-engine.js';
-import type { BoxedDefinition } from '../compute-engine/global-types.js';
+import type {
+  BoxedDefinition,
+  ImportRequest,
+  ImportResolver,
+} from '../compute-engine/global-types.js';
+import { widenValueTypes } from '../common/type/widen-value.js';
+import { typeToString } from '../common/type/serialize.js';
 import { STANDARD_LIBRARIES } from '../compute-engine/library/library.js';
 
 import { definitionDocs, type ParameterDoc } from './doc-tags.js';
@@ -191,6 +197,57 @@ export function describeLibraryName(
   return def === undefined
     ? undefined
     : describeDefinition(engine, name, def, true);
+}
+
+/**
+ * The definition that the imported name of `request` resolves to with the
+ * resolver `resolveImport` (`ce.importResolver`): the binding of the scope
+ * that the resolver gives, under the name that it gives (by default, the
+ * requested name). `undefined` with no resolver, when the resolver gives
+ * nothing or throws, and when the scope has no such binding. The editor
+ * functions read the type and the documentation of an imported name from
+ * it, without binding anything on the engine.
+ */
+export function importedDefinition(
+  resolveImport: ImportResolver | undefined,
+  request: ImportRequest
+): BoxedDefinition | undefined {
+  if (resolveImport === undefined) return undefined;
+  try {
+    const found = resolveImport(request);
+    return found?.scope.bindings.get(found.name ?? request.name);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The type of a use of the definition `def`, as source text: the signature
+ * of a function, as the definition declares it, or the type of a value,
+ * widened as the type of a `const` (`5` is `integer`).
+ */
+export function definitionTypeText(def: BoxedDefinition): string {
+  if ('operator' in def) return printedSignatureOf(def.operator).toString();
+  return typeToString(widenValueTypes(def.value.type.type));
+}
+
+/**
+ * The documentation entry of the definition that the imported name `local`
+ * resolves to (`importedDefinition()`), or `undefined` when it does not
+ * resolve. The entry has the local name, and is described as a binding of
+ * the engine, not of the standard library.
+ */
+export function describeImportedName(
+  engine: ComputeEngine,
+  resolveImport: ImportResolver | undefined,
+  request: ImportRequest,
+  local: string
+): DocEntry | undefined {
+  const def = importedDefinition(resolveImport, request);
+  if (def === undefined) return undefined;
+  const entry = describeDefinition(engine, local, def, false);
+  if (!('operator' in def)) entry.type = definitionTypeText(def);
+  return entry;
 }
 
 /** The documentation entry of the definition `def` of `name`.

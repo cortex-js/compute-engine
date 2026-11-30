@@ -156,6 +156,11 @@ annotations that bind their parameters, scopes, and named types.
 dispatching on the receiver.
 </ReadMore>
 
+<ReadMore path="/epsil/modules/">
+**Imports and exports** — names that a program takes from its host, and
+the constants and functions that it makes available.
+</ReadMore>
+
 <ReadMore path="/epsil/comments/">
 **Comments** — line and block comments.
 </ReadMore>
@@ -195,10 +200,14 @@ Several keywords are **reserved but not designed** — they are held so that a
 future version of Epsil can introduce them without breaking existing programs.
 None of the following are part of the language yet, and because the grammar
 does not claim any of them, each is still an ordinary identifier today:
-`let import = 5` binds a variable named `import`. Prefer not to use them as
+`let module = 5` binds a variable named `module`. Prefer not to use them as
 names, so that a program keeps working when the language does claim them.
 
-- **Modules and imports** — `import`, `export`, `module`.
+- **Modules** — `module`, and the loading of programs stored in files.
+  (`import` and `export` are in use: a program imports the names that its
+  host supplies and exports its constants and functions, see
+  [Imports and Exports](/epsil/modules/). An import `from "./x.epsil"` is
+  parsed, but no loader reads the file yet.)
 - **Error-handling keywords** — `try`, `catch`, `throw`. In Epsil, errors are
   ordinary values, so these are not needed for the current design.
 - **Concurrency** — `async`, `await`. (`parallel` is in use: it is the

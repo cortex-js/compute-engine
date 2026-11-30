@@ -25,6 +25,7 @@ import {
 // `parseLatex`/`ILatexSyntax` injection pattern used elsewhere in `src/epsil`.
 import type { Expression, ComputeEngine } from '../compute-engine.js';
 import type { EpsilDebugHooks } from '../compute-engine/types-debug.js';
+import type { ImportResolver } from '../compute-engine/global-types.js';
 import {
   isDebugHookFailure,
   noteStatementSources,
@@ -97,6 +98,13 @@ export interface ExecuteEpsilOptions {
    * after the last statement, in a second span of the same limit: the last
    * statement and its elements can take up to twice the limit together. */
   statementTimeLimitMs?: number;
+  /** The resolver of the `import` statements of the program: it finds the
+   * scope that holds each imported name (`ce.importResolver`). It is set on
+   * the engine for the run, and the previous resolver is put back when the
+   * run ends, also when it throws. Without it, the run uses the resolver of
+   * the engine, if any; an `import` that nothing resolves is the error
+   * `unresolved-import`. */
+  resolveImport?: ImportResolver;
 }
 
 export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
@@ -560,6 +568,12 @@ function* executeEpsilRun(
   // engine when a statement ends with an expired time or step budget (see
   // the `catch` of the statement loop); it is put back when the run ends.
   const runFrame = ce._deadlineFrame;
+  // The resolver of the `import` statements, for the run only. The
+  // asynchronous driver keeps it in place while it waits for a statement,
+  // as it keeps the batch id.
+  const enclosingResolver = ce.importResolver;
+  if (options?.resolveImport !== undefined)
+    ce.importResolver = options.resolveImport;
   try {
     // A program runs with no iteration limit: a loop written by its author
     // runs until it ends, and the host's time budget is the bound. A limit
@@ -573,6 +587,7 @@ function* executeEpsilRun(
     ce._epsilBatchId = enclosingBatch;
     ce._epsilLibraryName = enclosingLibraryName;
     ce._epsilStatementResultHook = enclosingStatementHook;
+    ce.importResolver = enclosingResolver;
   }
 }
 
@@ -975,6 +990,22 @@ function* executeEpsilSteps(
                 d.message[1] === describeError(markerError.json) &&
                 d.range[0] === constantSite?.[0] &&
                 d.range[1] === constantSite?.[1]
+            )) ||
+          // An assignment to an imported name in this statement: the static
+          // check reports it as a `static-type-error` with the engine code
+          // `read-only-import`, at the assignment, with the same description.
+          // An assignment in a function that this statement calls is in
+          // another statement, and is reported here.
+          (markerError !== undefined &&
+            errorCode(markerError.json) === 'read-only-import' &&
+            diagnostics.some(
+              (d) =>
+                Array.isArray(d.message) &&
+                d.message[0] === 'static-type-error' &&
+                d.message[3] === 'read-only-import' &&
+                d.message[1] === describeError(markerError.json) &&
+                d.range[0] >= range[0] &&
+                d.range[1] <= range[1]
             )) ||
           // A `Break` or a `Continue` that reached the statement itself (the
           // payload `program`, `strayLoopControl()`) is outside every loop

@@ -1,0 +1,710 @@
+import {
+  ComputeEngine,
+  checkEpsil,
+  epsilCompletions,
+  epsilDefinition,
+  epsilDiagnosticMessage,
+  epsilHover,
+  epsilSignatureHelp,
+  executeEpsil,
+  executeEpsilAsync,
+  programInterface,
+} from '../../src/epsil';
+import type { ParsingDiagnostic } from '../../src/epsil/diagnostics';
+import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations';
+import { documentBindings } from '../../src/epsil/occurrences';
+import { parseEpsil } from '../../src/epsil/parse-epsil';
+import type { ImportResolver } from '../../src/compute-engine/global-types';
+
+// The wiring of `import` and `export` into Epsil
+// (`docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports"): the option `resolveImport`
+// of the run, of the check and of the editor functions, the rules R1 to R6
+// at the level of the source, the static diagnostics and their ranges, and
+// the messages of the new codes. The engine (`ce.bindImport()`, the
+// `Import` and `Export` statements of a `Program`) is tested in
+// `test/compute-engine/import-export.test.ts`, the syntax in
+// `import-export-syntax.test.ts`.
+
+type Scope = ReturnType<ComputeEngine['createScope']>;
+
+/** The exporter of most tests: a cell whose function `scale` reads its
+ * local `k`. */
+const CELL_A = [
+  'let k = 2',
+  '/// Scales a number by the factor of this cell.',
+  'export function scale(x: real) -> real { k * x }',
+  'export const threshold = 5',
+  'const hidden = 1',
+].join('\n');
+
+let ce: ComputeEngine;
+let group: Scope;
+let cellA: Scope;
+
+/** A resolver that answers with the exports of `source`, run in `scope`:
+ * the notebook profile, built from `programInterface()`. */
+function resolverOf(source: string, scope: Scope): ImportResolver {
+  const exports = new Map(
+    programInterface(source).exports.map((e) => [e.name, e.local])
+  );
+  return ({ name }) => {
+    const local = exports.get(name);
+    return local === undefined ? undefined : { scope, name: local };
+  };
+}
+
+/** Run `source` in `scope`, with the options of `executeEpsil()`. */
+function runIn(
+  scope: Scope,
+  source: string,
+  options?: Parameters<typeof executeEpsil>[2]
+) {
+  return ce._inScope(scope, () => executeEpsil(ce, source, options));
+}
+
+/** A new cell of the notebook: a scope of `group`. */
+function cell(): Scope {
+  return ce.createScope({}, group);
+}
+
+/** The diagnostics of `source`, each with its engine code (or its parser
+ * code), the text that its range covers and its message. */
+function located(source: string, diagnostics: readonly ParsingDiagnostic[]) {
+  return diagnostics.map((d) => ({
+    code:
+      d.code ?? (Array.isArray(d.message) ? d.message[0] : String(d.message)),
+    at: source.slice(d.range[0], d.range[1]),
+    message: epsilDiagnosticMessage(d),
+  }));
+}
+
+beforeEach(() => {
+  ce = new ComputeEngine();
+  group = ce.createScope({});
+  cellA = ce.createScope({}, group);
+  const result = runIn(cellA, CELL_A);
+  expect(result.diagnostics).toEqual([]);
+});
+
+describe('the notebook case', () => {
+  test('a cell imports a function of a sibling cell that reads a local of that cell', () => {
+    const cellB = cell();
+    const result = runIn(
+      cellB,
+      'import scale, threshold\nlet k = 100\n[scale(3), k, threshold]',
+      { resolveImport: resolverOf(CELL_A, cellA) }
+    );
+    expect(result.diagnostics).toEqual([]);
+    // `scale` reads the `k = 2` of cell A, not the `k = 100` of cell B.
+    expect(result.value.json).toEqual(['List', 6, 100, 5]);
+  });
+
+  test('R3: an import is a view: a later write of the exporter is seen', () => {
+    const cellB = cell();
+    const resolveImport = resolverOf(CELL_A, cellA);
+    runIn(cellB, 'import scale\nscale(1)', { resolveImport });
+    runIn(cellA, 'k = 10');
+    expect(runIn(cellB, 'scale(1)').value.json).toEqual(10);
+  });
+
+  test('a name that the exporter does not export does not resolve', () => {
+    const result = runIn(cell(), 'import hidden\nhidden', {
+      resolveImport: resolverOf(CELL_A, cellA),
+    });
+    expect(result.value.json).toEqual([
+      'Error',
+      ['ErrorCode', "'unresolved-import'", "'hidden'"],
+    ]);
+  });
+
+  test('a re-export is imported by a third cell', () => {
+    const cellB = cell();
+    const sourceB = 'import scale\nexport scale as twice';
+    expect(
+      runIn(cellB, sourceB, { resolveImport: resolverOf(CELL_A, cellA) })
+        .diagnostics
+    ).toEqual([]);
+    const result = runIn(cell(), 'import twice\ntwice(5)', {
+      resolveImport: resolverOf(sourceB, cellB),
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(10);
+  });
+
+  test('a specifier is given to the resolver', () => {
+    const requests: unknown[] = [];
+    const result = runIn(cell(), 'from "cells/a" import threshold\nthreshold', {
+      resolveImport: (request) => {
+        requests.push(request);
+        return { scope: cellA };
+      },
+    });
+    // Once by the static check of the run, once by the run.
+    expect(requests).toEqual([
+      { specifier: 'cells/a', name: 'threshold' },
+      { specifier: 'cells/a', name: 'threshold' },
+    ]);
+    expect(result.value.json).toEqual(5);
+  });
+});
+
+describe('the rules at the level of the source', () => {
+  test('R1: imports come first, at the top level', () => {
+    for (const [source, code] of [
+      ['let x = 1\nimport scale', 'import-not-first'],
+      ['if true { import scale }', 'misplaced-import'],
+      ['function f() { export f }', 'misplaced-export'],
+    ]) {
+      const result = runIn(cell(), source, {
+        resolveImport: resolverOf(CELL_A, cellA),
+      });
+      expect(result.diagnostics.map((d) => d.message[0])).toContain(code);
+    }
+  });
+
+  test('R2: an assignment to an imported name is refused, and the program goes on', () => {
+    const result = runIn(cell(), 'import threshold\nthreshold = 3\nthreshold', {
+      resolveImport: resolverOf(CELL_A, cellA),
+    });
+    expect(result.value.json).toEqual(5);
+    // One report, by the static check: the run does not report it again.
+    expect(
+      located('import threshold\nthreshold = 3\nthreshold', result.diagnostics)
+    ).toEqual([
+      {
+        code: 'read-only-import',
+        at: 'threshold = 3',
+        message:
+          'Static error: `threshold` is imported, so it is read only: declare a new name for the new value, or change `threshold` in the program that exports it in `threshold := 3`',
+      },
+    ]);
+    expect(runIn(cellA, 'threshold').value.json).toEqual(5);
+  });
+
+  test('R2: a local of a block or a function shadows an import', () => {
+    const result = runIn(
+      cell(),
+      [
+        'import threshold',
+        'function f() { let threshold = 1; threshold = 2; threshold }',
+        '[f(), threshold]',
+      ].join('\n'),
+      { resolveImport: resolverOf(CELL_A, cellA) }
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(['List', 2, 5]);
+  });
+
+  test('R2: an imported name wins over a library name', () => {
+    const result = runIn(cell(), 'import scale as sin\n[sin(2), std::sin(0)]', {
+      resolveImport: resolverOf(CELL_A, cellA),
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(['List', 4, 0]);
+  });
+
+  test('R2: a host name with the spelling of a library name is the import', () => {
+    const result = runIn(cell(), 'import pi\npi + 1', {
+      resolveImport: ({ name }) =>
+        name === 'pi' ? { scope: cellA, name: 'threshold' } : undefined,
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(6);
+  });
+
+  test('R2: a second declaration of an imported name', () => {
+    for (const [source, at] of [
+      ['import threshold, scale as threshold\n1', 'scale as threshold'],
+      ['import threshold\nlet threshold = 1', 'threshold'],
+    ]) {
+      const result = runIn(cell(), source, {
+        resolveImport: resolverOf(CELL_A, cellA),
+      });
+      expect(result.value.json).toEqual([
+        'Error',
+        ['ErrorCode', "'import-conflict'", "'threshold'"],
+      ]);
+      expect(located(source, result.diagnostics)).toEqual([
+        {
+          code: 'import-conflict',
+          at,
+          message:
+            'Static error: `threshold` is imported, and the program imports or declares it a second time: give the import another name, `import threshold as other` in `' +
+            source.split('\n')[0] +
+            '`',
+        },
+      ]);
+    }
+  });
+
+  test('R4: only a constant or a function is exported', () => {
+    const source = 'export let n = 1';
+    const result = runIn(cell(), source);
+    expect(result.value.json).toEqual([
+      'Error',
+      ['ErrorCode', "'invalid-export'", "'n'"],
+    ]);
+    expect(located(source, result.diagnostics)).toEqual([
+      {
+        code: 'invalid-export',
+        at: 'n',
+        message:
+          'Static error: `n` cannot be exported: an export names a `const` or a function declared at the top level of the program, or an imported name in `export n`',
+      },
+    ]);
+  });
+
+  test('R5: an import that does not resolve stops the program before its first statement', () => {
+    const statements: number[] = [];
+    const result = runIn(cell(), 'import nope\nlet z = 1\nz', {
+      onStatement: ({ index }) => statements.push(index),
+    });
+    expect(statements).toEqual([]);
+    expect(result.value.json).toEqual([
+      'Error',
+      ['ErrorCode', "'unresolved-import'", "'nope'"],
+    ]);
+  });
+
+  test('R6: a type or a protocol is not exported', () => {
+    const source = 'export type T = integer';
+    expect(
+      located(source, runIn(cell(), source).diagnostics).map((d) => d.code)
+    ).toEqual(['unsupported-export']);
+  });
+});
+
+describe('the option resolveImport', () => {
+  const outer: ImportResolver = () => undefined;
+
+  test('is set for the run and put back after it', () => {
+    ce.importResolver = outer;
+    let during: unknown;
+    const resolveImport: ImportResolver = (request) => {
+      during = ce.importResolver;
+      return resolverOf(CELL_A, cellA)(request);
+    };
+    const result = runIn(cell(), 'import scale\nscale(1)', { resolveImport });
+    expect(result.value.json).toEqual(2);
+    expect(during).toBe(resolveImport);
+    expect(ce.importResolver).toBe(outer);
+  });
+
+  test('is put back after a run that throws', () => {
+    ce.importResolver = outer;
+    expect(() =>
+      runIn(cell(), 'import scale\nscale(1)\n2', {
+        resolveImport: resolverOf(CELL_A, cellA),
+        onStatement: () => {
+          throw new Error('host failure');
+        },
+      })
+    ).toThrow('host failure');
+    expect(ce.importResolver).toBe(outer);
+  });
+
+  test('without the option, the resolver of the engine is used', () => {
+    ce.importResolver = resolverOf(CELL_A, cellA);
+    expect(runIn(cell(), 'import scale\nscale(4)').value.json).toEqual(8);
+  });
+
+  test('executeEpsilAsync', async () => {
+    ce.importResolver = outer;
+    const cellB = cell();
+    const pending = ce._inScope(cellB, () =>
+      executeEpsilAsync(ce, 'import scale\nlet k = 100\n[scale(3), k]', {
+        resolveImport: resolverOf(CELL_A, cellA),
+      })
+    );
+    const result = await pending;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(['List', 6, 100]);
+    expect(ce.importResolver).toBe(outer);
+  });
+
+  test('a debug run of executeEpsilAsync keeps the resolver while it pauses', async () => {
+    ce.importResolver = outer;
+    const resolveImport = resolverOf(CELL_A, cellA);
+    const seen: unknown[] = [];
+    const result = await ce._inScope(cell(), () =>
+      executeEpsilAsync(ce, 'import scale\nlet y = scale(2)\ny + 1', {
+        resolveImport,
+        debug: {
+          beforeStatement: async () => {
+            await Promise.resolve();
+            seen.push(ce.importResolver);
+          },
+        },
+      })
+    );
+    expect(result.value.json).toEqual(5);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((r) => r === resolveImport)).toBe(true);
+    expect(ce.importResolver).toBe(outer);
+  });
+
+  test('executeEpsilAsync puts the resolver back after a run that throws', async () => {
+    ce.importResolver = outer;
+    await expect(
+      ce._inScope(cell(), () =>
+        executeEpsilAsync(ce, 'import scale\nscale(1)\n2', {
+          resolveImport: resolverOf(CELL_A, cellA),
+          onStatement: () => {
+            throw new Error('host failure');
+          },
+        })
+      )
+    ).rejects.toThrow('host failure');
+    expect(ce.importResolver).toBe(outer);
+  });
+});
+
+describe('checkEpsil', () => {
+  const SOURCE = 'import scale, threshold as t\nscale(t) + 1';
+
+  test('with a resolver: no diagnostic, and nothing is declared', () => {
+    const cellB = cell();
+    const result = ce._inScope(cellB, () =>
+      checkEpsil(ce, SOURCE, { resolveImport: resolverOf(CELL_A, cellA) })
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(cellB.bindings.has('scale')).toBe(false);
+    expect(cellB.bindings.has('t')).toBe(false);
+    expect(ce.importResolver).toBeUndefined();
+  });
+
+  test('without a resolver: each import is unresolved, at its item', () => {
+    const result = checkEpsil(ce, SOURCE);
+    expect(located(SOURCE, result.diagnostics)).toEqual([
+      {
+        code: 'unresolved-import',
+        at: 'scale',
+        message:
+          'Static error: no host supplies the name `scale` to this program in `import scale, threshold as t`',
+      },
+    ]);
+  });
+
+  test('an unresolved import with a specifier names it', () => {
+    const source = 'from "./shapes.epsil" import area\narea';
+    expect(
+      located(
+        source,
+        checkEpsil(ce, source, { resolveImport: () => undefined }).diagnostics
+      )
+    ).toEqual([
+      {
+        code: 'unresolved-import',
+        at: 'area',
+        message:
+          'Static error: `area` cannot be imported from "./shapes.epsil" in `from "./shapes.epsil" import area`',
+      },
+    ]);
+  });
+
+  test('a specifier with no resolver is not supported', () => {
+    const source = 'from "./shapes.epsil" import area\narea';
+    expect(located(source, checkEpsil(ce, source).diagnostics)).toEqual([
+      {
+        code: 'unsupported-specifier',
+        at: '"./shapes.epsil"',
+        message:
+          'Static error: nothing can be imported from "./shapes.epsil": no host supplies this source, and a file cannot be imported yet in `from "./shapes.epsil" import area`',
+      },
+    ]);
+  });
+
+  test('the export diagnostics, at their item', () => {
+    const source = [
+      'export threshold2 as size, k as size',
+      'const threshold2 = 1',
+      'const k = 2',
+      'export nothere',
+    ].join('\n');
+    expect(
+      located(source, checkEpsil(ce, source).diagnostics).map((d) => [
+        d.code,
+        d.at,
+      ])
+    ).toEqual([
+      ['duplicate-export', 'k as size'],
+      ['invalid-export', 'nothere'],
+    ]);
+  });
+});
+
+describe('the static diagnostic read-only-import', () => {
+  /** The `read-only-import` diagnostics of `source`, checked with the
+   * exports of cell A: the text at the range of each, and the text of its
+   * note. */
+  function writes(source: string) {
+    return checkEpsil(ce, source, {
+      resolveImport: resolverOf(CELL_A, cellA),
+    }).diagnostics.map((d) => ({
+      code: d.code,
+      at: source.slice(d.range[0], d.range[1]),
+      notes: (d.notes ?? []).map(
+        (n) => `${n.message} @ ${source.slice(n.range![0], n.range![1])}`
+      ),
+    }));
+  }
+
+  test.each([
+    ['import threshold\nthreshold = 1', 'threshold = 1'],
+    ['import threshold\nthreshold := 1', 'threshold := 1'],
+    ['import threshold\nthreshold += 1', 'threshold += 1'],
+    [
+      'import threshold\nfunction f() { threshold = 2 }',
+      'threshold = 2',
+    ],
+    ['import threshold\nif true { threshold += 1 }', 'threshold += 1'],
+    [
+      'import scale\nfunction scale(x) { x }',
+      'function scale(x) { x }',
+    ],
+  ])('%j', (source, at) => {
+    expect(writes(source)).toEqual([
+      {
+        code: 'read-only-import',
+        at,
+        notes: [
+          `\`${source.split('\n')[0].slice(7)}\` is imported here @ ${source.split('\n')[0].slice(7)}`,
+        ],
+      },
+    ]);
+  });
+
+  test('a renamed import: the note is on the item', () => {
+    expect(writes('import threshold as t\nt = 1')).toEqual([
+      {
+        code: 'read-only-import',
+        at: 't = 1',
+        notes: ['`t` is imported here @ threshold as t'],
+      },
+    ]);
+  });
+
+  test('a write of a shadowing local is not reported', () => {
+    expect(
+      writes('import threshold\nfor threshold in 1..2 { threshold = 3 }')
+    ).toEqual([]);
+    expect(writes('import threshold\ndo { let threshold = 1; threshold = 2 }')).toEqual(
+      []
+    );
+  });
+
+  test('a write before a local of the same name in a block writes the local', () => {
+    // As for a constant: the write is `read-before-declaration` of the
+    // local, not a write of the import.
+    const source = 'import threshold\ndo { threshold = 5; let threshold = 2; threshold }';
+    expect(writes(source).map((d) => [d.code, d.at])).toEqual([
+      ['read-before-declaration', 'threshold'],
+    ]);
+    // The initializer of the local reads, and writes, the outer name.
+    expect(
+      writes('import threshold\ndo { let threshold = do { threshold = 3; 1 }; threshold }').map(
+        (d) => [d.code, d.at]
+      )
+    ).toEqual([['read-only-import', 'threshold = 3']]);
+  });
+
+  test('a write in the collection of a for loop writes the import', () => {
+    // The collection is read outside the scope of the loop variable.
+    expect(
+      writes(
+        'import threshold\nfor threshold in (do { threshold = 3; [1] }) { threshold }'
+      ).map((d) => [d.code, d.at])
+    ).toEqual([['read-only-import', 'threshold = 3']]);
+  });
+
+  test('a function statement of an imported name is reported once', () => {
+    const source = 'import scale\nfunction scale(x) { x }';
+    const result = runIn(cell(), source, {
+      resolveImport: resolverOf(CELL_A, cellA),
+    });
+    expect(result.diagnostics.map((d) => d.code)).toEqual([
+      'read-only-import',
+    ]);
+    expect(result.value.json).toEqual([
+      'Error',
+      ['ErrorCode', "'import-conflict'", "'scale'"],
+    ]);
+  });
+});
+
+describe('the editor functions', () => {
+  const SOURCE = 'import scale, threshold as t\nscale(t) + t\nexport t as limit';
+  const offsetOf = (text: string, n = 0) => {
+    let at = -1;
+    for (let i = 0; i <= n; i++) at = SOURCE.indexOf(text, at + 1);
+    return at;
+  };
+
+  test('hover: an imported name has the type and the documentation of its definition', () => {
+    const resolveImport = resolverOf(CELL_A, cellA);
+    expect(
+      epsilHover(ce, SOURCE, offsetOf('scale', 1) + 1, { resolveImport })
+    ).toEqual({
+      range: [29, 34],
+      name: 'scale',
+      kind: 'function',
+      detail: '(x: real) -> real',
+      description: ['Scales a number by the factor of this cell.'],
+    });
+    expect(
+      epsilHover(ce, SOURCE, offsetOf('t)'), { resolveImport })
+    ).toMatchObject({ name: 't', kind: 'variable', detail: 'integer' });
+  });
+
+  test('hover with no resolver, or a resolver that throws, does not throw', () => {
+    expect(epsilHover(ce, SOURCE, offsetOf('scale', 1) + 1)).toEqual({
+      range: [29, 34],
+      name: 'scale',
+      kind: 'variable',
+    });
+    expect(
+      epsilHover(ce, SOURCE, offsetOf('scale', 1) + 1, {
+        resolveImport: () => {
+          throw new Error('no notebook');
+        },
+      })
+    ).toMatchObject({ name: 'scale', kind: 'variable' });
+  });
+
+  test('definition: the item of the import is the definition site', () => {
+    expect(epsilDefinition(ce, SOURCE, offsetOf('scale', 1) + 1)).toEqual({
+      name: [7, 12],
+      header: [7, 12],
+    });
+    // A renamed import: the local name, and the whole item.
+    expect(epsilDefinition(ce, SOURCE, offsetOf('t)'))).toEqual({
+      name: [27, 28],
+      header: [14, 28],
+    });
+  });
+
+  test('occurrences: the prefix form of an export records no second occurrence', () => {
+    const source = 'export const k = 2\nk + 1';
+    const [ast] = parseEpsil(source);
+    expect(
+      documentBindings(ast, source).map((g) => [
+        g.name,
+        g.kind,
+        g.occurrences.map((o) => [o.role, o.start, o.end]),
+      ])
+    ).toEqual([
+      [
+        'k',
+        'variable',
+        [
+          ['definition', 13, 14],
+          ['read', 19, 20],
+        ],
+      ],
+    ]);
+  });
+
+  test('occurrences: the export item is an occurrence of the local name', () => {
+    const [ast] = parseEpsil(SOURCE);
+    const t = documentBindings(ast, SOURCE).find((g) => g.name === 't')!;
+    expect(t.kind).toBe('import');
+    expect(
+      t.occurrences.map((o) => [SOURCE.slice(o.start, o.end), o.role, o.start])
+    ).toEqual([
+      ['t', 'definition', 27],
+      ['t', 'read', 35],
+      ['t', 'read', 40],
+      ['t', 'read', 49],
+    ]);
+    // The first name of a pair, and the public name of an export, are not
+    // names of the document.
+    const names = documentBindings(ast, SOURCE).map((g) => g.name);
+    expect(names).not.toContain('threshold');
+    expect(names).not.toContain('limit');
+  });
+
+  test('completion: the item of an imported function', () => {
+    const source = 'import scale\nsc';
+    const items = (options?: { resolveImport?: ImportResolver }) =>
+      epsilCompletions(ce, source, source.length, options).items.filter(
+        (i) => i.label === 'scale'
+      );
+    expect(items({ resolveImport: resolverOf(CELL_A, cellA) })).toEqual([
+      expect.objectContaining({ kind: 'function', detail: '(x: real) -> real' }),
+    ]);
+    expect(items()).toEqual([
+      expect.not.objectContaining({ detail: expect.anything() }),
+    ]);
+  });
+
+  test('signature help: the signature of an imported function', () => {
+    const source = 'import scale\nscale(';
+    expect(
+      epsilSignatureHelp(ce, source, source.length, {
+        resolveImport: resolverOf(CELL_A, cellA),
+      })
+    ).toMatchObject({
+      callee: 'scale',
+      signatures: [{ label: 'scale(x: real) -> real' }],
+      activeParameter: 0,
+    });
+    expect(epsilSignatureHelp(ce, source, source.length)).toBeNull();
+  });
+});
+
+describe('messages and explanations', () => {
+  const PARSER_CASES: [string, string][] = [
+    ['if true { import a }', 'misplaced-import'],
+    ['if true { export a }', 'misplaced-export'],
+    ['let x = 1\nimport a', 'import-not-first'],
+    ['import all', 'import-all-without-from'],
+    ['from "a\\(1)" import b', 'invalid-import-specifier'],
+    ['import ()', 'empty-import-list'],
+    ['export', 'empty-export-list'],
+    ['export type T = integer', 'unsupported-export'],
+  ];
+
+  test.each(PARSER_CASES)('%j: %s has a sentence', (source, code) => {
+    const diagnostic = parseEpsil(source)[1].find(
+      (d) => (Array.isArray(d.message) ? d.message[0] : d.message) === code
+    );
+    expect(diagnostic).toBeDefined();
+    const text = epsilDiagnosticMessage(diagnostic!);
+    expect(text.startsWith(code.replaceAll('-', ' '))).toBe(false);
+    expect(text).toMatch(/^[A-Z"]/);
+  });
+
+  test('each code has an explanation', () => {
+    for (const code of [
+      ...PARSER_CASES.map(([, code]) => code),
+      'read-only-import',
+      'unresolved-import',
+      'import-conflict',
+      'unsupported-specifier',
+      'unsupported-import-all',
+      'invalid-export',
+      'duplicate-export',
+    ])
+      expect(ERROR_EXPLANATIONS[code]).toBeDefined();
+  });
+
+  test('a write of an import at run time is reported with a sentence', () => {
+    // The static check reports the assignment in the body of `f`; the run
+    // reports the call that made it.
+    const source =
+      'import threshold\nfunction f() scope { threshold = 2 }\nf()\n1';
+    const result = runIn(cell(), source, {
+      resolveImport: resolverOf(CELL_A, cellA),
+    });
+    expect(result.value.json).toEqual(1);
+    expect(located(source, result.diagnostics)).toEqual([
+      expect.objectContaining({ code: 'read-only-import', at: 'threshold = 2' }),
+      {
+        code: 'runtime-error',
+        at: 'f()',
+        message:
+          'Runtime error: `threshold` is imported, so it is read only: declare a new name for the new value, or change `threshold` in the program that exports it',
+      },
+    ]);
+  });
+});

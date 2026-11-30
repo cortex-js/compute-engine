@@ -740,6 +740,17 @@ export class Parser {
    * top-level only, so `parseBlock` never sees one. */
   private pendingStatement: MathJsonExpression | null = null;
 
+  /** Whether the parser reads the statements of a whole program
+   * (`parseProgram({ program: true })`), not an interpolation or a script
+   * run. An `import` or `export` statement is valid only at the top level of
+   * a program: here, with {@link blockDepth} 0. */
+  private programLevel = false;
+
+  /** Whether the program has a top-level statement before the current one
+   * that is not an `import` and does not start with a pragma. An `import`
+   * after one is `import-not-first`. */
+  private nonImportSeen = false;
+
   /** While a `function f<T>(…)` definition HEAD is being parsed, the names its
    * type-parameter clause quantifies (G7 — the clause scopes over the head
    * only). `null` everywhere else. */
@@ -1227,6 +1238,7 @@ export class Parser {
     // An optional shebang at the very start.
     if (this.current.type === 'SHEBANG') this.advance();
 
+    this.programLevel = program;
     const exprs: MathJsonExpression[] = [];
 
     while (this.current.type !== 'EOF') {
@@ -1236,6 +1248,8 @@ export class Parser {
       this.statementRecovered = false;
       const expr = this.parseStatement();
       if (expr !== null) {
+        if (token.type !== 'PRAGMA' && operator(expr) !== 'Import')
+          this.nonImportSeen = true;
         exprs.push(expr);
         // The combined `type Name = … is Protocol` form lowers to two
         // top-level statements; the second is queued rather than nested.
@@ -1328,6 +1342,19 @@ export class Parser {
             const parallelTok = this.advance();
             return this.parseFor(parallelTok);
           }
+          break;
+        }
+        case 'import':
+          return this.parseImportStatement();
+        case 'export':
+          return this.parseExportStatement();
+        case 'from': {
+          // `from` is a CONTEXTUAL keyword: it heads a statement only before
+          // a string on the same line (`from "./x.epsil" import area`).
+          // Everywhere else it is an ordinary name (`from = 2`).
+          const next = this.peek(1);
+          if (next.type === 'STRING' && !next.precededByLinebreak)
+            return this.parseImportStatement(this.advance());
           break;
         }
         case 'match':
@@ -1495,6 +1522,269 @@ export class Parser {
       kw.start,
       this.localEnd(block) ?? this.previousEnd()
     );
+  }
+
+  //
+  // ─── Modules (`import` / `export`) ────────────────────────────────────────
+  //
+  //   import a, b as c              → ["Import", Nothing, a, ["Tuple", b, c]]
+  //   import (a, b,)                → ["Import", Nothing, a, b]
+  //   from "./g.epsil" import area  → ["Import", {str:"./g.epsil"}, area]
+  //   from "./g.epsil" import all   → ["Import", {str:"./g.epsil"}, All]
+  //   export a, b as c              → ["Export", a, ["Tuple", b, c]]
+  //   export const k = 5            → ["Declare", k, …], ["Export", k]
+  //
+  // Both statements are valid only at the top level of a program, and the
+  // imports come first. `import` and `export` are active words; `from` is a
+  // keyword only at the start of a statement and before a string, `as` and
+  // `all` only inside these statements. An import of a name `All` is written
+  // `["Tuple", All, All]`, so that it is not the symbol `All` of `import all`.
+  // See `docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports".
+  //
+
+  /** Whether the statement being parsed is a direct statement of a program,
+   * the one place where `import` and `export` are valid. */
+  private atTopLevelOfProgram(): boolean {
+    return this.programLevel && this.blockDepth === 0;
+  }
+
+  /** Whether `token` ends a statement: the end of the input, a `;`, the `}`
+   * of the enclosing block, or a token on a new line. */
+  private endsStatement(token: Token): boolean {
+    return (
+      token.type === 'EOF' ||
+      token.type === 'SEMICOLON' ||
+      token.type === 'CLOSE_BRACE' ||
+      token.precededByLinebreak
+    );
+  }
+
+  /** `import item, …`, `import (item, …)` or `import all`, with an optional
+   * `from "specifier"` head whose `from` token is `fromTok` (already
+   * consumed, the cursor on the string). */
+  private parseImportStatement(fromTok?: Token): MathJsonExpression | null {
+    const start = (fromTok ?? this.current).start;
+    let source: MathJsonExpression | null = null;
+    if (fromTok !== undefined) {
+      const specTok = this.advance(); // STRING
+      this.harvest(specTok);
+      const parts = specTok.parts ?? [];
+      // A specifier is a single-line string with no interpolation: a name
+      // that the host or the loader reads, not a value of the program.
+      if (/^#*"""/.test(specTok.text))
+        this.error(
+          ['invalid-import-specifier', 'multiline'],
+          specTok.start,
+          specTok.end
+        );
+      else if (parts.some((part) => typeof part !== 'string'))
+        this.error(
+          ['invalid-import-specifier', 'interpolated'],
+          specTok.start,
+          specTok.end
+        );
+      const text = parts.filter((part) => typeof part === 'string').join('');
+      source = this.wrap({ str: text }, specTok.start, specTok.end);
+      const t = this.current;
+      if (t.type !== 'SYMBOL' || t.text !== 'import' || t.precededByLinebreak) {
+        this.error(['literal-expected', 'import'], t.start, t.end);
+        this.recoverAtStatementBoundary();
+        return null;
+      }
+    }
+    const kw = this.advance(); // 'import'
+    source ??= this.wrap({ sym: 'Nothing' }, kw.start, kw.end);
+
+    let items: MathJsonExpression[];
+    const next = this.current;
+    if (
+      next.type === 'SYMBOL' &&
+      next.text === 'all' &&
+      !next.precededByLinebreak &&
+      this.endsStatement(this.peek(1))
+    ) {
+      const allTok = this.advance();
+      // A host import names its names: a cell that imported every name of a
+      // notebook would depend on every block.
+      if (fromTok === undefined)
+        this.error(['import-all-without-from'], kw.start, allTok.end);
+      items = [this.wrap({ sym: 'All' }, allTok.start, allTok.end)];
+    } else {
+      const list = this.parseModuleItems(kw, 'empty-import-list');
+      if (list === null) return null;
+      // A name `All` is the pair `(All, All)`: the bare symbol is `all`.
+      items = list.map((item) =>
+        symbol(item) === 'All'
+          ? this.wrap(
+              ['Tuple', item, { ...(item as object) } as MathJsonExpression],
+              this.localStart(item) ?? kw.start,
+              this.localEnd(item) ?? kw.end
+            )
+          : item
+      );
+    }
+
+    const end = this.previousEnd();
+    if (!this.atTopLevelOfProgram())
+      this.error(['misplaced-import'], start, end);
+    else if (this.nonImportSeen) this.error(['import-not-first'], start, end);
+    return this.wrap(['Import', source, ...items], start, end);
+  }
+
+  /** `export item, …`, or `export` before a `const`, `let` or function
+   * declaration. The prefix form lowers to the declaration, followed by an
+   * `Export` of its names (`pendingStatement`) whose range runs from the
+   * `export` keyword to the end of the declaration. */
+  private parseExportStatement(): MathJsonExpression | null {
+    const kw = this.advance(); // 'export'
+    const misplaced = !this.atTopLevelOfProgram();
+    if (misplaced) this.error(['misplaced-export'], kw.start, kw.end);
+    const t = this.current;
+    if (t.type === 'SYMBOL' && !t.precededByLinebreak) {
+      // A doc comment before `export` documents the declaration, which
+      // reads it from its own first token.
+      if (kw.docComments !== undefined && t.docComments === undefined)
+        this.tokens[this.pos] = { ...t, docComments: kw.docComments };
+      // Types and protocols are engine-wide: a program sees them without an
+      // import, so they are not exported (R6). The declaration itself is
+      // parsed as if the prefix were absent.
+      if (
+        t.text === 'protocol' ||
+        (t.text === 'type' && this.isTypeStatement())
+      ) {
+        this.error(['unsupported-export', t.text], kw.start, t.end);
+        return this.parseStatement();
+      }
+      if (this.isExportableDeclaration()) {
+        const declaration = this.parseStatement();
+        if (declaration === null || misplaced) return declaration;
+        // The declaration and its `Export` both cover the statement from the
+        // `export` keyword, as a `hold` definition covers its prefix.
+        const end = this.localEnd(declaration) ?? this.previousEnd();
+        const names = declaredNames(declaration);
+        if (names.length > 0)
+          this.pendingStatement = this.wrap(
+            ['Export', ...names],
+            kw.start,
+            end
+          );
+        return this.wrap(declaration, kw.start, end);
+      }
+    }
+    const items = this.parseModuleItems(kw, 'empty-export-list');
+    if (items === null) return null;
+    return this.wrap(['Export', ...items], kw.start, this.previousEnd());
+  }
+
+  /** Whether the tokens after `export` start a declaration that the prefix
+   * form exports: `const`, `let`, a `function` statement, or a function
+   * definition in math style, with or without the `hold` prefix. A lookahead
+   * only. */
+  private isExportableDeclaration(): boolean {
+    const t = this.current;
+    if (t.text === 'const' || t.text === 'let' || t.text === 'function')
+      return true;
+    if (t.text === 'hold') {
+      const next = this.peek(1);
+      if (next.type === 'SYMBOL' && next.text === 'function') return true;
+      const save = this.pos;
+      this.advance();
+      const result = this.isMathFunctionDef();
+      this.pos = save;
+      return result;
+    }
+    return this.isMathFunctionDef();
+  }
+
+  /** The items of an `import` or `export` list, after the keyword `kw`:
+   * `name` or `name as local`, separated by commas. An `import` list can be
+   * in parentheses, over several lines and with a trailing comma. Returns
+   * `null` after a diagnostic, with the cursor at the end of the statement. */
+  private parseModuleItems(
+    kw: Token,
+    emptyCode: 'empty-import-list' | 'empty-export-list'
+  ): MathJsonExpression[] | null {
+    const parenthesized =
+      emptyCode === 'empty-import-list' && this.check('OPEN_PAREN');
+    const open = parenthesized ? this.advance() : undefined;
+    if (open !== undefined) this.brackets.push(open);
+    const items: MathJsonExpression[] = [];
+    let failed = false;
+    const atEnd = () =>
+      open !== undefined
+        ? this.check('CLOSE_PAREN') || this.check('EOF')
+        : this.endsStatement(this.current);
+    if (!atEnd()) {
+      for (;;) {
+        const item = this.parseModuleItem(open !== undefined);
+        if (item === null) {
+          failed = true;
+          break;
+        }
+        items.push(item);
+        if (!this.check('COMMA')) break;
+        this.advance();
+        // A trailing comma before the `)`.
+        if (open !== undefined && this.check('CLOSE_PAREN')) break;
+      }
+    }
+    if (open !== undefined) {
+      this.brackets.pop();
+      if (!failed && this.check('CLOSE_PAREN')) this.advance();
+      else if (!failed) {
+        this.error(['closing-bracket-expected', ')'], open.start, open.end);
+        failed = true;
+      }
+    }
+    if (!failed && items.length === 0) {
+      this.error([emptyCode], kw.start, this.previousEnd());
+      failed = true;
+    }
+    if (failed) {
+      this.recoverAtStatementBoundary();
+      return null;
+    }
+    return items;
+  }
+
+  /** One item of an `import` or `export` list: `name` or `name as local`,
+   * the second lowered to `["Tuple", name, local]`. In a list without
+   * parentheses, an `as` on a new line starts the next statement. */
+  private parseModuleItem(parenthesized: boolean): MathJsonExpression | null {
+    const first = this.current;
+    const name = this.parseModuleItemName();
+    if (name === null) return null;
+    const as = this.current;
+    if (
+      as.type !== 'SYMBOL' ||
+      as.text !== 'as' ||
+      (as.precededByLinebreak && !parenthesized)
+    )
+      return name;
+    this.advance();
+    const local = this.parseModuleItemName();
+    if (local === null) return null;
+    return this.wrap(['Tuple', name, local], first.start, this.previousEnd());
+  }
+
+  /** A name of an `import` or `export` list: a symbol, in the plain or the
+   * verbatim spelling. */
+  private parseModuleItemName(): MathJsonExpression | null {
+    const tok = this.current;
+    if (tok.type !== 'SYMBOL' && tok.type !== 'VERBATIM_SYMBOL') {
+      if (tok.type === 'EOF' || tok.diagnostics === undefined)
+        this.error(['symbol-expected'], tok.start, tok.end);
+      else this.harvest(tok);
+      return null;
+    }
+    this.advance();
+    this.harvest(tok);
+    const name = tok.type === 'VERBATIM_SYMBOL' ? (tok.value ?? '') : tok.text;
+    if (tok.type === 'SYMBOL' && HARD_RESERVED_WORDS.has(name)) {
+      this.error(['reserved-word', name], tok.start, tok.end);
+      return null;
+    }
+    return this.wrap({ sym: name }, tok.start, tok.end);
   }
 
   //
@@ -10604,6 +10894,30 @@ function fnOps(expr: MathJsonExpression): MathJsonExpression[] | null {
   )
     return (expr as { fn: MathJsonExpression[] }).fn;
   return null;
+}
+
+/** Copies of the name nodes that the declaration `expr` binds, for the
+ * `Export` of the prefix form: the name of a `DefineFunction`, or the name or
+ * the names of a destructuring pattern of a `Declare` (`_` excepted). */
+function declaredNames(expr: MathJsonExpression): MathJsonExpression[] {
+  const ops = fnOps(expr);
+  if (ops === null) return [];
+  const head = symbolNameOf(ops[0]) ?? ops[0];
+  if (head !== 'Declare' && head !== 'DefineFunction') return [];
+  const names: MathJsonExpression[] = [];
+  const visit = (target: MathJsonExpression | undefined) => {
+    if (target === undefined) return;
+    const name = symbolNameOf(target);
+    if (name !== null) {
+      if (name !== '_') names.push({ ...(target as object) } as never);
+      return;
+    }
+    const inner = fnOps(target);
+    if (inner !== null && (symbolNameOf(inner[0]) ?? inner[0]) === 'Tuple')
+      inner.slice(1).forEach(visit);
+  };
+  visit(ops[1]);
+  return names;
 }
 
 /** A default value written in a parameter list, before it is checked: the

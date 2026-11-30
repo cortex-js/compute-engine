@@ -7,8 +7,10 @@ Category: scientific
 
 Grammar validation
 ------------------
-Last validated: 2026-09-05 against the Epsil grammar shipped in
-`src/epsil/`. That day added the Unicode notations the lexer learned:
+Last validated: 2026-11-30 against the Epsil grammar shipped in
+`src/epsil/`. That day added the active words `import` and `export`; the
+contextual `from`, `as` and `all` of those statements are not painted
+(this mode has no statement context). The 2026-09-05 pass added the Unicode notations the lexer learned:
 superscripts end a symbol and are styled as operators (`x²`), the subscript
 signs `₊₋₍₎` likewise while subscript letters and digits stay in the name
 (`xₙ`), the glyph constants (π ℝ …) are literals, and `∫ ∑ ∏` are built-ins
@@ -136,9 +138,11 @@ export const KEYWORDS_LIST = [
   'continue',
   'do',
   'else',
+  'export',
   'for',
   'function',
   'if',
+  'import',
   'in',
   'match',
   'protocol',

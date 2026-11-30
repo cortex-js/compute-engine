@@ -213,6 +213,7 @@ import {
 } from './boxed-expression/function-literal.js';
 import { typeToString } from '../common/type/serialize.js';
 import { assertWritableImport } from './boxed-expression/prepared-import-binding.js';
+import { assertNoOwnImportView, assertNotImportView } from './import-views.js';
 import { ConstantAssignmentError } from './constant-assignment-error.js';
 import {
   isMacroDef,
@@ -565,6 +566,7 @@ export function declareSymbolValue(
 ): BoxedDefinition {
   scope ??= ce.context.lexicalScope;
   assertWritableImport(name, scope, 'definition');
+  assertNoOwnImportView(name, scope);
 
   // State event: `shadowsCallable` must be captured BEFORE the placeholder
   // install below, while the chain still shows any shadowed binding — and
@@ -735,6 +737,7 @@ export function declareSymbolOperator(
 ): BoxedDefinition {
   scope ??= ce.context.lexicalScope;
   assertWritableImport(name, scope, 'definition');
+  assertNoOwnImportView(name, scope);
 
   // A VALUE KIND (the `arithmetic` field) is checked BEFORE anything is
   // installed, so a refused kind leaves the previous binding as it was: the
@@ -880,6 +883,7 @@ export function setSymbolValue(
     );
   }
 
+  assertNotImportView(id, ce.context.lexicalScope);
   const def = lookup(id, ce.context.lexicalScope);
   if (!def) throw new Error(`Unknown symbol "${id}"`);
 
@@ -3132,6 +3136,7 @@ function assertUndeclarable(
   // library is checked first, so that the message for `Sin` names the
   // library and not the scope.
   assertWritableImport(name, scope, 'definition');
+  assertNoOwnImportView(name, scope);
   const binding = scope.bindings.get(name);
   const visible = binding ?? lookup(name, scope);
   const provenance = ce._libraryProvenance.get(name);
@@ -3455,6 +3460,7 @@ function assignNamedValue(
   arg2?: AssignValue,
   options?: AssignFnOptions
 ): IComputeEngine {
+  assertNotImportView(id, ce.context.lexicalScope);
   const previous = ce.lookupDefinition(id);
   assertWritableImport(id, previous);
 
@@ -5060,6 +5066,7 @@ export function assertAssignable(
   value: Expression
 ): 'match' | 'overlap' | undefined {
   if (id === 'Nothing') return; // `assignFn` no-ops on it
+  assertNotImportView(id, ce.context.lexicalScope);
   const def = ce.lookupDefinition(id);
   if (def === undefined || !isValueDef(def)) return;
   if (def.value.isConstant) throw new ConstantAssignmentError(id);

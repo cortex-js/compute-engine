@@ -276,6 +276,15 @@ Host-state pragmas remain disabled unless
 `allowHostPragmas: true` is explicitly supplied. Pragma values are computed by
 the parser and inserted into the produced MathJSON before execution begins.
 
+The `resolveImport` option resolves the `import` statements of the program:
+given `{ specifier?, name }`, it returns the scope that holds the definition
+(`{ scope, name? }`), or `undefined`. It is set as `ce.importResolver` for the
+run, and the previous resolver is put back when the run ends, also when it
+throws. `executeEpsilAsync()`, `checkEpsil()` and the editor functions
+(`epsilCompletions()`, `epsilHover()`, `epsilDefinition()`,
+`epsilSignatureHelp()`) take the same option; the editor functions read the
+type of an imported name from the definition that it resolves to.
+
 A host can give an evaluation an explicit time budget by wrapping it in the
 engine's `withTimeLimit()` span:
 

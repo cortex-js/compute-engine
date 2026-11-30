@@ -404,6 +404,36 @@ export function serializeEpsil(
     return fmt.text(`"${escapeString(s)}"`);
   }
 
+  /** One item of an `import` or `export` list, `name` or `name as local`,
+   * or `null` when `item` is not a symbol or a pair of symbols. The import
+   * of a name `All` is the pair `(All, All)`, written `All`: the symbol `All`
+   * alone is `import all`. */
+  function moduleItem(
+    item: MathJsonExpression,
+    statement: 'import' | 'export'
+  ): FormattingBlock | null {
+    const name = symbol(item);
+    if (name !== null)
+      return statement === 'import' && name === 'All'
+        ? null
+        : fmt.text(moduleItemName(name));
+    if (operator(item) !== 'Tuple' || nops(item) !== 2) return null;
+    const a = symbol(operand(item, 1));
+    const b = symbol(operand(item, 2));
+    if (a === null || b === null) return null;
+    if (statement === 'import' && a === 'All' && b === 'All')
+      return fmt.text('All');
+    return fmt.text(`${moduleItemName(a)} as ${moduleItemName(b)}`);
+  }
+
+  /** A name of an `import` or `export` list, as written: never the Epsil
+   * spelling of a library name. `all` and `as` are words of the statement,
+   * so a name spelled like them takes the verbatim form. */
+  function moduleItemName(name: string): string {
+    if (name === 'all' || name === 'as') return `\`${name}\``;
+    return escapeSymbol(name);
+  }
+
   function docCommentLines(text: string): FormattingBlock[] {
     return text
       .split('\n')
@@ -991,6 +1021,47 @@ export function serializeEpsil(
     // `["Apply", ["Module", "Floor"], x]` → `std::floor(x)`. Any other
     // `Apply` keeps its generic form.
     //
+    //
+    // The module statements
+    // (`docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports"):
+    //
+    //   Import(Nothing, a, Tuple(b, c))  →  import a, b as c
+    //   Import("./g.epsil", All)         →  from "./g.epsil" import all
+    //   Export(a, Tuple(b, c))           →  export a, b as c
+    //
+    // An `Export` of the names of the declaration just before it is the
+    // prefix form `export const k = 5`, printed by the program serializer.
+    //
+    Import: (expr: MathJsonExpression): FormattingBlock => {
+      const source = operand(expr, 1);
+      const items = operands(expr).slice(1);
+      const specifier = source === null ? null : stringValue(source);
+      const hostImport = source !== null && symbol(source) === 'Nothing';
+      if ((specifier === null && !hostImport) || items.length === 0)
+        return serializeGenericFunction(expr);
+      const head =
+        specifier === null
+          ? 'import '
+          : `from "${escapeString(specifier)}" import `;
+      if (items.length === 1 && symbol(items[0]) === 'All')
+        return fmt.text(head + 'all');
+      const blocks = items.map((item) => moduleItem(item, 'import'));
+      if (blocks.some((b) => b === null)) return serializeGenericFunction(expr);
+      return fmt.line(
+        head,
+        fmt.list(fmt.separator(','), blocks as FormattingBlock[])
+      );
+    },
+    Export: (expr: MathJsonExpression): FormattingBlock => {
+      const blocks = operands(expr).map((item) => moduleItem(item, 'export'));
+      if (blocks.length === 0 || blocks.some((b) => b === null))
+        return serializeGenericFunction(expr);
+      return fmt.line(
+        'export ',
+        fmt.list(fmt.separator(','), blocks as FormattingBlock[])
+      );
+    },
+
     Module: (expr: MathJsonExpression): FormattingBlock => {
       const name = nops(expr) === 1 ? symbol(operand(expr, 1)) : null;
       if (name === null) return serializeGenericFunction(expr);
@@ -3269,11 +3340,59 @@ export function serializeEpsil(
   // (`do { … }`). The parser adds that wrapper so that the block is a nested
   // scope, so the program is written as the inner block alone, which parses
   // back to the same wrapped shape.
-  if (operator(expr) === 'Program')
-    return fmt
-      .stack(...mapArgs<FormattingBlock>(expr, serializeExpression))
-      .serialize(0);
+  //
+  // An `Export` of the names that the declaration just before it binds is
+  // written as the prefix form, `export const k = 5`, which parses back to
+  // the same two statements. The prefix goes after the doc comment of the
+  // declaration.
+  if (operator(expr) === 'Program') {
+    const statements = operands(expr);
+    const blocks: FormattingBlock[] = [];
+    for (let i = 0; i < statements.length; i++) {
+      const next = statements[i + 1];
+      if (next !== undefined && exportsDeclaration(next, statements[i])) {
+        const lines = serializeExpression(statements[i])
+          .serialize(0)
+          .split('\n');
+        const first = lines.findIndex((line) => !line.startsWith('///'));
+        lines[first] = 'export ' + lines[first];
+        blocks.push(fmt.stack(...lines.map((line) => fmt.text(line))));
+        i += 1;
+      } else blocks.push(serializeExpression(statements[i]));
+    }
+    return fmt.stack(...blocks).serialize(0);
+  }
   return serializeExpression(expr).serialize(0);
+}
+
+/** Whether `statement` is an `Export` of exactly the names that
+ * `declaration` binds, in order: the name of a `DefineFunction`, or the names
+ * of a `Declare` (`_` excepted in a destructuring pattern). */
+function exportsDeclaration(
+  statement: MathJsonExpression,
+  declaration: MathJsonExpression
+): boolean {
+  if (operator(statement) !== 'Export') return false;
+  const head = operator(declaration);
+  if (head !== 'Declare' && head !== 'DefineFunction') return false;
+  const names: string[] = [];
+  const visit = (target: MathJsonExpression | null): boolean => {
+    if (target === null) return false;
+    const name = symbol(target);
+    if (name !== null) {
+      if (name !== '_') names.push(name);
+      return true;
+    }
+    if (head !== 'Declare' || operator(target) !== 'Tuple') return false;
+    return operands(target).every(visit);
+  };
+  if (!visit(operand(declaration, 1))) return false;
+  const exported = operands(statement).map(symbol);
+  return (
+    names.length > 0 &&
+    exported.length === names.length &&
+    exported.every((name, i) => name === names[i])
+  );
 }
 /**
  * The entries of an ATTRIBUTES bag, in either MathJSON dictionary encoding:

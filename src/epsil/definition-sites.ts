@@ -81,6 +81,21 @@ function collect(
       });
     }
   }
+  if (head === 'Import') {
+    // The item of an import (`scale`, `scale as s`) is the definition site
+    // of its local name in the source: the definition itself is in the
+    // scope that the host resolves.
+    // `import all` is the symbol `All`; a name `All` is `Tuple(All, All)`.
+    for (const item of operands(expr).slice(1)) {
+      if (symbol(item) === 'All') continue;
+      const local = operator(item) === 'Tuple' ? operand(item, 2) : item;
+      const name = symbol(local);
+      const nameRange = nodeOffsets(local);
+      if (name === null || nameRange === undefined) continue;
+      visit(name, { name: nameRange, header: nodeOffsets(item) ?? nameRange });
+    }
+    return;
+  }
   for (const op of operands(expr)) collect(op, visit);
 }
 

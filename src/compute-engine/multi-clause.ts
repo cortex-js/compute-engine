@@ -72,6 +72,7 @@ import { copyContextStack } from './boxed-expression/evaluation-epoch.js';
 import { paramsAreScalar } from './boxed-expression/boxed-function.js';
 import { isMintedConstructor } from './type-constructors.js';
 import { isProtocolDispatcher } from './engine-protocols.js';
+import { assertNotImportView } from './import-views.js';
 import {
   ascribeDeclaredParameterTypes,
   assignFn,
@@ -595,6 +596,8 @@ export function defineFunctionClause(
     );
 
   const scope = ce.context.lexicalScope;
+  // A clause for an imported name is a write through the view.
+  assertNotImportView(id, scope);
 
   // Constructor precedence (spec §4.7): a NOMINAL type declaration owns the
   // name engine-wide (types are registry-level, not scoped) — the

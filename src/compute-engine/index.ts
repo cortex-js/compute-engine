@@ -62,6 +62,8 @@ import type {
   RulePurpose,
   Scope,
   InspectableScope,
+  ImportResolver,
+  ImportSource,
   NarrowingSink,
   EvalContext,
   ExpressionInput,
@@ -256,6 +258,7 @@ import {
   createScope as createScopeImpl,
   inHarvestScope,
 } from './engine-inspectable-scope.js';
+import { bindImport as bindImportImpl } from './import-views.js';
 
 import {
   ask as askImpl,
@@ -3318,6 +3321,14 @@ export class ComputeEngine implements IComputeEngine {
     parent?: Scope
   ): InspectableScope {
     return createScopeImpl(this, bindings, parent);
+  }
+
+  /** See `IComputeEngine.importResolver`. */
+  importResolver: ImportResolver | undefined = undefined;
+
+  /** See `IComputeEngine.bindImport()`. */
+  bindImport(name: string, source: ImportSource, scope?: Scope): void {
+    bindImportImpl(this, name, source, scope);
   }
 
   /** @internal */

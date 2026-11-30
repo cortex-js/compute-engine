@@ -39,6 +39,12 @@ export {
 } from './epsil/resolve-library-names.js';
 export type { BinderSite, ProgramDeclaration } from './epsil/occurrences.js';
 export { epsilProgramSites } from './epsil/program-sites.js';
+export { programInterface } from './epsil/program-interface.js';
+export type {
+  ProgramExport,
+  ProgramImport,
+  ProgramInterface,
+} from './epsil/program-interface.js';
 export type {
   EpsilNameSite,
   EpsilProgramSites,

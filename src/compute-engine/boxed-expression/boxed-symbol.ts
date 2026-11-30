@@ -6,6 +6,7 @@ import { anyMacroDeclared, expandMacro } from './macro.js';
 import { isScratchBinding } from '../scratch-scopes.js';
 import { noteKindTypeDeclaration } from './residue-class.js';
 import { assertWritableImport } from './prepared-import-binding.js';
+import { assertNotImportView } from '../import-views.js';
 import type {
   MathJsonExpression,
   MathJsonSymbol,
@@ -2112,6 +2113,13 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       throw new Error(`Cannot set value of non-canonical ${this._id}`);
     // Refuse a write to a sealed binding before the assumptions are cleared.
     assertWritableImport(this._id, this._def);
+    // The scope whose chain gave the definition, not the current scope: a
+    // symbol boxed in an importing scope writes through its view from any
+    // scope.
+    assertNotImportView(
+      this._id,
+      this._defHome ?? this.engine.context.lexicalScope
+    );
 
     //
     // Clear assumptions about this symbol

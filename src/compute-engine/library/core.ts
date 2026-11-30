@@ -204,9 +204,12 @@ import {
   evaluateSolve,
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
+import { isImportView } from '../import-views.js';
 import {
   BLOCK_DEFINITION,
   PROGRAM_DEFINITION,
+  IMPORT_DEFINITION,
+  EXPORT_DEFINITION,
   declareHasValue,
   programStatementWrites,
   elementRebindingFailure,
@@ -5814,6 +5817,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // any function literal. Its handlers live in `control-structures.ts`.
     Block: BLOCK_DEFINITION,
     Program: PROGRAM_DEFINITION,
+    Import: IMPORT_DEFINITION,
+    Export: EXPORT_DEFINITION,
 
     // The sole member of the unit type, `nothing`
     Nothing: {
@@ -15927,6 +15932,10 @@ function* declareValueSteps(
     const refused =
       absenceMarkerBindingError(ce, name) ?? moduleBindingError(ce, name);
     if (refused !== undefined) return refused;
+    // A declaration in the scope that holds the name as a view
+    // (`ce.bindImport()`) would replace the view.
+    if (name !== undefined && isImportView(ce.context.lexicalScope, name))
+      return ce.error(['read-only-import', name]);
   }
   // Separate an optional trailing attributes dictionary. When the last
   // operand (with arity ≥ 2) is a `Dictionary`, it carries definition

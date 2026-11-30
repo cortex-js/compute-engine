@@ -735,6 +735,52 @@ changing a declaration or simulating assignment. Uncertain writes, branches or
 effects may discard these facts. Such facts provide argument diagnostics, not
 new binding contracts or compilation shape information.
 
+### Import views
+
+An import view is a binding of one scope that holds a definition of another
+scope (`src/compute-engine/import-views.ts`). The Epsil `import` statement
+makes one through the `Import` operator of `Program`; a host makes one
+directly.
+
+- `ce.bindImport(name, { scope: source, name: sourceName }, target)` sets
+  the binding `name` of `target` (by default, `ce.context.lexicalScope`) to
+  the definition object that `source` holds as an OWN binding under
+  `sourceName` (by default, `name`). The two scopes hold the same object, so
+  a read through the view gives the current value of the source binding, and
+  a function defined in `source` runs in the scope where it was defined: its
+  free names resolve there, never in `target`.
+- `ce.bindImport()` throws when `source` has no own binding of the name (a
+  binding of an outer scope of `source` does not count), and when `target`
+  has an own binding of `name` that is not a view. A view can be bound again,
+  to the same definition or to another one: a host that runs the exporting
+  program again binds the new definition. A `Program` run again in the same
+  scope binds its imports again.
+- The record of the views is per scope and per name (a `WeakMap` from the
+  scope to a map of its names to the definition bound as a view), not on the
+  definition. A name is a view only while the scope binds that definition: a
+  binding that replaces a removed view is not a view. The scope that owns the
+  definition still writes it, and the importer reads the new value.
+- A write through a view is refused and changes nothing. An `Assign`, an
+  `AddTo`, a `DefineFunction` or a `Declare` of a name whose binding, found
+  from the current scope outward, is a view of the scope that holds it is
+  the error value `["Error", ["ErrorCode", "read-only-import", name]]`. One
+  exception: a top-level declaration of a `Program` that does not import the
+  name replaces a view that its scope holds, as it replaces a declaration of
+  an earlier program; the view is removed and the name is an ordinary
+  binding of the scope. A top-level declaration of a name that the same
+  program imports is `import-conflict`. The host writes `ce.assign()`, the `value` setter
+  of a boxed symbol and `ce.undeclare()` throw a `ReadOnlyImportError`,
+  identified by its `name` property.
+- A declaration in a nested scope (a block local, a parameter) shadows a
+  view, as it shadows any outer name, and a write to that local is an
+  ordinary write.
+- The scope of the view counts as a holder of the value of the definition,
+  so that the end of a frame of the source scope does not dispose it. The
+  view is recorded as borrowed in an inspectable scope: `dispose()` of the
+  importing scope leaves the definition of the owner as it was.
+- Until the first view is bound (in any engine of the process), the checks
+  of the writes return at once.
+
 ### Activations
 
 Every evaluation of a function literal, of a binder and of a block makes an

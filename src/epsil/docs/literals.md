@@ -64,15 +64,18 @@ claims.
 
 **Words the grammar claims** — the only ones a plain symbol may not spell —
 are the literals `true`, `false`, `Infinity`, `oo`, `NaN`, `Indeterminate`, and the active
-keywords and word operators `break`, `const`, `continue`, `do`, `else`, `for`,
-`function`, `if`, `in`, `match`, `protocol`, `while`.
+keywords and word operators `break`, `const`, `continue`, `do`, `else`,
+`export`, `for`, `function`, `if`, `import`, `in`, `match`, `protocol`, `while`.
 
 Every other reserved word listed below is an ordinary identifier today: it can
 name a binding, be assigned to, be a `=>` parameter, and be called. The words
 are listed because the language reserves the right to claim them later, and
 because a future construct that can be recognized contextually — as `type`,
-`alias` and `hold` already are — will not need to claim them at all. Prefer not to use
-them as names.
+`alias` and `hold` already are — will not need to claim them at all. `from` and
+`as` are such contextual words today: they are keywords only in an `import` or
+`export` statement (`from "./geometry.epsil" import area as a`), and so is
+`all`, which is not a reserved word. Prefer not to use the reserved words as
+names.
 
 **Reserved words** are: `abstract`, `at`, `and`, `as`, `async`, `assert`,
 `await`, `begin`, `break`, `case`, `catch`, `class`, `const`, `continue`,

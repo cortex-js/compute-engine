@@ -22,7 +22,10 @@
 // lands — unless the construct is recognized contextually (as `type`,
 // `alias`, `is`, the `hold` definition prefix, the `parallel` of
 // `parallel for`, and the trailing `where` clause are), in which case the
-// word leaves the tables entirely and stays an ordinary identifier.
+// word leaves the tables entirely and stays an ordinary identifier. `from`
+// and `as` are such contextual words of the `import` and `export` statements
+// (they stay in `RESERVED_WORDS`); so is `all`, which is not a reserved word
+// and is read as a keyword only as the whole list of `from "…" import all`.
 // Everything else — `set`, `with`, `label`, `to`, `each`, … — is usable as
 // an identifier in every position: a binding name, a bare assignment
 // target, a mapsto parameter, and a call's callee.
@@ -47,7 +50,8 @@ export const LITERAL_WORDS: ReadonlySet<string> = new Set<string>([
 
 /**
  * The words the grammar consumes today: statement/expression heads (`if`,
- * `match`, `do`, `for`, `while`, `function`, `const`, `protocol`), the `else`
+ * `match`, `do`, `for`, `while`, `function`, `const`, `protocol`, `import`,
+ * `export`), the `else`
  * clause separator, the loop separator and membership operator `in`, and the
  * loop control transfers `break`/`continue`.
  *
@@ -61,9 +65,11 @@ export const ACTIVE_WORDS: ReadonlySet<string> = new Set<string>([
   'continue',
   'do',
   'else',
+  'export',
   'for',
   'function',
   'if',
+  'import',
   'in',
   'match',
   'protocol',
@@ -102,7 +108,7 @@ export const RESERVED_WORDS = new Set<string>([
   'abstract', // Not in use
   'at', // Not in use
   'and', // Not in use
-  'as', // Not in use
+  'as', // CONTEXTUAL — `name as local` in an `import` or `export` list
   'async', // Not in use
   'assert', // Not in use
   'await', // Not in use
@@ -121,12 +127,12 @@ export const RESERVED_WORDS = new Set<string>([
   'each', // Not in use
   'else', // ACTIVE — `if`/conditional-expression clause separator
   'end', // Not in use
-  'export', // Not in use
+  'export', // ACTIVE — export statement head (parser `parseExportStatement`)
   'extern', // Not in use
   'false', // LITERAL — parsed as the `False` symbol
   'finally', // Not in use
   'for', // ACTIVE — collection loop head
-  'from', // Not in use
+  'from', // CONTEXTUAL — `from "…" import …`, at the start of a statement before a string
   'function', // ACTIVE — block-style function definition head
   'generator', // Not in use
   'get', // Not in use
@@ -140,7 +146,7 @@ export const RESERVED_WORDS = new Set<string>([
   'inout', // Not in use — candidate parameter-mode keyword (EFFECTS-MODEL.md)
   'interface', // Not in use
   'internal', // Not in use
-  'import', // Not in use
+  'import', // ACTIVE — import statement head (parser `parseImportStatement`)
   'iterator', // Not in use
   'label', // Not in use
   'lazy', // Not in use
