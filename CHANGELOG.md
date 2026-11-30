@@ -207,6 +207,19 @@
 
 ### Resolved Issues
 
+- **`Sort` and `Ordering` compute each element of a large computed list
+  once** (CE-1409). Above `ce.maxCollectionSize` elements (10,000 by
+  default), a `Map` was read again at each comparison and once more for the
+  result. A function declared `pure: false`, such as a counter `Tick()`, was
+  then called twice per element, and the result was not in order:
+
+  ```
+  First(Sort(Map(k ↦ Tick(), Range(1, 10001))))  // was 10001, now 1
+  ```
+
+  A failed element after the 10,000th one now gives its error, as it does in
+  a shorter list; before, the sort stayed unevaluated.
+
 - **A sum over one point in the body of a hold function reads its `bind`
   argument** (CE-1261). When the bounds of a `Sum` or a `Product` in the body
   were the same, and the index was a `bind` parameter, the sum was replaced by
