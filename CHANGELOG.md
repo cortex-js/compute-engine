@@ -110,6 +110,17 @@
 
 ### Resolved Issues
 
+- **`N()` of a sum or a product that calls a function which assigns a variable
+  gives the value of `evaluate()`** (CE-2068). With `total` 0 and a function
+  `bump(t)` that adds `t` to `total` and returns it, `N()` of `bump(3) + total`
+  gave `6` and `evaluate()` gave `3`, as an Epsil program and compiled code do:
+  under `N()`, the sum read `total` after the call. It now reads each operand
+  once, in the same order as `evaluate()`. The value of such an expression is
+  still not specified, because the order of the operands of a sum or a product
+  is not: call the function in a statement of its own (`let a = bump(3)`) to
+  read the variable after the call. The Epsil guide of the operators now says
+  so.
+
 - **`PolynomialGCD` finds the common factor of two polynomials in several
   variables** (CE-2052). `PolynomialGCD` of the expansions of
   `(x + y + 1)^3 (x - y)` and `(x + y + 1)^2 (x + 2y)`, in `x`, gave `1`

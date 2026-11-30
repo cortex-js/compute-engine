@@ -8858,12 +8858,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // symbolic terms, where `.N()` adds 1000 floats). Without a numeric
         // approximation the call has no options: `evaluate()` with no
         // options is the form that the memo of a symbol's stored value
-        // accepts.
-        const evaluated = ops.map((x) =>
-          numericApproximation
-            ? x.evaluate({ numericApproximation: true })
-            : x.evaluate()
-        );
+        // accepts. When an operand can have a side effect, the form of each
+        // operand that may be read again is recorded at its turn
+        // (`ReadAgainForms`, CE-2068).
+        const again = readOnceForms(ops, numericApproximation);
+        const evaluated = ops.map((x, i) => {
+          if (!numericApproximation) return x.evaluate();
+          const value = x.evaluate({ numericApproximation: true });
+          recordReadOnceForm(again, i, x, value);
+          return value;
+        });
         // A type error that names the value of an operand records that
         // operand, for the frame of the error (`recordRefusedOperand()`).
         return recordRefusedOperand(
@@ -8874,6 +8878,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               numericApproximation,
               engine,
               expression,
+              again,
             }),
             numericApproximation
           ),
@@ -8899,26 +8904,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
       ) => {
         if (ops.some((x) => isContinuationOperand(x))) return undefined;
-        const evaluated: Expression[] = [];
-        for (const x of ops)
-          evaluated.push(
-            await x.evaluateAsync(
-              numericApproximation
-                ? {
-                    numericApproximation: true,
-                    signal,
-                    _effects: effects,
-                    _contextStack,
-                    _precisionWindow,
-                  }
-                : {
-                    signal,
-                    _effects: effects,
-                    _contextStack,
-                    _precisionWindow,
-                  }
-            )
-          );
+        const evaluated = await evaluateOperandsAsync(ops, {
+          numericApproximation,
+          engine,
+          signal,
+          effects,
+          _contextStack,
+          _precisionWindow,
+        });
         // The fold runs after the `await`s: it evaluates again (a conditional
         // operand, the exact operands), and a synchronous evaluation after an
         // `await` must run with this evaluation's registry and context stack
@@ -8930,16 +8923,17 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             recordRefusedOperand(
               cancelledSumAtRaisedPrecision(
                 ops,
-                evaluated,
-                addEvaluatedOperands(ops, evaluated, {
+                evaluated.values,
+                addEvaluatedOperands(ops, evaluated.values, {
                   numericApproximation,
                   engine,
                   expression,
+                  again: evaluated.again,
                 }),
                 numericApproximation
               ),
               ops,
-              evaluated
+              evaluated.values
             ),
           _contextStack,
           _precisionWindow
@@ -13339,19 +13333,23 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // numerically, for the reasons given in `Add`. A factor of a cell
         // product of a tensor that is already a value (a cell of the
         // evaluated tensor) is not evaluated again
-        // (`cellProductOperandIsValue()`).
-        const evaluated = ops.map((x) =>
-          numericApproximation
-            ? x.evaluate({ numericApproximation: true })
-            : cellProductOperandIsValue(expression, x)
-              ? x
-              : x.evaluate()
-        );
+        // (`cellProductOperandIsValue()`). When an operand can have a side
+        // effect, the form of each operand that may be read again is
+        // recorded at its turn (`ReadAgainForms`, CE-2068).
+        const again = readOnceForms(ops, numericApproximation);
+        const evaluated = ops.map((x, i) => {
+          if (!numericApproximation)
+            return cellProductOperandIsValue(expression, x) ? x : x.evaluate();
+          const value = x.evaluate({ numericApproximation: true });
+          recordReadOnceForm(again, i, x, value);
+          return value;
+        });
         if (evaluated.some((x) => containsContinuationOperand(x)))
           return mulAroundFoldBarriers(ops, evaluated, {
             numericApproximation,
             engine,
             expression,
+            again,
           });
         // A type error that names the value of an operand records that
         // operand, for the frame of the error (`recordRefusedOperand()`).
@@ -13360,6 +13358,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             numericApproximation,
             engine,
             expression,
+            again,
           }),
           ops,
           evaluated
@@ -13383,26 +13382,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
       ) => {
         if (ops.some((x) => isContinuationOperand(x))) return undefined;
-        const evaluated: Expression[] = [];
-        for (const x of ops)
-          evaluated.push(
-            await x.evaluateAsync(
-              numericApproximation
-                ? {
-                    numericApproximation: true,
-                    signal,
-                    _effects: effects,
-                    _contextStack,
-                    _precisionWindow,
-                  }
-                : {
-                    signal,
-                    _effects: effects,
-                    _contextStack,
-                    _precisionWindow,
-                  }
-            )
-          );
+        const { values: evaluated, again } = await evaluateOperandsAsync(ops, {
+          numericApproximation,
+          engine,
+          signal,
+          effects,
+          _contextStack,
+          _precisionWindow,
+        });
         // The fold runs after the `await`s: it evaluates again (a conditional
         // operand, the exact operands), and a synchronous evaluation after an
         // `await` must run with this evaluation's registry and context stack
@@ -13416,12 +13403,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                   numericApproximation,
                   engine,
                   expression,
+                  again,
                 })
               : recordRefusedOperand(
                   mulEvaluatedOperands(ops, evaluated, {
                     numericApproximation,
                     engine,
                     expression,
+                    again,
                   }),
                   ops,
                   evaluated
@@ -20079,12 +20068,185 @@ function divideFromExactValues(
 function exactOperands(
   ops: ReadonlyArray<Expression>,
   evaluated: ReadonlyArray<Expression>,
-  numericApproximation: boolean | undefined
+  numericApproximation: boolean | undefined,
+  again: ReadAgainForms
 ): ReadonlyArray<Expression> {
   if (!numericApproximation) return evaluated;
-  return ops.map((op, i) =>
-    isTransitivelyPure(op) ? op.evaluate() : evaluated[i]
+  return ops.map((_, i) => {
+    const form = readAgainForm(again, ops, i);
+    return form !== undefined && isTransitivelyPure(form)
+      ? form.evaluate()
+      : evaluated[i];
+  });
+}
+
+/**
+ * True when an evaluation of an operand of `ops` can run a side effect, such
+ * as a call of a function that assigns a variable. A symbol is tested with
+ * its stored value (`isTransitivelyPure()`); another operand with `isPure`,
+ * which does not walk the operand again.
+ */
+function hasEffectOperand(ops: ReadonlyArray<Expression>): boolean {
+  return ops.some((op) =>
+    isSymbol(op) ? !isTransitivelyPure(op) : op.isPure !== true
   );
+}
+
+/**
+ * Under `.N()`, the handlers of a sum and of a product read some operands
+ * again after they evaluated every operand: raw, to be numericized by
+ * `addNEvaluated()` or `mulNEvaluated()`, or evaluated again for an exact
+ * value (`exactValueOutOfDoubleRange()`, `rescueExactCoefficients()`,
+ * `exactOperands()`, the `exact()` of a kind hook). When an operand can have
+ * a side effect, such a read gives the value that the side effect left, not
+ * the value that `evaluate()` reads. With `total = 0` and `bump(t)` that adds
+ * `t` to `total` and returns it, `bump(3) + total` is `3` by both routes;
+ * when `.N()` read the raw `total` after the call, it was `6` (CE-2068).
+ *
+ * So, for each operand `ops[i]`, `again[i]` is the form that may be read
+ * again: the operand itself when it is constant, or a value read at the
+ * turn of the operand (`recordReadOnceForm()`), or `undefined` when nothing
+ * may be read again and the numeric value of the operand is used. When
+ * `again` itself is `undefined`, the usual case (no operand can have a side
+ * effect, or no `.N()`), each operand may be read again as written.
+ */
+type ReadAgainForms = ReadonlyArray<Expression | undefined> | undefined;
+
+/** The form of the operand `ops[i]` that may be read again, if any (see
+ * `ReadAgainForms`). */
+function readAgainForm(
+  again: ReadAgainForms,
+  ops: ReadonlyArray<Expression>,
+  i: number
+): Expression | undefined {
+  return again === undefined ? ops[i] : again[i];
+}
+
+/**
+ * The forms of the operands `ops` that may be read again (`ReadAgainForms`):
+ * `undefined` when no operand can have a side effect, otherwise an array that
+ * the handler fills, at the turn of each operand, with
+ * `recordReadOnceForm()`.
+ */
+function readOnceForms(
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined
+): (Expression | undefined)[] | undefined {
+  if (!numericApproximation || !hasEffectOperand(ops)) return undefined;
+  return ops.map(() => undefined);
+}
+
+/**
+ * Put in `again[i]` the form of the operand `op` that may be read again,
+ * when `value` is its numeric value, read right before: the operands that
+ * come after it cannot change this form.
+ *
+ * - A constant operand is the form.
+ * - A symbol whose value is a number: that number. Reading it costs no
+ *   evaluation, and an exact number keeps its exactness in the sum or the
+ *   product (`x + 2/3` with `x = 1/3` is `1`).
+ * - Another pure operand whose numeric value is out of the double range
+ *   (0, ±∞, NaN or subnormal, or a product with such a coefficient): its
+ *   exact value, for `exactValueOutOfDoubleRange()` and
+ *   `rescueExactCoefficients()`. The exact evaluation runs only in this case,
+ *   as it did when the operand was read again.
+ * - Otherwise nothing: the numeric value is used, and no exact evaluation
+ *   runs for an operand whose value is costly to compute exactly.
+ */
+function recordReadOnceForm(
+  again: (Expression | undefined)[] | undefined,
+  i: number,
+  op: Expression,
+  value: Expression
+): void {
+  if (again === undefined) return;
+  if (op.isConstant) {
+    again[i] = op;
+    return;
+  }
+  if (!isTransitivelyPure(op)) return;
+  if (isSymbol(op)) {
+    const stored = op.value;
+    if (stored !== undefined && isNumber(stored)) {
+      again[i] = stored;
+      return;
+    }
+  }
+  if (isOutOfDoubleRangeLiteral(value) || hasOutOfRangeCoefficient(value))
+    again[i] = op.evaluate();
+}
+
+/** True when `x` is a product or a quotient whose first operand (the
+ * coefficient) is out of the double range (`isOutOfDoubleRangeLiteral()`). */
+function hasOutOfRangeCoefficient(x: Expression): boolean {
+  return (
+    isFunction(x) &&
+    (x.operator === 'Multiply' || x.operator === 'Divide') &&
+    isOutOfDoubleRangeLiteral(x.ops[0])
+  );
+}
+
+/**
+ * The asynchronous evaluation of the operands `ops` of a sum or a product,
+ * in order: their `values`, and the forms that may be read again
+ * (`ReadAgainForms`). The form of an operand is recorded right after its
+ * numeric value, with the registry and the context stack of this
+ * evaluation, as a synchronous evaluation after an `await` must
+ * (`docs/EFFECTS-MODEL.md`, rule 3 for an asynchronous handler).
+ */
+async function evaluateOperandsAsync(
+  ops: ReadonlyArray<Expression>,
+  options: Pick<
+    EvaluateHandlerOptions,
+    | 'numericApproximation'
+    | 'engine'
+    | 'signal'
+    | 'effects'
+    | '_contextStack'
+    | '_precisionWindow'
+  >
+): Promise<{
+  values: Expression[];
+  again: ReadAgainForms;
+}> {
+  const {
+    numericApproximation,
+    engine,
+    signal,
+    effects,
+    _contextStack,
+    _precisionWindow,
+  } = options;
+  const again = readOnceForms(ops, numericApproximation);
+  const values: Expression[] = [];
+  for (const [i, x] of ops.entries()) {
+    const value = await x.evaluateAsync(
+      numericApproximation
+        ? {
+            numericApproximation: true,
+            signal,
+            _effects: effects,
+            _contextStack,
+            _precisionWindow,
+          }
+        : {
+            signal,
+            _effects: effects,
+            _contextStack,
+            _precisionWindow,
+          }
+    );
+    values.push(value);
+    if (again !== undefined)
+      runWithEvaluationEffects(
+        engine,
+        effects,
+        () => recordReadOnceForm(again, i, x, value),
+        _contextStack,
+        _precisionWindow
+      );
+  }
+  return { values, again };
 }
 
 /**
@@ -20147,18 +20309,16 @@ function rescueExactCoefficients(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   factors: Expression[],
-  raw: ReadonlyArray<boolean>
+  raw: ReadonlyArray<boolean>,
+  again: ReadAgainForms
 ): void {
-  const hasOutOfRangeCoefficient = (x: Expression): boolean =>
-    isFunction(x) &&
-    (x.operator === 'Multiply' || x.operator === 'Divide') &&
-    isOutOfDoubleRangeLiteral(x.ops[0]);
   if (!factors.some((x, i) => !raw[i] && hasOutOfRangeCoefficient(x))) return;
   if (bignumPreferred(ce)) return;
   for (let i = 0; i < factors.length; i++) {
     if (raw[i] || !hasOutOfRangeCoefficient(factors[i])) continue;
-    if (!isTransitivelyPure(ops[i])) continue;
-    const exact = ops[i].evaluate();
+    const form = readAgainForm(again, ops, i);
+    if (form === undefined || !isTransitivelyPure(form)) continue;
+    const exact = form.evaluate();
     if (
       isFunction(exact) &&
       (exact.operator === 'Multiply' || exact.operator === 'Divide') &&
@@ -20252,7 +20412,7 @@ function floorModFloat(a: Expression, b: Expression): Expression | undefined {
  */
 function kindEvaluatedOperands(
   operator: 'Add' | 'Multiply',
-  ops: ReadonlyArray<Expression>,
+  ops: ReadonlyArray<Expression | undefined>,
   evaluated: ReadonlyArray<Expression>,
   options: Pick<EvaluateHandlerOptions, 'numericApproximation' | 'engine'>
 ): Expression {
@@ -20292,10 +20452,11 @@ function addEvaluatedOperands(
     numericApproximation,
     engine,
     expression,
+    again,
   }: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
-  >
+  > & { again?: ReadAgainForms }
 ): Expression | undefined {
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
@@ -20363,10 +20524,12 @@ function addEvaluatedOperands(
     // The broadcast is the exact `add()`, also under `.N()`: the
     // numeric route does not evaluate the elements it builds.
     if (evaluated.some((x) => x.isCollection)) {
-      const r = addArray(exactOperands(ops, evaluated, numericApproximation));
+      const r = addArray(
+        exactOperands(ops, evaluated, numericApproximation, again)
+      );
       return numericApproximation ? r.N() : r;
     }
-    return kindEvaluatedOperands('Add', ops, evaluated, {
+    return kindEvaluatedOperands('Add', again ?? ops, evaluated, {
       numericApproximation,
       engine,
     });
@@ -20398,13 +20561,17 @@ function addEvaluatedOperands(
   //   of a symbol is always true, but the `.N()` of the raw symbol
   //   reads the stored value again, and an impure value is not
   //   remembered between reads, so `r + π` drew two numbers.
+  // - When an operand can have a side effect, an operand is read again
+  //   only in the form that `again` gives (`ReadAgainForms`).
   if (numericApproximation) {
-    const raw = ops.map(
+    const forms = ops.map((_, i) => readAgainForm(again, ops, i));
+    const raw = forms.map(
       (op) =>
+        op !== undefined &&
         op.isPure === true &&
         (isNumber(op) || (isSymbol(op) && isTransitivelyPure(op)))
     );
-    const terms = ops.map((op, i) => (raw[i] ? op : evaluated[i]));
+    const terms = forms.map((op, i) => (raw[i] ? op! : evaluated[i]));
     // A pure operand whose float is 0, ±∞ or NaN can have an exact
     // value that is not (`10^{400}` is an integer above the largest
     // double). It is passed as its exact value, so that the exact terms
@@ -20412,7 +20579,7 @@ function addEvaluatedOperands(
     // 1` is then 1, not `∞ - ∞ + 1 = NaN`.
     for (let i = 0; i < ops.length; i++) {
       if (raw[i]) continue;
-      const exact = exactValueOutOfDoubleRange(engine!, ops[i], terms[i]);
+      const exact = exactValueOutOfDoubleRange(engine!, forms[i], terms[i]);
       if (exact !== undefined) {
         terms[i] = exact;
         raw[i] = true;
@@ -20472,12 +20639,13 @@ function mulAroundFoldBarriers(
   options: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
-  >
+  > & { again?: ReadAgainForms }
 ): Expression {
   const ce = options.engine!;
   const kept = evaluated.map((x) => containsContinuationOperand(x));
   const restOps = ops.filter((_, i) => !kept[i]);
   const restValues = evaluated.filter((_, i) => !kept[i]);
+  const restAgain = options.again?.filter((_, i) => !kept[i]);
   return mulAroundNotationalProducts(evaluated, (rest) => {
     if (rest.length === 1) return rest[0];
     // The usual case: the other factors are the evaluated operands that are
@@ -20487,8 +20655,10 @@ function mulAroundFoldBarriers(
       rest.every((x, i) => x === restValues[i])
     )
       return (
-        mulEvaluatedOperands(restOps, restValues, options) ??
-        ce._fn('Multiply', rest)
+        mulEvaluatedOperands(restOps, restValues, {
+          ...options,
+          again: restAgain,
+        }) ?? ce._fn('Multiply', rest)
       );
     // An evaluated operand held a notational product in a nested product:
     // the other factors are not all operands of this product.
@@ -20512,10 +20682,11 @@ function mulEvaluatedOperands(
     numericApproximation,
     engine,
     expression,
+    again,
   }: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
-  >
+  > & { again?: ReadAgainForms }
 ): Expression | undefined {
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
@@ -20561,11 +20732,11 @@ function mulEvaluatedOperands(
   if (evaluated.some(holdsKindValue)) {
     if (evaluated.some((x) => x.isCollection)) {
       const r = mulFactoredArray(
-        exactOperands(ops, evaluated, numericApproximation)
+        exactOperands(ops, evaluated, numericApproximation, again)
       );
       return numericApproximation ? r.N() : r;
     }
-    return kindEvaluatedOperands('Multiply', ops, evaluated, {
+    return kindEvaluatedOperands('Multiply', again ?? ops, evaluated, {
       numericApproximation,
       engine,
     });
@@ -20575,13 +20746,17 @@ function mulEvaluatedOperands(
   // side effects run once — see the matching comment in `Add`. A
   // symbol whose stored value is impure is not a pure symbol here
   // (`isTransitivelyPure()`): its raw `.N()` would read that value a
-  // second time, and `2r` would draw two numbers for one `r`.
+  // second time, and `2r` would draw two numbers for one `r`. When an
+  // operand can have a side effect, an operand is read again only in the
+  // form that `again` gives (`ReadAgainForms`).
   // `mulNEvaluated` keeps a product of sums FACTORED exactly as
   // `mulFactored` does below — the two routes must agree on shape,
   // differing only in floats.
   if (numericApproximation) {
-    const raw = ops.map(
+    const forms = ops.map((_, i) => readAgainForm(again, ops, i));
+    const raw = forms.map(
       (op) =>
+        op !== undefined &&
         op.isPure === true &&
         (isNumber(op) || (isSymbol(op) && isTransitivelyPure(op)))
     );
@@ -20594,7 +20769,7 @@ function mulEvaluatedOperands(
     // is not evaluated again.
     let keptExactCells = false;
     const factors = ops.map((op, i) => {
-      if (raw[i]) return op;
+      if (raw[i]) return forms[i]!;
       const kept = nKeepingExactCells(op, evaluated[i]);
       if (kept === undefined) return evaluated[i];
       keptExactCells = true;
@@ -20607,13 +20782,13 @@ function mulEvaluatedOperands(
     // `10^{-400}·10^{300}` is then `1e-100`, not `0·1e300`.
     for (let i = 0; i < ops.length; i++) {
       if (raw[i]) continue;
-      const exact = exactValueOutOfDoubleRange(engine!, ops[i], factors[i]);
+      const exact = exactValueOutOfDoubleRange(engine!, forms[i], factors[i]);
       if (exact !== undefined) {
         factors[i] = exact;
         raw[i] = true;
       }
     }
-    rescueExactCoefficients(engine!, ops, factors, raw);
+    rescueExactCoefficients(engine!, ops, factors, raw, again);
     let r = mulNEvaluated(
       factors,
       raw.map((x) => !x)
