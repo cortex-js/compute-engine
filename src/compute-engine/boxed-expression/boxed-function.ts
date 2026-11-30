@@ -2682,11 +2682,29 @@ export class BoxedFunction
   }
 
   get isConstant(): boolean {
+    return this._isConstantIn(new Set());
+  }
+
+  /** The walk of `isConstant`. `seen` holds the calls of this walk already
+   * found constant. A call can be reached by several paths (the sum that a
+   * function builds from three results of the same recursive call shares
+   * each result, so its number of paths is exponential in its depth), and
+   * each call is tested once. A call found not constant ends the whole walk,
+   * so only constant calls are recorded.
+   * @internal */
+  _isConstantIn(seen: Set<BoxedFunction>): boolean {
+    if (seen.has(this)) return true;
     // Operands first: the walk stops at the first free variable, which is
     // cheaper than the effect projection `isPure` runs. Same conjunction,
     // both sides side-effect free.
-    if (this._numericStore !== undefined) return this.isPure;
-    return this._ops.every((x) => x.isConstant) && this.isPure;
+    const constant =
+      this._numericStore !== undefined
+        ? this.isPure
+        : this._ops.every((x) =>
+            x instanceof BoxedFunction ? x._isConstantIn(seen) : x.isConstant
+          ) && this.isPure;
+    if (constant) seen.add(this);
+    return constant;
   }
 
   get json(): MathJsonExpression {

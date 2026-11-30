@@ -397,6 +397,15 @@
   a sum are numbers, and the check of the arguments that a user function takes
   as a whole list. At depth 26 each case now takes less than 30 ms.
 
+- **A recursive function that calls itself three times on an exact value
+  returns, and `isConstant` examines each node once.** With
+  `f(k) = If(k = 0, 1, f(k-1) + sin(f(k-1)) cos(f(k-1)))`, the value of
+  `f(k)` holds the result of `f(k-1)` three times, and the sum and the product
+  of each level asked whether that tree is constant by examining each of its
+  paths. `f(20).evaluate()` did not return in 40 s, also inside
+  `withTimeLimit({ ms: 500 }, …)`, because the check did not stop at the
+  deadline. It now returns in less than 100 ms.
+
 ## 0.207.0 _2026-11-29_
 
 ### New Features

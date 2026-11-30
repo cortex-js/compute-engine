@@ -1,6 +1,6 @@
 /**
  * The walks of boxing, typing and compilation visit a node that several
- * operands share once, not once per path (CE-1240).
+ * operands share once, not once per path (CE-1240, CE-1426).
  *
  * Each test builds a tower `t_k = F(t_(k-1), t_(k-1))` with ONE node object
  * as both operands: about `d` nodes and `2^d` paths. A walk with no visited
@@ -133,5 +133,51 @@ describe('WALKS OF A TREE WITH SHARED OPERANDS', () => {
     const result = timed(() => compile(ce.box(['hx', 'x'])));
     expect(result.success).toBe(true);
     expect(result.run!({ x: 0.5 })).toBeCloseTo(0.5 + sinCosTower(30, 0.5), 10);
+  });
+
+  it('tells whether a tower is constant (CE-1426)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('y', 'real');
+    const step = (t: Expression) =>
+      ce._fn('Add', [ce._fn('Sin', [t]), ce._fn('Cos', [t])]);
+    expect(timed(() => tower(40, ce.number(1), step).isConstant)).toBe(true);
+    // The free variable is the last operand, so the walk reaches it after it
+    // has examined the whole constant tower.
+    expect(
+      timed(
+        () =>
+          ce._fn('Add', [tower(40, ce.number(1), step), ce.symbol('y')])
+            .isConstant
+      )
+    ).toBe(false);
+  });
+
+  it('evaluates a function that calls itself three times (CE-1426)', () => {
+    // Each call returns the same result object for its three calls, and the
+    // sum and the product of each level ask whether their operands are
+    // constant. The old walk did not return in 40 s at k = 20.
+    const ce = new ComputeEngine();
+    const call = () => ['f', ['Subtract', 'k', 1]];
+    ce.declare('f', '(integer) -> real');
+    ce.assign(
+      'f',
+      ce.box([
+        'Function',
+        [
+          'If',
+          ['Equal', 'k', 0],
+          1,
+          ['Add', call(), ['Multiply', ['Sin', call()], ['Cos', call()]]],
+        ],
+        'k',
+      ])
+    );
+    const value = timed(() =>
+      ce.withTimeLimit({ ms: HANG_GUARD_MS }, () =>
+        ce.box(['f', 20]).evaluate()
+      )
+    );
+    expect(value.operator).toBe('Add');
+    expect(value.isConstant).toBe(true);
   });
 });
