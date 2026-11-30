@@ -312,7 +312,9 @@ describe('If and Which of a list condition on JavaScript', () => {
     ['a Range of literals of another stated length',['Which', ['Less', 3, 'L3'], ['Range', 1, 4], 'True', 0], /lists of two lengths/],
     ['an arm that maps a Range',['Which', ['Less', 3, 'L'], ['Map', ['Function', ['Multiply', 2, 'w'], 'w'], ['Range', 1, 'x']], 'True', 0], /whose arms or later conditions are not pure/],
     ['a Map arm of a function with an effect', ['Which', ['Less', 3, 'L'], ['Map', ['Function', ['Multiply', ['Random'], 'w'], 'w'], 'L'], 'True', 0], /whose arms or later conditions are not pure/],
-    ['an arm that writes a local', ['Block', ['Declare', 'p', "'real'", 0], ['Which', 'B', ['Assign', 'p', 1], 'True', 0], 'p'], /a selection at each position that writes a name/],
+    // A branch with an action needs a boolean condition (CE-739).
+    ['an arm that writes a local (an error of the canonical form)', ['Block', ['Declare', 'p', "'real'", 0], ['Which', 'B', ['Assign', 'p', 1], 'True', 0], 'p'], /an error of the canonical form/],
+    ['a later condition that writes a local', ['Block', ['Declare', 'p', "'real'", 0], ['Which', 'B', 1, ['Block', ['Assign', 'p', 1], ['Less', 3, 'L']], 2, 'True', 0], 'p'], /a selection at each position that writes a name/],
     ['a number arm and a point arm (an error of the canonical form)', ['Which', ['Less', 3, 'L'], ['Tuple', 1, 2], 'True', 'x'], /an error of the canonical form/],
     ['points of two lengths', ['If', ['Less', 3, 'L'], ['Tuple', 1, 2], ['Tuple', 3, 4, 5]], /arms of two types/],
     ['booleans with no default', ['Which', 'B', 'True'], /booleans with no default/],

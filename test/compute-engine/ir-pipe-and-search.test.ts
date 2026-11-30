@@ -20,7 +20,7 @@ import {
 } from '../../src/compute-engine/boxed-expression/type-guards';
 
 type Json = unknown;
-type Point = Record<string, number | number[]>;
+type Point = Record<string, number | number[] | number[][]>;
 
 const ce = new ComputeEngine();
 ce.declare('x', 'real');
@@ -29,6 +29,9 @@ ce.declare('m', 'integer');
 ce.declare('L', 'list<real>');
 ce.declare('I', 'list<integer>');
 ce.declare('L3', 'list<real^3>');
+ce.declare('XS', 'list<list<integer>>');
+ce.declare('RS', 'list<list<real>>');
+ce.declare('M', 'matrix<integer^(3x2)>');
 // Named user functions: assigned a literal, and defined with `:=`.
 ce.declare('f', 'function');
 ce.assign('f', ce.parse('t \\mapsto t^2+1'));
@@ -65,17 +68,20 @@ function read(e: Expression): unknown {
   throw new Error(`no value: ${e.toString()}`);
 }
 
+/** A value of a point as the engine boxes it: a list (of lists) is a
+ *  `List`. */
+function boxed(v: number | readonly unknown[]): Expression {
+  return Array.isArray(v)
+    ? ce.function(
+        'List',
+        v.map((t) => boxed(t as number | readonly unknown[]))
+      )
+    : ce.number(v as number);
+}
+
 function interpreted(json: Json, point: Point): unknown {
   const values = Object.fromEntries(
-    Object.entries(point).map(([k, v]) => [
-      k,
-      Array.isArray(v)
-        ? ce.function(
-            'List',
-            v.map((t) => ce.number(t))
-          )
-        : ce.number(v),
-    ])
+    Object.entries(point).map(([k, v]) => [k, boxed(v)])
   );
   return ce.withValues(values as never, () => read(box(json).evaluate().N()));
 }
@@ -261,6 +267,72 @@ describe('IR: Any, All, Contains and IndexOf', () => {
     expect(
       failure(() => js(['Any', ['Greater', 'L3', 0]], { to: 'interval-js' }))
     ).toMatch(/Any on interval-js/);
+  });
+});
+
+// Lists of lists (CE-646): rows of several lengths, an empty row, repeated
+// rows, and -0 among reals.
+// prettier-ignore
+const ROWS: Point[] = [
+  { XS: [[1, 2], [2, 3], [1, 2], [], [4, 5, 6]], RS: [[1.5, 2], [0.1, 0.2], [1.5, 2], [-0, 2]], M: [[1, 2], [3, 4], [1, 2]], I: [2, 3], L: [0, 2] },
+  { XS: [], RS: [], M: [[0, 0], [0, 0], [0, 0]], I: [], L: [] },
+  { XS: [[]], RS: [[]], M: [[5, 6], [7, 8], [9, 10]], I: [7, 8], L: [0.1, 0.2] },
+];
+
+describe('IR: Contains, IndexOf, Element and Unique of a list of lists (CE-646)', () => {
+  // prettier-ignore
+  test.each([
+    ['Map of Contains over its own rows (GitHub #499)', ['Map', lambda(['Contains', 'XS', 'k'], 'k'), 'XS']],
+    ['Contains of a list literal', ['Contains', 'XS', ['List', 2, 3]]],
+    ['Contains of an input', ['Contains', 'XS', 'I']],
+    ['Contains of the empty list', ['Contains', 'XS', ['List']]],
+    ['Element', ['Element', 'I', 'XS']],
+    ['IndexOf, the first of repeated rows', ['IndexOf', 'XS', ['List', 1, 2]]],
+    ['IndexOf of an input', ['IndexOf', 'XS', 'I']],
+    ['Unique of rows of several lengths', ['Unique', 'XS']],
+    ['Unique of reals', ['Unique', 'RS']],
+    ['Unique of reals, NaN the same as NaN', ['Unique', ['List', ['List', 1.5, 'NaN'], 'L', ['List', 1.5, 'NaN']]]],
+    ['Contains of reals, -0 the same as 0', ['Contains', 'RS', 'L']],
+    ['Contains of NaN', ['Contains', ['List', 'L', ['List', 'NaN']], ['List', 'NaN']]],
+    ['IndexOf of reals', ['IndexOf', 'RS', ['List', 0.1, 0.2]]],
+    ['Filter by Contains of its element', ['Filter', 'XS', lambda(['Not', ['Contains', ['List', ['List', 1, 2]], 'k']], 'k')]],
+    ['Contains in a literal list of lists', ['Contains', ['List', ['List', 1, 2], ['List', 2, 3]], 'I']],
+    ['Unique of a matrix', ['Unique', 'M']],
+    ['IndexOf in a matrix', ['IndexOf', 'M', 'I']],
+    ['Map of IndexOf over the rows of a matrix', ['Map', lambda(['IndexOf', 'M', 'k'], 'k'), 'M']],
+  ])('%s', (_, json) => {
+    check(json, ROWS);
+  });
+
+  test('a row is compared in place, with no copy', () => {
+    const code = js(['Contains', 'XS', 'I']).code;
+    expect(code).not.toMatch(/new Array/);
+  });
+
+  // The interpreter holds a `Map`, a `Reverse` or the element of a lazy
+  // view as a view, which it does not find equal to a list with the same
+  // elements; compiled code holds an array.
+  // prettier-ignore
+  test.each([
+    ['a list that is a lazy view', ['Contains', ['Map', lambda('e', 'e'), ['List', ['Map', lambda(['Add', 'j', 1], 'j'), 'I'], ['List', 9]]], ['List', 2, 3]]],
+    ['a needle that is a lazy view', ['Contains', 'XS', ['Reverse', ['List', 3, 2]]]],
+    ['the element of a lazy view', ['Map', lambda(['Contains', 'XS', 'k'], 'k'), ['Map', lambda(['Reverse', 'e'], 'e'), 'XS']]],
+    ['Unique of a lazy view', ['Unique', ['Map', lambda('e', 'e'), 'XS']]],
+  ])('declines %s', (_, json) => {
+    expect(failure(() => js(json))).toMatch(/may hold as a lazy view/);
+  });
+
+  test('declines a list that the interpreter holds exactly', () => {
+    // prettier-ignore
+    for (const json of [
+      ['Contains', 'RS', ['List', ['Rational', 1, 3], 2]],
+      ['Contains', 'RS', ['List', 'Pi', 2]],
+      ['Contains', ['List', ['List', 'Pi', 2]], 'L'],
+      ['IndexOf', 'RS', ['List', 'ExponentialE']],
+      ['Map', lambda(['Contains', 'RS', 'k'], 'k'), ['List', ['List', 'Pi', 2]]],
+      ['Unique', ['List', ['List', 'Pi'], 'L']],
+    ])
+      expect(failure(() => js(json))).toMatch(/may hold exactly/);
   });
 });
 

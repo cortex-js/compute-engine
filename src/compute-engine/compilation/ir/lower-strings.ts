@@ -94,9 +94,6 @@ const TEXT_DOMAINS: Readonly<Record<string, [number, number | 'text'][]>> = {
 /** Decline `e` when an operand of its text operator is out of its domain
  *  (`TEXT_DOMAINS`). */
 export function checkTextDomains(e: Fn): void {
-  // The text of a number follows the formatting options of the engine.
-  if (e.operator === 'String' && !e.ops.every(isText))
-    decline(e, 'String of an operand that is not a string');
   // Of another collection, the interpreter's `StringJoin` is unevaluated.
   if (
     e.operator === 'StringJoin' &&
@@ -119,6 +116,50 @@ export function checkTextDomains(e: Fn): void {
     )
       decline(e, `${e.operator} of an operand out of its domain`);
   }
+}
+
+/** `String(a, b, …)` (CE-2080): the texts of its operands, joined by the
+ *  rows of `String`. A text operand is its text. A number literal is the
+ *  interpreter's text of it, a constant (`toString()`: `"1/3"`). An
+ *  operand of a static type of integer, and an input that the host gives
+ *  as a number (`isInput`, a parameter of the entry), is the text of its
+ *  double (`text.num`), which is the interpreter's text of the integer or
+ *  of the machine number that the host gives. Another number declines: the
+ *  interpreter keeps an exact value that is not an integer, and writes it
+ *  as a fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
+ *  An operand of another type, and a list, decline too. */
+export function stringOf(
+  e: Fn,
+  cx: {
+    numbers: boolean;
+    value: (x: Expression) => V;
+    /** The lane of `v`, `undefined` for a list. */
+    lane: (v: V) => string | undefined;
+    /** `v` is an input that the host gives: a parameter of the entry
+     *  that does not hold the value of a variable of the engine. */
+    isInput: (v: V) => boolean;
+    text: (s: string) => V;
+    apply: (op: string, args: V[]) => V;
+  }
+): V[] {
+  return e.ops.map((x) => {
+    if (isText(x)) return cx.value(x);
+    const refuse = () =>
+      decline(
+        e,
+        'String of an operand that is not a string, an integer or a number input'
+      );
+    if (!cx.numbers) refuse();
+    if (isNumber(x)) return cx.text(x.toString());
+    const v = cx.value(x);
+    const lane = cx.lane(v);
+    if (
+      (lane === 'integer' || lane === 'real') &&
+      (isSubtype(x.type.type, 'integer') || cx.isInput(v))
+    )
+      return cx.apply('text.num', [v]);
+    return refuse();
+  });
 }
 
 /** `StringReplace(s, RegExp(source, flags), r, count?)` of a literal

@@ -386,22 +386,40 @@ describe('A USER BINDING OF Pi IN SPECIAL VALUES AND SOLVE', () => {
   // roots plus multiples of a period that holds the library π. With a user
   // value of `Pi`, that list was built with a period of 3 (`2·Pi`), so only
   // the principal roots were kept: `sin(x) = 0` in [0, 10] gave `[0]`. The
-  // `Solve` now stays unevaluated.
-  const periodic: Expression[] = [
-    ['Equal', ['Sin', 'x'], 0],
-    ['Equal', ['Sin', ['Multiply', 2, 'x']], 1],
-    ['Equal', ['Tan', 'x'], 1],
-    ['Equal', ['Add', ['Sin', 'x'], ['Cos', 'x']], 0],
+  // solver now runs with the library `Pi` (CE-1784), so the roots are those
+  // of the library π, and their MathJSON names it `["Module", "Pi"]`.
+  const periodic: [Expression, number[]][] = [
+    [['Equal', ['Sin', 'x'], 0], [0, 1, 2, 3].map((k) => k * Math.PI)],
+    [
+      ['Equal', ['Sin', ['Multiply', 2, 'x']], 1],
+      [0, 1, 2].map((k) => Math.PI / 4 + k * Math.PI),
+    ],
+    [
+      ['Equal', ['Tan', 'x'], 1],
+      [0, 1, 2].map((k) => Math.PI / 4 + k * Math.PI),
+    ],
+    [
+      ['Equal', ['Add', ['Sin', 'x'], ['Cos', 'x']], 0],
+      [0, 1, 2].map((k) => (3 * Math.PI) / 4 + k * Math.PI),
+    ],
   ];
-  for (const eq of periodic) {
-    test(`Solve ${JSON.stringify(eq)} over an interval stays unevaluated`, () => {
+  for (const [eq, roots] of periodic) {
+    test(`Solve ${JSON.stringify(eq)} over an interval gives the roots of the library π`, () => {
       const ce = new ComputeEngine();
       ce.pushScope();
       ce.declare('Pi', { value: 3 });
       const value = ce
         .expr(['Solve', eq, ['Element', 'x', ['Interval', 0, 10]]])
         .evaluate();
-      expect(value.operator).toBe('Solve');
+      expect(value.operator).toBe('List');
+      const values = (v: typeof value) =>
+        v.ops!.map((r) => r.N().re).sort((a, b) => a - b);
+      expect(values(value)).toHaveLength(roots.length);
+      values(value).forEach((r, i) => expect(r).toBeCloseTo(roots[i], 12));
+      // Read back in the scope of the user `Pi`, the roots keep their values
+      values(ce.expr(value.json)).forEach((r, i) =>
+        expect(r).toBeCloseTo(roots[i], 12)
+      );
     });
   }
 

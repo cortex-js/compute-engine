@@ -606,10 +606,13 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // substitutes the value first (see `canonicalDivide`).
     if (a.isNaN === true && !isNumber(a)) return unchanged();
     // A constant symbol whose value is the number 0 gives `NaN`, as the
-    // literal `0^0` does: the value of a constant does not change. A constant
+    // literal `0^0` does: the value of a constant does not change. So does a
+    // number base that holds one as a factor (`(-z)^0`, `(2z)^0`), whose
+    // value is `0`, an infinity or `NaN` (`isConstantZero()`). A constant
     // whose value may be zero (`isConstantThatMayBeZero()`) keeps the power,
     // and `evaluate()` decides.
-    if (isConstantZero(a)) return ce.NaN;
+    if (isConstantZero(a) && a.type.matches('number' as NumericPrimitiveType))
+      return ce.NaN;
     if (isConstantThatMayBeZero(a)) return unchanged();
     const finite = aIsNum ? staticFact(a, (x) => x.isFinite) : undefined;
     if (finite !== undefined && (finite === false || isExactLiteral(b, 0)))
@@ -1841,8 +1844,9 @@ export function pow(
   // exponent `0`). The bases are the ones that `canonicalPower` folds for
   // the exact `0`: a number, a symbol or a negation that has a finite value.
   // A literal zero base does not get here: `0^{0.0}` is the indeterminate
-  // form, which `canonicalPower` answers above. A constant symbol whose value
-  // may be zero keeps the power, as in `canonicalPower`.
+  // form, which `canonicalPower` answers above. A base that holds a constant
+  // whose value may be zero (the symbol or its negation) keeps the power, as
+  // in `canonicalPower`.
   if (
     typeof exp !== 'number' &&
     isNumber(exp) &&

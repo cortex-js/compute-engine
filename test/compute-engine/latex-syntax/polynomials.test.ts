@@ -92,6 +92,34 @@ describe('POLYNOMIAL GCD', () => {
     expect(
       evaluate('\\operatorname{PolynomialGCD}(x^2 + 3x + 2, x + 1, x)')
     ).toMatchInlineSnapshot(`x + 1`));
+
+  // CE-2052: the Euclidean pass gives up on symbolic coefficients; the
+  // multivariate GCD finds the common factor.
+  test('(x + y + 1)³(x - y) and (x + y + 1)²(x + 2y)', () =>
+    expect(
+      evaluate(
+        '\\operatorname{PolynomialGCD}(\\operatorname{Expand}((x+y+1)^3(x-y)), \\operatorname{Expand}((x+y+1)^2(x+2y)), x)'
+      )
+    ).toMatchInlineSnapshot(`x^2 + y^2 + 2x * y + 2x + 2y + 1`));
+
+  test('(x + y + z)(x - z) and (x + y + z)(y + 2z), in y', () =>
+    expect(
+      evaluate(
+        '\\operatorname{PolynomialGCD}(\\operatorname{Expand}((x+y+z)(x-z)), \\operatorname{Expand}((x+y+z)(y+2z)), y)'
+      )
+    ).toMatchInlineSnapshot(`x + y + z`));
+
+  test('the result is monic in the variable', () =>
+    expect(
+      evaluate(
+        '\\operatorname{PolynomialGCD}(\\operatorname{Expand}((xy+1)^2(x-y)), \\operatorname{Expand}((xy+1)(x+2y)), x)'
+      )
+    ).toMatchInlineSnapshot(`x + 1 / y`));
+
+  test('a common factor without the variable is a unit', () =>
+    expect(
+      evaluate('\\operatorname{PolynomialGCD}(x y, y^2, x)')
+    ).toMatchInlineSnapshot(`1`));
 });
 
 describe('RESULTANT', () => {
@@ -159,7 +187,9 @@ describe('RESULTANT', () => {
       .expr(['Resultant', engine.parse(A), engine.parse(C), 'x'])
       .evaluate()
       .mul(
-        engine.expr(['Resultant', engine.parse(B), engine.parse(C), 'x']).evaluate()
+        engine
+          .expr(['Resultant', engine.parse(B), engine.parse(C), 'x'])
+          .evaluate()
       );
     expect(lhs.isSame(rhs)).toBe(true);
   });
@@ -243,9 +273,9 @@ describe('DISCRIMINANT', () => {
 
   test('cubic x³ - 6x² + 11x - 6 (three distinct roots)', () => {
     // (x-1)(x-2)(x-3), discriminant = 4
-    const result = engine.parse(
-      '\\operatorname{Discriminant}(x^3 - 6x^2 + 11x - 6, x)'
-    ).evaluate();
+    const result = engine
+      .parse('\\operatorname{Discriminant}(x^3 - 6x^2 + 11x - 6, x)')
+      .evaluate();
     expect(result.re).toBe(4);
   });
 
@@ -255,9 +285,9 @@ describe('DISCRIMINANT', () => {
     ).toMatchInlineSnapshot(`0`));
 
   test('linear returns undefined', () => {
-    const result = engine.parse(
-      '\\operatorname{Discriminant}(2x + 1, x)'
-    ).evaluate();
+    const result = engine
+      .parse('\\operatorname{Discriminant}(2x + 1, x)')
+      .evaluate();
     expect(result.toString()).toContain('Discriminant');
   });
 });

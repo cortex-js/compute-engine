@@ -79,9 +79,11 @@ describe('D13: the JavaScript fail-closed cells', () => {
     failsClosed(ce.box(['Less', char('a'), char('b'), char('c')]));
   });
 
-  test('`String` of a non-text operand declines', () => {
-    // Rendering a number reproduces the engine's number-formatting options.
-    failsClosed(ce.box(['String', 5]));
+  test('`String` of a collection operand declines', () => {
+    // A number literal compiles to the interpreter's text of it (CE-2080).
+    expect(compile(ce.box(['String', 5]), { constantFold: false }).run()).toBe(
+      '5'
+    );
     // The single-collection JOIN carve-out evaluates to the string, but its
     // declared result type is still `list<character>`, so it stays closed.
     failsClosed(ce.box(['String', ['Characters', S]]));
@@ -123,7 +125,6 @@ describe('D13: the JavaScript fail-closed cells', () => {
     ])
       failsClosed(ce.box(src as never));
   });
-
 });
 
 // ── GLSL ────────────────────────────────────────────────────────────────────
@@ -210,7 +211,9 @@ describe('D13: GLSL rejects strings and characters, as before', () => {
     // source no shader driver accepts, behind `success: true`.
     const r = compile(ce.box({ str: 'a' }), { to, constantFold: false });
     expect(r.success).toBe(false);
-    expect(r.error ?? '').toMatch(/"a": a string: text compiles on javascript only/);
+    expect(r.error ?? '').toMatch(
+      /"a": a string: text compiles on javascript only/
+    );
   });
 
   test.each(['glsl'] as const)(
@@ -227,7 +230,9 @@ describe('D13: GLSL rejects strings and characters, as before', () => {
       ]) {
         const r = compile(ce.box(src as never), { to, constantFold: false });
         expect(r.success).toBe(false);
-        expect(r.error ?? '').toMatch(/"a": a string: text compiles on javascript only/);
+        expect(r.error ?? '').toMatch(
+          /"a": a string: text compiles on javascript only/
+        );
       }
     }
   );
@@ -248,9 +253,10 @@ describe('D13: GLSL rejects strings and characters, as before', () => {
       ]) {
         const r = compile(ce.box(src as never), { to, constantFold: false });
         expect(r.success).toBe(false);
-        expect(r.error ?? '').toMatch(/"sv": a string: text compiles on javascript only/);
+        expect(r.error ?? '').toMatch(
+          /"sv": a string: text compiles on javascript only/
+        );
       }
     }
   );
-
 });

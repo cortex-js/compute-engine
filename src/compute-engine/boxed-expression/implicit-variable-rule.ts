@@ -15,12 +15,13 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../global-types';
-import { shadowsLibraryName } from '../library-shadowing.js';
+import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
-import { isSymbol } from './type-guards.js';
+import { isFunction, isSymbol } from './type-guards.js';
 import {
   ANONYMOUS_SLOT_NAMES,
+  functionLiteralParameterName,
   isFunctionLiteralParameter,
 } from './function-literal.js';
 
@@ -128,7 +129,14 @@ export function isImplicitVariableCandidate(
  * So the variable of a formula does not change when a part of the formula
  * is given a name. A symbol whose value reaches the symbol again
  * (`P := Q + 1` and `Q := P + 1`) is a candidate where the value reaches
- * it.
+ * it. A name of the formula that a definite integral, a `Limit`, an
+ * `NIntegrate`, an `ND` or an `NLimit` of the expression binds around every
+ * occurrence of the symbol is not a candidate: that operator reads the
+ * formula in its own variable, and its value does not depend on that
+ * variable. `D`, `Series` and an indefinite integral bind no name here:
+ * their value is a function of their variable. With `G := sin(x)`, the candidate
+ * of `Integrate(Function(G·y, x), Limits(Nothing, 0, 1))` is `y`, so
+ * `\int_0^1\int_0^1 G y` integrates over `x`, then over `y`.
  *
  * Limitation: a formula is known only when the symbol holds it. An
  * expression that is boxed before `G := sin(x)` has the candidate `G` for
@@ -176,18 +184,35 @@ export function implicitVariableCandidatesAsWritten(
  *   reaches a cycle of values has no known result and is read once for
  *   each path, so the cost grows with the number of paths to the cycle
  *   (`A1 := A2`, …, `An := A1` costs 2^n reads).
+ * - `implicit`: the variables that each calculus operator chooses when none
+ *   is written (`implicitNames()`). It is shared by the reads that one
+ *   top-level read starts for the operands of such operators.
+ * - `candidatesOf`: the candidates of such an operand, from the walks of a
+ *   caller (`implicitVariableCandidatesFrom()`); when it is not given, they
+ *   are read from the operand.
  */
 type FormulaRead = {
   reading: Set<string>;
   cycles: number;
   known: Map<string, HeldFormula | undefined>;
+  implicit: Map<Expression, readonly string[]>;
+  candidatesOf?: (operand: Expression) => readonly string[];
 };
 
 /** The formula that a symbol holds and the candidates of that formula. */
 type HeldFormula = { formula: Expression; candidates: ReadonlySet<string> };
 
-function newFormulaRead(): FormulaRead {
-  return { reading: new Set(), cycles: 0, known: new Map() };
+function newFormulaRead(
+  implicit: Map<Expression, readonly string[]> = new Map(),
+  candidatesOf?: (operand: Expression) => readonly string[]
+): FormulaRead {
+  return {
+    reading: new Set(),
+    cycles: 0,
+    known: new Map(),
+    implicit,
+    candidatesOf,
+  };
 }
 
 /**
@@ -208,25 +233,38 @@ function candidatesOfExpressions(
         references: e.references,
         referencedFunctions: e.referencedFunctions,
       },
-      read
+      read,
+      e
     ))
       candidates.add(s);
   return candidates;
 }
 
 /**
- * The candidates of `implicitVariableCandidates()` for one expression, from
- * the results of its walks: its `unknowns`, its `references` and its
- * `referencedFunctions`. A caller that walks the expression already (the
- * free-variable walk, `abstract-boxed-expression.ts`) gives its own results,
- * so that the walk of a nested integral does not start three new walks of
- * its integrand at each level. The result is not sorted.
+ * The candidates of `implicitVariableCandidates()` for the expression
+ * `expr`, from the results of its walks: its `unknowns`, its `references`
+ * and its `referencedFunctions`. A caller that walks the expression already
+ * (the free-variable walk, `abstract-boxed-expression.ts`) gives its own
+ * results, so that the walk of a nested integral does not start three new
+ * walks of its integrand at each level. The result is not sorted.
+ *
+ * `candidatesOf` gives the candidates of an operand of a calculus operator
+ * inside `expr` (`implicitNames()`), from the same walks, so that the
+ * integrand of each nested integral is read once in one walk.
  */
 export function implicitVariableCandidatesFrom(
-  engine: ComputeEngine,
-  walks: CandidateWalks
+  expr: Expression,
+  walks: CandidateWalks,
+  candidatesOf?: (operand: Expression) => readonly string[]
 ): string[] {
-  return [...candidatesFromWalks(engine, walks, newFormulaRead())];
+  return [
+    ...candidatesFromWalks(
+      expr.engine,
+      walks,
+      newFormulaRead(new Map(), candidatesOf),
+      expr
+    ),
+  ];
 }
 
 /** The walks of an expression that give its candidates
@@ -237,14 +275,23 @@ type CandidateWalks = {
   referencedFunctions: Iterable<string>;
 };
 
+/**
+ * The candidates of one expression, `expr`, from its walks. `read` is the
+ * state of the read of the formulas (`candidatesOfExpressions()`).
+ */
 function candidatesFromWalks(
   engine: ComputeEngine,
   walks: CandidateWalks,
-  read: FormulaRead | undefined
+  read: FormulaRead | undefined,
+  expr: Expression
 ): Set<string> {
   const functions = new Set(walks.referencedFunctions);
   const unknowns = new Set(walks.unknowns);
   const candidates = new Set<string>();
+  // The names that a calculus operator binds around every occurrence of a
+  // symbol, for the symbols that hold a formula, read once when the first
+  // such symbol is found (`namesBoundAroundFormulas()`).
+  let boundAround: Map<string, ReadonlySet<string>> | undefined;
   for (const s of [...unknowns, ...walks.references]) {
     if (ANONYMOUS_SLOT_NAMES.has(s) || functions.has(s)) continue;
     // The rule for one symbol: operator names, constants, library
@@ -258,10 +305,229 @@ function candidatesFromWalks(
       read === undefined || unknowns.has(s)
         ? undefined
         : formulaAndCandidates(engine, s, read);
-    if (held === undefined) candidates.add(s);
-    else for (const v of held.candidates) candidates.add(v);
+    if (held === undefined || read === undefined) {
+      candidates.add(s);
+      continue;
+    }
+    // A name of the formula that a calculus operator of `expr` binds around
+    // every occurrence of `s` is the variable of that operator, not a
+    // candidate: with `G := sin(x)`, the `x` of `G` in
+    // `Integrate(Function(G·y, x), …)` is the variable of that integral, so
+    // the candidate of the integral is `y`.
+    boundAround ??= namesBoundAroundFormulas(expr, read);
+    const bound = boundAround.get(s);
+    for (const v of held.candidates) if (!bound?.has(v)) candidates.add(v);
   }
   return candidates;
+}
+
+/**
+ * The operators whose variable reads the formula that a symbol of their
+ * operand holds (`formulaValueOf()` and `literalWithFormulaValues()`,
+ * `library/calculus.ts`) and is not free in their value: with
+ * `G := sin(x)`, `Limit(G, 0)` is `0`. `D` and `Series` read the formula
+ * too, but their value is a function of their variable
+ * (`formulaBinderNames()`). An iteration binder (`Sum`), a `Function`
+ * literal of a call and a local of a `Block` do not read it: the `x` of `G`
+ * stays free in `Sum(G, Limits(x, 1, 3))`.
+ */
+const FORMULA_BINDERS: ReadonlySet<string> = new Set([
+  'Integrate',
+  'Limit',
+  'NIntegrate',
+  'ND',
+  'NLimit',
+]);
+
+/**
+ * For each symbol of `expr` that holds a formula, the names that a calculus
+ * operator of `expr` (`FORMULA_BINDERS`, `formulaBinderNames()`) binds
+ * around every occurrence of the symbol. A symbol with an occurrence
+ * outside every such operator has no entry. `read` is the state of the read
+ * of the formulas of the caller.
+ *
+ * The names of an operator are bound in its first operand only (the
+ * integrand, the formula of a limit): `G` in the bound of
+ * `Integrate(f, Limits(x, 0, G))` is outside the integral.
+ *
+ * The walk visits each node once for each set of names around it. The
+ * variables that an operator chooses when none is written are computed once
+ * for each node in one top-level read (`FormulaRead.implicit`), so the cost
+ * is not exponential in the depth of a chain of nested integrals. Without
+ * the `candidatesOf` of a caller's walk, the computation for each node walks
+ * its operand again, so a chain of n nested operators costs about n² node
+ * visits.
+ */
+function namesBoundAroundFormulas(
+  expr: Expression,
+  read: FormulaRead
+): Map<string, ReadonlySet<string>> {
+  const result = new Map<string, ReadonlySet<string>>();
+  const visited = new Map<Expression, Set<string>>();
+  const walk = (node: Expression, around: ReadonlySet<string>): void => {
+    if (isSymbol(node)) {
+      const name = node.symbol;
+      const prev = result.get(name);
+      if (prev === undefined) result.set(name, around);
+      else if (prev.size > 0)
+        result.set(name, new Set([...prev].filter((n) => around.has(n))));
+      return;
+    }
+    if (!isFunction(node)) return;
+    const key = [...around].sort().join(',');
+    const keys = visited.get(node);
+    if (keys?.has(key)) return;
+    if (keys === undefined) visited.set(node, new Set([key]));
+    else keys.add(key);
+    // A user definition of one of these names (`ND(f, p) := f`) is not the
+    // calculus operator and binds nothing.
+    const names =
+      FORMULA_BINDERS.has(node.operator) && isLibraryOperator(node)
+        ? formulaBinderNames(node, read)
+        : [];
+    node.ops.forEach((op, i) =>
+      walk(
+        op,
+        i === 0 && names.length > 0 ? new Set([...around, ...names]) : around
+      )
+    );
+  };
+  walk(expr, new Set());
+  return result;
+}
+
+/**
+ * The names that `node`, an operator of `FORMULA_BINDERS`, binds in its
+ * first operand and removes from its value, read from its syntax, so that a
+ * canonical and a non-canonical node give the same names.
+ *
+ * `D`, `Series` and an indefinite integral read the formula of a symbol in
+ * their variable too, but their value is a function of that variable, which
+ * stays free: they bind no name here. With `G := sin(x)`, the value of
+ * `Integrate(Function(G·y, x), Limits(Nothing, Nothing, Nothing))` is
+ * `−y·cos(x)`, and `x` stays a candidate.
+ *
+ * - `Integrate`: the variable of each definite limit. A limit that names
+ *   its index (`Limits(x, 0, 1)`, or a `Tuple`, `Pair`, … as the LaTeX
+ *   parser writes it before canonicalization) gives that index. The limits
+ *   that name none take, in order, the parameters of a `Function` literal
+ *   that no limit names (`implicitIntegrationVariable()`,
+ *   `integration-variables.ts`): a literal can list more parameters than
+ *   its limits bind. With an operand that is not a literal, they take the
+ *   first candidates of the operand, as the canonical form does
+ *   (`implicitLiteralParameters()`, `library/calculus.ts`).
+ * - `Limit`: the parameter of its literal, or the variable written after
+ *   an operand that is not a literal (`Limit(f, y, 0)`,
+ *   `Limit(f, To(y, 0))`); otherwise the first candidate of the operand.
+ * - `ND`, `NLimit`, `NIntegrate`: the parameters of their literal;
+ *   otherwise the first candidate of the operand (a symbol written after the
+ *   operand is the point or a bound, not a variable).
+ */
+function formulaBinderNames(
+  node: Expression,
+  read: FormulaRead
+): readonly string[] {
+  if (!isFunction(node)) return [];
+  const f = node.ops[0];
+  if (f === undefined) return [];
+  const literal = isFunction(f, 'Function')
+    ? f.ops.slice(1).map((p) => functionLiteralParameterName(p))
+    : undefined;
+  if (node.operator !== 'Integrate') {
+    // A literal names the variable: in `Limit(Function(f, x), z, 1)`, `z`
+    // is the point and `1` the direction.
+    if (literal !== undefined) return literal.filter((p) => p !== '');
+    if (node.operator === 'Limit') {
+      const v = node.ops[1];
+      if (node.nops >= 3 && isSymbol(v)) return [v.symbol];
+      if (isFunction(v, 'To') && isSymbol(v.op1)) return [v.op1.symbol];
+    }
+    return implicitNames(node, f, 1, read);
+  }
+  const limits = node.ops.slice(1).map(limitParts);
+  const named = new Set<string>();
+  for (const l of limits) if (l.index !== undefined) named.add(l.index);
+  const unnamed = limits.filter((l) => l.index === undefined).length;
+  // The variables of the limits that name none, in order.
+  const pool =
+    literal === undefined
+      ? implicitNames(node, f, unnamed, read).filter((v) => !named.has(v))
+      : literal.filter((p) => !named.has(p));
+  const result: string[] = [];
+  let position = 0;
+  for (const l of limits) {
+    const v = l.index ?? pool[position++];
+    if (l.definite && v !== undefined && v !== '') result.push(v);
+  }
+  return result;
+}
+
+/**
+ * The first `count` candidates of the operand `f` of `node`, the variables
+ * that the canonical form chooses when no variable is written. They are read
+ * once for each node in one top-level read (`read.implicit`).
+ */
+function implicitNames(
+  node: Expression,
+  f: Expression,
+  count: number,
+  read: FormulaRead
+): readonly string[] {
+  if (count === 0) return [];
+  let chosen = read.implicit.get(node);
+  if (chosen === undefined) {
+    chosen = [
+      ...(read.candidatesOf?.(f) ??
+        candidatesOfExpressions(
+          [f],
+          newFormulaRead(read.implicit, read.candidatesOf)
+        )),
+    ]
+      .sort()
+      .slice(0, count);
+    read.implicit.set(node, chosen);
+  }
+  return chosen;
+}
+
+/**
+ * The index that the limit `l` of an `Integrate` names, and whether the
+ * limit has a bound, as `implicitIntegralVariables()` (`binding-sites.ts`)
+ * reads them: `Limits(index, lower, upper)`, or as written before
+ * canonicalization, a `Tuple`, `Triple`, `Pair`, `Single` or `Hold` of one
+ * to three operands (one: the index; two: the index and the upper bound
+ * when the first is a symbol, otherwise the two bounds), a `Range` of two
+ * bounds, or a lone symbol (`Integrate(f, y)`), which is an index. `index`
+ * is `undefined` for `Nothing` and for a limit with no index; `definite` is
+ * true when a bound is not `Nothing`. A limit of another spelling has
+ * neither.
+ */
+function limitParts(l: Expression): { index?: string; definite: boolean } {
+  const present = (x: Expression | undefined): boolean =>
+    x !== undefined && !isSymbol(x, 'Nothing');
+  const nameOf = (x: Expression | undefined): string | undefined => {
+    if (isFunction(x, 'Hold')) x = x.op1;
+    return isSymbol(x) && x.symbol !== 'Nothing' ? x.symbol : undefined;
+  };
+  if (isSymbol(l)) return { index: nameOf(l), definite: false };
+  if (isFunction(l, 'Range'))
+    return { definite: present(l.op1) || present(l.op2) };
+  if (
+    !isFunction(l) ||
+    !['Limits', 'Tuple', 'Triple', 'Pair', 'Single', 'Hold'].includes(
+      l.operator
+    ) ||
+    l.nops === 0 ||
+    l.nops > 3
+  )
+    return { definite: false };
+  const [a, b, c] = l.ops;
+  if (l.nops === 1) return { index: nameOf(a), definite: false };
+  if (l.nops === 3)
+    return { index: nameOf(a), definite: present(b) || present(c) };
+  if (isSymbol(a) || isFunction(a, 'Hold'))
+    return { index: nameOf(a), definite: present(b) };
+  return { definite: present(a) || present(b) };
 }
 
 /**

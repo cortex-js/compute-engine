@@ -35,6 +35,7 @@ export const TEXT = {
   'text.startswith': '_SYS.seqat($0, $1, false)',
   'text.endswith': '_SYS.seqat($0, $1, true)',
   'text.compare': '_SYS.cmpc($0, $1)',
+  'text.num': '_SYS.tnum($0)',
   'text.concat': '_SYS.tconcat($0, $1)',
   'text.empty': "''",
   'text.string': '$0',

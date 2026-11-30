@@ -71,12 +71,19 @@ describe('CE-1429: a constant of value 0 to the power 0', () => {
   });
 
   test('a product does not drop a factor whose exponent becomes 0', () => {
-    // The canonical form keeps `(z·t)^0`: its base is not a constant symbol.
     // The product gives the exponent 0 to each factor of the base.
+    // `(z·t)^0` is `NaN`: its base holds the constant zero (CE-1611).
     const power = ce.box(['Power', ['Multiply', 'z', 't'], 0]);
-    expect(power.json).toEqual(['Power', ['Multiply', 'z', 't'], 0]);
+    expect(power.json).toEqual('NaN');
     expect(ce.box('x').mul(power).json).toEqual('NaN');
     expect(power.evaluate().json).toEqual('NaN');
+    // The canonical form of the power is not used
+    expect(
+      ce
+        .box('x')
+        .mul(ce.function('Power', [ce.box(['Multiply', 'z', 't']), ce.Zero]))
+        .json
+    ).toEqual('NaN');
   });
 
   test('the compiled value is the real NaN', () => {

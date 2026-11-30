@@ -1,5 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { expectTypeBetween } from '../utils';
+import { overlapsForDeferredValidation } from '../../src/common/type/utils';
+import { parseType } from '../../src/common/type/parse';
 
 /**
  * Phase B of the tensor-unification design (§D6 of
@@ -162,5 +164,40 @@ describe('D6.2 — overlap-deferred validation', () => {
     // Leaf refutation: rank-compatible but provably-disjoint leaf types.
     ce.declare('lls', 'list<list<string>>');
     expect(ce.box(['Determinant', 'lls']).isValid).toBe(false);
+  });
+});
+
+describe('D6.2 — a bare collection kind as the leaf of an operand (CE-2106)', () => {
+  // `list<list>` has the leaf `list` at depth 1: it holds lists of any rank
+  // and any element type, so it is compared with the type at depth 1 of the
+  // other side, or at the depth where the other side stops being a
+  // collection.
+  const defer = (operand: string, param: string): boolean =>
+    overlapsForDeferredValidation(parseType(operand), parseType(param));
+
+  test('defers where the rows can be lists', () => {
+    expect(defer('list<list>', 'list<list<tuple<number, number>>>')).toBe(true);
+    expect(defer('list<list>', 'list<list<number>>')).toBe(true);
+    expect(defer('list<list>', 'list<list<list<integer>>>')).toBe(true);
+    expect(defer('list<list>', 'matrix')).toBe(true);
+    expect(defer('list<list<number>>', 'list<list>')).toBe(true);
+  });
+
+  test('is refused where the rows cannot be lists', () => {
+    expect(defer('list<list>', 'list<number>')).toBe(false);
+    expect(defer('list<list>', 'list<tuple<number, number>>')).toBe(false);
+    expect(defer('list<list<list>>', 'list<list<number>>')).toBe(false);
+    expect(defer('list<list<list>>', 'list<number>')).toBe(false);
+    expect(defer('list<list<list>>', 'list<string>')).toBe(false);
+    expect(defer('list<list<list>>', 'matrix')).toBe(false);
+    expect(defer('list<list<list>>', 'matrix<2x2>')).toBe(false);
+    expect(defer('list<number>', 'list<list<list>>')).toBe(false);
+    expect(defer('list<tuple<number, number>>', 'list<list<list>>')).toBe(
+      false
+    );
+    expect(defer('indexed_collection<list<list>>', 'list<number>')).toBe(false);
+    expect(defer('list<indexed_collection<number>>', 'list<number>')).toBe(
+      false
+    );
   });
 });

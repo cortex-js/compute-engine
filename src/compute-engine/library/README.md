@@ -25,7 +25,7 @@ Primes:
   kth prime after `n`, or before it when `k < 0`)
 - PrimePi: the prime-counting function π(n)
 - RandomPrime: a random prime in a range (primality: trial division for small
-  `n`, Miller–Rabin above 2³²)
+  `n`, Miller–Rabin above 2³², Baillie–PSW above 3.19·10²³)
 
 Factorization & divisors:
 

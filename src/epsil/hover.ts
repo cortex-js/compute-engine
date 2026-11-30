@@ -34,7 +34,10 @@ import {
 import { parseEpsil } from './parse-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { HARD_RESERVED_WORDS } from './reserved-words.js';
-import { binderSitesOf } from './resolve-library-names.js';
+import {
+  binderSitesOf,
+  definedOutsideProgram,
+} from './resolve-library-names.js';
 import type { SourceSpan, Token } from './tokens.js';
 
 //
@@ -302,6 +305,7 @@ function nameAt(
   // that diagnostics will report as occurring before initialization.
   const groups = documentBindings(ast, source, {
     lexicalTargets: true,
+    defined: definedOutsideProgram(ce),
     binderSites: (node, isBound, declaration) =>
       binderSitesOf(ce, node, source, members, isBound, declaration),
   });

@@ -113,6 +113,7 @@ import {
   applicableN1,
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
+  exactArgumentSources,
   isApplicableDef,
 } from '../function-utils.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
@@ -246,7 +247,11 @@ import {
 import { evalDenseRows } from '../numerics/differential-equations.js';
 import { hasNonRealConstant, symbolicLimit } from '../symbolic/limit.js';
 import { residue } from '../symbolic/residue.js';
-import { computeSeries, normalStrip } from '../symbolic/series.js';
+import {
+  computeSeries,
+  normalStrip,
+  taylorCoefficientsAt,
+} from '../symbolic/series.js';
 import {
   removablePointDerivative,
   removablePointSlot,
@@ -6092,6 +6097,75 @@ export function removableDerivativeOfApply(
   if (isNumber(at) && !at.isExact && at.re === 0 && at.im === 0)
     return removablePointDerivative(call, ce.Zero, order)?.N();
   return removablePointDerivative(call, at, order);
+}
+
+/**
+ * The exact value of `Apply(Derivative(f, n), a)` from the Taylor series of
+ * the body of `f` at `a`, when the closed form of the derivative gave `NaN`
+ * there (`result`): `n!·cₙ` (`taylorCoefficientsAt()`). The derivative of
+ * `x ↦ EllipticK(2x)` at 0 is `π/4`, where the closed form is `0/0`.
+ *
+ * `f` is a function literal of one parameter, or a symbol whose value is
+ * one (`resolveDerivativeFunctionLiteral()`). Each other symbol of its body
+ * is a constant: a series in a parameter holds for its generic values only,
+ * and the value of `a` in `x ↦ EllipticK(a·x)` can be one where it does
+ * not. `a` is an exact number. A float `a` (under `.N()`, the arguments
+ * are floats) is read from its written exact argument
+ * (`exactArgumentSources()`), or is a float 0, and gives the float of the
+ * exact value. `undefined` in every other case, and when the body has no
+ * Taylor series at `a` (a pole, a branch point, a Laurent or a Puiseux
+ * series).
+ */
+export function seriesDerivativeOfApply(
+  expr: Expression | undefined,
+  args: ReadonlyArray<Expression>,
+  result: Expression
+): Expression | undefined {
+  if (result.isNaN !== true) return undefined;
+  if (expr === undefined || !isFunction(expr, 'Apply')) return undefined;
+  if (expr.nops !== 2 || args.length !== 1) return undefined;
+  const callee = expr.op1;
+  if (!isFunction(callee, 'Derivative') || !isLibraryOperator(callee))
+    return undefined;
+  if (callee.nops > 2) return undefined;
+  const order = callee.nops === 2 ? callee.ops[1].re : 1;
+  if (!Number.isInteger(order) || order < 1 || order > 100) return undefined;
+  const lit = resolveDerivativeFunctionLiteral(callee.op1);
+  if (lit === undefined || !isFunction(lit)) return undefined;
+  const param = functionLiteralParameterName(lit.ops[1]);
+  if (param === '') return undefined;
+  let body = lit.op1;
+  if (isFunction(body, 'Block') && body.nops === 1) body = body.op1;
+  if (isFunction(body, 'Block')) return undefined;
+  const ce = expr.engine;
+  if (body.symbols.some((s) => s !== param && !ce.symbol(s).isConstant))
+    return undefined;
+  const at = args[0];
+  if (!isNumber(at)) return undefined;
+  let point: Expression | undefined = at.isExact ? at : undefined;
+  if (point === undefined) {
+    const source = exactArgumentSources(ce, [expr.ops[1]])[0]?.evaluate();
+    if (source !== undefined && isNumber(source) && source.isExact)
+      point = source;
+    else if (at.re === 0 && at.im === 0) point = ce.Zero;
+    else return undefined;
+  }
+  const coeffs = taylorCoefficientsAt(body, param, point, order, ce);
+  if (coeffs === undefined) return undefined;
+  // Each coefficient up to the order is finite: a body with a term that has
+  // no value (a constant whose value is `NaN`) has no derivative.
+  const finite = (c: Expression) =>
+    c.isValid && c.isNaN !== true && c.isFinite === true;
+  for (let k = 0; k < order; k++)
+    if (!finite(coeffs[k].evaluate())) return undefined;
+  const value = ce
+    .function('Multiply', [
+      ce.function('Factorial', [ce.number(order)]),
+      coeffs[order],
+    ])
+    .evaluate();
+  if (!finite(value)) return undefined;
+  return at.isExact ? value : value.N();
 }
 
 /**

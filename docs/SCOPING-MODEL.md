@@ -358,7 +358,14 @@ canonical form (`.canonical`) of a raw or a structural call still binds its
 name in the current scope. So a raw result (`subs(…, {canonical: false})`) or
 a structural result of these operations reads the inner function when it is
 made canonical or evaluated: in the example above,
-`e.subs({a: k}, {canonical: false}).canonical.evaluate()` is 101.
+`e.subs({a: k}, {canonical: false}).canonical.evaluate()` is 101. The
+substitution of the variable of `D`, `Series` or an indefinite `Integrate`
+(`EvaluateAt(Function(D(f, x), x), p)`) boxes the node again from a raw form
+as the body of the literal; each call of that raw form keeps the definition of
+the call it was made from, when a scope of the current chain holds it, so
+`D(h(x), x).subs({x: 1})` reads the outer `h` (`KEPT_BINDINGS`,
+`boxed-function.ts`). The evaluation of `Series` still reads the call by its
+name (CE-2128).
 
 `isSame()` compares a call by its name, its operands and the function its
 head is bound to, as it compares a symbol occurrence (`sameCallHead()`,
@@ -454,7 +461,14 @@ and `Limit(G, 0)` is `0` (`loneSymbolFormula()`,
 `boxed-expression/implicit-variable-rule.ts`). A symbol that holds a formula
 is not a candidate for the variable of an implicit form; the candidates of
 its formula are (`implicitVariableCandidates()`): the variable of `ND(2G, 1)`
-and of `∫_0^1 G + x` is `x`, so they are `2cos(1)` and `3/2 − cos(1)`. The
+and of `∫_0^1 G + x` is `x`, so they are `2cos(1)` and `3/2 − cos(1)`. A
+name of the formula that a definite integral, `Limit`, `NIntegrate`, `ND`
+or `NLimit` binds around every occurrence of the symbol is not a candidate
+of an enclosing implicit form: in `\int_0^1\int_0^1 G y` the inner integral
+binds the `x` of `G`, so the variable of the outer integral is `y`, and the
+value is `1/2 − cos(1)/2`. `D`, `Series` and an indefinite integral do not
+remove the name, because their value is a function of their variable, and
+`Sum` and the other iteration binders do not bind it. The
 formula is known only when the symbol holds it: an implicit form that is
 boxed before `G := sin(x)` and is not a bare symbol keeps the variable `G`.
 A bare symbol that names a

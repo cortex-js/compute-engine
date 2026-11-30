@@ -5816,9 +5816,18 @@ function parseExp(
  * The `Function` binds `x`. The body is read as the body of `\sum`: it stops
  * before a `+` (`\max_{x \in S} x^2 + 1` is `\max_{x \in S}(x^2) + 1`).
  *
- * Without a subscript, return `null`: the next entry reads `\max(a, b)`. A
- * subscript that is not one clause `x \in S` (a range `1 \le i \le n`, a
- * condition, two variables) is an `expected-set-membership` error.
+ * The subscript is read as the indexing set of `\sum` (`getIndexes()`), and
+ * holds one clause:
+ * - an integer range, `i=1` with the superscript `n`, or `i=1..n`: the set
+ *   is `["Range", 1, "n", 1]`;
+ * - `x \in S`, with conditions after it, `x \in S, x > 1`: the set is `S`,
+ *   or `["Filter", S, ["Function", condition, "x"]]` with the conditions.
+ *
+ * Without a subscript, return `null`: the next entry reads `\max(a, b)`.
+ * Another subscript or superscript (a variable alone `\max_x`, an
+ * inequality `0 \le x \le 1`, a range with one bound or a step, two
+ * variables, a range with a condition, a superscript after `x \in S`) is an
+ * `expected-set-membership` error (`extremumDomain()`).
  */
 function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
   return (parser: Parser): MathJsonExpression | null => {
@@ -5832,11 +5841,24 @@ function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
     parser.match('_');
     const sub = parser.parseGroup() ?? parser.parseToken();
     const subEnd = parser.index;
-    const variable =
-      operator(sub) === 'Element' && operand(sub, 3) === null
-        ? parser.binderSymbol(operand(sub, 1))
-        : null;
+    const binderName = (expr: MathJsonExpression | null | undefined) =>
+      parser.binderSymbol(expr) ?? symbol(expr);
+    // The superscript is the upper bound of a range that has none in the
+    // subscript, `\max_{i=1}^{n}`. After another subscript it is an error
+    // (`extremumDomain()`), not the power of an extremum with no body.
+    let sup: MathJsonExpression | null = null;
+    parser.skipSpace();
+    if (parser.match('^')) sup = parser.parseGroup() ?? parser.parseToken();
+    const domain = extremumDomain(sub, sup, binderName);
+    const variable = domain?.variable ?? null;
     const names = new Set<string>(variable === null ? [] : [variable]);
+    // The condition is read in the scope of the variable, as the body is.
+    let condition = domain?.condition ?? null;
+    if (condition !== null) {
+      condition = parser.rebindSubscripts(condition, names) ?? condition;
+      condition = parser._subscriptBoundIndexes(condition, names);
+      condition = indexByValue(condition, variable!);
+    }
     const bodyStart = parser.index;
     let body = parser.parseExpression({
       minPrec: MULTIPLICATION_PRECEDENCE,
@@ -5850,21 +5872,96 @@ function parseExtremumOverSet(name: 'Max' | 'Min' | 'Supremum' | 'Infimum') {
     }
     parser.popSymbolTable();
     parser._pruneUndeclared(names, diagCp, bodyStart, [[subStart, subEnd]]);
-    if (variable === null)
+    if (domain === null || variable === null)
       return [name, parser.error('expected-set-membership', subStart)];
     // The index `n` of `a_n` is read by value, `a_{(n)}`: the parameter of a
     // `Function` has no integer type, so the canonical `Subscript(a, n)` would
     // be the name `a_n`, and `\max_{n \in \{1, 2\}} a_n` the maximum of
     // `a_n` instead of `a_1` and `a_2` (as `\sum` reads it).
     if (body !== null) body = indexByValue(body, variable);
+    const set: MathJsonExpression =
+      condition === null
+        ? domain.set
+        : ['Filter', domain.set, ['Function', condition, variable]];
     return [
       name,
       [
         'Map',
         ['Function', body ?? parser.error('missing', parser.index), variable],
-        operand(sub, 2)!,
+        set,
       ],
     ];
+  };
+}
+
+/**
+ * The variable, the set and the condition of the subscript of an extremum
+ * (`parseExtremumOverSet()`), or `null` when the subscript and the
+ * superscript `sup` are not one integer range with both bounds or one clause
+ * `x \in S` followed only by its conditions.
+ *
+ * `getIndexes()` drops a subscript item that it does not read, so the items
+ * are counted here: a condition after a range (`1 \le i \le 3, i \ne 2`)
+ * would otherwise be dropped, and the extremum taken over the whole range.
+ */
+function extremumDomain(
+  sub: MathJsonExpression | null,
+  sup: MathJsonExpression | null,
+  binderName: (expr: MathJsonExpression | null | undefined) => string | null
+): {
+  variable: string;
+  set: MathJsonExpression;
+  condition: MathJsonExpression | null;
+} | null {
+  const items = getSequenceOrTuple(isEmptySequence(sub) ? null : sub);
+  const clauses = getIndexes(sub, sup, binderName);
+  if (items.length === 0 || clauses.length !== 1) return null;
+  const [clause] = clauses;
+  const variable = clause.index;
+  if (variable === 'Nothing') return null;
+  if (clause.element !== undefined) {
+    // The first item is the clause, and each item after it is a condition
+    // of the clause (`getIndexes()` joins them in its fourth operand).
+    if (
+      sup !== null ||
+      operator(items[0]) !== 'Element' ||
+      !items
+        .slice(1)
+        .every((item) => isElementCondition(item, variable, binderName))
+    )
+      return null;
+    const set = operand(clause.element, 2);
+    if (set === null) return null;
+    return { variable, set, condition: operand(clause.element, 3) };
+  }
+  // Only the forms whose index is an integer by convention are a range:
+  // `i=a` with the superscript `b`, and `i=a..b`. An inequality is not:
+  // `\sup_{0 \le x \le 1}` is usually over the real interval, and the
+  // integers 0 and 1 would give a wrong value. `i \le b` also gets the lower
+  // bound 1 from `getIndexAssignment()`, which the text does not give. A
+  // stepped range `i=1..3..9` would lose its step. The upper bound comes
+  // from one place: `getIndexes()` drops a superscript that it does not use
+  // (`\max_{i=1..3}^{5}`, `\max_{i=1}^{3, 4}`).
+  const item = items[0];
+  const rhs = operand(item, 2);
+  const ownUpper = operator(rhs) === 'Range';
+  if (
+    items.length !== 1 ||
+    operator(item) !== 'Equal' ||
+    nops(item) !== 2 ||
+    (ownUpper && nops(rhs) !== 2) ||
+    ownUpper === (sup !== null) ||
+    (sup !== null && getSequenceOrTuple(sup).length !== 1) ||
+    clause.lower === undefined ||
+    clause.upper === undefined
+  )
+    return null;
+  // The step 1 makes `Range(1, 0, 1)` empty, as the sum of `i=1` to `0` is.
+  // `Range(1, 0)` counts down, and holds 1 and 0.
+  return {
+    variable,
+    set: ['Range', clause.lower, clause.upper, 1],
+    condition: null,
   };
 }
 
@@ -5900,28 +5997,12 @@ export function extremumOverSet(expr: MathJsonExpression | null): {
   set: MathJsonExpression;
   body: MathJsonExpression;
 } | null {
-  if (!EXTREMUM_OPERATORS.has(operator(expr))) return null;
+  if (!EXTREMUM_OPERATORS.has(operator(expr)) || nops(expr) !== 1) return null;
   const map = operand(expr, 1);
-  const fn = operand(map, 1);
-  const set = operand(map, 2);
-  const variable = symbol(operand(fn, 2));
-  let body = operand(fn, 1);
-  // A canonical `Function` holds its body in a `Block`.
-  if (operator(body) === 'Block' && operand(body, 2) === null)
-    body = operand(body, 1);
-  if (
-    operand(expr, 2) !== null ||
-    operator(map) !== 'Map' ||
-    operand(map, 3) !== null ||
-    operator(fn) !== 'Function' ||
-    operand(fn, 3) !== null ||
-    variable === null ||
-    set === null ||
-    body === null ||
-    operator(body) === 'Block'
-  )
-    return null;
-  return { variable, set, body };
+  if (operator(map) !== 'Map' || nops(map) !== 2) return null;
+  const fn = functionParts(operand(map, 1));
+  if (fn === null) return null;
+  return { variable: fn.variable, set: operand(map, 2)!, body: fn.body };
 }
 
 /**
@@ -5934,14 +6015,66 @@ function serializeExtremum(command: string) {
     const parts = extremumOverSet(expr);
     if (parts === null) return command + serializer.wrapArguments(expr);
     return joinLatex([
-      supsub(
-        '_',
-        command,
-        serializer.serialize(['Element', parts.variable, parts.set])
-      ),
+      extremumSubscript(serializer, command, parts.variable, parts.set),
       serializer.wrap(parts.body, MULTIPLICATION_PRECEDENCE),
     ]);
   };
+}
+
+/**
+ * `command` with the subscript (and the superscript) of an extremum over
+ * `set`, which `parseExtremumOverSet()` reads back as `variable` and `set`:
+ * - `["Range", a, b, 1]` is `\max_{i=a}^{b}`;
+ * - `["Filter", S, ["Function", condition, variable]]` is
+ *   `\max_{x\in S, condition}`, written as the condition of an `Element`
+ *   clause of `\sum` (`serializeIndexingSet()`);
+ * - another set is `\max_{x\in S}`.
+ */
+function extremumSubscript(
+  serializer: Serializer,
+  command: string,
+  variable: string,
+  set: MathJsonExpression
+): string {
+  // Only the step 1, which the parser gives: `Range(1, 0)` with no step
+  // counts down, and is not the set of `\max_{i=1}^{0}`.
+  if (operator(set) === 'Range' && nops(set) === 3 && operand(set, 3) === 1) {
+    // Not `supsub()` for the `^`: it fences a body that holds a `^`, such as
+    // the lower bound `2^k`.
+    const lower = serializer.serialize(['Equal', variable, operand(set, 1)!]);
+    const upper = serializer.serialize(operand(set, 2)!);
+    return `${command}_{${lower}}^{${upper}}`;
+  }
+  if (operator(set) === 'Filter' && nops(set) === 2) {
+    const predicate = functionParts(operand(set, 2));
+    if (predicate !== null && predicate.variable === variable) {
+      const { sub } = serializeIndexingSet(serializer, [
+        'Element',
+        variable,
+        operand(set, 1)!,
+        predicate.body,
+      ]);
+      return supsub('_', command, sub!);
+    }
+  }
+  return supsub('_', command, serializer.serialize(['Element', variable, set]));
+}
+
+/**
+ * The body and the one parameter of `["Function", body, variable]`, also
+ * when the canonical form holds the body in a `Block`. `null` for another
+ * expression.
+ */
+function functionParts(
+  fn: MathJsonExpression | null
+): { body: MathJsonExpression; variable: string } | null {
+  if (operator(fn) !== 'Function' || nops(fn) !== 2) return null;
+  const variable = symbol(operand(fn, 2));
+  let body = operand(fn, 1);
+  if (operator(body) === 'Block' && nops(body) === 1) body = operand(body, 1);
+  if (variable === null || body === null || operator(body) === 'Block')
+    return null;
+  return { body, variable };
 }
 
 function parseLog(

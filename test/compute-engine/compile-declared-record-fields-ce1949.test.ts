@@ -11,6 +11,7 @@
 import { compile } from '../../src/compile';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil';
+import { laneProves } from '../../src/compute-engine/compilation/ir/lower-records';
 
 const PRELUDE = `
 type R = record{__tag: string, kind: string, bad: list<string>, fill: string | nothing, w: real | nothing}
@@ -147,5 +148,42 @@ describe('CE-1949: the fields of a declared record type', () => {
         2
       ).error
     ).toMatch(/union type, other than to copy it/);
+  });
+});
+
+describe('CE-2092: a union field copied into the payload of a declared record type', () => {
+  // `styled()` of a loop: the field `fill` can hold either lane.
+  const S = 'let s = styled(R("c", [], nothing, t), {fill -> "red"});';
+  const N = 'let s = styled(R("c", [], nothing, t), {fill -> nothing});';
+  test('the payload form gives the value of the n-ary form', () => {
+    same(`${S} R("c", s.bad, s.fill, s.w)`);
+    same(
+      `${S} R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w})`
+    );
+    same(
+      `${N} R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w})`
+    );
+  });
+  test('a union field of the value made of the payload, copied again', () => {
+    same(
+      `${S} let u = R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w}); R({__tag -> "Figure", kind -> u.kind, bad -> u.bad, fill -> u.fill, w -> t})`
+    );
+    same(
+      `${S} let u = R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w}); R("c", u.bad, u.fill, u.w)`
+    );
+  });
+  test('a copy into a dictionary that is not a payload declines', () => {
+    expect(run(`${S} {fill -> s.fill}`, 2).error).toMatch(
+      /union type, other than to copy it/
+    );
+  });
+  test('the lane of a mixed field proves no type', () => {
+    // Its lane is one of the lanes it can hold: only its static type proves
+    // the type of the key it is copied into.
+    const t = { lane: 'string', shape: [] } as const;
+    expect(laneProves(t, false, 'string | real')).toBe(true);
+    expect(laneProves({ ...t, opaque: 'mixed' }, false, 'string | real')).toBe(
+      false
+    );
   });
 });

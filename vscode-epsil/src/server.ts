@@ -68,7 +68,10 @@ import {
   type ProtocolFunctionMember,
   type ProtocolMemberDeclaration,
 } from '../../src/epsil/occurrences.js';
-import { binderSitesOf } from '../../src/epsil/resolve-library-names.js';
+import {
+  binderSitesOf,
+  definedOutsideProgram,
+} from '../../src/epsil/resolve-library-names.js';
 import { canonicalLibraryName } from '../../src/epsil/library-names.js';
 import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations.js';
 import { HARD_RESERVED_WORDS } from '../../src/epsil/reserved-words.js';
@@ -908,6 +911,7 @@ function resolveBindings(
 ): BindingGroup[] {
   return documentBindings(ast, text, {
     lexicalTargets: true,
+    defined: definedOutsideProgram(engine),
     binderSites: (node, isBound, declarationOf) =>
       binderSitesOf(engine, node, text, members, isBound, declarationOf),
   });

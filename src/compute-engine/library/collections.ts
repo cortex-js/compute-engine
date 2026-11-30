@@ -23978,6 +23978,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     description: [
       'Make a new mutable array from the elements of a finite collection, or from the cells of an array, in order.',
       'The second operand is a string that names the type of the cells, such as `"integer<0..255>"`. Without it, the cell type is the element type that a variable initialized with the collection takes (`number` for a list of numbers, `any` for an empty list), or the cell type of an array.',
+      'The cell type chooses the storage, and only an array of machine cells compiles: an integer type with two finite bounds within `-2147483648..2147483647` (`"integer<0..255>"`, `"integer<-1..1>"`), `"real"`, a tuple of four integers within `0..255`, and `"color"`. Every other cell type, `"integer"` with no bound included, holds one value for each cell, which the interpreter runs and compiled code declines. To keep whole numbers in machine cells, give their range: `"integer<-1..1>"` for steps of -1, 0 and 1.',
       'Each evaluation makes a new array. A source whose length is not finite or not known leaves the expression unevaluated.',
     ],
     complexity: 8200,
@@ -28369,6 +28370,9 @@ export function fromRange(start: number, end: number): number[] {
   return Array.from({ length: end - start + 1 }, (_, index) => start + index);
 }
 
+/** The largest length of a JavaScript array. */
+const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
+
 /**
  * The collection that `Sort` and `Ordering` read for the source `xs`. A lazy
  * source (`Map(h, xs)`) computes an element each time that it is read, and a
@@ -28377,13 +28381,45 @@ export function fromRange(start: number, end: number): number[] {
  * lazy source to `firstFailedElementError()`: with `h(2)` an error,
  * `Sort(Map(h, [3, 2, 1]))` is that error. Before, the sort compared the
  * error with the numbers and stayed unevaluated, and `Sort(Map(h, [2]))`
- * was `[<error>]`. A source that is not lazy, and a lazy source too large
- * for an eager walk (`eagerElements()`), is returned as it is.
+ * was `[<error>]`.
+ *
+ * A lazy source with a finite `number` count is read whole, with no bound:
+ * the sort builds a list of that many elements as its result in any case,
+ * so the bound `ce.maxCollectionSize` of an eager operator
+ * (`eagerElements()`) saves no memory there. With that bound, a `Map` of
+ * more than `ce.maxCollectionSize` elements was read once per comparison and
+ * once more for the result, so a body that is not pure was evaluated twice
+ * per element and the result was not in order (CE-1409). A lazy source with
+ * no count is read up to that bound. A source that is not lazy, a lazy
+ * source with an infinite or a `bigint` count, and a lazy source whose walk
+ * does not give every element, is returned as it is.
+ *
+ * The read stops at the first failed element (`failedCellError()`), and its
+ * error is the second item of the result: the order is then not needed, so
+ * the elements after it are not computed.
  */
-function sortSource(xs: Expression): Expression {
-  if (isString(xs) || xs.isLazyCollection !== true) return xs;
-  const elements = eagerElements(xs);
-  return elements === undefined ? xs : xs.engine._fn('List', elements);
+function sortSource(
+  xs: Expression
+): [source: Expression, failed: Expression | undefined] {
+  if (isString(xs) || xs.isLazyCollection !== true) return [xs, undefined];
+  // The count is read once: the count of a `Filter` applies its predicate.
+  const count = xs.count;
+  let walk: MeasuredWalk<Expression> | undefined;
+  if (count === undefined)
+    walk = new MeasuredWalk(() => xs.each(), xs.engine.maxCollectionSize);
+  else if (typeof count === 'number' && count <= MAX_ARRAY_LENGTH)
+    walk = new MeasuredWalk(() => xs.each());
+  // A `bigint` or an infinite count, or one larger than an array can hold
+  // (`Sort(Range(1, 10^12))`), is not walked: the sort cannot build its
+  // result (`sortedIndicesWalk()`).
+  if (walk === undefined) return [xs, undefined];
+  const elements: Expression[] = [];
+  for (const x of walk) {
+    const failed = failedCellError(x);
+    if (failed !== undefined) return [xs, failed];
+    elements.push(x);
+  }
+  return [walk.complete ? xs.engine._fn('List', elements) : xs, undefined];
 }
 
 export function sortedIndices(
@@ -29179,8 +29215,8 @@ function* orderingWalk(
   if (cmpError) return cmpError;
   // As for `Sort`: the order demands the value of every element, so a
   // failed cell gives its error.
-  const source = sortSource(xs);
-  const failed = firstFailedElementError(source);
+  const [source, failedCell] = sortSource(xs);
+  const failed = failedCell ?? firstFailedElementError(source);
   if (failed !== undefined && failed !== 'incomplete') return failed;
   const indices = yield* sortedIndicesWalk(source, fn, route);
   // `sortedIndices` returns `undefined` when the order cannot be decided —
@@ -29220,11 +29256,12 @@ function* sortWalk(
   // answers the error of the first failed cell, as `Max` does. The
   // elements of a lazy source are read once (`sortSource()`), so that a
   // failed element of a valid source (`Sort(Map(h, xs))`) is seen too.
-  // A source too large to be read into a list is checked as far as the
-  // bound of the walk (`'incomplete'`): a failed element after it makes
-  // the order undetermined, and the sort then stays unevaluated.
-  const source = sortSource(xs);
-  const failed = firstFailedElementError(source);
+  // A lazy source with no count is read into a list only up to the bound
+  // of the walk, and is checked as far as that bound (`'incomplete'`): a
+  // failed element after it makes the order undetermined, and the sort
+  // then stays unevaluated.
+  const [source, failedCell] = sortSource(xs);
+  const failed = failedCell ?? firstFailedElementError(source);
   if (failed !== undefined && failed !== 'incomplete') return failed;
   // A comparator whose declared parameter type is disjoint from the
   // element type (see `comparatorParameterError`).

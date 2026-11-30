@@ -730,6 +730,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('StringCompare', 2,         [[[S, S], I, 'text.compare']], list),
   // `String` of strings: their texts joined (of two or more: a left fold;
   // `rowOfHead()` takes this row for a count with no row of its own).
+  // The text of a number operand of `String` (CE-2080, `stringOf()` of
+  // `lower-strings.ts`).
+  row(undefined,      1,          [[[R], S, 'text.num']],        list),
   row('String',       'variadic', [[[S], S, 'text.concat']],     list),
   row('String',       0,          [[[], S, 'text.empty']],       list),
   row('String',       1,          [[[S], S, 'text.string']],     list),

@@ -580,16 +580,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `references` or without it; the interpreter binds the name where it
   evaluates and gives `11`. An expression in canonical form reads the
   definition it was boxed with, and both give the same value. CE-1988.
-- `javascript` (plausible, CE-2068, which waits for a decision on the
-  right value), `t: real`: an expression that reads a
-  variable of the engine and calls a function that assigns it. With
-  `let total: real = 0` and
-  `let bump = (t: real) => do { total = total + t; total }`,
-  `(t: real) => bump(t) + total` at `t = 3` gives `3`: the code reads
-  `total` before the call. The interpreter gives `6`. Written as two
-  statements, `do { let a = bump(t); a + total }`, both give `6`.
-  Instrument:
-  `scripts/repros/2026-11-29-ce2068-compiled-read-before-assigning-call.mts`.
 - `javascript` (crafted: a function of the host that assigns a variable
   which the code then reads), `t: real`, `setSpeed` a function of the host
   that assigns the variable `speed` of the engine: the code reads `speed`
@@ -614,6 +604,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ce.maxCollectionSize` elements (10,000 by default), passes the record
   with the `List` of the kept elements; the interpreter keeps the `Filter`
   in the field `xs` ("Functions of the host").
+- `plausible?` — `javascript`, `t: real`, `show` a function of the host,
+  `function pts(points: list<tuple<real, real>>) { reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], []) }`:
+  `show(pts(P))`, where `P` has more than 5,000 points, so that the list has
+  more than `ce.maxCollectionSize` elements (10,000 by default), passes the
+  `List` of the elements; the interpreter passes the last join as a
+  `ListJoin`, a lazy collection of the same elements. In `pts` the length of
+  `points` is known at run time only (CE-2086, "Functions of the host").
 - `javascript` (crafted), `D: list<real>`: the root `Tuple` is
   recognised by node identity, so one node `t = Tuple(D, a)`, made with
   `ce.function()`, that is both the root result and an operand in the block
@@ -927,6 +924,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `5` and the compiled `f(2)` gives `6`. The remedy is to declare `Q` as an
   input of the imports (`input('Q', 'real')`): the fallback then gives `5`
   and `6` (CE-1666).
+- `plausible?` — `javascript`, and every other target that compiles the
+  closed form, `t: real`: `Apply(Derivative(EllipticK), t)` and
+  `Apply(Derivative(x ↦ EllipticK(2x)), t)` at `t = 0` give `NaN`, the `0/0`
+  of the closed form `(E(t) − (1 − t)K(t))/(2t(1 − t))`; the interpreter gives
+  `π/8` and `π/4`, from the series at 0 (`symbolic/removable-points.ts`,
+  `seriesDerivativeOfApply()`). The same holds for a formula of `EllipticE`,
+  `LambertW`, `PolyLog(s, x)` and `LerchPhi(x, s, a)` at the point where
+  their operand is 0. CE-1298, CE-1353.
 
 ## `parallel for` and `runAsync()`
 
@@ -1194,7 +1199,31 @@ of that type (`_.turn`), bound by its definition, not by its name
 (`compileWithReferences()`, `compilation/compile-expression.ts`;
 `localReferences()`, `compilation/references.ts`; `referenceTypeOf()` in
 `nameValue()` and `free()` of `compilation/ir/lower.ts`). A local of a wider numeric type that holds a
-real number (`let turn = t / 10` is a `number`) is a `real` reference. The
+real number (`let turn = t / 10` is a `number`) is a `real` reference. A
+local whose value is a tuple of two or more real numbers (a point,
+`let p = (cos(t), sin(t))`, of a tuple type that names no element) is a
+`tuple` reference (`tupleReference()`, CE-2066), of the type
+`tuple<real, real>` (of `integer` when the declared type holds only
+integers): the code reads it as an array of numbers, and on `glsl` as a
+uniform `vec2` to `vec4` (a longer tuple declines there). A later value of
+another length or that is not a tuple of real numbers fails the check of
+`readReferences()`. A tuple that holds another value (a string, a list) and
+a tuple with named elements are not references. On
+`javascript`, a local whose value is a non-empty list of real numbers, or
+of tuples of one length of real numbers, is a `list` reference
+(`listReference()`, CE-2100): `let sites = [(1 + cos(t), 2), (3, sin(t))]`
+is of the type `list<tuple<real, real>>` (`list<integer>` and tuples of
+integers when the declared type holds only integers), with no stated
+length, `lowered` `array`. The code reads it as an array of numbers, or of
+arrays of numbers, and reads its length at each run; a function that the
+code calls and that reads it takes its length and the list as two
+parameters (`capture()` of `compilation/ir/lower-functions.ts`). A later
+value of another tuple length, a list of lists in place of a list of
+tuples, and a value that is not a list of real numbers fail the check of
+`readReferences()` (`listValueMatches()`, `checkedReferenceValue()`); a
+later empty list passes. A list of lists, an empty list and a list
+of other values are not references. On `glsl` a `list` reference declines:
+a shader has no uniform of a length known at run time. The
 result lists the references in `references`; a reference is not in
 `freeSymbols` nor in `symbolDeps`. `readReferences(functionValue)` reads
 each one from the record of the function value that the host received at
@@ -1238,7 +1267,8 @@ compilation reaches other than through the text of the primary (the value
 of another name, `G` holding the function value of an earlier run; the
 body of a named function; through the graph that `inputs` follows) reads
 a local of a record; when the primary reads a local of another type (a
-list, a string, a tuple, a `number` whose value is not real) or calls a
+list that is not a `list` reference, a string, a tuple, a `number` whose
+value is not real) or calls a
 function value held by a local (`let wave = (z) => z * t` in the callback,
 or a `function` declared in its block: the local can hold another function
 at the next run); when the name of a reference is also read as another
@@ -1265,7 +1295,12 @@ code (a name of its `symbolDeps`) is a reference when it is not a constant,
 no record holds its value, its scope is on the chain of the scope that
 `compile()` is called from, and its value is a real number, an integer, a
 boolean or a colour that depends on no other name: a number, `True` or
-`False`, a colour constructor of numbers. A variable that holds a formula
+`False`, a colour constructor of numbers; or, on `javascript`, a list of
+real numbers or of tuples of real numbers (a `list` reference, as a local
+above), whose elements are numbers and pure operators of the library
+applied to them (`[(0, 0), (1 + cos(2), 1)]`; not a symbol, not
+`Random()`; CE-2100); on
+`glsl` such a list stays in the code. A variable that holds a formula
 (`gain = 2 * x`) is not a reference: the interpreter evaluates the formula
 where the code reads the variable, with the inputs of the run, so the
 formula stays in the code, and `x` can be the reference. A reference that
@@ -1285,8 +1320,11 @@ as a machine number, where a compilation without the option folds an exact
 value (`sqrt(2)`, an integer beyond 2^53) exactly; and it is read once
 before the code runs. A name of `inputs`, `symbolic` or `vars`, a
 variable that the code assigns (`assigns`) and a variable of another type
-(a list, a string, a function) are not references: they keep the rule of a
-compilation without the option.
+(another list, a string, a function) are not references: they keep the
+rule of a compilation without the option. A list variable of a declared
+type that does not state its elements (`let sites: list = …`) read by a
+function that the code calls stays in the code: the body reads the
+declared type.
 
 A result with references has `run` and `readReferences` only: no
 `broadcast`, `broadcastAsync`, `runAsync`, `batch`, `willUsePool` or
@@ -1794,8 +1832,12 @@ effect:
 - In a function literal, an assignment of the index of a `Loop`, a `Sum`, a
   `Product`, a `Comprehension` or an `Integrate` that encloses the literal
   (CE-723).
-- In a branch of an `If` or a `Which` whose condition is or can be a
-  collection, an assignment, a `Return`, a `Break` or a `Continue` (CE-722).
+- In a branch of an `If` or a `Which` whose condition can be a collection,
+  an assignment, a `Return`, a `Break` or a `Continue` (CE-722). When the
+  static type of the condition is a list of booleans, the canonical form is
+  the `incompatible-type` error (a branch with an action needs a boolean
+  condition, CE-739), so the compilation declines as for any invalid
+  expression.
 - A `Return` inside a `Loop`, unless that loop is the only loop around it, is
   the last statement of the function (or of the root), and has no indexing
   set: the compiled loop is a function of its own, so the `Return` ends only
@@ -2393,7 +2435,12 @@ Compiled arithmetic is machine arithmetic. Every number is a double, so a
 compiled `1/3` is `0.333…` and a compiled `2^1000` is `1.07e301`, where the
 interpreter keeps exact values. A float result where the interpreter answers
 an exact number is expected, and a sum that overflows the double range is
-`Infinity`.
+`Infinity`. The text that `String` gives of an integer is the text of the
+double (CE-2080): `"\(n^5 + 1)"` at `n = 100000` is `"1e+25"`, where the
+interpreter writes every digit (`"10000000000000000000000001"`). `String` of a number that is not an
+integer compiles only for a literal and for an input of the compiled function,
+and declines for another one: the interpreter writes an exact value as a
+fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
 
 An operation that reads every digit of its operand is different. A double
 beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value
@@ -3200,9 +3247,15 @@ or of a protocol method that passes it on to the host
 function when the host calls it, so the function reads only names that the
 engine holds: a name of the engine with a value, read at that time (a variable
 that the compiled code assigns is published before the call), its own
-parameters and locals, and the functions it calls. A function that reads a
-parameter or a local of the compiled code (`box.apply((i) => i + t)` in
-`(t: integer) => …`) declines, unless the host declares the position
+parameters and locals, and the functions it calls: a user function, or a
+protocol method (`src.get(x, y)`, CE-2112) when the body of each
+implementation that the call can select by the static type of its receiver
+(each one, for a receiver of no stated type) reads only such names. An
+implementation of the host is held by the engine; a call that can select an
+implementation whose body the compiler does not read (a conditional
+conformance) declines. A function that reads a parameter or a local of the
+compiled code (`box.apply((i) => i + t)` in `(t: integer) => …`) declines,
+unless the host declares the position
 `keeps: false` (below). A function that reads an input of the compilation (a
 name with no value) declines, and so does any other use of the parameter
 that holds a function value (`f(3)`, `f + 1`).
@@ -3249,12 +3302,14 @@ its own. Each of these declines, with a reason that names it:
 - a literal in a user function that is on a cycle of calls: the function
   can be entered again between the store and the application by the host;
 - a name that the literal reads whose type is not of a reference lane: a
-  string, a list, a tuple (`let p = (cos(t), sin(t))`), a record or a
-  mutable array. Only a `real`, an `integer`, a `boolean` or a colour of one
-  space is captured (a local of an inferred type `number` that the code
-  holds as a real counts as `real`): the host that compiles the function
-  value can read only those from the record. A tuple of numbers (a point)
-  is CE-2066; a string and a list are crafted;
+  string, a list of lists, a tuple that holds another value than numbers,
+  a record or a mutable array. Only a `real`, an `integer`, a `boolean`, a
+  colour of one space, a tuple of reals or integers (a point,
+  `let p = (cos(t), sin(t))`, CE-2066) and a list of reals or integers or
+  of points of them (CE-2100) is captured (a local of an inferred type
+  `number` that the code holds as a real counts as `real`): the host that
+  compiles the function value can read only those from the record. A
+  string is crafted;
 - a program with a `parallel for`; the targets `glsl` and `interval-js`
   and the `bigint` mode, which do not call the host;
 - a function literal inside a list given to the host, as before
@@ -3266,7 +3321,8 @@ A compilation by the host of a function value that compiled code gave it
 local of a record of compiled code: no scope of the engine holds the local
 during the call, so a value put in the code could not be seen to change. The
 reason names the option `references` for a local of the lane `real`,
-`integer`, `boolean` or `color`, and the type otherwise.
+`integer`, `boolean` or `color`, a point, or a list of numbers or of
+points, and the type otherwise.
 
 Every other function value declines, with a reason that names the form:
 
@@ -3580,6 +3636,10 @@ These decline:
   `nothing`: `(real) -> any` gives no settled shape (R3);
 - a value `nothing` read anywhere but as the value of the root function
   literal (`[hostDraw(t)]`, `'possible-nothing'`); a statement is not read.
+  The last statement of the body, and the last statement of an arm of an
+  `If` or a `Which` that is the last statement, is the value of the root
+  function literal: `t => do { if k < 3 { k = k + 1; hostDraw(t) } }`
+  compiles, and `run()` gives `NaN`.
 
 A call in a function that assigns variables of the engine ("Variables that a
 function assigns") publishes the assignments that have executed since the
@@ -3659,7 +3719,16 @@ only at the top of an argument, of scalars, and of a length known when the
 code is compiled and at most `ce.maxCollectionSize`; elsewhere a list is
 taken only where the compiler knows that it is a `List` or a `Tuple` literal
 of the program (also through a record field, a parameter and the result of a
-function). `draw(1..3)` declines: the interpreter passes
+function), or the value of a `Reduce` by a function literal written in the
+call whose step the interpreter lists (CE-2086), from a listed initial value:
+a step that joins the accumulator, at most once, with `List` literals
+(`reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], [])`), a step
+that is such a join of literals only, or a step whose value is a `List` or a
+`Tuple` literal of scalars. A named function as the reducer declines there. The interpreter lists the
+join when it has at most `ce.maxCollectionSize` elements: of a list and an
+initial value of lengths known when the code is compiled, a fold whose
+value can be longer declines; of a run-time length, the fold is taken ("Known
+limitations"). `draw(1..3)` declines: the interpreter passes
 `List(Range(1, 3, 1))` to `figureDraw`, a range in the list of the arguments
 of `draw`; `hostSum(filter([1, 2, 3], x => x > 1))` and `hostSum(1..n)`
 decline, lists of a run-time length.
@@ -3716,16 +3785,19 @@ records of one engine type whose fields have different shapes are two
 shapes, so an `If` with a run-time condition whose arms give them declines
 (R3). A field declared with a union type (`fillPaint: string | color |
 nothing`) is the exception (user decision, 2026-11-27): on JavaScript it
-holds a string, a boolean, `Nothing`, a number or a flat list of numbers,
-whose JavaScript value is the engine's value, and its value is not part of
+holds a string, a boolean, `Nothing`, a number, a flat list of numbers,
+whose JavaScript value is the engine's value, or a colour of one known space,
+whose object carries the space of the engine's colour (CE-2084), and its
+value is not part of
 the shape of the record. So a filled and an unfilled `Figure` are one
 shape: a local, a loop and an `if` can hold either. Where the program can
 hold records whose values at such a field differ, the code only copies the
 field into another record (`Figure(self.kind, …, self.fillPaint, …)`);
 any other read declines, also a return of the field or a call of the host
 with it ("a read of the field fillPaint of Figure, of a union type"). The
-record itself is returned and given to the host as any record. A colour or a record at
-such a field keeps the shape of today. `interval-js` and the `bigint` mode
+record itself is returned and given to the host as any record. A colour
+that can be of several spaces, a list of colours, or a record at such a field
+keeps the shape of today. `interval-js` and the `bigint` mode
 decline a record (user decision), and so does GLSL, but for a vector ("On
 GLSL" below).
 
@@ -3882,7 +3954,9 @@ one of each compile. These rules make that work:
   an argument of a user function.
 - A field that holds a value of either lane (`f.fill` of a value that an
   `if` gives) can be copied into a call of the constructor function, for a
-  parameter that the body only places in its dictionary. Any other read of
+  parameter that the body only places in its dictionary, or into the
+  payload of the type (`R({…, fill -> f.fill})`), at a key declared with a
+  union type that the static type of the field proves. Any other read of
   it declines.
 
 The host receives the interpreter's value `R(payload)`, where the payload
@@ -3980,7 +4054,16 @@ integer: by its static type, or as a parameter of no stated type given a
 proven integer, an integer constant, or a sum, difference, product, negation
 or absolute value of such values (`x + 1`; CE-2050). `x / 2` and
 `floor(ln(t))` there decline: on JavaScript the floor is `-Infinity` at
-`t = 0`, where the interpreter gives an error. Two protocols that implement
+`t = 0`, where the interpreter gives an error. An argument at another
+parameter must have a static type that proves the parameter's. On
+JavaScript, a parameter of no stated type that holds a real for every input
+has the static type `real` there: a positional parameter of the root
+function literal outside the complex mode, and a parameter of a user function
+whose argument has a static type that proves `real` (CE-2104). So
+`(t) => s.rot(t / 100)`, `sin(t / 100)`, `floor(t / 16)` and `t^2` at a
+parameter `real` compile as they do for `t: real`, and so does
+`(u: real) => turn(u)` with `let turn = (t) => s.rot(t / 100)`; `sqrt(t)`
+declines, of type `complex`. Two protocols that implement
 the member for `T`, a conditional conformance, an implementation of the host,
 a first operand that is not a record, and a record of no named type decline.
 
@@ -4713,9 +4796,10 @@ A root function literal whose body ends in a store or in a loop
 `NaN`, the value `Nothing`, as for a body that ends in an assignment of a
 variable of the engine or in a call of a host function of result `nothing`.
 This holds with no array too (`n => do { for k in 1..n { hostDraw(k) } }`).
-The loop or the store is the body or the last statement of its block: a
-body that ends in an `If` whose arm is a loop
-(`do { if t > 1 { for … } }`) declines.
+The loop or the store is the body, the last statement of its block, or the
+last statement of an arm of an `if` that is
+(`do { if t > 1 { for … } }`, `do { if t > 1 { screen[1] = t } }`): `run()`
+gives `NaN` there too, also when no arm is taken.
 
 **These decline:** an array of expression cells, and a value typed bare
 `array`; an array as the result of the code, alone or in a record or a

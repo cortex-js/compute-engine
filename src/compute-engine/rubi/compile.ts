@@ -25,6 +25,7 @@ import type {
 
 import { Pat, slotNames } from './match.js';
 import { toTimesPower } from './normal-form.js';
+import { markCutPowers } from './principal-powers.js';
 
 export type CompiledRule = {
   id: string;
@@ -271,7 +272,9 @@ export function compileRuleDocs(
           bindings: r.bindings,
           condition: r.condition,
           innerCondition: r.innerCondition,
-          rhs: r.rhs,
+          // The powers that cancel a branch cut are written as principal
+          // values when the rule fires (`markCutPowers`).
+          rhs: markCutPowers(r.rhs),
           source: r.source ?? '',
         });
       else skipped.push({ id, reason: reason! });

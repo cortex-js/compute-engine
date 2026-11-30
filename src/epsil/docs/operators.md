@@ -846,6 +846,27 @@ logical implication: it is the mapsto arrow (see
 [Anonymous functions](#anonymous-functions)), which is also what separates a
 `match` pattern from its result.
 
+## The order of the operands of an arithmetic operator
+
+The order in which the operands of an arithmetic operator (`+`, `-`, `*`, `/`)
+are evaluated is not specified: canonicalization reorders the operands of a sum
+and of a product. So the value of an expression that calls a function which
+assigns a variable, and that also reads that variable, is not specified:
+
+```epsil
+let total: real = 0
+let bump = (t: real) => do { total = total + t; total }
+bump(3) + total     // the value is not specified
+```
+
+To read the variable after the call, call the function in a statement of its
+own:
+
+```epsil
+let a = bump(3)
+a + total           // 6
+```
+
 ## Assignment vs. equality
 
 Three spellings, two meanings:

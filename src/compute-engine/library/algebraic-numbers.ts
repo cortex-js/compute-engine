@@ -73,9 +73,27 @@ const numberJson = (n: bigint): Json =>
     ? Number(n)
     : { num: n.toString() };
 
+/**
+ * The name of the library operator of `j` when `j` is its call written with
+ * the qualified head (`["Apply", ["Module", "Divide"], …]`): the MathJSON of
+ * a number or of a library call in a scope where the user defines `Divide`
+ * (CE-1935).
+ */
+const qualifiedHead = (j: Json): string | undefined => {
+  if (!Array.isArray(j) || j[0] !== 'Apply') return undefined;
+  const callee = j[1];
+  return Array.isArray(callee) &&
+    callee.length === 2 &&
+    callee[0] === 'Module' &&
+    typeof callee[1] === 'string'
+    ? callee[1]
+    : undefined;
+};
 const head = (j: Json): string | undefined =>
-  Array.isArray(j) && typeof j[0] === 'string' ? j[0] : undefined;
-const args = (j: Json): Json[] => (Array.isArray(j) ? j.slice(1) : []);
+  qualifiedHead(j) ??
+  (Array.isArray(j) && typeof j[0] === 'string' ? j[0] : undefined);
+const args = (j: Json): Json[] =>
+  !Array.isArray(j) ? [] : j.slice(qualifiedHead(j) === undefined ? 1 : 2);
 
 /** A rational literal, as MathJSON writes one. */
 function rationalOf(j: Json): Rational | undefined {

@@ -541,7 +541,6 @@ describe('IR profile, batch G14: declines', () => {
     ['an untyped parameter of a run-time length on GLSL', ['gu', 'P'], 'glsl', /a list of rank 2 on glsl|run-time length/],
     ['Sum of a list of points (a point)', ['Sum', 'P'], 'javascript', /a term that is not a number/],
     ['a list of points scaled by a list of another stated length', ['Multiply', 'S', ['List', 1, 2]], 'javascript', /another shape/],
-    ['a list of points read by a function body (a capture)', ['cap', 1], 'javascript', /reads the input P of type list<tuple<real, real>>/],
     ['a scalar after a list of points', ['List', ['ga', 'P'], ['ga', 'x']], 'javascript', /x: an argument of ga of another shape than at its first call: the parameter L is a list of points of 2 numbers \(real here\)/],
     ['a call of the result of the same function', ['ga', ['ga', 'P']], 'javascript', /the parameter L is a list of points of 2 numbers \(real here\)/],
     ['an integer after a list of points', ['Add', ['ga', 'P'], ['ga', ['Length', 'P']]], 'javascript', /the parameter L is a list of points of 2 numbers \(integer here\)/],
@@ -552,6 +551,10 @@ describe('IR profile, batch G14: declines', () => {
     const d = failure(() => compile(box(json), { ...IR, to } as never));
     expect(d?.code).toBe('outside-profile');
     expect(d?.message).toMatch(cause);
+  });
+
+  test('a list of points read by a function body (a capture) compiles on JavaScript (CE-2100)', () => {
+    check(['cap', 1], POINTS);
   });
 
   test('an untyped parameter given a list of points and a point: one function for each (CE-1652, step 4b)', () => {

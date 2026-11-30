@@ -41,7 +41,7 @@ import {
 } from './binding-sites.js';
 import { isInvalidNonCollection } from './error-value.js';
 import { copyContextStack } from './evaluation-epoch.js';
-import { isQualifiedName } from '../library-shadowing.js';
+import { isQualifiedName, shadowedLibraryNames } from '../library-shadowing.js';
 import { staticBindingIn, staticParentOf } from '../static-typing-view.js';
 import {
   beforeDefinitionWrite,
@@ -267,6 +267,79 @@ export function withBorrowedBinding<T>(
     bindings.clear();
     ce.popScope();
   }
+}
+
+/**
+ * Run `build` in a scope where each library name that a user binding of the
+ * current scope chain shadows (`shadowedLibraryNames()`) resolves to its
+ * library definition again, as `withBorrowedBinding()` does for one name,
+ * except the names that `exprs` or `keep` holds. Code that builds library
+ * calls by name (`ce.function('Divide', …)`, as the solver builds its roots)
+ * then builds calls of the library operators, also in a scope with a user
+ * function `Divide`.
+ *
+ * A name that `exprs` holds (an operator or a symbol, also in an operand
+ * that a lazy operator holds raw) keeps the binding of the current scope:
+ * an operand that `build` canonicalizes, or a name that it looks up (the
+ * type of an unknown named `Pi`), then reads the user definition. So
+ * `build` reads the user definitions of every name of its input, and the
+ * library definitions of the other names. When no name is shadowed, which
+ * is the usual case, `build` runs in the current scope.
+ */
+export function withLibraryBindings<T>(
+  ce: ComputeEngine,
+  exprs: ReadonlyArray<Expression>,
+  keep: Iterable<string>,
+  build: () => T
+): T {
+  const system = ce._evalContextStack[0]?.lexicalScope;
+  if (system === undefined) return build();
+  const shadowed = shadowedLibraryNames(ce);
+  if (shadowed.size === 0) return build();
+  const names = new Set(keep);
+  for (const x of exprs) collectNames(x, names);
+  let bindings: Map<string, BoxedDefinition> | undefined;
+  for (const name of shadowed) {
+    if (names.has(name)) continue;
+    const library = system.bindings.get(name);
+    // A name that a caller-supplied library defined reads its library
+    // definition already.
+    if (library === undefined || ce.lookupDefinition(name) === library)
+      continue;
+    // The system scope is the home of the library definition: mark it
+    // before the definition is in the temporary scope (see
+    // `withBorrowedBinding()`).
+    if (!hasCallableHome(library)) markCallableHome(library, system);
+    (bindings ??= new Map()).set(name, library);
+  }
+  if (bindings === undefined) return build();
+  ce.pushScope({
+    parent: ce.context.lexicalScope,
+    bindings,
+    noAutoDeclare: true,
+  });
+  for (const [name, library] of bindings)
+    if ('operator' in library)
+      markBorrowedOperator(ce.context.lexicalScope, name);
+  try {
+    return build();
+  } finally {
+    // The scope borrows definitions; popping it must not dispose them.
+    bindings.clear();
+    ce.popScope();
+  }
+}
+
+/** Add to `names` each operator and symbol name of `expr`, also in the
+ * operands that a lazy operator holds raw. */
+function collectNames(expr: Expression, names: Set<string>): void {
+  if (isSymbol(expr)) {
+    names.add(expr.symbol);
+    return;
+  }
+  if (!isFunction(expr)) return;
+  names.add(expr.operator);
+  for (const op of expr.ops) collectNames(op, names);
 }
 
 /**

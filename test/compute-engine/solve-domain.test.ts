@@ -1367,20 +1367,23 @@ describe('SOLVE OVER A DOMAIN — a root list is given only when it is complete'
     expect(isUnevaluated(zero.box(['Solve', j0Product, 'x']))).toBe(true);
   });
 
-  // A root written with the library π names `Pi` in its MathJSON, and it
-  // has the user value when it is boxed again.
+  // The solver runs with the library `Pi` (CE-1784): a root written with the
+  // library π names it `["Module", "Pi"]` in its MathJSON, which keeps its
+  // value when it is boxed again in the scope of the user `Pi`.
   test('a user value of Pi', () => {
     const engine = new ComputeEngine();
     engine.pushScope();
     engine.declare('Pi', { value: 3 });
-    // `[0, Pi]` boxed again to `[0, 3]`
-    expect(
-      isUnevaluated(
-        solveIn(['Multiply', 'x', ['Sin', 'x']], ['Interval', 0, 4], engine)
-      )
-    ).toBe(true);
-    expect(isUnevaluated(solveIn(['Sin', 'x'], 'RealNumbers', engine))).toBe(
-      true
+    const roots = solveIn(
+      ['Multiply', 'x', ['Sin', 'x']],
+      ['Interval', 0, 4],
+      engine
+    ).evaluate();
+    expect(roots.json).toEqual(['List', 0, ['Module', 'Pi']]);
+    const values = engine.expr(roots.json).N();
+    expect(values.ops.map((r) => r.re)).toEqual([0, Math.PI]);
+    expect(solveIn(['Sin', 'x'], 'RealNumbers', engine).evaluate().json).toEqual(
+      ['List', ['Multiply', ['Module', 'Pi'], ['ArbitraryInteger', 1]]]
     );
     // The root π is not in the domain
     expect(

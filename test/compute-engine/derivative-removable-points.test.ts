@@ -275,3 +275,134 @@ describe('SERIES AT A REMOVABLE POINT OF THE DERIVATIVE', () => {
     expect(result.isSame(ce.expr(expected).evaluate())).toBe(true);
   });
 });
+
+//
+// A function literal whose body is not a call of the table (a composition,
+// a multiple, a sum): the closed form of the derivative is `NaN` at the
+// point, and the value comes from the Taylor series of the body there.
+//
+describe('THE DERIVATIVE OF A FORMULA AT A REMOVABLE POINT', () => {
+  test.each<[Json, Json]>([
+    [
+      [
+        'Apply',
+        ['Derivative', ['Function', ['EllipticK', ['Multiply', 2, 'x']], 'x']],
+        0,
+      ],
+      ['Divide', 'Pi', 4],
+    ],
+    [
+      [
+        'Apply',
+        ['Derivative', ['Function', ['Multiply', 2, ['EllipticK', 'x']], 'x']],
+        0,
+      ],
+      ['Divide', 'Pi', 4],
+    ],
+    [
+      [
+        'Apply',
+        ['Derivative', ['Function', ['EllipticE', ['Multiply', 2, 'x']], 'x']],
+        0,
+      ],
+      ['Divide', ['Negate', 'Pi'], 4],
+    ],
+    [
+      [
+        'Apply',
+        [
+          'Derivative',
+          ['Function', ['Add', ['LambertW', 'x'], ['Sin', 'x']], 'x'],
+        ],
+        0,
+      ],
+      2,
+    ],
+    [
+      [
+        'Apply',
+        [
+          'Derivative',
+          ['Function', ['PolyLog', 2, ['Multiply', 3, 'x']], 'x'],
+          2,
+        ],
+        0,
+      ],
+      ['Rational', 9, 2],
+    ],
+    // The point of the table is at the value 0 of the operand, not of `x`.
+    [
+      [
+        'Apply',
+        ['Derivative', ['Function', ['EllipticK', ['Subtract', 'x', 1]], 'x']],
+        1,
+      ],
+      ['Divide', 'Pi', 8],
+    ],
+  ])('%j', (expr, expected) => {
+    const result = value(expr);
+    expect(result.isSame(ce.expr(expected).evaluate())).toBe(true);
+  });
+
+  test('a function defined by a formula', () => {
+    const engine = new ComputeEngine();
+    engine.parse('f(x) := \\operatorname{EllipticK}(2x)').evaluate();
+    expect(
+      engine
+        .expr(['Apply', ['Derivative', 'f'], 0])
+        .evaluate()
+        .isSame(engine.expr(['Divide', 'Pi', 4]).evaluate())
+    ).toBe(true);
+  });
+
+  test('N() and the asynchronous evaluation', async () => {
+    const expr = ce.expr([
+      'Apply',
+      ['Derivative', ['Function', ['EllipticK', ['Multiply', 2, 'x']], 'x']],
+      0,
+    ]);
+    expect(expr.N().re).toBeCloseTo(Math.PI / 4, 14);
+    const result = await expr.evaluateAsync();
+    expect(result.isSame(value(['Divide', 'Pi', 4]))).toBe(true);
+  });
+
+  // Under `.N()` the argument is a float: the point is its written exact
+  // value.
+  test('N() at a rational point', () => {
+    const expr = ce.expr([
+      'Apply',
+      [
+        'Derivative',
+        ['Function', ['EllipticK', ['Subtract', 'x', ['Rational', 1, 2]]], 'x'],
+      ],
+      ['Rational', 1, 2],
+    ]);
+    expect(expr.evaluate().isSame(value(['Divide', 'Pi', 8]))).toBe(true);
+    expect(expr.N().re).toBeCloseTo(Math.PI / 8, 14);
+  });
+
+  // A parameter of the body can have a value where the series of the
+  // generic case does not hold; a pole, a branch point and a body with no
+  // series at the point keep the closed form.
+  test.each<Json>([
+    [
+      'Apply',
+      ['Derivative', ['Function', ['EllipticK', ['Multiply', 'a', 'x']], 'x']],
+      0,
+    ],
+    [
+      'Apply',
+      ['Derivative', ['Function', ['Divide', ['Sin', 'x'], 'x'], 'x']],
+      0,
+    ],
+    ['Apply', ['Derivative', ['Function', ['Sqrt', 'x'], 'x']], 0],
+    [
+      'Apply',
+      ['Derivative', ['Function', ['Multiply', 'x', ['Ln', 'x']], 'x']],
+      0,
+    ],
+  ])('%j is not read from a series', (expr) => {
+    for (const result of [value(expr), ce.expr(expr).N()])
+      expect(result.isFinite === true).toBe(false);
+  });
+});

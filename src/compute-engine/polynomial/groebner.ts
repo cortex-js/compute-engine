@@ -79,7 +79,7 @@ export const GROEBNER_TERM_BUDGET = 120_000_000;
  */
 /**
  * The characteristic is neither 0 nor a prime: it fails the primality test,
- * or, above 3.3·10²⁴ where the test is only probable, an element has no
+ * or, above 3.19·10²³ where the test is only probable, an element has no
  * inverse.
  */
 export class CharacteristicNotPrimeError extends RangeError {
@@ -358,7 +358,7 @@ function largePrimeDomain(p: bigint): Domain<bigint> {
       [u0, u1] = [u1, u0 - q * u1];
     }
     const inv = mod(u0);
-    // `isPrimeBigint` is only probable above 3.3·10²⁴: a composite modulus
+    // `isPrimeBigint` is only probable above 3.19·10²³: a composite modulus
     // shows as an element with no inverse.
     if ((a * inv) % p !== 1n) throw new CharacteristicNotPrimeError(p);
     return inv;

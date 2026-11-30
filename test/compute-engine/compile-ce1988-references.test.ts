@@ -561,11 +561,11 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
     const { ce, fvs } = keeping();
     executeEpsil(
       ce,
-      'let c = (t: real) => do { let L = [t, t]; hostKeep((x: real) => x + L[1]) }\nc(1); c(2)'
+      'let c = (t: real) => do { let L = [[t], [t, t]]; hostKeep((x: real) => x + L[1][1]) }\nc(1); c(2)'
     );
     const r = quiet(() => compile(fvs[0], { references: true })) as any;
     expect(r.success).toBe(false);
-    expect(r.error).toMatch(/reads the local L of type list<number>/);
+    expect(r.error).toMatch(/reads the local L of type list<list</);
   });
 
   test('a local of another type: the loop form declines, and without the option the value is in the code', () => {
@@ -591,12 +591,12 @@ describe('CE-1988 references: the graph that the compilation reaches', () => {
     });
     executeEpsil(
       ce,
-      'let d = (t: real) => do { let L = [t, t]; hostFill((x, y) => x + y + L[1]) }\nd(5)'
+      'let d = (t: real) => do { let L = [[t], [t, t]]; hostFill((x, y) => x + y + L[1][1]) }\nd(5)'
     );
     expect(results).toEqual([
       [
         false,
-        expect.stringMatching(/reads the local L of type list<number>/),
+        expect.stringMatching(/reads the local L of type list<list</),
         8,
       ],
       [true, ['L', 'kernelFn'], 8],

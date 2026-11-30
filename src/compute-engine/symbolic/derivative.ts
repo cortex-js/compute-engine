@@ -25,7 +25,13 @@ import {
 import {
   functionLiteralParameterName,
   isDestructuringParameter,
+  isScalarType,
 } from '../boxed-expression/function-literal.js';
+import {
+  broadcastableParamSlots,
+  evaluatedSlotPlan,
+  paramsAreScalar,
+} from '../boxed-expression/boxed-function.js';
 import {
   collectBinderNames,
   isOperatorDef,
@@ -52,7 +58,7 @@ import {
 } from '../../common/type/utils.js';
 import { parseType } from '../../common/type/parse.js';
 import { isValidType } from '../../common/type/primitive.js';
-import { isSubtype } from '../../common/type/subtype.js';
+import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import {
   boundVariableBindings,
   boundVariableNamesInOperand,
@@ -2236,7 +2242,8 @@ function differentiateApplied(
     if (!argPrime.isValid) return undefined;
     if (argPrime.isSame(0)) continue;
     if (isPointDerivative(arg, argPrime)) return decline();
-    if (isReducedCollectionDerivative(node, arg, argPrime)) return decline();
+    if (isUnmappedCollectionDerivative(fn, i, node, arg, argPrime))
+      return decline();
     const nextOrders = orders.slice();
     nextOrders[i] = (nextOrders[i] ?? 0) + 1;
     const nextDeriv = ce._fn('Derivative', [
@@ -2743,31 +2750,56 @@ function isPointDerivative(arg: Expression, argPrime: Expression): boolean {
 }
 
 /**
- * Whether `call`, a call with the argument `arg`, is a number while `arg`,
- * or `argPrime`, the derivative of `arg`, is a collection: then the chain
+ * Whether `call`, a call of `fn` with the argument `arg` at slot `slot`, is
+ * not known to apply `fn` to each element of `arg` while `arg`, or
+ * `argPrime`, the derivative of `arg`, can be a collection: then the chain
  * rule `F′(g)·g′` has no correct form, and the derivative of the call
  * declines, as for a point argument (`isPointDerivative()`).
  *
- * Such a call reduces the collection to one number (`Min`, `Max`, `Mean`,
- * `Norm` of a list, or a function declared `(list<number>) -> number`). Its
- * partial derivative with respect to the collection is a gradient, and its
- * product with the derivative of the collection is a dot product. The
- * `Multiply` of the chain rule multiplies each element instead: it would
- * give the list `[2x·Min′(…), (2x - 2)·Min′(…)]` for the derivative of the
- * number `Min([x^2, (x - 1)^2])`.
+ * The `Multiply` of the chain rule multiplies each element of `g′`. That is
+ * correct only when the call is the list of the calls on the elements: its
+ * type is a collection and the slot maps to the cells (`mappedSlots()`:
+ * `Sin`, a function with a number parameter, a function that is not
+ * declared). For any other call, the product has the wrong shape:
+ * - A call that reduces the collection to one number (`Min`, `Norm`, a
+ *   function declared `(list<number>) -> number`) has a gradient as its
+ *   partial derivative, and the product with `g′` is a dot product: the
+ *   `Multiply` gives the list `[2x·Min′(…), (2x - 2)·Min′(…)]` for the
+ *   derivative of the number `Min([x^2, (x - 1)^2])`.
+ * - A call whose type is a union or `expression` (`MatrixMultiply(L, L)`,
+ *   `CharacteristicPolynomial(M)` inside `D`), a tuple (`Quartiles(L)`) or a
+ *   collection that is not the list of the element calls (`Sort(L)`, a
+ *   function declared `(list<number>) -> list<number>`).
  *
- * An operator that is applied to each element of a list (`Sin`, a function
- * with a number parameter) gives a list, so its call is not a number and the
- * chain rule applies, element by element. So does a call whose type is not
- * known (an undeclared function), and a caller that gives no `call`.
+ * An argument can be a collection when its type is a collection or a union
+ * with a collection member (`x·U`, with `U: number | list<number>`).
  */
-function isReducedCollectionDerivative(
+function isUnmappedCollectionDerivative(
+  fn: Expression,
+  slot: number,
   call: Expression | undefined,
   arg: Expression,
   argPrime: Expression
 ): boolean {
-  if (call === undefined || !call.type.matches('number')) return false;
-  return arg.type.matches('collection') || argPrime.type.matches('collection');
+  if (!canBeCollection(arg.type.type) && !canBeCollection(argPrime.type.type))
+    return false;
+  if (call === undefined || !call.type.matches('collection')) return true;
+  return mappedSlots(fn)?.(slot) !== 'cells';
+}
+
+/** Whether `t` is a collection type or a union with a collection member.
+ * A string is not a collection here, as in `differentiateMappedCall()`, and
+ * neither is `never`. A transparent alias is unfolded
+ * (`unfoldAliasOnDescent()`), once per path of the walk; a nominal
+ * reference stays folded. */
+function canBeCollection(t: Type, seen: AliasDescent = undefined): boolean {
+  if (t === 'never' || isSubtype(t, 'string')) return false;
+  if (isSubtype(t, 'collection')) return true;
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (typeof r !== 'object' || r.kind !== 'union') return false;
+  return r.types.some((arm) => canBeCollection(arm, unfolded.seen));
 }
 
 /** Whether the type of `expr` is a point or a list of points. */
@@ -3534,7 +3566,7 @@ function differentiateNode(
   // `differentiateApplied()`.
   //
   // The generic chain rule has no correct form for a list argument
-  // (`isReducedCollectionDerivative()`). `Min` or `Max` with several
+  // (`isUnmappedCollectionDerivative()`). `Min` or `Max` with several
   // arguments is left to it: it declines when one of them is a list.
   if (
     (expr.operator === 'Min' || expr.operator === 'Max') &&
@@ -5638,10 +5670,17 @@ function differentiateUnknownApplication(
   // that binding.
   const opSym = withCallableBinding(expr, () => ce.symbol(expr.operator));
 
+  // A call that maps over a written-out list is the list of the calls on its
+  // elements, so its derivative is the list of their derivatives. The rules
+  // below take the list as the argument of `f′`.
+  const mapped = differentiateMappedCall(expr, opSym, v, depth, trace);
+  if (mapped !== null) return mapped;
+
   // The `derivative` key of the definition, when there is one, comes first:
   // it is what the author of the operator stated, and it has precedence over
   // differentiating the body of a function-literal `evaluate` handler.
   const keyed = differentiateWithDerivativeKey(expr, opSym, v, depth, trace);
+  if (keyed === null) return undefined;
   if (keyed !== undefined) return keyed;
 
   // Try resolving user-defined function calls before falling back to
@@ -5695,6 +5734,141 @@ function differentiateUnknownApplication(
 }
 
 /**
+ * The derivative of `expr`, a call that maps over a list written out as a
+ * `List` literal, as the derivative of the list of the calls on its
+ * elements: with `f` declared `(broadcastable<number>) -> number`,
+ * `D(f([x², (x − 1)²]), x)` is `[2x·f′(x²), (2x − 2)·f′((x − 1)²)]`.
+ *
+ * The slots that map (`mappedSlots()`) are those of the declared
+ * `broadcastable<T>` plan of the function, or every parameter of a signature
+ * whose parameters are all scalar. An argument at a slot that does not map
+ * stays whole in each call. The rule applies only when the type of the call
+ * is a list. An element of a mapped `List` argument that is itself a list is
+ * mapped again by the derivative of the element call, as the evaluation
+ * does at a slot that maps to the cells.
+ *
+ * Returns `null` when the rule does not apply: the caller continues with its
+ * other rules. Returns `undefined` (the derivative stays unevaluated) when the
+ * call maps but its derivative cannot be found this way: the `List`
+ * arguments have different lengths, a `List` argument is at a slot that maps
+ * one rank only (`broadcastable<unknown>`, `broadcastable<list<number>>`:
+ * the derivative of an element call would map that element again), or
+ * another mapped argument can be a collection. A string is not a collection
+ * here, as in the evaluation, and an argument of type `unknown` is read as a
+ * scalar, as the type of the call reads it.
+ */
+function differentiateMappedCall(
+  expr: Expression & FunctionInterface,
+  opSym: Expression,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined | null {
+  const args = expr.ops;
+  if (!args.some((arg) => isFunction(arg, 'List'))) return null;
+  if (!expr.type.matches('list')) return null;
+  const slotAt = mappedSlots(opSym);
+  if (slotAt === undefined) return null;
+
+  let length: number | undefined;
+  for (const [i, arg] of args.entries()) {
+    const slot = slotAt(i);
+    if (slot === undefined) continue;
+    if (isFunction(arg, 'List')) {
+      if (slot !== 'cells') return undefined;
+      if (length !== undefined && length !== arg.nops) return undefined;
+      length = arg.nops;
+    } else if (
+      !arg.type.matches('string') &&
+      (arg.type.matches('collection') || !isScalarType(arg.type.type))
+    )
+      return undefined;
+  }
+  if (length === undefined) return null;
+
+  const ce = expr.engine;
+  const calls: Expression[] = [];
+  for (let k = 0; k < length; k++) {
+    const elementArgs = args.map((arg, i) =>
+      slotAt(i) !== undefined && isFunction(arg, 'List') ? arg.ops[k] : arg
+    );
+    calls.push(
+      withCallableBinding(expr, () => ce.function(expr.operator, elementArgs))
+    );
+  }
+  const list = ce.function('List', calls);
+  recordD(trace, expr, v, 'derivative.rewrite', () => dPlaceholder(list, v));
+  return differentiate(list, v, depth + 1, trace);
+}
+
+/** How the evaluation maps a list argument at a slot: to the cells (an
+ * element that is a list is mapped again), or one rank only (each element
+ * binds whole). */
+type SlotMap = 'cells' | 'one-rank';
+
+/**
+ * For a call of `opSym`, how the evaluation maps a list argument at each
+ * argument slot, or `undefined` for a slot that binds its argument whole.
+ * `undefined` (no function) when no slot is known to map.
+ *
+ * - A declared `broadcastable<T>` plan (`broadcastableParamSlots()`); for an
+ *   operator definition, only when its evaluation maps there
+ *   (`evaluatedSlotPlan()`). A slot whose element type can hold a list
+ *   (`broadcastable<unknown>`, `broadcastable<list<number>>`) maps one rank,
+ *   as `slotMapsOneRank()` in the evaluation reads it.
+ * - Otherwise, a signature whose fixed parameters are all scalar
+ *   (`paramsAreScalar()`) maps to the cells at each of them: for a function
+ *   symbol (`u: (number) -> number`, or a function that is not declared), and
+ *   for an operator definition with the `broadcastable` flag. A user function
+ *   is not read here: its body is differentiated with the list in place.
+ */
+function mappedSlots(
+  opSym: Expression
+): ((i: number) => SlotMap | undefined) | undefined {
+  const fromPlan = (
+    plan: ReturnType<typeof broadcastableParamSlots>
+  ): ((i: number) => SlotMap | undefined) | undefined =>
+    plan === undefined
+      ? undefined
+      : (i) => {
+          const slot = plan.at(i);
+          if (!slot.mappable) return undefined;
+          return slot.cells === true ||
+            (slot.elements !== undefined && cannotHoldAList(slot.elements))
+            ? 'cells'
+            : 'one-rank';
+        };
+  const def = opSym.operatorDefinition;
+  if (def !== undefined) {
+    const declared = evaluatedSlotPlan(def);
+    if (declared !== undefined) return fromPlan(declared);
+    if (def.broadcastable !== true || def.isUserFunctionDefinition)
+      return undefined;
+    return scalarSlots(def.signature.type);
+  }
+  // A function with no definition has the type `unknown`.
+  const sig = opSym.type.type;
+  return fromPlan(broadcastableParamSlots(sig)) ?? scalarSlots(sig);
+}
+
+/** Each fixed parameter of `sig` maps to the cells when they are all
+ * scalar, and every slot of a function with no signature does. A
+ * function-typed parameter (a callback, which `paramsAreScalar()` admits)
+ * binds its argument whole. */
+function scalarSlots(
+  sig: Type
+): ((i: number) => SlotMap | undefined) | undefined {
+  if (sig === 'unknown' || sig === 'function') return () => 'cells';
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined || !paramsAreScalar(sig)) return undefined;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  return (i) => {
+    const t = params[i]?.type;
+    return t === undefined || isSubtype(t, 'function') ? undefined : 'cells';
+  };
+}
+
+/**
  * The derivative of `expr`, an application `F(g₁, …, gₙ)`, from the
  * `derivative` key of the definition of `F` (see `OperatorDerivative` in
  * `types-definitions.ts`), by the chain rule:
@@ -5711,7 +5885,10 @@ function differentiateUnknownApplication(
  *
  * Returns `undefined` when the definition has no `derivative` key, or the
  * application has no arguments. The caller then continues with its other
- * rules.
+ * rules. Returns `null` when the key applies but the chain rule has no
+ * correct form (a point or a collection argument, see below): the
+ * derivative stays unevaluated, and the caller does not differentiate the
+ * body of the `evaluate` handler in place of the key.
  */
 function differentiateWithDerivativeKey(
   expr: Expression & FunctionInterface,
@@ -5719,7 +5896,7 @@ function differentiateWithDerivativeKey(
   v: string,
   depth: number,
   trace: DerivativeTrace | undefined
-): Expression | undefined {
+): Expression | undefined | null {
   const key = opSym.operatorDefinition?.derivative;
   if (key === undefined) return undefined;
   const args = expr.ops;
@@ -5754,9 +5931,9 @@ function differentiateWithDerivativeKey(
   // A decline removes the steps recorded from here on, as in
   // `differentiateApplied()`.
   const recorded = trace?.length ?? 0;
-  const decline = (): undefined => {
+  const decline = (): null => {
     if (trace) trace.length = recorded;
-    return undefined;
+    return null;
   };
 
   recordD(trace, expr, v, 'derivative.chain-rule', () => {
@@ -5785,16 +5962,19 @@ function differentiateWithDerivativeKey(
     // that the `derivative` key gives is a number `c`: the Jacobian is then
     // `c·I`. A partial that is a point (a gradient), or that the key does
     // not give (the symbolic `Apply(Derivative(F, …), …)`), declines
-    // (`isPointDerivative()`). For a list argument of an application that
-    // is a number, the product is never correct
-    // (`isReducedCollectionDerivative()`).
-    if (
-      isPointDerivative(arg, argPrime) &&
-      (isPointValued(p) ||
-        (isFunction(p, 'Apply') && isFunction(p.op1, 'Derivative')))
-    )
+    // (`isPointDerivative()`), and so does an application that is not a
+    // collection (`c·I` gives a point, not a number). For any other
+    // collection argument, the product is correct only when the application
+    // maps `F` to each element (`isUnmappedCollectionDerivative()`).
+    if (isPointDerivative(arg, argPrime)) {
+      if (
+        isPointValued(p) ||
+        (isFunction(p, 'Apply') && isFunction(p.op1, 'Derivative')) ||
+        !expr.type.matches('collection')
+      )
+        return decline();
+    } else if (isUnmappedCollectionDerivative(opSym, i, expr, arg, argPrime))
       return decline();
-    if (isReducedCollectionDerivative(expr, arg, argPrime)) return decline();
     terms.push(p.mul(argPrime));
   }
   if (terms.length === 0) return ce.Zero;

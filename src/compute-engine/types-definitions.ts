@@ -828,9 +828,14 @@ export type OperatorDerivativeHandler = (
  * the partial derivative is a point (a gradient) or is not given, the
  * derivative of the application stays unevaluated.
  *
- * When the application is a number and an argument that depends on `v` is
- * a list or a point (a function declared `(list<number>) -> number`), the
- * partial derivative is a gradient and the product is never correct: the
+ * When an argument that depends on `v` can be a collection (its type is a
+ * collection, or a union with a collection member), the product multiplies
+ * each element. It is correct only when the application is the list of the
+ * applications of `F` on the elements: its type is a collection, and the
+ * definition maps the argument to each element (the `broadcastable` flag
+ * with scalar parameters, or a `broadcastable<T>` parameter of scalar `T`).
+ * Otherwise (an application that is a number, such as a function declared
+ * `(list<number>) -> number`, a tuple, or a list that does not map), the
  * derivative of the application stays unevaluated, whatever the key gives.
  *
  * @category Definitions
@@ -1014,6 +1019,15 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      * @internal
      */
     _validationSignature?: Type;
+
+    /** The definition is the clause set of a function defined by clauses
+     * (`multi-clause.ts`). The boxed definition has the flag from its
+     * construction, so the callers that `updateDef()` derives again when it
+     * installs the definition read its clause signatures.
+     *
+     * @internal
+     */
+    _isMultiClause?: boolean;
 
     /** Return the sign of the function expression.
      *

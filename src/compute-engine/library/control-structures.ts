@@ -184,6 +184,7 @@ import {
 } from '../boxed-expression/type-guards.js';
 import {
   FLAT_MASK_TYPE,
+  armHasAction,
   isListCondition,
   isStatementArm,
 } from '../boxed-expression/conditional-value.js';
@@ -567,7 +568,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
     If: {
       description:
         '`If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `Missing` otherwise, as for a restriction `e1\\{c\\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated.\n' +
-        'When `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list.',
+        'When `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list. A branch with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a list condition is then an `incompatible-type` error.',
       lazy: true,
       // The condition is a value, the branches are statements.
       operands: (ops) =>
@@ -727,6 +728,9 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         // for other operators: the expression is invalid, and its evaluate
         // handler is never called with an absent operand.
         while (xs.length < 2) xs.push(engine.error('missing'));
+        // A branch with an action needs a boolean condition
+        // (`listConditionOfAction`).
+        xs[0] = listConditionOfAction(engine, xs[0], xs.slice(1)) ?? xs[0];
         // A condition that is a flat list of booleans selects element-wise,
         // and its arms must be numbers or points (a boolean and a statement
         // are also accepted): an arm that is not is a static error, and the
@@ -1186,6 +1190,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         'Element-wise selection: when a condition is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position, as `numpy.select` does, and the value is a list. At each position, the first clause whose condition is `True` there gives the value: an expression that is a list gives its element at that position, any other expression gives its own value. With `L = [1, 3, 5]`, `Which(L < 2, 10, L < 4, L, True, 0)` is `[10, 3, 0]`. A selected expression whose type is a list and whose elements cannot be read yet (`foo(L)` with `foo` undeclared) keeps the `Which` symbolic.\n' +
         '  - A condition that is not a list applies to every position.\n' +
         '  - Every expression is a number, a point, or a flat list of numbers or of points with the length of the condition, and all have one kind. A nested list, a list of another length, a string and a list of strings are static errors, as is a condition that is a nested list or holds a `Missing` cell. A relation (a boolean) is accepted.\n' +
+        '  - An expression with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a condition that is a list, in its clause or an earlier one, is an `incompatible-type` error.\n' +
         '  - A position that no clause selects holds `NaN` for a number, a point whose coordinates are `NaN` for a point, and `Missing` for a boolean.',
       keywords: ['piecewise'],
       lazy: true,
@@ -1364,6 +1369,16 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
             ? conditionOperand(options.engine, x.canonical)
             : canonicalArm(options.engine, x, false)
         );
+        // A branch with an action needs a boolean condition: a condition
+        // that is a list is an error when an arm of its clause or of a later
+        // clause has an action (`listConditionOfAction`).
+        for (let i = 0; i < ops.length; i += 2)
+          ops[i] =
+            listConditionOfAction(
+              options.engine,
+              ops[i],
+              ops.filter((_, k) => k > i && k % 2 === 1)
+            ) ?? ops[i];
         if (ops.some((x, i) => i % 2 === 0 && isListCondition(x))) {
           const armError = selectionArmError(
             options.engine,
@@ -2465,6 +2480,32 @@ function evaluateConnective(
   // Every survivor is the non-deciding value (`True` for `And`, `False`
   // for `Or`).
   return ce.symbol(op === 'And' ? 'True' : 'False');
+}
+
+/**
+ * The `incompatible-type` error (a `boolean` expected) for the condition
+ * `cond` of a selection when `cond` is a list and one of the arms `arms`
+ * that it can select holds an action (`armHasAction()`), or `undefined`.
+ * An action has no value at each position, so a branch with an action
+ * needs a boolean condition (user decision 2026-11-25, CE-739).
+ *
+ * Without `evaluated`, `cond` is a list when its static type is a flat list
+ * of booleans (`isListCondition()`): the canonical form. With `evaluated`,
+ * `cond` is the value of the condition, and it is a list when it is an
+ * indexed collection: the evaluation, for a condition whose static type
+ * does not settle it (`M[1]` with `M: list<any>`).
+ */
+function listConditionOfAction(
+  ce: ComputeEngine,
+  cond: Expression,
+  arms: ReadonlyArray<Expression | undefined>,
+  evaluated = false
+): Expression | undefined {
+  const isList = evaluated
+    ? isBroadcastableCollection(cond)
+    : isListCondition(cond);
+  if (!isList || !arms.some((arm) => armHasAction(arm))) return undefined;
+  return ce.typeError('boolean', cond.type, cond);
 }
 
 /**
@@ -3648,6 +3689,15 @@ function evaluateIf(
         ? engine.Missing
         : maskedValue(engine, ifTrue))
     );
+  // A branch with an action needs a boolean condition: a condition whose
+  // value is a list is an error (`listConditionOfAction`).
+  const actionError = listConditionOfAction(
+    engine,
+    evaluated,
+    [ifTrue, ifFalse],
+    true
+  );
+  if (actionError !== undefined) return actionError;
   // A single-branch `If(c, e)` whose arm is a value is the restriction
   // `e\{c\}`, which the parser reads as this `If` (`evaluateRestriction()`):
   // a list of conditions masks element by element (truncated to the shorter
@@ -4048,7 +4098,15 @@ function evaluateWhich(
       // `docs/BROADCAST-MODEL.md`). Every earlier
       // clause fell through (its condition was a scalar `False`),
       // so it can never select and the remaining clauses carry the whole
-      // selection.
+      // selection. An arm of those clauses with an action needs a boolean
+      // condition: a list is then an error (`listConditionOfAction`).
+      const actionError = listConditionOfAction(
+        options.engine,
+        evaluated,
+        args.filter((_, k) => k > i && k % 2 === 1),
+        true
+      );
+      if (actionError !== undefined) return actionError;
       const mask = conditionCells(evaluated);
       if (mask !== undefined) {
         const clauses: { cond: Expression; arm: Expression }[] = [];
@@ -5665,28 +5723,35 @@ function canonicalArm(
  * contains a `Return`, or a `Break` carrying an operand. Used by the `Loop`
  * type handler: a for-effect loop is otherwise `nothing`.
  */
-function loopBodyYieldsValue(structure: OperandStructure | undefined): boolean {
+function loopBodyYieldsValue(
+  structure: OperandStructure | undefined,
+  seen: Set<OperandDescriptor> = new Set()
+): boolean {
   if (structure === undefined) return false;
+  // `seen` holds the descriptors already searched, each of which gave false:
+  // a node shared by several operands has one descriptor per walk, so the
+  // search is linear in the number of nodes, not of paths.
+  const child = (c: OperandDescriptor): boolean => {
+    if (seen.has(c)) return false;
+    seen.add(c);
+    return loopBodyYieldsValue(c.structureOf?.(), seen);
+  };
   switch (structure.kind) {
     case 'application':
       if (structure.head === 'Return') return true;
       if (structure.head === 'Break' && structure.children.length > 0)
         return true;
-      return structure.children.some((c) =>
-        loopBodyYieldsValue(c.structureOf?.())
-      );
+      return structure.children.some(child);
     // A `Tuple` and a `List` literal are applications of `Tuple`/`List` in
     // the expression tree, so their elements are searched too — neither head
     // is a short-circuit, only their contents can be.
     case 'tuple':
     case 'list-literal':
-      return structure.elements.some((c) =>
-        loopBodyYieldsValue(c.structureOf?.())
-      );
+      return structure.elements.some(child);
     // A nested function literal's parameters are bare symbols, so only its
     // body can carry a short-circuit.
     case 'function-literal':
-      return loopBodyYieldsValue(structure.body);
+      return loopBodyYieldsValue(structure.body, seen);
     default:
       return false;
   }

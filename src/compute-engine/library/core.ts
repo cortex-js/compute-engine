@@ -17,6 +17,8 @@ import {
   declaresPhrase,
 } from '../boxed-expression/callback-arity.js';
 import { isIndexReadTuple } from '../boxed-expression/index-read-tuple.js';
+import { textualForm } from '../boxed-expression/abstract-boxed-expression.js';
+import { LITERAL_CONSTANT_WORDS } from '../boxed-expression/ascii-math.js';
 import {
   effectsContractStateOf,
   recordEffectsTransition,
@@ -399,6 +401,7 @@ import {
 import {
   numericDerivativeOfApply,
   removableDerivativeOfApply,
+  seriesDerivativeOfApply,
 } from './calculus.js';
 import {
   isNumber,
@@ -7528,6 +7531,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           ops.slice(1),
           applyApplicationOptions(engine, ops, expression, numericApproximation)
         );
+        // A closed form that is `0/0` at the point: the value from the series.
+        const series = seriesDerivativeOfApply(
+          expression,
+          ops.slice(1),
+          result
+        );
+        if (series !== undefined)
+          return numericApproximation ? series.N() : series;
         return applyAfterApplication(result, ops, numericApproximation);
       },
       // After an `await`, the evaluation context of this evaluation is no
@@ -7577,9 +7588,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           ),
           awaitStatements: true,
         });
-        return inContext(() =>
-          applyAfterApplication(result, ops, numericApproximation)
-        );
+        return inContext(() => {
+          const series = seriesDerivativeOfApply(
+            expression,
+            ops.slice(1),
+            result
+          );
+          if (series !== undefined)
+            return numericApproximation ? series.N() : series;
+          return applyAfterApplication(result, ops, numericApproximation);
+        });
       },
     },
 
@@ -12987,7 +13005,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description:
         'Print the operands to the host console, separated by spaces and ' +
         'followed by a newline. String operands print their content ' +
-        '(without quotes); other expressions print their text form. ' +
+        '(without quotes); other expressions print their text form, with ' +
+        'the booleans and the absence markers written `true`, `false`, ' +
+        '`nothing` and `missing`, also inside a collection. ' +
         'Evaluates to `Nothing`. On a host without a console, prints ' +
         'nothing. When the host denies console access, evaluates to a ' +
         '`capability-denied` error.',
@@ -13003,10 +13023,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       evaluate: (ops, { engine: ce, effects }) => {
         const console_ = effects.console;
         if (console_ === null) return capabilityDenied(ce, 'console');
+        // The textual form of a value quotes `True` as it quotes a string;
+        // here a boolean and an absence marker are words, at any depth.
         console_.log(
           ops
             .map((op) =>
-              isString(op) || isCharacter(op) ? op.string : op.toString()
+              isString(op) || isCharacter(op)
+                ? op.string
+                : textualForm(op, { symbols: LITERAL_CONSTANT_WORDS })
             )
             .join(' ')
         );

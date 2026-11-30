@@ -14,6 +14,34 @@ function engine(): ComputeEngine {
   return new ComputeEngine();
 }
 
+/**
+ * Declare two host functions that count their calls in `calls.n`: `Bump()`
+ * is `42` and `Next()` is the count after the call. An arm with an
+ * assignment needs a boolean condition (CE-739), but a call of a function is
+ * not an action of the arm, so these count the evaluations of an arm under
+ * a list condition.
+ */
+function counter(ce: ComputeEngine): { n: number } {
+  const calls = { n: 0 };
+  ce.declare('Bump', {
+    signature: '() -> integer',
+    pure: false,
+    evaluate: () => {
+      calls.n += 1;
+      return ce.number(42);
+    },
+  });
+  ce.declare('Next', {
+    signature: '() -> integer',
+    pure: false,
+    evaluate: () => {
+      calls.n += 1;
+      return ce.number(calls.n);
+    },
+  });
+  return calls;
+}
+
 /** The result cells as strings, so `NaN` / error cells stay visible. */
 function cells(expr: any): string[] {
   return Array.from(expr.each()).map((x: any) => x.toString());
@@ -198,13 +226,14 @@ describe('R1 — selection semantics', () => {
 describe('R2 — arm evaluation', () => {
   test('a selected arm is evaluated exactly once, however many cells select it', () => {
     const ce = engine();
-    ce.assign('count', ce.number(0));
+    const calls = counter(ce);
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
-    const arm = ['Block', ['Assign', 'count', ['Add', 'count', 1]], 42];
-    const r = ce.box(['Which', ['Equal', 'n', 3], arm, 'True', 0]).evaluate();
+    const r = ce
+      .box(['Which', ['Equal', 'n', 3], ['Bump'], 'True', 0])
+      .evaluate();
     expect(cells(r)).toEqual(['42', '0', '0', '42']);
     // Two positions selected the arm, but it ran once (whole-arm contract).
-    expect(ce.box('count').evaluate().re).toBe(1);
+    expect(calls.n).toBe(1);
   });
 
   test('an unselected arm is never evaluated (an arm that errors whole stays silent)', () => {
@@ -226,13 +255,12 @@ describe('R2 — arm evaluation', () => {
 
   test('an unselected arm with a side effect does not run it', () => {
     const ce = engine();
-    ce.assign('count', ce.number(0));
-    const arm = ['Block', ['Assign', 'count', ['Add', 'count', 1]], 42];
+    const calls = counter(ce);
     const r = ce
-      .box(['Which', ['List', 'False', 'False'], arm, 'True', 0])
+      .box(['Which', ['List', 'False', 'False'], ['Bump'], 'True', 0])
       .evaluate();
     expect(cells(r)).toEqual(['0', '0']);
-    expect(ce.box('count').evaluate().re).toBe(0);
+    expect(calls.n).toBe(0);
   });
 
   test('an unreachable clause after a lifted True has its condition skipped', () => {
@@ -713,11 +741,10 @@ describe('elementwise If', () => {
 
   test('the else branch is not evaluated when no position selects it', () => {
     const ce = engine();
-    ce.assign('count', ce.number(0));
-    const arm = ['Block', ['Assign', 'count', ['Add', 'count', 1]], 42];
-    const r = ce.box(['If', ['List', 'True', 'True'], 0, arm]).evaluate();
+    const calls = counter(ce);
+    const r = ce.box(['If', ['List', 'True', 'True'], 0, ['Bump']]).evaluate();
     expect(cells(r)).toEqual(['0', '0']);
-    expect(ce.box('count').evaluate().re).toBe(0);
+    expect(calls.n).toBe(0);
   });
 
   test('a Missing condition cell is a static error', () => {
@@ -1538,27 +1565,21 @@ describe('the selection rule of 2026-11-02: values', () => {
   test('an arm evaluated before a selection is held does not run again', () => {
     const ce = engine();
     ce.assign('L', ce.box(['List', 1, 3, 5]));
-    ce.assign('count', 0);
+    const calls = counter(ce);
     const held = ce
-      .box([
-        'Which',
-        ['Less', 'L', 2],
-        ['Block', ['Assign', 'count', ['Add', 'count', 1]], 42],
-        'True',
-        ['foo', 'L'],
-      ] as any)
+      .box(['Which', ['Less', 'L', 2], ['Bump'], 'True', ['foo', 'L']] as any)
       .evaluate();
-    expect(ce.box('count').evaluate().json).toBe(1);
+    expect(calls.n).toBe(1);
     expect(held.evaluate().json).toEqual(held.json);
-    expect(ce.box('count').evaluate().json).toBe(1);
+    expect(calls.n).toBe(1);
   });
 
   test('each arm of a held selection keeps its own value', () => {
     const ce = engine();
     ce.assign('L', ce.box(['List', 1, 2, 3]));
-    ce.assign('count', 0);
+    counter(ce);
     // One expression object in two clauses: each clause keeps its own draw.
-    const next = ce.box(['Block', ['Assign', 'count', ['Add', 'count', 1]], 'count']);
+    const next = ce.box(['Next']);
     const held = ce._fn('Which', [
       ce.box(['Less', 'L', 2]),
       next,

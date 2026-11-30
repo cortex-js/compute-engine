@@ -35,7 +35,12 @@ describe('CE-1785: a substitution in a scope with a user operator', () => {
   test('the witness: x·(√2)^{-1} with a user Divide', () => {
     withUserFunction('Divide', undefined, (ce) => {
       const e = ce.expr(['Multiply', 'x', ['Power', ['Sqrt', 2], -1]]);
-      expect(e.json).toEqual(['Multiply', ['Divide', ['Sqrt', 2], 2], 'x']);
+      // The library `Divide` of the number is qualified (CE-1935)
+      expect(e.json).toEqual([
+        'Multiply',
+        ['Apply', ['Module', 'Divide'], ['Sqrt', 2], 2],
+        'x',
+      ]);
       expect(e.subs({ x: 2 }).evaluate().json).toEqual(['Sqrt', 2]);
     });
   });

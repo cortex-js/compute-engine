@@ -499,17 +499,18 @@ function pointLength(t: Type): number | undefined {
     : undefined;
 }
 
-/** The shape that a list type `t` of elements of no stated type states
- *  (`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`,
- *  as the engine infers a result for parameters of no stated type): its
- *  length when stated, and the length of a tuple element (a list of
- *  points). Otherwise `undefined`. */
 /** The tuple type of the values of the record of no names `t` whose fields
  *  are numbers and points of numbers (CE-2044): `tuple<tuple<number,
- *  number>, tuple<number, number>>` of `((0, 0), (t, 1))`. Otherwise
- *  `undefined`. */
+ *  number>, tuple<number, number>>` of `((0, 0), (t, 1))`. The record of a
+ *  `Tuple` literal has the head `Tuple` in a lowering that tracks the
+ *  values given to a function of the host (`literal()` of
+ *  `lower-records.ts`; CE-2098). Otherwise `undefined`. */
 function pointsOf(t: IRType): TupleType | undefined {
-  if (!isRecord(t) || t.nominal !== undefined || t.head !== undefined)
+  if (
+    !isRecord(t) ||
+    t.nominal !== undefined ||
+    (t.head !== undefined && t.head !== 'Tuple')
+  )
     return undefined;
   const fields = t.fields ?? [];
   if (fields.length === 0) return undefined;
@@ -537,6 +538,11 @@ function pointsOf(t: IRType): TupleType | undefined {
   return { kind: 'tuple', elements };
 }
 
+/** The shape that a list type `t` of elements of no stated type states
+ *  (`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`,
+ *  as the engine infers a result for parameters of no stated type): its
+ *  length when stated, and the length of a tuple element (a list of
+ *  points). Otherwise `undefined`. */
 function openList(t: Type): { length?: number; point?: number } | undefined {
   if (typeof t !== 'object' || t.kind !== 'list') return undefined;
   const x = present(t.elements);
@@ -891,6 +897,9 @@ type UserFunction = {
   /** The `Listed` of the argument of the first call at each parameter
    *  (CE-1652, step 5). */
   paramsListed: Listed[];
+  /** At each parameter that holds a proven real (`realAt()`), its value
+   *  in `Lowering.realParams` (CE-2104). */
+  real: (V | undefined)[];
   /** A parameter or the declared result is a record: a recursive call
    *  declines (`call()`). */
   record: boolean;
@@ -908,6 +917,10 @@ type UserFunction = {
   mapsAt: (i: number, points: boolean) => boolean;
   ir: IRFunction;
   inputs: Type[];
+  /** The index in the parameters of `ir` of each of `inputs`: an input of
+   *  a run-time length has the parameter of its length before it
+   *  (`capture()`). */
+  inputAt: number[];
   /** The binding that the body reads for each of `inputs`: the
    *  definition of the occurrence, or none for a `vars` name. */
   defs: (BoxedValueDefinition | undefined)[];
@@ -993,6 +1006,36 @@ export function functionLowering(
     !cx.tuples.has(v) &&
     type(v).shape.length === 1 &&
     type(v).lane === 'real';
+  /** A scalar number `v` (of the expression `op`) whose static type proves
+   *  `real` (`cx.staticType()`; CE-2104), the argument of the parameter
+   *  `param`, which holds a real by this proof. */
+  const provesReal = (
+    v: V | undefined,
+    op: Expression | undefined,
+    param: V
+  ) =>
+    v !== undefined &&
+    op !== undefined &&
+    type(v).shape.length === 0 &&
+    (type(v).lane === 'real' || type(v).lane === 'integer') &&
+    !cx.tuples.has(v) &&
+    isSubtype(cx.staticType(op, param), 'real');
+  /** On JavaScript, a parameter of no stated type whose argument `v` (of
+   *  the expression `op`) proves `real` (`provesReal()`): the parameter
+   *  holds a real (`Lowering.realParams`) in the function lowered for this
+   *  call, until a later call proves less (`call()`; CE-2104). `param` is
+   *  the value of the parameter. */
+  const realAt = (
+    p: ReturnType<typeof signatureTypes>['params'][number],
+    v: V | undefined,
+    op: Expression | undefined,
+    param: V
+  ) =>
+    javascript &&
+    'open' in p &&
+    p.open &&
+    !('any' in p && p.any) &&
+    provesReal(v, op, param);
   /** The lanes of the open parameters at a call of the arguments `args`:
    *  one IR function per key, so that a call with a real and a call with a
    *  complex argument each call a function of the lane of its argument,
@@ -1535,6 +1578,7 @@ export function functionLowering(
       results: [],
     };
     const paramsListed: Listed[] = params.map(() => true);
+    const real: (V | undefined)[] = params.map(() => undefined);
     const values = params.map((t, i) => {
       const shape = t.shape.map((n) =>
         n === 'run-time'
@@ -1577,6 +1621,17 @@ export function functionLowering(
           declared.point !== undefined)
       )
         cx.heldParams.add(v);
+      // Of no stated type, given a proven real (CE-2104): its uses have
+      // the static types of a parameter `real`.
+      if (
+        paramType.lane === 'real' &&
+        paramType.shape.length === 0 &&
+        !('tuple' in t && t.tuple !== undefined) &&
+        realAt(declared, args?.[i], e.ops[i], v)
+      ) {
+        cx.realParams.add(v);
+        real[i] = v;
+      }
       if ('element' in t && t.element !== undefined)
         cx.rowsElements.set(v, t.element);
       return v;
@@ -1586,6 +1641,7 @@ export function functionLowering(
       params,
       own: (ir.lifted = ir.body.params.length),
       paramsListed,
+      real,
       result,
       record: record || params.some((p) => p.lane === 'record'),
       nothing: sig.nothing,
@@ -1597,6 +1653,7 @@ export function functionLowering(
       mapsAt: sig.mapsAt,
       ir,
       inputs: [],
+      inputAt: [],
       defs: [],
       hidden: new Map(),
       called: false,
@@ -2509,6 +2566,20 @@ export function functionLowering(
             ? LANE_MISMATCH
             : undefined
         );
+      // A parameter that holds a proven real (`realAt()`): an argument that
+      // proves less revokes the proof, or declines where a static type of
+      // the body has relied on it (CE-2104).
+      const real = fn.real[i];
+      if (
+        real !== undefined &&
+        cx.realParams.has(real) &&
+        !provesReal(values[i], op, real) &&
+        !cx.revokeReal(real)
+      )
+        decline(
+          op,
+          `an argument of ${e.operator} of type ${engineTypeToString(cx.staticType(op))}, where the function lowered for its first call relies on a real at the parameter ${i + 1}`
+        );
       // A function lowered for a listed argument (`Listed`) takes a
       // listed argument only, in a lowering that tracks it.
       if (
@@ -2600,19 +2671,29 @@ export function functionLowering(
       fn.called = true;
     }
     // The inputs that the body reads, read here (`free()`).
-    const inputs = (self ? [] : fn.inputs).map((t, j) => {
-      const k = fn.own + j;
+    const inputs = (self ? [] : fn.inputs).flatMap((t, j) => {
+      const k = fn.inputAt[j];
       const p = type(fn.ir.body.params[k]);
       const v = cx.widen(
         cx.free(e, fn.ir.paramNames[k], t, fn.defs[j]),
         p.lane
       );
-      if (!isSubType(type(v), p))
+      // An input of a run-time length (`capture()`): its length, then the
+      // list, of the same rank and tuple mark.
+      const sized = k > 0 && fn.ir.lengthOf[k - 1];
+      const n = type(v).shape[0];
+      const expected =
+        sized && n !== undefined ? withShape(p, [n, ...p.shape.slice(1)]) : p;
+      if (
+        !isSubType(type(v), expected) ||
+        (sized && cx.tuples.get(v) !== cx.tuples.get(fn.ir.body.params[k]))
+      )
         decline(
           e,
           `the input ${fn.ir.paramNames[k]} that ${e.operator} reads is not ${typeToString(p, -1)} here`
         );
-      return v;
+      if (!sized) return [v];
+      return [typeof n === 'number' ? b.constant(n, 'integer') : n!.v, v];
     });
     // A list result of a run-time length: its length is a result of the
     // call before it, the length of the returned list.
@@ -2782,18 +2863,43 @@ export function functionLowering(
           !cx.interval && !cx.bigint && read === 'color'
           ? COLOR_INPUT
           : tupleOrInputType(isUntyped(read) ? 'unknown' : read, cx.wide));
+    // A list of numbers, or of points of a stated length, of a run-time
+    // length, on a target that has run-time lengths (a `local` reference of
+    // the option `references`, CE-2100): a parameter of its length, then
+    // the list, as a list parameter of a run-time length takes it.
+    const points = tupleAxis(read) === 1;
+    const runtime =
+      ir !== undefined &&
+      ir.lane !== 'rows' &&
+      cx.runtimeLengths &&
+      !cx.interval &&
+      !cx.bigint &&
+      ir.shape[0] === 'run-time' &&
+      (ir.lane === 'real' || ir.lane === 'integer') &&
+      (ir.shape.length === 1 ||
+        (points && ir.shape.length === 2 && typeof ir.shape[1] === 'number'));
     if (
       ir === undefined ||
-      ir.shape.length > 1 ||
-      (ir.shape.length === 1 &&
-        (ir.shape[0] === 'run-time' || ir.lane === 'boolean'))
+      (!runtime &&
+        (ir.shape.length > 1 ||
+          (ir.shape.length === 1 &&
+            (ir.shape[0] === 'run-time' || ir.lane === 'boolean'))))
     )
       decline(
         e,
         `the function ${fn.ir.source} reads the input ${name} of type ${engineTypeToString(t)}, which is not a scalar or a list of numbers of a stated length`,
         hasUnsettledShape(t) ? UNSETTLED_SHAPE : undefined
       );
-    const v = param(fn.ir, name, ir as IRType);
+    const v = runtime
+      ? param(fn.ir, name, {
+          lane: ir.lane,
+          shape: [
+            { v: param(fn.ir, name, { lane: 'integer', shape: [] }, true) },
+            ...(ir.shape.slice(1) as number[]),
+          ],
+        })
+      : param(fn.ir, name, ir as IRType);
+    if (runtime && points) cx.tuples.set(v, 1);
     if (ir.lane === 'rows') {
       cx.rowsParams.add(v);
       cx.rowsElements.set(v, cx.rowsElementLane(read)!);
@@ -2808,6 +2914,7 @@ export function functionLowering(
     }
     if (tupleAxis(t) === 0 && ir.lane !== 'record') cx.tuples.set(v, 0);
     fn.inputs.push(t);
+    fn.inputAt.push(fn.ir.body.params.length - 1);
     fn.defs.push(def);
     if (hidden) fn.hidden.set(name, v);
     else cx.frames[0].names.set(name, { v, role: 'input' });

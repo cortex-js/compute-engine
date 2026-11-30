@@ -103,6 +103,10 @@ export type ReferenceJsonHook = (
 export type DisplayJsonSerializationOptions =
   Partial<JsonSerializationOptions> & {
     _referenceJson?: ReferenceJsonHook;
+    /** True for the MathJSON of a display (`.latex`, `toLatex()`), which
+     * the LaTeX serializer reads: an exact number keeps its bare heads
+     * there, as LaTeX has no spelling of the `Module` qualifier. */
+    _display?: boolean;
   };
 
 /** An array of more cells is displayed as its type and count, and its display

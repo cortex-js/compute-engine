@@ -1,5 +1,5 @@
 import { engine } from '../utils';
-import { ComputeEngine, compile } from '../../src/compute-engine';
+import { ComputeEngine, compile, isFunction } from '../../src/compute-engine';
 import type { Expression as MathJson } from '../../src/math-json/types.ts';
 
 // The sum of sinc³ over all integers walks 2¹⁶ terms in the interpreter,
@@ -3327,6 +3327,14 @@ describe('INTEGRATE: a polynomial times exp, sin or cos of a linear argument (CE
     'x^{10}\\sin(x)',
     'x^{10}\\cos(ax+1)',
     '(x^2+x)\\sin(2x-1)',
+    // CE-1671: the closed form from the coefficients of the polynomial
+    '(x^2+1)^{5}e^{-2x+1}',
+    '(x^2+1)^{3}\\sin(2x)',
+    '(x+1)^{3}\\cos(ax+1)',
+    '(x-\\sqrt{2})^2 e^{x}',
+    // CE-1671: a polynomial with another symbol keeps the sum of derivatives
+    '(x^3-x+b)\\sin(ax)',
+    '(x+b)^{6}e^{2x}',
   ])('∫ %s dx', (integrand) => {
     const F = ce.parse(`\\int ${integrand}\\,dx`).evaluate();
     expect(F.has('Integrate')).toBe(false);
@@ -3353,6 +3361,33 @@ describe('INTEGRATE: a polynomial times exp, sin or cos of a linear argument (CE
     expect(
       ce.parse('\\int_0^\\infty x^{20} e^{-x}\\,dx').evaluate().toString()
     ).toBe('2432902008176640000');
+  });
+
+  test('the result is expanded in the powers of x (CE-1671)', () => {
+    expect(ce.parse('\\int (x+1)^2\\cos(x)\\,dx').evaluate().toString()).toBe(
+      'sin(x) * x^2 + 2x * sin(x) + 2x * cos(x) + 2cos(x) - sin(x)'
+    );
+  });
+
+  test('∫ (x² + 1)¹⁰⁰·eˣ dx is exact and does not hang (CE-1671)', () => {
+    // The simplification of the sum of the derivatives took more than a
+    // minute; the time bound is a hang guard only (about 0.2 s now).
+    const start = Date.now();
+    const F = ce.parse('\\int (x^{2}+1)^{100} e^{x}\\,dx').evaluate();
+    expect(Date.now() - start).toBeLessThan(30_000);
+    expect(isFunction(F, 'Add') ? F.ops.length : 0).toBe(201);
+    // The constant term is Σₖ (−1)ᵏ p⁽ᵏ⁾(0), and p⁽²ʲ⁾(0) = (2j)!·C(100, j)
+    let c0 = 0n;
+    let fact = 1n;
+    let binom = 1n;
+    for (let j = 0; j <= 100; j++) {
+      if (j > 0) {
+        fact *= BigInt(2 * j - 1) * BigInt(2 * j);
+        binom = (binom * BigInt(101 - j)) / BigInt(j);
+      }
+      c0 += fact * binom;
+    }
+    expect(F.subs({ x: ce.Zero }).evaluate().toString()).toBe(c0.toString());
   });
 });
 

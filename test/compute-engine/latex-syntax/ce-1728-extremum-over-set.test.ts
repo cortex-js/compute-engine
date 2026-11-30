@@ -4,9 +4,9 @@ import { engine as ce } from '../../utils';
 
 // CE-1728. `\max_{x \in S} f` (and `\min`, `\sup`, `\inf`) is the extremum of
 // `f` over the elements of `S`, `["Max", ["Map", ["Function", f, "x"], S]]`.
-// The `Function` binds `x`. A subscript that is not one clause `x \in S` is
-// an `expected-set-membership` error. The subscript was read as a symbol `_`,
-// and `x` was free.
+// The `Function` binds `x`. A range and a condition in the subscript are in
+// `ce-1751-extremum-over-range.test.ts`. The subscript was read as a symbol
+// `_`, and `x` was free.
 
 function raw(latex: string): MathJsonExpression {
   return ce.parse(latex, { canonical: false }).json as MathJsonExpression;
@@ -138,12 +138,7 @@ describe('CE-1728: an extremum over a set written with a subscript', () => {
   });
 
   test('another subscript is an error', () => {
-    for (const latex of [
-      '\\max_x f(x)',
-      '\\max_{1 \\le i \\le 3} i',
-      '\\max_{x, y \\in \\{1,2\\}} x',
-      '\\max_{x \\in \\{1,2\\}, x > 1} x',
-    ]) {
+    for (const latex of ['\\max_x f(x)', '\\max_{x, y \\in \\{1,2\\}} x']) {
       const expr = raw(latex) as MathJsonExpression[];
       expect(expr[0]).toBe('Max');
       expect((expr[1] as MathJsonExpression[])[0]).toBe('Error');

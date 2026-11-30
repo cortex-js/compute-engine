@@ -382,9 +382,12 @@ export function coversListed(a: Listed, p: Listed): boolean {
 /** The integer-lane value `v` is an integer in the interpreter for every
  *  input of its declared type: a held parameter (`held()` of
  *  `lower-functions.ts`, which holds the integer lane on such a proof), an
- *  integer constant, or a sum, difference, product, negation or absolute
- *  value of such values (CE-2050). The integer lane alone is not a proof: on JavaScript
- *  `Floor(Ln(t))` is on that lane and is `-Infinity` at `t = 0`. */
+ *  integer constant, or a sum, difference, product, negation, absolute
+ *  value, minimum or maximum of such values (CE-2050, CE-2094: a clamped
+ *  coordinate `min(x, 63)`), or a remainder (`Mod`, `Remainder`) of such a
+ *  value by an integer constant that is not 0 (CE-2076). The integer lane
+ *  alone is not a proof: on JavaScript `Floor(Ln(t))` is on that lane and
+ *  is `-Infinity` at `t = 0`. */
 export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
   const t = cx.b.types[v];
   if (t?.lane !== 'integer' || t.shape.length > 0 || cx.tuples.has(v))
@@ -396,11 +399,28 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
       typeof c === 'bigint' || (typeof c === 'number' && Number.isInteger(c))
     );
   const def = cx.b.defs.get(v);
+  if (def === undefined || depth >= 32) return false;
+  // A remainder by an integer constant that is not 0 (CE-2076: a wrapped
+  // coordinate `(x + 1) % 64`): the interpreter's value is `NaN` for a
+  // divisor 0. Only a constant divisor is checked, so a divisor that is
+  // not a constant declines even when it cannot be 0.
+  if (def.op === 'mod.int' || def.op === 'remainder.int') {
+    const d = cx.b.constants.get(def.args[1]);
+    return (
+      (typeof d === 'bigint' ? d !== 0n : Number.isInteger(d) && d !== 0) &&
+      provenInteger(cx, def.args[0], depth + 1)
+    );
+  }
   return (
-    def !== undefined &&
-    depth < 32 &&
-    ['add.int', 'sub.int', 'mul.int', 'neg.int', 'abs.int'].includes(def.op) &&
-    def.args.every((a) => provenInteger(cx, a, depth + 1))
+    [
+      'add.int',
+      'sub.int',
+      'mul.int',
+      'neg.int',
+      'abs.int',
+      'min.int',
+      'max.int',
+    ].includes(def.op) && def.args.every((a) => provenInteger(cx, a, depth + 1))
   );
 }
 
@@ -436,6 +456,24 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** On JavaScript, the parameters of no stated type whose value is a real
+   *  number for every input of its declared type (CE-2104): a positional
+   *  input of the root function literal outside the complex mode, and a
+   *  parameter of a user function whose argument has a static type that
+   *  proves `real` (`staticType()`). */
+  readonly realParams: Set<V>;
+  /** The static type of `e`, where each name bound to a value of
+   *  `realParams` has the type `real`: `t / 100` of such a `t` is `real`,
+   *  as it is for `t: real`. The static type of `e` itself when it proves
+   *  `real` or reads no such name (CE-2104). With `via`, a value of
+   *  `realParams` that holds a real because `e` proves `real`: the names
+   *  of `e` give that proof, and no static type relies on them yet. */
+  staticType(e: Expression, via?: V): Type;
+  /** Removes `v` from `realParams`, where a later call of the function
+   *  gives it a value that proves less, with each value whose proof it gave
+   *  (`staticType(e, via)`). `false`, and every value stays, when a static
+   *  type of `staticType()` has already relied on one of them (CE-2104). */
+  revokeReal(v: V): boolean;
   /** The tests decided from the IR types of their operands in the function
    *  lowered for them (CE-1652, step 4b): `x is T` of a parameter of
    *  `heldParams`, and `a == b` of a string and a value that is never one.

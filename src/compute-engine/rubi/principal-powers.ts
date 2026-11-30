@@ -13,13 +13,35 @@
 // the real root, the derivative of the answer is not the integrand where the
 // base is negative.
 //
-// `principalBranchPowers` rewrites these powers, and only these, as
-// `e^(s·ln z)`: a power that is a factor of the product that holds the
-// special function, and whose base is negative on the branch cut of that
-// function. Every other power keeps its form: an answer without such a
-// function does not change, another term of a sum does not change, and a
-// power that comes from the integrand keeps the convention that the
-// integrand has.
+// These powers become `e^(s·ln z)` in two places:
+//
+// - `markCutPowers` marks, in the right side of a rule, each power that is a
+//   factor of the product that holds the special function and whose base is
+//   the base of its branch cut for every value of the pattern variables.
+//   `build` writes a marked power with `cutPower`. The power must be written
+//   so when the rule fires: the canonical form of the right side of rule 2.1
+//   #6 with `m = 1/3`, `x^(1/3) / (−x)^(1/3) · Γ(4/3, −x)`, is already
+//   `−Γ(4/3, −x)`, because the real roots cancel. A power that the rule
+//   copies from the integrand (`x^(1/3)` here) is not marked, also when its
+//   value equals the base of the cut (`k = −1`, base `x`).
+// - `principalBranchPowers` rewrites, in the result of the driver, each
+//   power that is a factor of the product that holds the special function,
+//   and whose base is negative on the branch cut of that function. It finds
+//   the powers that a rule without a special function writes (the prefactor
+//   of 1.1.1.2 #39), which a later rule multiplies with the function. A cut
+//   that a factor `e^(s·ln z)` of the product already settles is left alone:
+//   another power of the same base is the integrand's. This assumes that one
+//   power cancels a cut. A chain of rules that writes two powers of the same
+//   base for one cut would keep the real root of the second; no integrand
+//   that reaches such a chain is known.
+//
+// Every other power keeps its form: an answer without such a function does
+// not change, another term of a sum does not change, and a power whose base
+// is the base of a cut of a special function of the integrand keeps the
+// convention that the integrand has (the driver gives the integrand). This
+// assumes that a power of such a base comes from the integrand. A rule that
+// writes a power of that base to cancel the cut of a new call keeps the real
+// root; no integrand that reaches such a rule is known.
 //
 // `simplify()` folds `e^(s·ln z)` to `z^s` when it stands alone or is the
 // operand of a function (the generic-real policy of `docs/SIMPLIFY.md`), and
@@ -28,7 +50,7 @@
 // simplifies its result, so that a change of that behavior shows.
 
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
-import type { Expr as Expression } from './types.js';
+import type { Expr as Expression, Json } from './types.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
 
 /** A complex value as `[re, im]`. */
@@ -90,7 +112,7 @@ function collectBranchCuts(e: Expression, out: BranchCut[]): void {
 
 /** True when `e` holds an incomplete gamma function or a hypergeometric
  * function. */
-export function hasBranchCutFunction(e: Expression): boolean {
+function hasBranchCutFunction(e: Expression): boolean {
   const cuts: BranchCut[] = [];
   collectBranchCuts(e, cuts);
   return cuts.length > 0;
@@ -129,6 +151,33 @@ function hasRealRootPower(ce: ComputeEngine, e: Expression): boolean {
   return e.ops?.some((o) => hasRealRootPower(ce, o)) ?? false;
 }
 
+/** The base `w` of each factor `e^(s·ln w)` of the product `e`: of `e`
+ * itself, of the factors of a product or a quotient, of the operand of a
+ * negation and of the base of an integer power. */
+function principalPowerBases(
+  e: Expression,
+  out: Expression[] = []
+): Expression[] {
+  const ops = e.ops;
+  if (!ops) return out;
+  const op = e.operator;
+  if (op === 'Multiply' || op === 'Divide' || op === 'Negate') {
+    for (const o of ops) principalPowerBases(o, out);
+    return out;
+  }
+  if (op !== 'Power') return out;
+  if (ops[0].symbol !== 'ExponentialE') {
+    if (ops[1].isInteger === true) principalPowerBases(ops[0], out);
+    return out;
+  }
+  const exponent = ops[1];
+  const logs = (
+    exponent.operator === 'Multiply' ? (exponent.ops ?? []) : [exponent]
+  ).filter((o) => o.operator === 'Ln');
+  if (logs.length === 1 && logs[0].ops?.length === 1) out.push(logs[0].ops[0]);
+  return out;
+}
+
 /**
  * Rewrite as `e^(s·ln w)` each power `w^s` of `result` that is a factor of a
  * product that holds a special function, whose base `w` is negative on the
@@ -147,19 +196,28 @@ function hasRealRootPower(ce: ComputeEngine, e: Expression): boolean {
  * `b·(c+d·x)/(b·c − a·d)` are one base. A base or an argument that has no
  * finite value at a sample point matches nothing, and its power keeps its
  * form.
+ *
+ * A cut whose base is the base of a cut of a special function of `integrand`
+ * (the same values at the sample points) is left alone: a power of that
+ * base can come from the integrand, with the convention of the integrand
+ * (`Γ(s, z)·∛z`, a constant in `x`). The values make the test independent of
+ * the form in which the driver gives the result.
  */
 export function principalBranchPowers(
   ce: ComputeEngine,
-  result: Expression
+  result: Expression,
+  integrand?: Expression
 ): Expression {
   if (!hasBranchCutFunction(result) || !hasRealRootPower(ce, result))
     return result;
 
+  const names = new Set(result.unknowns);
+  for (const name of integrand?.unknowns ?? []) names.add(name);
   const nextValue = sampleValues();
   const points: Record<string, number>[] = [];
   for (let i = 0; i < SAMPLE_POINT_COUNT; i++) {
     const point: Record<string, number> = {};
-    for (const name of result.unknowns) point[name] = nextValue();
+    for (const name of names) point[name] = nextValue();
     points.push(point);
   }
 
@@ -182,11 +240,11 @@ export function principalBranchPowers(
     return values;
   };
 
-  // The values, at the sample points, of each base that is negative on the
-  // branch cut of a special function of `e`.
-  const cutBasesOf = (e: Expression): Value[][] => {
-    const cuts: BranchCut[] = [];
-    collectBranchCuts(e, cuts);
+  const sameValues = (a: Value[], b: Value[]): boolean =>
+    a.every((v, i) => close(v, b[i]));
+
+  // The values, at the sample points, of the base of each branch cut of `e`.
+  const cutBaseValues = (cuts: BranchCut[]): Value[][] => {
     const bases: Value[][] = [];
     for (const { arg, complement } of cuts) {
       const values = valuesOf(arg);
@@ -198,11 +256,34 @@ export function principalBranchPowers(
     return bases;
   };
 
+  const integrandCuts: BranchCut[] = [];
+  if (integrand) collectBranchCuts(integrand, integrandCuts);
+  const integrandBases = cutBaseValues(integrandCuts);
+
+  // The values, at the sample points, of each base that is negative on the
+  // branch cut of a special function of `e`, that no factor `e^(s·ln w)` of
+  // `e` settles, and that is not the base of a cut of the integrand.
+  const cutBasesOf = (e: Expression): Value[][] => {
+    const cuts: BranchCut[] = [];
+    collectBranchCuts(e, cuts);
+    if (cuts.length === 0) return [];
+    const settled: Value[][] = [];
+    for (const w of principalPowerBases(e)) {
+      const values = valuesOf(w);
+      if (values !== null) settled.push(values);
+    }
+    return cutBaseValues(cuts).filter(
+      (base) =>
+        !settled.some((s) => sameValues(s, base)) &&
+        !integrandBases.some((b) => sameValues(b, base))
+    );
+  };
+
   const isCutBase = (base: Expression, cutBases: Value[][]): boolean => {
     if (cutBases.length === 0) return false;
     const values = valuesOf(base);
     if (values === null) return false;
-    return cutBases.some((cut) => values.every((v, i) => close(v, cut[i])));
+    return cutBases.some((cut) => sameValues(values, cut));
   };
 
   // `cutBases` are the cut bases of the product of which `e` is a factor.
@@ -232,4 +313,163 @@ export function principalBranchPowers(
     return newOps.every((o, i) => o === ops[i]) ? e : ce.function(op, newOps);
   };
   return rewrite(result, cutBasesOf(result));
+}
+
+// ---------------------------------------------------------------------------
+// The powers that a rule writes to cancel a branch cut
+// ---------------------------------------------------------------------------
+
+/** The head of a power that `markCutPowers` marks in the right side of a
+ * rule. `build` writes it with `cutPower`. */
+export const CUT_POWER = 'RubiCutPower';
+
+/** A branch cut in the right side of a rule: as `BranchCut`, with the
+ * argument as corpus MathJSON. */
+type JsonBranchCut = { arg: Json; complement: boolean };
+
+function collectJsonBranchCuts(json: Json, out: JsonBranchCut[]): void {
+  if (!Array.isArray(json)) return;
+  const [head, ...args] = json;
+  if (head === 'Gamma' && args.length === 2)
+    out.push({ arg: args[1], complement: false });
+  else if (head === 'Hypergeometric2F1' && args.length === 4)
+    out.push({ arg: args[3], complement: true });
+  else if (head === 'AppellF1' && args.length === 6) {
+    out.push({ arg: args[4], complement: true });
+    out.push({ arg: args[5], complement: true });
+  }
+  for (const a of args) collectJsonBranchCuts(a, out);
+}
+
+/**
+ * The real value of a corpus expression at a point that gives each symbol a
+ * value, or NaN. A symbol that the point does not hold gets the next value
+ * of `next`, so the symbols of two expressions that share the point get the
+ * same values. A head other than an arithmetic operator, `Ln` and `Exp`
+ * gives NaN, and so does a power of a negative base or the logarithm of a
+ * negative number.
+ */
+function jsonValue(
+  json: Json,
+  point: Map<string, number>,
+  next: () => number
+): number {
+  if (typeof json === 'number') return json;
+  if (typeof json === 'string') {
+    if (json === 'ExponentialE') return Math.E;
+    if (json === 'Pi') return Math.PI;
+    let v = point.get(json);
+    if (v === undefined) {
+      v = next();
+      point.set(json, v);
+    }
+    return v;
+  }
+  const [head, ...args] = json;
+  const v = args.map((a) => jsonValue(a, point, next));
+  switch (head) {
+    case 'Add':
+      return v.reduce((a, b) => a + b, 0);
+    case 'Multiply':
+      return v.reduce((a, b) => a * b, 1);
+    case 'Subtract':
+      return v.length === 2 ? v[0] - v[1] : NaN;
+    case 'Negate':
+      return v.length === 1 ? -v[0] : NaN;
+    case 'Divide':
+    case 'Rational':
+      return v.length === 2 ? v[0] / v[1] : NaN;
+    case 'Power':
+      return v.length === 2 ? Math.pow(v[0], v[1]) : NaN;
+    case 'Sqrt':
+      return v.length === 1 ? Math.sqrt(v[0]) : NaN;
+    case 'Ln':
+      return v.length === 1 ? Math.log(v[0]) : NaN;
+    case 'Exp':
+      return v.length === 1 ? Math.exp(v[0]) : NaN;
+  }
+  return NaN;
+}
+
+/** True when the corpus expression `base` is the base of one of `cuts` (the
+ * argument of `Gamma`, or the complement of the argument of a hypergeometric
+ * function) at the sample points, with every symbol, the pattern variables
+ * and `x`, a free parameter. The values are real, so a base that has no real
+ * value at a sample point matches nothing. */
+function isJsonCutBase(base: Json, cuts: JsonBranchCut[]): boolean {
+  const next = sampleValues();
+  const points = Array.from(
+    { length: SAMPLE_POINT_COUNT },
+    () => new Map<string, number>()
+  );
+  const valuesOf = (json: Json): number[] | null => {
+    const values = points.map((point) => jsonValue(json, point, next));
+    return values.every(Number.isFinite) ? values : null;
+  };
+  const baseValues = valuesOf(base);
+  if (baseValues === null) return false;
+  return cuts.some(({ arg, complement }) => {
+    const values = valuesOf(arg);
+    if (values === null) return false;
+    return values.every((v, i) => {
+      const cut = complement ? 1 - v : v;
+      return close([baseValues[i], 0], [cut, 0]);
+    });
+  });
+}
+
+/**
+ * Mark with the head `CUT_POWER` each power `w^s` of the right side `rhs` of
+ * a rule that is a factor of a product that holds a special function, and
+ * whose base `w` is the base of the branch cut of that function for every
+ * value of the pattern variables: the argument `z` of `Gamma(a, z)`, or
+ * `1 − z` for a hypergeometric function of `z`. A power with a literal
+ * integer exponent is not marked. The products are those of
+ * `principalBranchPowers`, and the integrand of an `Int` is not visited.
+ *
+ * Return `rhs` itself when it has no such power.
+ */
+export function markCutPowers(rhs: Json): Json {
+  const cutsOf = (json: Json): JsonBranchCut[] => {
+    const cuts: JsonBranchCut[] = [];
+    collectJsonBranchCuts(json, cuts);
+    return cuts;
+  };
+  if (cutsOf(rhs).length === 0) return rhs;
+
+  const mark = (json: Json, cuts: JsonBranchCut[]): Json => {
+    if (!Array.isArray(json) || json.length < 2) return json;
+    const [head, ...args] = json;
+    if (head === 'Int') return json;
+    const separately = (a: Json) => mark(a, cutsOf(a));
+    let newArgs: Json[];
+    if (head === 'Multiply' || head === 'Divide' || head === 'Negate')
+      newArgs = args.map((a) => mark(a, cuts));
+    else if (head === 'Power' && args.length === 2) {
+      if (Number.isInteger(args[1])) newArgs = [mark(args[0], cuts), args[1]];
+      else if (cuts.length > 0 && isJsonCutBase(args[0], cuts))
+        return [CUT_POWER, separately(args[0]), separately(args[1])];
+      else newArgs = args.map(separately);
+    } else newArgs = args.map(separately);
+    return newArgs.every((a, i) => a === args[i]) ? json : [head, ...newArgs];
+  };
+  return mark(rhs, cutsOf(rhs));
+}
+
+/**
+ * The power `base^exponent` that a rule writes to cancel the branch cut of a
+ * special function (see `markCutPowers`): `e^(exponent·ln base)` when the
+ * engine can take the real root of a negative `base` for this exponent, and
+ * `base^exponent` otherwise, which is then the principal value.
+ */
+export function cutPower(
+  ce: ComputeEngine,
+  base: Expression,
+  exponent: Expression
+): Expression {
+  if (base.isNonNegative === true || !canTakeRealRoot(exponent))
+    return ce.function('Power', [base, exponent]);
+  return ce.function('Exp', [
+    ce.function('Multiply', [exponent, ce.function('Ln', [base])]),
+  ]);
 }

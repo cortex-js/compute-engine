@@ -193,6 +193,7 @@ import {
   colorToString,
   isTextRow,
   patternReplace,
+  stringOf,
   textOrder,
 } from './lower-strings.js';
 import {
@@ -1390,6 +1391,12 @@ function lowerOnce(
     return k === undefined || !nonnegative(args[k]);
   };
 
+  /** The parameters of the entry that hold the double of a value of the
+   *  engine, which can be exact (`1/3`): a variable that the body assigns
+   *  (`readAssigned()`), and a reference (CE-1988). `String` writes the
+   *  text of another parameter of the entry only (CE-2080). */
+  const exactSources = new Set<V>();
+
   const lookup = (name: string) => {
     let outer = false;
     for (let i = frames.length - 1; i >= 0; i--) {
@@ -1400,6 +1407,67 @@ function lowerOnce(
     return undefined;
   };
   const bound = (name: string) => lookup(name)?.binding.v;
+
+  /** `Lowering.realParams`. */
+  const realParams = new Set<V>();
+  /** The values of `realParams` that a static type of `staticType()` has
+   *  relied on (`Lowering.revokeReal()`). */
+  const reliedReal = new Set<V>();
+  /** For a value of `realParams`, the values of `realParams` whose proof
+   *  `staticType(e, via)` took from it: a revoke of the value revokes them
+   *  (`Lowering.revokeReal()`). */
+  const derivedReal = new Map<V, Set<V>>();
+  /** `Lowering.staticType()`: `e` boxed again in a scope that declares
+   *  each such name `real`, inside the innermost scope of the walk, as the
+   *  host would box the program with `t: real`. Only where the static type
+   *  of `e` does not prove `real`, so a program that compiles today boxes
+   *  nothing again. */
+  const staticType = (e: Expression, via?: V): Type => {
+    const t = e.type.type;
+    if (realParams.size === 0 || isSubtype(t, 'real')) return t;
+    // A node that shares its operands has a text of exponential length
+    // (`size()`): its static type stays.
+    if (size(e) > MAX_FOLD_EXPANDED_NODES) return t;
+    const names = e.symbols.filter((n) => {
+      const v = bound(n);
+      return v !== undefined && realParams.has(v);
+    });
+    if (names.length === 0) return t;
+    if (via === undefined) for (const n of names) reliedReal.add(bound(n)!);
+    let result = t;
+    try {
+      const scope = ce.createScope(
+        Object.fromEntries(names.map((n) => [n, 'real'])),
+        scopes.at(-1) ?? ce.context?.lexicalScope
+      );
+      result = ce.expr(e.json, { scope }).type.type;
+    } catch {
+      return t;
+    }
+    if (via !== undefined && isSubtype(result, 'real'))
+      for (const n of names) {
+        const v = bound(n)!;
+        if (!derivedReal.has(v)) derivedReal.set(v, new Set());
+        derivedReal.get(v)!.add(via);
+      }
+    return result;
+  };
+  /** `Lowering.revokeReal()`: `v` and the values whose proof it gave
+   *  (`derivedReal`), when no static type has relied on any of them. */
+  const revokeReal = (v: V): boolean => {
+    const seen = new Set<V>();
+    const revocable = (u: V): boolean => {
+      if (seen.has(u)) return true;
+      seen.add(u);
+      if (reliedReal.has(u)) return false;
+      for (const d of derivedReal.get(u) ?? [])
+        if (realParams.has(d) && !revocable(d)) return false;
+      return true;
+    };
+    if (!revocable(v)) return false;
+    for (const u of seen) realParams.delete(u);
+    return true;
+  };
 
   /** `Lowering.rowsLaneOf()`. */
   const rowsLaneOf = (e: Expression): 'integer' | 'real' | undefined => {
@@ -1916,10 +1984,11 @@ function lowerOnce(
 
   /** `x` is a string and `y` a value that the interpreter never finds
    *  equal to a string, whatever their values: a real or an integer
-   *  number (`NaN` too), a boolean, `Nothing`, or a tuple of real numbers
-   *  (`"a" == 2`, `(0, 0) == "default"` are `False`). Not a list, which
-   *  `Equal` threads over, nor a colour or a record, whose `Equal` with a
-   *  string the interpreter leaves unevaluated. */
+   *  number (`NaN` too), a boolean, `Nothing`, a colour (CE-2084), or a
+   *  tuple of real numbers (`"a" == 2`, `(0, 0) == "default"`,
+   *  `Rgb(1, 0, 0) == "red"` are `False`). Not a list, which `Equal`
+   *  threads over, nor a record, whose `Equal` with a string the
+   *  interpreter leaves unevaluated. */
   const apart = (x: V, y: V): boolean => {
     const [s, t] = [type(x), type(y)];
     if (s.lane !== 'string' || s.shape.length > 0 || tuples.has(x))
@@ -1927,7 +1996,7 @@ function lowerOnce(
     if (t.shape.length === 0)
       return (
         !tuples.has(y) &&
-        ['real', 'integer', 'boolean', 'nothing'].includes(t.lane)
+        ['real', 'integer', 'boolean', 'nothing', 'color'].includes(t.lane)
       );
     return (
       tuples.get(y) === 0 &&
@@ -2490,6 +2559,80 @@ function lowerOnce(
     const j = elementIndex(parts.length, k);
     if (j === undefined) decline(e, `At of ${what} at an index out of range`);
     return parts[j];
+  };
+
+  /** `x` is a `List` of the arguments of a rest parameter (a record of the
+   *  head `List`, `IRType.head`): `ListFrom` of the arguments, a name bound
+   *  to such a `List`, or `DeleteAt`, `Rest` or `Most` of one (CE-2082).
+   *  Decided without lowering `x`, so that `argumentList()` lowers it
+   *  once. */
+  const isArgumentList = (x: Expression): boolean => {
+    if (isSymbol(x)) {
+      const v = lookup(x.symbol)?.binding.v;
+      return v !== undefined && isRecord(type(v)) && type(v).head === 'List';
+    }
+    if (
+      isFunction(x, 'ListFrom') &&
+      x.nops === 1 &&
+      isSymbol(x.ops[0]) &&
+      isLibrary(x)
+    ) {
+      const v = lookup(x.ops[0].symbol)?.binding.v;
+      return v !== undefined && isRecord(type(v)) && type(v).head === 'Tuple';
+    }
+    return (
+      ((isFunction(x, 'DeleteAt') && x.nops === 2) ||
+        ((isFunction(x, 'Rest') || isFunction(x, 'Most')) && x.nops === 1)) &&
+      isLibrary(x) &&
+      isArgumentList(x.ops[0])
+    );
+  };
+
+  /** The value of `x` when it is a `List` of the arguments of a rest
+   *  parameter (`isArgumentList()`); `undefined`, with `x` not lowered,
+   *  for another `x`. */
+  const argumentList = (x: Expression): V | undefined =>
+    isArgumentList(x) ? value(x) : undefined;
+
+  /** `DeleteAt(l, i)`, `Rest(l)` or `Most(l)` (`e`) of the `List` `l` of
+   *  the arguments of a rest parameter (`argumentList()`): the `List` of
+   *  its fields other than the field `j` (from 0), or of all its fields
+   *  when `j` is `null` (`Rest` and `Most` of an empty list). The fields
+   *  can be of several types, so `DeleteAt` is at a constant integer index
+   *  in range (from 1, or from the end when negative): `j` is `undefined`
+   *  for another index, which declines (the interpreter leaves `DeleteAt`
+   *  unevaluated out of range). */
+  const deleteArgument = (
+    e: Expression,
+    l: V,
+    j: number | null | undefined
+  ): V => {
+    const t = type(l);
+    if (j === undefined)
+      decline(
+        e,
+        'DeleteAt of the arguments of a rest parameter at an index that is not a constant in range'
+      );
+    const kept = t.fields!.map((_, k) => k).filter((k) => k !== j);
+    const fields = kept.map((k) => t.fields![k]);
+    const marks =
+      t.marks === undefined ? undefined : kept.map((k) => t.marks![k]);
+    // The fields are read as `ListFrom` reads those of the arguments.
+    const r = b.list(
+      kept.map((k) =>
+        b.op('field', [l, b.constant(k, 'integer')], {
+          ...fieldValueType(t.fields![k]),
+          constant: undefined,
+        })
+      ),
+      { ...t, fields, marks }
+    );
+    const listed = listedOf(cx, l);
+    cx.listed.set(
+      r,
+      Array.isArray(listed) ? kept.map((k) => listed[k] ?? false) : listed
+    );
+    return r;
   };
 
   /** `At(T, i)` (`e`) of a tuple input `T` read part by part whose parts
@@ -3334,6 +3477,25 @@ function lowerOnce(
       case 'Characters':
       case 'GraphemeClusters':
         return characters(e, cx);
+      case 'String': {
+        // The text of each operand (`lower-strings.ts`), joined by the
+        // rows of `String`.
+        const texts = stringOf(e, {
+          numbers: javascript && !bigint && !interval,
+          value: (x) => value(x)!,
+          lane: (v) => (type(v).shape.length === 0 ? type(v).lane : undefined),
+          // A parameter of the entry that the host gives (a declared input,
+          // a parameter of the root function literal), read directly or
+          // through a binding of it; not one of `exactSources`.
+          isInput: (v) =>
+            cx.inFunction === undefined &&
+            b.isEntryParam(v) &&
+            !exactSources.has(v),
+          text: (s) => b.constant(s, 'string'),
+          apply: (op, args) => apply(e, ofOp(op), args),
+        });
+        return apply(e, rowOfHead(rows, 'String', e.nops)!, texts);
+      }
       case 'ColorToColorspace':
         // The tuple of the three channels of the colour in the space named
         // by a string literal, as the interpreter.
@@ -3411,6 +3573,16 @@ function lowerOnce(
           if (isRecord(t) && (t.head === 'Tuple' || t.head === 'List'))
             return b.constant(t.fields!.length, 'integer');
         }
+        // Of `DeleteAt`, `Rest` or `Most` of them (CE-2082).
+        const kept =
+          e.nops === 1 &&
+          (isFunction(e.ops[0], 'DeleteAt') ||
+            isFunction(e.ops[0], 'Rest') ||
+            isFunction(e.ops[0], 'Most'))
+            ? argumentList(e.ops[0])
+            : undefined;
+        if (kept !== undefined)
+          return b.constant(type(kept).fields!.length, 'integer');
         // Of a string (its static type): the number of its characters.
         if (e.nops === 1 && isSubtype(e.ops[0].type.type, 'string')) {
           const s = scalar(e.ops[0]);
@@ -3421,10 +3593,39 @@ function lowerOnce(
         const s = lists.source(e.ops[0], false, true);
         return rowLengths.get(s.length) ?? s.length;
       }
+      case 'DeleteAt': {
+        // Of the `List` of the arguments of a rest parameter (CE-2082);
+        // otherwise of a list.
+        const l = e.nops === 2 ? argumentList(e.ops[0]) : undefined;
+        if (l !== undefined)
+          return deleteArgument(
+            e,
+            l,
+            elementIndex(type(l).fields!.length, constant(scalar(e.ops[1])))
+          );
+        return lists.collection(e);
+      }
+      case 'Rest':
+      case 'Most': {
+        // Of the `List` of the arguments of a rest parameter: without its
+        // first or its last field; of no field, the empty `List` (CE-2082).
+        const l = e.nops === 1 ? argumentList(e.ops[0]) : undefined;
+        if (l !== undefined) {
+          const n = type(l).fields!.length;
+          const r = deleteArgument(
+            e,
+            l,
+            n === 0 ? null : e.operator === 'Rest' ? 0 : n - 1
+          );
+          // The interpreter keeps `Rest` and `Most` as lazy views, which a
+          // function of the host receives unlisted.
+          cx.listed.set(r, false);
+          return r;
+        }
+        return lists.collection(e);
+      }
       case 'Count':
       case 'IsEmpty':
-      case 'Rest':
-      case 'Most':
       case 'Reverse':
       case 'Take':
       case 'Drop':
@@ -3454,7 +3655,6 @@ function lowerOnce(
       case 'Dot':
       case 'Norm':
       case 'Append':
-      case 'DeleteAt':
       case 'Insert':
       case 'Slice':
       case 'Linspace':
@@ -3703,6 +3903,12 @@ function lowerOnce(
       case 'AddTo':
         return addTo(e, want);
       case 'Loop':
+        // The last statement of an arm whose `Nothing` the code does not
+        // read (`nothingPlace()`): the statement, and NaN for its value.
+        if (want && nothingPlace(e)) {
+          loop(e, false);
+          return b.constant(NaN, 'real');
+        }
         return loop(e, want);
       case 'ParallelLoop':
         return parallelLoop(e, want);
@@ -4897,8 +5103,9 @@ function lowerOnce(
       const values = activationValuesOf(s);
       if (values === undefined || !values.has(def)) continue;
       if (!(values instanceof CompiledRecord)) return;
-      // A record of compiled code holds only a real, an integer, a boolean
-      // or a colour (`recordLiteral()`), which the option reads.
+      // A record of compiled code holds only a real, an integer, a boolean,
+      // a colour, a point or a list of numbers or of points
+      // (`recordLiteral()`), which the option reads.
       decline(
         e,
         `${e.symbol}, a local of compiled code that a function value given to the host reads: its value is not put in the code (compile with the option references, which reads it at each run)`
@@ -5191,7 +5398,11 @@ function lowerOnce(
           `${name}, the name of a local of a function value that is a reference, read as another variable`
         );
       if (known !== undefined) return known.binding.v;
-      if (cx.inFunction === undefined) return input(e, name, t);
+      if (cx.inFunction === undefined) {
+        const v = input(e, name, t);
+        exactSources.add(v);
+        return v;
+      }
       note(name, t);
       return fns.capture(e, name, t, t, def);
     }
@@ -5310,7 +5521,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `the local ${name} of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, in the text of one function value)`
+        `the local ${name} of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, or a tuple or a list of numbers or of points, in the text of one function value)`
       );
     // A variable of the activation that a root function value keeps is
     // not the name of the engine, also when a variable of the engine has
@@ -7096,6 +7307,19 @@ function lowerOnce(
   };
 
   const block = (e: Fn, want: boolean, entryResult: boolean): V | undefined => {
+    // A block that ends in a declaration or an assignment is `Nothing`
+    // (below). Where the code does not read that value (`nothingPlace()`:
+    // `do { if t > 1 { k = 4 } }`), the statements, and NaN for it.
+    if (
+      want &&
+      ['Assign', 'Declare', 'DefineFunction'].includes(
+        e.ops.at(-1)?.operator ?? ''
+      ) &&
+      nothingPlace(e)
+    ) {
+      block(e, false, entryResult);
+      return b.constant(NaN, 'real');
+    }
     // The value of the block, admitted whole where the block is.
     const wholeValue = passesWhole(e);
     return withFrame(false, (frame) => {
@@ -9508,6 +9732,9 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    realParams,
+    staticType,
+    revokeReal,
     typeTests,
     listed: new Map(),
     trackListed,
@@ -9839,23 +10066,41 @@ function lowerOnce(
       const t = type(v);
       const mark = tuples.get(v);
       // Only a value of a reference lane: a real, an integer, a boolean or
-      // a colour of one space, the locals that a compilation of the
-      // function value by the host can read from the record (`recordLocal()`;
-      // the option `references`). A local of another type would make the
-      // host run the function on the interpreter.
-      const reference =
+      // a colour of one space, a tuple of reals or of integers (a point,
+      // CE-2066), or a list of reals or integers or of points of them
+      // (CE-2100), the locals that a compilation of the function
+      // value by the host can read from the record (`recordLocal()`; the
+      // option `references`). A local of another type would make the host
+      // run the function on the interpreter.
+      const plain =
         binding.role !== 'list' &&
         binding.parts === undefined &&
-        t.shape.length === 0 &&
-        mark === undefined &&
-        (t.lane === 'real' ||
-          t.lane === 'integer' ||
-          t.lane === 'boolean' ||
-          (t.lane === 'color' && unboxable(t, mark) === undefined));
+        binding.whole === undefined &&
+        binding.known === undefined &&
+        binding.rows === undefined &&
+        binding.grid === undefined;
+      const numbers =
+        (t.lane === 'real' || t.lane === 'integer') && t.engine === undefined;
+      const reference =
+        plain &&
+        ((t.shape.length === 0 &&
+          mark === undefined &&
+          (numbers ||
+            t.lane === 'boolean' ||
+            (t.lane === 'color' && unboxable(t, mark) === undefined))) ||
+          (numbers && t.shape.length === 1 && mark === undefined) ||
+          (numbers &&
+            t.shape.length === 1 &&
+            mark === 0 &&
+            typeof t.shape[0] === 'number') ||
+          (numbers &&
+            t.shape.length === 2 &&
+            mark === 1 &&
+            typeof t.shape[1] === 'number'));
       if (!reference)
         decline(
           op,
-          `${what}: ${name} is of type ${typeToString(t, mark ?? -1)}; the record of compiled code holds only a real, an integer, a boolean or a colour of one space`
+          `${what}: ${name} is of type ${typeToString(t, mark ?? -1)}; the record of compiled code holds only a real, an integer, a boolean or a colour of one space, a point of reals, or a list of reals or of points of reals`
         );
       let lane: RecordSlot['written'];
       if (writes.has(name)) {
@@ -10031,14 +10276,14 @@ function lowerOnce(
     type Lambda = { _isLambda?: boolean; _lambdaLiteral?: Expression };
     /** Why the engine does not hold the name `n`, of the definitions `od`
      *  and `vd`, read in a function of the binders `bound`, or `undefined`.
-     *  `head`: the head of a call, which can be a structural form of no
-     *  definition (`Typed`). */
+     *  `call`: the call whose head is `n`, which can be a structural form
+     *  of no definition (`Typed`). */
     const held = (
       n: string,
       od: object | undefined,
       vd: { value?: unknown; isConstant?: boolean } | undefined,
       bound: Set<string>,
-      head = false
+      call?: Expression
     ): string | undefined => {
       if (published(n)) return undefined;
       if (given(n)) {
@@ -10058,9 +10303,27 @@ function lowerOnce(
         if (library(od)) return undefined;
         const l = od as Lambda;
         if (l._isLambda) return follow(n, l._lambdaLiteral);
+        // A call of a protocol method: the engine holds the dispatcher, and
+        // the body of each implementation that it can select is followed
+        // as the body of a user function (CE-2112). An implementation of
+        // the host is not in the list: the engine holds it. One whose body
+        // the compiler does not read (a conditional conformance) declines.
+        const dispatched = isFunction(call)
+          ? protocols.readImplementations(call)
+          : undefined;
+        if (dispatched === null)
+          decline(
+            op,
+            `a function value given to a function that calls ${n}, a protocol method with an implementation whose body the compiler does not read (a conditional conformance)`
+          );
+        if (dispatched !== undefined)
+          return dispatched.reduce<string | undefined>(
+            (m, c) => m ?? follow(n, c.literal),
+            undefined
+          );
         return isHostFunctionDefinition(od as never) ? undefined : n;
       }
-      if (vd === undefined) return head ? undefined : n;
+      if (vd === undefined) return call !== undefined ? undefined : n;
       const v = vd.value as Expression | undefined;
       if (v === undefined) return vd.isConstant ? undefined : n;
       return isFunction(v, 'Function') ? follow(n, v) : undefined;
@@ -10081,7 +10344,7 @@ function lowerOnce(
         return held(x.symbol, x.operatorDefinition, x.valueDefinition, bound);
       const parts = isFunction(x) ? x.ops : isDictionary(x) ? x.values : [];
       const head = isFunction(x)
-        ? held(x.operator, x.operatorDefinition, x.valueDefinition, bound, true)
+        ? held(x.operator, x.operatorDefinition, x.valueDefinition, bound, x)
         : undefined;
       return parts.reduce<string | undefined>(
         (n, y) => n ?? read(y, bound),
@@ -10115,8 +10378,10 @@ function lowerOnce(
 
   /** Whether the value `Nothing` of `x` is read only where the code does
    *  not read it: as the value of the root function literal, or as the
-   *  last operand of a `Block` or the operand of a `Typed` that is. A
-   *  `Nothing` read as NaN there. The body of a user function whose
+   *  last operand of a `Block`, the operand of a `Typed` or an arm of an
+   *  `If` or a `Which` that is (`t => do { if k < 3 { draw(…) } }`,
+   *  CE-2110). A `Nothing` read as NaN there, and so is the value of a
+   *  conditional that takes no arm. The body of a user function whose
    *  declared result is `nothing` is lowered as a statement (`define()` of
    *  `lower-functions.ts`). */
   const nothingPlace = (x: Expression): boolean => {
@@ -10128,7 +10393,9 @@ function lowerOnce(
           isFunction(r) &&
           ((r === root && r.operator === 'Function' && i === 0) ||
             (r.operator === 'Block' && i === r.nops - 1 && nothingPlace(r)) ||
-            (r.operator === 'Typed' && i === 0 && nothingPlace(r)))
+            (r.operator === 'Typed' && i === 0 && nothingPlace(r)) ||
+            (r.operator === 'If' && i > 0 && nothingPlace(r)) ||
+            (r.operator === 'Which' && i % 2 === 1 && nothingPlace(r)))
       )
     );
   };
@@ -10885,7 +11152,19 @@ function lowerOnce(
             undefined,
             UNTYPED_PARAMETER
           );
-        input(p, name, declared, true);
+        const v = input(p, name, declared, true);
+        // On JavaScript, outside the complex mode, the host gives a real
+        // number to a parameter of no declared type: its uses have the
+        // static types of `t: real` (CE-2104).
+        if (
+          declared === 'unknown' &&
+          options.javascript &&
+          cx.wide !== 'complex' &&
+          b.types[v]?.lane === 'real' &&
+          b.types[v].shape.length === 0 &&
+          !tuples.has(v)
+        )
+          realParams.add(v);
       });
       const states = assignedNames(root);
       const hiddenState = states.find((state) =>
@@ -10975,6 +11254,7 @@ function lowerOnce(
                 s.name,
                 s.array !== undefined ? arrayType(s.array) : scalarType(s.lane)
               );
+        exactSources.add(v);
         frames[0].names.set(s.name, { v, lane: s.lane, role: 'local' });
       }
       assigns = states;

@@ -300,3 +300,77 @@ let f = (t: real) => do { L = L + [t]; hostDraw(t) }`);
     expect(compile(body, { to: 'interval-javascript' }).success).toBe(false);
   });
 });
+
+describe('a call of value Nothing last in an arm of an if (CE-2110)', () => {
+  // The value of the `if` is the value of the function, which the code
+  // gives as NaN, as for a call last in the body.
+  const value = (ce: ComputeEngine, name: string): unknown =>
+    ce.box(name).evaluate().json;
+
+  test('an animation callback that draws in an if with no else', () => {
+    const { ce, calls } = engine(`let k = 0
+let f = (t: real) => do { if k < 2 { k = k + 1; hostDraw(t) } }`);
+    const { run } = compiled(fn(ce, 'f'));
+    expect(run(5)).toBeNaN();
+    expect(run(6)).toBeNaN();
+    expect(run(7)).toBeNaN();
+    expect(calls).toEqual([
+      ['draw', 5],
+      ['draw', 6],
+    ]);
+    expect(value(ce, 'k')).toBe(2);
+  });
+
+  test('each arm of an else if chain, and a loop last in an arm', () => {
+    const { ce, calls } = engine(`let k = 0
+let f = (t: real) => do {
+  if k < 1 { k = k + 1; hostDraw(t) }
+  else if k < 2 { k = k + 1; for i in 1..2 { hostDraw(i) } }
+  else { hostDraw(0) }
+}`);
+    const { run } = compiled(fn(ce, 'f'));
+    for (const t of [5, 6, 7]) expect(run(t)).toBeNaN();
+    expect(calls).toEqual([
+      ['draw', 5],
+      ['draw', 1],
+      ['draw', 2],
+      ['draw', 0],
+    ]);
+    expect(value(ce, 'k')).toBe(2);
+  });
+
+  test('an arm of another value, and a user function of result nothing', () => {
+    const { ce, calls } = engine(`let k = 0
+function paint(x: real) -> nothing { hostDraw(10 * x) }
+let f = (t: real) => do { if t < 3 { paint(t) } else { 5 } }`);
+    const { run } = compiled(fn(ce, 'f'));
+    expect(run(1)).toBeNaN();
+    expect(run(4)).toBe(5);
+    expect(calls).toEqual([['draw', 10]]);
+  });
+
+  test('an assignment last in an arm', () => {
+    const { ce, calls } = engine(`let k = 0
+let f = (t: real) => do { hostDraw(t); if t > 1 { k = k + t } }`);
+    const { run } = compiled(fn(ce, 'f'));
+    expect(run(2)).toBeNaN();
+    expect(run(0.5)).toBeNaN();
+    expect(calls).toEqual([
+      ['draw', 2],
+      ['draw', 0.5],
+    ]);
+    expect(value(ce, 'k')).toBe(2);
+  });
+
+  test('the value of the if read by an operator declines', () => {
+    const { ce } = engine(
+      'let f = (t: real) => [if t < 3 { hostDraw(t) } else { 2 }]'
+    );
+    expect(declined(fn(ce, 'f'))).toMatch(/whose value Nothing is read/);
+    const { ce: ce2 } = engine(`let k = 0
+let f = (t: real) => [if t > 1 { k = 4 } else { 2 }]`);
+    expect(declined(fn(ce2, 'f'))).toMatch(
+      /a block that ends in an assignment/
+    );
+  });
+});

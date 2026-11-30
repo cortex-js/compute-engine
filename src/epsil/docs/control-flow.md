@@ -358,6 +358,18 @@ own binders (that is what ties `sum`'s index to the caller's variable), so it
 also reaches any *other* use of that name in the body: do not reuse a `bind`
 parameter's name for an unrelated local or index inside the same function.
 
+A binder of the body that does not use a `bind` parameter does not reach the
+arguments: when an argument has a name that such a binder also binds, the
+binder gets another name for the call. The `j` of the argument below is the
+caller's `j`, not the index of the inner `sum`:
+
+```epsil
+let j = 10
+hold ss(body, bind i, n) = sum(sum(body, (j, 1, i)), (i, 1, n))
+ss(k * j, k, 2)
+// ➔ 50
+```
+
 ### Algebraic properties
 
 A user-defined operator can declare the algebraic properties the engine
