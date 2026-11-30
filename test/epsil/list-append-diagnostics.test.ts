@@ -120,13 +120,15 @@ describe('xs.push(e) and xs.append(e) on a list', () => {
 });
 
 describe('xs += [e] on a list', () => {
-  test('on a list with elements: a warning, since the value is element-wise', () => {
-    expect(check('let out = [1]\nout += [5]\nout')).toMatchObject([
+  test('on a list with elements: a warning with no fixit, since the value is element-wise', () => {
+    // The fixit of a warning must be safe to apply, and the append would
+    // change the value.
+    expect(check('let out = [1]\nout += [5]\nout')).toEqual([
       {
         severity: 'warning',
         code: 'add-to-one-element-list',
         args: ['out', '5'],
-        fixits: ['out = append(out, 5)'],
+        fixits: undefined,
         text: 'out += [5]',
       },
     ]);
@@ -155,6 +157,22 @@ describe('xs += [e] on a list', () => {
     expect(check('let out = []\nout = [2]\nout += [3]')).toMatchObject([
       { severity: 'warning', code: 'add-to-one-element-list' },
     ]);
+  });
+
+  test('a parameter or a loop variable of the same name: a warning', () => {
+    for (const s of [
+      'let xs = []\nfunction bump(xs: list<integer>) { xs += [1]; xs }',
+      'let xs = []\nfor xs in [[1], [2]] { xs += [1] }',
+    ])
+      expect(check(s)).toMatchObject([
+        { severity: 'warning', code: 'add-to-one-element-list' },
+      ]);
+  });
+
+  test('a membership test does not bind: still an error', () => {
+    expect(
+      check('let xs = []\nlet present = xs in [[], [1]]\nxs += [1]')
+    ).toMatchObject([{ severity: 'error', code: 'add-to-one-element-list' }]);
   });
 
   test('a name declared again with elements: a warning', () => {

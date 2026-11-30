@@ -4655,7 +4655,13 @@ function listAppendDiagnostics(
             message: ['add-to-one-element-list', text(target) ?? 'xs', element],
             range,
           };
-          const fix = fixit(range, target, element, statement, locals);
+          // The fixit for a warning must be safe to apply, and this one
+          // changes the value (`[1] += [5]` is `[6]`, the append `[1, 5]`):
+          // only the error, where the addition fails, has it.
+          const fix =
+            diagnostic.severity === 'error'
+              ? fixit(range, target, element, statement, locals)
+              : undefined;
           if (fix !== undefined) diagnostic.fixits = fix;
           result.push(diagnostic);
         }
@@ -4746,6 +4752,15 @@ function declaredIn(fn: MathJsonExpression): Set<string> {
   return names;
 }
 
+/** The heads whose `Element` operands bind an iteration variable. */
+const ITERATING_HEADS = new Set([
+  'Loop',
+  'ParallelLoop',
+  'Comprehension',
+  'Sum',
+  'Product',
+]);
+
 /** The symbols in `node`. */
 function symbolsIn(node: MathJsonExpression | null): string[] {
   if (node === null) return [];
@@ -4756,7 +4771,8 @@ function symbolsIn(node: MathJsonExpression | null): string[] {
 
 /**
  * The names that the program `ast` declares with the initializer `[]` and
- * never declares with another value or assigns: `xs` after `let xs = []`. A
+ * never binds otherwise (another declaration, an assignment, a parameter, a
+ * loop variable): `xs` after `let xs = []`. A
  * `+=` on such a name adds to the empty list, which fails. Names, not
  * scopes: a name declared twice in two scopes is left out.
  */
@@ -4778,6 +4794,16 @@ function emptyListNames(ast: MathJsonExpression): Set<string> {
     // Any other write: `xs = …`, `(xs, ys) = …`, `xs[1] = …`.
     if (head === 'Assign')
       for (const s of symbolsIn(operand(node, 1))) assigned.add(s);
+    // A name that another binding gives: a parameter, a loop variable.
+    if (head === 'Function')
+      for (const param of operands(node).slice(1))
+        for (const s of symbolsIn(param)) assigned.add(s);
+    // An `Element` binds only as the iterator of one of these heads; `x in L`
+    // elsewhere is a membership test.
+    if (ITERATING_HEADS.has(head))
+      for (const op of operands(node).slice(1))
+        if (operator(op) === 'Element')
+          for (const s of symbolsIn(operand(op, 1))) assigned.add(s);
     for (const op of operands(node)) visit(op);
   };
   visit(ast);

@@ -102,7 +102,7 @@
   `list-changed-in-place`: a list does not change in place. `xs += [e]` on
   a list is the warning `add-to-one-element-list`: `+` on lists adds element
   by element, so `out = [1]; out += [5]` gives `[6]`; it is an error after
-  `let xs = []`, where the addition fails. Both have the fixit
+  `let xs = []`, where the addition fails. The errors have the fixit
   `xs = append(xs, e)` when the call or the `+=` is a statement of its own
   outside a function, or on a list that the function declares (CE-2174).
 
