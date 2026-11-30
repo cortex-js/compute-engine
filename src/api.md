@@ -7140,6 +7140,7 @@ type OperatorDefinitionFlags = {
   effectsDeclared: boolean;
   frameProtocol: "seed" | undefined;
   invokes: boolean | {};
+  keeps: boolean | {};
   discharges: {} | undefined;
   holdClass: "evaluate" | "quote" | "release";
   drawsRandom: boolean;
@@ -7753,6 +7754,25 @@ per-position reader for the `invokes` flag of [OperatorDefinitionFlags](#operato
 Missing
 map indices default to `true`. Every consumer of the metadata goes
 through this accessor (or [invokesNone](#invokesnone)), never the raw field.
+
+####### i
+
+`number`
+
+</MemberCard>
+
+<MemberCard>
+
+##### BoxedOperatorDefinition.keepsAt() {#keepsat}
+
+```ts
+keepsAt(i): boolean
+```
+
+True if the operator can apply a function value received at operand
+position `i` after it returned — the per-position reader for the
+`keeps` flag of [OperatorDefinitionFlags](#operatordefinitionflags). Missing map indices
+default to `true`.
 
 ####### i
 

@@ -8712,9 +8712,10 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Pattern replacement rule.",
+      "description": "Rule(match, replace, predicate): a pattern replacement rule.\n\nWith a predicate, `ReplaceAll` replaces a match only when the\n\npredicate gives `True`. The predicate receives one argument for each\n\nnamed wildcard of `match`, in the order of their first occurrence; the\n\ncapture of a sequence wildcard (`__x`) is a list. A predicate that is\n\nnot decided (`x > 0` for an unknown `x`) does not replace.",
       "examples": [
-        "ReplaceAll(x + y, Rule(x, 2))"
+        "ReplaceAll(x + y, Rule(x, 2))",
+        "ReplaceAll(Sin(1) + Sin(2) + Sin(3), Rule(Sin(_x), 0, x => x > 1))"
       ]
     },
     {

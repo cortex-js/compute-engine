@@ -1067,11 +1067,11 @@ describe('a user function that reads an input of the compilation', () => {
       { symbolic: ['m_s'] }
     );
     expect(r.freeSymbols).toEqual(['x', 'm_s', 'y']);
-    // One function per definition, and each call passes m_s: the call of G,
-    // and in G the call of F_s. The two calls of F_s in the entry are
-    // copies (the pass `inline` copies a function called twice), which
-    // read m_s.
-    expect(r.preambleOnce.match(/const u\d+_Fs =/g)).toHaveLength(1);
+    // One function per definition and lane of its arguments, and each call
+    // passes m_s: the call of G, and in G the call of F_s. F_s has three:
+    // a parameter of no stated type keeps the integer lane (CE-2050), so
+    // `F_s(y, x)`, `F_s(1, 2)` and `F_s(c, 1)` of G each call their own.
+    expect(r.preambleOnce.match(/const u\d+_Fs =/g)).toHaveLength(3);
     expect(r.code.match(/_G\(_\.x, _\.m_s\)/g)).toHaveLength(1);
     expect(r.preambleOnce).toMatch(/u\d+_Fs\(v\d+, 1, v\d+\)/);
     expect(r.code.match(/_\.m_s/g)).toHaveLength(3);
@@ -1314,13 +1314,14 @@ describe('a recursive function with no declared result is a real scalar', () => 
     // An integer body is widened to the real result.
     againstInterpreter(e, ['K', 'k'], [{ k: 3 }, { k: 0 }]);
   });
-  test('an integer argument first and a real one later call one function', () => {
+  test('an integer argument first and a real one later call a function each', () => {
+    // A parameter of no stated type keeps the integer lane (CE-2050).
     const r = againstInterpreter(
       e,
       ['Add', ['K', 'k'], ['K', 't']],
       [{ k: 3, t: 2.5 }]
     );
-    expect(r.preambleOnce?.match(/const u\d+_K =/g)).toHaveLength(1);
+    expect(r.preambleOnce?.match(/const u\d+_K =/g)).toHaveLength(2);
   });
   test('a declared or inferred result is not guessed', () => {
     const r = run(['B', 'k']);

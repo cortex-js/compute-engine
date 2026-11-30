@@ -121,6 +121,23 @@
   does: `PointList([(1, 2), (3, 4)], 7)` was an `incompatible-type` error and
   is now the pair `([(1, 2), (3, 4)], 7)`, and its element 2 is `7`.
 
+### Improvements
+
+- **Compiled code follows the new binding rules, and more calls with a list
+  compile.** A call that declined and ran on the interpreter now compiles to
+  JavaScript and `interval-js` and gives the interpreter's value: with
+  `f(t) := (t, t^2)` and `L: list<real>`, `f(L)` is the list of points
+  `[(1, 1), (2, 4)]` for `L = [1, 2]`; with
+  `p := (a, b) ↦ If(a > 0, b, 0)`, `p(L, b)` is `[7, 0, 7]` for
+  `L = [1, -2, 3]` and `b = 7`; a list of points at a parameter declared
+  `broadcastable<tuple<real, real>>` maps one point per call; and
+  `Apply(k ↦ Which(k = m, 10^9, True, k), L)` maps over `L`, also on GLSL
+  for a list of a constant length. A list at a parameter declared with
+  another type (`(x: real) ↦ x + 1`) declines, as the interpreter gives an
+  `incompatible-type` error.
+
+## 0.207.0 _2026-11-29_
+
 ### New Features
 
 - **A compiled function can give a host function a function literal that
@@ -180,18 +197,6 @@
 
 ### Improvements
 
-- **Compiled code follows the new binding rules, and more calls with a list
-  compile.** A call that declined and ran on the interpreter now compiles to
-  JavaScript and `interval-js` and gives the interpreter's value: with
-  `f(t) := (t, t^2)` and `L: list<real>`, `f(L)` is the list of points
-  `[(1, 1), (2, 4)]` for `L = [1, 2]`; with
-  `p := (a, b) ↦ If(a > 0, b, 0)`, `p(L, b)` is `[7, 0, 7]` for
-  `L = [1, -2, 3]` and `b = 7`; a list of points at a parameter declared
-  `broadcastable<tuple<real, real>>` maps one point per call; and
-  `Apply(k ↦ Which(k = m, 10^9, True, k), L)` maps over `L`, also on GLSL
-  for a list of a constant length. A list at a parameter declared with
-  another type (`(x: real) ↦ x + 1`) declines, as the interpreter gives an
-  `incompatible-type` error.
 - **A call of `matches` or `update` on a colour parameter with no type
   compiles to JavaScript.** With `let ink = c => if c.matches(rgb(1, 0, 0), 0.02) { rgb(0, 0, 0) } else { c }`,
   a compiled call `ink(rgb(t, 0, 0))`, or a loop over the cells of an
@@ -210,6 +215,37 @@
   at `t = 2`, as the interpreter does. `x is list` and `x is tuple` of such an
   argument compile too. An argument whose type does not prove the test, such
   as `((0, 0), (sqrt(t - 5), 1))`, still declines.
+
+### Resolved Issues
+
+- **`Solve` of a system with infinitely many solutions no longer gives one
+  point as the whole answer.** The system `xy = 0, x(y - 1) = 0`, whose
+  solutions are the line `x = 0`, gave `[{x: 0, y: 0}]`; `solve()` now
+  returns `null` and `Solve` stays unevaluated. The substitution method no
+  longer divides by a coefficient that contains the other unknown
+  (`xy = 0` gave `x = 0/y`, which loses `y = 0`), and it declines when the
+  substituted equation vanishes identically.
+- **The predicate of a `Rule` is applied by `ReplaceAll`.** It was ignored,
+  so every match was replaced:
+  `replaceAll(f(1) + f(2) + f(3), Rule(f(_x), 10, x => x == 2 || x == 3))`
+  gave `30` and now gives `20 + f(1)`. The predicate receives one argument
+  for each named wildcard of the pattern, in the order of their first
+  occurrence, and the capture of a sequence wildcard (`__x`) as a list. A
+  predicate that is not decided (`x > 0` for an unknown `x`) does not
+  replace, and a third operand that is not a function leaves the
+  `ReplaceAll` unevaluated.
+- **A helper with untyped parameters can call a protocol member that takes
+  integers in compiled JavaScript.** With
+  `let at = (x, y) => board.get(x, y)`, where `get` declares
+  `x: integer, y: integer`, a pixel function that calls `at` with integers
+  declined ("does not prove integer") and ran in the interpreter. A
+  parameter with no stated type that is given an integer now keeps the
+  integer type, so the call compiles, and so do `board.get(x + 1, y - 1)`
+  and a helper that calls another untyped helper. A helper called with a
+  real and with an integer is compiled once for each. An argument that is
+  not an integer for every input (`board.get(x / 2, y)`,
+  `board.get(floor(ln(t)), y)`, or a real given to the helper) still
+  declines.
 
 ## 0.206.0 _2026-11-29_
 

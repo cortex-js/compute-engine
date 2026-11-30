@@ -56,6 +56,7 @@ import {
   isUntyped,
   LANE_MISMATCH,
   listedOf,
+  provenInteger,
   tupleBody,
   isDeclaredRecordType,
   UNSETTLED_SHAPE,
@@ -1102,7 +1103,8 @@ export function functionLowering(
    *  every target, a colour with its space and its `mixed` flag
    *  (`colorType()`); at a parameter of type `any`, also a real
    *  or an integer whose static type (of the argument `op`) proves its
-   *  lane (CE-1652, step 4b). A string of a known value (`cx.known()`),
+   *  lane (CE-1652, step 4b); at one of no stated type, on JavaScript, an
+   *  integer (CE-2050). A string of a known value (`cx.known()`),
    *  there or at a parameter of type `string`, is a type of its own, which
    *  holds the value (`IRType.constant`; CE-1652, step 4c): one function
    *  per value, where the lowering keeps the constant at the parameter
@@ -1310,8 +1312,10 @@ export function functionLowering(
       return { lane: t.lane, shape: [] };
     // A number at `any`: the lane that its static type proves, or that a
     // parameter of this kind holds, so that a test of its type in the body
-    // is decided by the lane (`matchesType()` of `lower-match.ts`). A
-    // parameter of no stated type keeps the real lane of today. A field of
+    // is decided by the lane (`matchesType()` of `lower-match.ts`). At a
+    // parameter of no stated type, a proven integer keeps its lane, so that
+    // the body can give it where an integer is required (a parameter of a
+    // protocol member; CE-2050). A field of
     // a dictionary literal (`opts[k]` of `opts: dictionary`, whose static
     // type is `any`) has the lane of its value in the literal, as a test of
     // the type of the field itself is decided (`matchesType()`; CE-1920).
@@ -1327,6 +1331,15 @@ export function functionLowering(
     const fieldProven =
       typeof fieldIndex === 'number'
         ? type(read!.args[0]).fields?.[fieldIndex]?.proven
+        : undefined;
+    // At a parameter of no stated type, a proven integer (CE-2050): its
+    // static type proves it, or `provenInteger()` does. The real
+    // lane is the one that such a parameter has without it.
+    if ('open' in p && p.open && !('any' in p && p.any))
+      return t.lane === 'integer' &&
+        ((op !== undefined && isSubtype(op.type.type, 'integer')) ||
+          provenInteger(cx, v))
+        ? { lane: t.lane, shape: [] }
         : undefined;
     return 'any' in p &&
       p.any &&

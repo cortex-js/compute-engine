@@ -1422,11 +1422,18 @@ replaceAll(x^2 + x, Rule(x, 3))
 
 `(match: expression, replace: expression, predicate: function?) -> expression`
 
-Pattern replacement rule.
+Rule(match, replace, predicate): a pattern replacement rule.
+
+With a predicate, `replaceAll` replaces a match only when the predicate gives `True`. The predicate receives one argument for each named wildcard of `match`, in the order of their first occurrence; the capture of a sequence wildcard (`__x`) is a list. A predicate that is not decided (`x > 0` for an unknown `x`) does not replace.
 
 ```epsil
 replaceAll(x + y, Rule(x, 2))
 // ➔ y + 2
+```
+
+```epsil
+replaceAll(sin(1) + sin(2) + sin(3), Rule(sin(_x), 0, x => x > 1))
+// ➔ sin(1)
 ```
 
 ### RuntimeError

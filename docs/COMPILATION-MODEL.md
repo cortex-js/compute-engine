@@ -313,6 +313,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   code passes one input per name; so does a call inside a function whose
   parameter is `x` (`u(x) := k(0) + g(0) + 100x`, CE-1502).
 
+- `plausible?` — `javascript`, `t: real`: a real-lane argument at a `real`
+  parameter of a function, whose static type is `complex`.
+  `function h(r: real) { if r > 0 { 1 } else { 2 } }` with
+  `(t: real) => h(sqrt(t))` at `t = -4` gives `2`; the interpreter gives an
+  `incompatible-type` error. A protocol member declines the same argument.
+  CE-2104.
 - `plausible?` — `javascript` and `interval-js`, `x: real`,
   `y: real`: `D(x^y, x)` at `x = 0`, `y = 1`. The interpreter gives `1`. The
   compiled derivative is the general form `y·x^(y - 1)`, whose factor is
@@ -4065,14 +4071,20 @@ in Epsil, so the interpreter selects it for every value of `T`; a parameter
 that the call leaves out takes the default of the requirement (a constant
 default is in `symbolDeps`; a symbol default with no value declines), and a
 body that does not prove the result that the implementation declares
-declines. Two protocols that implement the member for `T`, a conditional
-conformance, an implementation of the host, a first operand that is not a
-record, and a record of no named type decline.
+declines. An argument at a parameter declared `integer` must be proven an
+integer: by its static type, or as a parameter of no stated type given a
+proven integer, an integer constant, or a sum, difference, product, negation
+or absolute value of such values (`x + 1`; CE-2050). `x / 2` and
+`floor(ln(t))` there decline: on JavaScript the floor is `-Infinity` at
+`t = 0`, where the interpreter gives an error. Two protocols that implement
+the member for `T`, a conditional conformance, an implementation of the host,
+a first operand that is not a record, and a record of no named type decline.
 
 **Tests decided from types.** A function is compiled once for each type of
 its arguments, so inside one copy a parameter of no stated type or of type
 `any` that holds a record, a string or a colour (and, of type `any`, a real
-or an integer whose static type proves it, a boolean, or `Nothing`; and a point, a list
+or an integer whose static type proves it, a boolean, or `Nothing`; of no
+stated type, a proven integer, on JavaScript (CE-2050); and a point, a list
 of points or a flat list at a parameter that takes the shape of its argument)
 has a settled type: `x is T` of it is `true` or `false` when that type
 decides it (`x is Figure` of a `Figure`, `c is string` of a colour,

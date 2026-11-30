@@ -180,3 +180,54 @@ describe('ReplaceAll in a block with a local variable', () => {
     ).toBe('5');
   });
 });
+
+// CE-2056: the third operand of `Rule` is a predicate of the captures of the
+// named wildcards, in the order of their first occurrence.
+describe('ReplaceAll with a rule predicate', () => {
+  const f123 = ['Add', ['f', 1], ['f', 2], ['f', 3]];
+  const fn = (body: any, ...params: string[]) => ['Function', body, ...params];
+
+  test('a predicate that rejects every match', () => {
+    expect(evalStr(['ReplaceAll', f123, ['Rule', ['f', '_x'], 10, fn('False', 'x')]])).toBe('f(1) + f(2) + f(3)');
+  });
+
+  test('a predicate selects the matches', () => {
+    const p = fn(['Or', ['Equal', 'x', 2], ['Equal', 'x', 3]], 'x');
+    expect(evalStr(['ReplaceAll', f123, ['Rule', ['f', '_x'], 10, p]])).toBe('20 + f(1)');
+  });
+
+  test('a sequence wildcard is passed as a list', () => {
+    const target = ['Add', ['f', 1, 4], ['f', 1, 2, 4]];
+    const p = fn(['GreaterEqual', ['Length', 'm'], 2], 'm');
+    expect(evalStr(['ReplaceAll', target, ['Rule', ['f', '__x', 4], ['g', '__x'], p]])).toBe('g(1, 2) + f(1, 4)');
+  });
+
+  test('an empty optional sequence is an empty list', () => {
+    const target = ['List', ['f', 4], ['f', 1, 4]];
+    const p = fn(['Equal', ['Length', 'm'], 0], 'm');
+    expect(evalStr(['ReplaceAll', target, ['Rule', ['f', '___x', 4], 'z', p]])).toBe('[z,f(1, 4)]');
+  });
+
+  test('one argument per named wildcard', () => {
+    const target = ['Add', ['f', 1, 2], ['f', 3, 1]];
+    const p = fn(['Less', 'a', 'b'], 'a', 'b');
+    expect(evalStr(['ReplaceAll', target, ['Rule', ['f', '_a', '_b'], 'q', p]])).toBe('q + f(3, 1)');
+  });
+
+  test('an undecided predicate does not replace', () => {
+    const target = ['Add', ['f', 'y'], ['f', 2]];
+    expect(evalStr(['ReplaceAll', target, ['Rule', ['f', '_x'], 10, fn(['Greater', 'x', 0], 'x')]])).toBe('f(y) + 10');
+  });
+
+  test('with a rule for a name', () => {
+    const target = ['Add', ['f', 1], ['f', 2], 'x'];
+    const rules = ['List', ['Rule', ['f', '_x'], 10, fn(['Greater', 'x', 1], 'x')], ['Rule', 'x', 7]];
+    expect(evalStr(['ReplaceAll', target, rules])).toBe('17 + f(1)');
+  });
+
+  test('a third operand that is not a function leaves the call unevaluated', () => {
+    expect(evalStr(['ReplaceAll', f123, ['Rule', ['f', '_x'], 10, 3]])).toBe(
+      'ReplaceAll(f(1) + f(2) + f(3), Rule(f(_x), 10, 3))'
+    );
+  });
+});
