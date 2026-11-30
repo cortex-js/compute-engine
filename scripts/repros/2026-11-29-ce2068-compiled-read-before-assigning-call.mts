@@ -1,8 +1,8 @@
 /**
- * A compiled expression that calls a user function which assigns a variable
+ * CE-2068: a compiled expression that calls a user function which assigns a variable
  * of the engine, and reads that variable in the same expression.
  *
- *   npx tsx scripts/repros/2026-11-29-compiled-read-before-assigning-call.mts
+ *   npx tsx scripts/repros/2026-11-29-ce2068-compiled-read-before-assigning-call.mts
  */
 import { ComputeEngine } from '../../src/compute-engine';
 import { compile } from '../../src/compute-engine/compilation/compile-expression';

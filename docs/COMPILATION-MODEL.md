@@ -199,7 +199,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
   the lower-tail kernel. CE-1590.
 
-- `plausible?` — `javascript`, the interpreter fallback: the body of a
+- `javascript` (crafted: a host that runs the fallback of a body taken out
+  of its function), the interpreter fallback: the body of a
   function literal compiled alone, with `inputs` that names a parameter of
   the literal, when the body declines. With
   `f = (k: integer) => k + hostApply1((x: real) => x + k)` (a host function
@@ -573,15 +574,18 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `references` or without it; the interpreter binds the name where it
   evaluates and gives `11`. An expression in canonical form reads the
   definition it was boxed with, and both give the same value. CE-1988.
-- `plausible?` — `javascript`, `t: real`: an expression that reads a
+- `javascript` (plausible, CE-2068, which waits for a decision on the
+  right value), `t: real`: an expression that reads a
   variable of the engine and calls a function that assigns it. With
   `let total: real = 0` and
   `let bump = (t: real) => do { total = total + t; total }`,
   `(t: real) => bump(t) + total` at `t = 3` gives `3`: the code reads
   `total` before the call. The interpreter gives `6`. Written as two
   statements, `do { let a = bump(t); a + total }`, both give `6`.
-  Instrument: `scripts/repros/2026-11-29-compiled-read-before-assigning-call.mts`.
-- `plausible?` — `javascript`, `t: real`, `setSpeed` a function of the host
+  Instrument:
+  `scripts/repros/2026-11-29-ce2068-compiled-read-before-assigning-call.mts`.
+- `javascript` (crafted: a function of the host that assigns a variable
+  which the code then reads), `t: real`, `setSpeed` a function of the host
   that assigns the variable `speed` of the engine: the code reads `speed`
   when it is compiled (or, with the option `references`, once before each
   run), not after the call. With `let speed: real = 2`,
@@ -3243,7 +3247,8 @@ its own. Each of these declines, with a reason that names it:
   mutable array. Only a `real`, an `integer`, a `boolean` or a colour of one
   space is captured (a local of an inferred type `number` that the code
   holds as a real counts as `real`): the host that compiles the function
-  value can read only those from the record;
+  value can read only those from the record. A tuple of numbers (a point)
+  is CE-2066; a string and a list are crafted;
 - a program with a `parallel for`; the targets `glsl` and `interval-js`
   and the `bigint` mode, which do not call the host;
 - a function literal inside a list given to the host, as before

@@ -325,7 +325,8 @@ the user to sort.
 | --- | --- | --- |
 | A capturing literal given at a position that can keep, until stage E | `timer(16, t => draw(circle((t, 0), 1).on("click", e => print(t))))` (Tycho's `on` and `timer` keep) | plausible |
 | With stage E: a captured name declared in a loop, at a position that can keep | `for i in 1..3 { later(() => i) }` | `plausible?` |
-| A captured name that the function only reads, of a type that is not a reference lane (a string, a list, a tuple, a record, a mutable array) | `let p = (cos(t), sin(t)); picture.fill((x, y) => … p …)` | `plausible?` |
+| A captured tuple of numbers that the function only reads | `let p = (cos(t), sin(t)); picture.fill((x, y) => … p …)` | plausible (user, 2026-11-29): CE-2066 |
+| A captured string, list, record or mutable array that the function only reads | `let names = ["a", "b"]; picture.fill((x, y) => … names …)` | crafted (user, 2026-11-29) |
 | A function literal inside a list given to the host; it declines today also when it captures nothing | `curve([(u) => u + turn, 0, 1])` (Tycho's `curve`, `graph`, `heatmap`) | `plausible?` |
 | A function that writes a captured local, given through a user function or a protocol member | `pass((x) => do { n = n + x; n })` | crafted |
 | A capturing literal in a callback of `Map` or `Filter` or in the body of a `Sum` | `Map(i => hostApply((x) => x + i), L)` | crafted |
