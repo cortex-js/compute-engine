@@ -207,6 +207,19 @@
 
 ### Resolved Issues
 
+- **Under `.N()`, a recursive or looping user function that returns early
+  with a rounding function gives the correct integer** (CE-1438). With
+  `r := x ↦ Block(If(x < 30, Return(Floor(x))), r(x − 1))`,
+  `r((25! − 1)/24!).N()` was `25`, the floor of the float of the argument; it
+  is now `24`, as `r((25! − 1)/24!).evaluate()` is. The same applies to
+  `Ceil`, `Round`, `Truncate`, `Fract`, `Mod`, `Remainder` and the comparisons,
+  in a body with a loop or a recursion, when the operand is the parameter
+  itself. An operand computed from the parameter (`Floor(2x)`) still reads the
+  float of the argument in such a body. A parameter that the body assigns is no
+  longer read as the argument of the call: with
+  `q := x ↦ Block(x := x − 10, Floor(x))`, `q((25! − 1)/24!).N()` was `24`; it
+  is now `14`.
+
 - **`Sort` and `Ordering` compute each element of a large computed list
   once** (CE-1409). Above `ce.maxCollectionSize` elements (10,000 by
   default), a `Map` was read again at each comparison and once more for the

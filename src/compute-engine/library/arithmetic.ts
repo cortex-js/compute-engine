@@ -543,6 +543,7 @@ import {
 import {
   isExactRealLiteral,
   exactRealValueOf,
+  readsApproximatedParameter,
   readsRecordedParameter,
 } from '../boxed-expression/constraint-subject.js';
 import { exactArgumentSourceOf } from '../boxed-expression/exact-argument-source.js';
@@ -1585,6 +1586,18 @@ function originalOperand(
   return expression.ops[index];
 }
 
+/** True when an operand of `expression`, whose evaluated operands are
+ * `values`, is a parameter bound to the float of its argument
+ * (`readsApproximatedParameter()`). */
+function readsApproximatedParameters(
+  expression: Expression | undefined,
+  values: ReadonlyArray<Expression>
+): boolean {
+  return values.some((value, i) =>
+    readsApproximatedParameter(originalOperand(expression, i), value)
+  );
+}
+
 /**
  * Whether `x` is in the relation `rel` with `k`, for the `sgn` handlers of
  * the rounding functions: `true`, `false`, or `undefined` when it is not
@@ -1656,10 +1669,15 @@ function applyRounding(
   // Under `.N()`, an operand whose exact value is known is rounded exactly
   // too (`exactRoundingOperand()`). The integer is then boxed as a float, as
   // the result of `.N()` is when the operand is approximated: the form of the
-  // result must not depend on which of the two ways computed it.
+  // result must not depend on which of the two ways computed it. A
+  // parameter bound to the float of its argument is read the same way in an
+  // exact evaluation (`readsApproximatedParameter()`), and the integer stays
+  // exact, as the rounded float would be.
   const exactOperand = numericApproximation
     ? exactRoundingOperand(x, mode, original)
-    : x;
+    : readsApproximatedParameter(original, x)
+      ? (exactRoundingOperand(x, mode, original) ?? x)
+      : x;
   if (exactOperand !== undefined) {
     const exact = roundExactReal(exactOperand, mode);
     if (exact !== undefined) {
@@ -1950,7 +1968,13 @@ function roundToStep(
   if (step.isComplex || step.isFinite !== true) return undefined;
   if (step.isSame(0)) return ce.NaN;
   const k = step.isNegative ? step.neg() : step;
-  if (numericApproximation && isExactRealLiteral(k)) {
+  // A parameter bound to the float of its argument is read exactly in an
+  // exact evaluation too (`readsApproximatedParameter()`), and the result
+  // keeps the exact form.
+  if (
+    (numericApproximation || readsApproximatedParameter(originalX, x)) &&
+    isExactRealLiteral(k)
+  ) {
     const quotient = x.div(k);
     const exactX = isExactRealLiteral(x)
       ? x
@@ -1964,7 +1988,10 @@ function roundToStep(
     // from enclosures of its quotient (`roundExactConstant()`).
     if (n === undefined && exactX === undefined && originalX !== undefined)
       n = roundExactConstant(ce.function('Divide', [originalX, k]), mode, true);
-    if (n !== undefined) return ce.number(n).mul(k).N();
+    if (n !== undefined)
+      return numericApproximation
+        ? ce.number(n).mul(k).N()
+        : ce.number(n).mul(k);
     const r = round(quotient);
     return r === undefined ? undefined : r.mul(k);
   }
@@ -10262,13 +10289,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // (`exactRoundingOperand()`) has its fractional part computed
         // exactly, and the result is approximated. The float of
         // `(25! − 1)/3` at 21 digits has no fractional digits left, so
-        // `x − floor(x)` of the float is `0`, not `0.666…`.
-        if (numericApproximation) {
-          const exact = exactRoundingOperand(
-            x,
-            'floor',
-            originalOperand(expression, 0)
-          );
+        // `x − floor(x)` of the float is `0`, not `0.666…`. A parameter
+        // bound to the float of its argument is read so in an exact
+        // evaluation too (`readsApproximatedParameter()`), and the result
+        // is a float, as the fractional part of the float is.
+        const original = originalOperand(expression, 0);
+        if (numericApproximation || readsApproximatedParameter(original, x)) {
+          const exact = exactRoundingOperand(x, 'floor', original);
           const k =
             exact === undefined ? undefined : roundExactReal(exact, 'floor');
           if (exact !== undefined && k !== undefined)
@@ -12175,8 +12202,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
         // Under `.N()`, `Mod` jumps where `a/b` is an integer: the exact
         // values of exact operands are used near such a point
-        // (`exactModUnderN()`).
-        if (numericApproximation) {
+        // (`exactModUnderN()`). So is a parameter bound to the float of its
+        // argument in an exact evaluation (`readsApproximatedParameter()`),
+        // and the result is a float, as for a float operand.
+        if (
+          numericApproximation ||
+          readsApproximatedParameters(expression, [a, b])
+        ) {
           const exact = exactModUnderN(a, b, expression);
           if (exact !== undefined) return exact;
         }
@@ -14741,9 +14773,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (isNumber(b) && b.isSame(0)) return engine.NaN;
         // `Remainder` jumps where `a/b` is a half-integer, so exact operands
         // are read exactly, as for `Mod`: `exactRemainderUnderN()` under
-        // `.N()`, and the exact remainder otherwise. A float operand takes
-        // the float lanes of `apply2()` below.
-        if (numericApproximation) {
+        // `.N()` or for a parameter bound to the float of its argument
+        // (`readsApproximatedParameter()`), and the exact remainder
+        // otherwise. A float operand takes the float lanes of `apply2()`
+        // below.
+        if (
+          numericApproximation ||
+          readsApproximatedParameters(expression, [a, b])
+        ) {
           const exact = exactRemainderUnderN(a, b, expression);
           if (exact !== undefined) return exact;
         } else if (!hasFloatOperand([a, b])) {
