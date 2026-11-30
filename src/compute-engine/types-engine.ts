@@ -2523,9 +2523,22 @@ export interface IComputeEngine {
    *
    * Throws when `source.scope` has no own binding of that name, and when
    * `scope` has an own binding of `name` that is not a view. A view can be
-   * bound again, to the same definition or to another one.
+   * bound again, to the same definition or to another one. `unbindImport()`
+   * removes it.
    */
   bindImport(name: string, source: ImportSource, scope?: Scope): void;
+
+  /**
+   * Remove the view `name` that `bindImport()` bound in `scope` (by default,
+   * the current lexical scope). The definition is left as it is, in the
+   * scope that owns it; the name is then unbound in `scope`, and can be
+   * declared there. Returns `false`, and changes nothing, when `scope` has
+   * no view of that name (`ce.undeclare()` refuses a view).
+   *
+   * An expression boxed before the call can keep the definition it was
+   * bound to: box the expression again to read the scope as it is now.
+   */
+  unbindImport(name: string, scope?: Scope): boolean;
 
   /**
    *

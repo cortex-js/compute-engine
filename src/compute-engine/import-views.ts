@@ -9,6 +9,7 @@ import { countDeclaredHolder, uncountRemovedHolder } from './engine-scope.js';
 import { beforeScopeWrite } from './boxed-expression/definition-restore-point.js';
 import { defIsCallableShaped, isValueDef } from './boxed-expression/utils.js';
 import { lookup } from './function-utils.js';
+import { scratchRootOf } from './scratch-scopes.js';
 import { noteBorrowedBinding } from './engine-inspectable-scope.js';
 
 /**
@@ -60,12 +61,18 @@ export class ReadOnlyImportError extends Error {
  * that holds it. A name declared in a nested scope shadows the view.
  */
 export function assertNotImportView(name: string, scope: Scope): void {
-  if (!anyView) return;
-  for (let s: Scope | null | undefined = scope; s; s = s.parent) {
-    if (!s.bindings.has(name)) continue;
-    if (isImportView(s, name)) throw new ReadOnlyImportError(name);
-    return;
-  }
+  if (resolvesToImportView(name, scope)) throw new ReadOnlyImportError(name);
+}
+
+/**
+ * True when the binding of `name` found from `scope` (the scope itself, then
+ * its ancestors) is a view of the scope that holds it.
+ */
+export function resolvesToImportView(name: string, scope: Scope): boolean {
+  if (!anyView) return false;
+  for (let s: Scope | null | undefined = scope; s; s = s.parent)
+    if (s.bindings.has(name)) return isImportView(s, name);
+  return false;
 }
 
 /**
@@ -141,9 +148,9 @@ export function removeImportView(
   scope: Scope,
   name: string,
   keepRecord = false
-): void {
+): boolean {
   const def = scope.bindings.get(name);
-  if (def === undefined || !isImportView(scope, name)) return;
+  if (def === undefined || !isImportView(scope, name)) return false;
   beforeScopeWrite(ce, scope, name);
   scope.bindings.delete(name);
   if (!keepRecord) {
@@ -152,6 +159,32 @@ export function removeImportView(
   }
   if (isValueDef(def)) uncountRemovedHolder(ce, scope, def.value);
   noteScopeDeclaration(scope);
+  return true;
+}
+
+/** See `IComputeEngine.unbindImport()`. */
+export function unbindImport(
+  ce: IComputeEngine,
+  name: string,
+  scope?: Scope
+): boolean {
+  scope ??= ce.context.lexicalScope;
+  const def = scope.bindings.get(name);
+  if (def === undefined || !removeImportView(ce, scope, name)) return false;
+  // The name resolves to another binding, or to none, from `scope` now:
+  // the same events as the removal of a binding (`retireBindingRecord()`,
+  // `engine-declarations.ts`), so that the type, value and callable caches
+  // advance. The record is not retired: it is the owner's live definition.
+  ce._noteStateEvent({
+    kind: 'binding-repair',
+    ...(scratchRootOf(ce, scope) !== undefined ? { scratch: true } : {}),
+  });
+  ce._noteStateEvent({
+    kind: 'redefine',
+    callableBefore: defIsCallableShaped(def),
+    callableAfter: true,
+  });
+  return true;
 }
 
 /**

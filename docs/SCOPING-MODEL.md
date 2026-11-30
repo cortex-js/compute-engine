@@ -755,6 +755,13 @@ directly.
   to the same definition or to another one: a host that runs the exporting
   program again binds the new definition. A `Program` run again in the same
   scope binds its imports again.
+- `ce.unbindImport(name, scope)` removes a view of `scope` (by default, the
+  current lexical scope) and leaves the definition of the owner as it is. It
+  returns `false` when `scope` holds no view of that name. `ce.undeclare()`
+  refuses a view: it would retire the definition of the owner. The owner's
+  definition is not retired, so an expression boxed before the call can keep
+  the definition it was bound to: box the expression again to read the scope
+  as it is now.
 - The record of the views is per scope and per name (a `WeakMap` from the
   scope to a map of its names to the definition bound as a view), not on the
   definition. A name is a view only while the scope binds that definition: a
@@ -773,7 +780,11 @@ directly.
   identified by its `name` property.
 - A declaration in a nested scope (a block local, a parameter) shadows a
   view, as it shadows any outer name, and a write to that local is an
-  ordinary write.
+  ordinary write. A `DefineFunction` of a `Program` run in a child scope
+  shadows a view of an outer scope too: its canonical form declares the name
+  in the current scope before it installs the clause, so the call that
+  follows is bound to the new function and the owner's function is
+  unchanged.
 - The scope of the view counts as a holder of the value of the definition,
   so that the end of a frame of the source scope does not dispose it. The
   view is recorded as borrowed in an inspectable scope: `dispose()` of the

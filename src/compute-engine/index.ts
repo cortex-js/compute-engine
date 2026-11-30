@@ -258,7 +258,10 @@ import {
   createScope as createScopeImpl,
   inHarvestScope,
 } from './engine-inspectable-scope.js';
-import { bindImport as bindImportImpl } from './import-views.js';
+import {
+  bindImport as bindImportImpl,
+  unbindImport as unbindImportImpl,
+} from './import-views.js';
 
 import {
   ask as askImpl,
@@ -3329,6 +3332,11 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine.bindImport()`. */
   bindImport(name: string, source: ImportSource, scope?: Scope): void {
     bindImportImpl(this, name, source, scope);
+  }
+
+  /** See `IComputeEngine.unbindImport()`. */
+  unbindImport(name: string, scope?: Scope): boolean {
+    return unbindImportImpl(this, name, scope);
   }
 
   /** @internal */

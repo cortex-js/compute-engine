@@ -742,6 +742,156 @@ describe('Program: Import', () => {
   });
 });
 
+describe('a view in an outer scope', () => {
+  // A notebook: the host binds an export of a cell as a view in the scope of
+  // the section, and the cell, whose scope is a child of the section scope,
+  // runs again.
+  const scaleBy = (k: number) => [
+    'DefineFunction',
+    'scale',
+    fn(['Multiply', k, 'x'], 'x'),
+  ];
+
+  test('a function statement of a child program shadows the view', () => {
+    const owner = exporter();
+    const group = ce.createScope({});
+    ce.bindImport('scale', { scope: owner }, group);
+    const child = ce.createScope({}, group);
+    expect(run(child, ['Program', scaleBy(5), ['scale', 3]])).toEqual(15);
+    expect(child.bindings.get('scale')).not.toBe(owner.bindings.get('scale'));
+    expect(run(group, ['scale', 3])).toEqual(6);
+    expect(run(owner, ['scale', 3])).toEqual(6);
+  });
+
+  test('a function with the scope effect shadows the view', () => {
+    const owner = exporter();
+    const group = ce.createScope({});
+    ce.bindImport('scale', { scope: owner }, group);
+    const child = ce.createScope({}, group);
+    expect(
+      run(child, [
+        'Program',
+        ['Declare', 'calls', variable(0)],
+        [
+          'DefineFunction',
+          'scale',
+          [
+            'Function',
+            [
+              'Typed',
+              [
+                'Block',
+                ['Assign', 'calls', ['Add', 'calls', 1]],
+                ['Multiply', 5, 'x'],
+              ],
+              "'(x: unknown) scope -> unknown'",
+            ],
+            'x',
+          ],
+        ],
+        ['List', ['scale', 3], 'calls'],
+      ])
+    ).toEqual(['List', 15, 1]);
+    expect(run(owner, ['scale', 3])).toEqual(6);
+  });
+
+  test('the new function takes no declared signature of the view', () => {
+    const owner = ce.createScope({});
+    ce._inScope(owner, () => {
+      ce.declare('scale', '(integer) -> integer');
+      ce.assign('scale', ['Function', ['Multiply', 2, 'x'], 'x']);
+    });
+    const group = ce.createScope({});
+    ce.bindImport('scale', { scope: owner }, group);
+    const child = ce.createScope({}, group);
+    expect(
+      run(child, [
+        'Program',
+        ['DefineFunction', 'scale', fn(['Add', 's', 0.5], 's')],
+        ['scale', 0.25],
+      ])
+    ).toEqual(0.75);
+    expect(run(owner, ['scale', 3])).toEqual(6);
+  });
+
+  test('a cell run again, then bound again by the host', () => {
+    const group = ce.createScope({});
+    const cell = (k: number) => {
+      const scope = ce.createScope({}, group);
+      const value = run(scope, [
+        'Program',
+        scaleBy(k),
+        ['Export', 'scale'],
+        ['scale', 3],
+      ]);
+      return { scope, value };
+    };
+    const first = cell(2);
+    expect(first.value).toEqual(6);
+    ce.bindImport('scale', { scope: first.scope }, group);
+    const second = cell(5);
+    expect(second.value).toEqual(15);
+    expect(run(first.scope, ['scale', 3])).toEqual(6);
+    expect(run(group, ['scale', 3])).toEqual(6);
+    ce.bindImport('scale', { scope: second.scope }, group);
+    expect(run(group, ['scale', 3])).toEqual(15);
+  });
+});
+
+describe('unbindImport()', () => {
+  test('removes a view and leaves the owner definition', () => {
+    const owner = exporter();
+    const importer = ce.createScope({});
+    ce.bindImport('v', { scope: owner }, importer);
+    const def = owner.bindings.get('v');
+    expect(ce.unbindImport('v', importer)).toBe(true);
+    expect(importer.bindings.has('v')).toBe(false);
+    expect(owner.bindings.get('v')).toBe(def);
+    expect(run(owner, 'v')).toEqual(1);
+    // The name can be declared in the scope now.
+    expect(
+      run(importer, ['Program', ['Declare', 'v', variable(4)], ['Add', 'v', 1]])
+    ).toEqual(5);
+    expect(run(owner, 'v')).toEqual(1);
+  });
+
+  test('the caches advance: a name reads the binding of an ancestor', () => {
+    const owner = exporter();
+    const ancestor = ce.createScope({ v: 'string' });
+    const importer = ce.createScope({}, ancestor);
+    ce.bindImport('v', { scope: owner }, importer);
+    const before = ce._inScope(importer, () => ce.box(['List', 'v']));
+    // The view holds a number, not a string.
+    expect(before.type.matches('list<string>')).toBe(false);
+    const typeVersion = ce._typeVersion;
+    const definitionVersion = ce._definitionVersion;
+    expect(ce.unbindImport('v', importer)).toBe(true);
+    expect(ce._typeVersion).toBeGreaterThan(typeVersion);
+    expect(ce._definitionVersion).toBeGreaterThan(definitionVersion);
+    const after = ce._inScope(importer, () => ce.box(['List', 'v']));
+    expect(after.type.toString()).toBe('list<string^1>');
+  });
+
+  test('the default scope is the current lexical scope', () => {
+    const owner = exporter();
+    const importer = ce.createScope({});
+    ce.bindImport('v', { scope: owner }, importer);
+    expect(ce._inScope(importer, () => ce.unbindImport('v'))).toBe(true);
+    expect(importer.bindings.has('v')).toBe(false);
+  });
+
+  test('returns false for a name that is not a view', () => {
+    const owner = exporter();
+    const importer = ce.createScope({ w: 'integer' });
+    expect(ce.unbindImport('w', importer)).toBe(false);
+    expect(importer.bindings.has('w')).toBe(true);
+    expect(ce.unbindImport('nope', importer)).toBe(false);
+    // The owner's own binding is not a view of the owner.
+    expect(ce.unbindImport('v', owner)).toBe(false);
+    expect(run(owner, 'v')).toEqual(1);
+  });
+});
+
 describe('Program: Export', () => {
   test('an export of a constant, and of a function declared after it', () => {
     const scope = ce.createScope({});

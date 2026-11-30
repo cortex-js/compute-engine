@@ -62,8 +62,9 @@
   a source with no evaluation; the option `resolveImport` of `executeEpsil()`
   and `checkEpsil()` gives, for each import, the scope that holds the
   definition; `ce.bindImport(name, { scope }, target)` binds a read-only view
-  of a definition of one scope in another scope, and `ce.importResolver` is
-  the resolver of the `Import` statements of a `Program`. The MathJSON forms
+  of a definition of one scope in another scope, `ce.unbindImport(name,
+  target)` removes it, and `ce.importResolver` is the resolver of the
+  `Import` statements of a `Program`. The MathJSON forms
   are `["Import", source, …items]` and `["Export", …items]`.
 
 ### Behavior Changes

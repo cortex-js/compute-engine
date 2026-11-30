@@ -222,6 +222,7 @@ type ImportResolver = (request: ImportRequest) => ImportSource | undefined;
 
 ce.importResolver: ImportResolver | undefined;
 ce.bindImport(name: string, source: ImportSource, scope?: Scope): void;
+ce.unbindImport(name: string, scope?: Scope): boolean;
 ```
 
 - **`ce.bindImport()` is the view primitive.** It binds `name` in `scope`
@@ -233,6 +234,9 @@ ce.bindImport(name: string, source: ImportSource, scope?: Scope): void;
   when `scope` has an own binding of `name` that is not a view. A view can be
   bound again, to the same definition or to another one: a host that runs the
   exporter again binds the new definition.
+- **`ce.unbindImport()` removes a view** and leaves the definition of the
+  owner; it returns `false` when the scope has no such view. A host uses it
+  when the block that exports a name is deleted.
 - **A view outlives the program that bound it**, as a declaration does: a later
   program in the same scope reads it with no import. A later program that
   does not import the name and declares it at its top level replaces the

@@ -274,6 +274,7 @@ import it, replaces the import with its own declaration.
 statement calls; `ce.bindImport(name, { scope, name }, target)` binds `name`
 in the scope `target` as a read-only view of a definition of another scope.
 A host calls `ce.bindImport()` directly to make a definition visible
-somewhere without an `import` statement. See
+somewhere without an `import` statement, and `ce.unbindImport(name, target)`
+to remove the view. See
 [Lexical Scopes](/compute-engine/guides/evaluate/#importing-a-definition-from-another-scope)
 in the Compute Engine guide.
