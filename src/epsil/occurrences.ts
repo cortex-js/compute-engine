@@ -250,6 +250,16 @@ export function documentBindings(
      * Keep its availability span so completion can filter eager reads. */
     lexicalTargets?: boolean;
     /**
+     * Under the model of the editor, `defined(name)` is true when the engine
+     * or the library binds `name` outside the program. With it, a read
+     * inside a function literal that is nested in a non-function initializer
+     * names the binding of that `let` or `const` when nothing else binds the
+     * name, as the engine does (a recursive call in
+     * `let f = if c { (n) => f(n - 1) } else { … }`). Without it, such a
+     * read is a free name. The `engineRules` option has its own `defined`.
+     */
+    defined?: (name: string) => boolean;
+    /**
      * An offset where a name is read: the word being completed, or the
      * callee of a call. At the read of a name that starts there, the walk
      * records each binding that a name read there would resolve to, by the
@@ -1259,8 +1269,8 @@ export function documentBindings(
     name: string,
     offset: number
   ): BindingGroup | undefined {
-    // The binding of a `let` whose initializer holds the occurrence
-    // (`engineRules`).
+    // The binding of a `let` whose initializer holds the occurrence: under
+    // `engineRules`, or in a function literal nested in the initializer.
     let own: BindingGroup | undefined;
     let deferred = false;
     let forwardShadowed = false;
@@ -1280,13 +1290,22 @@ export function documentBindings(
           // A sequential use can still see an already visible outer name.
           // An outer forward declaration cannot displace the nearer local.
           forwardShadowed = true;
+        } else if (
+          rules === undefined &&
+          deferred &&
+          !forwardShadowed &&
+          s.initializing?.has(name) === true
+        ) {
+          // The occurrence is in a function body of the initializer: it is
+          // read when the function is called, after the binding is made.
+          own ??= binding;
         }
       }
       deferred ||= s.functionBody === true;
     }
-    return own !== undefined && rules?.defined(name) === false
-      ? own
-      : undefined;
+    if (own === undefined) return undefined;
+    const defined = rules?.defined ?? options?.defined;
+    return defined?.(name) === false ? own : undefined;
   }
 
   /** The names that a declaration target binds: a name, a `Typed` name, or

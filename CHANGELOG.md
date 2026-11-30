@@ -177,6 +177,15 @@
 
 ### Resolved Issues
 
+- **Go to Definition and Rename follow a recursive call in a function that an
+  initializer selects** (CE-1889). In
+  `let f = if c { (n) => if n == 0 { 1 } else { n * f(n - 1) } } else { (n) => 0 }`,
+  the call `f(n - 1)` calls `f` when the program runs, but the Epsil editor
+  read it as a name with no definition: Go to Definition on it gave no result,
+  and a rename of `f` left it unchanged. The editor now resolves such a call
+  to the `let` when no other binding of the program, of the engine or of the
+  library has the name, as the engine does.
+
 - **`print` writes a boolean and an absence marker as a word, not as a
   string** (CE-2072). `print("legal?", 2 < 1)` wrote `legal? "False"`, and
   `print("value:", nothing)` wrote `value: "Nothing"`, so the value looked like

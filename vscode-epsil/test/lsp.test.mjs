@@ -562,6 +562,45 @@ await scenario('rename a forward variable reference', undefined, async (c) => {
   );
 });
 
+await scenario(
+  'a recursive call in a function selected by an initializer',
+  undefined,
+  async (c) => {
+    await c.open(
+      URI,
+      'let f = if true {\n' +
+        '  (n) => if n == 0 { 1 } else { n * f(n - 1) }\n' +
+        '} else { (n) => 0 }\n' +
+        'f(3)'
+    );
+    const definition = await c.request('textDocument/definition', {
+      textDocument: { uri: URI },
+      position: { line: 1, character: 36 },
+    });
+    check(
+      'go-to-definition on the recursive call finds the let',
+      definition?.range.start.line === 0 &&
+        definition.range.start.character === 4,
+      JSON.stringify(definition)
+    );
+    const rename = await c.request('textDocument/rename', {
+      textDocument: { uri: URI },
+      position: { line: 0, character: 4 },
+      newName: 'fact',
+    });
+    const edits = rename?.changes?.[URI];
+    check(
+      'renaming the let also edits the recursive call',
+      edits?.length === 3 &&
+        edits.some(
+          (edit) =>
+            edit.range.start.line === 1 && edit.range.start.character === 36
+        ),
+      JSON.stringify(rename)
+    );
+  }
+);
+
 await scenario('forward rename capture', undefined, async (c) => {
   await c.open(URI, 'let h = () => mean(3)\nlet x = 1');
   const rename = await c.requestRaw('textDocument/rename', {

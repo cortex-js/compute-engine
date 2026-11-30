@@ -188,6 +188,22 @@ describe('EPSIL HOVER: NAMES OF THE SOURCE', () => {
     });
   });
 
+  test('a recursive call in a function selected by an initializer', () => {
+    const source = [
+      'let f = if true {',
+      '  (n) => if n == 0 { 1 } else { n * f▮(n - 1) }',
+      '} else { (n) => 0 }',
+      'f(3)',
+    ].join('\n');
+    expect(hover(source)).toEqual({
+      range: [54, 55],
+      name: 'f',
+      kind: 'variable',
+    });
+    expect(definition(source)?.name).toBe('f');
+    expect(definition(source)?.header).toMatch(/^let f = if true/);
+  });
+
   test('a name of the source shadows a library name', () => {
     const result = hover('let sin = (t) => t + 1\ns▮in(2)');
     expect(result).toEqual({ range: [23, 26], name: 'sin', kind: 'variable' });

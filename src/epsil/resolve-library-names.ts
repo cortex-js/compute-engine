@@ -776,6 +776,18 @@ function resolveQualifiedNames(
 }
 
 /**
+ * The `defined` callback of `documentBindings()`: true when the engine `ce`
+ * or the standard library binds `name` outside the program.
+ */
+export function definedOutsideProgram(
+  ce: ComputeEngine
+): (name: string) => boolean {
+  return (name) =>
+    ce.lookupDefinition(name) !== undefined ||
+    canonicalLibraryName(name) !== undefined;
+}
+
+/**
  * Rewrite, in place, every free occurrence of a standard-library spelling
  * in `ast` to the library name it stands for. `source` is the text `ast`
  * was parsed from (the occurrence spans index into it), `ce` the engine the
@@ -793,11 +805,7 @@ export function resolveLibraryNames(
       binderSitesOf(ce, node, source, members, isBound, declarationOf),
     // The rules of the interpreter: a `let` binds its name in its whole
     // block, so a function body above the statement names the variable.
-    engineRules: {
-      defined: (name) =>
-        ce.lookupDefinition(name) !== undefined ||
-        canonicalLibraryName(name) !== undefined,
-    },
+    engineRules: { defined: definedOutsideProgram(ce) },
   });
 
   // The occurrences to rewrite, keyed by the start offset AND the name of the

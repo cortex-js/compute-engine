@@ -314,6 +314,15 @@ describe('EPSIL COMPLETION: SCOPE', () => {
     expect(labels(complete('let q = ▮'))).not.toContain('q');
   });
 
+  test('a let is visible in a function body of its initializer', () => {
+    const source = [
+      'let fact = if true {',
+      '  (n) => if n == 0 { 1 } else { n * fa▮(n - 1) }',
+      '} else { (n) => 0 }',
+    ].join('\n');
+    expect(labels(complete(source), 'variable')).toContain('fact');
+  });
+
   test('a function body sees a let of an enclosing scope written later', () => {
     // The local shadows the library function of the same name.
     const mean = complete('let h = () => mea▮\nlet mean = (x) => x + 4\nh()');
