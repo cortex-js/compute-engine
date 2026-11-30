@@ -78,6 +78,18 @@
   argument compile too. An argument whose type does not prove the test, such
   as `((0, 0), (sqrt(t - 5), 1))`, still declines.
 
+### Resolved Issues
+
+- **The predicate of a `Rule` is applied by `ReplaceAll`.** It was ignored,
+  so every match was replaced:
+  `replaceAll(f(1) + f(2) + f(3), Rule(f(_x), 10, x => x == 2 || x == 3))`
+  gave `30` and now gives `20 + f(1)`. The predicate receives one argument
+  for each named wildcard of the pattern, in the order of their first
+  occurrence, and the capture of a sequence wildcard (`__x`) as a list. A
+  predicate that is not decided (`x > 0` for an unknown `x`) does not
+  replace, and a third operand that is not a function leaves the
+  `ReplaceAll` unevaluated.
+
 ## 0.206.0 _2026-11-29_
 
 ### New Features

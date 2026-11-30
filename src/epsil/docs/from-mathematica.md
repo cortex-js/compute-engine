@@ -46,6 +46,7 @@ function does.
 | `f = Function[x, x^2]` | `f = x => x^2` |
 | `#^2 &` | `x => x^2` — no slot/`&` syntax |
 | `expr /. x -> 3` | `replaceAll(expr, Rule(x, 3))` |
+| `expr /. f[x_] /; x > 1 -> 0` | `replaceAll(expr, Rule(f(_x), 0, x => x > 1))` |
 | `a == b`, `SameQ[a, b]` | `a == b`, `a === b` — see below |
 | `expr // N` | `expr \|> N` (or `~>`) |
 | `N[expr]`, `N[expr, 25]` | `N(expr)`, `N(expr, 25)` |
