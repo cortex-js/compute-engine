@@ -1194,6 +1194,11 @@ export class Builder {
     return this.open.some((r) => r.params.includes(v));
   }
 
+  /** `v` is a parameter of the entry: an input that the host gives. */
+  isEntryParam(v: V): boolean {
+    return this.open[0]?.params.includes(v) === true;
+  }
+
   /** The program whose entry body is the region made by `f`; when `f`
    *  gives several values, the entry returns the array of them (`tuple`). */
   program(f: () => V | V[]): Program {

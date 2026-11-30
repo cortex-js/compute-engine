@@ -193,6 +193,7 @@ import {
   colorToString,
   isTextRow,
   patternReplace,
+  stringOf,
   textOrder,
 } from './lower-strings.js';
 import {
@@ -1389,6 +1390,12 @@ function lowerOnce(
     if (j !== undefined && type(args[j]).lane === 'integer') return false;
     return k === undefined || !nonnegative(args[k]);
   };
+
+  /** The parameters of the entry that hold the double of a value of the
+   *  engine, which can be exact (`1/3`): a variable that the body assigns
+   *  (`readAssigned()`), and a reference (CE-1988). `String` writes the
+   *  text of another parameter of the entry only (CE-2080). */
+  const exactSources = new Set<V>();
 
   const lookup = (name: string) => {
     let outer = false;
@@ -3334,6 +3341,25 @@ function lowerOnce(
       case 'Characters':
       case 'GraphemeClusters':
         return characters(e, cx);
+      case 'String': {
+        // The text of each operand (`lower-strings.ts`), joined by the
+        // rows of `String`.
+        const texts = stringOf(e, {
+          numbers: javascript && !bigint && !interval,
+          value: (x) => value(x)!,
+          lane: (v) => (type(v).shape.length === 0 ? type(v).lane : undefined),
+          // A parameter of the entry that the host gives (a declared input,
+          // a parameter of the root function literal), read directly or
+          // through a binding of it; not one of `exactSources`.
+          isInput: (v) =>
+            cx.inFunction === undefined &&
+            b.isEntryParam(v) &&
+            !exactSources.has(v),
+          text: (s) => b.constant(s, 'string'),
+          apply: (op, args) => apply(e, ofOp(op), args),
+        });
+        return apply(e, rowOfHead(rows, 'String', e.nops)!, texts);
+      }
       case 'ColorToColorspace':
         // The tuple of the three channels of the colour in the space named
         // by a string literal, as the interpreter.
@@ -5191,7 +5217,11 @@ function lowerOnce(
           `${name}, the name of a local of a function value that is a reference, read as another variable`
         );
       if (known !== undefined) return known.binding.v;
-      if (cx.inFunction === undefined) return input(e, name, t);
+      if (cx.inFunction === undefined) {
+        const v = input(e, name, t);
+        exactSources.add(v);
+        return v;
+      }
       note(name, t);
       return fns.capture(e, name, t, t, def);
     }
@@ -10975,6 +11005,7 @@ function lowerOnce(
                 s.name,
                 s.array !== undefined ? arrayType(s.array) : scalarType(s.lane)
               );
+        exactSources.add(v);
         frames[0].names.set(s.name, { v, lane: s.lane, role: 'local' });
       }
       assigns = states;

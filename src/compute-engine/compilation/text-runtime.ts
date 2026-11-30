@@ -207,6 +207,11 @@ export const TEXT_HELPERS = {
     const order = points ? TEXT_HELPERS.cmpc : TEXT_HELPERS.cmpu;
     return Array.from(xs, (_, i) => i).sort((i, j) => order(xs[i], xs[j]));
   },
+  /** `String(x)` of a number `x` (CE-2080): the interpreter's text of a
+   *  machine number or an integer (`toString()` of a `BoxedNumber`), which
+   *  is the JavaScript text of the double except for the infinities. */
+  tnum: (x: number): string =>
+    x === Infinity ? '+oo' : x === -Infinity ? '-oo' : String(x),
   /** `String(a, b)`: the two texts joined. */
   tconcat: (a: string, b: string): string => condition(a + b),
   /** `StringJoin(s, sep)` of a string `s`: its characters, `sep` between. */

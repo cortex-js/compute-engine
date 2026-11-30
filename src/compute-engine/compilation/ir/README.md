@@ -860,19 +860,22 @@ conditions its result: `Length` of an operand of static type `string`
 `RegExp(source, flags)` (one constant: the flags of the host, `u` added as the
 interpreter adds it, `/`, the source), `StartsWith`, `EndsWith`,
 `StringCompare`, `String` of strings (of none, one, or several: their texts
-joined), `StringJoin(s, sep)` of a string `s` (its characters joined by `sep`),
-and `Equal` and `NotEqual` of two strings (`text.eq`, `text.ne`: `===` of two
-conditioned texts, the interpreter's equality of strings and characters;
-`KroneckerDelta` is `Boole` of it). `Less`, `LessEqual`, `Greater` and
-`GreaterEqual` of two strings compare `text.cmpu` (`_SYS.cmpu`: UTF-16 code
-units, the interpreter's `<` of two strings) with 0, and of two characters
-`text.compare` (`_SYS.cmpc`: code points, its order of characters);
-`textOrder()` of `lower-strings.ts` picks the order from the static types, as
-the compiled lane holds both as strings, and a character against a string, a
-type that admits both and a chain of three or more decline (CE-1574). An operand
-that the interpreter answers with an error value (a count below 0, or 1 for the
-count of `StringReplace`, or above 1,000,000; an empty pad or target) declines
-when it is a literal or when the engine proves it out of the domain
+joined) and of numbers (CE-2080, `stringOf()` of `lower-strings.ts`: a number
+literal is the interpreter's text of it, a constant; an operand of a static type
+of integer and an input of the entry are `text.num`, `_SYS.tnum`, the text of
+the double, `+oo` and `-oo` for the infinities), `StringJoin(s, sep)` of a
+string `s` (its characters joined by `sep`), and `Equal` and `NotEqual` of two
+strings (`text.eq`, `text.ne`: `===` of two conditioned texts, the interpreter's
+equality of strings and characters; `KroneckerDelta` is `Boole` of it). `Less`,
+`LessEqual`, `Greater` and `GreaterEqual` of two strings compare `text.cmpu`
+(`_SYS.cmpu`: UTF-16 code units, the interpreter's `<` of two strings) with 0,
+and of two characters `text.compare` (`_SYS.cmpc`: code points, its order of
+characters); `textOrder()` of `lower-strings.ts` picks the order from the static
+types, as the compiled lane holds both as strings, and a character against a
+string, a type that admits both and a chain of three or more decline (CE-1574).
+An operand that the interpreter answers with an error value (a count below 0, or
+1 for the count of `StringReplace`, or above 1,000,000; an empty pad or target)
+declines when it is a literal or when the engine proves it out of the domain
 (`TEXT_DOMAINS` of `lower-strings.ts`, which also lowers `StringReplace` of a
 pattern; the spellings are in `print-js-text.ts`); another is checked by the
 helper, which throws a `RangeError` that names the operator (such rows are
@@ -881,9 +884,11 @@ operand is text, is never evaluated at compile time (`isTextRow()` makes
 `facts().slice` false; `Equal` of numbers is evaluated): `N()` gives the decimal
 text of a number (`String(1/3)`), the interpreter its exact text. No pass has a
 case of its own for the lane. Declined: a string on GLSL, in the interval mode
-and in the bigint mode; a string of a `vars` name; `String` of a number (its
-text follows the engine's formatting options); a function as the replacement of
-`StringReplace`; a `RegExp` that is not the library operator.
+and in the bigint mode; a string of a `vars` name; `String` of another number
+(the interpreter keeps an exact value that is not an integer and writes it as a
+fraction or a radical: `String(t/1000)` is `2/125` at `t = 16`), of a boolean or
+of a list; a function as the replacement of `StringReplace`; a `RegExp` that is
+not the library operator.
 
 A tuple input whose parts are strings and numbers or Booleans
 (`tuple<string, integer>`, `tupleParts()` of `lower-functions.ts`; #640), or

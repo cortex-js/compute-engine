@@ -2393,7 +2393,12 @@ Compiled arithmetic is machine arithmetic. Every number is a double, so a
 compiled `1/3` is `0.333…` and a compiled `2^1000` is `1.07e301`, where the
 interpreter keeps exact values. A float result where the interpreter answers
 an exact number is expected, and a sum that overflows the double range is
-`Infinity`.
+`Infinity`. The text that `String` gives of an integer is the text of the
+double (CE-2080): `"\(n^5 + 1)"` at `n = 100000` is `"1e+25"`, where the
+interpreter writes every digit (`"10000000000000000000000001"`). `String` of a number that is not an
+integer compiles only for a literal and for an input of the compiled function,
+and declines for another one: the interpreter writes an exact value as a
+fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
 
 An operation that reads every digit of its operand is different. A double
 beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value

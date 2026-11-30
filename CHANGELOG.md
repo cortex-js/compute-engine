@@ -1,3 +1,15 @@
+## [Unreleased]
+
+### Improvements
+
+- **Compiled JavaScript writes an integer or a number input in a string.**
+  `(t: real) => "t = \(t)"` and `(n: integer) => "score: \(n)"` declined
+  ("String of an operand that is not a string") and ran in the interpreter; they
+  now compile and give the interpreter's text, `"t = 1.5"` and `"score: 3"`. A
+  number literal compiles too (`String(1/3)` is `"1/3"`). Another number, such
+  as `"\(t / 1000)"`, still declines: the interpreter writes an exact value as a
+  fraction, `"2/125"` at `t = 16`, where compiled code has a decimal.
+
 ## 0.207.0 _2026-11-29_
 
 ### New Features
