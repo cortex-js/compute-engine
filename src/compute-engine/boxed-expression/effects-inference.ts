@@ -2,9 +2,11 @@ import type {
   EffectLabel,
   EffectSet,
   FunctionSignature,
+  TupleType,
   Type,
 } from '../../common/type/types.js';
 import { resultUnderDeclaredParameters } from './declared-parameter-result.js';
+import { isIndexReadTuple } from './index-read-tuple.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
 import { withStaticTypingView } from '../static-typing-view.js';
 import {
@@ -485,6 +487,77 @@ export function adoptTopPlaceholderSlots(value: Type, expected: Type): Type {
 }
 
 /**
+ * The value signature `value` with each parameter slot that admits every
+ * argument the declared signature `expected` passes at that slot replaced by
+ * the declared slot, so the ordinary contravariant check of the parameters
+ * accepts it. Two slots are compared one by one:
+ *
+ * - A declared slot `broadcastable<T>` passes `T` to the function: a call
+ *   with a collection of `T` applies the function to each element. So the
+ *   slot is admitted when `T` is a subtype of the value's parameter type.
+ *   A parameter that takes the collection whole (`p ↦ Length(p)` under
+ *   `(broadcastable<real>) -> integer`) is still refused.
+ * - A parameter typed by its index reads only (`isIndexReadTuple()`:
+ *   `p ↦ p[1] + n` types `p` as `tuple<number>`) does not require a tuple of
+ *   that length: the reads prove only the components they read. The slot is
+ *   admitted when the declared tuple (or the `T` of a declared
+ *   `broadcastable<T>`) has at least as many components, and each component
+ *   that the reads typed admits the declared component at its position.
+ *
+ * `value` is returned unchanged when it is not a fixed-arity ground
+ * signature with as many parameters as `expected`, or when no slot is
+ * admitted this way.
+ */
+function adoptAdmittedDeclaredSlots(value: Type, expected: Type): Type {
+  if (typeof value !== 'object' || value.kind !== 'signature') return value;
+  if (isPolymorphicType(value)) return value;
+  if (typeof expected !== 'object' || expected.kind !== 'signature')
+    return value;
+  if ((value.optArgs?.length ?? 0) > 0 || value.variadicArg !== undefined)
+    return value;
+  if ((expected.optArgs?.length ?? 0) > 0 || expected.variadicArg !== undefined)
+    return value;
+  const vArgs = value.args ?? [];
+  const eArgs = expected.args ?? [];
+  if (vArgs.length !== eArgs.length) return value;
+
+  let changed = false;
+  const args = vArgs.map((a, i) => {
+    const declared = eArgs[i].type;
+    const passed =
+      typeof declared === 'object' && declared.kind === 'broadcastable'
+        ? declared.elements
+        : declared;
+    if (
+      (passed !== declared && isSubtype(passed, a.type)) ||
+      indexReadTupleAdmits(a.type, passed)
+    ) {
+      changed = true;
+      return { ...a, type: declared };
+    }
+    return a;
+  });
+  return changed ? { ...value, args } : value;
+}
+
+/**
+ * True when `param` is a parameter type that index reads only made
+ * (`isIndexReadTuple()`) and every argument of type `arg` satisfies those
+ * reads: `arg` is a tuple with at least as many components, and each
+ * component the reads typed admits the component of `arg` at its position.
+ */
+function indexReadTupleAdmits(param: Type, arg: Type): boolean {
+  if (!isIndexReadTuple(param)) return false;
+  const reads = (param as TupleType).elements;
+  const t = resolveTypeAlias(arg);
+  if (typeof t !== 'object' || t.kind !== 'tuple') return false;
+  if (t.elements.length < reads.length) return false;
+  return reads.every(
+    (r, k) => r.type === 'unknown' || isSubtype(t.elements[k].type, r.type)
+  );
+}
+
+/**
  * The type a RESTRICTION presents when its condition holds, as a union with
  * the `missing` arm it keeps — or `undefined` when the value is not one of
  * the narrow shape this refinement covers.
@@ -804,6 +877,10 @@ export function matchesDeclaredTypeAxes(
   if (!declared.isPolymorphic) {
     const refinedValue = adoptTopPlaceholderSlots(value.type, declared.type);
     if (refinedValue !== value.type) value = ce.type(refinedValue);
+  }
+  if (!declared.isPolymorphic) {
+    const admitted = adoptAdmittedDeclaredSlots(value.type, declared.type);
+    if (admitted !== value.type) value = ce.type(admitted);
   }
   // Declaration compatibility uses SUBTYPE semantics. `BoxedType.matches` on
   // a polymorphic pattern is the D12 existential QUERY ("does SOME

@@ -35,6 +35,17 @@
 
 ### Resolved Issues
 
+- **A function that reads a point by index can be assigned to a symbol with a
+  `broadcastable` point parameter** (CE-2009). With `f` declared
+  `(broadcastable<tuple<number, number>>, integer) -> unknown`,
+  `ce.assign('f', ["Function", ["Add", ["At", "p", 1], "n"], "p", "n"])` threw a
+  `TypeCompatibilityError`, and so did the same function with `p` annotated
+  `tuple<number, number>`. Both are now accepted: a call with a point gives
+  `p[1] + n`, and a call with a list of points applies `f` to each point. A body
+  that reads a component past the declared point (`p[3]`) is still refused, and
+  so is a body that needs a collection where the declared element is a scalar
+  (`p ↦ Length(p)` under `(broadcastable<real>) -> unknown`).
+
 - **An Epsil type error at a variable operand of a sum of three terms
   underlines the variable** (CE-1981). In the body
   `let y = nr(t); figureDraw(1 + y + 2)`, with `nr` declared `-> nothing`, the
