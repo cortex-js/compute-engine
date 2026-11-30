@@ -5723,28 +5723,35 @@ function canonicalArm(
  * contains a `Return`, or a `Break` carrying an operand. Used by the `Loop`
  * type handler: a for-effect loop is otherwise `nothing`.
  */
-function loopBodyYieldsValue(structure: OperandStructure | undefined): boolean {
+function loopBodyYieldsValue(
+  structure: OperandStructure | undefined,
+  seen: Set<OperandDescriptor> = new Set()
+): boolean {
   if (structure === undefined) return false;
+  // `seen` holds the descriptors already searched, each of which gave false:
+  // a node shared by several operands has one descriptor per walk, so the
+  // search is linear in the number of nodes, not of paths.
+  const child = (c: OperandDescriptor): boolean => {
+    if (seen.has(c)) return false;
+    seen.add(c);
+    return loopBodyYieldsValue(c.structureOf?.(), seen);
+  };
   switch (structure.kind) {
     case 'application':
       if (structure.head === 'Return') return true;
       if (structure.head === 'Break' && structure.children.length > 0)
         return true;
-      return structure.children.some((c) =>
-        loopBodyYieldsValue(c.structureOf?.())
-      );
+      return structure.children.some(child);
     // A `Tuple` and a `List` literal are applications of `Tuple`/`List` in
     // the expression tree, so their elements are searched too — neither head
     // is a short-circuit, only their contents can be.
     case 'tuple':
     case 'list-literal':
-      return structure.elements.some((c) =>
-        loopBodyYieldsValue(c.structureOf?.())
-      );
+      return structure.elements.some(child);
     // A nested function literal's parameters are bare symbols, so only its
     // body can carry a short-circuit.
     case 'function-literal':
-      return loopBodyYieldsValue(structure.body);
+      return loopBodyYieldsValue(structure.body, seen);
     default:
       return false;
   }

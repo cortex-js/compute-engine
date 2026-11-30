@@ -3915,9 +3915,22 @@ export function isDeclaredScalarNumber(expr: Expression): boolean {
  * while `q + (1, 2)` stayed symbolic and bound (Tycho item 241).
  */
 export function isProvablyScalarNumber(expr: Expression): boolean {
+  return isProvablyScalarNumberIn(expr, new Set());
+}
+
+/** The walk of `isProvablyScalarNumber()`. `seen` holds the nodes already
+ * walked: a false answer ends the whole walk, so each of them gave true, and
+ * a node shared by several operands is walked once. */
+function isProvablyScalarNumberIn(
+  expr: Expression,
+  seen: Set<Expression>
+): boolean {
+  if (seen.has(expr)) return true;
   if (!isDeclaredScalarNumber(expr)) return false;
-  if (isFunction(expr) && expr.operatorDefinition?.broadcastable)
-    return expr.ops.every((op) => isProvablyScalarNumber(op));
+  if (isFunction(expr) && expr.operatorDefinition?.broadcastable) {
+    seen.add(expr);
+    return expr.ops.every((op) => isProvablyScalarNumberIn(op, seen));
+  }
   return true;
 }
 

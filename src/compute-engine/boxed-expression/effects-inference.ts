@@ -1272,7 +1272,9 @@ export function wholeCollectionParameterType(
   // element-wise (`broadcastable`) application with an operand that does
   // (`xs^2`, `xs - c`). A bound symbol is matched by its binding. A RAW
   // symbol (one with no binding: the operands of a canonical `Declare` are
-  // held raw) is matched by name.
+  // held raw) is matched by name. The answer for an application is
+  // memoized, so a shared subexpression is walked once.
+  const reached = new Map<Expression, boolean>();
   const reaches = (e: Expression): boolean => {
     if (isSymbol(e))
       return e.valueDefinition === undefined
@@ -1281,7 +1283,11 @@ export function wholeCollectionParameterType(
     if (!isFunction(e)) return false;
     const def = e.operatorDefinition;
     if (def === undefined || !def.broadcastable) return false;
-    return e.ops.some(reaches);
+    const known = reached.get(e);
+    if (known !== undefined) return known;
+    const result = e.ops.some(reaches);
+    reached.set(e, result);
+    return result;
   };
 
   // A shared subexpression is walked once.

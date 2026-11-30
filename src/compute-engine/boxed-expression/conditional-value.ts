@@ -315,30 +315,45 @@ export function mayHoldRestriction(
 export function descriptorMayHoldRestriction(d: OperandDescriptor): boolean {
   const s = d.structureOf?.();
   if (s?.kind === 'application' && CONSTRUCTORS.has(s.head)) return false;
-  return descriptorHoldsRestriction(d);
+  return descriptorHoldsRestriction(d, new Set());
 }
 
 /** The walk of `descriptorMayHoldRestriction()` below the root, where a
- * collection constructor is entered like any other operator. */
-function descriptorHoldsRestriction(d: OperandDescriptor): boolean {
+ * collection constructor is entered like any other operator. `seen` holds
+ * the descriptors already walked, each of which gave false: a node shared
+ * by several operands has one descriptor per walk (`DescriptorMemo`), so
+ * the walk is linear in the number of nodes, not of paths. */
+function descriptorHoldsRestriction(
+  d: OperandDescriptor,
+  seen: Set<OperandDescriptor>
+): boolean {
+  if (seen.has(d)) return false;
+  seen.add(d);
   const s = d.structureOf?.();
   if (s?.kind !== 'application') return false;
   const h = s.head;
   if ((h === 'If' && s.children.length === 2) || h === 'Which') return true;
   if (ABSENT_READS.has(h)) return true;
   if (h === 'Function' || DISCHARGES.has(h)) return false;
-  return s.children.some((x) => descriptorHoldsRestriction(x));
+  return s.children.some((x) => descriptorHoldsRestriction(x, seen));
 }
 
 /** The walk of `mayHoldRestriction()` below the root, where a collection
- * constructor is entered like any other operator. */
-function holdsRestriction(expr: Expression | null | undefined): boolean {
+ * constructor is entered like any other operator. `seen` holds the nodes
+ * already walked, each of which gave false, so a shared node is walked
+ * once. */
+function holdsRestriction(
+  expr: Expression | null | undefined,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (!isFunction(expr)) return false;
+  if (seen.has(expr)) return false;
+  seen.add(expr);
   if (isRestriction(expr)) return true;
   const h = expr.operator;
   if (h === 'Which' || ABSENT_READS.has(h)) return true;
   if (h === 'Function' || DISCHARGES.has(h)) return false;
-  return expr.ops.some((x) => holdsRestriction(x));
+  return expr.ops.some((x) => holdsRestriction(x, seen));
 }
 
 /**

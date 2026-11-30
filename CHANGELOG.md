@@ -372,6 +372,18 @@
   so `(t) => step(t)` compiles. `sqrt(t)` still declines, as it does for
   `t: real`.
 
+### Performance
+
+- **An expression that uses one sub-expression several times is no longer
+  boxed, typed and compiled in time exponential in its depth.** An expression
+  built in code with one node as two operands, such as `t = If(t > 0, t, -t)`
+  repeated 20 times, took 43 s to box, because the type of each comparison
+  examined each path of the tree. Four checks now examine each node once: the
+  check for a value that can be absent in a comparison, the check for a
+  `Return` or a `Break` in the body of a `Loop`, the check that the operands of
+  a sum are numbers, and the check of the arguments that a user function takes
+  as a whole list. At depth 26 each case now takes less than 30 ms.
+
 ## 0.207.0 _2026-11-29_
 
 ### New Features
