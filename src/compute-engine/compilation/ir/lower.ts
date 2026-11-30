@@ -74,10 +74,13 @@ import {
 import {
   activationValuesOf,
   callFrameBodyOf,
+  chainContains,
   functionValueTemplateOf,
+  isActivatedDefinition,
   scopeActivationTemplate,
 } from '../../boxed-expression/ambient-chain.js';
 import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.js';
+import { referenceTypeOf, referencesInForce } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
 import {
   isLibraryLowering,
@@ -86,6 +89,7 @@ import {
 } from '../../library-shadowing.js';
 import { pipeStageAsCall } from '../../library/core.js';
 import { fixedListIntegrals } from '../../library/calculus.js';
+import { COLOR_MEMBERS } from '../../library/colors.js';
 import { pointwiseUntypedParameters } from './pointwise-parameters.js';
 import {
   Builder,
@@ -119,9 +123,12 @@ import {
   type Lane,
   type Length,
   type Program,
+  type RecordSlot,
   type Region,
   type V,
 } from './ir.js';
+import { CompiledRecord } from './compiled-record.js';
+import { callerScopeOf } from '../interpreter-fallback.js';
 import {
   ANGLE_FACTORS,
   CONSTANTS,
@@ -1411,6 +1418,34 @@ function lowerOnce(
     } finally {
       frames.pop();
     }
+  };
+
+  /** A call of a built-in function member of a colour (`matches`,
+   *  `update`) on a name with no static type, `c => c.matches(d, 0.1)`:
+   *  `Apply(Field(c, "matches"), d, 0.1)`, or `MemberCall(c, "update", …)`
+   *  when a protocol has a function member of that name (CE-1956). In a
+   *  function lowered for a colour argument (`held()` of
+   *  `lower-functions.ts`) the name holds a colour, and the call is the
+   *  library operator of the member with the receiver first, which is the
+   *  interpreter's call for a colour (`colorFunctionMemberValue()` of
+   *  `library/colors.ts`, `memberCallOfValue()` of
+   *  `library/collections.ts`; CE-2000). `undefined` for another receiver
+   *  or member. */
+  const colorMemberCall = (
+    receiver: Expression,
+    member: Expression | undefined,
+    args: readonly Expression[]
+  ): V | undefined => {
+    if (!isSymbol(receiver) || member === undefined || !isString(member))
+      return undefined;
+    const built = COLOR_MEMBERS.get(member.string);
+    if (built?.kind !== 'function') return undefined;
+    const v = value(receiver)!;
+    if (type(v).lane !== 'color' || type(v).shape.length > 0 || tuples.has(v))
+      return undefined;
+    return colors.operator(
+      ce._fn(built.operator, [receiver, ...args]) as Fn
+    );
   };
 
   const isLibrary = (e: Fn) =>
@@ -3829,6 +3864,10 @@ function lowerOnce(
         // value.
         const wholeValue = passesWhole(e);
         const [g, ...args] = e.ops;
+        if (isFunction(g, 'Field') && g.nops === 2) {
+          const member = colorMemberCall(g.ops[0], g.ops[1], args);
+          if (member !== undefined) return member;
+        }
         let f: Expression | undefined = g;
         if (isFunction(g, 'Derivative')) {
           const h = g.ops[0];
@@ -4203,6 +4242,28 @@ function lowerOnce(
       // The mutable arrays (`lower-arrays.ts`): the exchange of the cells of
       // two arrays, whose value `Nothing` the code does not read, and a
       // construction of the engine.
+      // `c.update(…)` of a name with no static type, where a protocol has
+      // a member `update` (CE-1956): on a colour, the member of the colour
+      // (CE-2000).
+      case 'MemberCall': {
+        // The operator holds its operands as written: their canonical
+        // forms in the innermost local scope of the walk.
+        const scope = scopes.at(-1);
+        const [receiver, member, ...args] = e.ops.map((x) =>
+          scope === undefined
+            ? x.canonical
+            : ce._inScope(scope, () => x.canonical)
+        );
+        const call =
+          receiver === undefined
+            ? undefined
+            : colorMemberCall(receiver, member, args);
+        if (call !== undefined) return call;
+        decline(
+          e,
+          'a member call of a receiver with no static type that is not a colour'
+        );
+      }
       case 'Swap': {
         if (want && !swapPlace(e))
           decline(e, 'the value of Swap (Nothing) read', POSSIBLE_NOTHING);
@@ -4825,6 +4886,28 @@ function lowerOnce(
     );
   };
 
+  /** Decline the read `e` of a local of a record of compiled code (CE-1988;
+   *  `docs/COMPILATION-MODEL.md`, "Function values"): a function value that
+   *  compiled code gave to the host reads it, and the code holds the value
+   *  only during its call of the host, where no scope of the engine holds
+   *  it. Its value is never put in the code, which could not see that the
+   *  value changed. */
+  const recordLocal = (e: Expression & { symbol: string }): void => {
+    const def = e.valueDefinition;
+    if (def === undefined || !isActivatedDefinition(def)) return;
+    for (let s: Scope | null | undefined = scopes.at(-1); s; s = s.parent) {
+      const values = activationValuesOf(s);
+      if (values === undefined || !values.has(def)) continue;
+      if (!(values instanceof CompiledRecord)) return;
+      // A record of compiled code holds only a real, an integer, a boolean
+      // or a colour (`recordLiteral()`), which the option reads.
+      decline(
+        e,
+        `${e.symbol}, a local of compiled code that a function value given to the host reads: its value is not put in the code (compile with the option references, which reads it at each run)`
+      );
+    }
+  };
+
   /** The value of the local of a block that `e` reads at the entry, when
    *  the root is a function value (`readsKeptActivation()`): the value that
    *  the activation which the function value keeps holds for the local, as
@@ -5092,6 +5175,28 @@ function lowerOnce(
       return undefined;
     }
     const known = lookup(name);
+    // The option `references` (CE-1988, `referencesInForce()`): a free name
+    // of a reference is read by its definition, as an input of the type of
+    // the reference (at the entry, or passed by each call of the function
+    // that reads it), never by its value; a free name of a reference with
+    // another definition declines.
+    const references = referencesInForce();
+    if (
+      references?.has(name) === true &&
+      (known === undefined || known.binding.role === 'input')
+    ) {
+      const def = resolvedValueDefinition(e) ?? e.valueDefinition;
+      const t = referenceTypeOf(def);
+      if (t === undefined)
+        decline(
+          e,
+          `${name}, the name of a local of a function value that is a reference, read as another variable`
+        );
+      if (known !== undefined) return known.binding.v;
+      if (cx.inFunction === undefined) return input(e, name, t);
+      note(name, t);
+      return fns.capture(e, name, t, t, def);
+    }
     // A parameter that holds a function value (`engineArgument()`): only
     // an argument of a call reads it.
     if (known !== undefined && type(known.binding.v).engine !== undefined)
@@ -5193,9 +5298,26 @@ function lowerOnce(
     // (`compile()` chooses a scope where it is, `compilationScope()`);
     // another name with a value declines; an input is a parameter that
     // each call passes.
+    // With the option `references`, a free name whose definition, or the
+    // binding of whose name here, is a local of a record (of a function
+    // value, of compiled code, of the call in progress) and not a reference
+    // declines: its value is never put in the code (CE-1988).
+    if (
+      references !== undefined &&
+      [
+        resolvedValueDefinition(e),
+        e.valueDefinition,
+        held(name)?.definition,
+      ].some((d) => d !== undefined && isActivatedDefinition(d))
+    )
+      decline(
+        e,
+        `the local ${name} of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, in the text of one function value)`
+      );
     // A variable of the activation that a root function value keeps is
     // not the name of the engine, also when a variable of the engine has
     // its name (`let k = 6` around `do { let k = 2; (x) => x + k }`).
+    recordLocal(e);
     const kept = readsKeptActivation(e);
     const v = kept ? undefined : own(e);
     if (isMutableArray(v)) return namedArray(e, name);
@@ -5264,6 +5386,15 @@ function lowerOnce(
     t: Type,
     def?: BoxedValueDefinition
   ): V => {
+    // A `local` reference (the option `references`) that the function reads:
+    // read here by its definition (`nameValue()`).
+    const reference = referenceTypeOf(def);
+    if (reference !== undefined && lookup(name) === undefined) {
+      note(name, reference);
+      return cx.inFunction === undefined
+        ? input(e, name, reference)
+        : fns.capture(e, name, reference, reference, def);
+    }
     // A variable of `assigns` that holds an array, read by the body of a
     // user function (`define()`): an input of the function of its cells.
     const assigned = assigns.find((x) => x.name === name);
@@ -9391,6 +9522,7 @@ function lowerOnce(
     mayHoldKnown: (v) => knowable.add(v),
     keepsStrings: strings.keep,
     engineArgument: (op) => engineArgument(op),
+    recordStores: () => recordStores(),
     keepKnown,
     holdKnown: (v, value, place) => knownStrings.set(v, { value, place }),
     readKnown,
@@ -9513,6 +9645,67 @@ function lowerOnce(
       );
     const names = [...seen].filter((name) => !typed.has(name));
     if (names.length > 0) throw new UntypedInputs(names);
+    // A function that holds a literal over the record and is on a cycle
+    // of calls can be entered again between the store of a slot and the
+    // call of the host that applies the literal (CE-1988). The cycle is of
+    // user functions: the functions of one user function (one per lane of
+    // its arguments) count as one, since they store the same slots.
+    if (recordSlots.length > 0) {
+      const named = new Map(
+        p.functions.map((f) => [f.name, f.source ?? f.name])
+      );
+      const callees = new Map<string, Set<string>>();
+      const calls = (r: Region, into: Set<string>): void =>
+        r.body.forEach((i) => {
+          if (i.k === 'call') into.add(named.get(i.fn) ?? i.fn);
+          regionsOf(i).forEach((x) => calls(x, into));
+        });
+      for (const f of p.functions) {
+        const n = named.get(f.name)!;
+        calls(f.body, callees.get(n) ?? callees.set(n, new Set()).get(n)!);
+      }
+      const cyclic = (n: string): boolean => {
+        const seen = new Set<string>();
+        const pending = [...(callees.get(n) ?? [])];
+        while (pending.length > 0) {
+          const g = pending.pop()!;
+          if (g === n) return true;
+          if (seen.has(g)) continue;
+          seen.add(g);
+          pending.push(...(callees.get(g) ?? []));
+        }
+        return false;
+      };
+      const store = (r: Region): Expression | undefined => {
+        for (const i of r.body) {
+          const x =
+            i.k === 'op' && i.op === 'slots.store'
+              ? storeSites.get(i.out)
+              : regionsOf(i).reduce<Expression | undefined>(
+                  (y, s) => y ?? store(s),
+                  undefined
+                );
+          if (x !== undefined) return x;
+        }
+        return undefined;
+      };
+      for (const g of p.functions) {
+        const x =
+          g.source !== undefined && cyclic(g.source)
+            ? store(g.body)
+            : undefined;
+        if (x !== undefined)
+          decline(
+            x,
+            `a function literal that reads a name of the compiled code, given in the function ${g.source ?? g.name}, which is on a cycle of calls: the function can be entered again before the host applies the literal (the record of compiled code holds one value of each local)`
+          );
+      }
+    }
+    if (parallel !== undefined && recordSlots.length > 0)
+      decline(
+        parallel,
+        `a ${parallelKind} in a program that gives the host a function literal that reads ${recordSlots[0].name}, a local of the compiled code (the record of compiled code)`
+      );
     const used = arrays.use();
     if (used !== undefined) {
       // An array is a reference of the engine, which a pool loop and the
@@ -9545,6 +9738,14 @@ function lowerOnce(
       ...(assigns.length > 0 ? { assigns } : {}),
       ...(stagedAssignments ? { stagedAssignments: true as const } : {}),
       ...(hosts.length > 0 ? { hosts } : {}),
+      ...(recordSlots.length > 0
+        ? {
+            record: {
+              slots: recordSlots,
+              literals: [...recordLiterals.keys()].map((k) => engineValues[k]),
+            },
+          }
+        : {}),
       ...(used !== undefined ? { arrays: used } : {}),
     };
   };
@@ -9559,9 +9760,180 @@ function lowerOnce(
   const engineValues: Expression[] = [];
   // The definitions of the system scope (`engineArgument()`), made once.
   let libraryDefinitions: Set<object> | undefined;
+  // The record of compiled code (CE-1988, `recordLiteral()`): its slots,
+  // and the literals given over it, by their index of `IRType.engine`, with
+  // the names that each one reads and the slots that it writes.
+  const recordSlots: RecordSlot[] = [];
+  const recordLiterals = new Map<
+    number,
+    { names: readonly string[]; written: readonly number[] }
+  >();
+  // The stores of the record that wait for the call that the literal is an
+  // argument of (`recordStores()`): the slot and the binding of the name.
+  const pendingStores: { slot: number; binding: Binding; op: Expression }[] =
+    [];
+  // The literal of each store of the record, by its value (`program()`).
+  const storeSites = new Map<V, Expression>();
+  /** `Lowering.recordStores()`: before the arguments of a call are lowered,
+   *  the function that emits the stores of the record of compiled code
+   *  that their literals registered (`recordLiteral()`), in their order,
+   *  after the last argument and immediately before the call. */
+  const recordStores = (): (() => void) => {
+    const from = pendingStores.length;
+    return () => {
+      for (const { slot, binding, op } of pendingStores.splice(from))
+        storeSites.set(
+          b.op(
+            'slots.store',
+            [b.constant(slot, 'integer'), binding.v],
+            scalarType('real')
+          ),
+          op
+        );
+    };
+  };
 
-  /** `Lowering.engineArgument()`. */
-  const engineArgument = (op: Expression): V | undefined => {
+  /**
+   * The function literal `op`, of the index `k` of `IRType.engine`, reads
+   * the locals and parameters `captures` of the code (CE-1988;
+   * `docs/COMPILATION-MODEL.md`, "Function values"): the code gives the
+   * host a function value over the record of compiled code, one for the
+   * program, which the code makes once when it is loaded. Each name gets a
+   * slot of the record, and the code stores its value there after every
+   * argument of the call that `op` is an argument of, immediately before
+   * the call (`recordStores()`; no other argument writes a captured name).
+   * A function that holds such a literal and is on a cycle of calls
+   * declines (`program()`). A name that the
+   * literal writes is a `let` local of the lane `real`, `integer` or
+   * `boolean`, which the code reads back after the call of the host
+   * `host` (`hostCall()`); a literal given to a user function or a
+   * protocol method (no `host`) writes none. `hostCall()` checks that each
+   * position of the host that the value reaches is declared `keeps: false`.
+   * A literal in a body that is evaluated several times (a callback of
+   * `Map`, the body of a `Sum`) declines: the record holds one value of
+   * each local.
+   */
+  const recordLiteral = (
+    op: Expression,
+    k: number,
+    captures: ReadonlyMap<object, { name: string; binding: Binding }>,
+    host: Fn | undefined
+  ): void => {
+    const names = [...captures.values()].map((c) => c.name);
+    const what = `a function value given to a function that reads ${names.join(', ')}, a name of the compiled code`;
+    if (frames.some((f) => f.loop))
+      decline(
+        op,
+        `${what}, in a body that is evaluated several times (a callback of Map or Filter, the body of a Sum): the record of compiled code holds one value of each local`
+      );
+    const call = host ?? readers.get(op)?.[0]?.[0];
+    if (isFunction(call))
+      for (const x of call.ops) {
+        const w =
+          x === op ? undefined : names.find((m) => facts(x).writes.has(m));
+        if (w !== undefined)
+          decline(op, `${what}, in a call whose other argument writes ${w}`);
+      }
+    const writes = facts(op).writes;
+    const written: number[] = [...(recordLiterals.get(k)?.written ?? [])];
+    for (const [def, { name, binding }] of captures) {
+      const v = binding.v;
+      const t = type(v);
+      const mark = tuples.get(v);
+      // Only a value of a reference lane: a real, an integer, a boolean or
+      // a colour of one space, the locals that a compilation of the
+      // function value by the host can read from the record (`recordLocal()`;
+      // the option `references`). A local of another type would make the
+      // host run the function on the interpreter.
+      const reference =
+        binding.role !== 'list' &&
+        binding.parts === undefined &&
+        t.shape.length === 0 &&
+        mark === undefined &&
+        (t.lane === 'real' ||
+          t.lane === 'integer' ||
+          t.lane === 'boolean' ||
+          (t.lane === 'color' && unboxable(t, mark) === undefined));
+      if (!reference)
+        decline(
+          op,
+          `${what}: ${name} is of type ${typeToString(t, mark ?? -1)}; the record of compiled code holds only a real, an integer, a boolean or a colour of one space`
+        );
+      let lane: RecordSlot['written'];
+      if (writes.has(name)) {
+        if (
+          (def as { _blockLocal?: boolean })._blockLocal !== true ||
+          binding.role !== 'local'
+        )
+          decline(
+            op,
+            `${what}: the function writes ${name}, a parameter of the compiled function, which the code does not rebind`
+          );
+        if (
+          (binding.lane !== 'real' &&
+            binding.lane !== 'integer' &&
+            binding.lane !== 'boolean') ||
+          t.shape.length > 0 ||
+          binding.whole !== undefined ||
+          binding.record !== undefined ||
+          binding.color !== undefined ||
+          binding.known !== undefined ||
+          binding.rows !== undefined ||
+          binding.grid !== undefined
+        )
+          decline(
+            op,
+            `${what}: the function writes ${name}, a local of type ${typeToString(t, mark ?? -1)}; the code reads back only a local of the lane real, integer or boolean`
+          );
+        if (host === undefined)
+          decline(
+            op,
+            `${what}: the function writes ${name}, and is given to a user function or a protocol method (the code reads a local back only after the call of the host that receives the literal)`
+          );
+        lane = binding.lane;
+      }
+      const slot: RecordSlot = {
+        name,
+        definition: def as BoxedValueDefinition,
+        type: {
+          ...t,
+          shape: t.shape.map((n) =>
+            typeof n === 'number' ? n : (cx.constant(n.v) ?? -1)
+          ),
+        },
+        mark,
+        ...(lane === undefined ? {} : { written: lane }),
+      };
+      let j = recordSlots.findIndex((x) => x.definition === def);
+      if (j < 0) j = recordSlots.push(slot) - 1;
+      else {
+        const before = recordSlots[j];
+        const number = (x: RecordSlot) =>
+          x.type.shape.length === 0 &&
+          x.mark === undefined &&
+          (x.type.lane === 'real' || x.type.lane === 'integer');
+        if (
+          !(number(before) && number(slot)) &&
+          typeToString(before.type, before.mark ?? -1) !==
+            typeToString(slot.type, slot.mark ?? -1)
+        )
+          decline(
+            op,
+            `${what}: ${name} is read with two types, ${typeToString(before.type, before.mark ?? -1)} and ${typeToString(slot.type, slot.mark ?? -1)}`
+          );
+        if (lane !== undefined && before.written === undefined)
+          recordSlots[j] = { ...before, written: lane };
+      }
+      pendingStores.push({ slot: j, binding, op });
+      if (lane !== undefined && !written.includes(j)) written.push(j);
+    }
+    recordLiterals.set(k, { names, written });
+  };
+
+  /** `Lowering.engineArgument()`. `host`: the call of a function of the
+   *  host whose argument `op` is (`hostCall()`); none for an argument of a
+   *  user function or of a protocol method. */
+  const engineArgument = (op: Expression, host?: Fn): V | undefined => {
     if (!javascript) return undefined;
     const given = (n: string) =>
       lookup(n) !== undefined || (options.vars?.includes(n) ?? false);
@@ -9585,7 +9957,9 @@ function lowerOnce(
     // (`refreshState()`). Anything else declines: a parameter or a local of
     // the program, an input of the compilation (a name with no value, which
     // only the code holds), a call of such a name. The walk does not follow
-    // scopes, so a binder of the name of an input declines too.
+    // scopes, so a binder of the name of an input declines too. On plain
+    // JavaScript, a parameter or a local of the program that a function
+    // literal reads is captured instead (`recordLiteral()`, CE-1988).
     const published = (n: string) =>
       assigns.some((s) => s.name === n) &&
       lookup(n)?.binding === frames[0].names.get(n);
@@ -9599,6 +9973,38 @@ function lowerOnce(
         }
       }
       return libraryDefinitions.has(d);
+    };
+    // A parameter or a local of the code that the literal `op` reads
+    // (CE-1988): the name `n` of the definition `def`, bound in a scope of
+    // the code around the literal, not in the scope that the compilation
+    // was called in (an input, a variable of the engine), to a value that
+    // the code holds (not a function value). The target of an `Assign` has
+    // no definition: it is the first binding of the name around the
+    // literal, unless the literal binds the name (`bound`).
+    const captures = new Map<object, { name: string; binding: Binding }>();
+    const around = isFunction(op, 'Function')
+      ? op.ops[0].localScope?.parent
+      : undefined;
+    const ambient = callerScopeOf(ce);
+    const capture = (
+      n: string,
+      def: object | undefined,
+      bound: Set<string>
+    ): boolean => {
+      if (around == null || (def === undefined && bound.has(n))) return false;
+      const known = lookup(n);
+      if (known === undefined) return false;
+      const t = type(known.binding.v);
+      if (t.engine !== undefined || t.lane === 'nothing') return false;
+      for (let s: Scope | null | undefined = around; s; s = s.parent) {
+        if (chainContains(ambient, s)) return false;
+        const binding = s.bindings.get(n);
+        if (binding === undefined || !('value' in binding)) continue;
+        if (def !== undefined && binding.value !== def) continue;
+        captures.set(binding.value, { name: n, binding: known.binding });
+        return true;
+      }
+      return false;
     };
     // A name of the engine with no value: an input of the compilation.
     const input = (n: string): boolean => {
@@ -9637,18 +10043,40 @@ function lowerOnce(
       head = false
     ): string | undefined => {
       if (published(n)) return undefined;
-      if (given(n)) return n;
+      if (given(n)) {
+        // A captured name is read or written only in the text of the
+        // literal (CE-1988): the record has no activation for the body of a
+        // function that the literal calls, and the code reads back only
+        // what the literal writes.
+        if (via.length > 0 && !bound.has(n))
+          decline(
+            op,
+            `a function value given to a function that calls ${via[0]}, which reads or writes ${n}, a name of the compiled code: a name of the compiled code is captured only in the text of the function literal`
+          );
+        return via.length === 0 && capture(n, vd, bound) ? undefined : n;
+      }
       if (bound.has(n)) return input(n) ? n : undefined;
       if (od !== undefined) {
         if (library(od)) return undefined;
         const l = od as Lambda;
-        if (l._isLambda) return body(l._lambdaLiteral);
+        if (l._isLambda) return follow(n, l._lambdaLiteral);
         return isHostFunctionDefinition(od as never) ? undefined : n;
       }
       if (vd === undefined) return head ? undefined : n;
       const v = vd.value as Expression | undefined;
       if (v === undefined) return vd.isConstant ? undefined : n;
-      return isFunction(v, 'Function') ? body(v) : undefined;
+      return isFunction(v, 'Function') ? follow(n, v) : undefined;
+    };
+    // The functions that the walk follows from the literal, outermost
+    // first (`held()`).
+    const via: string[] = [];
+    const follow = (n: string, f: Expression | undefined) => {
+      via.push(n);
+      try {
+        return body(f);
+      } finally {
+        via.pop();
+      }
     };
     const read = (x: Expression, bound: Set<string>): string | undefined => {
       if (isSymbol(x))
@@ -9683,6 +10111,7 @@ function lowerOnce(
           x.operatorDefinition === op.operatorDefinition)
     );
     if (k < 0) k = engineValues.push(op) - 1;
+    if (captures.size > 0) recordLiteral(op, k, captures, host);
     return b.op('nothing', [], { lane: 'nothing', shape: [], engine: k });
   };
 
@@ -9931,8 +10360,9 @@ function lowerOnce(
       );
     if (result === 'nothing' && want && !nothingPlace(e))
       why('whose value Nothing is read', POSSIBLE_NOTHING);
+    const stores = recordStores();
     const args = e.ops.map((op) => {
-      const fv = engineArgument(op);
+      const fv = engineArgument(op, e);
       if (fv !== undefined) return fv;
       const effects = b.changes();
       const v = value(op)!;
@@ -9967,6 +10397,16 @@ function lowerOnce(
           );
       }
       return v;
+    });
+    // A function value over the record of compiled code (CE-1988): only
+    // at a position that does not keep it after the call (a record for
+    // each run is not built).
+    args.forEach((v, j) => {
+      const r = recordLiterals.get(type(v).engine ?? -1);
+      if (r !== undefined && e.operatorDefinition?.keepsAt(j) !== false)
+        why(
+          `with a function value that reads ${r.names.join(', ')}, a name of the compiled code, at the operand ${j}, which the function can keep after the call (its definition does not declare keeps: false there; a record for each run is not built)`
+        );
     });
     const lanes = args.map((v) => type(v).lane);
     // The IR type of each argument, a run-time length as -1, and its tuple
@@ -10010,11 +10450,28 @@ function lowerOnce(
       });
     }
 
+    stores();
     const v = b.op(
       hostCallOp(k),
       args,
       scalarType(result === 'nothing' ? 'real' : result!)
     );
+    // The locals that a literal given to the call writes, read back from
+    // the record of compiled code (CE-1988, `recordLiteral()`).
+    e.ops.forEach((op, j) => {
+      const r = recordLiterals.get(type(args[j]).engine ?? -1);
+      if (r === undefined || !isFunction(op, 'Function')) return;
+      for (const s of r.written) {
+        const slot = recordSlots[s];
+        const binding = lookup(slot.name)!.binding;
+        const lane = slot.written!;
+        binding.v = b.op(
+          `slots.read${lane === 'integer' ? '.int' : lane === 'boolean' ? '.bool' : ''}`,
+          [b.constant(s, 'integer')],
+          scalarType(lane)
+        );
+      }
+    });
     refresh();
     return result === 'nothing' && !want ? undefined : v;
   };

@@ -825,7 +825,8 @@ describe('stored code', () => {
       const [head, member] = path.split('.');
       // `_SYS.state` is bound for one program by `runtimeOf()`, as
       // `_SYS.hosts` and `_SYS.arrays` are: code that calls it is not stored.
-      if (head === 'state') continue;
+      // So is `_SYS.slots`, the record of compiled code (CE-1988).
+      if (head === 'state' || head === 'slots') continue;
       const value =
         member === undefined
           ? sys[head]

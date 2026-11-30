@@ -83,6 +83,14 @@ export function solveSystem(
       polyTrace
     );
     if (polyResult) {
+      // An empty list is a decision: the system has no real solution, nor a
+      // complex one for unknowns declared `complex`
+      // (`solvePolynomialSystem()`), as an empty list is for a system of
+      // congruences below.
+      if (polyResult.length === 0) {
+        if (trace && polyTrace) trace.push(...polyTrace);
+        return [];
+      }
       const filtered = polyResult.filter((s) =>
         filterSolutionByTypes(ce, varNames, s)
       );

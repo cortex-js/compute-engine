@@ -1,7 +1,7 @@
 # A tuple is a value, not a collection
 
-**Status: PROPOSED, waits for user approval of the decisions in section 6.**
-ROADMAP entry CE-1983. The work starts after phase 2 of the parameter-binding
+**Status: APPROVED by the user on 2026-11-29, with the recommended option of
+each decision in section 6.** ROADMAP entry CE-1983. The work starts after phase 2 of the parameter-binding
 model (`2026-11-28-binding-model-phase2-implementation.md`) is on `main`.
 
 ## 1. The problem
@@ -152,9 +152,9 @@ suite runs at the end of each stage.
    on types and collections, the regenerated `OPERATORS.json`, and an issue
    file with `source: tycho` for Tycho's adoption.
 
-## 6. Decisions for the user
+## 6. Decisions
 
-Each has the option this document recommends first.
+The user approved option (a) of each decision on 2026-11-29.
 
 - **D1. `Length` of a tuple.** (a) Keep `2`, the number of components: it is
   what `At` indexes, and Tycho's import rewrite already covers Desmos.
@@ -170,3 +170,44 @@ Each has the option this document recommends first.
   that carries phase 2 of the binding model. (b) The same release as phase 2.
   Recommended: (a): two changes of meaning in one release are harder for a
   host to tell apart when a document changes.
+
+## 7. Dictionary and record stay collections
+
+Question of the user, 2026-11-29: should `dictionary` and `record` move under
+`value` too? Recommended: no. Measured on commit
+`48d072bd8c9fab0df5a85572512538c95a54d677`, with
+`D = {"a": 1, "b": 2}`:
+
+| Expression | Value |
+| --- | --- |
+| `Length(D)`, `Count(D)` | `2` |
+| `ListFrom(D)` | `[("a", 1), ("b", 2)]` |
+| `Reduce(D, (a, p) ↦ a + Second(p), 0)` | `3` |
+| Epsil `for e in d { s += e[2] }` | `s` is `3` |
+| `Map(p ↦ Second(p), D)` | typed `collection<integer>` |
+| `Filter(D, …)` | typed `dictionary<any>` |
+| `Union(D, D)`, `Tally(D)` | a set and a tally of the entries |
+| `Sin(D)`, `D + 1`, `D + D`, `D · [3, 4]` | `incompatible-type` |
+| `Reverse(D)`, `Sort(D)`, `First(D)`, `Take(D, 1)` | `incompatible-type` (not indexed) |
+| `Sum(D)`, `Max(D)` | `incompatible-type` at the first entry, a `tuple<string, integer>` |
+
+1. A dictionary has one reading. It is a collection of entries
+   `tuple<string, V>` with no order, and no operator reads it as a number or
+   a point: arithmetic and the element-wise functions refuse it already. The
+   cost that section 1 measures for the tuple (two readings, and the
+   collection reading taken out one path at a time) does not exist here.
+2. A dictionary has the two properties of a collection that a tuple lacks:
+   its values have one type `V`, and its size is data. Iteration over the
+   entries is used (`for … in`, `Map`, `Filter`, `Reduce`, `Length`).
+3. A record cannot move alone. `record <: dictionary`
+   (`src/common/type/subtype.ts`, "A record is a dictionary with statically
+   known keys"), and a `Dictionary` literal has a record type:
+   `{"a": 1, "b": 2}` is typed `record{a: integer, b: integer}`. A record
+   outside `collection` would need a new type for the literal or the loss of
+   that subtype rule.
+4. The value with named fields that is not a collection exists: `object`
+   (`src/common/type/primitive.ts`).
+
+After this change a dictionary still iterates as tuples: each entry is a
+value of type `tuple<string, V>`, which is not a collection (section 2,
+item 8).

@@ -1114,6 +1114,20 @@ The **contribution** of operand `aᵢ` separates *producing* the operand from
   classes are held may-evaluate positions, so the held-evaluation
   contribution below is unaffected: `Block(Assign(x, 1), Random())` is
   still `{random, scope}`.
+  The flag **`keeps`**, of the same form and default `true`, beside
+  `invokes`, says whether the operator can apply a function value that it
+  received at a position *after it returned*; a function value anywhere
+  inside the value given at the position counts. Code that the operator
+  compiled from the function value with the option `references`, and that
+  it runs at a later call with the references of the function value of
+  that call, does not count. It does not enter the effect computation: it
+  lets compiled JavaScript give a function literal that reads a local of
+  the code to such a position over one record of the locals for the
+  program (CE-1988; `docs/COMPILATION-MODEL.md`, "Function values"). A
+  wrong `keeps: false` gives wrong values, as a wrong type of an input
+  does. The declaration also says that no function made by the function
+  value while the operator applies it is applied after the operator
+  returned.
 - **Held (lazy) operand position** — two classes *(v5, finding 8)*:
   - **May-evaluate** (the default for `lazy` positions: a `Sum` body, the
     `WithRandomSeed` body): the operand is not evaluated at application

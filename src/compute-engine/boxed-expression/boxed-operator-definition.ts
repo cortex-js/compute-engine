@@ -184,6 +184,7 @@ const OPERATOR_DEF_KEYS = new Set([
   'effectsDeclared',
   'frameProtocol',
   'invokes',
+  'keeps',
   'discharges',
   'holdClass',
   'drawsRandom',
@@ -688,6 +689,12 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * operand index to a boolean whose missing indices default to `true`. Read
    * through {@link invokesAt} / {@link invokesNone}, never directly. */
   invokes: boolean | { readonly [operandIndex: number]: boolean } = true;
+
+  /** Whether the operator can apply a function value that it received at a
+   * position after it returned: a uniform boolean, or a normalized map from
+   * 0-based operand index to a boolean whose missing indices default to
+   * `true`. Read through {@link keepsAt}. */
+  keeps: boolean | { readonly [operandIndex: number]: boolean } = true;
 
   /** Per operand position (0-based), the effects this operator ABSORBS rather
    * than re-emits — `WithRandomSeed`'s `{ 1: ['random'] }` on its held body.
@@ -1943,6 +1950,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     return invokes[i] ?? true;
   }
 
+  /** True if the operator can apply a function value received at position
+   * `i` after it returned. A map's missing indices default to `true`. */
+  keepsAt(i: number): boolean {
+    const keeps = this.keeps;
+    if (typeof keeps === 'boolean') return keeps;
+    return keeps[i] ?? true;
+  }
+
   /** True when NO position invokes. The only sound uniform answer: a map does
    * not know how many operands an application has, so it can never claim
    * "none" — `invokes: false` is the spelling for that. */
@@ -2417,6 +2432,8 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this.frameProtocol = def.frameProtocol ?? this.frameProtocol;
     if (def.invokes !== undefined)
       this.invokes = normalizeInvokes(this.name, def.invokes);
+    if (def.keeps !== undefined)
+      this.keeps = normalizeInvokes(this.name, def.keeps, 'keeps');
     if (def.discharges !== undefined)
       this.discharges = normalizeDischarges(this.name, def.discharges);
     this.holdClass = def.holdClass ?? this.holdClass;
@@ -3244,7 +3261,8 @@ function assertArmsDistinguishableWithoutEffects(
 
 /**
  * Validate and canonicalize an `invokes:` declaration — a uniform boolean, or
- * a map from 0-based operand index to a boolean.
+ * a map from 0-based operand index to a boolean. A `keeps:` declaration has
+ * the same form (`field`).
  *
  * Fails closed, like {@link normalizeDischarges}: a non-integer or negative
  * index, or a non-boolean value, is a registration error rather than a
@@ -3256,7 +3274,8 @@ function assertArmsDistinguishableWithoutEffects(
  */
 function normalizeInvokes(
   name: string,
-  invokes: boolean | { readonly [operandIndex: number]: boolean }
+  invokes: boolean | { readonly [operandIndex: number]: boolean },
+  field: 'invokes' | 'keeps' = 'invokes'
 ): boolean | { readonly [operandIndex: number]: boolean } {
   if (typeof invokes === 'boolean') return invokes;
   const result: { [operandIndex: number]: boolean } = {};
@@ -3265,12 +3284,12 @@ function normalizeInvokes(
     const index = Number(key);
     if (!Number.isInteger(index) || index < 0)
       throw new Error(
-        `Operator Definition "${name}": the 'invokes' field is keyed by operand index; "${key}" is not one`
+        `Operator Definition "${name}": the '${field}' field is keyed by operand index; "${key}" is not one`
       );
     const value = invokes[index];
     if (typeof value !== 'boolean')
       throw new Error(
-        `Operator Definition "${name}": the 'invokes' entry at operand ${index} must be a boolean`
+        `Operator Definition "${name}": the '${field}' entry at operand ${index} must be a boolean`
       );
     if (value) continue;
     result[index] = false;

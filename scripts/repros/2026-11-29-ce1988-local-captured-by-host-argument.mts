@@ -15,8 +15,11 @@ import { executeEpsil } from '../../src/epsil';
 
 const ce = new ComputeEngine() as any;
 const received: any[] = [];
+// `hostApply` applies its function argument only before it returns
+// (`keeps: false`); `hostKeep` keeps it (the default).
 ce.declare('hostApply', {
   signature: '(any) -> real',
+  keeps: false,
   evaluate: ([f]: any[], { engine }: any) => {
     received.push(f);
     return engine.function('Apply', [f, engine.number(1)]).evaluate();

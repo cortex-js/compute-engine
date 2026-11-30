@@ -361,11 +361,15 @@ describe('x is T of a point, a list, a box or Nothing at a parameter of type any
         kind
       );
     // A box compiles to a record of no names, which a `List` literal of
-    // lists of one length can also make: `x is list` is not decided
-    // (`box is nothing` is, see the boxes above).
+    // lists of one length can also make; the static type of the argument,
+    // a tuple of points, decides `x is list` (CE-2044).
+    expect(
+      expectAgrees(ce, '(t: real) => shapeOf(((t, 0), (1, 1)))').run(1)
+    ).toBe(4);
+    // `((t, "a"), (1, 1))` is not a tuple of points: not decided.
     expectDeclines(
       ce,
-      '(t: real) => shapeOf(((t, 0), (1, 1)))',
+      '(t: real) => shapeOf(((t, "a"), (1, 1)))',
       /neither proves nor excludes list/
     );
     expect(

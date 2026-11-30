@@ -195,6 +195,9 @@ export function protocolLowering(cx: Lowering) {
         : [];
     const system = ce.contextStack[0]?.lexicalScope.bindings;
     const libraryOnly = (x: Expression) => readsNoProgramName(ce, x);
+    // The stores of the record of compiled code of the function literals
+    // among the arguments, after the last one (CE-1988).
+    const stores = cx.recordStores();
     const values = args.map((op, i) => {
       if (i === 0) return self;
       // A function value at a parameter of no stated type or of type
@@ -271,6 +274,7 @@ export function protocolLowering(cx: Lowering) {
       if (captured !== undefined) cx.b.captures.add(captured);
       return v;
     });
+    stores();
     return { call: ce._fn(member, args) as Fn, binding, values };
   };
 
