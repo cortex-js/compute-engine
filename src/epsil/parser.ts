@@ -7653,7 +7653,9 @@ export class Parser {
       // two statements, `b := 5; a := b`.
       if (
         (asAssign && right === this.lastBareEqualNode) ||
-        ((def.name === 'Assign' || def.name === 'AddTo') &&
+        ((def.name === 'Assign' ||
+          def.name === 'AddTo' ||
+          def.name === 'SubtractFrom') &&
           (operator(right) === 'Assign' || operator(right) === 'AddTo'))
       )
         this.error(
@@ -8446,6 +8448,18 @@ export class Parser {
 
     if (def.name === 'AddTo')
       return this.addToAssignment(left, right, start, end);
+    // `t -= e` is `t += -e` (`operators.ts`, the `SubtractFrom` row).
+    if (def.name === 'SubtractFrom')
+      return this.addToAssignment(
+        left,
+        this.wrap(
+          ['Negate', right],
+          this.outerStart(right) ?? start,
+          this.outerEnd(right) ?? end
+        ),
+        start,
+        end
+      );
 
     // A parenthesized comparison is an operand, never a link of a chain:
     // `(a < b) <= c` compares the truth value of `a < b` with `c`.

@@ -217,6 +217,6 @@ The user chose, on 2026-11-30: L1 (a) and (b), L2 as recommended, L3 (b).
   the corpus suite with their expected values; `test/epsil/fix-epsil.test.ts`
   rewrites each with `loops` and checks that the value does not change. 10 of
   the 16 are rewritten.
-- Found while writing the set: `n -= 1` is a syntax error (Epsil has only
-  `+=`), and the program then runs without that statement and does not end
-  (CE-2182).
+- Found while writing the set: `n -= 1` was a syntax error, and the program
+  then ran without that statement and did not end (CE-2182). Epsil has `-=`
+  since; a program with another syntax error still runs (CE-2182).

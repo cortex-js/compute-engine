@@ -348,7 +348,7 @@ A string and a tuple are written as `replaceAt` writes them, and give a list: wi
 
 ## `add-to-target`
 
-The target of `+=` is not a variable or an element. `s += e` is `s = s + e`, and `L[i] += e` is `L[i] = L[i] + e`, with the positions that `L[i] = v` accepts: `m[j, i] += e` and `m[j][i] += e` are the same element. The base of an element can be any expression: `p.pixels[i] += e` and `f(x)[i] += e` add to a cell of the array that the field or the call gives.
+The target of `+=` or `-=` is not a variable or an element. `s += e` is `s = s + e`, and `L[i] += e` is `L[i] = L[i] + e`, with the positions that `L[i] = v` accepts: `m[j, i] += e` and `m[j][i] += e` are the same element. The base of an element can be any expression: `p.pixels[i] += e` and `f(x)[i] += e` add to a cell of the array that the field or the call gives.
 
 A field (`p.x += 1`), a call (`f(x) += 1`) and a string position (`d["a"] += 1`) are not accepted. Write the assignment in full, `p.x = p.x + 1`, where that form is valid.
 
@@ -376,7 +376,7 @@ To run the inner clause in parallel instead, make it the first clause, or write 
 
 The body of a `parallel for` loop changes a variable that is declared outside the loop, and the change is not a `+=`. The passes of a parallel loop can run in any order, so a write such as `L[c] = v`, `s = s + 1` or `L = replaceAt(L, c, v)` would give a result that depends on that order.
 
-Write the change as `+=`: `L[c] += 1`, `s += x`. A variable that the body changes with `+=` is an accumulator: each pass adds its contributions, and the final value is the value before the loop plus all the contributions. The body can declare and change its own locals with `let` and `=`.
+Write the change as `+=` (or `-=`): `L[c] += 1`, `s += x`, `s -= x`. A variable that the body changes with `+=` is an accumulator: each pass adds its contributions, and the final value is the value before the loop plus all the contributions. The body can declare and change its own locals with `let` and `=`.
 
 ## `parallel-accumulator-read`
 

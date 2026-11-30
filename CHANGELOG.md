@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **Epsil has `-=`.** `s -= e` subtracts `e` from a variable or an element
+  (`L[i] -= 1`): it is `s += -e` (`["AddTo", s, ["Negate", e]]`), also in a
+  `parallel for` loop. Before, `-=` was a syntax error, and a program that used
+  it ran without that statement.
+
 - **`epsil format` and `formatEpsil()` write a program in the Epsil style.**
   The style is fixed: an indent of two spaces, lines within 80 columns,
   `x^2` and `1..10` tight and the other operators spaced, one element per

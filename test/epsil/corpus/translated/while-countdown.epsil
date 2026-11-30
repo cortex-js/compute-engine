@@ -1,9 +1,9 @@
-// A `while` loop that counts down, as in Python. Epsil has no `-=`.
+// A `while` loop that counts down, as in Python.
 let n = 5
 let steps = []
 while n > 0 {
   steps = append(steps, n)
-  n = n - 1
+  n -= 1
 }
 steps
 // ➔ [5,4,3,2,1]
