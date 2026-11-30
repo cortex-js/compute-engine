@@ -702,20 +702,6 @@ describe('EPSIL TYPE DECLARATIONS ARE TOP-LEVEL ONLY', () => {
     ).toEqual([['type-declaration-not-top-level', 'fresh']]);
   });
 
-  test('the outer type is untouched by a rejected block-local declaration', () => {
-    const ce = new ComputeEngine();
-    // The block-local `type point` errors; the top-level `point` (numbers)
-    // stays the one and only `point`, so its constructor still validates.
-    const r = executeEpsil(
-      ce,
-      'type point = tuple<number, number>\nlet a = 0\ndo {\n  type point = tuple<string, string>\n  point(1, 2)\n}'
-    );
-    expect(r.diagnostics.map((d) => d.message)).toEqual([
-      ['type-declaration-not-top-level', 'point'],
-    ]);
-    expect(r.value.toString()).toBe('point(1, 2)');
-  });
-
   // CE-1627: a direct statement of a program is at the top level also when
   // the host runs the program in a scope that it pushed (a notebook cell).
   test('a direct `type` statement in a pushed scope is at the top level', () => {

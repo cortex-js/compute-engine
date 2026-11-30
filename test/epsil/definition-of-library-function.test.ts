@@ -6,7 +6,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 // A definition in math style whose name is a function of the library,
 // `Sin(x) := 5`, would replace that function for every later computation on
 // the engine. It is the parse error `assignment-to-library-function`, as the
-// LaTeX `\sin(x) \coloneq 5` is, and the statement defines no function. The
+// LaTeX `\sin(x) \coloneq 5` is, and the program does not run (CE-2182). The
 // head `At` is an assignment to a list element: `At(xs, k) := 5` rebinds `xs`,
 // as `xs[k] := 5` does.
 //
@@ -45,26 +45,21 @@ describe('a library name as the head of a math definition is refused', () => {
     ['a hold definition', 'hold Sin(x) := 5\nSin(0)'],
     ['a return type', 'Sin(x) -> integer = 5\nSin(0)'],
   ])('%s', (_name, source) => {
-    const ce = new ComputeEngine();
-    expect(run(source, ce)).toEqual({
-      value: 0,
-      codes: [['assignment-to-library-function', 'Sin']],
-    });
-    expect(ce.parse('\\sin(0)').evaluate().json).toEqual(0);
+    expect(run(source).codes).toEqual([
+      ['assignment-to-library-function', 'Sin'],
+    ]);
   });
 
-  test('the error covers the statement, and later statements run', () => {
+  test('the error covers the statement', () => {
     const source = 'let a = 2\nSin(x) := 5\na + 1';
-    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
-    expect(value.json).toEqual(3);
+    const { diagnostics } = executeEpsil(new ComputeEngine(), source);
     expect(diagnostics.map((d) => d.range.slice(0, 2))).toEqual([[10, 21]]);
   });
 
   test('in a function body', () => {
-    expect(run('function g() {\n  N(x) := 3\n  1\n}\ng()')).toEqual({
-      value: 1,
-      codes: [['assignment-to-library-function', 'N']],
-    });
+    expect(run('function g() {\n  N(x) := 3\n  1\n}\ng()').codes).toEqual([
+      ['assignment-to-library-function', 'N'],
+    ]);
   });
 
   test('epsil check reports it before the program runs', () => {
@@ -150,22 +145,18 @@ describe('the definitions that stay valid', () => {
   ])(
     'a function statement that does not parse does not count: %s',
     (_name, source) => {
-      const ce = new ComputeEngine();
-      expect(run(source, ce).codes).toContainEqual([
+      expect(run(source).codes).toContainEqual([
         'assignment-to-library-function',
         'Sin',
       ]);
-      expect(ce.parse('\\sin(0)').evaluate().json).toEqual(0);
     }
   );
 
   test('a function statement in an inner block does not count outside it', () => {
     expect(
       run('function g() {\n  function Sin(x) { 5 }\n  1\n}\nSin(x) := 6\nSin(0)')
-    ).toEqual({
-      value: 0,
-      codes: [['assignment-to-library-function', 'Sin']],
-    });
+        .codes
+    ).toEqual([['assignment-to-library-function', 'Sin']]);
   });
 
   test('a function that the host declared', () => {

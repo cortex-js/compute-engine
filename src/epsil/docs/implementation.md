@@ -70,7 +70,11 @@ Ignoring source-location metadata, the expression is:
 ```
 
 Empty source gives `["Program"]`. The parser recovers from most syntax errors
-and returns a partial expression alongside its diagnostics. Every parsed node also carries source offsets so a
+and returns a partial expression alongside its diagnostics. `executeEpsil` does
+not run a program whose parse has an error: it returns the diagnostics and
+`Nothing`, because the partial expression is the parser's guess at the
+program. A warning does not stop the run. `checkEpsil` and the editor
+functions read the partial expression. Every parsed node also carries source offsets so a
 host can associate a diagnostic or expression with the original text.
 
 The tree is exactly what was written: the lowercase spelling of a library

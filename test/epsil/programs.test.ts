@@ -1180,23 +1180,4 @@ let b = 2
 (a, b) := (1, 2, 3)`);
     expect(text).toContain('incompatible-type');
   });
-
-  test('a bare `=` on a tuple pattern is diagnosed, and COMPARES', () => {
-    // A parenthesized left side is not a binding target, so the positional
-    // `=` rule reads this as `Equal` and the intended swap silently does
-    // nothing — which is why it is diagnosed. `:=` is the only assignment
-    // spelling for a pattern.
-    const { text, diagnostics } = run(`
-let a = 1
-let b = 2
-(a, b) = (b, a)
-(a, b)`);
-    expect(
-      diagnostics.map((d: { message: unknown }) =>
-        Array.isArray(d.message) ? d.message[0] : d.message
-      )
-    ).toContain('destructuring-bare-equal');
-    // Unchanged: the comparison did not write anything.
-    expect(text).toBe('(1, 2)');
-  });
 });

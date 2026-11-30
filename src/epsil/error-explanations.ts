@@ -160,7 +160,7 @@ Use \`Floor(a / b)\` for the integer quotient.`,
 
   'control-outside-loop': `\`break\` and \`continue\`, and their call forms \`Break()\` and \`Continue()\`, are only valid directly inside a \`while\` or \`for\` body — and the loop context resets at every function and lambda boundary, so a \`break\` inside a lambda DEFINED in a loop is still outside the loop.
 
-When the program runs anyway, a \`Break\` or \`Continue\` that reaches the end of a function body or the top level of the program is the error \`control-outside-loop\`, and the next statements of the program run.
+A program with this error does not run. In MathJSON, a \`Break\` or \`Continue\` that reaches the end of a function body or a statement of a \`Block\` is the error \`control-outside-loop\`, and the next statements of the block run.
 
 To stop a pipeline early, restructure with a condition or a Take/Filter stage instead of breaking out of a callback.`,
 
@@ -178,6 +178,8 @@ Write \`1 => do { a = 2 }\` to assign, or \`1 => a == 2\` if the comparison was 
 
 The warning applies to the whole body of a \`match\` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (\`a[1] = 2\`, \`p.x = 2\`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (\`let r = match k { 1 => a = 2 }\`, a lambda passed to \`map\` or \`solve\`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.`,
 
+  'list-changed-in-place': `A list was changed in place with a method, as in JavaScript or Python: \`xs.push(e)\` or \`xs.append(e)\`. An Epsil list is a value and does not change in place, and a list has no \`push\` or \`append\` member. Write \`xs = append(xs, e)\`, which gives a new list and assigns it to \`xs\`. To build a list in a loop, a comprehension is often shorter: \`[e for x in xs]\`.`,
+  'add-to-one-element-list': `\`xs += [e]\` adds \`e\` to each element of the list \`xs\`: \`+\` on two lists adds them element by element, as vectors (\`[1, 2] + [10, 20]\` is \`[11, 22]\`), and \`+=\` is \`xs = xs + [e]\`. It does not append, as it does in Python. To append, write \`xs = append(xs, e)\`; to join two lists, \`xs = [...xs, ...ys]\`. When \`xs\` is the empty list \`[]\`, the addition fails, and the diagnostic is an error.`,
   'nominal-tuple-comparison': `A tuple and a value of a nominal tuple type are unequal even when all their fields agree. After \`type point = tuple<x: number, y: number>\`, the comparison \`point(1, 2) == (1, 2)\` gives \`false\` and \`point(1, 2) != (1, 2)\` gives \`true\`.
 
 To compare points, use a point on both sides, as in \`point(1, 2) == point(1, 2)\`. The warning also applies to a point read from an array. The program still runs.`,
@@ -255,7 +257,7 @@ The target is a name with no value (\`ys[1] = 9\` with \`ys\` not declared). The
 
 A string and a tuple are written as \`replaceAt\` writes them, and give a list: with \`s = "abc"\`, \`s[1] = "z"\` gives the list of characters \`["z", "b", "c"]\`. A position past the end, zero or not an integer is the error \`out-of-range\`; the length of a string is its number of characters. A target that is a number, or a position that selects a number (\`xs[1, 1] = 5\` when \`xs\` is a flat list), is the error \`incompatible-type\` of \`replaceAt\`.`,
 
-  'add-to-target': `The target of \`+=\` is not a variable or an element. \`s += e\` is \`s = s + e\`, and \`L[i] += e\` is \`L[i] = L[i] + e\`, with the positions that \`L[i] = v\` accepts: \`m[j, i] += e\` and \`m[j][i] += e\` are the same element. The base of an element can be any expression: \`p.pixels[i] += e\` and \`f(x)[i] += e\` add to a cell of the array that the field or the call gives.
+  'add-to-target': `The target of \`+=\` or \`-=\` is not a variable or an element. \`s += e\` is \`s = s + e\`, and \`L[i] += e\` is \`L[i] = L[i] + e\`, with the positions that \`L[i] = v\` accepts: \`m[j, i] += e\` and \`m[j][i] += e\` are the same element. The base of an element can be any expression: \`p.pixels[i] += e\` and \`f(x)[i] += e\` add to a cell of the array that the field or the call gives.
 
 A field (\`p.x += 1\`), a call (\`f(x) += 1\`) and a string position (\`d["a"] += 1\`) are not accepted. Write the assignment in full, \`p.x = p.x + 1\`, where that form is valid.`,
 
@@ -275,7 +277,7 @@ To run the inner clause in parallel instead, make it the first clause, or write 
 
   'parallel-outer-write': `The body of a \`parallel for\` loop changes a variable that is declared outside the loop, and the change is not a \`+=\`. The passes of a parallel loop can run in any order, so a write such as \`L[c] = v\`, \`s = s + 1\` or \`L = replaceAt(L, c, v)\` would give a result that depends on that order.
 
-Write the change as \`+=\`: \`L[c] += 1\`, \`s += x\`. A variable that the body changes with \`+=\` is an accumulator: each pass adds its contributions, and the final value is the value before the loop plus all the contributions. The body can declare and change its own locals with \`let\` and \`=\`.`,
+Write the change as \`+=\` (or \`-=\`): \`L[c] += 1\`, \`s += x\`, \`s -= x\`. A variable that the body changes with \`+=\` is an accumulator: each pass adds its contributions, and the final value is the value before the loop plus all the contributions. The body can declare and change its own locals with \`let\` and \`=\`.`,
 
   'parallel-accumulator-read': `The body of a \`parallel for\` loop reads a variable that it also changes with \`+=\` (an accumulator). While the loop runs, the value of an accumulator depends on which passes have run, so a read of it in the body gives an unspecified value. (This is the rule of the Dex language and of OpenMP.)
 

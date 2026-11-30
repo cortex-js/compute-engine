@@ -785,6 +785,7 @@ function canonicalizationDiagnostics(
     // Where this program binds each of its names, for the "defined here" note a
     // signature error carries (see `signatureNotes()`).
     const defSites = definitionSites(ast);
+    const emptyLists = emptyListNames(ast);
 
     const constants = new Map<string, [number, number]>();
 
@@ -1001,6 +1002,9 @@ function canonicalizationDiagnostics(
       // effects of a function that this statement or an earlier one defines
       // are known. The boxed statement gives the static types of rule 2.
       diagnostics.push(...parallelLoopDiagnostics(ce, statement, boxed));
+
+      // `xs.push(e)` and `xs += [e]` on a list (CE-2174).
+      diagnostics.push(...listAppendDiagnostics(boxed, source, emptyLists));
 
       // A declaration whose initializer PROVABLY cannot satisfy the annotation
       // is a static problem too, even though `Declare` only enforces it at
@@ -1327,6 +1331,18 @@ function canonicalizationDiagnostics(
                   !receiverMissesFirstSlot(ce, name, receiverType)
                 );
           if (fixit !== undefined) diagnostic.fixits = [fixit];
+          // `xs.append(e)` on a list: the JavaScript or Python way to add to
+          // a list (CE-2174).
+          const list =
+            (name === 'append' || name === 'push') && receiverType !== null
+              ? listInPlaceDiagnostic(statement, [from, to], name, source)
+              : undefined;
+          if (list !== undefined && isListTypeString(receiverType!)) {
+            diagnostic.message = list.message;
+            diagnostic.range = [from, to];
+            if (list.fixits === undefined) delete diagnostic.fixits;
+            else diagnostic.fixits = list.fixits;
+          }
         }
         // Path-2 refinement (user-ruled 2026-08-23): when the mismatch is
         // only POSSIBLE — the faulted operand is a symbol whose recorded
@@ -3401,6 +3417,43 @@ function dotCallFixit(
   source: string,
   firstSlotFits: boolean
 ): Fixit | undefined {
+  const parts = dotCallParts(statement, [from, to], name, source);
+  if (parts === undefined) return undefined;
+  const { range, receiver, callee, args, pipeFits } = parts;
+  let value: string;
+  if (args === '')
+    value = pipeFits ? `${receiver} |> ${callee}` : `${callee}(${receiver})`;
+  else if (firstSlotFits) value = `${callee}(${receiver}, ${args})`;
+  else {
+    value = `${receiver} |> ${callee}(${args})`;
+    if (!pipeFits) value = `(${value})`;
+  }
+  return [range[0], range[1], value];
+}
+
+/**
+ * The parts of the dotted call `recv.f(args)` of `statement` with the
+ * member `name`, at `[from, to)`, as written in `source`: its range, the
+ * receiver, the name, the arguments, whether the call is a statement of its
+ * own (`statement`), the nearest function that holds it, and whether a pipe needs no parentheses there
+ * (`pipeFits`). `undefined` when the call is not found in the source.
+ */
+function dotCallParts(
+  statement: MathJsonExpression,
+  [from, to]: [number, number],
+  name: string,
+  source: string
+):
+  | {
+      range: [number, number];
+      receiver: string;
+      callee: string;
+      args: string;
+      statement: boolean;
+      enclosingFunction: MathJsonExpression | undefined;
+      pipeFits: boolean;
+    }
+  | undefined {
   // The `MemberCall` node of the diagnostic and its parent: the node whose
   // range is the diagnostic's, or else the one call of `name` inside it.
   let found: [MathJsonExpression, MathJsonExpression[]] | undefined;
@@ -3427,7 +3480,8 @@ function dotCallFixit(
   visit(statement, []);
   found ??= candidates.length === 1 ? candidates[0] : undefined;
   if (found === undefined) return undefined;
-  const [node, [parent, grandparent, greatGrandparent]] = found;
+  const [node, ancestors] = found;
+  const [parent, grandparent, greatGrandparent] = ancestors;
   const range = sourceRangeOf(node)!;
   const receiverRange = sourceRangeOf(operand(node, 1));
   if (receiverRange === undefined || source[range[1] - 1] !== ')')
@@ -3457,15 +3511,15 @@ function dotCallFixit(
       symbol(operand(parent, 1)) === 'value' &&
       operator(grandparent ?? null) === 'Dictionary' &&
       operator(greatGrandparent ?? null) === 'Declare');
-  let value: string;
-  if (args === '')
-    value = pipeFits ? `${receiver} |> ${callee}` : `${callee}(${receiver})`;
-  else if (firstSlotFits) value = `${callee}(${receiver}, ${args})`;
-  else {
-    value = `${receiver} |> ${callee}(${args})`;
-    if (!pipeFits) value = `(${value})`;
-  }
-  return [range[0], range[1], value];
+  return {
+    range,
+    receiver,
+    callee,
+    args,
+    statement: parentHead === 'Program' || parentHead === 'Block',
+    enclosingFunction: ancestors.find((a) => operator(a) === 'Function'),
+    pipeFits,
+  };
 }
 
 /**
@@ -4489,4 +4543,244 @@ function statementRange(
       ? (statement as { sourceOffsets?: [number, number] }).sourceOffsets
       : undefined) ?? [0, source.length]
   );
+}
+
+/**
+ * The ways of a programmer coming from JavaScript or Python to add to a list,
+ * in the boxed statement `root` (CE-2174):
+ *
+ * - `xs.push(e)` and `xs.append(e)` on a list, which a list does not have:
+ *   the error `list-changed-in-place`;
+ * - `xs += [e]` on a list, which adds `e` to each element, as `+` does on
+ *   lists: the warning `add-to-one-element-list`, an error when `xs` is one
+ *   of `emptyLists` (`let xs = []`), where the addition fails.
+ *
+ * Each has the fixit `xs = append(xs, e)` when `xs` is a name and the call
+ * is a statement of its own, outside a function or on a variable that the
+ * enclosing function declares.
+ */
+function listAppendDiagnostics(
+  root: ReturnType<ComputeEngine['box']>,
+  source: string,
+  emptyLists: ReadonlySet<string>
+): ParsingDiagnostic[] {
+  const result: ParsingDiagnostic[] = [];
+  const text = (x: ReturnType<ComputeEngine['box']> | undefined) => {
+    const r = sourceOffsetsOfBoxed(x);
+    return r === undefined ? undefined : source.slice(r[0], r[1]);
+  };
+  const isList = (x: ReturnType<ComputeEngine['box']>): boolean => {
+    try {
+      const t = x.type.type;
+      return t !== 'never' && isSubtype(t, 'list');
+    } catch {
+      return false;
+    }
+  };
+  const fixit = (
+    range: [number, number],
+    target: ReturnType<ComputeEngine['box']>,
+    element: string,
+    statement: boolean,
+    locals: ReadonlySet<string> | null
+  ): Fixit[] | undefined => {
+    if (
+      !statement ||
+      !isSymbol(target) ||
+      (locals !== null && !locals.has(target.symbol))
+    )
+      return undefined;
+    const written = text(target);
+    if (written === undefined) return undefined;
+    return [
+      [range[0], range[1], `${written} = append(${written}, ${element})`],
+    ];
+  };
+  const visit = (
+    x: ReturnType<ComputeEngine['box']>,
+    statement: boolean,
+    locals: ReadonlySet<string> | null
+  ): void => {
+    const range = sourceOffsetsOfBoxed(x);
+    const ops = opsOf(x);
+    if (x.operator === 'Apply' && range !== undefined) {
+      const field = ops[0];
+      const key = field?.operator === 'Field' ? opsOf(field)[1] : undefined;
+      const name = key !== undefined && isString(key) ? key.string : undefined;
+      const receiver = field === undefined ? undefined : opsOf(field)[0];
+      if (
+        (name === 'push' || name === 'append') &&
+        receiver !== undefined &&
+        isList(receiver)
+      ) {
+        const args = ops.slice(1);
+        const texts = args.map(text);
+        const element =
+          args.length > 0 && texts.every((s) => s !== undefined)
+            ? texts.join(', ')
+            : undefined;
+        const diagnostic: ParsingDiagnostic = {
+          severity: 'error',
+          message: [
+            'list-changed-in-place',
+            text(receiver) ?? 'xs',
+            name,
+            element ?? 'e',
+          ],
+          range,
+        };
+        const fix =
+          element === undefined
+            ? undefined
+            : fixit(range, receiver, element, statement, locals);
+        if (fix !== undefined) diagnostic.fixits = fix;
+        result.push(diagnostic);
+      }
+    }
+    if (x.operator === 'AddTo' && range !== undefined) {
+      const [target, value] = ops;
+      if (
+        target !== undefined &&
+        value?.operator === 'List' &&
+        opsOf(value).length === 1 &&
+        isList(target)
+      ) {
+        const element = text(opsOf(value)[0]);
+        if (element !== undefined) {
+          const diagnostic: ParsingDiagnostic = {
+            severity:
+              isSymbol(target) && emptyLists.has(target.symbol)
+                ? 'error'
+                : 'warning',
+            message: ['add-to-one-element-list', text(target) ?? 'xs', element],
+            range,
+          };
+          const fix = fixit(range, target, element, statement, locals);
+          if (fix !== undefined) diagnostic.fixits = fix;
+          result.push(diagnostic);
+        }
+      }
+    }
+    // In a function, the fixit is offered only for a variable that the
+    // function declares: a write to an outer variable needs the `scope`
+    // effect, a write to a parameter is lost when the function returns,
+    // and the body of a lambda is a value, where `=` compares.
+    const inner = x.operator === 'Function' ? declaredIn(x.json) : locals;
+    for (const op of ops) visit(op, x.operator === 'Block', inner);
+    // The value of a `let` is a dictionary entry.
+    if (isDictionary(x)) for (const v of x.values) visit(v, false, locals);
+  };
+  visit(root, true, null);
+  return result;
+}
+
+/** The operands of `x`, `[]` for an atom. */
+function opsOf(
+  x: ReturnType<ComputeEngine['box']>
+): ReadonlyArray<ReturnType<ComputeEngine['box']>> {
+  return isFunction(x) ? x.ops : [];
+}
+
+/**
+ * The `list-changed-in-place` message and fixit of the dotted call
+ * `xs.append(e)` or `xs.push(e)` at `[from, to)` of `statement`: the fixit
+ * `xs = append(xs, e)` when `xs` is a name, the call is a statement of its
+ * own, and `xs` is not a variable or a parameter of an enclosing function
+ * (see {@link listAppendDiagnostics}). `undefined` when the call is not found in the source.
+ */
+function listInPlaceDiagnostic(
+  statement: MathJsonExpression,
+  range: [number, number],
+  name: string,
+  source: string
+): Pick<ParsingDiagnostic, 'message' | 'fixits'> | undefined {
+  const parts = dotCallParts(statement, range, name, source);
+  if (parts === undefined) return undefined;
+  const { receiver, args } = parts;
+  const result: Pick<ParsingDiagnostic, 'message' | 'fixits'> = {
+    message: [
+      'list-changed-in-place',
+      receiver,
+      name,
+      args === '' ? 'e' : args,
+    ],
+  };
+  if (
+    parts.statement &&
+    (parts.enclosingFunction === undefined ||
+      declaredIn(parts.enclosingFunction).has(receiver)) &&
+    args !== '' &&
+    /^[\p{L}_][\p{L}\p{N}_]*$/u.test(receiver)
+  )
+    result.fixits = [
+      [
+        parts.range[0],
+        parts.range[1],
+        `${receiver} = append(${receiver}, ${args})`,
+      ],
+    ];
+  return result;
+}
+
+/** `true` when the type string `text` names a list type. */
+function isListTypeString(text: string): boolean {
+  try {
+    return isSubtype(parseType(text), 'list');
+  } catch {
+    return false;
+  }
+}
+
+/** The names that the body of the function `fn` declares, not counting
+ * the bodies of the functions inside it. */
+function declaredIn(fn: MathJsonExpression): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: MathJsonExpression, top: boolean): void => {
+    const head = operator(node);
+    if (head === '' || (head === 'Function' && !top)) return;
+    const name = symbol(operand(node, 1));
+    if (head === 'Declare' && name !== null) names.add(name);
+    for (const op of operands(node)) visit(op, false);
+  };
+  visit(fn, true);
+  return names;
+}
+
+/** The symbols in `node`. */
+function symbolsIn(node: MathJsonExpression | null): string[] {
+  if (node === null) return [];
+  const name = symbol(node);
+  if (name !== null) return [name];
+  return operands(node).flatMap(symbolsIn);
+}
+
+/**
+ * The names that the program `ast` declares with the initializer `[]` and
+ * never declares with another value or assigns: `xs` after `let xs = []`. A
+ * `+=` on such a name adds to the empty list, which fails. Names, not
+ * scopes: a name declared twice in two scopes is left out.
+ */
+function emptyListNames(ast: MathJsonExpression): Set<string> {
+  const declared = new Set<string>();
+  const assigned = new Set<string>();
+  const visit = (node: MathJsonExpression): void => {
+    const head = operator(node);
+    if (head === '') return;
+    const name = symbol(operand(node, 1));
+    if (head === 'Declare' && name !== null) {
+      const value = operands(node).at(-1) ?? null;
+      const entry = operator(value) === 'Dictionary' ? operand(value, 1) : null;
+      const initial = entry === null ? null : operand(entry, 2);
+      if (operator(initial) === 'List' && nops(initial) === 0)
+        declared.add(name);
+      else assigned.add(name);
+    }
+    // Any other write: `xs = …`, `(xs, ys) = …`, `xs[1] = …`.
+    if (head === 'Assign')
+      for (const s of symbolsIn(operand(node, 1))) assigned.add(s);
+    for (const op of operands(node)) visit(op);
+  };
+  visit(ast);
+  for (const name of assigned) declared.delete(name);
+  return declared;
 }

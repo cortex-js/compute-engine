@@ -210,7 +210,7 @@ Use `Floor(a / b)` for the integer quotient.
 
 `break` and `continue`, and their call forms `Break()` and `Continue()`, are only valid directly inside a `while` or `for` body — and the loop context resets at every function and lambda boundary, so a `break` inside a lambda DEFINED in a loop is still outside the loop.
 
-When the program runs anyway, a `Break` or `Continue` that reaches the end of a function body or the top level of the program is the error `control-outside-loop`, and the next statements of the program run.
+A program with this error does not run. In MathJSON, a `Break` or `Continue` that reaches the end of a function body or a statement of a `Block` is the error `control-outside-loop`, and the next statements of the block run.
 
 To stop a pipeline early, restructure with a condition or a Take/Filter stage instead of breaking out of a callback.
 
@@ -231,6 +231,14 @@ In expression position `=` is an equation, and only a statement assigns. So in `
 Write `1 => do { a = 2 }` to assign, or `1 => a == 2` if the comparison was meant. The same applies to `{ a = 2 }` as a body, which is a set that holds an equation. A named `function` statement that writes an outer variable must declare the `scope` effect. An explicit function-type annotation on a variable must admit that effect too: `let f: (number) scope -> nothing = x => do { a = 2 }`. An unannotated function-valued variable keeps type `function`; its value carries its effects.
 
 The warning applies to the whole body of a `match` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (`a[1] = 2`, `p.x = 2`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (`let r = match k { 1 => a = 2 }`, a lambda passed to `map` or `solve`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.
+
+## `list-changed-in-place`
+
+A list was changed in place with a method, as in JavaScript or Python: `xs.push(e)` or `xs.append(e)`. An Epsil list is a value and does not change in place, and a list has no `push` or `append` member. Write `xs = append(xs, e)`, which gives a new list and assigns it to `xs`. To build a list in a loop, a comprehension is often shorter: `[e for x in xs]`.
+
+## `add-to-one-element-list`
+
+`xs += [e]` adds `e` to each element of the list `xs`: `+` on two lists adds them element by element, as vectors (`[1, 2] + [10, 20]` is `[11, 22]`), and `+=` is `xs = xs + [e]`. It does not append, as it does in Python. To append, write `xs = append(xs, e)`; to join two lists, `xs = [...xs, ...ys]`. When `xs` is the empty list `[]`, the addition fails, and the diagnostic is an error.
 
 ## `nominal-tuple-comparison`
 

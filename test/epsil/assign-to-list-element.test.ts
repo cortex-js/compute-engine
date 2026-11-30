@@ -398,16 +398,15 @@ describe('an assignment to a list element that is refused', () => {
 
   test('a string position is the parse error `assignment-to-list-element`', () => {
     // `ReplaceAt` refuses a string position. The parse reports it, over the
-    // statement, and the statement changes nothing.
+    // statement.
     const source = 'let xs = [1, 2]\nxs["a"] = 1\nxs';
-    const { value, diagnostics } = run(source);
+    const { diagnostics } = run(source);
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'assignment-to-list-element',
     ]);
     expect(source.slice(diagnostics[0].range[0], diagnostics[0].range[1])).toBe(
       'xs["a"] = 1'
     );
-    expect(value.json).toEqual(['List', 1, 2]);
     expect(codes(source)).toEqual(['assignment-to-list-element']);
   });
 

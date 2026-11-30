@@ -15,7 +15,7 @@ describe('the text of a range', () => {
       '[1..2,1..3]'
     );
     expect(executeEpsil(ce, '(1..3, 2)').value.toString()).toBe('(1..3, 2)');
-    expect(executeEpsil(ce, '{1..3}').value.toString()).toBe('Set(1..3)');
+    expect(executeEpsil(ce, 'set(1..3)').value.toString()).toBe('Set(1..3)');
   });
 
   test('a range of the value of a program is still listed', () => {

@@ -1,13 +1,15 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
+import { parseEpsil } from '../../src/epsil/parse-epsil';
 
 //
 // CE-1408: a `Break()` or `Continue()` outside a loop. The parser reports
-// the call form as `control-outside-loop`, as it reports the keywords. At
-// run time, a `Break` or a `Continue` that reaches a statement of the
-// program, or the end of a function body, is the error
-// `control-outside-loop`: the program goes on with the next statement, and
-// a loop of the caller does not end. A case of a `match` is not a function
+// the call form as `control-outside-loop`, as it reports the keywords, and
+// an Epsil program with that parse error does not run (CE-2182). In
+// MathJSON, a `Break` or a `Continue` that reaches a statement of a
+// `Block`, or the end of a function body, is the error
+// `control-outside-loop`: the block goes on with the next statement, and a
+// loop of the caller does not end. A case of a `match` is not a function
 // boundary.
 //
 
@@ -25,82 +27,39 @@ function messages(r: { diagnostics: { message: unknown }[] }): string[] {
 
 function run(source: string): { value: string; diagnostics: string[] } {
   const r = executeEpsil(engine(), source);
-  return { value: r.value.toString(), diagnostics: messages(r) };
+  return {
+    value: r.value.json === 'Nothing' ? 'Nothing' : r.value.toString(),
+    diagnostics: messages(r),
+  };
 }
 
 describe('CE-1408: Break and Continue outside a loop', () => {
-  test('a Break() in a do block at the top level does not stop the program', () => {
-    expect(run('let s = 0; do { Break() }; s = 5; s')).toEqual({
-      value: '5',
-      diagnostics: ['control-outside-loop | Break()'],
-    });
-  });
-
-  test('a Continue() in an if at the top level does not stop the program', () => {
-    expect(run('let s = 0; if true { Continue() }; s = 5; s')).toEqual({
-      value: '5',
-      diagnostics: ['control-outside-loop | Continue()'],
-    });
-  });
-
-  test('the keyword break at the top level does not stop the program', () => {
-    expect(run('let s = 0; do { break }; s = 5; s')).toEqual({
-      value: '5',
-      diagnostics: ['control-outside-loop | break'],
-    });
-  });
-
-  test('the last statement gives the error value', () => {
-    const r = executeEpsil(engine(), 'Break()');
-    expect(r.value.json).toEqual([
-      'Error',
-      ['ErrorCode', "'control-outside-loop'", "'Break'", "'program'"],
-      "'Break()'",
-    ]);
-    expect(messages(r)).toEqual(['control-outside-loop | Break()']);
-  });
-
-  test('a Break(x) in a callback of fixedPoint is an error', () => {
-    for (const max of ['', ', 100']) {
-      const r = executeEpsil(
-        engine(),
-        `fixedPoint(x => if x > 10 { Break(x) } else { x + 1 }, 0${max})`
-      );
-      expect(r.value.json).toEqual([
-        'Error',
-        ['ErrorCode', "'control-outside-loop'", "'Break'", "'function'"],
-        "'Break(11)'",
-      ]);
-      expect(messages(r)).toEqual(['control-outside-loop | Break()']);
-    }
-  });
-
-  test('a Break() returned by a function does not end the loop of the caller', () => {
-    const r = run(
-      'let s = 0; let g = x => Break(x); for i in 1..5 { s = s + i; g(i) }; s'
-    );
-    // The error of `g(1)` ends the loop, as any error value of a statement
-    // of a loop body does, and the run reports it.
-    expect(r.value).toBe('1');
-    expect(r.diagnostics).toEqual([
-      'control-outside-loop | Break()',
-      'runtime-error | `Break` left a function body: it is not inside a loop of the function at `Break(1)` |  | control-outside-loop',
-    ]);
-  });
-
-  test('a Break() of another statement is reported in a statement with its own stray Break()', () => {
-    // The parser's diagnostic marks the `Break()` of the untaken branch; the
-    // error comes from the function `g` of the first statement, and is a
-    // second problem.
-    const r = run(
-      'let g = () => Break()\nlet s = 0\nfor i in 1..3 { s = s + i; g() }; if false { Break() }\ns'
-    );
-    expect(r.value).toBe('1');
-    expect(r.diagnostics).toEqual([
-      'control-outside-loop | Break()',
-      'control-outside-loop | Break()',
-      'runtime-error | `Break` left a function body: it is not inside a loop of the function at `Break()` |  | control-outside-loop',
-    ]);
+  // The parse error; a program with it does not run (CE-2182), and the
+  // run-time rule is in "CE-1408: MathJSON".
+  test.each([
+    ['the keyword', 'let s = 0; do { break }; s = 5; s', ['break']],
+    ['Break() in a do block', 'let s = 0; do { Break() }; s = 5; s', ['Break()']],
+    ['Continue() in an if', 'let s = 0; if true { Continue() }; s', ['Continue()']],
+    ['Break() alone', 'Break()', ['Break()']],
+    [
+      'Break(x) in a lambda',
+      'let s = 0; let g = x => Break(x); for i in 1..5 { g(i) }; s',
+      ['Break()'],
+    ],
+    [
+      'Break(x) in a callback of fixedPoint',
+      'fixedPoint(x => if x > 10 { Break(x) } else { x + 1 }, 0)',
+      ['Break()'],
+    ],
+    [
+      'each stray Break()',
+      'let g = () => Break()\nfor i in 1..3 { g() }; if false { Break() }',
+      ['Break()', 'Break()'],
+    ],
+  ])('%s is the parse error control-outside-loop', (_, source, forms) => {
+    expect(
+      parseEpsil(source)[1].map((d) => (d.message as string[]).join(' | '))
+    ).toEqual(forms.map((f) => `control-outside-loop | ${f}`));
   });
 
   test('a function of the program named Break is an ordinary call', () => {
@@ -142,7 +101,7 @@ describe('CE-1408: Break and Continue outside a loop', () => {
       engine(),
       'let s = 0; do { Break() }; s = 5; s'
     );
-    expect(r.value.toString()).toBe('5');
+    expect(r.value.json).toBe('Nothing');
     expect(messages(r)).toEqual(['control-outside-loop | Break()']);
   });
 });
@@ -238,5 +197,14 @@ describe('CE-1408: MathJSON', () => {
   test('a Break statement of a Program does not end it', () => {
     const ce = engine();
     expect(ce.box(['Program', ['Break'], 5]).evaluate().json).toBe(5);
+  });
+
+  test('a Break as the last statement of a Program is its error value', () => {
+    const ce = engine();
+    expect(ce.box(['Program', ['Break']]).evaluate().json).toEqual([
+      'Error',
+      ['ErrorCode', "'control-outside-loop'", "'Break'", "'program'"],
+      "'Break()'",
+    ]);
   });
 });
