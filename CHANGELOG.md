@@ -177,6 +177,17 @@
 
 ### Resolved Issues
 
+- **The derivative of a formula of `EllipticK`, `EllipticE`, `LambertW`,
+  `PolyLog` or `LerchPhi` has a value at 0** (CE-1353).
+  `Apply(Derivative(x ↦ EllipticK(2x)), 0)` and
+  `Apply(Derivative(x ↦ 2·EllipticK(x)), 0)` gave `NaN` and now give `π/4`.
+  When the closed form of the derivative of a function literal is `NaN` at an
+  exact point, the value comes from the Taylor series of the body at that
+  point. A body with a pole, a branch point or a symbol other than its
+  parameter and constants keeps `NaN`, and so does the substitution into the
+  closed form: `D(EllipticK(m), m)` at `m = 0`. Compiled code still computes
+  the closed form, and gives `NaN` there.
+
 - **`\max_{i=1}^{n} a_i` is the largest of `a_1` to `a_n`** (CE-1751), and the
   same for `\min`, `\sup` and `\inf`. A range in the subscript,
   `\max_{i=1}^{3} i` or `\max_{i=1..3} i`, gave an `expected-set-membership`

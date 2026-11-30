@@ -2558,6 +2558,45 @@ export function computeSeries(
   }
 }
 
+/**
+ * The Taylor coefficients `c₀ … cₙ` of `f` in `x` about the finite point
+ * `x0`, unevaluated, when `f` has a Taylor series there on both sides of the
+ * point, and `undefined` otherwise: a pole, a branch point, a cut that the
+ * point is on, a Laurent or a Puiseux series, or an operand that the Taylor
+ * engines of `computeSeries()` cannot expand. The guards are those of
+ * `computeSeries()` at a finite point.
+ *
+ * `n!·cₙ` is the derivative of order `n` of `f` at `x0`, also where the
+ * closed form of that derivative is `0/0` (`K′(m)` at `m = 0`).
+ */
+export function taylorCoefficientsAt(
+  f: Expression,
+  x: string,
+  x0: Expression,
+  n: number,
+  ce: ComputeEngine
+): Expression[] | undefined {
+  if (!Number.isInteger(n) || n < 0 || n > MAX_SERIES_ORDER) return undefined;
+  if (x0.isFinite !== true || x0.isNaN === true) return undefined;
+  const outer = activeZeroTests;
+  const outerSides = bothSides;
+  activeZeroTests = { verdicts: new Map(), enclosures: new Map() };
+  bothSides = false;
+  try {
+    const expanded = expandTerminatingHypergeometrics(ce, f, x);
+    if (expanded === undefined) return undefined;
+    if (holdsHypergeometricOnCut(expanded, x, x0)) return undefined;
+    if (!isSmoothAt(expanded, x, x0)) return undefined;
+    if (crossesCutAt(expanded, x, x0)) return undefined;
+    if (specialPoleInvolved(expanded, x, x0, ce)) return undefined;
+    bothSides = true;
+    return taylorCoeffs(expanded, x, x0, ce, n) ?? undefined;
+  } finally {
+    activeZeroTests = outer;
+    bothSides = outerSides;
+  }
+}
+
 /** The work of `computeSeries()`, with the state of its zero tests set. */
 function computeSeriesInCall(
   f: Expression,

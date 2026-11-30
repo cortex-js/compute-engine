@@ -934,6 +934,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `5` and the compiled `f(2)` gives `6`. The remedy is to declare `Q` as an
   input of the imports (`input('Q', 'real')`): the fallback then gives `5`
   and `6` (CE-1666).
+- `plausible?` — `javascript`, and every other target that compiles the
+  closed form, `t: real`: `Apply(Derivative(EllipticK), t)` and
+  `Apply(Derivative(x ↦ EllipticK(2x)), t)` at `t = 0` give `NaN`, the `0/0`
+  of the closed form `(E(t) − (1 − t)K(t))/(2t(1 − t))`; the interpreter gives
+  `π/8` and `π/4`, from the series at 0 (`symbolic/removable-points.ts`,
+  `seriesDerivativeOfApply()`). The same holds for a formula of `EllipticE`,
+  `LambertW`, `PolyLog(s, x)` and `LerchPhi(x, s, a)` at the point where
+  their operand is 0. CE-1298, CE-1353.
 
 ## `parallel for` and `runAsync()`
 

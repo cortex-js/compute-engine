@@ -401,6 +401,7 @@ import {
 import {
   numericDerivativeOfApply,
   removableDerivativeOfApply,
+  seriesDerivativeOfApply,
 } from './calculus.js';
 import {
   isNumber,
@@ -7530,6 +7531,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           ops.slice(1),
           applyApplicationOptions(engine, ops, expression, numericApproximation)
         );
+        // A closed form that is `0/0` at the point: the value from the series.
+        const series = seriesDerivativeOfApply(
+          expression,
+          ops.slice(1),
+          result
+        );
+        if (series !== undefined)
+          return numericApproximation ? series.N() : series;
         return applyAfterApplication(result, ops, numericApproximation);
       },
       // After an `await`, the evaluation context of this evaluation is no
@@ -7579,9 +7588,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           ),
           awaitStatements: true,
         });
-        return inContext(() =>
-          applyAfterApplication(result, ops, numericApproximation)
-        );
+        return inContext(() => {
+          const series = seriesDerivativeOfApply(
+            expression,
+            ops.slice(1),
+            result
+          );
+          if (series !== undefined)
+            return numericApproximation ? series.N() : series;
+          return applyAfterApplication(result, ops, numericApproximation);
+        });
       },
     },
 
