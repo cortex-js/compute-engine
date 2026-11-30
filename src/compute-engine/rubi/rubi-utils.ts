@@ -21,6 +21,7 @@ import { togetherReduced } from '../boxed-expression/factor.js';
 
 import type { Env } from './match.js';
 import { toTimesPower, recanonicalize } from './normal-form.js';
+import { CUT_POWER, cutPower } from './principal-powers.js';
 
 export class RuleFail extends Error {
   constructor(reason: string) {
@@ -127,6 +128,10 @@ export function build(json: Json, ctx: Ctx): Expression {
     case 'Rational':
       // NOTE: ce.number() does not accept a MathJSON array (spins) — box
       return ce.expr(json as any);
+    case CUT_POWER:
+      // A power that cancels the branch cut of a special function (marked
+      // by `markCutPowers` when the rule was compiled).
+      return cutPower(ce, build(args[0], ctx), build(args[1], ctx));
     case 'List':
       return ce.function(
         'List',

@@ -172,8 +172,15 @@ describe('CE-2016: powers that keep their form', () => {
 });
 
 describe('CE-2016: the explanation of the integral', () => {
+  // Rule 1.1.1.2 #39 writes a power in front of an integral that a later
+  // rule gives as a hypergeometric function. The rule that writes the power
+  // has no such function, so the driver rewrites the power in its result.
+  // (A rule that writes its own principal power, such as 2.1 #6 for
+  // `x^m e^x`, gives no such step: see CE-2032.)
   test('the principal-value power is a step of its own, before the result', () => {
-    const explanation = ce.parse('\\int x^m e^x\\,dx').explain('Integrate');
+    const explanation = ce
+      .parse('\\int \\frac{\\sqrt[3]{a+bx}}{(c+dx)^{2/3}}\\,dx')
+      .explain('Integrate');
     const ids = explanation.steps.map((s) => s.id);
     expect(ids).toContain('integrate.principal-powers');
     expect(explanation.steps.at(-1)!.value.isSame(explanation.result)).toBe(

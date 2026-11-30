@@ -43,6 +43,20 @@
   product such as `2 * y * 3`, and for a call operand: `2 + nr(t) + 3`
   underlines `nr(t)`. When the sum has the operand `y` twice, the whole sum is
   underlined.
+- **With the integration rules loaded, the antiderivative of a cube root of
+  `x` times an exponential has the integrand as its derivative for `x > 0`.**
+  `\int\sqrt[3]{x}e^x\,dx` gave `-\Gamma(\frac43,-x)`. At `x = 0.3` its
+  derivative was `-0.452 - 0.783i` where the integrand is `0.904`. The rule
+  writes `\frac{\sqrt[3]{x}}{\sqrt[3]{-x}}\Gamma(\frac43,-x)`, and the
+  quotient of the two real cube roots became `-1` before the rewrite that
+  0.206.0 added could write `\sqrt[3]{-x}` as its principal value. The rule
+  now writes that power as the principal value when it applies, and the
+  answer is `\frac{\Gamma(\frac43,-x)\sqrt[3]{x}}{\exp(\frac13\ln(-x))}`.
+  `x^{-1/3}e^x`, `x^{4/3}e^x`, `\sqrt[3]{x}e^{-x}`, `x^{4/3}\sinh(x)` and
+  `e^{x^3}` are corrected the same way, and so is `x^me^x` in an integrand that
+  also holds an incomplete gamma function. In `expr.explain('Integrate')`, the
+  step of the rule shows the principal value, so for these integrals there is
+  no step `integrate.principal-powers`.
 
 ## 0.207.0 _2026-11-29_
 
