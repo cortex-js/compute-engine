@@ -169,6 +169,16 @@ describe('CE-2016: powers that keep their form', () => {
     expect(F.has('Integrate')).toBe(false);
     expect(F.has('Ln')).toBe(false);
   });
+
+  // CE-2038: only the gamma call of the integrand is left out of the
+  // rewrite. The power that rule 1.1.1.2 #39 writes for the other term is
+  // still the principal value.
+  test('a gamma function in the integrand does not keep the real root of another term', () =>
+    expectDerivativeIsIntegrand(
+      '\\frac{\\sqrt[3]{a+bx}}{(c+dx)^{2/3}}+\\Gamma(s,z)',
+      { a: 2.3103, b: 1.2853, c: 1.259, d: 0.7321, s: 1.3, z: 0.7 },
+      [0.31, 0.52]
+    ));
 });
 
 describe('CE-2016: the explanation of the integral', () => {
@@ -355,4 +365,26 @@ describe('CE-2016: principalBranchPowers', () => {
 
   test('an expression without a special function is unchanged', () =>
     expectUnchanged(['Multiply', 'x', ['Power', 'z', 's']]));
+
+  test('a cut of the integrand is left alone, another cut is not', () => {
+    const integrand = ce.expr([
+      'Multiply',
+      ['Gamma', 's', 'z'],
+      ['Root', 'z', 3],
+    ]);
+    const e = ce.expr([
+      'Add',
+      ['Multiply', ['Gamma', 's', 'z'], ['Root', 'z', 3]],
+      ['Multiply', ['Gamma', 't', 'w'], ['Root', 'w', 3]],
+    ]);
+    expectSame(principalBranchPowers(ce, e, integrand), [
+      'Add',
+      ['Multiply', ['Gamma', 's', 'z'], ['Root', 'z', 3]],
+      [
+        'Multiply',
+        ['Gamma', 't', 'w'],
+        ['Exp', ['Multiply', ['Rational', 1, 3], ['Ln', 'w']]],
+      ],
+    ]);
+  });
 });

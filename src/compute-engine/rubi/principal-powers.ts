@@ -36,8 +36,12 @@
 //   that reaches such a chain is known.
 //
 // Every other power keeps its form: an answer without such a function does
-// not change, another term of a sum does not change, and a power that comes
-// from the integrand keeps the convention that the integrand has.
+// not change, another term of a sum does not change, and a power whose base
+// is the base of a cut of a special function of the integrand keeps the
+// convention that the integrand has (the driver gives the integrand). This
+// assumes that a power of such a base comes from the integrand. A rule that
+// writes a power of that base to cancel the cut of a new call keeps the real
+// root; no integrand that reaches such a rule is known.
 //
 // `simplify()` folds `e^(s·ln z)` to `z^s` when it stands alone or is the
 // operand of a function (the generic-real policy of `docs/SIMPLIFY.md`), and
@@ -108,7 +112,7 @@ function collectBranchCuts(e: Expression, out: BranchCut[]): void {
 
 /** True when `e` holds an incomplete gamma function or a hypergeometric
  * function. */
-export function hasBranchCutFunction(e: Expression): boolean {
+function hasBranchCutFunction(e: Expression): boolean {
   const cuts: BranchCut[] = [];
   collectBranchCuts(e, cuts);
   return cuts.length > 0;
@@ -192,19 +196,28 @@ function principalPowerBases(
  * `b·(c+d·x)/(b·c − a·d)` are one base. A base or an argument that has no
  * finite value at a sample point matches nothing, and its power keeps its
  * form.
+ *
+ * A cut whose base is the base of a cut of a special function of `integrand`
+ * (the same values at the sample points) is left alone: a power of that
+ * base can come from the integrand, with the convention of the integrand
+ * (`Γ(s, z)·∛z`, a constant in `x`). The values make the test independent of
+ * the form in which the driver gives the result.
  */
 export function principalBranchPowers(
   ce: ComputeEngine,
-  result: Expression
+  result: Expression,
+  integrand?: Expression
 ): Expression {
   if (!hasBranchCutFunction(result) || !hasRealRootPower(ce, result))
     return result;
 
+  const names = new Set(result.unknowns);
+  for (const name of integrand?.unknowns ?? []) names.add(name);
   const nextValue = sampleValues();
   const points: Record<string, number>[] = [];
   for (let i = 0; i < SAMPLE_POINT_COUNT; i++) {
     const point: Record<string, number> = {};
-    for (const name of result.unknowns) point[name] = nextValue();
+    for (const name of names) point[name] = nextValue();
     points.push(point);
   }
 
@@ -230,9 +243,26 @@ export function principalBranchPowers(
   const sameValues = (a: Value[], b: Value[]): boolean =>
     a.every((v, i) => close(v, b[i]));
 
+  // The values, at the sample points, of the base of each branch cut of `e`.
+  const cutBaseValues = (cuts: BranchCut[]): Value[][] => {
+    const bases: Value[][] = [];
+    for (const { arg, complement } of cuts) {
+      const values = valuesOf(arg);
+      if (values === null) continue;
+      bases.push(
+        complement ? values.map(([re, im]): Value => [1 - re, -im]) : values
+      );
+    }
+    return bases;
+  };
+
+  const integrandCuts: BranchCut[] = [];
+  if (integrand) collectBranchCuts(integrand, integrandCuts);
+  const integrandBases = cutBaseValues(integrandCuts);
+
   // The values, at the sample points, of each base that is negative on the
-  // branch cut of a special function of `e`, and that no factor
-  // `e^(s·ln w)` of `e` settles.
+  // branch cut of a special function of `e`, that no factor `e^(s·ln w)` of
+  // `e` settles, and that is not the base of a cut of the integrand.
   const cutBasesOf = (e: Expression): Value[][] => {
     const cuts: BranchCut[] = [];
     collectBranchCuts(e, cuts);
@@ -242,16 +272,11 @@ export function principalBranchPowers(
       const values = valuesOf(w);
       if (values !== null) settled.push(values);
     }
-    const bases: Value[][] = [];
-    for (const { arg, complement } of cuts) {
-      const values = valuesOf(arg);
-      if (values === null) continue;
-      const base = complement
-        ? values.map(([re, im]): Value => [1 - re, -im])
-        : values;
-      if (!settled.some((s) => sameValues(s, base))) bases.push(base);
-    }
-    return bases;
+    return cutBaseValues(cuts).filter(
+      (base) =>
+        !settled.some((s) => sameValues(s, base)) &&
+        !integrandBases.some((b) => sameValues(b, base))
+    );
   };
 
   const isCutBase = (base: Expression, cutBases: Value[][]): boolean => {

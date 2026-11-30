@@ -55,6 +55,14 @@
 
 ### Resolved Issues
 
+- **With the integration rules of `loadIntegrationRules()`, an incomplete gamma
+  function in an integrand no longer gives a wrong antiderivative of the other
+  terms** (CE-2038). In `∫ (∛(a+bx)/(c+dx)^(2/3) + Γ(s, z)) dx` with
+  `b·c − a·d < 0`, the power next to the hypergeometric function of the first
+  term kept its real root, so the derivative of the answer was not the
+  integrand. Now only a power of the argument of the gamma function of the
+  integrand keeps its form.
+
 - **A polynomial with a round coefficient of 10^18 or more is solved and
   reduced** (CE-2048). `Solve` of the system `x^2 - x + 10^20 y = 0`,
   `y^2 = 0`, `z = 0` gave no result, and `GroebnerBasis` declined, although
