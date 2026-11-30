@@ -88,7 +88,7 @@ fixedPoint(cos, 1.0)
 `(expression, expression, expression?) -> any`
 
 `If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `missing` otherwise, as for a restriction `e1\{c\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated.
-When `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list.
+When `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list. A branch with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a list condition is then an `incompatible-type` error.
 
 ### Loop
 
@@ -146,4 +146,5 @@ Inside a `Match` pattern, `Pin(expr)` matches the value of `expr` (evaluated at 
 Element-wise selection: when a condition is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position, as `numpy.select` does, and the value is a list. At each position, the first clause whose condition is `True` there gives the value: an expression that is a list gives its element at that position, any other expression gives its own value. With `L = [1, 3, 5]`, `Which(L < 2, 10, L < 4, L, True, 0)` is `[10, 3, 0]`. A selected expression whose type is a list and whose elements cannot be read yet (`foo(L)` with `foo` undeclared) keeps the `Which` symbolic.
   - A condition that is not a list applies to every position.
   - Every expression is a number, a point, or a flat list of numbers or of points with the length of the condition, and all have one kind. A nested list, a list of another length, a string and a list of strings are static errors, as is a condition that is a nested list or holds a `missing` cell. A relation (a boolean) is accepted.
+  - An expression with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a condition that is a list, in its clause or an earlier one, is an `incompatible-type` error.
   - A position that no clause selects holds `NaN` for a number, a point whose coordinates are `NaN` for a point, and `missing` for a boolean.

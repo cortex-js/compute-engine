@@ -5486,9 +5486,14 @@ when the partial derivative is a number `c` (the Jacobian is `c·I`). When
 the partial derivative is a point (a gradient) or is not given, the
 derivative of the application stays unevaluated.
 
-When the application is a number and an argument that depends on `v` is
-a list or a point (a function declared `(list<number>) -> number`), the
-partial derivative is a gradient and the product is never correct: the
+When an argument that depends on `v` can be a collection (its type is a
+collection, or a union with a collection member), the product multiplies
+each element. It is correct only when the application is the list of the
+applications of `F` on the elements: its type is a collection, and the
+definition maps the argument to each element (the `broadcastable` flag
+with scalar parameters, or a `broadcastable<T>` parameter of scalar `T`).
+Otherwise (an application that is a number, such as a function declared
+`(list<number>) -> number`, a tuple, or a list that does not map), the
 derivative of the application stays unevaluated, whatever the key gives.
 
 </MemberCard>
