@@ -1446,9 +1446,7 @@ function lowerOnce(
     const v = value(receiver)!;
     if (type(v).lane !== 'color' || type(v).shape.length > 0 || tuples.has(v))
       return undefined;
-    return colors.operator(
-      ce._fn(built.operator, [receiver, ...args]) as Fn
-    );
+    return colors.operator(ce._fn(built.operator, [receiver, ...args]) as Fn);
   };
 
   const isLibrary = (e: Fn) =>

@@ -787,9 +787,9 @@ type, `c.matches(d, tol)` (`Apply(Field(c, "matches"), …)`) or `c.update({…}
 (`MemberCall` where a protocol has a member `update`, CE-1956), is the member's
 operator `ColorMatches` or `ColorUpdate` with the receiver first, as the
 interpreter calls it on a colour (`colorMemberCall()` of `lower.ts`; CE-2000);
-another receiver of a `MemberCall` declines. A recursive call of a function with a colour result declines:
-its space is not known while the body is lowered. Through a call that `inline`
-copies, `fold` reads the parts of the argument.
+another receiver of a `MemberCall` declines. A recursive call of a function with
+a colour result declines: its space is not known while the body is lowered.
+Through a call that `inline` copies, `fold` reads the parts of the argument.
 
 **Inputs.** A name declared `color` with no value, or of `inputs` with the type
 `color`, has the type `COLOR_INPUT` (`lower-functions.ts`): sRGB and `mixed`,
@@ -4268,37 +4268,37 @@ tuple, the discharges of `absent()`.
   point whose static type does not prove it (`(t, sqrt(t - 5))`) keeps the point
   parameter of `define()`, where the test declines. So is a record of no names
   made of numbers and points (the box `((0, 0), (t, 1))`) whose static type
-  proves a tuple of that structure: `b is tuple<tuple<real, real>, tuple<real,
-  real>>` and `b is list` read it (`pointsOf()`; CE-2044). Such a parameter's arguments
-  are lowered before the function is chosen at each call. A parameter of a
-  nominal tuple type or of a declared record type (`isDeclaredRecordType()`,
-  `f: Fig`) takes a record of that nominal type only, or of a nominal type that
-  the static type of the argument proves a subtype of it; any other record
-  declines (R5). A parameter of a list type that settles no IR type (`list`,
-  `list<real | string>`; `listType` of `signatureTypes()`, CE-1921) holds the
-  type of a record of no names (a `List` literal of mixed lanes, not a
-  dictionary or the arguments of a rest parameter) or of a list of records, as a
-  parameter of type `any` does, when the type admits its lanes (`listProves()`
-  of `lower-records.ts`: each field a scalar whose lane proves the element type,
-  any field for `list`) and the static type of the argument, when it has one, is
-  within the declared type: Tycho's `label` passes `[x, y, text]` to
-  `figureOf(kind: string, geom: list)`. A `Tuple` of mixed lanes has the same IR
-  type, so one held at `any` is admitted where the interpreter gives
-  `incompatible-type`; that error is one the static type does not show, and the
-  value is unspecified. A result of such a type takes the record of its body,
-  and a flat list of numbers, booleans or strings whose lane the type admits
-  (`g(geom: list) { geom }` of `[t, 2]`). In a constructor, an operand of no
-  stated type or of type `any` (such a parameter) proves the declared type of
-  its field by its lane (a string, a colour, a boolean, a number, `nothing`) in
-  the function lowered for it, and a field of a list type by `listProves()`. A
-  field of a record parameter is read as on a local record (the operation
-  `field`), so `x is T` of a field is decided by its lane and a `match` on a
-  field compares at run time. A recursive call on a cycle of calls through a
-  function whose parameter or declared result is a record, or whose arguments
-  hold a record, declines before a function is lowered for it (`recordCycle()`):
-  the type of a record on a cycle is a fixed point that the lowering does not
-  compute, and a record that grows at each call would lower a new function at
-  each.
+  proves a tuple of that structure:
+  `b is tuple<tuple<real, real>, tuple<real, real>>` and `b is list` read it
+  (`pointsOf()`; CE-2044). Such a parameter's arguments are lowered before the
+  function is chosen at each call. A parameter of a nominal tuple type or of a
+  declared record type (`isDeclaredRecordType()`, `f: Fig`) takes a record of
+  that nominal type only, or of a nominal type that the static type of the
+  argument proves a subtype of it; any other record declines (R5). A parameter
+  of a list type that settles no IR type (`list`, `list<real | string>`;
+  `listType` of `signatureTypes()`, CE-1921) holds the type of a record of no
+  names (a `List` literal of mixed lanes, not a dictionary or the arguments of a
+  rest parameter) or of a list of records, as a parameter of type `any` does,
+  when the type admits its lanes (`listProves()` of `lower-records.ts`: each
+  field a scalar whose lane proves the element type, any field for `list`) and
+  the static type of the argument, when it has one, is within the declared type:
+  Tycho's `label` passes `[x, y, text]` to `figureOf(kind: string, geom: list)`.
+  A `Tuple` of mixed lanes has the same IR type, so one held at `any` is
+  admitted where the interpreter gives `incompatible-type`; that error is one
+  the static type does not show, and the value is unspecified. A result of such
+  a type takes the record of its body, and a flat list of numbers, booleans or
+  strings whose lane the type admits (`g(geom: list) { geom }` of `[t, 2]`). In
+  a constructor, an operand of no stated type or of type `any` (such a
+  parameter) proves the declared type of its field by its lane (a string, a
+  colour, a boolean, a number, `nothing`) in the function lowered for it, and a
+  field of a list type by `listProves()`. A field of a record parameter is read
+  as on a local record (the operation `field`), so `x is T` of a field is
+  decided by its lane and a `match` on a field compares at run time. A recursive
+  call on a cycle of calls through a function whose parameter or declared result
+  is a record, or whose arguments hold a record, declines before a function is
+  lowered for it (`recordCycle()`): the type of a record on a cycle is a fixed
+  point that the lowering does not compute, and a record that grows at each call
+  would lower a new function at each.
 - **Record locals** (CE-1919). A block local whose first value is a record, and
   which the later statements write with whole values only (`rebuiltOnly()`), is
   a local of the lane `record` (`Binding.record`): a loop carries it as a value
@@ -4406,20 +4406,19 @@ tuple, the discharges of `absent()`.
   per value (`held()`, `laneKey()`), and passes it on to the host or to another
   such function. Any other read of it declines (`nameValue()`), and so does a
   call of it (`f(3)`) and a value of the lane `nothing` that the program reads
-  elsewhere (`nothingRefusal()` of `index.ts`). A literal that reads a
-  parameter or a local of the program, given to a position of the host
-  declared `keeps: false`, is given over the record of compiled code
-  (CE-1988, `recordLiteral()` of `lower.ts`): `Program.record` lists a slot
-  for each such name (`RecordSlot`) and the literals; the operation
-  `slots.store` stores a name before the call (where the literal is lowered,
-  after the other arguments), and `slots.read` reads back after the call of
-  the host each local that the literal writes. `recordRuntime()` of
-  `print-js.ts` makes the record (`CompiledRecord` of `compiled-record.ts`),
-  its activations and the function values once when the code is loaded, and
-  `hostCaller()` gives the function value in place of the literal.
-  `hostCall()` declines such a value at a position that can keep it. A
-  compilation that reads a local of such a record declines
-  (`recordLocal()`).
+  elsewhere (`nothingRefusal()` of `index.ts`). A literal that reads a parameter
+  or a local of the program, given to a position of the host declared
+  `keeps: false`, is given over the record of compiled code (CE-1988,
+  `recordLiteral()` of `lower.ts`): `Program.record` lists a slot for each such
+  name (`RecordSlot`) and the literals; the operation `slots.store` stores a
+  name before the call (where the literal is lowered, after the other
+  arguments), and `slots.read` reads back after the call of the host each local
+  that the literal writes. `recordRuntime()` of `print-js.ts` makes the record
+  (`CompiledRecord` of `compiled-record.ts`), its activations and the function
+  values once when the code is loaded, and `hostCaller()` gives the function
+  value in place of the literal. `hostCall()` declines such a value at a
+  position that can keep it. A compilation that reads a local of such a record
+  declines (`recordLocal()`).
 - **Protocol methods.** A call whose head is the dispatcher of a protocol member
   (`rotateAbout(c, a, p)`, and the member call `c.rotateAbout(a, p)`, which has
   the same canonical form) and whose first operand is a record of a named type
