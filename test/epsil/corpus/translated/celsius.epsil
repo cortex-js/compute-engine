@@ -1,0 +1,6 @@
+// Convert a list of temperatures from Celsius to Fahrenheit.
+let celsius = [0, 37, 100, -40]
+let fahrenheit = []
+for c in celsius { fahrenheit = append(fahrenheit, c * 9 / 5 + 32) }
+fahrenheit
+// ➔ [32,493/5,212,-40]

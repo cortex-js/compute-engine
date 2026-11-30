@@ -1,0 +1,8 @@
+// The initials of a name, with a loop over its words.
+let name = "ada augusta lovelace"
+let letters = []
+for word in stringSplit(name, " ") {
+  letters = append(letters, toUpperCase(word[1]))
+}
+stringJoin(letters, "")
+// ➔ "AAL"

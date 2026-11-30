@@ -1122,7 +1122,13 @@ same call. The option `pipes` (`false` by default) also writes a chain of
 three or more nested calls as a pipeline, as `epsil fix --pipes` does; the
 guard then reads each stage that has one `_` as the call it stands for. It
 needs `ce`, whose library tells which functions read their operand as
-written; without `ce`, no pipeline is written.
+written; without `ce`, no pipeline is written. The option `loops` (`false` by
+default) also writes a loop that builds a list or counts as a comprehension or
+the length of a comprehension, as `epsil fix --loops` does. The two forms parse to different
+MathJSON, so the rule checks conditions instead (the body and the collection
+call only library functions without effect, the variable is written nowhere else) and the
+program must have no new static error. `epsilIdioms()` lists these rewrites
+when `ce` is given.
 
 `epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
 rewrite, each checked alone against the source, with its offsets and its

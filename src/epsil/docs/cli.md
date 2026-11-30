@@ -423,6 +423,29 @@ one call among its arguments, and not when the pipeline would need parentheses
 around it, as inside a comparison. Two nested calls, such as
 `sum(filter(xs, p))`, stay as they are.
 
+With `--loops`, `epsil fix` also writes a loop that builds a list or counts
+as the expression it stands for. A declaration followed by its loop becomes one
+declaration:
+
+```shell
+$ printf 'let words = ["fig", "apple"]\nlet long = []\nfor w in words { if length(w) > 3 { long = append(long, w) } }\n' | npx epsil fix --loops
+let words = ["fig", "apple"]
+let long = [w for w in words if length(w) > 3]
+```
+
+The rewrites are `let v = []` followed by a loop whose one statement is
+`v = append(v, e)` or `v = [...v, e]` (with or without an `if`), which becomes
+`let v = [e for x in xs if p]`, and `let v = 0` followed by
+`for x in xs { if p { v += 1 } }`, which becomes
+`let v = length([x for x in xs if p])` (not `count(xs, x => p)`, which stays
+unevaluated when `p` cannot be decided for an element, where the loop skips
+it).
+A comprehension may be evaluated later than the loop would run, so a loop is
+rewritten only when `e`, `p` and `xs` call nothing but functions of the library
+that have no effect, and `v` is written nowhere else. A sum stays a loop: `sum` adds
+with compensated rounding, and the loop does not. In VS Code, the light bulb on
+such a loop offers the same rewrite.
+
 A host fixes a program with `fixEpsil()`; see
 [Fixing](/epsil/implementation/#fixing).
 

@@ -33,7 +33,11 @@
   `epsil mcp` server has a `fix` tool; in VS Code, the light bulb on such a
   call offers its rewrite. With `--pipes`, a chain of three or more nested
   calls becomes a pipeline: `sum(map(f, integerDigits(n)))` becomes
-  `integerDigits(n) |> map(f, _) |> sum`.
+  `integerDigits(n) |> map(f, _) |> sum`. With `--loops`, a loop that builds a
+  list or counts becomes a comprehension:
+  `let out = []` followed by `for x in xs { out = append(out, x^2) }` becomes
+  `let out = [x^2 for x in xs]`. The VS Code light bulb offers the same
+  rewrite on such a loop.
 
 - **Epsil has `import` and `export`.** A program imports a name that its host
   supplies and exports the names that it makes available to other programs:

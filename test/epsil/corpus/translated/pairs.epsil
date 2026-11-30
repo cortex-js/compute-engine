@@ -1,0 +1,6 @@
+// The pairs of a list and its index, as in Python's `enumerate`.
+let colors = ["red", "green", "blue"]
+let pairs = []
+for i in 1..length(colors) { pairs = append(pairs, (i, colors[i])) }
+pairs
+// ➔ [(1, "red"),(2, "green"),(3, "blue")]

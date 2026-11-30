@@ -1,8 +1,7 @@
 # `epsil fix`: rewrites that change the structure of a program
 
-**Status: section 2 (pipelines) is implemented, by user decision of
-2026-11-30. Section 3 (loops) is a DRAFT: its decisions in section 4 wait for
-the user.**
+**Status: APPROVED by the user on 2026-11-30 (section 4) and implemented
+the same day: pipelines (section 2) and loops (section 5).**
 
 `epsil fix` (`docs/plans/2026-11-30-epsil-fix.md`) rewrites one call into its
 Epsil spelling, and keeps a rewrite only when the program parses to the same
@@ -83,7 +82,7 @@ map(fibonacci, 1..100)
 - **Measured.** Of the 107 corpus programs, 17 change with `pipes`; each gives
   the same value before and after (`executeEpsil`).
 
-## 3. Loops (draft)
+## 3. Loops
 
 ### 3.1 The forms
 
@@ -96,7 +95,7 @@ The forms a user coming from JavaScript or Python writes, with their parse
 | the same with `out = [...out, e]`                         | runs             | the same                                 |
 | the same with `if p { … }` around the statement           | runs             | `let out = [e for x in xs if p]`         |
 | `let s = 0` + `for x in xs { s += e }` (or `s = s + e`)   | runs             | `let s = sum([e for x in xs])`           |
-| `let c = 0` + `for x in xs { if p { c += 1 } }`           | runs             | `let c = count(xs, x => p)`              |
+| `let c = 0` + `for x in xs { if p { c += 1 } }`           | runs             | `let c = length([x for x in xs if p])`   |
 | `out.push(e)`, `out += [e]`                               | run-time error   | none: a diagnostic, CE-2174              |
 
 The last row is the one a JavaScript or Python user meets first, and it is a
@@ -132,14 +131,16 @@ and with condition 3 no step can observe the other steps.
 
 ### 3.4 Open points to measure before building
 
-- **Sums of floats.** `Sum` adds with compensated summation
+- **Sums of floats** (settled: no sum rule). `Sum` adds with compensated summation
   (`src/compute-engine/library/arithmetic.ts`, `SumTerms.compensation`); the
   loop adds one term at a time. Two probes gave the same value
   (`[1e16, 1.0, -1e16, 1.0]` gives `2` both ways; 2,000 terms of
   `sqrt(k) * 1e15` differ by `0`; `0.1` added 11 times gives `1.1` both ways),
-  which suggests that the interpreter adds exactly in both. This must be
-  confirmed in the source before the sum rule ships, or the rule is limited to
-  integer terms.
+  because those additions are exact. `Sum` compensates each big-float
+  addition that rounds (`SumTerms.compensation`), and `s += x` does not, so
+  the two differ when a rounding occurs. A sum is sound only for terms that are
+  integers, which `fix` cannot know without static types: the sum rule is not
+  built.
 - **The iteration limit** does not differ: a program has none
   (`test/epsil/corpus/language/loop-iteration-limit.epsil`), and a loop and a
   comprehension over `1..2000` both give 2,000 elements.
@@ -147,6 +148,9 @@ and with condition 3 no step can observe the other steps.
   comprehension may be lazy. Refuse a collection whose type is not finite.
 
 ## 4. Decisions
+
+The user chose, on 2026-11-30: L1 (a) and (b), L2 as recommended, L3 (b).
+
 
 - **L1. Build the loop rules?** (a) Build them behind `epsil fix --loops`,
   with the conditions of 3.3, after the measurements of 3.4. (b) Offer them
@@ -165,3 +169,54 @@ and with condition 3 no step can observe the other steps.
   programs in the style of JavaScript and Python translations, as a test
   corpus for the rules; (c) none. Recommended: (b), as the test set of the
   rules; (a) is a product question for the user.
+
+## 5. Loops as implemented
+
+- `fixEpsil(source, { loops: true, ce })`, `epsil fix --loops`, the MCP `fix`
+  tool with `loops: true` (L1 a), and `epsilIdioms()` with `ce`, which the
+  VS Code light bulb offers on such a loop (L1 b). `findLoops()`,
+  `tryLoopRewrite()` in `src/epsil/fix-epsil.ts`.
+- The rules (L2): `let v = []` followed by a loop whose one statement is
+  `v = append(v, e)` or `v = [...v, e]`, with or without `if p { … }`, becomes
+  `let v = [e for x in xs if p]`; `let v = 0` followed by
+  `for x in xs { if p { v += 1 } }` (or `v = v + 1`) becomes
+  `let v = length([x for x in xs if p])`. No sum rule (section 3.4). Not
+  `count(xs, x => p)`, as section 3.1 planned: `count` stays unevaluated when
+  `p` cannot be decided for an element (`e * 1 > 1` for `x + 1`, or a name
+  with no value), where the loop and the comprehension skip the element
+  (found by the review).
+- A comprehension can be evaluated later than the loop, and once per read: with
+  `print` in a `do` block of the element, the output came after the next
+  statement (probed). So `e` and `p` may call only library functions whose
+  definition is `pure`, and a name of the program may not be an operand of a
+  library function where it could be called (a parameter of a function type,
+  `any` or `unknown`, except the accessors and the constructors: `At`,
+  `Tuple`, `List`, …). The simple, sound version: a call of a function of the
+  program refuses the rewrite, and so does `map(ys, y => y + x)`, whose
+  signature puts the function first.
+- The collection has no effect either, by the same test as `e` and `p`: the
+  comprehension reads it when it is read, maybe more than once. Where a
+  library function could call an operand, the operand must be a function of
+  the library or a function literal; an expression such as `[g][1]` is
+  refused too.
+- Known limit: a loop over an infinite collection held in a variable
+  (`let ys = 1..oo`) does not end, and its rewrite does: the rule reads only
+  the text of the collection. The original program has no value, so no value
+  changes.
+- The other conditions of 3.3, plus: the collection is not an infinite range
+  written in the loop (`1..oo`: the loop does not end, the comprehension is
+  lazy); a program that defines `append` or names something `count` keeps its
+  loop; the rewritten program has no static error that the original did not
+  have (the declaration's inferred type changes).
+- The guard checks the text: the new program must parse to the old one with the
+  two statements replaced by a declaration of exactly
+  `["Comprehension", e, ["Element", x, xs, p]]` or
+  `["Count", xs, ["Function", p, x]]`, with `e`, `p` and `xs` unchanged.
+- The test set (L3 b): `test/epsil/corpus/translated/`, 16 programs written as
+  a programmer coming from JavaScript or Python writes them first. They run in
+  the corpus suite with their expected values; `test/epsil/fix-epsil.test.ts`
+  rewrites each with `loops` and checks that the value does not change. 10 of
+  the 16 are rewritten.
+- Found while writing the set: `n -= 1` is a syntax error (Epsil has only
+  `+=`), and the program then runs without that statement and does not end
+  (CE-2182).

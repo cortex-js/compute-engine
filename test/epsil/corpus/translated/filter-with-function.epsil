@@ -1,0 +1,7 @@
+// A loop that calls a function of the program: the function could have an
+// effect, so `epsil fix` keeps the loop.
+function isSmall(n) { n < 10 }
+let small = []
+for n in [3, 30, 7, 70] { if isSmall(n) { small = append(small, n) } }
+small
+// ➔ [3,7]

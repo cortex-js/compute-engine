@@ -1,0 +1,6 @@
+// The values of a dictionary above a threshold.
+let scores = {"ann" -> 91, "bob" -> 78, "cyd" -> 85}
+let high = []
+for name in keys(scores) { if scores[name] > 80 { high = append(high, name) } }
+high
+// ➔ ["ann","cyd"]
