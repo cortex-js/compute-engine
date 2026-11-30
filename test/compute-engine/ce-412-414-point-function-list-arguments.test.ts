@@ -296,8 +296,11 @@ describe('CE-414.2: AN unknown SLOT BESIDE A POINT PARAMETER', () => {
     return ce;
   }
 
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
-  test.skip('a list of lists maps to the cells, as the one-parameter function does', () => {
+  test('a list of lists at the unknown slot binds whole', () => {
+    // The `unknown` slot binds its argument whole (P1 of the
+    // parameter-binding model). The coordinate `P.x+t` may be a point (`P`
+    // has no declared type in the literal), so the LaTeX point
+    // `(P.x+t, P.y)` is a `Tuple`, and the sum adds `P.x` to each cell.
     const ce = engine();
     expect(
       routes(ce, 'f((1,2),[[0,1],[2]])', [
@@ -305,12 +308,16 @@ describe('CE-414.2: AN unknown SLOT BESIDE A POINT PARAMETER', () => {
         ['Tuple', 1, 2],
         ['List', ['List', 0, 1], ['List', 2]],
       ])
-    ).toBe('[[(1, 2),(2, 2)],[(3, 2)]]');
+    ).toBe('([[1,2],[3]], 2)');
+    const call = ce.parse('f((1,2),[[0,1],[2]])');
+    expect(call.evaluate().type.matches(call.type)).toBe(true);
+    // The coordinate `t` of `t ↦ (t, 1)` reads the untyped parameter, so the
+    // LaTeX point is a `PointList`: one point for each row.
     const g = new ComputeEngine();
     g.declare('g', { signature: '(unknown) -> unknown' });
     g.assign('g', g.parse('t \\mapsto (t,1)'));
     expect(g.parse('g([[0,1],[2]])').evaluate().toString()).toBe(
-      '[[(0, 1),(1, 1)],[(2, 1)]]'
+      '[([0,1], 1),([2], 1)]'
     );
   });
 

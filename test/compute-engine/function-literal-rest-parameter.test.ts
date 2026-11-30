@@ -843,6 +843,7 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
     [['h', ['List', 1, 2, 3]], '1', 'integer'],
     [['h', ['List', 1, 2], ['List', 3]], '2', 'integer'],
     [['h', 1, 2, 3], '3', 'integer'],
+    [['k', ['List', 1, 2], 3], '([1,2], (3))', undefined],
     [['k', 1, ['List', 1, 2]], '(1, ([1,2]))', undefined],
     [['m', ['List', 1, 2]], '([1,2])', 'tuple'],
   ])('named definitions: %j is %s', (json, value, type) => {
@@ -851,14 +852,6 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
     expect(valueOf(ce, json)).toBe(value);
     if (type !== undefined)
       expect(ce.box(json as MathJsonExpression).type.toString()).toBe(type);
-  });
-
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound
-  // list parameter.
-  test.skip('named definitions: k([1, 2], 3) is [(1, (3)),(2, (3))]', () => {
-    const ce = new ComputeEngine();
-    run(ce, 'h(...xs) = Length(xs)\nk(a, ...xs) = (a, xs)\nm(...xs) = xs');
-    expect(valueOf(ce, ['k', ['List', 1, 2], 3])).toBe('[(1, (3)),(2, (3))]');
   });
 
   test('a list symbol with no value at the rest parameter is bound whole', () => {
@@ -913,9 +906,8 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
     ).toBe('1');
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound
-  // list parameter.
-  test.skip('Apply of a function literal with a rest parameter, a list at the fixed parameter', () => {
+  test('Apply of a function literal with a rest parameter, a list at the fixed parameter', () => {
+    // The untyped fixed parameter binds the list whole.
     const ce = new ComputeEngine();
     expect(
       valueOf(ce, [
@@ -925,7 +917,7 @@ describe('Rest parameter — a call does not broadcast over the rest', () => {
         ['List', 3, 4],
         5,
       ])
-    ).toBe('[(1, 2),(2, 2)]');
+    ).toBe('([1,2], 2)');
   });
 
   test('a rest-parameter callback of Map takes each element whole', () => {

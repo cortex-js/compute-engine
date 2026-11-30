@@ -19,60 +19,58 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { isSubtype } from '../../src/common/type/subtype';
 
-const OPEN_PAIR =
-  'list<list<any> | tuple<unknown, unknown>> | tuple<unknown, unknown>';
-
 describe('A call with a tuple result over an operand of open depth', () => {
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a pair over an element of list<unknown> holds a ragged value (CE-1514)', () => {
+  test('a pair over an element of list<unknown> holds a ragged value (CE-1514)', () => {
+    // `a` binds its argument whole. An element of a `list<unknown>` may be a
+    // list or not, so the call is typed `any`.
     const ce = new ComputeEngine();
     ce.assign('P', ce.box(['Function', ['Tuple', 'a', 'a'], 'a']));
     ce.declare('L', 'list<unknown>');
     const call = ce.box(['P', ['At', 'L', 1]]);
     const type = call.type;
-    expect(type.toString()).toBe(OPEN_PAIR);
+    expect(type.toString()).toBe('any');
 
     ce.assign(
       'L',
       ce.box(['List', ['List', 1, ['Tuple', 1, 2], ['List', 2, 3]]])
     );
     const value = ce.box(['P', ['At', 'L', 1]]).evaluate();
-    expect(value.toString()).toBe('[(1, 1),((1, 2), (1, 2)),[(2, 2),(3, 3)]]');
+    expect(value.toString()).toBe(
+      '([1,(1, 2),[2,3]], [1,(1, 2),[2,3]])'
+    );
     expect(isSubtype(value.type.type, type.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a function with a tuple result over an operand typed any holds a ragged value (CE-1290)', () => {
+  test('a function with a tuple result over an operand typed any holds a ragged value (CE-1290)', () => {
     const ce = new ComputeEngine();
     ce.declare('g', '(x: T) -> tuple<T, T> where T');
     ce.assign('g', ce.box(['Function', ['Tuple', 'x', 'x'], 'x']));
     // An undeclared function: its signature is read from the literal,
-    // `(v: unknown) -> tuple<unknown, unknown>`, and it is not generic.
+    // `(v: unknown) -> tuple<unknown, unknown>`, and it is not generic. `v`
+    // binds its argument whole, and an argument declared `any` may be a
+    // list or not, so the call is typed `any`.
     ce.assign('h', ce.box(['Function', ['g', 'v'], 'v']));
     ce.declare('b', 'any');
     const type = ce.box(['h', 'b']).type;
-    expect(type.toString()).toBe(OPEN_PAIR);
+    expect(type.toString()).toBe('any');
 
     ce.assign('b', ce.box(['List', ['List', 1, 2], ['List', 3]]));
     const value = ce.box(['h', 'b']).evaluate();
-    expect(value.toString()).toBe('[[(1, 1),(2, 2)],[(3, 3)]]');
+    expect(value.toString()).toBe('([[1,2],[3]], [[1,2],[3]])');
     expect(isSubtype(value.type.type, type.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a list of pairs over an element of list<unknown> holds a ragged value', () => {
+  test('a list of pairs over an element of list<unknown> holds a ragged value', () => {
+    // `a` binds its argument whole, and the call is typed `any`, as above.
     const ce = new ComputeEngine();
     ce.assign('P', ce.box(['Function', ['List', ['Tuple', 'a', 'a']], 'a']));
     ce.declare('L', 'list<unknown>');
     const type = ce.box(['P', ['At', 'L', 1]]).type;
-    expect(type.toString()).not.toMatch(/^broadcastable/);
+    expect(type.toString()).toBe('any');
 
     ce.assign('L', ce.box(['List', ['List', ['List', 1], ['List', 2, 3]]]));
     const value = ce.box(['P', ['At', 'L', 1]]).evaluate();
-    expect(value.toString()).toBe('[[[(1, 1)]],[[(2, 2)],[(3, 3)]]]');
+    expect(value.toString()).toBe('[([[1],[2,3]], [[1],[2,3]])]');
     expect(isSubtype(value.type.type, type.type)).toBe(true);
   });
 

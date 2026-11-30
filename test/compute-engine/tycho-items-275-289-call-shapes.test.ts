@@ -90,12 +90,17 @@ test('a single rest argument still binds a tuple during call type inference', ()
   expect(call.type.matches('number')).toBe(false);
 });
 
-// Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
-test.skip.each(['operator', 'value'] as const)(
+test.each(['operator', 'value'] as const)(
   'nested calls retain per-element list broadcasting on the %s route',
   (route) => {
+    // The parameter of `f` is declared `broadcastable<number>`, so the call
+    // of `f` in the body of `g` maps over the list.
     const ce = new ComputeEngine();
-    const body: MathJsonExpression = ['Function', ['Tuple', 't', 't'], 't'];
+    const body: MathJsonExpression = [
+      'Function',
+      ['Tuple', 't', 't'],
+      ['Typed', 't', "'broadcastable<number>'"],
+    ];
     if (route === 'operator') ce.box(['DefineFunction', 'f', body]).evaluate();
     else ce.assign('f', ce.box(body));
     const resultType =

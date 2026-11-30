@@ -506,16 +506,14 @@ describe('row 426 review: names and scopes', () => {
     );
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a mapped literal types the index of a Sum as the index', () => {
-    // `k ↦ (Sum(2k, k = 1..3), k)` maps over `M`: the sum is the integer
-    // 12 in every cell, whatever the element.
+  test('a mapped literal types the index of a Sum as the index', () => {
+    // `(k: broadcastable<real>) ↦ (Sum(2k, k = 1..3), k)` maps over `M`:
+    // the sum is the integer 12 in every cell, whatever the element.
     const { type, fits } = typeAndFit([
       'Apply',
       F(
         ['Tuple', ['Sum', ['Multiply', 2, 'k'], ['Limits', 'k', 1, 3]], 'k'],
-        'k'
+        typed('k', 'broadcastable<real>')
       ),
       'M',
     ]);

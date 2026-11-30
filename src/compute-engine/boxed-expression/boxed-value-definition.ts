@@ -2546,8 +2546,20 @@ export function widenLocalType(ce: ComputeEngine, t: Type): Type {
           type: widenLocalType(ce, e.type),
         })),
       };
-    if (t.kind === 'union')
-      return { ...t, types: t.types.map((x) => widenLocalType(ce, x)) };
+    if (t.kind === 'union') {
+      // The arms that widen to one type are one arm: `nan | real |
+      // signed_infinity` widens to `number`.
+      const arms: Type[] = [];
+      const seen = new Set<string>();
+      for (const x of t.types) {
+        const arm = widenLocalType(ce, x);
+        const key = typeToString(arm);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        arms.push(arm);
+      }
+      return arms.length === 1 ? arms[0] : { ...t, types: arms };
+    }
     if (t.kind === 'signature') return 'function';
   }
   const bt = ce.type(t);

@@ -169,12 +169,24 @@ describe('a pipe stage with an untyped parameter binds the list whole', () => {
   test('a constant body', () => {
     expect(ce.box(['Pipe', 'xs', ['Function', 0, 'x']]).type.toString()).toBe('integer');
   });
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
-  test.skip('a tuple body equals the explicit Map', () => {
+  test('a tuple body is a pair of the list, not the explicit Map', () => {
+    // The stage binds the list whole; `Map` applies the function to each
+    // element.
+    const pipe = ce.box(['Pipe', 'xs', ['Function', ['Tuple', 'x', 'x'], 'x']]);
+    expect(pipe.type.toString()).toBe('tuple<list<integer>, list<integer>>');
     expect(
-      ce.box(['Pipe', 'xs', ['Function', ['Tuple', 'x', 'x'], 'x']]).type.toString()
-    ).toBe(
       ce.box(['Map', ['Function', ['Tuple', 'x', 'x'], 'x'], 'xs']).type.toString()
-    );
+    ).toBe('list<tuple<integer, integer>>');
+    const local = new ComputeEngine();
+    local.declare('xs', 'list<integer>');
+    local.assign('xs', local.box(['List', 1, 2]));
+    const call = local.box([
+      'Pipe',
+      'xs',
+      ['Function', ['Tuple', 'x', 'x'], 'x'],
+    ]);
+    const value = call.evaluate();
+    expect(value.toString()).toBe('([1,2], [1,2])');
+    expect(value.type.matches(call.type)).toBe(true);
   });
 });

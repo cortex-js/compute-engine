@@ -41,14 +41,13 @@ describe('user function over a valueless collection-typed symbol', () => {
     expect(ce.parse('h(\\mathrm{xs})').evaluate().json).toEqual(['h', 'xs']);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
-  test.skip('an untyped parameter holds the call instead of inlining the body', () => {
+  test('a broadcastable parameter holds the call instead of inlining the body', () => {
     // Inlining `(n, n)` as `(xs, xs)` re-evaluates to a tuple of lists, where
     // the held call zips to a list of tuples.
     ce.box([
       'Assign',
       'pair',
-      ['Function', ['Tuple', 'n', 'n'], 'n'],
+      ['Function', ['Tuple', 'n', 'n'], typed('n', 'broadcastable<integer>')],
     ]).evaluate();
     const call = ce.box(['pair', 'xs']);
     expect(call.evaluate().json).toEqual(['pair', 'xs']);
@@ -58,6 +57,22 @@ describe('user function over a valueless collection-typed symbol', () => {
       ['Tuple', 1, 1],
       ['Tuple', 2, 2],
     ]);
+  });
+
+  test('an untyped parameter binds the symbol whole', () => {
+    // The call is not held: the body is the tuple of the symbol, and of its
+    // value once it has one.
+    ce.box([
+      'Assign',
+      'pair',
+      ['Function', ['Tuple', 'n', 'n'], 'n'],
+    ]).evaluate();
+    const call = ce.box(['pair', 'xs']);
+    expect(call.evaluate().json).toEqual(['Tuple', 'xs', 'xs']);
+    ce.assign('xs', ce.box(['List', 1, 2]));
+    const value = call.evaluate();
+    expect(value.json).toEqual(['Tuple', ['List', 1, 2], ['List', 1, 2]]);
+    expect(value.type.matches(call.type)).toBe(true);
   });
 
   // A multi-clause definition binds its argument whole (parameter-binding

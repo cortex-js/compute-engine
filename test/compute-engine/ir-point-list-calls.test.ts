@@ -340,6 +340,23 @@ const CASES: Case[] = [
     ],
   },
   {
+    name: 'a function of scalars mapped over a flat list, a point result',
+    setup: fn(
+      'f',
+      undefined,
+      ['Tuple', 'u', ['Multiply', 2, 'u']],
+      typed('u', 'broadcastable<real>')
+    ),
+    decl: { L: 'list<real>' },
+    expr: ['f', 'L'],
+    inputs: { L: [1, 2] },
+    interpreted: '[(1, 2),(2, 4)]',
+    js: [
+      [1, 2],
+      [2, 4],
+    ],
+  },
+  {
     name: 'lists of points of two stated lengths',
     setup: twoPoints,
     decl: { P: `list<${P}^2>`, Q: `list<${P}^3>` },
@@ -476,18 +493,6 @@ describe('CE-1477: a call with a list of points at a point parameter maps', () =
       expect(b.hi).toBeGreaterThanOrEqual(expected[i]);
     });
   });
-});
-
-// Stage C of the parameter-binding model: a tuple built from a whole-bound
-// list parameter.
-test.skip('a function of scalars mapped over a flat list, a point result', () => {
-  const ce = new ComputeEngine();
-  ce.declare('L', 'list<real>');
-  fn('f', undefined, ['Tuple', 'u', ['Multiply', 2, 'u']], 'u')(ce);
-  ce.assign('L', ce.box(['List', 1, 2] as never));
-  expect(ce.box(['f', 'L'] as never).evaluate().toString()).toBe(
-    '[(1, 2),(2, 4)]'
-  );
 });
 
 describe('CE-1477 on GLSL', () => {

@@ -124,11 +124,17 @@ describe('a list at an untyped parameter beside a whole-bound one', () => {
     }
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
-  test.skip('Apply of a literal returned by a call is typed as the map', () => {
+  test('Apply of a literal returned by a call is typed as the map', () => {
+    // `k` is declared `broadcastable<number>`, so the literal maps over the
+    // list at `k`, and `L` is bound whole.
     ce.assign('mk', [
       'Function',
-      ['Function', ['Tuple', ['Mean', 'L'], 'k', 'a'], 'L', 'k'],
+      [
+        'Function',
+        ['Tuple', ['Mean', 'L'], 'k', 'a'],
+        'L',
+        ['Typed', 'k', "'broadcastable<number>'"],
+      ],
       'a',
     ] as never);
     const expr = ce.box(['Apply', ['mk', 2], L, ['List', 1, 2]] as never);

@@ -5845,6 +5845,21 @@ function anonymousApplicationType(
     ? undefined
     : broadcastLiteralApplicationType(fn, args, context, 0);
   if (declaredMap !== undefined) return declaredMap;
+  // A call that gives such a literal (`curriedLiteralValue`) maps as the
+  // literal does: with `mk := a ↦ ((k: broadcastable<number>) ↦ (k, a))`,
+  // `Apply(mk(2), [1, 2])` is `[(1, 2), (2, 2)]`.
+  if (!whole) {
+    const st = fn.structureOf?.();
+    const returned =
+      st?.kind === 'application'
+        ? curriedLiteralValue(st, fn, context)
+        : undefined;
+    const returnedMap =
+      returned === undefined
+        ? undefined
+        : broadcastLiteralApplicationType(returned, args, context, 0);
+    if (returnedMap !== undefined) return returnedMap;
+  }
   // A callee that evaluates to a function before the call (a `Derivative`
   // application, a call of a curried user function) is typed by
   // `applyLiteralMapType`.

@@ -452,6 +452,15 @@ function operandTypeRefusedAt(t0: Type, param: Type): boolean {
   const u = resolveTypeAlias(t0);
   if (typeof u === 'object' && u.kind === 'union')
     return u.types.every((arm) => operandTypeRefusedAt(arm, param));
+  // A value of type `broadcastable<T>` is a `T` or a collection of `T`: it
+  // is refused only when both are. With `x: broadcastable<number>` and
+  // `f := (u: real) ↦ u^2`, `f(x)` is not typed `error`: `x` can hold a
+  // number.
+  if (typeof u === 'object' && u.kind === 'broadcastable')
+    return (
+      operandTypeRefusedAt(u.elements, param) &&
+      operandTypeRefusedAt({ kind: 'list', elements: u.elements }, param)
+    );
   const t = resolveTypeAlias(stripMissingFromType(u));
   if (t === 'never') return false;
   if (isSubtype(t, 'number') && isSubtype(param, 'number')) return false;

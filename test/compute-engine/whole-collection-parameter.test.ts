@@ -425,18 +425,23 @@ describe('Element-wise uses still broadcast', () => {
     expect(ce2.symbol('g').type.toString()).toBe('(t: unknown) -> number');
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
-  test.skip('a container operand is not a whole use: a point maps over a list', () => {
+  test('a container operand is not a whole use: the list binds whole', () => {
     // `Tuple` and `List` accept any value, with no collection arm: the
-    // parameter of `(t) ↦ (t, t^2)` stays scalar, so a list of parameters
-    // gives a list of points.
+    // parameter of `(t) ↦ (t, t^2)` stays `unknown`. It binds a list whole
+    // (P1 of the parameter-binding model), and an Epsil tuple is a MathJSON
+    // `Tuple`, so the call is a tuple of two lists.
     const ce = new ComputeEngine();
     expect(epsilValue(ce, 'function h(t) { (t, t^2) }\nh([1, 2])')).toBe(
-      '[(1, 1),(2, 4)]'
+      '([1,2], [1,4])'
     );
-    expect(
-      epsilValue(new ComputeEngine(), 'function h(t) { [t, 2] }\nh([1, 2])')
-    ).toBe('[[1,2],[2,2]]');
+    expect(ce.symbol('h').type.toString()).toMatch(/^\(t: unknown\) ->/);
+    const call = ce.box(['h', ['List', 1, 2]]);
+    expect(call.evaluate().type.matches(call.type)).toBe(true);
+    const ce2 = new ComputeEngine();
+    expect(epsilValue(ce2, 'function h(t) { [t, 2] }\nh([1, 2])')).toBe(
+      '[[1,2],2]'
+    );
+    expect(ce2.symbol('h').type.toString()).toMatch(/^\(t: unknown\) ->/);
   });
 
   test('a shadowed parameter of an inner function is not a use', () => {

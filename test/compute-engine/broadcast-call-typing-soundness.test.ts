@@ -37,14 +37,11 @@ test('a Map over a list<any> with an inferred callback', () => {
   expect(map.evaluate().toString()).toBe('[[11,12],13]');
 });
 
-// Stage C of the parameter-binding model: a tuple built from a whole-bound
-// list parameter.
-describe.skip('a function literal over a list<any>', () => {
-  // The first element of `A` is a list, and the literal maps it at its
-  // leaves too. So an element of the result can be a list. Before, the type
-  // was `list<tuple<…>>` (ROADMAP CE-16).
+describe('a function literal over a list<any>', () => {
+  // The parameter `x` is not typed, so it binds `A` whole: the MathJSON
+  // `Tuple` is a pair of the list.
   test.each([
-    [['Function', ['Tuple', 'x', 'x'], 'x'], 'list<list<any> | tuple<any, any>>'],
+    [['Function', ['Tuple', 'x', 'x'], 'x'], 'tuple<list<any>, list<any>>'],
   ])('%j', (literal, expected) => {
     const ce = new ComputeEngine();
     ce.declare('A', 'list<any>');
@@ -52,18 +49,23 @@ describe.skip('a function literal over a list<any>', () => {
     const call = ce.box([literal, 'A'] as never);
     expect(call.type.toString()).toBe(expected);
     const value = call.evaluate();
-    expect(value.toString()).toBe('[[(1, 1),(2, 2)],(3, 3)]');
+    expect(value.toString()).toBe('([[1,2],3], [[1,2],3])');
     expect(isSubtype(value.type.type, call.type.type)).toBe(true);
   });
 
   test('an assigned literal with no signature', () => {
+    // The LaTeX point `(x, x)` reads the untyped parameter, so it is a
+    // `PointList`, which pairs the elements of `A`: an element of the
+    // result is a pair of lists or a pair of numbers.
     const ce = new ComputeEngine();
     ce.declare('A', 'list<any>');
     ce.assign('A', ce.box(['List', ['List', 1, 2], 3]));
     ce.assign('h', ce.parse('(x) \\mapsto (x, x)'));
-    expect(ce.box(['h', 'A']).type.toString()).toBe(
-      'list<list<any> | tuple<unknown, unknown>>'
-    );
+    const call = ce.box(['h', 'A']);
+    expect(call.type.toString()).toBe('list<tuple<any, any>>');
+    const value = call.evaluate();
+    expect(value.toString()).toBe('[([1,2], [1,2]),(3, 3)]');
+    expect(value.type.matches(call.type)).toBe(true);
   });
 });
 

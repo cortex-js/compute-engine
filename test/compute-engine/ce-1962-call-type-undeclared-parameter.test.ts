@@ -251,3 +251,66 @@ describe('a point of NaN coordinates at a point parameter', () => {
     expect(call.evaluate().json).toEqual(['Tuple', 'NaN', 'NaN']);
   });
 });
+
+describe('an argument typed broadcastable<T> at a parameter declared with a scalar type', () => {
+  // The argument can hold a number, so the call is not typed `error`
+  // (Tycho, plot element: with `x` declared `broadcastable<number | tuple>`,
+  // `f(x)` was typed `error`, and the product `2f(x)` was read as the pair
+  // `(2, f(x))`).
+  test.each(['broadcastable<number>', 'broadcastable<number | tuple>'])(
+    'x: %s',
+    (type) => {
+      const ce = new ComputeEngine();
+      ce.declare('f', 'function');
+      ce.assign(
+        'f',
+        ce.box([
+          'Function',
+          ['Block', ['Typed', ['Add', ['Power', 'u', 2], 3], "'real'"]],
+          ['Typed', 'u', "'real'"],
+        ] as never)
+      );
+      ce.pushScope();
+      ce.declare('x', type);
+      const call = ce.box(['f', 'x']);
+      expect(call.isValid).toBe(true);
+      expect(call.type.toString()).toBe('real');
+      expect(
+        ce.box(['InvisibleOperator', 2, ['f', 'x']] as never).json
+      ).toEqual(['Multiply', 2, ['f', 'x']]);
+      ce.popScope();
+    }
+  );
+
+  test('a broadcastable<string> argument is still refused', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', 'function');
+    ce.assign(
+      'f',
+      ce.box(['Function', ['Power', 'u', 2], ['Typed', 'u', "'real'"]] as never)
+    );
+    ce.declare('s', 'broadcastable<string>');
+    expect(ce.box(['f', 's']).type.toString()).toBe('error');
+  });
+});
+
+describe('the type of a local declared unknown with a union initializer', () => {
+  // The arms that widen to one type are one arm: the component was typed
+  // `number | number | number | number`.
+  test('a coordinate of a point of possibly infinite numbers', () => {
+    const ce = new ComputeEngine();
+    const E = 'real | signed_infinity | nan';
+    const literal = ce.box([
+      'Function',
+      [
+        'Block',
+        ['Declare', 'q', "'unknown'", ['PointZ', 'u']],
+        ['Tuple', ['PointX', 'u'], ['PointY', 'u'], 'q'],
+      ],
+      ['Typed', 'u', `'tuple<${E}, ${E}, ${E}>'`],
+    ] as never);
+    expect(literal.type.toString()).toBe(
+      '(u: tuple<nan | real | signed_infinity, nan | real | signed_infinity, nan | real | signed_infinity>) -> tuple<nan | real | signed_infinity, nan | real | signed_infinity, number>'
+    );
+  });
+});

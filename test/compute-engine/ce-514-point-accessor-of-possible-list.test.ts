@@ -190,9 +190,8 @@ describe('an inferred scalar result is kept when the arguments fit it', () => {
     expect(call.evaluate().type.matches(call.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a function defined in a body maps over a list argument', () => {
+  test('a function defined in a body maps over a list argument', () => {
+    // `x` is declared `broadcastable<number>`, so `h` maps over the list.
     const ce = new ComputeEngine();
     ce.assign(
       'outer',
@@ -204,7 +203,11 @@ describe('an inferred scalar result is kept when the arguments fit it', () => {
             'Declare',
             'h',
             "'unknown'",
-            ['Function', ['Tuple', ['Negate', 'x'], 'x'], 'x'],
+            [
+              'Function',
+              ['Tuple', ['Negate', 'x'], 'x'],
+              ['Typed', 'x', "'broadcastable<number>'"],
+            ],
           ],
           ['h', 'L'],
         ],

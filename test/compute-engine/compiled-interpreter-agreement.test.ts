@@ -145,15 +145,17 @@ describe('A PARAMETER THAT REACHES A WHOLE-COLLECTION OPERATOR INDIRECTLY', () =
     expect(r.value.toString()).toBe('9');
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a body with no whole-collection operator still maps over a list', () => {
+  test('a body with no whole-collection operator binds a list whole', () => {
+    // An untyped parameter binds the list whole, and the element-wise
+    // operators of the body broadcast over it.
     expect(both('function a10(xs) { xs^2 + 1 }', 'a10')).toEqual([
       '[2,5,10]',
       '[2,5,10]',
     ]);
+    // An Epsil tuple is a MathJSON `Tuple`, not a `PointList`: a tuple of
+    // two lists.
     expect(both('function a11(t) { (cos(t), sin(t)) }', 'a11')[0]).toBe(
-      '[(cos(1), sin(1)),(cos(2), sin(2)),(cos(3), sin(3))]'
+      '([cos(1),cos(2),cos(3)], [sin(1),sin(2),sin(3)])'
     );
   });
 

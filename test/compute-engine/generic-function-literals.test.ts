@@ -745,13 +745,17 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     expect(evaluated.type.matches(call.type)).toBe(true);
   };
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a MENTION result: the wrap is around the per-element tuple', () => {
+  test('a MENTION result: the wrap is around the per-element tuple', () => {
     const ce = fresh();
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`,
+    // which cannot hold a list, so the call maps over the leaves.
     ce.assign(
       'f',
-      e1(ce, ['Tuple', 'x', 'x'], '(x: T) -> tuple<T, T> where T')
+      e1(
+        ce,
+        ['Tuple', 'x', 'x'],
+        '(x: broadcastable<T>) -> tuple<T, T> where T: number'
+      )
     );
     // The scalar call is the per-element answer the wrap is built from.
     pin(ce, 5, 'tuple<integer, integer>', '(5, 5)');
@@ -775,14 +779,13 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     );
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('…and the VALUE-DEF arm agrees, at rank 1 AND rank 2', () => {
-    const ce = declareAssign('(x: T) -> tuple<T, T> where T', [
-      'Function',
-      ['Tuple', 'x', 'x'],
-      'x',
-    ]);
+  test('…and the VALUE-DEF arm agrees, at rank 1 AND rank 2', () => {
+    // The declared signature maps over the leaves, as on the operator-def
+    // arm.
+    const ce = declareAssign(
+      '(x: broadcastable<T>) -> tuple<T, T> where T: number',
+      ['Function', ['Tuple', 'x', 'x'], 'x']
+    );
     pin(ce, 5, 'tuple<integer, integer>', '(5, 5)');
     // The result keeps the operand's shape, as on the operator-def arm.
     pin(
@@ -853,26 +856,27 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     );
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
+  // Pending: CE-2189 (the type covers only the mapped call).
   test.skip('a UNION actual distributes the peel only when EVERY member maps', () => {
+    // `x` is declared `broadcastable<T>` with an unbounded `T`, which can
+    // hold a list: a list value is mapped one rank, and a value that the
+    // broadcast never maps (a set, a tuple, a string) is bound whole. The
+    // call is typed arm by arm, and the static type holds the value of
+    // every arm.
+    const SIG = '(x: broadcastable<T>) -> tuple<T, T> where T';
     const ce = fresh();
-    ce.declare('f', '(x: T) -> tuple<T, T> where T');
-    // All members mapped: the peel distributes (the `Add` widen artifact).
-    // A plain list is read by its elements, so the matrix arm, whose image
-    // is a rectangle of tuples, is not a `list<tuple<…>>`. Since a tuple
-    // cannot hold a list, a tensor of tuples of unknown rank holds the image
-    // of either arm (it was typed arm by arm before 2026-10-22).
+    ce.declare('f', SIG);
+    // All members mapped: each arm is mapped one rank.
     ce.declare('v', 'list<integer> | matrix<integer>');
     expect(ce.box(['f', 'v'] as any).type.toString()).toBe(
-      'tensor<tuple<integer, integer>>'
+      'list<tuple<integer | vector<integer>, integer | vector<integer>>>'
     );
     for (const value of [
       ['List', 1, 2],
       ['List', ['List', 1, 2], ['List', 3, 4]],
     ]) {
       const arm = new ComputeEngine();
-      arm.declare('f', '(x: T) -> tuple<T, T> where T');
+      arm.declare('f', SIG);
       arm.assign('f', arm.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
       arm.declare('v', 'list<integer> | matrix<integer>');
       const staticType = arm.box(['f', 'v'] as any).type;
@@ -880,13 +884,8 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       const evaluated = arm.box(['f', 'v'] as any).evaluate();
       expect(evaluated.type.matches(staticType)).toBe(true);
     }
-    // One member the broadcast never maps (a `set` is lift-ADMITTED but
-    // inert): the solver binds `T` to the whole union, but the call maps a
-    // list value at its leaves and passes a set value whole, so the call is
-    // typed arm by arm. The list arm gives a list of tuples of integers, the
-    // set arm a tuple of sets. (Before 2026-10-22 the answer was
-    // `list<tuple<list<integer> | set<integer>, …>>`, which holds neither
-    // `[(1, 1), (2, 2)]` nor `(Set(1, 2), Set(1, 2))`.)
+    // One member the broadcast never maps: the list arm gives a list of
+    // tuples of integers, the set arm a tuple of sets.
     ce.declare('u', 'list<integer> | set<integer>');
     expect(ce.box(['f', 'u'] as any).type.toString()).toBe(
       'list<tuple<integer, integer>> | tuple<set<integer>, set<integer>>'
@@ -911,7 +910,7 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       [
         'list<integer> | set<integer> | matrix<integer>',
         ['List', ['List', 1, 2], ['List', 3, 4]],
-        '[[(1, 1),(2, 2)],[(3, 3),(4, 4)]]',
+        '[([1,2], [1,2]),([3,4], [3,4])]',
       ],
       [
         'list<integer> | set<integer> | matrix<integer>',
@@ -920,7 +919,7 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       ],
     ] as const) {
       const arm = new ComputeEngine();
-      arm.declare('f', '(x: T) -> tuple<T, T> where T');
+      arm.declare('f', SIG);
       arm.assign('f', arm.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
       arm.declare('u', decl);
       const staticType = arm.box(['f', 'u'] as any).type;
@@ -936,10 +935,7 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       ['Set', 1, 2],
     ]) {
       const op = new ComputeEngine();
-      op.assign(
-        'f',
-        e1(op, ['Tuple', 'x', 'x'], '(x: T) -> tuple<T, T> where T')
-      );
+      op.assign('f', e1(op, ['Tuple', 'x', 'x'], SIG));
       op.declare('u', 'list<integer> | set<integer>');
       const staticType = op.box(['f', 'u'] as any).type;
       expect(staticType.toString()).toBe(
@@ -951,21 +947,17 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     }
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
+  // Pending: CE-2189 (the type covers only the mapped call).
   test.skip('an abstract collection operand is typed mapped and whole', () => {
-    // A value of `collection<integer>` can be a list, which the call maps at
-    // its leaves, or a set, which the call passes whole. The static type is
-    // the union of the two readings: the mapped reading of the indexed
-    // counterpart `indexed_collection<integer>`, and the whole reading
-    // `tuple<collection<integer>, collection<integer>>`. (Before 2026-10-22
-    // the answer was `broadcastable<tuple<collection<integer>, …>>` for
-    // `collection<integer>`, and `list<tuple<collection<integer> |
-    // list<integer>, …>>` for the union with `list<integer>`: neither holds
-    // `[(1, 1), (2, 2)]`, and the second does not hold
-    // `(Set(1, 2), Set(1, 2))`.)
+    // `x` is declared `broadcastable<T>` with an unbounded `T`. A value of
+    // `collection<integer>` can be a list, which the call maps one rank, or
+    // a set, which the call binds whole. The static type is the union of
+    // the two readings: the mapped reading of the indexed counterpart
+    // `indexed_collection<integer>`, and the whole reading
+    // `tuple<collection<integer>, collection<integer>>`.
+    const SIG = '(x: broadcastable<T>) -> tuple<T, T> where T';
     const both =
-      'list<list<any> | tuple<integer, integer>> | tuple<collection<integer>, collection<integer>>';
+      'list<tuple<integer, integer>> | tuple<collection<integer>, collection<integer>>';
     for (const [decl, expectedStatic] of [
       ['collection<integer>', both],
       ['list<integer> | collection<integer>', both],
@@ -979,16 +971,12 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
         for (const route of ['declared', 'literal'] as const) {
           const arm = new ComputeEngine();
           if (route === 'declared') {
-            arm.declare('f', '(x: T) -> tuple<T, T> where T');
+            arm.declare('f', SIG);
             arm.assign(
               'f',
               arm.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any)
             );
-          } else
-            arm.assign(
-              'f',
-              e1(arm, ['Tuple', 'x', 'x'], '(x: T) -> tuple<T, T> where T')
-            );
+          } else arm.assign('f', e1(arm, ['Tuple', 'x', 'x'], SIG));
           arm.declare('c', decl);
           const staticType = arm.box(['f', 'c'] as any).type;
           expect(staticType.toString()).toBe(expectedStatic);
@@ -1001,36 +989,25 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     }
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a literal with no declared polytype is typed arm by arm', () => {
+  test('a literal with no declared polytype binds a union actual whole', () => {
     // `g := x ↦ (x, x)` has the inferred signature
-    // `(unknown) -> tuple<unknown, unknown>`. Over a union with an arm that
-    // the call passes whole, each arm is typed on its own: the list arm (and
-    // the indexed counterpart of an abstract collection) through the
-    // broadcast, the set or abstract collection arm from the body with the
-    // arm as the type of the operand, or from the signature result when the
-    // body gives no type. (Before 2026-10-22 the answer was `list<any>`,
-    // which does not hold `(Set(1, 2), Set(1, 2))`.)
-    for (const [decl, expectedStatic] of [
-      [
-        'list<integer> | set<integer>',
-        'list<tuple<integer, integer>> | tuple<unknown, unknown>',
-      ],
-      [
-        'list<integer> | collection<integer>',
-        'list<tuple<unknown, unknown>> | tuple<unknown, unknown>',
-      ],
+    // `(unknown) -> tuple<unknown, unknown>`. The untyped parameter binds
+    // its argument whole, so a list value and a set value both give a pair
+    // of the argument. The declared type of the argument does not say
+    // whether it is a list, so the call is typed `any`.
+    for (const decl of [
+      'list<integer> | set<integer>',
+      'list<integer> | collection<integer>',
     ] as const) {
       for (const [value, expected] of [
-        [['List', 1, 2], '[(1, 1),(2, 2)]'],
+        [['List', 1, 2], '([1,2], [1,2])'],
         [['Set', 1, 2], '(Set(1, 2), Set(1, 2))'],
       ] as const) {
         const arm = new ComputeEngine();
         arm.assign('g', arm.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
         arm.declare('c', decl);
         const staticType = arm.box(['g', 'c'] as any).type;
-        expect(staticType.toString()).toBe(expectedStatic);
+        expect(staticType.toString()).toBe('any');
         arm.assign('c', arm.box(value as any));
         const evaluated = arm.box(['g', 'c'] as any).evaluate();
         expect(evaluated.toString()).toBe(expected);
@@ -1039,17 +1016,14 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     }
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
+  // Pending: CE-2189 (the type covers only the mapped call).
   test.skip('several operands that may be mapped or whole are typed over every combination', () => {
-    // Each operand takes its value independently: with two abstract
+    // Both parameters are declared `broadcastable<T>` with an unbounded
+    // `T`. Each operand takes its value independently: with two abstract
     // collections, both may be lists (the call zips them), both may be sets
     // (the call binds them whole), or one of each (the call maps the list
     // and passes the set whole at each element). The static type is the
-    // union of the results of the combinations. (Before 2026-10-22 the
-    // answer was `broadcastable<tuple<collection<integer>,
-    // collection<integer>>>`, which holds neither `[(1, 3), (2, 4)]` nor
-    // `[(1, Set(3, 4)), (2, Set(3, 4))]`.)
+    // union of the results of the combinations.
     const LIST_A = ['List', 1, 2];
     const LIST_B = ['List', 3, 4];
     const SET_A = ['Set', 1, 2];
@@ -1065,7 +1039,10 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
         [SET_A, LIST_B, '[(Set(1, 2), 3),(Set(1, 2), 4)]'],
       ] as const) {
         const arm = new ComputeEngine();
-        arm.declare('h', '(x: T, y: T) -> tuple<T, T> where T');
+        arm.declare(
+          'h',
+          '(x: broadcastable<T>, y: broadcastable<T>) -> tuple<T, T> where T'
+        );
         arm.assign(
           'h',
           arm.box(['Function', ['Tuple', 'x', 'y'], 'x', 'y'] as any)
@@ -1105,11 +1082,11 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     );
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('the peel depth follows the OUTER kind, not the element', () => {
+  test('the peel depth follows the OUTER kind, not the element', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps over the leaves.
     const ce = fresh();
-    ce.declare('f', '(x: T) -> tuple<T, T> where T');
+    ce.declare('f', '(x: broadcastable<T>) -> tuple<T, T> where T: number');
     // A `list` outer has a static rank, so the peel descends to the LEAF and
     // `broadcastShapedResultType` re-adds every level. The rows are
     // `vector<integer^2>`, so the result is a rectangle of tuples with
@@ -1140,7 +1117,10 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       ['broadcastable<list<integer^2>>', matrix],
     ] as const) {
       const arm = new ComputeEngine();
-      arm.declare('f', '(x: T) -> tuple<T, T> where T');
+      arm.declare(
+        'f',
+        '(x: broadcastable<T>) -> tuple<T, T> where T: number'
+      );
       arm.assign('f', arm.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
       arm.declare('v', decl);
       const staticType = arm.box(['f', 'v'] as any).type;

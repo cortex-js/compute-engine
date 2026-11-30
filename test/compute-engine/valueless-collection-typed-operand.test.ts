@@ -669,17 +669,18 @@ describe('a collection-TYPED but valueless operand', () => {
       // Declining the broadcast is not enough on its own: execution continued
       // into the ordinary application and INLINED the literal. With an `Add`
       // body the arithmetic veto masked that; with a `Tuple` body nothing did.
-      // Stage C of the parameter-binding model: a tuple built from a
-      // whole-bound list parameter.
-      it.skip('holds g([1,2], s) for a tuple-bodied g, then zips it', () => {
+      // The untyped parameters of `g` bind each argument whole, and the
+      // LaTeX point `(a, b)` of its body reads them, so it is a pairing
+      // `PointList`: with the valueless `s` it stays inert, and it zips once
+      // `s` has a value. A `Tuple` would hold the tuple of lists
+      // `([1,2], [10,20])`.
+      it('holds g([1,2], s) for a tuple-bodied g, then zips it', () => {
         const ce = new ComputeEngine();
         ce.declare('s', 'list<number>');
         ce.assign('g', ce.parse('(a, b) \\mapsto (a, b)'));
         const stored = ce.box(['g', ['List', 1, 2], 's']).evaluate();
-        // The inlined form was `([1,2], s)`.
-        expect(stored.operator).toBe('g');
+        expect(stored.json).toEqual(['PointList', ['List', 1, 2], 's']);
         ce.assign('s', ['List', 10, 20]);
-        // `([1,2], s)` re-evaluated to the tuple of lists `([1,2], [10,20])`.
         expect(ce.box(stored.json).evaluate().toString()).toBe(
           '[(1, 10),(2, 20)]'
         );
@@ -691,14 +692,12 @@ describe('a collection-TYPED but valueless operand', () => {
         ).toBe('[(1, 10),(2, 20)]');
       });
 
-      // Stage C of the parameter-binding model: a tuple built from a
-      // whole-bound list parameter.
-      it.skip('agrees on the async route', async () => {
+      it('agrees on the async route', async () => {
         const ce = new ComputeEngine();
         ce.declare('s', 'list<number>');
         ce.assign('g', ce.parse('(a, b) \\mapsto (a, b)'));
         const stored = await ce.box(['g', ['List', 1, 2], 's']).evaluateAsync();
-        expect(stored.operator).toBe('g');
+        expect(stored.json).toEqual(['PointList', ['List', 1, 2], 's']);
         ce.assign('s', ['List', 10, 20]);
         expect((await ce.box(stored.json).evaluateAsync()).toString()).toBe(
           '[(1, 10),(2, 20)]'

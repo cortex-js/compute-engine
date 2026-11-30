@@ -414,7 +414,9 @@ describe('alias lift: a generic call reads the leaves of an abstract collection'
   const typed = (decl: string, value: any): string => {
     const ce = new ComputeEngine();
     ce.declareType('lcyc', 'lcyc | list<integer>', { alias: true });
-    ce.declare('g', '(x: T) -> tuple<T, T> where T');
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps over the leaves.
+    ce.declare('g', '(x: broadcastable<T>) -> tuple<T, T> where T: number');
     ce.assign('g', ce.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
     ce.declare('v', decl);
     ce.assign('v', ce.box(value));
@@ -425,7 +427,7 @@ describe('alias lift: a generic call reads the leaves of an abstract collection'
   const ragged = ['List', ['List', 1, 2], ['List', 3]];
   const matrix = ['List', ['List', 1, 2], ['List', 3, 4]];
 
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  // Pending: CE-2187 (a generic `broadcastable<T>` refuses this argument).
   test.skip('an indexed collection of an alias of lists', () => {
     for (const value of [ragged, matrix])
       expect(typed('indexed_collection<lcyc>', value)).toBe(
@@ -438,7 +440,7 @@ describe('alias lift: a generic call reads the leaves of an abstract collection'
   // `lcyc` (a list of integers) or a list of them, so the depth is 1 or 2
   // and the rows can differ in length: the type is a list of any depth and
   // shape (CE-1290).
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound list parameter.
+  // Pending: CE-2187 (a generic `broadcastable<T>` refuses this argument).
   test.skip('a broadcastable of an alias of lists', () => {
     for (const value of [ragged, matrix, ['List', 1, 2]])
       expect(typed('broadcastable<lcyc>', value)).toBe(

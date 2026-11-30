@@ -43,6 +43,14 @@ function routes(
 
 const PAIR = ['Function', ['Tuple', ['Negate', 'x'], 'x'], 'x'] as const;
 
+/** `x ↦ (-x, x)` with `x` declared `broadcastable<number>`: a call maps the
+ * literal over the cells of a list operand. */
+const MAPPED_PAIR = [
+  'Function',
+  ['Tuple', ['Negate', 'x'], 'x'],
+  ['Typed', 'x', "'broadcastable<number>'"],
+] as const;
+
 describe('a call of a function literal over a collection operand', () => {
   // `f := x ↦ (-x, x)`, assigned to an undeclared name (an operator
   // definition) and to a name declared `function` (a value definition).
@@ -52,7 +60,13 @@ describe('a call of a function literal over a collection operand', () => {
       if (declared) ce.declare('f', 'function');
       ce.assign('f', ce.box(PAIR as any));
     };
-    const stageC: [string, string][] = [
+    const mappedSetup = (ce: ComputeEngine) => {
+      if (declared) ce.declare('f', 'function');
+      ce.assign('f', ce.box(MAPPED_PAIR as any));
+    };
+    // `f` with a `broadcastable<number>` parameter maps over the cells of a
+    // collection operand, on both routes.
+    const mapped: [string, string][] = [
       // An element typed `unknown` can be a list, and the literal maps it at
       // its leaves too, so an element of the result can be a list.
       ['list<unknown>', 'list<list<any> | tuple<number, number>>'],
@@ -64,11 +78,9 @@ describe('a call of a function literal over a collection operand', () => {
       // An operand that may be a collection.
       ['broadcastable<number>', 'broadcastable<tuple<number, number>>'],
     ];
-    for (const [operand, expected] of stageC)
-      // Stage C of the parameter-binding model: a tuple built from a
-      // whole-bound list parameter.
-      test.skip(`${route}: over ${operand}`, () => {
-        const { expression, descriptor } = routes(setup, 'f', operand);
+    for (const [operand, expected] of mapped)
+      test(`${route}: over ${operand}`, () => {
+        const { expression, descriptor } = routes(mappedSetup, 'f', operand);
         expect(expression).toBe(expected);
         expect(descriptor).toBe(expression);
       });
@@ -90,11 +102,9 @@ describe('a call of a function literal over a collection operand', () => {
       expect(descriptor).toBe('any');
     });
 
-    // Stage C of the parameter-binding model: a tuple built from a
-    // whole-bound list parameter.
-    test.skip(`${route}: the value over a list fits the derived type`, () => {
+    test(`${route}: the value over a list fits the derived type`, () => {
       const ce = new ComputeEngine();
-      setup(ce);
+      mappedSetup(ce);
       ce.declare('L', 'list<integer>');
       ce.assign('L', ce.box(['List', 1, 2, 3]));
       const value = ce.box(['f', 'L']).evaluate();
@@ -254,13 +264,13 @@ describe('a call of a function literal over a collection operand', () => {
     }
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a whole-bound
-  // list parameter.
-  test.skip('a call in the body of another function', () => {
+  test('a call in the body of another function', () => {
     // The signature of `k` is inferred from its body `f(a)`, through the
-    // descriptor route, and a call of `k` over a list maps `k` over it.
+    // descriptor route. The parameter `a` of `k` binds the list whole, and
+    // the call of `f`, whose parameter is `broadcastable<number>`, maps
+    // over it.
     const ce = new ComputeEngine();
-    ce.assign('f', ce.box(PAIR as any));
+    ce.assign('f', ce.box(MAPPED_PAIR as any));
     ce.assign('k', ce.box(['Function', ['f', 'a'], 'a']));
     ce.declare('L', 'list<integer>');
     ce.assign('L', ce.box(['List', 1, 2]));

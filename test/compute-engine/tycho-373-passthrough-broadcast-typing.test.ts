@@ -98,9 +98,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expectAtMost(ce, 'R_{Z2}(1,2,3,0,0,L)', 'number');
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a list of angles: the lifted element is typed from the body', () => {
+  test('a list of angles: the lifted element is typed from the body', () => {
     const ce = rotationChain();
     ce.assign('L', ce.parse('[1,2,3]'));
     expectAtMost(ce, 'R(1,2,3,0,0,L)', 'list<tuple<number, number, number>>');
@@ -115,39 +113,44 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     ).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a declared, valueless list of angles lifts the same way', () => {
+  test('a declared, valueless list of angles lifts the same way', () => {
     const ce = rotationChain();
     ce.declare('A', 'list<number>');
     const t = ce.box(['R', 1, 2, 3, 0, 0, 'A']).type;
     expect(`${t}`).toBe('list<tuple<number, number, number>>');
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('F_1(x, y, z) := (−y, z, x) over three lists', () => {
+  test('F_1(x, y, z) := (−y, z, x) over three lists', () => {
+    // The LaTeX point `(-y, z, x)` reads untyped parameters, so it is a
+    // `PointList`: lists at its coordinates give a list of points, typed
+    // from the body.
     const ce = new ComputeEngine();
     ce.parse('F_1(x,y,z) := (-y, z, x)').evaluate();
     expect(ce.box('F_1').type.toString()).toBe(
       '(x: unknown, y: unknown, z: unknown) -> tuple<number, unknown, unknown>'
     );
     const call = ce.parse('F_1([1,2],[3,4],[5,6])');
-    expect(call.type.toString()).toBe('list<tuple<integer, integer, integer>>');
-    expect(call.evaluate().toString()).toBe('[(-3, 5, 1),(-4, 6, 2)]');
-    // One list beside scalars broadcasts over the list alone.
-    expect(ce.parse('F_1(1,[3,4],5)').type.toString()).toBe(
-      'list<tuple<integer, integer, integer>>'
+    expect(call.type.toString()).toBe(
+      'list<tuple<integer, integer, integer>^2>'
     );
+    const value = call.evaluate();
+    expect(value.toString()).toBe('[(-3, 5, 1),(-4, 6, 2)]');
+    expect(value.type.matches(call.type)).toBe(true);
+    // One list beside scalars: the scalars are repeated in each point.
+    const one = ce.parse('F_1(1,[3,4],5)');
+    expect(one.type.toString()).toBe(
+      'list<tuple<integer, integer, integer>^2>'
+    );
+    expect(one.evaluate().toString()).toBe('[(-3, 5, 1),(-4, 5, 1)]');
     // A real list types its cells real.
     expect(ce.parse('F_1([1.5,2],[3,4],[5,6])').type.toString()).toBe(
-      'list<tuple<integer, integer, real>>'
+      'list<tuple<integer, integer, real>^2>'
     );
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('the same on a function held as an assigned lambda value (the Tycho route)', () => {
+  test('the same on a function held as an assigned lambda value (the Tycho route)', () => {
+    // A MathJSON `Tuple` is not a `PointList`: the untyped parameters bind
+    // the lists whole, and the call is a tuple of lists.
     const ce = new ComputeEngine();
     ce.assign('F_1', [
       'Function',
@@ -156,11 +159,17 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       'ceArg_1',
       'ceArg_2',
     ] as any);
-    expect(
-      ce
-        .box(['F_1', ['List', 1, 2], ['List', 3, 4], ['List', 5, 6]])
-        .type.toString()
-    ).toBe('list<tuple<integer, integer, integer>>');
+    const tuple = 'tuple<vector<integer^2>, vector<integer^2>, vector<integer^2>>';
+    const call = ce.box([
+      'F_1',
+      ['List', 1, 2],
+      ['List', 3, 4],
+      ['List', 5, 6],
+    ]);
+    expect(call.type.toString()).toBe(tuple);
+    const value = call.evaluate();
+    expect(value.toString()).toBe('([-3,-4], [5,6], [1,2])');
+    expect(value.type.matches(call.type)).toBe(true);
     const ce2 = new ComputeEngine();
     ce2.declare('F_1', 'function');
     ce2.assign('F_1', [
@@ -171,25 +180,28 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       'z',
     ] as any);
     expect(ce2.lookupDefinition('F_1')).toHaveProperty('value');
-    expect(
-      ce2
-        .box(['F_1', ['List', 1, 2], ['List', 3, 4], ['List', 5, 6]])
-        .type.toString()
-    ).toBe('list<tuple<integer, integer, integer>>');
+    const call2 = ce2.box([
+      'F_1',
+      ['List', 1, 2],
+      ['List', 3, 4],
+      ['List', 5, 6],
+    ]);
+    expect(call2.type.toString()).toBe(tuple);
+    expect(call2.evaluate().toString()).toBe('([-3,-4], [5,6], [1,2])');
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a nested list is mapped at its leaves', () => {
+  test('a nested list at a coordinate of a LaTeX point gives one point per row', () => {
+    // The `PointList` of `(-y, z, x)` pairs the elements of the list at
+    // `x`, here the rows, with the scalars at `y` and `z`.
     const ce = new ComputeEngine();
     ce.parse('F_1(x,y,z) := (-y, z, x)').evaluate();
     const call = ce.parse('F_1([[1,2],[3,4]], 5, 6)');
     expect(call.type.toString()).toBe(
-      'list<list<tuple<integer, integer, integer>>>'
+      'list<tuple<integer, integer, vector<integer^2>>^2>'
     );
-    expect(call.evaluate().toString()).toBe(
-      '[[(-5, 6, 1),(-5, 6, 2)],[(-5, 6, 3),(-5, 6, 4)]]'
-    );
+    const value = call.evaluate();
+    expect(value.toString()).toBe('[(-5, 6, [1,2]),(-5, 6, [3,4])]');
+    expect(value.type.matches(call.type)).toBe(true);
   });
 
   test('a declared broadcastable<T> slot plan maps one rank: a nested row binds whole', () => {
@@ -244,9 +256,10 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     ).toBe('matrix<integer^(2x2)>');
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a generic literal keeps its one-level wrap and is not derived', () => {
+  test('a generic literal keeps its one-level wrap and is not derived', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps the literal over the leaves of
+    // the operand.
     // The type solver binds the type parameter itself (to the leaves of the
     // operand), so the result is not derived from the body. The call maps
     // the literal over the leaves, so the result has the operand's shape: a
@@ -255,7 +268,11 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     const ce = new ComputeEngine();
     ce.assign('g', [
       'Function',
-      ['Typed', ['Tuple', 'x', 'x'], { str: '(x: T) -> tuple<T, T> where T' }],
+      [
+        'Typed',
+        ['Tuple', 'x', 'x'],
+        { str: '(x: broadcastable<T>) -> tuple<T, T> where T: number' },
+      ],
       'x',
     ] as any);
     const call = ce.box(['g', ['List', ['List', 1, 2], ['List', 3, 4]]]);
@@ -265,9 +282,10 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a generic literal over a ragged list is typed by the leaves of its rows', () => {
+  test('a generic literal over a ragged list is typed by the leaves of its rows', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps the literal over the leaves of
+    // the operand.
     // The rows of `[[1], [2, 3]]` differ in length, so its type is
     // `list<vector<integer^1> | vector<integer^2>>`. The call maps the
     // literal over the leaves of every row, so the type parameter binds to
@@ -279,7 +297,11 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     const ce = new ComputeEngine();
     ce.assign('g', [
       'Function',
-      ['Typed', ['Tuple', 'x', 'x'], { str: '(x: T) -> tuple<T, T> where T' }],
+      [
+        'Typed',
+        ['Tuple', 'x', 'x'],
+        { str: '(x: broadcastable<T>) -> tuple<T, T> where T: number' },
+      ],
       'x',
     ] as any);
     const call = ce.box(['g', ['List', ['List', 1], ['List', 2, 3]]]);
@@ -289,9 +311,10 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a generic literal over an alias that names itself as a union arm', () => {
+  test('a generic literal over an alias that names itself as a union arm', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps the literal over the leaves of
+    // the operand.
     // `lcyc` unfolds to `lcyc | list<integer>`, which contains `lcyc`
     // again. The `lcyc` arm adds no value, so the solver reads the operand
     // as `list<integer>` and binds `T` to its leaves, `integer`
@@ -304,7 +327,11 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     ce.declareType('lcyc', 'lcyc | list<integer>', { alias: true });
     ce.assign('g', [
       'Function',
-      ['Typed', ['Tuple', 'x', 'x'], { str: '(x: T) -> tuple<T, T> where T' }],
+      [
+        'Typed',
+        ['Tuple', 'x', 'x'],
+        { str: '(x: broadcastable<T>) -> tuple<T, T> where T: number' },
+      ],
       'x',
     ] as any);
     ce.declare('v', 'lcyc');
@@ -316,16 +343,22 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
+  // Pending: CE-2187 (a generic `broadcastable<T>` refuses this argument).
   test.skip('a generic literal over a list whose element is a self-referential alias', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps the literal over the leaves of
+    // the operand.
     // The elements of `w` are `lcyc`, that is `list<integer>`, so the call
     // maps two levels down, and the rows of the value differ in length.
     const ce = new ComputeEngine();
     ce.declareType('lcyc', 'lcyc | list<integer>', { alias: true });
     ce.assign('g', [
       'Function',
-      ['Typed', ['Tuple', 'x', 'x'], { str: '(x: T) -> tuple<T, T> where T' }],
+      [
+        'Typed',
+        ['Tuple', 'x', 'x'],
+        { str: '(x: broadcastable<T>) -> tuple<T, T> where T: number' },
+      ],
       'x',
     ] as any);
     ce.declare('w', 'list<lcyc>');
@@ -337,16 +370,22 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
+  // Pending: CE-2187 (a generic `broadcastable<T>` refuses this argument).
   test.skip('a generic literal over an alias that nests itself in a list element', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps the literal over the leaves of
+    // the operand.
     // A value of `lnest` has leaves at any depth, so the type parameter
     // binds to `any` and the result is a list of any depth.
     const ce = new ComputeEngine();
     ce.declareType('lnest', 'list<lnest> | list<integer>', { alias: true });
     ce.assign('g', [
       'Function',
-      ['Typed', ['Tuple', 'x', 'x'], { str: '(x: T) -> tuple<T, T> where T' }],
+      [
+        'Typed',
+        ['Tuple', 'x', 'x'],
+        { str: '(x: broadcastable<T>) -> tuple<T, T> where T: number' },
+      ],
       'x',
     ] as any);
     ce.declare('n', 'lnest');
@@ -358,9 +397,10 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a generic literal over an alias of a list binds the leaves, not the alias', () => {
+  test('a generic literal over an alias of a list binds the leaves, not the alias', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps the literal over the leaves of
+    // the operand.
     // `L` is a transparent alias of `list<integer>`. The call maps over the
     // integers of the value, so `T` is `integer`. `T` bound to `L` gave
     // `list<tuple<L, L>>` and, for the identity, `list<L>`.
@@ -368,12 +408,16 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     ce.declareType('L', 'list<integer>', { alias: true });
     ce.assign('g', [
       'Function',
-      ['Typed', ['Tuple', 'x', 'x'], { str: '(x: T) -> tuple<T, T> where T' }],
+      [
+        'Typed',
+        ['Tuple', 'x', 'x'],
+        { str: '(x: broadcastable<T>) -> tuple<T, T> where T: number' },
+      ],
       'x',
     ] as any);
     ce.assign('id', [
       'Function',
-      ['Typed', 'x', { str: '(x: T) -> T where T' }],
+      ['Typed', 'x', { str: '(x: broadcastable<T>) -> T where T: number' }],
       'x',
     ] as any);
     ce.declare('a', 'L');
@@ -387,16 +431,19 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(same.evaluate().type.matches(same.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a lambda with no signature over a self-referential alias', () => {
-    // The count of list levels of the result unfolds `lcyc` under the
-    // descent guard (`nestedBroadcastResultType`). Without the guard the
-    // `lcyc` arm of `lcyc | list<integer>` was unfolded again and again,
-    // and reading `.type` overflowed the stack.
+  test('a lambda with a broadcastable parameter over a self-referential alias', () => {
+    // A `broadcastable<number>` parameter maps the list. The count of list
+    // levels of the result unfolds `lcyc` under the descent guard
+    // (`nestedBroadcastResultType`): the `lcyc` arm of
+    // `lcyc | list<integer>` is not unfolded again, and reading `.type`
+    // ends.
     const ce = new ComputeEngine();
     ce.declareType('lcyc', 'lcyc | list<integer>', { alias: true });
-    ce.assign('h', ['Function', ['Tuple', 'x', 'x'], 'x'] as any);
+    ce.assign('h', [
+      'Function',
+      ['Tuple', 'x', 'x'],
+      ['Typed', 'x', "'broadcastable<number>'"],
+    ] as any);
     ce.declare('v', 'lcyc');
     ce.assign('v', ce.box(['List', 1, 2]));
     const call = ce.box(['h', 'v']);
@@ -406,16 +453,21 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Stage C of the parameter-binding model: a tuple built from a
-  // whole-bound list parameter.
-  test.skip('a generic literal over a list of tensors of unknown rank', () => {
+  test('a generic literal over a list of tensors of unknown rank', () => {
+    // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
+    // cannot hold a list, so the call maps the literal over the leaves of
+    // the operand.
     // Each element of a `list<tensor<integer>>` is a tensor with its own
     // rank, so the elements of the value can have different depths, and
     // the result is a nested list.
     const ce = new ComputeEngine();
     ce.assign('g', [
       'Function',
-      ['Typed', ['Tuple', 'x', 'x'], { str: '(x: T) -> tuple<T, T> where T' }],
+      [
+        'Typed',
+        ['Tuple', 'x', 'x'],
+        { str: '(x: broadcastable<T>) -> tuple<T, T> where T: number' },
+      ],
       'x',
     ] as any);
     ce.declare('w', 'list<tensor<integer>>');
