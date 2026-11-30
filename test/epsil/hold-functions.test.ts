@@ -533,3 +533,109 @@ describe('doc comments become the definition description', () => {
     );
   });
 });
+
+// CE-1259: a name of the caller in the held operand of a call of a hold
+// function, inside the held argument of another call, denotes the caller's
+// binding, as it does in the argument itself.
+describe('hold: a caller local in a nested held call', () => {
+  const H = 'hold mySum(body, bind i, n) = Sum(body, (i, 1, n))\n';
+
+  test('a local, a parameter, a loop index and a block local', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H + 'function f(p) { let q = p; mySum(mySum(q * j, j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(H + 'function g(p) { mySum(mySum(p * j * k, j, 2), k, 2) }; g(2)')
+    ).toBe(18);
+    expect(
+      value(
+        H +
+          'function h() { [mySum(mySum(p * j, j, 2), k, 2) for p in 1..2] }; h()'
+      )
+    ).toEqual(['List', 6, 12]);
+    expect(
+      value(
+        H +
+          'function m(p) { do { let q = p; mySum(mySum(q * j, j, 2), k, 2) } }; m(2)'
+      )
+    ).toBe(12);
+  });
+
+  test('a hold function without a `bind` parameter', () => {
+    const { value } = fresh();
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(p + 1)) }; f(10)')
+    ).toBe(11);
+  });
+
+  test('a local function in call position', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H +
+          'function f(p) { let g = (x) => p * x; mySum(mySum(g(j), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+  });
+
+  test('a name that a held node binds is not replaced', () => {
+    const { value } = fresh();
+    // The index of the inner call and of a call three levels down, each
+    // with a caller local of the same name.
+    expect(
+      value(
+        H +
+          'function f(p) { let j = 100; mySum(mySum(p * j, j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(p) { let i = 100; mySum(mySum(mySum(p * i, i, 2), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(24);
+  });
+
+  test('a name that is not a read is not replaced', () => {
+    const { value } = fresh();
+    // A qualified name, a local function of a held block, and the key of the
+    // attributes of a `let`, each with a caller local of the same name.
+    expect(
+      value('hold id(e) = e; function f() { let Pi = 3; id(id(std::pi)) }; f()')
+    ).toBe('Pi');
+    expect(
+      value(
+        'hold id(e) = e; function f() { let g = 100; id(id(do { function g(x) { x + 1 }; g(2) })) }; f()'
+      )
+    ).toBe(3);
+    expect(
+      value(
+        'hold id(e) = e; function f(value) { id(id(do { let q = 2; q })) }; f(10)'
+      )
+    ).toBe(2);
+  });
+
+  test('a name in the argument of a hold parameter is not read in the callee', () => {
+    const { value } = fresh();
+    // `wrap` forwards its parameter `e`, written at the top level: the `a`
+    // in it is not `wrap`'s local `a`.
+    expect(
+      value(
+        H +
+          'let a = 5; hold function wrap(e) { let a = 100; mySum(e, k, 2) }; wrap(mySum(a * j, j, 2))'
+      )
+    ).toBe(30);
+  });
+
+  test('a top-level name stays a name', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H + 'let a = 5; function f() { mySum(mySum(a * j, j, 2), k, 2) }; f()'
+      )
+    ).toBe(30);
+  });
+});

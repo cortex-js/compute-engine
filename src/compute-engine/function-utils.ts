@@ -7800,6 +7800,16 @@ function adoptHeldLazyViews(
  * is bounded by the set of the definitions being inlined on the current
  * path, so a frame-local whose value mentions itself cannot loop.
  *
+ * A symbol in the held operand of a call of another hold function inside
+ * the argument (`mySum(mySum(q·j, j, 2), k, 2)` in a function with the
+ * local `q`) is not canonical and has no binding yet: it gets one when that
+ * operand is evaluated, in the callee's frame, where the caller's locals are
+ * out of reach. Such a symbol is replaced too, with the binding that its
+ * name finds on the current scope chain, but only where it is a read
+ * (`heldReadNodes`), and only in the argument itself (`byName`): the value
+ * of a hold parameter of the caller was written in another frame, where the
+ * name can denote another binding.
+ *
  * The inlined value of a definition does not depend on where it occurs, so
  * it is computed once per top-level call (`memo`), and a chain of locals
  * that each call the previous one twice is inlined in linear time. A value
@@ -7812,7 +7822,8 @@ function inlineFrameLocals(
   captured: Scope | null | undefined,
   visited: Set<BoxedValueDefinition> = new Set(),
   memo: Map<BoxedValueDefinition, Expression> = new Map(),
-  cuts: { count: number } = { count: 0 }
+  cuts: { count: number } = { count: 0 },
+  byName = true
 ): Expression {
   const reachableFrom = (
     start: Scope | null | undefined,
@@ -7861,13 +7872,39 @@ function inlineFrameLocals(
         captured,
         visited,
         memo,
-        cuts
+        cuts,
+        false
       );
       if (cuts.count === cutsBefore) memo.set(live, inlined);
       return inlined;
     } finally {
       visited.delete(live);
     }
+  };
+  // The nodes of held operands whose operands are reads, and the nodes that
+  // replace them.
+  const reads = byName ? heldReadNodes(ce, expr) : undefined;
+  const replaced = new WeakSet<Expression>();
+  const isRead = (node: Expression) =>
+    reads !== undefined && (reads.has(node) || replaced.has(node));
+  // The value of the caller-frame binding that `name` finds first on the
+  // current scope chain, inlined.
+  const readByName = (
+    name: string,
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression | undefined => {
+    for (
+      let s: Scope | null | undefined = ce.context.lexicalScope;
+      s;
+      s = s.parent
+    ) {
+      const found = s.bindings.get(name);
+      if (found !== undefined)
+        return 'value' in found
+          ? frameValue(name, found.value, shadowed)
+          : undefined;
+    }
+    return undefined;
   };
   return rewriteWithBinders(
     expr,
@@ -7883,8 +7920,116 @@ function inlineFrameLocals(
       return value === undefined
         ? undefined
         : ce.function('Apply', [value, ...ops]);
-    }
+    },
+    // A node of a held operand whose operands are reads: each operand that
+    // is a symbol, and the head, is replaced by name. The names that the
+    // node binds (the `bind` arguments of a call of a hold function) are
+    // not.
+    reads === undefined || reads.size === 0
+      ? undefined
+      : (node, shadowed) => {
+          if (!isFunction(node) || !reads.has(node)) return undefined;
+          const bound = new Set(heldBoundNames(node));
+          const read = (name: string) =>
+            bound.has(name) ? undefined : readByName(name, shadowed);
+          let ops: Expression[] | undefined;
+          node.ops.forEach((op, i) => {
+            const v =
+              isSymbol(op) && !op.isCanonical ? read(op.symbol) : undefined;
+            if (v !== undefined && ops === undefined)
+              ops = node.ops.slice(0, i);
+            ops?.push(v ?? op);
+          });
+          const head = read(node.operator);
+          if (ops === undefined && head === undefined) return undefined;
+          const next =
+            head === undefined
+              ? ce.function(node.operator, ops!, { form: 'raw' })
+              : ce.function('Apply', [head, ...(ops ?? node.ops)], {
+                  form: 'raw',
+                });
+          replaced.add(next);
+          return next;
+        },
+    // The `bind` arguments of a call of a hold function in a held operand
+    // shadow its other operands.
+    reads === undefined || reads.size === 0
+      ? undefined
+      : (node, names) => {
+          if (!isRead(node)) return names;
+          const held = heldBoundNames(node);
+          return held.length === 0 ? names : [...names, ...held];
+        }
   );
+}
+
+/** The operators that are lazy and whose operands are reads. */
+const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
+
+/**
+ * The nodes of the held operands in `expr` (not canonical) whose operands
+ * are reads, for `inlineFrameLocals`. A held operand is an operand of a
+ * call of a hold function other than a `bind` argument. Below it, a node
+ * whose operands are reads is a call of a hold function (its `bind`
+ * arguments excluded), of an operator that is not lazy other than
+ * `KeyValuePair`, of an operator of `HELD_READ_OPERATORS`, or of a local
+ * that holds a function. Any other node (`Assign`, `Module`, `Block`,
+ * `Sum`, `Function`, `Dictionary`, …) can hold names that are not reads, and
+ * nothing below it is a read node.
+ */
+function heldReadNodes(ce: ComputeEngine, expr: Expression): Set<Expression> {
+  const reads = new Set<Expression>();
+  const others = new Set<Expression>();
+  const holdCall = (
+    def: BoxedOperatorDefinition | undefined
+  ): BoxedOperatorDefinition | undefined =>
+    def?.lazy === true &&
+    (def as { _isMultiClause?: boolean })._isMultiClause === true
+      ? def
+      : undefined;
+  // The operands of the call `e` of the hold function `def` that are held.
+  const heldOperands = (
+    ops: ReadonlyArray<Expression>,
+    def: BoxedOperatorDefinition
+  ) => {
+    const roles = def.operandRoles(ops);
+    return ops.filter((_, i) => roles?.[i] !== 'bound');
+  };
+  const notRead = (e: Expression): void => {
+    if (!isFunction(e) || e._numericStore !== undefined || others.has(e))
+      return;
+    others.add(e);
+    for (const op of e.ops) notRead(op);
+  };
+  const held = (e: Expression): void => {
+    if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
+      return;
+    if (e.isCanonical) return canonical(e);
+    const def = ce.lookupDefinition(e.operator);
+    const op =
+      def !== undefined && 'operator' in def ? def.operator : undefined;
+    const hold = holdCall(op);
+    if (
+      hold === undefined &&
+      !HELD_READ_OPERATORS.has(e.operator) &&
+      (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
+      (def === undefined || !('value' in def))
+    )
+      return notRead(e);
+    reads.add(e);
+    for (const x of hold === undefined ? e.ops : heldOperands(e.ops, hold))
+      held(x);
+  };
+  const canonical = (e: Expression): void => {
+    if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
+      return;
+    const hold = holdCall(e.operatorDefinition);
+    if (hold !== undefined) for (const x of heldOperands(e.ops, hold)) held(x);
+    else for (const x of e.ops) canonical(x);
+  };
+  canonical(expr);
+  for (const e of others) reads.delete(e);
+  return reads;
 }
 
 /**

@@ -207,6 +207,22 @@
 
 ### Resolved Issues
 
+- **In a function, a call of a hold function inside the held argument of
+  another call reads the function's locals** (CE-1259). A local, a parameter
+  or a loop index of the function in the inner call's held operand stayed a
+  name in the result:
+
+  ```
+  hold mySum(body, bind i, n) = Sum(body, (i, 1, n))
+  function f(p) { let q = p; mySum(mySum(q * j, j, 2), k, 2) }
+  f(2)  // was 6q, now 12
+  ```
+
+  The same call at the top level already gave `12`. Such a name is replaced
+  where it is an operand of arithmetic, of a list, of a function that is not
+  lazy, or of another call of a hold function. Inside another held operator of
+  the inner call, such as a `Sum` or a block, it stays a name, as before.
+
 - **A function that reads an element of its list parameter and also adds the
   list can be defined** (CE-1246). The read `L[1]` gives the parameter of
   `L ↦ L[1] + L` the type `tuple<number>`, and the sum of that tuple and a
