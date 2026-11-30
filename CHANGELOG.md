@@ -33,6 +33,17 @@
   minimum or a maximum of integers now proves an integer, as a sum or a product
   of integers does, and the function compiles.
 
+### Resolved Issues
+
+- **An Epsil type error at a variable operand of a sum of three terms
+  underlines the variable** (CE-1981). In the body
+  `let y = nr(t); figureDraw(1 + y + 2)`, with `nr` declared `-> nothing`, the
+  error "expected `number`, got `nothing` at `y`" underlined the `2`, an operand
+  that did not make the error. It now underlines the `y`. The same holds for a
+  product such as `2 * y * 3`, and for a call operand: `2 + nr(t) + 3`
+  underlines `nr(t)`. When the sum has the operand `y` twice, the whole sum is
+  underlined.
+
 ## 0.207.0 _2026-11-29_
 
 ### New Features
