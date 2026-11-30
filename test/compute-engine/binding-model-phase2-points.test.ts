@@ -556,6 +556,26 @@ describe('serialization', () => {
         .toString()
     ).toBe('[(1, 1),(2, 2)]');
   });
+
+  test('the body of a literal, serialized without the literal, keeps the long spelling', () => {
+    // The text of the body alone holds no function: a re-parse reads `t` as
+    // a free symbol, and `(t, t^2)` as a tuple.
+    const ce = engine();
+    const f = ce.parse('t \\mapsto (t, t^2)') as any;
+    const body = f.op1.op1;
+    expect(body.operator).toBe('PointList');
+    expect(body.latex).toBe('\\operatorname{PointList}(t, t^2)');
+    expect(ce.parse(body.latex).operator).toBe('PointList');
+    expect(f.latex).toBe('t\\mapsto(t, t^2)');
+    // A literal inside the serialized expression is printed with its body.
+    const g = ce.parse('s \\mapsto t \\mapsto (t, t^2)') as any;
+    expect(g.latex).toBe('s\\mapsto t\\mapsto(t, t^2)');
+    expect(ce.parse(g.latex).isSame(g)).toBe(true);
+    // The body of the outer literal holds the inner literal whole.
+    const inner = g.op1.op1;
+    expect(inner.operator).toBe('Function');
+    expect(inner.latex).toBe('t\\mapsto(t, t^2)');
+  });
 });
 
 describe('compiled code', () => {

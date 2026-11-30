@@ -276,8 +276,17 @@ function tupleOperandSources(
  * `PointList` is spelled `(…)` only when every re-parse reads it back. Without
  * it, in one of them: a `Tuple` is spelled `\operatorname{Tuple}(…)` when
  * some re-parse reads `(…)` as a `PointList`.
+ *
+ * With `printed`, the parameter must also be one of these definitions: the
+ * parameters of the function literals that the serialized expression holds
+ * around `x`. The body of `t ↦ (t, t^2)` serialized alone prints no literal,
+ * and its re-parse reads `t` as a free symbol.
  */
-function readsListParameter(x: Expression, both = false): boolean {
+function readsListParameter(
+  x: Expression,
+  both = false,
+  printed?: ReadonlySet<unknown>
+): boolean {
   const pending: Expression[] = [x];
   while (pending.length > 0) {
     const e = pending.pop()!;
@@ -285,10 +294,26 @@ function readsListParameter(x: Expression, both = false): boolean {
       const def = e.valueDefinition;
       const declared = isListReceivingParameter(def);
       const annotated = isListReceivingAnnotatedParameter(def);
-      if (both ? declared && annotated : declared || annotated) return true;
+      if (
+        (both ? declared && annotated : declared || annotated) &&
+        (printed === undefined || printed.has(def))
+      )
+        return true;
     } else if (isFunction(e)) pending.push(...e.ops);
   }
   return false;
+}
+
+/** The definitions of the symbols of the parameter operand `param` of a
+ * function literal, added to `into`. */
+function addParameterDefinitions(param: Expression, into: Set<unknown>): void {
+  const pending: Expression[] = [param];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (isSymbol(e)) {
+      if (e.valueDefinition !== undefined) into.add(e.valueDefinition);
+    } else if (isFunction(e)) pending.push(...e.ops);
+  }
 }
 
 /**
@@ -298,8 +323,9 @@ function readsListParameter(x: Expression, both = false): boolean {
  * parse rule of a LaTeX point (`isPointListReading()`, applied by the
  * `Delimiter` canonical handler in `library/core.ts`) reads it as a list of
  * points through a parameter that may receive a list in every re-parse
- * (`readsListParameter()` with `both`): `(t, t^2)` in the body of
- * `t ↦ …`. It has at least two operands (`(t,)` is a `Tuple` of one
+ * (`readsListParameter()` with `both`), of a function literal that `expr`
+ * holds around it: `(t, t^2)` in the body of `t ↦ …`, when the literal is
+ * serialized and not its body alone. It has at least two operands (`(t,)` is a `Tuple` of one
  * element), and no operand is a list of numbers
  * (`isPointListCoordinateSource`): such a `PointList` keeps the spelling
  * `\operatorname{PointList}(…)`, which reads back in every scope. Two
@@ -315,8 +341,14 @@ function pointListSpellings(
 ): Map<string, boolean> {
   const result = new Map<string, boolean>();
   if (!expr.isCanonical && !expr.isStructural) return result;
-  const visit = (e: Expression): void => {
+  const visit = (e: Expression, enclosing: ReadonlySet<unknown>): void => {
     if (!isFunction(e)) return;
+    let printed = enclosing;
+    if (e.operator === 'Function') {
+      const inner = new Set(enclosing);
+      for (const param of e.ops.slice(1)) addParameterDefinitions(param, inner);
+      printed = inner;
+    }
     if (e.operator === 'PointList' && !e.ops.some(containsObject)) {
       const keys = [JSON.stringify(e.ops.map((op) => op.json))];
       if (jsonOptions !== undefined)
@@ -326,13 +358,15 @@ function pointListSpellings(
       const short =
         e.nops >= 2 &&
         !e.ops.some((op) => isPointListCoordinateSource(op)) &&
-        isPointListReading(e.ops, (op) => readsListParameter(op, true));
+        isPointListReading(e.ops, (op) =>
+          readsListParameter(op, true, printed)
+        );
       for (const key of keys)
         result.set(key, (result.get(key) ?? true) && short);
     }
-    for (const op of e.ops) visit(op);
+    for (const op of e.ops) visit(op, printed);
   };
-  visit(expr);
+  visit(expr, new Set());
   return result;
 }
 
