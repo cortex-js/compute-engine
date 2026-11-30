@@ -4020,9 +4020,13 @@ program whose last statement is a definition is `Nothing` and declines.
 - `N(x)` and `N(x, p)` of a number (an integer, a rational, a real or a
   complex), a string or a boolean is `x`. `p`, when given, is a literal integer
   of at least 15: the interpreter rounds to `p` digits, and `N(1/3, 15)` is
-  `0.333333333333333`, 1e-15 from the double. Another precision, another operand
-  (`N([x, 2])`), a number in the interval mode (the enclosure of `x` need not
-  hold the rounded number) and the `bigint` mode decline.
+  `0.333333333333333`, 1e-15 from the double. On JavaScript, `N` of a list or a
+  tuple of real numbers, or of lists and tuples of them (a list of points, a
+  pair of points, `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is
+  `N` of a dictionary literal of such values (below, "Records"). Another
+  precision, another operand (`N([t, "a"])`), a number in the interval mode (the
+  enclosure of `x` need not hold the rounded number) and the `bigint` mode
+  decline.
 - `MatchesType(x, T)` (`x is T`) is the constant `True` when the static type of
   `x` is a subtype of `T`, `False` when the two types do not overlap
   (`x is string` of `x: real`); otherwise it declines (`x is integer` of
@@ -4194,7 +4198,8 @@ tuple, the discharges of `absent()`.
   dictionary when each value is its own `N` (`isOwnN()` of `numeric()`): a
   string, a boolean, `Nothing` or a number, a list, a tuple or a list of tuples
   of numbers, or a record of no names (a `Tuple` or a `List` literal of mixed
-  lanes) or a dictionary literal of such values (CE-1970:
+  lanes, also one that holds its head because it goes to a function of the host;
+  CE-2088) or a dictionary literal of such values (CE-1970:
   `N({bounds -> ((0, 0), (t, 1)), grid -> true}, 15)`); a complex number, a
   colour or a record of a nominal type declines. `N` of `Nothing` is `Nothing`.
   A `Tuple` pattern of a `Match` does not take a value of a named tuple type

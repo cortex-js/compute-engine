@@ -196,38 +196,43 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       if (cx.bigint) decline(e, 'N in the bigint mode');
       return cx.value(x, want);
     }
-    // A list or a tuple of reals, whose `N` is the list of the `N` of its
+    // A list or a tuple of reals, or of lists and tuples of reals (a pair
+    // of points; CE-2088), whose `N` is the list of the `N` of its
     // elements (README, "Match, x is T and N"); and a value of no stated
     // type or of type `any` (a parameter that holds the type of its
     // argument, `held()` of `lower-functions.ts`) by its IR type: a real,
     // an integer, a string, a boolean, a colour or `Nothing` (whose `N` is
     // itself), or a list or a tuple of reals (CE-1652, step 4b).
+    const ofReals = (u: Type): boolean =>
+      isSubtype(u, 'real') ||
+      (typeof u === 'object' &&
+        ((u.kind === 'list' && ofReals(u.elements)) ||
+          (u.kind === 'tuple' && u.elements.every((w) => ofReals(w.type)))));
     const list =
       typeof t === 'object' &&
-      ((t.kind === 'list' && isSubtype(t.elements, 'real')) ||
-        (t.kind === 'tuple' &&
-          t.elements.every((u) => isSubtype(u.type, 'real'))));
+      (t.kind === 'list' || t.kind === 'tuple') &&
+      ofReals(t);
     // A dictionary: its record, by the IR type below.
     const dictionary =
       typeof t === 'object' && (t.kind === 'record' || t.kind === 'dictionary');
     if (!list && !dictionary && !isUntyped(t))
       decline(
         e,
-        `N of a value of type ${typeToString(t)} (only a number, a string, a boolean, or a list or a tuple of real numbers)`
+        `N of a value of type ${typeToString(t)} (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
       );
     if (cx.interval)
       decline(e, 'N of a list or of a value of type any in the interval mode');
     if (cx.bigint) decline(e, 'N in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
-    const reals = vt.lane === 'real' || vt.lane === 'integer';
-    // A dictionary literal (CE-1771) whose values are values whose `N` is
-    // the value itself: the interpreter's `N` of the dictionary is the
-    // dictionary (`canvas(figures, {grid -> true})`). Such a value is a
-    // scalar string, boolean, `Nothing` or number, a list, a tuple or a
-    // list of tuples of numbers, or a `Tuple` or a `List` literal of mixed
-    // lanes or a dictionary literal of such values (CE-1970: `{bounds ->
-    // ((0, 0), (t, 1)), grid -> true}`), whose numbers are doubles already.
+    // A value whose `N` is the value itself: a scalar string, boolean,
+    // `Nothing` or number, a list or a tuple of numbers of any depth (a
+    // list of points, a pair of points; CE-2088), or a record of no
+    // nominal type of such values: a `Tuple` or a `List` literal of mixed
+    // lanes, whose head the record holds when the value goes to a function
+    // of the host (`literal()` of `lower-records.ts`), or a dictionary
+    // literal (CE-1771, CE-1970: `{bounds -> ((0, 0), (t, 1)), grid ->
+    // true}`). Its numbers are doubles already.
     const isOwnN = (f: FieldType, mark: number | undefined): boolean => {
       if (f.shape.length === 0 && mark === undefined && f.lane !== 'record')
         return ['string', 'boolean', 'nothing', 'integer', 'real'].includes(
@@ -238,26 +243,23 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       return (
         isRecord(f) &&
         f.nominal === undefined &&
-        (f.head === undefined || f.head === 'Dictionary') &&
         (f.fields ?? []).every((g, k) => isOwnN(g, f.marks?.[k]))
       );
     };
-    if (
-      isRecord(vt) &&
-      vt.head === 'Dictionary' &&
-      vt.nominal === undefined &&
-      (vt.fields ?? []).every((f, k) => isOwnN(f, vt.marks?.[k]))
-    )
-      return v;
+    // A colour is its own `N` too, but not as an element of a list or of a
+    // record; and a flat list of numbers also when it is opaque.
+    const mark = cx.tuples.get(v);
     const ok =
-      vt.shape.length === 0
-        ? !cx.tuples.has(v) &&
-          (reals || ['string', 'boolean', 'color', 'nothing'].includes(vt.lane))
-        : vt.shape.length === 1 && reals && (cx.tuples.get(v) ?? 0) === 0;
+      vt.shape.length === 0 && !isRecord(vt) && mark === undefined
+        ? isOwnN(vt, undefined) || vt.lane === 'color'
+        : isOwnN(vt, mark) ||
+          (vt.shape.length === 1 &&
+            (vt.lane === 'real' || vt.lane === 'integer') &&
+            (mark ?? 0) === 0);
     if (!ok)
       decline(
         e,
-        `N of a value of type ${typeToString(t)}, here ${irTypeToString(vt, cx.tuples.get(v) ?? -1)} (only a number, a string, a boolean, a colour, Nothing, or a list or a tuple of real numbers)`
+        `N of a value of type ${typeToString(t)}, here ${irTypeToString(vt, mark ?? -1)} (only a number, a string, a boolean, a colour, Nothing, a list or a tuple of real numbers or of such lists and tuples, or a dictionary or a record of no type name of such values)`
       );
     return v;
   };

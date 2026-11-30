@@ -2,6 +2,14 @@
 
 ### Improvements
 
+- **Compiled JavaScript gives `N` of a pair of points.** `N(x, 15)` of a tuple
+  or a list whose elements are tuples or lists of real numbers, such as
+  `N(((-2, -2), (t, 2)), 15)` or `N([(0, 0), (t, 1)], 15)`, declined ("N of a
+  value of type tuple<tuple<integer, integer>, tuple<real, integer>>"), and so
+  did `N({bounds -> ((-2, -2), (2, 2))}, 15)` in a function that also calls a
+  function of the host. So a timer callback that draws a canvas with the
+  option `bounds` ran in the interpreter. These now compile.
+
 - **Compiled JavaScript removes an argument from the arguments of a
   variadic function.** In a function such as
   `function group(...items) { figureGroup(listFrom(items)) }`,
