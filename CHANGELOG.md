@@ -2,6 +2,16 @@
 
 ### Improvements
 
+- **Compiled JavaScript copies a field of a union type into the payload of a
+  record type.** After `type T = record{a: string | nothing, b: real, n: real}`
+  with its constructor function, the call `T({a -> s.a, b -> s.b, n -> t})`
+  declined ("a read of the field a of S, of a union type, other than to copy it
+  into a record") when `s.a` could hold a string or `Nothing`, for example after
+  a loop that changes `s`, although the call `T(s.a, s.b, t)` compiled. So a
+  timer callback that draws a styled shape with the payload form ran in the
+  interpreter. It now compiles when the key of the payload is declared with a
+  union type that the static type of the field proves.
+
 - **Compiled JavaScript gives `N` of a pair of points.** `N(x, 15)` of a tuple
   or a list whose elements are tuples or lists of real numbers, such as
   `N(((-2, -2), (t, 2)), 15)` or `N([(0, 0), (t, 1)], 15)`, declined ("N of a

@@ -201,9 +201,10 @@ function settledList(
 
 /** The scalar of the IR type `t` (no tuple mark when `!marked`) is of the
  *  engine type `d`: its lane names an engine type that is a subtype of
- *  `d`. A list, a tuple and a record do not prove a type here. */
+ *  `d`. A list, a tuple and a record do not prove a type here, nor does a
+ *  `mixed` opaque value, whose lane is one of those it can hold. */
 export function laneProves(t: FieldType, marked: boolean, d: Type): boolean {
-  if (t.shape.length > 0 || marked) return false;
+  if (t.shape.length > 0 || marked || t.opaque === 'mixed') return false;
   // An array: its type, of its cells (`lower-arrays.ts`).
   if (t.array !== undefined)
     return isSubtype({ kind: 'array', elements: t.array.type }, d);
@@ -553,8 +554,14 @@ export function recordLowering(
    *  that the literal does not have declines. A tagged dictionary (a
    *  string `__tag`, the form of a host's handler, CE-1904) with the keys
    *  `re` and `im` declines, as the result convention would read it as a
-   *  complex number, and its empty `List()` is the empty list of reals. */
-  const dictionary = (e: Expression & DictionaryInterface): V => {
+   *  complex number, and its empty `List()` is the empty list of reals.
+   *  `copies`: the keys whose value, when it is the read of a `mixed`
+   *  opaque field, is a copy of that field (`copying()`), as the payload of
+   *  a declared record type does at a field of a union type (`payload()`). */
+  const dictionary = (
+    e: Expression & DictionaryInterface,
+    copies?: (key: string) => boolean
+  ): V => {
     if (!javascript)
       decline(e, 'a dictionary, a record: records compile on javascript only');
     const tagged = isString(e.get('__tag'));
@@ -563,21 +570,24 @@ export function recordLowering(
         e,
         'a tagged result with fields re and im, reserved for complex results'
       );
-    const values = e.values.map((x) => {
+    const values = e.values.map((x, k) => {
       // A key of the value `Nothing`: the interpreter keeps it, and the
       // field is of the lane `nothing`, as a field of a named tuple.
       if (isSymbol(x, 'Nothing'))
         return b.op('nothing', [], { lane: 'nothing', shape: [] });
       if (tagged && isFunction(x, 'List') && x.nops === 0 && cx.isLibrary(x))
         return cx.emptyList(x, 'real');
-      return cx.value(x)!;
+      return copies?.(e.keys[k])
+        ? copying(x, () => cx.value(x)!)
+        : cx.value(x)!;
     });
     // The static type of a number or a flat list of numbers, which its
     // lane does not prove (`IRType.proven`; CE-1923, CE-1924).
     const fields = values.map((v, k): IRType | undefined => {
       const t = type(v);
       const s = e.values[k].type.type;
-      return t.shape.length <= 1 &&
+      return t.opaque === undefined &&
+        t.shape.length <= 1 &&
         (t.lane === 'real' || t.lane === 'integer') &&
         !tuples.has(v) &&
         !isUntyped(s) &&
@@ -774,7 +784,11 @@ export function recordLowering(
   /** `Fig({…})`, the raw arm of the constructor of the declared record
    *  type `d` (`rawPayloadCall()`): the value of that type whose payload is
    *  the dictionary literal, which the interpreter checks and keeps, and
-   *  whose constructor function does not run. */
+   *  whose constructor function does not run. The value of a key declared
+   *  with a union type may be the read of a `mixed` opaque field
+   *  (`T({a -> s.a})`): a copy of that field, as an argument of the
+   *  constructor function is (`construct()`); its static type proves the
+   *  key's type in `declared()`. */
   const payload = (e: Fn, d: DeclaredRecord): V => {
     const x = e.ops[0];
     if (!isDictionary(x))
@@ -782,7 +796,13 @@ export function recordLowering(
         e,
         `a value of the type ${d.nominal} whose payload is not a dictionary literal`
       );
-    return declared(e, x, dictionary(x), d);
+    const def = d.def;
+    const copies = (key: string): boolean => {
+      if (def.kind !== 'record') return false;
+      const want = def.elements[key];
+      return typeof want === 'object' && want.kind === 'union';
+    };
+    return declared(e, x, dictionary(x, copies), d);
   };
 
   /** The field `k` (from 0) of the record `r`: the value it was made of,

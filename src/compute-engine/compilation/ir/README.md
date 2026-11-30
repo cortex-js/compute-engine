@@ -4132,8 +4132,10 @@ tuple, the discharges of `absent()`.
   lane and shape are those of its value, and
   `mixed` once two records whose values there differ join (the arms of an `if`,
   a record local that statements replace; `sameFields()`, `commonConstants()`).
-  A `mixed` field is only copied into a constructor (`field()` declines any
-  other read) and is boxed by its run-time value at a host call (`boxOpaque()`
+  A `mixed` field is only copied into a constructor, or into the payload
+  of a declared record type at a key of a union type (`payload()`; CE-2092),
+  and proves no type by its lane (`laneProves()`); `field()` declines any
+  other read. It is boxed by its run-time value at a host call (`boxOpaque()`
   of `print-js.ts`). So a filled and an unfilled `Figure` are one record type,
   whether the fill is a string or a colour; a colour that can be of several
   spaces at such a field still gives two. `Nothing` is a field of the

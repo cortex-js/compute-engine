@@ -3890,7 +3890,9 @@ one of each compile. These rules make that work:
   an argument of a user function.
 - A field that holds a value of either lane (`f.fill` of a value that an
   `if` gives) can be copied into a call of the constructor function, for a
-  parameter that the body only places in its dictionary. Any other read of
+  parameter that the body only places in its dictionary, or into the
+  payload of the type (`R({…, fill -> f.fill})`), at a key declared with a
+  union type that the static type of the field proves. Any other read of
   it declines.
 
 The host receives the interpreter's value `R(payload)`, where the payload
