@@ -110,8 +110,7 @@ Section 6: the parse rule for a LaTeX point in a function body, the type of
 `PointList` computed per call site, the serializer boundary, the round-trip
 test, and a measurement of the blast radius (suite) before the rule lands.
 
-**Stage C is done** (in the working tree of the branch, not committed). What
-it settled:
+**Stage C is done.** What it settled:
 
 - The rule: a LaTeX point `(a, b)` in a function body is `PointList` when a
   coordinate reads a parameter that may receive a list: no declared type,
@@ -119,13 +118,24 @@ it settled:
   `list<number>`, `any`, `value`). A scalar type and `broadcastable<T>` read
   in the body as `T` keep `Tuple`, as do a free symbol, a point outside a
   function and a MathJSON `Tuple`.
-- One predicate decides it on both sides: `isListReceivingParameter()` in
+- The parse rule reads `isListReceivingParameter()` in
   `boxed-expression/function-literal.ts`, a mark on the definition of the
-  parameter set when the parameter is bound. The parser reads it in the
-  `Delimiter` handler (`readsListParameter()` in `library/core.ts`), the
-  serializer in `tupleOperandSources()`
-  (`boxed-expression/latex-serialize-options.ts`), which writes a `Tuple`
-  that would re-parse as `PointList` as `\operatorname{Tuple}(…)`.
+  parameter set when the parameter is bound, in the `Delimiter` handler
+  (`readsListParameter()` in `library/core.ts`).
+- The serializer decides a spelling from what a re-parse of the printed text
+  reads (`boxed-expression/latex-serialize-options.ts`). The printed literal
+  shows only the annotation of a parameter, so a second mark records the
+  annotation alone (`isListReceivingAnnotatedParameter()`); the declared
+  signature of a name stays an input of the parse rule only. A `Tuple` is
+  written `\operatorname{Tuple}(…)` when either mark admits a list
+  (`tupleOperandSources()`): with `F` declared `(real) -> unknown`, the body
+  of `F(t) := (t, t^2)` is a `Tuple`, and `F` prints as
+  `t\mapsto\operatorname{Tuple}(t,t^2)`. A `PointList` is written `(…)` when
+  both marks admit a list and the parse rule reads it back
+  (`pointListSpellings()`, the `readsBackAsPointList` option):
+  `t \mapsto (t, t^2)` prints `t\mapsto(t, t^2)`. Any other `PointList`,
+  one with a list-of-numbers operand included, keeps
+  `\operatorname{PointList}(…)`.
 - The variable of a binder is not such a parameter. The integrand of
   `Integrate` and `Limit` is a lifted function literal, whose parameters are
   not marked; the body of `Sum`, `Product`, `D` and `Series` is not a
@@ -137,16 +147,33 @@ it settled:
   the reading of its parse.
 - `\mapsto` keeps a delimited body as a `Delimiter`, so that the rule reads
   it when the literal is canonicalized.
-- A `PointList` with no list component is the plain tuple of its
-  components, whatever they are, in `canonical`, `type` and `evaluate`
+- One decision, `pointListReading()` in `library/collections.ts`, is read by
+  `canonical`, `type`, `evaluate` and the structural reads (`elementCount`,
+  `elementAt`) of `PointList`. A `PointList` with no component that is or may
+  be a list is the plain tuple of its components, whatever they are
   (option A): `PointList((5, 6), 3)` is `((5, 6), 3)`, and `Q((1, 2))` for
   `Q := a ↦ (2a, 3a)` is `((2, 4), (3, 6))`. A point, a set or a list of
   points is refused only beside a list component. The alternative, refusing
   a point in every `PointList`, changed the value of every call of such a
-  body with a point argument.
-- The type of a call is the per-call-site type of stage B; `PointList` needs
-  no rule of its own. Compiled code gives the interpreter value for a scalar
-  argument and declines a list argument (stage D).
+  body with a point argument. With no list component and a component that
+  may be a list (a union with a list arm, `any`, `value`,
+  `broadcastable<T>`), the value is a tuple, a list of points or an error,
+  and the type is `any`: `PointList(z, (5, 6))` with `z` declared
+  `real | list<real>` is typed `any` (the refusal in `canonical`, which
+  applied before stage C, is not kept: with `z = 3` the value is
+  `(3, (5, 6))`). A component typed `unknown` keeps the reading of a
+  coordinate: a free symbol is a number for compiled code, and a parameter
+  with no declared type is typed again at each call. The structural reads
+  answer only for a list of points: `PointList([(1, 2), (3, 4), (5, 6)], 7)`
+  has no count before evaluation, and its element 2 is `7`.
+- The type of a call is the per-call-site type of stage B. At a parameter
+  declared with a type that admits a list, the literal's own result is `any`
+  (the rule above), so the call is typed from its argument:
+  with `h := (t\colon real | list<real>) \mapsto (t, t^2)`, `h([1, 2])` is
+  `list<tuple<integer, number>^2>`, `h(3)` is `tuple<integer, integer<0..>>`,
+  and `h(y)` with `y` declared `real | list<real>` is `any`. Compiled code
+  gives the interpreter value for a scalar argument and declines a list
+  argument (stage D).
 - Not changed: a `PointList` is not a collection head, so an operand that
   evaluates to an error makes the whole value that error (`f("s")` for
   `f(x) := (-x, x)` is the error, not `(Error(…), "s")`); the type is

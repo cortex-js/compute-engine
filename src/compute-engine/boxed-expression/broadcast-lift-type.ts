@@ -2235,6 +2235,10 @@ export interface BroadcastLiftInput {
    * with a handler (`handlerBroadcastPlan`). `undefined` when every slot
    * maps to the cells. */
   readonly mapsOneRank?: (i: number) => boolean;
+  /** The `T` of slot `i` when it is declared `broadcastable<T>`, for an
+   * operator with a handler plan (`handlerBroadcastPlan`, as
+   * `mapsOneRank`); `undefined` otherwise. */
+  readonly slotElement?: (i: number) => Type | undefined;
   /** `broadcastsOverTuples(operator, def)`: the head broadcasts
    * component-wise over numeric tuples. */
   readonly broadcastsOverTuples: boolean;
@@ -2579,6 +2583,12 @@ function withRankOneLength(t: Type, n: number): Type {
   return t;
 }
 
+/** Whether every value of the type `t` is a list (`list<integer>`,
+ * `vector<2>`), not a tuple, a string or a value that only may be a list. */
+function isSurelyList(t: Type): boolean {
+  return t !== 'never' && t !== 'nothing' && isSubtype(t, 'list');
+}
+
 /**
  * The type of a call that maps exactly one rank (`mapsOneRank`): some slot
  * that maps one rank holds a list, and the call maps every mapped list one
@@ -2587,6 +2597,13 @@ function withRankOneLength(t: Type, n: number): Type {
  * `k := (a: broadcastable<value>) -> value` over `[[1, 2], [3, 4]]` calls
  * its handler with `[1, 2]` and with `[3, 4]`, and is a `list<value>`. The
  * other arms lift once for each rank of the operand.
+ *
+ * An element of a list at a slot that does not map one rank is passed to
+ * the handler as it is, and must be a `T` of that slot: an element that is
+ * a list where `T` cannot hold one is the `incompatible-type` error. With
+ * `k2: (a: broadcastable<value>, b: broadcastable<number>) -> value`,
+ * `k2([1, 2], [[10, 20], [30, 40]])` is a list of two such errors, typed
+ * `list<error>`.
  *
  * `undefined` when no slot that maps one rank holds a list, and when no
  * mapped list has elements that can be lists: a list of scalars is mapped
@@ -2609,6 +2626,12 @@ function oneRankLiftType(
   if (!cells.some((c, i) => c !== undefined && oneRank(i))) return undefined;
   if (cells.every((c) => c === undefined || cannotHoldAList(c)))
     return undefined;
+  const refused = cells.some((c, i) => {
+    if (c === undefined || oneRank(i)) return false;
+    const t = input.slotElement?.(i);
+    return t !== undefined && cannotHoldAList(t) && isSurelyList(c);
+  });
+  if (refused) return { kind: 'list', elements: 'error' };
   // The result for one element: the declared result, solved against the
   // elements, or the type handler called again with each mapped list typed
   // as its element (`abstractCellResult`).

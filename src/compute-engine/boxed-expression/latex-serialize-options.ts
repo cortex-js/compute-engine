@@ -13,11 +13,13 @@ import { shadowsLibraryName } from '../library-shadowing.js';
 import {
   isCardinalityOperand,
   isPointListCoordinateSource,
+  isPointListReading,
 } from '../collection-utils.js';
 import { isNumberExpression, stringValue } from '../../math-json/utils.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { containsObject } from './object-walk.js';
 import {
+  isListReceivingAnnotatedParameter,
   isListReceivingParameter,
   optionalParameterTarget,
 } from './function-literal.js';
@@ -39,6 +41,11 @@ import { isFunctionSymbolName } from './implicit-variable-rule.js';
  * parameter that may receive a list. For example, `Tuple(A, B)`, with `A`
  * and `B` declared `list<real>`, is spelled `\operatorname{Tuple}(A,B)`, and
  * so is `Tuple(t, t)` in the body of `t ↦ …`.
+ *
+ * `readsBackAsPointList` tells the `PointList` serializer to use the
+ * parenthesized list `(a, b, …)` instead of `\operatorname{PointList}(…)`:
+ * only when the parenthesized list parses back as the same `PointList`
+ * (see `pointListSpellings()`).
  *
  * This function returns `true` when ANY operand is a list of numbers
  * (`isPointListCoordinateSource`), and does not check the other operands. The
@@ -73,6 +80,8 @@ export function latexSerializeOptions(
 ): Partial<ParseLatexOptions & SerializeLatexOptions> {
   // Computed when the serializer first meets a tuple, and only once.
   let known: Map<string, boolean> | undefined;
+  // Computed when the serializer first meets a `PointList`, and only once.
+  let pointLists: Map<string, boolean> | undefined;
   // Computed when the serializer first meets a `Count`, and only once.
   let countOperands: Map<string, boolean> | undefined;
   let sourceBindsAbs: boolean | undefined;
@@ -98,6 +107,20 @@ export function latexSerializeOptions(
         // test on the MathJSON alone.
         if (e instanceof CancellationError) throw e;
         return undefined;
+      }
+    },
+    readsBackAsPointList: (ops: ReadonlyArray<MathJsonExpression>) => {
+      if (source === undefined) return false;
+      try {
+        return ce._resolveOnly(() => {
+          pointLists ??= pointListSpellings(source, sourceJson);
+          return pointLists.get(JSON.stringify(ops)) ?? false;
+        });
+      } catch (e) {
+        // As for `readsAsPointList` above. The long spelling is always
+        // correct.
+        if (e instanceof CancellationError) throw e;
+        return false;
       }
     },
     readsAsCardinality: (op: MathJsonExpression) => {
@@ -241,19 +264,76 @@ function tupleOperandSources(
 
 /**
  * True when `x` reads a parameter of a function literal that may receive a
- * list (`isListReceivingParameter()`), the predicate that the parse rule
- * reads too (`readsListParameter()` in `library/core.ts`).
+ * list as a re-parse of the printed text reads it. The printed literal shows
+ * the annotation of the parameter only (`isListReceivingAnnotatedParameter()`):
+ * parsed alone, `t\mapsto(t,t^2)` reads `t` as a parameter with no declared
+ * type, also when the literal was assigned to `F` declared `(real) ->
+ * unknown`. The same text parsed as the assignment `F(t)\coloneq(t,t^2)`
+ * reads the declared signature too (`isListReceivingParameter()`, the
+ * predicate of the parse rule, `readsListParameter()` in `library/core.ts`).
+ *
+ * With `both`, the parameter must receive a list in both readings: a
+ * `PointList` is spelled `(…)` only when every re-parse reads it back. Without
+ * it, in one of them: a `Tuple` is spelled `\operatorname{Tuple}(…)` when
+ * some re-parse reads `(…)` as a `PointList`.
  */
-function readsListParameter(x: Expression): boolean {
+function readsListParameter(x: Expression, both = false): boolean {
   const pending: Expression[] = [x];
   while (pending.length > 0) {
     const e = pending.pop()!;
     if (isSymbol(e)) {
       const def = e.valueDefinition;
-      if (isListReceivingParameter(def)) return true;
+      const declared = isListReceivingParameter(def);
+      const annotated = isListReceivingAnnotatedParameter(def);
+      if (both ? declared && annotated : declared || annotated) return true;
     } else if (isFunction(e)) pending.push(...e.ops);
   }
   return false;
+}
+
+/**
+ * For each `PointList` subexpression of `expr`, keyed by the JSON text of the
+ * array of the MathJSON forms of its operands: whether the parenthesized
+ * list of its operands parses back as the same `PointList`. It does when the
+ * parse rule of a LaTeX point (`isPointListReading()`, applied by the
+ * `Delimiter` canonical handler in `library/core.ts`) reads it as a list of
+ * points through a parameter that may receive a list in every re-parse
+ * (`readsListParameter()` with `both`): `(t, t^2)` in the body of
+ * `t ↦ …`. It has at least two operands (`(t,)` is a `Tuple` of one
+ * element), and no operand is a list of numbers
+ * (`isPointListCoordinateSource`): such a `PointList` keeps the spelling
+ * `\operatorname{PointList}(…)`, which reads back in every scope. Two
+ * `PointList`s with the same operands and different bindings give `false`:
+ * the long spelling is always correct.
+ *
+ * The keys are made as in `tupleOperandSources()`: the default MathJSON form
+ * of the operands, and their form with the options `jsonOptions`.
+ */
+function pointListSpellings(
+  expr: Expression,
+  jsonOptions?: Readonly<Partial<JsonSerializationOptions>>
+): Map<string, boolean> {
+  const result = new Map<string, boolean>();
+  if (!expr.isCanonical && !expr.isStructural) return result;
+  const visit = (e: Expression): void => {
+    if (!isFunction(e)) return;
+    if (e.operator === 'PointList' && !e.ops.some(containsObject)) {
+      const keys = [JSON.stringify(e.ops.map((op) => op.json))];
+      if (jsonOptions !== undefined)
+        keys.push(
+          JSON.stringify(e.ops.map((op) => op.toMathJson(jsonOptions)))
+        );
+      const short =
+        e.nops >= 2 &&
+        !e.ops.some((op) => isPointListCoordinateSource(op)) &&
+        isPointListReading(e.ops, (op) => readsListParameter(op, true));
+      for (const key of keys)
+        result.set(key, (result.get(key) ?? true) && short);
+    }
+    for (const op of e.ops) visit(op);
+  };
+  visit(expr);
+  return result;
 }
 
 /**

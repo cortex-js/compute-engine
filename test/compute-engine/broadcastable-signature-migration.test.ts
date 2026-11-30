@@ -361,6 +361,30 @@ describe('BROADCASTABLE SIGNATURES: the derived flag', () => {
       ['Tuple', ['List', 1, 2], 5],
       ['Tuple', ['List', 3, 4], 6],
     ]);
+    // In a call that maps one rank, each row at a slot that maps to the
+    // cells is passed whole: a row that is a list where `T` cannot hold one
+    // is the `incompatible-type` error in its cell, and the call is typed as
+    // a list of errors.
+    engine.declare('k3', {
+      signature: '(a: broadcastable<value>, b: broadcastable<number>) -> value',
+      evaluate: ([a, b], { engine }) => engine.tuple(a, b),
+    });
+    const k3 = engine.box(['k3', ['List', 1, 2], M]);
+    expect(k3.type.toString()).toBe('list<error>');
+    const k3Value = k3.evaluate();
+    expect(k3Value.nops).toBe(2);
+    for (const cell of k3Value.ops!) {
+      expect(cell.operator).toBe('Error');
+      expect(cell.toString()).toContain('incompatible-type');
+    }
+    // A row that is a number is a `T`: the handler runs.
+    const k3Rows = engine.box(['k3', M, ['List', 5, 6]]);
+    expect(k3Rows.type.toString()).toBe('list<value>');
+    expect(k3Rows.evaluate().json).toEqual([
+      'List',
+      ['Tuple', ['List', 1, 2], 5],
+      ['Tuple', ['List', 3, 4], 6],
+    ]);
     // With the flag, the call maps and its type is lifted.
     engine.declare('m', {
       signature: '(a: broadcastable<number>) -> number',

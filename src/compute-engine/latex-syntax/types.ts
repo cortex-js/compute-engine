@@ -2014,6 +2014,22 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
   ) => boolean | undefined;
 
   /**
+   * Whether a `PointList` with these operands can be spelled as the
+   * parenthesized list `(a, b, …)`, because that list parses back as the
+   * same `PointList`: in a function body, when a coordinate reads a
+   * parameter that may receive a list (`(t, t^2)` in the body of
+   * `t \mapsto …`). The compute engine supplies this function when it
+   * serializes an expression. Otherwise, and when it answers `false` or
+   * `undefined`, a `PointList` is spelled `\operatorname{PointList}(…)`,
+   * which always parses back as a `PointList`.
+   *
+   * @internal
+   */
+  readsBackAsPointList?: (
+    operands: ReadonlyArray<MathJsonExpression>
+  ) => boolean | undefined;
+
+  /**
    * Whether `Count` of this operand can be spelled `|…|`. The parser reads
    * `|x|` as `Abs(x)`, and the compute engine writes `Abs` of an operand
    * whose TYPE is a set or a string as `Count`. For any other operand, `|x|`
@@ -2075,11 +2091,15 @@ export type ResolvedSerializeLatexOptions = Omit<
   | 'numericSetStyle'
   | 'indexStyle'
   | 'readsAsPointList'
+  | 'readsBackAsPointList'
   | 'readsAsCardinality'
   | 'readsAsMatrixPowerBase'
   | 'readsAsFunctionSymbol'
 > & {
   readsAsPointList:
+    | ((operands: ReadonlyArray<MathJsonExpression>) => boolean | undefined)
+    | undefined;
+  readsBackAsPointList:
     | ((operands: ReadonlyArray<MathJsonExpression>) => boolean | undefined)
     | undefined;
   readsAsCardinality:

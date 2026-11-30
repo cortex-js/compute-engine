@@ -1028,13 +1028,18 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
   },
   // Desmos point-list surface form: `PointList(...)` zips collection components
   // into a list of point-tuples. Importers emit `\operatorname{PointList}(...)`;
-  // this entry round-trips it (parse at the non-canonical stage too).
+  // this entry round-trips it (parse at the non-canonical stage too). A
+  // point in a function body that parses back as this `PointList` (a
+  // coordinate reads a parameter that may receive a list: the
+  // `readsBackAsPointList` option) is spelled as it was written, `(t, t^2)`.
   {
     name: 'PointList',
     latexTrigger: ['\\operatorname{PointList}'],
     kind: 'function',
     serialize: (serializer, expr) =>
-      '\\operatorname{PointList}' + serializer.wrapArguments(expr),
+      serializer.options.readsBackAsPointList?.(operands(expr)) === true
+        ? serializer.wrapArguments(expr)
+        : '\\operatorname{PointList}' + serializer.wrapArguments(expr),
   },
 
   // --- Euclidean-geometry notation (inert; see the block comment above the

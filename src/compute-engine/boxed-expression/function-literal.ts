@@ -353,23 +353,37 @@ export function isFunctionLiteralParameter(def: object | undefined): boolean {
 
 /**
  * Whether the parameter whose value definition is `def` may receive a list,
- * recorded with `markListReceivingParameter()`.
+ * recorded with `markListReceivingParameter()`: by its declared type
+ * (`_listReceivingParameter`), and by its annotation alone
+ * (`_listReceivingAnnotation`).
  */
-type ListReceivingParameter = { _listReceivingParameter?: boolean };
+type ListReceivingParameter = {
+  _listReceivingParameter?: boolean;
+  _listReceivingAnnotation?: boolean;
+};
 
 /** Record whether the function-literal parameter whose value definition is
  * `def` may receive a list: it is not the variable of a binder body
  * (`liftedBody`: the integrand of `Integrate`, the body of a `Limit`), and
  * its declared type is `undefined` (no declaration, or `unknown`) or can
  * hold a list. `declared` is the type of the parameter in the body: for a
- * parameter declared `broadcastable<T>`, the `T`. */
+ * parameter declared `broadcastable<T>`, the `T`. It is the annotation, or
+ * the type that the declared signature of the name the literal is assigned
+ * to gives a bare parameter. `annotated` is the annotation alone, the type
+ * that the printed literal shows: the LaTeX serializer reads it
+ * (`isListReceivingAnnotatedParameter()`). */
 export function markListReceivingParameter(
   def: object,
   liftedBody: boolean,
-  declared: Type | undefined
+  declared: Type | undefined,
+  annotated: Type | undefined
 ): void {
+  const mayReceive = (t: Type | undefined) =>
+    !liftedBody && (t === undefined || !cannotHoldAList(t));
   (def as ListReceivingParameter)._listReceivingParameter =
-    !liftedBody && (declared === undefined || !cannotHoldAList(declared));
+    mayReceive(declared);
+  (def as ListReceivingParameter)._listReceivingAnnotation =
+    mayReceive(annotated);
 }
 
 /**
@@ -388,11 +402,32 @@ export function isListReceivingParameter(def: object | undefined): boolean {
   );
 }
 
+/**
+ * Whether `def` is the value definition of a parameter of a function literal
+ * whose annotation, as the literal is printed, admits a list: it has no
+ * annotation, or an annotation that can hold a list
+ * (`markListReceivingParameter()`). The declared signature of the name the
+ * literal is assigned to is not read: a printed literal parsed alone does not
+ * see it. The LaTeX serializer reads it beside
+ * {@link isListReceivingParameter} (`latexSerializeOptions()`).
+ */
+export function isListReceivingAnnotatedParameter(
+  def: object | undefined
+): boolean {
+  return (
+    isFunctionLiteralParameter(def) &&
+    (def as ListReceivingParameter)._listReceivingAnnotation === true
+  );
+}
+
 /** Copy the record of `markListReceivingParameter()` from `from` to `to`. */
 export function copyListReceivingParameter(from: object, to: object): void {
   const v = (from as ListReceivingParameter)._listReceivingParameter;
   if (v !== undefined)
     (to as ListReceivingParameter)._listReceivingParameter = v;
+  const a = (from as ListReceivingParameter)._listReceivingAnnotation;
+  if (a !== undefined)
+    (to as ListReceivingParameter)._listReceivingAnnotation = a;
 }
 
 /**

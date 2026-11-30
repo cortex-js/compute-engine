@@ -173,12 +173,36 @@ describe('POINT/TUPLE ARITHMETIC — T2 rejected operations', () => {
       ce.declare('u', { type });
       ce.declare('v', { type });
       const left = ce.box(['Add', ['PointList', 1, 2], ['Tuple', 0, 0]]);
-      const right = ce.box(['PointList', 'u', 'v']);
+      // A `PointList` of `broadcastable<number>` symbols may be a list of
+      // points (the next test): the tuple is written `Tuple` there.
+      const head = type === 'number' ? 'PointList' : 'Tuple';
+      const right = ce.box([head, 'u', 'v']);
       const product = ce.function('Multiply', [left, right]);
       expect(product.isValid).toBe(false);
       expect(errorCode(product)).toBe('no-product-between-points');
       ce.popScope();
     }
+  });
+
+  // A `broadcastable<number>` symbol may hold a list, and then
+  // `PointList(u, v)` is a list of points: it is typed `any`, not a pair, and
+  // the boxing does not reject the product. The value is the same error.
+  test('tuple · PointList of `broadcastable<number>` symbols is the error by value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'broadcastable<number>');
+    ce.declare('v', 'broadcastable<number>');
+    const right = ce.box(['PointList', 'u', 'v']);
+    expect(right.type.toString()).toBe('any');
+    ce.assign('u', ce.box(['List', 1, 2]));
+    ce.assign('v', 3);
+    expect(right.evaluate().toString()).toBe('[(1, 3),(2, 3)]');
+    const left = ce.box(['Add', ['PointList', 1, 2], ['Tuple', 0, 0]]);
+    const product = ce.function('Multiply', [left, right]);
+    expect(errorCode(product.evaluate())).toBe('no-product-between-points');
+    const div = ce.function('Divide', [ce.box(1), right]).evaluate();
+    expect(div.nops).toBe(2);
+    for (const cell of div.ops!)
+      expect(errorCode(cell)).toBe('no-division-by-point');
   });
 
   // The LaTeX rendering of the no-implicit-product rejection points the user
@@ -224,10 +248,8 @@ describe('POINT/TUPLE ARITHMETIC — T2 rejected operations', () => {
       ce.pushScope();
       ce.declare('u', { type });
       ce.declare('v', { type });
-      const div = ce.function('Divide', [
-        ce.box(1),
-        ce.box(['PointList', 'u', 'v']),
-      ]);
+      const head = type === 'number' ? 'PointList' : 'Tuple';
+      const div = ce.function('Divide', [ce.box(1), ce.box([head, 'u', 'v'])]);
       expect(div.isValid).toBe(false);
       expect(errorCode(div)).toBe('no-division-by-point');
       ce.popScope();

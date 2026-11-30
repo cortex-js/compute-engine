@@ -4017,9 +4017,11 @@ describe('Dot / Cross', () => {
       eng.pushScope();
       eng.declare('u', { type: 'broadcastable<number>' });
       eng.declare('v', { type: 'broadcastable<number>' });
+      // A `PointList` of `broadcastable<number>` symbols may be a list of
+      // points, and is typed `any`: the symbolic tuple is a `Tuple`.
       const d = eng.function('Dot', [
         eng.box(['Tuple', 1, 2]),
-        eng.box(['PointList', 'u', 'v']),
+        eng.box(['Tuple', 'u', 'v']),
       ]);
       expect(d.isValid).toBe(true);
       expect(d.evaluate().operator).toBe('Dot');

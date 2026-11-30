@@ -17329,6 +17329,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
             ? undefined
             : (i: number) => declaredSlots.at(i).mappable,
         mapsOneRank: handlerOneRankSlots(def),
+        slotElement: handlerSlotElements(def),
         broadcastsOverTuples: broadcastsOverTuples(expr.operator, def),
         armwiseTupleArms: typesTupleArmsAsCells(expr.operator, def),
         // O(rank) candidate check — see the §D4.2 note at the sibling sites.
@@ -20879,6 +20880,18 @@ function handlerOneRankSlots(
   return (i) => slotMapsOneRank(plan, i);
 }
 
+/** For an operator with a handler plan (`handlerBroadcastPlan`), the `T` of
+ * slot `i` when it is declared `broadcastable<T>`, for the broadcast lift
+ * (`BroadcastLiftInput.slotElement`). `undefined` for any other
+ * definition. */
+function handlerSlotElements(
+  def: BoxedOperatorDefinition
+): ((i: number) => Type | undefined) | undefined {
+  const plan = handlerBroadcastPlan(def);
+  if (plan === undefined) return undefined;
+  return (i) => plan.at(i).elements;
+}
+
 /**
  * Whether the row `row` of a declared-`broadcastable<T>` map is mapped again
  * instead of applied: a mapped element is itself a collection the map
@@ -24062,6 +24075,7 @@ installBroadcastLiftHooks({
     return slots === undefined ? 'no-plan' : (i) => slots.at(i).mappable;
   },
   mapsOneRank: handlerOneRankSlots,
+  slotElement: handlerSlotElements,
   broadcastsOverTuples,
   typesTupleArmsAsCells,
   // The same gate as the expression route's: only a lambda-literal

@@ -275,6 +275,120 @@ describe('an explicit `PointList` with no list component', () => {
     expect(x.isValid).toBe(false);
     expect(x.type.toString()).toBe('error');
   });
+
+  test('a list of points beside a number: the reads agree with the tuple', () => {
+    const ce = engine();
+    const points = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4], ['Tuple', 5, 6]];
+    const x = ce.box(['PointList', points, 7]);
+    expect(x.type.toString()).toBe(
+      'tuple<list<tuple<integer, integer>^3>, integer>'
+    );
+    expect(x.evaluate().toString()).toBe('([(1, 2),(3, 4),(5, 6)], 7)');
+    // The structural reads do not zip the list of points: no count without
+    // evaluation, and the element 2 is the element 2 of the tuple.
+    expect(x.count).toBeUndefined();
+    expect(x.at(2)?.toString()).toBe('7');
+  });
+});
+
+describe('a component that may be a list', () => {
+  test('a symbol declared `real | list<real>` beside a point', () => {
+    const ce = engine();
+    ce.declare('z', 'real | list<real>');
+    const x = ce.box(['PointList', 'z', ['Tuple', 5, 6]]);
+    expect(x.isValid).toBe(true);
+    expect(x.type.toString()).toBe('any');
+    expect(x.evaluate().operator).toBe('Error');
+    ce.assign('z', ce.box(['List', 1, 2]));
+    const y = ce.box(['PointList', 'z', ['Tuple', 5, 6]]);
+    expect(y.type.toString()).toBe('any');
+    expect(y.evaluate().operator).toBe('Error');
+    ce.assign('z', 3);
+    expect(
+      ce
+        .box(['PointList', 'z', ['Tuple', 5, 6]])
+        .evaluate()
+        .toString()
+    ).toBe('(3, (5, 6))');
+  });
+
+  test('a symbol declared `real | list<real>` beside a number', () => {
+    const ce = engine();
+    ce.declare('z', 'real | list<real>');
+    ce.assign('z', ce.box(['List', 5, 6]));
+    const x = ce.box(['PointList', 'z', 3]);
+    expect(x.type.toString()).toBe('any');
+    expect(x.evaluate().toString()).toBe('[(5, 3),(6, 3)]');
+  });
+
+  test('a free symbol is a coordinate', () => {
+    const ce = engine();
+    const x = ce.box(['PointList', 'x', 2]);
+    expect(x.type.toString()).toBe('tuple<unknown, integer>');
+    expect(x.evaluate().toString()).toBe('(x, 2)');
+  });
+});
+
+describe('the type of a call at a parameter that may receive a list', () => {
+  test('a parameter declared `real | list<real>`', () => {
+    const ce = engine();
+    ce.parse('h := (t\\colon real | list<real>) \\mapsto (t, t^2)').evaluate();
+    expect(ce.box('h').type.toString()).toBe('(t: list<real> | real) -> any');
+    const list = ce.parse('h([1, 2])');
+    expect(list.type.toString()).toBe('list<tuple<integer, number>^2>');
+    expect(list.evaluate().toString()).toBe('[(1, 1),(2, 4)]');
+    const point = ce.parse('h(3)');
+    expect(point.type.toString()).toBe('tuple<integer, integer<0..>>');
+    expect(point.evaluate().toString()).toBe('(3, 9)');
+    // An argument whose type is the union: the value decides the shape.
+    ce.declare('y', 'real | list<real>');
+    ce.assign('y', ce.box(['List', 1, 2]));
+    for (const x of [ce.parse('h(y)'), ce.box(['Apply', 'h', 'y'])]) {
+      expect(x.type.toString()).toBe('any');
+      expect(x.evaluate().toString()).toBe('[(1, 1),(2, 4)]');
+    }
+  });
+
+  test('a declared signature `(real | list<real>) -> unknown`', () => {
+    const ce = engine();
+    ce.declare('G', '(real | list<real>) -> unknown');
+    ce.parse('G(t) := (t, t^2)').evaluate();
+    const list = ce.parse('G([1, 2])');
+    expect(list.type.toString()).toBe('list<tuple<integer, number>^2>');
+    expect(list.evaluate().toString()).toBe('[(1, 1),(2, 4)]');
+    const point = ce.parse('G(3)');
+    expect(point.type.toString()).toBe('tuple<integer, integer<0..>>');
+    expect(point.evaluate().toString()).toBe('(3, 9)');
+  });
+
+  test('a parameter declared `any` or `broadcastable<value>`', () => {
+    const ce = engine();
+    const a = ce.parse('(t\\colon any) \\mapsto (t, 1)');
+    expect(a.type.toString()).toBe('(t: any) -> any');
+    const aList = ce.box(['Apply', a, ['List', 1, 2]]);
+    expect(aList.type.toString()).toBe('list<tuple<integer, integer>^2>');
+    expect(aList.evaluate().toString()).toBe('[(1, 1),(2, 1)]');
+    const b = ce.parse('(t\\colon broadcastable<value>) \\mapsto (t, t^2)');
+    expect(b.type.toString()).toBe('(t: broadcastable<value>) -> any');
+    expect(
+      ce
+        .box(['Apply', b, ['List', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('[(1, 1),(2, 4)]');
+  });
+
+  test('a parameter with no declared type keeps its per-call-site types', () => {
+    const ce = engine();
+    const f = ce.parse('t \\mapsto (t, t^2)');
+    expect(f.type.toString()).toBe('(t: unknown) -> tuple<number, number>');
+    expect(ce.box(['Apply', f, ['List', 1, 2]]).type.toString()).toBe(
+      'list<tuple<integer, number>^2>'
+    );
+    expect(ce.box(['Apply', f, 3]).type.toString()).toBe(
+      'tuple<integer, integer<0..>>'
+    );
+  });
 });
 
 describe('a function declared with a signature', () => {
@@ -356,9 +470,83 @@ describe('serialization', () => {
     expect(ce.parse(f.latex).isSame(f)).toBe(true);
   });
 
+  test('the declared signature of a name is not read', () => {
+    // `F` is declared `(real) -> unknown`: its body is a `Tuple`. The
+    // printed literal has no annotation, so parsed alone it reads `t` as a
+    // parameter that may receive a list: the tuple is spelled long.
+    const ce = engine();
+    ce.declare('F', '(real) -> unknown');
+    ce.parse('F(t) := (t, t^2)').evaluate();
+    const f = ce.box('F').evaluate();
+    expect(f.json).toEqual([
+      'Function',
+      ['Block', ['Tuple', 't', ['Power', 't', 2]]],
+      't',
+    ]);
+    expect(f.latex).toBe('t\\mapsto\\operatorname{Tuple}(t,t^2)');
+    const back = ce.parse(f.latex);
+    expect(back.isSame(f)).toBe(true);
+    expect(back.latex).toBe(f.latex);
+    expect(
+      ce
+        .box(['Apply', back, ['List', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('([1,2], [1,4])');
+  });
+
+  test.each([
+    ['t \\mapsto (t, t^2)', 't\\mapsto(t, t^2)'],
+    ['f(t) := (t, 1)', 'f(t)\\coloneq(t, 1)'],
+    ['t \\mapsto (t, t^2, 2t)', 't\\mapsto(t, t^2, 2t)'],
+    // The inner literal shadows `t` with a parameter declared `real`.
+    [
+      't \\mapsto ((t\\colon real) \\mapsto (t, t^2))',
+      't\\mapsto(t\\colon real)\\mapsto(t,t^2)',
+    ],
+    [
+      '(t\\colon real) \\mapsto (t \\mapsto (t, t^2))',
+      '(t\\colon real)\\mapsto t\\mapsto(t, t^2)',
+    ],
+    [
+      't \\mapsto \\begin{cases} (t, 1) & t > 0 \\\\ (t, 2) & \\text{otherwise}\\end{cases}',
+      't\\mapsto\\begin{cases}(t, 1)&0\\lt t\\\\(t, 2)&\\top\\end{cases}',
+    ],
+    [
+      '(t\\colon real | list<real>) \\mapsto (t, t^2)',
+      '(t\\colon real | list<real>)\\mapsto(t, t^2)',
+    ],
+    ['t \\mapsto 2\\cdot (t, t^2)', 't\\mapsto2(t, t^2)'],
+  ])('a parsed point in a body round-trips: %s', (input, latex) => {
+    const ce = engine();
+    const x = ce.parse(input);
+    expect(x.latex).toBe(latex);
+    const back = ce.parse(x.latex);
+    expect(back.latex).toBe(latex);
+    expect(back.isSame(x)).toBe(true);
+  });
+
+  test('a point list that would read back as a tuple keeps the long spelling', () => {
+    const ce = engine();
+    for (const [json, latex] of [
+      [['PointList', 'x', 2], '\\operatorname{PointList}(x, 2)'],
+      [
+        ['Function', ['PointList', 't', 1], ['Typed', 't', "'real'"]],
+        '(t\\colon real)\\mapsto\\operatorname{PointList}(t, 1)',
+      ],
+    ] as const) {
+      const x = ce.box(json as any);
+      expect(x.latex).toBe(latex);
+      const back = ce.parse(x.latex);
+      expect(back.latex).toBe(latex);
+      expect(back.isSame(x)).toBe(true);
+    }
+  });
+
   test('a point list of a parameter', () => {
     const ce = engine();
     const f = ce.box(['Function', ['PointList', 't', 't'], 't']);
+    expect(f.latex).toBe('t\\mapsto(t, t)');
     const back = ce.parse(f.latex);
     expect(back.isSame(f)).toBe(true);
     expect(
@@ -387,5 +575,30 @@ describe('compiled code', () => {
     expect(() => compile(ce.parse('f(L)'), { fallback: false })).toThrow(
       /Could not compile/
     );
+  });
+
+  test('a call at a parameter that may receive a list declines', () => {
+    const ce2 = engine();
+    ce2.parse('h := (t\\colon real | list<real>) \\mapsto (t, t^2)').evaluate();
+    // The interpreter gives `[(1, 1), (2, 4)]`.
+    expect(() => compile(ce2.parse('h([1, 2])'), { fallback: false })).toThrow(
+      /Could not compile/
+    );
+  });
+
+  test('a point list with a component that may be a list declines', () => {
+    const ce2 = engine();
+    ce2.declare('z', 'real | list<real>');
+    // The interpreter gives the `incompatible-type` error.
+    expect(() =>
+      compile(ce2.box(['PointList', 'z', ['Tuple', 5, 6]]), {
+        fallback: false,
+      })
+    ).toThrow(/Could not compile/);
+    // The interpreter gives `([(1, 2), (3, 4)], 7)`.
+    const points = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
+    expect(() =>
+      compile(ce2.box(['PointList', points, 7]), { fallback: false })
+    ).toThrow(/Could not compile/);
   });
 });

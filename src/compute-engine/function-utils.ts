@@ -1137,7 +1137,8 @@ export function canonicalFunctionLiteralArguments(
      * (`declaredSignatureParameterTypes()`, `library/core.ts`). They type the
      * parameters as `inferredParamTypes` does, and they are the declared
      * types that the reading of a LaTeX point in the body sees
-     * (`_enclosingParameterDeclaration()`): with `f` declared
+     * (`markListReceivingParameter()`, read by `readsListParameter()` in
+     * `library/core.ts`): with `f` declared
      * `(real) -> unknown`, `(t, t^2)` in `f(t) := (t, t^2)` is a `Tuple`. */
     declaredParamTypes?: ReadonlyMap<string, Type>;
     /** True when the literal stands for a body with bound variables (the
@@ -1667,7 +1668,8 @@ export function canonicalFunctionLiteralArguments(
         markListReceivingParameter(
           binding.value,
           options?.liftedBody === true,
-          shadowTypes.get(name) ?? declaredHints?.get(name)
+          shadowTypes.get(name) ?? declaredHints?.get(name),
+          shadowTypes.get(name)
         );
         parameterDefs.add(binding.value);
         parameterBindings.set(binding.value, binding);

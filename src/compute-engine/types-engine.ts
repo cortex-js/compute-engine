@@ -2663,7 +2663,7 @@ export interface IComputeEngine {
    * `Limit`), not for a literal the user wrote (`_isLiftedBodyParameter`).
    * Optional `declaredTypes` are the types that the declared signature of
    * the name a literal is assigned to gives its bare parameters
-   * (`_enclosingParameterDeclaration`).
+   * (`markListReceivingParameter()`).
    * @internal */
   _pushShadowedParameters(
     names: ReadonlyArray<string>,

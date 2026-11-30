@@ -7133,6 +7133,22 @@ function isPointListTupleComponentType(t: Type): boolean {
 }
 
 /**
+ * Whether a component of type `t` is a LIST component of a `PointList`: with
+ * its `missing` arm removed, an indexed collection that is not a point, not
+ * a string, and not a refused component (a list of points). A `PointList`
+ * with no such component is the plain tuple of its components; beside one,
+ * a refused component is an error (see the `PointList` definition).
+ */
+function isPointListPairingComponentType(t: Type): boolean {
+  const present = stripMissingFromType(t);
+  if (present === 'string' || present === 'nothing' || present === 'never')
+    return false;
+  if (isPointElementType(present)) return false;
+  if (!isSubtype(present, INDEXED_COLLECTION_SHAPE_TYPE)) return false;
+  return !isRefusedPointListComponentType(present);
+}
+
+/**
  * Whether `t` is the type of a `PointList` component that cannot be a
  * coordinate, possibly absent (`missing | …`, the type of a restricted
  * value):
@@ -7149,22 +7165,6 @@ function isPointListTupleComponentType(t: Type): boolean {
  * A type that is only possibly one of these (`unknown`, `collection<…>`,
  * `list<unknown>`) is not: the value decides.
  */
-/**
- * Whether a component of type `t` is a LIST component of a `PointList`: with
- * its `missing` arm removed, an indexed collection that is not a point, not
- * a string, and not a refused component (a list of points). A `PointList`
- * with no such component is the plain tuple of its components; beside one,
- * a refused component is an error (see the `PointList` definition).
- */
-function isPointListPairingComponentType(t: Type): boolean {
-  const present = stripMissingFromType(t);
-  if (present === 'string' || present === 'nothing' || present === 'never')
-    return false;
-  if (isPointElementType(present)) return false;
-  if (!isSubtype(present, INDEXED_COLLECTION_SHAPE_TYPE)) return false;
-  return !isRefusedPointListComponentType(present);
-}
-
 function isRefusedPointListComponentType(t: Type): boolean {
   if (isPointListTupleComponentType(t)) return true;
   if (t === 'missing') return false;
@@ -7176,6 +7176,94 @@ function isRefusedPointListComponentType(t: Type): boolean {
   // A `broadcastable<T>` is read by its `T` (`pointCollectionElementType`).
   const elements = pointCollectionElementType(present);
   return elements !== undefined && isPointElementType(elements);
+}
+
+/**
+ * Whether a value of the type `t`, which is neither a list component
+ * (`isPointListPairingComponentType`) nor a refused one
+ * (`isRefusedPointListComponentType`), may still be a list component: a
+ * union with an arm that may be one (`real | list<real>`), a type that says
+ * nothing about the shape (`any`, `value`), a collection that may
+ * be a list (`collection<number>`). A number, a boolean, a string, a point
+ * and a union of these may not.
+ */
+function mayBePointListPairingComponentType(t: Type, depth = 0): boolean {
+  if (depth > 8) return true;
+  const present = resolveTypeAlias(stripMissingFromType(t));
+  if (
+    present === 'nothing' ||
+    present === 'never' ||
+    present === 'error' ||
+    present === 'missing' ||
+    present === 'string'
+  )
+    return false;
+  if (typeof present === 'object' && present.kind === 'union')
+    return present.types.some(
+      (arm) =>
+        !isRefusedPointListComponentType(arm) &&
+        (isPointListPairingComponentType(arm) ||
+          mayBePointListPairingComponentType(arm, depth + 1))
+    );
+  // A value of the type `broadcastable<T>` is a `T` or a collection of `T`
+  // (a parameter declared so is read in its body as a `T`, and its operand
+  // has the type `T`).
+  if (typeof present === 'object' && present.kind === 'broadcastable')
+    return true;
+  if (isPointElementType(present)) return false;
+  return !provablyDisjoint(present, INDEXED_COLLECTION_SHAPE_TYPE);
+}
+
+/**
+ * The part that a component takes in the decision of
+ * {@link pointListReading}:
+ * - `'list'`: a list of coordinates, zipped with the other lists;
+ * - `'refused'`: a point, a set or a list of points, an error beside a list;
+ * - `'maybe'`: a component that may be a list and may be a value that is
+ *   not one (`real | list<real>`, `any`): only its value decides;
+ * - `'other'`: a component that is never a list, repeated in each point.
+ */
+type PointListComponentRole = 'list' | 'refused' | 'maybe' | 'other';
+
+/**
+ * The role of a component of type `t` ({@link PointListComponentRole}).
+ *
+ * A component of type `unknown` is `'other'`, as before: a free symbol (a
+ * plot variable) is a number for the compiled code and for the `List` type
+ * handler, and a parameter of a function literal with no declared type is
+ * `unknown` in the body, where every call is typed again from the type of
+ * its argument (P1 of the parameter-binding model). Read as `'maybe'`, it
+ * made the type of every such literal with a point body `any`: the callback
+ * of `Map((u, v) ↦ (u, v), A, B)` lost its point type, and the map of a
+ * `broadcastable<tuple<…>>` function over the result stopped being lazy.
+ */
+function pointListComponentRole(t: Type): PointListComponentRole {
+  if (isPointListPairingComponentType(t)) return 'list';
+  if (isRefusedPointListComponentType(t)) return 'refused';
+  if (resolveTypeAlias(stripMissingFromType(t)) === 'unknown') return 'other';
+  return mayBePointListPairingComponentType(t) ? 'maybe' : 'other';
+}
+
+/**
+ * How a `PointList` with components of the roles `roles` reads. This is the
+ * one decision that `canonical`, `type`, `evaluate` and the structural reads
+ * (`elementCount`, `elementAt`) of `PointList` share:
+ * - `'pairs'`: a list component and no refused one: the list of points;
+ * - `'refused'`: a list component beside a refused one: an error;
+ * - `'tuple'`: no component that is or may be a list: the plain tuple of the
+ *   components, whatever they are;
+ * - `'undecided'`: no list component, and a component that may be one: the
+ *   value decides between the tuple, the list of points and the error, and
+ *   the type is `any` (never a union of the two shapes).
+ */
+type PointListReading = 'pairs' | 'refused' | 'tuple' | 'undecided';
+
+function pointListReading(
+  roles: ReadonlyArray<PointListComponentRole>
+): PointListReading {
+  if (roles.includes('list'))
+    return roles.includes('refused') ? 'refused' : 'pairs';
+  return roles.includes('maybe') ? 'undecided' : 'tuple';
 }
 
 /** Descriptor twin of {@link isIndexSpan}.
@@ -11438,32 +11526,30 @@ function pointAccessorElementAt(
   };
 }
 
-// Is a component of type `t` of a `PointList` a LIST component, one that
-// supplies one coordinate to each point? The test of the `PointList` type
-// handler: an indexed collection that is not a point or a string.
-function isPointListListComponentType(t: Type): boolean {
-  if (isPointElementType(t) || t === 'string') return false;
-  return isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE);
-}
-
 // Does the `PointList` application `expr` zip its list components into a
 // list of points whose length its components give without evaluation? It
-// does when it is valid, has at least one list component
-// (`isPointListListComponentType`), and every other component has a type
-// that cannot be a collection, so that it is repeated in each point. A
+// does when it is valid, reads as a list of points (`pointListReading()`,
+// the decision of the `type` and `evaluate` handlers), and every component
+// that is not a list component has a type that cannot be a collection, so
+// that it is repeated in each point. A
 // component that may be absent (`isAbsentablePointListSourceType`, or a
 // restriction `If(c, A)`, whose type has no `missing` arm) is declined: when
 // it is absent, the value is `Missing`.
 function isCountablePointList(expr: Expression): boolean {
   if (!isFunction(expr) || !expr.isValid) return false;
-  let hasList = false;
+  if (
+    pointListReading(
+      expr.ops.map((op) => pointListComponentRole(op.type.type))
+    ) !== 'pairs'
+  )
+    return false;
   for (const op of expr.ops) {
     const t = op.type.type;
     if (isAbsentablePointListSourceType(t) || isRestriction(op)) return false;
-    if (isPointListListComponentType(t)) hasList = true;
-    else if (typeCouldBeCollection(t)) return false;
+    if (!isPointListPairingComponentType(t) && typeCouldBeCollection(t))
+      return false;
   }
-  return hasList;
+  return true;
 }
 
 // The `elementCount` handler of `PointList`: the smallest count of its list
@@ -11475,7 +11561,7 @@ function pointListElementCount(expr: Expression): number | undefined {
   if (!isFunction(expr) || !isCountablePointList(expr)) return undefined;
   let n: number | undefined;
   for (const op of expr.ops) {
-    if (!isPointListListComponentType(op.type.type)) continue;
+    if (!isPointListPairingComponentType(op.type.type)) continue;
     const c = smallCount(op);
     if (c === undefined || !Number.isFinite(c)) return undefined;
     n = n === undefined ? c : Math.min(n, c);
@@ -11493,7 +11579,7 @@ function pointListElementAt(
   if (!isFunction(expr) || !isCountablePointList(expr)) return undefined;
   const coordinates: Expression[] = [];
   for (const op of expr.ops) {
-    if (!isPointListListComponentType(op.type.type)) {
+    if (!isPointListPairingComponentType(op.type.type)) {
       coordinates.push(op);
       continue;
     }
@@ -13396,7 +13482,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // change before the call is evaluated.
     canonical: (ops, { engine }) => {
       const xs = flatten(ops);
-      if (!xs.some((op) => isPointListPairingComponentType(op.type.type)))
+      if (
+        pointListReading(
+          xs.map((op) => pointListComponentRole(op.type.type))
+        ) !== 'refused'
+      )
         return engine._fn('PointList', xs);
       return engine._fn(
         'PointList',
@@ -13410,17 +13500,23 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     type: (operands, context) => {
       // Beside a list component, a component typed as a point, a set or a
-      // list of points is refused: the value is an error. With no list
-      // component, the point list is the plain tuple of its components.
-      const hasList = operands.some((op) =>
-        isPointListPairingComponentType(op.type)
+      // list of points is refused: the value is an error. With no component
+      // that is or may be a list, the point list is the plain tuple of its
+      // components. With no list component and a component that may be one
+      // (`real | list<real>`, `any`), the value is a tuple, a list of points
+      // or an error, and the type is `any`: never the type of one shape,
+      // never a union of the two (`pointListReading()`).
+      const reading = pointListReading(
+        operands.map((op) => pointListComponentRole(op.type))
       );
-      if (!hasList)
+      if (reading === 'tuple')
         return BoxedType.forResult(
           tupleTypeOfD(operands),
           context.engine._typeResolver
         );
-      if (operands.some((op) => isRefusedPointListComponentType(op.type)))
+      if (reading === 'undecided')
+        return BoxedType.forResult('any', context.engine._typeResolver);
+      if (reading === 'refused')
         return BoxedType.forResult('error', context.engine._typeResolver);
       // A source that may be absent (`A\{0 < t\}`, typed `list<real> |
       // missing`) is typed as its present part, and the point list as a
@@ -13527,23 +13623,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // `(5, 6)` or `Set(3, 4)`) is not a list component, and neither is
       // a valueless symbol of such a type (`Q: broadcastable<tuple<real,
       // real>>`), as in the `type` handler.
+      // The decision is `pointListReading()`, read on the values: a value
+      // that is a collection or a valueless symbol of a collection type is a
+      // list component.
       const refused = (op: Expression): boolean =>
         isTuple(op) || isRefusedPointListComponentType(op.type.type);
-      if (
-        !ops.some(
-          (op) =>
-            !refused(op) &&
-            ((!isTextAtom(op) && op.isCollection) ||
-              isUnresolvedCollectionOperand(op))
+      const reading = pointListReading(
+        ops.map((op) =>
+          refused(op)
+            ? 'refused'
+            : (!isTextAtom(op) && op.isCollection) ||
+                isUnresolvedCollectionOperand(op)
+              ? 'list'
+              : 'other'
         )
-      )
-        return ce.tuple(...ops);
+      );
+      if (reading === 'tuple') return ce.tuple(...ops);
       // Beside a list component, such a component is refused, as the boxing
       // refuses a component of such a type (see the `canonical` handler).
       // The answer is the error, with the frame of the operator and the
       // operand.
-      const pointIndex = ops.findIndex(refused);
-      if (pointIndex >= 0)
+      if (reading === 'refused') {
+        const pointIndex = ops.findIndex(refused);
         return refusedOperandError(
           ce,
           'PointList',
@@ -13551,6 +13652,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           POINT_LIST_COMPONENT_TYPE,
           ops[pointIndex]
         );
+      }
       const isListComponent = (op: Expression): boolean =>
         isFiniteBroadcastParticipant(op);
       // A component whose length is NOT YET KNOWN — a view over `Range(0, n)`

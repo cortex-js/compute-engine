@@ -507,7 +507,8 @@ function markFrameListReceiving(
   markListReceivingParameter(
     def,
     frame.liftedBody,
-    frame.types?.get(name) ?? frame.declaredTypes?.get(name)
+    frame.types?.get(name) ?? frame.declaredTypes?.get(name),
+    frame.types?.get(name)
   );
 }
 

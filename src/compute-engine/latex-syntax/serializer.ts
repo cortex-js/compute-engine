@@ -208,6 +208,7 @@ export class Serializer {
       dmsFormat: false,
       angleNormalization: 'none',
       readsAsPointList: undefined,
+      readsBackAsPointList: undefined,
       readsAsCardinality: undefined,
       readsAsMatrixPowerBase: undefined,
       readsAsFunctionSymbol: undefined,

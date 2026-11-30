@@ -137,11 +137,17 @@ describe('Dot over a tuple with collection components', () => {
     }
 
     // `x` and `y` are `unknown`: a call that passes them at an untyped
-    // parameter is typed `any`, so the chain gives no numeric shape.
+    // parameter is typed `any`, so the chain gives no numeric shape. The
+    // body of `p` is a point whose coordinates read its parameters, a
+    // `PointList`, and its coordinates are typed `any`: a list there gives a
+    // list of points, so `p(x, y)` is typed `any`, not a pair. With `x` and
+    // `y` declared `real`, it is a pair.
     test('`p` is a pair through its function chain', () => {
-      expectTypeBetween(engine().parse('p(x,y)'), {
-        atMost: 'tuple<any, any>',
-      });
+      expect(engine().parse('p(x,y)').type.toString()).toBe('any');
+      const ce = engine();
+      ce.declare('x', 'real');
+      ce.declare('y', 'real');
+      expect(ce.parse('p(x,y)').type.toString()).toBe('tuple<number, number>');
     });
 
     test('the dot product is typed `value`', () => {

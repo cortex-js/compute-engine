@@ -70,11 +70,22 @@
   lengths pair up to the shorter one, as in `PointList`. A parameter declared
   with a scalar type (`(t\colon real) \mapsto (t, t^2)`), a free symbol, and a
   point written outside a function keep `Tuple`, and so does a MathJSON `Tuple`.
-  A `Tuple` that the new rule would read as a list of points is serialized as
-  `\operatorname{Tuple}(…)`: `t \mapsto \operatorname{Tuple}(t, t)`. Compiled
-  code declines the call with a list argument. A call whose argument cannot be a
-  coordinate (`f("s")`) is still typed `error`, and its value is now the error
-  of the cell instead of a tuple that holds it.
+  At a parameter declared with a type that admits a list, the type of a call is
+  computed from the argument: with
+  `h := (t\colon real | list<real>) \mapsto (t, t^2)`, `h([1, 2])` is typed
+  `list<tuple<integer, number>^2>` and `h(3)` `tuple<integer, integer<0..>>`;
+  an argument whose type is `real | list<real>` gives the type `any`.
+  A point that parses back as a list of points is serialized as written:
+  `t \mapsto (t, t^2)` is `t\mapsto(t, t^2)`, and any other `PointList` is
+  `\operatorname{PointList}(…)`. A `Tuple` that a re-parse of the serialized
+  text would read as a list of points is serialized as `\operatorname{Tuple}(…)`:
+  `t \mapsto \operatorname{Tuple}(t, t)`. The re-parse reads only the annotation
+  that the serialized literal shows: with `F` declared `(real) -> unknown`, the
+  body of `F(t) := (t, t^2)` is a `Tuple`, and `F` is serialized as
+  `t\mapsto\operatorname{Tuple}(t,t^2)`. Compiled code declines the call with a
+  list argument. A call whose argument cannot be a coordinate (`f("s")`) is
+  still typed `error`, and its value is now the error of the cell instead of a
+  tuple that holds it.
 
 - **A `PointList` with no list component is the tuple of its components,
   whatever they are.** `PointList((5, 6), 3)` was an `incompatible-type` error
@@ -82,7 +93,12 @@
   `PointList(P, Q)` with two points is the pair of points. A point is refused
   only beside a list component: `PointList([1, 2], (5, 6))` is still an error.
   So with `Q := a \mapsto (2a, 3a)`, `Q((1, 2))` is `((2, 4), (3, 6))`, as it
-  was when the body was a `Tuple`.
+  was when the body was a `Tuple`. With no list component and a component that
+  may be a list (`z` declared `real | list<real>`, a symbol declared `any`),
+  the value is a tuple, a list of points or an error, and `PointList(z, (5, 6))`
+  is typed `any`. `count` and `at()` of a `PointList` read it as `evaluate()`
+  does: `PointList([(1, 2), (3, 4)], 7)` is the pair `([(1, 2), (3, 4)], 7)`,
+  and its element 2 is `7`.
 
 ## 0.206.0 _2026-11-29_
 

@@ -140,6 +140,11 @@ export interface BroadcastLiftHooks {
   readonly mapsOneRank: (
     def: BoxedOperatorDefinition
   ) => ((i: number) => boolean) | undefined;
+  /** The `T` of each `broadcastable<T>` slot of a definition
+   * (`BroadcastLiftInput.slotElement`). */
+  readonly slotElement: (
+    def: BoxedOperatorDefinition
+  ) => ((i: number) => Type | undefined) | undefined;
   /** `broadcastsOverTuples(operator, def)`. */
   readonly broadcastsOverTuples: (
     operator: string,
@@ -1308,6 +1313,7 @@ export function deriveApplicationType(
         sigResultIsPerElement: fromSignature,
         mappable: mappable === 'no-plan' ? undefined : mappable,
         mapsOneRank: hooks.mapsOneRank(def),
+        slotElement: hooks.slotElement(def),
         broadcastsOverTuples: hooks.broadcastsOverTuples(operator, def),
         armwiseTupleArms: hooks.typesTupleArmsAsCells(operator, def),
         hasTensors: views.some((v) => v.tensorShape),
