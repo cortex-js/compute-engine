@@ -2561,6 +2561,80 @@ function lowerOnce(
     return parts[j];
   };
 
+  /** `x` is a `List` of the arguments of a rest parameter (a record of the
+   *  head `List`, `IRType.head`): `ListFrom` of the arguments, a name bound
+   *  to such a `List`, or `DeleteAt`, `Rest` or `Most` of one (CE-2082).
+   *  Decided without lowering `x`, so that `argumentList()` lowers it
+   *  once. */
+  const isArgumentList = (x: Expression): boolean => {
+    if (isSymbol(x)) {
+      const v = lookup(x.symbol)?.binding.v;
+      return v !== undefined && isRecord(type(v)) && type(v).head === 'List';
+    }
+    if (
+      isFunction(x, 'ListFrom') &&
+      x.nops === 1 &&
+      isSymbol(x.ops[0]) &&
+      isLibrary(x)
+    ) {
+      const v = lookup(x.ops[0].symbol)?.binding.v;
+      return v !== undefined && isRecord(type(v)) && type(v).head === 'Tuple';
+    }
+    return (
+      ((isFunction(x, 'DeleteAt') && x.nops === 2) ||
+        ((isFunction(x, 'Rest') || isFunction(x, 'Most')) && x.nops === 1)) &&
+      isLibrary(x) &&
+      isArgumentList(x.ops[0])
+    );
+  };
+
+  /** The value of `x` when it is a `List` of the arguments of a rest
+   *  parameter (`isArgumentList()`); `undefined`, with `x` not lowered,
+   *  for another `x`. */
+  const argumentList = (x: Expression): V | undefined =>
+    isArgumentList(x) ? value(x) : undefined;
+
+  /** `DeleteAt(l, i)`, `Rest(l)` or `Most(l)` (`e`) of the `List` `l` of
+   *  the arguments of a rest parameter (`argumentList()`): the `List` of
+   *  its fields other than the field `j` (from 0), or of all its fields
+   *  when `j` is `null` (`Rest` and `Most` of an empty list). The fields
+   *  can be of several types, so `DeleteAt` is at a constant integer index
+   *  in range (from 1, or from the end when negative): `j` is `undefined`
+   *  for another index, which declines (the interpreter leaves `DeleteAt`
+   *  unevaluated out of range). */
+  const deleteArgument = (
+    e: Expression,
+    l: V,
+    j: number | null | undefined
+  ): V => {
+    const t = type(l);
+    if (j === undefined)
+      decline(
+        e,
+        'DeleteAt of the arguments of a rest parameter at an index that is not a constant in range'
+      );
+    const kept = t.fields!.map((_, k) => k).filter((k) => k !== j);
+    const fields = kept.map((k) => t.fields![k]);
+    const marks =
+      t.marks === undefined ? undefined : kept.map((k) => t.marks![k]);
+    // The fields are read as `ListFrom` reads those of the arguments.
+    const r = b.list(
+      kept.map((k) =>
+        b.op('field', [l, b.constant(k, 'integer')], {
+          ...fieldValueType(t.fields![k]),
+          constant: undefined,
+        })
+      ),
+      { ...t, fields, marks }
+    );
+    const listed = listedOf(cx, l);
+    cx.listed.set(
+      r,
+      Array.isArray(listed) ? kept.map((k) => listed[k] ?? false) : listed
+    );
+    return r;
+  };
+
   /** `At(T, i)` (`e`) of a tuple input `T` read part by part whose parts
    *  `parts` are all flat lists of reals or integers
    *  (`tuple<list<integer>, list<integer>>`), at an index `i` known at run
@@ -3499,6 +3573,16 @@ function lowerOnce(
           if (isRecord(t) && (t.head === 'Tuple' || t.head === 'List'))
             return b.constant(t.fields!.length, 'integer');
         }
+        // Of `DeleteAt`, `Rest` or `Most` of them (CE-2082).
+        const kept =
+          e.nops === 1 &&
+          (isFunction(e.ops[0], 'DeleteAt') ||
+            isFunction(e.ops[0], 'Rest') ||
+            isFunction(e.ops[0], 'Most'))
+            ? argumentList(e.ops[0])
+            : undefined;
+        if (kept !== undefined)
+          return b.constant(type(kept).fields!.length, 'integer');
         // Of a string (its static type): the number of its characters.
         if (e.nops === 1 && isSubtype(e.ops[0].type.type, 'string')) {
           const s = scalar(e.ops[0]);
@@ -3509,10 +3593,39 @@ function lowerOnce(
         const s = lists.source(e.ops[0], false, true);
         return rowLengths.get(s.length) ?? s.length;
       }
+      case 'DeleteAt': {
+        // Of the `List` of the arguments of a rest parameter (CE-2082);
+        // otherwise of a list.
+        const l = e.nops === 2 ? argumentList(e.ops[0]) : undefined;
+        if (l !== undefined)
+          return deleteArgument(
+            e,
+            l,
+            elementIndex(type(l).fields!.length, constant(scalar(e.ops[1])))
+          );
+        return lists.collection(e);
+      }
+      case 'Rest':
+      case 'Most': {
+        // Of the `List` of the arguments of a rest parameter: without its
+        // first or its last field; of no field, the empty `List` (CE-2082).
+        const l = e.nops === 1 ? argumentList(e.ops[0]) : undefined;
+        if (l !== undefined) {
+          const n = type(l).fields!.length;
+          const r = deleteArgument(
+            e,
+            l,
+            n === 0 ? null : e.operator === 'Rest' ? 0 : n - 1
+          );
+          // The interpreter keeps `Rest` and `Most` as lazy views, which a
+          // function of the host receives unlisted.
+          cx.listed.set(r, false);
+          return r;
+        }
+        return lists.collection(e);
+      }
       case 'Count':
       case 'IsEmpty':
-      case 'Rest':
-      case 'Most':
       case 'Reverse':
       case 'Take':
       case 'Drop':
@@ -3542,7 +3655,6 @@ function lowerOnce(
       case 'Dot':
       case 'Norm':
       case 'Append':
-      case 'DeleteAt':
       case 'Insert':
       case 'Slice':
       case 'Linspace':

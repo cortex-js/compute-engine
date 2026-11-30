@@ -2,6 +2,17 @@
 
 ### Improvements
 
+- **Compiled JavaScript removes an argument from the arguments of a
+  variadic function.** In a function such as
+  `function group(...items) { figureGroup(listFrom(items)) }`,
+  `deleteAt(parts, -1)` of the list of the arguments declined ("a scalar where
+  a list is required"), so a callback such as
+  `t => group(circle((t, 0), 1), rect((0, 0), 1, 1), {opacity -> 0.5})` ran in
+  the interpreter. It now compiles, also when the arguments are of several
+  types, such as shapes and a dictionary of options. `most(parts)` and
+  `rest(parts)` compile too. The index of `deleteAt` must be a constant:
+  another index still declines.
+
 - **Compiled JavaScript accepts a color value in a figure option.** A record
   field declared with a union type, such as `fill: string | color | nothing`,
   now holds a color as it holds a string or `Nothing`. So a callback such as
