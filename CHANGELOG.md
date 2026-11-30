@@ -2,6 +2,19 @@
 
 ### Improvements
 
+- **A timer callback that gives the host a pixel function that reads a point
+  compiles.** A callback such as
+  `t => do { let p = (cos(t), sin(t)); picture.fill((x, y) => … p[1] … p[2] …) }`
+  declined ("the record of compiled code holds only a real, an integer, a
+  boolean or a colour of one space") and ran in the interpreter. A local that
+  holds a tuple of two or more real numbers (a point) is now held by the
+  record of compiled code, and with `compile(…, { references: true })` it is
+  a reference of the type `tuple<real, real>` (of integers when its declared
+  type holds only integers): `readReferences()` gives it as an array of
+  numbers, and on `glsl` it is a `vec2` to `vec4` uniform. The host compiles
+  the pixel function once. A tuple with named elements or with an element
+  that is not a real number keeps the rule of before.
+
 - **A pixel function that reads a list of points compiles once.** An animation
   such as
   `t => do { let sites = [(128 + 80 * cos(t / 500), 128), …]; picture.fill((x, y) => … sites[1][1] …) }`

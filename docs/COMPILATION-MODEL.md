@@ -1209,7 +1209,16 @@ of that type (`_.turn`), bound by its definition, not by its name
 (`compileWithReferences()`, `compilation/compile-expression.ts`;
 `localReferences()`, `compilation/references.ts`; `referenceTypeOf()` in
 `nameValue()` and `free()` of `compilation/ir/lower.ts`). A local of a wider numeric type that holds a
-real number (`let turn = t / 10` is a `number`) is a `real` reference. On
+real number (`let turn = t / 10` is a `number`) is a `real` reference. A
+local whose value is a tuple of two or more real numbers (a point,
+`let p = (cos(t), sin(t))`, of a tuple type that names no element) is a
+`tuple` reference (`tupleReference()`, CE-2066), of the type
+`tuple<real, real>` (of `integer` when the declared type holds only
+integers): the code reads it as an array of numbers, and on `glsl` as a
+uniform `vec2` to `vec4` (a longer tuple declines there). A later value of
+another length or that is not a tuple of real numbers fails the check of
+`readReferences()`. A tuple that holds another value (a string, a list) and
+a tuple with named elements are not references. On
 `javascript`, a local whose value is a non-empty list of real numbers, or
 of tuples of one length of real numbers, is a `list` reference
 (`listReference()`, CE-2100): `let sites = [(1 + cos(t), 2), (3, sin(t))]`
@@ -3303,13 +3312,14 @@ its own. Each of these declines, with a reason that names it:
 - a literal in a user function that is on a cycle of calls: the function
   can be entered again between the store and the application by the host;
 - a name that the literal reads whose type is not of a reference lane: a
-  string, a list of lists, a tuple (`let p = (cos(t), sin(t))`), a record
-  or a mutable array. Only a `real`, an `integer`, a `boolean`, a colour of
-  one space, and a list of reals or integers or of points of them
-  (CE-2100) is captured (a local of an inferred type `number` that the
-  code holds as a real counts as `real`): the host that compiles the
-  function value can read only those from the record. A tuple of numbers
-  (a point) is CE-2066; a string is crafted;
+  string, a list of lists, a tuple that holds another value than numbers,
+  a record or a mutable array. Only a `real`, an `integer`, a `boolean`, a
+  colour of one space, a tuple of reals or integers (a point,
+  `let p = (cos(t), sin(t))`, CE-2066) and a list of reals or integers or
+  of points of them (CE-2100) is captured (a local of an inferred type
+  `number` that the code holds as a real counts as `real`): the host that
+  compiles the function value can read only those from the record. A
+  string is crafted;
 - a program with a `parallel for`; the targets `glsl` and `interval-js`
   and the `bigint` mode, which do not call the host;
 - a function literal inside a list given to the host, as before
@@ -3321,8 +3331,8 @@ A compilation by the host of a function value that compiled code gave it
 local of a record of compiled code: no scope of the engine holds the local
 during the call, so a value put in the code could not be seen to change. The
 reason names the option `references` for a local of the lane `real`,
-`integer`, `boolean` or `color` or a list of numbers or of points, and the
-type otherwise.
+`integer`, `boolean` or `color`, a point, or a list of numbers or of
+points, and the type otherwise.
 
 Every other function value declines, with a reason that names the form:
 

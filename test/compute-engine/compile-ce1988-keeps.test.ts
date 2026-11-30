@@ -321,14 +321,10 @@ describe('WHAT DECLINES (SECTION 3.7)', () => {
 
   test.each([
     ['a string', 'let name = "ab"', 'string', 'x + 1 + 0 * stringLength(name)'],
-    // A list of numbers is held (CE-2100); a list of lists is not.
+    // A list of numbers (CE-2100) and a point (CE-2066,
+    // `compile-ce2066-tuple-references.test.ts`) are held; a list of lists
+    // is not.
     ['a list of lists', 'let L = [[1, 2], [3, 4]]', 'list', 'x + L[1][1]'],
-    [
-      'a point (plausible?)',
-      'let p = (cos(t), sin(t))',
-      'tuple|list',
-      'x + p[1]',
-    ],
   ])('a captured %s that the function reads', (_, local, type, body) => {
     const name = local.split(' ')[1];
     expect(

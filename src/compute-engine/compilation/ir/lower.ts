@@ -5104,8 +5104,8 @@ function lowerOnce(
       if (values === undefined || !values.has(def)) continue;
       if (!(values instanceof CompiledRecord)) return;
       // A record of compiled code holds only a real, an integer, a boolean,
-      // a colour or a list of numbers or of points (`recordLiteral()`),
-      // which the option reads.
+      // a colour, a point or a list of numbers or of points
+      // (`recordLiteral()`), which the option reads.
       decline(
         e,
         `${e.symbol}, a local of compiled code that a function value given to the host reads: its value is not put in the code (compile with the option references, which reads it at each run)`
@@ -5521,7 +5521,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `the local ${name} of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, or a list of numbers or of points, in the text of one function value)`
+        `the local ${name} of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, or a tuple or a list of numbers or of points, in the text of one function value)`
       );
     // A variable of the activation that a root function value keeps is
     // not the name of the engine, also when a variable of the engine has
@@ -10066,8 +10066,9 @@ function lowerOnce(
       const t = type(v);
       const mark = tuples.get(v);
       // Only a value of a reference lane: a real, an integer, a boolean or
-      // a colour of one space, or a list of reals or integers or of points
-      // of them (CE-2100), the locals that a compilation of the function
+      // a colour of one space, a tuple of reals or of integers (a point,
+      // CE-2066), or a list of reals or integers or of points of them
+      // (CE-2100), the locals that a compilation of the function
       // value by the host can read from the record (`recordLocal()`; the
       // option `references`). A local of another type would make the host
       // run the function on the interpreter.
@@ -10089,13 +10090,17 @@ function lowerOnce(
             (t.lane === 'color' && unboxable(t, mark) === undefined))) ||
           (numbers && t.shape.length === 1 && mark === undefined) ||
           (numbers &&
+            t.shape.length === 1 &&
+            mark === 0 &&
+            typeof t.shape[0] === 'number') ||
+          (numbers &&
             t.shape.length === 2 &&
             mark === 1 &&
             typeof t.shape[1] === 'number'));
       if (!reference)
         decline(
           op,
-          `${what}: ${name} is of type ${typeToString(t, mark ?? -1)}; the record of compiled code holds only a real, an integer, a boolean or a colour of one space, or a list of reals or of points of reals`
+          `${what}: ${name} is of type ${typeToString(t, mark ?? -1)}; the record of compiled code holds only a real, an integer, a boolean or a colour of one space, a point of reals, or a list of reals or of points of reals`
         );
       let lane: RecordSlot['written'];
       if (writes.has(name)) {

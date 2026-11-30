@@ -90,8 +90,10 @@ export type LocalReference = {
 
 /** `list`: a list of real numbers or of tuples of real numbers of one
  *  length (`listReference()`), which the code reads as an array of numbers
- *  or an array of arrays of numbers. */
-export type ReferenceLane = 'real' | 'integer' | 'boolean' | 'color' | 'list';
+ *  or an array of arrays of numbers. `tuple`: a tuple of real numbers
+ *  (`tupleReference()`), which the code reads as an array of numbers. */
+export type ReferenceLane =
+  'real' | 'integer' | 'boolean' | 'color' | 'list' | 'tuple';
 
 /** The lane that the code reads a value of the type `t` as, when it is a
  *  scalar reference lane. A list is a reference only with its value
@@ -154,6 +156,57 @@ export function listReference(
   // as a real, which holds the same numbers.
   const integers = listType('integer', arity);
   return isSubtype(declared, integers) ? integers : listType('real', arity);
+}
+
+/**
+ * The type of a `tuple` reference (CE-2066) for a local of the type
+ * `declared` whose value is `value`, or `undefined`: `value` is a `Tuple` of
+ * two or more real numbers (a point, `let p = (cos(t), sin(t))`), and
+ * `declared` is a tuple type. The type is the tuple of that length of
+ * `integer` when `declared` holds only integers, otherwise of `real`. A
+ * tuple of another value (a string, a list, a tuple) is not a reference.
+ */
+export function tupleReference(
+  declared: Type,
+  value: Expression | undefined
+): Type | undefined {
+  if (!isFunction(value, 'Tuple') || value.nops < 2) return undefined;
+  if (!isSubtype(declared, 'tuple') || namesAnElement(declared))
+    return undefined;
+  if (
+    !value.ops.every(
+      (x) => isSubtype(x.type.type, 'real') && isConstantValue(x)
+    )
+  )
+    return undefined;
+  const of = (element: 'integer' | 'real') =>
+    parseType(`tuple<${Array(value.nops).fill(element).join(', ')}>`);
+  return isSubtype(declared, of('integer')) ? of('integer') : of('real');
+}
+
+/** Whether the tuple type `t`, or a member of the union `t`, names an
+ *  element (`tuple<x: real, y: real>`): the type of a reference names
+ *  none, so the code would not read a field by its name. */
+function namesAnElement(t: Type): boolean {
+  const u = resolveTypeAlias(t);
+  if (typeof u !== 'object') return false;
+  if (u.kind === 'tuple') return u.elements.some((e) => e.name !== undefined);
+  if (u.kind === 'union') return u.types.some(namesAnElement);
+  return false;
+}
+
+/** The element lane and the length of the type of a `tuple` reference
+ *  (`tupleReference()`). */
+export function tupleReferenceShape(t: Type): {
+  element: 'integer' | 'real';
+  arity: number;
+} {
+  const elements =
+    typeof t === 'object' && t.kind === 'tuple' ? t.elements : [];
+  return {
+    element: elements[0]?.type === 'integer' ? 'integer' : 'real',
+    arity: elements.length,
+  };
 }
 
 /** Whether the engine's value `v` has the structure of the `list`
@@ -446,9 +499,12 @@ export function localReferences(
     // A list of real numbers or of tuples of real numbers (CE-2100).
     const list = lane === undefined ? listReference(type, value) : undefined;
     if (list !== undefined) [lane, type] = ['list', list];
+    // A tuple of real numbers, a point (CE-2066).
+    const tuple = lane === undefined ? tupleReference(type, value) : undefined;
+    if (tuple !== undefined) [lane, type] = ['tuple', tuple];
     if (lane === undefined)
       return {
-        decline: `the function reads the local ${symbol} of type ${typeToString(def.type.type)}, which is not of the type real, integer, boolean or color of a reference, nor a list of real numbers or of tuples of real numbers`,
+        decline: `the function reads the local ${symbol} of type ${typeToString(def.type.type)}, which is not of the type real, integer, boolean or color of a reference, nor a tuple or a list of real numbers or of tuples of real numbers`,
       };
     found.set(def, { name: symbol, definition: def, record, lane, type });
   }
@@ -620,7 +676,9 @@ export function chainLocals(f: Expression): Set<BoxedValueDefinition> {
 /** Whether `v`, the value of the local of `ref` as the code reads it
  *  (`readAssigned()` of `print-js.ts`), is of the type of the reference: a
  *  boolean, a colour object, a finite number (an integer for `integer`)
- *  within the range of a ranged type. */
+ *  within the range of a ranged type, an array of such numbers for a
+ *  `tuple` of its length, or for a `list` (of arrays of them for a list of
+ *  tuples). */
 export function checkedReferenceValue(
   ref: { readonly lane: ReferenceLane; readonly typeOf: Type },
   v: unknown
@@ -640,6 +698,20 @@ export function checkedReferenceValue(
         arity === 0
           ? number(y)
           : Array.isArray(y) && y.length === arity && y.every(number)
+      )
+    );
+  }
+  if (ref.lane === 'tuple') {
+    // An array of `arity` numbers (CE-2066).
+    const { element, arity } = tupleReferenceShape(ref.typeOf);
+    return (
+      Array.isArray(v) &&
+      v.length === arity &&
+      v.every(
+        (y) =>
+          typeof y === 'number' &&
+          Number.isFinite(y) &&
+          (element === 'real' || Number.isInteger(y))
       )
     );
   }
