@@ -138,7 +138,8 @@ export function parseCheckArguments(
 
 export function parseFormatArguments(
   args: readonly string[],
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  verb = 'Formatting'
 ): FormatOptions {
   const parsed = parseOptions(
     args,
@@ -166,9 +167,7 @@ export function parseFormatArguments(
   if (positionals.filter((f) => f === '-').length > 1)
     throw new CliUsageError('The standard input can be given once.');
   if (!check && !write && positionals.length > 1)
-    throw new CliUsageError(
-      'Formatting several files needs --write or --check.'
-    );
+    throw new CliUsageError(`${verb} several files needs --write or --check.`);
   return {
     files: positionals,
     check,

@@ -43,8 +43,10 @@ import { compile } from '../../src/compute-engine/compilation/compile-expression
 import {
   ComputeEngine,
   epsilCompletions,
+  epsilIdioms,
   epsilSignatureHelp,
   formatEpsil,
+  type EpsilIdiom,
   resolveLibraryNames,
   type EpsilCompletionItem,
 } from '../../src/epsil.js';
@@ -180,7 +182,12 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
   return {
     capabilities: {
       textDocumentSync: TextDocumentSyncKind.Incremental,
-      codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
+      codeActionProvider: {
+        codeActionKinds: [
+          CodeActionKind.QuickFix,
+          CodeActionKind.RefactorRewrite,
+        ],
+      },
       hoverProvider: true,
       definitionProvider: true,
       referencesProvider: true,
@@ -1775,11 +1782,20 @@ connection.onRenameRequest(
 connection.onCodeAction((params) => {
   const uri = params.textDocument.uri;
   const document = documents.get(uri);
+  if (document === undefined) return [];
+  // The rewrites only when the client asks for that kind of action (a save
+  // with `codeActionsOnSave` asks for `source.*` only).
+  const only = params.context.only;
+  const idioms =
+    only === undefined ||
+    only.some((k) => CodeActionKind.RefactorRewrite.startsWith(k))
+      ? idiomActions(uri, document, params.range)
+      : [];
   const state = published.get(uri);
-  if (document === undefined || state === undefined) return [];
+  if (state === undefined) return idioms;
   // The stored offsets are relative to the text that was checked; after an
   // edit, they no longer apply (a re-check is already scheduled).
-  if (state.version !== document.version) return [];
+  if (state.version !== document.version) return idioms;
 
   const rangeStart = document.offsetAt(params.range.start);
   const rangeEnd = document.offsetAt(params.range.end);
@@ -1805,8 +1821,59 @@ connection.onCodeAction((params) => {
       edit: { changes: { [uri]: edits } },
     });
   }
-  return actions;
+  return [...actions, ...idioms];
 });
+
+/**
+ * The calls in `range` that `epsil fix` would rewrite, as rewrite actions
+ * (the light bulb). They are found when the editor asks, for the calls in
+ * the range only: each one costs a parse of the whole document, too much to
+ * do for every call on every edit. The replacement is formatted when it is
+ * a program of one line by itself.
+ */
+function idiomActions(
+  uri: string,
+  document: TextDocument,
+  range: Range
+): CodeAction[] {
+  const text = document.getText();
+  hoverEngine ??= new ComputeEngine();
+  // Each call checked costs a parse of the document: for a selection wider
+  // than one line (Select All), only the calls at its start.
+  const start = document.offsetAt(range.start);
+  const end =
+    range.start.line === range.end.line ? document.offsetAt(range.end) : start;
+  let idioms: EpsilIdiom[];
+  try {
+    idioms = epsilIdioms(text, { ce: hoverEngine, range: [start, end] });
+  } catch {
+    return [];
+  }
+  return idioms.map((idiom) => {
+    const formatted = formatEpsil(idiom.replacement);
+    const value =
+      formatted.ok && !formatted.text.trimEnd().includes('\n')
+        ? formatted.text.trimEnd()
+        : idiom.replacement;
+    return {
+      title: `Write ${value}`,
+      kind: CodeActionKind.RefactorRewrite,
+      edit: {
+        changes: {
+          [uri]: [
+            {
+              range: {
+                start: document.positionAt(idiom.start),
+                end: document.positionAt(idiom.end),
+              },
+              newText: value,
+            },
+          ],
+        },
+      },
+    };
+  });
+}
 
 /** A short, action-shaped label for a diagnostic's quick fix. */
 function fixTitle(entry: PublishedEntry): string {

@@ -133,12 +133,13 @@ describe('MCP server protocol', () => {
     expect(response.result.protocolVersion).toBe('2025-11-25');
   });
 
-  test('lists the seven tools', async () => {
+  test('lists the eight tools', async () => {
     const [response] = await runServer([request(1, 'tools/list')]);
     expect(response.result.tools.map((x: any) => x.name)).toEqual([
       'evaluate',
       'check',
       'format',
+      'fix',
       'doc',
       'parse',
       'serialize',
@@ -319,6 +320,20 @@ describe('MCP server tools', () => {
       'let total =\n  alpha + beta + gamma\n'
     );
     expect(responses[4].result.isError).toBe(true);
+  });
+
+  test('fix rewrites the calls written in their MathJSON spelling', async () => {
+    const responses = await runServer([
+      callTool(1, 'fix', { source: 'let n = Length(List(1, 2))' }),
+      callTool(2, 'fix', { source: 'let = 3' }),
+    ]);
+    expect(payload(responses[0])).toMatchObject({
+      ok: true,
+      text: 'let n = length([1, 2])\n',
+      changed: true,
+      fixes: 2,
+    });
+    expect(payload(responses[1]).ok).toBe(false);
   });
 
   test('check reports canonicalization-time type errors', async () => {
@@ -787,6 +802,7 @@ describe('MCP Streamable HTTP transport', () => {
         'evaluate',
         'check',
         'format',
+        'fix',
         'doc',
         'parse',
         'serialize',

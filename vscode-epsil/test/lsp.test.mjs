@@ -1596,5 +1596,49 @@ await scenario(
   }
 );
 
+// ── Idioms: the calls that `epsil fix` would rewrite ──────────────────
+await scenario('idiom action', undefined, async (c) => {
+  const diagnostics = await c.open(
+    URI,
+    'let r = Mod(7, 3)\nString(r)\nBlock(Add(1, 2))'
+  );
+  check(
+    'an idiom is not a diagnostic',
+    !diagnostics.some((d) => d.code === 'idiom-available'),
+    JSON.stringify(diagnostics)
+  );
+  const actionsAt = (line, character) =>
+    c.request('textDocument/codeAction', {
+      textDocument: { uri: URI },
+      range: {
+        start: { line, character },
+        end: { line, character },
+      },
+      context: { diagnostics: [] },
+    });
+  const mod = await actionsAt(0, 10);
+  const action = mod?.find((x) => x.title === 'Write 7 % 3');
+  check(
+    'the call under the cursor has a rewrite action',
+    action?.kind === 'refactor.rewrite' &&
+      action.edit?.changes?.[URI]?.[0]?.newText === '7 % 3' &&
+      action.edit.changes[URI][0].range.start.character === 8 &&
+      action.edit.changes[URI][0].range.end.character === 17,
+    JSON.stringify(mod)
+  );
+  const string = await actionsAt(1, 3);
+  check(
+    'String(r) has none: its rewrite is another expression',
+    Array.isArray(string) && string.length === 0,
+    JSON.stringify(string)
+  );
+  const block = await actionsAt(2, 2);
+  check(
+    'the replacement is formatted',
+    block?.some((x) => x.title === 'Write do { Add(1, 2) }') === true,
+    JSON.stringify(block?.map((x) => x.title))
+  );
+});
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

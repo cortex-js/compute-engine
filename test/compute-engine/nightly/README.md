@@ -44,7 +44,7 @@ documented residual it tracks; see the per-suite notes below.
 | `comparison-matrix.test.ts` | `isSame` is an equivalence relation; `isSame`/`is`/`isEqual` symmetry; `order()` is a reflexive, antisymmetric, transitive, **total** order (incl. NaN rank) | 9 tests | ~0.7 s |
 | `assume-verify-matrix.test.ts` | the assume→verify identity `assume(P) ∈ {ok,tautology} ⇒ verify(P) = true` over a broad predicate battery (extends the 11-case core in `verify.test.ts`) | 27 tests | ~0.8 s |
 | `js-parity-fuzz.test.ts` | compiled-JS vs interpreter `.N()` over ~140 expressions × their point sets (~2.4 k points); compared where the interpreter is finite-real (the real target's domain) | 164 tests | ~1.1 s |
-| `epsil-corpus-formatted.test.ts` | every program of `test/epsil/corpus/` is in the style of `epsil format` (formatting it changes nothing, with no warning); a program with a syntax error is skipped | ~107 tests | ~1 s |
+| `epsil-corpus-formatted.test.ts` | every program of `test/epsil/corpus/` is in the style of `epsil fix`, which also formats (fixing it changes nothing, with no warning); a program with a syntax error is skipped | ~107 tests | ~1 s |
 
 ## mpmath reference fixture
 

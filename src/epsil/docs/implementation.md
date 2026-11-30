@@ -1084,6 +1084,44 @@ formatEpsil("let   total=1+2", { cursor: 11 });
 // ➔ { ok: true, text: "let total = 1 + 2\n", changed: true, cursor: 10 }
 ```
 
+### Fixing
+
+`fixEpsil(source, options?)` rewrites each call written in its MathJSON
+spelling to its Epsil spelling, then formats the result with `formatEpsil()`;
+`epsil fix` runs it (see [Fixing a Program](/epsil/cli/#fixing-a-program)).
+
+```js
+import { ComputeEngine, fixEpsil } from "@cortex-js/compute-engine/epsil";
+
+const ce = new ComputeEngine();
+fixEpsil("And(p, Not(q))", { ce });
+// ➔ { ok: true, text: "p && !q\n", changed: true, fixes: 2 }
+```
+
+A rewrite is kept only when the program, parsed again, gives the same MathJSON
+as before; otherwise the call stays as written. `fixes` counts the calls
+rewritten. The result otherwise has the shape of the result of `formatEpsil()`,
+`warnings` included, and a program with a syntax error gives
+`{ ok: false, diagnostics }`. The statements between `// epsil-format: off`
+and `// epsil-format: on` are left as written.
+
+The options are `margin` and `parseLatex`, as for `formatEpsil()`, and `ce`:
+the engine whose library resolves the names of the program, as when it runs.
+Without `ce`, a call is not rewritten to a lowercase library name:
+`Length(xs)` stays, and `length(xs)` needs the engine to tell that it is the
+same call.
+
+`epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
+rewrite, each checked alone against the source, with its offsets and its
+replacement. An editor offers each one as a rewrite. Each call costs a parse
+of the whole program, so an editor passes the option `range`, the offsets of
+its selection, and gets only the calls that overlap it:
+
+```js
+epsilIdioms("Mod(a, b) + 1", { ce });
+// ➔ [{ start: 0, end: 9, text: "Mod(a, b)", replacement: "a % b" }]
+```
+
 ### Syntax highlighting
 
 The entry `@cortex-js/compute-engine/epsil-highlight` colors Epsil source. It

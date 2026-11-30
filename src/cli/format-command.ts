@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 
 import { ComputeEngine } from '../epsil.js';
+import { fixEpsil } from '../epsil/fix-epsil.js';
 import { formatEpsil } from '../epsil/format-epsil.js';
 
 import { CliUsageError, parseFormatArguments } from './arguments.js';
@@ -19,14 +20,22 @@ import { readSource, type CliIo } from './io.js';
  *
  * A program with a syntax error is not formatted: its diagnostics are
  * printed and the exit status is 1.
+ *
+ * `epsil fix` takes the same options: it rewrites each call written in its
+ * MathJSON spelling to its Epsil spelling ({@link fixEpsil}), then formats.
  */
 export async function runFormat(
   args: readonly string[],
-  io: CliIo
+  io: CliIo,
+  command: 'format' | 'fix' = 'format'
 ): Promise<number> {
   let options;
   try {
-    options = parseFormatArguments(args, io.env);
+    options = parseFormatArguments(
+      args,
+      io.env,
+      command === 'fix' ? 'Fixing' : 'Formatting'
+    );
   } catch (error) {
     const message =
       error instanceof CliUsageError && error.message
@@ -54,7 +63,10 @@ export async function runFormat(
       continue;
     }
 
-    const result = formatEpsil(source, { parseLatex });
+    const result =
+      command === 'fix'
+        ? fixEpsil(source, { parseLatex, ce: engine })
+        : formatEpsil(source, { parseLatex });
     if (!result.ok) {
       io.stderr.write(
         `${formatDiagnostics(result.diagnostics, source, url, options.color)}\n`

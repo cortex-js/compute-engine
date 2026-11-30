@@ -342,9 +342,10 @@ aligned rows, put the statements between `// epsil-format: off` and
 `// epsil-format: on`. Each directive is a comment on a line of its own,
 between two statements. The statements between them are copied as written,
 except that they move with the indentation of their body, and their line
-breaks become `\n`. (They do not move when a `"""` string in them spans
-lines, since that would change the string.) A directive `off` with no
-`on` runs to the end of its body, or of the file.
+breaks become `\n`. (A line inside a string or a comment that spans lines does
+not move, since that would change it, and nothing moves when a tab indents a
+line.) A directive `off` with no `on` runs to the end of its body, or of the
+file. `epsil fix` leaves these statements as written too.
 
 ```epsil
 // epsil-format: off
@@ -362,6 +363,50 @@ a warning on standard error.
 
 A host formats a program with `formatEpsil()`; see
 [Formatting](/epsil/implementation/#formatting).
+
+## Fixing a Program
+
+`epsil fix` rewrites each call written in its MathJSON spelling to its Epsil
+spelling, then formats the program as `epsil format` does. It takes the same
+options: without a file it writes to standard output, `--write` rewrites each
+file, and `--check` lists the files that would change.
+
+```shell
+$ cat sample.epsil
+let xs = List(3, 1, 4)
+let ok = And(Element(1, xs), Not(IsEmpty(xs)))
+Range(1, 5) |> Map(_, k => Mod(k, 3))
+let n = Length(xs)
+String(n)
+$ npx epsil fix sample.epsil
+let xs = [3, 1, 4]
+let ok = 1 in xs && !isEmpty(xs)
+1..5 |> map(_, k => k % 3)
+let n = length(xs)
+String(n)
+```
+
+A call is rewritten only when the program keeps its meaning: after each
+rewrite, the program is parsed again, with its library names resolved as when
+it runs, and it must give the same MathJSON as before. Otherwise the call stays
+as written. `String(n)` stays, because `"\(n)"` is a different expression
+with the same value; `Typed(x, "integer")` stays, because `x` would lose its
+type; `Range(a, b)` becomes `a..b` only when `a` and `b` are integers with
+`a ≤ b`, because with no step `Range(5, 1)` counts down and `5..1` is empty;
+`Length(xs)` stays when the program defines `length`. Each operand keeps its
+text, its comments and its LaTeX islands.
+
+The MathJSON spelling is valid Epsil: `epsil fix` changes the style of a
+program, and `epsil check` does not report it. In VS Code, the light bulb on
+such a call offers its rewrite.
+
+`epsil fix` resolves the names of the program with the standard library, as
+`epsil` runs it. A program written for a host that defines a lowercase name
+of the library (its own `length`) should be fixed by the host, which passes
+its engine to `fixEpsil()`.
+
+A host fixes a program with `fixEpsil()`; see
+[Fixing](/epsil/implementation/#fixing).
 
 ## Looking Up Documentation
 
@@ -414,6 +459,7 @@ client from a non-local origin.
 | `evaluate`  | Run a complete program; returns the value as display text, Epsil source and MathJSON, plus diagnostics |
 | `check`     | Parse and report diagnostics without evaluating                |
 | `format`    | Write a program in the Epsil style (see [Formatting a Program](#formatting-a-program)); a `margin` argument changes the 80-column limit |
+| `fix`       | Rewrite the calls written in their MathJSON spelling, then format (see [Fixing a Program](#fixing-a-program)) |
 | `doc`       | Look up a library symbol, or search the library by keywords    |
 | `parse`     | Convert Epsil source to MathJSON                              |
 | `serialize` | Convert MathJSON to Epsil source                              |

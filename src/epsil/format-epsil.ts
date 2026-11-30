@@ -230,6 +230,15 @@ function formatFailed(what: string): FormatEpsilResult {
   };
 }
 
+/** @internal The ranges of `source` that `// epsil-format: off` keeps as
+ * written, as the formatter finds them. `source` must parse without error. */
+export function _formatOffRegions(source: string): [number, number][] {
+  if (!source.includes('epsil-format')) return [];
+  const formatter = new Formatter(source, tokenize(source));
+  formatter.format(80);
+  return formatter.regions;
+}
+
 /** @internal The formatted text without the guard, for tests and
  * debugging. `source` must parse without error. */
 export function _formatEpsilUnchecked(source: string, margin = 80): string {
@@ -543,6 +552,9 @@ class Formatter {
   /** The offsets of the directives that took effect, or that are in a place
    * where they need none (before the end of a body). */
   readonly usedDirectives = new Set<number>();
+  /** The ranges of the source copied as written, between
+   * `// epsil-format: off` and `// epsil-format: on`. */
+  readonly regions: [number, number][] = [];
 
   constructor(
     private readonly source: string,
@@ -894,6 +906,7 @@ class Formatter {
       if (/[\r\n]/.test(c.text)) kept.push([c.start, c.start + c.text.length]);
     // The other line breaks of the output are `\n`.
     const start = head.tok.start;
+    this.regions.push([start, end]);
     const text = this.source
       .slice(start, end)
       .replace(/\r\n?/g, (m, at: number) =>

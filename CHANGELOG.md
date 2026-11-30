@@ -23,6 +23,16 @@
   as aligned rows stays aligned. A directive that changes nothing, such as a
   misspelled value, is reported as a warning.
 
+- **`epsil fix` rewrites a call written in its MathJSON spelling to the Epsil
+  spelling.** `And(p, Not(q))` becomes `p && !q`, `Mod(a, b)` becomes
+  `a % b`, `Length(xs)` becomes `length(xs)` and `Range(1, 5)` becomes
+  `1..5`; then the program is formatted. A call is rewritten only when the
+  program keeps its meaning: `String(n)` and `Range(5, 1)`, which counts down,
+  stay as written. `epsil fix` takes the options of `epsil format`. A host
+  calls `fixEpsil()`, or `epsilIdioms()` for the list of calls; the
+  `epsil mcp` server has a `fix` tool; in VS Code, the light bulb on such a
+  call offers its rewrite.
+
 ## 0.208.0 _2026-11-30_
 
 ### Improvements

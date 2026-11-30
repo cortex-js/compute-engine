@@ -20,6 +20,13 @@ export type {
   FormatEpsilOptions,
   FormatEpsilResult,
 } from './epsil/format-epsil.js';
+export { fixEpsil, epsilIdioms } from './epsil/fix-epsil.js';
+export type {
+  EpsilIdiom,
+  EpsilIdiomsOptions,
+  FixEpsilOptions,
+  FixEpsilResult,
+} from './epsil/fix-epsil.js';
 export type { EpsilNumberFormat } from './epsil/serialize-epsil.js';
 export {
   applyEpsilAsync,

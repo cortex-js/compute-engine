@@ -92,7 +92,7 @@ port or making it public.
    **Tunnel** under **Connection**, and select the tunnel you created.
 
 5. Start a new conversation, add Epsil from the tools menu, and try one of
-   the prompts below. ChatGPT should discover the seven Epsil tools and use
+   the prompts below. ChatGPT should discover the eight Epsil tools and use
    `evaluate` for a computation.
 
 See OpenAI's
@@ -145,6 +145,7 @@ and monitoring.
 | `evaluate`  | Run an Epsil program and return its value — as display text, Epsil source, LaTeX, and [MathJSON](/epsil/implementation/) — along with any diagnostics; `format: "latex"` evaluates a single LaTeX expression instead; `fancySymbols: true` writes the Epsil source with the Unicode notations (`√x`, `x²`, `×`, `⩽`, …) |
 | `check`     | Validate a program without evaluating it; `effects: true` adds the inferred effects of each top-level function |
 | `format`    | Write a program in the Epsil style, as `epsil format` does; returns the text and `changed`, or the syntax errors |
+| `fix`       | Rewrite the calls written in their MathJSON spelling to the Epsil spelling, then format, as `epsil fix` does; returns the text, `changed` and `fixes` |
 | `doc`       | Look up a library function by name, or search the library by keywords |
 | `parse`     | Convert Epsil source, or LaTeX with `format: "latex"`, to MathJSON |
 | `serialize` | Convert MathJSON to Epsil source, or to LaTeX with `format: "latex"`; `fancySymbols: true` for the Unicode notations |

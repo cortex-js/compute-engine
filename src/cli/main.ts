@@ -23,6 +23,7 @@ export type { CliIo } from './io.js';
 const HELP = `Usage: epsil [options] [file]
        epsil check [options] [file]
        epsil format [--check | --write] [files]
+       epsil fix [--check | --write] [files]
        epsil doc [options] <name or keywords>
        epsil mcp [options]
 
@@ -38,6 +39,10 @@ Commands:
                           and write to the standard output; "--write"
                           rewrites each file in place, "--check" lists the
                           files that are not formatted and changes nothing
+  fix                     rewrite each call written in its MathJSON spelling
+                          to its Epsil spelling ("And(p, Not(q))" becomes
+                          "p && !q") when the program keeps its meaning, then
+                          format; the same options as "format"
   doc                     show documentation for a library symbol, search the
                           library by keyword, or explain a diagnostic code
                           (e.g. "epsil doc zero-index"); "--json" for JSON,
@@ -103,6 +108,7 @@ export async function main(
   if (args[0] === 'check') return runCheck(args.slice(1), io);
   if (args[0] === 'doc') return runDoc(args.slice(1), io);
   if (args[0] === 'format') return runFormat(args.slice(1), io);
+  if (args[0] === 'fix') return runFormat(args.slice(1), io, 'fix');
   if (args[0] === 'mcp') return runMcp(args.slice(1), io);
 
   let options;
