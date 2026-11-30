@@ -25,7 +25,13 @@ import {
 import {
   functionLiteralParameterName,
   isDestructuringParameter,
+  isScalarType,
 } from '../boxed-expression/function-literal.js';
+import {
+  broadcastableParamSlots,
+  evaluatedSlotPlan,
+  paramsAreScalar,
+} from '../boxed-expression/boxed-function.js';
 import {
   collectBinderNames,
   isOperatorDef,
@@ -52,7 +58,7 @@ import {
 } from '../../common/type/utils.js';
 import { parseType } from '../../common/type/parse.js';
 import { isValidType } from '../../common/type/primitive.js';
-import { isSubtype } from '../../common/type/subtype.js';
+import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import {
   boundVariableBindings,
   boundVariableNamesInOperand,
@@ -5638,6 +5644,12 @@ function differentiateUnknownApplication(
   // that binding.
   const opSym = withCallableBinding(expr, () => ce.symbol(expr.operator));
 
+  // A call that maps over a written-out list is the list of the calls on its
+  // elements, so its derivative is the list of their derivatives. The rules
+  // below take the list as the argument of `f′`.
+  const mapped = differentiateMappedCall(expr, opSym, v, depth, trace);
+  if (mapped !== null) return mapped;
+
   // The `derivative` key of the definition, when there is one, comes first:
   // it is what the author of the operator stated, and it has precedence over
   // differentiating the body of a function-literal `evaluate` handler.
@@ -5692,6 +5704,141 @@ function differentiateUnknownApplication(
     trace,
     expr
   );
+}
+
+/**
+ * The derivative of `expr`, a call that maps over a list written out as a
+ * `List` literal, as the derivative of the list of the calls on its
+ * elements: with `f` declared `(broadcastable<number>) -> number`,
+ * `D(f([x², (x − 1)²]), x)` is `[2x·f′(x²), (2x − 2)·f′((x − 1)²)]`.
+ *
+ * The slots that map (`mappedSlots()`) are those of the declared
+ * `broadcastable<T>` plan of the function, or every parameter of a signature
+ * whose parameters are all scalar. An argument at a slot that does not map
+ * stays whole in each call. The rule applies only when the type of the call
+ * is a list. An element of a mapped `List` argument that is itself a list is
+ * mapped again by the derivative of the element call, as the evaluation
+ * does at a slot that maps to the cells.
+ *
+ * Returns `null` when the rule does not apply: the caller continues with its
+ * other rules. Returns `undefined` (the derivative stays unevaluated) when the
+ * call maps but its derivative cannot be found this way: the `List`
+ * arguments have different lengths, a `List` argument is at a slot that maps
+ * one rank only (`broadcastable<unknown>`, `broadcastable<list<number>>`:
+ * the derivative of an element call would map that element again), or
+ * another mapped argument can be a collection. A string is not a collection
+ * here, as in the evaluation, and an argument of type `unknown` is read as a
+ * scalar, as the type of the call reads it.
+ */
+function differentiateMappedCall(
+  expr: Expression & FunctionInterface,
+  opSym: Expression,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined | null {
+  const args = expr.ops;
+  if (!args.some((arg) => isFunction(arg, 'List'))) return null;
+  if (!expr.type.matches('list')) return null;
+  const slotAt = mappedSlots(opSym);
+  if (slotAt === undefined) return null;
+
+  let length: number | undefined;
+  for (const [i, arg] of args.entries()) {
+    const slot = slotAt(i);
+    if (slot === undefined) continue;
+    if (isFunction(arg, 'List')) {
+      if (slot !== 'cells') return undefined;
+      if (length !== undefined && length !== arg.nops) return undefined;
+      length = arg.nops;
+    } else if (
+      !arg.type.matches('string') &&
+      (arg.type.matches('collection') || !isScalarType(arg.type.type))
+    )
+      return undefined;
+  }
+  if (length === undefined) return null;
+
+  const ce = expr.engine;
+  const calls: Expression[] = [];
+  for (let k = 0; k < length; k++) {
+    const elementArgs = args.map((arg, i) =>
+      slotAt(i) !== undefined && isFunction(arg, 'List') ? arg.ops[k] : arg
+    );
+    calls.push(
+      withCallableBinding(expr, () => ce.function(expr.operator, elementArgs))
+    );
+  }
+  const list = ce.function('List', calls);
+  recordD(trace, expr, v, 'derivative.rewrite', () => dPlaceholder(list, v));
+  return differentiate(list, v, depth + 1, trace);
+}
+
+/** How the evaluation maps a list argument at a slot: to the cells (an
+ * element that is a list is mapped again), or one rank only (each element
+ * binds whole). */
+type SlotMap = 'cells' | 'one-rank';
+
+/**
+ * For a call of `opSym`, how the evaluation maps a list argument at each
+ * argument slot, or `undefined` for a slot that binds its argument whole.
+ * `undefined` (no function) when no slot is known to map.
+ *
+ * - A declared `broadcastable<T>` plan (`broadcastableParamSlots()`); for an
+ *   operator definition, only when its evaluation maps there
+ *   (`evaluatedSlotPlan()`). A slot whose element type can hold a list
+ *   (`broadcastable<unknown>`, `broadcastable<list<number>>`) maps one rank,
+ *   as `slotMapsOneRank()` in the evaluation reads it.
+ * - Otherwise, a signature whose fixed parameters are all scalar
+ *   (`paramsAreScalar()`) maps to the cells at each of them: for a function
+ *   symbol (`u: (number) -> number`, or a function that is not declared), and
+ *   for an operator definition with the `broadcastable` flag. A user function
+ *   is not read here: its body is differentiated with the list in place.
+ */
+function mappedSlots(
+  opSym: Expression
+): ((i: number) => SlotMap | undefined) | undefined {
+  const fromPlan = (
+    plan: ReturnType<typeof broadcastableParamSlots>
+  ): ((i: number) => SlotMap | undefined) | undefined =>
+    plan === undefined
+      ? undefined
+      : (i) => {
+          const slot = plan.at(i);
+          if (!slot.mappable) return undefined;
+          return slot.cells === true ||
+            (slot.elements !== undefined && cannotHoldAList(slot.elements))
+            ? 'cells'
+            : 'one-rank';
+        };
+  const def = opSym.operatorDefinition;
+  if (def !== undefined) {
+    const declared = evaluatedSlotPlan(def);
+    if (declared !== undefined) return fromPlan(declared);
+    if (def.broadcastable !== true || def.isUserFunctionDefinition)
+      return undefined;
+    return scalarSlots(def.signature.type);
+  }
+  // A function with no definition has the type `unknown`.
+  const sig = opSym.type.type;
+  return fromPlan(broadcastableParamSlots(sig)) ?? scalarSlots(sig);
+}
+
+/** Each fixed parameter of `sig` maps to the cells when they are all
+ * scalar, and every slot of a function with no signature does. A
+ * function-typed parameter (a callback, which `paramsAreScalar()` admits)
+ * binds its argument whole. */
+function scalarSlots(
+  sig: Type
+): ((i: number) => SlotMap | undefined) | undefined {
+  if (sig === 'unknown' || sig === 'function') return () => 'cells';
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined || !paramsAreScalar(sig)) return undefined;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  return (i) => {
+    const t = params[i]?.type;
+    return t === undefined || isSubtype(t, 'function') ? undefined : 'cells';
+  };
 }
 
 /**

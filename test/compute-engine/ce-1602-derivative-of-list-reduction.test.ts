@@ -102,11 +102,15 @@ describe('CE-1602: the derivative of a number computed from a list', () => {
         ] as never)
         .evaluate().json
     );
-    // A function with a number parameter is applied to each element too.
+    // A function with a number parameter is applied to each element too, and
+    // its derivative is taken at each element (CE-2005).
     ce.declare('f', '(number) -> number');
     const mapped = ce.expr(['D', ['f', list], 'x'] as never).evaluate();
-    expect(mapped.operator).toBe('Multiply');
-    expect(mapped.type.matches('list')).toBe(true);
+    expect(mapped.operator).toBe('List');
+    expect(mapped.toString()).toBe(
+      '[2x * Apply(Derivative(f, 1), x^2),' +
+        '2x * Apply(Derivative(f, 1), (x - 1)^2) - 2Apply(Derivative(f, 1), (x - 1)^2)]'
+    );
   });
 
   test('number arguments keep the chain rule', () => {

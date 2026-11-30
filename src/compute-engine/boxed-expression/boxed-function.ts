@@ -20233,7 +20233,7 @@ export function broadcastableParamSlots(
  * with the list, so its type is `value`, not `list<value>`.
  * @internal
  */
-function evaluatedSlotPlan(
+export function evaluatedSlotPlan(
   def: BoxedOperatorDefinition
 ): BroadcastSlotPlan | undefined {
   if (!def.broadcastable && !isUserFunctionDef(def)) return undefined;

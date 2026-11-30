@@ -45,6 +45,14 @@
 
 ### Resolved Issues
 
+- **The derivative of a function applied to each element of a list is the
+  list of the derivatives at each element** (CE-2005). With `f` declared
+  `(broadcastable<number>) -> number`, `D(f([x^2, (x-1)^2]), x)` gave
+  `f′([x^2, (x-1)^2])` in each element; it now gives
+  `[2x·f′(x^2), (2x − 2)·f′((x-1)^2)]`. The same holds for a function whose
+  parameters are all scalar, such as `(number) -> number`, and for a function
+  that is not declared. When the lists have different lengths, the derivative
+  stays unevaluated.
 - **A function that reads a point by index can be assigned to a symbol with a
   `broadcastable` point parameter** (CE-2009). With `f` declared
   `(broadcastable<tuple<number, number>>, integer) -> unknown`,
