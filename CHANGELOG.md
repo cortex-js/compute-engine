@@ -207,6 +207,18 @@
 
 ### Resolved Issues
 
+- **A product or a quotient of a numeric indexed collection and a list is
+  typed so that it holds a list of points** (CE-1841). With
+  `u: indexed_collection<number>`, `u · [1, 2]` was typed
+  `indexed_collection<number>` and `u / [1, 2]` was typed `list<number>`,
+  but for `u := (1, 2)` they give a list of points: `u · [1, 2]` is
+  `[(1, 2), (2, 4)]`. They are now typed
+  `indexed_collection<number> | list<tuple^2>` and
+  `list<number> | list<tuple^2>`. Beside a list, `Power`, `Mod`, `Log`,
+  `Root` and `Arctan2` read a point by position and give a list of numbers,
+  so `u ^ [1, 2]` is now typed `list<number>`, not
+  `indexed_collection<number>`.
+
 - **A function that passes its parameter to a function defined by clauses
   binds a list whole when one clause takes a collection** (CE-1526). With
   `function k(xs) { h(xs) }`, `function h(xs: number) { xs + 10 }` and
