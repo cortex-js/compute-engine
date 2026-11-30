@@ -117,7 +117,17 @@ test, and a measurement of the blast radius (suite) before the rule lands.
   or a declared type that is not `cannotHoldAList()` (`real | list<real>`,
   `list<number>`, `any`, `value`). A scalar type and `broadcastable<T>` read
   in the body as `T` keep `Tuple`, as do a free symbol, a point outside a
-  function and a MathJSON `Tuple`.
+  function and a MathJSON `Tuple`. Such a coordinate counts when its type
+  may be a number or a list of numbers (`mayBePointCoordinateType()`), or
+  when it is a parameter of no declared type itself
+  (`isUntypedParameterRead()` in `collection-utils.ts`): the operators of
+  the body give that parameter a type that types the body only (`collection`
+  in `(t, Sum(t))`, `dictionary<any> | indexed_collection<any>` in
+  `(t, t[1])`). So `f(t) := (t, \operatorname{Sum}(t))`, the case of
+  section 6, gives `[(1, 6), (2, 6), (3, 6)]` for `f([1, 2, 3])` and `(3, 3)`
+  for `f(3)`. A computed coordinate keeps the type test: in the body of
+  `(p, s) ↦ (s·PointX(p), …)` the coordinate is typed
+  `list<…> | number | tuple`, and the point stays a `Tuple` (Tycho row 373).
 - The parse rule reads `isListReceivingParameter()` in
   `boxed-expression/function-literal.ts`, a mark on the definition of the
   parameter set when the parameter is bound, in the `Delimiter` handler
@@ -199,8 +209,22 @@ plan. The COMPILATION-MODEL passages are rewritten in this stage.
   list at a call (`listPositions()`) are given to that analysis only when
   each one is a list for certain; when another argument may hold a list,
   the analysis has no call site.
-- The analysis of `If` and `Which`: a `True` condition picks its branch in
-  every element and is not read. With no call site, every list-bound name
+- A body with an effect (`isPure` false: a draw, a write, a call of a
+  function with an effect) is never lowered element by element: the loop
+  evaluates the body once per element, in the order of the elements, and
+  reaches an arm of a conditional only for the elements that select it,
+  where the interpreter evaluates each operator once over the list. With
+  `g := (x: broadcastable<real>) ↦ x + Random()`, `t ↦ If(t > 0, g(t), 0)`
+  drew for the positive elements only, and `t ↦ g(g(t))` and
+  `t ↦ g(t) + g(t)` drew in another order; they bind the list whole, and
+  decline, as they did before stage D. `t ↦ g(t)` declines too (a
+  `broadcastable<real>` argument beside a list, R3).
+- The analysis of `If` and `Which`: the last condition of a `Which`, when it
+  is `True` and an earlier condition is checked, picks its branch in every
+  element that the earlier ones leave and is not read. Any other `True` is
+  a condition that reads no parameter, so the conditional binds its lists
+  whole: `Which(True, 0.5, t > 0, t)` is `0.5` for a list `t`, not
+  `[0.5, 0.5, 0.5]`. With no call site, every list-bound name
   that the conditional holds must occur in every condition. At a call site,
   each condition must read one of the list-bound names that the
   conditional holds: `(a, b) ↦ If(a > 0, b, 0)` maps over a list `a` and
@@ -208,6 +232,15 @@ plan. The COMPILATION-MODEL passages are rewritten in this stage.
   have two shapes, and the call declines (R3). A call of a
   `broadcastable<T>` function in the body is point-wise at a slot whose `T`
   is a scalar, not at a point slot.
+- Lists at two parameters of no stated type, one of them read only in a
+  branch of a conditional (`branchOnlyParameters()`), compile only when
+  their lengths are one value or equal constants (`mapOver()`): the
+  interpreter compares the lengths only where an element selects that
+  branch. With `(a, b) ↦ If(a > 0, b, 0)`, `a = [-1, -2, -3]` and
+  `b = [7, 8]` give `[0, 0, 0]`, and `a = [1, -2, 3]` gives
+  `incompatible-dimensions`; a check of the lengths before the loop threw
+  in both cases. `f(L, M)` with `L, M: list<real>` declines on every
+  target; `f(L, L)` and two literal lists of one length compile.
 - An inferred result type is not the shape of a call that binds a list
   whole at a parameter of no stated type: the result is the shape of the
   lowered body (`inferredResult` and `untypedAt` of `signatureTypes()`).
@@ -234,7 +267,7 @@ plan. The COMPILATION-MODEL passages are rewritten in this stage.
 - The `bigint` mode lowers a parameter of no stated type on the real lane,
   so almost every such call declines there (`bigint-lane`, or "a parameter:
   the lane real").
-- The tests are `binding-model-phase2-compile.test.ts`: 193 programs on
+- The tests are `binding-model-phase2-compile.test.ts`: 200 programs on
   five targets (`javascript` in the modes strict, complex and bigint,
   `interval-js`, GLSL compiled but not run), each the interpreter's value,
   a caveat of an interpreter error, or a decline with its code and cause.

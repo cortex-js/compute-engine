@@ -930,6 +930,21 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `f := (a, b, c) ↦ Which(a > 0, b, c > 0, 1, True, 0)` with
   `f([1, -2, 3], 7, 5)`, declines (on JavaScript, "a list where a scalar is
   required"); the interpreter gives `[7, 1, 7]`.
+- `plausible?` — every target: lists of run-time lengths at two parameters
+  of no stated type, one of them read only in an arm of a conditional,
+  `p := (a, b) ↦ If(a > 0, b, 0)` with `L, M: list<real>`, `p(L, M)`
+  declines ("whose lengths are not settled equal"); the interpreter gives
+  `[7, 0, 9]` for `L = [1, -2, 3]` and `M = [7, 8, 9]`, and `[0, 0, 0]` for
+  `L = [-1, -2, -3]` and `M = [7, 8]` (it compares the lengths only where
+  an element selects the arm). Inputs declared `list<real^3>` compile.
+- every target (crafted): a body with an effect at a parameter of no stated
+  type, `g := (x: broadcastable<real>) ↦ x + Random()` and
+  `f := t ↦ If(t > 0, g(t), 0)` (or `t ↦ g(t)`), `f(L)` declines; the
+  interpreter draws for each element of `L`.
+- JavaScript and GLSL (crafted): a `Which` whose first condition is `True`,
+  `f := t ↦ Which(True, 0.5, t > 0, t)` with a list `L`, declines (on
+  JavaScript, "a list where a scalar is required"); the interpreter and
+  `interval-js` give `0.5`.
 - every target (crafted): a body that builds a list of a list parameter,
   `f := t ↦ [t, t]` with `f([1, -2, 3])`, declines; the interpreter gives
   `[[1, -2, 3], [1, -2, 3]]`.
@@ -1404,8 +1419,8 @@ P3; `compilation/ir/README.md`, "User functions"):
   call of the compiled function of `f`; with `L: list<real>`, `f(L)` is
   `2L`, `[2, 4]` for `L = [1, 2]`; with `P: tuple<real, real>`, `f(P)` is
   `[2, 4]` for `P = (1, 2)`. With `g := t ↦ Sum(t)`, `g(L)` is `2` for
-  `L = [1, -2, 3]`. When the body reads the parameter only point-wise, the
-  code is a loop over the elements, with the same value.
+  `L = [1, -2, 3]`. When the body reads the parameter only point-wise and
+  has no effect, the code is a loop over the elements, with the same value.
 - P2: a parameter of another declared type is strict. A list at
   `(x: real) ↦ x + 1` is a call of the static type `error` (the interpreter
   gives an `incompatible-type` error), and the compilation declines with
@@ -3878,8 +3893,13 @@ with `At` (also at a run-time index), a loop over it (a `Comprehension`, a
 `Map`, a `Filter`), `Length`, the list operations that move elements
 (`First`, `Last`, `Take`, `Drop`, `Rest`, `Reverse`, `Join`), a parameter
 of no stated type or of type `any` (bound whole), the result of a user
-function or of the entry, and a field of a record (`{a -> figs(n)}`). A call `area(figs)` of `function area(f: Fig)`
-maps over the list, as the interpreter does. A complex field of each record
+function or of the entry, and a field of a record (`{a -> figs(n)}`). A call `area(figs)` of
+`function area(f: broadcastable<Fig>)` maps over the list, as the
+interpreter does. At `function area(f: Fig)` the parameter is strict (P2 of
+the parameter-binding model): the interpreter's value is
+`incompatible-type`, and compiled code declines (a static type `error`, or
+"a list of records given to the parameter f of area, of type Fig" where the
+static type of the argument does not decide). A complex field of each record
 of the result follows the result convention. The tagged dictionaries of a
 host's `compile` handler (a string `__tag`, CE-1904) are ordinary
 dictionaries: the program can read them (`At(HostPath(…), "coordinates")`),
@@ -4208,8 +4228,11 @@ With `f := t ↦ 2t`:
   `1 + f(L)` is `[3, 5]` for `L = [1, 2]`. With
   `p := (a, b) ↦ If(a > 0, b, 0)`, `p(L, b)` is `[7, 0, 7]` for
   `L = [1, -2, 3]` and `b = 7`: the condition reads the list element-wise,
-  and the `If` picks its branch in each element. A body that needs a scalar
-  where the list is declines with `a list where a scalar is required`.
+  and the `If` picks its branch in each element. With two lists `L` and
+  `M`, `p(L, M)` compiles only when their lengths are one value or equal
+  constants: the interpreter compares them only where an element selects
+  the branch that reads `M`. A body that needs a scalar where the list is
+  declines with `a list where a scalar is required`.
 - A body that builds a point of such a parameter gives a list of points:
   with `f(t) := (t, t^2)`, `f(L)` is `[(1, 1), (2, 4)]` for `L = [1, 2]`.
 - A point (a tuple) at a parameter of no stated type is bound whole too:

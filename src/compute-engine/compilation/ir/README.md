@@ -3567,9 +3567,13 @@ annotation): the interpreter maps a list only at a parameter declared
 parameter binds its argument whole (P1 and P2 of
 `docs/plans/2026-11-28-parameter-binding-model.md`). In a signature with no
 parameter declared `broadcastable<T>`, a flat list at a parameter of no stated
-type whose every use in the body is pointwise (`pointwiseUntypedParameters()`)
-is lowered as a map, which gives the value of the whole binding. The map binds
-the other arguments whole in each cell (`mapOver()`). A list that the interpreter maps where the
+type whose every use in the body is pointwise (`pointwiseUntypedParameters()`),
+in a body with no effect, is lowered as a map, which gives the value of the
+whole binding. The map binds the other arguments whole in each cell
+(`mapOver()`). Lists at two such parameters compile only when their lengths
+are one value or equal constants if the body reads one of them only in a branch
+of a conditional (`branchOnlyParameters()`): the interpreter compares the
+lengths only where an element selects that branch. A list that the interpreter maps where the
 parameter is a list or took a point or a list of points at the first call
 declines, as does a list of points or a nested list that the interpreter maps to
 the leaves (`g(B)` with `g := x ↦ 2x`), and a list of points at a parameter

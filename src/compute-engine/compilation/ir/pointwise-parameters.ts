@@ -35,7 +35,8 @@
  *   flat list there).
  *
  * Anything else (a reducer such as `Max` or `Length`, a local, a nested
- * function literal) is not pointwise, and the list binds whole.
+ * function literal) is not pointwise, and the list binds whole. In a body
+ * with an effect, no parameter is pointwise.
  */
 
 import type { Expression } from '../../global-types.js';
@@ -104,7 +105,15 @@ function pointwiseOf(
     nameAt[i] = name;
     return true;
   });
-  if (names.size === 0 || running.has(literal)) {
+  // A body with an effect (a draw, a write, a call of a function that has
+  // one) binds its lists whole: the map evaluates the body once per
+  // element, and an arm of a conditional only for the elements that select
+  // it, where the interpreter evaluates each operator once over the whole
+  // list. With `g := (x: broadcastable<real>) ↦ x + Random()`, the map of
+  // `t ↦ g(g(t))` over three elements draws its six numbers in another
+  // order, and the map of `t ↦ If(t > 0, g(t), 0)` draws for the positive
+  // elements only, where the interpreter draws for each element.
+  if (names.size === 0 || running.has(literal) || !literal.ops[0].isPure) {
     const none = params.map(() => false);
     return none;
   }
@@ -138,6 +147,81 @@ function pointwiseOf(
   }
   if (sig === undefined && lists === undefined) MEMO.set(literal, result);
   return result;
+}
+
+/** For each parameter of the function literal `literal` (of the signature
+ * `sig`, as for `pointwiseUntypedParameters()`): true when the interpreter
+ * may not compare the length of a list there with the lengths of the other
+ * lists of the call: a parameter of no stated type that the body does not
+ * read, or reads only in a branch of a conditional (an arm of `If`, a value
+ * or a later condition of `Which`), directly or at a parameter of a user
+ * function that is such a parameter of its body. The interpreter evaluates
+ * a branch only where an element of the condition selects it: with
+ * `(a, b) ↦ If(a > 0, b, 0)`, `a = [-1, -2, -3]` and `b = [7, 8]`, the
+ * value is `[0, 0, 0]`, while `a = [1, -2, 3]` is `incompatible-dimensions`.
+ * A parameter read outside a branch is read by operators that zip it with
+ * the others, so the interpreter compares its length. A parameter
+ * declared `broadcastable<T>` is compared by the map of the call; another
+ * declared parameter is true. */
+export function branchOnlyParameters(
+  literal: Expression,
+  sig?: Type
+): readonly boolean[] {
+  return branchOnlyOf(literal, sig, new Set());
+}
+
+function branchOnlyOf(
+  literal: Expression,
+  sig: Type | undefined,
+  running: Set<Expression>
+): readonly boolean[] {
+  if (!isFunction(literal, 'Function')) return [];
+  const params = literal.ops.slice(1);
+  // A cycle of calls: not known to be compared.
+  if (running.has(literal)) return params.map(() => true);
+  const sigArgs =
+    typeof sig === 'object' && sig.kind === 'signature'
+      ? [...(sig.args ?? []), ...(sig.optArgs ?? [])]
+      : undefined;
+  const plan = broadcastableParamSlots(sig ?? literal.type.type);
+  running.add(literal);
+  try {
+    return params.map((p, i) => {
+      if (plan?.at(i)?.declared === true) return false;
+      if (isRestParameter(p) || isDestructuringParameter(p)) return true;
+      if (functionLiteralParameterType(p) !== undefined) return true;
+      const declared = sigArgs?.[i]?.type;
+      if (declared !== undefined && !isUnknownParameterType(declared))
+        return true;
+      const name = functionLiteralParameterName(p);
+      return !name || !readOutsideBranch(literal.ops[0], name, running);
+    });
+  } finally {
+    running.delete(literal);
+  }
+}
+
+/** Whether `e` reads the symbol `name` outside every branch of a
+ * conditional (`branchOnlyParameters()`). */
+function readOutsideBranch(
+  e: Expression,
+  name: string,
+  running: Set<Expression>
+): boolean {
+  if (isSymbol(e)) return e.symbol === name;
+  if (!isFunction(e)) return false;
+  if (e.operator === 'If' || e.operator === 'Which')
+    return e.nops > 0 && readOutsideBranch(e.ops[0], name, running);
+  const callee = calleeLiteral(e);
+  if (callee !== undefined) {
+    const declared =
+      e.operatorDefinition?.signature?.type ?? e.valueDefinition?.type?.type;
+    const inner = branchOnlyOf(callee, declared, running);
+    return e.ops.some(
+      (x, i) => inner[i] === false && readOutsideBranch(x, name, running)
+    );
+  }
+  return e.ops.some((x) => readOutsideBranch(x, name, running));
 }
 
 /** Whether the symbol `name` occurs in `e`. */
@@ -186,14 +270,22 @@ function walk(
       : 'whole';
 
   if (op === 'If' || op === 'Which') {
-    // A condition `True` (the last one of a piecewise `Which`) picks its
-    // branch in every cell, as it does whole.
+    // The last condition of a `Which`, when it is `True` and an earlier
+    // condition is checked (a piecewise `otherwise`), picks its branch in
+    // every cell that the earlier ones leave, as it does whole. Any other
+    // `True` is checked as a condition, and holds no parameter: with
+    // `Which(True, 0.5, t > 0, t)`, the value is `0.5` whole, not a list.
+    const last = e.nops - 2 + (e.nops % 2);
     const conditions =
       op === 'If'
         ? [0]
         : e.ops
             .map((_, i) => i)
-            .filter((i) => i % 2 === 0 && !isSymbol(e.ops[i], 'True'));
+            .filter(
+              (i) =>
+                i % 2 === 0 &&
+                !(i > 0 && i === last && isSymbol(e.ops[i], 'True'))
+            );
     if (!conditions.every((i) => uses[i] === 'pointwise')) return 'whole';
     // A list condition maps the branches; a scalar one picks a branch,
     // whole. When the conditional holds a parameter that can receive a

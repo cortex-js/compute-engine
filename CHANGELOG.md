@@ -66,7 +66,10 @@
   `any`), as it already did when a coordinate is a list of numbers. With
   `f(t) := (t, t^2)`, `f([1, 2])` was the pair of lists `([1, 2], [1, 4])` and
   is now the list of points `[(1, 1), (2, 4)]`, typed
-  `list<tuple<integer, number>^2>`; `f(3)` is still `(3, 9)`. Lists of different
+  `list<tuple<integer, number>^2>`; `f(3)` is still `(3, 9)`. A coordinate that
+  is a parameter with no declared type counts whatever the body reads it as:
+  with `f(t) := (t, \operatorname{Sum}(t))`, `f([1, 2, 3])` is
+  `[(1, 6), (2, 6), (3, 6)]`, as in Desmos, and `f(3)` is `(3, 3)`. Lists of different
   lengths pair up to the shorter one, as in `PointList`. A parameter declared
   with a scalar type (`(t\colon real) \mapsto (t, t^2)`), a free symbol, and a
   point written outside a function keep `Tuple`, and so does a MathJSON `Tuple`.

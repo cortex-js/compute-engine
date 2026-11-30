@@ -1210,6 +1210,63 @@ add({
   expr: ['f', 'Lx'],
   inputs: run2([1, -2, 3]),
 });
+// A `True` that is not the last condition picks its value whole.
+add({
+  name: 'X Which(True,0.5,t>0,t) list',
+  setup: def('f', fn(['Which', 'True', 0.5, ['Greater', 't', 0], 't'], 't')),
+  expr: ['f', 'Lx'],
+  inputs: run2([1, -2, 3]),
+});
+add({
+  name: 'X (a,b)->Which(True,b,a>0,1) a list b=4',
+  setup: def('f', fn(['Which', 'True', 'b', ['Greater', 'a', 0], 1], 'a', 'b')),
+  expr: ['f', 'Lx', 4],
+  inputs: run2([1, -2, 3]),
+});
+// A body with an effect binds the list whole: the map would draw once per
+// element, in another order, and only in the arm that an element selects.
+const gRandom = def(
+  'g',
+  fn(['Add', 'x', ['Random']], typed('x', 'broadcastable<real>'))
+);
+add({
+  name: 'X If(t>0,g(t),0), g:=x+Random() broadcastable',
+  setup: seq(
+    gRandom,
+    def('f', fn(['If', ['Greater', 't', 0], ['g', 't'], 0], 't'))
+  ),
+  expr: ['WithRandomSeed', 42, ['f', 'Lx']],
+  inputs: run2([-1, 2, 3]),
+});
+add({
+  name: 'X If(t>0,t+Random(),0)',
+  setup: def(
+    'f',
+    fn(['If', ['Greater', 't', 0], ['Add', 't', ['Random']], 0], 't')
+  ),
+  expr: ['WithRandomSeed', 42, ['f', 'Lx']],
+  inputs: run2([-1, 2, 3]),
+});
+add({
+  name: 'X t->g(g(t)), g:=x+Random() broadcastable',
+  setup: seq(gRandom, def('f', fn(['g', ['g', 't']], 't'))),
+  expr: ['WithRandomSeed', 42, ['f', 'Lx']],
+  inputs: run2([-1, 2, 3]),
+});
+// A list read only in an arm: the interpreter compares the lengths only
+// where an element selects the arm.
+add({
+  name: 'X (a,b)->If(a>0,b,0) both lists unequal, arm not reached',
+  setup: ifab,
+  expr: ['f', 'Lx', 'Mx'],
+  inputs: run2([-1, -2, -3], { Mx: ['list<real>', [7, 8]] }),
+});
+add({
+  name: 'X (a,b)->If(a>0,b,0) one list twice',
+  setup: ifab,
+  expr: ['f', 'Lx', 'Lx'],
+  inputs: run2([1, -2, 3]),
+});
 
 const TARGETS = [
   { id: 'js', to: 'javascript' },
@@ -1367,12 +1424,12 @@ const EXPECTED: Record<string, Record<TargetId, Expected>> = {
   "S6 Q=a->(2a,3a) Q((1,2))": { "js": ["outside-profile", "a component that is a point or a list of lists"], "js-complex": ["outside-profile", "a component that is a point or a list of lists"], "js-bigint": BIGINT, "interval": ["outside-profile", "a component that is a point or a list of lists"], "glsl": ["outside-profile", "a component that is a point or a list of lists"] },
   "S6 DefineFunction h=(s,2s) h([1,2])": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": "compiled" },
   "S6 g(f([1,2])) g(u)=u": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": "compiled" },
-  "S6 f(t)=(t, Sum(t)) Desmos (d) run-time list": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": ["unsettled-shape", "elements of two types"], "glsl": ["unsettled-shape", "the parameter t of f is not a scalar (collection)"] },
+  "S6 f(t)=(t, Sum(t)) Desmos (d) run-time list": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["unsettled-shape", "the parameter t of f is not a scalar (collection)"] },
   "S6 (L, 5) Desmos (c) run-time list": { "js": "equal", "js-complex": "equal", "js-bigint": "equal", "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
   "S6 g(a,b)=a+b g([1,2],10) Desmos (e)": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
   "S6 PointList(z, (5,6)) z: real|list<real>": { "js": ["outside-profile", "the input zx of type list<real> | real"], "js-complex": ["outside-profile", "the input zx of type list<real> | real"], "js-bigint": ["outside-profile", "the input zx of type integer | list<integer>"], "interval": ["outside-profile", "the input zx of type list<real> | real"], "glsl": ["outside-profile", "the input zx of type list<real> | real"] },
   "X (a,k)->If(a>0,k a,0) a list k real": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
-  "X (a,b)->If(a>0,b,0) both lists": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "glsl": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"] },
+  "X (a,b)->If(a>0,b,0) both lists": { "js": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-complex": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-bigint": BIGINT, "interval": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "glsl": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"] },
   "X (a,b)->If(b>0,a,0) a list b real>0": { "js": ["unsettled-shape", "arms of two types"], "js-complex": ["unsettled-shape", "arms of two types"], "js-bigint": BIGINT, "interval": ["unsettled-shape", "arms of two types"], "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
   "X (a,b)->If(b>0,a,0) a list b real<0": { "js": ["unsettled-shape", "arms of two types"], "js-complex": ["unsettled-shape", "arms of two types"], "js-bigint": BIGINT, "interval": ["unsettled-shape", "arms of two types"], "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
   "X Which(a>0,b,a<0,-b,True,0) a list b real": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
@@ -1413,15 +1470,22 @@ const EXPECTED: Record<string, Record<TargetId, Expected>> = {
   "X bc<number> Sum(g(L))": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
   "X bc<number> g over list of points": { "js": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"], "js-complex": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"], "js-bigint": BIGINT, "interval": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"], "glsl": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"] },
   "X bc<real> g in untyped wrapper with a list of points": { "js": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"], "js-complex": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"], "js-bigint": BIGINT, "interval": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"], "glsl": ["outside-profile", "a list argument of g (the interpreter maps the function over the list)"] },
-  "X (a,b)->If(a>0,b,0) both lists unequal": { "js": "caveat", "js-complex": "caveat", "js-bigint": BIGINT, "interval": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "glsl": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"] },
-  "X (a,b)->If(a>0,b,0) literal lists unequal": { "js": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "js-complex": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "js-bigint": BIGINT, "interval": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "glsl": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"] },
-  "X (a,b)->If(a>0,b,a) both lists": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "glsl": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"] },
-  "X (a,b)->If(b>0,a,0) both lists": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "glsl": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"] },
-  "X Which(a>0,b,True,c) a list, b list, c real": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"], "glsl": ["outside-profile", "list arguments of f whose lengths are not one value (lists of different lengths give incompatible-dimensions)"] },
+  "X (a,b)->If(a>0,b,0) both lists unequal": { "js": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-complex": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-bigint": BIGINT, "interval": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "glsl": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"] },
+  "X (a,b)->If(a>0,b,0) literal lists unequal": { "js": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-complex": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-bigint": BIGINT, "interval": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "glsl": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"] },
+  "X (a,b)->If(a>0,b,a) both lists": { "js": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-complex": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-bigint": BIGINT, "interval": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "glsl": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"] },
+  "X (a,b)->If(b>0,a,0) both lists": { "js": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-complex": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-bigint": BIGINT, "interval": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "glsl": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"] },
+  "X Which(a>0,b,True,c) a list, b list, c real": { "js": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-complex": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "js-bigint": BIGINT, "interval": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"], "glsl": ["outside-profile", "whose lengths are not settled equal, one of them read only in a branch of a conditional"] },
   "X Which(a>0,b,c>0,1,True,0) a list, c real": { "js": ["outside-profile", "a list where a scalar is required"], "js-complex": ["outside-profile", "a list where a scalar is required"], "js-bigint": BIGINT, "interval": ["outside-profile", "a list where a scalar is required"], "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
   "X piecewise t->Which(t>0,t,True,0) latex list": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
   "X piecewise t->Which(t>0,t,True,0) latex real": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": "compiled" },
-  "X Which(True, t) list": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
+  "X Which(True, t) list": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
+  "X Which(True,0.5,t>0,t) list": { "js": ["outside-profile", "a list where a scalar is required"], "js-complex": ["outside-profile", "a list where a scalar is required"], "js-bigint": ["bigint-lane", "a number that is not an integer (the bigint mode)"], "interval": "equal", "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
+  "X (a,b)->Which(True,b,a>0,1) a list b=4": { "js": ["outside-profile", "a list where a scalar is required"], "js-complex": ["outside-profile", "a list where a scalar is required"], "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
+  "X If(t>0,g(t),0), g:=x+Random() broadcastable": { "js": ["outside-profile", "a list where a scalar is required"], "js-complex": ["outside-profile", "a list where a scalar is required"], "js-bigint": BIGINT, "interval": ["outside-profile", "a list where a scalar is required"], "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
+  "X If(t>0,t+Random(),0)": { "js": ["outside-profile", "a list where a scalar is required"], "js-complex": ["outside-profile", "a list where a scalar is required"], "js-bigint": BIGINT, "interval": ["outside-profile", "a list where a scalar is required"], "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
+  "X t->g(g(t)), g:=x+Random() broadcastable": { "js": ["unsettled-shape", "an argument of g of type broadcastable<real> beside a list that the call maps over"], "js-complex": ["unsettled-shape", "an argument of g of type broadcastable<real> beside a list that the call maps over"], "js-bigint": BIGINT, "interval": ["unsettled-shape", "an argument of g of type broadcastable<real> beside a list that the call maps over"], "glsl": ["outside-profile", "a list argument of f that the scalar parameter 1 would take (the interpreter binds the list whole)"] },
+  "X (a,b)->If(a>0,b,0) both lists unequal, arm not reached": { "js": ["outside-profile", "whose lengths are not settled equal"], "js-complex": ["outside-profile", "whose lengths are not settled equal"], "js-bigint": BIGINT, "interval": ["outside-profile", "whose lengths are not settled equal"], "glsl": ["outside-profile", "whose lengths are not settled equal"] },
+  "X (a,b)->If(a>0,b,0) one list twice": { "js": "equal", "js-complex": "equal", "js-bigint": BIGINT, "interval": "equal", "glsl": ["outside-profile", "it needs a stated length (an input declared list<real^n>) on glsl"] },
 };
 
 /** The interpreter's value: an array for a list or a tuple. */

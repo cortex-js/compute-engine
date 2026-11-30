@@ -71,7 +71,10 @@ import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.j
 import { isPointParameterType } from '../../collection-utils.js';
 import { isUnknownParameterType } from '../../boxed-expression/function-literal.js';
 import { isHostFunctionDefinition } from '../../boxed-expression/definition-guards.js';
-import { pointwiseUntypedParameters } from './pointwise-parameters.js';
+import {
+  branchOnlyParameters,
+  pointwiseUntypedParameters,
+} from './pointwise-parameters.js';
 import { parameterName, type listLowering } from './lower-lists.js';
 
 /**
@@ -2752,6 +2755,30 @@ export function functionLowering(
         );
       return lists.listSource(v);
     });
+    // A list that the body reads only in a branch of a conditional: the
+    // interpreter compares its length with the others only where an
+    // element selects the branch, and a check before the loop would throw
+    // where the interpreter has a value. The lengths must be one value or
+    // equal constants (`branchOnlyParameters()`).
+    if (binding !== undefined && sources.filter((s) => s).length > 1) {
+      const branchOnly = branchOnlyParameters(
+        binding.literal,
+        e.operatorDefinition?.signature?.type ?? e.valueDefinition?.type?.type
+      );
+      const ns = sources.flatMap((s) => (s === undefined ? [] : [s.length]));
+      const settled = (n: V) =>
+        n === ns[0] ||
+        (lists.knownLength(n) !== undefined &&
+          lists.knownLength(n) === lists.knownLength(ns[0]));
+      if (
+        sources.some((s, i) => s !== undefined && branchOnly[i] === true) &&
+        !ns.every(settled)
+      )
+        decline(
+          e,
+          `list arguments of ${e.operator} whose lengths are not settled equal, one of them read only in a branch of a conditional (the interpreter compares the lengths only where an element selects the branch)`
+        );
+    }
     // Lengths that are not one value are compared at run time
     // (`agree()`); two constants that differ, and other targets, decline.
     const length = sources

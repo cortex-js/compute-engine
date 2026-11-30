@@ -6667,7 +6667,9 @@ export function isListCoordinateType(type: Type): boolean {
  * parameter of the enclosing function that may receive a list (its
  * declared type is `unknown` or admits a list). Such an operand is a list
  * coordinate too when its type may be a number or a list of numbers
- * ({@link mayBePointCoordinateType}): `(t, t^2)` in the body of `t ↦ …`.
+ * ({@link mayBePointCoordinateType}): `(t, t^2)` in the body of `t ↦ …`,
+ * or when it is the parameter itself and the parameter has no declared type
+ * ({@link isUntypedParameterRead}): `(t, Sum(t))`.
  */
 export function isPointListReading(
   ops: ReadonlyArray<Expression>,
@@ -6680,13 +6682,30 @@ export function isPointListReading(
       continue;
     }
     const t = stripMissingFromType(op.type.type);
-    if (readsListParameter?.(op) === true && mayBePointCoordinateType(t)) {
+    if (
+      readsListParameter?.(op) === true &&
+      (mayBePointCoordinateType(t) || isUntypedParameterRead(op))
+    ) {
       source = true;
       continue;
     }
     if (t !== 'unknown' && !isSubtype(t, 'number')) return false;
   }
   return source;
+}
+
+/**
+ * Whether `op` is a read of a symbol whose type is inferred, not declared:
+ * at an operand that reads a parameter that may receive a list, the
+ * parameter of no declared type itself. Its type in the body is inferred
+ * from the operators that read it (`collection` in `(t, Sum(t))`,
+ * `dictionary<any> | indexed_collection<any>` in `(t, t[1])`), which types
+ * the body only: the parameter receives its argument whole (P1 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`), so the coordinate is
+ * the argument, a list of numbers or a number.
+ */
+function isUntypedParameterRead(op: Expression): boolean {
+  return isSymbol(op) && op.valueDefinition?.inferredType === true;
 }
 
 /**
