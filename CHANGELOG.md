@@ -2,6 +2,22 @@
 
 ### Improvements
 
+- **Compiled JavaScript passes a list that `reduce` builds to a function of the
+  host.** A timer callback that draws a polyline through computed points, with
+  the points joined by a fold such as
+  `reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], [])`, declined
+  ("a list or a tuple that the interpreter can hold as a lazy collection … or
+  that the code does not know as a List or a Tuple literal") and ran in the
+  interpreter. It now compiles, and the host receives the `List` that the
+  interpreter gives, also through a function of the program and inside a tuple
+  or a record. This applies to a fold by a function literal whose step joins
+  the accumulator, at most once, with list literals, or whose step is a list or
+  a tuple literal; a named function as the reducer still declines there. When
+  the list has more than `ce.maxCollectionSize` elements (10,000 by default),
+  the interpreter keeps a lazy collection: the code then declines when it knows
+  the length at compilation, and otherwise passes the `List` of the same
+  elements.
+
 - **The global slot holds `functionLiteralKey`.** A host that finds the
   Compute Engine through `globalThis[Symbol.for('io.cortexjs.compute-engine')]`
   can now key the results of `compile(…, { references: true })` by function

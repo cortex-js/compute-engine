@@ -49,7 +49,9 @@ import { isTupleOrTupleUnionShapedType } from '../../collection-utils.js';
 import {
   decline,
   Decline,
+  fullyListed,
   LANE_MISMATCH,
+  listedOf,
   WidenList,
   type Fn,
   type Lowering,
@@ -3257,7 +3259,62 @@ export function listLowering(cx: Lowering) {
     });
     if (b.changes() > effects)
       decline(e, 'Reduce by a function with an effect');
-    return outs[outs.length - 1];
+    const out = outs[outs.length - 1];
+    if (foldListed(e, names[0], body, s, init, empty, region.yields))
+      cx.listed.set(out, true);
+    return out;
+  };
+
+  /** Whether the interpreter holds the value of the fold `e` (`reduceBy()`)
+   *  as the `List` or the `Tuple` that the code makes of it (`Listed`;
+   *  CE-2086). Its value is `init` for an empty list, else the value of the
+   *  last step, the last of `yields`. So the value is listed when `init`
+   *  (or the `List()` of `empty`) is listed and the step is: a step that is
+   *  listed wherever its accumulator is (a `Tuple` literal of scalars), or a
+   *  `ListJoin` of `List` literals and of the accumulator `acc` at most
+   *  once, a flat list of scalars. The interpreter lists such a join, and
+   *  the accumulator between the steps (`snapshotListJoin()` and
+   *  `settledAccumulator()` of `collections.ts`), when the list has at most
+   *  `ce.maxCollectionSize` elements. Of a list and an `init` of lengths
+   *  known when the code is compiled, the length of the value is at most
+   *  the length of `init` plus, for each element of the list, the elements
+   *  that a step adds: above that size the value is not listed. Of a
+   *  run-time length the value is listed, and a longer one, which the
+   *  interpreter keeps as a lazy collection, is a known limitation
+   *  (`docs/COMPILATION-MODEL.md`), as for the `Filter` given to a
+   *  constructor function (`listedByConstructor()` of `lower.ts`). */
+  const foldListed = (
+    e: Fn,
+    acc: string,
+    body: Expression,
+    s: Source,
+    init: V | undefined,
+    empty: boolean,
+    yields: readonly V[]
+  ): boolean => {
+    const y = yields[yields.length - 1];
+    const t = type(y);
+    if (t.lane === 'record' || t.shape.length !== 1) return false;
+    if (!empty && (init === undefined || listedOf(cx, init) !== true))
+      return false;
+    if (fullyListed(listedOf(cx, y))) return true;
+    if (cx.tuples.has(y)) return false;
+    let step = body;
+    while (isFunction(step, 'Block') && step.nops === 1) step = step.ops[0];
+    if (!isFunction(step, 'ListJoin') || !cx.isLibrary(step)) return false;
+    let uses = 0;
+    let added = 0;
+    for (const x of step.ops) {
+      if (isSymbol(x) && x.symbol === acc) uses += 1;
+      else if (isFunction(x, 'List') && cx.isLibrary(x)) added += x.nops;
+      else return false;
+    }
+    if (uses > 1) return false;
+    if (uses === 0) return added <= e.engine.maxCollectionSize;
+    const n = cx.constant(s.length);
+    const start = empty ? 0 : type(init!).shape[0];
+    if (typeof n !== 'number' || typeof start !== 'number') return true;
+    return start + n * added <= e.engine.maxCollectionSize;
   };
 
   /** `Reduce(L, f, init)` whose accumulator is a list of lists of run-time

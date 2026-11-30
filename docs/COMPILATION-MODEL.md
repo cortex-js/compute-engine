@@ -614,6 +614,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ce.maxCollectionSize` elements (10,000 by default), passes the record
   with the `List` of the kept elements; the interpreter keeps the `Filter`
   in the field `xs` ("Functions of the host").
+- `plausible?` — `javascript`, `t: real`, `show` a function of the host,
+  `function pts(points: list<tuple<real, real>>) { reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], []) }`:
+  `show(pts(P))`, where `P` has more than 5,000 points, so that the list has
+  more than `ce.maxCollectionSize` elements (10,000 by default), passes the
+  `List` of the elements; the interpreter passes the last join as a
+  `ListJoin`, a lazy collection of the same elements. In `pts` the length of
+  `points` is known at run time only (CE-2086, "Functions of the host").
 - `javascript` (crafted), `D: list<real>`: the root `Tuple` is
   recognised by node identity, so one node `t = Tuple(D, a)`, made with
   `ce.function()`, that is both the root result and an operand in the block
@@ -3668,7 +3675,16 @@ only at the top of an argument, of scalars, and of a length known when the
 code is compiled and at most `ce.maxCollectionSize`; elsewhere a list is
 taken only where the compiler knows that it is a `List` or a `Tuple` literal
 of the program (also through a record field, a parameter and the result of a
-function). `draw(1..3)` declines: the interpreter passes
+function), or the value of a `Reduce` by a function literal written in the
+call whose step the interpreter lists (CE-2086), from a listed initial value:
+a step that joins the accumulator, at most once, with `List` literals
+(`reduce(points, (acc: list, p: any) => [...acc, p[1], p[2]], [])`), a step
+that is such a join of literals only, or a step whose value is a `List` or a
+`Tuple` literal of scalars. A named function as the reducer declines there. The interpreter lists the
+join when it has at most `ce.maxCollectionSize` elements: of a list and an
+initial value of lengths known when the code is compiled, a fold whose
+value can be longer declines; of a run-time length, the fold is taken ("Known
+limitations"). `draw(1..3)` declines: the interpreter passes
 `List(Range(1, 3, 1))` to `figureDraw`, a range in the list of the arguments
 of `draw`; `hostSum(filter([1, 2, 3], x => x > 1))` and `hostSum(1..n)`
 decline, lists of a run-time length.
