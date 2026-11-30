@@ -207,6 +207,17 @@
 
 ### Resolved Issues
 
+- **An exact number keeps its value in a scope where a user function has the
+  name of a library operator** (CE-1935). In a scope that defines a function
+  `Divide`, `n.simplify()` of the number `√2/2` gave the value of the user
+  function, and so did `n.json`, `["Divide", ["Sqrt", 2], 2]`, read back in
+  that scope. In such a scope, the MathJSON of the number now writes the
+  shadowed head as `["Apply", ["Module", "Divide"], …]`, which is read back as
+  the number, and `simplify()`, `explain()`, `replace()` and `match()` work on
+  the number as it is, not on its parts. The same applies to a user `Sqrt`,
+  `Multiply`, `Negate`, `Rational` or `Complex`. The LaTeX of the number does
+  not change.
+
 - **A product or a quotient of a numeric indexed collection and a list is
   typed so that it holds a list of points** (CE-1841). With
   `u: indexed_collection<number>`, `u · [1, 2]` was typed

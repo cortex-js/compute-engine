@@ -632,6 +632,7 @@ export abstract class _BoxedExpression implements Expression {
       digits: (options.digits as JsonSerializationOptions['digits']) ?? 'auto',
       repeatingDecimal: jsonRepeatingDecimal(ce),
       _referenceJson: displayReferenceJson,
+      _display: true,
     };
     const json = this.toMathJson(jsonOptions);
     const latex = syntax.serialize(
@@ -724,6 +725,7 @@ export abstract class _BoxedExpression implements Expression {
       digits: options?.digits ?? this.engine.latexOptions.digits ?? 'auto',
       repeatingDecimal: jsonRepeatingDecimal(this.engine, options),
       _referenceJson: displayReferenceJson,
+      _display: true,
     };
     const json = this.toMathJson(jsonOptions);
 

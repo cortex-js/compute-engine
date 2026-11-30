@@ -70,6 +70,7 @@ import {
 import {
   hidesLibraryBinding,
   inSerializationScope,
+  qualifyHiddenHeads,
   structuralScope,
 } from '../library-shadowing.js';
 import { isApplicableDef } from '../function-utils.js';
@@ -1667,10 +1668,24 @@ function serializeJsonExpression(
   const wikidata = expr.wikidata;
 
   // Is it a number literal?
-  if (isNumber(expr))
-    return serializeJsonNumber(ce, expr.numericValue, options, {
+  if (isNumber(expr)) {
+    const json = serializeJsonNumber(ce, expr.numericValue, options, {
       latex: expr.verbatimLatex,
     });
+    // An exact number written as a call (`["Divide", ["Sqrt", 2], 2]`) in
+    // a scope where the user defines `Divide`: the hidden heads are
+    // qualified, as for a call bound to the library below. The MathJSON of a
+    // display (`.latex`, `toLatex()`, `_display`) is not: LaTeX has no
+    // spelling of the qualifier, and a qualified `Sqrt` inside a product
+    // would change the layout (`-\frac{1}{4}\times3\sqrt{2}` for
+    // `-\frac{3\sqrt{2}}{4}`).
+    if (typeof json !== 'object' || json === null) return json;
+    if ((options as DisplayJsonSerializationOptions)._display === true)
+      return json;
+    return qualifyHiddenHeads(ce, json, isApplicableDef, (name, call) =>
+      qualifiedCall(ce, name, call as MathJsonExpression, options)
+    ) as MathJsonExpression;
+  }
 
   // Is it a dictionary *value*? The test is on the kind of the node, not on
   // its type: a symbol merely *typed* `dictionary` has no entries and must

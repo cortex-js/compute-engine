@@ -8,7 +8,8 @@ import type {
 } from '../../math-json.js';
 
 import { mul, div } from './arithmetic-mul-div.js';
-import { libraryFn } from '../library-shadowing.js';
+import { libraryFn, qualifyHiddenHeads } from '../library-shadowing.js';
+import { isApplicableDef } from '../function-utils.js';
 
 import { canonicalInteger, gcd, SMALL_INTEGER } from '../numerics/numeric.js';
 import { primeFactors } from '../numerics/primes.js';
@@ -376,8 +377,14 @@ export class BoxedNumber
     // to the working precision — so two literals digest alike exactly when
     // they serialize alike (see the `digest` contract: a key of the
     // serialized structure, so `1/2` and `0.5` digest apart even though
-    // they are `isSame`).
-    this._digest ??= digest128(`N\u001f${JSON.stringify(this.json)}`);
+    // they are `isSame`). The MathJSON is the one with bare heads, not the
+    // `.json` of the current scope, which qualifies a head that a user
+    // function hides (CE-1935): the digest is memoized, and the digest of a
+    // call does not depend on the scope either.
+    const value = this._value;
+    this._digest ??= digest128(
+      `N\u001f${JSON.stringify(typeof value === 'number' ? this.json : value.toJSON())}`
+    );
     return this._digest;
   }
 
@@ -416,7 +423,20 @@ export class BoxedNumber
       return value;
     }
 
-    return value.toJSON() as MathJsonExpression;
+    // In a scope where the user defines `Divide`, the head of
+    // `["Divide", ["Sqrt", 2], 2]` is written `["Apply", ["Module",
+    // "Divide"], …]`, so that the MathJSON boxed again in that scope is
+    // this number, not a call of the user function.
+    return qualifyHiddenHeads(
+      this.engine,
+      value.toJSON(),
+      isApplicableDef,
+      (name, call) => [
+        'Apply',
+        ['Module', name],
+        ...(call as unknown[]).slice(1),
+      ]
+    ) as MathJsonExpression;
   }
 
   get operator(): string {
@@ -1683,7 +1703,18 @@ export class BoxedNumber
 
   get structural(): Expression {
     if (this.isStructural) return this;
-    return this.engine.expr(this.json, { form: 'structural' });
+    const json = (this._value as NumericValue).toJSON();
+    // In a scope where the user defines a function named by a head of the
+    // MathJSON (`Divide` in `["Divide", ["Sqrt", 2], 2]`), the boxing of the
+    // MathJSON by name would call that function. The structural form is then
+    // the number itself, so `simplify()`, `explain()`, `replace()` and
+    // `match()` work on the number, with no simplification of its parts.
+    if (
+      qualifyHiddenHeads(this.engine, json, isApplicableDef, () => null) !==
+      json
+    )
+      return this;
+    return this.engine.expr(json as MathJsonExpression, { form: 'structural' });
   }
 
   toNumericValue(): [NumericValue, Expression] {
