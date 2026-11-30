@@ -2297,3 +2297,27 @@ describe('EPSIL EXECUTE — a collection that holds a refused call', () => {
     expect(value.toString()).toBe(REFUSED);
   });
 });
+
+describe('EPSIL EXECUTE — an assignment of a list of lists of unknown elements (CE-2106)', () => {
+  test('a loop that grows a list of lists of tuples runs', () => {
+    // The value assigned has the type `list<list>`, the local
+    // `list<list<tuple<number, number>>>`: the inner lists can hold tuples.
+    const { value, diagnostics } = run(`let levels = [[(1, 0)]]
+for d in 1..2 {
+  let prev = levels[d]
+  levels = [...levels, listFrom(flatMap(1..length(prev), j => [(2 * prev[j][1], j)]))]
+}
+levels`);
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('[[(1, 0)],[(2, 1)],[(4, 1)]]');
+  });
+
+  test('a number among the lists is still refused', () => {
+    const { diagnostics } = run(
+      'let a = [[1]]\nlet b = [2]\na = [...a, b, 3]\na'
+    );
+    expect(diagnostics.map((d) => d.message[3])).toEqual([
+      'assignment-type-mismatch',
+    ]);
+  });
+});

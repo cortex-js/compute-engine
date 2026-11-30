@@ -3372,13 +3372,17 @@ function raggedBroadcastResultType(
   };
 }
 
-/** The scalar leaf type of a (possibly nested/dimensioned) collection type:
- *  descend list-kind elements to the non-list leaf. `null` when the leaf is
- *  not statically known (bare `list`/`collection`, `unknown`/`any` element). */
+/** The scalar leaf type of a (possibly nested/dimensioned) collection type,
+ *  and the number of collection kinds above it: descend list-kind elements
+ *  to the non-list leaf. `null` when the leaf is not statically known (bare
+ *  `list`/`collection` at the top, `unknown`/`any` element). A bare
+ *  collection kind below the top is a leaf of its own: `list<list>` has the
+ *  leaf `list` at depth 1. */
 function collectionLeafType(
   t: Readonly<Type>,
-  seen?: AliasDescent
-): Type | null {
+  seen?: AliasDescent,
+  depth = 0
+): { leaf: Type; depth: number } | null {
   // A transparent alias of a collection has the leaf of the collection it
   // names (same rule, and same descent guard, as `staticCollectionDims`).
   const unfolded = unfoldAliasOnDescent(t, seen);
@@ -3392,8 +3396,8 @@ function collectionLeafType(
     const el = element.type;
     if (el === 'unknown' || el === 'any') return null;
     if (typeof el !== 'string' && el.kind === 'list')
-      return collectionLeafType(el, element.seen);
-    return el;
+      return collectionLeafType(el, element.seen, depth + 1);
+    return { leaf: el, depth: depth + 1 };
   }
   if (
     t.kind === 'collection' ||
@@ -3417,10 +3421,71 @@ function collectionLeafType(
         el.kind === 'collection' ||
         el.kind === 'indexed_collection')
     )
-      return collectionLeafType(el, element.seen);
-    return el as Type;
+      return collectionLeafType(el, element.seen, depth + 1);
+    return { leaf: el as Type, depth: depth + 1 };
   }
   return null;
+}
+
+/**
+ * The type `depth` collection levels below the top of `t`, read one index
+ * at a time (`listElementType()` for a list, so the rows of a matrix are a
+ * level of their own), with the depth reached. The walk stops early at a
+ * type that is not a collection (a scalar, a tuple, a set, a union), and
+ * returns that type with its depth. `undefined` when the walk meets a type
+ * that says nothing of its elements (a bare collection kind, `unknown`,
+ * `any`).
+ */
+function typeAtCollectionDepth(
+  t: Readonly<Type>,
+  depth: number,
+  seen?: AliasDescent,
+  reached = 0
+): { type: Type; depth: number } | undefined {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return undefined;
+  const u = unfolded.type;
+  if (u === 'unknown' || u === 'any' || isBareCollectionKind(u))
+    return undefined;
+  if (reached === depth || typeof u === 'string')
+    return { type: u, depth: reached };
+  let element: Type;
+  if (u.kind === 'list') element = listElementType(u);
+  else if (u.kind === 'collection' || u.kind === 'indexed_collection')
+    element = u.elements;
+  else if (u.kind === 'broadcastable')
+    element = listElementType(broadcastCollectionArm(u.elements));
+  else return { type: u, depth: reached };
+  return typeAtCollectionDepth(element, depth, unfolded.seen, reached + 1);
+}
+
+/**
+ * Whether the bare collection kind `leaf`, the leaf of the collection type
+ * `t` at the depth `depth` (`collectionLeafType()`), refutes the collection
+ * type `other`: the type of `other` at that depth, or at the depth where
+ * `other` stops being a collection, is provably disjoint from the type of
+ * `t` at the same depth. `list<list>` at `list<number>` compares `list`
+ * with `number` and is refuted; `list<list<list>>` at `list<number>`
+ * compares `list<list>` with `number` and is refuted;
+ * `list<list>` at `list<list<tuple<number, number>>>` compares `list` with
+ * `list<tuple<number, number>>` and is not.
+ */
+function bareLeafRefutes(
+  t: Readonly<Type>,
+  leaf: Type,
+  depth: number,
+  other: Readonly<Type>
+): boolean {
+  const there = typeAtCollectionDepth(other, depth);
+  if (there === undefined) return false;
+  const here =
+    there.depth === depth ? leaf : typeAtCollectionDepth(t, there.depth)?.type;
+  return here !== undefined && provablyDisjoint(here, there.type);
+}
+
+/** Whether `t` is a bare collection kind, with no element type. */
+function isBareCollectionKind(t: Readonly<Type>): boolean {
+  return t === 'list' || t === 'collection' || t === 'indexed_collection';
 }
 
 /**
@@ -3779,9 +3844,18 @@ function overlapsDeferred(
   // conservative direction for the current signature inventory (all
   // collection params have `number`-family leaves); replace with a real
   // type meet if a union-leaf collection parameter is ever added.
-  const opLeaf = collectionLeafType(t);
-  const paramLeaf = collectionLeafType(param);
-  if (opLeaf !== null && paramLeaf !== null) {
+  const opLeafAt = collectionLeafType(t);
+  const paramLeafAt = collectionLeafType(param);
+  if (opLeafAt !== null && paramLeafAt !== null) {
+    const opLeaf = opLeafAt.leaf;
+    const paramLeaf = paramLeafAt.leaf;
+    // A bare collection kind as a leaf holds collections of any rank and
+    // any element type, so it is not compared with the leaf of the other
+    // side but with the type at its own depth there (`bareLeafRefutes()`).
+    if (isBareCollectionKind(opLeaf))
+      return !bareLeafRefutes(t, opLeaf, opLeafAt.depth, param);
+    if (isBareCollectionKind(paramLeaf))
+      return !bareLeafRefutes(param, paramLeaf, paramLeafAt.depth, t);
     if (
       !isSubtype(opLeaf, paramLeaf) &&
       !isSubtype(paramLeaf, opLeaf) &&

@@ -92,6 +92,17 @@
 
 ### Resolved Issues
 
+- **A loop that grows a list of lists of tuples runs** (CE-2106). After
+  `let levels = [[(1, 0)]]`, the assignment
+  `levels = [...levels, listFrom(flatMap(…, j => [(2 * prev[j][1], j)]))]` in a
+  `for` loop was a static `assignment-type-mismatch` ("`levels` has the type
+  `list<list<tuple<number, number>>>`, and the value has the type
+  `list<list>`"), so the loop did not run and `levels` kept its first value. A
+  value whose inner lists have no known element type is now accepted where its
+  inner lists can be lists of tuples, and the loop gives
+  `[[(1, 0)], [(2, 1)], [(4, 1)]]`. A value with a number among its lists is
+  still refused at a list of lists.
+
 - **With the integration rules of `loadIntegrationRules()`, an incomplete gamma
   function in an integrand no longer gives a wrong antiderivative of the other
   terms** (CE-2038). In `∫ (∛(a+bx)/(c+dx)^(2/3) + Γ(s, z)) dx` with
