@@ -195,7 +195,9 @@ describe('hold: contextual keyword and lowering', () => {
     const [expr, diags] = parseEpsil('hold f(e) = Head(e)');
     expect(diags).toHaveLength(0);
     const json = JSON.parse(
-      JSON.stringify(operand(expr, 1), (k, v) => (k === 'sourceOffsets' ? undefined : v))
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
     );
     expect(json).toEqual({
       fn: [
@@ -373,7 +375,9 @@ describe('bind: bound-variable parameters of a hold function', () => {
     const [expr, diags] = parseEpsil(src);
     expect(diags).toHaveLength(0);
     const json = JSON.parse(
-      JSON.stringify(operand(expr, 1), (k, v) => (k === 'sourceOffsets' ? undefined : v))
+      JSON.stringify(operand(expr, 1), (k, v) =>
+        k === 'sourceOffsets' ? undefined : v
+      )
     );
     expect(json.fn[3].fn).toEqual([
       'Dictionary',
@@ -637,5 +641,56 @@ describe('hold: a caller local in a nested held call', () => {
         H + 'let a = 5; function f() { mySum(mySum(a * j, j, 2), k, 2) }; f()'
       )
     ).toBe(30);
+  });
+});
+
+// CE-1260: a binder of the body of a hold function that is not a `bind`
+// parameter does not bind a name of the caller in the held argument.
+describe('hold: a binder of the body and a name of the caller', () => {
+  const SS =
+    'hold ss(body, bind i, n) = Sum(Sum(body, (j, 1, i)), (i, 1, n))\n';
+
+  test('a top-level variable, a local and a free name', () => {
+    expect(fresh().value('let j = 10\n' + SS + 'ss(k * j, k, 2)')).toBe(50);
+    expect(
+      fresh().value(SS + 'function f() { let j = 10; ss(k * j, k, 2) }; f()')
+    ).toBe(50);
+    expect(fresh().value(SS + 'ss(5 * j, k, 2)')).toEqual([
+      'Multiply',
+      15,
+      'j',
+    ]);
+  });
+
+  test('a binder of the body with the name of the `bind` argument', () => {
+    const { value } = fresh();
+    // The `k` of the argument is the index of the outer `Sum`, not the
+    // index of the inner one.
+    expect(
+      value(
+        'hold s2(body, bind i, n) = Sum(Sum(i * k, (k, 1, 2)) + body, (i, 1, n))\ns2(k, k, 2)'
+      )
+    ).toBe(12);
+  });
+
+  test('a name of the argument that is a parameter of the hold function', () => {
+    expect(fresh().value('let n = 10\n' + SS + 'ss(k * n, k, 2)')).toBe(50);
+    expect(fresh().value(SS + 'ss(k * n, k, 2)')).toEqual(['Multiply', 5, 'n']);
+    expect(fresh().value('let body = 10\n' + SS + 'ss(k * body, k, 2)')).toBe(
+      50
+    );
+  });
+
+  test('the new name of a binder is not the name of a parameter', () => {
+    expect(
+      fresh().value(
+        'let j = 10\nhold ss(body, bind i, j_1) = Sum(Sum(body, (j, 1, i)), (i, 1, j_1))\nss(k * j, k, 2)'
+      )
+    ).toBe(50);
+  });
+
+  test('the `bind` parameter still binds the argument', () => {
+    const { value } = fresh();
+    expect(value('let j = 10\n' + SS + 'ss(j, j, 2)')).toBe(5);
   });
 });

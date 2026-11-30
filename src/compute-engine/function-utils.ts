@@ -8916,6 +8916,22 @@ function makeLambda(
     // call: the scope declares the variable under its new name, with the
     // type of this call (`integer<1..n>` of a `Sum` index), and a later call
     // would read that declaration in a shared scope.
+    //
+    // Every other binder of the body that binds a name that is free in a
+    // substituted value is renamed to a fresh name first
+    // (`renameCapturingBinder`). Rebuilt around the value, such a binder
+    // binds the occurrences of its variable there (D5 of
+    // `docs/plans/2026-11-11-bound-once-spec.md`), and the value then reads
+    // the binder's variable, not the caller's: with
+    // `hold ss(body, bind i, n) = Sum(Sum(body, (j, 1, i)), (i, 1, n))`,
+    // `ss(k * j, k, 2)` read the index `j` of the inner `Sum` in place of the
+    // caller's `j`. A binder that cannot be renamed declines the application.
+    const values = Object.values(substitutions);
+    let free: ReadonlySet<string> | undefined;
+    const substituted = Object.keys(substitutions);
+    const paramNames = new Set(
+      params.flatMap((p) => functionLiteralParameterNames(p))
+    );
     const copies = new WeakSet<Expression>();
     const newBody = rewriteWithBinders(
       body,
@@ -8925,11 +8941,44 @@ function makeLambda(
       new Map(),
       undefined,
       (node) => {
+        if (!isFunction(node) || copies.has(node)) return undefined;
+        const held = !(
+          node.isCanonical ||
+          node.localScope !== undefined ||
+          isFunction(node, 'Function')
+        );
+        const names = held ? heldBoundNames(node) : boundVariableNames(node);
+        if (names.length > 0) {
+          free ??= new Set(values.flatMap((value) => [...freeNamesOf(value)]));
+          // A parameter of the literal is not renamed: the scope of the body
+          // binds it too, and its occurrences are substituted, or matched by
+          // the kept parameter, by its name.
+          const capturing = names.filter(
+            (name) =>
+              !bound.has(name) && !paramNames.has(name) && free!.has(name)
+          );
+          // Only a binder whose subtree has a substituted parameter can
+          // capture: every other one keeps its name.
+          if (
+            capturing.length > 0 &&
+            node.symbols.some((s) => substituted.includes(s))
+          ) {
+            // The fresh name avoids every name of the body too: the
+            // substitution replaces a parameter by its name everywhere, also
+            // outside this binder (a parameter `j_1` and an index `j`).
+            const renamed = renameCapturingBinder(
+              node,
+              capturing,
+              [...values, body],
+              false
+            );
+            if (renamed === undefined) throw new UnavoidableCapture();
+            return renamed;
+          }
+        }
         if (
-          copies.has(node) ||
-          !isFunction(node) ||
           node.localScope === undefined ||
-          !boundVariableNames(node).some(
+          !names.some(
             (name) => bound.has(name) && substitutions[name] !== undefined
           )
         )

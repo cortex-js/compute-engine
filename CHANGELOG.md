@@ -207,6 +207,21 @@
 
 ### Resolved Issues
 
+- **A summation in the body of a hold function no longer takes a name of the
+  caller** (CE-1260). When the body of a hold function had a second summation
+  index, and the held argument used a variable of the caller with that name,
+  the argument read the index in place of the variable:
+
+  ```
+  let j = 10
+  hold ss(body, bind i, n) = Sum(Sum(body, (j, 1, i)), (i, 1, n))
+  ss(k * j, k, 2)  // was 7, now 50
+  ```
+
+  This applies to each binder of the body that is not the variable of a `bind`
+  parameter: such a binder now gets a new name when a name of the argument is
+  the same.
+
 - **In a function, a call of a hold function inside the held argument of
   another call reads the function's locals** (CE-1259). A local, a parameter
   or a loop index of the function in the inner call's held operand stayed a
