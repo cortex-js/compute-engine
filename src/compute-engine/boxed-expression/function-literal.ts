@@ -18,7 +18,7 @@ import {
   isGroupedTypeText,
   signatureEffects,
 } from '../../common/type/utils.js';
-import { isSubtype } from '../../common/type/subtype.js';
+import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
 import { isFunction, isString, isSymbol, sym } from './type-guards.js';
 import { tuplePatternNames } from './tuple-pattern.js';
@@ -349,6 +349,50 @@ export function isFunctionLiteralParameter(def: object | undefined): boolean {
     (def as FunctionLiteralParameter | undefined)?._functionLiteralParameter ===
     true
   );
+}
+
+/**
+ * Whether the parameter whose value definition is `def` may receive a list,
+ * recorded with `markListReceivingParameter()`.
+ */
+type ListReceivingParameter = { _listReceivingParameter?: boolean };
+
+/** Record whether the function-literal parameter whose value definition is
+ * `def` may receive a list: it is not the variable of a binder body
+ * (`liftedBody`: the integrand of `Integrate`, the body of a `Limit`), and
+ * its declared type is `undefined` (no declaration, or `unknown`) or can
+ * hold a list. `declared` is the type of the parameter in the body: for a
+ * parameter declared `broadcastable<T>`, the `T`. */
+export function markListReceivingParameter(
+  def: object,
+  liftedBody: boolean,
+  declared: Type | undefined
+): void {
+  (def as ListReceivingParameter)._listReceivingParameter =
+    !liftedBody && (declared === undefined || !cannotHoldAList(declared));
+}
+
+/**
+ * Whether `def` is the value definition of a parameter of a function literal
+ * that may receive a list (`markListReceivingParameter()`). A LaTeX point
+ * `(a, b)` whose coordinate reads such a parameter parses to `PointList`
+ * (the `Delimiter` canonical handler in `library/core.ts`), and the LaTeX
+ * serializer spells a `Tuple` that reads one `\operatorname{Tuple}(…)`
+ * (`latexSerializeOptions()`): the parse and the serializer read this one
+ * predicate.
+ */
+export function isListReceivingParameter(def: object | undefined): boolean {
+  return (
+    isFunctionLiteralParameter(def) &&
+    (def as ListReceivingParameter)._listReceivingParameter === true
+  );
+}
+
+/** Copy the record of `markListReceivingParameter()` from `from` to `to`. */
+export function copyListReceivingParameter(from: object, to: object): void {
+  const v = (from as ListReceivingParameter)._listReceivingParameter;
+  if (v !== undefined)
+    (to as ListReceivingParameter)._listReceivingParameter = v;
 }
 
 /**

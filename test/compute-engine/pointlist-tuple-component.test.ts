@@ -9,12 +9,15 @@
  * the bare `tuple` is a subtype of `indexed_collection` and was read as a
  * list component.
  *
- * Now:
+ * Now, beside a list component:
  * - a component whose type is a tuple (any spelling, possibly absent) is
  *   refused when the call is boxed, with the error in place;
  * - a component whose VALUE is a tuple (a symbol declared `unknown` that
  *   holds a point) is refused when the call is evaluated, with a bare error
  *   that carries the frame `{PointList, index}`.
+ *
+ * A `PointList` with no list component is the plain tuple of its
+ * components, whatever they are: `PointList((5, 6), 3)` is `((5, 6), 3)`.
  *
  * A string, a number, a list and a matrix component are admitted as before.
  * The refusal is the `canonical` and `evaluate` handlers of `PointList` in
@@ -37,9 +40,6 @@ describe('a tuple-typed component is refused when the call is boxed', () => {
     [['PointList', ['List', 1, 2], ['Tuple', 5, 6]], 1],
     [['PointList', ['List', 1, 2], 'P'], 1],
     [['PointList', ['List', 1, 2], 'Q'], 1],
-    [['PointList', ['Tuple', 5, 6], 3], 0],
-    [['PointList', 'P', 3], 0],
-    [['PointList', ['Tuple', 5, 6]], 0],
   ];
   test.each(cases)('%j', (input, index) => {
     const expr = ce.box(input as never);
@@ -110,6 +110,33 @@ describe('a component whose value is a tuple is refused at evaluation', () => {
         .evaluate()
         .toString()
     ).toBe('[(1, 7),(2, 8)]');
+  });
+});
+
+// A `PointList` with no list component is the plain tuple of its
+// components, whatever they are: a point is refused only beside a list
+// component.
+describe('with no list component, a point is a coordinate of the tuple', () => {
+  const ce = new ComputeEngine();
+  ce.declare('P', 'tuple');
+  const cases: [unknown, string, string][] = [
+    [
+      ['PointList', ['Tuple', 5, 6], 3],
+      'tuple<tuple<integer, integer>, integer>',
+      '((5, 6), 3)',
+    ],
+    [['PointList', 'P', 3], 'tuple<tuple, integer>', '(P, 3)'],
+    [
+      ['PointList', ['Tuple', 5, 6]],
+      'tuple<tuple<integer, integer>>',
+      '((5, 6))',
+    ],
+  ];
+  test.each(cases)('%j', (input, type, value) => {
+    const expr = ce.box(input as never);
+    expect(expr.isValid).toBe(true);
+    expect(expr.type.toString()).toBe(type);
+    expect(expr.evaluate().toString()).toBe(value);
   });
 });
 

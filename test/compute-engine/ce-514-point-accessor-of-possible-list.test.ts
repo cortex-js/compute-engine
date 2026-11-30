@@ -57,15 +57,16 @@ describe('a coordinate accessor of a possible list of points in PointList', () =
   test('a tuple coordinate of a typed flat list is declined', () => {
     // The compiled code gives `v` the type of the argument,
     // `list<integer | tuple<integer, integer>>`, so `PointY(v)` can be a
-    // tuple, which is not a slot of a point. The interpreter gives an
-    // `incompatible-type` error.
+    // tuple, which is not a slot of a point. The interpreter gives the
+    // tuple `((1, 2), 7)`: with no list component, a `PointList` is the
+    // tuple of its components.
     const ce = new ComputeEngine();
     const e = ce.box([
       'Apply',
       ['Function', ['PointList', ['PointY', 'v'], 7], 'v'],
       ['List', 5, ['Tuple', 1, 2]],
     ]);
-    expect(e.evaluate().operator).toBe('Error');
+    expect(e.evaluate().toString()).toBe('((1, 2), 7)');
     expect(compile(e).success).toBe(false);
   });
 

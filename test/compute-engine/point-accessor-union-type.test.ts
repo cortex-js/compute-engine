@@ -290,10 +290,17 @@ describe('a broadcastable point is read as a point or a list of points', () => {
     expect(ce.box(['g', 'P']).type.toString()).toBe('broadcastable<real>');
   });
 
-  test('PointList refuses a broadcastable point component, as a list of points', () => {
+  test('PointList refuses a broadcastable point component beside a list', () => {
     const ce = new ComputeEngine();
     ce.declare('Q', POINT);
-    expect(ce.box(['PointList', 'Q', 1]).isValid).toBe(false);
+    expect(ce.box(['PointList', 'Q', ['List', 1, 2]]).isValid).toBe(false);
+    // With no list component, a `PointList` is the tuple of its components.
+    const t = ce.box(['PointList', 'Q', 1]);
+    expect(t.isValid).toBe(true);
+    expect(t.type.toString()).toBe(
+      'tuple<broadcastable<tuple<real, real>>, integer>'
+    );
+    expect(t.evaluate().toString()).toBe('(Q, 1)');
   });
 });
 

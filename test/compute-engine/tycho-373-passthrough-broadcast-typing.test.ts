@@ -649,18 +649,18 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
         expect(signature(ce, 'k_1')).toBe(
           '(a: unknown) -> tuple<number, number>'
         );
-        // A list binds whole: `f([a, a])` is a pair of lists.
+        // A list binds whole, and the LaTeX point `(-x, x)` of the body of
+        // `f` is a `PointList` (`x` may receive a list): `f([a, a])` is a
+        // list of points.
         expect(signature(ce, 'h')).toBe(
-          '(a: unknown) -> tuple<list<unknown>, list<unknown>>'
+          '(a: unknown) -> list<tuple<unknown, unknown>>'
         );
         // The call `h(1)` is typed from the body `f([a, a])` with `a` typed
         // `integer`, as `f([1, 1])` is typed.
         const h = ce.parse('h(1)');
-        expect(h.type.toString()).toBe(
-          'tuple<vector<integer^2>, vector<integer^2>>'
-        );
+        expect(h.type.toString()).toBe('list<tuple<integer, integer>^2>');
         expect(h.type.toString()).toBe(ce.parse('f([1, 1])').type.toString());
-        expect(h.evaluate().toString()).toBe('([-1,-1], [1,1])');
+        expect(h.evaluate().toString()).toBe('[(-1, 1),(-1, 1)]');
         expect(ce.parse('f(1)').type.toString()).toBe(
           'tuple<integer, integer>'
         );
@@ -677,18 +677,21 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       // and the actual type. Before, `-x` stayed the inert `-("s", a)`.
       test(`${route}: a tuple with a string or boolean component is an incompatible-type error`, () => {
         const ce = engine(declared);
-        // The call with a string is typed from the body: the value is a
-        // tuple with a failed cell, which has the type `error`. It kept the
-        // signature result `tuple<number, number>` (ROADMAP CE-490).
+        // The call with a string is typed from the body: the type is
+        // `error`. It kept the signature result `tuple<number, number>`
+        // (ROADMAP CE-490). The body `(-x, x)` is a `PointList` (`x` may
+        // receive a list), which passes the error of an operand on: the
+        // value is the error, not a tuple that holds it.
         const scalar = ce.parse('f("s")');
         expect(scalar.type.toString()).toBe('error');
         const scalarValue = scalar.evaluate();
         expect(scalarValue.toString()).toBe(
-          '(Error(ErrorCode("incompatible-type", "number", "string"), "s"), "s")'
+          'Error(ErrorCode("incompatible-type", "number", "string"), "s")'
         );
         expect(scalarValue.type.matches(scalar.type)).toBe(true);
+        // As for `f("s")`, the value is the error of the cell.
         const expected =
-          '(Error(ErrorCode("incompatible-type", "number", "tuple<string, unknown>"), ("s", a)), ("s", a))';
+          'Error(ErrorCode("incompatible-type", "number", "tuple<string, unknown>"), ("s", a))';
         const parsed = ce.parse('f(("s", a))');
         expect(parsed.type.toString()).toBe('any');
         expect(parsed.evaluate().toString()).toBe(expected);
@@ -701,7 +704,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
           ce.function('Tuple', [ce.True, ce.number(1)]),
         ]);
         expect(boolean.evaluate().toString()).toBe(
-          '(Error(ErrorCode("incompatible-type", "number", "tuple<boolean, integer>"), ("True", 1)), ("True", 1))'
+          'Error(ErrorCode("incompatible-type", "number", "tuple<boolean, integer>"), ("True", 1))'
         );
         // A numeric tuple and a tuple of open components are not changed.
         const open = ce.parse('f((a, a))');
@@ -862,7 +865,9 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       const ce = new ComputeEngine();
       ce.assign('p', ['Function', 'x', 'x']);
       ce.assign('q', ['Function', ['p', ['Tuple', 'a', 'a']], 'a']);
-      expect(signature(ce, 'q')).toBe('(a: unknown) -> tuple<unknown, unknown>');
+      expect(signature(ce, 'q')).toBe(
+        '(a: unknown) -> tuple<unknown, unknown>'
+      );
       expect(ce.box(['q', 1]).type.toString()).toBe('tuple<integer, integer>');
       expect(ce.box(['q', 1]).evaluate().toString()).toBe('(1, 1)');
     });

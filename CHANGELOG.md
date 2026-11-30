@@ -59,6 +59,31 @@
   unchanged: `Sin((1, 2))` is `(sin(1), sin(2))` and `Power((1, 2), (3, 4))`
   is `(1, 16)`. Compiled code declines a tuple beside a list.
 
+- **A LaTeX point built from a parameter is a list of points when the parameter
+  may receive a list.** In a function body, `(a, b)` parses to `PointList(a, b)`
+  when a coordinate reads a parameter of the function with no declared type, or
+  with a declared type that admits a list (`real | list<real>`, `list<number>`,
+  `any`), as it already did when a coordinate is a list of numbers. With
+  `f(t) := (t, t^2)`, `f([1, 2])` was the pair of lists `([1, 2], [1, 4])` and
+  is now the list of points `[(1, 1), (2, 4)]`, typed
+  `list<tuple<integer, number>^2>`; `f(3)` is still `(3, 9)`. Lists of different
+  lengths pair up to the shorter one, as in `PointList`. A parameter declared
+  with a scalar type (`(t\colon real) \mapsto (t, t^2)`), a free symbol, and a
+  point written outside a function keep `Tuple`, and so does a MathJSON `Tuple`.
+  A `Tuple` that the new rule would read as a list of points is serialized as
+  `\operatorname{Tuple}(…)`: `t \mapsto \operatorname{Tuple}(t, t)`. Compiled
+  code declines the call with a list argument. A call whose argument cannot be a
+  coordinate (`f("s")`) is still typed `error`, and its value is now the error
+  of the cell instead of a tuple that holds it.
+
+- **A `PointList` with no list component is the tuple of its components,
+  whatever they are.** `PointList((5, 6), 3)` was an `incompatible-type` error
+  and is now `((5, 6), 3)`, typed `tuple<tuple<integer, integer>, integer>`;
+  `PointList(P, Q)` with two points is the pair of points. A point is refused
+  only beside a list component: `PointList([1, 2], (5, 6))` is still an error.
+  So with `Q := a \mapsto (2a, 3a)`, `Q((1, 2))` is `((2, 4), (3, 6))`, as it
+  was when the body was a `Tuple`.
+
 ## 0.206.0 _2026-11-29_
 
 ### New Features

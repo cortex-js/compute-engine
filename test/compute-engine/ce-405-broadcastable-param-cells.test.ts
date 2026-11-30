@@ -68,10 +68,12 @@ describe('CE-405: A broadcastable<T> PARAMETER MAPS TO THE CELLS', () => {
   });
   test('broadcastable<value> keeps the one-rank rule, typed one level', () => {
     // Each element of the list is a row, `vector<integer^2> |
-    // vector<integer^3>`, and the body `(x, x)` is typed with that row.
+    // vector<integer^3>`, bound whole to `x`. The LaTeX body `(x, x)` is a
+    // `PointList` (`value` can hold a list), so each row gives a list of
+    // points.
     expect(holds(engine(), ['m', L(L(1, 2), L(3, 4, 5))])).toEqual({
-      type: 'list<tuple<vector<integer^2> | vector<integer^3>, vector<integer^2> | vector<integer^3>>>',
-      value: '[([1,2], [1,2]),([3,4,5], [3,4,5])]',
+      type: 'list<list<tuple<unknown, unknown>>>',
+      value: '[[(1, 1),(2, 2)],[(3, 3),(4, 4),(5, 5)]]',
     });
   });
 });

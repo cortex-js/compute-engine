@@ -346,9 +346,23 @@ describe('CE-1270: a subscript of a parameter after a number use', () => {
     'a',
   ];
   test('LaTeX', () => {
+    // A LaTeX point that reads a parameter with no declared type is a
+    // `PointList` (the parameter may receive a list); the subscript is kept
+    // as in the MathJSON form.
     const f = new ComputeEngine().parse('a \\mapsto (2a, a_{n+1})');
     expect(f.type.toString()).toBe('(a: unknown) -> tuple<number, unknown>');
-    expect(f.json).toEqual(expected);
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'PointList',
+          ['Multiply', 2, 'a'],
+          ['Subscript', 'a', ['Add', 'n', 1]],
+        ],
+      ],
+      'a',
+    ]);
   });
   test('MathJSON', () => {
     const f = new ComputeEngine().box([

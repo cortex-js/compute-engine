@@ -119,6 +119,21 @@ wrote**, not by the operand shapes:
    contract, Tycho item 52); `Zip` with an unbounded source is the enumerate
    idiom.
 
+   A LaTeX point `(a, b)` is a pairing constructor with the `PointList`
+   semantics when it parses to `PointList`: when a coordinate is a list of
+   numbers, and, in a function body, when a coordinate reads a parameter of
+   the function whose declared type is `unknown` or admits a list
+   (`real | list<real>`, `list<number>`, `any`). With `f(t) := (t, t^2)`,
+   `f([1, 2])` is `[(1, 1), (2, 4)]` and `f(3)` is `(3, 9)`; with
+   `g(s, u) := (s, u)`, `g([1, 2, 3], [10, 20])` is `[(1, 10), (2, 20)]`,
+   zipped to the shorter list, where two lists at `broadcastable<T>`
+   parameters are `incompatible-dimensions` (item 1). A parameter declared
+   with a scalar type, or `broadcastable<T>` with a `T` that cannot hold a
+   list, keeps `Tuple`, and so do a free symbol, a point written outside a
+   function and a MathJSON `Tuple`
+   (`docs/plans/2026-11-28-parameter-binding-model.md`, section 6; the
+   `Delimiter` canonical handler in `library/core.ts`).
+
 Corollary rules for the strict regime:
 
 - A **scalar** operand is a LIFT, not a participant — it never mismatches.
