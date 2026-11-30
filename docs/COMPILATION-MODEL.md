@@ -3585,6 +3585,10 @@ These decline:
   `nothing`: `(real) -> any` gives no settled shape (R3);
 - a value `nothing` read anywhere but as the value of the root function
   literal (`[hostDraw(t)]`, `'possible-nothing'`); a statement is not read.
+  The last statement of the body, and the last statement of an arm of an
+  `If` or a `Which` that is the last statement, is the value of the root
+  function literal: `t => do { if k < 3 { k = k + 1; hostDraw(t) } }`
+  compiles, and `run()` gives `NaN`.
 
 A call in a function that assigns variables of the engine ("Variables that a
 function assigns") publishes the assignments that have executed since the
@@ -4732,9 +4736,10 @@ A root function literal whose body ends in a store or in a loop
 `NaN`, the value `Nothing`, as for a body that ends in an assignment of a
 variable of the engine or in a call of a host function of result `nothing`.
 This holds with no array too (`n => do { for k in 1..n { hostDraw(k) } }`).
-The loop or the store is the body or the last statement of its block: a
-body that ends in an `If` whose arm is a loop
-(`do { if t > 1 { for … } }`) declines.
+The loop or the store is the body, the last statement of its block, or the
+last statement of an arm of an `if` that is
+(`do { if t > 1 { for … } }`, `do { if t > 1 { screen[1] = t } }`): `run()`
+gives `NaN` there too, also when no arm is taken.
 
 **These decline:** an array of expression cells, and a value typed bare
 `array`; an array as the result of the code, alone or in a record or a

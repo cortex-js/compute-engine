@@ -3903,6 +3903,12 @@ function lowerOnce(
       case 'AddTo':
         return addTo(e, want);
       case 'Loop':
+        // The last statement of an arm whose `Nothing` the code does not
+        // read (`nothingPlace()`): the statement, and NaN for its value.
+        if (want && nothingPlace(e)) {
+          loop(e, false);
+          return b.constant(NaN, 'real');
+        }
         return loop(e, want);
       case 'ParallelLoop':
         return parallelLoop(e, want);
@@ -7300,6 +7306,19 @@ function lowerOnce(
   };
 
   const block = (e: Fn, want: boolean, entryResult: boolean): V | undefined => {
+    // A block that ends in a declaration or an assignment is `Nothing`
+    // (below). Where the code does not read that value (`nothingPlace()`:
+    // `do { if t > 1 { k = 4 } }`), the statements, and NaN for it.
+    if (
+      want &&
+      ['Assign', 'Declare', 'DefineFunction'].includes(
+        e.ops.at(-1)?.operator ?? ''
+      ) &&
+      nothingPlace(e)
+    ) {
+      block(e, false, entryResult);
+      return b.constant(NaN, 'real');
+    }
     // The value of the block, admitted whole where the block is.
     const wholeValue = passesWhole(e);
     return withFrame(false, (frame) => {
@@ -10322,8 +10341,10 @@ function lowerOnce(
 
   /** Whether the value `Nothing` of `x` is read only where the code does
    *  not read it: as the value of the root function literal, or as the
-   *  last operand of a `Block` or the operand of a `Typed` that is. A
-   *  `Nothing` read as NaN there. The body of a user function whose
+   *  last operand of a `Block`, the operand of a `Typed` or an arm of an
+   *  `If` or a `Which` that is (`t => do { if k < 3 { draw(…) } }`,
+   *  CE-2110). A `Nothing` read as NaN there, and so is the value of a
+   *  conditional that takes no arm. The body of a user function whose
    *  declared result is `nothing` is lowered as a statement (`define()` of
    *  `lower-functions.ts`). */
   const nothingPlace = (x: Expression): boolean => {
@@ -10335,7 +10356,9 @@ function lowerOnce(
           isFunction(r) &&
           ((r === root && r.operator === 'Function' && i === 0) ||
             (r.operator === 'Block' && i === r.nops - 1 && nothingPlace(r)) ||
-            (r.operator === 'Typed' && i === 0 && nothingPlace(r)))
+            (r.operator === 'Typed' && i === 0 && nothingPlace(r)) ||
+            (r.operator === 'If' && i > 0 && nothingPlace(r)) ||
+            (r.operator === 'Which' && i % 2 === 1 && nothingPlace(r)))
       )
     );
   };

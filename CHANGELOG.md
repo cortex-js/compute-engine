@@ -2,6 +2,16 @@
 
 ### Improvements
 
+- **Compiled JavaScript accepts an `if` that draws as the last statement of a
+  callback.** A callback such as
+  `t => do { if k < 3 { k = k + 1; draw(circle((0, 0), 1)) } }` declined ("a
+  call of draw, whose value Nothing is read"), because the value of the `if` is
+  the value of the callback. So the animation ran in the interpreter. It now
+  compiles, and so does an arm that ends in a loop or in an assignment
+  (`if t > 1 { for k in 1..n { screen[k] = t } }`). As for a callback that ends
+  in a call of `draw`, `run()` gives `NaN` where the interpreter gives
+  `Nothing`. A value `Nothing` that an operator reads still declines.
+
 - **The reference of `arrayFrom` says which cell types compile.** Only an
   array of machine cells compiles: an integer type with a range such as
   `"integer<0..255>"` or `"integer<-1..1>"`, `"real"`, a tuple of four bytes,
