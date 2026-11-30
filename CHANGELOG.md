@@ -110,6 +110,15 @@
 
 ### Resolved Issues
 
+- **`PolynomialGCD` finds the common factor of two polynomials in several
+  variables** (CE-2052). `PolynomialGCD` of the expansions of
+  `(x + y + 1)^3 (x - y)` and `(x + y + 1)^2 (x + 2y)`, in `x`, gave `1`
+  instead of `(x + y + 1)^2`, because the Euclidean algorithm stopped at a
+  coefficient in `y` that it could not divide. When it gives a constant, the
+  operator now uses the multivariate GCD, which is verified by exact division,
+  and makes the result monic in the variable. The GCD stays over the rational
+  functions of the other variables: `PolynomialGCD(xy, y^2, x)` is still `1`.
+
 - **A loop that grows a list of lists of tuples runs** (CE-2106). After
   `let levels = [[(1, 0)]]`, the assignment
   `levels = [...levels, listFrom(flatMap(…, j => [(2 * prev[j][1], j)]))]` in a

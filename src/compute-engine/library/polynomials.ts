@@ -18,7 +18,7 @@ import {
   polynomialDegree,
   getPolynomialCoefficients,
   polynomialDivide,
-  polynomialGCD,
+  polynomialGCDWithParameters,
   polynomialResultant,
   cancelCommonFactors,
   fromCoefficients,
@@ -587,7 +587,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         if (!resolved) return undefined;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
-        return polynomialGCD(left, right, variable);
+        return polynomialGCDWithParameters(left, right, variable);
       },
     },
 
