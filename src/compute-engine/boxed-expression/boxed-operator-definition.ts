@@ -2761,7 +2761,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
           // not have.
           const restAt = restParameterIndex(params);
           const fixedParams = restAt < 0 ? params : params.slice(0, restAt);
-          const slots = fixedParams.map((p, i) => {
+          const slots = fixedParams.map((p) => {
             const name = inferredSignatureParameterName(p);
             const target = optionalParameterTarget(p);
             const evidence = inferredCollectionParameterType(target);

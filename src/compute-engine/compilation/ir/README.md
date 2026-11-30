@@ -3587,19 +3587,19 @@ parameter declared `broadcastable<T>`, a flat list at a parameter of no stated
 type whose every use in the body is pointwise (`pointwiseUntypedParameters()`),
 in a body with no effect, is lowered as a map, which gives the value of the
 whole binding. The map binds the other arguments whole in each cell
-(`mapOver()`). Lists at two such parameters compile only when their lengths
-are one value or equal constants if the body reads one of them only in a branch
-of a conditional (`branchOnlyParameters()`): the interpreter compares the
-lengths only where an element selects that branch. A list that the interpreter maps where the
-parameter is a list or took a point or a list of points at the first call
-declines, as does a list of points or a nested list that the interpreter maps to
-the leaves (`g(B)` with `g := x ↦ 2x`), and a list of points at a parameter
-declared `broadcastable<tuple<real, real>>`. A tuple at a parameter annotated as
-a scalar declines (the interpreter maps the function over its components:
-`g((3, −4))` with `g := (p: real) ↦ |p|` is `(3, 4)`), also beside a mapped
-list. When the interpreter binds the arguments whole, a flat list of numbers of
-a stated length as the first argument is a list of that length, and a later call
-with another length declines:
+(`mapOver()`). Lists at two such parameters compile only when their lengths are
+one value or equal constants if the body reads one of them only in a branch of a
+conditional (`branchOnlyParameters()`): the interpreter compares the lengths
+only where an element selects that branch. A list that the interpreter maps
+where the parameter is a list or took a point or a list of points at the first
+call declines, as does a list of points or a nested list that the interpreter
+maps to the leaves (`g(B)` with `g := x ↦ 2x`), and a list of points at a
+parameter declared `broadcastable<tuple<real, real>>`. A tuple at a parameter
+annotated as a scalar declines (the interpreter maps the function over its
+components: `g((3, −4))` with `g := (p: real) ↦ |p|` is `(3, 4)`), also beside a
+mapped list. When the interpreter binds the arguments whole, a flat list of
+numbers of a stated length as the first argument is a list of that length, and a
+later call with another length declines:
 `R(p, φ) := [Σ p·[cos φ, −sin φ], Σ p·[sin φ, cos φ]]` of `R([−0.57, 2.8], φ)`.
 Otherwise, when the lowered argument of the first call is not a point, a
 parameter of no declared type is a real, and one of a type that is not a scalar
@@ -3664,11 +3664,10 @@ once, in order, before the body (as a `Block` of locals); a parameter shadows an
 input or a local of its name, and an argument reads the names outside. At a
 parameter of no stated type whose every use in the body is pointwise
 (`pointwiseUntypedParameters()`), a literal lowers its flat list arguments of
-numbers as a map, which gives the value of the interpreter's whole binding:
-one cell per index, the lists zipped, each scalar argument
-bound whole in every cell, the arguments evaluated once, in order, before the
-cells, and the body once per cell, in order. So one parameter is
-`Map(literal, list)`
+numbers as a map, which gives the value of the interpreter's whole binding: one
+cell per index, the lists zipped, each scalar argument bound whole in every
+cell, the arguments evaluated once, in order, before the cells, and the body
+once per cell, in order. So one parameter is `Map(literal, list)`
 (`Apply(k ↦ Which(k = m, 10^9, True, k), List(x^2, (x - 1)^2))`), and
 `Apply((a, b) ↦ Max(0, a - b), P, t)` is `[0, 1, 4]` at `P = [-1, 2, 5]`,
 `t = 1` (each element, not the maximum of the list);
@@ -3683,10 +3682,11 @@ where the code builds the argument first: the frame has several draw sites and
 carries the `seeded-draw-order` warning (as for one parameter before). Another
 list or tuple argument of such a literal declines: a nested list (the
 interpreter maps to the leaves), a tuple and a list of points (atomic), a list
-of booleans or of complex numbers. A literal binds a list or a tuple argument
-at another parameter of no stated type whole, with the shape of the argument, as the interpreter does (CE-1909); at an `unknown` parameter
-beside one that binds whole, a list argument still declines:
-`Apply((a, b) ↦ Length(a) + b, P, t)` is `4` at `P = [-1, 2, 5]`, `t = 1`, and
+of booleans or of complex numbers. A literal binds a list or a tuple argument at
+another parameter of no stated type whole, with the shape of the argument, as
+the interpreter does (CE-1909); at an `unknown` parameter beside one that binds
+whole, a list argument still declines: `Apply((a, b) ↦ Length(a) + b, P, t)` is
+`4` at `P = [-1, 2, 5]`, `t = 1`, and
 `Apply(v ↦ PointList(v.x + 1, 2 v.y), PointList(p, q))` is a list of points. A
 declared type that settles no shape (`settlesNoShape()`: a type of no settled
 shape as R3 of `docs/COMPILATION-MODEL.md` lists them, or a union of such types
@@ -3796,42 +3796,42 @@ list as above; of a name `f(x)` (`x |> Sin`, a user function); of a call that
 takes the topic as an implicit argument (`L |> Take(2)`, `L |> Map(g)`) the
 completed call of `pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the
 inner pipe as the topic. Any other stage declines (a composition, a call with a
-free slot `_`). A list argument of a call of a function at a parameter where
-the call is lowered as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the arguments are lowered once, in order, then a build over the
-length of the lists (on GLSL the list of its elements, as `Map`) calls the
-function with the element of each list at the index and with each scalar
-argument, so a draw in an argument runs once and a draw in the body once per
-element, in order: `h(x, List(2, 4, 8, 16))`, `Sum(f(L))`. The function is
-defined with its scalar parameters, so a call with a list and a call with a
-scalar, in either order, and calls with lists of two lengths call one function.
-The lists must be flat and have one length: equal stated lengths, or one
-run-time length value (`h(D, D)`); lists of two stated lengths (the interpreter
-gives `incompatible-dimensions`) decline. On JavaScript, outside the bigint and
-interval modes, lengths that are not proved equal (`h(D, G)`, `h(V, D)` of
-`V: list<real^3>`) are compared once before the build (`agreedLength()`,
-"Lists"), a `RangeError` where they differ; elsewhere they decline. So do a
-nested list (the interpreter maps to the leaves), a list of points at a scalar
-parameter, a function whose result is not a scalar or a point (a list of lists),
-and a list argument of a recursive call. An argument of such a call
-whose static type at the call settles no shape (`unknown`), beside a flat list
-that the call maps over, declines with `unsettled-shape`: the interpreter zips
-it with the list when it is a list and binds it whole otherwise. An occurrence that the
-engine narrows at the call (`t` at a `real` slot) is read by its narrowed type:
-a list passed to an untyped parameter of a function literal is a value outside
-the type that the body implies, and the result is unspecified
-(`docs/COMPILATION-MODEL.md`, "Fail closed"). A result that is a point makes the
-call a list of points: with `f := (p: tuple<number, number>) ↦ (p[1] + 1, p[2])`
-declared `(tuple<number, number>) -> tuple<number, number>`, `f(P)` is
-`[(2, 2), (4, 4)]` at `P = [(1, 2), (3, 4)]`, and so is a flat list mapped at a
-scalar parameter (`f((1, 2), L)` of
-`f := (p: tuple<real, real>, t: real) ↦ (p[1] + t, p[2])`). On GLSL a list of
-points of a constant length is written out (a `PointList` or a literal `List` of
-points, "Tuples"): `f` of it compiles when the result of `f` is a scalar, and a
-list of points as the result declines. A tuple argument for a scalar parameter
-declines (a tuple is atomic). A declared result `complex` of a real body is the
-body converted to the complex lane. A declared result `color` takes a body on
-the colour lane of any space, and a parameter `color` holds the colour of its
-argument, one function per space ("The colour lane").
+free slot `_`). A list argument of a call of a function at a parameter where the
+call is lowered as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the
+arguments are lowered once, in order, then a build over the length of the lists
+(on GLSL the list of its elements, as `Map`) calls the function with the element
+of each list at the index and with each scalar argument, so a draw in an
+argument runs once and a draw in the body once per element, in order:
+`h(x, List(2, 4, 8, 16))`, `Sum(f(L))`. The function is defined with its scalar
+parameters, so a call with a list and a call with a scalar, in either order, and
+calls with lists of two lengths call one function. The lists must be flat and
+have one length: equal stated lengths, or one run-time length value (`h(D, D)`);
+lists of two stated lengths (the interpreter gives `incompatible-dimensions`)
+decline. On JavaScript, outside the bigint and interval modes, lengths that are
+not proved equal (`h(D, G)`, `h(V, D)` of `V: list<real^3>`) are compared once
+before the build (`agreedLength()`, "Lists"), a `RangeError` where they differ;
+elsewhere they decline. So do a nested list (the interpreter maps to the
+leaves), a list of points at a scalar parameter, a function whose result is not
+a scalar or a point (a list of lists), and a list argument of a recursive call.
+An argument of such a call whose static type at the call settles no shape
+(`unknown`), beside a flat list that the call maps over, declines with
+`unsettled-shape`: the interpreter zips it with the list when it is a list and
+binds it whole otherwise. An occurrence that the engine narrows at the call (`t`
+at a `real` slot) is read by its narrowed type: a list passed to an untyped
+parameter of a function literal is a value outside the type that the body
+implies, and the result is unspecified (`docs/COMPILATION-MODEL.md`, "Fail
+closed"). A result that is a point makes the call a list of points: with
+`f := (p: tuple<number, number>) ↦ (p[1] + 1, p[2])` declared
+`(tuple<number, number>) -> tuple<number, number>`, `f(P)` is `[(2, 2), (4, 4)]`
+at `P = [(1, 2), (3, 4)]`, and so is a flat list mapped at a scalar parameter
+(`f((1, 2), L)` of `f := (p: tuple<real, real>, t: real) ↦ (p[1] + t, p[2])`).
+On GLSL a list of points of a constant length is written out (a `PointList` or a
+literal `List` of points, "Tuples"): `f` of it compiles when the result of `f`
+is a scalar, and a list of points as the result declines. A tuple argument for a
+scalar parameter declines (a tuple is atomic). A declared result `complex` of a
+real body is the body converted to the complex lane. A declared result `color`
+takes a body on the colour lane of any space, and a parameter `color` holds the
+colour of its argument, one function per space ("The colour lane").
 
 A parameter declared a list of reals or integers
 (`(list<integer>, integer) -> integer`) is a list: of a stated length, which the

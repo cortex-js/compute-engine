@@ -2716,10 +2716,7 @@ function selectionArmKind(
 function selectionArmTypeRefused(t: Readonly<Type>): boolean {
   if (t === 'unknown' || t === 'any' || t === 'never' || t === 'error')
     return false;
-  if (
-    !isSubtype(t, COLLECTION_SHAPE_TYPE) ||
-    isTupleOrTupleUnionShapedType(t)
-  )
+  if (!isSubtype(t, COLLECTION_SHAPE_TYPE) || isTupleOrTupleUnionShapedType(t))
     return isSubtype(t, 'character') && t !== 'nothing';
   if (isSubtype(t, 'string')) return true;
   if (!isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)) return true;
