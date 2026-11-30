@@ -80,6 +80,13 @@
 
 ### Resolved Issues
 
+- **`Solve` of a system with infinitely many solutions no longer gives one
+  point as the whole answer.** The system `xy = 0, x(y - 1) = 0`, whose
+  solutions are the line `x = 0`, gave `[{x: 0, y: 0}]`; `solve()` now
+  returns `null` and `Solve` stays unevaluated. The substitution method no
+  longer divides by a coefficient that contains the other unknown
+  (`xy = 0` gave `x = 0/y`, which loses `y = 0`), and it declines when the
+  substituted equation vanishes identically.
 - **The predicate of a `Rule` is applied by `ReplaceAll`.** It was ignored,
   so every match was replaced:
   `replaceAll(f(1) + f(2) + f(3), Rule(f(_x), 10, x => x == 2 || x == 3))`

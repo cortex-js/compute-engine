@@ -44,6 +44,25 @@ function expectSolutions(rows: string, vars: string[]): void {
 }
 
 describe('SOLVE A POLYNOMIAL SYSTEM BY A GRÖBNER BASIS', () => {
+  // CE-2046: the solutions are the line x = 0. Substitution divided by `y`
+  // (`xy = 0` gave `x = 0/y`) and returned the single point (0, 0).
+  test('infinitely many solutions decline', () => {
+    expect(show(system('xy=0\\\\x(y-1)=0').solve(['x', 'y']))).toBeNull();
+    expect(show(system('xy=0\\\\xy-x=0').solve(['x', 'y']))).toBeNull();
+    expect(show(system('x+y=1\\\\2x+2y=2').solve(['x', 'y']))).toBeNull();
+    expect(
+      ce
+        .box(['Solve', system('xy=0\\\\x(y-1)=0'), ['List', 'x', 'y']])
+        .evaluate().operator
+    ).toBe('Solve');
+    // A coefficient with the other unknown is not divided by; the solutions
+    // still come from another strategy.
+    expect(show(system('xy=2\\\\x^2+y=3').solve(['x', 'y']))).toEqual([
+      { x: '-2', y: '-1' },
+      { x: '1', y: '2' },
+    ]);
+  });
+
   test('circle and line', () => {
     expect(byGroebner('x^2+y^2=25\\\\x-y=1', ['x', 'y'])).toEqual([
       { x: '-3', y: '-4' },
