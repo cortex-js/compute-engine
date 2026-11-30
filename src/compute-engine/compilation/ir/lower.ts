@@ -1923,10 +1923,11 @@ function lowerOnce(
 
   /** `x` is a string and `y` a value that the interpreter never finds
    *  equal to a string, whatever their values: a real or an integer
-   *  number (`NaN` too), a boolean, `Nothing`, or a tuple of real numbers
-   *  (`"a" == 2`, `(0, 0) == "default"` are `False`). Not a list, which
-   *  `Equal` threads over, nor a colour or a record, whose `Equal` with a
-   *  string the interpreter leaves unevaluated. */
+   *  number (`NaN` too), a boolean, `Nothing`, a colour (CE-2084), or a
+   *  tuple of real numbers (`"a" == 2`, `(0, 0) == "default"`,
+   *  `Rgb(1, 0, 0) == "red"` are `False`). Not a list, which `Equal`
+   *  threads over, nor a record, whose `Equal` with a string the
+   *  interpreter leaves unevaluated. */
   const apart = (x: V, y: V): boolean => {
     const [s, t] = [type(x), type(y)];
     if (s.lane !== 'string' || s.shape.length > 0 || tuples.has(x))
@@ -1934,7 +1935,7 @@ function lowerOnce(
     if (t.shape.length === 0)
       return (
         !tuples.has(y) &&
-        ['real', 'integer', 'boolean', 'nothing'].includes(t.lane)
+        ['real', 'integer', 'boolean', 'nothing', 'color'].includes(t.lane)
       );
     return (
       tuples.get(y) === 0 &&

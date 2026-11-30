@@ -2,6 +2,20 @@
 
 ### Improvements
 
+- **Compiled JavaScript accepts a color value in a figure option.** A record
+  field declared with a union type, such as `fill: string | color | nothing`,
+  now holds a color as it holds a string or `Nothing`. So a callback such as
+  `t => circle((t, 0), 1, {fill -> color("navy")})` compiles, as the same
+  callback with `{fill -> "navy"}` did; before, it declined ("a value of type
+  … written to a local that holds a record") and ran in the interpreter. A
+  color that can be of two spaces at such a field still declines.
+
+- **A color and a string are not equal.** `color("navy") == "solid"` and
+  `rgb(1, 0, 0) == "#ff0000"` are now `False`, and `!=` is `True`, as for a
+  number or a tuple and a string; before, the comparison stayed unevaluated.
+  A test such as `if k == "dash" && v == "solid"` in a function whose `v` is a
+  color now compiles.
+
 - **Compiled JavaScript writes an integer or a number input in a string.**
   `(t: real) => "t = \(t)"` and `(n: integer) => "score: \(n)"` declined
   ("String of an operand that is not a string") and ran in the interpreter; they

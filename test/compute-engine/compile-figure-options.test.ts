@@ -30,10 +30,12 @@ function setFill(f: F) -> F { F(f.kind, "red", f.alpha, f.dash, f.bad) }
 function plain(kind: string) { F(kind, nothing, nothing, nothing, []) }
 function option(f: F, k: string, v: any) -> F {
   let bad = filter(f.bad, (s: string) => s != k)
-  if k == "fill" && (v is nothing || v is string) {
+  if k == "fill" && (v is nothing || v is string || v is color) {
     F(f.kind, N(v), f.alpha, f.dash, bad)
   } else if k == "alpha" && (v is nothing || v is real) {
     F(f.kind, f.fill, N(v, 15), f.dash, bad)
+  } else if k == "dash" && v == "solid" {
+    F(f.kind, f.fill, f.alpha, nothing, bad)
   } else {
     F(f.kind, f.fill, f.alpha, f.dash, [...bad, k])
   }
@@ -91,10 +93,20 @@ function leavesOfJson(j: unknown, out: unknown[] = []): unknown[] {
 }
 
 /** The leaves of a value of `run()`: an array's elements, an object's
- *  fields. */
+ *  fields, a colour's channels and its alpha when it has one (the operands
+ *  of the interpreter's colour). */
 function leavesOfRun(v: unknown, out: unknown[] = []): unknown[] {
   if (Array.isArray(v)) for (const x of v) leavesOfRun(x, out);
-  else if (v !== null && typeof v === 'object')
+  else if (v !== null && typeof v === 'object' && 'space' in v) {
+    const c = v as unknown as {
+      c0: number;
+      c1: number;
+      c2: number;
+      alpha?: number;
+    };
+    out.push(c.c0, c.c1, c.c2);
+    if (c.alpha !== undefined) out.push(c.alpha);
+  } else if (v !== null && typeof v === 'object')
     for (const x of Object.values(v)) leavesOfRun(x, out);
   else out.push(v === undefined ? null : v);
   return out;
@@ -173,12 +185,47 @@ describe('a field declared with a union type is opaque', () => {
         /a read of the field v of G, of a union type/
       );
   });
-  test('a colour at a union field is not opaque: two records decline', () => {
-    expect(
-      run(
-        'if t > 2 { F("a", rgb(t, 0, 0), nothing, nothing, []) } else { plain("a") }'
-      ).error
-    ).toBeDefined();
+  test('CE-2084: a colour at a union field is opaque', () => {
+    same(
+      'if t > 2 { F("a", rgb(0.25 * t, 0, 0), nothing, nothing, []) } else { plain("a") }'
+    );
+    same(
+      'if t > 4 { F("a", rgb(0.25 * t, 0, 0), nothing, nothing, []) } else { plain("a") }'
+    );
+    // A colour set by an option in a loop, whose local first holds Nothing
+    // there, and a colour of another space after a string.
+    same('styled(plain("c"), {fill -> rgb(0.25 * t, 0, 0), alpha -> t / 4})');
+    same('styled(plain("c"), {fill -> "red", alpha -> 0.5}).kind');
+    same(
+      'styled(styled(plain("c"), {fill -> "red"}), {fill -> hsl(30, 1, 0.25 * t)})'
+    );
+    // The value keeps the space of the interpreter's colour.
+    const r = run('styled(plain("c"), {fill -> hsl(30, 1, 0.25 * t)})');
+    expect((r.compiled as { fill: { space: string } }).fill.space).toBe('hsl');
+    expect(JSON.stringify(r.expected)).toMatch(/"Hsl"/);
+  });
+  test('CE-2084: colours of two spaces at a union field join to a field that is only copied', () => {
+    const fig =
+      'if t > 2 { F("a", hsl(120, 1, 0.5), nothing, nothing, []) } else { F("a", rgb(0.25 * t, 0, 0), nothing, nothing, []) }';
+    same(fig);
+    same(fig, 1);
+    // A read other than a copy declines: the code would read the channels
+    // of one space in the other.
+    expect(run(`(${fig}).fill == rgb(0, 1, 0)`).error).toMatch(
+      /a read of the field fill/
+    );
+    // Of one space, the field stays exact and is read.
+    same(
+      '(if t > 2 { F("a", rgb(0, 1, 0), nothing, nothing, []) } else { F("a", rgb(0.25 * t, 0, 0), nothing, nothing, []) }).fill == rgb(0, 1, 0)'
+    );
+  });
+  test('CE-2084: a colour compared with a string is not equal to it', () => {
+    // `v == "solid"` in the function lowered for a colour at `v`: `False`,
+    // as in the interpreter.
+    same('styled(plain("c"), {dash -> "solid", fill -> rgb(0.25 * t, 0, 0)})');
+    same(
+      'styled(plain("c"), {fill -> rgb(0.25 * t, 0, 0), dash -> rgb(0, 0, 1)})'
+    );
   });
 });
 

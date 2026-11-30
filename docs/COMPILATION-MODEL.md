@@ -3721,16 +3721,19 @@ records of one engine type whose fields have different shapes are two
 shapes, so an `If` with a run-time condition whose arms give them declines
 (R3). A field declared with a union type (`fillPaint: string | color |
 nothing`) is the exception (user decision, 2026-11-27): on JavaScript it
-holds a string, a boolean, `Nothing`, a number or a flat list of numbers,
-whose JavaScript value is the engine's value, and its value is not part of
+holds a string, a boolean, `Nothing`, a number, a flat list of numbers,
+whose JavaScript value is the engine's value, or a colour of one known space,
+whose object carries the space of the engine's colour (CE-2084), and its
+value is not part of
 the shape of the record. So a filled and an unfilled `Figure` are one
 shape: a local, a loop and an `if` can hold either. Where the program can
 hold records whose values at such a field differ, the code only copies the
 field into another record (`Figure(self.kind, …, self.fillPaint, …)`);
 any other read declines, also a return of the field or a call of the host
 with it ("a read of the field fillPaint of Figure, of a union type"). The
-record itself is returned and given to the host as any record. A colour or a record at
-such a field keeps the shape of today. `interval-js` and the `bigint` mode
+record itself is returned and given to the host as any record. A colour
+that can be of several spaces, a list of colours, or a record at such a field
+keeps the shape of today. `interval-js` and the `bigint` mode
 decline a record (user decision), and so does GLSL, but for a vector ("On
 GLSL" below).
 

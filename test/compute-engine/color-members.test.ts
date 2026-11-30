@@ -411,9 +411,15 @@ describe('MATCHES AND THE EQUALITY OF TWO COLORS', () => {
     expect(truth('rgb(x, 0, 0) == rgb(x, 0, 0)')).toBe('True');
   });
 
-  test('a color and a value of another type have no rule', () => {
+  test('a color and a number have no rule', () => {
     expect(run('rgb(1, 0, 0) == 3')).toBe('Rgb(1, 0, 0) == 3');
-    expect(run('rgb(1, 0, 0) == "#ff0000"')).toBe('Rgb(1, 0, 0) == "#ff0000"');
+  });
+
+  test('a color and a string are not equal, also a string that names the color (CE-2084)', () => {
+    expect(run('rgb(1, 0, 0) == "#ff0000"')).toBe('"False"');
+    expect(truth('"red" == color("red")')).toBe('False');
+    expect(truth('hsl(0, 1, 0.5) != "solid"')).toBe('True');
+    expect(run('if color("navy") == "solid" { 1 } else { 2 }')).toBe('2');
   });
 
   test('isEqual decides, and isSame stays structural', () => {

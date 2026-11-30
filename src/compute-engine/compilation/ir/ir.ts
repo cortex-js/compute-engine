@@ -127,12 +127,18 @@ export type FieldType = Omit<IRType, 'shape'> & {
 /** A value of the type `t` can be held by an `opaque` field (`FieldType`):
  *  a string, `Nothing`, a number or a boolean, or a list of numbers or
  *  booleans of rank 1, whose JavaScript value is the value of the engine
- *  (`boxValue()` of `print-js.ts` boxes it by its run-time value). A
- *  colour, a complex number, a record and an array are not. */
+ *  (`boxValue()` of `print-js.ts` boxes it by its run-time value), or a
+ *  colour of a known space, whose object carries the space of the
+ *  interpreter's value (`CompiledColor`; CE-2084). A colour that can be of
+ *  several spaces (`IRType.mixed`), a list of colours, a complex number, a
+ *  record and an array are not. */
 export function opaqueLane(t: FieldType, marked: boolean): boolean {
   if (marked || t.fields !== undefined || t.array !== undefined) return false;
   if (t.shape.length === 0)
-    return ['string', 'nothing', 'integer', 'real', 'boolean'].includes(t.lane);
+    return (
+      ['string', 'nothing', 'integer', 'real', 'boolean'].includes(t.lane) ||
+      (t.lane === 'color' && t.space !== undefined && t.mixed !== true)
+    );
   return (
     t.shape.length === 1 && ['integer', 'real', 'boolean'].includes(t.lane)
   );
@@ -799,6 +805,9 @@ function sameOpaque(
   if (x.opaque === 'mixed') return false;
   return (
     x.lane === y.lane &&
+    // A colour of one space is no colour of another (CE-2084).
+    x.space === y.space &&
+    x.mixed === y.mixed &&
     (constants === 'sub'
       ? subShape(x.shape, y.shape)
       : sameShape(x.shape, y.shape)) &&
@@ -877,11 +886,14 @@ export function mixedField<T extends FieldType>(_a: T): T {
 }
 
 function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
-  // Two opaque fields of one exact value type stay exact; else `mixed`.
+  // Two opaque fields of one exact value type stay exact; else `mixed`
+  // (two colours of different spaces too, CE-2084).
   if (a.opaque !== undefined)
     return a.opaque === 'exact' &&
       b.opaque === 'exact' &&
       a.lane === b.lane &&
+      a.space === b.space &&
+      a.mixed === b.mixed &&
       sameShape(a.shape, b.shape)
       ? a
       : mixedField(a);

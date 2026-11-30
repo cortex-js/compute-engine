@@ -4123,14 +4123,16 @@ tuple, the discharges of `absent()`.
   operand of a real field is read as is); where it gives no single shape (`any`,
   `list`), the field has the shape of the operand. A field of a union type
   (`string | color | nothing`) is opaque on JavaScript (`FieldType.opaque`,
-  `opaqueLane()`): it holds a string, a boolean, `Nothing`, a number or a flat
-  list of numbers, `exact` while its lane and shape are those of its value, and
+  `opaqueLane()`): it holds a string, a boolean, `Nothing`, a number, a flat
+  list of numbers or a colour of one known space (CE-2084), `exact` while its
+  lane and shape are those of its value, and
   `mixed` once two records whose values there differ join (the arms of an `if`,
   a record local that statements replace; `sameFields()`, `commonConstants()`).
   A `mixed` field is only copied into a constructor (`field()` declines any
   other read) and is boxed by its run-time value at a host call (`boxOpaque()`
   of `print-js.ts`). So a filled and an unfilled `Figure` are one record type,
-  where a colour at such a field still gives two. `Nothing` is a field of the
+  whether the fill is a string or a colour; a colour that can be of several
+  spaces at such a field still gives two. `Nothing` is a field of the
   type `nothing`. A `Tuple` or a `List` literal whose elements do not make a
   list (two lanes that do not join, lists of two lengths, a tuple and a list, a
   record) is a record with no names (`Tuple("a", t)`, `[t, "a"]`); a `Tuple` or

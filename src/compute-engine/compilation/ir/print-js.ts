@@ -1283,10 +1283,27 @@ function boxOpaque(ce: ComputeEngine, x: unknown): Expression {
   if (typeof x === 'string') return ce.string(x);
   if (typeof x === 'boolean') return x ? ce.True : ce.False;
   if (typeof x === 'number') return ce.number(x);
+  // A colour (CE-2084): an object, where a list is an array or a typed
+  // array.
+  if (typeof x === 'object' && 'space' in x)
+    return boxColor(ce, x as CompiledColor);
   return ce.function(
     'List',
     Array.from(x as ArrayLike<unknown>, (y) => boxOpaque(ce, y))
   );
+}
+
+/** The engine's value of the colour object `c` (`_SYS.color()`): the head
+ *  of the space of the interpreter's value, of its channels, and of its
+ *  alpha when it has one (CE-1952). */
+function boxColor(ce: ComputeEngine, c: CompiledColor): Expression {
+  const head = { rgb: 'Rgb', hsl: 'Hsl', hsv: 'Hsv', oklab: 'Oklab' };
+  return ce.function(head[c.space as keyof typeof head] ?? 'Oklch', [
+    ce.number(c.c0),
+    ce.number(c.c1),
+    ce.number(c.c2),
+    ...(c.alpha === undefined ? [] : [ce.number(c.alpha)]),
+  ]);
 }
 
 function boxValue(
@@ -1330,19 +1347,8 @@ function boxValue(
   switch (t.lane) {
     case 'nothing':
       return ce.symbol('Nothing');
-    case 'color': {
-      // The colour object of the space of the interpreter's value
-      // (`_SYS.color()`): the head of that space of its channels, and of its
-      // alpha when it has one (CE-1952).
-      const c = x as CompiledColor;
-      const head = { rgb: 'Rgb', hsl: 'Hsl', hsv: 'Hsv', oklab: 'Oklab' };
-      return ce.function(head[c.space as keyof typeof head] ?? 'Oklch', [
-        ce.number(c.c0),
-        ce.number(c.c1),
-        ce.number(c.c2),
-        ...(c.alpha === undefined ? [] : [ce.number(c.alpha)]),
-      ]);
-    }
+    case 'color':
+      return boxColor(ce, x as CompiledColor);
     case 'boolean':
       return x ? ce.True : ce.False;
     case 'string':
