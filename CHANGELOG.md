@@ -51,6 +51,13 @@
     declared on the name still maps: after
     `ce.declare('fib', '(broadcastable<integer>) -> integer')`, the clauses
     of `fib` are selected for each element of a list.
+  - The derivative of a call follows the same rules. With `f` declared
+    `(broadcastable<number>) -> number`, `D(f([x^2, (x-1)^2]), x)` is still
+    `[2x·f′(x^2), (2x − 2)·f′((x-1)^2)]`. With `u` declared
+    `(number) -> number`, `D(u([x^2, (x-1)^2]), x)` was the same list with
+    `u′` and is now an `incompatible-type` error. With a function `F` that is
+    not declared, `D(F([x^2, (x-1)^2]), x)` was the same list with `F′` and
+    now stays unevaluated.
 
   To keep the old result, declare the parameter, or map explicitly. In
   LaTeX, `g \coloneq (A\colon broadcastable<number>) \mapsto A^2`; in Epsil,
