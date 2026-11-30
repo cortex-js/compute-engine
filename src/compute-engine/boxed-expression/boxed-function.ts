@@ -21802,6 +21802,7 @@ function declaredBroadcast(
       if (mapsToCells(plan, value, setup.mask, isBroadcastOperand)) {
         const error = declaredElementError(
           ce,
+          operator,
           plan,
           value,
           setup.mask,
@@ -21823,6 +21824,7 @@ function declaredBroadcast(
           ) ??
             declaredBroadcastElement(
               ce,
+              operator,
               literal,
               plan,
               value,
@@ -21832,9 +21834,14 @@ function declaredBroadcast(
         continue;
       }
       results.push(
-        declaredBroadcastElement(ce, literal, plan, value, setup.mask).evaluate(
-          options
-        )
+        declaredBroadcastElement(
+          ce,
+          operator,
+          literal,
+          plan,
+          value,
+          setup.mask
+        ).evaluate(options)
       );
     }
   } catch (e) {
@@ -22171,6 +22178,7 @@ async function declaredBroadcastAsync(
         const error = toCells
           ? declaredElementError(
               ce,
+              operator,
               plan,
               value,
               setup.mask,
@@ -22202,6 +22210,7 @@ async function declaredBroadcastAsync(
                   ce.withEvaluationContext(options, () =>
                     declaredBroadcastElement(
                       ce,
+                      operator,
                       literal,
                       plan,
                       value,
@@ -22211,6 +22220,7 @@ async function declaredBroadcastAsync(
               )
             : declaredBroadcastElement(
                 ce,
+                operator,
                 literal,
                 plan,
                 value,
@@ -22310,6 +22320,7 @@ function mapsToCells(
  */
 function declaredElementError(
   ce: Expression['engine'],
+  operator: string,
   plan: BroadcastSlotPlan,
   row: ReadonlyArray<Expression>,
   mask: ReadonlyArray<boolean>,
@@ -22324,9 +22335,37 @@ function declaredElementError(
     if (el.type.isUnknown || el.type.matches(t)) continue;
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
-    return ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
+    return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
   return undefined;
+}
+
+/**
+ * The `incompatible-type` error of the element `el` at slot `i` of a call
+ * of `operator` that maps the slots `mask`. Its trace holds the frame of the
+ * call (`ErrorFrame(operator, i + 1)`), as the error of a direct call with
+ * the same argument does, so `errorFrames()` reports the call and the
+ * argument position. The map adds its `ErrorBroadcast` entry after it
+ * (`annotateBroadcastErrors`).
+ */
+function declaredSlotTypeError(
+  ce: Expression['engine'],
+  operator: string,
+  plan: BroadcastSlotPlan,
+  i: number,
+  t: Type,
+  mask: ReadonlyArray<boolean>,
+  el: Expression
+): Expression {
+  // The boxed element, not its rendering: a diagnostic raised while a
+  // broadcast cell is being computed reads a deliberately widened type,
+  // and `typeError` recovers the precise one by re-reading the operand it
+  // is given here (`createTypeErrorExpression`). A string `where` carries
+  // no type to re-read.
+  return withErrorFrames(
+    ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el),
+    [{ operator, index: i + 1 }]
+  );
 }
 
 /**
@@ -22417,6 +22456,7 @@ function declaredSlotType(
  */
 function declaredBroadcastElement(
   ce: Expression['engine'],
+  operator: string,
   literal: Expression,
   plan: BroadcastSlotPlan,
   row: ReadonlyArray<Expression>,
@@ -22430,12 +22470,7 @@ function declaredBroadcastElement(
     if (el.type.isUnknown || el.type.matches(t)) continue;
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
-    // The boxed element, not its rendering: a diagnostic raised while a
-    // broadcast cell is being computed reads a deliberately widened type,
-    // and `typeError` recovers the precise one by re-reading the operand it
-    // is given here (`createTypeErrorExpression`). A string `where` carries
-    // no type to re-read.
-    return ce.typeError(declaredSlotType(plan, i, t, mask), el.type, el);
+    return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
   // The element binds whole: a collection element is not mapped again
   // (`ApplyWhole`; `Apply` maps a scalar-parameter literal over it).

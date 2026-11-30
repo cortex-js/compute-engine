@@ -57,6 +57,12 @@
   also holds an incomplete gamma function. In `expr.explain('Integrate')`, the
   step of the rule shows the principal value, so for these integrals there is
   no step `integrate.principal-powers`.
+- **The error of a refused element of a `broadcastable<T>` argument names the
+  call** (CE-2003). With `bump := (n: broadcastable<integer>) ↦ n + 1`, the
+  error at the second element of `bump([1, "b", 3])` had only the element-wise
+  entry (`ErrorBroadcast("bump", 2, 3)`) in its trace. It now also has the
+  frame `ErrorFrame("bump", 1)`, as the error of `bump("b")` does, so
+  `errorFrames()` reports the call and the argument position.
 
 ## 0.207.0 _2026-11-29_
 
