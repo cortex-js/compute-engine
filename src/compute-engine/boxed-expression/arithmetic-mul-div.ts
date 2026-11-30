@@ -1952,7 +1952,10 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
     // Be conservative with constant (no-unknown) denominators that aren't
     // already a literal number. Avoid 0/(1-1) -> 0 during canonicalization.
     // Use structural mode so the expression is bound and can evaluate later.
-    if (op2IsConstantExpression)
+    // A divisor that holds a constant whose value may be zero is kept too
+    // (`isConstantThatMayBeZero()`): `0/(z·x)` with `z` a constant of value 0
+    // is `0/0`.
+    if (op2IsConstantExpression || isConstantThatMayBeZero(op2))
       return ce.function('Divide', [op1, op2], {
         form: 'structural',
       });
@@ -2033,7 +2036,10 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
       // Same conservative guard as above: don't collapse constant expressions
       // like (1-1)/(1-1) or tan(π/2)/tan(π/2) into 1 during canonicalization.
       // Use structural mode so the expression is bound and can evaluate later.
-      if (op2IsConstantExpression)
+      // An operand that holds a constant whose value may be zero is kept too
+      // (`isConstantThatMayBeZero()`): `z^n/z^n` with `z` a constant of value
+      // 0 is `0/0` for `n > 0`.
+      if (op2IsConstantExpression || isConstantThatMayBeZero(op2))
         return ce.function('Divide', [op1, op2], {
           form: 'structural',
         });

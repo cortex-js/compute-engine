@@ -177,6 +177,21 @@
 
 ### Resolved Issues
 
+- **A product, a quotient, a power or a negation that holds a constant of value
+  0 is not read as a nonzero value** (CE-1611). With
+  `ce.declare('z', { value: 0, isConstant: true })`, the rules `0/a = 0`,
+  `a/a = 1` and `a^0 = 1` read `-z`, `2z`, `z·x` and `z^n` as nonzero values:
+
+  ```js
+  ce.box(['Power', ['Negate', 'z'], 0]); // was 1, now NaN
+  ce.box(['Divide', 0, ['Multiply', 'z', 'x']]).evaluate(); // was 0, now NaN
+  ce.box(['Power', ['Multiply', 2, 'z'], 0]).simplify(); // was 1, now NaN
+  ```
+
+  `0/(z·x)` and `(z·x)/(z·x)` stay quotients, and `evaluate()` gives `NaN`. A
+  sum that holds the constant (`(x + z)^0` simplifies to `1`) and a product with
+  a constant of a nonzero value are unchanged.
+
 - **The derivative of a call over a list has the shape of the call** (CE-1608).
   With `L = [x^2, (x - 1)^2]`, `D(MatrixMultiply(L, L), x)` gave a list for a
   number, `D(Quartiles(L), x)` a list of two tuples for one tuple, and
