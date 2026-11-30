@@ -124,6 +124,15 @@
   literal, as in a loop over the keys. A value whose type does not prove the
   test, such as `sqrt(t - 5)` for `real` or `t` for `integer`, still declines.
 
+- **Compiled JavaScript draws a picture at a place.** An animation such as
+  `timer(16, t => draw(image(b, ((0, 0), (t / 100 + 1, 4)))))` declined
+  ("MatchesType of a value of type any, which neither proves nor excludes
+  tuple<tuple<real, real>, tuple<real, real>>") and ran in the interpreter: the
+  test of the type of the rectangle was decided only where no value of the code
+  went to a function of the host. It is now decided there too, by the type of
+  the tuple literal. A rectangle whose type does not prove the test, such as
+  `((0, 0), (sqrt(t - 5), 1))`, still declines.
+
 ### Resolved Issues
 
 - **`N()` of a sum or a product that calls a function which assigns a variable

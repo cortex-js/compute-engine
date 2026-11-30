@@ -499,17 +499,18 @@ function pointLength(t: Type): number | undefined {
     : undefined;
 }
 
-/** The shape that a list type `t` of elements of no stated type states
- *  (`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`,
- *  as the engine infers a result for parameters of no stated type): its
- *  length when stated, and the length of a tuple element (a list of
- *  points). Otherwise `undefined`. */
 /** The tuple type of the values of the record of no names `t` whose fields
  *  are numbers and points of numbers (CE-2044): `tuple<tuple<number,
- *  number>, tuple<number, number>>` of `((0, 0), (t, 1))`. Otherwise
- *  `undefined`. */
+ *  number>, tuple<number, number>>` of `((0, 0), (t, 1))`. The record of a
+ *  `Tuple` literal has the head `Tuple` in a lowering that tracks the
+ *  values given to a function of the host (`literal()` of
+ *  `lower-records.ts`; CE-2098). Otherwise `undefined`. */
 function pointsOf(t: IRType): TupleType | undefined {
-  if (!isRecord(t) || t.nominal !== undefined || t.head !== undefined)
+  if (
+    !isRecord(t) ||
+    t.nominal !== undefined ||
+    (t.head !== undefined && t.head !== 'Tuple')
+  )
     return undefined;
   const fields = t.fields ?? [];
   if (fields.length === 0) return undefined;
@@ -537,6 +538,11 @@ function pointsOf(t: IRType): TupleType | undefined {
   return { kind: 'tuple', elements };
 }
 
+/** The shape that a list type `t` of elements of no stated type states
+ *  (`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`,
+ *  as the engine infers a result for parameters of no stated type): its
+ *  length when stated, and the length of a tuple element (a list of
+ *  points). Otherwise `undefined`. */
 function openList(t: Type): { length?: number; point?: number } | undefined {
   if (typeof t !== 'object' || t.kind !== 'list') return undefined;
   const x = present(t.elements);

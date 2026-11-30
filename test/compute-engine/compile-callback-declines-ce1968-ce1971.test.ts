@@ -7,7 +7,9 @@
  *   the argument (`IRType.proven`, `heldOf()` of `lower-functions.ts`);
  *   where it does not prove the type (`(t, sqrt(t - 5))`), the compilation
  *   declines. CE-2044: the same for a `Tuple` literal of points
- *   (`((0, 0), (t, 1))`, the rectangle of `image`).
+ *   (`((0, 0), (t, 1))`, the rectangle of `image`). CE-2098: also in code
+ *   that gives the result to a function of the host, where the record of
+ *   the literal has the head `Tuple`.
  * - CE-1970: `N(options, 15)` of a dictionary literal whose values are
  *   tuples, lists, strings and booleans (`numeric()` of `lower-match.ts`).
  * - CE-1971: `length(listFrom(parts))` of a rest parameter `...parts`.
@@ -184,6 +186,80 @@ describe('CE-2044: a type test of a tuple of points at a parameter of type any',
     declines('rect(((0, 0), (sqrt(t - 5), 1)))', 'neither proves nor excludes');
     // `(t, 0)` is `tuple<real, integer>`, which proves no integer at `t`.
     declines('rectInt(((t, 0), (t, 1)))', 'neither proves nor excludes');
+  });
+});
+
+describe('CE-2098: the tuple of points of a value given to a function of the host', () => {
+  // The `image` of Tycho's drawing prelude, reduced: it gives a record
+  // that holds the array `v`, which the host function `sink` receives.
+  const IMAGE = `
+function image(r: any, b: any = {->}) -> R {
+  if b is tuple<tuple<real, real>, tuple<real, real>> { R("image", [r, b[2][1]]) } else { R("image", [r, 0]) }
+}
+function boxed(r: any, b: any = {->}) -> R {
+  if b is tuple<tuple<real, real>, tuple<real, real>> { R("box", [r, b]) } else { R("none", [r]) }
+}
+function isList(b: any) -> real { if b is list { 1 } else { 0 } }
+`;
+  /** The arguments that `sink` receives in the interpreter and in the
+   *  compiled code of `(t: real) => program`, at `t = 3`; or why the
+   *  compilation declines. */
+  function host(program: string) {
+    const ce = new ComputeEngine();
+    ce.assign('v', ce.array(new Uint8Array(8), 'color') as never);
+    const received: unknown[] = [];
+    ce.declare('sink', {
+      signature: '(any) -> integer',
+      evaluate: (ops, { engine }) => {
+        received.push(ops[0].json);
+        return engine.number(0);
+      },
+    });
+    const diags = [
+      ...executeEpsil(ce, PRELUDE + IMAGE).diagnostics,
+      ...executeEpsil(ce, `let frame = (t: real) => ${program}`).diagnostics,
+    ].filter((d) => d.severity === 'error');
+    if (diags.length > 0)
+      throw new Error(diags.map((d) => d.message).join('; '));
+    ce.expr(['frame', 3]).evaluate();
+    const expected = received.splice(0);
+    try {
+      const r = compile(ce.expr('frame').evaluate(), {
+        to: 'javascript',
+        fallback: false,
+      } as any) as any;
+      r.run(3);
+      return { compiled: received, expected };
+    } catch (e) {
+      return { error: (e as Error).message.split('\n')[0], expected };
+    }
+  }
+  function sameAtHost(program: string) {
+    const r = host(program);
+    expect(r.error).toBeUndefined();
+    expect(r.compiled).toEqual(r.expected);
+  }
+
+  test('a record that holds an array, of a tuple of points', () => {
+    sameAtHost('sink(image(v, ((0, 0), (t, 1))))');
+    sameAtHost('sink(image(v, ((0, 0), (t, 1))).geom)');
+    sameAtHost('sink([rect(((0, 0), (t, 1)))])');
+    sameAtHost('sink(boxed(1, ((0, 0), (t, 1))))');
+  });
+  test('a list of points, another type and no rectangle are excluded', () => {
+    sameAtHost('sink(image(v, [(0, 0), (t, 1)]))');
+    sameAtHost('sink(image(v, ((0, "a"), (t, 1))))');
+    sameAtHost('sink(image(v))');
+    sameAtHost('sink(boxed(1, [(0, 0), (t, 1)]))');
+    sameAtHost('sink([isList(((0, 0), (t, 1))), isList([(0, 0), (t, 1)])])');
+    sameAtHost(
+      'do { sink(image(v, ((0, 0), (t, 1)))); sink(image(v, [(0, 0), (t, 1)])) }'
+    );
+  });
+  test('a tuple whose static type does not prove the type declines', () => {
+    expect(host('sink(image(v, ((0, 0), (sqrt(t - 5), 1))))').error).toContain(
+      'neither proves nor excludes'
+    );
   });
 });
 

@@ -4284,7 +4284,9 @@ tuple, the discharges of `absent()`.
   made of numbers and points (the box `((0, 0), (t, 1))`) whose static type
   proves a tuple of that structure:
   `b is tuple<tuple<real, real>, tuple<real, real>>` and `b is list` read it
-  (`pointsOf()`; CE-2044). Such a parameter's arguments are lowered before the
+  (`pointsOf()`; CE-2044), also where the record has the head `Tuple`, in code
+  that gives a value to a function of the host (CE-2098). Such a parameter's
+  arguments are lowered before the
   function is chosen at each call. A parameter of a nominal tuple type or of a
   declared record type (`isDeclaredRecordType()`, `f: Fig`) takes a record of
   that nominal type only, or of a nominal type that the static type of the
