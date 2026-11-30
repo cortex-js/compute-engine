@@ -177,6 +177,14 @@
 
 ### Resolved Issues
 
+- **A derivative evaluated at a point calls the function it was written with**
+  (CE-1147). With `h(t) = t^2`, the expression `D(h(x), x)`, boxed before a
+  scope that declares another function `h(t) = 100t`, gave `100` for
+  `subs({x: 1}).N()` in that scope: the derivative of the new `h`. It now
+  gives `2`. In the same way, `D(Sin(x), x)` with the library `Sin`, boxed
+  before a scope that declares a user function `Sin`, no longer gives the
+  derivative of the user function at the point.
+
 - **The derivative of a formula of `EllipticK`, `EllipticE`, `LambertW`,
   `PolyLog` or `LerchPhi` has a value at 0** (CE-1353).
   `Apply(Derivative(x ↦ EllipticK(2x)), 0)` and

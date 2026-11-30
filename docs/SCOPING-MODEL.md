@@ -358,7 +358,14 @@ canonical form (`.canonical`) of a raw or a structural call still binds its
 name in the current scope. So a raw result (`subs(…, {canonical: false})`) or
 a structural result of these operations reads the inner function when it is
 made canonical or evaluated: in the example above,
-`e.subs({a: k}, {canonical: false}).canonical.evaluate()` is 101.
+`e.subs({a: k}, {canonical: false}).canonical.evaluate()` is 101. The
+substitution of the variable of `D`, `Series` or an indefinite `Integrate`
+(`EvaluateAt(Function(D(f, x), x), p)`) boxes the node again from a raw form
+as the body of the literal; each call of that raw form keeps the definition of
+the call it was made from, when a scope of the current chain holds it, so
+`D(h(x), x).subs({x: 1})` reads the outer `h` (`KEPT_BINDINGS`,
+`boxed-function.ts`). The evaluation of `Series` still reads the call by its
+name (CE-2128).
 
 `isSame()` compares a call by its name, its operands and the function its
 head is bound to, as it compares a symbol occurrence (`sameCallHead()`,
