@@ -313,6 +313,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   code passes one input per name; so does a call inside a function whose
   parameter is `x` (`u(x) := k(0) + g(0) + 100x`, CE-1502).
 
+- `plausible?` — `javascript`, `t: real`: a real-lane argument at a `real`
+  parameter of a function, whose static type is `complex`.
+  `function h(r: real) { if r > 0 { 1 } else { 2 } }` with
+  `(t: real) => h(sqrt(t))` at `t = -4` gives `2`; the interpreter gives an
+  `incompatible-type` error. A protocol member declines the same argument.
+  CE-2104.
 - `plausible?` — `javascript` and `interval-js`, `x: real`,
   `y: real`: `D(x^y, x)` at `x = 0`, `y = 1`. The interpreter gives `1`. The
   compiled derivative is the general form `y·x^(y - 1)`, whose factor is
