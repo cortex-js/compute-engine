@@ -207,6 +207,17 @@
 
 ### Resolved Issues
 
+- **A function that passes its parameter to a function defined by clauses
+  binds a list whole when one clause takes a collection** (CE-1526). With
+  `function k(xs) { h(xs) }`, `function h(xs: number) { xs + 10 }` and
+  `function h(xs: list<number>) { mean(xs) }`, `k([1, 2, 3])` was
+  `[11, 12, 13]`: `k` was applied to each element. It is now `2`, as
+  `h([1, 2, 3])` is. The same applies when a `Program` that defines `h` with
+  `DefineFunction` runs again after `ce.assign()` replaced `h`: the
+  `DefineFunction` adds its clause to the function of the host, and the call
+  of `k` with a list gave the list in place of its mean. A function whose
+  clauses all take scalars is still applied to each element.
+
 - **Under `.N()`, a recursive or looping user function that returns early
   with a rounding function gives the correct integer** (CE-1438). With
   `r := x ↦ Block(If(x < 30, Return(Floor(x))), r(x − 1))`,

@@ -1020,6 +1020,15 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      */
     _validationSignature?: Type;
 
+    /** The definition is the clause set of a function defined by clauses
+     * (`multi-clause.ts`). The boxed definition has the flag from its
+     * construction, so the callers that `updateDef()` derives again when it
+     * installs the definition read its clause signatures.
+     *
+     * @internal
+     */
+    _isMultiClause?: boolean;
+
     /** Return the sign of the function expression.
      *
      * If the sign cannot be determined, return `undefined`.

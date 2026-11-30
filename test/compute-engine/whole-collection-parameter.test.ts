@@ -1059,3 +1059,62 @@ describe('Limitations of the rule, as they behave today', () => {
     );
   });
 });
+
+describe('A callee defined by clauses (CE-1526)', () => {
+  test('a clause that takes a collection makes the caller bind a list whole', () => {
+    const ce = new ComputeEngine();
+    expect(
+      epsilValue(
+        ce,
+        'function k(xs) { h(xs) }\nfunction h(xs: number) { xs + 10 }\nfunction h(xs: list<number>) { mean(xs) }\nk([1, 2, 3])'
+      )
+    ).toBe('2');
+    expect(ce.symbol('k').type.toString()).toBe(
+      '(xs: list<number> | value) -> number'
+    );
+  });
+
+  test('clauses that take scalars still map a list', () => {
+    const ce = new ComputeEngine();
+    expect(
+      epsilValue(
+        ce,
+        'function f(0) { 1 }\nfunction f(n) { n * 2 }\nfunction g(n) { f(n) }\ng([0, 3])'
+      )
+    ).toBe('[1,6]');
+  });
+
+  test('a program run again after the host replaced its helper', () => {
+    const ce = new ComputeEngine();
+    const items: MathJsonExpression = ['List', 1, 2, 3];
+    const source: MathJsonExpression = [
+      'Program',
+      ['DefineFunction', 'k', ['Function', ['h', 'xs'], 'xs']],
+      ['DefineFunction', 'h', ['Function', ['Mean', 'xs'], 'xs']],
+      ['k', items],
+    ];
+    const program = ce.box(source);
+    expect(program.evaluate().json).toBe(2);
+    ce.assign('h', ce.box(['Function', ['Add', 'xs', 10], 'xs']));
+    // The program adds its clause of `h` to the function of the host, and
+    // `k` is derived again when the clause is installed.
+    expect(program.evaluate().json).toBe(2);
+    expect(ce.box(['h', items]).evaluate().json).toBe(2);
+    expect(ce.box(source).evaluate().json).toBe(2);
+  });
+
+  test('the helper defined before the caller gives the same value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', ['Add', 'xs', 10], 'xs']));
+    expect(
+      ce
+        .box([
+          'Program',
+          ['DefineFunction', 'h', ['Function', ['Mean', 'xs'], 'xs']],
+          ['DefineFunction', 'k', ['Function', ['h', 'xs'], 'xs']],
+          ['k', ['List', 1, 2, 3]],
+        ])
+        .evaluate().json
+    ).toBe(2);
+  });
+});

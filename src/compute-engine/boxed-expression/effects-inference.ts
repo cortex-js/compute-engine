@@ -1239,7 +1239,12 @@ function excludesEveryScalar(t: Type): boolean {
  *   `h = …; q = (a) => h(a)`).
  * - An operator whose signature is an overload set (an intersection of
  *   arms, such as `Take` and `Drop`) is not read. Those two check their
- *   operands with their own validation.
+ *   operands with their own validation. A function defined by clauses has
+ *   such a signature too, and it is read: the slot has the collection arms
+ *   of every clause, because one clause that takes a collection makes a
+ *   call of the function bind a list whole. With `h` defined by the clauses
+ *   `xs ↦ xs + 10` and `xs ↦ Mean(xs)`, `k(xs) = h(xs)` gives `2` for
+ *   `k([1, 2, 3])`, as `h([1, 2, 3])` does.
  * - Once one parameter is bound whole, NO parameter of the function is
  *   applied element by element: a list given to another parameter is bound
  *   whole too.
@@ -1652,7 +1657,23 @@ function wholeCollectionSlotArm(
   def: BoxedOperatorDefinition
 ): Type | undefined {
   if (def.broadcastable || operator === 'Norm') return undefined;
-  return firstSlotCollectionArm(def.signature?.type, operator);
+  const sig = def.signature?.type;
+  // The signature of a function defined by several clauses is the
+  // intersection of the clause signatures. A list argument is bound whole
+  // when one clause takes a collection at its slot (`paramsAreScalar`), so
+  // the slot has the union of the collection arms of the clauses.
+  // A library operator with an overload set (`Take`, `Drop`) is not read.
+  if (
+    def.isUserFunctionDefinition &&
+    typeof sig === 'object' &&
+    sig.kind === 'intersection'
+  ) {
+    const arms = sig.types
+      .map((arm) => firstSlotCollectionArm(arm, operator))
+      .filter((arm): arm is Type => arm !== undefined);
+    return arms.length === 0 ? undefined : widenAll(arms);
+  }
+  return firstSlotCollectionArm(sig, operator);
 }
 
 /**
