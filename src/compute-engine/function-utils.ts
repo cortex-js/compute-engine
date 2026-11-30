@@ -7938,9 +7938,21 @@ function inlineFrameLocals(
         next ??= [...ops];
         next[i] = v;
       }
-      return next === undefined
-        ? undefined
-        : withCallableBinding(app, () => ce.function(app.operator, next!));
+      if (next === undefined) return undefined;
+      // The rebuilt call keeps the scope that its `bind` operands are bound
+      // in, and its offsets, as the rebuild of `rewriteWithBinders` does.
+      const rebuilt = withCallableBinding(app, () =>
+        ce.function(app.operator, next!, { scope: app.localScope })
+      );
+      if (
+        app.sourceOffsets !== undefined &&
+        isFunction(rebuilt) &&
+        rebuilt.sourceOffsets === undefined &&
+        !next.includes(rebuilt)
+      )
+        (rebuilt as { sourceOffsets?: [number, number] }).sourceOffsets =
+          app.sourceOffsets;
+      return rebuilt;
     },
     // A node of a held operand whose operands are reads: each operand that
     // is a symbol, and the head, is replaced by name. The names that the
