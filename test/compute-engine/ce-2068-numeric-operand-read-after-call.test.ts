@@ -105,6 +105,67 @@ describe('CE-2068: N() reads a variable that a call of the same expression assig
     expect(at(true)).toBe(at(false));
   });
 
+  test('a residue class beside an assigning call keeps the exact value of a pure term', () => {
+    const at = (numeric: boolean) => {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, `${SETUP}\nlet x: real = 1`);
+      const sum = ce.box([
+        'Add',
+        ['ResidueClass', 1, 7],
+        ['Divide', 'x', 3],
+        ['bump', 3],
+      ]);
+      return (numeric ? sum.N() : sum.evaluate()).toString();
+    };
+    expect(at(true)).toBe(at(false));
+  });
+
+  test('an impure call that gives a residue class beside a pure term', () => {
+    const at = (numeric: boolean) => {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, 'let n: integer = 3');
+      ce.declare('tick', {
+        signature: '() -> any',
+        pure: false,
+        evaluate: () => ce.box(['ResidueClass', 1, 7]),
+      });
+      const sum = ce.box(['Add', ['tick'], ['Divide', 1, 'n']]);
+      return (numeric ? sum.N() : sum.evaluate()).toString();
+    };
+    expect(at(true)).toBe(at(false));
+  });
+
+  test('a symbol that holds an asynchronous call keeps its awaited value beside an impure call', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('AsyncOnly', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => ce.number(x.re + 5),
+    } as never);
+    ce.declare('tick', {
+      signature: '() -> any',
+      pure: false,
+      evaluate: () => ce.One,
+    });
+    ce.declare('s', { value: ce.box(['AsyncOnly', 2], { form: 'raw' }) });
+    const sum = await ce
+      .box(['Add', 's', ['tick']])
+      .evaluateAsync({ numericApproximation: true });
+    expect(sum.re).toBe(8);
+    const product = await ce
+      .box(['Multiply', 's', ['tick']])
+      .evaluateAsync({ numericApproximation: true });
+    expect(product.re).toBe(7);
+    ce.declare('tock', {
+      signature: '() -> any',
+      pure: false,
+      evaluate: () => ce.box(['ResidueClass', 1, 7]),
+    });
+    const kind = await ce
+      .box(['Add', 's', ['tock']])
+      .evaluateAsync({ numericApproximation: true });
+    expect(kind.toString()).toBe('ResidueClass(1, 7)');
+  });
+
   test('a pure sum still reads its symbols raw under N()', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'let a: real = 1/3');
