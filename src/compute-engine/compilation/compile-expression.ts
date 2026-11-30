@@ -477,7 +477,11 @@ function withReferences<T extends string, R>(
   /** The value `v` of the reference `r` as the code reads it, checked
    *  against the type of the reference. */
   const converted = (
-    r: { name: string; lane: LocalReference['lane']; typeOf: LocalReference['type'] },
+    r: {
+      name: string;
+      lane: LocalReference['lane'];
+      typeOf: LocalReference['type'];
+    },
     v: Expression | undefined
   ): unknown => {
     let x: unknown;
@@ -573,7 +577,9 @@ function withReferences<T extends string, R>(
       : (...args: unknown[]) => {
           const vars = args[arity];
           const given = (name: string): boolean =>
-            typeof vars === 'object' && vars !== null && Object.hasOwn(vars, name);
+            typeof vars === 'object' &&
+            vars !== null &&
+            Object.hasOwn(vars, name);
           for (const r of reads)
             if (!given(r.name))
               throw new StaleReferenceError(

@@ -1106,13 +1106,19 @@ describe('IR slice: user functions', () => {
       ).message
     ).toMatch(/a recursive function .* on glsl/);
   });
-  test('a function with no declaration: real parameters, the result of its body', () => {
-    const p = sliceProgram(ce.box(['g', 'n'] as never), {
+  test('a function with no declaration: parameters of the lane of the argument, the result of its body', () => {
+    const p = sliceProgram(ce.box(['g', 'x'] as never), {
       target: 'javascript',
     });
     const g = p.functions.find((f) => f.name !== 'main')!;
     expect(p.types[g.body.params[0]].lane).toBe('real');
     expect(g.results[0].lane).toBe('real');
+    // An integer keeps its lane (CE-2050).
+    const pn = sliceProgram(ce.box(['g', 'n'] as never), {
+      target: 'javascript',
+    });
+    const gn = pn.functions.find((f) => f.name !== 'main')!;
+    expect(pn.types[gn.body.params[0]].lane).toBe('integer');
     const f = sliceProgram(ce.box(['f', 'x', 'y'] as never), {
       target: 'javascript',
     });

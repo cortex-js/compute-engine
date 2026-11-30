@@ -379,6 +379,31 @@ export function coversListed(a: Listed, p: Listed): boolean {
     : p.every((x) => coversListed(false, x));
 }
 
+/** The integer-lane value `v` is an integer in the interpreter for every
+ *  input of its declared type: a held parameter (`held()` of
+ *  `lower-functions.ts`, which holds the integer lane on such a proof), an
+ *  integer constant, or a sum, difference, product, negation or absolute
+ *  value of such values (CE-2050). The integer lane alone is not a proof: on JavaScript
+ *  `Floor(Ln(t))` is on that lane and is `-Infinity` at `t = 0`. */
+export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
+  const t = cx.b.types[v];
+  if (t?.lane !== 'integer' || t.shape.length > 0 || cx.tuples.has(v))
+    return false;
+  if (cx.heldParams.has(v)) return true;
+  const c = cx.b.constants.get(v);
+  if (c !== undefined)
+    return (
+      typeof c === 'bigint' || (typeof c === 'number' && Number.isInteger(c))
+    );
+  const def = cx.b.defs.get(v);
+  return (
+    def !== undefined &&
+    depth < 32 &&
+    ['add.int', 'sub.int', 'mul.int', 'neg.int', 'abs.int'].includes(def.op) &&
+    def.args.every((a) => provenInteger(cx, a, depth + 1))
+  );
+}
+
 export type Lowering = {
   readonly b: Builder;
   readonly rows: readonly OperatorRow[];

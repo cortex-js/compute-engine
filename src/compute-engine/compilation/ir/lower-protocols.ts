@@ -26,6 +26,7 @@ import {
 import {
   decline,
   isUntyped,
+  provenInteger,
   readsNoProgramName,
   type Fn,
   type Lowering,
@@ -249,10 +250,19 @@ export function protocolLowering(cx: Lowering) {
         );
       const v = cx.value(op)!;
       const d = params[i]?.type;
+      // The static type proves the parameter's, or the lane does where the
+      // static type says nothing (`unknown`), or the value is a proven
+      // integer (`x + 1` of a parameter of no stated type given an
+      // integer; CE-2050). A lane proves no wider static type by itself:
+      // `sqrt(t)` of type `number` is complex in the interpreter for a
+      // negative `t`, and `floor(ln(t))` is `-oo` at `t = 0`.
       if (
         d !== undefined &&
         !isSubtype(op.type.type, d) &&
-        !(isUntyped(op.type.type) && laneProves(type(v), cx.tuples.has(v), d))
+        !(
+          isUntyped(op.type.type) && laneProves(type(v), cx.tuples.has(v), d)
+        ) &&
+        !(isSubtype('integer', d) && provenInteger(cx, v))
       )
         decline(
           op,

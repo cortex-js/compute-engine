@@ -248,7 +248,9 @@ import {
   isPolymorphicType,
   substituteTypeVariables,
 } from '../../common/type/instantiate.js';
-import type { Rule } from '../types-evaluation.js';
+import type { Rule, RuleConditionFunction } from '../types-evaluation.js';
+import type { BoxedSubstitution } from '../types-serialization.js';
+import { wildcardName } from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
   evaluateInOwnBindings,
@@ -10022,11 +10024,21 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Rule: {
-      description: 'Pattern replacement rule.',
+      description: [
+        'Rule(match, replace, predicate): a pattern replacement rule.',
+        'With a predicate, `ReplaceAll` replaces a match only when the',
+        'predicate gives `True`. The predicate receives one argument for each',
+        'named wildcard of `match`, in the order of their first occurrence; the',
+        'capture of a sequence wildcard (`__x`) is a list. A predicate that is',
+        'not decided (`x > 0` for an unknown `x`) does not replace.',
+      ],
       lazy: true,
       signature:
         '(match: expression, replace: expression, predicate: function?) -> expression',
-      examples: ['ReplaceAll(x + y, Rule(x, 2))'],
+      examples: [
+        'ReplaceAll(x + y, Rule(x, 2))',
+        'ReplaceAll(Sin(1) + Sin(2) + Sin(3), Rule(Sin(_x), 0, x => x > 1))',
+      ],
       evaluate: ([_match, _replace, _predicate], { engine: _ce }) => {
         return undefined;
       },
@@ -10586,15 +10598,25 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             keepWildcards: true,
           });
           const rhs = inlineCallParameters(ce, r.op2.canonical);
+          // A third operand of `Rule` is a predicate: the rule replaces only
+          // the matches for which it gives `True`.
+          let condition: RuleConditionFunction | undefined = undefined;
+          if (isFunction(r, 'Rule') && r.nops > 2) {
+            condition = rulePredicate(
+              lhs,
+              inlineCallParameters(ce, r.op3.canonical)
+            );
+            if (condition === undefined) return undefined;
+          }
           const s = sym(lhs);
-          if (s !== undefined) {
+          if (s !== undefined && condition === undefined) {
             // The first rule for a name wins, as at any other part.
             if (!Object.hasOwn(substitution, s)) {
               substitution[s] = rhs;
               order.push({ symbol: s });
             }
           } else {
-            const rule = { match: lhs, replace: rhs };
+            const rule = { match: lhs, replace: rhs, condition };
             patternRules.push(rule);
             order.push({ rule });
           }
@@ -14581,7 +14603,64 @@ function rebuildPart(
 
 /** A rule of `ReplaceAll`: a rule for a name, or a pattern rule. */
 type ReplaceAllRule =
-  { symbol: string } | { rule: { match: Expression; replace: Expression } };
+  | { symbol: string }
+  | {
+      rule: {
+        match: Expression;
+        replace: Expression;
+        condition?: RuleConditionFunction;
+      };
+    };
+
+/**
+ * The condition of a `Rule(lhs, rhs, predicate)` of `ReplaceAll`: the
+ * predicate is applied to the captures of the named wildcards of `lhs`, one
+ * argument per wildcard in the order of their first occurrence, and the match
+ * is replaced only when it gives `True`. The capture of a sequence wildcard
+ * (`__x`, `___x`) is passed as a `List`. An anonymous wildcard (`_`) gives no
+ * argument.
+ *
+ * The predicate is evaluated as a rule guard of a rule string is: an
+ * undecided answer (`x > 0` for an unknown `x`) does not discharge it, and a
+ * throw means that the rule does not apply (`applyRule()`).
+ *
+ * `undefined` when the operand is not a function, so the `ReplaceAll` stays
+ * unevaluated instead of ignoring the operand.
+ */
+function rulePredicate(
+  lhs: Expression,
+  predicate: Expression
+): RuleConditionFunction | undefined {
+  const ce = lhs.engine;
+  if (!predicate.type.matches('function')) return undefined;
+  const names: string[] = [];
+  const visit = (x: Expression): void => {
+    const name = wildcardName(x);
+    if (name !== null) {
+      if (/^_+$/.test(name) || names.includes(name)) return;
+      names.push(name);
+      return;
+    }
+    if (isFunction(x)) for (const op of x.ops) visit(op);
+  };
+  visit(lhs);
+  return (sub: BoxedSubstitution): boolean => {
+    const args = names.map((name) => {
+      const value = sub[name];
+      if (!name.startsWith('__')) return value ?? ce.Nothing;
+      if (value === undefined) return ce.function('List', []);
+      if (isFunction(value, 'Sequence')) return ce.function('List', value.ops);
+      return ce.function('List', [value]);
+    });
+    const saved = ce._isVerifying;
+    ce._isVerifying = true;
+    try {
+      return isSymbol(apply(predicate, args).evaluate(), 'True');
+    } finally {
+      ce._isVerifying = saved;
+    }
+  };
+}
 
 /**
  * `ReplaceAll` with rules for names and pattern rules: the rules are applied

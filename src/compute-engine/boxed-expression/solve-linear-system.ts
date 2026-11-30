@@ -1145,6 +1145,10 @@ function trySubstitutionMethod(
         .subs({ [x]: solveForXResult }, { canonical: true })
         .simplify();
 
+      // An equation that vanishes identically leaves y free: the system
+      // has infinitely many solutions, which this strategy does not give.
+      if (substituted.is(0)) return null;
+
       // Solve the resulting univariate equation for y
       const yRoots = filterRealRoots(findUnivariateRoots(substituted, y));
       if (yRoots.length > 0) {
@@ -1186,6 +1190,10 @@ function trySubstitutionMethod(
       const substituted = otherEq
         .subs({ [y]: solveForYResult }, { canonical: true })
         .simplify();
+
+      // An equation that vanishes identically leaves x free: the system
+      // has infinitely many solutions, which this strategy does not give.
+      if (substituted.is(0)) return null;
 
       // Solve the resulting univariate equation for x
       const xRoots = filterRealRoots(findUnivariateRoots(substituted, x));
@@ -1245,8 +1253,10 @@ function trySolveLinearFor(
   // eq = a * solveFor + rest(otherVar) = 0
   // solveFor = -rest / a
 
+  // A coefficient that depends on `otherVar` can be zero, and the division
+  // below drops that case (`xy = 0` gives `x = 0/y` and loses `y = 0`).
   const coef = extractCoefficient(eq, solveFor, ce);
-  if (coef === null || coef.isSame(0)) return null;
+  if (coef === null || coef.isSame(0) || coef.has(otherVar)) return null;
 
   // rest = eq - coef * solveFor
   const rest = eq.sub(coef.mul(ce.symbol(solveFor))).simplify();
