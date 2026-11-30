@@ -575,6 +575,31 @@ describe('hold: a caller local in a nested held call', () => {
     ).toBe(11);
   });
 
+  test('a caller local that is the whole held operand of the inner call', () => {
+    const { value } = fresh();
+    expect(value('hold id(e) = e; function f(p) { id(id(p)) }; f(10)')).toBe(
+      10
+    );
+    expect(
+      value(H + 'function f(p) { mySum(mySum(p, j, 2), k, 2) }; f(3)')
+    ).toBe(12);
+    expect(
+      value(H + 'function f(m) { mySum(mySum(j, j, m), k, 2) }; f(3)')
+    ).toBe(12);
+    // The index of the inner call, with a parameter of the same name.
+    expect(
+      value(H + 'function f(j) { mySum(mySum(j, j, 2), k, 2) }; f(7)')
+    ).toBe(6);
+  });
+
+  test('an argument that shares its nodes is scanned once per node', () => {
+    const { ce, value } = fresh();
+    value('hold h(e) = head(e)');
+    let t = ce.box(['Add', 'x', 1]);
+    for (let i = 0; i < 40; i++) t = ce.function('Tuple', [t, t]);
+    expect(ce.box(['h', t]).evaluate().json).toBe('Tuple');
+  });
+
   test('a local function in call position', () => {
     const { value } = fresh();
     expect(

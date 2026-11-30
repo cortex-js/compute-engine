@@ -7886,8 +7886,10 @@ function inlineFrameLocals(
     }
   };
   // The nodes of held operands whose operands are reads, and the nodes that
-  // replace them.
-  const reads = byName ? heldReadNodes(ce, expr) : undefined;
+  // replace them. `symbolOperands` holds the canonical calls of a hold
+  // function whose held operand is a bare symbol (`id(p)` in `id(id(p))`).
+  const symbolOperands: HeldSymbolOperands = new Map();
+  const reads = byName ? heldReadNodes(ce, expr, symbolOperands) : undefined;
   const replaced = new WeakSet<Expression>();
   const isRead = (node: Expression) =>
     reads !== undefined && (reads.has(node) || replaced.has(node));
@@ -7918,12 +7920,27 @@ function inlineFrameLocals(
     false,
     new Map(),
     // A call whose head is such a binding (`g(k)` with `g` a local that
-    // holds a function) applies its value.
+    // holds a function) applies its value. A canonical call of a hold
+    // function whose held operand is a bare symbol gets that symbol
+    // replaced by name, as an operand of a read node is.
     (app, ops, shadowed) => {
       const value = frameValue(app.operator, app.valueDefinition, shadowed);
-      return value === undefined
+      if (value !== undefined) return ce.function('Apply', [value, ...ops]);
+      const call = symbolOperands.get(app);
+      if (call === undefined) return undefined;
+      let next: Expression[] | undefined;
+      for (const i of call.indices) {
+        const op = ops[i];
+        if (!isSymbol(op) || op.isCanonical || call.bound.has(op.symbol))
+          continue;
+        const v = readByName(op.symbol, shadowed);
+        if (v === undefined) continue;
+        next ??= [...ops];
+        next[i] = v;
+      }
+      return next === undefined
         ? undefined
-        : ce.function('Apply', [value, ...ops]);
+        : withCallableBinding(app, () => ce.function(app.operator, next!));
     },
     // A node of a held operand whose operands are reads: each operand that
     // is a symbol, and the head, is replaced by name. The names that the
@@ -7967,6 +7984,16 @@ function inlineFrameLocals(
   );
 }
 
+/**
+ * The canonical calls of a hold function whose held operand is a bare symbol
+ * that is not canonical: the indices of those operands, and the names that
+ * the `bind` arguments of the call bind.
+ */
+type HeldSymbolOperands = Map<
+  Expression,
+  { indices: number[]; bound: Set<string> }
+>;
+
 /** The operators that are lazy and whose operands are reads. */
 const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
 
@@ -7980,10 +8007,21 @@ const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
  * that holds a function. Any other node (`Assign`, `Module`, `Block`,
  * `Sum`, `Function`, `Dictionary`, …) can hold names that are not reads, and
  * nothing below it is a read node.
+ *
+ * A canonical call of a hold function is not a read node: its held operands
+ * that are bare symbols go in `symbolOperands`, with the names that its
+ * `bind` arguments bind.
  */
-function heldReadNodes(ce: ComputeEngine, expr: Expression): Set<Expression> {
+function heldReadNodes(
+  ce: ComputeEngine,
+  expr: Expression,
+  symbolOperands: HeldSymbolOperands
+): Set<Expression> {
   const reads = new Set<Expression>();
   const others = new Set<Expression>();
+  // A node reached through several operands is scanned once.
+  const seenHeld = new Set<Expression>();
+  const seenCanonical = new Set<Expression>();
   const holdCall = (
     def: BoxedOperatorDefinition | undefined
   ): BoxedOperatorDefinition | undefined =>
@@ -7991,7 +8029,8 @@ function heldReadNodes(ce: ComputeEngine, expr: Expression): Set<Expression> {
     (def as { _isMultiClause?: boolean })._isMultiClause === true
       ? def
       : undefined;
-  // The operands of the call `e` of the hold function `def` that are held.
+  // The operands `ops` of a call of the hold function `def` that are held
+  // (not `bound`).
   const heldOperands = (
     ops: ReadonlyArray<Expression>,
     def: BoxedOperatorDefinition
@@ -8009,6 +8048,8 @@ function heldReadNodes(ce: ComputeEngine, expr: Expression): Set<Expression> {
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
     if (e.isCanonical) return canonical(e);
+    if (seenHeld.has(e)) return;
+    seenHeld.add(e);
     const def = ce.lookupDefinition(e.operator);
     const op =
       def !== undefined && 'operator' in def ? def.operator : undefined;
@@ -8027,9 +8068,23 @@ function heldReadNodes(ce: ComputeEngine, expr: Expression): Set<Expression> {
   const canonical = (e: Expression): void => {
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
+    if (seenCanonical.has(e)) return;
+    seenCanonical.add(e);
     const hold = holdCall(e.operatorDefinition);
-    if (hold !== undefined) for (const x of heldOperands(e.ops, hold)) held(x);
-    else for (const x of e.ops) canonical(x);
+    if (hold === undefined) {
+      for (const x of e.ops) canonical(x);
+      return;
+    }
+    const roles = hold.operandRoles(e.ops);
+    const indices: number[] = [];
+    const bound = new Set<string>();
+    e.ops.forEach((x, i) => {
+      if (roles?.[i] === 'bound') {
+        if (isSymbol(x)) bound.add(x.symbol);
+      } else if (isSymbol(x) && !x.isCanonical) indices.push(i);
+      else held(x);
+    });
+    if (indices.length > 0) symbolOperands.set(e, { indices, bound });
   };
   canonical(expr);
   for (const e of others) reads.delete(e);
