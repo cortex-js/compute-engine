@@ -85,8 +85,8 @@
   `t \mapsto \operatorname{Tuple}(t, t)`. The re-parse reads only the annotation
   that the serialized literal shows: with `F` declared `(real) -> unknown`, the
   body of `F(t) := (t, t^2)` is a `Tuple`, and `F` is serialized as
-  `t\mapsto\operatorname{Tuple}(t,t^2)`. Compiled code declines the call with a
-  list argument. A call whose argument cannot be a coordinate (`f("s")`) is
+  `t\mapsto\operatorname{Tuple}(t,t^2)`. Compiled JavaScript gives the list of points
+  for a list argument. A call whose argument cannot be a coordinate (`f("s")`) is
   still typed `error`, and its value is now the error of the cell instead of a
   tuple that holds it.
 

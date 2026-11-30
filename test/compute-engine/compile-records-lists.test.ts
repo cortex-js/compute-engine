@@ -9,8 +9,9 @@
  * - Its readers: `At` and the element of a loop over it, `Length`, a
  *   `Comprehension` or a `Map` over it, a parameter (of no stated type or
  *   `any`) and a result of a user function, the entry result. A call of a
- *   function whose parameter is a record maps over the list, as the
- *   interpreter maps it.
+ *   function whose parameter is declared `broadcastable<R>` for a record
+ *   type `R` maps over the list, as the interpreter maps it; a parameter
+ *   declared `R` refuses the list.
  * - A record is never absent in compiled code: a discharge of a record in a
  *   program that reads an element of a list of records at an index that
  *   can be out of range declines.
