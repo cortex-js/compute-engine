@@ -457,9 +457,13 @@ describe('A CHAIN OF FUNCTIONS THAT EACH CALL THE NEXT TWICE', () => {
   });
 
   test.each([
-    [['Add', ['Random'], 'x'], '(y: unknown) random -> any', false],
-    [['b', 'x'], '(y: unknown) any -> any', false],
-    [['Add', 'x', 1], '(y: unknown) -> any', true],
+    [['Add', ['Random'], 'x'], '(y: unknown) random -> number', false],
+    [
+      ['b', 'x'],
+      '(y: unknown) any -> list<list<any> | number | tuple> | number | tuple',
+      false,
+    ],
+    [['Add', 'x', 1], '(y: unknown) -> number', true],
   ])('the effects of %j still reach the first function', (last, type, pure) => {
     const ce = chain(5, last);
     const f = ce.box(['Function', ['Add', ['W_1', 'y'], ['W_2', 'y']], 'y']);
