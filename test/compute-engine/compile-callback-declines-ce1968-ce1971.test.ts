@@ -13,6 +13,9 @@
  * - CE-1971: `length(listFrom(parts))` of a rest parameter `...parts`.
  * - CE-1969: a boolean at a parameter of type `any`, also as the value of
  *   a dictionary that a loop over its keys reads (`heldOf()`).
+ * - CE-2036: `opts["opacity"] is real` of a field of a dictionary literal
+ *   read by its key, decided by the static type of the field
+ *   (`IRType.proven`, `matchesType()` of `lower-match.ts`).
  *
  * Each program is compiled and run, and its value is compared with the
  * interpreter's.
@@ -52,6 +55,26 @@ function kind(opts: dictionary) -> real {
   let n: real = 0
   for k in keys(opts) { n = n + one(opts[k]) }
   n
+}
+function opacity(opts: dictionary) -> real {
+  if opts["opacity"] is real { opts["opacity"] } else { 0 }
+}
+function whole(opts: dictionary) -> real { if opts["opacity"] is integer { 1 } else { 0 } }
+function ints(opts: dictionary) -> real { if opts["xs"] is list<integer> { 1 } else { 0 } }
+function passOn(opts: dictionary) -> real { opacity(opts) }
+function pts(opts: dictionary) -> real {
+  if opts["pts"] is tuple<tuple<real, real>, tuple<real, integer>> { 1 } else { 0 }
+}
+function pick(a: any, b: any, c: boolean) -> real { pts(if c { {pts -> a} } else { {pts -> b} }) }
+function pickAt(a: any, b: any, c: boolean) -> real {
+  pts([{pts -> a}, {pts -> b}][if c { 1 } else { 2 }])
+}
+type Lst = record{__tag: string, xs: list<real> | nothing}
+function Lst(k: string, xs: list<real> | nothing) -> Lst { {__tag -> "Lst", xs -> xs} }
+function exact(g: Lst) -> real { if g.xs is list<rational> { 1 } else { 0 } }
+function exactOne(a: any) -> real { exact(Lst("k", a)) }
+function exactPick(a: any, b: any, c: boolean) -> real {
+  exact(if c { Lst("k", a) } else { Lst("k", b) })
 }
 `;
 
@@ -186,14 +209,66 @@ describe('CE-1971: listFrom of the arguments of a rest parameter', () => {
   });
 });
 
-describe("CE-1969: a boolean at a parameter of type any", () => {
-  test("a boolean value of a dictionary read in a loop over its keys", () => {
-    same("kind({smooth -> true, opacity -> t})");
-    same("kind({smooth -> false, opacity -> t, name -> \"a\"})");
+describe('CE-1969: a boolean at a parameter of type any', () => {
+  test('a boolean value of a dictionary read in a loop over its keys', () => {
+    same('kind({smooth -> true, opacity -> t})');
+    same('kind({smooth -> false, opacity -> t, name -> "a"})');
   });
-  test("a boolean argument, of a known or a computed value", () => {
-    same("one(true) + t");
-    same("one(t > 1) + one(t)", 2);
-    same("one(t > 1) + one(t)", 0);
+  test('a boolean argument, of a known or a computed value', () => {
+    same('one(true) + t');
+    same('one(t > 1) + one(t)', 2);
+    same('one(t > 1) + one(t)', 0);
+  });
+});
+
+describe('CE-2036: a type test of a field of a dictionary read by its key', () => {
+  test('a field whose static type proves the type', () => {
+    same('opacity({smooth -> true, opacity -> t})');
+    same('opacity({opacity -> 3})');
+    same('whole({opacity -> 3})');
+    same('ints({xs -> [1, 2]})');
+    same('passOn({opacity -> t})');
+  });
+  test('two calls with fields of two proofs: one function each', () => {
+    same('opacity({opacity -> t}) + opacity({opacity -> 2})');
+  });
+  test('a field of another type is excluded', () => {
+    same('opacity({smooth -> true, opacity -> "a"})');
+    same('opacity({opacity -> [t]})');
+  });
+  test('a field whose static type does not prove the type declines', () => {
+    // `sqrt(t - 5)` is complex in the interpreter.
+    declines(
+      'opacity({opacity -> sqrt(t - 5)})',
+      'neither proves nor excludes'
+    );
+    declines(
+      'opacity({opacity -> t}) + opacity({opacity -> sqrt(t - 5)})',
+      'neither proves nor excludes'
+    );
+    // `t` is a real, which proves no integer.
+    declines('whole({opacity -> t})', 'neither proves nor excludes');
+    declines('ints({xs -> [t, 2]})', 'neither proves nor excludes');
+  });
+  test('a field of either of two dictionaries proves only what both prove', () => {
+    // A proof of the first record alone would give 1 at t = 2.5, where
+    // `floor(t)` is an integer and `t` is not: the interpreter gives 0
+    // (`c` is false). So the compilation must decline.
+    const a = '((0, 0), (t, floor(t)))';
+    const b = '((0, 0), (t, t))';
+    declines(`pick(${a}, ${b}, t > 5)`, 'neither proves nor excludes');
+    declines(`pickAt(${a}, ${b}, t > 5)`, 'neither proves nor excludes');
+    same(`pick(${a}, ${a}, t > 5)`, 2.5);
+  });
+  test('a field of a declared record type, of a union type', () => {
+    same('exactOne([1/3, 2])');
+    declines('exactOne([t, 2])', 'neither proves nor excludes');
+    // As above: the proof of `[1/3, 2]` alone would give 1, where the
+    // interpreter gives 0.
+    declines(
+      'exactPick([1/3, 2], [t, 2], t > 5)',
+      'neither proves nor excludes'
+    );
+    same('exactPick([1/3, 2], [1/2, 2], t > 5)');
   });
 });

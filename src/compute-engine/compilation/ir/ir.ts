@@ -887,16 +887,22 @@ export function mixedField<T extends FieldType>(_a: T): T {
 
 function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
   // Two opaque fields of one exact value type stay exact; else `mixed`
-  // (two colours of different spaces too, CE-2084).
-  if (a.opaque !== undefined)
-    return a.opaque === 'exact' &&
+  // (two colours of different spaces too, CE-2084). A proven static type
+  // (`IRType.proven`) stays only when both have it (CE-2036).
+  if (a.opaque !== undefined) {
+    if (!(
+      a.opaque === 'exact' &&
       b.opaque === 'exact' &&
       a.lane === b.lane &&
       a.space === b.space &&
       a.mixed === b.mixed &&
       sameShape(a.shape, b.shape)
-      ? a
-      : mixedField(a);
+    ))
+      return mixedField(a);
+    if (a.proven === undefined || a.proven === b.proven) return a;
+    const { proven: _, ...rest } = a;
+    return rest as T;
+  }
   if (a.lane !== 'record') {
     const shape =
       a.shape.length > 0 && !sameShape(a.shape, b.shape)
@@ -923,11 +929,16 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
     a.shape.length > 0 && !sameShape(a.shape, b.shape)
       ? (['carried', ...a.shape.slice(1)] as const)
       : a.shape;
+  // A proven static type (`IRType.proven`, of a `Tuple` literal of points
+  // at a parameter of type `any`, CE-2044) holds for the join only when
+  // both have it (CE-2036).
+  const { proven, ...rest } = a;
   return {
-    ...a,
+    ...rest,
     shape,
+    ...(proven === undefined || proven !== b.proven ? {} : { proven }),
     fields: a.fields?.map((f, k) => commonConstants(f, b.fields![k])),
-  };
+  } as T;
 }
 
 /** The type of a value that is either `a` or `b` (converted to the

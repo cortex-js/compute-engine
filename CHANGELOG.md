@@ -33,6 +33,16 @@
   minimum or a maximum of integers now proves an integer, as a sum or a product
   of integers does, and the function compiles.
 
+- **Compiled JavaScript decides a type test of one named option.** A function
+  that reads one option by its key, such as
+  `function op(opts: dictionary) -> real { if opts["opacity"] is real { opts["opacity"] } else { 0 } }`,
+  called as `op({smooth -> true, opacity -> t})` with `t: real`, declined
+  ("MatchesType of a value of type unknown, which neither proves nor excludes
+  real") and ran in the interpreter, while the same test of a boolean option
+  compiled. The test is now decided by the type of the value in the dictionary
+  literal, as in a loop over the keys. A value whose type does not prove the
+  test, such as `sqrt(t - 5)` for `real` or `t` for `integer`, still declines.
+
 ### Resolved Issues
 
 - **A function that reads a point by index can be assigned to a symbol with a

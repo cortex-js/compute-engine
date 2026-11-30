@@ -268,7 +268,9 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
    *  decide, a subject that is a field of
    *  a record (`Field`, `At`) is decided by the lane of the field: a value
    *  of the lane `nothing`, `string`, `boolean` or `color` is of that
-   *  engine type, settled by the operand of the record's constructor.
+   *  engine type, settled by the operand of the record's constructor; a
+   *  field that holds the static type of the value that made it (a field
+   *  of a dictionary literal), by that type (`IRType.proven`; CE-2036).
    *  Otherwise it declines: no run-time test of a type is emitted. */
   const matchesType = (e: Fn): V => {
     // The node is lowered again in each function lowered for other types:
@@ -356,17 +358,47 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         ? subject
         : undefined;
     const r = read === undefined ? undefined : cx.value(read.ops[0])!;
-    const v =
-      read === undefined || r === undefined || !isRecord(cx.type(r))
+    const rt = r === undefined ? undefined : cx.type(r);
+    const index =
+      read === undefined || rt === undefined || !isRecord(rt)
         ? undefined
         : read.operator === 'Field'
-          ? records.named(
-              read,
-              r,
-              isString(read.ops[1]) ? read.ops[1].string : undefined
-            )
-          : records.at(read, r, cx.value(read.ops[1])!);
+          ? undefined
+          : cx.value(read.ops[1])!;
+    // The name of the field that the read selects: the name of `Field`, or
+    // the key of `At` of a dictionary.
+    const name =
+      read === undefined
+        ? undefined
+        : read.operator === 'Field'
+          ? isString(read.ops[1])
+            ? read.ops[1].string
+            : undefined
+          : rt?.head === 'Dictionary' && index !== undefined
+            ? b.constants.get(index)
+            : undefined;
+    const v =
+      read === undefined || r === undefined || !isRecord(rt!)
+        ? undefined
+        : read.operator === 'Field'
+          ? records.named(read, r, name as string | undefined)
+          : records.at(read, r, index!);
     const lane = v === undefined ? undefined : cx.type(v);
+    // The static type of the value that made the field (`IRType.proven`: of
+    // a number or a list of numbers of a dictionary literal, CE-1923,
+    // CE-1924; or of an argument held at a parameter of type `any` and
+    // stored in the field of a dictionary or of a declared record type,
+    // CE-2044), which the read of the field does not
+    // carry: it proves more than the lane of a number (`opts["opacity"] is
+    // real` of `{opacity -> t}`; CE-2036). It is a part of the lane key of a
+    // function lowered for the record (`lower-functions.ts`), so a function
+    // where it is proven is not called where it is not, and a join keeps it
+    // only when both sides have it (`commonConstants()` of `ir.ts`).
+    const k =
+      v === undefined || typeof name !== 'string'
+        ? -1
+        : (rt!.names?.indexOf(name) ?? -1);
+    const proven = k < 0 ? undefined : rt!.fields?.[k]?.proven;
     // A list or a record held by the field: its value's type
     // (`valueTypeOf()`), as for a parameter.
     const value =
@@ -378,9 +410,11 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       lane.shape.length === 0 &&
       ['nothing', 'string', 'boolean', 'color'].includes(lane.lane)
         ? decide(lane.lane as Type)
-        : value === undefined
-          ? undefined
-          : decide(value);
+        : proven !== undefined
+          ? decide(proven)
+          : value === undefined
+            ? undefined
+            : decide(value);
     if (known === undefined)
       decline(
         e,
