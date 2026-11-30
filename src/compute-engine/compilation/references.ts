@@ -22,9 +22,12 @@ import {
 import {
   activationRecordOf,
   activationValuesOf,
+  chainContains,
   functionValueTemplateOf,
   isActivatedDefinition,
 } from '../boxed-expression/ambient-chain.js';
+import { INTERPRETED_COLOR_SPACES } from './compiler-tables.js';
+import { isLibraryLowering } from '../library-shadowing.js';
 import { isSubtype, asNumericRange } from '../../common/type/subtype.js';
 import { typeToString } from '../../common/type/serialize.js';
 import { resolveTypeAlias } from '../../common/type/utils.js';
@@ -374,6 +377,109 @@ export function localReferences(
       decline: `the code writes the local ${write.name} of a function value (a reference is read only; apply the function value on the interpreter)`,
     };
   return others() ?? { references: refs, primary, key };
+}
+
+/** A `variable` reference: a variable of the engine whose value the code
+ *  reads at each run from its definition. */
+export type VariableReference = {
+  readonly name: string;
+  readonly definition: BoxedValueDefinition;
+  /** The scope that binds the name to the definition. */
+  readonly scope: Scope;
+  readonly lane: ReferenceLane;
+  readonly type: Type;
+};
+
+/**
+ * The `variable` references among `names`, the names whose value a
+ * compilation put in its code (its `symbolDeps`), looked up from the scope
+ * `from` that the compilation read them in: a variable of the engine that
+ * is not a constant, whose value no record holds, whose scope is on the
+ * chain of `caller` (the scope that `compile()` was called from), and that
+ * has a value of a reference lane which depends on no other name
+ * (`isLiteralReferenceValue()`). Its type is its declared type; a
+ * numeric type inferred from the value, and a wider type that holds a real
+ * number (`number`), is `real`: the next value can be any real number.
+ */
+export function variableReferences(
+  from: Scope | null | undefined,
+  names: Iterable<string>,
+  excluded: ReadonlySet<string>,
+  caller: Scope | null | undefined
+): VariableReference[] {
+  const result: VariableReference[] = [];
+  for (const name of names) {
+    if (excluded.has(name)) continue;
+    for (let s = from; s; s = s.parent) {
+      const binding = s.bindings.get(name);
+      if (binding === undefined) continue;
+      if (!('value' in binding)) break;
+      const def = binding.value;
+      const v = def.value;
+      // The scope of the variable is on the chain of the scope that
+      // `compile()` was called from: `run()` reads the reference only while
+      // its scope is on the chain of the current scope (`stillBound()`), so
+      // a variable of a scope that the caller is not in (a scope that a
+      // host enters for the time of an evaluation) keeps the rule of before.
+      if (
+        def.isConstant ||
+        isActivatedDefinition(def) ||
+        v === undefined ||
+        !isLiteralReferenceValue(v) ||
+        !chainContains(caller, s)
+      )
+        break;
+      let type = def.type.type;
+      let lane = referenceLane(type);
+      const real = isSubtype(v.type.type, 'real');
+      if (lane === undefined && isSubtype('real', type) && real)
+        [lane, type] = ['real', 'real'];
+      if (def.inferredType && (lane === 'integer' || lane === 'real'))
+        [lane, type] = ['real', 'real'];
+      if (lane !== undefined)
+        result.push({ name, definition: def, scope: s, lane, type });
+      break;
+    }
+  }
+  return result;
+}
+
+/**
+ * Whether `v`, the value of a variable, depends on no other name: a number,
+ * `True` or `False`, or a colour constructor of the library whose operands
+ * are numbers (`Rgb(1, 0, 0)`, `Hsv(0, 1, 0.5)`). A variable that holds a
+ * formula (`gain = 2 * x`, `f(2)`) is not a reference: the interpreter
+ * evaluates the formula where the code reads the variable, with the inputs
+ * of the run, and a value read once before the run would not.
+ */
+export function isLiteralReferenceValue(v: Expression): boolean {
+  if (isNumber(v)) return true;
+  if (isSymbol(v)) return v.symbol === 'True' || v.symbol === 'False';
+  return (
+    isFunction(v) &&
+    Object.hasOwn(INTERPRETED_COLOR_SPACES, v.operator) &&
+    isLibraryLowering(v) &&
+    v.ops.every((x) => isNumber(x))
+  );
+}
+
+/** Whether the `variable` reference `v` is still the variable that the
+ *  interpreter reads from the scope `current`: its scope still binds its
+ *  name to its definition (a variable declared again has another
+ *  definition, and the first keeps its value), and that scope is on the
+ *  chain of `current` (a scope that a host pushed for one call and popped
+ *  keeps its bindings, but no evaluation reads them any more). */
+export function stillBound(
+  v: VariableReference,
+  current: Scope | null | undefined
+): boolean {
+  const binding = v.scope.bindings.get(v.name);
+  return (
+    binding !== undefined &&
+    'value' in binding &&
+    binding.value === v.definition &&
+    chainContains(current, v.scope)
+  );
 }
 
 /** The definitions that the records on the chain of the scopes of the body

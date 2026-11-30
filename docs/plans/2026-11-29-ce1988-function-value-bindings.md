@@ -4,8 +4,8 @@
 choice of each decision of section 10.** Issue `issues/CE-1988.md`
 (`in-progress`). Revision 2 answers the dual review of the first revision
 and the user's request for a binding that allocates no memory at a run.
-Stages A, B and C are implemented; section 12 lists where the code differs
-from the text of sections 3, 5 and 6.
+Stages A, B, C and D are implemented; section 12 lists where the code
+differs from the text of sections 3, 5 and 6.
 
 This note settles the five points of the issue's Decision section: how the
 function value carries its bindings to the host (sections 2 and 3), that the
@@ -673,7 +673,7 @@ Each line gives the choice of this note first.
   function value, in the interpreter and in stage E) as fields of the scope
   object: a change of the interpreter, with its own measurement.
 
-## 12. As implemented (stages A, B and C, 2026-11-29)
+## 12. As implemented (stages A, B, C and D, 2026-11-29)
 
 Where the code differs from the text above, the code and
 `docs/COMPILATION-MODEL.md` ("Function values", "The scope a compilation
@@ -748,3 +748,20 @@ reads") are right.
   channels and its alpha, the value of the `vec4`. A function literal as the
   root does not compile on `glsl` (as before), so the host compiles a call
   of the function value. Another target declines when it finds a reference.
+- **Sections 5.1 and 5.2, a `variable` reference (stage D).** The
+  candidates are the names that a first compilation lists in `symbolDeps`:
+  a variable of the engine that is not a constant, whose value no record
+  holds, of a reference lane, and whose value depends on no other name (a
+  variable that holds a formula stays in the code). The code is compiled a second time with them
+  as inputs of the option `inputs`, the mechanism that a host used by hand
+  before; when the second compilation declines, the first stands. The type
+  is the declared type, and `real` for a numeric type that the value gave
+  or a wider type that holds a real number. `run()` reads each one from its
+  definition unless the inputs object gives it. A variable of a block that
+  an activation holds is not a `variable` reference.
+- **Stage E is not built.** Tycho's two hosts that keep a function take it
+  inside a list (`figureTimer(listFrom(args))`,
+  `figureOn([handlers, name, handler, kind])`), and a function literal
+  inside a list given to the host declines today for another reason
+  (section 11, first item). So the witness of stage E does not reach it:
+  the decline of the list comes first.

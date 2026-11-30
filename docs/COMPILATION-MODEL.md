@@ -566,6 +566,29 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `(t: real) => do { let u = 0; host2(map(x => x + u, [1, 2, 3]), do { u = 2; 1 }) }`
   passes `List(1, 2, 3)`; the interpreter lists the `Map` after it evaluated
   all the arguments, and passes `List(3, 4, 5)` ("Functions of the host").
+- `javascript` (crafted: an expression boxed with no binding, then a
+  variable of the same name declared in an inner scope): with `g = 2`,
+  `expr = ce.box(['Add', 'g', 1], { form: 'raw' })` compiled, then
+  `ce.pushScope()` and a new `g = 10`: `run()` gives `3`, with the option
+  `references` or without it; the interpreter binds the name where it
+  evaluates and gives `11`. An expression in canonical form reads the
+  definition it was boxed with, and both give the same value. CE-1988.
+- `plausible?` — `javascript`, `t: real`: an expression that reads a
+  variable of the engine and calls a function that assigns it. With
+  `let total: real = 0` and
+  `let bump = (t: real) => do { total = total + t; total }`,
+  `(t: real) => bump(t) + total` at `t = 3` gives `3`: the code reads
+  `total` before the call. The interpreter gives `6`. Written as two
+  statements, `do { let a = bump(t); a + total }`, both give `6`.
+  Instrument: `scripts/repros/2026-11-29-compiled-read-before-assigning-call.mts`.
+- `plausible?` — `javascript`, `t: real`, `setSpeed` a function of the host
+  that assigns the variable `speed` of the engine: the code reads `speed`
+  when it is compiled (or, with the option `references`, once before each
+  run), not after the call. With `let speed: real = 2`,
+  `(t: real) => do { let a = setSpeed(t); a + speed }` at `t = 7`, where
+  `setSpeed` returns 0, gives `2`; the interpreter gives `7`. A variable
+  that the code itself assigns is read again after each call of the host
+  ("Variables that a function assigns").
 - `javascript` (crafted: a view with an effect held in a local, then given
   to a function of the host beside another effect), `tick` and `hostPair`
   functions of the host:
@@ -1225,6 +1248,35 @@ the time of the compilation, the value of every local of the records on the
 chain of the primary is hidden (`chainLocals()`, `withShieldedValues()`),
 so that no evaluation of a sub-expression of references (`i * t`,
 `sin(turn)`) puts the values of the current call in the code.
+
+**A variable of the engine as a reference** (`kind: 'variable'`). With the
+option, a variable of the engine whose value a compilation would put in the
+code (a name of its `symbolDeps`) is a reference when it is not a constant,
+no record holds its value, its scope is on the chain of the scope that
+`compile()` is called from, and its value is a real number, an integer, a
+boolean or a colour that depends on no other name: a number, `True` or
+`False`, a colour constructor of numbers. A variable that holds a formula
+(`gain = 2 * x`) is not a reference: the interpreter evaluates the formula
+where the code reads the variable, with the inputs of the run, so the
+formula stays in the code, and `x` can be the reference. A reference that
+later holds a formula is stale. Its type is its declared type; a numeric type that the
+value gave (`ce.assign('u', 4)`), and a wider type that holds a real number
+(`let n = 3` is a `number`), is `real`. The code is compiled a second time
+with these names as inputs of the option `inputs`, which hides their values
+and reads them wherever the compilation reaches them (the body of a helper
+that the code calls); when that compilation declines, the first one stands.
+`run()` reads the current value of each one from its definition, unless the
+inputs object gives it, and `readReferences()` returns them too. It throws a
+`StaleReferenceError` when the value is not of the type of the reference,
+when the scope that bound the name no longer binds it to that definition (a
+variable declared again), or when that scope is not on the chain of the
+current scope (a scope that a host pushed for one call). The value is read
+as a machine number, where a compilation without the option folds an exact
+value (`sqrt(2)`, an integer beyond 2^53) exactly; and it is read once
+before the code runs. A name of `inputs`, `symbolic` or `vars`, a
+variable that the code assigns (`assigns`) and a variable of another type
+(a list, a string, a function) are not references: they keep the rule of a
+compilation without the option.
 
 A result with references has `run` and `readReferences` only: no
 `broadcast`, `broadcastAsync`, `runAsync`, `batch`, `willUsePool` or

@@ -580,7 +580,8 @@ export type CompiledReference = {
   /** The name, which is the key of the value in the inputs object. */
   name: string;
   /** `local`: a local of the record of locals that a function value
-   *  keeps. */
+   *  keeps. `variable`: a variable of the engine, which `run()` reads from
+   *  its definition when the inputs object does not give it. */
   kind: 'local' | 'variable';
   /** The type that the code was compiled for, as a type string. */
   type: string;
@@ -1422,8 +1423,12 @@ export type CompilationResult<
    * is converted as `run()` converts a variable of `assigns`: the machine
    * number of a number, a boolean, the colour object of a colour.
    *
+   * A `variable` reference is read from its definition, with or without a
+   * function value.
+   *
    * Throws a `StaleReferenceError` (a `TypeError` whose field `reference`
-   * is the name) when the function value is not a value of the function
+   * is the name) when a variable was declared again since the code was
+   * compiled, when the function value is not a value of the function
    * literal that the code was compiled for (or a copy boxed in the body
    * scope of such a value), when no record of the function value holds a
    * local, when no function value is given and the result has a `local`

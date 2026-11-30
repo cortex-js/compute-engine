@@ -23,7 +23,10 @@
     `StaleReferenceError`. A new value of the local needs no new compilation.
     On `glsl` each reference is an input of the shader, a uniform of the
     type that `references` gives (`float`, `bool`, `vec4`), and
-    `readReferences()` gives its value.
+    `readReferences()` gives its value. With the option, a variable of the
+    engine whose value is a number, a boolean or a color is a reference too
+    (`kind: "variable"`): `run()` reads its current value at each call, and
+    its name is no longer in `symbolDeps`.
   - `functionLiteralKey(f)` returns an object that is the same for every
     function value made from one function literal, to key the compiled code
     in a `WeakMap`.

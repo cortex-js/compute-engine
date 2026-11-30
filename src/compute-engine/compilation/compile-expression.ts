@@ -47,7 +47,11 @@ import {
   chainLocals,
   localReferences,
   chainKeyOf,
+  isLiteralReferenceValue,
   recordOfFunctionValue,
+  stillBound,
+  variableReferences,
+  type VariableReference,
   referenceTypeString,
   StaleReferenceError,
   withReferenceDefinitions,
@@ -140,6 +144,23 @@ export type CompileExpressionOptions<T extends string = string> = {
    * reference needs no new compilation. On `glsl` each reference is an
    * input of the shader, which the host declares as a uniform of the type
    * `lowered` and sets from `readReferences(functionValue)` before a draw.
+   *
+   * A variable of the engine is a reference too (`kind: 'variable'`) when a
+   * compilation without the option would put its value in the code and
+   * list its name in `symbolDeps`, and its value is a real number, an
+   * integer, a boolean or a colour that depends on no other name (not a
+   * formula such as `2 * x`): `run()` reads its current value from its
+   * definition at each call. A constant, a name of the options
+   * `inputs`, `symbolic` or `vars`, a variable that the code assigns and a
+   * variable of another type (a list, a string, a function) are not
+   * references and keep the rule of before.
+   *
+   * A result with a reference of either kind has `run` and
+   * `readReferences` only (no `broadcast`, `runAsync` or batch form, not
+   * `shippable`). `run()` reads and checks each `variable` reference at
+   * each call that does not give it: a host that runs the code many times
+   * for one state reads them once with `readReferences()` and passes them
+   * in the inputs object.
    *
    * With the option, a local of a record is a reference or the compilation
    * declines: a local of another type (a list, a string, a function value),
@@ -293,12 +314,38 @@ function compileWithReferences<T extends string, R>(
     return declined(
       `the local ${clash.name} of a function value has the name of an input of the options \`inputs\`, \`symbolic\` or \`vars\``
     );
-  const deps = new Set<string>();
+  let deps = new Set<string>();
   // Each local of a record on the chain of the primary function value
   // whose value is not a function (`chainLocals()`), read by the
   // compilation or not.
   const hidden =
     search.primary === undefined ? new Set() : chainLocals(search.primary);
+  /** One compilation with the `local` references in force, with the
+   *  options `o`, which records in `d` the names whose value it put in the
+   *  code. */
+  const compileIt = (
+    o: CompileExpressionOptions<T>,
+    d: Set<string>
+  ): CompilationResult<T, R> => {
+    const once = (): CompilationResult<T, R> =>
+      withReferenceDefinitions(
+        new Map(found.map((r) => [r.definition, r.type])),
+        new Set(found.map((r) => r.name)),
+        () =>
+          compileExpression<T, R>(expr, {
+            ...o,
+            symbolDeps: d,
+            fallback: false,
+          })
+      );
+    if (hidden.size === 0) return once();
+    ce._noteStateEvent({ kind: 'assumption' });
+    try {
+      return withShieldedValues(hidden as never, once);
+    } finally {
+      ce._noteStateEvent({ kind: 'assumption' });
+    }
+  };
   let result: CompilationResult<T, R>;
   try {
     // The values of the locals of the chain are hidden for the compilation
@@ -309,26 +356,7 @@ function compileWithReferences<T extends string, R>(
     // cache generation, as for the shield of `withVarsValuesHidden()`. A
     // reference is not a name of `inputs`, which binds by name: the
     // lowering reads it by its definition (`referenceTypeOf()`).
-    const compileIt = (): CompilationResult<T, R> =>
-      withReferenceDefinitions(
-        new Map(found.map((r) => [r.definition, r.type])),
-        new Set(found.map((r) => r.name)),
-        () =>
-          compileExpression<T, R>(expr, {
-            ...rest,
-            symbolDeps: deps,
-            fallback: false,
-          })
-      );
-    if (hidden.size === 0) result = compileIt();
-    else {
-      ce._noteStateEvent({ kind: 'assumption' });
-      try {
-        result = withShieldedValues(hidden as never, compileIt);
-      } finally {
-        ce._noteStateEvent({ kind: 'assumption' });
-      }
-    }
+    result = compileIt(rest, deps);
   } catch (e) {
     throwIfCallerCancellation(e, ce._deadlineFrame);
     if (options.fallback === false) throw e;
@@ -345,10 +373,60 @@ function compileWithReferences<T extends string, R>(
     );
   }
   const own = new Set(found.map((r) => r.name));
+  // The `variable` references: the variables of the engine whose value the
+  // first compilation put in the code (its `symbolDeps`), of a reference
+  // lane. The code is compiled again with each one as an input of the
+  // option `inputs`, which hides its value and reads it wherever the
+  // compilation reaches it. A name that the caller gave in an option, a
+  // name of a `local` reference and a variable that the code assigns are
+  // not references. When the second compilation declines, the first stands:
+  // the values stay in the code and the names in `symbolDeps`.
+  let variables: VariableReference[] = [];
+  const caller = ce.context.lexicalScope;
+  const scope = compilationScope(expr, compileInputNames(rest));
+  if (
+    result.success !== false &&
+    deps.size > 0 &&
+    (target === 'javascript' || target === 'glsl') &&
+    options.mode !== 'bigint' &&
+    !isCompileDeclineError(scope)
+  ) {
+    const excluded = new Set([...given, ...own, ...(result.assigns ?? [])]);
+    const candidates = inCallerScope(expr, () => {
+      const find = () =>
+        variableReferences(ce.context.lexicalScope, deps, excluded, caller);
+      return scope === undefined ? find() : ce._inScope(scope, find);
+    });
+    if (candidates.length > 0) {
+      const inputs: Record<string, string> = { ...options.inputs };
+      for (const v of candidates) inputs[v.name] = referenceTypeString(v.type);
+      const again = new Set<string>();
+      try {
+        const second = compileIt({ ...rest, inputs }, again);
+        if (second.success !== false) {
+          [result, deps, variables] = [second, again, candidates];
+        }
+      } catch (e) {
+        // The first compilation stands, as for a decline; an error that is
+        // not a decline is thrown only to a caller that asked for no
+        // fallback, as for the first compilation.
+        throwIfCallerCancellation(e, ce._deadlineFrame);
+        if (!isCompileDeclineError(e) && options.fallback === false) throw e;
+      }
+    }
+  }
+  for (const v of variables) own.add(v.name);
   for (const n of deps) if (!own.has(n)) options.symbolDeps?.add(n);
-  if (found.length === 0)
+  if (found.length === 0 && variables.length === 0)
     return { ...result, references: [], readReferences: () => ({}) };
-  return withReferences(expr, result, found, search.key, target === 'glsl');
+  return withReferences(
+    expr,
+    result,
+    found,
+    variables,
+    search.key,
+    target === 'glsl'
+  );
 }
 
 /**
@@ -361,15 +439,19 @@ function withReferences<T extends string, R>(
   expr: Expression,
   result: CompilationResult<T, R>,
   refs: readonly LocalReference[],
+  variables: readonly VariableReference[],
   key: object | undefined,
   shader: boolean
 ): CompilationResult<T, R> {
   const ce = expr.engine;
-  const own = new Set(refs.map((r) => r.name));
+  const own = new Set([...refs, ...variables].map((r) => r.name));
   const types = { ...result.freeSymbolTypes };
-  const references: CompiledReference[] = refs.map((r) => ({
+  const listed = (
+    r: LocalReference | VariableReference,
+    kind: CompiledReference['kind']
+  ): CompiledReference => ({
     name: r.name,
-    kind: 'local',
+    kind,
     type: referenceTypeString(r.type),
     lowered:
       types[r.name]?.lowered ??
@@ -378,7 +460,11 @@ function withReferences<T extends string, R>(
         : r.lane === 'color'
           ? 'color'
           : 'number'),
-  }));
+  });
+  const references: CompiledReference[] = [
+    ...refs.map((r) => listed(r, 'local')),
+    ...variables.map((r) => listed(r, 'variable')),
+  ];
   for (const n of own) delete types[n];
   // The definition, the lane and the type of each reference: the result
   // keeps no record and no function value.
@@ -388,8 +474,63 @@ function withReferences<T extends string, R>(
     lane: r.lane,
     typeOf: r.type,
   }));
+  /** The value `v` of the reference `r` as the code reads it, checked
+   *  against the type of the reference. */
+  const converted = (
+    r: { name: string; lane: LocalReference['lane']; typeOf: LocalReference['type'] },
+    v: Expression | undefined
+  ): unknown => {
+    let x: unknown;
+    try {
+      x =
+        v === undefined
+          ? undefined
+          : readAssigned(
+              ce,
+              { name: r.name, definition: { value: v } as never, lane: r.lane },
+              false
+            );
+    } catch (e) {
+      // A cancellation (an abort, a deadline) belongs to the caller.
+      if (e instanceof CancellationError) throw e;
+      x = undefined;
+    }
+    if (x === undefined || !checkedReferenceValue(r, x))
+      throw new StaleReferenceError(
+        r.name,
+        `The reference "${r.name}" holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type ${referenceTypeString(r.typeOf)}.`
+      );
+    // On a shader target a colour is the value of its `vec4` uniform: its
+    // sRGB channels and its alpha, as the shader reads a colour input
+    // (the conversion of `colorIn()` of the JavaScript runtime).
+    if (shader && r.lane === 'color') {
+      const c = colorHelpers.colorIn(x);
+      x = [c.c0, c.c1, c.c2, c.alpha ?? 1];
+    }
+    return x;
+  };
+  /** The current value of the `variable` reference `v`, read from its
+   *  definition. */
+  const variableValue = (v: VariableReference): unknown => {
+    if (!stillBound(v, ce.context.lexicalScope))
+      throw new StaleReferenceError(
+        v.name,
+        `The reference "${v.name}": the variable was declared again since the code was compiled, or its scope is no longer in force.`
+      );
+    // A formula (`gain = 2 * x`) is not read here: the interpreter
+    // evaluates it where the code reads the variable.
+    const value = v.definition.value;
+    if (value !== undefined && !isLiteralReferenceValue(value))
+      throw new StaleReferenceError(
+        v.name,
+        `The reference "${v.name}" holds the expression ${value.toString()}, not a value.`
+      );
+    return converted({ name: v.name, lane: v.lane, typeOf: v.type }, value);
+  };
   const readReferences = (functionValue?: Expression) => {
     const values: Record<string, unknown> = {};
+    for (const v of variables) values[v.name] = variableValue(v);
+    if (reads.length === 0) return values;
     // The function value is of the literal whose locals the code was
     // compiled for (or a copy boxed in the body scope of such a value): the
     // records on the chain of a function value of another literal are not
@@ -412,39 +553,10 @@ function withReferences<T extends string, R>(
             ? `The reference "${r.name}" is a local of a function value: give the function value to readReferences().`
             : `The reference "${r.name}": no record of the function value holds the local that the code was compiled for.`
         );
-      const v = record.get(r.definition) as Expression | undefined;
-      let x: unknown;
-      try {
-        x =
-          v === undefined
-            ? undefined
-            : readAssigned(
-                ce,
-                {
-                  name: r.name,
-                  definition: { value: v } as never,
-                  lane: r.lane,
-                },
-                false
-              );
-      } catch (e) {
-        // A cancellation (an abort, a deadline) belongs to the caller.
-        if (e instanceof CancellationError) throw e;
-        x = undefined;
-      }
-      if (x === undefined || !checkedReferenceValue(r, x))
-        throw new StaleReferenceError(
-          r.name,
-          `The reference "${r.name}" holds ${v === undefined ? 'no value' : v.toString()}, not a value of the type ${referenceTypeString(r.typeOf)}.`
-        );
-      // On a shader target a colour is the value of its `vec4` uniform: its
-      // sRGB channels and its alpha, as the shader reads a colour input
-      // (the conversion of `colorIn()` of the JavaScript runtime).
-      if (shader && r.lane === 'color') {
-        const c = colorHelpers.colorIn(x);
-        x = [c.c0, c.c1, c.c2, c.alpha ?? 1];
-      }
-      values[r.name] = x;
+      values[r.name] = converted(
+        r,
+        record.get(r.definition) as Expression | undefined
+      );
     }
     return values;
   };
@@ -460,17 +572,25 @@ function withReferences<T extends string, R>(
       ? undefined
       : (...args: unknown[]) => {
           const vars = args[arity];
+          const given = (name: string): boolean =>
+            typeof vars === 'object' && vars !== null && Object.hasOwn(vars, name);
           for (const r of reads)
-            if (
-              typeof vars !== 'object' ||
-              vars === null ||
-              !Object.hasOwn(vars, r.name)
-            )
+            if (!given(r.name))
               throw new StaleReferenceError(
                 r.name,
                 `The reference "${r.name}" is not given: run() takes it in its inputs object, from readReferences(functionValue).`
               );
-          return run(...args);
+          // A `variable` reference that the inputs object does not give is
+          // read from its definition.
+          const missing = variables.filter((v) => !given(v.name));
+          if (missing.length === 0) return run(...args);
+          const filled: Record<string, unknown> = {
+            ...(typeof vars === 'object' && vars !== null ? vars : {}),
+          };
+          for (const v of missing) filled[v.name] = variableValue(v);
+          const all = [...args];
+          all[arity] = filled;
+          return run(...all);
         };
   const {
     broadcast: _broadcast,
