@@ -639,7 +639,8 @@ Each line gives the choice of this note first.
    hand).
 3. **A host that can keep is stage E, built when Tycho names such a host**
    (section 7); until then the case declines. Tycho named `timer` and `on`
-   on 2026-11-29, so stage E is built, after stages A to D. Alternatives: build stage E
+   on 2026-11-29. Stage E was then dropped for now (user, 2026-11-29): see
+   section 12. Alternatives: build stage E
    with stage B; or with stage E, also a record for each pass of a loop.
 4. **Another function value is given to `readReferences()`, and an input of
    `run()` wins over a reference** (section 5.3). Alternatives: a method that
@@ -759,7 +760,7 @@ reads") are right.
   or a wider type that holds a real number. `run()` reads each one from its
   definition unless the inputs object gives it. A variable of a block that
   an activation holds is not a `variable` reference.
-- **Stage E is not built.** Tycho's two hosts that keep a function take it
+- **Stage E is dropped for now (user, 2026-11-29).** Tycho's two hosts that keep a function take it
   inside a list (`figureTimer(listFrom(args))`,
   `figureOn([handlers, name, handler, kind])`), and a function literal
   inside a list given to the host declines today for another reason
