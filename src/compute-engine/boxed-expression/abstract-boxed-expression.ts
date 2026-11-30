@@ -2655,12 +2655,19 @@ function addBlockLocals(
  * modes. Each walk is given the memo that belongs to its walk of the
  * integrand, so that a chain of nested non-canonical integrals is walked
  * once per mode, not once per path: with new walks at each level, the cost
- * was exponential in the depth of the chain. A `WeakMap`, so the memos of a
- * walk are released with the memo of the walk.
+ * was exponential in the depth of the chain. `candidates` keeps the result
+ * of `implicitCandidatesInWalk()` for each integrand, which the read of the
+ * names bound around a symbol that holds a formula asks for each nested
+ * integral (`implicitVariableCandidatesFrom()`). A `WeakMap`, so the memos
+ * of a walk are released with the memo of the walk.
  */
 const siblingMemos = new WeakMap<
   ReferencesMemo,
-  { unknowns: ReferencesMemo; references: ReferencesMemo }
+  {
+    unknowns: ReferencesMemo;
+    references: ReferencesMemo;
+    candidates: Map<Expression, string[]>;
+  }
 >();
 
 /**
@@ -2678,6 +2685,7 @@ function implicitCandidatesInWalk(
     memos = {
       unknowns: mode === 'unknowns' ? memo : new Map(),
       references: mode === 'references' ? memo : new Map(),
+      candidates: new Map(),
     };
     siblingMemos.set(memo, memos);
     // The memo of the other mode gets the same siblings, so a walk in that
@@ -2687,6 +2695,8 @@ function implicitCandidatesInWalk(
       memos
     );
   }
+  const known = memos.candidates.get(integrand);
+  if (known !== undefined) return known;
   const unknowns = new Set<string>();
   getReferences(integrand, unknowns, new Set(), memos.unknowns, 'unknowns');
   // The `references` accessor: the names read and the applied functions,
@@ -2696,11 +2706,13 @@ function implicitCandidatesInWalk(
   getReferences(integrand, read, functions, memos.references, 'references');
   const defined = definitionOnlyNames(integrand);
   const references = [...read, ...functions].filter((s) => !defined.has(s));
-  return implicitVariableCandidatesFrom(integrand.engine, {
-    unknowns,
-    references,
-    referencedFunctions: functions,
-  });
+  const result = implicitVariableCandidatesFrom(
+    integrand,
+    { unknowns, references, referencedFunctions: functions },
+    (operand) => implicitCandidatesInWalk(operand, memo, mode)
+  );
+  memos.candidates.set(integrand, result);
+  return result;
 }
 
 /**

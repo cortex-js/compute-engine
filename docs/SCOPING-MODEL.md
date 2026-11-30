@@ -461,7 +461,14 @@ and `Limit(G, 0)` is `0` (`loneSymbolFormula()`,
 `boxed-expression/implicit-variable-rule.ts`). A symbol that holds a formula
 is not a candidate for the variable of an implicit form; the candidates of
 its formula are (`implicitVariableCandidates()`): the variable of `ND(2G, 1)`
-and of `∫_0^1 G + x` is `x`, so they are `2cos(1)` and `3/2 − cos(1)`. The
+and of `∫_0^1 G + x` is `x`, so they are `2cos(1)` and `3/2 − cos(1)`. A
+name of the formula that a definite integral, `Limit`, `NIntegrate`, `ND`
+or `NLimit` binds around every occurrence of the symbol is not a candidate
+of an enclosing implicit form: in `\int_0^1\int_0^1 G y` the inner integral
+binds the `x` of `G`, so the variable of the outer integral is `y`, and the
+value is `1/2 − cos(1)/2`. `D`, `Series` and an indefinite integral do not
+remove the name, because their value is a function of their variable, and
+`Sum` and the other iteration binders do not bind it. The
 formula is known only when the symbol holds it: an implicit form that is
 boxed before `G := sin(x)` and is not a bare symbol keeps the variable `G`.
 A bare symbol that names a

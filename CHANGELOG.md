@@ -207,6 +207,22 @@
 
 ### Resolved Issues
 
+- **An integral with no variable written, whose formula holds another integral
+  of a variable that holds a formula, is computed over the right variable**
+  (CE-1828). With `G := sin(x)`, the inner integral of
+  `\int_0^1\int_0^1 G y` integrates over the `x` of `G`, and the outer
+  integral took the same `x`:
+
+  ```js
+  ce.assign('G', ce.parse('\\sin(x)'));
+  ce.parse('\\int_0^1\\int_0^1 G y').evaluate(); // was y - y cos(1), now 1/2 - cos(1)/2
+  ```
+
+  A name of the formula that a definite integral, `Limit`, `NIntegrate`, `ND`
+  or `NLimit` binds around every place where the variable is read is no
+  longer chosen as the variable of an enclosing integral, limit or
+  derivative.
+
 - **A product, a quotient, a power or a negation that holds a constant of value
   0 is not read as a nonzero value** (CE-1611). With
   `ce.declare('z', { value: 0, isConstant: true })`, the rules `0/a = 0`,
