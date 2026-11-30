@@ -382,8 +382,9 @@ export function coversListed(a: Listed, p: Listed): boolean {
 /** The integer-lane value `v` is an integer in the interpreter for every
  *  input of its declared type: a held parameter (`held()` of
  *  `lower-functions.ts`, which holds the integer lane on such a proof), an
- *  integer constant, or a sum, difference, product, negation or absolute
- *  value of such values (CE-2050). The integer lane alone is not a proof: on JavaScript
+ *  integer constant, or a sum, difference, product, negation, absolute
+ *  value, minimum or maximum of such values (CE-2050, CE-2094: a clamped
+ *  coordinate `min(x, 63)`). The integer lane alone is not a proof: on JavaScript
  *  `Floor(Ln(t))` is on that lane and is `-Infinity` at `t = 0`. */
 export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
   const t = cx.b.types[v];
@@ -399,7 +400,15 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
   return (
     def !== undefined &&
     depth < 32 &&
-    ['add.int', 'sub.int', 'mul.int', 'neg.int', 'abs.int'].includes(def.op) &&
+    [
+      'add.int',
+      'sub.int',
+      'mul.int',
+      'neg.int',
+      'abs.int',
+      'min.int',
+      'max.int',
+    ].includes(def.op) &&
     def.args.every((a) => provenInteger(cx, a, depth + 1))
   );
 }

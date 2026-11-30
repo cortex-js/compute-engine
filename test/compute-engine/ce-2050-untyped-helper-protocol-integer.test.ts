@@ -5,6 +5,10 @@
  * whose parameter is `integer`. An integer computed from it (`x + 1`), of
  * the static type `number`, proves `integer` when `provenInteger()` of
  * `lower-context.ts` proves it; the integer lane alone does not.
+ *
+ * CE-2094: a minimum or a maximum of proven integers is a proven integer,
+ * so a pixel function that clamps a coordinate (`min(x, 63)`,
+ * `max(x - 1, 0)`) compiles.
  */
 
 import { ComputeEngine } from '../../src/compute-engine';
@@ -113,6 +117,46 @@ let frame = (x: integer, t: real) => at(x, 1) + scale(x) + scale(t)`
       compiled(
         `let at = (x, y) => grid.get(x / 2, y)\nlet frame = (x: integer, y: integer) => at(x, y)`
       )
+    ).toThrow(/does not prove integer/);
+  });
+});
+
+describe('CE-2094: a clamped coordinate given to a protocol member with integer parameters', () => {
+  test.each([
+    ['min (the witness)', '(x, y) => grid.get(min(x, 63), y)'],
+    ['max', '(x, y) => grid.get(max(x - 1, 0), y)'],
+    [
+      'min of max, both coordinates',
+      '(x, y) => grid.get(min(max(x - 1, 0), 63), max(min(y + 1, 63), 0))',
+    ],
+    ['min of three', '(x, y) => grid.get(min(x, 63, y + 5), y)'],
+  ])('%s compiles and gives the interpreter value', (_, kernel) => {
+    const { ce, result } = compiled(
+      `let kernel = ${kernel}\nlet frame = (x: integer, y: integer) => kernel(x, y)`
+    );
+    expect(result.success).toBe(true);
+    for (const [x, y] of [
+      [3, 2],
+      [0, 0],
+      [70, 63],
+      [-4, 7],
+    ])
+      expect(result.run!(x, y)).toBe(interpreted(ce, [x, y]));
+  });
+
+  test('a minimum with a real still declines', () => {
+    expect(() =>
+      compiled(
+        `let kernel = (x, t) => grid.get(min(x, t), 1)\nlet frame = (x: integer, t: real) => kernel(x, t)`
+      )
+    ).toThrow(/does not prove integer/);
+  });
+
+  // `floor(ln(t))` is on the integer lane, and is `-Infinity` at `t = 0`,
+  // where the interpreter gives `-oo`: a minimum with it proves no integer.
+  test('a minimum with a floor of a real still declines', () => {
+    expect(() =>
+      compiled('let frame = (t: real) => grid.get(min(floor(ln(t)), 63), 1)')
     ).toThrow(/does not prove integer/);
   });
 });

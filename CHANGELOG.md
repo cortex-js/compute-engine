@@ -10,6 +10,15 @@
   as `"\(t / 1000)"`, still declines: the interpreter writes an exact value as a
   fraction, `"2/125"` at `t = 16`, where compiled code has a decimal.
 
+- **Compiled JavaScript accepts a clamped integer at an integer parameter of a
+  protocol member.** A pixel function with untyped parameters that clamps a
+  coordinate before it reads a pixel, as in
+  `dst.fill((x, y) => src.get(min(x, 63), y))` or `src.get(max(x - 1, 0), y)`,
+  declined ("an argument of the protocol method get of type number, which does
+  not prove integer") and ran in the interpreter, about 100 times slower. A
+  minimum or a maximum of integers now proves an integer, as a sum or a product
+  of integers does, and the function compiles.
+
 ## 0.207.0 _2026-11-29_
 
 ### New Features
