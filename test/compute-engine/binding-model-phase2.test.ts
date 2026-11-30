@@ -1079,6 +1079,39 @@ describe('P2 BESIDE A MAP: A VALUE THAT ARRIVES LATE', () => {
         return ['f', xs, 'u'];
       },
     ],
+    [
+      'an annotated literal declared as the value of a name',
+      (ce, xs) => {
+        ce.declare('f', { value: ce.box(annotated as never) } as never);
+        return ['f', xs, 'u'];
+      },
+    ],
+    // The signature of `ce.declare` is the contract, also when the literal
+    // of `evaluate` annotates nothing.
+    [
+      'ce.declare with a signature and an evaluate literal',
+      (ce, xs) => {
+        ce.declare('f', {
+          signature: '(broadcastable<number>, number) -> number',
+          evaluate: fn(['Add', 'a', 'b'], 'a', 'b'),
+        } as never);
+        return ['f', xs, 'u'];
+      },
+    ],
+    [
+      'ce.declare with a signature and a JavaScript handler',
+      (ce, xs) => {
+        ce.declare('f', {
+          signature: '(broadcastable<number>, number) -> number',
+          evaluate: (ops: ReadonlyArray<Expression>) => {
+            // The handler is never called with a collection at `b`.
+            if (ops[1].isCollection) throw new Error('a collection at b');
+            return ce.box(['Add', ops[0], ops[1]]).evaluate();
+          },
+        });
+        return ['f', xs, 'u'];
+      },
+    ],
     ['Apply', (_ce, xs) => ['Apply', annotated, xs, 'u']],
     ['the literal applied directly', (_ce, xs) => [annotated, xs, 'u']],
   ];
@@ -1101,13 +1134,35 @@ describe('P2 BESIDE A MAP: A VALUE THAT ARRIVES LATE', () => {
           expect(errorCode(value(ce, boxed))).toBe('incompatible-type');
         });
 
+  // The check reads the shape of the value: a list is a list whatever its
+  // elements are. With `x` free, `u := [x]` at `b: number` is the error of
+  // the call, also when the mapped list is empty. It was `[]`, and with
+  // `[1, 2]` at `a` a list of two errors, or `[[x + 1], [x + 2]]` where the
+  // literal annotates nothing.
+  for (const [what, route] of routes)
+    for (const xs of [['List'], ['List', 1, 2]] as Json[])
+      test(`a late list that holds a free symbol: ${what}, ${JSON.stringify(xs)}`, async () => {
+        const ce = engine();
+        const json = route(ce, xs);
+        const x = ce.box(json as never);
+        ce.assign('u', ce.box(['List', 'x']));
+        const v = x.evaluate();
+        expect([json, errorCode(v)]).toEqual([json, 'incompatible-type']);
+        expect((await x.evaluateAsync()).json).toEqual(v.json);
+      });
+
   test('a union argument with no value holds the call; a number then maps', () => {
     const ce = engine();
     ce.declare('u', 'number | list<number>');
     ce.declare('f', '(broadcastable<number>, number) -> number');
     define(ce, 'f', fn(['Add', 'a', 'b'], 'a', 'b'));
+    ce.declare('g', {
+      signature: '(broadcastable<number>, number) -> number',
+      evaluate: fn(['Add', 'a', 'b'], 'a', 'b'),
+    } as never);
     const calls: Json[] = [
       ['f', ['List', 1, 2], 'u'],
+      ['g', ['List', 1, 2], 'u'],
       ['Apply', annotated, ['List', 1, 2], 'u'],
     ];
     for (const json of calls) {
@@ -1118,6 +1173,82 @@ describe('P2 BESIDE A MAP: A VALUE THAT ARRIVES LATE', () => {
     for (const json of calls)
       expect([json, value(ce, json).json]).toEqual([json, ['List', 6, 7]]);
   });
+
+  test('named arguments are put in place first: the same error', () => {
+    // `f(b: u, a: [1, 2])`: the call is boxed with its arguments in the
+    // order of the parameters, and `u := [3, 4]` is the error of the call.
+    for (const declared of [true, false]) {
+      const ce = engine();
+      if (declared)
+        ce.declare('f', {
+          signature: '(a: broadcastable<number>, b: number) -> number',
+          evaluate: fn(['Add', 'a', 'b'], 'a', 'b'),
+        } as never);
+      else define(ce, 'f', annotated);
+      const x = ce.box([
+        'f',
+        ['NamedArgument', "'b'", 'u'],
+        ['NamedArgument', "'a'", ['List', 1, 2]],
+      ] as never);
+      expect(x.json).toEqual(['f', ['List', 1, 2], 'u']);
+      ce.assign('u', ce.box(['List', 3, 4]));
+      expect([declared, errorCode(x.evaluate())]).toEqual([
+        declared,
+        'incompatible-type',
+      ]);
+      ce.assign('u', 5);
+      expect(x.evaluate().json).toEqual(['List', 6, 7]);
+    }
+  });
+});
+
+describe('A SYMBOLIC INTEGER BESIDE A MAP AND A VALUELESS LIST', () => {
+  // `h(k: integer, L: list<number>, x: broadcastable<number>)` with `m`
+  // undeclared and `L: list<number>` with no value: `h(m, L, [1, 2])` maps,
+  // as on `main`. `m` stands for a number, and `L` satisfies its own
+  // parameter: neither is a reason to hold the call. The call stayed
+  // unevaluated on the route of a declared signature, where one argument
+  // passed each half of the test of the hold.
+  const body = ['Add', ['Multiply', 'k', 'x'], ['Length', 'L']];
+  const annotated = fn(
+    body,
+    typed('k', 'integer'),
+    typed('L', 'list<number>'),
+    typed('x', 'broadcastable<number>')
+  );
+  const signature = '(integer, list<number>, broadcastable<number>) -> number';
+  const want = [
+    'List',
+    ['Add', 'm', ['Length', 'L']],
+    ['Add', ['Multiply', 2, 'm'], ['Length', 'L']],
+  ];
+  const routes: [string, (ce: ComputeEngine) => void][] = [
+    ['an annotated literal', (ce) => define(ce, 'h', annotated)],
+    [
+      'a declared signature',
+      (ce) => {
+        ce.declare('h', signature);
+        define(ce, 'h', fn(body, 'k', 'L', 'x'));
+      },
+    ],
+    [
+      'ce.declare with a signature and an evaluate literal',
+      (ce) =>
+        ce.declare('h', {
+          signature,
+          evaluate: fn(body, 'k', 'L', 'x'),
+        } as never),
+    ],
+  ];
+  for (const [what, setup] of routes)
+    test(what, async () => {
+      const ce = engine();
+      ce.declare('L', 'list<number>');
+      setup(ce);
+      const x = ce.box(['h', 'm', 'L', ['List', 1, 2]]);
+      expect(x.evaluate().json).toEqual(want);
+      expect((await x.evaluateAsync()).json).toEqual(want);
+    });
 });
 
 describe('A CALLBACK WITH A DECLARED SCALAR PARAMETER REFUSES A ROW', () => {
@@ -1224,6 +1355,50 @@ describe('A PARTIAL APPLICATION OF A NAME THAT HOLDS A LITERAL', () => {
     }
   });
 
+  test('a parameter with a default or a rest parameter: one residual typed function', async () => {
+    const withDefault = fn(
+      ['Add', 'x', 'y', 'k'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'real'),
+      ['Optional', 'k', 2]
+    );
+    const withRest = fn(
+      ['Add', 'x', 'y'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'real'),
+      ['Spread', 'r']
+    );
+    for (const [f, full] of [
+      [withDefault, ['List', 13, 14]],
+      [withRest, ['List', 11, 12]],
+    ] as [Json, Json][]) {
+      const ce = engine();
+      ce.declare('L', { value: ce.box(f as never) } as never);
+      // The name, `Apply` and the literal applied directly agree.
+      for (const json of [
+        ['L', ['List', 1, 2]],
+        ['Apply', f, ['List', 1, 2]],
+        [f, ['List', 1, 2]],
+      ]) {
+        const x = ce.box(json as never);
+        const v = x.evaluate();
+        expect([json, x.type.toString()]).toEqual([json, 'function']);
+        expect([json, v.operator]).toEqual([json, 'Function']);
+        expect([json, v.type.matches(x.type)]).toEqual([json, true]);
+        expect([json, (await x.evaluateAsync()).json]).toEqual([json, v.json]);
+      }
+      for (const json of [
+        ['Apply', ['L', ['List', 1, 2]], 10],
+        ['L', ['List', 1, 2], 10],
+      ]) {
+        const x = ce.box(json as never);
+        const v = x.evaluate();
+        expect([json, v.json]).toEqual([json, full]);
+        expect([json, v.type.matches(x.type)]).toEqual([json, true]);
+      }
+    }
+  });
+
   test('three parameters applied one at a time', () => {
     const ce = engine();
     ce.declare('M', { value: ce.box(three as never) } as never);
@@ -1235,6 +1410,170 @@ describe('A PARTIAL APPLICATION OF A NAME THAT HOLDS A LITERAL', () => {
       431,
       432,
     ]);
+  });
+});
+
+describe('THE CALL THAT COMPLETES A RESIDUAL WITH A LIST AT A STRICT PARAMETER', () => {
+  // The residual binds its remaining parameter as the literal declares it:
+  // a list at `y: real` is the `incompatible-type` error, and the
+  // completing call is typed `error`. It was typed `real`.
+  for (const [params, calls] of [
+    [
+      [typed('x', 'broadcastable<real>'), typed('y', 'real')],
+      [
+        ['Apply', ['L', 10], ['List', 1, 2]],
+        [
+          ['L', 10],
+          ['List', 1, 2],
+        ],
+      ],
+    ],
+    [
+      [typed('x', 'real'), typed('y', 'broadcastable<real>')],
+      [
+        [['L', ['List', 1, 2]], 10],
+        ['Apply', ['L', ['List', 1, 2]], 10],
+      ],
+    ],
+  ] as [Json[], Json[]][])
+    test(JSON.stringify(params), async () => {
+      const ce = engine();
+      const literal = fn(['Add', 'x', 'y'], ...params);
+      ce.declare('L', { value: ce.box(literal as never) } as never);
+      for (const json of calls) {
+        const x = ce.box(json as never);
+        expect([json, x.type.toString()]).toEqual([json, 'error']);
+        expect([json, errorCode(x.evaluate())]).toEqual([
+          json,
+          'incompatible-type',
+        ]);
+        expect([json, errorCode(await x.evaluateAsync())]).toEqual([
+          json,
+          'incompatible-type',
+        ]);
+      }
+    });
+});
+
+describe('THE FULL CALL OF A NAME DECLARED WITH AN ANNOTATED LITERAL AS ITS VALUE', () => {
+  // A parameter that the literal annotates other than `broadcastable<T>` is
+  // strict (P2), and the call that it refuses is typed `error` through a
+  // name declared with the literal as its value, as through a name assigned
+  // the literal and the literal applied directly. `L(10, [1, 2])` was typed
+  // `real` on the first route.
+  const literal = fn(
+    ['Add', 'x', 'y'],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real')
+  );
+  const withDefault = fn(
+    ['Add', 'x', 'y', 'k'],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real'),
+    ['Optional', 'k', 2]
+  );
+  const withRest = fn(
+    ['Add', 'x', 'y'],
+    typed('x', 'broadcastable<real>'),
+    typed('y', 'real'),
+    ['Spread', 'r']
+  );
+  const routes: [string, (ce: ComputeEngine, f: Json, call: Json[]) => Json][] =
+    [
+      [
+        'declared as a value',
+        (ce, f, call) => {
+          ce.declare('L', { value: ce.box(f as never) } as never);
+          return call;
+        },
+      ],
+      [
+        'assigned',
+        (ce, f, call) => {
+          define(ce, 'L', f);
+          return call;
+        },
+      ],
+      [
+        'applied directly',
+        (_ce, f, call) => call.map((x) => (x === 'L' ? f : x)),
+      ],
+    ];
+  // [what, literal, call, type, value]
+  const rows: [string, Json, Json[], string, Json][] = [
+    [
+      'a list at y',
+      literal,
+      ['L', 10, ['List', 1, 2]],
+      'error',
+      'incompatible-type',
+    ],
+    [
+      'a tuple at y',
+      literal,
+      ['L', 10, ['Tuple', 1, 2]],
+      'error',
+      'incompatible-type',
+    ],
+    ['a string at y', literal, ['L', 10, "'ab'"], 'error', 'incompatible-type'],
+    [
+      'a parameter with a default',
+      withDefault,
+      ['L', 10, ['List', 1, 2]],
+      'error',
+      'incompatible-type',
+    ],
+    [
+      'a rest parameter',
+      withRest,
+      ['L', 10, ['List', 1, 2]],
+      'error',
+      'incompatible-type',
+    ],
+    [
+      'an unannotated literal binds the list whole',
+      fn(['Add', 'x', 'y'], 'x', 'y'),
+      ['L', 10, ['List', 1, 2]],
+      'vector<integer^2>',
+      ['List', 11, 12],
+    ],
+  ];
+  for (const [what, f, call, type, want] of rows)
+    for (const [route, setup] of routes)
+      test(`${what}: ${route}`, async () => {
+        const ce = engine();
+        const json = setup(ce, f, call);
+        const x = ce.box(json as never);
+        expect(x.type.toString()).toBe(type);
+        const v = x.evaluate();
+        if (typeof want === 'string') expect(errorCode(v)).toBe(want);
+        else expect(v.json).toEqual(want);
+        expect((await x.evaluateAsync()).json).toEqual(v.json);
+      });
+
+  test('a list at the mapped parameter keeps its type', () => {
+    const ce = engine();
+    ce.declare('L', { value: ce.box(literal as never) } as never);
+    const x = ce.box(['L', ['List', 1, 2], 10]);
+    expect(x.type.toString()).toBe('vector<real^2>');
+    expect(x.evaluate().json).toEqual(['List', 11, 12]);
+  });
+
+  test('a symbol that may be a number is not an error', () => {
+    const ce = engine();
+    ce.declare('u', 'number | list<number>');
+    ce.declare('L', { value: ce.box(literal as never) } as never);
+    const x = ce.box(['L', 10, 'u']);
+    expect(x.type.toString()).not.toBe('error');
+    expect(x.evaluate().json).toEqual(['L', 10, 'u']);
+  });
+
+  test('the call as an operand of another call', () => {
+    const ce = engine();
+    ce.declare('L', { value: ce.box(literal as never) } as never);
+    const x = ce.box(['Add', ['L', 10, ['List', 1, 2]], 1]);
+    expect(x.type.toString()).toBe('error');
+    expect(errorCode(x.evaluate())).toBe('incompatible-type');
   });
 });
 

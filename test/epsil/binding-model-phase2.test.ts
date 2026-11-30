@@ -51,6 +51,43 @@ describe('P2 BESIDE A MAP', () => {
     expect(JSON.stringify(late.value)).toMatch(/incompatible-type/);
     expect(JSON.stringify(inPlace.value)).toMatch(/incompatible-type/);
   });
+  test('an empty list at the mapped parameter: the same error', () => {
+    const late = run(`${f}let u = [3, 4]\nf([], u)`);
+    expect(JSON.stringify(late.value)).toMatch(/incompatible-type/);
+  });
+  test('named arguments: the same error, and a number maps', () => {
+    const late = run(`${f}let u = [3, 4]\nf(b: u, a: [1, 2])`);
+    expect(JSON.stringify(late.value)).toMatch(/incompatible-type/);
+    expect(run(`${f}let u = 5\nf(b: u, a: [1, 2])`).value).toEqual([
+      'List',
+      6,
+      7,
+    ]);
+  });
+});
+
+describe('A PARTIAL APPLICATION WITH A DEFAULT OR A REST PARAMETER', () => {
+  test('one residual; the completed call maps once', () => {
+    const L = 'let L = (x: broadcastable<real>, y: real, k = 2) => x + y + k\n';
+    expect(run(`${L}L([1, 2])(10)`).value).toEqual(['List', 13, 14]);
+    const R = 'let R = (x: broadcastable<real>, y: real, ...r) => x + y\n';
+    expect(run(`${R}R([1, 2])(10)`).value).toEqual(['List', 11, 12]);
+  });
+  test('the full call with a list at the strict parameter is typed error', () => {
+    const ce = new ComputeEngine();
+    const L = 'let L = (x: broadcastable<real>, y: real) => x + y';
+    executeEpsil(ce, L);
+    expect(ce.box(['L', 10, ['List', 1, 2]]).type.toString()).toBe('error');
+    expect(JSON.stringify(run(`${L}\nL(10, [1, 2])`).value)).toMatch(
+      /incompatible-type/
+    );
+  });
+  test('a list at the strict parameter of the residual is an error', () => {
+    const L = 'let L = (x: broadcastable<real>, y: real) => x + y\n';
+    expect(JSON.stringify(run(`${L}L(10)([1, 2])`).value)).toMatch(
+      /incompatible-type/
+    );
+  });
 });
 
 describe('A CALLBACK DECLARED WITH A SCALAR PARAMETER', () => {

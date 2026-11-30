@@ -122,6 +122,7 @@ import {
 import { constantFieldLiteral } from './constant-field.js';
 import {
   actualOfDescriptor,
+  declaredSignatureRefusesOperand,
   deriveApplicationType,
   installBroadcastLiftHooks,
   isNumericTupleArgumentType,
@@ -9645,10 +9646,11 @@ export class BoxedFunction
       // The rank of the map (one rank when `T` can hold a list, the cells
       // otherwise) lives in `declaredBroadcastElement`.
       //
-      const { plan: declaredPlan, literal: declaredLiteral } = declaredMapOf(
-        this,
-        def
-      );
+      const {
+        plan: declaredPlan,
+        literal: declaredLiteral,
+        declared: declaredSignature,
+      } = declaredMapOf(this, def);
       if (
         declaredPlan &&
         declaredLiteral &&
@@ -9684,6 +9686,7 @@ export class BoxedFunction
           this.engine,
           this.operator,
           declaredLiteral,
+          declaredSignature,
           declaredPlan,
           declaredOps,
           (x) => isFiniteBroadcastParticipant(x),
@@ -10319,6 +10322,7 @@ export class BoxedFunction
           this.engine,
           this.operator,
           declaredLiteral,
+          declaredSignature,
           declaredPlan,
           tail,
           isPostEvalBroadcastOperand,
@@ -11046,10 +11050,11 @@ export class BoxedFunction
       // 2b-decl/ Broadcast over the slots a DECLARED `broadcastable<T>`
       // signature marks elementwise — mirrors the sync step 2c.
       //
-      const { plan: declaredPlan, literal: declaredLiteral } = declaredMapOf(
-        this,
-        def
-      );
+      const {
+        plan: declaredPlan,
+        literal: declaredLiteral,
+        declared: declaredSignature,
+      } = declaredMapOf(this, def);
       if (
         declaredPlan &&
         declaredLiteral &&
@@ -11071,6 +11076,7 @@ export class BoxedFunction
           this.engine,
           this.operator,
           declaredLiteral,
+          declaredSignature,
           declaredPlan,
           declaredOps,
           (x) => isFiniteBroadcastParticipant(x),
@@ -11657,6 +11663,7 @@ export class BoxedFunction
           this.engine,
           this.operator,
           declaredLiteral,
+          declaredSignature,
           declaredPlan,
           tail,
           isPostEvalBroadcastOperand,
@@ -15921,6 +15928,13 @@ function lambdaCallTypeOverDescriptors(
       (h, a) => deriveApplicationType(engine, h, a),
       sig
     );
+  const residual = partialLiteralCallType(
+    heldValue,
+    heads,
+    operands.map((d) => d.type)
+  );
+  if (residual !== undefined) return residual;
+  if (literalAnnotationsRefuse(heldValue, heads, operands)) return 'error';
   const pointPlan = pointTypingPlan(
     sig,
     operands.map((x) => x.type)
@@ -17453,6 +17467,23 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         (h, a) => deriveApplicationType(expr.engine, h, a),
         sig
       );
+    // A partial application that `curriedSignature` does not describe (a
+    // parameter with a default, a rest parameter) is a residual function
+    // too (`partialLiteralCallType`).
+    const residual = partialLiteralCallType(
+      heldValue,
+      expr.ops,
+      expr.ops.map((x) => x.type.type)
+    );
+    if (residual !== undefined) return residual;
+    if (
+      literalAnnotationsRefuse(
+        heldValue,
+        expr.ops,
+        expr.ops.map((x) => describeOperand(x))
+      )
+    )
+      return 'error';
     // As on the operator-def route: a polytype arm is instantiated at the call
     // site so no open type escapes as the expression's `.type` (§4.2). The
     // solve sees the SAME `threadable` gate this route hands
@@ -17775,60 +17806,153 @@ export function isPartialLiteralApplication(sig: Type, count: number): boolean {
   return count < required;
 }
 
-/** The signature of the parameters of a function literal that bind their
- * argument whole beside a map (`wholeBoundRefusal`), memoized per literal:
- * the annotation of each such parameter, `unknown` for a parameter with no
- * annotation (P1) and for a parameter declared `broadcastable<T>` (it maps,
- * and each mapped element is checked in its cell). `null` when no parameter
- * binds whole with an annotation. */
+/**
+ * The type of a call of a name that holds the function literal `value`, when
+ * the call is a partial application that the evaluation curries
+ * (`isPartialLiteralApplication`, the predicate of
+ * `applyFunctionLiteralWith`) and that `curriedSignature` does not describe:
+ * a literal with a parameter with a default or a rest parameter. Its value
+ * is the residual function (`makeLambda`), typed `function`, as `Apply`
+ * of the same literal is typed: with
+ * `L := (x: broadcastable<real>, y: real, k = 2) ↦ x + y + k`, `L([1, 2])`
+ * is one residual function, not a `vector<2>`. `error` when an argument is
+ * an error, which the partial application gives. `undefined` for any other
+ * call, a generic literal and a call with a `Spread` argument included.
+ */
+function partialLiteralCallType(
+  value: Expression | undefined,
+  ops: ReadonlyArray<{ readonly operator: string }>,
+  types: ReadonlyArray<Type>
+): Type | undefined {
+  if (value === undefined || !isFunction(value, 'Function')) return undefined;
+  if (ops.some((x) => x.operator === 'Spread')) return undefined;
+  const sig = value.type.type;
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined && sig.typeParams.length > 0)
+    return undefined;
+  if (!isPartialLiteralApplication(sig, ops.length)) return undefined;
+  return types.some((t) => t === 'error') ? 'error' : 'function';
+}
+
+/**
+ * True when a parameter that the function literal `value`, held by a name,
+ * annotates with a type other than `broadcastable<T>` refuses the type of
+ * its argument (`declaredSignatureRefusesOperand`): the call evaluates to
+ * the `incompatible-type` error (P2), and is typed `error`, as the call of
+ * a name assigned the same literal and the literal applied directly are.
+ * With `L` declared with the value
+ * `(x: broadcastable<real>, y: real) ↦ x + y`, `L(10, [1, 2])` is typed
+ * `error`, and `L([1, 2], 10)` keeps its type. A parameter with no
+ * annotation binds any argument (P1), and a rest parameter is not checked
+ * here. False in non-strict mode and for a call with a `Spread` argument.
+ */
+function literalAnnotationsRefuse(
+  value: Expression | undefined,
+  ops: ReadonlyArray<{ readonly operator: string }>,
+  operands: ReadonlyArray<OperandDescriptor>
+): boolean {
+  if (value === undefined || !isFunction(value, 'Function')) return false;
+  if (!value.engine.strict) return false;
+  if (ops.some((x) => x.operator === 'Spread')) return false;
+  const types = value.ops
+    .slice(1)
+    .filter((p) => !isRestParameter(p))
+    .map((p) => declaredParamType(p) ?? 'any');
+  if (types.every((t) => t === 'any')) return false;
+  return declaredSignatureRefusesOperand(
+    {
+      kind: 'signature',
+      optArgs: types.map((type) => ({ type })),
+      result: 'unknown',
+    },
+    operands.slice(0, types.length)
+  );
+}
+
+/** The signature of the parameters that bind their argument whole beside a
+ * map (`wholeBoundRefusal`), memoized per source: each parameter type, with
+ * `unknown` for a parameter declared `broadcastable<T>` (it maps, and each
+ * mapped element is checked in its cell) and for a parameter with no
+ * declaration (P1). The source is the signature that the call is declared
+ * with (`declared`) when there is one, and the annotations of the function
+ * literal `literal` otherwise. `null` when no parameter binds whole with a
+ * declared type. */
 const WHOLE_BOUND_SIGNATURES = new WeakMap<object, FunctionSignature | null>();
 
 function wholeBoundSignature(
-  literal: Expression
+  literal: Expression,
+  declared: Type | undefined
 ): FunctionSignature | undefined {
-  const cached = WHOLE_BOUND_SIGNATURES.get(literal);
+  const declaredSig =
+    typeof declared === 'object' && declared.kind === 'signature'
+      ? declared
+      : undefined;
+  const source: object | undefined =
+    declaredSig ?? (isFunction(literal, 'Function') ? literal : undefined);
+  if (source === undefined) return undefined;
+  const cached = WHOLE_BOUND_SIGNATURES.get(source);
   if (cached !== undefined) return cached ?? undefined;
-  let sig: FunctionSignature | null = null;
-  if (isFunction(literal, 'Function')) {
-    const params = literal.ops.slice(1);
-    const fixed = params.filter((p) => !isRestParameter(p));
-    const types: Type[] = fixed.map((p) => {
-      const t = declaredParamType(p);
-      return t === undefined ||
-        (typeof t === 'object' && t.kind === 'broadcastable')
-        ? 'unknown'
-        : t;
-    });
-    // Every position is optional: a call that leaves out an argument with a
-    // default is checked at the positions it supplies.
-    if (types.some((t) => t !== 'unknown'))
-      sig = {
-        kind: 'signature',
-        optArgs: types.map((type) => ({ type })),
-        result: 'unknown',
-      };
+  const whole = (t: Type | undefined): Type =>
+    t === undefined || (typeof t === 'object' && t.kind === 'broadcastable')
+      ? 'unknown'
+      : t;
+  let types: Type[] = [];
+  let rest: Type | undefined;
+  if (declaredSig !== undefined) {
+    types = [...(declaredSig.args ?? []), ...(declaredSig.optArgs ?? [])].map(
+      (a) => whole(a.type)
+    );
+    rest = declaredSig.variadicArg
+      ? whole(declaredSig.variadicArg.type)
+      : undefined;
+  } else if (isFunction(literal, 'Function')) {
+    types = literal.ops
+      .slice(1)
+      .filter((p) => !isRestParameter(p))
+      .map((p) => whole(declaredParamType(p)));
   }
-  WHOLE_BOUND_SIGNATURES.set(literal, sig);
+  // Every position is optional: a call that leaves out an argument with a
+  // default is checked at the positions it supplies.
+  const sig: FunctionSignature | null =
+    types.some((t) => t !== 'unknown') ||
+    (rest !== undefined && rest !== 'unknown')
+      ? {
+          kind: 'signature',
+          optArgs: types.map((type) => ({ type })),
+          ...(rest !== undefined ? { variadicArg: { type: rest } } : {}),
+          result: 'unknown',
+        }
+      : null;
+  WHOLE_BOUND_SIGNATURES.set(source, sig);
   return sig ?? undefined;
 }
 
 /**
- * P2 beside a map: the check of the arguments of a call of the function
- * literal `literal` that bind whole while a `broadcastable<T>` parameter
- * maps (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2c). The
- * map checks each mapped element in its cell; an argument bound whole is the
+ * P2 beside a map: the check of the arguments of a call that bind whole
+ * while a `broadcastable<T>` parameter maps
+ * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2c). The map
+ * checks each mapped element in its cell; an argument bound whole is the
  * same in every cell, so its check is the check of the call. A list at a
- * parameter annotated `number` is the `incompatible-type` error of the call,
+ * parameter declared `number` is the `incompatible-type` error of the call,
  * as when the call is boxed with that list: with
  * `f := (a: broadcastable<number>, b: number) ↦ a + b`, `f([1, 2], u)` with
  * `u := [3, 4]` is that error, not `[[4, 5], [5, 6]]` and not a list of two
  * errors.
  *
+ * The parameter types are those of `declared`, the signature that the call
+ * is declared with (the signature of an operator definition, or the
+ * declared type of the name), when there is one: the function literal
+ * `literal` that it holds may annotate nothing, and a JavaScript handler
+ * has no literal. The annotations of `literal` are read only when nothing
+ * is declared.
+ *
+ * The check reads the shape of a value, not its elements: a list is a list
+ * whatever it holds, so `[x]` with `x` free at `b: number` is refused.
+ *
  * Returns the error, with the frame of `operator` at the position of the
  * argument (`offset` is added: `Apply` has the literal as its first
- * operand); `'hold'` when an argument bound whole has no value, its type
- * does not decide (`declaredArgumentUndecided`) and can hold a collection
- * (`wholeArgumentMayBeCollection`): the call stays, and a later evaluation
+ * operand); `'hold'` when an argument bound whole may still become a
+ * collection (`wholeArgumentHolds`): the call stays, and a later evaluation
  * checks the value; or `undefined` when the call may map.
  * @internal
  */
@@ -17836,26 +17960,31 @@ export function wholeBoundRefusal(
   literal: Expression,
   ops: ReadonlyArray<Expression>,
   operator: string,
-  offset = 0
+  offset = 0,
+  declared?: Type
 ): Expression | 'hold' | undefined {
   const ce = literal.engine;
   if (!ce.strict) return undefined;
-  const sig = wholeBoundSignature(literal);
+  const sig = wholeBoundSignature(literal, declared);
   if (sig === undefined) return undefined;
-  const params = sig.optArgs!;
   const kinds = kindTypeNames(ce);
   // A symbol whose value is a collection reaches the map unevaluated (it is a
   // participant of the broadcast, `evaluateBroadcastLiftsOnce`): its value is
   // read here.
   ops = ops.map((x) => (isSymbol(x) ? x.evaluate() : x));
-  for (let i = 0; i < Math.min(ops.length, params.length); i++) {
-    const p = params[i].type;
-    if (runtimeCheckExemptParam(p)) continue;
+  for (let i = 0; i < ops.length; i++) {
+    const p = signatureParamAt(sig, i);
+    if (p === undefined || runtimeCheckExemptParam(p)) continue;
     const op = ops[i];
     // An error is the value of the call by another rule, and a symbolic
     // argument is decided below or later.
     if (!op.isValid || isFunction(op, 'Error')) continue;
-    if (concreteValueOf(op) === undefined && !isSymbol(op, 'Nothing')) continue;
+    if (
+      concreteValueOf(op) === undefined &&
+      !isSymbol(op, 'Nothing') &&
+      !isCollectionShapedValue(op)
+    )
+      continue;
     // `NaN` is accepted at a numeric parameter, as by
     // `declaredScalarConformance`.
     if (op.isNaN === true && isSubtype(withoutKindArms(p, kinds), 'number'))
@@ -17865,36 +17994,67 @@ export function wholeBoundRefusal(
         { operator, index: i + 1 + offset },
       ]);
   }
-  return declaredArgumentUndecided(sig, ops) &&
-    wholeArgumentMayBeCollection(
-      ops,
-      (i) => i >= params.length || runtimeCheckExemptParam(params[i].type)
-    )
-    ? 'hold'
-    : undefined;
+  return wholeArgumentHolds(sig, ops, () => false) ? 'hold' : undefined;
+}
+
+/** The type of the parameter of the signature `sig` at the position `i`, an
+ * optional or a rest position included, as it is written. `undefined` past
+ * the last position. */
+function signatureParamAt(sig: Type, i: number): Type | undefined {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  const args = sig.args ?? [];
+  const opt = sig.optArgs ?? [];
+  return i < args.length
+    ? args[i].type
+    : i < args.length + opt.length
+      ? opt[i - args.length].type
+      : sig.variadicArg?.type;
+}
+
+/** True when `x` is a collection by its shape (a list, a tuple, a lazy
+ * collection), whatever its elements are. A symbol is not: its value is
+ * read before the test (`wholeBoundRefusal`), and a symbol with no value is
+ * decided by `wholeArgumentHolds`. */
+function isCollectionShapedValue(x: Expression): boolean {
+  if (isSymbol(x) || isString(x)) return false;
+  if (isFunction(x, 'List') || isFunction(x, 'Tuple')) return true;
+  return x.isCollection === true;
 }
 
 /**
- * True when an argument at a position that binds whole (`skip(i)` is false)
- * has no value and its type can hold a collection: with
- * `u: number | list<number>` at `b: number` beside a map, the map would bind
- * `u` in each cell, and `u := [3, 4]` would then give a list of lists, so
- * the call is held. A symbol with no declared type stands for a number
- * (`declaredArgumentUndecided`), and the map applies the body to it:
- * `h(m, [1, 2])` with `h(k: integer, x: broadcastable<real>) := k x` is
- * `[m, 2m]`.
+ * True when ONE argument at a position that binds whole (`maps(i)` is
+ * false) both:
+ * - binds at a parameter of `declared` whose type cannot hold a collection
+ *   (a collection at a collection parameter is no reason to hold), and
+ * - has no value, a type that may be a collection, and a type that does not
+ *   decide the parameter type (`declaredArgumentUndecidedAt`).
+ *
+ * The call is then held: with `u: number | list<number>` at `b: number`
+ * beside a map, the map would bind `u` in each cell, and `u := [3, 4]`
+ * would then give a list of lists. A symbol with no declared type stands
+ * for a number, and the map applies the body to it: `h(m, [1, 2])` with
+ * `h(k: integer, x: broadcastable<real>) := k x` is `[m, 2m]`, also beside
+ * a valueless `L: list<number>` at a parameter `list<number>`.
  */
-function wholeArgumentMayBeCollection(
+function wholeArgumentHolds(
+  declared: Type,
   ops: ReadonlyArray<Expression>,
-  skip: (i: number) => boolean
+  maps: (i: number) => boolean
 ): boolean {
-  return ops.some(
-    (op, i) =>
-      !skip(i) &&
-      concreteValueOf(op) === undefined &&
-      !isSymbol(op, 'Nothing') &&
-      typeCouldBeUnkeyedCollection(op.type.type)
-  );
+  return ops.some((op, i) => {
+    if (maps(i)) return false;
+    const p = signatureParamAt(declared, i);
+    if (
+      p === undefined ||
+      runtimeCheckExemptParam(p) ||
+      typeCouldBeUnkeyedCollection(p)
+    )
+      return false;
+    if (concreteValueOf(op) !== undefined || isSymbol(op, 'Nothing'))
+      return false;
+    if (!typeCouldBeUnkeyedCollection(op.type.type)) return false;
+    return declaredArgumentUndecidedAt(declared, op, i);
+  });
 }
 
 /**
@@ -17941,32 +18101,32 @@ export function declaredArgumentUndecided(
 ): boolean {
   if (typeof declared === 'string' || declared.kind !== 'signature')
     return false;
-  const args = declared.args ?? [];
-  const opt = declared.optArgs ?? [];
-  return ops.some((op, i) => {
-    if (!op.isValid || concreteValueOf(op) !== undefined) return false;
-    if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
-    const p =
-      i < args.length
-        ? args[i].type
-        : i < args.length + opt.length
-          ? opt[i - args.length].type
-          : declared.variadicArg?.type;
-    if (p === undefined || runtimeCheckExemptParam(p)) return false;
-    if (isSymbol(op) && isSubtype({ kind: 'symbol', name: op.symbol }, p))
-      return false;
-    const type = op.type.type;
-    // A collection (`Range(1, 2)`) has its value already: no later assignment
-    // decides it, and the call must not stay for it. A string counts as a
-    // collection of characters, but a symbol typed `string` can have no value.
-    if (isSubtype(type, 'collection') && !isSubtype(type, 'string'))
-      return false;
-    const fits = isSubtype(type, p);
-    const inferred = hasInferredUnknown(op);
-    if (isSubtype('real', p)) return !fits && !(isSymbol(op) && inferred);
-    if (!fits) return true;
-    return inferred && (isSymbol(op) || isSubtype(type, 'number'));
-  });
+  return ops.some((op, i) => declaredArgumentUndecidedAt(declared, op, i));
+}
+
+/** {@link declaredArgumentUndecided} for the one argument `op` at the
+ * position `i`. */
+function declaredArgumentUndecidedAt(
+  declared: Type,
+  op: Expression,
+  i: number
+): boolean {
+  if (!op.isValid || concreteValueOf(op) !== undefined) return false;
+  if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
+  const p = signatureParamAt(declared, i);
+  if (p === undefined || runtimeCheckExemptParam(p)) return false;
+  if (isSymbol(op) && isSubtype({ kind: 'symbol', name: op.symbol }, p))
+    return false;
+  const type = op.type.type;
+  // A collection (`Range(1, 2)`) has its value already: no later assignment
+  // decides it, and the call must not stay for it. A string counts as a
+  // collection of characters, but a symbol typed `string` can have no value.
+  if (isSubtype(type, 'collection') && !isSubtype(type, 'string')) return false;
+  const fits = isSubtype(type, p);
+  const inferred = hasInferredUnknown(op);
+  if (isSubtype('real', p)) return !fits && !(isSymbol(op) && inferred);
+  if (!fits) return true;
+  return inferred && (isSymbol(op) || isSubtype(type, 'number'));
 }
 
 /**
@@ -18507,6 +18667,14 @@ function applyFunctionLiteralWith(
   // value definition — see the declared-signature reconciliation); the
   // literal's own type is only the fallback.
   const declaredType = def.type?.type;
+  // The signature that the author declared on the name, as it was written
+  // (`_signatureSkeleton`): the parameter types that an argument bound whole
+  // beside a map is checked against (`wholeBoundRefusal`). `undefined` for
+  // an inferred type: the literal checks its own annotations.
+  const declaredSignature =
+    !def.inferredType && declaredType !== undefined
+      ? (def._signatureSkeleton ?? declaredType)
+      : undefined;
   // A partial application of a function literal never maps: the residual
   // holds each supplied argument whole, a list at a `broadcastable<T>`
   // parameter included, and the call maps when its last argument arrives
@@ -18625,18 +18793,18 @@ function applyFunctionLiteralWith(
     (i) => wholePlan?.at(i).mappable === true
   );
   if (scalarBesideMap !== undefined) return scalarBesideMap;
-  // An argument with no value whose type does not decide the declared type
-  // of its parameter and can hold a collection holds the call, also when
-  // another argument maps: with
-  // `u: number | list<number>` at `b: number`, the map would bind `u` in each
-  // cell, and `u := [3, 4]` would then give a list of lists.
+  // An argument with no value that may still be a collection at a declared
+  // parameter that cannot hold one holds the call, also when another
+  // argument maps (`wholeArgumentHolds`): with `u: number | list<number>` at
+  // `b: number`, the map would bind `u` in each cell, and `u := [3, 4]`
+  // would then give a list of lists.
   if (
+    expr.engine.strict &&
     wholePlan &&
-    wholeArgumentMayBeCollection(ops, (i) => wholePlan.at(i).mappable)
-  ) {
-    const undecided = undecidedCall(ops);
-    if (undecided !== undefined) return undecided;
-  }
+    declaredSignature !== undefined &&
+    wholeArgumentHolds(declaredSignature, ops, (i) => wholePlan.at(i).mappable)
+  )
+    return expr._withSameBinding(ops);
 
   const applyWhole = (): Expression | Promise<Expression> => {
     // The value is a function literal. Apply the arguments to it, threading
@@ -18679,6 +18847,7 @@ function applyFunctionLiteralWith(
         expr.engine,
         expr.operator,
         value,
+        declaredSignature,
         declaredPlan,
         ops,
         (x) => isFiniteBroadcastParticipant(x),
@@ -18692,6 +18861,7 @@ function applyFunctionLiteralWith(
       expr.engine,
       expr.operator,
       value,
+      declaredSignature,
       declaredPlan,
       ops,
       (x) => isFiniteBroadcastParticipant(x),
@@ -20121,6 +20291,7 @@ function setupDeclaredBroadcast(
   ce: Expression['engine'],
   operator: string,
   literal: Expression,
+  declared: Type | undefined,
   plan: BroadcastSlotPlan,
   ops: ReadonlyArray<Expression>,
   isBroadcastOperand: (x: Expression, i: number) => boolean,
@@ -20139,10 +20310,11 @@ function setupDeclaredBroadcast(
   );
   if (!mask.some((m) => m)) return undefined;
 
-  // An argument bound whole at a parameter that the literal annotates is
-  // checked once for the call, before the map (`wholeBoundRefusal`, P2): a
-  // list at `b: number` is the error of the call, not one error per cell.
-  const refusal = wholeBoundRefusal(literal, ops, operator);
+  // An argument bound whole at a parameter that the call declares (the
+  // signature `declared`, or the annotations of the literal) is checked once
+  // for the call, before the map (`wholeBoundRefusal`, P2): a list at
+  // `b: number` is the error of the call, not one error per cell.
+  const refusal = wholeBoundRefusal(literal, ops, operator, 0, declared);
   if (refusal === 'hold') return { value: ce.function(operator, ops) };
   if (refusal !== undefined) return { value: refusal };
 
@@ -20335,6 +20507,7 @@ function declaredBroadcast(
   ce: Expression['engine'],
   operator: string,
   literal: Expression,
+  declared: Type | undefined,
   plan: BroadcastSlotPlan,
   ops: ReadonlyArray<Expression>,
   isBroadcastOperand: (x: Expression, i: number) => boolean,
@@ -20347,6 +20520,7 @@ function declaredBroadcast(
     ce,
     operator,
     literal,
+    declared,
     plan,
     ops,
     isBroadcastOperand,
@@ -20383,6 +20557,7 @@ function declaredBroadcast(
             ce,
             operator,
             literal,
+            declared,
             plan,
             value,
             isBroadcastOperand,
@@ -20682,6 +20857,7 @@ async function declaredBroadcastAsync(
   ce: Expression['engine'],
   operator: string,
   literal: Expression,
+  declared: Type | undefined,
   plan: BroadcastSlotPlan,
   ops: ReadonlyArray<Expression>,
   isBroadcastOperand: (x: Expression, i: number) => boolean,
@@ -20710,6 +20886,7 @@ async function declaredBroadcastAsync(
         ce,
         operator,
         literal,
+        declared,
         plan,
         ops,
         isBroadcastOperand,
@@ -20753,6 +20930,7 @@ async function declaredBroadcastAsync(
               ce,
               operator,
               literal,
+              declared,
               plan,
               value,
               isBroadcastOperand,
@@ -21135,17 +21313,39 @@ const WHOLE_BOUND_CALLS = new WeakSet<object>();
 function declaredMapOf(
   expr: Expression,
   def: BoxedOperatorDefinition
-): { plan?: BroadcastSlotPlan; literal?: Expression } {
+): { plan?: BroadcastSlotPlan; literal?: Expression; declared?: Type } {
   const plan = broadcastableParamSlots(def);
   const literal = plan && lambdaLiteralOf(def);
-  if (plan && literal) return { plan, literal };
+  if (plan && literal)
+    return { plan, literal, declared: declaredOperatorSignature(def) };
   if (WHOLE_BOUND_CALLS.has(expr)) return {};
   const handlerPlan = handlerBroadcastPlan(def);
   if (handlerPlan === undefined || !isFunction(expr)) return {};
   return {
     plan: handlerPlan,
     literal: expr.engine.symbol(expr.operator),
+    declared: declaredOperatorSignature(def),
   };
+}
+
+/**
+ * The signature that the calls of the operator definition `def` are
+ * declared with, as the author wrote it: the `signature` of
+ * `ce.declare()` (with an `evaluate` literal or a JavaScript handler), or
+ * the declared type of a name assigned a literal later. `undefined` when
+ * the signature was inferred or derived from the annotations of a function
+ * literal: the literal checks its own annotations
+ * (`genericRuntimeConformance` reads the same signature).
+ */
+function declaredOperatorSignature(
+  def: BoxedOperatorDefinition
+): Type | undefined {
+  if (!(def instanceof _BoxedOperatorDefinition)) return undefined;
+  if (def.inferredSignature) return undefined;
+  if (def._isLambda && def._derivedSignature) return undefined;
+  return (
+    def._signatureSkeleton ?? def._validationSignature ?? def.signature.type
+  );
 }
 
 /**

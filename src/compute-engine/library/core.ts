@@ -5704,6 +5704,22 @@ function partialApplicationCompletionType(
   if (prefix.some(isSpread) || args.some(isSpread)) return undefined;
   if (prefix.length >= params.length) return undefined;
   if (prefix.length + args.length !== params.length) return undefined;
+  // An argument that a parameter annotated with a type other than
+  // `broadcastable<T>` refuses makes the completed call an error, as it
+  // makes the full call one (P2): with
+  // `L := (x: broadcastable<real>, y: real) ↦ x + y`, `L(10)([1, 2])` is
+  // typed `error`, as `L(10, [1, 2])` is. A parameter with no annotation
+  // binds any argument (P1).
+  const contract: Type = {
+    kind: 'signature',
+    args: params.map((p) => ({ type: p.annotated ?? 'any' })),
+    result: 'unknown',
+  };
+  if (
+    context.engine.strict &&
+    declaredSignatureRefusesOperand(contract, [...prefix, ...args])
+  )
+    return 'error';
   return context.derive(st.head, [...st.children, ...args]);
 }
 

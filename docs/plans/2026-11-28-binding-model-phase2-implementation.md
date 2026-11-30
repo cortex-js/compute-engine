@@ -319,14 +319,31 @@ After stage E, the places where the code contradicted the rules were settled:
   position that does not map, on the value route (`scalarConformance` with
   the plan of the call), the operator route (`setupDeclaredBroadcast`) and
   `Apply` (`applyLiteralMapped`), both through `wholeBoundRefusal`. The
-  result is the `incompatible-type` error of the call, as for the list
-  written in place; a union argument with no value holds the call.
+  parameter types are those of the signature the call is declared with (the
+  `signature` of `ce.declare`, with an `evaluate` literal or a JavaScript
+  handler, or the declared type of the name); the annotations of the literal
+  are read only when nothing is declared. The check reads the shape of the
+  value: `[x]` with `x` free is a list. The result is the
+  `incompatible-type` error of the call, as for the list written in place.
+  A call is held only for one argument that binds whole at a parameter that
+  cannot hold a collection and has no value and a type that may be one
+  (`wholeArgumentHolds`): a union argument with no value holds the call,
+  and `h(m, L, [1, 2])` with `m` undeclared and `L: list<number>` with no
+  value at `L: list<number>` maps.
 - A callback: a user function at `Map`, `Filter`, `Sort` and the other
   callback consumers is admitted over rows only at a parameter that maps
   (`callbackMapsOperatorWide`); a library operator still maps
   operator-wide. `Map(f, rows)` with `f: (number) -> number` is a type error.
 - A partial application through a name whose value is a literal does not
   map (`isPartialLiteralApplication`), and its type is `(y: real) -> any`
-  when the supplied argument may be a list (`partialApplicationType`).
+  when the supplied argument may be a list (`partialApplicationType`). The
+  type route decides "partial" with the same predicate: with a parameter
+  with a default or a rest parameter, which `curriedSignature` does not
+  describe, the partial application is typed `function`
+  (`partialLiteralCallType`), as `Apply` types it. The call that completes
+  a residual with a list at a parameter annotated other than
+  `broadcastable<T>` is typed `error` (`partialApplicationCompletionType`),
+  as is the full call through a name declared with the literal as its value
+  (`literalAnnotationsRefuse`).
 - `lambdaBroadcastType` always receives a slot plan; the typing arm by arm
   (`byArms`) that only ran without one is removed.
