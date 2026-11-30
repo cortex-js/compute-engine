@@ -98,8 +98,7 @@ describe('CE-1518: a cycle of three heads', () => {
     'a cycle of lists, declared %s',
     (declaration) => {
       const ce = cycle(declaration, true);
-      // `m` has no type, and binds whole: `d_2(m)` is typed from the body.
-      expect(ce.box(['d_2', 'm']).type.toString()).toBe('collection<any>');
+      expect(ce.box(['d_2', 'm']).type.toString()).toBe('list<integer>');
       expect(ce.box(['a_2', 'm']).type.toString()).toBe('list<integer>');
       expect(ce.box(['d_2', 2]).evaluate().json).toEqual([
         'List',

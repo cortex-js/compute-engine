@@ -32,6 +32,7 @@ import {
 } from '../../common/type/subtype.js';
 import { COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import {
+  acceptsAbsentOrNaNTypeAt,
   appliesToListCoordinateTuple,
   addsPointToNumberCollection,
   isPointArithmeticError,
@@ -456,7 +457,11 @@ function operandTypeRefusedAt(t0: Type, param: Type): boolean {
   if (isSubtype(t, 'number') && isSubtype(param, 'number')) return false;
   // A point parameter takes one point, and a scalar parameter one scalar
   // (P2): a list of points, a tuple or a collection there is refused.
-  if (isPointParameterType(param)) return provablyDisjoint(t, param);
+  // A point of `NaN` coordinates is the absent point: a point parameter of
+  // its arity takes it (`acceptsAbsentOrNaNTypeAt`), as a numeric parameter
+  // takes `NaN`.
+  if (isPointParameterType(param))
+    return !acceptsAbsentOrNaNTypeAt(t, param) && provablyDisjoint(t, param);
   if (scalarParam && isCompound(t)) return true;
   // A list whose shape proves that it is not empty, at a collection
   // parameter, is refused when no value that is not empty fits both types

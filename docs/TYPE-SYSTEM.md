@@ -957,6 +957,28 @@ symbol as a number was option (b) of CE-25, rejected). A call with a typed
 argument is typed from the body: `m := t ↦ [[t, 1], [2, 3]]` applied to `2` is
 a `matrix<integer^(2x2)>`, and applied to `r: real` a `matrix<real^(2x2)>`.
 
+A parameter with no declared type receives a list or a tuple whole, so the
+result of the signature, read with the parameter as its uses in the body
+read it, does not describe such a call (`callResultType()`,
+`boxed-expression/call-result-type.ts`):
+
+- An argument that is a list or a tuple types the call from the body: with
+  `f := p ↦ Mod(p, 1) - 0.5`, typed `(p: unknown) -> real`, `f([0.3, 0.7])`
+  is `vector<real^2>`. A row of a prepared Document follows the same rule:
+  its closed type is read from its body and is not a contract that the host
+  stated. When the body cannot be typed with the argument (a loop, a
+  destructuring), the result of the signature stands if the argument is a
+  value of the parameter type that the signature inferred
+  (`a ↦ …` that reads `a[1]` and `a[2]`, called with a point), and the call
+  is typed `any` otherwise.
+- A symbol of type `unknown` as the argument (a parameter with no type, a
+  free symbol) keeps the result of the signature, as an operator reads such
+  a symbol as a number: `h := q ↦ 2f(q)` is `(q: unknown) -> real`, and
+  `h([1, 2])` is typed from the two bodies, `vector<real^2>`.
+- Any other argument whose type does not say whether it is a list (a symbol
+  declared `any`, an element of a `list<unknown>`, `real | list<real>`)
+  gives the type `any`.
+
 The type of a node of a function body comes from the declared (static)
 bindings only: a type computation never reads the values that a call gives
 the parameters (user decision 2026-10-30, ROADMAP CE-689, GitHub issue #487).

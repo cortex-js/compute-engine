@@ -767,7 +767,7 @@ describe('Limitations of the rule, as they behave today', () => {
       const ce = new ComputeEngine();
       expect(epsilValue(ce, `${source}\nk([1, 2, 3])`)).toBe('2');
       expect(ce.symbol('k').type.toString()).toBe(
-        '(xs: collection<number> | value) -> any'
+        '(xs: collection<number> | value) -> number'
       );
     }
     // The box route, `k` assigned before `h`.

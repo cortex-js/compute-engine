@@ -142,24 +142,8 @@ const SAMPLES: Array<[number, number]> = Array.from({ length: 20 }, (_, i) => [
 ]);
 
 describe('LAST-CALL MEMO — the witness', () => {
-  // The untyped parameters of `d2` bind their arguments whole
-  // (parameter-binding model, P1), and its body, a `Map` over the list
-  // `d(x, y)`, has no stated result type: the compilation declines.
-  it('declines: the body of d2 is not a scalar or a point of numbers', () => {
-    const ce = byReferenceEngine();
-    expect(() => js(ce, ['row', 'x', 'y'])).toThrow(
-      /a body of d2 that is not a scalar or a point of numbers/
-    );
-  });
-});
-
-// The witness of the memo needs a compiled `row`, which declines (above).
-describe.skip('LAST-CALL MEMO — the witness, compiled', () => {
   const ce = byReferenceEngine();
-  let row: any;
-  beforeAll(() => {
-    row = js(ce, ['row', 'x', 'y']);
-  });
+  const row = js(ce, ['row', 'x', 'y']);
 
   it('answers exactly what the fully inlined row answers at 20 points', () => {
     const inlined = js(ce, ROW_INLINE('x', 'y'));

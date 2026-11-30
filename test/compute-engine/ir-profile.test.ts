@@ -2156,12 +2156,8 @@ describe('a user function whose result is a list of elements of no stated type: 
   });
 
   test('a result whose inferred elements are a union of a number and a list, from a flat list body (CE-1921)', () => {
-    // The body `v(t, s) / t` of untyped parameters has no stated type: the
-    // compilation declines.
     for (const k of [1, 2])
-      expect(message(['At', ['uu', 'x', 'y'], k])).toMatch(
-        /a body of uu that is not a scalar or a point of numbers/
-      );
+      againstInterpreter(e, ['At', ['uu', 'x', 'y'], k], points);
   });
 
   test('a parameter that the body reads as a list takes the list of the first call whole', () => {
@@ -2218,22 +2214,43 @@ describe('a user function whose result is a list of elements of no stated type: 
     fn('m', ['Min', ['d', 'x', 'y']], 'x', 'y');
     // prettier-ignore
     fn('d2', ['Map', ['Function', ['Which', ['Equal', 't', ['m', 'x', 'y']], 1e9, 'True', 't'], 't'], ['d', 'x', 'y']], 'x', 'y');
-    // `d2` passes its untyped parameters to `d`, which binds them whole:
-    // the call is typed `any`, and every caller declines.
-    expect(box(['d2', 'x', 'y'], g).type.toString()).toBe('any');
-    const decline = (json: Json) => {
-      const o = outcome(box(json, g), {});
-      return 'message' in o ? o.message : 'compiled';
-    };
+    expect(box(['d2', 'x', 'y'], g).type.toString()).toBe('vector<3>');
+    const at = [
+      { x: 0.3, y: -0.7, h: 0.25 },
+      { x: -1.5, y: 2, h: 1 },
+      { x: 4, y: 0.5, h: -0.125 },
+    ];
+    againstInterpreter(g, ['Min', ['d2', 'x', 'y']], at);
+    againstInterpreter(g, ['Sum', ['d2', 'x', 'y']], at);
+    // A caller that reads the length.
     // prettier-ignore
-    for (const json of [
-      ['Min', ['d2', 'x', 'y']],
-      ['Sum', ['d2', 'x', 'y']],
-      ['Add', ['Length', ['d2', 'x', 'y']], ['At', ['d2', 'x', 'y'], 2]],
-    ])
-      expect(decline(json)).toMatch(
-        /a body of d2 that is not a scalar or a point of numbers/
-      );
+    againstInterpreter(g, ['Add', ['Length', ['d2', 'x', 'y']], ['At', ['d2', 'x', 'y'], 2]], at);
+    // The interval mode: the result for a box contains the interpreter's
+    // value at points of the box.
+    const r = compile(box(['Min', ['d2', 'x', 'y']], g), {
+      ...IR,
+      to: 'interval-js',
+      fallback: false,
+    } as never);
+    const got = r.run!({
+      x: { lo: 0.25, hi: 0.5 },
+      y: { lo: -1, hi: -0.5 },
+      h: { lo: 0.25, hi: 0.25 },
+    } as never) as { kind: string; value?: { lo: number; hi: number } };
+    for (const [x, y] of [
+      [0.25, -1],
+      [0.4, -0.7],
+      [0.5, -0.5],
+    ]) {
+      const v = interpret(g, box(['Min', ['d2', 'x', 'y']], g), {
+        x,
+        y,
+        h: 0.25,
+      }) as number;
+      expect(got.kind).toBe('interval');
+      expect(got.value!.lo).toBeLessThanOrEqual(v);
+      expect(got.value!.hi).toBeGreaterThanOrEqual(v);
+    }
   });
 });
 

@@ -275,9 +275,7 @@ describe('call-head inference follows lexical bindings', () => {
     expect(ce.box(['f', 2]).type.toString()).toBe('tuple<integer, integer>');
     for (const fn of ['f', literal]) {
       const map = ce.box(['Map', fn, ['List', 1, 2]]);
-      expect(map.type.toString()).toBe(
-        'list<(nothing | tuple<integer, integer>)^2>'
-      );
+      expect(map.type.toString()).toBe('list<tuple<integer, integer>^2>');
       expect(ce.box(['ListFrom', map]).evaluate().json).toEqual([
         'List',
         ['Tuple', 1, 1],

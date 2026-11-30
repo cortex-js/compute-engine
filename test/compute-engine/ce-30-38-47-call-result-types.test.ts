@@ -50,19 +50,17 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
   ];
   const G = ['Function', ['F', 'n', 'K'], 'n', 'K'];
 
-  // The call of `F` in the body of `G` passes untyped parameters, so the
-  // result of `G` is `any`. The result of `F` depends on the order of
-  // assignment.
+  // When `G` is assigned before `F` is boxed, the body of `F` reads the
+  // call of `G` as `-> unknown`, and an `unknown` operand of `Join` gives
+  // elements of type `any`. The pair was typed `list<any>`, which holds the
+  // values, but is not as precise as `list<number>`. A pass that starts
+  // below the result (`list<never>`) now proposes `list<number>`, which the
+  // bodies verify.
   test.each([
-    [
-      'F then G, each boxed before it is assigned',
-      'FG',
-      false,
-      'collection<any>',
-    ],
+    ['F then G, each boxed before it is assigned', 'FG', false, 'list<number>'],
     ['G then F, each boxed before it is assigned', 'GF', false, 'list<number>'],
-    ['F then G, both boxed first', 'FG', true, 'collection<any>'],
-    ['G then F, both boxed first', 'GF', true, 'collection<any>'],
+    ['F then G, both boxed first', 'FG', true, 'list<number>'],
+    ['G then F, both boxed first', 'GF', true, 'list<number>'],
   ])('%s', (_label, order, boxFirst, result) => {
     const ce = new ComputeEngine();
     const literals: Record<string, Expression> = {};
@@ -74,11 +72,11 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
       `(n: unknown, K: unknown) any -> ${result}`
     );
     expect(ce.box('G').type.toString()).toBe(
-      '(n: unknown, K: unknown) any -> any'
+      `(n: unknown, K: unknown) any -> ${result}`
     );
     const call = ce.box(['G', 0, 4]);
     expect(call.evaluate().toString()).toBe('[0,1,2,3]');
-    expect(checkedType(ce, call)).toBe('collection<any>');
+    expect(checkedType(ce, call)).toBe(result);
   });
 
   test('the result does not hide the elements a caller joins (G then F)', () => {
@@ -120,10 +118,9 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
       for (const name of order) ce.assign(name, literals[name as 'F' | 'G']);
       // Both orders give the same type. The recursive operand of `Join` is
       // typed `any`, which can hold an absent element, so the joined set
-      // states its elements: `set<any>` (`joinResultTypeD`). The result of
-      // `G`, which calls `F` with untyped parameters, is `any`.
+      // states its elements: `set<any>` (`joinResultTypeD`).
       expect(ce.box('G').type.toString()).toBe(
-        '(n: unknown, K: unknown) any -> any'
+        '(n: unknown, K: unknown) any -> set<any>'
       );
       expect(ce.box(['G', 0, 4]).evaluate().toString()).toBe('Set(0, 1, 2, 3)');
     }
@@ -133,12 +130,13 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
     const ce = new ComputeEngine();
     const g = ce.box(['Function', ['f', 'n', 'K'], 'n', 'K']);
     ce.assign('f', ce.box(['Function', ['Add', 'n', 'K'], 'n', 'K']));
-    // The call `f(n, K)` passes untyped parameters at untyped parameters,
-    // so the result of `g` is `any`; a call with numbers is typed from the
-    // body.
-    expect(g.type.toString()).toBe('(n: unknown, K: unknown) -> any');
+    // Before the change, the call `f(n, K)` in the body of `g` read the
+    // empty definition made for `f` when `g` was boxed, and was `unknown`.
+    expect(g.type.toString()).toBe('(n: unknown, K: unknown) -> number');
     ce.assign('g', g);
-    expect(ce.box('g').type.toString()).toBe('(n: unknown, K: unknown) -> any');
+    expect(ce.box('g').type.toString()).toBe(
+      '(n: unknown, K: unknown) -> number'
+    );
     expect(checkedType(ce, ce.box(['g', 1, 2]))).toBe('number');
   });
 });

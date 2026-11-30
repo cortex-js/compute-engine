@@ -113,14 +113,15 @@ describe('row 426: an applied literal is typed as its body over the argument', (
     expect(typeOf(ce, ['Join', 'M', 'N'])).toBe('list<real>');
   });
 
-  test('a scalar result over a list argument', () => {
-    // `a ↦ Sum(a)` binds the list whole. The applied literal is typed from
-    // its body; the call of the named function, which passes a list at an
-    // untyped parameter, is typed `any`.
+  test('a scalar result is not refined, as on the named route', () => {
+    // `a ↦ Sum(a)` has the result type `number`. A call of a named user
+    // function with a scalar result keeps it (`callResultType` refines only
+    // collection results), and the applied literal does the same.
     ce.declare('sumOf', 'function');
     ce.assign('sumOf', ce.box(F(['Sum', 'a'], 'a')));
-    expect(typeOf(ce, ['Apply', F(['Sum', 'a'], 'a'), 'M'])).toBe('number');
-    expect(typeOf(ce, ['sumOf', 'M'])).toBe('any');
+    expect(typeOf(ce, ['Apply', F(['Sum', 'a'], 'a'), 'M'])).toBe(
+      typeOf(ce, ['sumOf', 'M'])
+    );
   });
 
   test('typing the application does not change the literal', () => {
@@ -564,10 +565,12 @@ describe('row 426 second review: a nested literal that reads an outer name', () 
       ce.assign('M', ce.box(['List', 1.5, -2, 0.25]));
       ce.assign('S', ce.box(['List', "'x'", "'y'"]));
       const value = ce.box(['Apply', literal, 'M', second]).evaluate();
-      // Both parameters bind whole. The named call, which passes lists at
-      // untyped parameters, is typed `any`. The applied literal is typed
-      // from its body: the literal's result for `At(b, 1)`, else `any`.
-      expect(named.toString()).toBe('any');
+      // The two routes agree, and neither is refined by the nested literal.
+      // A `b` read only as a scalar stays `unknown`, and a list there is
+      // mapped, one call per element, beside the whole-bound `a` (user
+      // decision 2026-11-22, CE-1697): the call is a list of the result.
+      // A `b` read by index binds whole.
+      expect(applied.toString()).toBe(named.toString());
       const result = ce
         .box(literal)
         .type.toString()

@@ -266,6 +266,21 @@ function bindsArgumentsWhole(
 }
 
 /**
+ * True when `binding` is a function row of a prepared Document whose result
+ * the preparation inferred: a row that is not recursive and states no
+ * result (`preparedCalls`, an entry that is not `null`). The closed type of
+ * such a row was read from its body with each parameter typed by its uses,
+ * as an inferred signature is, so it is not a contract that the host
+ * stated: with the row `f(p) = Mod(p, 1) - 0.5`, typed
+ * `(p: unknown) -> number`, `f([0.3, 0.7])` is a list of two numbers.
+ */
+function isPreparedInferredRow(binding: BoxedDefinition | undefined): boolean {
+  if (!binding || !('value' in binding)) return false;
+  const prepared = preparedCalls.get(binding.value);
+  return prepared !== undefined && prepared !== null;
+}
+
+/**
  * The parameter types of the signature DECLARED for `binding` (not one
  * inferred from the value), in order, required parameters first. A call
  * checks its arguments against them: with `f: (string) -> unknown`, `f(P)`
@@ -301,6 +316,9 @@ function declaredParameterTypes(
         binding.operator.signature?.type);
   } else {
     if (binding.value.inferredType) return undefined;
+    // The closed type of such a row was read from its body. A type that the
+    // host states for a parameter is an annotation of the literal.
+    if (isPreparedInferredRow(binding)) return undefined;
     // A transparent alias of a signature is a declaration of that
     // signature, so it is unfolded.
     sig = resolveTypeAlias(binding.value.type.type);
@@ -420,29 +438,31 @@ export function callResultType(
     })
   )
     return 'error';
-  // A function of a prepared Document (`preparedCalls`) keeps its declared
-  // result, except while its group is prepared: then a declared result that
-  // is `unknown` or a list of `unknown` is derived from the body, without the
-  // memo, for a call with an indexed argument.
+  // A function of a prepared Document (`preparedCalls`), while its group is
+  // prepared: a declared result that is `unknown` or a list of `unknown` is
+  // derived from the body, without the memo, for a call with an indexed
+  // argument. Any other call of such a function is typed by the rules
+  // below, as a call of any function is: a parameter that the row does not
+  // type receives a list whole, and the result of the row does not describe
+  // that call.
   if (binding && 'value' in binding) {
     const prepared = preparedCalls.get(binding.value);
     if (prepared !== undefined) {
       if (
-        !prepared?.preparing ||
-        !hasUnknownIndexedResult(declared) ||
-        !args.some((arg) => isSubtype(arg.type, INDEXED_COLLECTION_SHAPE_TYPE))
+        prepared?.preparing &&
+        hasUnknownIndexedResult(declared) &&
+        args.some((arg) => isSubtype(arg.type, INDEXED_COLLECTION_SHAPE_TYPE))
       )
-        return undefined;
-      return callResultTypeOfBinding(
-        engine,
-        args,
-        declared,
-        derive,
-        binding,
-        true,
-        undefined,
-        false
-      );
+        return callResultTypeOfBinding(
+          engine,
+          args,
+          declared,
+          derive,
+          binding,
+          true,
+          undefined,
+          false
+        );
     }
   }
   // A string or a boolean argument of a function whose signature was
@@ -600,13 +620,17 @@ function callResultTypeOfBinding(
   // index read, and with `f := q ↦ Mod(q, 1) - 0.5` the walk of `f(p)` gives
   // `error` (a tuple minus a number); `r` is called with a list, and
   // `f([x, y])` is a list.
-  if (wide === 'collection')
-    return t === undefined ||
-      t === 'unknown' ||
-      hasErrorPart(t) ||
+  if (wide === 'collection') {
+    // The walk of the body says nothing (a loop, a destructuring): the
+    // result of the signature stands when it was derived for arguments of
+    // these types (`collectionArgumentsFitSignature`).
+    if (t === undefined || t === 'unknown')
+      return collectionArgumentsFitSignature(called, args) ? undefined : 'any';
+    return hasErrorPart(t) ||
       (t === 'error' && args.some(hasInferredSymbolType))
       ? 'any'
       : t;
+  }
   // The walk of the body, bounded by a result that is not a scalar, ran and
   // gave no type (`mayDeriveUnbounded`).
   if (declined !== undefined && t === undefined && scalar === undefined)
@@ -810,6 +834,53 @@ function listLeafType(t: Type, seen: AliasDescent = undefined): Type {
   return r;
 }
 
+/** True when `arg` is a symbol of type `unknown` that is not read from
+ * outside a function literal with no value (`captured`, which can get a
+ * list before the call, `wideArgumentKind`): a parameter with no type, or a
+ * free symbol. An operator reads such a symbol as a number (`2q` is typed
+ * `number`). Any other argument of which the type says nothing (a symbol
+ * declared `any`, an element of a `list<unknown>`) is not read so. */
+function saysNothing(arg: OperandDescriptor): boolean {
+  if (resolveTypeAlias(presentPart(arg.type)) !== 'unknown') return false;
+  const structure = arg.structureOf?.();
+  return structure?.kind === 'symbol' && structure.captured !== true;
+}
+
+/**
+ * True when each argument in `args` that is certainly a collection
+ * (`wideArgumentKind`) is a value of the type that the signature of
+ * `literal` has for its parameter, and that type is not a wide one. The
+ * result of that signature was derived with the parameter of that type, so
+ * it describes the call: with
+ * `g := a ↦ Block(out: list<tuple<number, number>> := [], …, out)` whose
+ * loop reads `a[1]` and `a[2]`, the parameter is typed
+ * `dictionary<any> | indexed_collection<any>`, and `g((1, 2))` is typed
+ * `list<tuple<number, number>>`.
+ */
+function collectionArgumentsFitSignature(
+  literal: Expression | undefined,
+  args: readonly OperandDescriptor[]
+): boolean {
+  if (!isFunction(literal, 'Function')) return false;
+  const sig = literal.type.type;
+  if (
+    typeof sig !== 'object' ||
+    sig.kind !== 'signature' ||
+    sig.typeParams !== undefined
+  )
+    return false;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  return args.every((arg, i) => {
+    if (wideArgumentKind(arg) !== 'collection') return true;
+    const slot = params[i]?.type;
+    return (
+      slot !== undefined &&
+      !isWideParameterType(slot) &&
+      isSubtype(presentPart(arg.type), slot)
+    );
+  });
+}
+
 /**
  * How the arguments of a call of the function literal `literal` meet its
  * parameters declared with a wide type (`any`, `expression` or `value`).
@@ -853,15 +924,26 @@ function argumentAtWideParameter(
     )
       continue;
     let declared = functionLiteralParameterType(param);
+    let undeclared = false;
     if (declared === undefined) {
       if (signatureTypes === null)
         signatureTypes = declaredParameterTypes(binding, true);
       // A parameter with no declaration is `unknown`, a wide type: it
       // receives a collection whole (P1 of the parameter-binding model).
+      // A parameter declared `unknown` (`ce.declare('f', '(unknown) ->
+      // unknown')`) says as little as one with no declaration.
       declared = signatureTypes?.[i] ?? 'unknown';
+      undeclared = declared === 'unknown';
     }
     if (!isWideParameterType(declared)) continue;
     const kind = wideArgumentKind(args[i]);
+    // A symbol of type `unknown` (`saysNothing`), at a parameter with no
+    // declaration, keeps the result of the inferred signature: that result
+    // reads the parameter as its uses in the body do (a number for `2p`),
+    // as an operator reads an `unknown` symbol. With
+    // `f := p ↦ Mod(p, 1) - 0.5`, the body of `h := q ↦ 2f(q)` is typed
+    // `real`, and `h([1, 2])` is typed from the bodies with the list.
+    if (kind === 'top' && undeclared && saysNothing(args[i])) continue;
     // A parameter that the body does not read gives the result no shape:
     // with `angle := t ↦ P`, `angle(x)` is the value of `P`.
     if (kind === 'top' && !literal.op1.has(functionLiteralParameterName(param)))
@@ -1413,7 +1495,11 @@ export function inferredCallSignature(
       ? binding.operator.signature?.type
       : undefined;
   const value = binding.value;
-  if (!value.inferredType && !isWildcardFunctionType(value.type?.type))
+  if (
+    !value.inferredType &&
+    !isWildcardFunctionType(value.type?.type) &&
+    !isPreparedInferredRow(binding)
+  )
     return undefined;
   const literal = value.value;
   if (!literal || !isFunction(literal, 'Function')) return undefined;

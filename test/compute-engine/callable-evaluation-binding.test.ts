@@ -95,8 +95,7 @@ describe('callable evaluation follows lexical binding', () => {
     ce.declare('g', 'function');
     ce.assign('g', ce.box(['Function', "'shadow'", 'u']));
     const view = ce.box(['Map', literal, ['List', 1, 2]]);
-    // `g(x)` passes the untyped `x` at an untyped parameter: `any`.
-    expect(view.type.toString()).toBe('list<any^2>');
+    expect(view.type.toString()).toBe('list<tuple<integer, integer>^2>');
     expect(ce.box(['ListFrom', view]).evaluate().json).toEqual([
       'List',
       ['Tuple', 1, 1],

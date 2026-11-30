@@ -459,7 +459,7 @@ describe('callee defined after caller', () => {
       const ce = new ComputeEngine();
       assignCaller(ce);
       ce.assign('clean', ce.box(['Function', ['Multiply', 2, 'v'], 'v']));
-      expect(signatureIn(ce, 'process')).toBe('(cs: unknown) -> any');
+      expect(signatureIn(ce, 'process')).toBe('(cs: unknown) -> number');
       assignCallee(ce);
       expect(signatureIn(ce, 'process')).toBe('(cs: list<number>) -> number');
     });
@@ -486,7 +486,9 @@ describe('callee defined after caller', () => {
       executeEpsil(ce, CHAIN3[0]);
       executeEpsil(ce, CHAIN3[1]);
       // Nothing known yet at either level.
-      expect(signatureIn(ce, 'outer')).toBe('(cs: unknown) any -> any');
+      expect(signatureIn(ce, 'outer')).toBe(
+        '(cs: unknown) any -> list<list<any> | number | tuple> | number | tuple'
+      );
       executeEpsil(ce, CHAIN3[2]);
       // `inner` repairs `middle`; `middle`'s rebuild cascades to `outer`.
       expect(signatureIn(ce, 'middle')).toBe('(cs: list<number>) -> number');

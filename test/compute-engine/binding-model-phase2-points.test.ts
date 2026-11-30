@@ -656,7 +656,7 @@ describe('a coordinate that reduces the parameter', () => {
     // at evaluation is the tuple of its components.
     [
       '(\\operatorname{Sum}(t), \\operatorname{Mean}(t))',
-      ['(6, 2)', 'any'],
+      ['(6, 2)', 'tuple<number, number>'],
       ['(3, 3)', 'tuple<number, number>'],
       't\\mapsto(\\sum t, \\mathrm{mean}(t))',
       [6, 2],

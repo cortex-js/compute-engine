@@ -167,7 +167,7 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 2, 's'], 's']));
     ce.assign('f', ce.box(['Function', ['g', 't'], 't']));
-    expect(ce.symbol('f').type.toString()).toBe('(t: unknown) -> any');
+    expect(ce.symbol('f').type.toString()).toBe('(t: unknown) -> number');
     const call = ce.box(['f', ['List', 1, 2]]);
     expect(expectValueWithinType(call).toString()).toBe('[2,4]');
   });

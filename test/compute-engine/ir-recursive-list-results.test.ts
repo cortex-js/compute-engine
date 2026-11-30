@@ -293,24 +293,14 @@ describe('CE-1471: a recursive call of a declared list or point result', () => {
   });
 
   test("Tycho's list recursion of an argument bound", () => {
-    // Undeclared, the result of `F` is not inferred from its recursive
-    // call: the `Join` declines.
-    expect(
-      failure(() => compileTo(argument(['List', 'n'], 50), 'javascript'))
-    ).toMatch(/Join of other than lists/);
+    check(argument(['List', 'n'], 50));
     check(argument(['List', 'n'], 50, { F: '(real, real) -> list<real>' }));
     // Lists of 200 elements at each level.
-    check(
-      argument(['Range', 'n', ['Add', 'n', 199]], 5, {
-        F: '(real, real) -> list<real>',
-      })
-    );
+    check(argument(['Range', 'n', ['Add', 'n', 199]], 5));
   });
 
   test('a depth past the iteration limit of the interpreter is a value', () => {
-    const c = argument(['List', 'n'], 3000, {
-      F: '(real, real) -> list<real>',
-    });
+    const c = argument(['List', 'n'], 3000);
     // The interpreter cancels the evaluation.
     expect(() => interpreted(c)).toThrow(/Iteration limit/);
     const r = compileTo(c, 'javascript');

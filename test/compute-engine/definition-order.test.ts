@@ -200,9 +200,8 @@ describe('definition order does not change semantics', () => {
       ce.parse('g(t)\\coloneq 2a(t)').evaluate();
       ce.parse('a(t)\\coloneq[\\cos t,\\sin t]').evaluate();
       const def: any = ce.lookupDefinition('g');
-      // `t` has no type: the call `a(t)` is typed `any`.
       expect(def.operator.signature.toString()).toEqual(
-        '(t: unknown) -> any'
+        '(t: unknown) -> vector<2>'
       );
     });
 

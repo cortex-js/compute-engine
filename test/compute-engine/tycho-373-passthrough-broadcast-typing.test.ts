@@ -495,15 +495,15 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       6
     );
     expect(ce.lookupDefinition('R_Y')).toHaveProperty('value');
-    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, 18]).type}`).toBe('real');
+    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, 18]).type}`).toBe('number');
     expect(`${ce.box(['R', 1, 2, 3, 0, 0, 18]).type}`).toBe(
-      'tuple<real, real, real>'
+      'tuple<number, number, number>'
     );
     const angles = ['Add', 18, ['Range', 36, 360, 36]];
     // `R_Z2` does not read its last parameter.
-    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, angles]).type}`).toBe('real');
+    expect(`${ce.box(['R_Z2', 1, 2, 3, 0, 0, angles]).type}`).toBe('number');
     expect(`${ce.box(['R', 1, 2, 3, 0, 0, angles]).type}`).toBe(
-      'list<tuple<number, number, real>>'
+      'list<tuple<number, number, number>>'
     );
   });
 
@@ -639,10 +639,11 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
         expect(free.evaluate().toString()).toBe('((-v, -v), (v, v))');
       });
 
-      test(`${route}: a scalar or a list argument binds whole`, () => {
+      test(`${route}: a scalar or a list argument keeps its type`, () => {
         const ce = engine(declared);
-        // `a` is untyped and passed to the untyped `x` of `f` whole.
-        expect(signature(ce, 'k')).toBe('(a: unknown) -> any');
+        expect(signature(ce, 'k')).toBe(
+          '(a: unknown) -> tuple<number, number>'
+        );
         expect(ce.parse('k(1)').type.toString()).toBe(
           'tuple<integer, integer>'
         );

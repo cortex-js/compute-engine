@@ -62,6 +62,17 @@ wrote**, not by the operand shapes:
      is passed whole to each call: with
      `k := (L: list<number>, n: broadcastable<integer>) ↦ Mean(L) + n`,
      `k([1, 2, 6], [1, 2])` is `[4, 5]`.
+   - **A symbol with no value and no declared type at a `broadcastable<T>`
+     parameter holds the call.** The symbol can get a list, which maps, or
+     a `T`, which is bound, so the call is not evaluated until its type or
+     its value says which. With `J` declared
+     `(broadcastable<number>, broadcastable<complex>) -> complex` and `k`
+     not declared, `J(k, 0.5)` stays `J(k, 0.5)`; with `k` declared `real`,
+     the body is evaluated with `k` symbolic.
+   - **An operator whose handler is declared `lazy` is not mapped.** It
+     receives its operands unevaluated, so a `broadcastable<T>` parameter
+     of its signature states a type only, and the handler maps when it
+     needs to.
    - **The clauses of one name bind whole**, also when a clause declares
      `broadcastable<T>`: the argument selects the clause, so it cannot be
      split before the selection. `Map(f, L)` applies such a function to
