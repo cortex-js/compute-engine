@@ -13,5 +13,9 @@ levenshtein(a, b) = do {
   }
   last(prev)
 }
-(levenshtein("kitten", "sitting"), levenshtein("rosettacode", "raisethysword"), levenshtein("same", "same"))
+(
+  levenshtein("kitten", "sitting"),
+  levenshtein("rosettacode", "raisethysword"),
+  levenshtein("same", "same"),
+)
 // ➔ (3, 8, 0)

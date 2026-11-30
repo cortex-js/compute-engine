@@ -22,6 +22,10 @@ A program states its own expectation in comments:
   removed and the matching `ROADMAP.md` entry to be closed in the same change.
   The reason is one plain sentence and names the ROADMAP entry.
 
+A program is written in the style of `epsil format`; format a new or edited
+program with `npx tsx src/cli/epsil.ts format --write <file>`. The nightly
+run checks it (`test/compute-engine/nightly/epsil-corpus-formatted.test.ts`).
+
 A program should hold a single value as its last statement. A lazy collection
 inside a tuple stays a recipe when printed, so wrap it in `listFrom(...)` when a
 tuple is the program's value.
