@@ -377,6 +377,10 @@ function walkNode(
     uses.filter((u) => u !== 'absent').length > 1
   )
     return 'whole';
+  // An operator that joins a lone collection operand (`String`) reads the
+  // list whole: `String([1, -1])` is `"1-1"`, not a list of two strings.
+  if (def.broadcastExemptions.includes('single-collection-join'))
+    return 'whole';
   if (def.broadcastable === true) return siblingsOk(() => true);
   const plan = handlerBroadcastPlan(def);
   if (plan === undefined) return 'whole';

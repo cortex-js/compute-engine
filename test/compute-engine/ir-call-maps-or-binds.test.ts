@@ -403,7 +403,8 @@ const ANNOTATED: Case[] = [
     setup: scalarFn(['Abs', 'p']),
     expr: ['Apply', 'g', POINT_XT],
     inputs: XT,
-    interpreted: 'Error(ErrorCode("incompatible-type", "real", "tuple<real, real>"), (x, t))',
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "real", "tuple<real, real>"), (x, t))',
     js: undefined,
     glsl: false,
   },
@@ -413,7 +414,8 @@ const ANNOTATED: Case[] = [
     decl: { L: decl },
     expr: ['g', ['Tuple', 3, -4], 'L'],
     inputs: { L: [1, 2, 3] },
-    interpreted: 'Error(ErrorCode("incompatible-type", "real", "tuple<integer, integer>"), (3, -4))',
+    interpreted:
+      'Error(ErrorCode("incompatible-type", "real", "tuple<integer, integer>"), (3, -4))',
     js: undefined,
     glsl: false,
   })),
@@ -555,6 +557,26 @@ describe('CE-1422: A CALL OF A USER FUNCTION MAPS OR BINDS AS THE INTERPRETER', 
       ).toThrow('f(x): a sub-expression of the static type error');
     }
   );
+
+  // `String` joins a list into one string, so a list parameter under it is
+  // not mapped: the interpreter gives an `incompatible-type` error here (a
+  // string arm under a list condition), and compiled code declines.
+  test('a list parameter under String is not mapped', () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'list<real>');
+    const call = ce.box([
+      'Apply',
+      [
+        'Function',
+        ['String', ['If', ['Greater', 't', 0], "'yes'", "'no'"]],
+        't',
+      ],
+      'L',
+    ]);
+    expect(() =>
+      compile(call, { to: 'javascript', fallback: false } as never)
+    ).toThrow(/^Could not compile: /);
+  });
 
   // A list parameter of a run-time length: the decline prints the type
   // without the internal value ids (`list<integer^v12>`, CE-1444). A list
