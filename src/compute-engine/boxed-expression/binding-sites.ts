@@ -14,6 +14,7 @@ import {
   functionLiteralParameterNames,
 } from './function-literal.js';
 import { tuplePatternNames } from './tuple-pattern.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
  * The binding sites of a binder: the places, among the operands of an
@@ -717,6 +718,13 @@ export interface DeclaredBinders {
    * literal's parameters. The free-variable walk eliminates only these
    * (`bindingSiteNames`, `abstract-boxed-expression.ts`). */
   readonly clauseLocal: ReadonlySet<string>;
+  /** The operand index from which no name is in scope again, for a binder
+   * whose operands after its clause read the enclosing scope: the point and
+   * the direction of a `Limit` that is not canonical
+   * (`heldLimitVariable()`). `undefined` for every other binder, whose names
+   * stay in scope to the last operand. Read it with `binderBoundAt()` or
+   * `binderShadowAt()`. */
+  readonly scopeEnd?: number;
 }
 
 /**
@@ -768,6 +776,21 @@ export function declaredBinders(
         };
   }
 
+  // A `Limit` that is not canonical writes its variable in its second
+  // operand (`heldLimitVariable()`). The definition of `Limit` declares no
+  // site: the canonical form binds the variable in a function literal.
+  const variable = heldLimitVariable(expr);
+  if (variable !== undefined) {
+    const at = new Map([[variable, 1]]);
+    return {
+      visibleFrom: at,
+      boundAt: at,
+      firstClause: 1,
+      clauseLocal: new Set([variable]),
+      scopeEnd: 2,
+    };
+  }
+
   const sites = bindingSiteSelectorOf(expr);
   if (sites === undefined) return undefined;
 
@@ -794,13 +817,74 @@ export function declaredBinders(
 }
 
 /**
+ * The name of the variable of the `Limit` node `expr`, when the node is not
+ * canonical (a raw or structural node, held content) and writes its
+ * variable after the formula: `Limit(f, x, a)`, `Limit(f, x, a, direction)`
+ * and `Limit(f, To(x, a))`. `undefined` for every other node.
+ *
+ * The canonical form of such a node is `Limit(Function(f, x), a)`, whose
+ * literal binds `x`. The node as written binds `x` in the same places: in
+ * the formula and where it is written, and not in the point or the
+ * direction, which read the enclosing `x` (`ownIndexClause()` for the point
+ * of the `To` spelling, `DeclaredBinders.scopeEnd` for the operands after
+ * the variable). `declaredBinders()` gives the variable as a clause-local
+ * name, as the index of a `Sum` is, because the value of the limit is not a
+ * function of `x`: the free-variable walk leaves `x` out and `subs()` keeps
+ * it.
+ *
+ * The conditions are those of the canonical handler of `Limit`
+ * (`library/calculus.ts`), read from the syntax. The formula is not a
+ * `Function` literal: the parameter of a literal is the variable, and the
+ * symbol after it is the point. The symbol is not a constant:
+ * `Limit(1/x, Pi, 1)` is the limit at π from above. A user definition of
+ * the name `Limit` binds nothing.
+ *
+ * Limitation: the formula must contain the symbol. When it does not
+ * (`Limit(c, x, 0)`, or `Limit(G, x, 0)` with `G := sin(x)`), the canonical
+ * handler tells a variable `x` from a point `x` (`Limit(Sin, x, 1)` is the
+ * limit of the sine at the point `x`) with the type of the canonical
+ * formula, which the syntax does not give. The symbol is then read as free,
+ * so `subs()` replaces it.
+ */
+function heldLimitVariable(expr: Expression): string | undefined {
+  if (!isFunction(expr, 'Limit') || expr.isCanonical) return undefined;
+  const [f, second] = expr.ops;
+  if (f === undefined || isFunction(f, 'Function')) return undefined;
+  const count = expr.ops.length;
+  let variable: Expression & { symbol: string };
+  if (
+    count === 2 &&
+    isFunction(second, 'To') &&
+    second.ops.length === 2 &&
+    isSymbol(second.op1)
+  )
+    variable = second.op1;
+  else if ((count === 3 || count === 4) && isSymbol(second)) variable = second;
+  else return undefined;
+  const name = variable.symbol;
+  if (!f.has(name)) return undefined;
+  // The symbol of a structural node keeps the definition it was boxed with,
+  // which the canonical handler reads; a raw symbol has none, and its name
+  // is read in the current scope.
+  const bound = variable.valueDefinition;
+  if (bound !== undefined) {
+    if (bound.isConstant) return undefined;
+  } else {
+    const def = expr.engine.lookupDefinition(name);
+    if (isValueDef(def) && def.value.isConstant) return undefined;
+  }
+  return isLibraryOperator(expr, 'Limit') ? name : undefined;
+}
+
+/**
  * Is `name`, bound by `binders`, in scope in operand `operandIndex`? A name
  * `binders` does not list is not bound by this node at all (`false`); a
  * clause-local name is in scope from the operand it is visible from (its own
  * clause, or the first clause of an unordered run: `Sum`, `Product`) onward
  * and in every operand before the first clause (the body); any other bound
  * name is in
- * scope throughout.
+ * scope throughout. No name is in scope from the operand
+ * `DeclaredBinders.scopeEnd` on.
  */
 export function binderBoundAt(
   binders: DeclaredBinders | undefined,
@@ -809,6 +893,8 @@ export function binderBoundAt(
 ): boolean {
   const from = binders?.visibleFrom.get(name);
   if (from === undefined) return false;
+  if (binders!.scopeEnd !== undefined && operandIndex >= binders!.scopeEnd)
+    return false;
   return operandIndex < binders!.firstClause || from <= operandIndex;
 }
 
@@ -1211,11 +1297,14 @@ export function pointVariableNames(
  * The `Limits` clause of `CircularIntegrate` holds a contour,
  * `Limits(z, |z| = 2, Nothing)`, and the contour reads the variable, so
  * `CircularIntegrate` is not in the set. `D`, `Limit`, `NIntegrate` and
- * `NDSolve` need no entry: `D` binds plain symbol operands, `Limit` the
- * parameter of a function literal, `NIntegrate` takes plain bounds, and
- * `NDSolve` is not a binder (its `Limits` clause binds nothing). The
- * clauses of the quantifiers keep the rule that their index is in scope in
- * its whole clause.
+ * `NDSolve` need no entry: `D` binds plain symbol operands, a canonical
+ * `Limit` the parameter of a function literal, `NIntegrate` takes plain
+ * bounds, and `NDSolve` is not a binder (its `Limits` clause binds
+ * nothing). A `Limit` that is not canonical has no `Limits` or `Element`
+ * clause: `ownIndexClause()` reads the point of its `To(x, a)` operand
+ * itself, and `DeclaredBinders.scopeEnd` covers the operands after its
+ * variable. The clauses of the quantifiers keep the rule that their index
+ * is in scope in its whole clause.
  *
  * The loops read the collection of an `Element` clause before the clause
  * binds its index: the collection sees the indexes of the earlier clauses,
@@ -1257,6 +1346,10 @@ const ELEMENT_COLLECTION = (j: number): boolean => j === 1;
  * names are the leaves that this clause is the first to bind.
  * Otherwise `undefined`: the index is in scope in its whole clause.
  *
+ * The `To(x, a)` operand of a `Limit` that is not canonical is such a
+ * clause too: it binds the variable `x`, and its point `a` is outside the
+ * scope of `x`.
+ *
  * A clause of a node that is not canonical can have another range-shaped
  * spelling (`Tuple`, `Triple`, `Pair`, `Single`, `Set`), and its index can
  * be held (`Tuple(Hold(k), 1, k)`). The canonical form reads such a clause
@@ -1276,6 +1369,14 @@ export function ownIndexClause(
   operandIndex: number,
   boundAt: ReadonlyMap<string, number>
 ): OwnIndexClause | undefined {
+  // The `To(x, a)` operand of a `Limit` that is not canonical
+  // (`heldLimitVariable()`): the point `a` reads the enclosing `x`.
+  if (binder === 'Limit')
+    return isFunction(clause, 'To') &&
+      isSymbol(clause.op1) &&
+      boundAt.get(clause.op1.symbol) === operandIndex
+      ? { names: [clause.op1.symbol], outside: LIMITS_BOUNDS }
+      : undefined;
   if (!OWN_INDEX_OUTSIDE_BINDERS.has(binder)) return undefined;
   if (!isFunction(clause)) return undefined;
   const index = isFunction(clause.op1, 'Hold') ? clause.op1.op1 : clause.op1;
@@ -1483,6 +1584,8 @@ export function binderShadowAt(
   outer: ReadonlySet<string> | undefined
 ): ReadonlySet<string> | undefined {
   if (binders === undefined) return outer;
+  if (binders.scopeEnd !== undefined && operandIndex >= binders.scopeEnd)
+    return outer;
   // An operand before the first clause is the body: it is inside every clause,
   // so it sees every binding.
   const limit =

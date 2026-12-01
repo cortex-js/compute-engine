@@ -611,6 +611,18 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
 The implementation is `implicitVariableCandidates()` and
 `defaultImplicitVariable()` in `src/compute-engine/boxed-expression/utils.ts`.
 
+A form that writes its variable binds it also when the node is not canonical.
+A `Limit` that is a raw or structural node, or held content, writes its
+variable after its formula: `Limit(f, y, a)`, `Limit(f, y, a, direction)` or
+`Limit(f, To(y, a))`. The canonical form holds the formula as a function
+literal with the parameter `y`, so the node as written binds `y` in the
+formula and where `y` is written, and its point and direction read the
+enclosing `y` (`heldLimitVariable()` in `binding-sites.ts`). The
+free-variable walk and `subs()` then give the same result for the two forms.
+The variable is read from the syntax, so the formula must contain it: in
+`Limit(t^2, x, 0)` as written, `x` stays free, where the canonical form binds
+it.
+
 Shielding hides the value of the definition of the variable for the extent
 of the evaluation (`withValueShield()`, `boxed-expression/utils.ts`;
 `boxed-expression/hidden-values.ts`): a read of the value finds none, the type

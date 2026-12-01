@@ -199,6 +199,25 @@
   symbolic shows a new name for its index:
   `D(Sum(G·x, Limits(x, 1, n)), x)` is `Sum(x_1·cos(x), Limits(x_1, 1, n))`.
 
+- **A `Limit` that is kept as written binds the variable written after its
+  formula** (CE-2140). In `Limit(f, y, a)`, `Limit(f, y, a, direction)` and
+  `Limit(f, To(y, a))` boxed with `form: 'raw'` or `form: 'structural'`, or
+  below a `Hold`, `y` was a free variable, so `subs()` replaced the variable
+  of the limit:
+
+  ```js
+  const e = ce.box(['Limit', ['Divide', ['Sin', 'y'], 'y'], 'y', 0], {
+    form: 'raw',
+  });
+  e.freeVariables; // was ['y'], now []
+  e.subs({ y: 3 }).evaluate(); // was sin(3)/3, now 1
+  ```
+
+  The canonical form already gave `[]` and `1`. A `y` in the point or in the
+  direction is the `y` of the enclosing scope, and `subs()` replaces it. The
+  formula must contain the variable: in `Limit(t^2, x, 0)` kept as written,
+  `x` is still a free variable.
+
 ### Performance
 
 - **A value of a record type with a constructor function is no longer built

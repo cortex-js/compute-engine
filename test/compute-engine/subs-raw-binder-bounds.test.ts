@@ -252,3 +252,209 @@ describe('RAW BINDER: SELF-REFERENCING BOUNDS AND INDEFINITE CLAUSES', () => {
     check(['NDSolveFunction', 'x', 'y', 'x', ['Add', 'x', 1]], { x: 2 }, ['y']);
   });
 });
+
+// CE-2140. A `Limit` that is not canonical writes its variable after the
+// formula: `Limit(f, y, a)`, `Limit(f, y, a, direction)` or
+// `Limit(f, To(y, a))`. The canonical form is `Limit(Function(f, y), a)`,
+// whose literal binds `y`. The raw and structural forms bind `y` in the same
+// places: in the formula and where it is written, and not in the point or
+// the direction, which read the enclosing `y`.
+describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
+  const forms = ['raw', 'structural', 'canonical'] as const;
+  const sinc: any = ['Divide', ['Sin', 'y'], 'y'];
+
+  // Each form has the free variables `free`, and the value `value` after the
+  // substitution `sub`.
+  const check = (
+    json: any,
+    sub: Record<string, any>,
+    free: string[],
+    value: any
+  ) => {
+    for (const form of forms) {
+      // An engine for each form: the first use of a symbol infers its type.
+      const engine = new ComputeEngine();
+      const e = engine.expr(json, { form });
+      expect(e.freeVariables).toEqual(free);
+      expect(e.subs(sub).evaluate().json).toEqual(value);
+    }
+  };
+  const written = (json: any, sub: Record<string, any>, form: 'raw' | 'structural') =>
+    new ComputeEngine().expr(json, { form }).subs(sub).json;
+
+  test('Limit(f, y, a): subs() keeps the variable', () => {
+    const json = ['Limit', sinc, 'y', 0];
+    check(json, { y: 3 }, [], 1);
+    expect(written(json, { y: 3 }, 'raw')).toEqual(json);
+    expect(written(json, { y: 3 }, 'structural')).toEqual(json);
+  });
+
+  test('Limit(f, y, a, direction): subs() keeps the variable', () => {
+    const json = ['Limit', sinc, 'y', 0, 1];
+    check(json, { y: 3 }, [], 1);
+    expect(written(json, { y: 3 }, 'raw')).toEqual(json);
+  });
+
+  test('Limit(f, To(y, a)): subs() keeps the variable', () => {
+    const json = ['Limit', sinc, ['To', 'y', 0]];
+    check(json, { y: 3 }, [], 1);
+    expect(written(json, { y: 3 }, 'raw')).toEqual(json);
+    expect(written(json, { y: 3 }, 'structural')).toEqual(json);
+  });
+
+  test('the point reads the enclosing variable of the same name', () => {
+    const flat = ['Limit', ['Sin', 'y'], 'y', ['Add', 'y', 1]];
+    check(flat, { y: 3 }, ['y'], ['Sin', 4]);
+    expect(written(flat, { y: 3 }, 'raw')).toEqual([
+      'Limit',
+      ['Sin', 'y'],
+      'y',
+      ['Add', 3, 1],
+    ]);
+    const arrow = ['Limit', ['Sin', 'y'], ['To', 'y', ['Add', 'y', 1]]];
+    check(arrow, { y: 3 }, ['y'], ['Sin', 4]);
+    expect(written(arrow, { y: 3 }, 'raw')).toEqual([
+      'Limit',
+      ['Sin', 'y'],
+      ['To', 'y', ['Add', 3, 1]],
+    ]);
+  });
+
+  test('the direction reads the enclosing variable of the same name', () => {
+    expect(
+      written(['Limit', ['Sin', 'y'], 'y', 0, 'y'], { y: 1 }, 'raw')
+    ).toEqual(['Limit', ['Sin', 'y'], 'y', 0, 1]);
+  });
+
+  test('a free symbol of the formula and of the point is replaced', () => {
+    check(
+      ['Limit', ['Multiply', 'a', ['Sin', 'y']], 'y', 'a'],
+      { a: 2 },
+      ['a'],
+      ['Multiply', 2, ['Sin', 2]]
+    );
+  });
+
+  test('a replacement that holds the name of the variable is not captured', () => {
+    // The variable is renamed, as the parameter of the canonical literal is.
+    const json = ['Limit', ['Add', 'a', ['Sin', 'y']], 'y', 0];
+    check(json, { a: 'y' }, ['a'], 'y');
+    expect(written(json, { a: 'y' }, 'raw')).toEqual([
+      'Limit',
+      ['Add', 'y', ['Sin', 'y_1']],
+      'y_1',
+      0,
+    ]);
+    expect(
+      written(['Limit', ['Add', 'a', ['Sin', 'y']], ['To', 'y', 0]], { a: 'y' }, 'raw')
+    ).toEqual(['Limit', ['Add', 'y', ['Sin', 'y_1']], ['To', 'y_1', 0]]);
+    // The point keeps the enclosing `y`.
+    expect(
+      written(
+        ['Limit', ['Add', 'a', ['Sin', 'y']], 'y', ['Add', 'y', 1]],
+        { a: 'y' },
+        'raw'
+      )
+    ).toEqual(['Limit', ['Add', 'y', ['Sin', 'y_1']], 'y_1', ['Add', 'y', 1]]);
+  });
+
+  test('a held limit binds its variable', () => {
+    const engine = new ComputeEngine();
+    const held = engine.expr(['Hold', ['Limit', sinc, 'y', 0]]);
+    expect(held.freeVariables).toEqual([]);
+    expect(held.subs({ y: 3 }).json).toEqual(['Hold', ['Limit', sinc, 'y', 0]]);
+    expect(
+      engine
+        .expr(['ReleaseHold', ['Hold', ['Limit', sinc, 'y', 0]]])
+        .subs({ y: 3 })
+        .evaluate().json
+    ).toEqual(1);
+  });
+
+  test('a limit in the body of a sum reads the index in its point', () => {
+    const json: any = [
+      'Sum',
+      ['Limit', ['Multiply', 'k', ['Sin', 'y']], 'y', 'k'],
+      ['Limits', 'k', 1, 3],
+    ];
+    for (const form of forms)
+      expect(new ComputeEngine().expr(json, { form }).freeVariables).toEqual(
+        []
+      );
+  });
+
+  test('the symbol after a function literal is the point', () => {
+    const json = [
+      'Limit',
+      ['Function', ['Divide', 1, ['Subtract', 'x', 'a']], 'x'],
+      'a',
+      1,
+    ];
+    check(json, { a: 2 }, ['a'], 'PositiveInfinity');
+    expect(written(json, { a: 2 }, 'raw')).toEqual([
+      'Limit',
+      ['Function', ['Divide', 1, ['Subtract', 'x', 2]], 'x'],
+      2,
+      1,
+    ]);
+  });
+
+  test('the symbol after a function name is the point', () => {
+    for (const form of ['raw', 'structural'] as const) {
+      const e = new ComputeEngine().expr(['Limit', 'Sin', 'a', 1], { form });
+      expect(e.freeVariables).toEqual(['a']);
+      expect(e.subs({ a: 2 }).json).toEqual(['Limit', 'Sin', 2, 1]);
+    }
+  });
+
+  test('a constant after the formula is the point', () => {
+    // The canonical form reads `Limit(c·x, c, 1)` as the limit at the point
+    // `c` from above, so `c` is replaced in the formula and in the point.
+    for (const form of ['raw', 'structural'] as const) {
+      const engine = new ComputeEngine();
+      engine.declare('c', { type: 'real', isConstant: true, value: 2 });
+      const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], { form });
+      expect(e.subs({ c: 5 }).json).toEqual([
+        'Limit',
+        ['Multiply', 5, 'x'],
+        5,
+        1,
+      ]);
+    }
+  });
+
+  test('a structural limit keeps the constant it was boxed with', () => {
+    // The symbol `c` of the structural node is the constant, also when a
+    // later scope declares a variable of the same name.
+    const engine = new ComputeEngine();
+    engine.declare('c', { type: 'real', isConstant: true, value: 2 });
+    const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], {
+      form: 'structural',
+    });
+    engine.pushScope();
+    engine.declare('c', 'real');
+    expect(e.subs({ c: 5 }).json).toEqual([
+      'Limit',
+      ['Multiply', 5, 'x'],
+      5,
+      1,
+    ]);
+    engine.popScope();
+  });
+
+  test('a user function named Limit binds nothing', () => {
+    for (const form of forms) {
+      const engine = new ComputeEngine();
+      engine
+        .expr([
+          'Assign',
+          'Limit',
+          ['Function', ['Add', 'f', 'v', 'p'], 'f', 'v', 'p'],
+        ])
+        .evaluate();
+      const e = engine.expr(['Limit', ['Power', 'y', 2], 'y', 0], { form });
+      expect(e.freeVariables).toEqual(['y']);
+      expect(e.subs({ y: 3 }).evaluate().json).toEqual(12);
+    }
+  });
+});

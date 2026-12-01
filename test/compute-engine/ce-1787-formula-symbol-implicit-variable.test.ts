@@ -315,10 +315,9 @@ describe('A symbol that holds a formula, read inside a calculus operator', () =>
       ['Limit', ['Multiply', 'G', 'y'], ['To', 'y', 0]],
     ]) {
       expect(implicitVariableCandidates(ce.box(json))).toEqual(['x']);
-      // The raw form also has the candidate `y`: its free-variable walk does
-      // not read the written variable (CE-2140).
+      // The raw form binds the written variable `y` too (CE-2140).
       expect(implicitVariableCandidates(ce.box(json, { form: 'raw' }))).toEqual(
-        ['x', 'y']
+        ['x']
       );
     }
   });
