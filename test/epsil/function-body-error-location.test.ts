@@ -249,7 +249,11 @@ describe('an error in an element of a written list or tuple', () => {
   // of the name when the element is not known, and its note at the failed
   // statement.
   test.each([
-    ['let e = g("a")\nlet v = [Sequence(1, e), Sequence()]', 'e', 'let e = g("a")'],
+    [
+      'let e = g("a")\nlet v = [Sequence(1, e), Sequence()]',
+      'e',
+      'let e = g("a")',
+    ],
     ['let x = g("a")\nlet v = [y + 1, x]', 'x', 'let x = g("a")'],
     [
       'let u = [1, 2]\nlet x = g("a")\nlet v = [y + 1, x] + u',

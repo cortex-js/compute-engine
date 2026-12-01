@@ -301,9 +301,9 @@ describe('an error value made in an earlier statement', () => {
   });
 
   test('no call of the statement made the error', () => {
-    expect(
-      dependencies(`${failing}let v = x + Ln(2) + Ln(3)\n0`)
-    ).toEqual([['x', 'let x = Ln("a")']]);
+    expect(dependencies(`${failing}let v = x + Ln(2) + Ln(3)\n0`)).toEqual([
+      ['x', 'let x = Ln("a")'],
+    ]);
   });
 });
 
@@ -534,8 +534,7 @@ describe('the frames of an error in the second operand of a subtraction', () => 
     const src = `${prefix}${program}\n0`;
     return executeEpsil(new ComputeEngine(), src)
       .diagnostics.filter(
-        (x) =>
-          Array.isArray(x.message) && x.message[0] === 'depends-on-failed'
+        (x) => Array.isArray(x.message) && x.message[0] === 'depends-on-failed'
       )
       .map((d) => String(d.message[3]));
   }

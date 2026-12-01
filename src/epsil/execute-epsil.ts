@@ -296,7 +296,7 @@ export function nextEpsilBatchId(): number {
 /** Throw an `Error` for an option of a run that is invalid or that names a
  * mode the run does not have (`ExecuteEpsilOptions.mode`). */
 function checkRunOptions(
-  options: ExecuteEpsilOptions & { parallel?: boolean } | undefined
+  options: (ExecuteEpsilOptions & { parallel?: boolean }) | undefined
 ): void {
   if (options === undefined) return;
   const mode: unknown = options.mode;
@@ -1318,7 +1318,10 @@ function* executeEpsilSteps(
             ? String(replaced.message[2] ?? '')
             : '';
         });
-      if (place === undefined || (place[0] === range[0] && place[1] === range[1]))
+      if (
+        place === undefined ||
+        (place[0] === range[0] && place[1] === range[1])
+      )
         place = names?.reads[index].get(dependency.via) ?? range;
       diagnostics.push({
         severity: 'error',
@@ -1332,7 +1335,10 @@ function* executeEpsilSteps(
         notes: [
           {
             message: `\`${dependency.name}\` is set here, by a statement that failed`,
-            range: statementRange(sourceStatements[dependency.statement], source),
+            range: statementRange(
+              sourceStatements[dependency.statement],
+              source
+            ),
           },
         ],
       });

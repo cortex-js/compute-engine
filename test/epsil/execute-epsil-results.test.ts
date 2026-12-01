@@ -191,7 +191,11 @@ describe('EXECUTE EPSIL RESULTS — functions', () => {
       {
         name: 'f',
         clauses: [
-          ['DefineFunction', 'f', ['Function', ['Block', ['Add', 'x', 1]], 'x']],
+          [
+            'DefineFunction',
+            'f',
+            ['Function', ['Block', ['Add', 'x', 1]], 'x'],
+          ],
           [
             'DefineFunction',
             'f',
@@ -270,12 +274,7 @@ describe('EXECUTE EPSIL RESULTS — statements', () => {
       'let n = 0\nfunction bump() scope { n = n + 1 }\nbump()\nn'
     );
     expect(r.diagnostics).toEqual([]);
-    expect(r.statements.map((s) => s.names)).toEqual([
-      ['n'],
-      ['bump'],
-      [],
-      [],
-    ]);
+    expect(r.statements.map((s) => s.names)).toEqual([['n'], ['bump'], [], []]);
     expect(String(r.value)).toBe('1');
   });
 
@@ -321,7 +320,11 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
     ]);
     const [, , direct, through] = r.diagnostics;
     expect(direct.message.slice(0, 3)).toEqual(['depends-on-failed', 'a', '']);
-    expect(through.message.slice(0, 3)).toEqual(['depends-on-failed', 'a', 'k']);
+    expect(through.message.slice(0, 3)).toEqual([
+      'depends-on-failed',
+      'a',
+      'k',
+    ]);
     expect(direct.notes).toEqual([
       {
         message: '`a` is set here, by a statement that failed',
@@ -407,11 +410,9 @@ describe('EXECUTE EPSIL RESULTS — options', () => {
       executeEpsilAsync(ce, '1', { iterationBudget: 100, parallel: true })
     ).rejects.toThrow(/cannot be used together/);
     // The interpret mode compiles no statement: the budget does not apply.
-    const r = executeEpsil(
-      ce,
-      'let s = 0\nfor i in 1..1000 { s += i }\ns',
-      { iterationBudget: 10 }
-    );
+    const r = executeEpsil(ce, 'let s = 0\nfor i in 1..1000 { s += i }\ns', {
+      iterationBudget: 10,
+    });
     expect(String(r.value)).toBe('500500');
     const p = await executeEpsilAsync(ce, '2 + 3', { parallel: true });
     expect(String(p.value)).toBe('5');
