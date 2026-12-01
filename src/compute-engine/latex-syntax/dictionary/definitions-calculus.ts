@@ -128,6 +128,10 @@ function parseIntegralAt(command: string, nIntegrals = 1) {
     // retroactively un-flagged as `undeclared-symbol`. Bounds (`a`, `b` in
     // `\int_a^b`) are free variables and survive.
     const diagCp = parser._diagnosticsCheckpoint();
+    // The command of the integral is the token before the index (see
+    // `BodyStops.inEnclosingBody`)
+    const inEnclosingBody =
+      activeBodies.get(parser)?.at(-1)?.asked === parser.index - 1;
     //
     // 1/ Capture the limits of integration
     //
@@ -201,6 +205,9 @@ function parseIntegralAt(command: string, nIntegrals = 1) {
       cache: new Map(),
       needed: nIntegrals,
       differentialLater: undefined,
+      asked: -1,
+      inEnclosingBody,
+      operatorEnds: new Map(),
     };
     const parseBodyAgain = () => {
       stops.decisions.clear();
@@ -553,6 +560,19 @@ const MAX_BODY_REPARSES = 2;
  *   of the body, the first sign after an inner integral that has only a
  *   second reading (see `differentialInTokensAfter()`); `undefined` until
  *   such a sign is met.
+ * - `asked`: the token index where the parser last asked whether the body
+ *   ends, or -1. The condition of the body (`parseIntegralBody()`) and the
+ *   test of a big operator at the top level of the body
+ *   (`parseBigOperatorBody()`) record it. The parser asks before each
+ *   factor, and a group (parentheses, a brace group, a cell of an
+ *   environment) has conditions of its own, so a command is at the top
+ *   level of the body when `asked` is the index of its token.
+ * - `inEnclosingBody`: true when the command of this integral is at the
+ *   top level of the body of the enclosing integral, which then reads the
+ *   differentials that follow the differentials of this integral.
+ * - `operatorEnds`: for a token index, whether the body of a big operator
+ *   (`\sum`, `\prod`) ends there, before the differential of the integral
+ *   (see `parseBigOperatorBody()`).
  */
 type BodyStops = {
   start: number;
@@ -567,7 +587,109 @@ type BodyStops = {
   >;
   needed: number;
   differentialLater: boolean | undefined;
+  asked: number;
+  inEnclosingBody: boolean;
+  operatorEnds: Map<number, boolean>;
 };
+
+/**
+ * Parse the body of a big operator (`\sum`, `\prod`) with `parseBody()`,
+ * which is given a test to add to the conditions that end the body.
+ *
+ * A big operator reads the product after it as its body. In the body of an
+ * integral, that product can hold the differential of the integral:
+ * `\int_0^1 \sum_{k=1}^{3} k x \, dx`. With the test, the body of the big
+ * operator ends before a differential when no differential follows it in
+ * the body of the integral: the differential then follows the big operator,
+ * and the integral reads it. The factors after the differential are outside
+ * the integral, as they are with no big operator
+ * (`\int_0^1 \sum_{k=1}^{3} k x \, dx \cdot 2`).
+ *
+ * `operatorStart` is the token index of the command of the big operator.
+ *
+ * The test is always false in these cases:
+ * - Outside the body of an integral, and in a group of that body
+ *   (`\int_0^1 (\sum_{k=1}^{3} d x_k)\,dx`, a cell of a matrix; see
+ *   `BodyStops.asked`): the body of an integral does not end inside a
+ *   group, and a `d` there is a symbol.
+ * - Before the first factor of the body of the big operator
+ *   (`\sum_{k=1}^{3} dx`).
+ * - When a differential follows at the top level of the body of the
+ *   integral, before the next integral sign (see
+ *   `differentialInTokensAfter()`): in `\int_0^1 \sum_{k=1}^{3} d x^k \, dx`
+ *   and in `\int_0^1 \sum_{k=1}^{3} c\,d x_k + 1 \, dx`, the first `d` is a
+ *   coefficient. The differentials after an integral sign are not counted,
+ *   because that integral reads them: in
+ *   `\int_0^1 \sum_{k=1}^{3} k x \, dx + \int_3^4 u \, du`, the body of the
+ *   sum ends before `dx`.
+ *
+ * The integral takes one differential for each of its signs, and so does
+ * each enclosing integral that this integral is at the top level of (see
+ * `BodyStops.inEnclosingBody`). Up to that many differentials with no factor
+ * between them are read together: in
+ * `\int_0^1\int_0^1 \sum_{k=1}^{3} k x y \, dx \, dy`, the body of the sum
+ * ends before `dx`.
+ *
+ * The test reads tokens only: the body of the integral is not parsed again.
+ * It ends the body of the big operator before a `d` that is a coefficient
+ * when the differential of the integral is not at the top level of its body:
+ * `\int_0^1 \sum_{k=1}^{3} c\,d x_k + \frac{dx}{x}` is the integral of the
+ * sum of `c` over `x_k`, as `\int_0^1 c\,d x_k + \frac{dx}{x}` is the
+ * integral of `c` over `x_k`.
+ */
+export function parseBigOperatorBody(
+  parser: Parser,
+  operatorStart: number,
+  parseBody: (
+    endsBody: (parser: Parser) => boolean
+  ) => MathJsonExpression | null
+): MathJsonExpression | null {
+  const bodies = activeBodies.get(parser);
+  const integral = bodies?.at(-1);
+  if (
+    bodies === undefined ||
+    integral === undefined ||
+    integral.asked !== operatorStart
+  )
+    return parseBody(() => false);
+
+  let needed = 0;
+  for (let i = bodies.length - 1; i >= 0; i--) {
+    needed += bodies[i].needed;
+    if (!bodies[i].inEnclosingBody) break;
+  }
+  // The first factor of the body starts after the visual space
+  const start = parser.index;
+  parser.skipVisualSpace();
+  const firstFactor = parser.index;
+  parser.index = start;
+  return parseBody((p) => {
+    const at = p.index;
+    integral.asked = at;
+    if (at <= firstFactor) return false;
+    let ends = integral.operatorEnds.get(at);
+    if (ends === undefined) {
+      const checkpoint = p._diagnosticsCheckpoint();
+      let count = 0;
+      while (count < needed && readDifferential(p) !== null) count += 1;
+      ends = count > 0 && !differentialInTokensAfter(p, p.index, true);
+      p._rollbackDiagnostics(checkpoint);
+      p.index = at;
+      integral.operatorEnds.set(at, ends);
+    }
+    return ends;
+  });
+}
+
+/** The commands of the integrals (see `DEFINITIONS_CALCULUS`). */
+const INTEGRAL_COMMANDS = new Set([
+  '\\int',
+  '\\iint',
+  '\\iiint',
+  '\\oint',
+  '\\oiint',
+  '\\oiiint',
+]);
 
 /**
  * True when the body of an integral should stop at the current token index:
@@ -712,10 +834,18 @@ function isDifferentialToken(parser: Parser, i: number, end: number): boolean {
  * made after an earlier inner integral, and that integral gives no
  * differential to this one (see `parseIntegralAt()`).
  *
+ * With `beforeIntegral`, the search also ends at an integral sign at that
+ * level, and the differentials after that sign do not count (see
+ * `parseBigOperatorBody()`).
+ *
  * The tokens are read with `parser.latex()`, and `parser.index` does not
  * change.
  */
-function differentialInTokensAfter(parser: Parser, from: number): boolean {
+function differentialInTokensAfter(
+  parser: Parser,
+  from: number,
+  beforeIntegral = false
+): boolean {
   // Past the last token, `latex()` gives an empty string; a space token
   // gives `' '`.
   const n = Number.MAX_SAFE_INTEGER;
@@ -739,6 +869,8 @@ function differentialInTokensAfter(parser: Parser, from: number): boolean {
     } else if (t === '{' || t === '(' || t === '[') depth += 1;
     else if (t === '}' || t === ')' || t === ']') depth -= 1;
     else if (depth === 0 && bodyEndTokens().has(t)) return false;
+    else if (depth === 0 && beforeIntegral && INTEGRAL_COMMANDS.has(t))
+      return false;
     else if (depth === 0 && isDifferentialToken(parser, i, n)) return true;
     if (depth < 0) return false;
   }
@@ -1147,6 +1279,7 @@ function parseIntegralBody(
     fn = parser.parseExpression({
       minPrec: 266,
       condition: () => {
+        stops.asked = parser.index;
         found = atDifferential(parser);
         return (
           found || endsTabularCell(parser.peek) || stopAfterTerm(parser, stops)

@@ -156,6 +156,18 @@
 
 ### Resolved Issues
 
+- **An integral of a sum or a product written without parentheses takes the
+  differential after the sum** (CE-2205). `\int_0^1 \sum_{k=1}^{3} k x \, dx`
+  read `dx` as the factors `d` and `x` of the body of the sum, took `d` as
+  the variable of integration and evaluated to `3x^2`, with no error. It is
+  now the integral over `x`, `3`, as with `\left(\sum_{k=1}^{3} k x\right)`.
+  The same holds for `\prod`, for one differential per integral sign
+  (`\int_0^1\int_0^1 \sum_{k=1}^{3} k x y \, dx \, dy` is `3/2`), and the terms
+  after the differential stay outside the integral
+  (`\int_0^1 \sum_{k=1}^{3} k x \, dx + 1` is `4`). A coefficient named `d`
+  before the differential stays a symbol:
+  `\int_0^1 \sum_{k=1}^{3} d x^k \, dx` is `13/12 * d`.
+
 - **`.N()` of a sum with a variable that holds a large exact number gives the
   correct digits when the terms cancel** (CE-1979). With `y` assigned the
   integer `10^30 + 1`, `(y - 10^30).N()` was `0`, so `(y - 10^30 = 1).N()` was
