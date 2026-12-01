@@ -113,6 +113,18 @@
   program. A statement that reads a name that a statement with an error may
   bind is not checked, since the type of that name is a guess (CE-2184).
 
+- **Compiled JavaScript passes a list that `listFrom` builds to a function of
+  the host.** A timer callback that draws a polyline through computed points,
+  with the coordinates collected by
+  `listFrom(flatten(map(p => [p[1], p[2]], points)))`, declined ("a list or a
+  tuple that the interpreter can hold as a lazy collection … or that the code
+  does not know as a List or a Tuple literal") and ran in the interpreter. It
+  now compiles, and the host receives the `List` that the interpreter gives,
+  also through a function of the program, inside a tuple or a record, and for
+  a list of a length known only at run time. This applies to `ListFrom` of one
+  list of real numbers, booleans or strings; of another list (of lists, of
+  tuples, of complex numbers), the call still declines (CE-2170).
+
 ### Resolved Issues
 
 - **`let xs:list<real>=[]`, with no space before `=`, is a declaration.** The

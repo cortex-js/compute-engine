@@ -3733,6 +3733,20 @@ limitations"). `draw(1..3)` declines: the interpreter passes
 of `draw`; `hostSum(filter([1, 2, 3], x => x > 1))` and `hostSum(1..n)`
 decline, lists of a run-time length.
 
+`ListFrom` of one list of real numbers, booleans or strings is taken too, at any
+place of an argument and of any length, a run-time one included (CE-2170).
+The interpreter's value of `ListFrom(L)` is the `List` of the elements of
+`L`, whatever their number (`ce.maxCollectionSize` does not apply), so
+`show(("polyline", listFrom(flatten(map(p => [p[1], p[2]], points)))))`
+passes `Tuple("polyline", List(…))`, and so does `show(("r", listFrom(1..n)))`.
+The operand of `ListFrom` stays what it was: in
+`do { let r = map(x => x + t, L); show(("a", listFrom(r))); show(("b", r)) }`
+the second call declines. `ListFrom` of a list of lists or of a list of
+tuples declines there (`show(("s", listFrom(map(x => (x, t), L))))`): the
+interpreter keeps each element as it is, and the code does not know whether
+an element is a lazy collection. `ListFrom` of every other list (of complex
+numbers, of colours, of records) gives no more than its operand does.
+
 The constructor function of a declared type
 (`function E(kind: string, bad: list<string>) -> E { {kind -> kind, bad -> bad} }`
 of `type E = record{kind: string, bad: list<string>}`) is a function of the
