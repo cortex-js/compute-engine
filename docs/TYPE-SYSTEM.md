@@ -511,6 +511,16 @@ or a string is still one cell for broadcasting.
 of `T | list<T>`: a site that accepts a number or a numeric array of any rank
 spells `number | tensor`.
 
+A free name that is an argument at a parameter declared `broadcastable<T>`
+gets the type `T`, not `broadcastable<T>` (`inferenceTypeFor()`,
+`boxed-expression/validate.ts`): with `f: (broadcastable<number>) -> number`,
+`f(n)` gives `n` the type `number`, as `Sin(n)` does. When `T` is `unknown`,
+the parameter gives the name no type, and the other uses of the name give it
+one. A parameter of a function literal and a local get `broadcastable<T>`:
+the type is a part of the signature of the function, and a parameter with no
+declared type takes a list whole and passes it to the call, which maps it
+(`x ↦ g(x)` is `(x: unknown) -> broadcastable<unknown>`).
+
 **Meet.**
 
 - `list<E1> & list<E2>` is `list<E1 & E2>`. When the element meet is `never`,

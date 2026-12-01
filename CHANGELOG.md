@@ -195,6 +195,29 @@
   another type (`(x: real) ↦ x + 1`) declines, as the interpreter gives an
   `incompatible-type` error.
 
+### Resolved Issues
+
+- **A name with no definition that is passed to a parameter declared
+  `broadcastable<T>` gets the type `T`** (CE-1962). It got the type
+  `broadcastable<T>`, the type of a value that may be a list, so each
+  operator applied to the name was typed as a result that may be a list.
+  With `f` declared `(broadcastable<number>) -> number`, in `f(n) = n + 1`
+  the sum `n + 1` was typed `broadcastable<number>` and is now `number`.
+  With `f` declared `(broadcastable<unknown>) -> unknown`, the sum was typed
+  `list<list<any> | number | tuple> | number | tuple` and is now `number`:
+  the parameter requires nothing of `n`, and the uses of `n` give its type.
+  A list that the name holds later still maps. A parameter of a function
+  that is passed on to such a parameter keeps the type `broadcastable<T>`.
+
+- **A local declared `unknown` whose first value is of a union type is typed
+  with one arm for the arms that widen to the same type** (CE-1962). In a
+  function with `u: tuple<E, E, E>`, where `E` is
+  `real | signed_infinity | nan`, the local `q` of
+  `Declare(q, 'unknown', PointZ(u))` was typed
+  `number | number | number | number`, and the function that returns
+  `(PointX(u), PointY(u), q)` had that type as its third component. The
+  local is now typed `number`.
+
 ## 0.208.0 _2026-11-30_
 
 ### Improvements
@@ -403,15 +426,6 @@
   symbol, such as `(x+y)^2`, keeps the form of before.
 
 ### Resolved Issues
-
-- **A local declared `unknown` whose first value is of a union type is typed
-  with one arm for the arms that widen to the same type** (CE-1962). In a
-  function with `u: tuple<E, E, E>`, where `E` is
-  `real | signed_infinity | nan`, the local `q` of
-  `Declare(q, 'unknown', PointZ(u))` was typed
-  `number | number | number | number`, and the function that returns
-  `(PointX(u), PointY(u), q)` had that type as its third component. The
-  local is now typed `number`.
 
 - **`solve()` finds the roots in a scope where a user function has the name
   of a library operator** (CE-1784). In a scope that defines a function

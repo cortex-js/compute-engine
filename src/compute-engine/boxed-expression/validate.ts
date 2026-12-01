@@ -4754,6 +4754,27 @@ export function validateArguments(
     const numeric = withoutKindArms(t, kinds);
     return numeric === 'never' ? t : numeric;
   };
+  // The type that the narrowing writes on the operand `op`, for the type `t`
+  // of `inferenceTypeAt()`. A free name at a parameter declared
+  // `broadcastable<T>` gets `T`, as a name at a library operator that maps
+  // gets the scalar parameter of the operator (`Sin(n)` gives `n` the type
+  // `number`): with `f: (broadcastable<number>) -> number`, `f(n)` gives
+  // `n` the type `number`. With `broadcastable<T>`, the type of a value
+  // that may be a list of any depth, each operator applied to `n` was typed
+  // with the open form of a result that may be a list. A `T` of `unknown`
+  // requires nothing, and nothing is written.
+  //
+  // A parameter of a function literal and a local keep `broadcastable<T>`:
+  // the type becomes a part of the signature of the function, and a
+  // parameter with no declared type takes a list whole and passes it to the
+  // call, which maps it (`x \mapsto g(x)` is
+  // `(x: unknown) -> broadcastable<unknown>`).
+  const inferenceTypeFor = (op: Expression, t: Type): Type | undefined => {
+    if (!isFreeName(op)) return t;
+    const r = resolveTypeAlias(t);
+    if (typeof r !== 'object' || r.kind !== 'broadcastable') return t;
+    return resolveTypeAlias(r.elements) === 'unknown' ? undefined : r.elements;
+  };
 
   // Give the elements of a list literal operand an element type
   // (`distributeLiteralElementInference()`), for the type `t` that the
@@ -5838,7 +5859,8 @@ export function validateArguments(
   ce._withoutFacts(() => {
     i = 0;
     for (const param of params) {
-      const t = inferenceTypeAt(i, param);
+      const t0 = inferenceTypeAt(i, param);
+      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0);
       if (t !== undefined && !lazy && !deferredIdx.has(i))
         if (
           !isThreadableAt(threadable, i) ||
@@ -5851,7 +5873,8 @@ export function validateArguments(
     }
     for (const param of optParams) {
       if (!finalOps[i]) break;
-      const t = inferenceTypeAt(i, param);
+      const t0 = inferenceTypeAt(i, param);
+      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0);
       if (t !== undefined && !lazy && !deferredIdx.has(i))
         if (
           !isThreadableAt(threadable, i) ||
@@ -5864,7 +5887,8 @@ export function validateArguments(
     }
     if (varParam) {
       for (const op of finalOps.slice(i)) {
-        const t = inferenceTypeAt(i, varParam);
+        const t0 = inferenceTypeAt(i, varParam);
+        const t = t0 === undefined ? t0 : inferenceTypeFor(op, t0);
         if (t !== undefined && !lazy && !deferredIdx.has(i))
           if (
             !isThreadableAt(threadable, i) ||
