@@ -78,6 +78,15 @@
 
 ### Behavior Changes
 
+- **A derivative and an indefinite integral do not use the assumptions about
+  their variable while they are computed** (CE-2225). The variable is bound
+  in the body, as it is for a symbol with a declared type such as
+  `real<0<..>`. After `ce.assume(ce.parse('x > 0'))`, `\frac{d}{dx} |x|`
+  evaluates to `Sign(x)` (before, `1`) and `\int \frac{1}{x} dx` to `ln(|x|)`
+  (before, `ln(x)`). The result is an expression of the symbol `x`, so
+  `simplify()` of the result gives `1` and `ln(x)`. `\int \sqrt{x^2} dx` now
+  stays as written (before, `x^2/2`).
+
 - **A `ReplaceAll` rule for a sum or a product replaces some of the terms of a
   longer sum, or some of the factors of a longer product** (CE-2060). A sum and
   a product take their operands in any order and grouping, so the rule
@@ -155,6 +164,19 @@
   type must fit the definition as before (CE-2172).
 
 ### Resolved Issues
+
+- **An assumption about a symbol does not apply to a bound variable of the
+  same name** (CE-2225). The index of a sum or of a product, the parameter of
+  a function and the variable of a limit are other variables than the symbol.
+  After `ce.assume(ce.parse('k > 0'))`, `\sum_{k=-3}^{3} |k|` simplified to
+  `0`, because `|k|` was rewritten to `k`. It now stays as written, and
+  evaluates to `12`. After `ce.assume(ce.parse('x > 0'))`,
+  `ce.expr(['Apply', ['Function', ['Abs', 'x'], 'x'], -2]).simplify()` was
+  `-2` and is now `2`, and `\lim_{x \to 0} \frac{|x|}{x}` evaluated to `1`
+  and now stays a limit: the function has no limit at `0`. This holds for the
+  sign, the bounds, the comparisons and the memberships of the variable, and
+  for `ce.ask()`. A symbol that is free in the body keeps its assumptions:
+  `\sum_{k=1}^{3} |x| k` is still `6x`.
 
 - **An integral of a sum or a product written without parentheses takes the
   differential after the sum** (CE-2205). `\int_0^1 \sum_{k=1}^{3} k x \, dx`

@@ -115,6 +115,7 @@ import {
 import { matchesSymbol } from '../../math-json/utils.js';
 import { getSignFromAssumptions } from '../assume.js';
 import {
+  factsAreAbout,
   getFactIndex,
   hasAssumptions,
   typeWithFacts,
@@ -2515,7 +2516,12 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // give with the sign of its type, below: with `p: integer<1..>` and
     // `assume(p ≥ 0)`, the assumption gives only `non-negative`, and the
     // type gives `positive`. Before, an assumption hid the sign of the type.
-    const assumed = getSignFromAssumptions(this.engine, this.symbol);
+    // The assumptions are found by name, so they are read only when they
+    // are about the definition of this occurrence: the index `k` of a sum is
+    // not the `k` of `assume(k > 0)`.
+    const assumed = factsAreAbout(this)
+      ? getSignFromAssumptions(this.engine, this.symbol)
+      : undefined;
 
     // A RANGED declaration carries a sign: a symbol declared
     // `integer<1..>` is positive, `real<0..>` non-negative, `real<..0>`
@@ -2714,7 +2720,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // The type cannot prove real-ness. A stored `NotElement(x, RealNumbers)`
     // fact — e.g. derived from `assume(Im(x) > 0)` — refutes it
     // (docs/fungrim/FUNGRIM-PLAN-3-ASSUMPTIONS.md §5.1e): types cannot express negation.
-    if (hasAssumptions(this.engine)) {
+    if (hasAssumptions(this.engine) && factsAreAbout(this)) {
       const facts = getFactIndex(this.engine).membership.get(this._id);
       if (facts?.notIn.some((s) => isSymbol(s, 'RealNumbers'))) return false;
     }

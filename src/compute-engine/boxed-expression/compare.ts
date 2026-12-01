@@ -15,6 +15,7 @@ import {
   compareBounds,
   exactCompareNumbers,
   exactRealValueOf,
+  factsAreAbout,
   isExactRealLiteral,
   mergeTightestBounds,
   relationFromChains,
@@ -1194,6 +1195,8 @@ function eqImpl(
   if (
     isSymbol(a) &&
     isSymbol(b) &&
+    factsAreAbout(a) &&
+    factsAreAbout(b) &&
     relationFromChains(ce, a.symbol, b.symbol) === '='
   )
     return true;
@@ -1241,7 +1244,8 @@ function exactValuesDiffer(a: Expression, b: Expression): boolean {
  * The bounds known for the symbol `x`, from three sources:
  *
  * - the inequalities assumed about it (`assume(x > 0)`), from every scope
- *   in force;
+ *   in force, when they are about the definition that `x` reads
+ *   (`factsAreAbout()`);
  * - the range of its type (`integer<1..>` has the lower bound `1`,
  *   `real<-1..2>` the bounds `-1` and `2`), read by `intervalOfType`;
  * - its sign (`x.sgn`), which also reads its value, a disequality
@@ -1255,7 +1259,9 @@ function exactValuesDiffer(a: Expression, b: Expression): boolean {
  */
 function symbolBounds(x: Expression & { symbol: string }): IntervalBounds {
   const ce = x.engine;
-  const bounds = getInequalityBoundsFromAssumptions(ce, x.symbol);
+  const bounds = factsAreAbout(x)
+    ? getInequalityBoundsFromAssumptions(ce, x.symbol)
+    : {};
   const range = intervalOfType(x.type.type);
   if (range !== undefined) {
     const fromType: IntervalBounds = {};

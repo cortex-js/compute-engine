@@ -26,6 +26,7 @@ import {
 import { groundEnumerationOperand } from '../collection-utils.js';
 import {
   type SubjectPart,
+  factsAreAbout,
   hasAssumptions,
   signFromBounds,
 } from '../boxed-expression/constraint-subject.js';
@@ -124,7 +125,7 @@ export function signFromAssumedPart(
 ): Sign | undefined {
   if (!isSymbol(op) || op.value !== undefined) return undefined;
   // Fast gate: engines with no assumptions do no index work.
-  if (!hasAssumptions(ce)) return undefined;
+  if (!hasAssumptions(ce) || !factsAreAbout(op)) return undefined;
   return signFromBounds(
     getInequalityBoundsFromAssumptions(ce, { symbol: op.symbol, part })
   );
