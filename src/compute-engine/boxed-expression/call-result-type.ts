@@ -557,17 +557,28 @@ export function openArgumentCallType(
 }
 
 /**
- * True when the result type `declared` of a row says no shape: `unknown`,
- * `any`, a `broadcastable<T>`, or the open form of a numeric result over an
- * operand of unknown type (`openDepthScalarArms`). The row
- * `h(u) = k(u)`, with `u: broadcastable<unknown>`, has such a result, and
- * `h(b)` with `b: real` is a number.
+ * True when the result type `declared` of a row says no one shape:
+ * `unknown`, `any`, a `broadcastable<T>`, the open form of a numeric result
+ * over an operand of unknown type (`openDepthScalarArms`), or a union of a
+ * value and lists of it. The row `h(u) = k(u)`, with
+ * `u: broadcastable<unknown>`, has such a result, and `h(b)` with `b: real`
+ * is a number; so has `G_1(P) = G(P) / |G(P)|` when `G` gives a point, and
+ * `G_1` of a point is a point.
  */
 function resultSaysNoShape(declared: Type): boolean {
   const r = resolveTypeAlias(declared);
   if (r === 'unknown' || r === 'any') return true;
-  if (typeof r === 'object' && r.kind === 'broadcastable') return true;
-  return openDepthScalarArms(r) !== undefined;
+  if (typeof r !== 'object') return false;
+  if (r.kind === 'broadcastable') return true;
+  if (openDepthScalarArms(r) !== undefined) return true;
+  // A union of a value and lists of it ("a point, or a list of points"):
+  // the result of a row whose body calls a function that may map.
+  if (r.kind !== 'union') return false;
+  const lists = r.types.filter((arm) => {
+    const a = resolveTypeAlias(arm);
+    return typeof a === 'object' && a.kind === 'list';
+  }).length;
+  return lists > 0 && lists < r.types.length;
 }
 
 /**

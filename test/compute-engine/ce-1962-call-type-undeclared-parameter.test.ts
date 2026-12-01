@@ -472,3 +472,105 @@ describe('rows of a prepared Document: a result that says no shape', () => {
     }
   });
 });
+
+describe('rows of a prepared Document: a result that is a point or a list of points', () => {
+  // `G_1(P) = G(P) / |G(P)|` with `P: broadcastable<unknown>`: its body
+  // calls `G`, which may map, so the result of the row is a union of a point
+  // and lists of points. A call with one point is a point (Tycho,
+  // neyret/dnz1jlbvnn: the call kept the union, which has no layout in
+  // compiled code).
+  test('the call with a point is typed and compiled as a point', () => {
+    const E = 'real | signed_infinity | nan';
+    const BU = 'broadcastable<unknown>';
+    const PL = (a: Json, b: Json): Json => ['PointList', a, b];
+    const d = (x: Json): Json => ['d', x];
+    type Row = { params: string[]; body: Json; formal?: string };
+    const rows: Record<string, Row> = {
+      n: { params: [], body: 4 },
+      e: { params: [], body: 0.01 },
+      P0: { params: [], body: PL(-3.43, 5.75) },
+      d: {
+        params: ['P'],
+        body: [
+          'Subtract',
+          [
+            'Power',
+            [
+              'Add',
+              ['Power', ['Abs', ['PointX', 'P']], 'n'],
+              ['Power', ['Abs', ['PointY', 'P']], 'n'],
+            ],
+            ['Divide', 1, 'n'],
+          ],
+          1,
+        ],
+        formal: `broadcastable<tuple<${E}, ${E}>>`,
+      },
+      G: {
+        params: ['P'],
+        body: [
+          'Divide',
+          PL(
+            [
+              'Subtract',
+              d(['Add', 'P', PL('e', 0)]),
+              d(['Subtract', 'P', PL('e', 0)]),
+            ],
+            [
+              'Subtract',
+              d(['Add', 'P', PL(0, 'e')]),
+              d(['Subtract', 'P', PL(0, 'e')]),
+            ]
+          ),
+          ['Multiply', 2, 'e'],
+        ],
+        formal: BU,
+      },
+      G1: {
+        params: ['P'],
+        body: ['Divide', ['G', 'P'], ['Abs', ['G', 'P']]],
+        formal: BU,
+      },
+    };
+    const ce = new ComputeEngine();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports(() => {});
+    const revision = imports.prepare(
+      Object.keys(rows).map((id) => ({
+        id,
+        latex: id,
+        ...(rows[id].formal !== undefined
+          ? { formalTypes: { P: rows[id].formal } }
+          : {}),
+      })),
+      {
+        split: (source) =>
+          source in rows ? { head: source, body: '' } : undefined,
+        recognize: (row) => ({
+          role: rows[row.id].params.length === 0 ? 'value' : 'function',
+          head: { name: row.id, params: rows[row.id].params },
+          bodyJson: rows[row.id].body,
+        }),
+        normalize: (raw) => raw,
+      }
+    );
+    ce.pushScope(revision.scope);
+    try {
+      expect(revision.rowErrors.size).toBe(0);
+      const call = ce.box(['G1', 'P0'] as never);
+      expect(call.type.toString()).toBe('tuple<number, number>');
+      const compiled = compile(call, {
+        to: 'javascript',
+        fallback: false,
+      } as never) as unknown as { run: (v: object) => number[] };
+      const [x, y] = compiled.run({});
+      expect(x).toBeCloseTo(-0.20764005532, 9);
+      expect(y).toBeCloseTo(0.97820529922, 9);
+    } finally {
+      ce.popScope();
+      revision.dispose();
+      imports.dispose();
+      environment.dispose();
+    }
+  });
+});
