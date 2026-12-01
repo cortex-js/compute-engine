@@ -1,0 +1,36 @@
+// Edge accumulation: the declaring program run K times, then the dispatch loop.
+const root = process.env.CE_ROOT!;
+const K = Number(process.env.K ?? 50);
+const { ComputeEngine } = await import(root + '/src/compute-engine/index.ts');
+const { executeEpsil } = await import(root + '/src/epsil/execute-epsil.ts');
+const decl = `
+protocol Shape {
+  function area(self: Self) -> real
+  readonly w: real
+}
+type Rect = object{w: real, h: real} is Shape { function area(self) { self.w * self.h } }
+type Sq = object{w: real} is Shape { function area(self) { self.w * self.w } }
+type Circ = object{w: real} is Shape { function area(self) { 3 * self.w * self.w } }
+`;
+const typesOnly = decl.split('\n').filter((l) => l.startsWith('type')).join('\n');
+const loop = `
+let shapes = [Rect(w: 1, h: 2), Sq(w: 3), Circ(w: 2)]
+let total = 0
+for i in 1..300 { for s in shapes { total = total + s.area() + s.w } }
+total
+`;
+const ce = new ComputeEngine();
+executeEpsil(ce, decl);
+const t0 = performance.now();
+for (let k = 0; k < K; k++) executeEpsil(ce, typesOnly);
+const rerun = performance.now() - t0;
+const times: number[] = [];
+let v = '';
+for (let r = 0; r < 5; r++) {
+  const t = performance.now();
+  const res = executeEpsil(ce, loop);
+  times.push(performance.now() - t);
+  v = String(res.value);
+}
+times.sort((a, b) => a - b);
+console.log(JSON.stringify({ root: root.slice(-8), K, edges: ce._protocolRegistry.Shape.conformances.length, rerunMs: Math.round(rerun), dispatchMedianMs: Math.round(times[2]), v }));

@@ -1,0 +1,998 @@
+diff --git a/src/common/type/conditional-conformance.ts b/src/common/type/conditional-conformance.ts
+index 1b24663e0..abcf24bdb 100644
+--- a/src/common/type/conditional-conformance.ts
++++ b/src/common/type/conditional-conformance.ts
+@@ -159,7 +159,8 @@ function matchHead(
+ 
+     case 'reference': {
+       const other = subject as TypeReference;
+-      if (pattern.name !== other.name) return false;
++      if ((pattern.key ?? pattern.name) !== (other.key ?? other.name))
++        return false;
+       const args = pattern.args;
+       const otherArgs = other.args;
+       if (
+diff --git a/src/common/type/instantiate.ts b/src/common/type/instantiate.ts
+index 0c2028549..101c28967 100644
+--- a/src/common/type/instantiate.ts
++++ b/src/common/type/instantiate.ts
+@@ -3166,7 +3166,7 @@ function walkPattern(
+       if (
+         typeof actual !== 'object' ||
+         actual.kind !== 'reference' ||
+-        actual.name !== pattern.name ||
++        (actual.key ?? actual.name) !== (pattern.key ?? pattern.name) ||
+         actual.args === undefined ||
+         actual.args.length !== pattern.args.length
+       )
+diff --git a/src/common/type/reduce.ts b/src/common/type/reduce.ts
+index 9b8f6601a..cae7b3efe 100644
+--- a/src/common/type/reduce.ts
++++ b/src/common/type/reduce.ts
+@@ -1877,7 +1877,7 @@ function sameHeadArguments(a: Type, b: Type): [Type[], Type[]] | null {
+ 
+     case 'reference': {
+       const other = b as TypeReference;
+-      if (a.name !== other.name) return null;
++      if ((a.key ?? a.name) !== (other.key ?? other.name)) return null;
+       // A parameterized NOMINAL application keeps its arguments; a bare
+       // reference has none to compare, so it takes the reduction path.
+       if (a.args === undefined || other.args === undefined) return null;
+diff --git a/src/common/type/reference.ts b/src/common/type/reference.ts
+index 56cdf6d8f..3db65fe46 100644
+--- a/src/common/type/reference.ts
++++ b/src/common/type/reference.ts
+@@ -32,6 +32,7 @@ export function applyTypeReference(
+     name: record.name,
+     args,
+   } as TypeReference;
++  if (record.key !== undefined) applied.key = record.key;
+   Object.defineProperty(applied, 'def', {
+     get: () => record.def,
+     enumerable: true,
+@@ -61,6 +62,36 @@ export function applyTypeReference(
+   return applied;
+ }
+ 
++/** The identity key of a reference (stage A prototype): `key` when a later
++ * program declared the name again, the name otherwise. */
++export function referenceKey(ref: Readonly<TypeReference>): string {
++  return ref.key ?? ref.name;
++}
++
++/** STAGE A PROTOTYPE: every declaration record of a registry by its identity
++ * key, so that a key written into a string (the `nominal` of the compiler IR)
++ * finds the record it was built from after a later program declared the name
++ * again. Holds the old records alive; a full version keys a weak table or
++ * stores the record itself. */
++const RECORDS_BY_KEY = new WeakMap<object, Map<string, TypeReference>>();
++
++export function noteRecordKey(registry: object, record: TypeReference): void {
++  let table = RECORDS_BY_KEY.get(registry);
++  if (table === undefined) RECORDS_BY_KEY.set(registry, (table = new Map()));
++  table.set(referenceKey(record), record);
++}
++
++/** The declaration record of `registry` whose identity key is `key`. */
++export function recordOfKey(
++  registry: Record<string, TypeReference>,
++  key: string
++): TypeReference | undefined {
++  const hash = key.indexOf('#');
++  const current = registry[hash < 0 ? key : key.slice(0, hash)];
++  if (current !== undefined && referenceKey(current) === key) return current;
++  return RECORDS_BY_KEY.get(registry)?.get(key);
++}
++
+ /** The DECLARATION record behind a reference: the back-pointer for an applied
+  * one, the reference itself for a declaration record or an unparameterized
+  * use. Total — a caller never has to case-split on which it holds. */
+diff --git a/src/common/type/serialize.ts b/src/common/type/serialize.ts
+index df4c9c4c2..2bc95b01c 100644
+--- a/src/common/type/serialize.ts
++++ b/src/common/type/serialize.ts
+@@ -61,11 +61,41 @@ let ELIDE_STATED_PURE = false;
+  */
+ export function typeToDedupKey(type: Type): string {
+   if (typeof type === 'string') return type;
++  const keys = PRINT_KEYS;
+   ELIDE_STATED_PURE = true;
++  PRINT_KEYS = true;
+   try {
+     return typeToString(type);
+   } finally {
+     ELIDE_STATED_PURE = false;
++    PRINT_KEYS = keys;
++  }
++}
++
++/**
++ * STAGE A PROTOTYPE: while set, {@link typeToString} writes a reference by
++ * its identity KEY (`Point#2`) rather than its name, so that two records of
++ * one name give two keys. Set by the key builders ({@link typeToDedupKey},
++ * {@link typeToIdentityKey}, {@link typeToKeyString}); display keeps the name.
++ */
++let PRINT_KEYS = false;
++
++/** The display form of a string built from identity keys: `Point#2` reads
++ * `Point` (stage A prototype). A type name never contains `#`. */
++export function displayOfKey(s: string): string {
++  return s.includes('#') ? s.replace(/#\d+/g, '') : s;
++}
++
++/** The serialization of `type` with every reference written by its identity
++ * key: a key for a table, never text for a reader (stage A prototype). */
++export function typeToKeyString(type: Type): string {
++  if (typeof type === 'string') return type;
++  const keys = PRINT_KEYS;
++  PRINT_KEYS = true;
++  try {
++    return typeToString(type);
++  } finally {
++    PRINT_KEYS = keys;
+   }
+ }
+ 
+@@ -76,7 +106,7 @@ export function typeToDedupKey(type: Type): string {
+  * intern table, `intern.ts`) keeps the two spellings of one signature apart.
+  */
+ export function typeToIdentityKey(type: Type): string {
+-  return typeToString(type);
++  return typeToKeyString(type);
+ }
+ 
+ export function typeToString(type: Type, precedence = 0): string {
+@@ -116,8 +146,10 @@ export function typeToString(type: Type, precedence = 0): string {
+       // variance markers belong to the clause, never to an application.
+       result =
+         type.args === undefined
+-          ? type.name
+-          : `${type.name}<${type.args.map((t) => typeToString(t)).join(', ')}>`;
++          ? PRINT_KEYS
++            ? (type.key ?? type.name)
++            : type.name
++          : `${PRINT_KEYS ? (type.key ?? type.name) : type.name}<${type.args.map((t) => typeToString(t)).join(', ')}>`;
+       break;
+ 
+     case 'variable':
+diff --git a/src/common/type/subtype.ts b/src/common/type/subtype.ts
+index 1daeee8da..c79c0379b 100644
+--- a/src/common/type/subtype.ts
++++ b/src/common/type/subtype.ts
+@@ -3020,7 +3020,7 @@ function isSubtypeRules(
+     !(
+       typeof rhs !== 'string' &&
+       rhs.kind === 'reference' &&
+-      rhs.name === lhs.name
++      (rhs.key ?? rhs.name) === (lhs.key ?? lhs.name)
+     )
+   ) {
+     // Coinductive cycle rule, keyed on the PAIR (alias, rhs). A recursive
+@@ -4948,7 +4948,7 @@ function sameTypeApplication(
+   lhs: Readonly<TypeReference>,
+   rhs: Readonly<TypeReference>
+ ): boolean {
+-  if (lhs.name !== rhs.name) return false;
++  if ((lhs.key ?? lhs.name) !== (rhs.key ?? rhs.name)) return false;
+   const a = lhs.args;
+   const b = rhs.args;
+   if (a === undefined || b === undefined) return a === b;
+diff --git a/src/common/type/types.ts b/src/common/type/types.ts
+index 074e74f1a..a8f567c7c 100644
+--- a/src/common/type/types.ts
++++ b/src/common/type/types.ts
+@@ -759,6 +759,13 @@ export type TupleType = {
+ export type TypeReference = {
+   kind: 'reference';
+   name: string;
++  /** STAGE A PROTOTYPE (`docs/plans/2026-11-30-scoped-types-and-protocols.md`
++   * §3.2): the identity key of the declaration record. Absent for the first
++   * record of a name (the key is then the name); `Name#2`, `Name#3`, … for a
++   * record that a later program declared under a name already declared.
++   * Copied onto an applied reference. Compared instead of `name` wherever
++   * two references are told apart; never printed for display. */
++  key?: string;
+   alias: boolean;
+   def: Type | undefined;
+   /** The documentation comment on the type declaration. @internal */
+diff --git a/src/compute-engine/binding-unit.ts b/src/compute-engine/binding-unit.ts
+index decdcb3f9..5a00cdb81 100644
+--- a/src/compute-engine/binding-unit.ts
++++ b/src/compute-engine/binding-unit.ts
+@@ -1,3 +1,4 @@
++import { typeToKeyString } from '../common/type/serialize.js';
+ import { BoxedType } from '../common/type/boxed-type.js';
+ import { narrow } from '../common/type/utils.js';
+ import {
+@@ -343,7 +344,10 @@ export class UnitEnvironment {
+       // cause context (`undoJournal()` does not remove a write from this
+       // list): the write of the later pass replaces it.
+       const last = list[list.length - 1];
+-      if (last !== undefined && last.type.toString() === type.toString())
++      if (
++        last !== undefined &&
++        typeToKeyString(last.type.type) === typeToKeyString(type.type)
++      )
+         list.pop();
+       list.push({ type, cause });
+       // Keep the first write and the last ones, as the history of a
+diff --git a/src/compute-engine/boxed-expression/boxed-function.ts b/src/compute-engine/boxed-expression/boxed-function.ts
+index 20c8a32bf..994ed9b5f 100644
+--- a/src/compute-engine/boxed-expression/boxed-function.ts
++++ b/src/compute-engine/boxed-expression/boxed-function.ts
+@@ -1,3 +1,4 @@
++import { typeToKeyString } from '../../common/type/serialize.js';
+ import { typeWithFacts } from './constraint-subject.js';
+ import { modHookAnswer } from './evaluate-mod.js';
+ import { programSourceOrder } from '../statement-position.js';
+@@ -2453,7 +2454,8 @@ export class BoxedFunction
+     if (
+       this._def &&
+       previousSignature !== def.signature &&
+-      previousSignature.toString() !== def.signature.toString()
++      typeToKeyString(previousSignature.type) !==
++        typeToKeyString(def.signature.type)
+     )
+       this.engine._noteInferenceWrite({
+         name: this._operator,
+diff --git a/src/compute-engine/boxed-expression/boxed-object.ts b/src/compute-engine/boxed-expression/boxed-object.ts
+index 2406a7b97..dbfd95270 100644
+--- a/src/compute-engine/boxed-expression/boxed-object.ts
++++ b/src/compute-engine/boxed-expression/boxed-object.ts
+@@ -1,3 +1,4 @@
++import { typeToKeyString } from '../../common/type/serialize.js';
+ import type { MathJsonExpression } from '../../math-json/types.js';
+ 
+ import type {
+@@ -144,7 +145,8 @@ export function isRedundantStore(
+ ): boolean {
+   if (current === next) return true;
+   if (current === undefined) return false;
+-  if (current.type.toString() !== next.type.toString()) return false;
++  if (typeToKeyString(current.type.type) !== typeToKeyString(next.type.type))
++    return false;
+   if (isNumber(current) && isNumber(next)) return current.isSame(next);
+   if (isString(current) && isString(next)) return current.isSame(next);
+   return false;
+diff --git a/src/compute-engine/boxed-expression/boxed-value-definition.ts b/src/compute-engine/boxed-expression/boxed-value-definition.ts
+index 31de4ecb3..6bf8398c4 100644
+--- a/src/compute-engine/boxed-expression/boxed-value-definition.ts
++++ b/src/compute-engine/boxed-expression/boxed-value-definition.ts
+@@ -36,7 +36,10 @@ import {
+ 
+ import type { EffectSet, Type, TypeString } from '../../common/type/types.js';
+ import { parseType } from '../../common/type/parse.js';
+-import { typeToString } from '../../common/type/serialize.js';
++import {
++  typeToKeyString,
++  typeToString,
++} from '../../common/type/serialize.js';
+ import {
+   collectionElementType,
+   containsSignatureArm,
+@@ -942,7 +945,8 @@ export class _BoxedValueDefinition
+       const after = this.declaredType;
+       formulaTypeChanged =
+         formulaTypeBefore.type !== after.type &&
+-        formulaTypeBefore.toString() !== after.toString();
++        typeToKeyString(formulaTypeBefore.type) !==
++          typeToKeyString(after.type);
+     }
+     const typeRead =
+       (this._isConstant && !isActivatedDefinition(this)) ||
+diff --git a/src/compute-engine/compilation/ir/lower-arrays.ts b/src/compute-engine/compilation/ir/lower-arrays.ts
+index 41b3df54c..204b8954b 100644
+--- a/src/compute-engine/compilation/ir/lower-arrays.ts
++++ b/src/compute-engine/compilation/ir/lower-arrays.ts
+@@ -1,3 +1,4 @@
++import { recordOfKey, referenceKey } from '../../../common/type/reference.js';
+ /**
+  * The lowering of the mutable arrays of the engine (`array<T>`, a
+  * `BoxedArray`) on JavaScript, for arrays of machine cells
+@@ -108,7 +109,7 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
+   // its field names.
+   const tag =
+     typeof c === 'object' && c.kind === 'reference' && !c.alias
+-      ? c.name
++      ? referenceKey(c)
+       : 'Tuple';
+   const body = resolveTypeReference(c);
+   const names =
+@@ -771,7 +772,8 @@ export function arrayLowering(
+       ce: ComputeEngine,
+       name: string | undefined
+     ): boolean => {
+-      const ref = name === undefined ? undefined : ce._typeRegistry[name];
++      const ref =
++        name === undefined ? undefined : recordOfKey(ce._typeRegistry, name);
+       return ref !== undefined && arrayStorageKind(ref).tuple;
+     },
+ 
+diff --git a/src/compute-engine/compilation/ir/lower-context.ts b/src/compute-engine/compilation/ir/lower-context.ts
+index dffb00cd6..d9a8577ae 100644
+--- a/src/compute-engine/compilation/ir/lower-context.ts
++++ b/src/compute-engine/compilation/ir/lower-context.ts
+@@ -1,3 +1,4 @@
++import { referenceKey } from '../../../common/type/reference.js';
+ /**
+  * What the three files of the lowering share: the `Decline` of a program
+  * out of scope, the frames of names, and the operations of the walk that
+@@ -786,7 +787,12 @@ export function declaredRecord(e: Fn): DeclaredRecord | undefined {
+     (type.def.kind !== 'record' && type.def.kind !== 'tuple')
+   )
+     return undefined;
+-  return { key: od, literal: literal as Fn, nominal: type.name, def: type.def };
++  return {
++    key: od,
++    literal: literal as Fn,
++    nominal: referenceKey(type),
++    def: type.def,
++  };
+ }
+ 
+ /** The call `e` of the constructor of the declared type `d` takes the raw
+diff --git a/src/compute-engine/compilation/ir/lower-functions.ts b/src/compute-engine/compilation/ir/lower-functions.ts
+index d199312da..c836ce22f 100644
+--- a/src/compute-engine/compilation/ir/lower-functions.ts
++++ b/src/compute-engine/compilation/ir/lower-functions.ts
+@@ -1,3 +1,4 @@
++import { referenceKey } from '../../../common/type/reference.js';
+ /**
+  * The lowering of user functions: a call of a user function is a call of
+  * an IR function, which is lowered once per binding (the definition that
+@@ -1449,11 +1450,11 @@ export function functionLowering(
+         const s = e.ops[i]?.type.type;
+         if (
+           typeof nominal === 'object' &&
+-          h.nominal !== nominal.name &&
++          h.nominal !== referenceKey(nominal) &&
+           !(
+             typeof s === 'object' &&
+             s.kind === 'reference' &&
+-            s.name === h.nominal &&
++            referenceKey(s) === h.nominal &&
+             isSubtype(s, nominal)
+           )
+         )
+diff --git a/src/compute-engine/compilation/ir/lower-match.ts b/src/compute-engine/compilation/ir/lower-match.ts
+index e54723cfe..cbd97485e 100644
+--- a/src/compute-engine/compilation/ir/lower-match.ts
++++ b/src/compute-engine/compilation/ir/lower-match.ts
+@@ -1,3 +1,4 @@
++import { recordOfKey } from '../../../common/type/reference.js';
+ /**
+  * The lowering of `N`, `MatchesType`, `Match`, and `Element` of a number
+  * set (README, "Match, x is T and N"; CE-1652, step 1; CE-1738). No
+@@ -91,7 +92,7 @@ function valueTypeOf(
+   if (isRecord(t)) {
+     if (t.nominal !== undefined) {
+       const ce = e.engine as unknown as IComputeEngine;
+-      const r = ce._typeResolver.resolve(t.nominal) as
++      const r = recordOfKey(ce._typeRegistry, t.nominal) as
+         TypeReference | undefined;
+       return r === undefined || (r.typeParams?.length ?? 0) > 0 ? undefined : r;
+     }
+diff --git a/src/compute-engine/compilation/ir/lower-protocols.ts b/src/compute-engine/compilation/ir/lower-protocols.ts
+index 3221fa92d..b348272e2 100644
+--- a/src/compute-engine/compilation/ir/lower-protocols.ts
++++ b/src/compute-engine/compilation/ir/lower-protocols.ts
+@@ -1,3 +1,4 @@
++import { recordOfKey } from '../../../common/type/reference.js';
+ /**
+  * The dispatch of a protocol method at compile time (README, "Records";
+  * CE-1652, step 4): a call whose head is the dispatcher of a protocol
+@@ -171,7 +172,9 @@ export function protocolLowering(cx: Lowering) {
+       );
+     if (t.nominal === undefined)
+       decline(receiver, `${what} on a record of no named type`);
+-    const T = ce._typeResolver.resolve(t.nominal) as TypeReference | undefined;
++    const T = recordOfKey(ce._typeRegistry, t.nominal) as
++      | TypeReference
++      | undefined;
+     if (T === undefined)
+       decline(receiver, `${what} on a record of the unknown type ${t.nominal}`);
+     // A value of a parameterized type has a type of its arguments at run
+diff --git a/src/compute-engine/compilation/ir/lower-records.ts b/src/compute-engine/compilation/ir/lower-records.ts
+index 9735de36f..102872006 100644
+--- a/src/compute-engine/compilation/ir/lower-records.ts
++++ b/src/compute-engine/compilation/ir/lower-records.ts
+@@ -1,3 +1,4 @@
++import { referenceKey } from '../../../common/type/reference.js';
+ /**
+  * The lowering of records (README, "Records"; CE-1652, step 2): a value
+  * whose fields each have a settled shape, made by the constructor of a
+@@ -82,7 +83,7 @@ export function recordConstructor(
+   if (body === undefined || body.length !== e.nops) return undefined;
+   const names = recordNames(t);
+   return {
+-    nominal: (t as TypeReference).name,
++    nominal: referenceKey(t as TypeReference),
+     types: body.map((x) => x.type),
+     ...(names === undefined ? {} : { names }),
+   };
+@@ -115,7 +116,7 @@ export function numericRecordInput(
+   return {
+     lane: 'record',
+     shape: [],
+-    nominal: nominal.name,
++    nominal: referenceKey(nominal),
+     names: body.map((x) => x.name!),
+     fields: body.map((x) => ({
+       lane: isSubtype(x.type, 'integer') ? 'integer' : 'real',
+@@ -155,7 +156,7 @@ export function fieldRecordInput(
+   return {
+     lane: 'record',
+     shape: [],
+-    nominal: nominal.name,
++    nominal: referenceKey(nominal),
+     names: body.map((x) => x.name!),
+     fields: body.map((x): IRType =>
+       isSubtype(x.type, 'real')
+@@ -629,7 +630,11 @@ export function recordLowering(
+    *  `Typed(y, nominal)` of a declared result, the type of `y`. */
+   const payloadType = (x: Expression, nominal: string): Type => {
+     const t = x.type.type;
+-    if (typeof t !== 'object' || t.kind !== 'reference' || t.name !== nominal)
++    if (
++      typeof t !== 'object' ||
++      t.kind !== 'reference' ||
++      referenceKey(t) !== nominal
++    )
+       return t;
+     const last = isFunction(x, 'Block') && x.nops > 0 ? x.ops[x.nops - 1] : x;
+     return isFunction(last, 'Typed') ? last.ops[0].type.type : t;
+diff --git a/src/compute-engine/compilation/ir/print-js.ts b/src/compute-engine/compilation/ir/print-js.ts
+index e7f2fe018..1c68a5775 100644
+--- a/src/compute-engine/compilation/ir/print-js.ts
++++ b/src/compute-engine/compilation/ir/print-js.ts
+@@ -1,3 +1,4 @@
++import { displayOfKey } from '../../../common/type/serialize.js';
+ /**
+  * The JavaScript printer of the slice compiler, in the form of stored
+  * code (`StoredJavaScript`): `preambleOnce`, the
+@@ -1331,9 +1332,17 @@ function boxValue(
+           ce.function('KeyValuePair', [ce.string(t.names![k]), y])
+         )
+       );
+-      return t.nominal === undefined ? d : ce.function(t.nominal, [d]);
++      // STAGE A PROTOTYPE: `nominal` is an identity key; the head is the
++      // name, which resolves to the NEWEST record (a full version applies the
++      // constructor of the record the key names).
++      return t.nominal === undefined
++        ? d
++        : ce.function(displayOfKey(t.nominal), [d]);
+     }
+-    return ce.function(t.nominal ?? t.head!, fields);
++    return ce.function(
++      t.nominal === undefined ? t.head! : displayOfKey(t.nominal),
++      fields
++    );
+   }
+   if (t.shape.length > 0) {
+     // The element of a list of records is of its record type.
+diff --git a/src/compute-engine/engine-declarations.ts b/src/compute-engine/engine-declarations.ts
+index d63b39848..c61f6a3ce 100644
+--- a/src/compute-engine/engine-declarations.ts
++++ b/src/compute-engine/engine-declarations.ts
+@@ -66,7 +66,11 @@ import {
+   validateValueParameters,
+   valueVariableNamesOf,
+ } from '../common/type/instantiate.js';
+-import { declarationOf, forwardArities } from '../common/type/reference.js';
++import {
++  declarationOf,
++  forwardArities,
++  noteRecordKey,
++} from '../common/type/reference.js';
+ import { verifyVariance } from '../common/type/variance.js';
+ import type { VarianceResult } from '../common/type/variance.js';
+ import { BoxedType } from '../common/type/boxed-type.js';
+@@ -211,7 +215,10 @@ import {
+   mentionsQuantifiedVariable,
+   restParameterIndex,
+ } from './boxed-expression/function-literal.js';
+-import { typeToString } from '../common/type/serialize.js';
++import {
++  typeToKeyString,
++  typeToString,
++} from '../common/type/serialize.js';
+ import { assertWritableImport } from './boxed-expression/prepared-import-binding.js';
+ import { assertNoOwnImportView, assertNotImportView } from './import-views.js';
+ import { ConstantAssignmentError } from './constant-assignment-error.js';
+@@ -1277,7 +1284,17 @@ export function declareType(
+   // subtyping verdicts for the same pair of types, and a mutually recursive
+   // set needed a THIRD notebook run to converge. The definition is the
+   // record's, so replacing the definition means writing the record.
+-  const replacesInPlace = existing !== undefined && !fulfillsForwardRef;
++  //
++  // STAGE A PROTOTYPE (`docs/plans/2026-11-30-scoped-types-and-protocols.md`,
++  // rule A1): a later program's declaration of a declared name creates a NEW
++  // record and installs it under the name; the types and values that captured
++  // the old record keep it (A4). The record of a registered KIND TYPE is still
++  // replaced in place: the value-kind registry holds it by identity
++  // (`value-kinds.ts`), which a full stage A keys on `key` instead.
++  const replacesInPlace =
++    existing !== undefined && !fulfillsForwardRef && replacesKindType;
++  const createsNew =
++    existing !== undefined && !fulfillsForwardRef && !replacesKindType;
+ 
+   // D5, atomicity: the value half is checked BEFORE anything is mutated, so a
+   // collision leaves neither namespace touched — not the existing type record,
+@@ -1331,7 +1348,15 @@ export function declareType(
+     delete existing!.typeParams;
+     delete existing!._varianceState;
+     delete existing!._varianceBlockedOn;
+-  } else registry[name] = { kind: 'reference', name, alias, def: undefined };
++  } else if (createsNew)
++    registry[name] = {
++      kind: 'reference',
++      name,
++      key: nextRecordKey(registry, name),
++      alias,
++      def: undefined,
++    };
++  else registry[name] = { kind: 'reference', name, alias, def: undefined };
+   // The clause goes on the placeholder, BEFORE the body parses: a generic
+   // alias that applies itself is then detected unambiguously (the record has
+   // `typeParams` and no `def` yet) as `generic-alias-self-reference`.
+@@ -1386,9 +1411,13 @@ export function declareType(
+         ._declaredByStatement;
+       return;
+     }
++    // A new record of a declared name (stage A) puts the previous record back.
++    if (createsNew) {
++      registry[name] = existing!;
++      return;
++    }
+     // A first declaration: the placeholder is this handler's own, so undoing it
+-    // is removing it. (Every case with an `existing` record is handled above —
+-    // both reuse it in place.)
++    // is removing it.
+     delete registry[name];
+   };
+ 
+@@ -1551,6 +1580,7 @@ export function declareType(
+   // Adjust the definition (the type references in the type will point to
+   // the placeholder record)
+   registry[name].def = def;
++  noteRecordKey(registry, registry[name]);
+ 
+   // Hook B: this declaration may have fulfilled the forward reference a
+   // provisionally-accepted one was waiting on. Verify every group that has
+@@ -1679,10 +1709,32 @@ export function declareType(
+     // Idempotent: this runs on the static pre-pass AND the evaluation pass of
+     // the same `type` statement, and emits its own events only when a verdict
+     // actually moved.
+-    resettleTypeConformances(ce);
++    // STAGE A PROTOTYPE: a new record leaves every existing edge's target as
++    // it was, so the sweep has nothing to re-settle; measured to move only
++    // edges whose stored type TEXT now resolves to the new record
++    // (`docs/plans/2026-11-30-scoped-types-and-protocols.md` §3.3).
++    if (!createsNew)
++      resettleTypeConformances(
++        ce,
++        fulfillsForwardRef ? 'forward' : 'settle'
++      );
+   }
+ }
+ 
++/** STAGE A PROTOTYPE: the identity key of a new record of the declared name
++ * `name`, `name#2`, `name#3`, …. The counter is per registry and never goes
++ * back, so a record that the static pre-pass created and rolled back does not
++ * share its key with the record the evaluation then creates. */
++const RECORD_GENERATIONS = new WeakMap<object, Map<string, number>>();
++export function nextRecordKey(registry: object, name: string): string {
++  let generations = RECORD_GENERATIONS.get(registry);
++  if (generations === undefined)
++    RECORD_GENERATIONS.set(registry, (generations = new Map()));
++  const n = (generations.get(name) ?? 1) + 1;
++  generations.set(name, n);
++  return `${name}#${n}`;
++}
++
+ /** Does `name` on its own parse as a type? True for a grammar PRIMITIVE
+  * (`integer`, `list`, `nothing`) as well as for a declared name — the two are
+  * one question only the type parser can answer, since a primitive never
+@@ -1913,6 +1965,18 @@ export function declareSumType(
+   };
+ 
+   try {
++    // STAGE A PROTOTYPE: a sum declared again by a later program gets a NEW
++    // record (rule A1), installed as a fresh promise BEFORE the variants, so
++    // that their payloads capture the new sum, not the previous one. The
++    // registry rollback point above puts the previous record back.
++    if (registry[name]?.def !== undefined)
++      registry[name] = {
++        kind: 'reference',
++        name,
++        key: nextRecordKey(registry, name),
++        alias: false,
++        def: undefined,
++      };
+     // A3 — the promise, made before the variants that reference it.
+     const promise = ce._typeResolver.forward(name)!;
+     // A GENERIC sum's promise carries its clause, so a payload may apply it
+@@ -4884,7 +4948,10 @@ function deriveAndWriteAssignedType(
+ /** True when `after` is not the type `before`: compared as objects, then
+  * by their printed forms. */
+ function typeChanged(before: BoxedType, after: BoxedType): boolean {
+-  return before.type !== after.type && before.toString() !== after.toString();
++  return (
++    before.type !== after.type &&
++    typeToKeyString(before.type) !== typeToKeyString(after.type)
++  );
+ }
+ 
+ /**
+diff --git a/src/compute-engine/engine-inspectable-scope.ts b/src/compute-engine/engine-inspectable-scope.ts
+index 05780d0bb..c4986e280 100644
+--- a/src/compute-engine/engine-inspectable-scope.ts
++++ b/src/compute-engine/engine-inspectable-scope.ts
+@@ -1,3 +1,4 @@
++import { typeToKeyString } from '../common/type/serialize.js';
+ import type { Type, TypeString } from '../common/type/types.js';
+ import { BoxedType } from '../common/type/boxed-type.js';
+ 
+@@ -132,7 +133,7 @@ class _InspectableScope implements InspectableScope {
+     // A no-op "narrowing" (the definition already had this type) is not a
+     // change the caller needs to see.
+     if (from === to) return;
+-    if (from.toString() === to.toString()) return;
++    if (typeToKeyString(from.type) === typeToKeyString(to.type)) return;
+ 
+     // The definition must live in an ENCLOSING scope. Two exclusions:
+     // - this scope's own bindings: containment worked, nothing to report;
+diff --git a/src/compute-engine/engine-protocols.ts b/src/compute-engine/engine-protocols.ts
+index f71388415..9e6b17d10 100644
+--- a/src/compute-engine/engine-protocols.ts
++++ b/src/compute-engine/engine-protocols.ts
+@@ -17,9 +17,12 @@ import {
+ } from './declaration-origin.js';
+ import { parseType } from '../common/type/parse.js';
+ import {
++  displayOfKey,
+   parameterDefaultToString,
++  typeToKeyString,
+   typeToString,
+ } from '../common/type/serialize.js';
++import { declarationOf, referenceKey } from '../common/type/reference.js';
+ import {
+   isObjectType,
+   isSubtype,
+@@ -452,6 +455,9 @@ export function protocolExtendsConflicts(
+  * `options.extends` is the parent list (see the "Protocol extension" section
+  * above). The host passes its option unchecked, so it is validated here.
+  */
++/** STAGE A PROTOTYPE switch: a protocol declared again is a new record. */
++const STAGE_A_NEW_PROTOCOL_RECORD = true;
++
+ export function declareProtocolImpl(
+   ce: IComputeEngine,
+   name: string,
+@@ -596,6 +602,49 @@ export function declareProtocolImpl(
+   const previousClosure =
+     existing === undefined ? [] : protocolClosure(ce, name);
+   const nextClosure = [...closureOfParents(ce, parents), name];
++  // STAGE A PROTOTYPE (`docs/plans/2026-11-30-scoped-types-and-protocols.md`,
++  // rule A3): a protocol declared again by a later program is a NEW record,
++  // with no conformances; the program declares them again. Its closure starts
++  // afresh, so the removal check below does not apply to it.
++  if (existing !== undefined && STAGE_A_NEW_PROTOCOL_RECORD) {
++    const restore = ce._protocolRegistryRollbackPoint();
++    const record: ProtocolRecord = {
++      name,
++      members: validated,
++      extends: parents,
++      conformances: [],
++      declaredByStatement: fromStatement,
++    };
++    if (options?.description !== undefined)
++      record.description = options.description;
++    if (origin !== undefined) record._declOrigin = origin;
++    registry[name] = record;
++    ce._noteStateEvent({ kind: 'config' });
++    ce._noteConformanceRegistryChange();
++    syncProtocolDispatchers(ce);
++    const violations = conformanceWideningViolations(ce);
++    if (violations.length > 0) {
++      restore();
++      syncProtocolDispatchers(ce);
++      throw Error(
++        `conformance-widens-declared-contract: ${wideningRejectionMessage(
++          violations,
++          'replacing this protocol',
++          'keep the previous declaration'
++        )}`
++      );
++    }
++    for (const other of registryRecords(ce)) {
++      if (other.name === name) continue;
++      if (!closureOfParents(ce, other.extends).includes(name)) continue;
++      if (
++        closureMemberConflict(ce, other.name, other.members, other.extends) !==
++        null
++      )
++        ce._protocolExtendsConflicts.add(other.name);
++    }
++    return;
++  }
+   if (existing !== undefined) {
+     const removed = previousClosure.find((p) => !nextClosure.includes(p));
+     if (removed !== undefined)
+@@ -1848,8 +1897,25 @@ function registerConformance(
+     if (step.action === 'none') continue;
+     const { record } = step;
+     let edge: ConformanceRecord;
+-    if (step.action === 'fill') edge = step.exact!;
+-    else {
++    if (step.action === 'fill' && host) edge = step.exact!;
++    else if (step.action === 'fill') {
++      // STAGE A PROTOTYPE (rule A3): a conformance declared again replaces
++      // its edge with a NEW edge object, validated and settled as a first
++      // declaration is; no state of the old edge carries over. The rollback
++      // point above copies the edge list, so it puts the old edge back.
++      const old = step.exact!;
++      edge = {
++        target: old.target,
++        targetKey: old.targetKey,
++        pending: true,
++        declaredByStatement: true,
++      };
++      if (old.where !== undefined) edge.where = old.where;
++      if (old._derived === true) edge._derived = true;
++      const at = record.conformances.indexOf(old);
++      if (at >= 0) record.conformances[at] = edge;
++      else record.conformances.push(edge);
++    } else {
+       // A replaced edge is removed rather than edited, so the rollback point
+       // (which copies the edge list) restores it.
+       if (step.action === 'replace') {
+@@ -2175,10 +2241,12 @@ export function declareConformance(
+   if (problem !== null)
+     return ce.error(['protocol-conformance-target-invalid', problem]);
+ 
++  // STAGE A PROTOTYPE: the key of an edge tells two records of one name
++  // apart (`Point#2`), so it is built from the identity keys.
+   const targetKey =
+     params === undefined
+-      ? typeToString(target)
+-      : `${typeToString(target)} where ${clauseToString(params)}`;
++      ? typeToKeyString(target)
++      : `${typeToKeyString(target)} where ${clauseToString(params)}`;
+ 
+   const failure = registerConformance(ce, {
+     host: false,
+@@ -2328,7 +2396,11 @@ export function refreshSumConformances(
+     const entry = record._sumConformances?.find((e) => e.sum === sumName);
+     if (entry === undefined) continue;
+     for (const variant of variants) {
+-      if (record.conformances.some((c) => c.targetKey === variant)) continue;
++      const variantRecord = ce._typeRegistry[variant];
++      const variantKey =
++        variantRecord === undefined ? variant : referenceKey(variantRecord);
++      if (record.conformances.some((c) => c.targetKey === variantKey))
++        continue;
+       // The registration expands over the closure of the protocol as it
+       // stands NOW (an ancestor a replacement added since the statement ran
+       // is covered), and may install a part on an edge of each ancestor. The
+@@ -2338,7 +2410,7 @@ export function refreshSumConformances(
+         .map((name) => registryRecord(ce, name))
+         .filter((r): r is ProtocolRecord => r !== undefined);
+       const edgeOf = (r: ProtocolRecord) =>
+-        r.conformances.find((c) => c.targetKey === variant);
++        r.conformances.find((c) => c.targetKey === variantKey);
+       const stampsBefore = new Map(
+         closure.map((r) => [r, edgeOf(r)?._implOrigin] as const)
+       );
+@@ -3211,7 +3283,11 @@ function failedInheritanceSource(
+  * bumping it on every re-run `type` statement would cold those caches for
+  * nothing.
+  */
+-export function resettleTypeConformances(ce: IComputeEngine): void {
++export function resettleTypeConformances(
++  ce: IComputeEngine,
++  /** STAGE A PROTOTYPE instrumentation: why the sweep runs. */
++  reason?: string
++): void {
+   // The five steps below establish these invariants in order.
+   //
+   // (I1) Idempotence. Running the sweep twice with nothing changed in between
+@@ -3279,6 +3355,11 @@ export function resettleTypeConformances(ce: IComputeEngine): void {
+     // after the refusals of step 2 are final (I4).
+     for (const record of Object.values(ce._protocolRegistry)) {
+       for (const edge of record.conformances) {
++        // STAGE A PROTOTYPE: an edge whose target is a DISPLACED record (a
++        // later program declared its name again) is left alone: its target
++        // did not change (rule A4), and re-validating its block would re-read
++        // the block's type text against the NEW record.
++        if (isDisplacedTarget(ce, edgeComparisonTarget(edge))) continue;
+         const snapshot: Snapshot = {
+           record,
+           edge,
+@@ -3420,11 +3501,64 @@ export function resettleTypeConformances(ce: IComputeEngine): void {
+   // served from a memo stamped against the world before the revert — so the
+   // counter can advance even here; what this withholds is the `config` event
+   // and the announcement that something changed.)
+-  if (!allSnapshots.some(netMoved)) return;
++  const moved = allSnapshots.some(netMoved);
++  // Instrumentation: does an edge whose target is the CURRENT record of its
++  // name move, or only edges of displaced (old) records?
++  const live = (t: Type): boolean =>
++    typeof t !== 'object' ||
++    t.kind !== 'reference' ||
++    ce._typeRegistry[t.name] === declarationOf(t);
++  const movedLive = allSnapshots.some(
++    (s) => netMoved(s) && live(edgeComparisonTarget(s.edge))
++  );
++  stageAStat(
++    `resettle:${reason ?? 'other'}:${moved ? (movedLive ? 'moved-live' : 'moved-stale-only') : 'idle'}`
++  );
++  if (!moved) return;
+   ce._noteStateEvent({ kind: 'config' });
+   ce._noteConformanceRegistryChange();
+ }
+ 
++/** STAGE A PROTOTYPE: is `t` a reference to a record that is no longer the
++ * registry's record of its name? */
++function isDisplacedTarget(ce: IComputeEngine, t: Type): boolean {
++  return (
++    typeof t === 'object' &&
++    t.kind === 'reference' &&
++    ce._typeRegistry[t.name] !== undefined &&
++    ce._typeRegistry[t.name] !== declarationOf(t)
++  );
++}
++
++/** STAGE A PROTOTYPE instrumentation: append `tag` (with the current test
++ * name, when Jest runs) to the file named by `CE_STAGEA_STATS`. */
++export function stageAStat(tag: string): void {
++  const file =
++    typeof process === 'undefined' ? undefined : process.env.CE_STAGEA_STATS;
++  if (!file) return;
++  let test = '';
++  try {
++    test =
++      (
++        globalThis as { expect?: { getState?: () => { testPath?: string; currentTestName?: string } } }
++      ).expect?.getState?.()?.testPath ?? '';
++    const n = (
++      globalThis as { expect?: { getState?: () => { currentTestName?: string } } }
++    ).expect?.getState?.()?.currentTestName;
++    if (n) test += ` :: ${n}`;
++  } catch {
++    test = '';
++  }
++  const fs = (
++    process as unknown as {
++      getBuiltinModule: (m: string) => {
++        appendFileSync: (f: string, s: string) => void;
++      };
++    }
++  ).getBuiltinModule('fs');
++  fs.appendFileSync(file, `${tag}\t${test}\n`);
++}
++
+ /**
+  * Put back any re-activation in `reactivated` that would make a dispatched call
+  * more effectful than a declared contract allows, calling `revert` on each one
+@@ -3713,7 +3847,9 @@ function selfSubstitutingResolver(
+ ): TypeResolver {
+   const self: TypeReference = {
+     kind: 'reference',
+-    name: targetKey,
++    // STAGE A PROTOTYPE: the name is printed into the grounded text of an
++    // implementation, so it is the display name, not the identity key.
++    name: displayOfKey(targetKey),
+     alias: true,
+     def: target,
+   };
+@@ -4723,10 +4859,12 @@ export function declareProtocolImplementationImpl(
+   const gated = mutabilityGateProblem(ce, record, target, targetSource);
+   if (gated !== null) throw Error(`protocol-requires-object: ${gated}`);
+ 
++  // STAGE A PROTOTYPE: the key of an edge tells two records of one name
++  // apart (`Point#2`), so it is built from the identity keys.
+   const targetKey =
+     params === undefined
+-      ? typeToString(target)
+-      : `${typeToString(target)} where ${clauseToString(params)}`;
++      ? typeToKeyString(target)
++      : `${typeToKeyString(target)} where ${clauseToString(params)}`;
+   const existing = record.conformances.find((c) => c.targetKey === targetKey);
+   // What P5 refuses to replace is an implementation somebody WROTE — an
+   // AUTHORED block, empty or not. An edge carrying nothing but the accessors
+@@ -7023,6 +7161,7 @@ function pinnedLayoutRefusal(
+       return checkStoredValue
+         ? valueOutOfContract(ce, base, field, resolved, undefined, pinned)
+         : null;
++    stageAStat('pinned:slow-path');
+     // SLOW PATH: this instance predates a redeclaration of the field, so the
+     // requirement has to be re-derived at this receiver. Memoized on the
+     // conformance and callable versions — an instance that survives a
+@@ -7045,6 +7184,7 @@ function pinnedLayoutRefusal(
+         ? valueOutOfContract(ce, base, field, resolved, declared)
+         : null;
+   }
++  stageAStat('pinned:refused');
+   return ce.error([
+     'protocol-implementation-missing',
+     `no implementation of the \`${resolved.record.name}.${field}\` property applies to this value: it was constructed with a layout in which \`${field}\` ${
+@@ -7117,6 +7257,7 @@ function valueOutOfContract(
+     );
+   if (requirement === undefined) return null;
+   if (isSubtype(value.type.type, requirement)) return null;
++  stageAStat('value-out-of-contract:refused');
+   return ce.error([
+     'protocol-implementation-missing',
+     `no implementation of the \`${resolved.record.name}.${field}\` property applies to this value: its stored \`${field}\` holds \`${typeToString(value.type.type)}\`, which the property's \`${typeToString(requirement)}\` does not admit. It was built before \`${typeToString(receiver)}\` — or a type its layout refers to — was re-declared; rebuild it from the current declaration.`,
+diff --git a/src/compute-engine/index.ts b/src/compute-engine/index.ts
+index a6fccebcb..56fc8cdd7 100755
+--- a/src/compute-engine/index.ts
++++ b/src/compute-engine/index.ts
+@@ -861,8 +861,9 @@ export class ComputeEngine implements IComputeEngine {
+         else r._minted = s.minted;
+         // A record that vanished from the table but is still captured by a
+         // pre-pass-built type keeps its restored fields — same contract as a
+-        // statement replacement rollback.
+-        if (!(r.name in registry)) {
++        // statement replacement rollback. STAGE A PROTOTYPE: a record that a
++        // NEW record of its name displaced is put back too.
++        if (registry[r.name] !== r) {
+           registry[r.name] = r;
+           changed = true;
+         }
+@@ -1017,8 +1018,10 @@ export class ComputeEngine implements IComputeEngine {
+         if (s.sumConformances === undefined) delete r._sumConformances;
+         else r._sumConformances = s.sumConformances;
+         // A record that vanished from the table but is still captured keeps
+-        // its restored fields — the type-registry contract.
+-        if (!(r.name in registry)) {
++        // its restored fields — the type-registry contract. STAGE A
++        // PROTOTYPE: a record that a NEW record of its name displaced is put
++        // back too.
++        if (registry[r.name] !== r) {
+           registry[r.name] = r;
+           changed = true;
+         }
+diff --git a/src/compute-engine/type-constructors.ts b/src/compute-engine/type-constructors.ts
+index 222fd862a..02358a138 100644
+--- a/src/compute-engine/type-constructors.ts
++++ b/src/compute-engine/type-constructors.ts
+@@ -601,7 +601,10 @@ function admitsApplication(t: Type, target: Type): boolean {
+   if (!targetArgs.some((_, i) => subtypingVarianceOf(target, i) === 'inout'))
+     return false;
+   if (typeof t !== 'object' || t.kind !== 'reference') return false;
+-  if (t.name !== target.name || t.args?.length !== targetArgs.length)
++  if (
++    (t.key ?? t.name) !== (target.key ?? target.name) ||
++    t.args?.length !== targetArgs.length
++  )
+     return false;
+   return declarationOf(t) === declarationOf(target);
+ }
+@@ -806,7 +809,7 @@ export function installConstructorFunction(
+     if (
+       typeof declared === 'object' &&
+       declared.kind === 'reference' &&
+-      declared.name === name
++      (declared.key ?? declared.name) === (ref.key ?? name)
+     )
+       return declared;
+     return groundSkeleton(result);
+diff --git a/src/epsil/execute-epsil.ts b/src/epsil/execute-epsil.ts
+index 82445ef3a..12ce91a01 100644
+--- a/src/epsil/execute-epsil.ts
++++ b/src/epsil/execute-epsil.ts
+@@ -1,3 +1,4 @@
++import { displayOfKey } from '../common/type/serialize.js';
+ import type { MathJsonExpression } from '../math-json/types.js';
+ import { UnitEnvironment } from '../compute-engine/binding-unit.js';
+ import { nextProgramBatchId } from '../compute-engine/statement-position.js';
+@@ -2787,6 +2788,7 @@ function conformanceSiteRange(
+   targetKey: string,
+   protocol: string
+ ): [number, number] | undefined {
++  targetKey = displayOfKey(targetKey);
+   const matches = sites.filter(
+     (site) =>
+       site.protocol === protocol &&

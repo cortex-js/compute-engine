@@ -1112,29 +1112,23 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 
 ## Epsil
 
-### CE-311. Make cross-program redefinition an error on the Epsil route and delete the old mechanism
+### CE-2188. Types and protocols owned by a program and declared once per scope
 
-**Status:** ready; task. User decision 2026-08-18. Plan:
-`docs/plans/2026-08-18-checkpoint-restore-design.md`. Approved 2026-11-01.
-**Witness:** corpus; User decision 2026-08-18 approves the work and the text
-says the stage can start; label `proposed` conflicts.
+**Status:** ready (approved 2026-11-30); capability, L. Spec:
+`docs/plans/2026-11-30-scoped-types-and-protocols.md`. Replaces CE-311. Lands
+in a CE release that Tycho adopts only after CE-2178.2 and Tycho's adoption of
+export in code cells (spec, section 5); the index `member -> protocol records`
+(spec, section 4.2) may land alone first. **Witness:** corpus; Tycho's notebook
+declares a type again at each Run of a cell, and the in-place update of a
+declared type costs about 1,000 source lines and 1,894 test lines of repair
+code.
 
-User decision 2026-08-18 (Tycho agrees): a cross-program redefinition of types,
-protocols, conformances or same-signature clauses becomes an ERROR on the Epsil
-(`executeEpsil`) route only. The box route and the host API keep the current
-replace/throw semantics permanently: Tycho's recompute passes re-assert
-declarations through the box route every 300 ms and depend on idempotency. The
-notebook edit gesture used the engine `checkpoint()`/`restore()` API, which is
-removed (decision D9 of `docs/plans/2026-11-11-bound-once-spec.md`).
-
-- **CE-311.1** The last stage: flip the Epsil route to strict and delete the
-  superseded machinery (about 1,384 source lines, 1,891 test lines and 92 test
-  changes; §5 of the plan). Tycho's requirement was met from 2026-10-16 by a
-  notebook that restored the checkpoint before the first changed cell and
-  replayed the cells from there (Tycho `docs/COMPUTE_ENGINE.md`, section
-  "Checkpoint / Restore"). The checkpoint API is removed since 2026-11-12: how
-  Tycho's notebook replays an edited cell is to be checked before this stage
-  starts. Until it lands, both mechanisms exist together.
+Only a `Program` declares a type, protocol or conformance; a name is declared
+once per scope, and a program in an inner scope shadows it; the host
+declaration calls run a one-statement program. A record is never updated in
+place, a conformance lives on the record of its owner, and the repair code
+goes. Steps: spec, section 9. A prototype of an earlier form measured the test
+changes and the cost (spec, section 8).
 
 ### CE-1255. One route for an Epsil program, the sites of its names, and a program runner
 
@@ -1209,8 +1203,8 @@ remain, each with a design document first.
   the resolver; today a specifier with no host is `unsupported-specifier`.
 - **CE-2178.2** Types and protocols (`export type` is `unsupported-export`
   today), namespace imports (`geometry::area`) and dynamic import. Types and
-  protocols are engine-wide today, so their export needs an identity owned by
-  a module first (the file draft, section 9).
+  protocols are engine-wide today; their export needs the identity owned by a
+  program of CE-2188, which ships with it.
 
 ## Performance
 
