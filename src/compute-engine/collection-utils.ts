@@ -6822,7 +6822,9 @@ export function isPointListReading(
     const t = stripMissingFromType(op.type.type);
     if (
       readsListParameter?.(op) === true &&
-      (mayBePointCoordinateType(t) || isUntypedParameterRead(op))
+      (mayBePointCoordinateType(t) ||
+        isUntypedParameterRead(op) ||
+        isOpenUserFunctionCall(op, t))
     ) {
       source = true;
       continue;
@@ -6830,6 +6832,28 @@ export function isPointListReading(
     if (t !== 'unknown' && !isSubtype(t, 'number')) return false;
   }
   return source;
+}
+
+/**
+ * Whether `op` is a call of a user function whose type `t` is the open form
+ * of a numeric result (`number | tuple | list<…>`, `openDepthScalarArms`):
+ * the function passes an argument on to another function, so its result
+ * type says only that the value is a number when the arguments are numbers,
+ * and a list of numbers when one is a list. With
+ * `R(x, θ) := (R_X(x, θ), R_Y(x, θ))` and `R_X(x, θ) := r(q(x), θ)`,
+ * `R(1, [1, 2])` is a list of two points. An operator of the library with
+ * that type (`s·PointX(p)`) is not read so: `PointX` reads a point, and a
+ * list of points there gives one list for each coordinate.
+ */
+function isOpenUserFunctionCall(op: Expression, t: Type): boolean {
+  if (!isFunction(op)) return false;
+  const open = openDepthScalarArms(t);
+  if (open === undefined || !isSubtype(open, 'number')) return false;
+  return (
+    op.valueDefinition !== undefined ||
+    (op.operatorDefinition as { _lambdaLiteral?: Expression } | undefined)
+      ?._lambdaLiteral !== undefined
+  );
 }
 
 /**

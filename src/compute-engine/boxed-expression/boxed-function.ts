@@ -68,6 +68,7 @@ import { callbackSlots } from './callback-slots.js';
 import { equivalentChains, scopeActivation } from './ambient-chain.js';
 import {
   callResultType,
+  openArgumentCallType,
   componentwiseTupleCallType,
   partialApplicationType,
   curriedSignature,
@@ -17456,14 +17457,16 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     }
 
     if (!typeHandlerAnswered) {
-      const inferred = callResultType(
-        expr.engine,
-        expr.operator,
-        expr.ops.map((x) => describeOperand(x)),
-        sigResult,
-        (h, a) => deriveApplicationType(expr.engine, h, a),
-        { operator: def }
-      );
+      const operands = expr.ops.map((x) => describeOperand(x));
+      const inferred =
+        callResultType(
+          expr.engine,
+          expr.operator,
+          operands,
+          sigResult,
+          (h, a) => deriveApplicationType(expr.engine, h, a),
+          { operator: def }
+        ) ?? openArgumentCallType({ operator: def }, operands, sigResult);
       if (inferred !== undefined) return maybeAbsorb(inferred);
     }
     // An argument that may be absent as a whole and is otherwise a numeric
@@ -17669,14 +17672,20 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       );
       if (lifted !== undefined) return lifted;
     }
+    const valueOperands = expr.ops.map((x) => describeOperand(x));
     return (
       callResultType(
         expr.engine,
         expr.operator,
-        expr.ops.map((x) => describeOperand(x)),
+        valueOperands,
         sigResult,
         (h, a) => deriveApplicationType(expr.engine, h, a),
         { value: expr.valueDefinition }
+      ) ??
+      openArgumentCallType(
+        { value: expr.valueDefinition },
+        valueOperands,
+        sigResult
       ) ??
       // As on the operator-definition route: an argument that may be absent
       // as a whole and is otherwise a numeric tuple

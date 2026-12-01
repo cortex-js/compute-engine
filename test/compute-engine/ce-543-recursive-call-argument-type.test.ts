@@ -62,10 +62,9 @@ function typesAndValue(step: MathJson): [string, string, string, boolean] {
 
 describe('CE-543: a recursive call as an argument of another function', () => {
   test('R(i − 1) + S(1, R(i − 1))', () => {
-    // `S` has untyped parameters and `R(i − 1)` is `unknown`: `any`.
     expect(typesAndValue(['Add', R_PREV, ['S', 1, R_PREV]])).toEqual([
-      'any',
-      'any',
+      'number',
+      'number',
       '4',
       true,
     ]);
@@ -73,8 +72,8 @@ describe('CE-543: a recursive call as an argument of another function', () => {
 
   test('S(1, R(i − 1)) alone', () => {
     expect(typesAndValue(['S', 1, R_PREV])).toEqual([
-      'any',
-      'any',
+      'number',
+      'number',
       '1',
       true,
     ]);
@@ -106,11 +105,11 @@ describe('CE-543: a recursive call as an argument of another function', () => {
     const point = ce.box(['S', 1, ['Tuple', 2, 3]]);
     expect(point.type.toString()).toBe('number');
     expect(point.evaluate().toString()).toBe('3');
-    // A value that may be a collection at an untyped parameter: `any`.
-    expect(ce.box(['S', 1, 'y']).type.toString()).toBe('any');
-    // A call over an operand of type `unknown` at an untyped parameter.
+    // Over the open form, the call has the open form.
+    expect(ce.box(['S', 1, 'y']).type.toString()).toBe(OPEN_NUMBER);
+    // Unchanged: a call over an operand of type `unknown` (CE-502).
     ce.declare('g', 'function');
-    expect(ce.box(['S', 1, ['g', 2]]).type.toString()).toBe('any');
+    expect(ce.box(['S', 1, ['g', 2]]).type.toString()).toBe(OPEN_NUMBER);
   });
 
   test('a Max body that computes on the tuple parameter stays any', () => {

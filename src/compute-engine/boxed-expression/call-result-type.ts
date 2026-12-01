@@ -1,3 +1,4 @@
+import { openTriggerBroadcastType } from './broadcast-lift-type.js';
 import { preparedCalls } from './provisional-application.js';
 import type {
   Expression,
@@ -19,6 +20,7 @@ import {
   type AliasDescent,
   collectionElementType,
   isWildcardFunctionType,
+  openDepthScalarArms,
   resolveTypeAlias,
   stripMissingFromType,
   unfoldAliasOnDescent,
@@ -438,13 +440,17 @@ export function callResultType(
     })
   )
     return 'error';
-  // A function of a prepared Document (`preparedCalls`), while its group is
-  // prepared: a declared result that is `unknown` or a list of `unknown` is
-  // derived from the body, without the memo, for a call with an indexed
-  // argument. Any other call of such a function is typed by the rules
-  // below, as a call of any function is: a parameter that the row does not
-  // type receives a list whole, and the result of the row does not describe
-  // that call.
+  // A function of a prepared Document (`preparedCalls`) keeps the result of
+  // its row, with two exceptions. While its group is prepared, a declared
+  // result that is `unknown` or a list of `unknown` is derived from the
+  // body, without the memo, for a call with an indexed argument. And a list
+  // or a tuple at a parameter that the row does not type
+  // (`collectionAtUntypedParameter`) is received whole, so the result of
+  // the row does not describe that call: it is typed by the rules below, as
+  // a call of any function is. A call with scalar arguments keeps the
+  // result of the row: with the rows `f(x) = [x, x + 1]` (`x: real`) and
+  // `L = f(2)`, `L` is typed `vector<real^2>`, the type that the compiled
+  // call of `f` gives.
   if (binding && 'value' in binding) {
     const prepared = preparedCalls.get(binding.value);
     if (prepared !== undefined) {
@@ -463,6 +469,7 @@ export function callResultType(
           undefined,
           false
         );
+      if (!collectionAtUntypedParameter(literal, args)) return undefined;
     }
   }
   // A string or a boolean argument of a function whose signature was
@@ -514,6 +521,64 @@ export function callResultType(
     ),
     declared
   );
+}
+
+/**
+ * The type of the call NODE of a user function when `callResultType` keeps
+ * the result of the signature for an argument of type `unknown`, or of the
+ * open form, at a parameter with no declaration (`'open'`,
+ * `argumentAtWideParameter`): the open form of the numeric result `declared`
+ * (`openTriggerBroadcastType`), which holds a list or a point that the
+ * argument may be. `undefined` for any other call.
+ *
+ * `callResultType` answers the plain result for such a call, which is what a
+ * walk of a body reads: with `T := a ↦ 2a` and
+ * `R := i ↦ Which(i = 0, 0, True, R(i - 1) + T(R(i - 1)))`, the walk types
+ * `T(R(i - 1))` as `number` and `R` settles on `number`. The node
+ * `T(g(2))`, with `g` a function with no result type, is typed
+ * `list<list<any> | number | tuple> | number | tuple`.
+ */
+export function openArgumentCallType(
+  binding: BoxedDefinition | undefined,
+  args: readonly OperandDescriptor[],
+  declared: Type
+): Type | undefined {
+  if (declared === 'never' || !isSubtype(declared, 'number')) return undefined;
+  const literal = userFunctionLiteral(binding);
+  if (argumentAtWideParameter(literal, binding, args) !== 'open')
+    return undefined;
+  return openTriggerBroadcastType(declared, true);
+}
+
+/**
+ * True when an argument in `args` is a list or a tuple, or a union with
+ * such an arm, at a parameter of the function literal `literal` that has no
+ * type annotation: the parameter receives it whole (P1 of the
+ * parameter-binding model). An argument of type `unknown` or `any`, or of
+ * the open form of a numeric result, does not count: the result of the
+ * signature reads the parameter as a scalar, as for any function.
+ */
+function collectionAtUntypedParameter(
+  literal: Expression | undefined,
+  args: readonly OperandDescriptor[]
+): boolean {
+  if (!isFunction(literal, 'Function')) return false;
+  const params = literal.ops.slice(1);
+  return args.some((arg, i) => {
+    const p = params[i];
+    if (
+      p === undefined ||
+      isRestParameter(p) ||
+      isDestructuringParameter(p) ||
+      functionLiteralParameterType(p) !== undefined
+    )
+      return false;
+    const kind = wideArgumentKind(arg);
+    if (kind === 'collection') return true;
+    if (kind !== 'top') return false;
+    const t = resolveTypeAlias(presentPart(arg.type));
+    return t !== 'unknown' && t !== 'any' && !isOpenArgument(arg.type);
+  });
 }
 
 /** The prepared document can settle a result with an unknown list cell
@@ -578,7 +643,34 @@ function callResultTypeOfBinding(
   // call (`argumentAtWideParameter`): the call is typed from the body with
   // no bound, else `any`.
   const wide = argumentAtWideParameter(called, binding, args);
-  if (wide === 'top') return 'any';
+  // An argument that may be a collection at such a parameter gives no
+  // type, except under a body that reads a list or a tuple as its elements
+  // (`Max`, `Min`: `componentwiseTupleCallType`): with
+  // `S := (a, b) ↦ Max(a, b)`, `S(s, R(i - 1))` is a number whatever the
+  // recursive call `R(i - 1)` gives, so the recursion that calls it is
+  // typed `number`.
+  if (wide === 'top' || wide === 'open' || wide === 'open-form') {
+    const extremum = componentwiseTupleCallType(
+      called,
+      args.map((a) => a.type)
+    );
+    if (extremum !== undefined) return extremum;
+    if (
+      wide === 'open-form' &&
+      declared !== 'never' &&
+      isSubtype(declared, 'number')
+    )
+      return openTriggerBroadcastType(declared, true);
+    // `'open'`: the result of the signature stands here, and the type of
+    // the call node widens it to the open form (`openArgumentCallType`). A
+    // walk of a body reads the plain result, so a recursion that passes its
+    // own call to this function settles on the type of its base case.
+    return wide === 'open' &&
+      declared !== 'never' &&
+      isSubtype(declared, 'number')
+      ? undefined
+      : 'any';
+  }
   let scalar: Type | undefined;
   // A list at a parameter that receives it whole, under a scalar result
   // that the body is checked against (`listAtWholeParameter`).
@@ -834,6 +926,16 @@ function listLeafType(t: Type, seen: AliasDescent = undefined): Type {
   return r;
 }
 
+/** True when the type `type` of an argument, its absent arm removed, is
+ * `unknown` or the open form `R | tuple | list<…>` of a numeric result over
+ * an operand of unknown type (`openTriggerBroadcastType`). */
+function isOpenArgument(type: Type): boolean {
+  const t = presentPart(type);
+  return (
+    resolveTypeAlias(t) === 'unknown' || openDepthScalarArms(t) !== undefined
+  );
+}
+
 /** True when `arg` is a symbol of type `unknown` that is not read from
  * outside a function literal with no value (`captured`, which can get a
  * list before the call, `wideArgumentKind`): a parameter with no type, or a
@@ -902,19 +1004,30 @@ function collectionArgumentsFitSignature(
  * - `'collection'` when an argument at such a parameter is certainly a
  *   collection. The call is then typed from the body with no bound, else
  *   `any`.
+ * - `'open'` when the only arguments that would give `'top'` are of type
+ *   `unknown` at a parameter with no declaration, and `'open-form'` when
+ *   one of them has the open form of a numeric result
+ *   (`openDepthScalarArms`). The call is typed with the open form of its
+ *   numeric result (`openTriggerBroadcastType`): with `S := (a, b) ↦ a + b`
+ *   and `g` a function with no result type, `S(1, g(2))` is
+ *   `list<list<any> | number | tuple> | number | tuple`. For `'open'`, the
+ *   type of the call node has that form and a walk of a body reads the
+ *   plain result (`openArgumentCallType`), so a recursive function that
+ *   passes its own call to such a function gets the type of its base case.
  * - `undefined` otherwise.
  */
 function argumentAtWideParameter(
   literal: Expression | undefined,
   binding: BoxedDefinition | undefined,
   args: readonly OperandDescriptor[]
-): 'top' | 'collection' | undefined {
+): 'top' | 'collection' | 'open' | 'open-form' | undefined {
   if (!isFunction(literal, 'Function')) return undefined;
   const params = literal.ops.slice(1);
   // The declared signature is read only for a parameter that the literal
   // does not annotate, and only once: this runs for every call typing.
   let signatureTypes: ReturnType<typeof declaredParameterTypes> | null = null;
   let result: 'collection' | undefined;
+  let open: 'open' | 'open-form' | undefined;
   for (let i = 0; i < args.length; i++) {
     const param = params[i];
     if (
@@ -948,10 +1061,40 @@ function argumentAtWideParameter(
     // with `angle := t ↦ P`, `angle(x)` is the value of `P`.
     if (kind === 'top' && !literal.op1.has(functionLiteralParameterName(param)))
       continue;
-    if (kind === 'top') return 'top';
+    if (kind === 'top') {
+      // An argument of type `unknown` that is not a symbol (the call of a
+      // function with no result type yet, an element of a `list<unknown>`),
+      // or of the open form that such an argument gives a numeric result
+      // (`openDepthScalarArms`), at a parameter with no declaration: the
+      // answer is `'open'`.
+      if (undeclared) {
+        const t = presentPart(args[i].type);
+        if (resolveTypeAlias(t) === 'unknown') {
+          // A symbol that a function literal reads from outside with no
+          // value (`captured`) can get a list before the call: it stays
+          // `'top'`.
+          const structure = args[i].structureOf?.();
+          if (!(structure?.kind === 'symbol' && structure.captured === true)) {
+            open ??= 'open';
+            continue;
+          }
+        } else {
+          // Only the open form of a NUMERIC result is read: with an operand
+          // typed `boolean | tuple | list<…>`, the call is typed from the
+          // body, which is an error for it.
+          const scalars = openDepthScalarArms(t);
+          if (scalars !== undefined && isSubtype(scalars, 'number')) {
+            open = 'open-form';
+            continue;
+          }
+        }
+      }
+      return 'top';
+    }
     if (kind === 'collection') result = 'collection';
   }
-  return result;
+  if (open === undefined) return result;
+  return result === undefined ? open : 'top';
 }
 
 /**

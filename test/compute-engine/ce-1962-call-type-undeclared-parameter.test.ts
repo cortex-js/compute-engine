@@ -15,6 +15,7 @@
  */
 import {
   ComputeEngine,
+  compile,
   createDocumentEnvironment,
   type DocumentSyntax,
 } from '../../src/compute-engine';
@@ -312,5 +313,55 @@ describe('the type of a local declared unknown with a union initializer', () => 
     expect(literal.type.toString()).toBe(
       '(u: tuple<nan | real | signed_infinity, nan | real | signed_infinity, nan | real | signed_infinity>) -> tuple<nan | real | signed_infinity, nan | real | signed_infinity, number>'
     );
+  });
+});
+
+describe('rows of a prepared Document: a scalar call keeps the result of the row', () => {
+  // Tycho, document-symbol-resolution: `L = f(2)` was typed from the
+  // argument, narrower than the lanes of the compiled `f`, and `g(2)`
+  // declined ("the value of L, of another type than vector<integer^2>").
+  test.each(['real', 'real | signed_infinity | nan'])('x: %s', (xType) => {
+    const rows: Record<string, { params: string[]; body: Json }> = {
+      f: { params: ['x'], body: ['List', 'x', ['Add', 'x', 1]] },
+      L: { params: [], body: ['f', 2] },
+      g: { params: ['x'], body: ['Add', ['At', 'L', 1], 'x'] },
+    };
+    const ce = new ComputeEngine();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports(() => {});
+    const revision = imports.prepare(
+      Object.keys(rows).map((id) => ({
+        id,
+        latex: id,
+        ...(rows[id].params.length > 0 ? { formalTypes: { x: xType } } : {}),
+      })),
+      {
+        split: (source) =>
+          source in rows ? { head: source, body: '' } : undefined,
+        recognize: (row) => ({
+          role: rows[row.id].params.length === 0 ? 'value' : 'function',
+          head: { name: row.id, params: rows[row.id].params },
+          bodyJson: rows[row.id].body,
+        }),
+        normalize: (raw) => raw,
+      }
+    );
+    ce.pushScope(revision.scope);
+    try {
+      const f = ce.box('f').type.type as { result: unknown };
+      expect(ce.box('L').type.toString()).toBe(
+        ce.type(f.result as never).toString()
+      );
+      const compiled = compile(ce.box(['g', 2] as never), {
+        to: 'javascript',
+        fallback: false,
+      } as never) as unknown as { run: (v: object) => unknown };
+      expect(compiled.run({})).toBe(4);
+    } finally {
+      ce.popScope();
+      revision.dispose();
+      imports.dispose();
+      environment.dispose();
+    }
   });
 });

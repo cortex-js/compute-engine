@@ -306,13 +306,11 @@ describe('neyret/ndqj7hupta: a recursive function after an evaluation on interva
     // Block > Which > [Equal, 0, True, Add]: the general branch.
     const general = literal.ops[0].ops[0].ops[3];
     expect(general.operator).toBe('Add');
-    // `S` has untyped parameters: a call that passes the `unknown` result
-    // of the recursive call is typed `any`.
-    expect(general.type.toString()).toBe('any');
-    expect(general.ops[1].type.toString()).toBe('any');
+    expect(general.type.toString()).toBe('number');
+    expect(general.ops[1].type.matches('number')).toBe(true);
   });
 
-  test('the type of the body of R is stable after a Block evaluates a call of R', () => {
+  test('the body of R stays typed as a number after a Block evaluates a call of R', () => {
     // The evaluation of the block runs in a scope of its own. The reuse of
     // the earlier result does not depend on the scope of the read, so the
     // derivation in that scope types the body as the one outside does.
@@ -323,14 +321,14 @@ describe('neyret/ndqj7hupta: a recursive function after an evaluation on interva
     ce.box(row).evaluate();
     const general = () =>
       (ce.lookupDefinition('R') as any).value.value.ops[0].ops[0].ops[3];
-    expect(general().type.toString()).toBe('any');
+    expect(general().type.toString()).toBe('number');
     ce.box([
       'Block',
       ['Declare', 'q', "'integer'"],
       ['Assign', 'q', 2],
       ['R', 'q', 'x', 'y'],
     ]).evaluate();
-    expect(general().type.toString()).toBe('any');
+    expect(general().type.toString()).toBe('number');
     const result = compile(ce.box(['Add', ['R', 20, 'x', 'y'], -4]), {
       to: 'interval-js',
       fallback: false,
@@ -367,8 +365,7 @@ describe('a recursive signature derived again', () => {
     );
     // Derive the signature, compile, and evaluate, so that a result is
     // settled and memoized before the callee changes.
-    // `S` has an untyped parameter and `R(i − 1)` is `unknown`: `any`.
-    expect(ce.box(['R', 'n']).type.toString()).toBe('any');
+    expect(ce.box(['R', 'n']).type.toString()).toBe('number');
     compile(ce.box(['R', 'n']), { to: 'javascript' } as any);
     ce.box(['R', 3]).evaluate();
     return ce;

@@ -378,9 +378,11 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
     expect(arg.type.toString()).toBe(
       'list<list<any> | number | tuple> | number | tuple'
     );
-    // The argument can be a collection, and it binds whole at the untyped
-    // parameter: the call is typed `any`.
-    expect(ce.box(['g', arg]).type.toString()).toBe('any');
+    // The argument has the open form, the type of a call over an operand of
+    // type `unknown`, and the call over it is typed as such a call (CE-545).
+    expect(ce.box(['g', arg]).type.toString()).toBe(
+      'list<list<any> | number | tuple> | number | tuple'
+    );
   });
 
   test('numeric-tuple argument of an inferred-signature lambda types a tuple', () => {
@@ -454,10 +456,12 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
       'list<list<any> | number | tuple> | number | tuple'
     );
 
-    // The operand can be a collection, and it binds whole at the untyped
-    // parameter: the call is typed `any`.
+    // The call over an operand of the open form is typed as a call over an
+    // operand of type `unknown`: with the open form (CE-545).
     const p1 = ce.box(['m', p0]);
-    expect(p1.type.toString()).toBe('any');
+    expect(p1.type.toString()).toBe(
+      'list<list<any> | number | tuple> | number | tuple'
+    );
 
     // `At(m(2h(1)), 1)` is valid. The element read is typed `any`: the call
     // can be a point, whose element can be any value (ROADMAP CE-502).
@@ -466,8 +470,10 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
     expect(hasErrorOperand(at)).toBe(false);
     expect(at.type.toString()).toBe('any');
 
-    // Chaining keeps `any`.
-    expect(ce.box(['m', p1]).type.toString()).toBe('any');
+    // Chaining keeps the open form (idempotent).
+    expect(ce.box(['m', p1]).type.toString()).toBe(
+      'list<list<any> | number | tuple> | number | tuple'
+    );
   });
 });
 
