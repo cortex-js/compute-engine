@@ -340,8 +340,11 @@ function narrowInferredType(
  * definition is `broadcastable`. A juxtaposition (`InvisibleOperator`, the
  * `t P` of a parsed `\frac{t P}{…}`) counts too: it writes a numeric type
  * on an operand only when it reads the juxtaposition as a product, and
- * `Multiply` maps. */
+ * `Multiply` maps. A write at a parameter declared `broadcastable<T>` of
+ * any operator counts as well (`InferenceCauseContext.maps`): the call maps
+ * at that position, as with `f: (broadcastable<number>) -> number`. */
 function inferenceCauseMaps(ce: ComputeEngine): boolean {
+  if (ce._inferenceCause?.maps === true) return true;
   const name = ce._inferenceCause?.operator;
   if (name === undefined) return false;
   if (name === 'InvisibleOperator') return true;

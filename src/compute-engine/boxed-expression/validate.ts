@@ -4764,16 +4764,47 @@ export function validateArguments(
   // with the open form of a result that may be a list. A `T` of `unknown`
   // requires nothing, and nothing is written.
   //
+  // Only at a position `idx` where the call maps (`threadable`). A function
+  // with several clauses takes a collection whole, also at a clause
+  // parameter declared `broadcastable<T>`: the name keeps the type of
+  // `inferenceTypeAt()`, which a list satisfies.
+  //
   // A parameter of a function literal and a local keep `broadcastable<T>`:
   // the type becomes a part of the signature of the function, and a
   // parameter with no declared type takes a list whole and passes it to the
   // call, which maps it (`x \mapsto g(x)` is
   // `(x: unknown) -> broadcastable<unknown>`).
-  const inferenceTypeFor = (op: Expression, t: Type): Type | undefined => {
-    if (!isFreeName(op)) return t;
+  const inferenceTypeFor = (
+    op: Expression,
+    t: Type,
+    idx: number
+  ): Type | undefined => {
+    if (!isFreeName(op) || !isThreadableAt(threadable, idx)) return t;
     const r = resolveTypeAlias(t);
     if (typeof r !== 'object' || r.kind !== 'broadcastable') return t;
     return resolveTypeAlias(r.elements) === 'unknown' ? undefined : r.elements;
+  };
+  // Write the type `t` on the operand `op`. `t0` is the type of
+  // `inferenceTypeAt()`: when `inferenceTypeFor()` took `t` out of a
+  // `broadcastable<T>`, the call maps over a collection at this position,
+  // and the write is recorded as a use that maps
+  // (`InferenceCauseContext.maps`). A later use of the name in the same
+  // expression that requires a collection of numbers then gives the name
+  // the collection type, as after `Sin(n)`: in `f(n) + n[1]`, `n` is an
+  // `indexed_collection<number>`.
+  const inferOperand = (op: Expression, t: Type, t0: Type): void => {
+    const cause = ce._inferenceCause;
+    if (t === t0 || cause === null) {
+      op._infer(() => t);
+      return;
+    }
+    const previous = cause.maps;
+    cause.maps = true;
+    try {
+      op._infer(() => t);
+    } finally {
+      cause.maps = previous;
+    }
   };
 
   // Give the elements of a list literal operand an element type
@@ -5860,13 +5891,13 @@ export function validateArguments(
     i = 0;
     for (const param of params) {
       const t0 = inferenceTypeAt(i, param);
-      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0);
+      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0, i);
       if (t !== undefined && !lazy && !deferredIdx.has(i))
         if (
           !isThreadableAt(threadable, i) ||
           !couldBeUnkeyedCollectionOperand(finalOps[i])
         ) {
-          finalOps[i]._infer(() => t);
+          inferOperand(finalOps[i], t, t0!);
           distribute(finalOps[i], i, t);
         }
       i += 1;
@@ -5874,13 +5905,13 @@ export function validateArguments(
     for (const param of optParams) {
       if (!finalOps[i]) break;
       const t0 = inferenceTypeAt(i, param);
-      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0);
+      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0, i);
       if (t !== undefined && !lazy && !deferredIdx.has(i))
         if (
           !isThreadableAt(threadable, i) ||
           !couldBeUnkeyedCollectionOperand(finalOps[i])
         ) {
-          finalOps[i]._infer(() => t);
+          inferOperand(finalOps[i], t, t0!);
           distribute(finalOps[i], i, t);
         }
       i += 1;
@@ -5888,13 +5919,13 @@ export function validateArguments(
     if (varParam) {
       for (const op of finalOps.slice(i)) {
         const t0 = inferenceTypeAt(i, varParam);
-        const t = t0 === undefined ? t0 : inferenceTypeFor(op, t0);
+        const t = t0 === undefined ? t0 : inferenceTypeFor(op, t0, i);
         if (t !== undefined && !lazy && !deferredIdx.has(i))
           if (
             !isThreadableAt(threadable, i) ||
             !couldBeUnkeyedCollectionOperand(op)
           ) {
-            op._infer(() => t);
+            inferOperand(op, t, t0!);
             distribute(op, i, t);
           }
         i += 1;

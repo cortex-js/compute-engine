@@ -75,6 +75,41 @@ describe('a free name at a parameter declared broadcastable<T>', () => {
     expect(operand(e, 0).type.toString()).toBe('real');
   });
 
+  test('a later use that requires a list of numbers gives the name that type, as after Sin(n)', () => {
+    // The write of `number` at the `broadcastable<number>` parameter is a
+    // use that maps: `n[1]` in a sum then makes `n` a collection of numbers.
+    const names = (e: Expression, out: string[] = []): string[] => {
+      if ((e as unknown as { symbol?: string }).symbol === 'n')
+        out.push(e.type.toString());
+      for (const x of (e as unknown as { ops?: Expression[] }).ops ?? [])
+        names(x, out);
+      return out;
+    };
+    for (const g of ['f', 'Sin']) {
+      const ce = new ComputeEngine();
+      ce.declare('f', '(broadcastable<number>) -> number');
+      const e = ce.box(['Add', [g, 'n'], ['At', 'n', 1]] as never);
+      expect(e.isValid).toBe(true);
+      expect(names(e)).toEqual([
+        'indexed_collection<number>',
+        'indexed_collection<number>',
+      ]);
+    }
+    const ce = new ComputeEngine();
+    ce.declare('f', '(broadcastable<number>) -> number');
+    expect(
+      ce.box(['Add', ['f', 'n'], ['At', 'n', 1]] as never).type.toString()
+    ).toBe('list<number>');
+    // A use that requires a scalar and does not map keeps the number.
+    const scalar = ce.box([
+      'Tuple',
+      ['f', 'n'],
+      ['Range', 'n'],
+      ['At', 'n', 1],
+    ] as never);
+    expect(names(scalar)).toEqual(['number', 'number', 'number']);
+  });
+
   test('a list argument still maps, and a name that holds a list is accepted', () => {
     const ce = new ComputeEngine();
     ce.declare('f', {
@@ -89,5 +124,24 @@ describe('a free name at a parameter declared broadcastable<T>', () => {
       2,
       3,
     ]);
+  });
+
+  test('a function with several clauses takes a list whole: the name keeps broadcastable<T>', () => {
+    // One clause takes one argument, so the parameter type of the call is
+    // one `broadcastable<number>`. The call does not map, and `Range(x)`
+    // does not either: the name is not given the type `number`, and the
+    // call is not typed with the result of the clause.
+    const ce = new ComputeEngine();
+    const clause = (...fn: unknown[]) =>
+      ce.box(['DefineFunction', 'm', ['Function', ...fn]] as never).evaluate();
+    clause(['Range', 'x'], ['Typed', 'x', "'broadcastable<number>'"]);
+    clause(
+      ['Add', 'a', 'b'],
+      ['Typed', 'a', "'number'"],
+      ['Typed', 'b', "'number'"]
+    );
+    const e = ce.box(['m', 'n'] as never);
+    expect(operand(e, 0).type.toString()).toBe('broadcastable<number>');
+    expect(e.type.toString()).toBe('unknown');
   });
 });

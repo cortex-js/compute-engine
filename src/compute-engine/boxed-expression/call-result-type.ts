@@ -268,6 +268,77 @@ function bindsArgumentsWhole(
 }
 
 /**
+ * True when `binding` is a function with several clauses that takes its
+ * arguments whole (an overload set, the exception to P3 of
+ * `docs/plans/2026-11-28-parameter-binding-model.md`), and an argument that
+ * may be a collection is at a parameter that a clause declares
+ * `broadcastable<T>`. The result of such a clause is the result for one
+ * `T`, because the parameter is a `T` in the body, and the clause receives
+ * the collection whole: the result of the signature does not describe the
+ * call. With `m(x: broadcastable<number>) := x + 1` and `m(s: string) := s`,
+ * `m([1, 2])` is `[2, 3]` and the result of the first clause is `number`.
+ *
+ * An argument that is a `T`, a string, or a value that cannot be a
+ * collection is not read here: the clause gives its result for a `T`, and
+ * does not take the other two. Each arm of a union argument is read alone
+ * (`number | string` holds no collection). A clause that cannot take the
+ * number of arguments of the call is not read. A clause that the types of
+ * the other arguments exclude is read: the call is then typed `unknown`
+ * although another clause describes it.
+ */
+function collectionAtBroadcastableClause(
+  binding: BoxedDefinition | undefined,
+  args: readonly OperandDescriptor[]
+): boolean {
+  if (!binding || !('operator' in binding)) return false;
+  const def = binding.operator as {
+    _isMultiClause?: boolean;
+    broadcastable?: boolean;
+    signature?: { type: Type };
+  };
+  if (def._isMultiClause !== true || def.broadcastable === true) return false;
+  const sig = def.signature?.type;
+  if (sig === undefined || typeof sig !== 'object') return false;
+  const arms =
+    sig.kind === 'intersection'
+      ? sig.types
+      : sig.kind === 'signature'
+        ? [sig]
+        : [];
+  // A collection that is not a `cell`, in `t` or in an arm of `t`.
+  const holdsOtherCollection = (t: Type, cell: Type): boolean => {
+    const r = resolveTypeAlias(t);
+    if (typeof r === 'object' && r.kind === 'union')
+      return r.types.some((x) => holdsOtherCollection(x, cell));
+    if (r === 'error' || r === 'never') return false;
+    if (isSubtype(r, cell) || isSubtype(r, 'string')) return false;
+    return factsOf(r).collection !== false;
+  };
+  return arms.some((arm) => {
+    if (typeof arm !== 'object' || arm.kind !== 'signature') return false;
+    const required = arm.args ?? [];
+    const optional = arm.optArgs ?? [];
+    if (
+      args.length < required.length ||
+      (arm.variadicArg === undefined &&
+        args.length > required.length + optional.length)
+    )
+      return false;
+    return args.some((arg, i) => {
+      const param =
+        i < required.length
+          ? required[i].type
+          : i < required.length + optional.length
+            ? optional[i - required.length].type
+            : arm.variadicArg?.type;
+      const p = param === undefined ? undefined : resolveTypeAlias(param);
+      if (typeof p !== 'object' || p.kind !== 'broadcastable') return false;
+      return holdsOtherCollection(presentPart(arg.type), p.elements);
+    });
+  });
+}
+
+/**
  * True when `binding` is a function row of a prepared Document whose result
  * the preparation inferred: a row that is not recursive and states no
  * result (`preparedCalls`, an entry that is not `null`). The closed type of
@@ -407,6 +478,10 @@ export function callResultType(
   const literal = userFunctionLiteral(binding);
   const inferred =
     literal !== undefined && inferredCallSignature(binding) !== undefined;
+  // A function with several clauses that receives a collection whole at a
+  // parameter declared `broadcastable<T>`: the result of the clause is the
+  // result for one `T` (`collectionAtBroadcastableClause`).
+  if (collectionAtBroadcastableClause(binding, args)) return 'unknown';
   // An argument that is an error: a call of a user function with an error
   // argument is that error (`docs/ERROR-MODEL.md`, section 3), whatever
   // its signature says. The body of `r := x ↦ If(x = 0, 0, r(x − 1) + 1)`

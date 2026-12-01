@@ -294,6 +294,57 @@ describe('SECTION 2d: EDGE CASES', () => {
       ['List', 1, 2],
       ['List', 1, 2],
     ]);
+    // A list is a `value`: the result of the clause describes the call.
+    expect(ce.box(['m', ['List', 1, 2]] as never).type.toString()).toBe(
+      'tuple<value, value>'
+    );
+  });
+
+  test('an overload set: a list at a broadcastable<number> clause is typed unknown', () => {
+    // The clause receives the list whole, and its result `number` is the
+    // result for one number.
+    const ce = engine();
+    value(ce, [
+      'DefineFunction',
+      'm',
+      fn(['Add', 'x', 1], typed('x', 'broadcastable<number>')),
+    ]);
+    value(ce, ['DefineFunction', 'm', fn('s', typed('s', 'string'))]);
+    const type = (x: Json) => ce.box(x as never).type.toString();
+    expect(value(ce, ['m', ['List', 1, 2]]).json).toEqual(['List', 2, 3]);
+    expect(type(['m', ['List', 1, 2]])).toBe('unknown');
+    ce.declare('L', 'list<number>');
+    expect(type(['m', 'L'])).toBe('unknown');
+    ce.declare('z', 'number | list<number>');
+    expect(type(['m', 'z'])).toBe('unknown');
+    // A number and a string select a clause, and keep its result. A union
+    // of the two holds no collection.
+    expect(type(['m', 3])).toBe('number');
+    expect(type(['m', { str: 'a' }])).toBe('string');
+    ce.declare('y', 'number | string');
+    expect(type(['m', 'y'])).not.toBe('unknown');
+    // The type of a call that a body holds (the descriptor route).
+    define(ce, 'g', fn(['m', ['List', 'u', 'u']], typed('u', 'number')));
+    expect(value(ce, ['g', 2]).json).toEqual(['List', 3, 3]);
+    expect(type(['g', 2])).not.toBe('number');
+  });
+
+  test('an overload set: a clause that cannot take the arguments of the call is not read', () => {
+    const ce = engine();
+    value(ce, [
+      'DefineFunction',
+      'm',
+      fn(['Add', 'x', 1], typed('x', 'broadcastable<number>')),
+    ]);
+    value(ce, [
+      'DefineFunction',
+      'm',
+      fn(['Length', 'xs'], typed('xs', 'list<number>'), typed('k', 'integer')),
+    ]);
+    expect(value(ce, ['m', ['List', 1, 2], 0]).json).toBe(2);
+    expect(ce.box(['m', ['List', 1, 2], 0] as never).type.toString()).toBe(
+      'integer | signed_infinity'
+    );
   });
 });
 

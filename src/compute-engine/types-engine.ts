@@ -264,11 +264,18 @@ export type InferenceWriteEvent = {
  * not run yet); `expr` is the non-canonical materialization, built lazily on
  * the first write that records it (writes are rare — building an expression
  * per canonicalization would not be).
+ *
+ * `maps` is true while `validateArguments()` writes the type `T` on a free
+ * name at a parameter declared `broadcastable<T>`: the call maps over a
+ * collection at that position, whatever the other positions of the operator
+ * do, so the write is a use that maps (`inferenceCauseMaps()`,
+ * `boxed-symbol.ts`).
  */
 export type InferenceCauseContext = {
   operator: string;
   ops: ReadonlyArray<ExpressionInput>;
   expr?: Expression;
+  maps?: boolean;
 };
 
 /** What the uses of a parameter of a function literal required while the

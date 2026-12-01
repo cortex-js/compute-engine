@@ -50,7 +50,11 @@
     `[1, 6]` and is now `[0, 6]`; `map(f, [0, 3])` is `[1, 6]`. A signature
     declared on the name still maps: after
     `ce.declare('fib', '(broadcastable<integer>) -> integer')`, the clauses
-    of `fib` are selected for each element of a list.
+    of `fib` are selected for each element of a list. A call that passes a
+    collection to a clause at a parameter declared `broadcastable<T>` is
+    typed `unknown` when the collection is not a `T`: with
+    `m(x: broadcastable<number>) := x + 1` and `m(s: string) := s`,
+    `m([1, 2])` is `[2, 3]` and was typed `broadcastable<number>`.
   - The derivative of a call follows the same rules. With `f` declared
     `(broadcastable<number>) -> number`, `D(f([x^2, (x-1)^2]), x)` is still
     `[2x·f′(x^2), (2x − 2)·f′((x-1)^2)]`. With `u` declared
@@ -206,8 +210,11 @@
   With `f` declared `(broadcastable<unknown>) -> unknown`, the sum was typed
   `list<list<any> | number | tuple> | number | tuple` and is now `number`:
   the parameter requires nothing of `n`, and the uses of `n` give its type.
-  A list that the name holds later still maps. A parameter of a function
-  that is passed on to such a parameter keeps the type `broadcastable<T>`.
+  A list that the name holds later still maps, and a later use in the same
+  expression that requires a list of numbers gives the name that type: in
+  `f(n) + n[1]`, `n` is an `indexed_collection<number>`, as in
+  `Sin(n) + n[1]`. A parameter of a function that is passed on to such a
+  parameter keeps the type `broadcastable<T>`.
 
 - **A local declared `unknown` whose first value is of a union type is typed
   with one arm for the arms that widen to the same type** (CE-1962). In a

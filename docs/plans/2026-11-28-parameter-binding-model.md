@@ -84,9 +84,14 @@ An overload set (a user function with several clauses) is an exception to
 P3, as it is today (2026-08-08 plan, open ruling 1): it binds a collection
 whole even when one clause declares `broadcastable<T>`, for value and type
 alike. With `m(x: broadcastable<value>) := (x, x)` and `m(s: string) := s`,
-`m([1, 2])` is `([1, 2], [1, 2])`, typed
-`tuple<broadcastable<value>, broadcastable<value>>`. Choosing the clause
-before the binding is a separate task.
+`m([1, 2])` is `([1, 2], [1, 2])`, typed `tuple<value, value>`: in the body
+of the clause the parameter is a `value`, and a list is a `value`. When the
+collection is not a `T`, the result of the clause is the result for one `T`
+and does not describe the call, which is typed `unknown`
+(`collectionAtBroadcastableClause()`, `call-result-type.ts`): with
+`m(x: broadcastable<number>) := x + 1` and the same second clause,
+`m([1, 2])` is `[2, 3]`, typed `unknown`, and `m(3)` is typed `number`.
+Choosing the clause before the binding is a separate task.
 
 ### 2a. Decisions this reverses
 

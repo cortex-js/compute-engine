@@ -514,9 +514,17 @@ spells `number | tensor`.
 A free name that is an argument at a parameter declared `broadcastable<T>`
 gets the type `T`, not `broadcastable<T>` (`inferenceTypeFor()`,
 `boxed-expression/validate.ts`): with `f: (broadcastable<number>) -> number`,
-`f(n)` gives `n` the type `number`, as `Sin(n)` does. When `T` is `unknown`,
-the parameter gives the name no type, and the other uses of the name give it
-one. A parameter of a function literal and a local get `broadcastable<T>`:
+`f(n)` gives `n` the type `number`, as `Sin(n)` does. The write is a use
+that maps (`InferenceCauseContext.maps`): a later use in the same expression
+that requires a collection of numbers gives the name that type, so in
+`f(n) + n[1]` the name `n` is an `indexed_collection<number>`. When `T` is
+`unknown`, the parameter gives the name no type, and the other uses of the
+name give it one. The rule applies only where the call maps at that
+parameter. A function with several clauses takes a collection whole, so a
+name passed to it keeps the join of the parameter types of the clauses that
+the call can select (`broadcastable<number>`, or
+`broadcastable<number> | string`), which a list satisfies. A parameter of a
+function literal and a local get `broadcastable<T>`:
 the type is a part of the signature of the function, and a parameter with no
 declared type takes a list whole and passes it to the call, which maps it
 (`x ↦ g(x)` is `(x: unknown) -> broadcastable<unknown>`).
