@@ -171,7 +171,10 @@ import {
   extendedLibraryOperator,
   hidesLibraryBinding,
   inSerializationScope,
+  calculusLibraryOperator,
+  keptCalculusLibrary,
   loweringLibraryOperator,
+  markCalculusExtension,
   markLibraryExtension,
   markLoweringExtension,
 } from './library-shadowing.js';
@@ -2458,6 +2461,16 @@ const defersToLibrary: OperatorCompileHandler = () => undefined;
  *   `library-shadowing.ts`): `D`, compilation and the canonical folds keep
  *   treating the operator as the library one.
  *
+ * - `calculus: 'inherit'` says that the new `evaluate` agrees with the
+ *   library on what `D`, `Series` and `Integrate` read: the `derivative` and
+ *   `canonical` of the library and the rule tables keyed on the operator name.
+ *   The definition is then the library operator for these three
+ *   (`markCalculusExtension()`, read with `{ calculus: true }`), and a
+ *   later extension that keeps its `evaluate` and `compile` keeps it. Without
+ *   the option, an extension that replaces `evaluate` is a user definition
+ *   for `D`, `Series` and `Integrate`. A patch that names `derivative` or
+ *   `canonical` has its own and gets no inheritance.
+ *
  * - `compile` is `'inherit'` or a handler. `'inherit'` says that the new
  *   `evaluate` agrees with every call that the library lowering compiles: the
  *   definition keeps the `compile` of the one it extends, and the compiler
@@ -2467,7 +2480,8 @@ const defersToLibrary: OperatorCompileHandler = () => undefined;
  *   `undefined` defers to the library lowering. Both apply to compilation
  *   only (`markLoweringExtension()`): a definition that replaces `evaluate`
  *   still shadows the library name for `D` and the canonical folds, which
- *   read the library by name and would bypass the new `evaluate`. A patch
+ *   read the library by name and would bypass the new `evaluate`, unless
+ *   `calculus: 'inherit'` is given. A patch
  *   that replaces `evaluate` and states no `compile` declines to compile
  *   (it has the library's own `compile`, when the library has one), and so
  *   does `'inherit'` on an operator that extends no library definition and
@@ -2539,6 +2553,21 @@ function extendedOperatorDefinition(
           : typeof statedCompile
       }`
     );
+  // `calculus: 'inherit'`: the new `evaluate` agrees with the library on what
+  // `D`, `Series` and `Integrate` read. It is a flag of the patch, not a field
+  // of the definition.
+  const statedCalculus = (fields as { calculus?: unknown }).calculus;
+  if (statedCalculus !== undefined && statedCalculus !== 'inherit')
+    throw new Error(
+      `Cannot extend "${id}": \`calculus\` must be 'inherit', not ${
+        typeof statedCalculus === 'string'
+          ? JSON.stringify(statedCalculus)
+          : typeof statedCalculus
+      }`
+    );
+  const inheritsCalculus = statedCalculus === 'inherit';
+  delete (fields as { calculus?: unknown }).calculus;
+
   const inheritsCompile = statedCompile === 'inherit';
   // `'inherit'` keeps the `compile` of the extended definition.
   if (inheritsCompile) delete (fields as { compile?: unknown }).compile;
@@ -2763,6 +2792,38 @@ function extendedOperatorDefinition(
       handler(args, compile, { ...context, inherited });
   }
 
+  // The library definition whose calculus the extension keeps: `D`, `Series`
+  // and `Integrate` read its `derivative`, `canonical` and the rule tables of
+  // the name. Only `calculus: 'inherit'` sets it, and an extension that keeps
+  // the `evaluate` and `compile` of one that did keeps it
+  // (`markCalculusExtension()`). `carry` marks it only when the installed
+  // `derivative` and `canonical` are the library's.
+  const calculusLibrary = inheritsCalculus
+    ? systemBinding !== undefined &&
+      isOperatorDef(systemBinding) &&
+      systemBinding.operator === old
+      ? old
+      : calculusLibraryOperator(old)
+    : !('evaluate' in fields) && !('compile' in fields)
+      ? keptCalculusLibrary(old)
+      : undefined;
+
+  if (inheritsCalculus) {
+    if (calculusLibrary === undefined)
+      throw new Error(
+        `Cannot extend "${id}": \`calculus: 'inherit'\` needs an operator that extends a library definition`
+      );
+    for (const key of ['derivative', 'canonical'] as const)
+      if (
+        key in fields &&
+        (fields as Record<string, unknown>)[key] !==
+          (calculusLibrary as Record<string, unknown>)[key]
+      )
+        throw new Error(
+          `Cannot extend "${id}": \`calculus: 'inherit'\` keeps the library \`${key}\`, which the patch replaces`
+        );
+  }
+
   const carry = (installed: BoxedOperatorDefinition): void => {
     // A patch that keeps both the `evaluate` and the `compile` of an earlier
     // extension that inherits the library lowering inherits it too.
@@ -2794,6 +2855,14 @@ function extendedOperatorDefinition(
       installed.canonical === (library as { canonical?: unknown }).canonical
     )
       markLibraryExtension(installed, library);
+    if (
+      calculusLibrary !== undefined &&
+      installed.canonical ===
+        (calculusLibrary as { canonical?: unknown }).canonical &&
+      installed.derivative ===
+        (calculusLibrary as { derivative?: unknown }).derivative
+    )
+      markCalculusExtension(installed, calculusLibrary);
   };
 
   return { def, carry, keepsStandardLibraryCode };

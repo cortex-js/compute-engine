@@ -36,6 +36,9 @@
  *   the custom definition's own lowering, so for the compiler a custom
  *   library is not a shadow.
  *
+ * `calculus: true` also accepts an extension made with `calculus: 'inherit'`
+ * (`markCalculusExtension()`); the integration rule tables read the name with it.
+ *
  * A definition installed by `ce.declare(name, patch, { extend: true })` from
  * the library definition is not a shadow when the patch, and every earlier
  * extension in its chain, kept the library's `evaluate`, `canonical`,
@@ -72,7 +75,7 @@ export function shadowsLibraryName(
     _isShadowedParameter(name: string): boolean;
   },
   name: string,
-  options?: { customLibrary?: boolean }
+  options?: { customLibrary?: boolean; calculus?: boolean }
 ): boolean {
   const library = ce.contextStack[0]?.lexicalScope.bindings.get(name);
   if (library === undefined) return false;
@@ -85,7 +88,7 @@ export function shadowsLibraryName(
   if (ce._isShadowedParameter(name)) return true;
   const current = ce.lookupDefinition(name);
   if (current === undefined) return false;
-  return isShadowOf(current, library);
+  return isShadowOf(current, library, { calculus: options?.calculus });
 }
 
 /**
@@ -218,7 +221,7 @@ export function isLibraryOperator(
     };
   },
   name?: string,
-  options?: { customLibrary?: boolean; lowering?: boolean }
+  options?: { customLibrary?: boolean; lowering?: boolean; calculus?: boolean }
 ): boolean {
   if (name === undefined) name = node.operator;
   else if (node.operator !== name) return false;
@@ -238,7 +241,8 @@ export function isLibraryOperator(
     return (
       keepsLibraryDefinition(def, libraryOperator) ||
       (options?.lowering === true &&
-        inheritsLibraryLowering(def, libraryOperator))
+        inheritsLibraryLowering(def, libraryOperator)) ||
+      (options?.calculus === true && keepsLibraryCalculus(def, libraryOperator))
     );
   if (node.valueDefinition !== undefined) return false;
   // A node with no definition while `ce._libraryCall()` boxes a call of
@@ -264,7 +268,7 @@ export function isLibraryOperator(
  */
 export function shadowsLibraryOperator(
   node: Parameters<typeof isLibraryOperator>[0],
-  options?: { customLibrary?: boolean }
+  options?: { customLibrary?: boolean; calculus?: boolean }
 ): boolean {
   const library = node.engine._evalContextStack[0]?.lexicalScope.bindings.get(
     node.operator
@@ -309,7 +313,7 @@ export function shadowsLibraryOperator(
 export function libraryRuleBlocked(
   node: Parameters<typeof isLibraryOperator>[0],
   isApplicable: (def: never) => boolean,
-  options?: { customLibrary?: boolean }
+  options?: { customLibrary?: boolean; calculus?: boolean }
 ): boolean {
   if (shadowsLibraryOperator(node, options)) return true;
   const ce = node.engine;
@@ -322,7 +326,8 @@ export function libraryRuleBlocked(
     ce as unknown as Parameters<typeof hidesLibraryBindingInContext>[0],
     node.operator,
     library.operator,
-    isApplicable
+    isApplicable,
+    options?.calculus
   );
 }
 
@@ -432,9 +437,10 @@ export function hidesLibraryBindingInContext(
   },
   name: string,
   def: unknown,
-  isApplicable?: (def: never) => boolean
+  isApplicable?: (def: never) => boolean,
+  calculus?: boolean
 ): boolean {
-  return hides(ce, name, def, isApplicable, undefined);
+  return hides(ce, name, def, isApplicable, undefined, calculus);
 }
 
 function hides(
@@ -446,7 +452,8 @@ function hides(
   name: string,
   def: unknown,
   isApplicable: ((def: never) => boolean) | undefined,
-  frame: SerializationFrame | undefined
+  frame: SerializationFrame | undefined,
+  calculus?: boolean
 ): boolean {
   if (def === undefined || def === null) return false;
   const stack = ce._evalContextStack;
@@ -459,7 +466,7 @@ function hides(
   for (let f = frame; f !== undefined; f = f.parent) {
     const found = f.scope.bindings.get(name);
     if (found !== undefined && (!isApplicable || isApplicable(found as never)))
-      return isShadowOf(found, library);
+      return isShadowOf(found, library, { calculus });
   }
   for (
     let scope: ScopeLike | null = stack[stack.length - 1].lexicalScope;
@@ -468,7 +475,7 @@ function hides(
   ) {
     const found = scope.bindings.get(name);
     if (found !== undefined && (!isApplicable || isApplicable(found as never)))
-      return isShadowOf(found, library);
+      return isShadowOf(found, library, { calculus });
   }
   return false;
 }
@@ -692,12 +699,20 @@ type ScopeLike = {
  * definition `library` of the same name, and is not an extension or a copy
  * of it that keeps the library handlers (see {@link shadowsLibraryName}).
  */
-export function isShadowOf(current: unknown, library: unknown): boolean {
+export function isShadowOf(
+  current: unknown,
+  library: unknown,
+  options?: { calculus?: boolean }
+): boolean {
   if (current === library) return false;
   const operator = (current as { operator?: object }).operator;
   const libraryOperator = (library as { operator?: object }).operator;
   if (operator === undefined || libraryOperator === undefined) return true;
-  return !keepsLibraryDefinition(operator, libraryOperator);
+  return !(
+    keepsLibraryDefinition(operator, libraryOperator) ||
+    (options?.calculus === true &&
+      keepsLibraryCalculus(operator, libraryOperator))
+  );
 }
 
 /**
@@ -874,6 +889,52 @@ function keepsLibraryFlags(operator: object, libraryOperator: object): boolean {
     !!current.lazy === !!library.lazy &&
     !!current._mapsEveryOperand === !!library._mapsEveryOperand &&
     current.evaluateAsync === library.evaluateAsync
+  );
+}
+
+/**
+ * The operator definitions made by `ce.declare(name, patch, { extend: true })`
+ * with `calculus: 'inherit'` (or that extend one and keep its `evaluate` and
+ * `compile`), whose patch names neither `derivative` nor `canonical`, mapped to the library operator definition they extend. They
+ * shadow the library name for the code that reads the library `evaluate`, but
+ * not for the calculus rules (`D`, `Series`, `Integrate`): these read the
+ * `derivative` and the rule tables of the name, and a call keeps their
+ * meaning. Includes the extensions of {@link LIBRARY_EXTENSIONS}, so a chain
+ * of extensions that name neither is recorded in one map.
+ */
+const CALCULUS_EXTENSIONS = new WeakMap<object, object>();
+
+/** Record that `extension` keeps the library `derivative` and `canonical` of
+ * `libraryOperator` ({@link CALCULUS_EXTENSIONS}). */
+export function markCalculusExtension(
+  extension: object,
+  libraryOperator: object
+): void {
+  CALCULUS_EXTENSIONS.set(extension, libraryOperator);
+}
+
+/** The library operator definition whose calculus `operator` keeps: the one
+ * it extends, or the one an earlier extension in its chain kept. */
+export function calculusLibraryOperator(operator: object): object | undefined {
+  return CALCULUS_EXTENSIONS.get(operator) ?? extendedLibraryOperator(operator);
+}
+
+/** The library operator definition whose calculus `operator` keeps through
+ * `calculus: 'inherit'` (itself or an earlier extension in its chain). */
+export function keptCalculusLibrary(operator: object): object | undefined {
+  return CALCULUS_EXTENSIONS.get(operator);
+}
+
+/** True when `operator` is an extension of `libraryOperator` that keeps the
+ * library `derivative`, `canonical` and flags, whatever its `evaluate` and
+ * `compile`: `D`, `Series` and `Integrate` treat it as the library operator. */
+function keepsLibraryCalculus(
+  operator: object,
+  libraryOperator: object
+): boolean {
+  return (
+    CALCULUS_EXTENSIONS.get(operator) === libraryOperator &&
+    keepsLibraryFlags(operator, libraryOperator)
   );
 }
 

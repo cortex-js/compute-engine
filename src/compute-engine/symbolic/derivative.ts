@@ -881,7 +881,10 @@ function isUserFunction(sym: Expression): boolean {
     // builtin too (`isShadowOf()`, `library-shadowing.ts`). The test reads
     // the definition of `sym`, not the definition that the name has in the
     // current scope, which is another one for a symbol made in another scope.
-    if (isOperatorDef(systemDef) && !isShadowOf({ operator: opDef }, systemDef))
+    if (
+      isOperatorDef(systemDef) &&
+      !isShadowOf({ operator: opDef }, systemDef, { calculus: true })
+    )
       return false;
     return true;
   }
@@ -3212,7 +3215,7 @@ function differentiateNode(
   // function, as `evaluate()` does, never with the library operator's rule.
   // The test reads the definition of the call, so a call made in a scope
   // that is popped keeps the meaning it had there.
-  if (shadowsLibraryOperator(expr))
+  if (shadowsLibraryOperator(expr, { calculus: true }))
     return differentiateUnknownApplication(expr, v, depth, trace);
 
   // A call of the library operator is not differentiated when the current
@@ -3226,7 +3229,7 @@ function differentiateNode(
   // call, which is differentiated when it is evaluated where its name reads
   // the library. A call whose operands do not depend on `v` has the
   // derivative 0 for any definition, so it is not left unevaluated.
-  if (libraryRuleBlocked(expr, isApplicableDef))
+  if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 
   if (expr.operator === 'Negate') {
@@ -3581,7 +3584,7 @@ function differentiateNode(
     const position = ce.function(selector, [list]);
     if (
       !isFunction(position, selector) ||
-      libraryRuleBlocked(position, isApplicableDef)
+      libraryRuleBlocked(position, isApplicableDef, { calculus: true })
     )
       return undefined;
     const recorded = trace?.length ?? 0;
@@ -3602,7 +3605,7 @@ function differentiateNode(
     const result = ce.function('At', [dList, position]);
     if (
       !isFunction(result, 'At') ||
-      libraryRuleBlocked(result, isApplicableDef)
+      libraryRuleBlocked(result, isApplicableDef, { calculus: true })
     )
       return decline();
     const written = result.evaluate();

@@ -48,7 +48,8 @@ export function definiteUnshadowed(f: Expression): boolean {
     if (++nodes > 256) return false;
     return (
       !isFunction(e) ||
-      (!libraryRuleBlocked(e, isApplicableDef) && e.ops.every(walk))
+      (!libraryRuleBlocked(e, isApplicableDef, { calculus: true }) &&
+        e.ops.every(walk))
     );
   };
   return (
@@ -79,7 +80,8 @@ export function definiteUnshadowed(f: Expression): boolean {
       'HurwitzZeta',
       'PolyLog',
       'EulerGamma',
-    ].some((h) => shadowsLibraryName(f.engine, h)) && walk(f)
+    ].some((h) => shadowsLibraryName(f.engine, h, { calculus: true })) &&
+    walk(f)
   );
 }
 const unshadowed = definiteUnshadowed;

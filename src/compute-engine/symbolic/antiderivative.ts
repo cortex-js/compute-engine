@@ -10,6 +10,7 @@ import {
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { matchAnyRules } from '../boxed-expression/rules.js';
+import { withCalculusMatching } from '../boxed-expression/match.js';
 import { expandAll } from '../boxed-expression/expand.js';
 import { blockValue, differentiate } from './derivative.js';
 import { withRadianConvention } from './angular-unit.js';
@@ -5065,11 +5066,13 @@ function establishedAntiderivativeInRadians(
   ce.pushScope();
   try {
     const [collapsed, restore] = collapseLinearCoefficients(xfn, '_x');
-    result = matchAnyRules(
-      collapsed,
-      rules,
-      { _x: ce.symbol('_x') },
-      { useVariations: true, form: 'canonical' }
+    result = withCalculusMatching(() =>
+      matchAnyRules(
+        collapsed,
+        rules,
+        { _x: ce.symbol('_x') },
+        { useVariations: true, form: 'canonical' }
+      )
     );
     if (result && result[0] && Object.keys(restore).length > 0)
       result = [result[0].subs(restore, { canonical: true })];

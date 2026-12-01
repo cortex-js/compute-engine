@@ -466,7 +466,7 @@ function holdsHypergeometricOnCut(
   return f.getSubexpressions('Hypergeometric2F1').some((h) => {
     if (
       !isFunction(h) ||
-      !isLibraryOperator(h, 'Hypergeometric2F1') ||
+      !isLibraryOperator(h, 'Hypergeometric2F1', { calculus: true }) ||
       h.nops !== 4 ||
       !h.ops[3].has(x)
     )
@@ -509,7 +509,7 @@ function expandTerminatingHypergeometrics(
   }
   const g = changed ? ce.function(f.operator, ops) : f;
   if (
-    !isLibraryOperator(f, 'Hypergeometric2F1') ||
+    !isLibraryOperator(f, 'Hypergeometric2F1', { calculus: true }) ||
     ops.length !== 4 ||
     !f.has(x)
   )
@@ -942,7 +942,7 @@ function expandViaSeeds(
   // The named cases are the series of the library operators. A call bound
   // to a user definition of a library name takes the default path, which
   // differentiates the call as `D` does.
-  switch (isLibraryOperator(expr) ? op : '') {
+  switch (isLibraryOperator(expr, op, { calculus: true }) ? op : '') {
     case 'Add': {
       let acc = zeroCoeffs(ce, W);
       for (const t of ops) {
@@ -2164,7 +2164,7 @@ function expandLaurent(
   // the library operators. A call bound to a user definition of a library
   // name gets none of them: it takes the regular composition of the default
   // path, which differentiates the call as `D` does.
-  const library = isLibraryOperator(expr);
+  const library = isLibraryOperator(expr, op, { calculus: true });
 
   // `LogGamma`, the continuous branch of ln Γ, is `GammaLn` where the
   // argument goes to +∞ (a positive real), so it has the same Stirling
@@ -2727,7 +2727,7 @@ function crossesCutAt(f: Expression, x: string, x0: Expression): boolean {
   else if (
     cut !== undefined &&
     f.nops === (cut.operand ?? 0) + 1 &&
-    isLibraryOperator(f, op)
+    isLibraryOperator(f, op, { calculus: true })
   ) {
     args = [f.ops[cut.operand ?? 0]];
     onCut = (u) => isNearCut(u, cut);

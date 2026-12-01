@@ -215,7 +215,30 @@ function headAdmits(name: string, subject: Expression): boolean {
   )
     return true;
   if (!isBoundNode(subject)) return true;
-  return isLibraryOperator(subject);
+  return isLibraryOperator(
+    subject,
+    undefined,
+    calculusMatching > 0 ? { calculus: true } : undefined
+  );
+}
+
+/** Depth of the `withCalculusMatching()` calls in progress. */
+let calculusMatching = 0;
+
+/**
+ * Run `fn` with the pattern heads reading `calculus: 'inherit'` extensions as
+ * the library operator (`isLibraryOperator()` with `{ calculus: true }`): the
+ * integration rule tables are keyed on the operator name, and an extension
+ * that keeps the library calculus is the operator they describe. The
+ * matcher is synchronous, so this is the scope of one rule scan.
+ */
+export function withCalculusMatching<T>(fn: () => T): T {
+  calculusMatching++;
+  try {
+    return fn();
+  } finally {
+    calculusMatching--;
+  }
 }
 
 /**
