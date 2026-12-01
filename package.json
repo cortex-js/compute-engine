@@ -179,7 +179,7 @@
     "decimal.js": "^10.6.0",
     "deepmerge": "file:vendor/deepmerge",
     "esbuild": "^0.28.2",
-    "glob": "14.0.2",
+    "glob": "14.0.6",
     "husky": "^9.1.7",
     "jest": "^30.5.2",
     "jest-silent-reporter": "^0.6.0",
