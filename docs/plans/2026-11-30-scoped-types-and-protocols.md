@@ -244,10 +244,12 @@ What Tycho needs (tycho-desk, 2026-11-30):
   `programInterface(source).exports` lists exported types and protocols, so
   that Tycho's compute graph gets an edge from a reader of `Point` to the cell
   that exports it.
-- **T3.** Tycho's command palette runs each query at the root of its engine
-  (`math-worker.ts:162`). Under R2 a query that declares a type, asked twice,
-  is an error; the palette pushes a scope per query (tycho-desk already counts
-  the uncontained writes of the palette as a Tycho bug).
+- **T3.** No CE requirement: Tycho's command palette never boxes or executes
+  a declaration. It accepts a program of one statement and refuses an impure
+  one before `executeEpsil()` (`math-worker.ts:110`, `:147`), and it now
+  refuses a `Declare*` statement before boxing it (boxing a bare
+  `type P = …` registered `P` before the impure check; under R1 that box is an
+  error).
 - **T4.** Tycho's one host declaration, `ce.declareType(SHAPE_TYPE, "value",
   {mint: false})` in `src/plot-core/geometry-operators.ts:201`, which swallows
   "already defined", becomes a program at the root under R3; it runs once per
