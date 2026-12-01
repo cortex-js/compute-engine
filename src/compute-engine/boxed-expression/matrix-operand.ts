@@ -5,6 +5,7 @@ import { isSubtype } from '../../common/type/subtype.js';
 import { resolveTypeAlias } from '../../common/type/utils.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { isFunctionLiteralParameter } from './function-literal.js';
+import { isWildcard } from './pattern-utils.js';
 
 /** An unknown source contract cannot acquire a scalar type from its use. */
 function isFixedUnknownSymbol(x: Expression): boolean {
@@ -271,6 +272,75 @@ function mayHoldNumericArray(t: Type, rank: number, depth: number): boolean {
       // A tuple, a set, a record, a dictionary, a function.
       return false;
   }
+}
+
+/**
+ * Is this operand a matrix or a vector (a concrete tensor, a `Matrix(…)`
+ * literal, or a symbol declared `matrix` or `vector`), or an operand whose
+ * type admits a matrix value (`typeMayHoldMatrix()`: a symbol declared
+ * `tensor<number>`, `list<list<number>>`, `list` or `any`)? A product of two
+ * or more such operands is not commutative, because the product of two
+ * matrices is the matrix product, so the canonical sort never reorders them:
+ * `M·P − P·M` is not `0`. The check reads the type: a concrete tensor and a
+ * `Matrix` literal have a matrix or a vector type too, and a symbol with a
+ * scalar type or no type does not match, so a product such as `x·y` is
+ * still sorted.
+ */
+export function isTensorProductOperand(x: Expression): boolean {
+  if (isFunction(x, 'Matrix')) return true;
+  const facts = x.type.facts;
+  return facts.matrix || facts.vector || typeMayHoldMatrix(x);
+}
+
+/**
+ * The operands of the product `xs` that keep their written order, as one
+ * boolean per operand, or `undefined` when the product is commutative and is
+ * sorted whole. A product keeps the order of its matrix operands
+ * (`isTensorProductOperand()`) when it has two or more of them. An operand
+ * that can be a matrix (`mayBeTensorProductOperand()`) counts as one when
+ * the product has at least one matrix operand, or when `matrixContext` is
+ * `true`: `xs` are then a part of a larger product that has a matrix
+ * operand.
+ *
+ * A wildcard of a pattern (`_x`, `__x`) stands for any operand, so it counts
+ * as an operand that can be a matrix: the pattern `A·_x·C` with `A` and `C`
+ * matrices keeps `_x` between them.
+ *
+ * `sortProductOperands()` in `order.ts` sorts a canonical product by this
+ * choice, and the pattern matcher (`matchOrderedProduct()` in `match.ts`)
+ * reads it to know which operands of a product a rule can take in another
+ * order.
+ */
+export function orderedProductOperands(
+  xs: ReadonlyArray<Expression>,
+  matrixContext = false
+): boolean[] | undefined {
+  // The tensor predicate does type-matching work: evaluate it once per
+  // operand.
+  const isTensor = xs.map(isTensorProductOperand);
+  if (matrixContext || isTensor.some(Boolean)) {
+    for (let i = 0; i < xs.length; i++)
+      if (!isTensor[i])
+        isTensor[i] = mayBeTensorProductOperand(xs[i]) || isWildcard(xs[i]);
+    // A list of points scales by numbers: it is not a matrix. Beside ONE
+    // other factor that is a matrix only by its type admitting one (`any`, a
+    // bare `list`, `tensor<number>`, `broadcastable<number>`), it is sorted
+    // with the scalars, as before the product of matrices was the matrix
+    // product. Beside a factor typed `matrix` or `vector`, beside two other
+    // factors that may be matrices, or alone, it keeps the written order.
+    const points = xs.map(isPointListOperand);
+    if (points.some(Boolean)) {
+      const others = xs.filter((_, i) => isTensor[i] && !points[i]);
+      if (
+        others.length === 1 &&
+        !others[0].type.facts.matrix &&
+        !others[0].type.facts.vector &&
+        !isFunction(others[0], 'Matrix')
+      )
+        for (let i = 0; i < xs.length; i++) if (points[i]) isTensor[i] = false;
+    }
+  }
+  return isTensor.filter(Boolean).length >= 2 ? isTensor : undefined;
 }
 
 /**

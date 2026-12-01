@@ -399,4 +399,44 @@ describe('ReplaceAll with a rule for a product of matrices', () => {
       evalStr(['ReplaceAll', ['Add', 'B', 'A', 'C'], ['Rule', ['Add', 'A', 'C'], 'D']])
     ).toBe('B + D');
   });
+
+  // CE-2227. `C*A` and `A*C` are two different values, so a rule for one
+  // does not replace the other.
+  test('a product of matrices in another order is not replaced', () => {
+    const rule = ['Rule', ['Multiply', 'A', 'C'], 'D'];
+    expect(evalStr(['ReplaceAll', ['Multiply', 'C', 'A'], rule])).toBe('C * A');
+    expect(evalStr(['ReplaceAll', ['Multiply', 'A', 'C'], rule])).toBe('D');
+    expect(
+      evalStr(['ReplaceAll', product, ['Rule', ['Multiply', 'C', 'B', 'A'], 'D']])
+    ).toBe('B * A * C');
+    expect(
+      evalStr(['ReplaceAll', product, ['Rule', ['Multiply', 'B', 'A', 'C'], 'D']])
+    ).toBe('D');
+    expect(
+      evalStr([
+        'ReplaceAll',
+        ['Add', ['Multiply', 'A', 'C'], ['Multiply', 'C', 'A']],
+        rule,
+      ])
+    ).toBe('C * A + D');
+  });
+
+  test('a scalar factor of the rule is taken at any place', () => {
+    const subject = ['Multiply', 2, 'x', 'A', 'C'];
+    expect(
+      evalStr(['ReplaceAll', subject, ['Rule', ['Multiply', 'A', 2, 'C', 'x'], 'D']])
+    ).toBe('D');
+    expect(
+      evalStr(['ReplaceAll', subject, ['Rule', ['Multiply', 'C', 2, 'A', 'x'], 'D']])
+    ).toBe('2x * A * C');
+  });
+
+  test('a wildcard of the rule keeps its place between the matrices', () => {
+    expect(
+      evalStr(['ReplaceAll', product, ['Rule', ['Multiply', 'B', '_x', 'C'], '_x']])
+    ).toBe('A');
+    expect(
+      evalStr(['ReplaceAll', product, ['Rule', ['Multiply', '_x', 'B', 'C'], '_x']])
+    ).toBe('B * A * C');
+  });
 });

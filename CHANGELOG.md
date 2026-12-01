@@ -165,6 +165,19 @@
 
 ### Resolved Issues
 
+- **A pattern for a product of matrices matches the matrices in their written
+  order only** (CE-2227). The product of two matrices does not commute, but a
+  pattern for `A*C` matched `C*A`, so a rule replaced `C*A` by the value
+  given for `A*C`. With `A`, `C` and `D` declared as `matrix`,
+  `ReplaceAll(C*A, Rule(A*C, D))` was `D` and is now `C*A`, and
+  `ce.expr(['Multiply', 'C', 'A']).match(['Multiply', 'A', 'C'])` was `{}`
+  and is now `null`. This holds for `match()`, `replace()` and `ReplaceAll`.
+  A scalar factor still matches at any place: the pattern `A*2*C` matches
+  `2*A*C`. A wildcard in a product with a matrix keeps its place: `A*_x*C`
+  matches `A*B*C` with `B` for `_x`, and `_x*A` does not match `A*B`. A
+  sequence wildcard takes matrices that follow each other: `A*__x` matches
+  `A*B*C`, and `B*__x` does not.
+
 - **An assumption about a symbol does not apply to a bound variable of the
   same name** (CE-2225). The index of a sum or of a product, the parameter of
   a function and the variable of a limit are other variables than the symbol.
