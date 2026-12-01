@@ -239,6 +239,18 @@
 
 ### Performance
 
+- **`simplify()` simplifies each subexpression once, so a deep expression no
+  longer takes minutes.** The antiderivative that the integration rules give
+  for `f = (a + b sin(e+fx))^m (c + d sin(e+fx)) (A + C sin²(e+fx))`, an
+  expression of about 500 nodes and 18 levels, took about 6 minutes to
+  simplify and now takes about 5 s. A product of sums nested 6 levels deep,
+  `(a₀ + 1)(b₀ + (a₁ + 1)(b₁ + … sin x))`, took about 2 s and now takes about
+  0.13 s. The results of these two are the same. Before, each pass over a
+  level simplified the operands of that level again, so the time grew by a
+  constant factor with each level. `ce.expr(['Integrate', f, 'x']).evaluate()`
+  now returns the antiderivative of `f` simplified; before, it was returned
+  unsimplified.
+
 - **`MinimalDNF`, `MinimalCNF`, `PrimeImplicants` and `PrimeImplicates` no
   longer take seconds or minutes for an expression of 10 to 12 variables.**
   `MinimalDNF(Or(a, b, c, d, e, f, g, h, i, j, k, l))`, with 12 variables, took

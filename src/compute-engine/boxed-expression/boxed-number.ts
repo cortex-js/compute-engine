@@ -27,7 +27,7 @@ import {
 } from '../numeric-value/exact-numeric-value.js';
 
 import { replace } from './rules.js';
-import { simplify } from './simplify.js';
+import { simplifyFromOutside } from './simplify.js';
 import { explainExpression } from './explain.js';
 
 import { _BoxedExpression } from './abstract-boxed-expression.js';
@@ -1727,7 +1727,7 @@ export class BoxedNumber
 
   simplify(options?: Partial<SimplifyOptions>): Expression {
     const structural = this.structural;
-    const results = simplify(structural, options);
+    const results = simplifyFromOutside(structural, options);
     const result = results.at(-1)?.value;
     if (result === undefined) return this;
     // The structural form of an exact complex literal is a `Complex(re, im)`

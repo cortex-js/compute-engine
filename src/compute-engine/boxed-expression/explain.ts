@@ -9,7 +9,7 @@ import type {
   SimplifyOptions,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { simplify } from './simplify.js';
+import { simplifyFromOutside } from './simplify.js';
 import { findUnivariateRoots, rootsAsEquations } from './solve.js';
 import {
   emptyRootsAnswer,
@@ -81,7 +81,7 @@ export function explainExpression(
     ...simplifyOptions
   } = options ?? {};
 
-  const raw = simplify(expr, {
+  const raw = simplifyFromOutside(expr, {
     ...simplifyOptions,
     collectSubsteps: true,
   } as Partial<SimplifyOptions>);

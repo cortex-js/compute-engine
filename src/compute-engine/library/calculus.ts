@@ -11335,9 +11335,13 @@ volumes
  * The simplification only tidies an antiderivative that is already correct,
  * so a result whose simplification spends the budget is returned as it is.
  * On the answers of the Rubi integration rules for casbench's benches F and H
- * (663 answers), 90% need fewer than 4,000 steps; 11 need between 50,000 and
- * 500,000 steps and took 9 s to 160 s each, and 5 did not end within 500,000
- * steps (CE-2014).
+ * (663 answers), 90% needed fewer than 4,000 steps; 11 needed between 50,000
+ * and 500,000 steps and took 9 s to 160 s each, and 5 did not end within
+ * 500,000 steps (CE-2014). These counts are from the time when `simplify()`
+ * simplified a subexpression again on each pass. It now simplifies each
+ * subexpression once (`SimplifyMemoResults` in `boxed-expression/simplify.ts`),
+ * and one of the 5, bench H `rubi_4_1_4_2_r4`, needs about 2,200 steps
+ * (CE-2030). The other answers were not counted again.
  */
 const INDEFINITE_RESULT_SIMPLIFY_STEPS = 50_000;
 const INDEFINITE_RESULT_SIMPLIFY_SPAN = 'integrate:simplify-result';
