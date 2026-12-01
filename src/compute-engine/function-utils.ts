@@ -4383,28 +4383,34 @@ export async function evaluateStatementsAsync(
           _precisionWindow: precisionWindow,
         });
       // The runner of the `compile` mode of `executeEpsilAsync()`, if any,
-      // runs the statement as compiled code or evaluates it. An evaluation
-      // that it starts after a wait reads the deadline frame of the start
-      // of the statement, as `evaluateOp()` reads it when it starts.
+      // runs the statement as compiled code or evaluates it, with the
+      // deadline frame of the statement on the engine when it starts. After
+      // an `await` of an earlier statement, the frame on the engine is the
+      // frame outside the run: the frame of the statement is the one its
+      // context stack carries, merged with a span around this call (the
+      // statement time limit), as `runWithEvaluationEffects()` merges them.
+      // An evaluation that the runner starts after a wait reads the same
+      // frame, as `evaluateOp()` reads it when it starts.
       const runner = program ? ce._epsilStatementRunner : undefined;
       const evaluate =
         runner === undefined
           ? evaluateOp
           : () => {
-              const frame = ce._deadlineFrame;
-              return runner.runAsync(
-                op,
-                i,
-                () => {
-                  const outside = ce._deadlineFrame;
-                  ce._deadlineFrame = frame;
-                  try {
-                    return evaluateOp();
-                  } finally {
-                    ce._deadlineFrame = outside;
-                  }
-                },
-                signal
+              const frame = mergeDeadlineFrames(
+                ce._deadlineFrame,
+                deadlineFrameOf(stack)
+              );
+              const inFrame = <T>(fn: () => T): T => {
+                const outside = ce._deadlineFrame;
+                ce._deadlineFrame = frame;
+                try {
+                  return fn();
+                } finally {
+                  ce._deadlineFrame = outside;
+                }
+              };
+              return inFrame(() =>
+                runner.runAsync(op, i, () => inFrame(evaluateOp), signal)
               );
             };
       result = await inOwnFrame(() =>

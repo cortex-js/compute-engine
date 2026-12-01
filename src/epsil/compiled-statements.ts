@@ -570,6 +570,20 @@ export class CompiledStatementRunner implements EpsilStatementRunner {
     signal: AbortSignal | undefined
   ): Promise<Expression> {
     if (!this.isStatement(statement, i)) return evaluate();
+    // The deadline frame of the statement, which the caller put on the
+    // engine. After a wait, the frame on the engine is the frame outside the
+    // run: each synchronous part after a wait (the compilation, the run of
+    // the code, which reads the deadline when it starts) runs with this one.
+    const frame = this.ce._deadlineFrame;
+    const inFrame = <T>(fn: () => T): T => {
+      const outside = this.ce._deadlineFrame;
+      this.ce._deadlineFrame = frame;
+      try {
+        return fn();
+      } finally {
+        this.ce._deadlineFrame = outside;
+      }
+    };
     const steps = this.statementSteps(statement, i);
     let step = steps.next();
     while (!step.done) {
@@ -579,28 +593,32 @@ export class CompiledStatementRunner implements EpsilStatementRunner {
         const runAsync = request.result.runAsync;
         out =
           this.options.parallel && runAsync !== undefined
-            ? await runAsync(request.inputs, {
-                signal,
-                onLoop: (report) => request.loops.push(report),
-              })
-            : runOf(request.result)(request.inputs);
+            ? await inFrame(() =>
+                runAsync(request.inputs, {
+                  signal,
+                  onLoop: (report) => request.loops.push(report),
+                })
+              )
+            : inFrame(() => runOf(request.result)(request.inputs));
       } catch (e) {
         // An abort ends the run: the statement does not run again in the
         // interpreter.
         if (signal?.aborted) throw e;
-        step = steps.throw(e);
+        step = inFrame(() => steps.throw(e));
         continue;
       }
-      step = steps.next(out);
+      step = inFrame(() => steps.next(out));
     }
     const outcome = step.value;
     if (outcome.kind === 'compiled' || this.options.mode === 'compile-only')
-      return this.finish(outcome, i, () => {
-        throw new Error('unreachable');
-      });
-    this.beforeInterpreted(i);
+      return inFrame(() =>
+        this.finish(outcome, i, () => {
+          throw new Error('unreachable');
+        })
+      );
+    inFrame(() => this.beforeInterpreted(i));
     const value = await evaluate();
-    return this.afterInterpreted(i, value);
+    return inFrame(() => this.afterInterpreted(i, value));
   }
 
   /** Whether `statement` is the value statement `i` of the program of the
