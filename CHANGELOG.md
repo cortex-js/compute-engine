@@ -21,6 +21,20 @@
   cell. So is an element with no value at a parameter whose `T` can hold a
   list, such as `broadcastable<number | list<number>>`.
 
+- **The `bigint` compile mode lowers `Floor(a/b)` of two integers, a sum over
+  a literal divisor, `Floor` of an integer and `(-1)^j`.** `Floor(a/b)` with a
+  run-time `b` declined ("whose value is not an integer") and is now the floor
+  division, rounding toward -infinity (`Floor(-7/2)` is `-4`), with a zero
+  divisor a pole as for `Mod`. `(x - 1 - Mod(x - 1, 2))/2` declined because the
+  canonical form flattens the sum to `1/2 (x - Mod(x - 1, 2) - 1)`; it is now
+  the floor division of `x - 1` by 2. `Floor(2n/2)`, whose canonical form is
+  `Floor(n)`, threw "Floor ... in the bigint mode" and is now `n`, as are
+  `Ceil`, `Round` and `Truncate` of an integer. `Power(-1, j)` of an integer
+  `j` declined and is now `1 - 2 Mod(j, 2)`, which is `1` or `-1` also for
+  `j < 0`. `Power(2, n)` of an `integer` `n` still declines: its value is a
+  rational at `n < 0`. All agree with `evaluate()` (#676, contributed by
+  [enumeratio](https://github.com/enumeratio))
+
 ## 0.210.1 _2026-12-02_
 
 ### Performance

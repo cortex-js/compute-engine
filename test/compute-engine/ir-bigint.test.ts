@@ -377,11 +377,7 @@ describe('IR bigint: the interpreter, exactly', () => {
       // A literal divisor: the product `1/3 · (n - Mod(n, 3))`, and
       // `2/3 · (n - Mod(n, 3))`.
       ['Divide', ['Subtract', 'n', ['Mod', 'n', 3]], 3],
-      [
-        'Divide',
-        ['Multiply', 2, ['Subtract', 'n', ['Mod', 'n', 3]]],
-        3,
-      ],
+      ['Divide', ['Multiply', 2, ['Subtract', 'n', ['Mod', 'n', 3]]], 3],
       ['Add', ['Divide', ['Subtract', 'n', ['Mod', 'n', 7]], 7], 1],
     ])
       agrees(x, [...points, ...big]);
@@ -414,6 +410,89 @@ describe('IR bigint: the interpreter, exactly', () => {
       ],
     ])
       expect(() => compiled(x)).toThrow(/bigint mode/);
+  });
+  test('Floor(a/b) of two integers is the floor division, also at negative values and b = ±1', () => {
+    const grid = [-7, -6, -1, 0, 1, 5, 6, 7].flatMap((n) =>
+      [-3, -2, -1, 1, 2, 3].map((m) => ({ n, m }))
+    );
+    const big = [
+      { n: P60 + 5n, m: 7 },
+      { n: -(P60 + 5n), m: 7 },
+      { n: P53 * 10n + 7n, m: -9 },
+    ];
+    agrees(['Floor', ['Divide', 'n', 'm']], [...grid, ...big]);
+    agrees(
+      ['Floor', ['Divide', ['Add', 'n', 1], ['Subtract', 'm', 4]]],
+      [
+        { n: -7, m: 3 },
+        { n: 7, m: 3 },
+        { n: -7, m: 5 },
+        { n: 7, m: 5 },
+      ]
+    );
+    expect(compiled(['Floor', ['Divide', 'n', 'm']]).code).toMatch(/bfloorDiv/);
+    // A zero divisor is a pole, as for Mod.
+    const f = compiled(['Floor', ['Divide', 'n', 'm']]);
+    expect(f.run!({ n: 5, m: 0 } as never)).toBe(Infinity);
+    expect(f.run!({ n: 0, m: 0 } as never)).toBeNaN();
+  });
+  test('(a - Mod(a, c)) / c with a a sum is the floor division, as the canonical form flattens it (CE-1739)', () => {
+    const points = [-7, -6, -3, -2, -1, 0, 1, 2, 3, 6, 7].map((k) => ({
+      k,
+      n: k,
+      m: 3,
+    }));
+    const big = [P60 + 5n, -(P60 + 5n)].map((k) => ({ k, n: k, m: 3 }));
+    for (const j of [
+      [
+        'Divide',
+        ['Subtract', ['Add', 'k', -1], ['Mod', ['Add', 'k', -1], 2]],
+        2,
+      ],
+      [
+        'Divide',
+        ['Subtract', ['Add', 'n', 'm'], ['Mod', ['Add', 'n', 'm'], 3]],
+        3,
+      ],
+      [
+        'Divide',
+        [
+          'Subtract',
+          ['Add', 'n', ['Multiply', 2, 'm'], 5],
+          ['Mod', ['Add', 'n', ['Multiply', 2, 'm'], 5], 'm'],
+        ],
+        'm',
+      ],
+    ])
+      agrees(j, [...points, ...big]);
+    // The remainder of another dividend is not the floor division.
+    expect(() =>
+      compiled([
+        'Divide',
+        ['Subtract', ['Add', 'k', -1], ['Mod', ['Add', 'k', -2], 2]],
+        2,
+      ])
+    ).toThrow(/bigint mode/);
+  });
+  test('Floor, Ceil, Round and Truncate of an integer is the integer', () => {
+    const points = [-7, -1, 0, 1, 6].map((n) => ({ n }));
+    for (const head of ['Floor', 'Ceil', 'Round', 'Truncate']) {
+      agrees([head, 'n'], [...points, { n: P60 + 5n }]);
+      agrees(
+        [head, ['Divide', ['Subtract', ['Multiply', 2, 'n'], 0], 2]],
+        points
+      );
+    }
+    // A real is not an integer.
+    expect(() => compiled(['Floor', 'x'])).toThrow(/bigint mode/);
+  });
+  test('(-1)^j of an integer j is 1 - 2·Mod(j, 2), also at j < 0', () => {
+    const points = [-7, -6, -2, -1, 0, 1, 2, 3, 6].map((n) => ({ n }));
+    agrees(['Power', -1, 'n'], [...points, { n: -(P60 + 1n) }, { n: P60 }]);
+    agrees(['Add', ['Power', -1, 'n'], 'n'], points);
+    agrees(['Power', -1, ['Subtract', 'n', 'm']], [{ n: 3, m: 8 }]);
+    agrees(['Power', 1, 'n'], points);
+    expect(compiled(['Power', -1, 'n']).code).not.toMatch(/bpow/);
   });
   test('Round of a quotient with another roundingTies declines (CE-1737)', () => {
     const e = new ComputeEngine();
@@ -683,7 +762,11 @@ describe('IR bigint: declines', () => {
   // Each row has its options: a third parameter of the callback with no
   // column is read by Jest as `done`.
   const DECLINES: [string, Json, Record<string, unknown>][] = [
-    ['a quotient of two integers under Floor', ['Floor', ['Divide', 'n', 'm']], {}],
+    [
+      'a quotient of two integers under Ceil',
+      ['Ceil', ['Divide', 'n', 'm']],
+      {},
+    ],
     ['a rational times a real under Floor', ['Floor', ['Divide', 'x', 2]], {}],
     ['a quotient outside of a rounding', ['Add', ['Divide', 'n', 2], 1], {}],
     ['Floor of a square root', ['Floor', ['Sqrt', 'n']], {}],
@@ -700,6 +783,12 @@ describe('IR bigint: declines', () => {
     ['a real input', ['Add', 'n', 'x'], {}],
     ['a real literal', ['Add', 'n', 1.5], {}],
     ['a power of an exponent that can be negative', ['Power', 'n', 'm'], {}],
+    ['2^n of an integer n, a rational at n < 0', ['Power', 2, 'n'], {}],
+    [
+      '3^(n - m), a rational at n < m',
+      ['Power', 3, ['Subtract', 'n', 'm']],
+      {},
+    ],
     ['vars', ['Add', 'vq', 1], { vars: { vq: '_.q' } }],
   ];
   test.each(DECLINES)('%s', (name, json, options) => {
