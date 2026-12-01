@@ -435,3 +435,17 @@ engine and budget, median of 5 runs:
 Every function-only prelude is within 4%, over 21 runs. Not measured yet:
 `executeEpsilAsync()` with `parallel`, and the `functions` field against
 Tycho's own definitions.
+
+**Acceptance, parallel path (tycho-desk, 2026-12-01):** PASSED on the same 15
+preludes, with a packed build of `bad9f49289d29721063b80a85393f0d0d4f5a491`.
+The pool had 8 workers and was kept across runs, as in Tycho's prelude
+worker; results are the median of 7 runs:
+
+- no value outside `1e-12`;
+- the same two exact-fraction route differences;
+- the parallel loop of `buddhabrot` runs on the pool on both sides;
+- corpus total 1,297 ms against 1,424 ms, with no prelude slower beyond noise.
+
+Not covered: an abort during a pooled loop (Tycho ends its worker instead),
+and `debug` hooks with a pool. Tycho switches to the `compile` mode, and
+deletes its runner code, once a CE release contains `bad9f49`.
