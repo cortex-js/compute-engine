@@ -41,7 +41,8 @@
 
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import type { Type } from '../../../common/type/types.js';
-import { isSubtype } from '../../../common/type/subtype.js';
+import { cannotHoldAList, isSubtype } from '../../../common/type/subtype.js';
+import { resolveTypeAlias } from '../../../common/type/utils.js';
 import { typesOverlap } from '../../../common/type/reduce.js';
 import type {
   BoxedValueDefinition,
@@ -5815,6 +5816,21 @@ function lowerOnce(
       : isSymbol(e)
         ? resolvedValueDefinition(e)
         : held(name)?.definition;
+    // An input with no declared type that a parameter declared
+    // `broadcastable<T>` types (the axis of a prepared field, declared
+    // `broadcastable<real>` so that a list of coordinates maps) is read as
+    // a `T`: the host passes one value for it, as for an input of no type.
+    // An input that the host declares `broadcastable<T>` has two shapes
+    // and declines below.
+    if (!positional && def?.inferredType !== false) {
+      const r = resolveTypeAlias(t);
+      if (
+        typeof r === 'object' &&
+        r.kind === 'broadcastable' &&
+        cannotHoldAList(r.elements)
+      )
+        t = r.elements;
+    }
     if (!positional) {
       note(name, t, def);
       given(name, t);

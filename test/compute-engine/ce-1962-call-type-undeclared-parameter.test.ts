@@ -365,3 +365,62 @@ describe('rows of a prepared Document: a scalar call keeps the result of the row
     }
   });
 });
+
+describe('the axis of a prepared field is one number in compiled code', () => {
+  // The axis parameter of a field row is declared `broadcastable<real>`, so
+  // that a list of coordinates maps. An input with no declared type that
+  // this parameter types is read as a real (Tycho, D-310: the rows declined
+  // with "the input c of type broadcastable<real>").
+  test('a field row and a sum over it compile with no stated input', () => {
+    const rows: Record<string, Json> = {
+      a: ['Add', 'b', 'c'],
+      b: 10,
+      y: ['Sum', 'a', ['Limits', 'b', 1, 2]],
+    };
+    const ce = new ComputeEngine();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports(() => {});
+    const revision = imports.prepare(
+      Object.keys(rows).map((id) => ({ id, latex: id })),
+      {
+        split: (source) =>
+          source in rows ? { head: source, body: '' } : undefined,
+        recognize: (row) => ({
+          role: 'value',
+          head: { name: row.id, params: [] },
+          bodyJson: rows[row.id],
+        }),
+        normalize: (raw) => raw,
+        fieldAxes: new Set(['c']),
+      }
+    );
+    ce.pushScope(revision.scope);
+    try {
+      const run = (name: string) =>
+        (
+          compile(ce.box(name), {
+            to: 'javascript',
+            fallback: false,
+          } as never) as unknown as { run: (v: object) => unknown }
+        ).run({ c: 1 });
+      expect(run('a')).toBe(11);
+      expect(run('y')).toBe(22);
+    } finally {
+      ce.popScope();
+      revision.dispose();
+      imports.dispose();
+      environment.dispose();
+    }
+  });
+
+  test('an input declared broadcastable<real> still declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', 'broadcastable<real>');
+    expect(() =>
+      compile(ce.box(['Add', 'c', 1]), {
+        to: 'javascript',
+        fallback: false,
+      } as never)
+    ).toThrow(/^Could not compile: /);
+  });
+});
