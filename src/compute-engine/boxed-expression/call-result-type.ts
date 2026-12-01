@@ -450,7 +450,9 @@ export function callResultType(
   // a call of any function is. A call with scalar arguments keeps the
   // result of the row: with the rows `f(x) = [x, x + 1]` (`x: real`) and
   // `L = f(2)`, `L` is typed `vector<real^2>`, the type that the compiled
-  // call of `f` gives.
+  // call of `f` gives. A result that says no shape (`resultSaysNoShape`:
+  // `unknown`, the open form of a row that passes its parameter on) is not
+  // kept: the arguments of the call settle it.
   if (binding && 'value' in binding) {
     const prepared = preparedCalls.get(binding.value);
     if (prepared !== undefined) {
@@ -469,7 +471,11 @@ export function callResultType(
           undefined,
           false
         );
-      if (!collectionAtUntypedParameter(literal, args)) return undefined;
+      if (
+        !collectionAtUntypedParameter(literal, args) &&
+        !resultSaysNoShape(declared)
+      )
+        return undefined;
     }
   }
   // A string or a boolean argument of a function whose signature was
@@ -548,6 +554,20 @@ export function openArgumentCallType(
   if (argumentAtWideParameter(literal, binding, args) !== 'open')
     return undefined;
   return openTriggerBroadcastType(declared, true);
+}
+
+/**
+ * True when the result type `declared` of a row says no shape: `unknown`,
+ * `any`, a `broadcastable<T>`, or the open form of a numeric result over an
+ * operand of unknown type (`openDepthScalarArms`). The row
+ * `h(u) = k(u)`, with `u: broadcastable<unknown>`, has such a result, and
+ * `h(b)` with `b: real` is a number.
+ */
+function resultSaysNoShape(declared: Type): boolean {
+  const r = resolveTypeAlias(declared);
+  if (r === 'unknown' || r === 'any') return true;
+  if (typeof r === 'object' && r.kind === 'broadcastable') return true;
+  return openDepthScalarArms(r) !== undefined;
 }
 
 /**

@@ -424,3 +424,51 @@ describe('the axis of a prepared field is one number in compiled code', () => {
     ).toThrow(/^Could not compile: /);
   });
 });
+
+describe('rows of a prepared Document: a result that says no shape', () => {
+  // The row `h(u) = k(u)` with `u: broadcastable<unknown>` has the open form
+  // as its result: the call of `k` may map. A call of `h` is typed from its
+  // arguments (Tycho, D-310: `a = h(b) + 1` was not a number row).
+  test('a row that passes its parameter to another row', () => {
+    const rows: Record<string, { params: string[]; body: Json }> = {
+      k: { params: ['v'], body: ['Multiply', 2, 'v'] },
+      h: { params: ['u'], body: ['k', 'u'] },
+    };
+    const ce = new ComputeEngine();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports((input) => input('b', 'real'));
+    const revision = imports.prepare(
+      Object.keys(rows).map((id) => ({
+        id,
+        latex: id,
+        formalTypes: { [rows[id].params[0]]: 'broadcastable<unknown>' },
+      })),
+      {
+        split: (source) =>
+          source in rows ? { head: source, body: '' } : undefined,
+        recognize: (row) => ({
+          role: 'function',
+          head: { name: row.id, params: rows[row.id].params },
+          bodyJson: rows[row.id].body,
+        }),
+        normalize: (raw) => raw,
+      }
+    );
+    ce.pushScope(revision.scope);
+    try {
+      const typeOf = (json: Json) => ce.box(json as never).type.toString();
+      expect(typeOf('h')).toBe(
+        '(u: broadcastable<unknown>) -> list<list<any> | number | tuple> | number | tuple'
+      );
+      expect(typeOf(['h', 2])).toBe('number');
+      expect(typeOf(['h', 'b'])).toBe('number');
+      expect(typeOf(['Add', ['h', 'b'], 1])).toBe('number');
+      expect(typeOf(['h', ['List', 1, 2]])).toBe('list<number>');
+    } finally {
+      ce.popScope();
+      revision.dispose();
+      imports.dispose();
+      environment.dispose();
+    }
+  });
+});
