@@ -194,7 +194,17 @@ the engine refuse a default parameter that names the constant
 (`function f(k = c)`). The `Program` operator needs no such move: with
 `const c = 2` written before `function f(k = c) { k + 1 }`, `f()` gives `3`
 (checked 2026-12-01 with `executeEpsil()`); with the function written first,
-the default is refused (`expected-a-literal-default`), in both modes.
+the default is refused (`expected-a-literal-default`), in both modes. Tycho's
+runner accepts that second order, so a prelude written that way would fail
+under the runner. **Decision D7, open:** (a') a default parameter may name a
+top-level `const` with a literal value declared anywhere in the same program
+(the check of the default treats it as a constant; recommended); (a) the
+`Program` operator runs literal constants before the functions, as Tycho's
+runner does; (b) the error stays, and the corpus run lists the preludes to
+edit. (a) also makes `let a = c + 1` before `const c = 2` valid, which
+reverses the user decision of 2026-11-12 that a read before a top-level
+declaration is an error (`2026-11-11-bound-once-spec.md`, after D9); (a')
+changes only the check of a default.
 
 ### 4.2 The inputs and outputs of a value statement
 
