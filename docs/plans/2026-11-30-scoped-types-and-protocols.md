@@ -385,8 +385,8 @@ worktree is removed.
    resolved names per program (3.3), the scope of the three stored resolvers
    of `BoxedType`.
 3. Section 4: conformances on their owner (R4), the `member -> records` index,
-   the dispatch of 4.2. The index can go first, alone: it is faster than
-   today whatever else lands.
+   the dispatch of 4.2. The index is on main
+   (`9e642a0f373c609f69b4d2f3368a5b4dbfc4dcd0`, 2026-12-01).
 4. Delete the code of section 1 and its suites.
 5. With CE-2178.2: `export type`, `export protocol` and their import, T2.
 6. Tests (section 7), T1, and the documents.

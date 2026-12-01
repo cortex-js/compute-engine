@@ -1117,8 +1117,8 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 **Status:** ready (approved 2026-11-30); capability, L. Spec:
 `docs/plans/2026-11-30-scoped-types-and-protocols.md`. Replaces CE-311. Lands
 in a CE release that Tycho adopts only after CE-2178.2 and Tycho's adoption of
-export in code cells (spec, section 5); the index `member -> protocol records`
-(spec, section 4.2) may land alone first. **Witness:** corpus; Tycho's notebook
+export in code cells (spec, section 5). The index `member -> protocol records`
+(spec, section 4.2) is on main (`9e642a0f373c609f69b4d2f3368a5b4dbfc4dcd0`). **Witness:** corpus; Tycho's notebook
 declares a type again at each Run of a cell, and the in-place update of a
 declared type costs about 1,000 source lines and 1,894 test lines of repair
 code.
