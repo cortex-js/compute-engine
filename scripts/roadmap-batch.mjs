@@ -650,6 +650,12 @@ function launch(entry) {
       '--output-format',
       'stream-json',
       '--verbose',
+      // Start no MCP server: with no `--mcp-config`, this flag drops the
+      // servers of the user's configuration and of the plugins (browser
+      // automation), which a batch session never calls and which cost each
+      // session four `node` processes. Plugins, skills and the LSP tool
+      // still load.
+      '--strict-mcp-config',
       entry.brief,
     ],
     {
