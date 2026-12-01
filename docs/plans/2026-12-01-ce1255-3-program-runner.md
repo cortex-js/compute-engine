@@ -421,3 +421,17 @@ above:
   a literal tuple gives `Nothing`.
 - Not tested: `parallel` with a real worker pool (the tests have none and
   report `no-pool`).
+
+**Acceptance, synchronous path (tycho-desk, 2026-12-01):** PASSED on the 15
+showcase preludes, with a packed build of
+`2f2e38a9bc1de4e71157aec50f567ef7b61ac4bc` against Tycho's runner, same
+engine and budget, median of 5 runs:
+
+- no value outside `1e-12`;
+- two route differences, both in the expected exact-fraction class;
+- no errors;
+- corpus total 1,607 ms against 1,854 ms.
+
+Every function-only prelude is within 4%, over 21 runs. Not measured yet:
+`executeEpsilAsync()` with `parallel`, and the `functions` field against
+Tycho's own definitions.
