@@ -306,7 +306,53 @@ When the budget expires the program stops: `result.value` is the
 `Error("Timeout exceeded", "timeout")` of the statement that hit the deadline,
 `result.valueRange` points at that statement, and no later statement runs.
 See [Evaluation](/epsil/evaluation/#interruptibility) for the rest of the
-cancellation model.
+cancellation model. The option `timeLimitMs` does the same without the span:
+`executeEpsil(ce, source, { timeLimitMs: 500 })`. It bounds the whole run,
+beside `statementTimeLimitMs`, which bounds each statement.
+
+### What a run reports
+
+Beside `value` and `diagnostics`, the result describes the run statement by
+statement:
+
+- `values`: each top-level name that the program declares (`let`, `const`)
+  or assigns, with its value after the run (`expression`), the type of its
+  binding (`type`), `constant`, and the annotation as written
+  (`declaredType`). A name that the program only reads from the scope
+  around it is not listed, and neither is a function.
+- `functions`: each function of a `function` statement, with one canonical
+  `DefineFunction` MathJSON expression for each clause. A host boxes and
+  evaluates the clauses on another engine to declare the function there.
+- `statements`: one report for each statement that ran, in source order:
+  its range, its route (`declaration` for a `function`, `type`, `protocol`,
+  conformance, `import` or `export` statement, `interpreted` otherwise), the
+  top-level names it declares or assigns, and its time in milliseconds.
+
+```js
+const ce = new ComputeEngine();
+const result = executeEpsil(
+  ce,
+  "const t = 1/3\nfunction f(x) { x + t }\nlet y = f(1)\ny"
+);
+result.values.map((v) => [v.name, v.type.toString(), v.expression.toString()]);
+// ➔ [["t", "rational<0.33..0.34>", "1/3"], ["y", "number", "4/3"]]
+result.functions[0].clauses;
+// ➔ [["DefineFunction", "f", ["Function", ["Block", ["Add", "x", "t"]], "x"]]]
+result.statements.map((s) => [s.route, s.names]);
+// ➔ [["interpreted", ["t"]], ["declaration", ["f"]], ["interpreted", ["y"]], ["interpreted", []]]
+```
+
+The names stay bound in the scope the program ran in, so
+`ce.box("y").evaluate()` gives `4/3` after the run.
+
+A statement whose value holds an error, and which reads a name that an
+earlier statement that failed set, also through a function of the program,
+gives one diagnostic, `depends-on-failed`, in place of a `runtime-error` that
+repeats the first failure. It underlines the place that the `runtime-error`
+would have underlined, and its note points at the failed statement. A
+statement whose value also holds an error of its own keeps the
+`runtime-error` of that error. The last statement keeps its error as the
+value of the program.
 
 ### Asynchronous execution
 

@@ -79,6 +79,9 @@ export type {
   ExecuteEpsilOptions,
   ExecuteEpsilAsyncOptions,
   ExecuteEpsilResult,
+  EpsilTopValue,
+  EpsilTopFunction,
+  EpsilStatementReport,
 } from './epsil/execute-epsil.js';
 export type {
   EpsilDebugHooks,

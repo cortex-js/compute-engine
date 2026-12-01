@@ -2,6 +2,27 @@
 
 ### New Features
 
+- **The result of `executeEpsil()` describes the run statement by
+  statement.** `values` lists each top-level name that the program declares
+  or assigns, with its value after the run, the type of its binding, whether
+  it is a `const` and its annotation as written. `functions` gives the clauses
+  of each function as canonical `DefineFunction` MathJSON, the attributes of a
+  `hold` function included, so a host can declare the function again on
+  another engine. `statements` has one report for each statement that ran:
+  its range, `declaration` or `interpreted`, the names it declares or assigns,
+  and its time. `executeEpsilAsync()` gives the same fields. The option
+  `timeLimitMs` bounds the whole run, without a `ce.withTimeLimit()` span
+  around the call.
+
+- **A statement that reads the result of a failed statement gives one
+  diagnostic.** In the program `let a = g("s")`, `let b = a + 1`,
+  `let c = b * 2`, `0`, where `g` refuses a string, the statements of `b` and
+  `c` each give `depends-on-failed`, which points at the statement that set
+  the name they read, instead of a `runtime-error` that repeats the first
+  failure. A read through a function
+  of the program counts too. The last statement keeps its error as the value
+  of the program.
+
 - **Epsil has `-=`.** `s -= e` subtracts `e` from a variable or an element
   (`L[i] -= 1`): it is `s += -e` (`["AddTo", s, ["Negate", e]]`), also in a
   `parallel for` loop. Before, `-=` was a syntax error, and a program that used

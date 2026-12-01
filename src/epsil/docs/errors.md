@@ -582,6 +582,14 @@ Which capabilities a program may use is a decision of the embedding application,
 
 For the author of the host: capabilities are the handlers of `ce.effects`. A handler set to `null` is a denial; `ce.withEffects({ console: null }, () => …)` denies one for the duration of a callback.
 
+## `depends-on-failed`
+
+A statement reads a name whose value comes from an earlier statement that failed. The error of that statement is reported at the statement itself; the run reports the statements that read its result once each, with this code, and not with the `runtime-error` that the failure causes in them again.
+
+The note points at the statement that set the name. Fix its error first: the statements that depend on it are then run with a value. A read through a function of the program counts too: when `f` reads `a`, the statement `let b = f(1)` reads `a`.
+
+The last statement of a program is the exception: its error is the value of the program, and it gets no diagnostic.
+
 ## `static-type-error`
 
 This problem was detected before anything ran, when the program was canonicalized — the same analysis `epsil check` performs.

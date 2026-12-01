@@ -26,6 +26,7 @@ import {
 import type { Expression, ComputeEngine } from '../compute-engine.js';
 import type { EpsilDebugHooks } from '../compute-engine/types-debug.js';
 import type { ImportResolver } from '../compute-engine/global-types.js';
+import type { BoxedType } from '../common/type/boxed-type.js';
 import {
   isDebugHookFailure,
   noteStatementSources,
@@ -75,6 +76,11 @@ import {
   staticDiagnostics,
 } from './static-diagnostics.js';
 import { checkableStatements } from './checkable-statements.js';
+import {
+  programTreeSites,
+  sumVariantNames,
+  type EpsilProgramSites,
+} from './program-sites.js';
 
 export interface ExecuteEpsilOptions {
   /** Source URL (for `#url`/`#filename` pragmas and diagnostic origins). */
@@ -106,6 +112,27 @@ export interface ExecuteEpsilOptions {
    * the engine, if any; an `import` that nothing resolves is the error
    * `unresolved-import`. */
   resolveImport?: ImportResolver;
+  /** How the statements run. `interpret`, the default and for now the only
+   * mode, evaluates each statement with the engine, with exact values
+   * (`const t = 1/3` is the rational `1/3`). Another value throws an
+   * `Error` (the promise of `executeEpsilAsync()` rejects with it, as for
+   * each invalid option below). */
+  mode?: 'interpret';
+  /** The number of loop passes that one statement which runs as compiled
+   * code may make (the `iterationBudget` of `compile()`). The `interpret`
+   * mode compiles no statement, so the option has no effect there: an
+   * interpreted statement is bounded by the time limits. `NaN` or a value
+   * of at most 0 throws an `Error`, and so does the option together with
+   * `parallel`. */
+  iterationBudget?: number;
+  /** A time limit for the whole run, in milliseconds, beside the limit of
+   * each statement (`statementTimeLimitMs`). The run ends at the first check
+   * after the limit: the statement that runs then has the error value
+   * `["Error", message, "timeout"]`, which is the value of the program, and
+   * the statements after it do not run. A limit of an enclosing
+   * `ce.withTimeLimit()` span that is earlier still applies. `NaN` or a
+   * negative value throws an `Error`. */
+  timeLimitMs?: number;
 }
 
 export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
@@ -120,6 +147,11 @@ export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
    * asynchronous route, and the run waits while a hook's promise is
    * pending. See `EpsilDebugHooks` for the statements that call them. */
   debug?: EpsilDebugHooks;
+  /** Run the parallel loops of the statements that run as compiled code on
+   * `ce.workers`. The `interpret` mode compiles no statement, so the option
+   * has no effect there. It excludes `iterationBudget`: the two together
+   * throw an `Error`. */
+  parallel?: boolean;
 }
 
 export interface ExecuteEpsilResult {
@@ -162,6 +194,74 @@ export interface ExecuteEpsilResult {
    * notes a `runtime-error` diagnostic would have carried. Absent when there
    * are none. */
   valueNotes?: DiagnosticNote[];
+  /** Each top-level name that the program declares with `let` or `const`
+   * or assigns at the top level (in a loop or an `if` of the top level
+   * too, but not in a function body), in the order of the statement that
+   * names it first, with its value after the run. A name that the program
+   * only reads from the scope around it is not listed, and neither is a
+   * function or a type. Empty when the program does not run (a parse
+   * error). */
+  values: EpsilTopValue[];
+  /** Each top-level function that the program defines with a `function`
+   * statement, in the order of its first clause, for a host that declares
+   * it again on another engine. A clause whose statement is refused is not
+   * listed. */
+  functions: EpsilTopFunction[];
+  /** One report for each top-level statement that ran, in source order. A
+   * statement after one that ends the run (an expired time limit) has no
+   * report. */
+  statements: EpsilStatementReport[];
+}
+
+/** A top-level value of a program, in `ExecuteEpsilResult.values`. */
+export interface EpsilTopValue {
+  name: string;
+  /** The type of the binding of the name after the run (`number` for
+   * `let a = 1`, `rational<0.33..0.34>` for `const t = 1/3`). */
+  type: BoxedType;
+  /** `true` for a `const`. */
+  constant: boolean;
+  /** The type annotation of the `let` or `const`, as the parser reads it
+   * (`"list<real>"` for `let xs: list<real> = …`), if any. */
+  declaredType?: string;
+  /** The route of the last statement that wrote the name. In the
+   * `interpret` mode, every statement is `interpreted`. */
+  route: 'compiled' | 'interpreted';
+  /** The value of the name after the run. A declared name with no value
+   * (`let v: real`) is the symbol itself, as `ce.box("v").evaluate()`
+   * gives it. */
+  readonly expression: Expression;
+  /** The JavaScript value of a name that a statement compiled to
+   * JavaScript wrote last. `undefined` in the `interpret` mode. */
+  readonly js?: unknown;
+}
+
+/** A top-level function of a program, in `ExecuteEpsilResult.functions`. */
+export interface EpsilTopFunction {
+  name: string;
+  /** One entry for each clause (an overload set has several), in source
+   * order: the canonical `DefineFunction` MathJSON of the clause, with all
+   * its operands, the attribute dictionary of a `hold` function included.
+   * `ce.box(clause).evaluate()` on another engine defines the clause
+   * there. */
+  clauses: MathJsonExpression[];
+}
+
+/** The report of a top-level statement, in `ExecuteEpsilResult.statements`. */
+export interface EpsilStatementReport {
+  /** The range of the statement in the source. */
+  range: [start: number, end: number];
+  /** `declaration` for a `function`, `type`, `protocol`, conformance,
+   * `import` or `export` statement; otherwise the route of the statement,
+   * which is `interpreted` in the `interpret` mode. */
+  route: 'compiled' | 'interpreted' | 'declaration';
+  /** The top-level names that the statement declares or assigns, in source
+   * order. An assignment in a function body that the statement defines or
+   * calls is not counted. */
+  names: string[];
+  /** Milliseconds. `run` is the time of the evaluation of the statement,
+   * its report included. */
+  time: { run: number };
 }
 
 /**
@@ -184,18 +284,6 @@ export interface ExecuteEpsilResult {
  * `while`/`for` lower to the engine's imperative `Loop` (see `parser.ts`), so
  * they evaluate as ordinary engine primitives — no special handling here.
  */
-/** Every sum VARIANT the engine knows, mapped to the sum that declared it
- * (`_sumOf`, recorded by `declareSumType`). Read through the resolver, which
- * is the public window onto the engine-global type registry. */
-export function sumVariantNames(ce: ComputeEngine): Record<string, string> {
-  const variants: Record<string, string> = {};
-  for (const name of ce._typeResolver.names) {
-    const sum = ce._typeResolver.resolve(name)?._sumOf;
-    if (sum !== undefined) variants[name] = sum;
-  }
-  return variants;
-}
-
 /** Source of {@link executeEpsil}'s batch ids. Monotone and never reused: the
  * ids are only ever compared for equality with the stamp an earlier install of
  * the same run left on the protocol registry (ruling P47). */
@@ -205,11 +293,52 @@ export function nextEpsilBatchId(): number {
   return nextProgramBatchId();
 }
 
+/** Throw an `Error` for an option of a run that is invalid or that names a
+ * mode the run does not have (`ExecuteEpsilOptions.mode`). */
+function checkRunOptions(
+  options: ExecuteEpsilOptions & { parallel?: boolean } | undefined
+): void {
+  if (options === undefined) return;
+  const mode: unknown = options.mode;
+  if (mode !== undefined && mode !== 'interpret')
+    throw new Error(
+      `executeEpsil: unknown mode ${JSON.stringify(mode)}; the only mode is "interpret"`
+    );
+  const budget = options.iterationBudget;
+  if (budget !== undefined && !(budget > 0))
+    throw new Error(
+      `executeEpsil: \`iterationBudget\` must be a number greater than 0, got ${String(budget)}`
+    );
+  if (budget !== undefined && options.parallel === true)
+    throw new Error(
+      'executeEpsil: `iterationBudget` and `parallel` cannot be used together'
+    );
+  const limit = options.timeLimitMs;
+  if (limit !== undefined && !(limit >= 0))
+    throw new Error(
+      `executeEpsil: \`timeLimitMs\` must be a number of at least 0, got ${String(limit)}`
+    );
+}
+
+/** The result of the steps of a run, before `executeEpsilRun()` gives the
+ * fields that a run which ends before its statements leaves empty. */
+type RunStepsResult = Omit<
+  ExecuteEpsilResult,
+  'values' | 'functions' | 'statements'
+> &
+  Partial<Pick<ExecuteEpsilResult, 'values' | 'functions' | 'statements'>>;
+
 export function executeEpsil(
   ce: ComputeEngine,
   source: string,
   options?: ExecuteEpsilOptions
 ): ExecuteEpsilResult {
+  checkRunOptions(options);
+  const timeLimitMs = options?.timeLimitMs;
+  if (timeLimitMs !== undefined)
+    return ce.withTimeLimit({ ms: timeLimitMs, label: 'epsil:program' }, () =>
+      executeEpsil(ce, source, { ...options, timeLimitMs: undefined })
+    );
   // The run has one program
   // environment (rule 10 of
   // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`): each statement
@@ -276,11 +405,20 @@ export async function executeEpsilAsync(
   const aborted = (): CancellationError =>
     new CancellationError({ cause: signal?.reason });
   if (signal?.aborted) throw aborted();
+  checkRunOptions(options);
   // The deadline frame of the run (the frame of the span around the call,
-  // if any), and the frame the engine has outside the run: when the call
-  // starts, then when the run resumes after each wait (the host may have
-  // closed the span since).
-  const hostFrame = ce._deadlineFrame;
+  // if any, narrowed by `timeLimitMs`), and the frame the engine has
+  // outside the run: when the call starts, then when the run resumes after
+  // each wait (the host may have closed the span since).
+  const callFrame = ce._deadlineFrame;
+  const timeLimitMs = options?.timeLimitMs;
+  const hostFrame =
+    timeLimitMs === undefined
+      ? callFrame
+      : ce.withTimeLimit(
+          { ms: timeLimitMs, label: 'epsil:program' },
+          () => ce._deadlineFrame
+        );
   // A debug run has a pause clock of its own (`PauseClock`): the frame of the
   // run is the host's frame on that clock (a frame with no deadline when
   // there is no span), so that a time limit of the run, and of each span
@@ -300,7 +438,7 @@ export async function executeEpsilAsync(
           };
         })();
   const runFrame = debugRun?.frame ?? hostFrame;
-  let outsideFrame = hostFrame;
+  let outsideFrame = callFrame;
   // The program environment of the run
   // (rule 10 of `docs/plans/2026-11-09-binding-units-slice-1-spec.md`, see
   // `executeEpsil()`). It is put in place for each synchronous part of the
@@ -420,6 +558,8 @@ export interface ApplyEpsilAsyncOptions {
  *   statement of the function whose value is discarded is not reported, as
  *   a run reports it with a `runtime-error` diagnostic. A host that needs
  *   it reads the value of each statement in `debug.afterStatement`.
+ * - `values`, `functions` and `statements` are empty: the application
+ *   defines no name and has no statement of its own.
  *
  * The promise rejects when the `signal` is aborted (a `CancellationError`),
  * and when a debug hook throws (its error).
@@ -497,7 +637,13 @@ export async function applyEpsilAsync(
       value = applicationFailureValue(ce, failure.error);
     }
     if (value!.isLazyCollection) value = listedFinalValue(ce, value!, runFrame);
-    return { value: value!, diagnostics: [] };
+    return {
+      value: value!,
+      diagnostics: [],
+      values: [],
+      functions: [],
+      statements: [],
+    };
   } finally {
     ce._deadlineFrame = outsideFrame;
     ce._epsilDebugHooks = enclosingDebugHooks;
@@ -582,7 +728,13 @@ function* executeEpsilRun(
     // the lifted limit after the run, so that a lazy collection the program
     // returns can be enumerated by the host in full.
     ce._liftDefaultIterationLimit();
-    return yield* executeEpsilSteps(ce, source, options, runFrame);
+    const result = yield* executeEpsilSteps(ce, source, options, runFrame);
+    return {
+      ...result,
+      values: result.values ?? [],
+      functions: result.functions ?? [],
+      statements: result.statements ?? [],
+    };
   } finally {
     ce._deadlineFrame = runFrame;
     ce._epsilBatchId = enclosingBatch;
@@ -598,10 +750,15 @@ function* executeEpsilSteps(
   options: ExecuteEpsilOptions | undefined,
   /** The deadline frame of the run, as `executeEpsilRun()` read it. */
   runFrame: ComputeEngine['_deadlineFrame']
-): Generator<Expression, ExecuteEpsilResult, Expression> {
+): Generator<Expression, RunStepsResult, Expression> {
   const diagnostics: ParsingDiagnostic[] = [];
 
   let ast: MathJsonExpression;
+  // The names of the program that each statement reads, declares and
+  // writes, for the reports of the statements (`EpsilStatementReport`) and
+  // `depends-on-failed`. Read from the tree of the parser, before
+  // `resolveLibraryNames()` changes it.
+  let names: StatementNames | undefined;
   try {
     const [parsed, parseDiagnostics] = parseEpsil(source, options?.url, {
       parseLatex: islandParser(ce, options?.parseLatex),
@@ -627,6 +784,8 @@ function* executeEpsilSteps(
     // pass, the advisory scans, and the evaluation loop all see `Sin`. The
     // raw tree the parser produced is not kept: the diagnostics index the
     // SOURCE, and every node keeps its offsets through the rewrite.
+    if (!parseDiagnostics.some((x) => x.severity === 'error'))
+      names = statementNames(programTreeSites(ce, parsed, source));
     ast = resolveLibraryNames(parsed, source, ce);
     // The source of each statement, for a debugger that follows a later run
     // which calls a function of this one (`EpsilDebugStatement.sourceContent`).
@@ -831,6 +990,43 @@ function* executeEpsilSteps(
     diagnostics,
     nestedFailures
   );
+  // What the run records of each statement, by its index in the source:
+  // its report, the clause of a `function` statement, whether it failed,
+  // and the statement that wrote each name last.
+  const reports: (EpsilStatementReport | undefined)[] = [];
+  const clauses: ({ name: string; clause: MathJsonExpression } | undefined)[] =
+    [];
+  const failed = new Set<number>();
+  // The failures (`failureKey()`) that the failed statements hold.
+  const failedKeys = new Set<object>();
+  const lastWriter = new Map<string, number>();
+  // The first name that the statement `index` reads, also through the
+  // functions of the program that it names, whose last writer failed.
+  // `via` is the name that the statement itself reads.
+  const failedInput = (
+    index: number
+  ): { name: string; via: string; statement: number } | undefined => {
+    if (names === undefined || failed.size === 0) return undefined;
+    const seen = new Set([index]);
+    const search = (
+      s: number,
+      via: string | undefined
+    ): { name: string; via: string; statement: number } | undefined => {
+      for (const name of names!.reads[s]?.keys() ?? []) {
+        const writer = lastWriter.get(name);
+        if (writer !== undefined && failed.has(writer))
+          return { name, via: via ?? name, statement: writer };
+        for (const definer of names!.functionStatements.get(name) ?? []) {
+          if (seen.has(definer)) continue;
+          seen.add(definer);
+          const found = search(definer, via ?? name);
+          if (found !== undefined) return found;
+        }
+      }
+      return undefined;
+    };
+    return search(index, undefined);
+  };
   // The report of the top-level statement `i` of the program (an index in
   // `statements`), which evaluated to `result`.
   const reportStatement = (
@@ -1061,7 +1257,86 @@ function* executeEpsilSteps(
               statementRange(stmt, source)
             ))
       ) ?? false;
-    if (i < statements.length - 1 && !reportedStatically) {
+    // A statement that reads a name that a statement which failed wrote
+    // gives one diagnostic, `depends-on-failed`, in place of the errors
+    // that the failure causes in it (section 6 of
+    // `docs/plans/2026-12-01-ce1255-3-program-runner.md`). The last
+    // statement keeps its error as its value, and an expired limit is
+    // reported as such. Each failure of the statement must be one that a
+    // failed statement made (the same `failureKey()`): a statement with an
+    // error of its own keeps the diagnostic of that error.
+    const index = order[i];
+    const errorKeys = new Set<object>(nestedFailures.keys());
+    walkValue(walkFailure, () => {
+      for (const error of value.errors) errorKeys.add(failureKey(error));
+    });
+    const hasError = markerError !== undefined || errorKeys.size > 0;
+    const dependency =
+      hasError &&
+      !reportedStatically &&
+      cancellation === undefined &&
+      errorKeys.size > 0 &&
+      [...errorKeys].every((key) => failedKeys.has(key))
+        ? failedInput(index)
+        : undefined;
+    if (dependency !== undefined && i < statements.length - 1) {
+      // The diagnostic keeps the place where the `runtime-error` that it
+      // replaces pointed (the operand that reads the failed value, also in
+      // a loop body or in a function value that the statement calls). When
+      // that place is the whole statement, it points at the read of the
+      // name.
+      // It keeps the breadcrumb chain of that `runtime-error` too.
+      let place: [number, number] | undefined;
+      let chain = '';
+      for (const nested of nestedFailures.values()) {
+        const k = nested === undefined ? -1 : diagnostics.indexOf(nested);
+        if (k < 0) continue;
+        if (place === undefined) {
+          place = [nested!.range[0], nested!.range[1]];
+          chain = Array.isArray(nested!.message)
+            ? String(nested!.message[2] ?? '')
+            : '';
+        }
+        diagnostics.splice(k, 1);
+      }
+      if (place === undefined)
+        walkValue(walkFailure, () => {
+          const error = value.errors[0];
+          if (error === undefined) return;
+          const replaced = errorValueDiagnostic(
+            ce,
+            error,
+            stmt,
+            range,
+            defSites,
+            undefined,
+            boxedStmt,
+            value
+          );
+          place = [replaced.range[0], replaced.range[1]];
+          chain = Array.isArray(replaced.message)
+            ? String(replaced.message[2] ?? '')
+            : '';
+        });
+      if (place === undefined || (place[0] === range[0] && place[1] === range[1]))
+        place = names?.reads[index].get(dependency.via) ?? range;
+      diagnostics.push({
+        severity: 'error',
+        message: [
+          'depends-on-failed',
+          dependency.name,
+          dependency.via === dependency.name ? '' : dependency.via,
+          chain,
+        ],
+        range: place,
+        notes: [
+          {
+            message: `\`${dependency.name}\` is set here, by a statement that failed`,
+            range: statementRange(sourceStatements[dependency.statement], source),
+          },
+        ],
+      });
+    } else if (i < statements.length - 1 && !reportedStatically) {
       walkValue(walkFailure, () => {
         // A `Map` or `Filter` view that holds no error can still give one
         // when it is read (`lazyViewCellError`).
@@ -1116,6 +1391,30 @@ function* executeEpsilSteps(
       range: statementRange(stmt, source),
     });
     nestedFailures.clear();
+    if (hasError) {
+      failed.add(index);
+      for (const key of errorKeys) failedKeys.add(key);
+    }
+    const written = names?.written[index] ?? [];
+    for (const name of written) lastWriter.set(name, index);
+    reports[index] = {
+      range,
+      route: DECLARATION_STATEMENTS.has(boxedStmt.operator)
+        ? 'declaration'
+        : 'interpreted',
+      names: [...written],
+      time: { run: 0 },
+    };
+    if (
+      boxedStmt.operator === 'DefineFunction' &&
+      isFunction(boxedStmt) &&
+      isSymbol(boxedStmt.op1) &&
+      markerError === undefined
+    ) {
+      const json = walkValue(walkFailure, () => boxedStmt.json);
+      if (json !== undefined)
+        clauses[index] = { name: boxedStmt.op1.symbol, clause: json };
+    }
   };
   ce._epsilStatementResultHook = (boxedStmt, result, i, error) => {
     if (i === undefined) {
@@ -1130,8 +1429,15 @@ function* executeEpsilSteps(
       reportStatement(boxedStmt, result, i, error);
     } finally {
       ce._deadlineFrame = frame;
+      // The time of the statement runs from the end of the report of the
+      // statement before it.
+      const now = globalThis.performance.now();
+      const report = reports[order[i]];
+      if (report !== undefined) report.time.run = now - statementStart;
+      statementStart = now;
     }
   };
+  let statementStart = globalThis.performance.now();
   try {
     const result = yield program;
     // The shared Program evaluator determines the value (declarations and
@@ -1229,11 +1535,52 @@ function* executeEpsilSteps(
       diagnostics
     );
 
+  // The top-level values: each name that a statement declares or assigns,
+  // in the order of the statement that names it first, read from its
+  // binding after the run. A function or a type has no value binding.
+  const values: EpsilTopValue[] = [];
+  const listed = new Set<string>();
+  reports.forEach((report, index) => {
+    for (const name of report?.names ?? []) {
+      if (listed.has(name)) continue;
+      listed.add(name);
+      const definition = ce.lookupDefinition(name);
+      if (definition === undefined || !isValueDef(definition)) continue;
+      const binding = definition.value;
+      const declared = sourceStatements[index];
+      const declaredType =
+        operator(declared) === 'Declare' &&
+        symbol(operand(declared, 1)) === name
+          ? stringValue(operand(declared, 2))
+          : null;
+      values.push({
+        name,
+        type: binding.type,
+        constant: binding.isConstant === true,
+        ...(declaredType === null ? {} : { declaredType }),
+        route: 'interpreted',
+        expression: binding.value ?? ce.box(name),
+      });
+    }
+  });
+  const functions: EpsilTopFunction[] = [];
+  for (const entry of clauses) {
+    if (entry === undefined) continue;
+    const known = functions.find((f) => f.name === entry.name);
+    if (known !== undefined) known.clauses.push(entry.clause);
+    else functions.push({ name: entry.name, clauses: [entry.clause] });
+  }
+
   return {
     value,
     diagnostics,
     ...(valueRange === undefined ? {} : { valueRange }),
     ...(valueNotes.length === 0 ? {} : { valueNotes }),
+    values,
+    functions,
+    statements: reports.filter(
+      (report): report is EpsilStatementReport => report !== undefined
+    ),
   };
 }
 
@@ -1317,7 +1664,7 @@ function canceledPreparation(
   source: string,
   sites: ReturnType<typeof definitionSites>,
   diagnostics: ParsingDiagnostic[]
-): ExecuteEpsilResult {
+): RunStepsResult {
   const saved = ce._deadlineFrame;
   ce._deadlineFrame = undefined;
   try {
@@ -2858,6 +3205,65 @@ function sourceOffsetsOf(
     ? (expr as { sourceOffsets?: [number, number] }).sourceOffsets
     : undefined;
 }
+
+/** The names of the program and of the scope around it that each
+ * top-level statement reads, declares and assigns, by the index of the
+ * statement in the source. */
+type StatementNames = {
+  /** The names that the statement declares, or assigns outside a function
+   * body, in source order. */
+  written: string[][];
+  /** The names that the statement reads, in a function body too, each with
+   * the range of its first read. */
+  reads: Map<string, [number, number]>[];
+  /** The statements that define each function of the program. */
+  functionStatements: Map<string, number[]>;
+};
+
+function statementNames(sites: EpsilProgramSites): StatementNames {
+  const count = sites.statements.length;
+  const written = Array.from({ length: count }, (): string[] => []);
+  const reads = Array.from(
+    { length: count },
+    () => new Map<string, [number, number]>()
+  );
+  const functionStatements = new Map<string, number[]>();
+  for (const site of sites.sites) {
+    const s = site.statement;
+    const binding = sites.bindings[site.binding];
+    if (s < 0 || (binding.kind !== 'program' && binding.kind !== 'external'))
+      continue;
+    const name = binding.name;
+    if (
+      (site.role === 'read' || site.role === 'read-write') &&
+      !reads[s].has(name)
+    )
+      reads[s].set(name, [site.start, site.end]);
+    const declares = site.role === 'definition' && binding.kind === 'program';
+    const assigns =
+      (site.role === 'write' || site.role === 'read-write') && !site.deferred;
+    if ((declares || assigns) && !written[s].includes(name))
+      written[s].push(name);
+    if (declares && binding.form === 'function') {
+      const definers = functionStatements.get(name) ?? [];
+      if (!definers.includes(s)) definers.push(s);
+      functionStatements.set(name, definers);
+    }
+  }
+  return { written, reads, functionStatements };
+}
+
+/** The operators of the top-level statements whose route is
+ * `declaration` (`EpsilStatementReport.route`). */
+const DECLARATION_STATEMENTS = new Set([
+  'DefineFunction',
+  'DeclareType',
+  'DeclareSumType',
+  'DeclareProtocol',
+  'DeclareConformance',
+  'Import',
+  'Export',
+]);
 
 /** The source range of a statement AST node, falling back to the whole
  * program when the node carries no offsets. */

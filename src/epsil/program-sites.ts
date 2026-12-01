@@ -4,7 +4,6 @@ import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { FatalParsingError } from './diagnostics.js';
 import { isTimeoutCancellation } from '../common/interruptible.js';
 import type { ExecuteEpsilOptions } from './execute-epsil.js';
-import { sumVariantNames } from './execute-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { canonicalLibraryName } from './library-names.js';
 import { documentBindings, protocolFunctionMembers } from './occurrences.js';
@@ -121,6 +120,18 @@ export type EpsilProgramSites = {
    * function body included, in the order of the first write. */
   externalWrites: string[];
 };
+
+/** Every sum VARIANT the engine knows, mapped to the sum that declared it
+ * (`_sumOf`, recorded by `declareSumType`). Read through the resolver, which
+ * is the public window onto the engine-global type registry. */
+export function sumVariantNames(ce: ComputeEngine): Record<string, string> {
+  const variants: Record<string, string> = {};
+  for (const name of ce._typeResolver.names) {
+    const sum = ce._typeResolver.resolve(name)?._sumOf;
+    if (sum !== undefined) variants[name] = sum;
+  }
+  return variants;
+}
 
 function spanOf(node: MathJsonExpression | null): [number, number] | undefined {
   return typeof node === 'object' && node !== null && !Array.isArray(node)
@@ -306,7 +317,26 @@ export function epsilProgramSites(
     throw e;
   }
   if (ast === null) return result;
+  return programTreeSites(ce, ast, source);
+}
 
+/**
+ * The sites of the program `ast`, the tree that `parseEpsil()` gives for
+ * `source` (before `resolveLibraryNames()`, which changes the tree), as
+ * {@link epsilProgramSites} gives them. `executeEpsil()` reads its own parse
+ * with it, so the source is parsed once.
+ */
+export function programTreeSites(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  source: string
+): EpsilProgramSites {
+  const result: EpsilProgramSites = {
+    bindings: [],
+    sites: [],
+    statements: [],
+    externalWrites: [],
+  };
   const members = protocolFunctionMembers(ast);
   /** The name of the library definition that the spelling `name` stands
    * for at `start`, as `resolveLibraryNames()` decides it. The target of an

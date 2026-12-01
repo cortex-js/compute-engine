@@ -141,6 +141,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       // not rendered: the caret already points at the innermost source-mapped
       // frame. It stays in the diagnostic data for machine consumers.
       return `Runtime error: ${args[0]}`;
+    case 'depends-on-failed':
+      return args[1]
+        ? `This statement reads "${args[0]}" through "${args[1]}", and the statement that set "${args[0]}" failed; fix that error first`
+        : `This statement reads "${args[0]}", and the statement that set it failed; fix that error first`;
     case 'static-type-error': {
       // The canonicalization walk collects more than type errors (`missing`,
       // `unexpected-argument`, …), so the label follows the error code

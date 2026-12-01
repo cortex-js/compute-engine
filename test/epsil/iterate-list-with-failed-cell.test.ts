@@ -205,15 +205,20 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
     expect(r.at).toEqual([LET_XS]);
   });
 
-  test('a list built in the loop keeps the failed cell, and the statement is reported', () => {
+  test('a list built in the loop keeps the failed cell, and the statement depends on the failed one', () => {
     const body = 'let ys = []\nfor x in xs { ys = [...ys, x + 1] }\nys';
     const r = run(body);
     expect(r.value).toBe(`[2,${ERR},4]`);
-    expect(r.codes).toEqual(['runtime-error', 'runtime-error']);
+    // The loop reads `xs`, whose statement failed: one `depends-on-failed`.
+    expect(r.codes).toEqual(['runtime-error', 'depends-on-failed']);
     // The second report is in the loop body: the operand `x` of `x + 1`,
-    // which holds the failed cell.
+    // which holds the failed cell. Its note names the statement of `xs`.
     const xInBody = (G + body).indexOf('x + 1');
     expect(r.at).toEqual([LET_XS, `${xInBody}:x`]);
+    const source = G + body;
+    const note = executeEpsil(new ComputeEngine(), source).diagnostics[1]
+      .notes![0].range!;
+    expect(source.slice(note[0], note[1])).toBe('let xs = [1, g("a"), 3]');
   });
 
   test('a failed operation cannot replace a finalized numeric slot', () => {
