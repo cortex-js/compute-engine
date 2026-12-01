@@ -4431,6 +4431,43 @@ function functionLocalOf(
     : undefined;
 }
 
+/**
+ * True when a function statement of `name` that is canonicalized now defines
+ * a new function of the current scope, because only an enclosing scope
+ * other than the system scope binds the name: a function definition shadows
+ * a function of the same name of an enclosing scope and leaves it unchanged
+ * (`declareLocalClauseTarget()`, `multi-clause.ts`, gives the same rule
+ * when the statement runs).
+ *
+ * False for a name that the current scope binds (the statement adds a clause
+ * to that definition, or replaces it), for a library definition and for a
+ * protocol dispatcher, which the canonical handler of `DefineFunction`
+ * shadows by rules of their own.
+ *
+ * The scope of the Epsil static check stands for the scope of the program
+ * that it checks: a name that the scope of the program binds is not
+ * inherited there.
+ */
+function definedOnlyByEnclosingScope(ce: ComputeEngine, name: string): boolean {
+  const scope = ce.context.lexicalScope;
+  if (scope.bindings.has(name)) return false;
+  // The frame of the check is found by its scope, not at the top of the
+  // stack: the canonicalization of a statement runs in a frame of its own
+  // on the same scope.
+  if (
+    ce._staticTypeCheckDepth > 0 &&
+    scope.parent?.bindings.has(name) === true &&
+    ce.contextStack.some(
+      (frame) =>
+        frame.name === 'epsil:static-check' && frame.lexicalScope === scope
+    )
+  )
+    return false;
+  const existing = ce.lookupDefinition(name);
+  if (existing === undefined || isProtocolDispatcher(existing)) return false;
+  return ce.contextStack[0]?.lexicalScope.bindings.get(name) !== existing;
+}
+
 /** True when the attributes dictionary `attributes` of a `Declare` holds
  * `constant -> True`. */
 function hasConstantAttribute(attributes: Expression | undefined): boolean {
@@ -7923,8 +7960,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           symbolName !== undefined &&
           !ce.context.lexicalScope.bindings.has(symbolName) &&
           resolvesToImportView(symbolName, ce.context.lexicalScope);
+        // A definition of an enclosing scope is shadowed below too
+        // (`definedOnlyByEnclosingScope()`), and the new function takes none
+        // of its declared signature. The constructor function of a nominal
+        // type is left out: it has an install of its own, in the current
+        // scope (`installConstructorFunction()` below). The function of an
+        // alias type is an ordinary function, and is shadowed.
+        const inheritsOuter =
+          symbolName !== undefined &&
+          !isCtorTarget &&
+          definedOnlyByEnclosingScope(ce, symbolName);
         const declaredForParams =
-          symbolName === undefined || inheritsView
+          symbolName === undefined || inheritsView || inheritsOuter
             ? undefined
             : declaredSignatureOf(ce.lookupDefinition(symbolName));
 
@@ -7940,6 +7987,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // scope — the recursive self-call and the block's own bare calls —
         // must canonicalize against the shell, not against the dispatcher.
         // A same-scope dispatcher is REPLACED, so it needs no shell.
+        // A definition of an enclosing scope other than the system scope is
+        // pre-shadowed as well (`inheritsOuter`): the install below finds its
+        // target through the scope chain, and without the shell it writes
+        // the clause on the definition of the enclosing scope, which every
+        // other scope below that one then calls.
         if (symbolName !== undefined && !isCtorTarget) {
           const existing = ce.lookupDefinition(symbolName);
           const systemScope = ce.contextStack[0]?.lexicalScope;
@@ -7957,12 +8009,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (existing === undefined) ce.symbol(symbolName);
           else if (
             isInheritedView ||
+            inheritsOuter ||
             (isBuiltin && isOperatorDef(existing) && isProgramStatement())
           )
             // A Program function statement installs an ordinary clause.
             // Its shadow must be inferred so installation keeps the
-            // clause's parameter names (and, for a view, the effects of
-            // the clause).
+            // clause's parameter names (and, for a view or a definition of
+            // an enclosing scope, the effects of the clause).
             ce._declareSymbolValue(symbolName, {
               type: 'unknown',
               inferred: true,

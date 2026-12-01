@@ -167,6 +167,17 @@
   `0^n/0^n` was `1`; it stays a quotient until `n` has a value, and
   `evaluate()` then gives `NaN`.
 
+- **A program that runs in a child scope and defines a function no longer
+  changes a function of the same name of an enclosing scope.** With
+  `function scale(x) { 2 * x }` defined in a scope, a program that ran in a
+  child scope (`ce.createScope({}, scope)`) and defined
+  `function scale(x) { 5 * x }` replaced the function of the enclosing scope:
+  `scale(3)` evaluated there afterwards was `15`. It is now `6`, and `15` in
+  the child scope. The statement defines a function of the child scope, which
+  has only the clauses of that scope: a clause is no longer added to the
+  function of the enclosing scope. A function with the `scope` effect that is
+  defined this way no longer gives the diagnostic `incompatible-type`.
+
 ### Performance
 
 - **A value of a record type with a constructor function is no longer built

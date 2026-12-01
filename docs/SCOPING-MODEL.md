@@ -711,6 +711,22 @@ sequence is canonical before evaluation. Function statements keep their global
 clause semantics; a variable initialized with a function is still a variable
 and cannot be read before its declaration runs.
 
+A function statement of a Program defines a function of the scope in which
+the Program runs. When only an enclosing scope binds the name (a Program run
+in a child scope, such as a cell of a notebook whose section defines a
+function of that name), the canonical form of the statement declares the name
+in the current scope before it installs the clause. The new function has only
+the clauses of the current scope, the calls of the Program are bound to it,
+and the definition of the enclosing scope is unchanged: with
+`function scale(x) { 2 * x }` in a scope and `function scale(x) { 5 * x }` in
+a Program of a child scope, `scale(3)` is `15` in the child scope and `6` in
+the enclosing scope. A name that the current scope binds is not shadowed: a
+later Program of the same scope adds a clause to the function or replaces
+one. The function of an alias type is an ordinary function and follows this
+rule. The constructor function of a nominal type is installed by a route of
+its own, also in the current scope: a Program of a child scope that defines
+it leaves the constructor function of the enclosing scope unchanged.
+
 A Program `Declare` establishes a value binding and its assignment contract.
 An unannotated mutable numeric initializer uses the existing widened `number`
 type; a function initializer or callable alias uses `function`. An explicit
