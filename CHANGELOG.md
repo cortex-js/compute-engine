@@ -178,6 +178,27 @@
   function of the enclosing scope. A function with the `scope` effect that is
   defined this way no longer gives the diagnostic `incompatible-type`.
 
+- **`D`, `Integrate`, `Limit`, `Series`, `ND`, `NIntegrate` and `NLimit` of a
+  sum over an index that has the name of their variable read a variable that
+  holds a formula as the sum does** (CE-2138). With `G := sin(x)`,
+  `Sum(G, Limits(x, 1, 3))` is `3sin(x)`: the index does not capture the `x`
+  of `G`. In the operand of a calculus operator over `x`, the index captured
+  it:
+
+  ```js
+  ce.assign('G', ce.box(['Sin', 'x']));
+  const sum = ['Sum', 'G', ['Limits', 'x', 1, 3]];
+  ce.box(['Integrate', sum, ['Limits', 'x', 0, 1]]).evaluate();
+  // was sin(1) + sin(2) + sin(3), now 3 - 3cos(1)
+  ce.box(['D', sum, 'x']).evaluate(); // was 0, now 3cos(x)
+  ```
+
+  The same holds for a `Product`, for the parameter of a function literal
+  that is called (`Apply(Function(G, x), 2)`) and for another name of the
+  formula (`y` in `G := y·sin(x)` below a sum over `y`). A sum that stays
+  symbolic shows a new name for its index:
+  `D(Sum(G·x, Limits(x, 1, n)), x)` is `Sum(x_1·cos(x), Limits(x_1, 1, n))`.
+
 ### Performance
 
 - **A value of a record type with a constructor function is no longer built

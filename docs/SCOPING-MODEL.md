@@ -483,7 +483,15 @@ is `cos(x)`). A parameter of the running call whose value varies with the variab
 read too: with `g(f) := D(f, x)`, `g(x^2)` is `2x`
 (`parameterValueVariesWith()`, `boxed-expression/binders.ts`). `Sum`,
 `Product`, the comprehensions and the other iteration binders keep the rule
-above: with `G := sin(x)`, `Σ_{x=1}^{3} G` is `3sin(x)`.
+above: with `G := sin(x)`, `Σ_{x=1}^{3} G` is `3sin(x)`. They keep it in the
+operand of a calculus operator too, and so do the parameter of a function
+literal of a call and a local of a `Block`: `∫_0^1 Σ_{x=1}^{3} G dx` is
+`3(1 − cos(1))`, and `D(Σ_{x=1}^{n} G·x, x)` is `Σ_{x_1=1}^{n} x_1·cos(x)`.
+The calculus operator renames such a binder to a fresh name before it puts
+the formula below it (`withFormulaValues()`, `library/calculus.ts`). A
+calculus operator in the operand keeps its variable, which is the variable
+of the formula: `∫_0^1 x·(∫_0^1 G dx) dx` is `(1 − cos(1))/2`. A held binder
+(an operand of `Hold`) is not renamed.
 
 A declaration in a pushed scope does not re-point an occurrence that was
 bound earlier; `ce.rebind(expr)` does. `D`, `Integrate`, `Limit` and `Solve`

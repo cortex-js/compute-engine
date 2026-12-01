@@ -6166,23 +6166,29 @@ function placeholderBindings(expr: Expression): Set<BoxedValueDefinition> {
     if (e.operator === 'Block' && scope !== undefined) {
       const locals = new Set(blockLocalNames(e));
       for (const [name, b] of scope.bindings) {
-        if (!('value' in b) || locals.has(name)) continue;
-        const def = b.value;
-        if (
-          def.inferredType &&
-          def.value === undefined &&
-          def._blockLocal !== true &&
-          (b as { _declaredByStatement?: boolean })._declaredByStatement !==
-            true &&
-          !isFunctionLiteralParameter(def)
-        )
-          result.add(def);
+        if (!locals.has(name) && isPlaceholderEntry(b))
+          result.add((b as { value: BoxedValueDefinition }).value);
       }
     }
     for (const op of e.ops) visit(op);
   };
   visit(expr);
   return result;
+}
+
+/** True when the scope entry `entry` of a `Block` holds a binding that
+ * boxing declared for a free symbol (`placeholderBindings`). */
+function isPlaceholderEntry(entry: BoxedDefinition | undefined): boolean {
+  if (entry === undefined || !('value' in entry)) return false;
+  const def = entry.value;
+  return (
+    def.inferredType &&
+    def.value === undefined &&
+    def._blockLocal !== true &&
+    (entry as { _declaredByStatement?: boolean })._declaredByStatement !==
+      true &&
+    !isFunctionLiteralParameter(def)
+  );
 }
 
 /** Every name in `exprs`: the symbols, the operators and the bound names.
@@ -6286,6 +6292,80 @@ export function renameCapturingBinder(
     if (e instanceof UnavoidableCapture) return undefined;
     throw e;
   }
+}
+
+/**
+ * The binder `node` with each bound name renamed to a fresh name that would
+ * capture a free name of a value that a rewrite puts below it
+ * (`renameCapturingBinder`), for the `visitBinder` hook of
+ * `rewriteWithBinders`. `shadowed` holds the names shadowed at `node`, and
+ * `valueAt` gives the value that the rewrite puts in place of a symbol that
+ * no binder shadows, or `undefined` when it keeps the symbol. The calculus
+ * operators use it when they read the formula that a symbol holds
+ * (`withFormulaValues()`, `library/calculus.ts`): with `G := sin(x)`,
+ * `Sum(G, Limits(x, 1, 3))` becomes `Sum(sin(x), Limits(x_1, 1, 3))`.
+ *
+ * `undefined` when `node` binds no name that captures, and when the rename
+ * cannot be decided before the node runs: the rewrite then puts the value
+ * below the binder as it is.
+ *
+ * The names that `node` binds are the parameters of a `Function` literal,
+ * the names of its scope and the locals of a `Block`. A name of the scope
+ * that holds the binding of a parameter of a literal
+ * (`isEnclosingParameterEntry`), or of the scope of a `Block` that holds a
+ * binding that boxing made for a free symbol (`isPlaceholderEntry`), is not
+ * bound by `node`. A held node other than a literal (it is not canonical
+ * and has no scope) is not renamed: the walk of the rewrite does not read
+ * the names that its syntax binds.
+ */
+export function renameBinderCapturingValues(
+  node: Expression,
+  shadowed: ReadonlySet<string> | undefined,
+  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined
+): Expression | undefined {
+  if (!isFunction(node)) return undefined;
+  const isLiteral = node.operator === 'Function';
+  if (!isLiteral && !node.isCanonical && node.localScope === undefined)
+    return undefined;
+  const isBlock = node.operator === 'Block';
+  const locals = blockLocalNames(isLiteral ? node.ops[0] : node);
+  const bound = [
+    ...boundVariableNames(node).filter((name) => {
+      const entry = node.localScope?.bindings.get(name);
+      return (
+        locals.includes(name) ||
+        !(
+          isEnclosingParameterEntry(entry) ||
+          (isBlock && isPlaceholderEntry(entry))
+        )
+      );
+    }),
+    ...locals.filter((name) => !node.localScope?.bindings.has(name)),
+  ];
+  if (bound.length === 0) return undefined;
+  // Every value that the rewrite puts below `node`: the fresh names avoid
+  // their names too.
+  const values = new Map<Expression, ReadonlySet<string>>();
+  const captured = new Set<string>();
+  rewriteWithBinders(
+    node,
+    (sym, here) => {
+      if (here === undefined || here.has(sym.symbol)) return sym;
+      const value = valueAt(sym);
+      if (value === undefined) return sym;
+      let free = values.get(value);
+      if (free === undefined) {
+        free = freeNamesOf(value);
+        values.set(value, free);
+      }
+      for (const name of bound)
+        if (here.has(name) && free.has(name)) captured.add(name);
+      return sym;
+    },
+    shadowed
+  );
+  if (captured.size === 0) return undefined;
+  return renameCapturingBinder(node, [...captured], [...values.keys()], false);
 }
 
 /**

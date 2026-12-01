@@ -46,6 +46,7 @@ import {
 } from '../boxed-expression/utils.js';
 import {
   isAbsentArithmeticOperand,
+  isDictionary,
   isExpression,
   isFunction,
   isNumber,
@@ -115,6 +116,7 @@ import {
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
   isApplicableDef,
+  renameBinderCapturingValues,
 } from '../function-utils.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
 import { rationalize } from '../numerics/rationals.js';
@@ -513,16 +515,134 @@ function formulaValueOf(
  * (`Infinity` when none did). */
 type FormulaRead = { visiting: Map<string, number>; cycleAt: number };
 
-/** `expr` with each free symbol whose value is a formula in one of
- * `variables` replaced by that value (`formulaValueOf`). */
+/**
+ * The operators whose variable is a variable of the formula that a symbol
+ * of their operand holds (`docs/SCOPING-MODEL.md`, "The variable of a
+ * formula"). A name of the formula that one of them binds denotes its
+ * variable, so `withFormulaValues` does not rename it.
+ */
+const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
+  'D',
+  'Integrate',
+  'Limit',
+  'Series',
+  'ND',
+  'NIntegrate',
+  'NLimit',
+]);
+
+/**
+ * `expr` with each free symbol whose value is a formula in one of
+ * `variables` replaced by that value (`formulaValueOf`). `visitApplication`
+ * is the hook of `rewriteWithBinders` for the calls of `expr`.
+ *
+ * A binder of `expr` other than a calculus operator (`FORMULA_OPERATORS`)
+ * does not capture a free name of a value: the index of a `Sum`, the
+ * parameter of a `Function` literal of a call and the local of a `Block`
+ * that has the name are renamed first (`renameBinderCapturingValues`). With
+ * `G := sin(x)`, the integrand `Sum(G, Limits(x, 1, 3))` of an integral
+ * over `x` becomes `Sum(sin(x), Limits(x_1, 1, 3))`, which is `3sin(x)`;
+ * without the rename it was `sin(1) + sin(2) + sin(3)`. A calculus operator
+ * and its `Function` literal keep their names, and so does `expr` when it
+ * is the literal of the operator that reads it: in
+ * `Integrate(x · NIntegrate(x ↦ G, 0, 1), Limits(x, 0, 1))` the `x` of `G`
+ * is the parameter of the inner literal.
+ *
+ * A literal keeps its names at each of its occurrences when one of them is
+ * the first operand of a calculus operator (`addFormulaLiterals`): the walk
+ * rewrites a node once for each set of shadowed names, so a rename that
+ * depended on the occurrence would depend on the order of the walk. A node
+ * that is such an operand and also the literal of a call (the same node,
+ * not a copy) is then not renamed in the call.
+ */
 function withFormulaValues(
   ce: ComputeEngine,
   expr: Expression,
   variables: readonly string[],
-  read: FormulaRead = { visiting: new Map(), cycleAt: Infinity }
+  read: FormulaRead = { visiting: new Map(), cycleAt: Infinity },
+  visitApplication?: (
+    app: Expression,
+    ops: ReadonlyArray<Expression>,
+    shadowed: ReadonlySet<string> | undefined
+  ) => Expression | undefined
 ): Expression {
-  return rewriteWithBinders(expr, (s, shadowed) =>
-    shadowed?.has(s.symbol) ? s : (formulaValueOf(ce, s, variables, read) ?? s)
+  // The value of each occurrence is read once: the rename reads it before
+  // the rewrite does.
+  const values = new Map<Expression, Expression | undefined>();
+  const valueAt = (s: Expression & { symbol: string }) => {
+    if (!values.has(s)) values.set(s, formulaValueOf(ce, s, variables, read));
+    return values.get(s);
+  };
+  // The literals of the calculus operators of `expr` and of the renamed
+  // binders (`trees`), read when the first literal is to be renamed.
+  const trees = [expr];
+  const seen = new Set<Expression>();
+  let literals: Set<Expression> | undefined;
+  return rewriteWithBinders(
+    expr,
+    (s, shadowed) => (shadowed?.has(s.symbol) ? s : (valueAt(s) ?? s)),
+    undefined,
+    false,
+    undefined,
+    visitApplication,
+    (node, shadowed) => {
+      const isLiteral = isFunction(node, 'Function');
+      if (isFormulaOperator(node) || (isLiteral && node === expr))
+        return undefined;
+      const renamed = renameBinderCapturingValues(node, shadowed, valueAt);
+      if (renamed === undefined) return undefined;
+      if (isLiteral) {
+        if (literals === undefined) {
+          literals = new Set();
+          for (const tree of trees) addFormulaLiterals(tree, literals, seen);
+        }
+        if (literals.has(node)) return undefined;
+      }
+      // The rename copies the nodes below the binder.
+      if (literals === undefined) trees.push(renamed);
+      else addFormulaLiterals(renamed, literals, seen);
+      return renamed;
+    }
+  );
+}
+
+/** Adds to `literals` each `Function` literal that is the first operand of
+ * a calculus operator of `expr` (`isFormulaOperator`). `seen` holds the
+ * nodes that an earlier call read. */
+function addFormulaLiterals(
+  expr: Expression,
+  literals: Set<Expression>,
+  seen: Set<Expression>
+): void {
+  if (seen.has(expr)) return;
+  if (isDictionary(expr)) {
+    seen.add(expr);
+    for (const key of expr.keys)
+      addFormulaLiterals(expr.get(key)!, literals, seen);
+    return;
+  }
+  // A store-backed list and written-out data hold no operator.
+  if (
+    !isFunction(expr) ||
+    expr._numericStore !== undefined ||
+    expr._isLiteralData()
+  )
+    return;
+  seen.add(expr);
+  if (isFormulaOperator(expr) && isFunction(expr.op1, 'Function'))
+    literals.add(expr.op1);
+  for (const op of expr.ops) addFormulaLiterals(op, literals, seen);
+}
+
+/** True when `node` is a call of a calculus operator of the library
+ * (`FORMULA_OPERATORS`), not of a user function of the same name. */
+function isFormulaOperator(
+  node: Expression
+): node is Expression & { op1: Expression } {
+  return (
+    isFunction(node) &&
+    FORMULA_OPERATORS.has(node.operator) &&
+    isLibraryOperator(node)
   );
 }
 
@@ -7634,16 +7754,13 @@ volumes
               // A call of a parameter that holds a function is a call of
               // its value (`callOfFunctionParameter`). A symbol that holds a
               // formula in a differentiation variable is read the same way:
-              // with `G := sin(x)`, `D(G, x)` is `cos(x)` (`formulaValueOf`).
+              // with `G := sin(x)`, `D(G, x)` is `cos(x)`
+              // (`withFormulaValues`).
               const replaced = new Set<string>();
-              f = rewriteWithBinders(
+              f = withFormulaValues(
+                ce,
                 f,
-                (s, shadowed) => {
-                  if (shadowed?.has(s.symbol)) return s;
-                  return formulaValueOf(ce, s, diffVars) ?? s;
-                },
-                undefined,
-                false,
+                diffVars,
                 undefined,
                 (app, appOps, shadowed) =>
                   callOfFunctionParameter(ce, app, appOps, shadowed, replaced)
@@ -8560,14 +8677,10 @@ volumes
           const replaced = new Set<string>();
           const withValues = substituted
             ? lifted
-            : rewriteWithBinders(
+            : withFormulaValues(
+                ce,
                 lifted,
-                (s, shadowed) => {
-                  if (shadowed?.has(s.symbol)) return s;
-                  return formulaValueOf(ce, s, names) ?? s;
-                },
-                undefined,
-                false,
+                names,
                 undefined,
                 (app, appOps, shadowed) =>
                   callOfFunctionParameter(
@@ -11105,14 +11218,12 @@ volumes
         // A call of a parameter that holds a function is a call of its
         // value (`callOfFunctionParameter`). A symbol that holds a formula
         // in the expansion variable is read: with `G := sin(x)`,
-        // `Series(G, x)` expands `sin(x)` (`formulaValueOf`).
+        // `Series(G, x)` expands `sin(x)` (`withFormulaValues`).
         const replaced = new Set<string>();
-        const operand = rewriteWithBinders(
+        const operand = withFormulaValues(
+          ce,
           f,
-          (s, shadowed) =>
-            shadowed?.has(s.symbol) ? s : (formulaValueOf(ce, s, [x]) ?? s),
-          undefined,
-          false,
+          [x],
           undefined,
           (app, appOps, shadowed) =>
             callOfFunctionParameter(ce, app, appOps, shadowed, replaced)
