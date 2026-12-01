@@ -5,6 +5,7 @@ import type {
 
 import { isFunction, isSymbol, sym } from '../boxed-expression/type-guards.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { checkDeadlineEvery } from '../../common/interruptible.js';
 
 /**
  * Basic evaluation functions for logical operators.
@@ -924,6 +925,108 @@ export function evaluateWithAssignment(
   // Substitute and evaluate
   const substituted = expr.subs(subs).canonical;
   return substituted.evaluate();
+}
+
+/**
+ * The truth table of the propositional formula `expr` over `variables`, as a
+ * bit set. Row `i` is the assignment number `i` of
+ * `generateAssignments(variables)`, and bit `i & 31` of the element `i >>> 5`
+ * is set when the formula is true in that row. The bits of the rows from
+ * `2 ** variables.length` up have no meaning.
+ *
+ * The table of each node is computed once, from the tables of its operands,
+ * with one bitwise operation for 32 rows. `evaluateWithAssignment()`
+ * substitutes and evaluates the whole formula for one row, so a table made
+ * with it costs the size of the formula times an evaluation for each row.
+ *
+ * The value of a connective is the value that its `evaluate` handler gives
+ * for operands that are `True` or `False`: `Xor` is true for an odd number
+ * of true operands, `Nand` and `Nor` negate `And` and `Or`.
+ *
+ * A row number is used as a 32-bit integer, and each table has
+ * `2 ** variables.length` bits, so the caller bounds the number of
+ * variables (at most 30).
+ *
+ * The result is `undefined` when `expr` is not a formula that
+ * `extractVariables()` accepts, when it has a symbol that is not in
+ * `variables`, or when a connective does not have the number of operands of
+ * its signature.
+ *
+ * The function throws a `CancellationError` when the time limit or the step
+ * budget of the engine is spent.
+ */
+export function truthTableBits(
+  expr: Expression,
+  variables: ReadonlyArray<string>
+): Uint32Array | undefined {
+  const n = variables.length;
+  const rows = 2 ** n;
+  const words = Math.max(1, rows >>> 5);
+
+  const allTrue = new Uint32Array(words).fill(0xffffffff);
+  const allFalse = new Uint32Array(words);
+  const columns = new Map<string, Uint32Array>();
+  for (let j = 0; j < n; j++) {
+    const column = new Uint32Array(words);
+    const bit = 1 << (n - 1 - j);
+    for (let i = 0; i < rows; i++)
+      if (i & bit) column[i >>> 5] |= 1 << (i & 31);
+    columns.set(variables[j], column);
+  }
+
+  // The tables of the constants and of the variables are shared: a table
+  // that `visit()` returns is never changed in place.
+  function visit(e: Expression): Uint32Array | undefined {
+    const name = sym(e);
+    if (name === 'True') return allTrue;
+    if (name === 'False') return allFalse;
+    if (isSymbol(e)) return columns.get(e.symbol);
+
+    if (!isFunction(e)) return undefined;
+    const operator = CONNECTIVES.find((c) => isLibraryOperator(e, c));
+    if (operator === undefined) return undefined;
+    // The walk takes a time proportional to the size of the formula, so it
+    // stops when the time limit or the step budget of the caller is spent.
+    checkDeadlineEvery(e.engine._deadlineFrame, 0xff);
+
+    const tables: Uint32Array[] = [];
+    for (const op of e.ops) {
+      const table = visit(op);
+      if (table === undefined) return undefined;
+      tables.push(table);
+    }
+    const arity =
+      operator === 'Not'
+        ? 1
+        : operator === 'Implies' || operator === 'Equivalent'
+          ? 2
+          : undefined;
+    if (arity === undefined ? tables.length === 0 : tables.length !== arity)
+      return undefined;
+
+    const result = Uint32Array.from(tables[0]);
+    if (operator === 'Not') {
+      for (let w = 0; w < words; w++) result[w] = ~result[w];
+    } else if (operator === 'Implies') {
+      for (let w = 0; w < words; w++) result[w] = ~result[w] | tables[1][w];
+    } else if (operator === 'Equivalent') {
+      for (let w = 0; w < words; w++) result[w] = ~(result[w] ^ tables[1][w]);
+    } else {
+      for (let k = 1; k < tables.length; k++) {
+        const table = tables[k];
+        if (operator === 'And' || operator === 'Nand')
+          for (let w = 0; w < words; w++) result[w] &= table[w];
+        else if (operator === 'Or' || operator === 'Nor')
+          for (let w = 0; w < words; w++) result[w] |= table[w];
+        else for (let w = 0; w < words; w++) result[w] ^= table[w];
+      }
+      if (operator === 'Nand' || operator === 'Nor')
+        for (let w = 0; w < words; w++) result[w] = ~result[w];
+    }
+    return result;
+  }
+
+  return visit(expr);
 }
 
 /**

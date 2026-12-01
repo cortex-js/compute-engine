@@ -220,6 +220,15 @@
 
 ### Performance
 
+- **`MinimalDNF`, `MinimalCNF`, `PrimeImplicants` and `PrimeImplicates` no
+  longer take seconds or minutes for an expression of 10 to 12 variables.**
+  `MinimalDNF(Or(a, b, c, d, e, f, g, h, i, j, k, l))`, with 12 variables, took
+  about 31 s and now takes about 0.2 s. `MinimalDNF` of an `Or` of the 515
+  true rows of a truth table of 10 variables took about 20 s and now takes
+  about 0.13 s. The results are the same. Before, the expression was evaluated
+  again for each assignment of truth values to its variables, and each round of
+  the Quine-McCluskey algorithm compared its terms two by two.
+
 - **A value of a record type with a constructor function is no longer built
   again at each use.** With a type `Shape` of 10 fields and
   `function Shape(kind: string, geom: list, …) -> Shape { {kind -> kind, …} }`,

@@ -8,8 +8,13 @@ import {
   extractVariables,
   evaluateWithAssignment,
   generateAssignments,
+  truthTableBits,
 } from '../symbolic/logic-utils.js';
 import { isSymbol, isFunction, sym } from '../boxed-expression/type-guards.js';
+import {
+  checkDeadlineEvery,
+  type DeadlineFrame,
+} from '../../common/interruptible.js';
 
 /**
  * Quantifier domain helpers and boolean analysis functions.
@@ -718,62 +723,45 @@ export function generateTruthTable(
 //
 
 /**
- * Represents a term in the Quine-McCluskey algorithm.
- * Each position is 0 (false), 1 (true), or -1 (don't care).
+ * A term of the Quine-McCluskey algorithm, as two bit sets over the variables
+ * of a formula. Bit `numVars - 1 - j` stands for the variable `j`, as in the
+ * number of a truth-table row. The variable is 1 in the term when its bit is
+ * set in `ones`, it is absent from the term (it can be 0 or 1) when its bit
+ * is set in `dontCares`, and it is 0 otherwise. No bit is set in both.
  */
-type QMTerm = number[];
+type QMTerm = { readonly ones: number; readonly dontCares: number };
 
-/**
- * Convert an integer minterm to a QM term representation.
- */
-function mintermToQMTerm(minterm: number, numVars: number): QMTerm {
-  const term: QMTerm = [];
-  for (let i = numVars - 1; i >= 0; i--) {
-    term.push((minterm >> i) & 1);
-  }
-  return term;
+/** A number that identifies a term among the terms over `numVars` variables. */
+function termKey(ones: number, dontCares: number, numVars: number): number {
+  return dontCares * 2 ** numVars + ones;
+}
+
+/** The number of bits that are set in `bits`. */
+function countBits(bits: number): number {
+  let count = 0;
+  for (; bits !== 0; bits &= bits - 1) count += 1;
+  return count;
 }
 
 /**
- * Count the number of 1s in a QM term (ignoring don't cares).
+ * The numbers of the truth-table rows where the formula `expr` has the value
+ * `value`, in increasing order. Row `i` is the assignment number `i` of
+ * `generateAssignments(variables)`: bit `variables.length - 1 - j` of `i` is
+ * the value of the variable `j`.
+ *
+ * The result is `undefined` when `truthTableBits()` has no table for `expr`.
  */
-function countOnes(term: QMTerm): number {
-  return term.filter((x) => x === 1).length;
-}
-
-/**
- * Check if two terms can be combined (differ in exactly one position,
- * ignoring don't cares which must match).
- * Returns the differing position index, or -1 if cannot combine.
- */
-function canCombine(term1: QMTerm, term2: QMTerm): number {
-  let diffPos = -1;
-  for (let i = 0; i < term1.length; i++) {
-    // Don't cares must match
-    if (term1[i] === -1 || term2[i] === -1) {
-      if (term1[i] !== term2[i]) return -1;
-    } else if (term1[i] !== term2[i]) {
-      if (diffPos !== -1) return -1; // More than one difference
-      diffPos = i;
-    }
-  }
-  return diffPos;
-}
-
-/**
- * Combine two terms at the given position, replacing the difference with don't care.
- */
-function combineTerms(term1: QMTerm, diffPos: number): QMTerm {
-  const result = [...term1];
-  result[diffPos] = -1;
-  return result;
-}
-
-/**
- * Convert a QM term to a string for comparison/deduplication.
- */
-function termToString(term: QMTerm): string {
-  return term.map((x) => (x === -1 ? '-' : x.toString())).join('');
+function truthTableRows(
+  expr: Expression,
+  variables: ReadonlyArray<string>,
+  value: boolean
+): number[] | undefined {
+  const table = truthTableBits(expr, variables);
+  if (table === undefined) return undefined;
+  const rows: number[] = [];
+  for (let i = 0; i < 1 << variables.length; i++)
+    if ((((table[i >>> 5] >>> (i & 31)) & 1) === 1) === value) rows.push(i);
+  return rows;
 }
 
 /**
@@ -787,14 +775,8 @@ function termToString(term: QMTerm): string {
  * 4. Repeat until no more combinations possible
  * 5. Return terms that were never combined (prime implicants)
  *
- * ## Performance Characteristics
- *
- * | Variables | Max Minterms | Approximate Time |
- * |-----------|--------------|------------------|
- * | 5         | 32           | < 1ms            |
- * | 8         | 256          | ~10ms            |
- * | 10        | 1,024        | ~100ms           |
- * | > 12      | (rejected)   | N/A              |
+ * The truth table has `2^n` rows for `n` variables, and the algorithm makes
+ * at most `3^n` terms, each one in a time proportional to `n`.
  *
  * ## Limits
  *
@@ -828,15 +810,8 @@ export function findPrimeImplicants(
   }
 
   // Collect minterms (assignments where expression is true)
-  const minterms: number[] = [];
-  let index = 0;
-  for (const assignment of generateAssignments(variables)) {
-    const result = evaluateWithAssignment(expr, assignment, ce);
-    if (sym(result) === 'True') {
-      minterms.push(index);
-    }
-    index++;
-  }
+  const minterms = truthTableRows(expr, variables, true);
+  if (minterms === undefined) return null;
 
   // Handle edge cases
   if (minterms.length === 0) {
@@ -847,7 +822,11 @@ export function findPrimeImplicants(
   }
 
   // Run Quine-McCluskey
-  const primeImplicants = quineMcCluskey(minterms, variables.length);
+  const primeImplicants = quineMcCluskey(
+    minterms,
+    variables.length,
+    ce._deadlineFrame
+  );
 
   // Convert QM terms back to expressions
   return primeImplicants.map((term) => qmTermToExpression(term, variables, ce));
@@ -884,15 +863,8 @@ export function findPrimeImplicates(
   }
 
   // Collect maxterms (assignments where expression is false)
-  const maxterms: number[] = [];
-  let index = 0;
-  for (const assignment of generateAssignments(variables)) {
-    const result = evaluateWithAssignment(expr, assignment, ce);
-    if (sym(result) === 'False') {
-      maxterms.push(index);
-    }
-    index++;
-  }
+  const maxterms = truthTableRows(expr, variables, false);
+  if (maxterms === undefined) return null;
 
   // Handle edge cases
   if (maxterms.length === 0) {
@@ -903,7 +875,11 @@ export function findPrimeImplicates(
   }
 
   // Run Quine-McCluskey on maxterms
-  const primeImplicateTerms = quineMcCluskey(maxterms, variables.length);
+  const primeImplicateTerms = quineMcCluskey(
+    maxterms,
+    variables.length,
+    ce._deadlineFrame
+  );
 
   // Convert QM terms to clauses (Or expressions)
   // For maxterms, a 0 means the variable should be true in the clause (positive literal)
@@ -915,67 +891,74 @@ export function findPrimeImplicates(
  * Core Quine-McCluskey algorithm.
  * Takes a list of minterms (as integers) and returns prime implicants as QM terms.
  */
-function quineMcCluskey(minterms: number[], numVars: number): QMTerm[] {
-  // Convert minterms to QM terms
-  let currentTerms: Map<string, { term: QMTerm; combined: boolean }> =
-    new Map();
-
-  for (const minterm of minterms) {
-    const term = mintermToQMTerm(minterm, numVars);
-    currentTerms.set(termToString(term), { term, combined: false });
-  }
+function quineMcCluskey(
+  minterms: number[],
+  numVars: number,
+  deadline: DeadlineFrame | undefined
+): QMTerm[] {
+  let currentTerms: QMTerm[] = minterms.map((minterm) => ({
+    ones: minterm,
+    dontCares: 0,
+  }));
 
   const primeImplicants: QMTerm[] = [];
 
   // Iterate until no more combinations
-  while (currentTerms.size > 0) {
-    const nextTerms: Map<string, { term: QMTerm; combined: boolean }> =
-      new Map();
+  while (currentTerms.length > 0) {
+    const indexOfTerm = new Map<number, number>();
+    currentTerms.forEach((term, i) =>
+      indexOfTerm.set(termKey(term.ones, term.dontCares, numVars), i)
+    );
 
     // Group terms by number of 1s
-    const groups: Map<number, Array<{ key: string; term: QMTerm }>> = new Map();
-    for (const [key, { term }] of currentTerms) {
-      const ones = countOnes(term);
-      if (!groups.has(ones)) {
-        groups.set(ones, []);
-      }
-      groups.get(ones)!.push({ key, term });
-    }
+    const groups: number[][] = Array.from({ length: numVars + 1 }, () => []);
+    currentTerms.forEach((term, i) => groups[countBits(term.ones)].push(i));
 
-    // Try to combine adjacent groups (differ by one 1)
-    const sortedGroupKeys = Array.from(groups.keys()).sort((a, b) => a - b);
+    const combined = new Uint8Array(currentTerms.length);
+    const nextTerms: QMTerm[] = [];
+    const nextKeys = new Set<number>();
 
-    for (let i = 0; i < sortedGroupKeys.length - 1; i++) {
-      const group1 = groups.get(sortedGroupKeys[i])!;
-      const group2 = groups.get(sortedGroupKeys[i + 1])!;
+    // Two terms combine when they have the same absent variables and differ
+    // in one variable. The term with one more 1 is found by its key, one
+    // lookup for each variable that is 0, so a round takes a time
+    // proportional to its number of terms. A comparison of each term with
+    // each term of the next group takes a time proportional to the square
+    // of that number.
+    for (const group of groups) {
+      for (const i of group) {
+        // A formula of 12 variables can have 500,000 terms: stop when the
+        // time limit or the step budget of the caller is spent.
+        checkDeadlineEvery(deadline, 0xfff);
+        const { ones, dontCares } = currentTerms[i];
+        const partners: number[] = [];
+        for (let bit = 1; bit < 1 << numVars; bit <<= 1) {
+          if (((ones | dontCares) & bit) !== 0) continue;
+          const j = indexOfTerm.get(termKey(ones | bit, dontCares, numVars));
+          if (j !== undefined) partners.push(j);
+        }
+        if (partners.length === 0) continue;
+        combined[i] = 1;
 
-      for (const { key: key1, term: term1 } of group1) {
-        for (const { key: key2, term: term2 } of group2) {
-          const diffPos = canCombine(term1, term2);
-          if (diffPos !== -1) {
-            // Mark both as combined
-            const entry1 = currentTerms.get(key1)!;
-            const entry2 = currentTerms.get(key2)!;
-            entry1.combined = true;
-            entry2.combined = true;
-
-            // Create combined term
-            const newTerm = combineTerms(term1, diffPos);
-            const newKey = termToString(newTerm);
-            if (!nextTerms.has(newKey)) {
-              nextTerms.set(newKey, { term: newTerm, combined: false });
-            }
+        // The combined terms are made in the order of the terms of the
+        // round, which gives the order of the prime implicants of the
+        // result.
+        partners.sort((a, b) => a - b);
+        for (const j of partners) {
+          combined[j] = 1;
+          const absent = dontCares | (currentTerms[j].ones ^ ones);
+          const key = termKey(ones, absent, numVars);
+          if (!nextKeys.has(key)) {
+            nextKeys.add(key);
+            nextTerms.push({ ones, dontCares: absent });
           }
         }
       }
     }
 
     // Collect uncombined terms as prime implicants
-    for (const { term, combined } of currentTerms.values()) {
-      if (!combined) {
-        primeImplicants.push(term);
-      }
-    }
+    currentTerms.forEach((term, i) => {
+      if (combined[i] === 0) primeImplicants.push(term);
+    });
 
     currentTerms = nextTerms;
   }
@@ -994,15 +977,17 @@ function qmTermToExpression(
 ): Expression {
   const literals: Expression[] = [];
 
-  for (let i = 0; i < term.length; i++) {
-    if (term[i] === 1) {
+  for (let i = 0; i < variables.length; i++) {
+    const bit = 1 << (variables.length - 1 - i);
+    // An absent variable is omitted
+    if ((term.dontCares & bit) !== 0) continue;
+    if ((term.ones & bit) !== 0) {
       // Variable is true
       literals.push(ce.symbol(variables[i]));
-    } else if (term[i] === 0) {
+    } else {
       // Variable is false (negated)
       literals.push(ce._fn('Not', [ce.symbol(variables[i])]));
     }
-    // Don't care (-1) is omitted
   }
 
   if (literals.length === 0) return ce.True;
@@ -1021,15 +1006,17 @@ function qmTermToClause(
 ): Expression {
   const literals: Expression[] = [];
 
-  for (let i = 0; i < term.length; i++) {
-    if (term[i] === 0) {
+  for (let i = 0; i < variables.length; i++) {
+    const bit = 1 << (variables.length - 1 - i);
+    // An absent variable is omitted
+    if ((term.dontCares & bit) !== 0) continue;
+    if ((term.ones & bit) === 0) {
       // Variable should be true in clause (positive literal)
       literals.push(ce.symbol(variables[i]));
-    } else if (term[i] === 1) {
+    } else {
       // Variable should be negated in clause
       literals.push(ce._fn('Not', [ce.symbol(variables[i])]));
     }
-    // Don't care (-1) is omitted
   }
 
   if (literals.length === 0) return ce.False;
@@ -1064,24 +1051,21 @@ export function minimalDNF(
   }
 
   // Collect minterms
-  const minterms: number[] = [];
-  let index = 0;
-  for (const assignment of generateAssignments(variables)) {
-    const result = evaluateWithAssignment(expr, assignment, ce);
-    if (sym(result) === 'True') {
-      minterms.push(index);
-    }
-    index++;
-  }
+  const minterms = truthTableRows(expr, variables, true);
+  if (minterms === undefined) return null;
 
   if (minterms.length === 0) return ce.False;
   if (minterms.length === 1 << variables.length) return ce.True;
 
   // Get prime implicants
-  const primeImplicants = quineMcCluskey(minterms, variables.length);
+  const primeImplicants = quineMcCluskey(
+    minterms,
+    variables.length,
+    ce._deadlineFrame
+  );
 
   // Find minimal cover using greedy algorithm
-  const cover = findMinimalCover(primeImplicants, minterms, variables.length);
+  const cover = findMinimalCover(primeImplicants, minterms);
 
   // Convert to expression
   if (cover.length === 0) return ce.False;
@@ -1117,24 +1101,21 @@ export function minimalCNF(
   }
 
   // Collect maxterms
-  const maxterms: number[] = [];
-  let index = 0;
-  for (const assignment of generateAssignments(variables)) {
-    const result = evaluateWithAssignment(expr, assignment, ce);
-    if (sym(result) === 'False') {
-      maxterms.push(index);
-    }
-    index++;
-  }
+  const maxterms = truthTableRows(expr, variables, false);
+  if (maxterms === undefined) return null;
 
   if (maxterms.length === 0) return ce.True;
   if (maxterms.length === 1 << variables.length) return ce.False;
 
   // Get prime implicates
-  const primeImplicates = quineMcCluskey(maxterms, variables.length);
+  const primeImplicates = quineMcCluskey(
+    maxterms,
+    variables.length,
+    ce._deadlineFrame
+  );
 
   // Find minimal cover
-  const cover = findMinimalCover(primeImplicates, maxterms, variables.length);
+  const cover = findMinimalCover(primeImplicates, maxterms);
 
   // Convert to expression
   if (cover.length === 0) return ce.True;
@@ -1149,33 +1130,13 @@ export function minimalCNF(
 /**
  * Find which minterms a QM term covers.
  */
-function getCoveredMinterms(term: QMTerm, numVars: number): number[] {
+function getCoveredMinterms(term: QMTerm): number[] {
   const covered: number[] = [];
-  const dontCarePositions: number[] = [];
 
-  for (let i = 0; i < term.length; i++) {
-    if (term[i] === -1) {
-      dontCarePositions.push(i);
-    }
-  }
-
-  // Generate all combinations for don't care positions
-  const numDontCares = dontCarePositions.length;
-  const numCombinations = 1 << numDontCares;
-
-  for (let combo = 0; combo < numCombinations; combo++) {
-    let minterm = 0;
-    for (let i = 0; i < numVars; i++) {
-      const dcIndex = dontCarePositions.indexOf(i);
-      let bit: number;
-      if (dcIndex !== -1) {
-        bit = (combo >> (numDontCares - 1 - dcIndex)) & 1;
-      } else {
-        bit = term[i];
-      }
-      minterm = (minterm << 1) | bit;
-    }
-    covered.push(minterm);
+  // Each subset of the absent variables, from all of them to none
+  for (let subset = term.dontCares; ; subset = (subset - 1) & term.dontCares) {
+    covered.push(term.ones | subset);
+    if (subset === 0) break;
   }
 
   return covered;
@@ -1188,11 +1149,7 @@ function getCoveredMinterms(term: QMTerm, numVars: number): number[] {
  * a smaller one. The search has a budget of nodes; past it, the best cover
  * found so far stays, which is never larger than the greedy one.
  */
-function findMinimalCover(
-  primes: QMTerm[],
-  termsTocover: number[],
-  numVars: number
-): QMTerm[] {
+function findMinimalCover(primes: QMTerm[], termsTocover: number[]): QMTerm[] {
   const uncovered = new Set(termsTocover);
   const cover: QMTerm[] = [];
 
@@ -1204,30 +1161,38 @@ function findMinimalCover(
     mintermToPrimes.set(minterm, []);
   }
 
+  // For each prime, the minterms to cover that it covers, and how many of
+  // them are not covered yet.
+  const coveredBy: number[][] = [];
+  const uncoveredCount: number[] = [];
   for (let i = 0; i < primes.length; i++) {
-    const covered = getCoveredMinterms(primes[i], numVars);
-    for (const m of covered) {
-      if (mintermToPrimes.has(m)) {
-        mintermToPrimes.get(m)!.push(i);
-      }
-    }
+    const covered = getCoveredMinterms(primes[i]).filter((m) =>
+      mintermToPrimes.has(m)
+    );
+    for (const m of covered) mintermToPrimes.get(m)!.push(i);
+    coveredBy.push(covered);
+    uncoveredCount.push(covered.length);
   }
 
-  // Add essential prime implicants
   const usedPrimes = new Set<number>();
 
+  // Add a prime to the cover, and mark the minterms it covers as covered.
+  // The counts are kept up to date here, so that the greedy choice below
+  // does not count the uncovered minterms of each prime again at each step.
+  const addToCover = (primeIndex: number): void => {
+    usedPrimes.add(primeIndex);
+    cover.push(primes[primeIndex]);
+    for (const m of coveredBy[primeIndex]) {
+      if (!uncovered.delete(m)) continue;
+      for (const i of mintermToPrimes.get(m)!) uncoveredCount[i] -= 1;
+    }
+  };
+
+  // Add essential prime implicants
   for (const [minterm, coveringPrimes] of mintermToPrimes) {
     if (coveringPrimes.length === 1 && uncovered.has(minterm)) {
       const primeIndex = coveringPrimes[0];
-      if (!usedPrimes.has(primeIndex)) {
-        usedPrimes.add(primeIndex);
-        cover.push(primes[primeIndex]);
-        // Mark all minterms covered by this prime as covered
-        const coveredByPrime = getCoveredMinterms(primes[primeIndex], numVars);
-        for (const m of coveredByPrime) {
-          uncovered.delete(m);
-        }
-      }
+      if (!usedPrimes.has(primeIndex)) addToCover(primeIndex);
     }
   }
 
@@ -1242,24 +1207,15 @@ function findMinimalCover(
     for (let i = 0; i < primes.length; i++) {
       if (usedPrimes.has(i)) continue;
 
-      const covered = getCoveredMinterms(primes[i], numVars);
-      const count = covered.filter((m) => uncovered.has(m)).length;
-
-      if (count > bestCount) {
-        bestCount = count;
+      if (uncoveredCount[i] > bestCount) {
+        bestCount = uncoveredCount[i];
         bestPrime = i;
       }
     }
 
     if (bestPrime === -1) break; // Should not happen if primes cover all minterms
 
-    usedPrimes.add(bestPrime);
-    cover.push(primes[bestPrime]);
-
-    const coveredByPrime = getCoveredMinterms(primes[bestPrime], numVars);
-    for (const m of coveredByPrime) {
-      uncovered.delete(m);
-    }
+    addToCover(bestPrime);
   }
 
   // The greedy part can have more terms than needed (CE-1858): search for a
@@ -1267,12 +1223,7 @@ function findMinimalCover(
   const greedy = cover.slice(essentialCount);
   if (greedy.length > 1) {
     const candidates = primes.filter((_, i) => !essential.has(i));
-    const smaller = exactCover(
-      candidates,
-      remaining,
-      numVars,
-      greedy.length - 1
-    );
+    const smaller = exactCover(candidates, remaining, greedy.length - 1);
     if (smaller !== undefined)
       return [...cover.slice(0, essentialCount), ...smaller];
   }
@@ -1296,7 +1247,6 @@ const EXACT_COVER_BUDGET = 20_000;
 function exactCover(
   primes: readonly QMTerm[],
   toCover: readonly number[],
-  numVars: number,
   maxSize: number
 ): QMTerm[] | undefined {
   const index = new Map(toCover.map((m, j) => [m, j]));
@@ -1304,7 +1254,7 @@ function exactCover(
   const bits: number[][] = [];
   const kept: QMTerm[] = [];
   for (const prime of primes) {
-    const covered = getCoveredMinterms(prime, numVars)
+    const covered = getCoveredMinterms(prime)
       .map((m) => index.get(m))
       .filter((j): j is number => j !== undefined);
     if (covered.length > 0) {
