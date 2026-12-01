@@ -353,6 +353,13 @@
 
 ### Performance
 
+- **Declaring a large numeric list with a type no longer boxes its
+  elements.** `ce.declare(name, { type, value: ce.list(values) })`, and a
+  typed assignment of such a list, checked each element for a failed element
+  and boxed all of them to do so. A list of machine numbers cannot hold a
+  failed element, so the check now answers at once: declaring a list of
+  484,000 reals with the type `list<real>` takes about 8 ms instead of about
+  500 ms.
 - **A call of a protocol member no longer scans every protocol.** The engine
   keeps an index from a member name to the protocols that declare it, rebuilt
   after a protocol is declared. With 200 protocols declared, a loop of member
