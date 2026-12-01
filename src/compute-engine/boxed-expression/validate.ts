@@ -123,6 +123,8 @@ import {
   FunctionSignature,
   NamedElement,
   Type,
+  hasRecordField,
+  makeRecordType,
 } from '../../common/type/types.js';
 import {
   adoptTopPlaceholderSlots,
@@ -137,6 +139,7 @@ import type {
 } from '../global-types.js';
 import { fuzzyStringMatch } from '../../common/fuzzy-string-match.js';
 import { isOperatorDef, isValueDef } from './utils.js';
+import { constructorFunctionType } from './definition-guards.js';
 import { isWildcard } from './pattern-utils.js';
 import { isTensorValue } from './tensor-view.js';
 import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
@@ -2472,6 +2475,91 @@ function admittedByDeferredOverlap(op: Expression, param: Type): boolean {
   if (!paramArms(heldType).some(isRecordArm)) return true;
   return (
     isSubtype(heldType, param) || overlapsForDeferredValidation(heldType, param)
+  );
+}
+
+/**
+ * Whether the record operand `op` is admitted as the payload of a call of a
+ * constructor function with the record itself (`S({fill -> v, size -> 1})`
+ * for `type S = record{fill: string, size: real}`), although its type does
+ * not match `param`, the definition of the type.
+ *
+ * The type of a field typed `any` or `unknown` decides nothing: the value of
+ * the field is known only when the call runs. The same holds for
+ * `broadcastable<unknown>`, the type of a call of a function with no
+ * declared result (`isUndecidedFieldType()`). The constructor checks the
+ * value of each field of the payload then (`installConstructorFunction()`,
+ * `type-constructors.ts`), as it checks the same value when it is an
+ * argument (`S(v, 1)`), where such an operand is admitted. So the operand
+ * is admitted when its type, with each such field read as the field of the
+ * definition, is a subtype of the definition. The keys and the other fields
+ * must fit the definition exactly, and a component typed `any` or `unknown`
+ * deeper in a field (a tuple component, a list element) is not read this
+ * way.
+ *
+ * Only the payload of a constructor function is admitted this way. At a
+ * record parameter of another operator, and at a record parameter that the
+ * constructor function itself declares, such an operand stays refused, as a
+ * tuple with a component typed `any` is (`overlapsForDeferredValidation()`).
+ * The payload is the one parameter of the arm `sig` that takes the record
+ * itself: a function that takes one argument of the type of the definition
+ * is refused as a constructor function (`installConstructorFunction()`), so
+ * an arm with one parameter of that type is not the arm of the function.
+ * A parameterized type is left out: the type of its payload is known only
+ * after its type variables are solved.
+ */
+function payloadFieldsUndecided(
+  op: Expression,
+  param: Type,
+  sig: FunctionSignature,
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  const nominal = constructorFunctionType(internals?.operatorDefinition);
+  if (nominal?.def === undefined || nominal.typeParams !== undefined)
+    return false;
+  const body = resolveTypeAlias(nominal.def);
+  if (typeof body === 'string' || body.kind !== 'record') return false;
+  // The arm that takes the payload has one parameter, the definition of the
+  // type.
+  if (
+    sig.args?.length !== 1 ||
+    (sig.optArgs?.length ?? 0) > 0 ||
+    sig.variadicArg !== undefined
+  )
+    return false;
+  if (!isSubtype(param, body) || !isSubtype(body, param)) return false;
+
+  const t = resolveTypeAlias(op.type.type);
+  if (typeof t === 'string' || t.kind !== 'record') return false;
+  let undecided = false;
+  // A prototype-free map: a field can be named `__proto__` or `toString`.
+  const elements: Record<string, Type> = Object.create(null);
+  for (const key of Object.keys(t.elements)) {
+    if (isUndecidedFieldType(t.elements[key]) && hasRecordField(body, key)) {
+      elements[key] = body.elements[key];
+      undecided = true;
+    } else elements[key] = t.elements[key];
+  }
+  return undecided && isSubtype(makeRecordType(elements, t.optional), body);
+}
+
+/**
+ * Whether the type `t` of a field says nothing about the value of the
+ * field: `any`, `unknown`, or `broadcastable` of one of them (a value of an
+ * unknown type, or a list of such values).
+ *
+ * The element type of `broadcastable` is read once, not followed again: an
+ * alias can name itself there (`type alias R = broadcastable<R>`), and
+ * `resolveTypeAlias()` guards only one chain of references.
+ */
+function isUndecidedFieldType(t: Type): boolean {
+  const isTop = (x: Type) => x === 'any' || x === 'unknown';
+  const r = resolveTypeAlias(t);
+  if (isTop(r)) return true;
+  return (
+    typeof r !== 'string' &&
+    r.kind === 'broadcastable' &&
+    isTop(resolveTypeAlias(r.elements))
   );
 }
 
@@ -5170,6 +5258,14 @@ export function validateArguments(
         admittedByDeferredOverlap(op, param) ||
         admitsRangeRowsAsMatrix(op, param, internals)
       ) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        continue;
+      }
+      // The payload of a constructor function, with a field typed `any` or
+      // `unknown` — see `payloadFieldsUndecided`. Deferred: the constructor
+      // checks the value of the field when the call runs.
+      if (payloadFieldsUndecided(op, param, sig, internals)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         continue;

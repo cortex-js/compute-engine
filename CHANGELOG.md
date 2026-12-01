@@ -125,6 +125,21 @@
   list of real numbers, booleans or strings; of another list (of lists, of
   tuples, of complex numbers), the call still declines (CE-2170).
 
+- **A constructor function takes the record itself with a field of the type
+  `any` or `unknown`.** After
+  `type S = record{fill: string | nothing, size: real}` with its constructor
+  function, `S({fill -> v, size -> 1})` was the static error
+  `incompatible-type` ("expected `record{fill: nothing | string, size: real}`,
+  got `record{fill: any, size: integer}`") when `v` is a parameter declared
+  `any`, the result of a function `(any) -> any` or the result of a function
+  with no declared result, and so was
+  `S({fill -> nothing, size -> later()})` when `later` is declared below the
+  caller, although `S(v, 1)` and `S(nothing, later())` were accepted. Such a
+  field is now accepted, and the constructor checks its value when the call
+  runs: when `v` holds `42`, `S({fill -> v, size -> 1})` is the error
+  `incompatible-type`, as `S(v, 1)` is. The keys and the fields of a known
+  type must fit the definition as before (CE-2172).
+
 ### Resolved Issues
 
 - **`let xs:list<real>=[]`, with no space before `=`, is a declaration.** The

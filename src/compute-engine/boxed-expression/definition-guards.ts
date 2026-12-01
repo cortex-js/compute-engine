@@ -14,6 +14,7 @@ import type {
   TaggedOperatorDefinition,
   TaggedValueDefinition,
 } from '../global-types';
+import type { TypeReference } from '../../common/type/types.js';
 import { DEFAULT_COMPLEXITY } from './constants.js';
 
 export function isValueDef(
@@ -263,4 +264,25 @@ export function isHostFunctionDefinition(
     d._isMultiClause !== true &&
     d[PROTOCOL_DISPATCHER_MARK] === undefined
   );
+}
+
+/**
+ * The nominal type that the operator definition `def` constructs, when `def`
+ * is a user constructor function (a function that has the name of a nominal
+ * type, installed by `installConstructorFunction()` in
+ * `type-constructors.ts`); else `undefined`. That function stores the type
+ * on the definition, and this guard reads it here so that argument
+ * validation need not import `type-constructors.ts`.
+ */
+export function constructorFunctionType(
+  def: BoxedOperatorDefinition | undefined
+): TypeReference | undefined {
+  const d = def as
+    | {
+        _mintedTypeConstructor?: string;
+        _constructorFunction?: { type: TypeReference };
+      }
+    | undefined;
+  if (d?._mintedTypeConstructor !== 'constructor') return undefined;
+  return d._constructorFunction?.type;
 }

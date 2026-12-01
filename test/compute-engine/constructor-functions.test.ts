@@ -432,3 +432,218 @@ function m(b: boolean) { If(b, 1, 0) }`
     expect(r2.value!.json).toEqual(['m', 10]);
   });
 });
+
+// CE-2172. A call of a constructor function with the record itself
+// (`S({fill -> v, size -> 1})`) is admitted when a field of the record is
+// typed `any` or `unknown`: the constructor checks the value of the field
+// when the call runs, as it checks the same value given as an argument
+// (`S(v, 1)`).
+describe('a payload with a field typed any or unknown', () => {
+  const S = `type S = record{fill: string | nothing, size: real}
+function S(fill: string | nothing, size: real) -> S { {fill -> fill, size -> size} }
+`;
+
+  /** The value of the program `source` after the declarations of `S`, and
+   * the messages of its error diagnostics. */
+  function run(
+    source: string,
+    ce = new ComputeEngine()
+  ): { json: unknown; type: string; errors: string[] } {
+    const r = executeEpsil(ce, S + source);
+    return {
+      json: r.value?.json,
+      type: String(r.value?.type),
+      errors: r.diagnostics
+        .filter((d) => d.severity === 'error')
+        .map((d) => String(d.message)),
+    };
+  }
+
+  /** The first line of `source` is refused when it is checked. */
+  function expectStaticError(source: string) {
+    const { errors } = run(source);
+    expect(errors.some((m) => m.startsWith('static-type-error'))).toBe(true);
+  }
+
+  test('a parameter typed any is a field of the payload', () => {
+    const f = `function f(v: any) -> S { S({fill -> v, size -> 1}) }\n`;
+    const made = run(f + `f("red")`);
+    expect(made.errors).toEqual([]);
+    expect(made.json).toEqual(['S', { dict: { fill: 'red', size: 1 } }]);
+    expect(made.type).toBe('S');
+    expect(run(f + `f(nothing).fill`).json).toBe('Nothing');
+  });
+
+  test('the value of a field typed any is checked when the call runs', () => {
+    const payload = run(
+      `function f(v: any) -> S { S({fill -> v, size -> 1}) }\nf(42)`
+    );
+    const nAry = run(`function f(v: any) -> S { S(v, 1) }\nf(42)`);
+    expect(payload.errors).toEqual([]);
+    for (const r of [payload, nAry]) {
+      expect((r.json as unknown[])[0]).toBe('Error');
+      expect((r.json as unknown[][])[1][1]).toBe("'incompatible-type'");
+    }
+  });
+
+  test('a parameter typed any narrowed by `is` in a branch', () => {
+    const r = run(
+      `function f(v: any) -> S { if v is string { S({fill -> v, size -> 1}) } else { S(nothing, 1) } }
+[f("red").fill, f(3).fill]`
+    );
+    expect(r.errors).toEqual([]);
+    expect(r.json).toEqual(['List', "'red'", 'Nothing']);
+  });
+
+  test('the result of a function declared below the caller is a field of the payload', () => {
+    const r = run(
+      `function f() -> S { S({fill -> nothing, size -> later()}) }
+function later() -> real { 16 + 0.5 - 0.5 }
+f().size`
+    );
+    expect(r.errors).toEqual([]);
+    expect(Number((r.json as { num: string }).num ?? r.json)).toBe(16);
+  });
+
+  test('a function declared below the caller with a result of another type is an error when the call runs', () => {
+    const r = run(
+      `function f() -> S { S({fill -> nothing, size -> later()}) }
+function later() -> string { "abc" }
+f()`
+    );
+    expect(r.errors.length).toBe(1);
+    expect(r.errors[0]).toMatch(/^runtime-error.*incompatible-type/);
+  });
+
+  test('the result of a host function (any) -> any in a member of a protocol', () => {
+    const member = `protocol P { function on(self: Self, h: any) -> Self }
+type S is P { function on(self: S, h: any) -> S { S({fill -> host(h), size -> self.size}) } }
+`;
+    const engine = () => {
+      const ce = new ComputeEngine();
+      ce.declare('host', {
+        signature: '(any) -> any',
+        evaluate: (ops) => ops[0],
+      });
+      return ce;
+    };
+    const kept = run(member + `S("a", 1).on("x").fill`, engine());
+    expect(kept.errors).toEqual([]);
+    expect(kept.json).toBe("'x'");
+    const refused = run(member + `S("a", 1).on(7)`, engine());
+    expect((refused.json as unknown[])[0]).toBe('Error');
+  });
+
+  test('an optional field can be left out', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `type T = record{fill: string, size: real?}
+function T(fill: string, size: real, k: real) -> T { {fill -> fill, size -> size * k} }
+function f(v: any) -> T { T({fill -> v}) }
+f("a").fill`
+    );
+    expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(r.value!.json).toBe("'a'");
+  });
+
+  test('the keys and the other fields must fit the definition', () => {
+    // A key that the type does not have.
+    expectStaticError(`function f(v: any) -> S { S({fill -> v, sizes -> 1}) }`);
+    // A key more than the type has, also typed `any`.
+    expectStaticError(
+      `function f(v: any) -> S { S({fill -> v, size -> 1, extra -> v}) }`
+    );
+    // A required field left out.
+    expectStaticError(`function f(v: any) -> S { S({fill -> v}) }`);
+    // A field of a known type that the definition refuses.
+    expectStaticError(`function f(v: any) -> S { S({fill -> v, size -> "a"}) }`);
+  });
+
+  test('a component typed any deeper in a field stays refused', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `type T = record{pos: tuple<real, real>, size: real}
+function T(x: real, y: real, size: real) -> T { {pos -> (x, y), size -> size} }
+function f(v: any) -> T { T({pos -> (v, 1), size -> 1}) }`
+    );
+    expect(
+      r.diagnostics.some((d) =>
+        String(d.message).startsWith('static-type-error')
+      )
+    ).toBe(true);
+  });
+
+  test('a record parameter of another function stays refused', () => {
+    expectStaticError(
+      `function g(r: record{fill: string, size: real}) -> real { r.size }
+function f(v: any) -> real { g({fill -> v, size -> 1}) }`
+    );
+    // A record parameter that the constructor function itself declares is
+    // not the payload, also when it has the type of the definition.
+    for (const [param, argument] of [
+      ['record{w: real}', '{w -> v}'],
+      ['record{fill: string, size: real}', '{fill -> v, size -> 1}'],
+    ]) {
+      const r = executeEpsil(
+        new ComputeEngine(),
+        `type T = record{fill: string, size: real}
+function T(o: ${param}, k: real) -> T { {fill -> "a", size -> k} }
+function f(v: any) -> T { T(${argument}, 2) }`
+      );
+      expect(
+        r.diagnostics.some((d) =>
+          String(d.message).startsWith('static-type-error')
+        )
+      ).toBe(true);
+    }
+  });
+
+  test('the result of a function with no declared result is a field of the payload', () => {
+    const f = `function g(x) { x }
+function f(v: any) -> S { S({fill -> g(v), size -> 1}) }\n`;
+    const made = run(f + `f("a").fill`);
+    expect(made.errors).toEqual([]);
+    expect(made.json).toBe("'a'");
+    const refused = run(f + `f(3)`);
+    expect(refused.errors).toEqual([]);
+    expect((refused.json as unknown[])[0]).toBe('Error');
+  });
+
+  test('a field typed by an alias that names itself is refused, and the check ends', () => {
+    const ce = circleEngine();
+    ce.declareType('R', 'broadcastable<R>', { alias: true });
+    ce.declare('q', 'R');
+    const c = ce.box([
+      'circle',
+      [
+        'Dictionary',
+        ['KeyValuePair', { str: 'x' }, 'q'],
+        ['KeyValuePair', { str: 'y' }, 2],
+        ['KeyValuePair', { str: 'r' }, 3],
+      ],
+    ]);
+    expect(c.isValid).toBe(false);
+  });
+
+  test('host route: a symbol declared any in the payload stays inert until it has a value', () => {
+    const ce = circleEngine();
+    ce.declare('q', 'any');
+    const payload = (x: unknown) => [
+      'circle',
+      [
+        'Dictionary',
+        ['KeyValuePair', { str: 'x' }, x],
+        ['KeyValuePair', { str: 'y' }, 2],
+        ['KeyValuePair', { str: 'r' }, 3],
+      ],
+    ];
+    const c = ce.box(payload('q') as never);
+    expect(c.isValid).toBe(true);
+    expect(c.type.toString()).toBe('circle');
+    expect(c.evaluate().operator).toBe('circle');
+    ce.assign('q', 1);
+    expect(c.evaluate().json).toEqual(['circle', { dict: { x: 1, y: 2, r: 3 } }]);
+    ce.assign('q', ce.string('a'));
+    expect(c.evaluate().operator).toBe('Error');
+  });
+});
