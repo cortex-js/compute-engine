@@ -141,7 +141,7 @@ A parameter with a default value is never the cause: when a named argument skips
 
 ## `default-value-invalid`
 
-A parameter's default value (the part after `=` in `function f(x, k: number = 2)` or `(x, k = 2) => …`) is not one the language accepts here. A default is a constant: a number (with an optional sign), a string, `true` or `false`, the empty list `[]`, the empty dictionary `{}`, a constant (a constant of the library, `Integers`, `Pi`, or a symbol declared constant before the function is defined) or a symbol that the parameter type lists (`mode: symbol<Auto> | symbol<Manual> = Auto`) — a value that the signature can store and print, as in `(x: number, k: number = 2) -> number`. A default fills an argument that the call leaves out, and nothing else.
+A parameter's default value (the part after `=` in `function f(x, k: number = 2)` or `(x, k = 2) => …`) is not one the language accepts here. A default is a constant: a number (with an optional sign), a string, `true` or `false`, the empty list `[]`, the empty dictionary `{}`, a constant (a constant of the library, `Integers`, `Pi`, or a symbol declared constant before the function is defined, or a top-level `const` with a literal value written anywhere in the program) or a symbol that the parameter type lists (`mode: symbol<Auto> | symbol<Manual> = Auto`) — a value that the signature can store and print, as in `(x: number, k: number = 2) -> number`. A default fills an argument that the call leaves out, and nothing else.
 
 The message gives the reason:
 - Any other expression (`k = x + 1`, `xs = [1, 2]`) has no spelling in a signature. For a computed or non-empty default, leave the parameter required and pass the value at each call.

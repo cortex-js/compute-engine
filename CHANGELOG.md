@@ -120,6 +120,17 @@
 
 ### Improvements
 
+- **An Epsil default parameter can name a literal `const` written later.** A
+  default may name a top-level `const` of the same program whose value is a
+  number, a string, a boolean, `[]` or `{}`, also when the `const` is written
+  after the function, and the default is that value:
+  `function f(k = c) { k + 1 }; const c = 2; f()` gives `3`, and a call made
+  before the `const` statement runs gets `2` too. Before, the default was the
+  static error `expected-a-literal-default` and the call failed. Any other
+  `const` written after the function, a `let`, and a `const` of an inner
+  block written after the function are still refused, and the statements
+  still run in their order.
+
 - **Epsil reports the JavaScript and Python ways of adding to a list.**
   `xs.push(e)` and `xs.append(e)` on a list are the static error
   `list-changed-in-place`: a list does not change in place. `xs += [e]` on

@@ -1004,7 +1004,9 @@ is a `NaN` argument. Write `g(x ?? 2)` to replace an absent argument.
 A default is a constant: a number, a string, `true`, `false`, `[]`, `{}`, a
 constant (a library constant, `over: set = Integers`, `k: real = pi`, or a
 symbol declared constant before the function is defined, such as a `const`
-written before it in the same program, with any value), or a symbol that
+written before it in the same program, with any value, or a top-level
+`const` with a literal value written anywhere in the program, whose value is
+then the default), or a symbol that
 the parameter type lists (`mode: symbol<Auto> | symbol<Manual> = Auto`). A
 call that leaves out the argument receives that value, as if it had written
 it. A default that names a variable (`(k = n) => k`), or a symbol that is not

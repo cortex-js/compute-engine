@@ -260,14 +260,18 @@ describe('PARAMETER DEFAULT VALUES — invalid defaults', () => {
   });
 
   // A function statement is hoisted: it is defined before the `const` that
-  // follows it has run, so the name is not a constant there, and the default
-  // is refused, as a `let` is.
-  test('a `const` declared after the function, or a `let`, is refused', () => {
+  // follows it has run. A top-level constant with a literal value is a
+  // default wherever the program declares it (see "a top-level literal
+  // `const` declared later"); any other name declared later is not a
+  // constant there, and the default is refused, as a `let` is.
+  test('a later non-literal or nested `const`, or a `let`, is refused', () => {
     for (const source of [
-      'function f(k = W) { k + 1 }; const W = 5; f()',
+      'function f(k = W) { k + 1 }; const W = sqrt(2); f()',
+      'function f(k = W) { k + 1 }; let W = 5; f()',
       'function g() { function f(k = W) { k + 1 }; const W = 5; f() }; g()',
       'let W = 5; function f(k = W) { k + 1 }; f()',
       'const W = 5; function g() { let W = 2; let h = (k = W) => k + 1; h() }; g()',
+      'function g() { let W = 7; let h = (k = W) => k; h() }; const W = 2; g()',
     ]) {
       const r = run(source);
       expect(r.diagnostics[0]).toEqual([
@@ -277,6 +281,54 @@ describe('PARAMETER DEFAULT VALUES — invalid defaults', () => {
         'expected-a-literal-default',
       ]);
     }
+  });
+
+  // User decision D7 (`docs/plans/2026-12-01-ce1255-3-program-runner.md`,
+  // 4.1): the default is the literal value of the constant, so a call made
+  // before the `const` statement runs gets it too.
+  test('a top-level literal `const` declared later is a default', () => {
+    expect(value('function f(k = c) { k + 1 }\nconst c = 2\nf()')).toBe(3);
+    expect(value('const c = 2\nfunction f(k = c) { k + 1 }\nf()')).toBe(3);
+    expect(
+      value('function f(k: real = c) -> real { k + 1 }\nconst c = 2\nf()')
+    ).toBe(3);
+    expect(value('function f(k = s) { k }\nconst s = "ab"\nf()')).toBe("'ab'");
+    expect(value('function f(k = c) { k }\nconst c = -2.5\nf()')).toBe(-2.5);
+    expect(value('function f(k = c) { k }\nconst c = true\nf()')).toBe('True');
+    expect(value('function f(k = c) { k }\nconst c = []\n[f(), f(1)]')).toEqual(
+      ['List', ['List'], 1]
+    );
+    // A lambda in a value statement, called before the `const` runs.
+    expect(
+      value('let h = (k = c) => k * 3\nconst r = h()\nconst c = 4\n[r, h()]')
+    ).toEqual(['List', 12, 12]);
+    // A function nested in another one reads the top-level constant.
+    expect(
+      value('function g() { function f(k = c) { k }; f() }\nconst c = 2\ng()')
+    ).toBe(2);
+  });
+
+  test('the default of a later literal `const` is its value', () => {
+    const { ce } = run('function f(k = c) { k + 1 }\nconst c = 2');
+    expect(ce.lookupDefinition('f')?.operator?.signature.toString()).toBe(
+      '(k: unknown = 2) -> number'
+    );
+    // A constant declared above stays the symbol.
+    const above = run('const c = 2\nfunction f(k = c) { k + 1 }');
+    expect(above.ce.lookupDefinition('f')?.operator?.signature.toString()).toBe(
+      '(k: unknown = c) -> number'
+    );
+  });
+
+  test('the value of a later literal `const` is checked against the parameter type', () => {
+    expect(
+      run('function f(k: string = c) { k }\nconst c = 2').diagnostics[0]
+    ).toEqual([
+      'static-type-error',
+      'expected `string`, got `2` at `2`',
+      '(k: string = c) => do {k}',
+      'incompatible-type',
+    ]);
   });
 
   test('the library constant `missing` is refused after name resolution', () => {

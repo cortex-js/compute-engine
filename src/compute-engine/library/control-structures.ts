@@ -2,6 +2,7 @@ import { initializationType } from '../boxed-expression/proved-absent-domain.js'
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
+  literalConstantDeclarationDefault,
   withEarlierConstantDeclarations,
 } from '../boxed-expression/parameter-defaults.js';
 import { scopeActivation } from '../boxed-expression/ambient-chain.js';
@@ -115,7 +116,7 @@ import {
   isSubtype,
   provablyDisjoint,
 } from '../../common/type/subtype.js';
-import type { Type } from '../../common/type/types.js';
+import type { ParameterDefault, Type } from '../../common/type/types.js';
 import { isPolymorphicType } from '../../common/type/instantiate.js';
 import {
   functionLiteralDeclaredSignature,
@@ -5003,6 +5004,10 @@ function canonicalSequence(
     : undefined;
   const constantIndexes = program ? new Map<string, number>() : undefined;
   let constantDeclarations: ReadonlySet<string> = new Set();
+  // The top-level constants of the program with a literal value, which a
+  // default parameter may name wherever they are declared (user decision
+  // D7): filled once the declarations of the program are accepted.
+  const literalConstants = new Map<string, ParameterDefault>();
   const completed = program ? new Map<Expression, Expression>() : undefined;
   const early = program ? new Map<Expression, Expression>() : undefined;
   // The canonical forms of the `Import` and `Export` statements of a
@@ -5046,7 +5051,8 @@ function canonicalSequence(
               withProgramStatement(() =>
                 withPairedFunctionNames(functions, canonicalize)
               )
-            )
+            ),
+          literalConstants
         );
       } else statement = canonicalize();
     } catch (error) {
@@ -5344,6 +5350,9 @@ function canonicalSequence(
       for (const name of names)
         if (declaredConstants.has(name))
           constantIndexes!.set(name, sourceIndex!.get(statement)!);
+      const literal = literalConstantDeclarationDefault(op);
+      if (literal !== undefined && declaredConstants.has(sym(op.op1)!))
+        literalConstants.set(sym(op.op1)!, literal);
     }
   const hoistedNames = declaredNames.filter((name) =>
     (program ? acceptedDeclarations : accepted).has(name)

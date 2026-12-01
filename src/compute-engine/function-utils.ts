@@ -143,6 +143,7 @@ import {
   SYMBOL_DEFAULT_MESSAGE,
   boxParameterDefault,
   isConstantSymbolDefault,
+  laterLiteralConstantDefault,
   literalSymbolNames,
   markSignatureMarkerOperand,
   literalParameterDefault,
@@ -1255,7 +1256,9 @@ export function canonicalFunctionLiteralArguments(
   // number, a string, a boolean, `[]`, `{}`, or a constant symbol
   // (`isConstantSymbolDefault()`: a constant — a library constant or a
   // symbol declared constant — or a symbol that the annotation of the
-  // parameter lists, `mode: symbol<Auto> = Auto`). The
+  // parameter lists, `mode: symbol<Auto> = Auto`), or a top-level constant
+  // with a literal value that the program declares later, whose value is
+  // the default (`laterLiteralConstantDefault()`). The
   // symbol is checked before the default is canonicalized, so that a
   // refused symbol is not declared. Its
   // check against the parameter type happens after the body is
@@ -1294,7 +1297,19 @@ export function canonicalFunctionLiteralArguments(
         ],
         x.toString()
       );
+    // A top-level constant with a literal value that the program declares
+    // after this statement (user decision D7): the default is its value, so
+    // a call made before the `const` statement runs gets it too.
+    const later =
+      name !== undefined
+        ? laterLiteralConstantDefault(
+            ce,
+            name,
+            functionLiteralParameterType(target)
+          )
+        : undefined;
     if (
+      later === undefined &&
       name !== undefined &&
       name !== 'True' &&
       name !== 'False' &&
@@ -1304,7 +1319,7 @@ export function canonicalFunctionLiteralArguments(
         ['expected-a-literal-default', SYMBOL_DEFAULT_MESSAGE],
         x.toString()
       );
-    const defaultOp = x.op2.canonical;
+    const defaultOp = later ?? x.op2.canonical;
     if (literalParameterDefault(defaultOp) === undefined)
       return ce.error(
         [
