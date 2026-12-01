@@ -97,6 +97,7 @@ import {
 // share ONE definition of clause identity without this module importing the
 // engine — the same arrangement as `unboundSignatureHint` above.
 import {
+  bodyReadBeforeInstall,
   canonInstallSkipped,
   clauseSignatureOf,
   sameParameterDomain,
@@ -1055,6 +1056,40 @@ function canonicalizationDiagnostics(
 
       const errors: MathJsonExpression[] = [];
       collectErrors(canonical, errors);
+      // The errors that only the second read of a function that calls itself
+      // finds (`secondReadOfSelfCalls()`), and the canonical literal that
+      // holds them. An error that the statement already holds is the same
+      // problem, and is reported from the statement. A program whose
+      // preparation was interrupted gets no second read: a statement that
+      // was not boxed can hold the clause that accepts the call.
+      const secondRead =
+        preparationFailure === undefined
+          ? secondReadOfSelfCalls(ce, narrowed[order[statementIndex]], boxed)
+          : undefined;
+      const secondReadErrors: MathJsonExpression[] = [];
+      let secondReadCanonical: MathJsonExpression | undefined;
+      if (secondRead !== undefined) {
+        const known = new Set(errors.map((error) => JSON.stringify(error)));
+        const found: MathJsonExpression[] = [];
+        try {
+          const json = secondRead.json;
+          collectErrors(json, found);
+          secondReadCanonical = json;
+        } catch (error) {
+          // As for the statement above: the run reports what a serializer
+          // that fails hides here.
+          if (error instanceof CancellationError) throw error;
+          found.length = 0;
+        }
+        for (const error of found)
+          if (!known.has(JSON.stringify(error))) secondReadErrors.push(error);
+        errors.push(...secondReadErrors);
+      }
+      // The canonical tree that holds `error`.
+      const treeOf = (error: MathJsonExpression): MathJsonExpression =>
+        secondReadCanonical !== undefined && secondReadErrors.includes(error)
+          ? secondReadCanonical
+          : canonical;
       // Pair each collected JSON error with its BOXED twin, keyed by serialized
       // identity: the boxed error's site operand carries the faulted operand's
       // own binding, which the provenance note reads scope-accurately
@@ -1071,6 +1106,16 @@ function canonicalizationDiagnostics(
         ReturnType<ComputeEngine['box']>[]
       >();
       indexBoxedErrors(boxed, boxedErrorsByJson, diagnostics);
+      if (secondRead !== undefined && secondReadErrors.length > 0) {
+        const twins = new Map<string, ReturnType<ComputeEngine['box']>[]>();
+        indexBoxedErrors(secondRead, twins);
+        for (const error of secondReadErrors) {
+          const key = JSON.stringify(error);
+          const nodes = twins.get(key);
+          if (nodes !== undefined && !boxedErrorsByJson.has(key))
+            boxedErrorsByJson.set(key, nodes);
+        }
+      }
       const firstTwin = (error: MathJsonExpression) =>
         boxedErrorsByJson.get(JSON.stringify(error))?.[0];
       const occurrences = new Map<string, number>();
@@ -1207,7 +1252,7 @@ function canonicalizationDiagnostics(
         const frame = pipeStageFrames.has(error)
           ? pipeStageFrames.get(error)
           : writtenFrame(
-              canonical,
+              treeOf(error),
               error,
               statement,
               faultedArgumentRange(firstTwin(error))
@@ -1281,7 +1326,7 @@ function canonicalizationDiagnostics(
         };
         const callee = pipeStageFrames.has(error)
           ? { frame, renamed: false }
-          : calleeFrame(canonical, error, frame, located.call);
+          : calleeFrame(treeOf(error), error, frame, located.call);
         const notes = signatureNotes(ce, error, {
           calleeType: flow.calleeType(firstTwin(error)),
           definitionSites: defSites,
@@ -1302,7 +1347,7 @@ function canonicalizationDiagnostics(
         if (code === 'incompatible-type' && callee.frame !== undefined) {
           const swap = swappedArgumentsFixit(
             ce,
-            boxed,
+            treeOf(error) === canonical ? boxed : secondRead,
             firstTwin(error),
             located.call,
             callee.frame,
@@ -3520,6 +3565,55 @@ function dotCallParts(
     enclosingFunction: ancestors.find((a) => operator(a) === 'Function'),
     pipeFits,
   };
+}
+
+/**
+ * The function literal of a `function` statement whose body calls the
+ * function itself, boxed a second time, or `undefined` when the statement
+ * needs no second read.
+ *
+ * The engine reads the body of a function with no declared signature before
+ * it installs the clause, with each call of the function typed `unknown`
+ * (`bodyReadBeforeInstall()`). The canonical statement then holds no error
+ * for `let y = f(t - 1)` followed by `y + 1` in a function of result
+ * `nothing`. The run refuses that definition: it installs the literal again
+ * when the statement runs, and then reads the body against the signature of
+ * the name.
+ *
+ * The second read boxes the literal as written, in the scope of the check,
+ * when every statement of the program is boxed. Each name of the body then
+ * has the type that it has at the end of the program, and a call of the
+ * function has the type that the same call has in a later statement. So a
+ * call that only a clause of a later statement accepts has the result of
+ * that clause, and a call over a list is a broadcast: these two bodies,
+ * which the first read cannot type, get no error.
+ *
+ * `statement` is the statement as it was boxed, with its guarded reads
+ * narrowed, and `boxed` is its canonical form.
+ */
+function secondReadOfSelfCalls(
+  ce: ComputeEngine,
+  statement: MathJsonExpression,
+  boxed: ReturnType<ComputeEngine['box']>
+): ReturnType<ComputeEngine['box']> | undefined {
+  if (!bodyReadBeforeInstall(boxed)) return undefined;
+  if (operator(statement) !== 'DefineFunction') return undefined;
+  const name = declarationName(operand(statement, 1));
+  const literal = operand(statement, 2);
+  if (
+    name === undefined ||
+    literal === null ||
+    operator(literal) !== 'Function' ||
+    !containsOperator(literal, name)
+  )
+    return undefined;
+  try {
+    return ce.expr(literal);
+  } catch (error) {
+    // The run reports a literal that cannot be boxed a second time.
+    if (error instanceof CancellationError) throw error;
+    return undefined;
+  }
 }
 
 /**

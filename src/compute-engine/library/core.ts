@@ -302,6 +302,7 @@ import {
 } from '../multi-clause.js';
 import {
   canonInstallSkippedName,
+  noteBodyReadBeforeInstall,
   noteCanonInstallSkippedName,
 } from '../clause-identity.js';
 import {
@@ -8212,6 +8213,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // generic function are still not argument-checked until it has
           // evaluated; closing that needs the two routes to agree on which one
           // owns the install, which is a larger change than this one.
+          let clauseInstalled = false;
           if (
             !isCtorTarget &&
             !isAliasTarget &&
@@ -8266,6 +8268,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                     origin,
                     attributes,
                   });
+                clauseInstalled = true;
               } catch (e) {
                 // A malformed or conflicting clause is diagnosed on the
                 // evaluate route, which runs the same installation and turns
@@ -8291,7 +8294,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               }
             }
           }
-          return ce._fn('DefineFunction', [symbol, canonFn, ...attrs]);
+          const statement = ce._fn('DefineFunction', [
+            symbol,
+            canonFn,
+            ...attrs,
+          ]);
+          // Under the knot, a call of the function in the body was typed
+          // `unknown`, so the body can hold an error that this read did not
+          // find. The Epsil static check reads the body of such a statement
+          // again when every statement of the program is installed.
+          if (knotName !== undefined && clauseInstalled)
+            noteBodyReadBeforeInstall(statement);
+          return statement;
         } finally {
           releaseKnot();
         }

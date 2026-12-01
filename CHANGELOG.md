@@ -142,6 +142,18 @@
 
 ### Resolved Issues
 
+- **`epsil check` reports a type error in a function body that reads the
+  value of a call of the function itself** (CE-1933). With a host function
+  `draw` of result `nothing`, `checkEpsil` gave no diagnostic for
+  `function rec(t: real) -> nothing { if t > 0 { let y = rec(t - 1);
+  draw(y + 1) } else { draw(0) } }`, and the error showed only when the
+  program ran. `checkEpsil` now gives the `static-type-error` "expected
+  `number`, got `nothing` at `y`" at `y + 1`, as when `rec` calls a function
+  defined before it. `executeEpsil` gives that diagnostic too, before the
+  `runtime-error` of the definition that it refuses. A call of the function
+  that only another clause of the function accepts, and a call of the
+  function over a list, give no error.
+
 - **`let xs:list<real>=[]`, with no space before `=`, is a declaration.** The
   lexer read `>=` as one token, and the parser dropped the `=` with it.
 
