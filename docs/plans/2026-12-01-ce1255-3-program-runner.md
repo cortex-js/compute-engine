@@ -196,15 +196,17 @@ the engine refuse a default parameter that names the constant
 (checked 2026-12-01 with `executeEpsil()`); with the function written first,
 the default is refused (`expected-a-literal-default`), in both modes. Tycho's
 runner accepts that second order, so a prelude written that way would fail
-under the runner. **Decision D7, open:** (a') a default parameter may name a
-top-level `const` with a literal value declared anywhere in the same program
-(the check of the default treats it as a constant; recommended); (a) the
-`Program` operator runs literal constants before the functions, as Tycho's
-runner does; (b) the error stays, and the corpus run lists the preludes to
-edit. (a) also makes `let a = c + 1` before `const c = 2` valid, which
-reverses the user decision of 2026-11-12 that a read before a top-level
-declaration is an error (`2026-11-11-bound-once-spec.md`, after D9); (a')
-changes only the check of a default.
+under the runner. **Decision D7 (user, 2026-12-01): a default parameter may
+name a top-level `const` with a literal value (a number, a string, a boolean,
+`[]`, `{}`) declared anywhere in the same program.** The check of the default
+treats it as a constant, and the default is that literal value, so a call
+made before the `const` statement runs gets it too. The order of the run
+does not change, and a read of a top-level name before its declaration stays
+an error (user decision 2026-11-12, `2026-11-11-bound-once-spec.md`, after
+D9). Not chosen: running literal constants before the functions, as Tycho's
+runner does, which would reverse that decision; keeping the error. The rule
+belongs to the `Program` operator, so it holds in both modes and in
+`executeEpsil()` today (work item W0).
 
 ### 4.2 The inputs and outputs of a value statement
 
@@ -339,6 +341,11 @@ hundred thousand elements.
 
 ## 8. Work
 
+- **W0.** D7: the check of a default parameter
+  (`isConstantSymbolDefault()`, `src/compute-engine/function-utils.ts`, near
+  line 1300) accepts a top-level literal `const` of the same program declared
+  later, and the default is its literal value. Independent of the runner; it
+  can land first.
 - **W1.** The options and the result fields of section 3, with `values` and
   `statements` filled in the `interpret` mode.
 - **W2.** The `compile` mode: inputs and outputs (4.2), the compiled
