@@ -908,71 +908,58 @@ export function extractVariables(expr: Expression): string[] | undefined {
 }
 
 /**
- * Evaluate a boolean expression with a given truth assignment.
- * Returns True, False, or undefined if the expression cannot be evaluated.
+ * The tables of the variables from `variables[first]` to the last one, over
+ * the `2 ** (variables.length - first)` rows that their values make. Each
+ * table has `words` elements. In the row `i`, bit `variables.length - 1 - j`
+ * of `i` is the value of the variable `j`, so the last variable is the least
+ * significant bit of the row number.
  */
-export function evaluateWithAssignment(
-  expr: Expression,
-  assignment: Record<string, boolean>,
-  ce: ComputeEngine
-): Expression {
-  // Build substitution map
-  const subs: Record<string, Expression> = {};
-  for (const [variable, value] of Object.entries(assignment)) {
-    subs[variable] = value ? ce.True : ce.False;
-  }
-
-  // Substitute and evaluate
-  const substituted = expr.subs(subs).canonical;
-  return substituted.evaluate();
-}
-
-/**
- * The truth table of the propositional formula `expr` over `variables`, as a
- * bit set. Row `i` is the assignment number `i` of
- * `generateAssignments(variables)`, and bit `i & 31` of the element `i >>> 5`
- * is set when the formula is true in that row. The bits of the rows from
- * `2 ** variables.length` up have no meaning.
- *
- * The table of each node is computed once, from the tables of its operands,
- * with one bitwise operation for 32 rows. `evaluateWithAssignment()`
- * substitutes and evaluates the whole formula for one row, so a table made
- * with it costs the size of the formula times an evaluation for each row.
- *
- * The value of a connective is the value that its `evaluate` handler gives
- * for operands that are `True` or `False`: `Xor` is true for an odd number
- * of true operands, `Nand` and `Nor` negate `And` and `Or`.
- *
- * A row number is used as a 32-bit integer, and each table has
- * `2 ** variables.length` bits, so the caller bounds the number of
- * variables (at most 30).
- *
- * The result is `undefined` when `expr` is not a formula that
- * `extractVariables()` accepts, when it has a symbol that is not in
- * `variables`, or when a connective does not have the number of operands of
- * its signature.
- *
- * The function throws a `CancellationError` when the time limit or the step
- * budget of the engine is spent.
- */
-export function truthTableBits(
-  expr: Expression,
-  variables: ReadonlyArray<string>
-): Uint32Array | undefined {
+function variableColumns(
+  variables: ReadonlyArray<string>,
+  first: number,
+  words: number
+): Map<string, Uint32Array> {
   const n = variables.length;
-  const rows = 2 ** n;
-  const words = Math.max(1, rows >>> 5);
-
-  const allTrue = new Uint32Array(words).fill(0xffffffff);
-  const allFalse = new Uint32Array(words);
+  const rows = 2 ** (n - first);
   const columns = new Map<string, Uint32Array>();
-  for (let j = 0; j < n; j++) {
+  for (let j = first; j < n; j++) {
     const column = new Uint32Array(words);
     const bit = 1 << (n - 1 - j);
     for (let i = 0; i < rows; i++)
       if (i & bit) column[i >>> 5] |= 1 << (i & 31);
     columns.set(variables[j], column);
   }
+  return columns;
+}
+
+/**
+ * The table of the propositional formula `expr`, for the rows that the
+ * tables of its variables (`columns`) describe: bit `i & 31` of the element
+ * `i >>> 5` of each table is the value in the row `i`. Each table has `words`
+ * elements.
+ *
+ * The table of each node is computed once, from the tables of its operands,
+ * with one bitwise operation for 32 rows.
+ *
+ * The value of a connective is the value that its `evaluate` handler gives
+ * for operands that are `True` or `False`: `Xor` is true for an odd number
+ * of true operands, `Nand` and `Nor` negate `And` and `Or`.
+ *
+ * The result is `undefined` when `expr` is not a formula that
+ * `extractVariables()` accepts, when it has a symbol that is not in
+ * `columns`, or when a connective does not have the number of operands of
+ * its signature.
+ *
+ * The function throws a `CancellationError` when the time limit or the step
+ * budget of the engine is spent.
+ */
+function formulaTable(
+  expr: Expression,
+  columns: ReadonlyMap<string, Uint32Array>,
+  words: number
+): Uint32Array | undefined {
+  const allTrue = new Uint32Array(words).fill(0xffffffff);
+  const allFalse = new Uint32Array(words);
 
   // The tables of the constants and of the variables are shared: a table
   // that `visit()` returns is never changed in place.
@@ -1030,21 +1017,92 @@ export function truthTableBits(
 }
 
 /**
- * Generate all possible truth assignments for a list of variables.
- * Each assignment is a Record mapping variable names to boolean values.
+ * The truth table of the propositional formula `expr` over `variables`, as a
+ * bit set. In the row `i`, bit `variables.length - 1 - j` of `i` is the value
+ * of the variable `j`: the first variable is the most significant bit of the
+ * row number. Bit `i & 31` of the element `i >>> 5` is set when the formula
+ * is true in that row. The bits of the rows from `2 ** variables.length` up
+ * have no meaning.
+ *
+ * The table costs the size of the formula times one bitwise operation for
+ * 32 rows (`formulaTable()`). A table made by a substitution of `True` and
+ * `False` and an evaluation of the formula for each row costs the size of
+ * the formula times an evaluation for each row.
+ *
+ * A row number is used as a 32-bit integer, and each table has
+ * `2 ** variables.length` bits, so the caller bounds the number of
+ * variables (at most 30).
+ *
+ * The result is `undefined` when `formulaTable()` has no table for `expr`:
+ * it is not a formula that `extractVariables()` accepts, it has a symbol
+ * that is not in `variables`, or a connective does not have the number of
+ * operands of its signature.
+ *
+ * The function throws a `CancellationError` when the time limit or the step
+ * budget of the engine is spent.
  */
-export function* generateAssignments(
-  variables: string[]
-): Generator<Record<string, boolean>> {
-  const n = variables.length;
-  const total = 1 << n; // 2^n combinations
+export function truthTableBits(
+  expr: Expression,
+  variables: ReadonlyArray<string>
+): Uint32Array | undefined {
+  const words = Math.max(1, 2 ** variables.length >>> 5);
+  return formulaTable(expr, variableColumns(variables, 0, words), words);
+}
 
-  for (let i = 0; i < total; i++) {
-    const assignment: Record<string, boolean> = {};
-    for (let j = 0; j < n; j++) {
-      // Use bit j of i to determine the value
-      assignment[variables[j]] = ((i >> (n - 1 - j)) & 1) === 1;
-    }
-    yield assignment;
+/**
+ * The number of variables that change inside a block of rows of
+ * `hasTruthTableRow()`. A block has `2 ** 15` rows, so the table of a node
+ * for one block has 4 KB.
+ */
+const BLOCK_VARIABLES = 15;
+
+/**
+ * Does the propositional formula `expr` have the value `value` in a row of
+ * its truth table over `variables`? The formula can be true when it has a
+ * row with the value `true`, and it is always true when it has no row with
+ * the value `false`.
+ *
+ * The table is computed in blocks of `2 ** BLOCK_VARIABLES` rows, and the
+ * function stops at the first block that has such a row. So the memory for
+ * the table of a node does not grow with the number of variables, as it
+ * does for `truthTableBits()`. In a block, the last `BLOCK_VARIABLES`
+ * variables take every combination of values, and each of the other
+ * variables has one value, which the number of the block gives.
+ *
+ * The time is the size of the formula times `2 ** variables.length / 32`
+ * bitwise operations, so the caller bounds the number of variables.
+ *
+ * The result is `undefined` when `formulaTable()` has no table for `expr`,
+ * as for `truthTableBits()`.
+ *
+ * The function throws a `CancellationError` when the time limit or the step
+ * budget of the engine is spent.
+ */
+export function hasTruthTableRow(
+  expr: Expression,
+  variables: ReadonlyArray<string>,
+  value: boolean
+): boolean | undefined {
+  // The first `outer` variables have one value in a block.
+  const outer = Math.max(0, variables.length - BLOCK_VARIABLES);
+  const blockRows = 2 ** (variables.length - outer);
+  const words = Math.max(1, blockRows >>> 5);
+  // A block of fewer than 32 rows uses a part of one element.
+  const usedBits = blockRows < 32 ? 2 ** blockRows - 1 : 0xffffffff;
+
+  const columns = variableColumns(variables, outer, words);
+  const allTrue = new Uint32Array(words).fill(0xffffffff);
+  const allFalse = new Uint32Array(words);
+  for (let block = 0; block < 2 ** outer; block++) {
+    for (let j = 0; j < outer; j++)
+      columns.set(
+        variables[j],
+        (block >>> (outer - 1 - j)) & 1 ? allTrue : allFalse
+      );
+    const table = formulaTable(expr, columns, words);
+    if (table === undefined) return undefined;
+    for (let w = 0; w < words; w++)
+      if (((value ? table[w] : ~table[w]) & usedBits) !== 0) return true;
   }
+  return false;
 }

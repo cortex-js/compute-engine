@@ -6,8 +6,7 @@ import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { rangeCount } from '../numerics/range-count.js';
 import {
   extractVariables,
-  evaluateWithAssignment,
-  generateAssignments,
+  hasTruthTableRow,
   truthTableBits,
 } from '../symbolic/logic-utils.js';
 import { isSymbol, isFunction, sym } from '../boxed-expression/type-guards.js';
@@ -520,17 +519,12 @@ export function evaluateQuantifierOverDomain(
  *
  * ## Algorithm
  *
- * Uses brute-force enumeration of all possible truth assignments.
- * This has **O(2^n) time complexity** where n is the number of variables.
- *
- * ## Performance Characteristics
- *
- * | Variables | Assignments | Approximate Time |
- * |-----------|-------------|------------------|
- * | 10        | 1,024       | < 1ms            |
- * | 15        | 32,768      | ~10ms            |
- * | 20        | 1,048,576   | ~100ms-1s        |
- * | > 20      | (rejected)  | N/A              |
+ * Computes the truth table of the expression, all `2^n` rows for `n`
+ * variables, in blocks of rows (`hasTruthTableRow()`), and stops at the
+ * first block that has a true row. The table of each node of the expression
+ * is computed from the tables of its operands with one bitwise operation
+ * for 32 rows, so the time is proportional to the size of the expression
+ * times `2^n / 32`. The expression is not evaluated for each row.
  *
  * ## Limits
  *
@@ -539,14 +533,12 @@ export function evaluateQuantifierOverDomain(
  *   than attempting evaluation (to prevent blocking the thread).
  * - **Propositional formulas only**: an expression that `extractVariables()`
  *   does not accept (it holds a comparison, a quantifier or a function call)
- *   returns the unevaluated `IsSatisfiable` expression.
+ *   returns the unevaluated `IsSatisfiable` expression, and so does an
+ *   expression that `hasTruthTableRow()` has no table for.
  *
  * ## Future Improvements
  *
- * For better performance on larger expressions, a DPLL-based SAT solver
- * could be implemented. The current brute-force approach is suitable for
- * small expressions typically encountered in educational and verification
- * contexts.
+ * For more than 20 variables, a DPLL-based SAT solver could be implemented.
  *
  * @param expr - A boolean expression to check for satisfiability
  * @param ce - The ComputeEngine instance
@@ -564,20 +556,11 @@ export function isSatisfiable(expr: Expression, ce: ComputeEngine): Expression {
   }
 
   // Limit the number of variables to prevent explosion (2^n combinations)
-  if (variables.length > 20) {
-    // Too many variables, return undefined
-    return ce._fn('IsSatisfiable', [expr]);
-  }
+  if (variables.length > 20) return ce._fn('IsSatisfiable', [expr]);
 
-  // Try all possible assignments
-  for (const assignment of generateAssignments(variables)) {
-    const result = evaluateWithAssignment(expr, assignment, ce);
-    if (sym(result) === 'True') {
-      return ce.True;
-    }
-  }
-
-  return ce.False;
+  const satisfiable = hasTruthTableRow(expr, variables, true);
+  if (satisfiable === undefined) return ce._fn('IsSatisfiable', [expr]);
+  return satisfiable ? ce.True : ce.False;
 }
 
 /**
@@ -588,17 +571,10 @@ export function isSatisfiable(expr: Expression, ce: ComputeEngine): Expression {
  *
  * ## Algorithm
  *
- * Uses brute-force enumeration of all possible truth assignments.
- * This has **O(2^n) time complexity** where n is the number of variables.
- *
- * ## Performance Characteristics
- *
- * | Variables | Assignments | Approximate Time |
- * |-----------|-------------|------------------|
- * | 10        | 1,024       | < 1ms            |
- * | 15        | 32,768      | ~10ms            |
- * | 20        | 1,048,576   | ~100ms-1s        |
- * | > 20      | (rejected)  | N/A              |
+ * Computes the truth table of the expression, all `2^n` rows for `n`
+ * variables, in blocks of rows (`hasTruthTableRow()`), and stops at the
+ * first block that has a false row. The time is proportional to the size of
+ * the expression times `2^n / 32`, as for `isSatisfiable()`.
  *
  * ## Limits
  *
@@ -607,12 +583,13 @@ export function isSatisfiable(expr: Expression, ce: ComputeEngine): Expression {
  *   than attempting evaluation (to prevent blocking the thread).
  * - **Propositional formulas only**: an expression that `extractVariables()`
  *   does not accept (it holds a comparison, a quantifier or a function call)
- *   returns the unevaluated `IsTautology` expression.
+ *   returns the unevaluated `IsTautology` expression, and so does an
+ *   expression that `hasTruthTableRow()` has no table for.
  *
  * ## Future Improvements
  *
- * For better performance on larger expressions, a DPLL-based approach
- * (checking unsatisfiability of the negation) could be implemented.
+ * For more than 20 variables, a DPLL-based approach (checking
+ * unsatisfiability of the negation) could be implemented.
  *
  * @param expr - A boolean expression to check
  * @param ce - The ComputeEngine instance
@@ -630,20 +607,11 @@ export function isTautology(expr: Expression, ce: ComputeEngine): Expression {
   }
 
   // Limit the number of variables to prevent explosion
-  if (variables.length > 20) {
-    // Too many variables, return undefined
-    return ce._fn('IsTautology', [expr]);
-  }
+  if (variables.length > 20) return ce._fn('IsTautology', [expr]);
 
-  // Check all possible assignments
-  for (const assignment of generateAssignments(variables)) {
-    const result = evaluateWithAssignment(expr, assignment, ce);
-    if (sym(result) !== 'True') {
-      return ce.False;
-    }
-  }
-
-  return ce.True;
+  const hasFalseRow = hasTruthTableRow(expr, variables, false);
+  if (hasFalseRow === undefined) return ce._fn('IsTautology', [expr]);
+  return hasFalseRow ? ce.False : ce.True;
 }
 
 /**
@@ -655,8 +623,9 @@ export function isTautology(expr: Expression, ce: ComputeEngine): Expression {
  *
  * ## Algorithm
  *
- * Generates all 2^n possible truth assignments and evaluates the expression
- * for each. This has **O(2^n) time and space complexity**.
+ * Computes the value of the expression in all 2^n rows at once
+ * (`truthTableBits()`), then writes one row for each truth assignment. This
+ * has **O(2^n) time and space complexity**.
  *
  * ## Performance Characteristics
  *
@@ -675,7 +644,8 @@ export function isTautology(expr: Expression, ce: ComputeEngine): Expression {
  *   the memory required to store all rows.
  * - **Propositional formulas only**: an expression that `extractVariables()`
  *   does not accept (it holds a comparison, a quantifier or a function call)
- *   returns the unevaluated `TruthTable` expression.
+ *   returns the unevaluated `TruthTable` expression, and so does an
+ *   expression that `truthTableBits()` has no table for.
  *
  * @param expr - A boolean expression to generate a truth table for
  * @param ce - The ComputeEngine instance
@@ -694,6 +664,9 @@ export function generateTruthTable(
     return ce._fn('TruthTable', [expr]);
   }
 
+  const table = truthTableBits(expr, variables);
+  if (table === undefined) return ce._fn('TruthTable', [expr]);
+
   const rows: Expression[] = [];
 
   // Header row: variable names + "Result"
@@ -703,14 +676,16 @@ export function generateTruthTable(
   ]);
   rows.push(header);
 
-  // Generate all rows
-  for (const assignment of generateAssignments(variables)) {
-    const result = evaluateWithAssignment(expr, assignment, ce);
-    const row = ce._fn('List', [
-      ...variables.map((v) => (assignment[v] ? ce.True : ce.False)),
-      result,
-    ]);
-    rows.push(row);
+  // One row for each assignment. The first variable is the most significant
+  // bit of the row number, so the rows count up from all `False` to all
+  // `True`.
+  const n = variables.length;
+  for (let i = 0; i < 1 << n; i++) {
+    const cells: Expression[] = [];
+    for (let j = 0; j < n; j++)
+      cells.push((i >> (n - 1 - j)) & 1 ? ce.True : ce.False);
+    cells.push((table[i >>> 5] >>> (i & 31)) & 1 ? ce.True : ce.False);
+    rows.push(ce._fn('List', cells));
   }
 
   return ce._fn('List', rows);
@@ -745,9 +720,8 @@ function countBits(bits: number): number {
 
 /**
  * The numbers of the truth-table rows where the formula `expr` has the value
- * `value`, in increasing order. Row `i` is the assignment number `i` of
- * `generateAssignments(variables)`: bit `variables.length - 1 - j` of `i` is
- * the value of the variable `j`.
+ * `value`, in increasing order. In the row `i`, bit
+ * `variables.length - 1 - j` of `i` is the value of the variable `j`.
  *
  * The result is `undefined` when `truthTableBits()` has no table for `expr`.
  */

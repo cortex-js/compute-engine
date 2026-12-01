@@ -274,6 +274,16 @@
   again for each assignment of truth values to its variables, and each round of
   the Quine-McCluskey algorithm compared its terms two by two.
 
+- **`IsTautology`, `IsSatisfiable` and `TruthTable` no longer take seconds or
+  minutes for an expression of many variables.** `IsTautology` of De Morgan's
+  law for 16 variables,
+  `Equivalent(Not(And(a, b, …, p)), Or(Not(a), Not(b), …, Not(p)))`, took about
+  20 s and now takes about 3 ms; for 20 variables, the most that `IsTautology`
+  and `IsSatisfiable` accept, it takes about 5 ms. `TruthTable` of an `Or` of
+  the 515 true rows of a truth table of 10 variables took about 20 s and now
+  takes about 0.09 s. The results are the same. Before, the expression was
+  evaluated again for each assignment of truth values to its variables.
+
 - **A value of a record type with a constructor function is no longer built
   again at each use.** With a type `Shape` of 10 fields and
   `function Shape(kind: string, geom: list, …) -> Shape { {kind -> kind, …} }`,

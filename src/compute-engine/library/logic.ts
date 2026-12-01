@@ -1242,9 +1242,9 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * Returns `True` if there exists an assignment of truth values to variables
    * that makes the expression true, `False` if no such assignment exists.
    *
-   * **Performance**: Uses brute-force enumeration with O(2^n) complexity.
+   * **Performance**: Computes the truth table, 32 rows with one bitwise
+   * operation, with O(2^n) complexity (`isSatisfiable()`).
    * Limited to 20 variables; larger expressions return unevaluated.
-   * Expressions with 15+ variables may take noticeable time (~10ms+).
    */
   IsSatisfiable: {
     examples: [
@@ -1275,9 +1275,9 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * Returns `True` if the expression is true for all possible assignments
    * of truth values to variables, `False` otherwise.
    *
-   * **Performance**: Uses brute-force enumeration with O(2^n) complexity.
+   * **Performance**: Computes the truth table, 32 rows with one bitwise
+   * operation, with O(2^n) complexity (`isTautology()`).
    * Limited to 20 variables; larger expressions return unevaluated.
-   * Expressions with 15+ variables may take noticeable time (~10ms+).
    */
   IsTautology: {
     examples: ['IsTautology(Or(p, Not(p)))', 'IsTautology(Or(p, q))'],
