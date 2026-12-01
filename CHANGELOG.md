@@ -153,6 +153,20 @@
   computed once: after `q` changed from 2 to 5, `L` was still
   `[scaled({x -> 6})]`. It is now `[scaled({x -> 15})]`.
 
+- **A product, a quotient, a power, a negation, a square root or a root that
+  holds the number 0 as a factor is not read as a nonzero value** (CE-2130).
+  The rules `0/a = 0`, `a/a = 1` and `a^0 = 1` read `0·x` and `0^n` as nonzero
+  values:
+
+  ```js
+  ce.box(['Divide', ['Multiply', 0, 'x'], ['Multiply', 0, 'x']]).evaluate(); // was 1, now NaN
+  ce.box(['Divide', 0, ['Multiply', 0, 'x']]).evaluate(); // was 0, now NaN
+  ce.box(['Power', ['Multiply', 0, 'x'], 0]); // was (0x)^0, which simplify() gave as 1; now NaN
+  ```
+
+  `0^n/0^n` was `1`; it stays a quotient until `n` has a value, and
+  `evaluate()` then gives `NaN`.
+
 ### Performance
 
 - **A value of a record type with a constructor function is no longer built

@@ -28,12 +28,15 @@ export function isProvablyNonZeroNumerator(x: Expression): boolean {
 }
 
 /**
- * Whether `x` is a constant symbol whose value may be zero, or a negation, a
- * product, a quotient, a power, a square root or a root that holds one as a
- * factor (see `holdsFactor()`). The rules that are correct only for a nonzero
- * operand do not apply to it: with `z` a constant of value 0, `z/z` and `0/z`
- * are `0/0` and `z^0` is `0^0`, which have no value, so they are not `1`, `0`
- * and `1`; the same holds for `(-z)^0`, `0/(z·x)` and `z^n/z^n`.
+ * Whether `x` is a constant symbol whose value may be zero or the number 0,
+ * or a negation, a product, a quotient, a power, a square root or a root that
+ * holds one as a factor (see `holdsFactor()`). The rules that are correct
+ * only for a nonzero operand do not apply to it: with `z` a constant of value
+ * 0, `z/z` and `0/z` are `0/0` and `z^0` is `0^0`, which have no value, so
+ * they are not `1`, `0` and `1`; the same holds for `(-z)^0`, `0/(z·x)` and
+ * `z^n/z^n`, and for the number 0 in the place of `z`: `0/(0·x)` and
+ * `0^n/0^n`. A caller answers for an operand that is the number 0 itself
+ * before it asks.
  * The value of a constant does not change, so the canonical form may read it.
  * A constant with no value is not read: `c/c` is `1`, as `x/x` is for a free
  * variable. A value that is not a number and has no known sign (a sum with a
@@ -50,8 +53,9 @@ export function isConstantThatMayBeZero(x: Expression): boolean {
 
 /**
  * Whether `x` is a constant symbol whose value is the number 0 (exact or
- * float), or a negation, a product, a quotient, a power, a square root or a
- * root that holds one as a factor (see `holdsFactor()`). The value of such an
+ * float) or that number itself, or a negation, a product, a quotient, a
+ * power, a square root or a root that holds one as a factor (see
+ * `holdsFactor()`). The value of such an
  * operand, when it is a number, is `0`, an infinity or `NaN` (`0·∞`, `x/0`,
  * `0^{-1}`), so its power `0` is `NaN` in each case. An operand that may be a
  * collection (`z·L` with `L` a list) has a collection value: a caller that
@@ -66,19 +70,24 @@ export function isConstantZero(x: Expression): boolean {
 }
 
 /**
- * Whether `x` is a symbol that passes `test`, or a call of the library
- * operator `Negate`, `Multiply` or `Divide` with an operand that holds one, or
- * of `Power`, `Sqrt` or `Root` (with a number index other than 0) whose base
- * holds one. A zero factor makes the value of each of these, when it is a
- * number, `0`, an infinity or `NaN`. A sum (`x + z`) and an
- * exponent (`x^z`) do not hold the factor: with `z` 0 their value is the
- * value of another operand, `x` and `1`.
+ * Whether `x` is a symbol that passes `test` or the number 0 (exact or
+ * float), or a call of the library operator `Negate`, `Multiply` or `Divide`
+ * with an operand that holds one, or of `Power`, `Sqrt` or `Root` (with a
+ * number index other than 0) whose base holds one. A zero factor makes the
+ * value of each of these, when it is a number, `0`, an infinity or `NaN`. A
+ * sum (`x + z`) and an exponent (`x^z`) do not hold the factor: with `z` 0
+ * their value is the value of another operand, `x` and `1`.
+ *
+ * The canonical form keeps the number 0 as a factor where the other operand
+ * can change the value: `0·x` (`NaN` when `x` is infinite) and `0^n` (`NaN`
+ * or an infinity when `n` is not positive).
  */
 function holdsFactor(
   x: Expression,
   test: (s: Expression & SymbolInterface) => boolean
 ): boolean {
   if (isSymbol(x)) return test(x);
+  if (isNumber(x)) return x.isSame(0);
   if (!isFunction(x) || !isLibraryOperator(x)) return false;
   switch (x.operator) {
     case 'Negate':
