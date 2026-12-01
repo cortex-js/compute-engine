@@ -222,6 +222,7 @@ import {
   isPointElementType,
   narrow,
   narrowingPreservesEffects,
+  openDepthScalarArms,
   resolveTypeAlias,
   signatureArms,
   staticCollectionDims,
@@ -7246,11 +7247,20 @@ type PointListComponentRole = 'list' | 'refused' | 'maybe' | 'other';
  * callback of `Map((u, v) ↦ (u, v), A, B)` would lose its point type, and
  * the map of a `broadcastable<tuple<…>>` function over the result would not
  * be lazy.
+ *
+ * A component of the open form `R | tuple | list<R | tuple | list<any>>`
+ * (`openDepthScalarArms`) is `'other'` too. It is the type of an operator
+ * that maps, applied to an operand of type `unknown`: `X(x) + 1` with `X`
+ * declared `(unknown) -> unknown`. The coordinate is read as the operand
+ * `X(x)` alone is read, so `PointList(X(x), 1)` and `PointList(X(x) + 1, 1)`
+ * are both typed as a point.
  */
 function pointListComponentRole(t: Type): PointListComponentRole {
   if (isPointListPairingComponentType(t)) return 'list';
   if (isRefusedPointListComponentType(t)) return 'refused';
-  if (resolveTypeAlias(stripMissingFromType(t)) === 'unknown') return 'other';
+  const present = resolveTypeAlias(stripMissingFromType(t));
+  if (present === 'unknown' || openDepthScalarArms(present) !== undefined)
+    return 'other';
   return mayBePointListPairingComponentType(t) ? 'maybe' : 'other';
 }
 

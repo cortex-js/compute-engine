@@ -327,6 +327,33 @@ describe('a component that may be a list', () => {
     expect(x.type.toString()).toBe('tuple<unknown, integer>');
     expect(x.evaluate().toString()).toBe('(x, 2)');
   });
+
+  test('an operator that maps, applied to a value typed unknown, is a coordinate', () => {
+    // `X(x) + 1` with `X` declared `(unknown) -> unknown` is typed with the
+    // open form `number | tuple | list<…>`. The component is read as `X(x)`
+    // alone is read: the point list is typed as a point, not `any`.
+    const ce = engine();
+    ce.declare('X', { signature: '(unknown) -> unknown' });
+    ce.declare('r', { signature: '(unknown, unknown) -> unknown' });
+    ce.declare('N', 'unknown');
+    const open = 'list<list<any> | number | tuple> | number | tuple';
+    expect(ce.box(['PointList', ['X', 'x'], 1]).type.toString()).toBe(
+      'tuple<unknown, integer>'
+    );
+    for (const component of [
+      ['Add', ['X', 'x'], 1],
+      ['Multiply', 2, ['X', 'x']],
+      ['Add', ['X', 'x'], ['X', 'x']],
+      ['Divide', ['r', ['X', 'x'], ['X', 'x']], 'N'],
+    ]) {
+      const p = ce.box(['PointList', component, 1] as never);
+      expect(p.isValid).toBe(true);
+      expect(p.type.toString()).toBe(`tuple<${open}, integer>`);
+      expect(ce.box(['Tuple', component, 1] as never).type.toString()).toBe(
+        p.type.toString()
+      );
+    }
+  });
 });
 
 describe('the type of a call at a parameter that may receive a list', () => {

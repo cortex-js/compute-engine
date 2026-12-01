@@ -260,6 +260,58 @@ describe('SECTION 2d: EDGE CASES', () => {
     expect(r.at(3)?.json).toBe(4);
   });
 
+  test('a collection of unknown length at broadcastable<number> is a lazy map, on each route', () => {
+    // `Range(1, N)` with `N` unassigned has no length yet. The call maps
+    // over it, as `Sin(Range(1, N))` does: bound whole, the range reaches
+    // the bound of the sum, which is an `incompatible-type` error.
+    const literal = fn(
+      ['Sum', 'n', ['Limits', 'n', 1, 'i']],
+      typed('i', 'broadcastable<number>')
+    );
+    const arg = ['Range', 1, 'N'];
+    const lazyMap = [
+      'Map',
+      ['Function', ['Block', ['X', '_1']], '_1'],
+      ['Range', 1, 'N'],
+    ];
+    const routes: Record<string, (ce: ComputeEngine) => void> = {
+      'assign': (ce) => define(ce, 'X', literal),
+      'declare and assign': (ce) => {
+        ce.declare('X', { signature: '(broadcastable<number>) -> unknown' });
+        define(ce, 'X', literal);
+      },
+      'DefineFunction': (ce) => {
+        value(ce, ['DefineFunction', 'X', literal]);
+      },
+    };
+    for (const [route, setup] of Object.entries(routes)) {
+      const ce = engine();
+      ce.declare('N', 'integer');
+      setup(ce);
+      expect([route, value(ce, ['X', arg]).json]).toEqual([route, lazyMap]);
+      expect([route, ce.box(['X', arg] as never).type.toString()]).toEqual([
+        route,
+        'list<integer | nan | signed_infinity>',
+      ]);
+      ce.assign('N', 3);
+      expect([route, value(ce, ['X', arg]).json]).toEqual([
+        route,
+        ['List', 1, 3, 6],
+      ]);
+    }
+    // A function literal in the place of the operator maps too.
+    const ce = engine();
+    ce.declare('N', 'integer');
+    for (const call of [
+      [literal, arg],
+      ['Apply', literal, arg],
+    ]) {
+      const r = value(ce, call);
+      expect(r.operator).toBe('Map');
+      expect(r.isValid).toBe(true);
+    }
+  });
+
   test('broadcastable<number | list<number>>: one rank', () => {
     const ce = engine();
     define(

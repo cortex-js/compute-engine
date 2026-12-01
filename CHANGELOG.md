@@ -145,9 +145,13 @@
   was when the body was a `Tuple`. With no list component and a component that
   may be a list (`z` declared `real | list<real>`, a symbol declared `any`),
   the value is a tuple, a list of points or an error, and `PointList(z, (5, 6))`
-  is typed `any`. `count` and `at()` of a `PointList` read it as `evaluate()`
-  does: `PointList([(1, 2), (3, 4)], 7)` was an `incompatible-type` error and
-  is now the pair `([(1, 2), (3, 4)], 7)`, and its element 2 is `7`.
+  is typed `any`. A component typed `unknown` is read as a coordinate, and
+  so is the result of an operator that maps, applied to a value typed
+  `unknown`: with `X` declared `(unknown) -> unknown`, `PointList(X(x), 1)`
+  and `PointList(X(x) + 1, 1)` are typed as a point. `count` and `at()` of a
+  `PointList` read it as `evaluate()` does: `PointList([(1, 2), (3, 4)], 7)`
+  was an `incompatible-type` error and is now the pair
+  `([(1, 2), (3, 4)], 7)`, and its element 2 is `7`.
 
 ### New Features
 
@@ -224,6 +228,17 @@
   `number | number | number | number`, and the function that returns
   `(PointX(u), PointY(u), q)` had that type as its third component. The
   local is now typed `number`.
+
+- **A function held by a declared symbol maps a `broadcastable<T>` parameter
+  over a collection whose length is not known yet** (CE-1962). With `X`
+  declared `(broadcastable<number>) -> unknown` and assigned
+  `(i: broadcastable<number>) ↦ Sum(n, Limits(n, 1, i))`, and `N` an integer
+  with no value, `X(Range(1, N))` was an `incompatible-type` error: the range
+  was bound whole and reached the bound of the sum. The same call of the
+  literal itself (`Apply`) gave the same error. Both are now the lazy
+  `Map` of the function over the range, as `Sin(Range(1, N))` is, and
+  `[1, 3, 6]` once `N` is `3`. A function defined with `ce.assign()` alone or
+  with `DefineFunction` already gave the lazy `Map`.
 
 ## 0.208.0 _2026-11-30_
 

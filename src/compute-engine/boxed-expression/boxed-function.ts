@@ -19025,6 +19025,14 @@ function applyFunctionLiteralWith(
   };
   const declaredPlan = broadcastableParamSlots(broadcastGateType);
   if (declaredPlan) {
+    // The arguments are evaluated. A collection whose length is not known
+    // yet (`Range(1, N)` with `N` unassigned, a `Filter`) maps too, as at an
+    // operator that maps (`Sin(Range(1, N))`): the call is the lazy `Map` of
+    // the function over it (`setupDeclaredBroadcast`). Bound whole, it would
+    // reach the body as one value, and a body that maps in no operator
+    // (`Sum(n, Limits(n, 1, i))`) would give an error at the bound.
+    const mapsOver = (x: Expression): boolean =>
+      isFiniteBroadcastParticipant(x) || isUnknownLengthBroadcast(x);
     if (awaitBody)
       return declaredBroadcastAsync(
         expr.engine,
@@ -19033,7 +19041,7 @@ function applyFunctionLiteralWith(
         declaredSignature,
         declaredPlan,
         ops,
-        (x) => isFiniteBroadcastParticipant(x),
+        mapsOver,
         options,
         ops.length === expr.ops.length ? expr.ops : undefined
       ).then(
@@ -19047,7 +19055,7 @@ function applyFunctionLiteralWith(
       declaredSignature,
       declaredPlan,
       ops,
-      (x) => isFiniteBroadcastParticipant(x),
+      mapsOver,
       options,
       ops.length === expr.ops.length ? expr.ops : undefined
     );

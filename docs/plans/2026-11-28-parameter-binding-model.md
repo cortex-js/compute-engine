@@ -183,6 +183,7 @@ broadcastable<integer>)`, `f([1, 2, 3], [4, 5])` maps over `n` and passes
 | variadic `broadcastable<number>+` | each argument is a mapped position |
 | optional `broadcastable<number>?` left out | no mapped position; the call is not mapped |
 | lazy or infinite collection at `broadcastable<number>` | a lazy map (the lazy threshold of 2026-08-08) |
+| collection of unknown length (`Range(1, N)`, `N` unassigned) at `broadcastable<number>` | a lazy map, on each route (named, `Apply`, a function held by a declared symbol) |
 | `broadcastable<number \| list<number>>` | `T` can hold a list: one rank |
 | `number \| list<number>` (no `broadcastable`) | binds whole; a matrix is `incompatible-type` |
 | overload set with a `broadcastable` clause | whole (section 2) |

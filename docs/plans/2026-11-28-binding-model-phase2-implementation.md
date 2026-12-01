@@ -180,9 +180,14 @@ test, and a measurement of the blast radius (suite) before the rule lands.
   applied before stage C, is not kept: with `z = 3` the value is
   `(3, (5, 6))`). A component typed `unknown` keeps the reading of a
   coordinate: a free symbol is a number for compiled code, and a parameter
-  with no declared type is typed again at each call. The structural reads
-  answer only for a list of points: `PointList([(1, 2), (3, 4), (5, 6)], 7)`
-  has no count before evaluation, and its element 2 is `7`.
+  with no declared type is typed again at each call. So does a component of
+  the open form `R | tuple | list<R | tuple | list<any>>`
+  (`openDepthScalarArms`), the type of an operator that maps applied to a
+  value typed `unknown`: `PointList(X(x) + 1, 1)` with `X` declared
+  `(unknown) -> unknown` is typed as a point, as `PointList(X(x), 1)` is. The
+  structural reads answer only for a list of points:
+  `PointList([(1, 2), (3, 4), (5, 6)], 7)` has no count before evaluation,
+  and its element 2 is `7`.
 - The type of a call is the per-call-site type of stage B. At a parameter
   declared with a type that admits a list, the literal's own result is `any`
   (the rule above), so the call is typed from its argument:
