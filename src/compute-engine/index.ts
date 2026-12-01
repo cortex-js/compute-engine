@@ -93,6 +93,7 @@ import type {
   InferenceCauseContext,
   EvaluateOptions,
   ParameterRecord,
+  EpsilStatementRunner,
 } from './global-types.js';
 
 import type {
@@ -740,6 +741,9 @@ export class ComputeEngine implements IComputeEngine {
         error?: unknown
       ) => void)
     | undefined = undefined;
+
+  /** See `IComputeEngine._epsilStatementRunner`. @internal */
+  _epsilStatementRunner: EpsilStatementRunner | undefined = undefined;
 
   /** Capture the registry's state and return a rollback thunk restoring it.
    *

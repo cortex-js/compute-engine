@@ -77,6 +77,15 @@ import {
 } from './static-diagnostics.js';
 import { checkableStatements } from './checkable-statements.js';
 import {
+  CompiledStatementRunner,
+  hasExactFraction,
+} from './compiled-statements.js';
+import { widenValueTypes } from '../common/type/widen-value.js';
+import type {
+  CompileDiagnostic,
+  ParallelLoopReport,
+} from '../compute-engine/compilation/types.js';
+import {
   programTreeSites,
   sumVariantNames,
   type EpsilProgramSites,
@@ -93,7 +102,10 @@ export interface ExecuteEpsilOptions {
   parseLatex?: (latex: string) => MathJsonExpression;
   /** Opt into the host-state pragmas `#env`/`#navigator` (default `false`). */
   allowHostPragmas?: boolean;
-  /** Called after each top-level statement, with its source index and range. */
+  /** Called after each top-level statement, with its source index and range.
+   * In the `compile` mode, a statement whose value the compiled code does
+   * not keep (a declaration of a pattern with `_` whose initializer is not
+   * a literal tuple) may give `Nothing`. */
   onStatement?: (statement: {
     index: number;
     expression: Expression;
@@ -112,18 +124,35 @@ export interface ExecuteEpsilOptions {
    * the engine, if any; an `import` that nothing resolves is the error
    * `unresolved-import`. */
   resolveImport?: ImportResolver;
-  /** How the statements run. `interpret`, the default and for now the only
-   * mode, evaluates each statement with the engine, with exact values
-   * (`const t = 1/3` is the rational `1/3`). Another value throws an
-   * `Error` (the promise of `executeEpsilAsync()` rejects with it, as for
-   * each invalid option below). */
-  mode?: 'interpret';
+  /** How the statements run.
+   *
+   * - `interpret`, the default, evaluates each statement with the engine,
+   *   with exact values (`const t = 1/3` is the rational `1/3`).
+   * - `compile` runs each statement that is not a declaration as compiled
+   *   JavaScript when it compiles, and with the engine when it does not
+   *   (`EpsilStatementReport.declined` says why). Every number is a float,
+   *   also a number of a statement that ran with the engine, which is
+   *   approximated (`N()`): `const t = 1/3` is `0.333…`. A `function`,
+   *   `type` or `protocol` statement runs as in the `interpret` mode, and
+   *   a function is compiled with each compiled statement that calls it.
+   * - `compile-only` is the `compile` mode in which a statement that does
+   *   not compile is an error (`["Error", ["ErrorCode", "compile-declined",
+   *   code, message]]`), for tests.
+   *
+   * With the `debug` hooks of `executeEpsilAsync()`, the run is in the
+   * `interpret` mode. Another value throws an `Error` (the promise of
+   * `executeEpsilAsync()` rejects with it, as for each invalid option
+   * below). */
+  mode?: 'interpret' | 'compile' | 'compile-only';
   /** The number of loop passes that one statement which runs as compiled
-   * code may make (the `iterationBudget` of `compile()`). The `interpret`
-   * mode compiles no statement, so the option has no effect there: an
-   * interpreted statement is bounded by the time limits. `NaN` or a value
-   * of at most 0 throws an `Error`, and so does the option together with
-   * `parallel`. */
+   * code may make (the `iterationBudget` of `compile()`). Over it, the
+   * statement is an error (`["Error", message, "iteration-limit-exceeded"]`,
+   * reported as an `evaluation-canceled` diagnostic when the statement is
+   * not the last) and the statements after it do not run. Absent or
+   * `Infinity`, compiled code counts no pass. The `interpret` mode compiles
+   * no statement, so the option has no effect there: an interpreted
+   * statement is bounded by the time limits. `NaN` or a value of at most 0
+   * throws an `Error`, and so does the option together with `parallel`. */
   iterationBudget?: number;
   /** A time limit for the whole run, in milliseconds, beside the limit of
    * each statement (`statementTimeLimitMs`). The run ends at the first check
@@ -148,9 +177,10 @@ export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
    * pending. See `EpsilDebugHooks` for the statements that call them. */
   debug?: EpsilDebugHooks;
   /** Run the parallel loops of the statements that run as compiled code on
-   * `ce.workers`. The `interpret` mode compiles no statement, so the option
-   * has no effect there. It excludes `iterationBudget`: the two together
-   * throw an `Error`. */
+   * `ce.workers` (the `runAsync()` of the compiled code), with no iteration
+   * budget: the time limits bound them. The `interpret` mode compiles no
+   * statement, so the option has no effect there. It excludes
+   * `iterationBudget`: the two together throw an `Error`. */
   parallel?: boolean;
 }
 
@@ -217,7 +247,8 @@ export interface ExecuteEpsilResult {
 export interface EpsilTopValue {
   name: string;
   /** The type of the binding of the name after the run (`number` for
-   * `let a = 1`, `rational<0.33..0.34>` for `const t = 1/3`). */
+   * `let a = 1`, `rational<0.33..0.34>` for `const t = 1/3` in the
+   * `interpret` mode, a type of floats in the `compile` mode). */
   type: BoxedType;
   /** `true` for a `const`. */
   constant: boolean;
@@ -229,10 +260,15 @@ export interface EpsilTopValue {
   route: 'compiled' | 'interpreted';
   /** The value of the name after the run. A declared name with no value
    * (`let v: real`) is the symbol itself, as `ce.box("v").evaluate()`
-   * gives it. */
+   * gives it. In the `compile` mode, the value that a compiled statement
+   * made is boxed when the run ends, and the binding of the name holds the
+   * same expression. */
   readonly expression: Expression;
   /** The JavaScript value of a name that a statement compiled to
-   * JavaScript wrote last. `undefined` in the `interpret` mode. */
+   * JavaScript wrote last, as the compiled code gave it: a number, a
+   * boolean, or an array for a list or a tuple. A host that passes the
+   * value to its own compiled code reads it here and pays no conversion.
+   * Do not change it. `undefined` in the `interpret` mode. */
   readonly js?: unknown;
 }
 
@@ -259,9 +295,36 @@ export interface EpsilStatementReport {
    * order. An assignment in a function body that the statement defines or
    * calls is not counted. */
   names: string[];
+  /** Why a statement of the `compile` or `compile-only` mode did not run
+   * as compiled code: `code` is the code of the decline of the compiler
+   * (`CompileDiagnostic.code`) or one of `symbolic-input` (the statement
+   * reads a name that has no value), `unknown-input-type` (it reads a name
+   * whose type is not settled, such as `unknown` or a union of a number and
+   * a string), `stale-read` (it assigns a name that a function it calls
+   * reads), `constant-assignment` (it assigns a constant, which the
+   * interpreter reports), `unsupported-type` (a name it writes has a type
+   * that compiled code does not carry, such as a string, a record or a
+   * function),
+   * `result-mismatch` (a value of the compiled code is not a value of its
+   * type, such as `NaN` for a `number` that the engine computes as a
+   * complex number), `run-error` (the compiled code threw), `no-value` (a
+   * declaration with no value) or `compile-error`. `input` names the name
+   * the code is about, when there is one. */
+  declined?: { code: string; message: string; input?: string };
   /** Milliseconds. `run` is the time of the evaluation of the statement,
-   * its report included. */
-  time: { run: number };
+   * its report included. In the `compile` and `compile-only` modes,
+   * `compile` is the time of the compilation of a value statement (an
+   * attempt that declined included) and `convert` the time of the
+   * conversion of values between the engine and JavaScript, and `run` the
+   * rest. */
+  time: { compile?: number; run: number; convert?: number };
+  /** The parallel loops that ran with `runAsync()` (`parallel`), one report
+   * for each run of a loop. */
+  loops?: ParallelLoopReport[];
+  /** The warnings of the compilation of the statement
+   * (`CompilationResult.warnings`), such as the warning of a seeded random
+   * draw. */
+  warnings?: CompileDiagnostic[];
 }
 
 /**
@@ -300,9 +363,14 @@ function checkRunOptions(
 ): void {
   if (options === undefined) return;
   const mode: unknown = options.mode;
-  if (mode !== undefined && mode !== 'interpret')
+  if (
+    mode !== undefined &&
+    mode !== 'interpret' &&
+    mode !== 'compile' &&
+    mode !== 'compile-only'
+  )
     throw new Error(
-      `executeEpsil: unknown mode ${JSON.stringify(mode)}; the only mode is "interpret"`
+      `executeEpsil: unknown mode ${JSON.stringify(mode)}; the modes are "interpret", "compile" and "compile-only"`
     );
   const budget = options.iterationBudget;
   if (budget !== undefined && !(budget > 0))
@@ -969,6 +1037,38 @@ function* executeEpsilSteps(
   }
   const order = programSourceOrder(program);
   statements = order.map((i) => sourceStatements[i]);
+  // The runner of the `compile` and `compile-only` modes, which runs each
+  // value statement as compiled code when it compiles. A debug run is in
+  // the `interpret` mode.
+  const mode = options?.mode ?? 'interpret';
+  const runner =
+    mode !== 'interpret' &&
+    names !== undefined &&
+    isFunction(program, 'Program') &&
+    (options as ExecuteEpsilAsyncOptions | undefined)?.debug === undefined
+      ? new CompiledStatementRunner(
+          ce,
+          {
+            ops: program.ops,
+            statements,
+            order,
+            reads: names.reads,
+            written: names.written,
+            functionStatements: names.functionStatements,
+            volatile: names.volatile,
+            reserved: programNames,
+            isDeclaration: (op) => DECLARATION_STATEMENTS.has(op.operator),
+          },
+          {
+            mode,
+            iterationBudget: options?.iterationBudget,
+            parallel:
+              (options as ExecuteEpsilAsyncOptions | undefined)?.parallel ===
+              true,
+            statementValues: options?.onStatement !== undefined,
+          }
+        )
+      : undefined;
   const savedStatementLimit = ce._epsilStatementTimeLimitMs;
   ce._epsilStatementTimeLimitMs = options?.statementTimeLimitMs;
 
@@ -1271,12 +1371,24 @@ function* executeEpsilSteps(
       for (const error of value.errors) errorKeys.add(failureKey(error));
     });
     const hasError = markerError !== undefined || errorKeys.size > 0;
+    // In the `compile-only` mode, a statement that does not compile because
+    // a name it reads has no value, after the statement that wrote the name
+    // failed, depends on that failure too.
+    const compiled = runner?.runs.get(index);
+    const declinedInput = compiled?.declined?.input;
+    const declinedWriter =
+      declinedInput === undefined ? undefined : lastWriter.get(declinedInput);
+    const declinedOnFailure =
+      options?.mode === 'compile-only' &&
+      compiled?.declined?.code === 'symbolic-input' &&
+      declinedWriter !== undefined &&
+      failed.has(declinedWriter);
     const dependency =
       hasError &&
       !reportedStatically &&
       cancellation === undefined &&
       errorKeys.size > 0 &&
-      [...errorKeys].every((key) => failedKeys.has(key))
+      (declinedOnFailure || [...errorKeys].every((key) => failedKeys.has(key)))
         ? failedInput(index)
         : undefined;
     if (dependency !== undefined && i < statements.length - 1) {
@@ -1407,9 +1519,19 @@ function* executeEpsilSteps(
       range,
       route: DECLARATION_STATEMENTS.has(boxedStmt.operator)
         ? 'declaration'
-        : 'interpreted',
+        : (compiled?.route ?? 'interpreted'),
       names: [...written],
-      time: { run: 0 },
+      ...(compiled?.declined === undefined
+        ? {}
+        : { declined: compiled.declined }),
+      time:
+        compiled === undefined
+          ? { run: 0 }
+          : { compile: compiled.compile, run: 0, convert: compiled.convert },
+      ...(compiled?.loops === undefined ? {} : { loops: compiled.loops }),
+      ...(compiled?.warnings === undefined
+        ? {}
+        : { warnings: compiled.warnings }),
     };
     if (
       boxedStmt.operator === 'DefineFunction' &&
@@ -1439,11 +1561,23 @@ function* executeEpsilSteps(
       // statement before it.
       const now = globalThis.performance.now();
       const report = reports[order[i]];
-      if (report !== undefined) report.time.run = now - statementStart;
+      if (report !== undefined)
+        report.time.run = Math.max(
+          0,
+          now -
+            statementStart -
+            (report.time.compile ?? 0) -
+            (report.time.convert ?? 0)
+        );
       statementStart = now;
     }
   };
   let statementStart = globalThis.performance.now();
+  const enclosingRunner = ce._epsilStatementRunner;
+  ce._epsilStatementRunner = runner;
+  // `false` while the run unwinds from an exception or a cancellation: a
+  // failure of the flush below then does not replace it.
+  let completed = false;
   try {
     const result = yield program;
     // The shared Program evaluator determines the value (declarations and
@@ -1451,10 +1585,30 @@ function* executeEpsilSteps(
     // that value is the lazy collection that the hook listed, the value of
     // the program is the list, which `value` holds.
     if (result !== listedView) value = result;
+    completed = true;
   } finally {
     ce._epsilStatementTimeLimitMs = savedStatementLimit;
+    ce._epsilStatementRunner = enclosingRunner;
+    // Each top-level name has its value in the scope of the program after
+    // the run, also a run that ends early (a cancelled generator): a value
+    // that a compiled statement made is bound now. The deadline of the run
+    // does not stop it, since the values are computed.
+    try {
+      if (runner !== undefined) {
+        const frame = ce._deadlineFrame;
+        ce._deadlineFrame = undefined;
+        try {
+          runner.flush();
+        } catch (e) {
+          if (completed) throw e;
+        } finally {
+          ce._deadlineFrame = frame;
+        }
+      }
+    } finally {
+      ce._epsilStatementResultHook = enclosingStatementHook;
+    }
   }
-  ce._epsilStatementResultHook = enclosingStatementHook;
 
   // PENDING CONFORMANCES (protocols design P3). A conformance declared without
   // an implementation block is *pending*, and the state persists across
@@ -1553,6 +1707,12 @@ function* executeEpsilSteps(
       const definition = ce.lookupDefinition(name);
       if (definition === undefined || !isValueDef(definition)) continue;
       const binding = definition.value;
+      const writer = lastWriter.get(name);
+      const compiledLast =
+        runner !== undefined &&
+        writer !== undefined &&
+        reports[writer]?.route === 'compiled' &&
+        runner.jsOf(name) !== undefined;
       const declared = sourceStatements[index];
       const declaredType =
         operator(declared) === 'Declare' &&
@@ -1561,11 +1721,20 @@ function* executeEpsilSteps(
           : null;
       values.push({
         name,
-        type: binding.type,
+        // Under decision D2, a constant that holds a float has a type of
+        // floats, not the exact type that the declaration gave it.
+        type:
+          runner !== undefined &&
+          binding.isConstant &&
+          binding.value !== undefined &&
+          hasExactFraction(binding.type.type)
+            ? ce.type(widenValueTypes(binding.value.type.type))
+            : binding.type,
         constant: binding.isConstant === true,
         ...(declaredType === null ? {} : { declaredType }),
-        route: 'interpreted',
+        route: compiledLast ? 'compiled' : 'interpreted',
         expression: binding.value ?? ce.box(name),
+        ...(compiledLast ? { js: runner!.jsOf(name) } : {}),
       });
     }
   });
@@ -3224,6 +3393,8 @@ type StatementNames = {
   reads: Map<string, [number, number]>[];
   /** The statements that define each function of the program. */
   functionStatements: Map<string, number[]>;
+  /** The names that a function body of the program assigns. */
+  volatile: Set<string>;
 };
 
 function statementNames(sites: EpsilProgramSites): StatementNames {
@@ -3234,6 +3405,7 @@ function statementNames(sites: EpsilProgramSites): StatementNames {
     () => new Map<string, [number, number]>()
   );
   const functionStatements = new Map<string, number[]>();
+  const volatile = new Set<string>();
   for (const site of sites.sites) {
     const s = site.statement;
     const binding = sites.bindings[site.binding];
@@ -3248,6 +3420,8 @@ function statementNames(sites: EpsilProgramSites): StatementNames {
     const declares = site.role === 'definition' && binding.kind === 'program';
     const assigns =
       (site.role === 'write' || site.role === 'read-write') && !site.deferred;
+    if ((site.role === 'write' || site.role === 'read-write') && site.deferred)
+      volatile.add(name);
     if ((declares || assigns) && !written[s].includes(name))
       written[s].push(name);
     if (declares && binding.form === 'function') {
@@ -3256,7 +3430,7 @@ function statementNames(sites: EpsilProgramSites): StatementNames {
       functionStatements.set(name, definers);
     }
   }
-  return { written, reads, functionStatements };
+  return { written, reads, functionStatements, volatile };
 }
 
 /** The operators of the top-level statements whose route is

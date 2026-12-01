@@ -3950,9 +3950,16 @@ export function evaluateStatements(
       ].includes(op.operator);
     try {
       if (program) checkDeadline(ce._deadlineFrame);
+      // The runner of the `compile` mode of `executeEpsil()`, if any, runs
+      // the statement as compiled code or evaluates it.
+      const runner = program ? ce._epsilStatementRunner : undefined;
       const evaluate = () =>
         ce._boxingState.asProgramStatement(() =>
-          op.evaluate(i === last ? lastStatementOptions : undefined)
+          runner === undefined
+            ? op.evaluate(i === last ? lastStatementOptions : undefined)
+            : runner.run(op, i, () =>
+                op.evaluate(i === last ? lastStatementOptions : undefined)
+              )
         );
       result =
         program && ce._epsilStatementTimeLimitMs !== undefined
@@ -4025,7 +4032,8 @@ export function evaluateStatements(
       h === 'Break' ||
       h === 'Continue' ||
       (!program && h === 'Error') ||
-      (program && isTimeoutCancellation(failure))
+      (program && isTimeoutCancellation(failure)) ||
+      (program && ce._epsilStatementRunner?.stopped === true)
     )
       break;
   }
@@ -4366,7 +4374,7 @@ export async function evaluateStatementsAsync(
       if (program) inOwnFrame(() => checkDeadline(ce._deadlineFrame));
       if (signal?.aborted)
         throw new CancellationError({ cause: signal.reason });
-      const evaluate = () =>
+      const evaluateOp = () =>
         op.evaluateAsync({
           signal,
           numericApproximation: i === last ? numericApproximation : undefined,
@@ -4374,6 +4382,31 @@ export async function evaluateStatementsAsync(
           _contextStack: stack,
           _precisionWindow: precisionWindow,
         });
+      // The runner of the `compile` mode of `executeEpsilAsync()`, if any,
+      // runs the statement as compiled code or evaluates it. An evaluation
+      // that it starts after a wait reads the deadline frame of the start
+      // of the statement, as `evaluateOp()` reads it when it starts.
+      const runner = program ? ce._epsilStatementRunner : undefined;
+      const evaluate =
+        runner === undefined
+          ? evaluateOp
+          : () => {
+              const frame = ce._deadlineFrame;
+              return runner.runAsync(
+                op,
+                i,
+                () => {
+                  const outside = ce._deadlineFrame;
+                  ce._deadlineFrame = frame;
+                  try {
+                    return evaluateOp();
+                  } finally {
+                    ce._deadlineFrame = outside;
+                  }
+                },
+                signal
+              );
+            };
       result = await inOwnFrame(() =>
         program && ce._epsilStatementTimeLimitMs !== undefined
           ? (() => {
@@ -4442,7 +4475,8 @@ export async function evaluateStatementsAsync(
       h === 'Break' ||
       h === 'Continue' ||
       (!program && h === 'Error') ||
-      (program && isTimeoutCancellation(failure))
+      (program && isTimeoutCancellation(failure)) ||
+      (program && ce._epsilStatementRunner?.stopped === true)
     )
       break;
   }

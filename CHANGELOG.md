@@ -14,6 +14,27 @@
   `timeLimitMs` bounds the whole run, without a `ce.withTimeLimit()` span
   around the call.
 
+- **`executeEpsil()` runs a program as compiled JavaScript with
+  `mode: 'compile'`.** Each statement that is not a declaration is compiled
+  on its own and run; a statement that does not compile runs with the engine,
+  and its report says why (`declined`: the code of the compiler, or
+  `symbolic-input` for a name with no value, `unknown-input-type`,
+  `stale-read` for a name that a function the statement calls reads while
+  the statement assigns it, `unsupported-type` for a string, a record or a
+  function value). The next statement is compiled again. Every number is a
+  float: `const t = 1/3` is `0.3333333333333333`, also when the statement
+  ran with the engine. Values pass from one compiled statement to the next
+  as JavaScript values, and each top-level name is bound in the scope of the
+  program when the run ends; `values[].js` gives the JavaScript value of a
+  name that a compiled statement wrote last. A program of 50 statements with
+  ten loops of 100,000 passes ran in about 70 ms against 33 s in the
+  interpret mode; each statement adds about 0.4 ms of compilation.
+  `iterationBudget` limits the loop passes of each compiled statement (over
+  it, the run stops with an error), and `parallel: true` runs the
+  `parallel for` loops of `executeEpsilAsync()` on `ce.workers`.
+  `mode: 'compile-only'` makes a statement that does not compile an error,
+  for tests.
+
 - **A statement that reads the result of a failed statement gives one
   diagnostic.** In the program `let a = g("s")`, `let b = a + 1`,
   `let c = b * 2`, `0`, where `g` refuses a string, the statements of `b` and

@@ -110,6 +110,30 @@ type AssignValue = KernelAssignValue<
 type Scope = KernelScope<BoxedDefinition>;
 type InspectableScope = KernelInspectableScope<BoxedDefinition>;
 
+/** The runner of the top-level statements of a program in the `compile`
+ * mode (`IComputeEngine._epsilStatementRunner`). `run` and `runAsync` give
+ * the value of the statement `statement`, at the index `programIndex` of the
+ * `Program`: they run it as compiled code, or call `evaluate`, which
+ * evaluates it with the interpreter. A throw is the failure of the
+ * statement, as a throw of its evaluation is. `stopped` is `true` after a
+ * statement whose failure ends the program (an exceeded iteration budget):
+ * the statements after it do not run.
+ * @internal */
+export type EpsilStatementRunner = {
+  run(
+    statement: Expression,
+    programIndex: number,
+    evaluate: () => Expression
+  ): Expression;
+  runAsync(
+    statement: Expression,
+    programIndex: number,
+    evaluate: () => Promise<Expression>,
+    signal: AbortSignal | undefined
+  ): Promise<Expression>;
+  readonly stopped: boolean;
+};
+
 /** The request of an `Import` statement to `ce.importResolver`: the name
  * `name`, from the source `specifier`, or from the host when there is no
  * specifier.
@@ -1151,6 +1175,17 @@ export interface IComputeEngine {
         error?: unknown
       ) => void)
     | undefined;
+
+  /** The runner of the top-level statements of a run of `executeEpsil()`
+   * or `executeEpsilAsync()` in the `compile` mode, set for the duration of
+   * the evaluation of its `Program`. `evaluateStatements` and
+   * `evaluateStatementsAsync` (`function-utils.ts`) call it in place of the
+   * evaluation of each statement of a `Program`, with the index of the
+   * statement and a function that evaluates it; the runner compiles the
+   * statement or calls that function. A field of the engine, for the reason
+   * given at `_epsilStatementResultHook`. `undefined` outside such a run.
+   * @internal */
+  _epsilStatementRunner: EpsilStatementRunner | undefined;
 
   /** Absolute time (`Date.now()` epoch ms) beyond which evaluation should
    * not proceed, or `undefined` when no time limit is active. A derived view

@@ -386,11 +386,11 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
 });
 
 describe('EXECUTE EPSIL RESULTS — options', () => {
-  test('a mode other than interpret throws', async () => {
+  test('an unknown mode throws', async () => {
     const ce = new ComputeEngine();
-    const compile = { mode: 'compile' } as unknown as { mode: 'interpret' };
-    expect(() => executeEpsil(ce, '1', compile)).toThrow(/unknown mode/);
-    await expect(executeEpsilAsync(ce, '1', compile)).rejects.toThrow(
+    const fast = { mode: 'fast' } as unknown as { mode: 'interpret' };
+    expect(() => executeEpsil(ce, '1', fast)).toThrow(/unknown mode/);
+    await expect(executeEpsilAsync(ce, '1', fast)).rejects.toThrow(
       /unknown mode/
     );
     expect(String(executeEpsil(ce, '1 + 1', { mode: 'interpret' }).value)).toBe(

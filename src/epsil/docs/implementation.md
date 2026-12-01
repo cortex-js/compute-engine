@@ -354,6 +354,51 @@ statement whose value also holds an error of its own keeps the
 `runtime-error` of that error. The last statement keeps its error as the
 value of the program.
 
+### The compile modes
+
+With `mode: 'compile'`, each statement that is not a declaration is
+compiled to JavaScript on its own and run. Its inputs are the names it
+reads, and the names that the functions it calls read; its outputs are the
+names it writes. A value goes from one compiled statement to the next as a
+JavaScript value; each top-level name is bound in the scope of the program
+when the run ends. Every number is a float: a statement that runs with the
+engine gives the numeric value of its result.
+
+A statement that does not compile runs with the engine, and the next
+statement is compiled again. Its report has the route `interpreted` and
+`declined`, with a code, a message and the input that caused it, when one
+did: the code of the compiler (`outside-profile`, ...), `symbolic-input` (a
+name with no value), `unknown-input-type` (a name whose type is not one
+shape), `stale-read` (a function that the statement calls reads a name that
+the statement assigns), `unsupported-type` (a string, a record, a function
+value, a complex number) or `result-mismatch` (the compiled value is not of
+the type of the name). The report of a compiled statement has the route
+`compiled`, and its `time` is split into `compile`, `run` and `convert`.
+
+```js
+const ce = new ComputeEngine();
+const result = executeEpsil(
+  ce,
+  'const t = 1/3\nlet s = 0\nfor i in 1..10 { s += i * t }\nlet name = "total"\ns',
+  { mode: "compile" }
+);
+result.statements.map((s) => [s.route, s.declined?.code]);
+// ➔ [["compiled"], ["compiled"], ["compiled"], ["interpreted", "unsupported-type"], ["compiled"]]
+result.values.map((v) => [v.name, v.type.toString(), v.js]);
+// ➔ [["t", "real", 0.3333333333333333], ["s", "number", 18.333333333333332], ["name", "string", undefined]]
+```
+
+`iterationBudget` limits the loop passes of each compiled statement: over
+it, the value of the program is
+`Error("Compiled code ran more than 100 ...", "iteration-limit-exceeded")`
+and the run stops. With `parallel: true`, `executeEpsilAsync()` runs the
+`parallel for` loops of a compiled statement on `ce.workers`, and the report
+of the statement lists them in `loops`. A run with `debug` hooks uses the
+interpret mode.
+
+`mode: 'compile-only'` makes a statement that does not compile an error,
+`compile-declined`, for tests that check that a program compiles whole.
+
 ### Asynchronous execution
 
 `executeEpsilAsync(ce, source, options?)` runs a program as `executeEpsil`
