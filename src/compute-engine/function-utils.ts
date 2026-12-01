@@ -3725,13 +3725,18 @@ function awaitedApplication(
  * An application that waits because the type of an argument does not decide an
  * annotation of the literal (`isUndecidedLiteralApplication`) has the same
  * answer: `declined` when the caller supplies one, otherwise the inert `Apply`.
+ *
+ * `lambdaCell` keeps the function that calls a function literal
+ * (`makeLambda()`) between the calls of one caller (`literalApplier()`).
+ * Without it, each call makes that function again.
  */
 export function apply(
   fn: Expression,
   args: ReadonlyArray<Expression>,
   options?: ApplyOptions,
   errorPolicy: ErrorArgPolicy = 'bubble',
-  declined?: Expression
+  declined?: Expression,
+  lambdaCell?: LambdaCell
 ): Expression {
   // Rung 2: applying something that IS an error bubbles it (`err(x)`), as does
   // applying a function literal to an error argument.
@@ -3787,7 +3792,11 @@ export function apply(
   if (isFunction(fn, 'Apply') && denotesFunction(fn.op1))
     return fn.engine._fn('Apply', [fn.op1, ...args]);
 
-  const result = makeLambda(fn, errorPolicy)?.(args, options);
+  const lambda =
+    lambdaCell === undefined
+      ? makeLambda(fn, errorPolicy)
+      : (lambdaCell.lambda ??= makeLambda(fn, errorPolicy));
+  const result = lambda?.(args, options);
   // An application with awaited statements (`awaitStatements`) answers a
   // `Promise`, which gives `undefined` when the application declines.
   if (isThenable(result))
@@ -3805,6 +3814,28 @@ export function apply(
       ? (declined ?? result)
       : result;
   return declined ?? fn.engine.function('Apply', [fn, ...args]);
+}
+
+/** The function that calls a function literal (`makeLambda()`), kept between
+ * the calls of `apply()` that one caller makes for one literal. */
+type LambdaCell = { lambda?: ReturnType<typeof makeLambda> };
+
+/**
+ * A function that applies `fn` to arguments, with the answer of
+ * `apply(fn, args, options)`.
+ *
+ * The function that calls a function literal (`makeLambda()`) is made at the
+ * first call and kept for the later ones, as the definition of a named
+ * function keeps it (`applicable()`). `apply()` alone makes it at each call,
+ * and with it the signature of the literal: each call parses the type
+ * annotations of the parameters again. Use this function when one literal is
+ * applied many times, for example the constructor function of a type.
+ */
+export function literalApplier(
+  fn: Expression
+): (args: ReadonlyArray<Expression>, options?: ApplyOptions) => Expression {
+  const cell: LambdaCell = {};
+  return (args, options) => apply(fn, args, options, 'bubble', undefined, cell);
 }
 
 /**

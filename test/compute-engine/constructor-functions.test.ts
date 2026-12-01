@@ -647,3 +647,190 @@ function f(v: any) -> S { S({fill -> g(v), size -> 1}) }\n`;
     expect(c.evaluate().operator).toBe('Error');
   });
 });
+
+describe('a constructed value is not built again at each use (CE-2090)', () => {
+  const SHAPE = [
+    'type shape = record{kind: string, geom: list, at: tuple<real, real>, label: string | nothing, size: real | nothing}',
+    'function shape(kind: string, geom: list, at: tuple<real, real>, label: string | nothing, size: real | nothing) -> shape { {kind -> kind, geom -> geom, at -> at, label -> label, size -> size} }',
+  ].join('\n');
+  const NARY = 'shape("segment", [i, 0, i, 1], (1, 0), nothing, 2)';
+  const PAYLOAD =
+    'shape({kind -> "segment", geom -> [i, 0, i, 1], at -> (1, 0), label -> nothing, size -> 2})';
+
+  /** The counts of one run of `n` constructor calls: the nodes made through
+   * the canonical form (`ce.function`, which resolves the overload and checks
+   * the operands against the signature), and the type strings that were
+   * parsed. A node that the engine makes directly (`ce._fn`) is not
+   * counted. */
+  function countsOfCalls(
+    call: string,
+    n: number
+  ): { nodes: number; parses: number } {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, SHAPE);
+    const spy = jest.spyOn(ce, 'function');
+    ce._cacheStats.reset();
+    ce._cacheStats.enabled = true;
+    try {
+      const result = executeEpsil(
+        ce,
+        `length(listFrom(map(i => ${call}, 1..${n})))`
+      );
+      expect(result.value?.json).toEqual(n);
+      const parses = ce._cacheStats.snapshot().caches.typeParse;
+      return {
+        nodes: spy.mock.calls.length,
+        parses: parses.hit + parses.missCold,
+      };
+    } finally {
+      ce._cacheStats.enabled = false;
+      spy.mockRestore();
+    }
+  }
+
+  /** The count that each call adds, from runs of 10 and of 60 calls. */
+  function perCall(call: string): { nodes: number; parses: number } {
+    const few = countsOfCalls(call, 10);
+    const many = countsOfCalls(call, 60);
+    return {
+      nodes: (many.nodes - few.nodes) / 50,
+      parses: (many.parses - few.parses) / 50,
+    };
+  }
+
+  test('a call with one argument per field does not parse the parameter types again', () => {
+    // The function that applies the body is made once for the constructor.
+    // When each call made it again, each call parsed the annotation of each
+    // of the 5 parameters several times: 23 parses per call.
+    expect(perCall(NARY).parses).toBeLessThanOrEqual(5);
+  });
+
+  test('a call with one argument per field does not make its payload again through the canonical form', () => {
+    // The body gives a dictionary of values. When the constructor built the
+    // dictionary again from its entries, each call made 8 nodes through the
+    // canonical form: one per entry, one dictionary, and the list and tuple
+    // arguments. The two that remain are those arguments.
+    expect(perCall(NARY).nodes).toBeLessThanOrEqual(2);
+  });
+
+  test('a call with a payload does not make the tagged value through the canonical form', () => {
+    // A payload that inhabits the definition is tagged as it is, with no
+    // second check against the signature. The node that remains is the list
+    // of the `geom` entry.
+    expect(perCall(PAYLOAD).nodes).toBeLessThanOrEqual(1);
+  });
+
+  test('a constructed value evaluates to itself', () => {
+    const ce = circleEngine();
+    const c = ce.box(['circle', 1, 2, 3]).evaluate();
+    expect(c.evaluate()).toBe(c);
+    const fromPayload = ce.box(c.json).evaluate();
+    expect(fromPayload.isSame(c)).toBe(true);
+    expect(fromPayload.evaluate()).toBe(fromPayload);
+  });
+
+  test('a variable that holds a constructed value gives the same object at each read', () => {
+    const ce = circleEngine();
+    ce.declare('z', 'real');
+    ce.assign('s', ce.box(['circle', 1, 2, 3]).evaluate());
+    const first = ce.box('s').evaluate();
+    expect(first.json).toEqual(['circle', { dict: { x: 1, y: 2, r: 3 } }]);
+    expect(ce.box('s').evaluate()).toBe(first);
+    ce.assign('z', 1);
+    expect(ce.box('s').evaluate()).toBe(first);
+  });
+
+  test('a constructed value with a symbolic field follows the value of the symbol', () => {
+    const ce = circleEngine();
+    ce.declare('q', 'real');
+    const c = ce.box(['circle', 1, 2, 'q']).evaluate();
+    expect(c.toString()).toBe('circle({"x" -> 1, "y" -> 2, "r" -> q})');
+    ce.assign('s', c);
+    expect(ce.box('s').evaluate().toString()).toBe(c.toString());
+    ce.assign('q', 5);
+    const five = ['circle', { dict: { x: 1, y: 2, r: 5 } }];
+    expect(c.evaluate().json).toEqual(five);
+    expect(ce.box('s').evaluate().json).toEqual(five);
+    ce.assign('q', 7);
+    expect(ce.box('s').evaluate().json).toEqual([
+      'circle',
+      { dict: { x: 1, y: 2, r: 7 } },
+    ]);
+  });
+
+  test('a stored call of a constructor function follows a variable that its body reads', () => {
+    // The stored value is the call, not its result. The body of the
+    // constructor reads `q`, so `q` is a dependency of the remembered value,
+    // in a list and in a dictionary in a list.
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      [
+        'let q = 2',
+        'type scaled = record{x: real}',
+        'function scaled(n: real) -> scaled { {x -> n * q} }',
+      ].join('\n')
+    );
+    ce.assign('L', ce.box(['List', ['scaled', 3]]));
+    ce.assign(
+      'M',
+      ce.box([
+        'List',
+        ['Dictionary', ['KeyValuePair', { str: 'k' }, ['scaled', 3]]],
+      ])
+    );
+    const inList = () => ce.box(['At', 'L', 1]).evaluate().json;
+    const inDictionary = () =>
+      ce.box(['At', ['At', 'M', 1], { str: 'k' }]).evaluate().json;
+    const six = ['scaled', { dict: { x: 6 } }];
+    expect(inList()).toEqual(six);
+    expect(inDictionary()).toEqual(six);
+    expect(inList()).toEqual(six);
+    ce.assign('q', 5);
+    const fifteen = ['scaled', { dict: { x: 15 } }];
+    expect(inList()).toEqual(fifteen);
+    expect(inDictionary()).toEqual(fifteen);
+  });
+
+  test('a lazy collection that calls a record constructor keeps one set of elements', () => {
+    // The dependencies of the collection include the body of the
+    // constructor, which is a dictionary. The collection stays eligible for
+    // the element memo: two walks of one instance give the same draws.
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      [
+        'type dot = record{x: real}',
+        'function dot(x: real) -> dot { {x -> x} }',
+      ].join('\n')
+    );
+    const m = ce
+      .box(['Map', ['Function', ['dot', ['Random']], 'n'], ['Range', 1, 4]])
+      .evaluate();
+    const walk = () => [...m.each()].map((el) => el.toString());
+    const first = walk();
+    expect(first).toHaveLength(4);
+    expect(first[0]).toMatch(/^dot\(/);
+    expect(walk()).toEqual(first);
+  });
+
+  test('a payload of a parameterized type is still checked by the canonical form', () => {
+    // The constructor checks a payload of a parameterized type against the
+    // definition with `any` for each type parameter, so it leaves the tagged
+    // value to the canonical form, which solves the parameters.
+    const ce = new ComputeEngine();
+    const r = executeEpsil(
+      ce,
+      [
+        'type pair<T> = record{a: T, b: T}',
+        'function pair(x: real, n: integer) -> pair<real> { {a -> x, b -> x * n} }',
+        '[pair(2, 3), pair({a -> 1, b -> 2})]',
+      ].join('\n')
+    );
+    expect(r.value?.json).toEqual([
+      'List',
+      ['pair', { dict: { a: 2, b: 6 } }],
+      ['pair', { dict: { a: 1, b: 2 } }],
+    ]);
+  });
+});

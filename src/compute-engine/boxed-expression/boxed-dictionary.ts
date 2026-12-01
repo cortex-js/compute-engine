@@ -636,10 +636,22 @@ export class BoxedDictionary
     const guard = pure ? beginStoreGuard() : undefined;
     ce._evaluationDepth += 1;
     try {
-      const pairs = entries.map(([k, v]) =>
-        ce._fn('KeyValuePair', [ce.string(k), v.evaluate(options)])
-      );
-      const value = new BoxedDictionary(ce, ce._fn('Dictionary', pairs));
+      // A dictionary whose values all evaluate to themselves (a list of
+      // numbers, a tuple, a constant, a value of a nominal type) is its own
+      // value: no new dictionary is built, so an expression that holds it
+      // can also be its own value.
+      const values = entries.map(([, v]) => v.evaluate(options));
+      const value: Expression = values.every((v, i) => v === entries[i][1])
+        ? this
+        : new BoxedDictionary(
+            ce,
+            ce._fn(
+              'Dictionary',
+              entries.map(([k], i) =>
+                ce._fn('KeyValuePair', [ce.string(k), values[i]])
+              )
+            )
+          );
       // Not stored when the evaluation changed the state of the engine (an
       // assignment in a value): a later read can then give another value.
       // Nor when it ran host code that does not state its purity (a value

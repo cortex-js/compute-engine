@@ -11,6 +11,7 @@
 import type {
   BoxedDefinition,
   BoxedOperatorDefinition,
+  Expression,
   TaggedOperatorDefinition,
   TaggedValueDefinition,
 } from '../global-types';
@@ -285,4 +286,24 @@ export function constructorFunctionType(
     | undefined;
   if (d?._mintedTypeConstructor !== 'constructor') return undefined;
   return d._constructorFunction?.type;
+}
+
+/**
+ * The function literal of the user constructor function that the operator
+ * definition `def` holds (see `constructorFunctionType()`); else
+ * `undefined`. Such a definition has no `lambda`: its `evaluate` handler
+ * applies the literal, so a walk that follows the body of each function a
+ * call can run (the dependency snapshot of a memo) reads the literal here.
+ */
+export function constructorFunctionLiteral(
+  def: BoxedOperatorDefinition | undefined
+): Expression | undefined {
+  const d = def as
+    | {
+        _mintedTypeConstructor?: string;
+        _constructorFunction?: { literal: Expression };
+      }
+    | undefined;
+  if (d?._mintedTypeConstructor !== 'constructor') return undefined;
+  return d._constructorFunction?.literal;
 }

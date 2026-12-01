@@ -145,6 +145,28 @@
 - **`let xs:list<real>=[]`, with no space before `=`, is a declaration.** The
   lexer read `>=` as one token, and the parser dropped the `=` with it.
 
+- **A variable that holds a call of a constructor function follows the
+  variables that the function reads.** With `let q = 2`,
+  `type scaled = record{x: real}`,
+  `function scaled(n: real) -> scaled { {x -> n * q} }` and
+  `ce.assign('L', ce.box(['List', ['scaled', 3]]))`, the value of `L` was
+  computed once: after `q` changed from 2 to 5, `L` was still
+  `[scaled({x -> 6})]`. It is now `[scaled({x -> 15})]`.
+
+### Performance
+
+- **A value of a record type with a constructor function is no longer built
+  again at each use.** With a type `Shape` of 10 fields and
+  `function Shape(kind: string, geom: list, …) -> Shape { {kind -> kind, …} }`,
+  a read of a field of a variable that holds a `Shape` took about 70 µs and now
+  takes about 18 µs, and a call of a function with such a value as its argument
+  took about 195 µs and now takes about 50 µs. The call `Shape("segment", …)`
+  took about 165 µs and now takes about 90 µs, and the call
+  `Shape({kind -> "segment", …})` about 65 µs and now about 50 µs. Before, each
+  read of the variable evaluated the record and checked it against the type
+  again, and each call of the constructor function parsed the type annotations
+  of its parameters again.
+
 ## 0.208.0 _2026-11-30_
 
 ### Improvements

@@ -1039,9 +1039,12 @@ export function rewriteWithBinders(
   } else if (isDictionary(expr)) {
     // A dictionary is not a function node (`nops` 0): descend into its values
     // explicitly, or symbols inside them escape every rewrite pass.
+    // The new dictionary is built only when a value changed: this walk runs
+    // at each read of a variable whose value holds a dictionary.
     const ce = expr.engine;
+    const keys = expr.keys;
     let changed = false;
-    const entries = expr.keys.map((key) => {
+    const values = keys.map((key) => {
       const value = expr.get(key)!;
       const next = rewriteWithBinders(
         value,
@@ -1054,9 +1057,16 @@ export function rewriteWithBinders(
         bindsNames
       );
       if (next !== value) changed = true;
-      return ce.function('KeyValuePair', [ce.string(key), next]);
+      return next;
     });
-    result = changed ? ce.function('Dictionary', entries) : expr;
+    result = changed
+      ? ce.function(
+          'Dictionary',
+          keys.map((key, i) =>
+            ce.function('KeyValuePair', [ce.string(key), values[i]])
+          )
+        )
+      : expr;
   } else if (isFunction(expr) && expr._numericStore !== undefined) {
     // A store-backed list (`ce.list()`) holds numbers only: nothing in it
     // can be rewritten, and reading its `ops` would box every element.

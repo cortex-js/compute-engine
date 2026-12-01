@@ -16,7 +16,11 @@ import {
   isFreeCallHead,
   freeBinding,
 } from './type-guards';
-import { isValueDef, isOperatorDef } from './definition-guards';
+import {
+  constructorFunctionLiteral,
+  isValueDef,
+  isOperatorDef,
+} from './definition-guards';
 import { bindingInContext } from './binders';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats';
@@ -29,7 +33,7 @@ import {
   type ObjectDeps,
 } from './object-deps';
 import { containsObject } from './object-walk';
-import { subscriptEvaluateReads } from './transitive-purity';
+import { isTransitivelyPure, subscriptEvaluateReads } from './transitive-purity';
 import { beginStoreGuard, type StoreGuard } from './store-guard';
 import { cacheOff } from '../../common/cache-switches';
 import { CancellationError } from '../../common/interruptible';
@@ -398,9 +402,15 @@ function resolveDepBinding(
 function snapshotDeps(
   expr: Expression,
   rawOperands = false,
-  bindingSites = false
+  bindingSites = false,
+  dictionaryValues = false
 ): ElementMemoDep[] | undefined {
-  const deps = snapshotDepsUnderChain(expr, rawOperands, bindingSites);
+  const deps = snapshotDepsUnderChain(
+    expr,
+    rawOperands,
+    bindingSites,
+    dictionaryValues
+  );
   // A definition whose value an activation holds has a value for each
   // evaluation of its node: the record read now is a dependency too.
   const from = expr.engine.context?.lexicalScope;
@@ -428,11 +438,16 @@ function snapshotDeps(
  * reads of such an instance go through `each()`, which the element memo
  * already serves, so the facet of a named-callback instance costs one
  * served walk, and the opt-in is kept to the one memo that was measured.
+ *
+ * `dictionaryValues`: whether the values of a dictionary in `expr` are
+ * walked for their dependencies, instead of making the instance ineligible.
+ * Only the stored-value memo of a symbol asks for it (`snapshotMemoDeps()`).
  */
 function snapshotDepsUnderChain(
   expr: Expression,
   rawOperands: boolean,
-  bindingSites: boolean
+  bindingSites: boolean,
+  dictionaryValues: boolean
 ): ElementMemoDep[] | undefined {
   const ce = expr.engine;
   const depScope = depResolutionScope(expr);
@@ -440,6 +455,15 @@ function snapshotDepsUnderChain(
    * `boundDefsOf`): a parameter site of an enclosing literal, or an
    * enclosing binder's index. Entered and left with the node in `visit`. */
   let excluded = new Set<BoxedValueDefinition>();
+  /** What the walk does with a dictionary it is inside (see the dictionary
+   * step of `visit`). An expression that is defined independently is
+   * walked with the rule of the caller again, except the function literal
+   * of a constructor function, whose dictionary is always walked. */
+  type DictionaryWalk = 'refuse' | 'pure' | 'walk';
+  const callerDictionaryWalk: DictionaryWalk = dictionaryValues
+    ? 'pure'
+    : 'refuse';
+  let dictionaryWalk: DictionaryWalk = callerDictionaryWalk;
   /** Walk an independently defined expression — a stored value, a user
    * operator's lambda body, a sequence handler's registered read — with NO
    * positional exclusion inherited from the occurrence that reached it: the
@@ -450,14 +474,18 @@ function snapshotDepsUnderChain(
    * as usual, while the walk is inside them. */
   const visitAcrossDefinitionBoundary = (
     e: Expression,
-    skipNames?: ReadonlySet<string>
+    skipNames?: ReadonlySet<string>,
+    dictionaries: DictionaryWalk = callerDictionaryWalk
   ): void => {
     const saved = excluded;
+    const savedDictionaryWalk = dictionaryWalk;
     excluded = new Set();
+    dictionaryWalk = dictionaries;
     try {
       visit(e, skipNames);
     } finally {
       excluded = saved;
+      dictionaryWalk = savedDictionaryWalk;
     }
   };
 
@@ -565,11 +593,23 @@ function snapshotDepsUnderChain(
     recordDep: boolean
   ): void => {
     const lambda = opDef.lambda;
+    // The constructor function of a nominal type has no lambda: its
+    // `evaluate` handler applies a function literal that the definition
+    // holds. The body of that literal reads what the body of a lambda
+    // reads, so it is recorded and walked as one: `[scaled(3)]`, with
+    // `function scaled(n) -> scaled { {x -> n * q} }`, depends on `q`.
+    const constructorLiteral =
+      lambda === undefined ? constructorFunctionLiteral(opDef) : undefined;
     // A snapshot for a type read records every operator the instance
     // applies, with or without a lambda, with its write version (see
     // `ElementMemoDep.operatorVersion`). A value memo records only the
-    // operators with a lambda.
-    if (lambda === undefined && !bindingSites) return;
+    // operators with a lambda or a constructor literal.
+    if (
+      lambda === undefined &&
+      constructorLiteral === undefined &&
+      !bindingSites
+    )
+      return;
     if (recordDep && firstSeen(occurrence, name, seenOperatorNames)) {
       deps.push({
         occurrence,
@@ -581,9 +621,18 @@ function snapshotDepsUnderChain(
         ...(bindingSites ? { operatorVersion: opDef._writeVersion } : {}),
       });
     }
-    if (lambda === undefined) return;
+    if (lambda === undefined && constructorLiteral === undefined) return;
     if (seenOperators.has(opDef)) return;
     seenOperators.add(opDef);
+    if (lambda === undefined) {
+      // The literal is walked whole, as a stored function value is: `visit`
+      // excludes its parameters while the walk is inside it. The body of a
+      // record constructor is a dictionary, and its values are walked
+      // whatever the caller asked: a refusal would make every instance that
+      // calls such a constructor ineligible.
+      visitAcrossDefinitionBoundary(constructorLiteral!, undefined, 'walk');
+      return;
+    }
     // A nested literal inside this body excludes its own parameters while
     // the walk is inside it (`visit`), so a helper that builds its own lazy
     // collection is not disqualified by the valueless gate seeing an inner
@@ -842,9 +891,18 @@ function snapshotDepsUnderChain(
     const op = ops[i];
     return isSymbol(op) && op.isCanonical === false;
   };
+  /** What the purity checks of the dictionary values have read
+   * (`isTransitivelyPure()`): a value that several dictionaries hold is
+   * checked once. */
+  const pureValuesSeen = new Set<unknown>();
   const visit = (e: Expression, skipNames?: ReadonlySet<string>): void => {
     if (!eligible) return;
-    if (isFunction(e)) {
+    // A dictionary of a stored value (`dictionaryValues`) is recorded as a
+    // function node is: a dictionary that several values hold is walked
+    // once per skip set. The dictionary of a constructor literal is not
+    // recorded: its definition is walked once, and a record would let a
+    // later visit of the same node skip the purity check of its values.
+    if (isFunction(e) || (dictionaryWalk === 'pure' && isDictionary(e))) {
       const skipKey: object = skipNames ?? NO_SKIP;
       let under = visited.get(e);
       if (under === undefined) {
@@ -949,12 +1007,41 @@ function snapshotDepsUnderChain(
       }
       return;
     }
-    // A dictionary's entries are not walked here; a symbol dependency hiding
-    // in one would go untracked, so a dictionary operand is conservatively
-    // ineligible rather than silently under-keyed.
+    // A dictionary is not a function node, so the walk of the operands below
+    // does not reach its values. By default (`refuse`) they are not walked:
+    // a symbol in one of them would be a dependency that no entry records,
+    // so the instance is ineligible.
+    //
+    // Otherwise each value is walked as an operand is, and these values
+    // keep the instance ineligible:
+    // - A value that is not canonical. A dictionary is canonical whatever
+    //   its values are, and an evaluation binds the names of a raw value in
+    //   the scope that is current then, which no dependency records.
+    // - With `dictionaryValues` (`pure`), a value that is not transitively
+    //   pure. The purity test that the stored-value memo runs on the whole
+    //   instance (`isTransitivelyPure()`) does not read the values of a
+    //   dictionary. The dictionary of a constructor literal (`walk`) has no
+    //   such check, as the body of a lambda has none: the effects of the
+    //   call are those of the literal, and each memo reads them on the call.
     if (isDictionary(e)) {
-      if (DEBUG_DEPS) console.log('[deps] ineligible: dictionary operand');
-      eligible = false;
+      if (dictionaryWalk === 'refuse') {
+        if (DEBUG_DEPS) console.log('[deps] ineligible: dictionary operand');
+        eligible = false;
+        return;
+      }
+      for (const value of e.values) {
+        if (
+          !value.isCanonical ||
+          (dictionaryWalk === 'pure' &&
+            !isTransitivelyPure(value, pureValuesSeen))
+        ) {
+          if (DEBUG_DEPS)
+            console.log('[deps] ineligible: raw or impure dictionary value');
+          eligible = false;
+          return;
+        }
+        visit(value, skipNames);
+      }
       return;
     }
     // An OBJECT is mutable and identity-bearing: a memoized element derived
@@ -1060,6 +1147,13 @@ function snapshotDepsUnderChain(
  * of its definition (`ElementMemoDep.operatorVersion`). A memo of the TYPE
  * of the instance needs them; a memo of its value does not.
  *
+ * `dictionaryValues`: walk the values of each dictionary in the instance for
+ * their dependencies. Without it, an instance that holds a dictionary is
+ * ineligible. With it, the instance is still ineligible when a value of a
+ * dictionary is not canonical or not transitively pure. The stored-value
+ * memo of a symbol asks for it: a variable that holds a record is read at
+ * each use of one of its fields.
+ *
  * Many memos call this function: the collection-facet memo, the sequence
  * term memo (`sequence.ts`), the application memo (`function-utils.ts`), the
  * stored-value memo of a symbol (`boxed-symbol.ts`), the type memo of a
@@ -1071,9 +1165,14 @@ function snapshotDepsUnderChain(
  */
 export function snapshotMemoDeps(
   expr: Expression,
-  options?: { bindingSites?: boolean }
+  options?: { bindingSites?: boolean; dictionaryValues?: boolean }
 ): MemoDeps | undefined {
-  return snapshotDeps(expr, false, options?.bindingSites === true);
+  return snapshotDeps(
+    expr,
+    false,
+    options?.bindingSites === true,
+    options?.dictionaryValues === true
+  );
 }
 
 /** Opaque dependency snapshot — see {@link snapshotMemoDeps}. */

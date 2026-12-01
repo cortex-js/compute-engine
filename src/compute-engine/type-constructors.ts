@@ -27,7 +27,7 @@ import { isDictionary, isFunction } from './boxed-expression/type-guards.js';
 import { updateDef, defIsCallableShaped } from './boxed-expression/utils.js';
 import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
 import { functionLiteralParameters } from './boxed-expression/function-literal.js';
-import { apply } from './function-utils.js';
+import { literalApplier } from './function-utils.js';
 
 /**
  * Value constructors minted by a type declaration
@@ -831,6 +831,10 @@ export function installConstructorFunction(
 
   const nAryRaw = typeof body === 'object' && body.kind === 'tuple';
 
+  // One function applies the literal for every call of the constructor, so
+  // the signature of the literal is read once, not at each call.
+  const applyLiteral = literalApplier(literal);
+
   // Effects flow honestly (§4.5): the constructor's effects are the body's.
   const effects =
     typeof litSig === 'object' && litSig.kind === 'signature'
@@ -863,7 +867,38 @@ export function installConstructorFunction(
       // stays inert: running the body on a possibly-raw payload would break
       // the D12 round-trip.
       const rawVerdict = rawArmMatch(ops, rawCheck);
-      if (rawVerdict !== 'no') return undefined;
+      if (rawVerdict !== 'no') {
+        if (rawVerdict !== 'yes') return undefined;
+        // The operands inhabit the definition. The inert answer
+        // (`undefined`) makes the caller build the tagged value through the
+        // canonical form, which resolves the overload and checks the
+        // operands against the signature again.
+        //
+        // A value of the type whose operands evaluate to themselves is its
+        // own value: a variable that holds the value is read, and a call
+        // that receives it evaluates it, without a new node.
+        const node = options.expression;
+        if (
+          node !== undefined &&
+          isFunction(node, name) &&
+          node.isCanonical &&
+          node.nops === ops.length &&
+          ops.every((op, i) => op === node.ops[i])
+        )
+          return node;
+        // A record payload is tagged as it is. Two cases are left to the
+        // caller:
+        // - A parameterized type. Its operands are checked here against the
+        //   ground form of the definition only: the canonical form solves
+        //   the type parameters and checks the operands against the result.
+        // - Operands that are not one dictionary. The caller builds the
+        //   value from the operands as the call evaluated them, and the
+        //   operands that this handler receives can differ from those: a
+        //   finite lazy collection arrives as the list of its elements.
+        if (generic || ops.length !== 1 || !isDictionary(ops[0]))
+          return undefined;
+        return ops[0].engine._fn(name, [ops[0]]);
+      }
 
       // User arm. Arity outside the user arm (statically rejected already;
       // reachable when a payload whose static type did not decide the
@@ -906,7 +941,7 @@ export function installConstructorFunction(
         }
       }
 
-      let payload = apply(literal, ops, {
+      let payload = applyLiteral(ops, {
         numericApproximation: options.numericApproximation,
       });
       if (!payload.isValid) return payload;
@@ -918,26 +953,33 @@ export function installConstructorFunction(
       if (payload.operator === name && isNominalTaggedValue(payload))
         return payload;
 
-      // A dictionary is a VALUE: `apply` substitutes into its entries but its
-      // own evaluation is the identity, so the entries arrive unevaluated
-      // (`{n -> 2 / Gcd(2, 4), …}`). Evaluate them — the payload check needs
-      // the entries' value types, and the tagged payload should carry values.
+      // The payload check needs the value types of the entries of a
+      // dictionary, and the tagged payload carries values, so each entry is
+      // evaluated. An entry can be raw (a dictionary is canonical whatever
+      // its entries are), and `.canonical` binds it first. The dictionary is
+      // built again only when an entry changed: the body of the function
+      // evaluated its dictionary already, so in the usual case each entry is
+      // its own value.
       if (isDictionary(payload)) {
         const engine = payload.engine;
-        payload = engine.function(
-          'Dictionary',
-          payload.keys.map((k) =>
-            engine.function('KeyValuePair', [
-              engine.string(k),
-              // Dictionary entries are stored RAW: canonicalize before
-              // evaluating (`.canonical` is value-safe), or the evaluation
-              // is a no-op.
-              payload.get(k)!.canonical.evaluate({
-                numericApproximation: options.numericApproximation,
-              }),
-            ])
-          )
-        );
+        const dictionary = payload;
+        const keys = dictionary.keys;
+        let changed = false;
+        const values = keys.map((k) => {
+          const entry = dictionary.get(k)!;
+          const value = entry.canonical.evaluate({
+            numericApproximation: options.numericApproximation,
+          });
+          if (value !== entry) changed = true;
+          return value;
+        });
+        if (changed)
+          payload = engine.function(
+            'Dictionary',
+            keys.map((k, i) =>
+              engine.function('KeyValuePair', [engine.string(k), values[i]])
+            )
+          );
       }
 
       // Defensive gate against a KNOWN pre-existing engine defect (recorded

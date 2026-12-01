@@ -3246,7 +3246,11 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       if (CACHE_STATS) recordCache('storedValue', 'declineStore');
       return result;
     }
-    const deps = snapshotMemoDeps(value);
+    // The values of a dictionary are walked for their dependencies
+    // (`dictionaryValues`), so that a value that holds a dictionary is
+    // remembered: a variable that holds a record is read at each use of one
+    // of its fields, and each read evaluated the record again.
+    const deps = snapshotMemoDeps(value, { dictionaryValues: true });
     if (deps === undefined) {
       if (CACHE_STATS) recordCache('storedValue', 'declineStore');
       return result;
