@@ -231,3 +231,172 @@ describe('ReplaceAll with a rule predicate', () => {
     );
   });
 });
+
+// CE-2060. A sum and a product take their operands in any order and in any
+// grouping, so a rule for `p*q` applies to the factors `p` and `q` of `p*q*r`.
+describe('ReplaceAll with a rule for some operands of a sum or a product', () => {
+  const fn = (body: any, ...params: string[]) => ['Function', body, ...params];
+  const contract = ['Rule', ['Multiply', ['t', '_x', '_a'], ['t', '_a', '_w']], ['t', '_x', '_w']];
+  const contractAny = ['Rule', ['Multiply', ['t', '___x', '_a'], ['t', '_a', '___w']], ['t', '___x', '___w']];
+
+  test('two factors of a product of three', () => {
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', ['t', 1, 12], ['t', 12, 11], ['u', 5]], contract])
+    ).toBe('u(5) * t(1, 11)');
+  });
+
+  test('two terms of a sum of three', () => {
+    const rule = ['Rule', ['Add', ['g', '_x', '_a'], ['g', '_a', '_w']], ['g', '_x', '_w']];
+    expect(
+      evalStr(['ReplaceAll', ['Add', ['g', 1, 12], ['g', 12, 11], ['u', 5]], rule])
+    ).toBe('u(5) + g(1, 11)');
+  });
+
+  test('a product of exactly the factors of the rule', () => {
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', ['t', 1, 12], ['t', 12, 11]], contract])
+    ).toBe('t(1, 11)');
+  });
+
+  test('each call replaces one group of factors of a product', () => {
+    const trace = ['Multiply', ['t', 1, 12], ['t', 12, 11], ['t', 11, 13, 10]];
+    expect(evalStr(['ReplaceAll', trace, contractAny])).toBe('t(1, 11) * t(11, 13, 10)');
+    expect(
+      evalStr(['ReplaceAll', ['ReplaceAll', trace, contractAny], contractAny])
+    ).toBe('t(1, 13, 10)');
+    // Two pairs that do not share a factor: the second pair is left.
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', ['t', 1, 2], ['t', 2, 3], ['t', 5, 6], ['t', 6, 7]], contract])
+    ).toBe('t(1, 3) * t(5, 6) * t(6, 7)');
+  });
+
+  test('terms with no wildcard', () => {
+    expect(
+      evalStr(['ReplaceAll', ['Add', 'p', 1, 'q'], ['Rule', ['Add', 'p', 1], 'r']])
+    ).toBe('q + r');
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', 2, 'p', 'q', 'r'], ['Rule', ['Multiply', 'p', 'q'], 's']])
+    ).toBe('2r * s');
+  });
+
+  test('a number of the rule is a factor to find, not a divisor', () => {
+    const rule = ['Rule', ['Multiply', 2, ['t', '_a']], ['v', '_a']];
+    expect(evalStr(['ReplaceAll', ['Multiply', 2, ['t', 1], 'p'], rule])).toBe('p * v(1)');
+    expect(evalStr(['ReplaceAll', ['Multiply', 6, ['t', 1], 'p'], rule])).toBe('6p * t(1)');
+  });
+
+  test('in a part of the expression', () => {
+    const target = ['Add', ['f', ['Multiply', 'p', 'q', 'r']], ['Divide', ['Multiply', 'p', 'q', 's'], 'w']];
+    expect(
+      evalStr(['ReplaceAll', target, ['Rule', ['Multiply', 'p', 'q'], 'z']])
+    ).toBe('(s * z) / w + f(r * z)');
+    expect(
+      evalStr(['ReplaceAll', ['Sum', ['Multiply', 'p', 'q', 'j'], ['Limits', 'j', 1, 3]], ['Rule', ['Multiply', 'p', 'q'], 'z']])
+    ).toBe('6z');
+  });
+
+  test('the other rules apply to the operands that the rule leaves', () => {
+    const rules = ['List', ['Rule', ['Multiply', 'p', 'q'], 'z'], ['Rule', ['g', '_u'], ['h', '_u']]];
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', 'p', 'q', ['Sin', ['g', 'x']]], rules])
+    ).toBe('z * sin(h(x))');
+  });
+
+  test('with a rule for a name', () => {
+    const product = ['Multiply', 'p', 'q', 'w'];
+    const r1 = ['Rule', ['Multiply', 'p', 'q'], 'z'];
+    const r2 = ['Rule', 'w', 3];
+    expect(evalStr(['ReplaceAll', product, ['List', r1, r2]])).toBe('3z');
+    expect(evalStr(['ReplaceAll', product, ['List', r2, r1]])).toBe('3z');
+    const rules = ['List', r1, ['Rule', ['g', '_u'], ['h', '_u']], ['Rule', 'x', 7]];
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', 'p', 'q', ['Sin', ['g', 'x']], 'x'], rules])
+    ).toBe('7z * sin(h(x))');
+  });
+
+  test('the first rule that matches a part replaces it', () => {
+    const product = ['Multiply', 'p', 'q', 'r'];
+    const two = ['Rule', ['Multiply', 'p', 'q'], 'z'];
+    const three = ['Rule', ['Multiply', 'p', 'q', 'r'], 'w'];
+    expect(evalStr(['ReplaceAll', product, ['List', two, three]])).toBe('r * z');
+    expect(evalStr(['ReplaceAll', product, ['List', three, two]])).toBe('w');
+  });
+
+  test('a predicate that refuses a group does not end the search', () => {
+    const product = ['Multiply', ['k', 1], ['k', 2], ['k', 3]];
+    const rule = (bound: number) => [
+      'Rule',
+      ['Multiply', ['k', '_x'], ['k', '_y']],
+      ['f', ['Add', '_x', '_y']],
+      fn(['Greater', ['Add', 'x', 'y'], bound], 'x', 'y'),
+    ];
+    expect(evalStr(['ReplaceAll', product, rule(4)])).toBe('k(1) * f(5)');
+    expect(evalStr(['ReplaceAll', product, rule(9)])).toBe('k(1) * k(2) * k(3)');
+  });
+
+  test('a rule with a wildcard operand replaces a whole part only', () => {
+    // `_x` takes one factor: the rule does not choose a factor of `2*p*q`.
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', 2, 'p', 'q'], ['Rule', ['Multiply', 2, '_x'], ['f', '_x']]])
+    ).toBe('2p * q');
+    // `__c` takes all the other factors.
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', 'p', 'q', 'r', 's'], ['Rule', ['Multiply', 'p', 'q', '__c'], ['f', '__c']]])
+    ).toBe('f(r * s)');
+  });
+
+  test('a rule that gives the operands it matched replaces nothing', () => {
+    expect(
+      evalStr(['ReplaceAll', ['Multiply', 'p', 'q', 'r'], ['Rule', ['Multiply', 'p', 'q'], ['Multiply', 'q', 'p']]])
+    ).toBe('p * q * r');
+  });
+
+  test('the search of one part has a limit', () => {
+    // Only the last two terms satisfy the predicate. With 12 terms the
+    // search reaches them. With 150 terms it compares more than 10,000
+    // pairs of a term of the sum and a term of the rule first, so the sum is
+    // not replaced: this bounds the time for a sum that no rule matches.
+    const sum = (n: number) => ['Add', ...Array.from({ length: n }, (_, j) => ['k', j])];
+    const rule = (bound: number) => [
+      'Rule',
+      ['Add', ['k', '_x'], ['k', '_y']],
+      'z',
+      fn(['Greater', ['Add', 'x', 'y'], bound], 'x', 'y'),
+    ];
+    const short = ce.box(['ReplaceAll', sum(12), rule(20)]).evaluate();
+    expect(short.has('z')).toBe(true);
+    expect(short.nops).toBe(11);
+    const long = ce.box(['ReplaceAll', sum(150), rule(296)]).evaluate();
+    expect(long.has('z')).toBe(false);
+    expect(long.nops).toBe(150);
+  });
+});
+
+describe('ReplaceAll with a rule for a product of matrices', () => {
+  // The matrix product keeps the order of its factors, so a rule for two
+  // factors does not choose them in a longer product: `B*A*C` has no factor
+  // `A*C` to move in front of `B`. Its own engine: the test declares the
+  // types of its symbols.
+  const engine = new ComputeEngine();
+  for (const name of ['A', 'B', 'C', 'D']) engine.declare(name, 'matrix');
+  const evalStr = (e: any) => engine.box(e).evaluate().toString();
+  const product = ['Multiply', 'B', 'A', 'C'];
+
+  test('a product of three matrices is not replaced in part', () => {
+    for (const pair of [['A', 'C'], ['B', 'A'], ['B', 'C']])
+      expect(
+        evalStr(['ReplaceAll', product, ['Rule', ['Multiply', ...pair], 'D']])
+      ).toBe('B * A * C');
+  });
+
+  test('with a rule for a name', () => {
+    const rules = ['List', ['Rule', ['Multiply', 'A', 'C'], 'D'], ['Rule', 'x', 2]];
+    expect(evalStr(['ReplaceAll', ['Multiply', 'x', 'B', 'A', 'C'], rules])).toBe('2B * A * C');
+  });
+
+  test('a sum of matrices is replaced in part', () => {
+    expect(
+      evalStr(['ReplaceAll', ['Add', 'B', 'A', 'C'], ['Rule', ['Add', 'A', 'C'], 'D']])
+    ).toBe('B + D');
+  });
+});

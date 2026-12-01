@@ -78,6 +78,20 @@
 
 ### Behavior Changes
 
+- **A `ReplaceAll` rule for a sum or a product replaces some of the terms of a
+  longer sum, or some of the factors of a longer product** (CE-2060). A sum and
+  a product take their operands in any order and grouping, so the rule
+  `a*b -> z` applies to the factors `a` and `b` of `a*b*c`.
+  `ReplaceAll(t(1, 12)*t(12, 11)*u(5), Rule(t(_x, _a)*t(_a, _w), t(_x, _w)))`
+  was returned unchanged and is now `u(5)*t(1, 11)`;
+  `ReplaceAll(x + 1 + y, Rule(x + 1, z))` was `x + y + 1` and is now `y + z`.
+  The other rules still apply to the terms and factors that the rule leaves.
+  Each call replaces one group of terms or factors of a sum or product, so a
+  chain of contractions takes one call for each step. A rule that has a
+  wildcard as a term or a factor (`2*_x`, `a*b*__c`) matches a whole sum or
+  product only, as before, and so does a rule applied to a product that has a
+  matrix factor, because a matrix product keeps the order of its factors.
+
 - **`import` and `export` are keywords of Epsil.** They were reserved and not
   in use, so each was an ordinary name. A statement that starts with `import`
   or `export` is now an import or an export (`import = 3` is a syntax error),
