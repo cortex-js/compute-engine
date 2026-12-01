@@ -1,4 +1,9 @@
 import { assertDocumentRegistryWritable } from './document-registry-lifetime.js';
+import {
+  indexedProtocolsWithFunction,
+  indexedProtocolsWithProperty,
+  noteProtocolRegistryWrite,
+} from './protocol-member-index.js';
 import { BoxedType } from '../common/type/boxed-type.js';
 import type {
   DeclarationOrigin,
@@ -138,8 +143,10 @@ export type ProtocolReadView = Pick<IComputeEngine, '_typeResolver'> &
     readonly _protocolRegistry: Readonly<Record<string, object>>;
   };
 
-/** The registry's records with their real type. The registry is only ever
- * written by `declareProtocol` in this file, so the assertion is exact. */
+/** The registry's records with their real type. The registry is written only
+ * by `declareProtocol` in this file and by the rollback thunk of
+ * `_protocolRegistryRollbackPoint()`, which puts back records of this file,
+ * so the assertion is exact. */
 function registryRecord(
   ce: ProtocolReadView,
   name: string
@@ -620,6 +627,7 @@ export function declareProtocolImpl(
     // Conformance edges survive a re-declaration because conformance is
     // monotone.
     existing.members = validated;
+    noteProtocolRegistryWrite(registry);
     existing.extends = parents;
     existing.declaredByStatement = fromStatement;
     if (options?.description === undefined) delete existing.description;
@@ -754,6 +762,7 @@ export function declareProtocolImpl(
     record.description = options.description;
   if (origin !== undefined) record._declOrigin = origin;
   registry[name] = record;
+  noteProtocolRegistryWrite(registry);
   // A fresh declaration is a config event because `typesOverlap` and dispatch
   // decisions are keyed on the registry.
   ce._noteStateEvent({ kind: 'config' });
@@ -4892,11 +4901,8 @@ function dispatcherScope(ce: IComputeEngine): Scope {
 export function protocolsWithMember(
   ce: ProtocolReadView,
   member: string
-): ProtocolRecord[] {
-  const records: ProtocolRecord[] = [];
-  for (const record of registryRecords(ce))
-    if (record.members[member]?.kind === 'function') records.push(record);
-  return records;
+): readonly ProtocolRecord[] {
+  return indexedProtocolsWithFunction(ce._protocolRegistry, member);
 }
 
 /** A resolver in which `Self` is an opaque `any`: the shape a requirement has
@@ -5580,7 +5586,7 @@ function candidateRecords(
   ce: ProtocolReadView,
   member: string,
   receiver: Type | undefined
-): ProtocolRecord[] | null {
+): readonly ProtocolRecord[] | null {
   const all = protocolsWithMember(ce, member);
   if (all.length === 0) return all;
   if (receiver === undefined || !isDecidedReceiverType(receiver)) return all;
@@ -5692,7 +5698,9 @@ export function pipedMemberCall(
   const marks = ce.lookupDefinition(member)?.operator as
     DispatcherMarker | undefined;
   if (marks?.[DISPATCHER] !== true) return undefined;
-  const requirementsOf = (records: ProtocolRecord[]): FunctionSignature[] =>
+  const requirementsOf = (
+    records: readonly ProtocolRecord[]
+  ): FunctionSignature[] =>
     records
       .map((record) => requirementShape(ce, record, member))
       .filter((shape): shape is FunctionSignature => shape !== null);
@@ -5748,7 +5756,7 @@ export function pipedMemberCall(
  */
 function checkMemberArguments(
   ce: IComputeEngine,
-  records: ProtocolRecord[],
+  records: readonly ProtocolRecord[],
   member: string,
   ops: ReadonlyArray<Expression>
 ): Expression[] {
@@ -6711,15 +6719,11 @@ export function protocolsWithProperty(
   ce: ProtocolReadView,
   name: string,
   only?: ProtocolRecord
-): ProtocolRecord[] {
-  const all =
-    only !== undefined
-      ? [only]
-      : (Object.values(ce._protocolRegistry) as ProtocolRecord[]);
-  return all.filter((r) => {
-    const m = r.members[name];
-    return m !== undefined && m.kind !== 'function';
-  });
+): readonly ProtocolRecord[] {
+  if (only === undefined)
+    return indexedProtocolsWithProperty(ce._protocolRegistry, name);
+  const m = only.members[name];
+  return m !== undefined && m.kind !== 'function' ? [only] : [];
 }
 
 /**
@@ -7751,7 +7755,7 @@ export function protocolDispatchCandidates(
 ): DispatchCandidate[] | null {
   const propertyName = propertyNameOfKey(implKey);
   const memberName = propertyName ?? implKey;
-  let records: ProtocolRecord[];
+  let records: readonly ProtocolRecord[];
   if (only !== undefined) {
     const record = ce._protocolRegistry[only];
     const m = record?.members[memberName];

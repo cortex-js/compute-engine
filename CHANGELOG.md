@@ -300,6 +300,13 @@
 
 ### Performance
 
+- **A call of a protocol member no longer scans every protocol.** The engine
+  keeps an index from a member name to the protocols that declare it, rebuilt
+  after a protocol is declared. With 200 protocols declared, a loop of member
+  calls and property reads takes about 15% less time, and declaring 20 types
+  again takes 58 ms instead of 150 ms; with a few protocols the time is
+  unchanged.
+
 - **`simplify()` simplifies each subexpression once, so a deep expression no
   longer takes minutes.** The antiderivative that the integration rules give
   for `f = (a + b sin(e+fx))^m (c + d sin(e+fx)) (A + C sin²(e+fx))`, an

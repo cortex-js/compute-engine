@@ -241,6 +241,7 @@ import {
   declareProtocolImpl,
   declareProtocolImplementationImpl,
 } from './engine-protocols.js';
+import { noteProtocolRegistryWrite } from './protocol-member-index.js';
 
 import {
   pushScope as pushScopeImpl,
@@ -1024,6 +1025,8 @@ export class ComputeEngine implements IComputeEngine {
         }
       }
       if (changed) {
+        // Every write above of an entry or of `members` set `changed`.
+        noteProtocolRegistryWrite(registry);
         this._noteStateEvent({ kind: 'config' });
         // A rollback is itself a change to the conformance registry: a derived
         // dispatcher effect union computed while the pre-pass registrations

@@ -23,6 +23,7 @@ import {
 import { arrayCellType } from '../../common/type/array-storage.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { couldBeUnkeyedCollectionOperand } from '../collection-utils.js';
+import { indexedProtocolsWithProperty } from '../protocol-member-index.js';
 import { overloadArms, resolveOverload } from './overload.js';
 import { waitingMemberDispatcher } from './definition-guards.js';
 
@@ -1199,7 +1200,7 @@ function accessorEffectsUnion(
   // of the same name can never be selected there.
   const records =
     protocol === undefined
-      ? Object.values(ce._protocolRegistry)
+      ? indexedProtocolsWithProperty(ce._protocolRegistry, name)
       : ce._protocolRegistry[protocol] === undefined
         ? []
         : [ce._protocolRegistry[protocol]!];
