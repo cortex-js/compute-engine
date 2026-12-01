@@ -312,6 +312,76 @@ describe('SECTION 2d: EDGE CASES', () => {
     }
   });
 
+  test('a list of points of unknown length at broadcastable<tuple<real, real>>, on each route', () => {
+    const literal = fn(
+      ['PointX', 'A'],
+      typed('A', 'broadcastable<tuple<real, real>>')
+    );
+    const routes: Record<string, (ce: ComputeEngine) => void> = {
+      'assign': (ce) => define(ce, 'l', literal),
+      'declare and assign': (ce) => {
+        ce.declare('l', {
+          signature: '(broadcastable<tuple<real, real>>) -> real',
+        });
+        define(ce, 'l', literal);
+      },
+      'DefineFunction': (ce) => {
+        value(ce, ['DefineFunction', 'l', literal]);
+      },
+    };
+    const points = ['PointList', ['Range', 1, 'N'], ['Range', 1, 'N']];
+    // A point of each element, or the point of `NaN` coordinates where the
+    // restriction is false.
+    const restricted = [
+      'Map',
+      ['Function', ['If', ['Greater', 'k', 1], ['Tuple', 'k', 'k']], 'k'],
+      ['Range', 1, 'N'],
+    ];
+    for (const [route, setup] of Object.entries(routes)) {
+      const ce = engine();
+      ce.declare('N', 'integer');
+      setup(ce);
+      // The elements of the source are points: the lazy map is typed with
+      // the result of the function, as the call is.
+      const call = ce.box(['l', points] as never);
+      const mapped = call.evaluate();
+      expect([route, mapped.operator]).toEqual([route, 'Map']);
+      expect([route, call.type.toString()]).toEqual([route, 'list<real>']);
+      expect([route, mapped.type.toString()]).toEqual([route, 'list<real>']);
+      const quotient = ce.box(['Divide', points, ['l', points]] as never);
+      expect([route, quotient.evaluate().type.toString()]).toEqual([
+        route,
+        quotient.type.toString(),
+      ]);
+      // The point of `NaN` coordinates is accepted at the point parameter:
+      // as one argument, in the lazy map and in the eager loop.
+      expect([route, value(ce, ['l', ['Tuple', 'NaN', 'NaN']]).json]).toEqual([
+        route,
+        'NaN',
+      ]);
+      const held = value(ce, ['l', restricted]);
+      ce.assign('N', 3);
+      expect([route, held.at(1)?.json, held.at(2)?.json]).toEqual([
+        route,
+        'NaN',
+        2,
+      ]);
+      expect([route, value(ce, ['l', restricted]).json]).toEqual([
+        route,
+        ['List', 'NaN', 2, 3],
+      ]);
+      // A value that is not a point is still refused.
+      expect([route, errorCode(value(ce, ['l', 'NaN']))]).toEqual([
+        route,
+        'incompatible-type',
+      ]);
+      expect([
+        route,
+        errorCode(value(ce, ['l', ['Tuple', 1, "'a'"]])),
+      ]).toEqual([route, 'incompatible-type']);
+    }
+  });
+
   test('broadcastable<number | list<number>>: one rank', () => {
     const ce = engine();
     define(

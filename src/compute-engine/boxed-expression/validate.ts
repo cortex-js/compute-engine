@@ -2824,7 +2824,11 @@ export function runtimeConformanceError(
   nanPolicyAt?: (index: number) => 'reject' | 'propagate' | 'handle' | 'inert',
   /** The name of the operator whose call is checked, for the breadcrumb
    * frame of the error. */
-  operator?: string
+  operator?: string,
+  /** An operand that the caller admits at its position whatever the type
+   * of the parameter says: the point of `NaN` coordinates at a point
+   * parameter of a user function (`acceptsAbsentOrNaNValueAt()`). */
+  admits?: (op: Expression, index: number) => boolean
 ): Expression | undefined {
   if (ops.length === 0) return undefined;
   const allArms = runtimeConformanceArms(cacheKey, signature);
@@ -2861,6 +2865,7 @@ export function runtimeConformanceError(
       const policy = nanPolicyAt(idx);
       if (policy === 'propagate' || policy === 'handle') return false;
     }
+    if (admits?.(op, idx) === true) return false;
     // A collection-shaped value at a parameter with a collection arm is the
     // handler's to judge (lenient spellings, element-wise gates).
     if (

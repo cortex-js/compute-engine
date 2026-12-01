@@ -240,6 +240,26 @@
   `[1, 3, 6]` once `N` is `3`. A function defined with `ce.assign()` alone or
   with `DefineFunction` already gave the lazy `Map`.
 
+- **The lazy `Map` of a function with a point parameter over a list of points
+  is typed with the result of the function** (CE-1962). With `l` declared
+  `(broadcastable<tuple<real, real>>) -> real` and `P` a list of points
+  longer than the eager limit, or of unknown length, the value of `l(P)` was
+  typed `list<broadcastable<real> | missing>`: the element function tested
+  each element for an absent point, and was typed for an argument of any
+  type. A source whose element type is a point type now gets no such test,
+  and the value is typed `list<real>`, as the call is. A source whose
+  elements may be absent keeps the test: an absent point still gives
+  `Missing`.
+
+- **The point of `NaN` coordinates is accepted at a parameter declared
+  `broadcastable<tuple<…>>`, as at one declared `tuple<…>`** (CE-1962). That
+  point is the value of a false restriction of a point and of a read past
+  the end of a list of points. With
+  `l := (A: broadcastable<tuple<real, real>>) ↦ PointX(A)`, `l((NaN, NaN))`
+  was an `incompatible-type` error and is now `NaN`, also when the signature
+  is declared on the name `l`, and in the cell of a list that holds that
+  point. The number `NaN` is still refused there: it is not a point.
+
 ## 0.208.0 _2026-11-30_
 
 ### Improvements

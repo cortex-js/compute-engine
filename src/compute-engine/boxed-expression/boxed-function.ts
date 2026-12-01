@@ -207,6 +207,7 @@ import {
   isPossiblyCollectionTyped,
   isTuple,
   isTupleBroadcastParticipant,
+  acceptsAbsentOrNaNValueAt,
   isUnknownLengthBroadcast,
   typeCouldBeCollection,
   typeCouldBeUnkeyedCollection,
@@ -373,6 +374,7 @@ import {
   codomainMarkerType,
   stripMissingFromType,
   collectionElementType,
+  isPointElementType,
   resolveTypeAlias,
   topTypeBesideAbsence,
   openDepthScalarArms,
@@ -17897,7 +17899,21 @@ function declaredScalarConformance(
     ops,
     // `NaN` is accepted at a numeric parameter and checked anywhere else.
     (i) => (isNumericParam(i) ? 'handle' : 'reject'),
-    operator
+    operator,
+    // The point of `NaN` coordinates (the value of a false restriction of a
+    // point, of a read past the end of a list of points) is accepted at a
+    // point parameter, as the application of the literal accepts it at its
+    // annotation (`acceptsAbsentOrNaNValueAt`). A parameter declared
+    // `tuple<…>` is exempt from this check; one declared
+    // `broadcastable<tuple<…>>` is not, and refused that point.
+    (op, i) => {
+      const p = paramAt(i);
+      return (
+        p !== undefined &&
+        !isSubtype(p, 'number') &&
+        acceptsAbsentOrNaNValueAt(op, p)
+      );
+    }
   );
 }
 
@@ -20603,7 +20619,18 @@ function lazyElementFunction(
   paramTypes?: (i: number) => Type | undefined;
 } {
   const toCells = mask.every((m, i) => !m || !slotMapsOneRank(plan, i));
-  const absorbing = ops.map((_, i) => mask[i] && absorbsAbsentPoint(plan, i));
+  // A source whose element type is a point type (`list<tuple<real, real>>`)
+  // holds no absent point, and its slot gets no test for one. The element
+  // function is then the function itself, and the lazy map is typed with
+  // the result of the function for a point: `list<real>`. With the test, it
+  // is typed with the result for an argument of any type and with the
+  // `Missing` of the test: `list<broadcastable<real> | missing>`.
+  const absorbing = ops.map(
+    (x, i) =>
+      mask[i] &&
+      absorbsAbsentPoint(plan, i) &&
+      !isPointElementType(collectionElementType(x.type.type))
+  );
   if (!absorbing.some((a) => a))
     return toCells
       ? { strictLengths: false }
