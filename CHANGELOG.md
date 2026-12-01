@@ -142,6 +142,13 @@
 
 ### Resolved Issues
 
+- **`.N()` of a sum with a variable that holds a large exact number gives the
+  correct digits when the terms cancel** (CE-1979). With `y` assigned the
+  integer `10^30 + 1`, `(y - 10^30).N()` was `0`, so `(y - 10^30 = 1).N()` was
+  `False`. The difference is now `1` and the comparison is `True`, as with
+  `evaluate()`, also for an operand computed from such a variable and for a
+  parameter of a function that is bound to such a number.
+
 - **`epsil check` reports a type error in a function body that reads the
   value of a call of the function itself** (CE-1933). With a host function
   `draw` of result `nothing`, `checkEpsil` gave no diagnostic for

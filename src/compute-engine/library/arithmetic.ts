@@ -1437,13 +1437,17 @@ const MAX_CANCELLATION_EXTRA_DIGITS = 200;
  * cancellation. Otherwise `sum`.
  *
  * `ops` are the operands before their evaluation, `evaluated` their numeric
- * values. The sum is computed again only when every operand is an exact real
- * number or an exact constant expression (`isExactConstantExpression()`)
- * that is transitively pure: their values are known to any precision. A
+ * values. The sum is computed again only when the value of every operand is
+ * known to any precision (`isKnownToAnyPrecision()`): an exact real number,
+ * or a transitively pure expression whose numbers are exact and whose
+ * symbols are constants or hold an exact real number. With
+ * `y := 10^30 + 1`, the float of `10^30` rounds the value of `y` to the
+ * working precision when the two are added, so `y − 10^30` is `0` at the
+ * working precision; computed again, it is `1`. A
  * float operand is known only to its precision, so a higher precision does
- * not give more correct digits. A `Sum` or an `Integrate` is not an exact
- * constant expression (its bound variable is not a constant), so it is not
- * evaluated again.
+ * not give more correct digits. A `Sum` or an `Integrate` is not known to
+ * any precision (its bound variable holds no value), so it is not evaluated
+ * again.
  *
  * The digits lost are the difference of the decimal magnitudes of the
  * largest term and of the sum (all of them when the sum is 0). The sum is
@@ -1489,16 +1493,12 @@ function cancelledSumAtRaisedPrecision(
   // A sum of rational literals is computed exactly. A literal with a radical
   // (`k·√2`) is not.
   if (ops.every((x) => isNumber(x) && x.isRational === true)) return sum;
-  // A constant whose value is impure (`K := 10^6 + Random()`) would run its
-  // effect again (`isTransitivelyPure()`).
-  if (
-    !ops.every(
-      (x) =>
-        isExactRealLiteral(x) ||
-        (isExactConstantExpression(x) && isTransitivelyPure(x))
-    )
-  )
+  // A sum whose operands all have exact rational values (a symbol that holds
+  // an integer) was computed exactly: it lost no digit, and its exact value
+  // must not become a float.
+  if (evaluated.every((x) => isExactRealLiteral(x) && x.isRational === true))
     return sum;
+  if (!ops.every(isKnownToAnyPrecision)) return sum;
   const working = ce.precision;
   const limit = working + MAX_CANCELLATION_EXTRA_DIGITS;
   const sumAt = (digits: number) =>
@@ -1543,6 +1543,51 @@ function cancelledSumAtRaisedPrecision(
   if (working <= MACHINE_PRECISION)
     return ce.number(ce._inexactNumericValue(value.toNumber()));
   return ce.number(ce._numericValue(value.toPrecision(working)));
+}
+
+/**
+ * True when the value of `x`, an operand of a sum, is known to any
+ * precision, so that `cancelledSumAtRaisedPrecision()` can compute the sum
+ * again: an exact real number, or a pure expression with no unknowns in
+ * which every number is exact and every symbol is a constant or holds an
+ * exact real number (`y`, `2y` and `y^2` after `y := 10^30 + 1`). A
+ * parameter of a user function that is bound to an exact argument is such a
+ * symbol.
+ *
+ * The stored values must be pure too (`isTransitivelyPure()`): a constant
+ * whose value is impure (`K := 10^6 + Random()`) would run its effect again.
+ *
+ * A symbol that holds a float is known only to the precision of that float.
+ * A symbol that holds an expression (`v := Pi + 1`) is not read: the sum
+ * keeps its value at the working precision.
+ */
+function isKnownToAnyPrecision(x: Expression): boolean {
+  if (isNumber(x)) return isExactRealLiteral(x);
+  if (!isFunction(x) && !isSymbol(x)) return false;
+  if (x.isPure !== true || x.unknowns.length > 0) return false;
+  return hasOnlyExactValues(x, new Set()) && isTransitivelyPure(x);
+}
+
+/**
+ * True when every leaf of `x` is an exact number, a constant, or a symbol
+ * that holds an exact real number. A node that the walk met before (`seen`)
+ * is not walked again: an expression can use one node at many places.
+ *
+ * The variable of a `Sum` or of an `Integrate` holds no value outside the
+ * evaluation of its body, so an operand with a bound variable is not known
+ * to any precision, and it is not evaluated again.
+ */
+function hasOnlyExactValues(x: Expression, seen: Set<Expression>): boolean {
+  if (isNumber(x)) return x.isExact;
+  if (isSymbol(x)) {
+    if (x.isConstant === true) return true;
+    const value = x.value;
+    return value !== undefined && isExactRealLiteral(value);
+  }
+  if (!isFunction(x)) return false;
+  if (seen.has(x)) return true;
+  seen.add(x);
+  return x.ops.every((op) => hasOnlyExactValues(op, seen));
 }
 
 /**
