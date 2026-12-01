@@ -74,7 +74,10 @@ and returns a partial expression alongside its diagnostics. `executeEpsil` does
 not run a program whose parse has an error: it returns the diagnostics and
 `Nothing`, because the partial expression is the parser's guess at the
 program. A warning does not stop the run. `checkEpsil` and the editor
-functions read the partial expression. Every parsed node also carries source offsets so a
+functions read the partial expression. With a parse error, the static type
+check covers the top-level statements that hold no error and read no name
+that a statement with an error may bind; `executeEpsil` and `checkEpsil`
+report its diagnostics with the parse errors. Every parsed node also carries source offsets so a
 host can associate a diagnostic or expression with the original text.
 
 The tree is exactly what was written: the lowercase spelling of a library

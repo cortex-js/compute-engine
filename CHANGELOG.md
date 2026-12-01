@@ -106,6 +106,13 @@
   `xs = append(xs, e)` when the call or the `+=` is a statement of its own
   outside a function, or on a list that the function declares (CE-2174).
 
+- **An Epsil program with a syntax error still gets its type errors.**
+  `checkEpsil()`, `executeEpsil()` and `epsil check` type-check the
+  top-level statements that hold no parse error, and report those errors with
+  the parse error. Before, one unclosed bracket hid every type error of the
+  program. A statement that reads a name that a statement with an error may
+  bind is not checked, since the type of that name is a guess (CE-2184).
+
 ### Resolved Issues
 
 - **`let xs:list<real>=[]`, with no space before `=`, is a declaration.** The

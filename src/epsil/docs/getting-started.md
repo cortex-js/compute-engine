@@ -111,7 +111,9 @@ engine when you want an isolated program.
 
 To check a program without running it, for example after each edit in an
 editor, use `checkEpsil`. It gives the parse errors and the static type errors
-that `executeEpsil` reports before it runs a statement. It assigns no value,
+that `executeEpsil` reports before it runs a statement. While the program has
+a parse error, the type errors of the other complete statements are still
+reported. It assigns no value,
 defines no function and declares no type on the engine, so it is safe on a
 shared engine, and a type that the engine already knows is not an error:
 

@@ -8,6 +8,7 @@ import { islandParser } from './latex-islands.js';
 import { canonicalLibraryName } from './library-names.js';
 import { resolveLibraryNames } from './resolve-library-names.js';
 import { staticDiagnostics } from './static-diagnostics.js';
+import { checkableStatements } from './checkable-statements.js';
 
 export interface CheckEpsilResult {
   /** The parse diagnostics, and the `static-type-error` and
@@ -29,8 +30,9 @@ export interface CheckEpsilResult {
  * value, defines no function and declares no type on `ce`, and a host can run
  * it on a shared engine, for example after each edit of a program.
  *
- * The static pass is skipped when the parse gives an error, because the tree
- * of a program that does not parse is a guess.
+ * When the parse gives an error, the static pass checks only the top-level
+ * statements that hold no error and read no name that a statement with an
+ * error may bind (`checkableStatements()`): the rest of the tree is a guess.
  *
  * An expired time limit of `ce` (`ce.withTimeLimit()`) is thrown to the
  * caller as a `CancellationError`.
@@ -67,7 +69,8 @@ export function checkEpsil(
     }
     throw e;
   }
-  if (!diagnostics.some((x) => x.severity === 'error')) {
+  const checkable = checkableStatements(ast, source, diagnostics);
+  if (checkable !== null) {
     // The pass runs under a batch id of its own, as in `executeEpsil`: the
     // protocol registry stamps an implementation with the id, so that a second
     // implementation block for one type and protocol in the same program is
@@ -82,7 +85,7 @@ export function checkEpsil(
     if (options?.resolveImport !== undefined)
       ce.importResolver = options.resolveImport;
     try {
-      staticDiagnostics(ce, ast, source, diagnostics);
+      staticDiagnostics(ce, checkable, source, diagnostics);
     } finally {
       ce._epsilBatchId = enclosingBatch;
       ce._epsilLibraryName = enclosingLibraryName;

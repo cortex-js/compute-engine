@@ -74,6 +74,7 @@ import {
   frameOrderOf,
   staticDiagnostics,
 } from './static-diagnostics.js';
+import { checkableStatements } from './checkable-statements.js';
 
 export interface ExecuteEpsilOptions {
   /** Source URL (for `#url`/`#filename` pragmas and diagnostic origins). */
@@ -662,10 +663,29 @@ function* executeEpsilSteps(
   // A program whose parse has an error does not run (CE-2182): the tree the
   // parser recovered is a guess, and a guess that drops a statement (`n *= 2`
   // in a `while` loop) can change the result or never end. The diagnostics
-  // are the result; the editor and `checkEpsil()` keep the recovered tree
-  // for their own features.
-  if (diagnostics.some((x) => x.severity === 'error'))
+  // are the result, with those of the static pass on the statements that hold
+  // no error, as `checkEpsil()` reports them (CE-2184).
+  if (diagnostics.some((x) => x.severity === 'error')) {
+    const checkable = checkableStatements(ast, source, diagnostics);
+    try {
+      if (checkable !== null)
+        staticDiagnostics(ce, checkable, source, diagnostics);
+    } catch (e) {
+      if (!isTimeoutCancellation(e)) throw e;
+      // The budget expired during the check: the value says so, as for an
+      // expiry during the parse, and the diagnostics found so far stay.
+      return {
+        value: ce.box([
+          'Error',
+          { str: e instanceof Error ? e.message : 'Timeout exceeded' },
+          { str: budgetCauseOf(e) },
+        ]),
+        diagnostics,
+        valueRange: [0, source.length],
+      };
+    }
     return { value: ce.Nothing, diagnostics };
+  }
 
   // Unwrap a top-level `Block` into its statement list. The parser wraps a
   // multi-statement program in `Block`; a single statement is not wrapped, and

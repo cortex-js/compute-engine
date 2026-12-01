@@ -7,6 +7,7 @@ import {
   type EffectSummary,
 } from '../epsil/static-diagnostics.js';
 import { resolveLibraryNames } from '../epsil/resolve-library-names.js';
+import { checkableStatements } from '../epsil/checkable-statements.js';
 
 import { CliUsageError, parseCheckArguments } from './arguments.js';
 import {
@@ -71,9 +72,10 @@ export function parseSource(
  * the engine detects when the program is *canonicalized* — the check phase
  * shared by `epsil check` and the MCP `check` tool.
  *
- * The canonicalization pass is skipped when parsing produced errors: the AST
- * of an unparseable program is a guess, and its canonical form would spray
- * follow-on noise.
+ * When parsing produced errors, the canonicalization pass checks only the
+ * statements that `checkableStatements()` keeps: the rest of the AST is a
+ * guess. With `options.effects`, the pass is skipped then, and `effects` is
+ * `null`.
  *
  * One engine serves both phases (the `$…$` LaTeX injection of the parse and
  * the canonicalization pass). By default it is created here and discarded, so
@@ -97,19 +99,26 @@ export function checkSource(
 } {
   const engine = options?.engine ?? new ComputeEngine();
   const { ast, diagnostics } = parseSource(source, url, engine);
-  if (ast === null || diagnostics.some((x) => x.severity === 'error'))
+  if (ast === null)
     return { ast, diagnostics, ...(options?.effects ? { effects: null } : {}) };
+  const parseError = diagnostics.some((x) => x.severity === 'error');
+  if (parseError && options?.effects)
+    return { ast, diagnostics, effects: null };
   const effects: EffectSummary[] | undefined = options?.effects
     ? []
     : undefined;
   // The library spellings (`sin`) become library names (`Sin`) before the
   // canonicalization pass reads the tree, as `executeEpsil` does.
   resolveLibraryNames(ast, source, engine);
+  // With a parse error, only the statements that hold none are checked.
+  const checkable = checkableStatements(ast, source, diagnostics);
   return {
     ast,
     diagnostics: [
       ...diagnostics,
-      ...staticDiagnostics(engine, ast, source, [], { effects }),
+      ...(checkable === null
+        ? []
+        : staticDiagnostics(engine, checkable, source, [], { effects })),
     ],
     ...(effects === undefined ? {} : { effects }),
   };
