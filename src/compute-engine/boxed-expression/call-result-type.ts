@@ -450,9 +450,9 @@ export function callResultType(
   // a call of any function is. A call with scalar arguments keeps the
   // result of the row: with the rows `f(x) = [x, x + 1]` (`x: real`) and
   // `L = f(2)`, `L` is typed `vector<real^2>`, the type that the compiled
-  // call of `f` gives. A result that says no shape (`resultSaysNoShape`:
-  // `unknown`, the open form of a row that passes its parameter on) is not
-  // kept: the arguments of the call settle it.
+  // call of `f` gives. A result that is not settled (`resultSaysNoShape`:
+  // `unknown`, the open form of a row that passes its parameter on, a list
+  // of such elements) is not kept: the arguments of the call settle it.
   if (binding && 'value' in binding) {
     const prepared = preparedCalls.get(binding.value);
     if (prepared !== undefined) {
@@ -557,28 +557,46 @@ export function openArgumentCallType(
 }
 
 /**
- * True when the result type `declared` of a row says no one shape:
- * `unknown`, `any`, a `broadcastable<T>`, the open form of a numeric result
- * over an operand of unknown type (`openDepthScalarArms`), or a union of a
- * value and lists of it. The row `h(u) = k(u)`, with
- * `u: broadcastable<unknown>`, has such a result, and `h(b)` with `b: real`
- * is a number; so has `G_1(P) = G(P) / |G(P)|` when `G` gives a point, and
- * `G_1` of a point is a point.
+ * True when the result type `declared` of a row is not settled: it holds
+ * `unknown`, `any` or a `broadcastable<T>`, or a union of a value and lists
+ * of it, as the result itself or as an element of a list or of a tuple, at
+ * any depth. The body of such a row calls a function that may map over an
+ * operand of unknown type, and the arguments of a call settle the type:
+ *
+ * - `h(u) = k(u)`, with `u: broadcastable<unknown>`, has the open form of a
+ *   number as its result, and `h(b)` with `b: real` is a number;
+ * - `G_1(P) = G(P) / |G(P)|`, when `G` gives a point, is a point or a list
+ *   of points, and `G_1` of a point is a point;
+ * - `D(u, v) = Join(C(u, v), C(u, v))`, when `C` gives a list of points, is
+ *   a `list<list<any> | tuple<…>>`, and `D` of two numbers is a list of
+ *   points.
  */
-function resultSaysNoShape(declared: Type): boolean {
+function resultSaysNoShape(
+  declared: Type,
+  seen: Set<Type> = new Set()
+): boolean {
   const r = resolveTypeAlias(declared);
   if (r === 'unknown' || r === 'any') return true;
-  if (typeof r !== 'object') return false;
-  if (r.kind === 'broadcastable') return true;
-  if (openDepthScalarArms(r) !== undefined) return true;
-  // A union of a value and lists of it ("a point, or a list of points"):
-  // the result of a row whose body calls a function that may map.
-  if (r.kind !== 'union') return false;
-  const lists = r.types.filter((arm) => {
-    const a = resolveTypeAlias(arm);
-    return typeof a === 'object' && a.kind === 'list';
-  }).length;
-  return lists > 0 && lists < r.types.length;
+  if (typeof r !== 'object' || seen.has(r)) return false;
+  seen.add(r);
+  switch (r.kind) {
+    case 'broadcastable':
+      return true;
+    case 'list':
+      return resultSaysNoShape(r.elements, seen);
+    case 'tuple':
+      return r.elements.some((e) => resultSaysNoShape(e.type, seen));
+    case 'union': {
+      const lists = r.types.filter((arm) => {
+        const a = resolveTypeAlias(arm);
+        return typeof a === 'object' && a.kind === 'list';
+      }).length;
+      if (lists > 0 && lists < r.types.length) return true;
+      return r.types.some((arm) => resultSaysNoShape(arm, seen));
+    }
+    default:
+      return false;
+  }
 }
 
 /**

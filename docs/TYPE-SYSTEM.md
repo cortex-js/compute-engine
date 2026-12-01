@@ -990,9 +990,10 @@ call with no list or tuple at a parameter that the row does not type: with
 the rows `f(x) = [x, x + 1]` (`x: real`) and `L = f(2)`, `L` is
 `vector<real^2>`, the type that the compiled call of `f` gives. Two cases
 are typed by the rules above instead. A list or a tuple at a parameter that
-the row does not type is received whole. And a row result that says no one
-shape is settled by the arguments of the call: `unknown`, `any`, a
-`broadcastable<T>`, the open form, or a union of a value and lists of it.
+the row does not type is received whole. And a row result that is not
+settled is settled by the arguments of the call: `unknown`, `any`, a
+`broadcastable<T>`, the open form, or a union of a value and lists of it,
+as the result itself or as an element of a list or of a tuple at any depth.
 With `h(u) = k(u)` and `u: broadcastable<unknown>`, the result of the row is
 the open form, and `h(b)` with `b: real` is a `number`.
 

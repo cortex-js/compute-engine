@@ -574,3 +574,96 @@ describe('rows of a prepared Document: a result that is a point or a list of poi
     }
   });
 });
+
+describe('rows of a prepared Document: a list result with elements that are not settled', () => {
+  // `D(u, v) = Join(C(u, v), C(u, v))` with `u, v: broadcastable<unknown>`:
+  // in its body the calls of `C` may map, so the result of the row is a
+  // list whose elements are points or lists. A call with two numbers is a
+  // list of points, and a point function maps over it (Tycho,
+  // parametric-sampling-names: `W(D(u, v), 2)` was a `list<any>`).
+  test('the call with numbers is a list of points', () => {
+    const E = 'real | signed_infinity | nan';
+    const BU = 'broadcastable<unknown>';
+    type Row = {
+      params: string[];
+      body: Json;
+      formalTypes: Record<string, string>;
+    };
+    const rows: Record<string, Row> = {
+      C: {
+        params: ['u', 'v'],
+        body: ['List', ['Tuple', 'u', 'v', 0], ['Tuple', 1, 'u', 'v']],
+        formalTypes: { u: BU, v: BU },
+      },
+      D: {
+        params: ['u', 'v'],
+        body: ['Join', ['C', 'u', 'v'], ['C', 'u', 'v']],
+        formalTypes: { u: BU, v: BU },
+      },
+      W: {
+        params: ['p', 's'],
+        body: [
+          'Tuple',
+          ['Multiply', 's', ['PointX', 'p']],
+          ['PointY', 'p'],
+          ['PointZ', 'p'],
+        ],
+        formalTypes: { p: `broadcastable<tuple<${E}, ${E}, ${E}>>`, s: BU },
+      },
+    };
+    const ce = new ComputeEngine();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports((input) => {
+      input('u', 'real');
+      input('v', 'real');
+    });
+    const revision = imports.prepare(
+      Object.keys(rows).map((id) => ({
+        id,
+        latex: id,
+        formalTypes: rows[id].formalTypes,
+      })),
+      {
+        split: (source) =>
+          source in rows ? { head: source, body: '' } : undefined,
+        recognize: (row) => ({
+          role: 'function',
+          head: { name: row.id, params: rows[row.id].params },
+          bodyJson: rows[row.id].body,
+        }),
+        normalize: (raw) => raw,
+      }
+    );
+    ce.pushScope(revision.scope);
+    try {
+      expect(revision.rowErrors.size).toBe(0);
+      const typeOf = (json: Json) => ce.box(json as never).type.toString();
+      expect(typeOf('D')).toBe(
+        '(u: broadcastable<unknown>, v: broadcastable<unknown>) -> list<list<any> | tuple<integer, unknown, unknown> | tuple<unknown, unknown, integer>>'
+      );
+      expect(typeOf(['D', 'u', 'v'])).toBe(
+        'list<(tuple<integer, real, real> | tuple<real, real, integer>)^4>'
+      );
+      expect(typeOf(['D', 1, 2])).toBe(
+        'list<tuple<integer, integer, integer>^4>'
+      );
+      const mapped = ce.box(['W', ['D', 'u', 'v'], 2] as never);
+      expect(mapped.isValid).toBe(true);
+      expect(mapped.type.toString()).toBe(
+        'list<tuple<number, nan | real | signed_infinity, nan | real | signed_infinity>>'
+      );
+      expect(ce.box(['W', ['D', 1, 2], 2] as never).evaluate().json).toEqual([
+        'List',
+        ['Tuple', 2, 2, 0],
+        ['Tuple', 2, 1, 2],
+        ['Tuple', 2, 2, 0],
+        ['Tuple', 2, 1, 2],
+      ]);
+    } finally {
+      ce.popScope();
+      revision.dispose();
+      imports.dispose();
+      environment.dispose();
+    }
+  });
+});
