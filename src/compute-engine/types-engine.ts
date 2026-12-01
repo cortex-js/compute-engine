@@ -664,7 +664,8 @@ export type InferResult = {
  * An extension that replaces one of these handlers is treated as a user
  * definition with the same name, as a plain `ce.declare()` is. The `compile`
  * field of the patch (`'inherit'` or a handler) lets such an extension keep
- * the library lowering for compilation.
+ * the library lowering for compilation, and `calculus: 'inherit'` lets it keep
+ * the library calculus (`D`, `Series`, `Integrate`).
  *
  * @category Definitions
  */
@@ -686,6 +687,17 @@ export type OperatorDefinitionPatch = Omit<OperatorDefinition, 'compile'> & {
    * definition.
    */
   compile?: 'inherit' | OperatorCompileHandler;
+  /**
+   * `'inherit'`: the new `evaluate` agrees with the library on what `D`,
+   * `Series` and `Integrate` read (the `derivative` and `canonical` of the
+   * library and the rule tables keyed on the operator name), so these treat
+   * the operator as the library one: `D(Sin(x), x)` stays `cos(x)`.
+   *
+   * Without it, an extension that replaces `evaluate` is a user definition
+   * for `D`, `Series` and `Integrate`. A patch that names `derivative` or
+   * `canonical` uses its own and gets no inheritance.
+   */
+  calculus?: 'inherit';
 };
 
 export interface IComputeEngine {

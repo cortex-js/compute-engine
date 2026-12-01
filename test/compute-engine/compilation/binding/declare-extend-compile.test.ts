@@ -463,3 +463,175 @@ describe('compile: the quotient rewrites ask the compile handler', () => {
     if (r?.success) expect(Number(r.run!({ n: 2 } as never))).toBe(expected);
   });
 });
+
+describe("extend: calculus: 'inherit' keeps D, Series and Integrate the library's", () => {
+  const show = (ce: ComputeEngine, json: Json) =>
+    ce.box(json).evaluate().toString();
+
+  // The new `evaluate` here is the library one, wrapped: the host vouches
+  // that it agrees with the library on the calculus.
+  const wrapped = (ce: ComputeEngine, name: string) => {
+    const library = libraryEvaluate(ce, name);
+    return (ops: ReadonlyArray<Expression>, options: never) =>
+      library(ops, options);
+  };
+
+  test('Sin: the same D, Series and Integrate as the library', () => {
+    const plain = engine();
+    const ce = engine();
+    ce.declare(
+      'Sin',
+      { evaluate: wrapped(ce, 'Sin'), compile: 'inherit', calculus: 'inherit' },
+      { extend: true }
+    );
+    for (const json of [
+      ['D', ['Sin', 'x'], 'x'],
+      ['D', ['Sin', ['Power', 'x', 2]], 'x'],
+      ['Series', ['Sin', 'x'], 'x', 0, 5],
+      ['Integrate', ['Sin', 'x'], 'x'],
+    ] as Json[])
+      expect(show(ce, json)).toBe(show(plain, json));
+    expect(show(ce, ['D', ['Sin', 'x'], 'x'])).toMatchInlineSnapshot(
+      `"cos(x)"`
+    );
+    expect(show(ce, ['Series', ['Sin', 'x'], 'x', 0, 5])).toMatchInlineSnapshot(
+      `"x - 1/6 * x^3 + 1/120 * x^5 + BigO(x^7)"`
+    );
+    expect(show(ce, ['Integrate', ['Sin', 'x'], 'x'])).toMatchInlineSnapshot(
+      `"-cos(x)"`
+    );
+  });
+
+  test('Sin: an extension of an extension keeps it', () => {
+    const ce = engine();
+    ce.declare(
+      'Sin',
+      { evaluate: wrapped(ce, 'Sin'), calculus: 'inherit' },
+      { extend: true }
+    );
+    ce.declare('Sin', { description: 'sine' }, { extend: true });
+    expect(show(ce, ['D', ['Sin', 'x'], 'x'])).toBe('cos(x)');
+    expect(show(ce, ['Integrate', ['Sin', 'x'], 'x'])).toBe('-cos(x)');
+  });
+
+  test('Gamma: D and Series keep the library calculus', () => {
+    const plain = engine();
+    const ce = engine();
+    ce.declare(
+      'Gamma',
+      { evaluate: wrapped(ce, 'Gamma'), calculus: 'inherit' },
+      { extend: true }
+    );
+    for (const json of [
+      ['D', ['Gamma', 'x'], 'x'],
+      ['Series', ['Gamma', 'x'], 'x', 1, 2],
+    ] as Json[])
+      expect(show(ce, json)).toBe(show(plain, json));
+    expect(show(ce, ['D', ['Gamma', 'x'], 'x'])).toMatchInlineSnapshot(
+      `"Gamma(x) * Digamma(x)"`
+    );
+  });
+
+  test('Erf: D and Integrate keep the library calculus', () => {
+    const plain = engine();
+    const ce = engine();
+    ce.declare(
+      'Erf',
+      { evaluate: wrapped(ce, 'Erf'), calculus: 'inherit' },
+      { extend: true }
+    );
+    for (const json of [
+      ['D', ['Erf', 'x'], 'x'],
+      ['Integrate', ['Erf', 'x'], 'x'],
+    ] as Json[])
+      expect(show(ce, json)).toBe(show(plain, json));
+    expect(show(ce, ['D', ['Erf', 'x'], 'x'])).toMatchInlineSnapshot(
+      `"(2e^(-(x^2))) / sqrt(pi)"`
+    );
+  });
+
+  test('Series at a pole and the named expansions keep the library ones', () => {
+    const plain = engine();
+    const cases: [string, Json][] = [
+      ['Gamma', ['Series', ['Gamma', 'x'], 'x', 0, 1]],
+      ['Digamma', ['Series', ['Digamma', 'x'], 'x', 0, 2]],
+      ['Zeta', ['Series', ['Zeta', 'x'], 'x', 1, 1]],
+      ['Root', ['Series', ['Root', ['Add', 1, 'x'], 3], 'x', 0, 3]],
+      ['Beta', ['Series', ['Beta', 'x', 2], 'x', 0, 1]],
+    ];
+    for (const [name, json] of cases) {
+      const ce = engine();
+      ce.declare(
+        name,
+        { evaluate: wrapped(ce, name), calculus: 'inherit' },
+        { extend: true }
+      );
+      expect(show(ce, json)).toBe(show(plain, json));
+      expect(show(ce, json)).not.toContain('Derivative');
+    }
+    expect(show(plain, ['Series', ['Gamma', 'x'], 'x', 0, 1])).toContain(
+      'BigO(x^2)'
+    );
+  });
+
+  test('a patch that names derivative uses its own', () => {
+    const ce = engine();
+    ce.declare(
+      'Sin',
+      {
+        evaluate: wrapped(ce, 'Sin'),
+        calculus: 'inherit',
+        derivative: [['Function', 7, 'x']],
+      },
+      { extend: true }
+    );
+    expect(show(ce, ['D', ['Sin', 'x'], 'x'])).toMatchInlineSnapshot(`"7"`);
+  });
+
+  test('without the option, the extension is a user definition for D, Series and Integrate', () => {
+    const ce = engine();
+    ce.declare(
+      'Sin',
+      { evaluate: wrapped(ce, 'Sin'), compile: 'inherit' },
+      { extend: true }
+    );
+    expect(show(ce, ['D', ['Sin', 'x'], 'x'])).toMatchInlineSnapshot(
+      `"Apply(Derivative(sin, 1), x)"`
+    );
+    expect(show(ce, ['Integrate', ['Sin', 'x'], 'x'])).toMatchInlineSnapshot(
+      `"int(sin(x) dx)"`
+    );
+    expect(show(ce, ['Series', ['Sin', 'x'], 'x', 0, 3])).toContain(
+      'Derivative'
+    );
+  });
+
+  test('the option and compile: inherit together keep the library calculus and lowering', () => {
+    const reference = code(engine(), ['Sin', 's']);
+    const ce = engine();
+    ce.declare(
+      'Sin',
+      {
+        evaluate: wrapped(ce, 'Sin'),
+        compile: 'inherit',
+        calculus: 'inherit',
+      },
+      { extend: true }
+    );
+    const patched = code(ce, ['Sin', 's']);
+    expect(patched.hostCalls).toBeUndefined();
+    expect(patched.code).toBe(reference.code);
+    expect(show(ce, ['D', ['Sin', 'x'], 'x'])).toBe('cos(x)');
+    // A later extension that keeps evaluate keeps both.
+    ce.declare('Sin', { description: 'sine' }, { extend: true });
+    expect(show(ce, ['D', ['Sin', 'x'], 'x'])).toBe('cos(x)');
+    expect(code(ce, ['Sin', 's']).code).toBe(reference.code);
+  });
+
+  test('the option must be inherit', () => {
+    const ce = engine();
+    expect(() =>
+      ce.declare('Sin', { calculus: 'yes' } as never, { extend: true })
+    ).toThrow(/calculus/);
+  });
+});

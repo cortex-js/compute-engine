@@ -5703,8 +5703,9 @@ function shadowedCallsIn(
     if (result === 'local' || !isFunction(x)) return;
     if (isOperatorDef(system?.bindings.get(x.operator))) {
       if (local.has(x.operator)) result = 'local';
-      else if (shadowsLibraryOperator(x)) result = 'call';
-      else if (libraryRuleBlocked(x, isApplicableDef)) result = 'local';
+      else if (shadowsLibraryOperator(x, { calculus: true })) result = 'call';
+      else if (libraryRuleBlocked(x, isApplicableDef, { calculus: true }))
+        result = 'local';
     }
     let inner = local;
     const add = (name: string) => {
@@ -5786,7 +5787,12 @@ function inlineShadowedCalls(
 
   let failed = false;
   const result = integrand.map((x) => {
-    if (failed || !isFunction(x) || !shadowsLibraryOperator(x)) return x;
+    if (
+      failed ||
+      !isFunction(x) ||
+      !shadowsLibraryOperator(x, { calculus: true })
+    )
+      return x;
     // The body is that of the function the call was made with, not of a
     // declaration of the same name in a scope pushed later: `bodyOf()` reads
     // the function by name (`withCallableBinding()`).
