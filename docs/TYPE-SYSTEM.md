@@ -964,20 +964,37 @@ read it, does not describe such a call (`callResultType()`,
 
 - An argument that is a list or a tuple types the call from the body: with
   `f := p ↦ Mod(p, 1) - 0.5`, typed `(p: unknown) -> real`, `f([0.3, 0.7])`
-  is `vector<real^2>`. A row of a prepared Document follows the same rule:
-  its closed type is read from its body and is not a contract that the host
-  stated. When the body cannot be typed with the argument (a loop, a
-  destructuring), the result of the signature stands if the argument is a
-  value of the parameter type that the signature inferred
+  is `vector<real^2>`. When the body cannot be typed with the argument (a
+  loop, a destructuring), the result of the signature stands if the
+  argument is a value of the parameter type that the signature inferred
   (`a ↦ …` that reads `a[1]` and `a[2]`, called with a point), and the call
   is typed `any` otherwise.
 - A symbol of type `unknown` as the argument (a parameter with no type, a
   free symbol) keeps the result of the signature, as an operator reads such
   a symbol as a number: `h := q ↦ 2f(q)` is `(q: unknown) -> real`, and
   `h([1, 2])` is typed from the two bodies, `vector<real^2>`.
+- An argument of type `unknown` that is not a symbol (a call of a function
+  with no result type, an element of a `list<unknown>`) may be a list, and
+  the operators of the body then map over it. A numeric result is typed
+  with the open form: with `g` a function with no result type, `f(g(2))` is
+  `list<list<any> | real | tuple> | real | tuple`. So is a call whose
+  argument has that form (`f(S(1, g(2)))`, with `S := (a, b) ↦ a + b`).
+  While the result of a function is derived from its body, such a call is
+  read with the plain result (`real`), so a recursive function that passes
+  its own call to `f` gets the type of its base case.
 - Any other argument whose type does not say whether it is a list (a symbol
-  declared `any`, an element of a `list<unknown>`, `real | list<real>`)
-  gives the type `any`.
+  declared `any`, `real | list<real>`) gives the type `any`.
+
+A function row of a prepared Document keeps the result of its row for a
+call with no list or tuple at a parameter that the row does not type: with
+the rows `f(x) = [x, x + 1]` (`x: real`) and `L = f(2)`, `L` is
+`vector<real^2>`, the type that the compiled call of `f` gives. Two cases
+are typed by the rules above instead. A list or a tuple at a parameter that
+the row does not type is received whole. And a row result that says no one
+shape is settled by the arguments of the call: `unknown`, `any`, a
+`broadcastable<T>`, the open form, or a union of a value and lists of it.
+With `h(u) = k(u)` and `u: broadcastable<unknown>`, the result of the row is
+the open form, and `h(b)` with `b: real` is a `number`.
 
 The type of a node of a function body comes from the declared (static)
 bindings only: a type computation never reads the values that a call gives

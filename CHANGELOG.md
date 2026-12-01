@@ -404,6 +404,15 @@
 
 ### Resolved Issues
 
+- **A local declared `unknown` whose first value is of a union type is typed
+  with one arm for the arms that widen to the same type** (CE-1962). In a
+  function with `u: tuple<E, E, E>`, where `E` is
+  `real | signed_infinity | nan`, the local `q` of
+  `Declare(q, 'unknown', PointZ(u))` was typed
+  `number | number | number | number`, and the function that returns
+  `(PointX(u), PointY(u), q)` had that type as its third component. The
+  local is now typed `number`.
+
 - **`solve()` finds the roots in a scope where a user function has the name
   of a library operator** (CE-1784). In a scope that defines a function
   `Divide`, `2x = 3` gave no root (`[]`), and `x^2 = 2` gave `±10√10`: the
