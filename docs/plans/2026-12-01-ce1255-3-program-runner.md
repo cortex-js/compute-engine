@@ -391,3 +391,33 @@ first error; continuing after an error (section 6) costs it nothing.
 - **O3.** An input of a cell whose type is not settled makes the statements
   that read it interpreted, with the decline code `unknown-input-type` naming
   the input, so the notebook can show why the cell ran interpreted.
+
+## 10. As implemented (2026-12-01)
+
+W0 `c1f6d2c091865414a2992bbb3004ac22029cbb36`; W1, W3 and W4
+`19707fb314b409d143cf205d161a77331f28fd96` and
+`bdf3752840e57a799d4f5f8bbfc1a9c9ad0e9cb1`; W2
+`31e23c24c8417f39f8711486c21c64ef0c289e61`. Differences from the sections
+above:
+
+- `depends-on-failed` fires only when every failure of the statement comes
+  from a failed statement; a statement with an error of its own keeps its
+  `runtime-error`. Its range is the range of the diagnostic it replaces, and
+  its message carries that diagnostic's chain of frames as a fourth element.
+- The protocol requirement defaults are not covered by D7: a `const` named by
+  a default of a protocol requirement is still written before the protocol.
+- An exceeded iteration budget reports the engine's cause
+  `iteration-limit-exceeded`, not `iteration-budget`.
+- The values held as JavaScript values are boxed when the run ends, not on
+  the first read of `expression`.
+- Strings, records and function values are not passed between compiled
+  statements: a statement that reads or writes one runs in the interpreter
+  (`unsupported-type`).
+- More fallback codes than 4.4 lists: `constant-assignment`, `no-value`,
+  `run-error`, `result-mismatch`, `unsupported-type`, `compile-error`.
+- A run with `debug` hooks uses the `interpret` mode.
+- In the `compile` mode, `onStatement` receives a statement's value only when
+  the compiled code keeps it; a tuple pattern with `_` whose initializer is not
+  a literal tuple gives `Nothing`.
+- Not tested: `parallel` with a real worker pool (the tests have none and
+  report `no-pool`).
