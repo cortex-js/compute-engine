@@ -1,9 +1,12 @@
 # CE-1255.3: a compiled run of an Epsil program, statement by statement
 
-**Status:** DRAFT for the user, 2026-12-01, reviewed by tycho-desk the same
-day (its findings are in sections 3, 4, 5, 7, 8 and 9). Nothing is
-implemented. The decisions of section 2 are approved; the note as a whole
-waits for the user's approval.
+**Status:** APPROVED by the user on 2026-12-01, after a review by tycho-desk
+the same day (its findings are in sections 3, 4, 5, 7, 8 and 9). Work
+started 2026-12-01; this note replaces the ROADMAP entry CE-1255, whose last
+piece this is. Still open from that entry: the comparison of
+`epsilProgramSites()` with Tycho's prelude walker
+([`2026-11-19-program-sites.md`](2026-11-19-program-sites.md), "Checks before
+adoption"), which Tycho runs before it replaces its walker.
 
 **Scope:** a mode of `executeEpsil()` and `executeEpsilAsync()` in which each
 top-level statement of a program runs as compiled JavaScript when it compiles

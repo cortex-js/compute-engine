@@ -1130,29 +1130,6 @@ place, a conformance lives on the record of its owner, and the repair code
 goes. Steps: spec, section 9. A prototype of an earlier form measured the test
 changes and the cost (spec, section 8).
 
-### CE-1255. One route for an Epsil program, the sites of its names, and a program runner
-
-**Status:** ready (approved 2026-11-12); capability, L. CE-1255.1 and
-CE-1255.2 are on main. Spec: `docs/plans/2026-11-12-program-operator-spec.md`. **Witness:** corpus;
-Tycho's prelude runner (`~/dev/tycho/src/plot-core/prelude-runner.ts`) holds a
-copy of the engine's scoping rules and compiles a program statement by statement
-by hand.
-
-Tycho does not hold a copy of the engine's scoping rules: the engine gives what
-the prelude runner derives by hand. The sites query (CE-1255.2) is
-`epsilProgramSites()` (`src/epsil/program-sites.ts`): it resolves the names
-with the scope walk of the source and the scopes of the engine, not with the
-decisions of the preparation that the
-[plan](docs/plans/2026-11-19-program-sites.md) describes, and its comparison
-with Tycho's prelude walker ("Checks before adoption") is not run. One piece
-remains.
-
-- **CE-1255.3** The program runner (a separate entry above `compile()`, with an
-  asynchronous form): each value statement is a compile unit, a statement that
-  declines runs in the interpreter and the run continues compiled, every
-  top-level value is returned with its static type. A spec of its own first; the
-  opinion of the compiler session is in the spec above.
-
 ### CE-1664. Epsil editor completion: fewer names where few fit, better matching, richer insertion
 
 **Status:** ready (approved 2026-11-21); capability, L. Sub-items in priority
