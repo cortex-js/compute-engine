@@ -291,6 +291,13 @@ export function serializeEpsil(
     const isPairKey = atPairKey;
     atPairKey = false;
     if (expr === null) return new EmptyBlock(fmt);
+    // `["AddTo", t, ["Negate", e]]` is what `t -= e` parses to.
+    if (operator(expr) === 'AddTo' && operator(operand(expr, 2)) === 'Negate')
+      return serializeExpression([
+        'SubtractFrom',
+        operand(expr, 1)!,
+        operand(operand(expr, 2), 1)!,
+      ]);
     // Is this a string literal?
     if (typeof expr === 'string' && matchesString(expr)) {
       const s = stringValue(expr);

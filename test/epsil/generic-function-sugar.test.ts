@@ -782,12 +782,6 @@ describe('WHERE-CLAUSE BINDER — one binding site per declaration', () => {
     // …and the diagnostic spans the `where` clause, not the `<T>` binder.
     expect(diags![0].range[0]).toBe(source.indexOf('where'));
   });
-
-  test('…and the `<T>` clause wins: the definition still works', () => {
-    expect(
-      run('function f<T>(x: T) -> T where T: number { x }\nf(5)').value
-    ).toBe('5');
-  });
 });
 
 //
@@ -866,11 +860,6 @@ describe('WHERE-CLAUSE BINDER — clause-failure recovery', () => {
         ['Typed', 'n', { str: 'integer' }],
       ],
     ]);
-    // The pre-existing fallback semantics: the definition still runs (`T` is
-    // an unresolved — hence `unknown` — name).
-    expect(
-      run('function f(x: T, n: integer) -> T where T, U { x }\nf(1, 2)').value
-    ).toBe('1');
   });
 
   test('a SEMANTICALLY rejected clause keeps the parameter annotations (math form)', () => {

@@ -197,9 +197,9 @@ describe('an error in an element of a written list or tuple', () => {
     ['let u = [1, 2]\nlet v = [y + 1, Sqrt(g("a"))] + u', 'g("a")'],
     ['let u = [1, 2]\nlet w: any = "s"\nlet v = [1, y + Ln(w)] + u', 'w'],
     ['let w: any = "s"\nlet v = Ln(w) + Length([g(1), 2])', 'w'],
-    // A set literal records no frame for its elements either.
-    ['let v = {y + 1, g("a")}', 'let v = {y + 1, g("a")}'],
-    ['let v = [{y + 1, g("a")}, 2]', '{y + 1, g("a")}'],
+    // A set records no frame for its elements either.
+    ['let v = Set(y + 1, g("a"))', 'let v = Set(y + 1, g("a"))'],
+    ['let v = [Set(y + 1, g("a")), 2]', 'Set(y + 1, g("a"))'],
     // The argument of the parameter of a function literal can be an error
     // made in a function body.
     [

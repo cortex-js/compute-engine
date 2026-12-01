@@ -486,7 +486,8 @@ trailing arguments.
 
 Writing `->` where a function was meant — `(x, y) -> x + y`,
 `(n: integer) -> n^2` — is a diagnosed typo: the parser suggests `=>` with a
-fixit and recovers as the intended function, so the program still runs. And
+fixit. The editor reads it as the intended function, and the program does
+not run until the arrow is fixed. And
 when a declaration's annotation is a function type with named parameters, the
 lambda can be omitted entirely — `const f : (x: number) -> number = x^2 + 1`
 binds `x` from the annotation. See
@@ -1505,10 +1506,10 @@ call forms `Break()` and `Continue()`:
 if x > 1 { break }
 ```
 
-A program with this diagnostic still runs. A `break` or `continue` that
-reaches the end of a function body or the top level of the program is then
-the error `control-outside-loop`: it does not end a loop of the caller, and
-the next statements of the program run.
+A program with this diagnostic does not run. In MathJSON, a `Break` or a
+`Continue` that reaches the end of a function body or a statement of a
+`Block` is the error `control-outside-loop`: it does not end a loop of the
+caller, and the next statements of the block run.
 
 The loop context **resets at every function and lambda boundary**. A `break`
 written inside a function or lambda defined in a loop body does not target

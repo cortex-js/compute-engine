@@ -659,6 +659,14 @@ function* executeEpsilSteps(
     throw e;
   }
 
+  // A program whose parse has an error does not run (CE-2182): the tree the
+  // parser recovered is a guess, and a guess that drops a statement (`n *= 2`
+  // in a `while` loop) can change the result or never end. The diagnostics
+  // are the result; the editor and `checkEpsil()` keep the recovered tree
+  // for their own features.
+  if (diagnostics.some((x) => x.severity === 'error'))
+    return { value: ce.Nothing, diagnostics };
+
   // Unwrap a top-level `Block` into its statement list. The parser wraps a
   // multi-statement program in `Block`; a single statement is not wrapped, and
   // an empty program is `Nothing`. A top-level `Block` node is unambiguously the
@@ -682,8 +690,8 @@ function* executeEpsilSteps(
   // suppresses evaluation). One exception: a top-level `let` that re-declares
   // a name of this program is reported once, by the pass, since the loop
   // below refuses the statement itself (`declaredAtTopLevel`) and knows the
-  // report exists. Skipped when parsing produced errors: the AST of
-  // an unparseable program is a guess, and canonicalizing it sprays noise.
+  // report exists. A program whose parse has an error never gets here (the
+  // gate above).
   //
   // Cost: the pass boxes each statement, and the loop below boxes it again.
   // The two boxings are deliberately not shared — the loop boxes a statement
@@ -696,28 +704,25 @@ function* executeEpsilSteps(
   // pre-evaluation scans, which walk the whole program and have no business
   // running once the budget is gone.
   let budgetExpired: unknown;
-  if (!diagnostics.some((x) => x.severity === 'error')) {
-    try {
-      // The pass writes into `diagnostics` as it goes (rather than returning
-      // an array) so that everything it established BEFORE a deadline breach
-      // is kept — see the parameter note on `staticDiagnostics`.
-      staticDiagnostics(ce, ast, source, diagnostics);
-    } catch (e) {
-      // The pass boxes every statement, so it can outlive the host's time
-      // budget on its own. `staticDiagnostics` lets an expired budget through
-      // (its per-statement catch keeps only ordinary boxing failures) — and
-      // the pass is a report, so there is nothing to convert it into here.
-      if (!isTimeoutCancellation(e)) throw e;
-      budgetExpired = e;
-    }
+  try {
+    // The pass writes into `diagnostics` as it goes (rather than returning
+    // an array) so that everything it established BEFORE a deadline breach
+    // is kept — see the parameter note on `staticDiagnostics`.
+    staticDiagnostics(ce, ast, source, diagnostics);
+  } catch (e) {
+    // The pass boxes every statement, so it can outlive the host's time
+    // budget on its own. `staticDiagnostics` lets an expired budget through
+    // (its per-statement catch keeps only ordinary boxing failures) — and
+    // the pass is a report, so there is nothing to convert it into here.
+    if (!isTimeoutCancellation(e)) throw e;
+    budgetExpired = e;
   }
 
   // Parameters that shadow an engine constant — `f(Pi) = Pi + 1` declares a
   // parameter NAMED `Pi` (the uniform binding convention, shared with match
   // patterns), so the body's `Pi` is the argument, not π. Advisory; one
-  // diagnostic per name per program run. Skipped on parse errors for the
-  // same reason as the static pass above: the AST of an unparseable program
-  // is a guess.
+  // diagnostic per name per program run. Skipped when the static pass
+  // reported an error: that diagnostic is the one to fix first.
   if (!budgetExpired && !diagnostics.some((x) => x.severity === 'error')) {
     const reportedShadows = new Set<string>();
     for (const stmt of sourceStatements)

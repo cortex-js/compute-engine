@@ -105,7 +105,6 @@ describe('a user function shadows a head that canonicalization folds', () => {
       new ComputeEngine(),
       'Square(x) = x + 100\nSquare(3)'
     );
-    expect(r.value.toString()).toBe('9');
     expect(r.diagnostics.map((d) => d.message)).toEqual([
       ['assignment-to-library-function', 'Square'],
     ]);

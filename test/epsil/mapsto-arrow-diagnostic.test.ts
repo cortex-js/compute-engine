@@ -11,7 +11,8 @@ import { parseEpsil } from '../../src/epsil/parse-epsil';
 // after a grouping `(` or a `=` — is a function written with the wrong
 // arrow. None of these shapes is a valid dictionary key (keys are strings),
 // so the parser reports `mapsto-arrow-expected` with a fixit on the arrow and
-// RECOVERS as the intended lambda. Legitimate dictionary spellings, and a
+// RECOVERS as the intended lambda: the editor and `checkEpsil()` read the
+// recovered tree, and the program does not run (CE-2182). Legitimate dictionary spellings, and a
 // rule argument right after the `(` of a call, stay silent.
 //
 // A bare `name -> value` in a call argument is a rule (a `KeyValuePair`) in
@@ -25,6 +26,16 @@ function run(source: string): ReturnType<typeof executeEpsil> {
   return executeEpsil(new ComputeEngine(), source);
 }
 
+/** A program with a parse error does not run, and its tree holds the lambda
+ * the parser recovered. */
+function expectRecoveredLambda(
+  source: string,
+  value: ReturnType<typeof executeEpsil>['value']
+): void {
+  expect(value.json).toBe('Nothing');
+  expect(JSON.stringify(parseEpsil(source)[0])).toContain('"Function"');
+}
+
 describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
   test('a typed parameter before `->` is diagnosed and recovered', () => {
     // The original field report: TypeScript/Java muscle memory.
@@ -33,7 +44,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(16);
+    expectRecoveredLambda(src + '\nf(3)', value);
     // The fixit replaces the arrow itself.
     const [start, end, replacement] = diagnostics[0].fixits![0];
     expect(src.slice(0, start) + replacement + src.slice(end)).toBe(
@@ -46,7 +57,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(4);
+    expectRecoveredLambda('const f = (x) -> x + 1\nf(3)', value);
   });
 
   test('a parameter tuple before `->` is diagnosed and recovered', () => {
@@ -54,7 +65,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(5);
+    expectRecoveredLambda('const f = (a, b) -> a + b\nf(2, 3)', value);
   });
 
   test('an empty `()` before `->` is a zero-parameter lambda', () => {
@@ -62,7 +73,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(42);
+    expectRecoveredLambda('const t = () -> 42\nt()', value);
   });
 
   test('a parenthesized parameter in a call argument is diagnosed and recovered', () => {
@@ -72,7 +83,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(9);
+    expectRecoveredLambda('apply((x) -> x^2, 3)', value);
   });
 
   test('a bare symbol after a grouping `(` before `->` is diagnosed and recovered', () => {
@@ -80,7 +91,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(4);
+    expectRecoveredLambda('const g = (x -> x + 1)\ng(3)', value);
   });
 
   test('a bare symbol after `=` before `->` is diagnosed and recovered', () => {
@@ -88,7 +99,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(4);
+    expectRecoveredLambda('const g = x -> x + 1\ng(3)', value);
   });
 
   test('a bare symbol after a pipe operator before `->` is diagnosed and recovered', () => {
@@ -102,7 +113,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.toString()).toBe('[1,4,9,16,25]');
+    expectRecoveredLambda(src, value);
     const [start, end, replacement] = diagnostics[0].fixits![0];
     expect(src.slice(0, start) + replacement + src.slice(end)).toBe(
       '1..5 |> x => x^2'
@@ -120,7 +131,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — wrong-arrow lambdas', () => {
       expect(result.diagnostics.map((d) => d.message[0])).toEqual([
         'mapsto-arrow-expected',
       ]);
-      expect(result.value.toString()).toBe('[2,3,4]');
+      expectRecoveredLambda(src, result.value);
     }
   });
 });

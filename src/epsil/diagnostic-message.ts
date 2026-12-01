@@ -93,7 +93,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'chained-assignment':
       return `An assignment is a statement, not a value, so assignments do not chain; write two statements, "b := 5; a := b", or "a := (b == 5)" if the comparison was meant`;
     case 'add-to-target':
-      return `The target of "+=" must be a variable or an element at integer positions: "s += e", "L[i] += e" or "p.pixels[i] += e"`;
+      return `The target of "+=" or "-=" must be a variable or an element at integer positions: "s += e", "L[i] += e" or "p.pixels[i] += e"`;
     case 'parallel-clause-not-first':
       return `Only the first clause of a comprehension can be "parallel": the other clauses run in order inside each pass of the first one`;
     case 'parallel-outer-write':
@@ -124,6 +124,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The "match" on a "${args[0]}" value has no case for ${args[1]}; add a case for each, or a final "_" case`;
     case 'equation-not-assignment':
       return `"${args[0]}" here is an equation, not an assignment, and nothing reads its value; write "do { ${args[0]} }" to assign (a function that writes a variable outside itself also declares the "scope" effect), or "==" to compare`;
+    case 'list-changed-in-place':
+      return `A list does not change in place, and "${args[1]}" is not a function of a list: write "${args[0]} = append(${args[0]}, ${args[2]})"`;
+    case 'add-to-one-element-list':
+      return `"+=" adds "${args[1]}" to each element of "${args[0]}", as "+" does on lists; to append, write "${args[0]} = append(${args[0]}, ${args[1]})"`;
     case 'nominal-tuple-comparison':
       return `Comparing a "${args[0]}" value with a plain tuple gives ${args[1]}. To compare the fields, use a "${args[0]}" value on both sides.`;
     case 'range-pattern-empty':

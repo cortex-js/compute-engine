@@ -1,0 +1,62 @@
+// Stage A timing: protocol dispatch and property reads, and declaration of 20 types.
+const root = process.env.CE_ROOT!;
+const N = Number(process.env.N ?? 300);
+const RUNS = Number(process.env.RUNS ?? 7);
+const { ComputeEngine } = await import(root + '/src/compute-engine/index.ts');
+const { executeEpsil } = await import(root + '/src/epsil/execute-epsil.ts');
+
+const decl = `
+protocol Shape {
+  function area(self: Self) -> real
+  readonly w: real
+}
+type Rect = object{w: real, h: real} is Shape { function area(self) { self.w * self.h } }
+type Sq = object{w: real} is Shape { function area(self) { self.w * self.w } }
+type Circ = object{w: real} is Shape { function area(self) { 3 * self.w * self.w } }
+`;
+const loop = `
+let shapes = [Rect(w: 1, h: 2), Sq(w: 3), Circ(w: 2)]
+let total = 0
+for i in 1..${N} { for s in shapes { total = total + s.area() + s.w } }
+total
+`;
+let twenty = '';
+for (let i = 0; i < 20; i++)
+  twenty += i % 2 === 0
+    ? `type T${i} = tuple<a: real, b: real>\n`
+    : `type T${i} = object{a: real, b: integer} is Shape { function area(self) { self.a } get w(self) -> real { self.a } }\n`;
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+const time = (f: () => void) => {
+  const t = performance.now();
+  f();
+  return performance.now() - t;
+};
+
+const dispatch: number[] = [];
+const declare: number[] = [];
+const redeclare: number[] = [];
+let value = '';
+for (let r = 0; r < RUNS; r++) {
+  const ce = new ComputeEngine();
+  executeEpsil(ce, decl);
+  dispatch.push(time(() => {
+    const res = executeEpsil(ce, loop);
+    value = String(res.value ?? res.result) + ' ' + JSON.stringify(res.diagnostics.map((d: any) => d.message ?? d.code));
+  }));
+  const ce2 = new ComputeEngine();
+  executeEpsil(ce2, decl);
+  declare.push(time(() => executeEpsil(ce2, twenty)));
+  // The same program run again: under stage A, 20 new records.
+  redeclare.push(time(() => executeEpsil(ce2, twenty)));
+}
+{ const ce3 = new ComputeEngine(); executeEpsil(ce3, decl);
+  const a = executeEpsil(ce3, twenty); const b = executeEpsil(ce3, twenty);
+  const c = executeEpsil(ce3, 'T1(a: 2, b: 3).area() + T3(a: 1, b: 1).w');
+  console.log('check:', JSON.stringify(a.diagnostics.map((d: any) => d.message)).slice(0,200), JSON.stringify(b.diagnostics.map((d: any) => d.message)).slice(0,200), String(c.value ?? c.result)); }
+console.log(JSON.stringify({ root, N, RUNS, value: value.slice(0, 80),
+  dispatchMs: median(dispatch), declare20Ms: median(declare), redeclare20Ms: median(redeclare),
+  all: { dispatch: dispatch.map(Math.round), declare: declare.map(Math.round), redeclare: redeclare.map(Math.round) } }));

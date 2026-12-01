@@ -7294,8 +7294,28 @@ export class Parser {
    * (local) `offset`. Used to resume Epsil parsing after a type subparse
    * consumed a prefix of the raw source. */
   private advanceToOffset(offset: number): void {
-    while (this.current.type !== 'EOF' && this.current.start < offset)
+    while (this.current.type !== 'EOF' && this.current.start < offset) {
+      const t = this.current;
+      // An operator token that the end of a type cuts in two: in
+      // `let xs: list<real>=[]` the lexer reads `>=` as one token, and the
+      // type ends after its `>`. The rest (`=`) is the next token. (Only a
+      // rest that starts with `=`: the `?` of `list<real>?` is the type's.)
+      if (
+        t.type === 'OPERATOR' &&
+        t.end > offset &&
+        t.text[offset - t.start] === '='
+      ) {
+        this.tokens[this.pos] = {
+          ...t,
+          text: t.text.slice(offset - t.start),
+          start: offset,
+          precededByWhitespace: false,
+          precededByLinebreak: false,
+        };
+        return;
+      }
       this.advance();
+    }
   }
 
   /** Emit exactly one diagnostic for an unexpected token. The end of the
@@ -7653,7 +7673,9 @@ export class Parser {
       // two statements, `b := 5; a := b`.
       if (
         (asAssign && right === this.lastBareEqualNode) ||
-        ((def.name === 'Assign' || def.name === 'AddTo') &&
+        ((def.name === 'Assign' ||
+          def.name === 'AddTo' ||
+          def.name === 'SubtractFrom') &&
           (operator(right) === 'Assign' || operator(right) === 'AddTo'))
       )
         this.error(
@@ -8446,6 +8468,18 @@ export class Parser {
 
     if (def.name === 'AddTo')
       return this.addToAssignment(left, right, start, end);
+    // `t -= e` is `t += -e` (`operators.ts`, the `SubtractFrom` row).
+    if (def.name === 'SubtractFrom')
+      return this.addToAssignment(
+        left,
+        this.wrap(
+          ['Negate', right],
+          this.outerStart(right) ?? start,
+          this.outerEnd(right) ?? end
+        ),
+        start,
+        end
+      );
 
     // A parenthesized comparison is an operand, never a link of a chain:
     // `(a < b) <= c` compares the truth value of `a < b` with `c`.

@@ -505,9 +505,25 @@ L
 The base of an element can be any expression that gives an
 [array](/epsil/evaluation/#arrays): `p.pixels[i] += e` and `f(x)[i] += e`
 add `e` to a cell of that array. Any other target (a field `p.x`, a call, a
-string position) is the error `add-to-target`. `+=` is the only compound
-assignment. In the body of a
+string position) is the error `add-to-target`. In the body of a
 [`parallel for` loop](/epsil/control-flow/#parallel-loops), it adds a
 contribution to a variable declared outside the loop. The MathJSON form is
 `["AddTo", target, e]`.
+
+`s -= e` subtracts `e`: it is `s += -e`, with the same targets and the same
+rules, also in a `parallel for` loop. Its MathJSON form is
+`["AddTo", target, ["Negate", e]]`.
+
+```epsil-live
+let n = 3
+let steps = []
+while n > 0 {
+  steps = append(steps, n)
+  n -= 1
+}
+steps
+// ➔ [3, 2, 1]
+```
+
+`+=` and `-=` are the only compound assignments.
 

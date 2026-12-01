@@ -502,12 +502,13 @@ describe('EPSIL EXECUTE — static (canonicalization-time) type errors', () => {
     // `(n) -> n^2 + 1` used to surface only as a static-type-error (a
     // `KeyValuePair` whose key must be a string, found by the initializer
     // descent above). The parser now diagnoses the wrong arrow directly —
-    // with a fixit — and recovers as the intended lambda.
+    // with a fixit — and recovers as the intended lambda. The program does
+    // not run (CE-2182).
     const { value, diagnostics } = run('let f = (n) -> n^2 + 1\nf(3)');
     expect(diagnostics.map((x) => x.message[0])).toEqual([
       'mapsto-arrow-expected',
     ]);
-    expect(value.re).toBe(10);
+    expect(value.json).toBe('Nothing');
   });
 
   test('a dictionary literal built with `->` stays clean', () => {
@@ -1420,12 +1421,6 @@ describe('EPSIL EXECUTE — collection-literal spread', () => {
     const printed = run('{"a\\"b\\\\c" -> "x\\ny"}').value.toString();
     expect(printed).toBe('{"a\\"b\\\\c" -> "x\\ny"}');
     expect(run(printed).value.toString()).toBe(printed);
-  });
-
-  test('a set spread into a LIST literal stays a list (no dedup)', () => {
-    const { value } = run('let s = {1, 2}\n[...s, 2]');
-    expect(value.toString()).toBe('[1,2,2]');
-    expect(value.type.matches('list')).toBe(true);
   });
 
   test('a spread of a VALUELESS dictionary-typed symbol stays symbolic', () => {

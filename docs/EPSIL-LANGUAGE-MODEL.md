@@ -89,7 +89,9 @@ that does not know the rules below fails closed on them.
 `t += e` lowers to `["AddTo", t, e]`, where `t` is a symbol or an `At` form
 (`L[i] += e` → `["AddTo", ["At", "L", "i"], "e"]`). Outside a parallel loop
 it is `Assign(t, Add(t, e))`, or `Assign(L, ReplaceAt(L, i, Add(At(L, i),
-e)))`, with each position evaluated once.
+e)))`, with each position evaluated once. `t -= e` lowers to
+`["AddTo", t, ["Negate", e]]`, so it follows every rule of `+=`; the
+serializer prints that form as `t -= e`.
 
 The static checks (`src/epsil/parallel-checks.ts`) make the result of a
 parallel loop independent of the order of its passes: the body changes an

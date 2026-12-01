@@ -119,10 +119,13 @@ describe('A SET IS WRITTEN WITH ITS CONSTRUCTOR', () => {
       'dictionary-arrow-expected',
     ]);
     expect(serializeEpsil(comprehension!)).toBe('{k -> 2k for k in ks}');
-    // The entries are read as written with `->`.
-    const ce = new ComputeEngine();
-    expect(String(executeEpsil(ce, '{"a": 1, b: 2}').value)).toBe(
-      String(executeEpsil(ce, '{"a" -> 1, b -> 2}').value)
+    // The entries are read as written with `->`, and the program does not
+    // run (CE-2182).
+    expect(serializeEpsil(parseEpsil('{"a": 1, b: 2}')[0]!)).toBe(
+      serializeEpsil(parseEpsil('{"a" -> 1, b -> 2}')[0]!)
+    );
+    expect(executeEpsil(new ComputeEngine(), '{"a": 1, b: 2}').value.json).toBe(
+      'Nothing'
     );
   });
 

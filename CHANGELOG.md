@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **Epsil has `-=`.** `s -= e` subtracts `e` from a variable or an element
+  (`L[i] -= 1`): it is `s += -e` (`["AddTo", s, ["Negate", e]]`), also in a
+  `parallel for` loop. Before, `-=` was a syntax error, and a program that used
+  it ran without that statement.
+
 - **`epsil format` and `formatEpsil()` write a program in the Epsil style.**
   The style is fixed: an indent of two spaces, lines within 80 columns,
   `x^2` and `1..10` tight and the other operators spaced, one element per
@@ -78,6 +83,33 @@
   or `export` is now an import or an export (`import = 3` is a syntax error),
   and a use of the name in an expression is reported as `reserved-word`.
   Write such a name in its verbatim form: `` `import` ``.
+
+- **An Epsil program whose parse has an error does not run.**
+  `executeEpsil()` returns the diagnostics and the value `Nothing`, and runs
+  no statement. The tree that the parser recovered is a guess at the program:
+  `while n < 100 { n *= 2 }` lost `n *= 2` and never ended. This includes
+  the errors that recover with a meaning, which ran before: a wrong lambda
+  arrow (`x -> x + 1`), `break` or `Break()` outside a loop (the next
+  statements ran), a library name as the head of a definition (`Sin(x) := 5`),
+  `xs["a"] = 1`, `(a, b) = (b, a)`, a `type` in a block, `{1, 2}` and
+  `{a: 1}`. A warning does not stop the run. `checkEpsil()` and the editor
+  functions keep the recovered tree (CE-2182).
+
+### Improvements
+
+- **Epsil reports the JavaScript and Python ways of adding to a list.**
+  `xs.push(e)` and `xs.append(e)` on a list are the static error
+  `list-changed-in-place`: a list does not change in place. `xs += [e]` on
+  a list is the warning `add-to-one-element-list`: `+` on lists adds element
+  by element, so `out = [1]; out += [5]` gives `[6]`; it is an error after
+  `let xs = []`, where the addition fails. The errors have the fixit
+  `xs = append(xs, e)` when the call or the `+=` is a statement of its own
+  outside a function, or on a list that the function declares (CE-2174).
+
+### Resolved Issues
+
+- **`let xs:list<real>=[]`, with no space before `=`, is a declaration.** The
+  lexer read `>=` as one token, and the parser dropped the `=` with it.
 
 ## 0.208.0 _2026-11-30_
 

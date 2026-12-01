@@ -65,7 +65,7 @@ describe('Spread of a parameter in a function body (Tycho item 331)', () => {
   });
 
   test('Epsil: set literal with a spread parameter', () => {
-    expect(epsil('g(a) = {...a, 0}\ng([9, 9])')).toBe('["Set",0,9]');
+    expect(epsil('g(a) = set(...a, 0)\ng([9, 9])')).toBe('["Set",0,9]');
   });
 
   test('box route: the parameter is inferred as a collection', () => {

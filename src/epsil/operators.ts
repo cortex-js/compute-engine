@@ -174,6 +174,19 @@ export const OPERATORS: OperatorDef[] = [
     assoc: 'right',
     relational: true,
   },
+  // `t -= e` is `t += -e`: the parser lowers it to `["AddTo", t,
+  // ["Negate", e]]`, so every rule of `+=` (the targets, the accumulators of
+  // a `parallel for` loop, compilation) applies to it, and the serializer
+  // prints that form as `t -= e`. `SubtractFrom` is the name of this row
+  // only; no MathJSON node has it. The lexer already read `-=` as one token.
+  {
+    name: 'SubtractFrom',
+    symbol: '-=',
+    precedence: 10,
+    kind: 'infix',
+    assoc: 'right',
+    relational: true,
+  },
   // Anonymous-function (mapsto) arrow `x => expr`. Maximal-munches as one
   // OPERATOR token, distinct from `->` (KeyValuePair, which also writes
   // function TYPES) and `>=`. It binds very loosely (just above `Assign`, so
