@@ -3775,15 +3775,25 @@ function asIndexedCollectionResult(
   fixedShapes: ReadonlyArray<Type>,
   absentCell: Type | undefined
 ): Type {
+  if (!triggers.some((t) => holdsNumericPoint(t))) return result;
   const elements = numericListResultBesidePoint(result, triggers);
-  if (elements === undefined) return result;
   const besideList = [...triggers, ...fixedShapes].some((t) => {
     const r = resolveTypeAlias(t);
     return typeof r !== 'string' && r.kind === 'list';
   });
-  const arms: Type[] = [
-    besideList ? result : { kind: 'indexed_collection', elements },
-  ];
+  // A result of a rank higher than 1 (beside `n: list<list<number>>`) is
+  // kept, and gets the arms of the lists of points below. A tensor of
+  // unknown rank (beside `b: broadcastable<number>`) is kept beside
+  // `indexed_collection<C>`: `b` can hold a matrix, and the value is then a
+  // matrix, or a number, and the value is then a point.
+  const arms: Type[] = [];
+  if (besideList || elements === undefined) arms.push(result);
+  else {
+    arms.push({ kind: 'indexed_collection', elements });
+    const r = resolveTypeAlias(result);
+    if (typeof r !== 'string' && r.kind === 'list' && r.dimensions === null)
+      arms.push(result);
+  }
   if (operator === 'Multiply' || operator === 'Divide')
     arms.push(
       ...pointScaledByCollectionsTypes(
@@ -3840,7 +3850,7 @@ function numericListResultBesidePoint(
   result: Type,
   triggers: ReadonlyArray<Type>
 ): Type | undefined {
-  if (!triggers.some(holdsNumericPoint)) return undefined;
+  if (!triggers.some((t) => holdsNumericPoint(t))) return undefined;
   const r = resolveTypeAlias(result);
   if (typeof r === 'string' || r.kind !== 'list') return undefined;
   if (r.dimensions != null && r.dimensions.length !== 1) return undefined;

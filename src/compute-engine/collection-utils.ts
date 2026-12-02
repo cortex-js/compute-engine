@@ -3060,17 +3060,25 @@ export function shapedBroadcastResultType(
 }
 
 /**
- * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`. Such
+ * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`, or
+ * is a union with such an arm (`indexed_collection<number> | number`). Such
  * an operand can hold a point as well as a list (`u := (1, 2)` or
  * `u := [1, 2]`).
  */
-export function holdsNumericPoint(t: Readonly<Type>): boolean {
-  const r = resolveTypeAlias(t);
-  return (
-    typeof r !== 'string' &&
-    r.kind === 'indexed_collection' &&
-    isSubtype(r.elements, 'number')
-  );
+export function holdsNumericPoint(
+  t: Readonly<Type>,
+  seen?: AliasDescent
+): boolean {
+  // The alias unfold runs under the descent guard: an alias that names
+  // itself as a union arm (`type alias c = list<integer> | (c | integer)`)
+  // stops at its first repeat on a path.
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (typeof r === 'string') return false;
+  if (r.kind === 'union')
+    return r.types.some((x) => holdsNumericPoint(x, unfolded.seen));
+  return r.kind === 'indexed_collection' && isSubtype(r.elements, 'number');
 }
 
 /**

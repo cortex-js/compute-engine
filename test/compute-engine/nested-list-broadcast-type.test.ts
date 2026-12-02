@@ -7,6 +7,7 @@ import {
 } from '../../src/compute-engine/boxed-expression/operand-descriptor';
 import { parseType } from '../../src/common/type/parse';
 import { typeToString } from '../../src/common/type/serialize';
+import { expectTypeBetween } from '../utils';
 
 //
 // Broadcast result types over nested lists. No case has an absent cell,
@@ -833,5 +834,83 @@ describe('a list with dimensions divided by a scalar call (CE-59)', () => {
     ce.assign('g', ce.box(['Function', ['Add', 'x', 1], 'x']));
     const v = ce.box(json as any).evaluate();
     expect(v.type.matches(e.type)).toBe(true);
+  });
+});
+
+//
+// CE-2156: an operand of no stated rank (`indexed_collection<number>`, a
+// `range`, a union of numbers and lists of rank 1) beside an operand of a
+// higher rank. The broadcast maps it over the rows of the deeper operand, so
+// the value has the higher rank: with `u := [1, 2]`, `u / [[1, 2], [3, 4]]`
+// is a matrix. The type was a list of rank 1, which does not hold it.
+//
+describe('CE-2156: an operand of no rank beside a deeper operand', () => {
+  const M = ['List', ['List', 1, 2], ['List', 3, 4]];
+  const N = ['List', ['List', 1, 2], ['List', 3]];
+  const POINT = ['Tuple', 1, 2];
+  const LIST = ['List', 1, 2];
+
+  function engine(): ComputeEngine {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'indexed_collection<number>');
+    ce.declare('a', 'indexed_collection<number> | number');
+    ce.declare('s', 'number | list<number>');
+    ce.declare('r', 'range');
+    ce.declare('n', 'list<list<number>>');
+    ce.declare('b', 'broadcastable<number>');
+    return ce;
+  }
+
+  // Each case: the expression, the values assigned after the type is read,
+  // and a type of rank 1 that the result must not be narrowed to.
+  test.each([
+    [['Divide', 'u', M], { u: LIST }, 'list<number>'],
+    [['Divide', 'u', M], { u: POINT }, 'list<number>'],
+    [['Divide', 'u', 'n'], { u: LIST, n: N }, 'list<number> | list<tuple>'],
+    [['Divide', 'u', 'n'], { u: POINT, n: N }, 'list<number> | list<tuple>'],
+    [['Multiply', 'u', 'n'], { u: POINT, n: N }, 'list<number | tuple>'],
+    [['Add', 'u', 'n'], { u: LIST, n: N }, 'list<number>'],
+    [['Sin', ['Add', 'u', 'n']], { u: LIST, n: N }, 'list<number>'],
+    [['Divide', 's', M], { s: LIST }, 'list<number>'],
+    [['Divide', 's', M], { s: 5 }, 'list<number>'],
+    [['Divide', 'u', 'b'], { u: LIST, b: M }, 'indexed_collection<number>'],
+    [['Add', 'u', 'b'], { u: LIST, b: M }, 'indexed_collection<number>'],
+    // `b` can also hold a number: a point divided by it is a point.
+    [['Divide', 'u', 'b'], { u: POINT, b: 3 }, 'list<any>'],
+    [['Multiply', 'u', 'b'], { u: POINT, b: M }, 'indexed_collection<number>'],
+    // An operand typed `indexed_collection<number> | number` can hold a
+    // point, which a product or a quotient scales by each number of a list.
+    [['Multiply', 'a', LIST], { a: POINT }, 'indexed_collection<number>'],
+    [['Multiply', LIST, 'a'], { a: POINT }, 'indexed_collection<number>'],
+    [['Divide', 'a', LIST], { a: POINT }, 'list<number>'],
+    [['Divide', 'a', LIST], { a: 3 }, 'list<tuple>'],
+  ])('%j holds its value for %j', (json, values, rankOne) => {
+    const ce = engine();
+    const q = ce.box(json as any);
+    const type = q.type;
+    expectTypeBetween(type, { atMost: 'any', above: rankOne });
+    for (const [name, value] of Object.entries(values))
+      ce.assign(name, ce.box(value as any));
+    const v = q.N();
+    expect(v.operator).not.toBe('Error');
+    expect(v.type.matches(type)).toBe(true);
+  });
+
+  test('a `range` beside a matrix is not typed as a list of rank 1', () => {
+    const ce = engine();
+    expectTypeBetween(ce.box(['Divide', 'r', M] as any), {
+      atMost: 'list<any>',
+      above: 'list<number>',
+    });
+  });
+
+  test('beside a list of rank 1 the result stays a list of rank 1', () => {
+    const ce = engine();
+    expectTypeBetween(ce.box(['Divide', 'u', LIST] as any), {
+      atMost: 'list<number> | list<tuple>',
+    });
+    expectTypeBetween(ce.box(['Sin', 'u'] as any), {
+      atMost: 'indexed_collection<number>',
+    });
   });
 });

@@ -17,6 +17,25 @@
   `flatten`, and `sn` offered 29 names such as `scan` and `sign`; now they
   offer none. `idM` still gives `identityMatrix`, and
   `parFr` still gives `partialFraction`.
+- **A broadcast of an indexed collection beside a list of a higher rank is
+  typed with the rank of that list** (CE-2156). With
+  `u: indexed_collection<number>`, `u / [[1, 2], [3, 4]]` was typed
+  `list<number> | matrix<tuple^(2x2)>`, but for `u := [1, 2]` its value is a
+  matrix. It is now typed `matrix<tuple^(2x2)> | tensor`. With
+  `n: list<list<number>>`, `u / n` is now typed
+  `list<list<number>> | list<list<tuple>>`, not
+  `list<list<tuple>> | list<number>`. Beside `b: broadcastable<number>`,
+  which can hold a matrix, `u + b` is now typed
+  `indexed_collection<number> | tensor`, not `indexed_collection<number>`. The
+  same applies to a `range` and to a union of numbers and lists of rank 1
+  beside a list of a higher rank: with `s: number | list<number>`,
+  `s / [[1, 2], [3, 4]]` is now typed `tensor`, not `list<number>`. A
+  product or a quotient of an operand typed
+  `indexed_collection<number> | number` and a list now also holds the list
+  of points that it gives for a point: with `a := (1, 2)`, `a · [1, 2]` is
+  `[(1, 2), (2, 4)]`, and it is now typed
+  `indexed_collection<number> | list<tuple^2>`, not
+  `indexed_collection<number>`.
 
 ## 0.209.0 _2026-12-01_
 
