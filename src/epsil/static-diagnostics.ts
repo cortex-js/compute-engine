@@ -2395,7 +2395,9 @@ function statementHolding(
  * the target of a compound assignment (`c += 1`, `c[1] += 1`) as a `read`;
  * such a `read` is a write too (`writeSites()`). An assignment to a binding
  * that shadows the constant (a `let c`, a parameter `c`, a loop variable
- * `c`) is in the group of that binding, and is not reported. An indexed
+ * `c`) is in the group of that binding, and is not reported; an assignment
+ * in the collection of a `for` whose variable is `c` writes the constant,
+ * and is reported (`for c in (do { c = 3; [1] }) { c }`). An indexed
  * assignment (`c[1] = 2`) is a `write` of `c` and is reported too, except
  * when its canonical form is the store of a cell, `Assign(At(c, …), v)` or
  * `AddTo(At(c, …), v)` (`writeSites()`), which does not change the binding.
@@ -2451,7 +2453,15 @@ function registerConstant(
         occurrence.end <= other.scope[1] &&
         group.scope[0] <= other.scope[0] &&
         other.scope[1] <= group.scope[1] &&
-        (other.scope[0] !== group.scope[0] || other.scope[1] !== group.scope[1])
+        (other.scope[0] !== group.scope[0] ||
+          other.scope[1] !== group.scope[1]) &&
+        // The collection of a `for` is read outside the scope of its
+        // variable (`hidden`): a write there writes the constant.
+        !(
+          other.hidden !== undefined &&
+          other.hidden[0] <= occurrence.start &&
+          occurrence.end <= other.hidden[1]
+        )
     );
     return !shadowed;
   });

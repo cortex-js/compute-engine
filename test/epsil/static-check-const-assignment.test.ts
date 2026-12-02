@@ -208,6 +208,28 @@ describe('EPSIL CHECK: NO REPORT', () => {
     expect(run(source).value.toString()).toBe('1');
   });
 
+  test('a loop variable does not shadow the constant in its collection', () => {
+    // The collection of a `for` is read outside the scope of its variable,
+    // so the assignment in it is an assignment to the constant.
+    for (const [source, at] of [
+      ['const c = 1\nfor c in (do { c = 3; [1] }) { c }\nc', 'c = 3'],
+      ['const c = 1\nfor c in (do { c += 3; [1] }) { c }\nc', 'c += 3'],
+      ['const c = 1\n[c for c in (do { c = 3; [1] })]', 'c = 3'],
+    ]) {
+      expect(check(source).map((d) => [d.message[3], d.at])).toEqual([
+        ['constant-assignment', at],
+      ]);
+      expect(run(source).diagnostics.map((d) => d.message[3])).toEqual([
+        'constant-assignment',
+      ]);
+    }
+    // In the collection of an inner loop, the name is the variable of the
+    // outer loop.
+    expect(
+      check('const c = 1\nfor c in [1] { for c in (do { c = 3; [1] }) { c } }')
+    ).toEqual([]);
+  });
+
   test('a write before a `let` of the block is a read-before-declaration', () => {
     // The write targets the local of the block, not the constant.
     const source = 'const c = 1\ndo { c = 5; let c = 2; c }';

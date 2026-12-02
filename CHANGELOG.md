@@ -57,6 +57,13 @@
   such an argument: with `g := (l: list<number>) ↦ Length(l)`,
   `h := a ↦ g(2a)` was refused when it was defined, and `h([1, 2])` is now
   `2`.
+- **An assignment to a constant in the collection of a `for` loop is
+  reported** (CE-2176). The collection is read outside the scope of the loop
+  variable, so in `const c = 1` then `for c in (do { c = 3; [1] }) { c }`
+  the assignment `c = 3` is an assignment to the constant. The static check
+  and the run gave no message; they now report "cannot assign a value to
+  the constant `c`" (`constant-assignment`), as for the same assignment
+  outside the loop.
 - **A quotient by a product with the number 0 as a factor no longer
   simplifies to 0** (CE-2203). `1 / (0·x)` and `y / (0·x)` simplified to `0`,
   and `y.div(0·x)` gave `0`, but the value of `1 / (0·x)` is `~oo`. The
