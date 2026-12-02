@@ -329,7 +329,9 @@ function addUntracked(
 }
 
 /** The `[start, end)` source offsets the parser stamped on a node, if any. */
-function rangeOf(node: MathJsonExpression | null): [number, number] | undefined {
+function rangeOf(
+  node: MathJsonExpression | null
+): [number, number] | undefined {
   if (node === null || typeof node !== 'object' || Array.isArray(node))
     return undefined;
   const offsets = (node as { sourceOffsets?: unknown }).sourceOffsets;
