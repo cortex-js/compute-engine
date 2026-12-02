@@ -1339,6 +1339,51 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       ]);
     }
   });
+
+  // CE-2231
+  test('the differential in the last factor of the body of the big operator', () => {
+    const latex = '\\int_1^2 \\sum_{k=1}^{3} \\frac{k\\,dx}{x}';
+    expect(raw(latex)).toEqual([
+      'Integrate',
+      [
+        'Sum',
+        ['Divide', ['InvisibleOperator', 'k', ['HorizontalSpacing', 3]], 'x'],
+        ['Tuple', 'k', 1, 3],
+      ],
+      ['Tuple', 'x', 1, 2],
+    ]);
+    expect(value(latex)).toBe('6ln(2)');
+    expect(value('\\int_1^2 \\sum_{k=1}^{3} k\\frac{dx}{x}')).toBe('6ln(2)');
+    expect(value('\\int_1^2 \\sum_{k=1}^{3} -\\frac{k\\,dx}{x}')).toBe(
+      '-6ln(2)'
+    );
+    expect(value('\\int_1^2 \\prod_{k=1}^{2} \\frac{k\\,dx}{x}')).toBe('1');
+    expect(value('\\int_1^2 \\sum_{k=1}^{3} (dx)')).toBe('3');
+    // The enclosing integral, with no differential of its own, takes the
+    // last one, `dy`, and the inner integral is made again over `x`, the
+    // differential of the fraction
+    const nested = '\\int_1^2\\int_1^2 \\sum_{k=1}^{3} k \\frac{dx}{x} \\, dy';
+    expect(raw(nested)).toEqual([
+      'Integrate',
+      [
+        'Integrate',
+        ['Sum', ['Multiply', 'k', ['Divide', 1, 'x']], ['Tuple', 'k', 1, 3]],
+        ['Tuple', 'x', 1, 2],
+      ],
+      ['Tuple', 'y', 1, 2],
+    ]);
+    expect(value(nested)).toBe('6ln(2)');
+    // A `d` before a variable at the end of the body is a factor
+    expect(raw('\\int_0^1\\int_0^1 \\sum_{k=1}^{3} d k \\, dx')).toEqual([
+      'Integrate',
+      [
+        'Integrate',
+        ['Sum', ['InvisibleOperator', 'd', 'k'], ['Tuple', 'k', 1, 3]],
+        ['Tuple', 'x', 0, 1],
+      ],
+      ['Tuple', 'Nothing', 0, 1],
+    ]);
+  });
 });
 
 describe('EXOTIC INTEGRALS', () => {

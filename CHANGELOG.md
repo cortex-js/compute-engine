@@ -39,6 +39,15 @@
 
 ### Resolved Issues
 
+- **An integral of a sum whose differential is in the last factor of the
+  body of the sum has its value** (CE-2231).
+  `\int_1^2 \sum_{k=1}^{3} \frac{k\,dx}{x}` was `9`: the integral found no
+  differential and took the `d` of the numerator as its variable. It is now
+  `6 ln(2)`, as `\int_1^2 \sum_{k=1}^{3} \frac{k}{x}\,dx` gives. The same
+  holds for `\prod`, and for `\int_1^2\int_1^2 \sum_{k=1}^{3} k\frac{dx}{x}\,dy`,
+  where the inner integral is over `x` and the outer one over `y`. A `d`
+  before a variable at the end of the body of the sum
+  (`\sum_{k=1}^{3} d k`) is still a factor.
 - **The numeric value of a point symbol scaled by a list symbol has the
   scaled point in each cell** (CE-2152). With `t := (1, 2)` and
   `w := [1, 2]`, `(t·w).N()` was `[t, (2, 4)]`: the cell for the factor 1
