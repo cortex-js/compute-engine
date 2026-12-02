@@ -76,6 +76,7 @@ import type {
 import {
   armwiseUnionBroadcastResultType,
   isArmedOperandType,
+  isCollectionOnlyUnion,
   isScalarUnionWithTupleArm,
   dimensionlessIndexedElement,
   isRecordShapedType,
@@ -3256,10 +3257,27 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // needs every trigger to be a union), under the heads of
     // `typesPointArmTrigger`. Typed arm by arm, the point arm beside a number
     // cell has no sum and is left out, and `U + W` is `list<real>`.
+    //
+    // Not under `Multiply` or `Divide` for a union of collections only
+    // (`isCollectionOnlyUnion`) beside another collection operand, when a
+    // trigger is an `indexed_collection` of numbers (`holdsNumericPoint`):
+    // such a trigger can hold a point, which these heads scale by each cell
+    // of the other operand (with `a: list<number> | list<tuple<number,
+    // number>>`, `a · u` for `u := (1, 2, 3)` and `a := [1, 2]` is a list of
+    // points of length 3), and the arms of its element (`number`) do not
+    // describe that value. The typing below adds those lists of points
+    // (`asIndexedCollectionResult`), as it did before such a union was typed
+    // arm by arm.
+    const scalesPointByCollectionUnion =
+      (input.operator === 'Multiply' || input.operator === 'Divide') &&
+      types.some((t) => holdsNumericPoint(t)) &&
+      types.some((t) => isCollectionOnlyUnion(t)) &&
+      types.length + fixedShapeLists.filter((t) => t !== undefined).length > 1;
     if (
       (!fixedShapeBesideTriggers || readsFixedShape) &&
       input.armwiseTupleArms === true &&
-      input.armCellResult !== undefined
+      input.armCellResult !== undefined &&
+      !scalesPointByCollectionUnion
     ) {
       // A `broadcastable<E>` trigger that holds a collection now holds the
       // collection arm of the broadcastable (`broadcastCollectionArm`):
@@ -3727,9 +3745,18 @@ function hasTupleCell(t: Type, seen?: AliasDescent): boolean {
   // again, and that arm answers `false`, the neutral answer for "some arm".
   const unfolded = unfoldAliasOnDescent(t, seen);
   if (unfolded === undefined) return false;
-  const element = dimensionlessIndexedElement(unfolded.type);
-  if (element !== undefined) return hasTupleArm(element, unfolded.seen);
   const r = unfolded.type;
+  // A union of collections only (`list<number> | list<tuple^2>`): the cell
+  // is that of the branch that holds, so each branch is read, a branch with
+  // dimensions too. `dimensionlessIndexedElement` answers the element of
+  // the first branch.
+  if (typeof r !== 'string' && r.kind === 'union' && isCollectionOnlyUnion(r))
+    return r.types.some((m) => {
+      const element = dimensionlessIndexedElement(m, unfolded.seen, true);
+      return element !== undefined && hasTupleArm(element, unfolded.seen);
+    });
+  const element = dimensionlessIndexedElement(r);
+  if (element !== undefined) return hasTupleArm(element, unfolded.seen);
   if (typeof r !== 'string' && r.kind === 'union')
     return r.types.some((m) => hasTupleCell(m, unfolded.seen));
   return hasTupleArm(r, unfolded.seen);
@@ -3775,15 +3802,25 @@ function asIndexedCollectionResult(
   fixedShapes: ReadonlyArray<Type>,
   absentCell: Type | undefined
 ): Type {
+  if (!triggers.some((t) => holdsNumericPoint(t))) return result;
   const elements = numericListResultBesidePoint(result, triggers);
-  if (elements === undefined) return result;
   const besideList = [...triggers, ...fixedShapes].some((t) => {
     const r = resolveTypeAlias(t);
     return typeof r !== 'string' && r.kind === 'list';
   });
-  const arms: Type[] = [
-    besideList ? result : { kind: 'indexed_collection', elements },
-  ];
+  // A result of a rank higher than 1 (beside `n: list<list<number>>`) is
+  // kept, and gets the arms of the lists of points below. A tensor of
+  // unknown rank (beside `b: broadcastable<number>`) is kept beside
+  // `indexed_collection<C>`: `b` can hold a matrix, and the value is then a
+  // matrix, or a number, and the value is then a point.
+  const arms: Type[] = [];
+  if (besideList || elements === undefined) arms.push(result);
+  else {
+    arms.push({ kind: 'indexed_collection', elements });
+    const r = resolveTypeAlias(result);
+    if (typeof r !== 'string' && r.kind === 'list' && r.dimensions === null)
+      arms.push(result);
+  }
   if (operator === 'Multiply' || operator === 'Divide')
     arms.push(
       ...pointScaledByCollectionsTypes(
@@ -3840,7 +3877,7 @@ function numericListResultBesidePoint(
   result: Type,
   triggers: ReadonlyArray<Type>
 ): Type | undefined {
-  if (!triggers.some(holdsNumericPoint)) return undefined;
+  if (!triggers.some((t) => holdsNumericPoint(t))) return undefined;
   const r = resolveTypeAlias(result);
   if (typeof r === 'string' || r.kind !== 'list') return undefined;
   if (r.dimensions != null && r.dimensions.length !== 1) return undefined;

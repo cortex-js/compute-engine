@@ -313,18 +313,27 @@ const UNDECIDED_APPLICATIONS = new WeakSet<Expression>();
 /** True when `result` is the inert application that `literal` itself answers
  * for an argument whose type does not decide an annotation. An inner literal
  * can answer such a node as the value of the body of `literal`: that is a
- * value of `literal`, and the call of `literal` does not wait. */
+ * value of `literal`, and the call of `literal` does not wait. A literal that
+ * is not canonical (the implementation of a protocol member) is applied
+ * through a canonical copy (`makeLambda()`), and that copy is the head of the
+ * node: `CANONICAL_COPY_SOURCES` gives the literal it was made from. */
 export function isUndecidedLiteralApplication(
   result: Expression | undefined,
   literal: Expression
 ): boolean {
-  return (
-    result !== undefined &&
-    UNDECIDED_APPLICATIONS.has(result) &&
-    isFunction(result, 'Apply') &&
-    result.op1 === literal
-  );
+  if (
+    result === undefined ||
+    !UNDECIDED_APPLICATIONS.has(result) ||
+    !isFunction(result, 'Apply')
+  )
+    return false;
+  const head = result.op1;
+  return head === literal || CANONICAL_COPY_SOURCES.get(head) === literal;
 }
+
+/** The literal that each canonical copy made by `makeLambda()` comes from,
+ * for a literal that was not canonical. */
+const CANONICAL_COPY_SOURCES = new WeakMap<Expression, Expression>();
 
 /***
  * ### THEORY OF OPERATIONS
@@ -6407,6 +6416,13 @@ export function renameCapturingBinder(
  * (`withFormulaValues()`, `library/calculus.ts`): with `G := sin(x)`,
  * `Sum(G, Limits(x, 1, 3))` becomes `Sum(sin(x), Limits(x_1, 1, 3))`.
  *
+ * `callValueAt`, when given, gives the function value that the rewrite puts
+ * in place of the operator of a call that no binder shadows
+ * (`callOfFunctionParameter()`, `library/calculus.ts`), or `undefined` when
+ * it keeps the call. A free name of that value captures too: in
+ * `w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)` applied to `t ↦ t·y`, the index
+ * `y` is renamed, and the `y` of the value stays the `y` of the caller.
+ *
  * `undefined` when `node` binds no name that captures, and when the rename
  * cannot be decided before the node runs: the rewrite then puts the value
  * below the binder as it is.
@@ -6423,7 +6439,8 @@ export function renameCapturingBinder(
 export function renameBinderCapturingValues(
   node: Expression,
   shadowed: ReadonlySet<string> | undefined,
-  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined
+  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
+  callValueAt?: (app: Expression) => Expression | undefined
 ): Expression | undefined {
   if (!isFunction(node)) return undefined;
   const isLiteral = node.operator === 'Function';
@@ -6449,22 +6466,35 @@ export function renameBinderCapturingValues(
   // their names too.
   const values = new Map<Expression, ReadonlySet<string>>();
   const captured = new Set<string>();
+  const note = (
+    value: Expression | undefined,
+    here: ReadonlySet<string>
+  ): void => {
+    if (value === undefined) return;
+    let free = values.get(value);
+    if (free === undefined) {
+      free = freeNamesOf(value);
+      values.set(value, free);
+    }
+    for (const name of bound)
+      if (here.has(name) && free.has(name)) captured.add(name);
+  };
   rewriteWithBinders(
     node,
     (sym, here) => {
-      if (here === undefined || here.has(sym.symbol)) return sym;
-      const value = valueAt(sym);
-      if (value === undefined) return sym;
-      let free = values.get(value);
-      if (free === undefined) {
-        free = freeNamesOf(value);
-        values.set(value, free);
-      }
-      for (const name of bound)
-        if (here.has(name) && free.has(name)) captured.add(name);
+      if (here !== undefined && !here.has(sym.symbol)) note(valueAt(sym), here);
       return sym;
     },
-    shadowed
+    shadowed,
+    false,
+    undefined,
+    callValueAt === undefined
+      ? undefined
+      : (app, _ops, here) => {
+          if (here !== undefined && !here.has(app.operator))
+            note(callValueAt(app), here);
+          return undefined;
+        }
   );
   if (captured.size === 0) return undefined;
   return renameCapturingBinder(node, [...captured], [...values.keys()], false);
@@ -7240,6 +7270,60 @@ class SymbolicRecursion {
  * outermost application exits, so the map never grows.
  */
 const activeApplications = new Map<number, number>();
+
+/**
+ * The applications of a constructor function whose declared result is its
+ * own type (`function P(r: real) -> P { (r, 2 * r) }`) that are running: the
+ * result marker of the literal, the structural hash of the literal, and the
+ * depth of the application in `activeApplications`.
+ *
+ * The body of such a function computes the payload, not a value of the type,
+ * and the constructor checks the payload against the definition and tags it
+ * (`installConstructorFunction()`). So, in that application, the result
+ * check of the marker (the `Typed` handler) does not apply: a tuple payload
+ * is never a value of the nominal type. The exemption is for that
+ * application only, at its depth: the same literal can also be the value of
+ * an ordinary function, whose result check applies, also in a call that the
+ * body of the constructor makes.
+ */
+const payloadApplications: {
+  marker: Expression;
+  hash: number;
+  depth: number;
+}[] = [];
+
+/** Apply `literal` with `f`, as the constructor function of a type whose
+ * declared result is that type: `marker`, the result marker of the literal,
+ * gives the payload in this application (`isPayloadMarkerOfApplication()`).
+ * With no marker, `f` runs as it is. */
+export function applyAsConstructorPayload<T>(
+  literal: Expression,
+  marker: Expression | undefined,
+  f: () => T
+): T {
+  if (marker === undefined) return f();
+  const hash = literal.hash;
+  payloadApplications.push({
+    marker,
+    hash,
+    depth: (activeApplications.get(hash) ?? 0) + 1,
+  });
+  try {
+    return f();
+  } finally {
+    payloadApplications.pop();
+  }
+}
+
+/** True when `marker`, the `Typed` result marker of a function literal, is
+ * evaluated in an application that `applyAsConstructorPayload()` started,
+ * and not in another application of the same literal nested in it. */
+export function isPayloadMarkerOfApplication(marker: Expression): boolean {
+  return payloadApplications.some(
+    (x) =>
+      x.marker === marker && (activeApplications.get(x.hash) ?? 0) === x.depth
+  );
+}
 
 /**
  * The call frames of the applications whose statements are awaited
@@ -8740,6 +8824,7 @@ function makeLambda(
   // throwing (`apply()` uses `makeLambda(fn)?.(...)`).
   if (!canonicalExpr) return undefined;
 
+  if (canonicalExpr !== expr) CANONICAL_COPY_SOURCES.set(canonicalExpr, expr);
   expr = canonicalExpr;
 
   // An expression that DENOTES a function without being a literal (a
@@ -9462,6 +9547,19 @@ function makeLambda(
    * route leaves such an application unevaluated, and its answer must not
    * be served to the asynchronous route, or the reverse.
    */
+  /** The result marker of the literal (the `Typed` last statement of the
+   *  body), or `undefined`. */
+  const resultMarker = isFunction(bodyFn.ops[bodyFn.ops.length - 1], 'Typed')
+    ? bodyFn.ops[bodyFn.ops.length - 1]
+    : undefined;
+  /** `C` when a call of a constructor function applies this literal and
+   *  gives its payload (`isPayloadMarkerOfApplication()`): the same literal
+   *  can be the value of an ordinary function too, whose result check makes
+   *  another answer, and the two answers must not be confused. */
+  const payloadKey = (): string =>
+    resultMarker !== undefined && isPayloadMarkerOfApplication(resultMarker)
+      ? 'C'
+      : '';
   const applicationMemoArgs = (
     args: ReadonlyArray<Expression>,
     iterationStatements: ReadonlyArray<Expression> | undefined,
@@ -9470,7 +9568,7 @@ function makeLambda(
     iterationStatements === undefined &&
     args.every((a) => isNumber(a)) &&
     isPureComputedEffects(effectsOf(body))
-      ? `${asyncOnly ? 'A' : ''}${ce._factsHidden() ? 'H' : ''}|${args
+      ? `${asyncOnly ? 'A' : ''}${ce._factsHidden() ? 'H' : ''}${payloadKey()}|${args
           .map((a) => (Object.is(a.re, -0) ? '-0' : JSON.stringify(a.json)))
           .join('|')}`
       : undefined;

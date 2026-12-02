@@ -686,30 +686,29 @@ The items match the word typed, ignoring case. The labels that start with
 the word come first. For a name and a word of two characters or more, the
 labels whose humps the word matches follow (each character continues a hump
 or starts a later one: `idM` gives `identityMatrix`, `invH` gives
-`inverseHaversine`, `mc` gives `max_count`), then the labels that hold the
-characters of the word in order from their first character (`ivs` gives
-`inverse`). A fix-it, a keyword and a likely value match by prefix only.
+`inverseHaversine`, `mc` gives `max_count`). A label that holds the
+characters of the word in order, but with a run that starts inside a hump,
+does not match: `fte` does not give `filter`, and `ivs` does not give
+`inverse`. A fix-it, a keyword and a likely value match by prefix only.
 
 ```ts
 const source = "let b = isM";
 const result = epsilCompletions(ce, source, source.length);
 result.items.map((i) => i.label);
-// ➔ ["isMatch", "isMissing", "isSquareMatrix", "isCompatibleUnit", ...]
+// ➔ ["isMatch", "isMissing", "isSquareMatrix"]
 result.items[0].matchRanges; // ➔ undefined: a prefix match
 result.items[2].matchRanges; // ➔ [[0, 2], [8, 9]]: "is" and "M"
-result.items[3].matchRanges; // ➔ [[0, 2], [4, 5]]: "is" and "m"
 ```
 
 `isMatch` and `isMissing` start with `isM`, `isSquareMatrix` matches its
-humps, `isCompatibleUnit` is a subsequence. A hump or subsequence item has
-`matchRanges`, the characters of its label that the word matched (offsets
-into the label, end excluded, adjacent characters in one range), so that an
-editor can show them in bold; a prefix item has none, as its first
-`range[1] - range[0]` characters matched. Of the ways a word matches the
-humps, the one with the fewest ranges is chosen (`imat` on
-`identityMatrixAt` gives `i` and `Mat`); in a subsequence, each character
-is at its first place after the one before. Within each of the three, the
-items come sorted by `rank`:
+humps; `isCompatibleUnit` does not match, as its `m` starts no hump. A hump
+item has `matchRanges`, the characters of its label that the word matched
+(offsets into the label, end excluded, adjacent characters in one range),
+so that an editor can show them in bold; a prefix item has none, as its
+first `range[1] - range[0]` characters matched. Of the ways a word matches
+the humps, the one with the fewest ranges is chosen (`imat` on
+`identityMatrixAt` gives `i` and `Mat`). Within each of the two, the items
+come sorted by `rank`:
 1 for the likely values, 2 and 3 for the names of the source and of the
 library whose type matches the expected type, 4 and 5 for the other names,
 6 for the keywords. A condition of `if` or `while`, or the collection of a

@@ -619,9 +619,31 @@ literal with the parameter `y`, so the node as written binds `y` in the
 formula and where `y` is written, and its point and direction read the
 enclosing `y` (`heldLimitVariable()` in `binding-sites.ts`). The
 free-variable walk and `subs()` then give the same result for the two forms.
-The variable is read from the syntax, so the formula must contain it: in
-`Limit(t^2, x, 0)` as written, `x` stays free, where the canonical form binds
-it.
+When the formula does not contain `y`, the canonical form takes `y` as the
+variable unless the formula names a function or has a type that is not
+numeric (`Limit(Sin, y, 1)` and `Limit([1, 2], y, 1)` take `y` as the point).
+The node as written reads that type from definitions: the definition of a
+symbol formula, or the result of the signature of the operator of the formula
+(`definedType()` in `binding-sites.ts`). So `Limit(t^2, x, 0)` as written
+binds `x`, as its canonical form does. When the definitions do not give the
+type, `x` stays free: a macro, a signature whose result is broader than a
+number (`any` for `If`), an operand that can be a collection (`Sin([0, 1])`
+broadcasts to a list), or an operator that is a symbol whose value is not a
+function (`c(t)` with `c := 5`). An operator whose `type` handler gives a
+narrower numeric type than the result of its signature is read with the
+result of its signature.
+
+A form that writes no variable binds the variable that its canonical form
+chooses, also when the node is not canonical. In `Limit(f, a)`,
+`Limit(f, a, direction)`, `NLimit(f, a)`, `ND(f, a)` and `NIntegrate(f, a, b)`
+as written, the first candidate of `f` in sorted order is bound in `f` only,
+and the point and the bounds read the enclosing symbol of that name
+(`implicitFormulaVariables()` in `binding-sites.ts`): `Limit(sin(y)/y, 0)`
+with `y` replaced by 3 stays the limit `1`. A formula that is a function
+literal, a lone symbol or a formula with an anonymous slot (`_`) binds no
+symbol here. As for `Integrate`, the candidates are read from the formula as
+written, and the canonical form reads them from the canonical formula: the two
+differ when canonicalization removes a candidate (`0·x + y`).
 
 Shielding hides the value of the definition of the variable for the extent
 of the evaluation (`withValueShield()`, `boxed-expression/utils.ts`;

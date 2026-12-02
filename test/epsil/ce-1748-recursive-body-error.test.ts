@@ -269,3 +269,69 @@ function fact(n) { if n <= 1 { 1 } else { n * fact(n - 1) } }`,
     expect(ce.lookupDefinition('rec3')).toBeUndefined();
   });
 });
+
+describe('CE-2217: the static check reads the body of a function that calls a function defined later', () => {
+  const STATIC_BODY_ERROR = {
+    message: ['static-type-error', BODY_ERROR, 'y + 1', 'incompatible-type'],
+    at: 'y',
+  };
+
+  test.each([
+    [
+      'a function defined later',
+      `function g(t: real) -> nothing { if t > 0 { let y = nr(t)
+  figureDraw(y + 1) } else { figureDraw(0) } }
+function nr(t: real) -> nothing { figureDraw(0) }
+const a = 1
+a`,
+    ],
+    [
+      'two functions that call each other',
+      `function a(t: real) -> nothing { if t > 0 { let y = b(t - 1)
+  figureDraw(y + 1) } else { figureDraw(0) } }
+function b(t: real) -> nothing { a(t) }`,
+    ],
+  ])(
+    'an error in a body that reads the value of a call of %s is reported',
+    (_, src) => {
+      expect(check(src)).toEqual([STATIC_BODY_ERROR]);
+    }
+  );
+
+  test('the run reports the static error, then the refusal of the definition', () => {
+    const r = executeEpsil(
+      engine(),
+      `function g(t: real) -> nothing { if t > 0 { let y = nr(t)
+  figureDraw(y + 1) } else { figureDraw(0) } }
+function nr(t: real) -> nothing { figureDraw(0) }
+const a = 1
+a`
+    );
+    expect(r.diagnostics.map((d) => d.message[0])).toEqual([
+      'static-type-error',
+      'runtime-error',
+    ]);
+    expect(r.value.toString()).toBe('1');
+  });
+
+  test.each([
+    [
+      'a call whose value is not read',
+      `function g(t: real) -> nothing { if t > 0 { nr(t) } else { figureDraw(0) } }
+function nr(t: real) -> nothing { figureDraw(0) }
+g(1)`,
+      '"Nothing"',
+    ],
+    [
+      'a result that the body accepts',
+      `function g(t: real) -> real { let y = h(t)
+  y + 1 }
+function h(t: real) -> real { 2 * t }
+g(3)`,
+      '7',
+    ],
+  ])('%s gives no error', (_, src, value) => {
+    expect(check(src)).toEqual([]);
+    expect(run(src)).toEqual({ errors: [], value });
+  });
+});

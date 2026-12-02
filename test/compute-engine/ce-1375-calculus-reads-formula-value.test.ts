@@ -516,6 +516,40 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
     ]);
   });
 
+  // CE-2207: the function value of a call of a parameter has a name of the
+  // index of the Sum. Before, `g(t ↦ t·y)` was 3: the `y` of the value was
+  // read as the index.
+  test('a call of a parameter whose function value has the name of the index', () => {
+    const ce = new ComputeEngine();
+    const define = (name: string, op: string, ...rest: MathJsonExpression[]) =>
+      ce
+        .box([
+          'Assign',
+          name,
+          [
+            'Function',
+            [op, ['Sum', ['w', 'x'], ['Limits', 'y', 1, 2]], ...rest],
+            'w',
+          ],
+        ])
+        .evaluate();
+    const value: MathJsonExpression = ['Function', ['Multiply', 't', 'y'], 't'];
+    define('g', 'D', 'x');
+    expect(ce.box(['g', value]).evaluate().json).toEqual(['Multiply', 2, 'y']);
+    define('k', 'Integrate', 'x');
+    expect(ce.box(['k', value]).evaluate().json).toEqual([
+      'Multiply',
+      'y',
+      ['Power', 'x', 2],
+    ]);
+    define('s', 'Series', 'x', 0, 2);
+    expect(ce.box(['s', value]).evaluate().json).toEqual([
+      'Add',
+      ['Multiply', 2, 'x', 'y'],
+      ['BigO', ['Power', 'x', 3]],
+    ]);
+  });
+
   test('a second evaluation gives the same value', () => {
     const ce = engineWithG();
     const expr = ce.box(['D', SUM, 'x']);

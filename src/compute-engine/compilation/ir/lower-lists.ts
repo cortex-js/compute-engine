@@ -1755,7 +1755,17 @@ export function listLowering(cx: Lowering) {
         carried(x.symbol) &&
         (x.type.matches('indexed_collection<number>') ||
           x.type.type === 'unknown')) ||
-      (isFunction(x) && SLICES.has(x.operator) && listy(x.ops[0]));
+      (isFunction(x) && SLICES.has(x.operator) && listy(x.ops[0])) ||
+      mapped(x);
+    // A mapping operator typed `number` that the canonical form did not wrap
+    // (`2a` with `a` untyped when the join was boxed, CE-2195): its value is
+    // a list when `a` is bound to one. `join()` reads the shape of its
+    // lowered value: a list is spliced, a scalar is one element, a tuple
+    // declines.
+    const mapped = (x: Expression): boolean =>
+      isFunction(x) &&
+      x.operatorDefinition?.broadcastable === true &&
+      x.type.matches('number');
     if (e.nops === 0 || !e.ops.every(listy))
       decline(e, 'Join of other than lists');
     return join(e);

@@ -2243,21 +2243,22 @@ describe('EPSIL COMPLETION: MATCHING BEYOND A PREFIX', () => {
   });
 
   test('a prefix match ranks before a hump match', () => {
-    expect(labels(complete('isM▮')).slice(0, 3)).toEqual([
+    expect(labels(complete('isM▮'))).toEqual([
       'isMatch',
       'isMissing',
       'isSquareMatrix',
     ]);
   });
 
-  test('a subsequence from the first character ranks after a hump match', () => {
-    expect(labels(complete('ivs▮'))).toEqual([
-      'inverse',
-      'inverseFunction',
-      'inverseHaversine',
-    ]);
+  test('each run of the word starts a hump (CE-2244)', () => {
+    // The letters are in the names, in order, but a run starts inside a hump.
+    for (const word of ['fte', 'plt', 'sn', 'ivs'])
+      expect(labels(complete(`let a = ${word}▮`))).toEqual([]);
     const result = labels(complete('let ivSum = 1\nlet invest = 2\nivs▮'));
-    expect(result.slice(0, 2)).toEqual(['ivSum', 'invest']);
+    expect(result).toEqual(['ivSum']);
+    // The prefix and hump matches stay.
+    expect(labels(complete('let a = parFr▮'))).toEqual(['partialFraction']);
+    expect(labels(complete('let a = plan▮'))).toEqual(['planckConstant']);
   });
 
   test('a word of one character matches by prefix only', () => {
@@ -2308,15 +2309,6 @@ describe('EPSIL COMPLETION: MATCHING BEYOND A PREFIX', () => {
     ).toEqual([
       [0, 1],
       [2, 4],
-    ]);
-  });
-
-  test('the matched characters of a subsequence match', () => {
-    // Each character at its first place after the one before.
-    expect(item(complete('ivs▮'), 'inverse')?.matchRanges).toEqual([
-      [0, 1],
-      [2, 3],
-      [5, 6],
     ]);
   });
 

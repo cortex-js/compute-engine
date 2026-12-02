@@ -61,8 +61,8 @@ import {
   widenUnannotatedLiteralParams,
   absentMarkerIsNumeric,
   checkCollectionOperand,
-  isMappedNumberApplication,
   isUntypedAtCollectionSlot,
+  mapsOverUntypedOperand,
   canonicalValueOperand,
   isOptimumFunctionOperand,
   inferOptimumDomain,
@@ -7559,19 +7559,6 @@ function storedElementType(elements: Type, values: ReadonlyArray<Type>): Type {
 }
 
 /**
- * The type of the list that `Insert` or `ReplaceAt` with one position gives
- * for a collection of type `source` and a stored value typed `unknown`:
- * `list<E | unknown>` (`storedElementType`), which reduces to
- * `list<unknown>`. `undefined` for a source with no element type, which the
- * signature types.
- */
-function listWithUnknownStored(source: Type): Type | undefined {
-  const element = collectionElementType(source);
-  if (element === undefined) return undefined;
-  return { kind: 'list', elements: storedElementType(element, ['unknown']) };
-}
-
-/**
  * The result type of `Slice` over a string: `string`, and `undefined` for
  * every other value, which keeps the type that the resolver gives.
  *
@@ -12639,7 +12626,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
       return undefined;
     let total = 0;
     for (const op of expr.ops) {
-      if (isAtomicJoinOperand(op)) {
+      if (isOneElementJoinOperand(op)) {
         total += 1;
         continue;
       }
@@ -12682,10 +12669,12 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
   isEmpty: (expr) => {
     if (!isFunction(expr)) return undefined;
     if (expr.nops === 0) return true;
-    // An atomic (tuple) operand IS one element, so it is never empty.
+    // An atomic (tuple) operand IS one element, so it is never empty, and
+    // so is an operand whose value is now one number
+    // (`settledScalarJoinOperand`).
     return kleeneAnd(
       expr.ops.map((op) =>
-        isAtomicJoinOperand(op) ? false : op.isEmptyCollection
+        isOneElementJoinOperand(op) ? false : op.isEmptyCollection
       )
     );
   },
@@ -12702,7 +12691,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     const isSet = producesSet(expr);
     return kleeneAnd(
       expr.ops.map((op) => {
-        if (isAtomicJoinOperand(op)) return true;
+        if (isOneElementJoinOperand(op)) return true;
         const finite = finitenessOfSource(op);
         if (finite !== false || !isSet) return finite;
         return op.type.matches('set<any>') ? false : undefined;
@@ -12740,16 +12729,20 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     // Three-valued: an operand that cannot decide membership leaves the
     // whole query undecided (`.some()` would report a definite `false`).
     return kleeneOr(
-      expr.ops.map((op) =>
-        isAtomicJoinOperand(op) ? op.isSame(target) : op.contains(target)
-      )
+      expr.ops.map((op) => {
+        if (isAtomicJoinOperand(op)) return op.isSame(target);
+        const value = settledScalarJoinOperand(op);
+        return value !== undefined ? value.isSame(target) : op.contains(target);
+      })
     );
   },
   iterator: (expr) => {
     if (!isFunction(expr))
       return { next: () => ({ value: undefined, done: true }) };
+    // An operand whose value is now one number is one element
+    // (`settledScalarJoinOperand`): its `each()` has no element.
     const sources = expr.ops.map((op) =>
-      isAtomicJoinOperand(op) ? op : op.each()
+      isAtomicJoinOperand(op) ? op : (settledScalarJoinOperand(op) ?? op.each())
     );
     let index = 0;
     const concatenation: Iterator<Expression> = {
@@ -12790,8 +12783,20 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
   at: (expr: Expression, index: number | string): undefined | Expression => {
     if (typeof index !== 'number' || !isFunction(expr)) return undefined;
 
+    // An operand that the canonical form did not wrap (`2z`, CE-2195) and
+    // whose value is now one number is that value, one element, as in the
+    // `iterator` handler.
+    const settled = new Set<Expression>();
+    const ops = expr.ops.map((op) => {
+      const value = settledScalarJoinOperand(op);
+      if (value === undefined) return op;
+      settled.add(value);
+      return value;
+    });
+    const single = (op: Expression): boolean =>
+      isAtomicJoinOperand(op) || settled.has(op);
     const countOf = (op: Expression): number | undefined =>
-      isAtomicJoinOperand(op) ? 1 : smallCount(op);
+      single(op) ? 1 : smallCount(op);
 
     // A set-kind result has to be indexed through the DEDUPLICATED
     // enumeration, and a keyed one through the MERGED entries, so that
@@ -12802,7 +12807,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     if (producesMergedView(expr)) {
       return distinctAt(expr, index, () => {
         let total = 0;
-        for (const op of expr.ops) {
+        for (const op of ops) {
           const count = countOf(op);
           if (count === undefined || !Number.isFinite(count)) return undefined;
           total += count;
@@ -12814,7 +12819,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     // A negative index counts from the end of the joined collection
     if (index < 0) {
       let total = 0;
-      for (const op of expr.ops) {
+      for (const op of ops) {
         const count = countOf(op);
         if (count === undefined || !Number.isFinite(count)) return undefined;
         total += count;
@@ -12824,13 +12829,13 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     if (index < 1) return undefined;
 
     // Walk the sources, skipping over each one's elements
-    for (const op of expr.ops) {
+    for (const op of ops) {
       // A count that is a `bigint`, or a `number` that is not a safe integer
       // (`Range(1, 10^20)`), is larger than every position that `index` can
       // hold, so the element is in this part. `smallCount()` reads such a
       // count as not known, and `First(Join(Permutations(Range(1, 25)),
       // [1]))` was `Missing`.
-      const exact = isAtomicJoinOperand(op) ? 1 : op.count;
+      const exact = single(op) ? 1 : op.count;
       const count =
         typeof exact === 'bigint' ||
         (typeof exact === 'number' &&
@@ -12840,7 +12845,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
           : exact;
       if (count === undefined) return undefined;
       if (index <= count) {
-        if (isAtomicJoinOperand(op)) return op;
+        if (single(op)) return op;
         if (op.isIndexedCollection) return op.at(index);
         // An application with no collection handlers whose type is a list
         // (a broadcast `L + P`, `PointList(A, B)`) is not an indexed
@@ -18752,7 +18757,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // the call counts its unfold. Without the guard the walk overflows the
         // stack.
         const unfolded = unfoldAliasOnDescent(t, seen);
-        const rt = unfolded?.type ?? resolveTypeAlias(t);
+        // The alias reaches itself on this path again, after the join of the
+        // other arms below folded back to it: the type of an element is not
+        // read further, and `any` is the sound answer.
+        if (unfolded === undefined) return 'any';
+        const rt = unfolded.type;
         if (
           typeof rt !== 'string' &&
           rt.kind === 'union' &&
@@ -18763,23 +18772,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ) {
           const results: Type[] = [];
           const others: Type[] = [];
-          for (const arm of rt.types) {
-            if (isCutOnDescent(arm, unfolded?.seen)) continue;
+          // A nested union that is not an alias is read arm by arm, so that
+          // an alias that names itself inside it (`A = tuple<real, real> |
+          // (A | list<string>)`) is cut here like a bare arm.
+          const visit = (arm: Type): void => {
+            if (isCutOnDescent(arm, unfolded.seen)) return;
             const r = resolveTypeAlias(arm);
             if (r === 'missing' || r === 'nothing') results.push(r);
             else if (typeof r !== 'string' && r.kind === 'tuple')
               results.push(tupleResult(r));
-            else if (typeof r !== 'string' && r.kind === 'union')
-              others.push(arm);
-            else others.push(r);
-          }
+            else if (typeof r !== 'string' && r.kind === 'union') {
+              if (r === arm) r.types.forEach(visit);
+              else others.push(arm);
+            } else others.push(r);
+          };
+          rt.types.forEach(visit);
           if (others.length > 0)
             results.push(
               scalarResultType(
                 others.length === 1
                   ? others[0]
                   : (reduceType({ kind: 'union', types: others }) ?? 'any'),
-                unfolded?.seen
+                unfolded.seen
               )
             );
           return reduceType({ kind: 'union', types: results }) ?? 'any';
@@ -20659,16 +20673,6 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       element: { description: 'The value to insert.', sample: '3' },
     },
-    // The signature gives the result type, except for a value typed
-    // `unknown`: the solve of `T` drops it, so `Insert(Range(1, u), 1, t)`,
-    // with a parameter `t` whose type is not inferred, was typed
-    // `list<integer>`. The value is kept as an arm of the element type
-    // (`storedElementType`), as `Append` keeps it.
-    type: (ops, { engine: ce }) => {
-      if (ops.length !== 3 || ops[2].type !== 'unknown') return undefined;
-      const result = listWithUnknownStored(ops[0].type);
-      return result && BoxedType.forResult(result, ce._typeResolver);
-    },
     evaluate: ([xs, idx, value], { engine: ce }) => {
       const refused = unindexedCollectionOperandError(ce, 'Insert', xs);
       if (refused) return refused;
@@ -21040,13 +21044,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       )
         return BoxedType.forResult('error', ce._typeResolver);
       // With one position, the signature gives the result type when the
-      // write does not keep the list type, except for a value typed
-      // `unknown`, which the solve of `T` drops (see `Insert`).
+      // write does not keep the list type.
       const result =
         ops.length === 3
-          ? value === 'unknown'
-            ? listWithUnknownStored(source)
-            : listTypeKeptByWrite(source, value)
+          ? listTypeKeptByWrite(source, value)
           : replaceAtPathType(source, ops.length - 2, value);
       return result && BoxedType.forResult(result, ce._typeResolver);
     },
@@ -27150,6 +27151,33 @@ export function* reduceCollection<T>(
 }
 
 /**
+ * The value of a `Join` operand that the canonical form did not wrap because
+ * its value could be a list (`2z` with `z` untyped when the join was built,
+ * CE-2195), when that value is now one number: the operand is then one
+ * element, as in the evaluation. `undefined` for every other operand. Reads
+ * the value by evaluating the operand, which is done only for an operand
+ * whose type is not a collection (`2z` once `z` holds a number), never for
+ * a source of elements such as `Sort(L)`.
+ */
+function settledScalarJoinOperand(op: Expression): Expression | undefined {
+  if (isAtomicJoinOperand(op) || op.isCollection) return undefined;
+  if (typeCouldBeCollection(op.type.type)) return undefined;
+  const value = op.evaluate();
+  return !value.isCollection && isProvablyScalarJoinOperand(value)
+    ? value
+    : undefined;
+}
+
+/**
+ * True when the `Join` operand `op` is one element: a tuple
+ * (`isAtomicJoinOperand`), or an operand whose value is now one number
+ * (`settledScalarJoinOperand`).
+ */
+function isOneElementJoinOperand(op: Expression): boolean {
+  return isAtomicJoinOperand(op) || settledScalarJoinOperand(op) !== undefined;
+}
+
+/**
  * Is this `Join` operand contributed as a single element rather than spliced?
  *
  * A tuple is an `indexed_collection` (load-bearing — see
@@ -27164,10 +27192,11 @@ export function* reduceCollection<T>(
  *
  * Keyed on the static type, so a tuple-typed symbol routes too.
  *
- * A SCALAR operand never reaches this predicate: the `canonical` handler
- * wraps it in a one-element `List` (`wrapScalarJoinOperand`), so
- * `Join([1, 2], 3)` is `Join([1, 2], [3])` and every handler here sees only
- * collections and tuples.
+ * A provable SCALAR operand never reaches this predicate: the `canonical`
+ * handler wraps it in a one-element `List` (`wrapScalarJoinOperand`), so
+ * `Join([1, 2], 3)` is `Join([1, 2], [3])`. An operand that may be a list
+ * (`2z` with `z` untyped) is not wrapped; when its value is one number, it
+ * is one element too (`settledScalarJoinOperand`).
  */
 function isAtomicJoinOperand(op: Expression): boolean {
   return isTupleOrTupleUnionShapedType(op.type.type);
@@ -27271,10 +27300,11 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
 function isProvablyScalarJoinOperand(op: Expression): boolean {
   if (!op.isValid) return false;
   if (isTupleOrTupleUnionShapedType(op.type.type)) return false;
-  // A mapped number parameter can be a collection (CE-1270), and so can an
-  // arithmetic expression over one (`isMappedNumberApplication`).
-  if (isUntypedAtCollectionSlot(op) || isMappedNumberApplication(op))
-    return false;
+  // A mapped number parameter can be a collection (CE-1270).
+  if (isUntypedAtCollectionSlot(op)) return false;
+  // So can a mapping operator applied to one, or to a symbol with no type
+  // (`2a`): its type `number` describes only a number argument (CE-2195).
+  if (mapsOverUntypedOperand(op)) return false;
   const atomic = (t: Type): boolean => {
     if (t === 'unknown' || t === 'any' || t === 'value') return false;
     if (typeof t !== 'string' && t.kind === 'union')
@@ -29840,7 +29870,14 @@ function* extremumBy(
   let index = 0;
   for (const item of xs.each()) {
     index += 1;
-    const key = f ? yield* applyCallback(f, [item], route) : item;
+    // With no key function the key is the value of the element, computed
+    // once: the operator is `lazy`, so an element of its operand can be
+    // unevaluated (`ArgMax([Tick(), Tick()])`), and each comparison of the
+    // element as written would compute it again, with a new value for an
+    // operator that is not pure.
+    const key = f
+      ? yield* applyCallback(f, [item], route)
+      : yield* elementValue(item, route);
     if (key === undefined) return undefined;
     // A failed cell, or a key computed from one, cannot be compared: the
     // comparison demands its value, so the answer is its error, as for `Max`.
@@ -29863,6 +29900,21 @@ function* extremumBy(
     yield undefined;
   }
   return best;
+}
+
+/**
+ * The value of the element `item` of a collection walk on `route` (see
+ * `CallbackRoute`), as a step of the walk: `yield* elementValue(…)`. On the
+ * asynchronous route the element is evaluated with `evaluateAsync()` and the
+ * options of the route, and its `Promise` is yielded to the driver, as for
+ * `applyCallback()`.
+ */
+function* elementValue(
+  item: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
+  if (route === undefined) return item.evaluate();
+  return (yield item.evaluateAsync(route)) as Expression;
 }
 
 /** Read the `[first, last]` bounds of a `Slice` span operand — the second

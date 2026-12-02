@@ -157,10 +157,28 @@ describe('N of an exact sum that cancels', () => {
       ).toBe('0.333333333333333333333');
     });
 
+    test('a sum that is exactly 0 is the float 0 (CE-2221)', () => {
+      // At 21 digits, the rounding noise of the terms is `-1`.
+      const ce = engine();
+      const s: MathJsonExpression = ['Add', 'y', ['Negate', P], -1];
+      const v = ce.box(s).N();
+      expect(v.re).toBe(0);
+      expect(v.isExact).toBe(false);
+      expect(ce.box(['Equal', s, 0]).N().json).toBe('True');
+      expect(ce.box(['Sign', s]).N().re).toBe(0);
+      // With no variable: √(10⁶⁰ + 2·10³⁰ + 1) − 10³⁰ − 1
+      const r: MathJsonExpression = [
+        'Sqrt',
+        ['Add', ['Power', 10, 60], ['Multiply', 2, P], 1],
+      ];
+      expect(ce.box(['Add', r, ['Negate', P], -1]).N().re).toBe(0);
+    });
+
     test('at machine precision', () => {
       const ce = engine();
       ce.precision = 'machine';
       expect(ce.box(['Subtract', 'y', P]).N().re).toBe(1);
+      expect(ce.box(['Add', 'y', ['Negate', P], -1]).N().re).toBe(0);
     });
 
     test('on the asynchronous route', async () => {
@@ -203,6 +221,45 @@ describe('N of an exact sum that cancels', () => {
       const ce = new ComputeEngine();
       ce.assign('t', ce.box({ num: '1.00000000000000000000e30' }));
       expect(ce.box(['Subtract', 't', P]).N().re).toBe(0);
+    });
+  });
+
+  describe('evaluate() of a sum with a float term (CE-2223)', () => {
+    // The exact terms are added exactly before the float term: each exact
+    // term rounded to 21 digits on its own gave `10^30 − 10^30 + 1.5`.
+    const P: MathJsonExpression = ['Power', 10, 30];
+    const n: MathJsonExpression = { num: '1000000000000000000000000000001' };
+
+    test('two large exact terms that nearly cancel', () => {
+      const ce = new ComputeEngine();
+      expect(ce.box(['Add', n, ['Negate', P], 1.5]).evaluate().re).toBe(2.5);
+      expect(ce.box(['Add', 1.5, n, ['Negate', P]]).evaluate().re).toBe(2.5);
+    });
+
+    test('variables that hold the exact terms', () => {
+      const ce = new ComputeEngine();
+      ce.assign('y', ce.box(['Add', P, 1]).evaluate());
+      ce.assign('w', ce.box(P).evaluate());
+      expect(ce.box(['Add', 'y', ['Negate', 'w'], 1.5]).evaluate().re).toBe(
+        2.5
+      );
+    });
+
+    test('exact radicals added to a float term', () => {
+      // The exact sum `√2 + √3` has two values, each added to the float.
+      const ce = new ComputeEngine();
+      expect(
+        ce
+          .box([
+            'Add',
+            ['Multiply', 2, ['Sqrt', 2]],
+            ['Negate', ['Sqrt', 2]],
+            0.5,
+            ['Sqrt', 3],
+          ])
+          .evaluate()
+          .toString()
+      ).toBe('3.64626436994197234233');
     });
   });
 

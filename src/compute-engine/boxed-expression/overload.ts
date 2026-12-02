@@ -16,6 +16,7 @@ import {
 import {
   contextualSlotSignature,
   hasCallbackParam,
+  instantiateSolvedArm,
   isThreadableAt,
   solveArm,
   type Threadable,
@@ -788,17 +789,9 @@ function instantiateArm(
       ok: false,
     };
 
-  const substituted = substituteTypeVariables(arm, solved.bindings);
-  // The solver is total, so a residue is unreachable — but an open type must
-  // never reach `isSubtype`/`matches` (§4.2), so read any survivor as its
-  // bound rather than assuming.
-  const ground =
-    freeTypeVariables(substituted).size === 0
-      ? substituted
-      : readTypeVariablesAsBounds(substituted);
   return {
     declared: arm,
-    instance: ground as FunctionSignature,
+    instance: instantiateSolvedArm(arm, solved),
     solution: solved,
     generic: true,
     ok: true,
@@ -861,7 +854,7 @@ function undecidedResultOf(
       );
     });
     if (!fromUndecidedOperand) continue;
-    bindings ??= { ...solution.bindings };
+    bindings ??= { ...(solution.resultBindings ?? solution.bindings) };
     bindings[tp.name] = tp.bound;
   }
   if (bindings === undefined) return candidate.instance.result;

@@ -1472,7 +1472,10 @@ P3; `compilation/ir/README.md`, "User functions"):
 - P3: a parameter declared `broadcastable<T>` maps, from the plan of each
   position (`broadcastableParamSlots()`): one call for each element of a
   flat list at `broadcastable<real>`, one call for each point of a list of
-  points at `broadcastable<tuple<real, real>>`. Lists at two such
+  points at `broadcastable<T>` where `T` holds a point
+  (`tuple<real, real>`, `unknown`, `any`, `number | tuple`). With
+  `f := (p: broadcastable<unknown>) ↦ p^2`, `f(P)` gives `[(1, 4), (9, 16)]`
+  for `P = [(1, 2), (3, 4)]`. Lists at two such
   parameters are zipped, and an argument at another parameter is bound
   whole. With `h := (a: broadcastable<real>, b: broadcastable<real>) ↦
   a + b`, `h(L, M)` gives `[11, 22]` for `L = [1, 2]` and `M = [10, 20]`.
@@ -1484,7 +1487,8 @@ P3; `compilation/ir/README.md`, "User functions"):
 No test of a shape runs in these calls. A parameter or an input that the
 host declares with a union of shapes declines (R4): an input declared
 `real | tuple<real, real>` or `real | list<real>` declines with
-`outside-profile`. A union of tuples of one length is read as one tuple
+`outside-profile`. A parameter declared `broadcastable<A | B>` is the
+exception: it takes the shape of the argument of each call. A union of tuples of one length is read as one tuple
 (`compilation/ir/README.md`, "Tuples").
 
 **R3. A value with no settled shape declines.** When the program makes a
@@ -1562,6 +1566,23 @@ preparation can write for a parameter that `Mean` reads:
 `Apply((v: collection<number> | value) ↦ Mean(v), p)` declines with `p`
 declared `list<real>`. The engine infers that type for an untyped `v` too,
 and the untyped literal compiles: only a declaration is read as a union.
+
+A parameter declared `broadcastable<A | B>` is the exception: the host that
+declares the union pays for it with one function per shape, and no test of
+a shape is emitted. At each call the argument gives the shape of the
+parameter when its shape is settled and is an arm of the union: a real or
+integer scalar where the union holds `real` or `integer`, a point where it
+holds a tuple. A list maps, one element per call, as P3 says: a flat list
+of such scalars, and a list of points where the union holds a tuple. With
+`m := (a: broadcastable<number | tuple>, b: broadcastable<number | tuple>)
+↦ (a + b)/2` and `t: real`, `m(t, 2)` gives `3` at `t = 4`,
+`m((1, 2), (3, 4))` gives `(2, 3)`, and with `P: list<tuple<real, real>>`,
+`m(P, P)` gives `P`. The static type of a point argument, or of a list of
+points, must prove that each point is an arm: at
+`broadcastable<number | tuple<real, real, real>>`, a point of two numbers
+declines (the interpreter gives an `incompatible-type` error). An argument of
+another shape, a complex scalar, and a mix of a number and a point
+(`m(t, (1, 2))`, an `incompatible-type` error in the interpreter) decline.
 
 **R5. The compiler assumes that every value holds its static type.** It
 emits no test of it, for the values of the program and for the values of the

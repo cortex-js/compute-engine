@@ -1051,6 +1051,12 @@ function boxFunctionInternal(
             ? ops[0]
             : box(ce, ops[0], options);
         if (isNumber(imOp)) return imaginaryNumber(ce, imOp, options);
+        // An operand that is not pure keeps its calls in a canonical
+        // `Multiply`, which threads over a collection at evaluation. The
+        // `.mul()` method threads now: over `Repeat(Tick(), 3)` it calls the
+        // impure `Tick` when the expression is boxed, and each evaluation
+        // gives the same numbers.
+        if (!imOp.isPure) return ce.function('Multiply', [imOp, ce.I]);
         return imOp.mul(ce.I);
       }
       if (ops.length === 2) {
@@ -3761,6 +3767,41 @@ function makeCanonicalFunction(
   }
 }
 
+/**
+ * The signature that gives the parameter names of a named self-call in the
+ * body of a function definition with no declared signature
+ * (`function pw(x, n) { … pw(x, n: n - 1) … }`), or `undefined` when the call
+ * `name(…)` is not such a call.
+ *
+ * While the body canonicalizes, the name of the function resolves to nothing
+ * or to the placeholder binding of the recursion knot of `DefineFunction`
+ * (`IComputeEngine._recursionKnots`), and neither gives parameter names. The
+ * knot keeps the names of the literal being defined. They apply only to a
+ * call that resolves to the placeholder, or to nothing, as the typing of a
+ * self-call reads it (`boxed-function.ts`): a call that resolves to an
+ * earlier clause of the name or to another binding of the name keeps its own
+ * reading.
+ */
+function selfCallSignature(
+  ce: ComputeEngine,
+  name: string,
+  def: BoxedDefinition | undefined
+): Type | undefined {
+  const knot = ce._recursionKnots.get(name);
+  if (knot?.signature === undefined) return undefined;
+  if (def === undefined)
+    return ce.lookupDefinition(name) === undefined ? knot.signature : undefined;
+  // A value the binding holds (`g = 5` before `function g(x, n) { … }`) is
+  // replaced by the function when the clause is installed, so it gives no
+  // names.
+  return def === knot.binding &&
+    isValueDef(def) &&
+    def.value.inferredType &&
+    def.value.type.type === 'function'
+    ? knot.signature
+    : undefined;
+}
+
 function makeCanonicalFunctionCore(
   ce: ComputeEngine,
   name: string,
@@ -3881,6 +3922,27 @@ function makeCanonicalFunctionCore(
     def = lookupApplicable(name, scope ?? ce.context.lexicalScope, ce);
   }
   if (!def) {
+    // A named self-call in the body of a function definition: the name of
+    // the function resolves to nothing until its clause is installed, and
+    // the names are those of the literal being defined
+    // (`selfCallSignature()`).
+    const selfSignature = named ? selfCallSignature(ce, name, def) : undefined;
+    if (selfSignature !== undefined) {
+      const normalized = normalizeNamedArguments(
+        ce,
+        splitNamedArguments(ops),
+        selfSignature
+      );
+      // `kind: 'apply'` cannot occur: no clauses are passed.
+      if (normalized.kind === 'error')
+        return new BoxedFunction(
+          ce,
+          name,
+          flatten(semiCanonical(ce, normalized.ops)),
+          { metadata, canonical: true }
+        );
+      if (normalized.kind === 'ok') ops = normalized.ops;
+    }
     // No applicable definition (`["f", 2]` with `f` not declared). A head
     // that is a parameter of the function literal being canonicalized is
     // declared, as the parameter's definition, in the first scope that is
@@ -4235,7 +4297,9 @@ function makeCanonicalFunctionCore(
     // its canonical handler intact, and the call it builds — the dispatcher
     // call `scale(c, k: 2)`, or the qualified `Apply(Field(P, m), …)` — comes
     // back through this seam under the head that does carry the names.
+    const selfSignature = selfCallSignature(ce, name, def);
     if (
+      selfSignature === undefined &&
       isValueDef(def) &&
       def.value._programVariable &&
       (isWildcardFunctionType(def.value.type.type) ||
@@ -4262,10 +4326,14 @@ function makeCanonicalFunctionCore(
     if (split) {
       // A variable callee: the names are matched against its DECLARED type
       // only, never against the value it holds now, and are rejected when
-      // that type gives no parameter names (`valueCalleeSignature`).
-      const signature = isValueDef(def)
-        ? valueCalleeSignature(def.value)
-        : def.operator.signature.type;
+      // that type gives no parameter names (`valueCalleeSignature`). A
+      // self-call in the body of a function definition is matched against
+      // the literal being defined (`selfCallSignature()`).
+      const signature =
+        selfSignature ??
+        (isValueDef(def)
+          ? valueCalleeSignature(def.value)
+          : def.operator.signature.type);
       const normalized =
         signature === null
           ? declaredNamesUnavailable(ce, split)
@@ -4275,8 +4343,10 @@ function makeCanonicalFunctionCore(
               signature,
               multiClauseState(def)?.clauses,
               // The default values that fill an optional parameter the
-              // names skip, boxed once for the definition.
-              signature === undefined
+              // names skip, boxed once for the definition. A self-call
+              // boxes them from the signature: they are values
+              // (`selfCallSignatureOf()`).
+              signature === undefined || selfSignature !== undefined
                 ? undefined
                 : signatureDefaultOperands(
                     ce,

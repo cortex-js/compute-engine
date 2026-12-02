@@ -895,18 +895,26 @@ function listPositions(
 
 /** Whether a call of a user function of the signature `sig` over a list of
  *  points at the parameter `i` is lowered as a map, one point per call: a
- *  parameter declared `broadcastable<T>` of a point type `T`, which the
- *  interpreter maps over a list of points (section 2b of
- *  `docs/plans/2026-11-28-parameter-binding-model.md`). */
+ *  parameter declared `broadcastable<T>` where `T` holds a point (a point
+ *  type, `unknown`, `any`, or a union with a tuple arm, `number | tuple`),
+ *  which the interpreter maps over a list of points, one rank, and binds
+ *  each point whole (section 2b of
+ *  `docs/plans/2026-11-28-parameter-binding-model.md`; CE-2239). */
 function pointsMapAt(sig: Type): (i: number) => boolean {
   const declared = broadcastableParamSlots(sig);
   if (declared === undefined) return () => false;
+  const holdsPoint = (t: Type): boolean =>
+    isPointParameterType(t) ||
+    t === 'unknown' ||
+    t === 'any' ||
+    isSubtype('tuple', t) ||
+    (typeof t === 'object' && t.kind === 'union' && t.types.some(holdsPoint));
   return (i) => {
     const slot = declared.at(i);
     return (
       slot.declared === true &&
       slot.elements !== undefined &&
-      isPointParameterType(slot.elements)
+      holdsPoint(slot.elements)
     );
   };
 }
@@ -1595,6 +1603,26 @@ export function functionLowering(
           )[],
           taken: names[i],
         };
+      // A parameter declared `broadcastable<A | B>` (`number | tuple`): a
+      // real or integer scalar, or a flat list of them that the call maps
+      // over, is of an arm of the union when the union holds the lane of
+      // its numbers; the function is lowered for a scalar there, one
+      // function per shape of argument (`laneKey()`; CE-2239).
+      const d = sig.declaredTypes[i];
+      if (
+        typeof d === 'object' &&
+        d.kind === 'broadcastable' &&
+        typeof p.point === 'object' &&
+        p.point.kind === 'union' &&
+        t !== undefined &&
+        !cx.tuples.has(v!) &&
+        (t.shape.length === 0 ||
+          (t.shape.length === 1 &&
+            sig.mapsAt(i, false, listPositions(e.ops)))) &&
+        (t.lane === 'real' || t.lane === 'integer') &&
+        isSubtype(t.lane, p.point)
+      )
+        return p;
       if (p.point !== 'unknown')
         scalarOf(
           literal,
@@ -2339,6 +2367,35 @@ export function functionLowering(
       // (`listedByConstructor()` of `lower.ts`).
       if (b.changes() > before) listed?.taken.clear();
       const lowered = early;
+      // A point, or a list of points, at a parameter declared
+      // `broadcastable<A | B>`: the static type of the argument must prove
+      // that each point is an arm of the union, as the interpreter checks
+      // it (`(1, 2)` at `number | tuple<real, real, real>` is an
+      // `incompatible-type` error); no test of a shape is emitted (R4;
+      // CE-2239).
+      if (given === undefined && lowered !== undefined && !sig.rest)
+        e.ops.forEach((op, i) => {
+          const d = sig.declaredTypes[i];
+          const u =
+            typeof d === 'object' && d.kind === 'broadcastable'
+              ? present(d.elements)
+              : undefined;
+          const axis = cx.tuples.get(lowered[i]);
+          if (
+            typeof u !== 'object' ||
+            u.kind !== 'union' ||
+            axis === undefined ||
+            isSubtype(
+              op.type.type,
+              axis === 0 ? u : { kind: 'list', elements: u }
+            )
+          )
+            return;
+          decline(
+            op,
+            `an argument of ${e.operator} of type ${engineTypeToString(op.type.type)} for the parameter ${sig.names[i]} of type ${engineTypeToString(d)}, whose static type does not prove ${axis === 0 ? 'a point' : 'points'} of an arm of the union`
+          );
+        });
       // A list of points at a parameter `broadcastable<T>` of a point type
       // `T`: the call maps, one point per call, zipped with the lists at the
       // other `broadcastable<T>` parameters; each other argument is bound

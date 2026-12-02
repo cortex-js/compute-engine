@@ -59,6 +59,34 @@ describe('SINC - LaTeX parsing and serialization', () => {
   });
 });
 
+describe('SINC - an operand that is not pure is evaluated once', () => {
+  // CE-2144: the exact-value path evaluated the operand before its evaluation
+  // a second time, so `Tick` was called twice for each element.
+  const ce = new ComputeEngine();
+  let count = 0;
+  ce.declare('Tick', {
+    signature: '() -> integer',
+    pure: false,
+    evaluate: () => ce.number(++count),
+  });
+  test('a list of values that change at each call', () => {
+    count = 0;
+    const r = ce.box(['Sinc', ['Repeat', ['Tick'], 3]]).evaluate();
+    expect(r.json).toEqual(['List', ['Sinc', 1], ['Sinc', 2], ['Sinc', 3]]);
+    expect(count).toBe(3);
+  });
+  test('one call under N()', () => {
+    count = 0;
+    const r = ce.box(['Sinc', ['Tick']]).N();
+    expect(r.re).toBeCloseTo(Math.sin(1), 15);
+    expect(count).toBe(1);
+  });
+  test('an exact constant operand keeps its exact value', () => {
+    expect(ce.box(['Sinc', 'Pi']).evaluate().json).toEqual(0);
+    expect(ce.box(['Sinc', 'Pi']).N().re).toBe(0);
+  });
+});
+
 describe('SINC - the interval kernel encloses its turning points', () => {
   // CE-1436: the extrema were tabulated to 6 digits, so the end that an
   // extremum sets missed the true extremum by 3e-14 to 2e-13.

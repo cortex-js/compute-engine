@@ -71,7 +71,7 @@ import {
   binderBoundAt,
   bindsStatementTargets,
   declaredBinders,
-  implicitIntegralVariables,
+  implicitFormulaVariables,
   flatBoundIndexAt,
   integralPointVariables,
   nodeAtPath,
@@ -2343,9 +2343,12 @@ function collectReferences(
   // The variables of the definite limits of an `Integrate` that name no
   // variable are bound in the integrand (operand 0) only: in
   // `Integrate(Function(x·y, x), Limits(Nothing, 0, 1))`, `x` is bound and
-  // `y` is free, as with `Limits(x, 0, 1)`.
-  const implicit = implicitIntegralVariables(expr, (integrand) =>
-    implicitCandidatesInWalk(integrand, memo, mode)
+  // `y` is free, as with `Limits(x, 0, 1)`. The variable of the implicit
+  // form of a `Limit`, `NLimit`, `ND` or `NIntegrate` that is not canonical
+  // (`Limit(sin(y)/y, 0)`) is bound in its formula only too
+  // (`implicitFormulaVariables()`).
+  const implicit = implicitFormulaVariables(expr, (formula) =>
+    implicitCandidatesInWalk(formula, memo, mode)
   );
   // Is the index `name` in scope in operand `i`? Always, for a structurally
   // recognized index; for a clause site, from its own clause onward and in
@@ -2652,10 +2655,10 @@ function addBlockLocals(
 
 /**
  * The memos of the other mode of `getReferences`, for each memo of a walk.
- * The candidates of the implicit variable of a non-canonical `Integrate`
- * (`implicitIntegralVariables()`) need the integrand walked in the two
- * modes. Each walk is given the memo that belongs to its walk of the
- * integrand, so that a chain of nested non-canonical integrals is walked
+ * The candidates of the implicit variable of a non-canonical `Integrate`,
+ * `Limit`, `NLimit`, `ND` or `NIntegrate` (`implicitFormulaVariables()`)
+ * need the integrand (the formula) walked in the two modes. Each walk is
+ * given the memo that belongs to its walk of the integrand, so that a chain of nested non-canonical integrals is walked
  * once per mode, not once per path: with new walks at each level, the cost
  * was exponential in the depth of the chain. `candidates` keeps the result
  * of `implicitCandidatesInWalk()` for each integrand, which the read of the

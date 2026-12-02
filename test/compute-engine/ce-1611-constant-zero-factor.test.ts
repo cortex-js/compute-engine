@@ -192,3 +192,59 @@ describe('CE-2130: a quotient by an operand that holds the number 0', () => {
     expect(evaluate(['Divide', 0, zn])).toEqual('NaN');
   });
 });
+
+//
+// CE-2203: the number 0 as a factor of a divisor is the factor `0^(-1)`,
+// whose value is `~oo`, not 0. A product that holds it is not 0.
+//
+describe('CE-2203: a quotient by a product with the factor 0', () => {
+  const ce = new ComputeEngine();
+  const zx: MathJsonExpression = ['Multiply', 0, 'x'];
+  const simplify = (x: MathJsonExpression) => ce.box(x).simplify().json;
+
+  test('the simplified quotient is not 0', () => {
+    expect(simplify(['Divide', 1, zx])).toEqual(['Divide', 1, zx]);
+    expect(simplify(['Divide', 'y', zx])).toEqual(['Divide', 'y', zx]);
+    const fx: MathJsonExpression = ['Multiply', { num: '0.0' }, 'x'];
+    expect(simplify(['Divide', 1, fx])).toEqual(['Divide', 1, fx]);
+    expect(ce.box(['Divide', 1, zx]).simplify().evaluate().json).toEqual(
+      'ComplexInfinity'
+    );
+  });
+
+  test('a quotient made by div() is not 0', () => {
+    expect(ce.box('y').div(ce.box(zx)).json).toEqual([
+      'Divide',
+      ['Multiply', 'ComplexInfinity', 'y'],
+      'x',
+    ]);
+  });
+
+  test('a product of the factor 0 and its reciprocal is NaN', () => {
+    const p: MathJsonExpression = ['Multiply', 0, 'x', ['Divide', 1, zx]];
+    expect(simplify(p)).toEqual('NaN');
+    expect(ce.box(p).evaluate().json).toEqual('NaN');
+  });
+
+  test('a power of 0 with a negative exponent is ~oo in a product', () => {
+    expect(simplify(['Multiply', ['Power', 0, -2], 'x'])).toEqual([
+      'Multiply',
+      'ComplexInfinity',
+      'x',
+    ]);
+  });
+
+  test('an infinity divided by it is ~oo', () => {
+    const q: MathJsonExpression = ['Divide', 'PositiveInfinity', zx];
+    expect(simplify(q)).toEqual(['Divide', 'ComplexInfinity', 'x']);
+    expect(ce.box(q).simplify().subs({ x: 2 }).evaluate().json).toEqual(
+      'ComplexInfinity'
+    );
+    expect(
+      ce.One.div(ce.box(zx))
+        .div(ce.box(['Multiply', 0, 'y']))
+        .subs({ x: 2, y: 3 })
+        .evaluate().json
+    ).toEqual('ComplexInfinity');
+  });
+});

@@ -150,6 +150,7 @@ import {
   containsContinuationOperand,
   hasInferredType,
   isFreeName,
+  isMappedNumberFreeName,
   resolvedValueDefinition,
 } from './type-guards.js';
 import { narrowStringLiteralToCharacter } from './boxed-character.js';
@@ -163,6 +164,10 @@ import {
 // number. Used in `checkNumericArgs` to accept collections for broadcasting on
 // the strength of their static element type.
 const INDEXED_COLLECTION_OF_NUMBER = parseType('indexed_collection<number>');
+
+// The value of a mapping operator over a list: `mapsOverUntypedOperand()`
+// admits such an operator only at a slot that accepts it.
+const LIST_OF_INTEGERS = parseType('list<integer>');
 
 // `typeCouldBeNumericCollection` / `typeCouldBeNumericTuple` — the COULD-
 // semantics predicates `checkNumericArgs` uses to admit collection/tuple
@@ -797,19 +802,6 @@ export function isMappedNumberApplication(expr: Expression): boolean {
 }
 
 /**
- * True when the operand `op` is admitted at a parameter of type `param` that
- * requires a collection, although its type is a number type: `op` is a
- * mapped number application (`isMappedNumberApplication()`) and `param` can
- * hold numbers. The admission is provisional: the value of the operand
- * decides when the call is evaluated, so `(u, v) |-> First(u + v)` gives `4`
- * for `[1, 2]` and `[3, 4]`, and an `incompatible-type` error for `1` and
- * `2`.
- */
-function admitsMappedNumberApplication(op: Expression, param: Type): boolean {
-  return typeCouldBeNumericCollection(param) && isMappedNumberApplication(op);
-}
-
-/**
  * True when `expr` has no type yet where a slot of type `slot` requires a
  * collection: its type is `unknown`, or it is a mapped number parameter
  * (`isMappedNumberParameter()`) and `slot` can hold numbers. The
@@ -825,6 +817,64 @@ export function isUntypedAtCollectionSlot(
 ): boolean {
   if (expr.type.isUnknown) return true;
   return typeCouldBeNumericCollection(slot) && isMappedNumberParameter(expr);
+}
+
+/**
+ * True when `expr` is a number only because an operator that maps over a
+ * collection (a `broadcastable` operator, such as `Multiply` or `Sin`) gives
+ * a number for a number: the operator is applied to an operand with no type
+ * yet (`isUntypedAtCollectionSlot()`, `isMappedNumberFreeName()`),
+ * directly or through other such operators. With `a` untyped, `2a` and
+ * `2a + 1` are typed `number`, but their value is a list when the value of
+ * `a` is a list. So their type is not a proof that the value is one number,
+ * at a slot that requires a collection (`slot`) or where `Join` wraps one
+ * value in a list. The argument check admits such an operand
+ * provisionally, and the evaluation decides from the value (CE-2195). A
+ * free name that only such operators typed (`z` after `2z`) is one too.
+ *
+ * Such an operator gives a list for a list, never a set, so the slot must
+ * accept a list of numbers. A slot with a matrix arm (`hasMatrixArm()`)
+ * refuses an operand whose shape is not stated. So at a set slot
+ * (`SetMinus`) or a slot that accepts a matrix (`Determinant`, the second
+ * operand of `LinearSolve`), `2a` and `A + 2B` are still refused.
+ */
+export function mapsOverUntypedOperand(
+  expr: Expression,
+  slot: Type = 'collection'
+): boolean {
+  if (!typeCouldBeNumericCollection(slot)) return false;
+  if (!isSubtype(LIST_OF_INTEGERS, slot) || hasMatrixArm(slot)) return false;
+  if (isMappedNumberFreeName(expr)) return true;
+  if (!isFunction(expr) || !expr.isValid) return false;
+  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  const t = expr.type.type;
+  if (t === 'never' || !isSubtype(t, 'number')) return false;
+  return expr.ops.some(
+    (x) => isUntypedAtCollectionSlot(x, slot) || mapsOverUntypedOperand(x, slot)
+  );
+}
+
+/**
+ * True when the operand `op` is admitted at a parameter of type `param` that
+ * requires a collection, although its type is a number type. The admission
+ * is provisional: the value of the operand decides when the call is
+ * evaluated. Two cases:
+ *
+ * - `op` maps over an operand with no type (`mapsOverUntypedOperand()`), and
+ *   `param` accepts a list of numbers and has no matrix arm;
+ * - `op` is an arithmetic expression over a parameter with no declared type
+ *   (`isMappedNumberApplication()`), and `param` can hold numbers. A
+ *   parameter takes its argument whole, so a matrix or a set slot admits it
+ *   too: `(u, v) |-> First(u + v)` gives `4` for `[1, 2]` and `[3, 4]`, and
+ *   an `incompatible-type` error for `1` and `2`.
+ */
+function admitsMappingOverUntypedOperand(op: Expression, param: Type): boolean {
+  if (
+    isSubtype(param, COLLECTION_SHAPE_TYPE) &&
+    mapsOverUntypedOperand(op, param)
+  )
+    return true;
+  return typeCouldBeNumericCollection(param) && isMappedNumberApplication(op);
 }
 
 /**
@@ -2769,19 +2819,26 @@ function unionOfCallableAndNumericArms(t: Type): boolean {
 }
 
 export function runtimeCheckExemptParam(t: Type): boolean {
+  if (unwitnessedParam(t)) return true;
+  return paramArms(t).every(isCollectionKindArm);
+}
+
+/**
+ * True when no value decides the admission at the parameter `t`: `t` has a
+ * free type variable, or an arm that is `any`, `unknown`, `function` or a
+ * signature. A parameter that holds only collection kinds is not included:
+ * a library handler checks such a value itself (`runtimeCheckExemptParam`),
+ * but a user function checks it at the call.
+ */
+export function unwitnessedParam(t: Type): boolean {
   if (freeTypeVariables(t).size > 0) return true;
-  const arms = paramArms(t);
-  if (
-    arms.some(
-      (a) =>
-        a === 'function' ||
-        a === 'any' ||
-        a === 'unknown' ||
-        (typeof a !== 'string' && a.kind === 'signature')
-    )
-  )
-    return true;
-  return arms.every(isCollectionKindArm);
+  return paramArms(t).some(
+    (a) =>
+      a === 'function' ||
+      a === 'any' ||
+      a === 'unknown' ||
+      (typeof a !== 'string' && a.kind === 'signature')
+  );
 }
 
 /** One checkable parameter position: its (instantiated, ground) type, plus
@@ -4516,7 +4573,7 @@ export function validateArguments(
       stripMissing,
       untypedAtCollectionSlot: (op: Expression, param: Type) =>
         (!op.type.isUnknown && isUntypedAtCollectionSlot(op, param)) ||
-        admitsMappedNumberApplication(op, param),
+        admitsMappingOverUntypedOperand(op, param),
       // The provisional admission of a symbol with an inferred type at a
       // collection parameter, which full validation performs for a library
       // operator (see `isProvisionalCollectionOperand`).
@@ -5273,10 +5330,13 @@ export function validateArguments(
         result.push(op);
         continue;
       }
-      // An arithmetic expression over a parameter with no declared type, at
-      // a collection slot — see `admitsMappedNumberApplication`. Deferred:
-      // the value decides when the call is evaluated.
-      if (admitsMappedNumberApplication(op, param)) {
+      // An application of a mapping operator to such a parameter, or to a
+      // symbol with no type (`2a`), or a free name that only such operators
+      // typed (`z` after `2z`), at a collection slot: its type `number`
+      // describes only a number argument
+      // (`admitsMappingOverUntypedOperand()`). Admitted provisionally:
+      // nothing is narrowed, and the evaluation reads the value.
+      if (admitsMappingOverUntypedOperand(op, param)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         continue;
@@ -5562,8 +5622,9 @@ export function validateArguments(
         i += 1;
         continue;
       }
-      // See the required-param gate (`admitsMappedNumberApplication`).
-      if (admitsMappedNumberApplication(op, param)) {
+      // A mapping operator over an untyped operand — see the required-param
+      // gate.
+      if (admitsMappingOverUntypedOperand(op, param)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         i += 1;
@@ -5805,8 +5866,9 @@ export function validateArguments(
           result.push(op);
           continue;
         }
-        // See the required-param gate (`admitsMappedNumberApplication`).
-        if (admitsMappedNumberApplication(op, varParam)) {
+        // A mapping operator over an untyped operand — see the
+        // required-param gate.
+        if (admitsMappingOverUntypedOperand(op, varParam)) {
           result.push(op);
           deferredIdx.add(result.length - 1);
           continue;

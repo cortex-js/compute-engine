@@ -2055,6 +2055,16 @@ argument with no concrete value does:
   This reads the type and not how it was derived, so `h(Floor(q))` stays, although
   its value always fits.
 
+The rule applies at a list or a tuple parameter too. With `F = (x: list<real>) ↦ x`, `F(s)` stays for `s` with no declared
+type and for `s` declared `real | list<real>` (CE-2119). A transparent alias is
+read as the type it names: `s` declared `U`, with `U = real | list<real>`, is
+admitted at `list<real>` before it has a value, and `F(s)` stays. A component of
+a tuple or an element of a list declared `unknown` stands for a real number, as a
+symbol with no declared type does: `q: tuple<unknown, unknown>` fits
+`tuple<real, real>` and `L: list<unknown>` fits `list<real>`, and the body is
+applied. A later value outside the parameter type (`q := ("a", "b")`) is not
+checked in that result.
+
 A symbol is a value of the type `symbol`, so at a parameter that admits `symbol`
 the body is applied to it: with `f` declared `(symbol) -> symbol` and assigned
 `s ↦ s`, `f(q)` gives `q`.
@@ -2086,8 +2096,8 @@ Not in this rule, for a declared parameter and for an annotated one:
   the map to run, so the check does not come first. A function declared with
   `evaluate` also applies the body at evaluation when a call boxed while `m` had
   no value is evaluated after `m := 1.5`.
-- An argument with a collection type: no later assignment decides it. The
-  broadcast and the maps handle it.
+- An argument with a collection type that is not a symbol (`Range(1, 2)`): no
+  later assignment decides it. The broadcast and the maps handle it.
 
 **An accessor states the absent case only when it can happen — RULED
 2026-09-30.** `First`, `Second`, `Third`, `Last` and `At` with a literal

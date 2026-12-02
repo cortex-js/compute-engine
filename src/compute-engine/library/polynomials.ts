@@ -87,10 +87,13 @@ function polynomialOperands(
     if (!variable) return undefined;
   }
   const protect = new Set([variable]);
-  return {
-    targets: canonical.map((op) => reduceTransformerOperand(op, protect)),
-    variable,
-  };
+  // The variable keeps no value while the operands are reduced: a producer
+  // inside an operand (`Expand((x + 1)^2)`) is evaluated, and it would
+  // replace `x` by its value.
+  const targets = withValueShield(canonical[0].engine, protect, () =>
+    canonical.map((op) => reduceTransformerOperand(op, protect))
+  );
+  return { targets, variable };
 }
 
 /**
@@ -587,7 +590,12 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         if (!resolved) return undefined;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
-        return polynomialGCDWithParameters(left, right, variable);
+        // The variable keeps no value during the computation: the
+        // multivariate pass expands with `Expand(…).evaluate()` and counts
+        // the unknowns, and a value of `x` would make `x` a number there.
+        return withValueShield(a.engine, [variable], () =>
+          polynomialGCDWithParameters(left, right, variable)
+        );
       },
     },
 

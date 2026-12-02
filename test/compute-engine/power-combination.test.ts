@@ -479,3 +479,90 @@ describe('Exponential of an imaginary argument stays symbolic', () => {
     expect(f(['Multiply', 2, 'x'])).toBe('i * sin(2x) + cos(2x)');
   });
 });
+
+//
+// CE-2201: two powers of the number 0, or of a constant whose value may be
+// zero, are not combined into one power by `simplify()` in a quotient, or in
+// a product where an exponent is not known to be positive: a power of 0 with
+// an exponent that is not positive has no finite value, and the combined
+// power can have one (`0^x/0^y` is `0/0` at `x = 2, y = 1`, `0^{x-y}` is 0).
+//
+describe('CE-2201: same-base powers of a base that may be zero', () => {
+  const ce = new ComputeEngine();
+  ce.declare('z', { value: 0, isConstant: true });
+  ce.declare('t', 'real');
+
+  const simplify = (x: Expression) => ce.box(x).simplify().json;
+  const simplifyAt = (x: Expression, values: Record<string, number>) =>
+    ce.box(x).simplify().subs(values).evaluate().json;
+
+  test('a quotient of powers of 0 is kept', () => {
+    const q: Expression = ['Divide', ['Power', 0, 'x'], ['Power', 0, 'y']];
+    expect(simplify(q)).toEqual(q);
+    expect(simplifyAt(q, { x: 2, y: 1 })).toEqual('NaN');
+    const r: Expression = ['Divide', ['Power', 0, 'x'], 0];
+    expect(simplify(r)).toEqual(r);
+    const s: Expression = ['Divide', 0, ['Power', 0, 'n']];
+    expect(simplify(s)).toEqual(s);
+  });
+
+  test('a product of powers of 0 with an exponent of unknown sign is kept', () => {
+    const p: Expression = ['Multiply', ['Power', 0, 'x'], ['Power', 0, 'y']];
+    expect(simplify(p)).toEqual(p);
+    expect(simplifyAt(p, { x: 2, y: -1 })).toEqual('NaN');
+    expect(
+      simplify(['Multiply', ['Power', 0, 'x'], ['Power', 0, 'y'], 'w'])
+    ).toEqual(['Multiply', 'w', ['Power', 0, 'x'], ['Power', 0, 'y']]);
+  });
+
+  test('a quotient of powers of a constant of value 0 is kept', () => {
+    const q: Expression = ['Divide', ['Power', 'z', 'x'], ['Power', 'z', 'y']];
+    expect(simplify(q)).toEqual(q);
+    expect(simplifyAt(q, { x: 2, y: 1 })).toEqual('NaN');
+    const r: Expression = ['Divide', ['Power', 'z', 'x'], 'z'];
+    expect(simplify(r)).toEqual(r);
+    // `0/0`, `∞/∞` or `NaN/NaN` for each `n`
+    expect(
+      simplify(['Divide', ['Power', 'z', 'n'], ['Power', 'z', 'n']])
+    ).toEqual('NaN');
+  });
+
+  test('a product of powers of a constant of value 0 with an exponent of unknown sign is kept', () => {
+    const p: Expression = [
+      'Multiply',
+      ['Power', 'z', 'x'],
+      ['Power', 'z', 'y'],
+    ];
+    expect(simplify(p)).toEqual(p);
+    expect(simplifyAt(p, { x: 2, y: -1 })).toEqual('NaN');
+  });
+
+  test('integer powers of a product that holds 0 and an undeclared call are kept', () => {
+    // `g(x)` may be a matrix, so the integer powers of `z·g(x)` take another
+    // path of the product rule; a negative exponent is not combined there
+    // either.
+    const zg: Expression = ['Multiply', 'z', ['g', 'x']];
+    const p: Expression = ['Multiply', ['Power', zg, 2], ['Power', zg, -1]];
+    expect(ce.box(p).evaluate().json).toEqual('NaN');
+    expect(ce.box(p).simplify().evaluate().json).toEqual('NaN');
+    const zero: Expression = ['Multiply', 0, ['g', 'x']];
+    const p0: Expression = [
+      'Multiply',
+      ['Power', zero, 2],
+      ['Power', zero, -1],
+    ];
+    expect(ce.box(p0).simplify().evaluate().json).toEqual('NaN');
+  });
+
+  test('a product with positive exponents is 0', () => {
+    expect(simplify(['Multiply', 'z', 'z'])).toEqual(0);
+    expect(
+      simplify([
+        'Multiply',
+        ['Power', 'z', ['Add', ['Power', 't', 2], 1]],
+        ['Power', 'z', 2],
+        'w',
+      ])
+    ).toEqual(0);
+  });
+});

@@ -2,12 +2,373 @@
 
 ### Behavior Changes
 
+- **`Negate` and `Add` of a union of lists are typed one list at a time**
+  (CE-2154). With `y: list<number> | list<tuple>`, `Negate(y)` was typed
+  `list<number | tuple>`, which also holds a list that mixes numbers and
+  points, and is now `list<number> | list<tuple>`. With
+  `a: list<number> | list<tuple<number, number>>`, `a + 2` was typed
+  `list<number | tuple<number, number>>` and is now `list<number>`, because a
+  point plus a number is an error.
+
+- **The result type of a generic signature counts an argument whose type is
+  not known yet** (CE-1798). Such an argument (a symbol with no declared
+  type, or a parameter of a function literal) at a parameter declared as a
+  bare type variable gives no type to the variable, so the variable was
+  solved from the other arguments only, and the result type was too narrow:
+
+  ```js
+  ce.declare('ff', '(indexed_collection<T>, T) -> list<T> where T: any');
+  ce.declare('t', 'unknown');
+  ce.box(['ff', ['List', 1, 2], 't']).type; // was list<integer>, now list<unknown>
+  ```
+
+  `t` can hold `0.5`. In the result type the variable is now read as the
+  join of its solution and its bound (`real` for `where T: real`), or as
+  `unknown` when it has no bound or the bound `any` (an absence arm of the
+  solution stays: `missing | unknown`). A variable that
+  occurs in a parameter of a result function, in an `array`, in a field of
+  an object type, under a negation or in an argument of a named type keeps
+  its solution.
+
+- **A `Limit` kept as written binds the variable written after its formula
+  also when the formula does not contain it** (CE-2211). In
+  `Limit(t^2, x, 0)` boxed with `form: 'raw'` or `form: 'structural'`, or
+  below a `Hold`, `x` was a free variable, so `subs()` replaced the variable
+  of the limit and made it the limit as `t` approaches 3:
+
+  ```js
+  const e = ce.box(['Limit', ['Power', 't', 2], 'x', 0], { form: 'raw' });
+  e.freeVariables; // was ['t', 'x'], now ['t']
+  e.subs({ x: 3 }).evaluate(); // was 9, now t^2
+  ```
+
+  The canonical form already gave `['t']` and `t^2`. A formula that names a
+  function (`Limit(Sin, x, 1)`) or that is not a number (`Limit([1, 2], x,
+  1)`) still makes `x` the point, as in the canonical form.
+
+- **A call of a function at a list or a tuple parameter stays unevaluated
+  for a symbol with no value whose type does not fit** (CE-2119). With
+  `F = (x: list<real>) ↦ x` and `s` with no value, `F(s)` gave `s`, and
+  after `s := 3` that result gave `3`, where `F(3)` is an
+  `incompatible-type` error. The call now stays `F(s)`, as at a scalar
+  parameter, and its later evaluation checks the value. A call of a member
+  of a protocol stays by its name in the same case: `U("a", 1).move(q)`
+  stays `move(U("a", 1), q)`, where it gave an `Apply` of the function
+  literal of the implementation. This applies to a
+  symbol with no declared type and to one typed `real | list<real>`. A
+  symbol whose type is an alias of a union, such as `U = real | list<real>`,
+  is no longer refused at a `list<real>` parameter before it has a value:
+  its value decides. A component of a tuple or an element of a list declared
+  `unknown` stands for a real number, so `q: tuple<unknown, unknown>` fits
+  `tuple<real, real>`.
 - **The Epsil debugger shows the signature of a function without the marker
   `[elementwise]` or `[binds whole]`.** Since 0.209.0 the declared type of
   each parameter says where a function maps over a list: only at a parameter
   declared `broadcastable<T>`, which the signature shows. The VS Code
   extension did not build against 0.209.0, because its debugger read a
   function of the engine that 0.209.0 removed.
+- **A completion no longer offers a name whose letters only appear
+  somewhere in it** (CE-2244). The word matches a name when the name starts
+  with it, or when each run of the word starts a hump of the name: its first
+  character, a capital after a character that is not a capital, the last
+  capital of an acronym before a lowercase letter, the first digit of a
+  number, or a character after `_`. Before, `fte` offered `filter` and
+  `flatten`, and `sn` offered 29 names such as `scan` and `sign`; now they
+  offer none. `idM` still gives `identityMatrix`, and
+  `parFr` still gives `partialFraction`.
+- **A broadcast of an indexed collection beside a list of a higher rank is
+  typed with the rank of that list** (CE-2156). With
+  `u: indexed_collection<number>`, `u / [[1, 2], [3, 4]]` was typed
+  `list<number> | matrix<tuple^(2x2)>`, but for `u := [1, 2]` its value is a
+  matrix. It is now typed `matrix<tuple^(2x2)> | tensor`. With
+  `n: list<list<number>>`, `u / n` is now typed
+  `list<list<number>> | list<list<tuple>>`, not
+  `list<list<tuple>> | list<number>`. Beside `b: broadcastable<number>`,
+  which can hold a matrix, `u + b` is now typed
+  `indexed_collection<number> | tensor`, not `indexed_collection<number>`. The
+  same applies to a `range` and to a union of numbers and lists of rank 1
+  beside a list of a higher rank: with `s: number | list<number>`,
+  `s / [[1, 2], [3, 4]]` is now typed `tensor`, not `list<number>`. A
+  product or a quotient of an operand typed
+  `indexed_collection<number> | number` and a list now also holds the list
+  of points that it gives for a point: with `a := (1, 2)`, `a · [1, 2]` is
+  `[(1, 2), (2, 4)]`, and it is now typed
+  `indexed_collection<number> | list<tuple^2>`, not
+  `indexed_collection<number>`.
+
+### Resolved Issues
+
+- **The type of an element-wise function of a union of lists holds each
+  list** (CE-2154). For an operand declared `list<number> | list<tuple>`, the
+  type was read from the first list only, so a list of points gave a type that
+  does not hold its value:
+
+  ```js
+  ce.declare('y', 'list<number> | list<tuple>');
+  ce.box(['Sin', 'y']).type; // was list<number>, now list<number> | list<tuple>
+  ```
+
+  `Sqrt`, `Power`, `Multiply` and the other element-wise functions are typed
+  in the same way, one list at a time. A list with a length keeps it:
+  `Sin(u · [1, 2])` with `u: indexed_collection<number>` is
+  `indexed_collection<number> | list<tuple^2>`. The types of `Negate` and
+  `Add` of such a union are narrower now (see Behavior Changes).
+
+- **An expression that reads a symbol whose value is a call of a function
+  compiles also when the engine types the call more narrowly than the function's
+  result** (CE-2193). The engine types the call `f(2)` from its argument, so its
+  cells are integers, but the compiled code builds the value through the
+  declared `real` parameter, and the compilation declined:
+
+  ```js
+  ce.declare('f', {
+    type: '(real) -> list<real^2>',
+    value: ['Function', ['Block', ['List', 'x', ['Add', 'x', 1]]], 'x'],
+  });
+  ce.declare('L', { value: ce.box(['f', 2]) });
+  compile(ce.box(['At', 'L', 1])).success; // was false, now true
+  ```
+
+  A value that the engine does not type as an integer still declines where the
+  symbol is declared `integer`.
+
+- **`Complex` with one operand that is not pure calls that operand at each
+  evaluation** (CE-2148). With `Tick` declared `pure: false`,
+  `["Complex", ["Repeat", ["Tick"], 3]]` called `Tick` three times when the
+  expression was boxed and became a list of three fixed numbers, so each
+  evaluation gave the same list. The expression is now
+  `["Multiply", ["Complex", 0, 1], ["Repeat", ["Tick"], 3]]`, and each
+  evaluation calls `Tick` again.
+
+- **An arithmetic operation or a function over a view of a `Sort` that cannot
+  order its elements stays unevaluated** (CE-1982). `Sort([3, x, 1])` cannot
+  order `x` and stays unevaluated, and a view that reads it by position
+  (`Reverse`, `Most`, `Take`, `Insert`, …) had no element to give, so the result
+  was empty:
+
+  ```js
+  ce.declare('x', 'real');
+  const r = ['Reverse', ['Sort', ['List', 3, 'x', 1]]];
+  ce.expr(['Add', r, 1]).evaluate(); // was [], now Reverse(Sort([3, x, 1])) + 1
+  ce.expr(['Sum', ['Insert', ['Sort', ['List', 3, 'x', 1]], 1, 0]]).evaluate();
+  // was 0, now unevaluated
+  ```
+
+  `Sin`, `Multiply`, `Less` and the other element-wise operators gave `[]` too,
+  and `Add(r, [1, 2, 3])` gave a list of three errors. `Sum` over
+  `Most(Sort([3, x, 1]))` threw an exception.
+
+- **A series keeps the function that each call of its expression was written
+  with** (CE-2128). A `Series` boxed before a scope that declares another
+  function of the same name was the series of the new function:
+
+  ```js
+  ce.declare('h', 'function');
+  ce.assign('h', ce.box(['Function', ['Power', 't', 2], 't']));
+  const s = ce.box(['Series', ['h', 'x'], 'x', 0, 3]);
+  ce.pushScope();
+  ce.declare('h', 'function');
+  ce.assign('h', ce.box(['Function', ['Multiply', 't', 100], 't']));
+  s.evaluate(); // was 100x + BigO(x^4), now x^2 + BigO(x^4)
+  ```
+
+  The same applies to a library function, such as `Sin`, in a scope that
+  declares a user function `Sin`. When calls of one name in the expression
+  have two definitions, the series stays unevaluated.
+
+- **In Epsil, a function can call itself with named arguments** (CE-2219).
+  When the function declares no signature before its definition, the named
+  self-call was an `argument-names-unavailable` error, and the definition
+  was refused:
+
+  ```epsil
+  function pw(x: real, n: integer) -> real { if n == 0 { 1 } else { x * pw(x, n: n - 1) } }
+  pw(2, n: 3) // was an error, now 8
+  ```
+
+  The names of a self-call are now matched against the parameters of the
+  function being defined. A self-call in a later clause of a function with
+  several clauses still gives the error: call it positionally.
+
+- **A polynomial operator keeps its variable symbolic inside a producer of
+  an operand, and `PolynomialGCD` finds a common factor in several variables
+  when its variable has a value** (CE-2124). With `x := 5`, an `Expand(…)`
+  in an operand of `PolynomialDegree`, `PolynomialQuotient`,
+  `PolynomialGCD` and the other polynomial operators replaced `x` by 5:
+
+  ```js
+  ce.assign('x', 5);
+  ce.box(['PolynomialDegree', ['Expand', ['Power', ['Add', 'x', 1], 2]], 'x'])
+    .evaluate(); // was 0, now 2
+  ```
+
+  `PolynomialGCD(Expand((x + y + 1)^3 (x - y)), Expand((x + y + 1)^2 (x + 2y)), x)`
+  gave `1` and now gives `x^2 + y^2 + 2xy + 2x + 2y + 1`, as when `x` has
+  no value.
+
+- **The evaluation of a sum with a decimal term adds its exact terms first**
+  (CE-2223). Each exact term was rounded to the working precision when it
+  was added to the decimal term, so two large exact terms that nearly cancel
+  lost their difference:
+
+  ```js
+  const n = { num: '1000000000000000000000000000001' }; // 10^30 + 1
+  ce.box(['Add', n, ['Negate', ['Power', 10, 30]], 1.5]).evaluate();
+  // was 1.5, now 2.5
+  ```
+
+  At machine precision, the last digit of such a sum can change, because the
+  terms are added in another order. `.N()` of the sum above still gives
+  `1.5` (CE-2276).
+
+- **A `Limit`, `NLimit`, `ND` or `NIntegrate` that is kept as written and
+  writes no variable binds the variable of its formula** (CE-2209). Boxed
+  with `form: 'raw'` or `form: 'structural'`, or below a `Hold`, the variable
+  that the canonical form chooses from the formula was a free variable, so
+  `subs()` replaced it:
+
+  ```js
+  const e = ce.box(['Limit', ['Divide', ['Sin', 'y'], 'y'], 0], {
+    form: 'raw',
+  });
+  e.freeVariables; // was ['y'], now []
+  e.subs({ y: 3 }).evaluate(); // was sin(3)/3, now 1
+  ```
+
+  `ND(y^2, 1)` with `y` replaced by 3 was about `0`, and is now `2`. The
+  variable is the first symbol of the formula in sorted order, as in the
+  canonical form. The other symbols of the formula, and a symbol of the same
+  name in the point or the bounds, stay free.
+
+- **`.N()` of a sum of large exact numbers whose value is exactly 0 gives
+  `0`** (CE-2221). With `y` assigned the integer `10^30 + 1`,
+  `(y - 10^30 - 1).N()` was `-1`, the rounding error of the terms at 21
+  digits, so `(y - 10^30 - 1 = 0).N()` was `False` and
+  `Sign(y - 10^30 - 1).N()` was `-1`. The sum is now the float `0`, the
+  comparison is `True` and the sign is `0`, as with `evaluate()`. The same
+  holds for a sum with no variable, such as
+  `√(10^60 + 2·10^30 + 1) - 10^30 - 1`.
+- **A function whose parameter is declared `broadcastable<A | B>` compiles
+  for each shape of argument that is an arm of the union** (CE-2239). With
+  `m := (a: broadcastable<number | tuple>, b: broadcastable<number | tuple>)
+  ↦ (a + b)/2`, `m(t, 2)` for `t: real` declined ("the parameter a of m is
+  not a scalar"); it now compiles and gives `3` at `t = 4`, and
+  `m((1, 2), (3, 4))` still gives `(2, 3)`. A list of numbers or of points
+  at such a parameter maps, one element per call, as the interpreter does.
+  A list of points at a parameter declared `broadcastable<unknown>` or
+  `broadcastable<any>` also maps now: with
+  `f := (p: broadcastable<unknown>) ↦ p^2`, `f([(1, 2), (3, 4)])` gives
+  `[(1, 4), (9, 16)]` in compiled code, where it declined. A parameter
+  declared with a union of shapes and no `broadcastable` still declines.
+- **`epsil check` reports a type error in a function body that reads the
+  value of a call of a function defined later in the program** (CE-2217).
+  With a host function `draw` of result `nothing`, `checkEpsil` gave no
+  diagnostic for
+  `function g(t: real) -> nothing { if t > 0 { let y = h(t); draw(y + 1) } else { draw(0) } }`
+  followed by `function h(t: real) -> nothing { draw(0) }`, and the error
+  showed only when the program ran. `checkEpsil` now gives the
+  `static-type-error` "expected `number`, got `nothing` at `y`" at `y + 1`,
+  as when `h` is defined before `g`. The same applies to two functions that
+  call each other.
+- **A derivative, an integral or a series of a sum whose summand calls a
+  function argument keeps the names of the argument apart from the index of
+  the sum** (CE-2207). With `g := w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)`,
+  `g(t ↦ t·y)` was `3`: the `y` of the argument was read as the index `y`.
+  It is now `2y`. `Integrate` and `Series` read such a sum the same way.
+- **An Epsil constructor function can declare its own type as its result**
+  (CE-2199). With `type P = tuple<x: real, y: real>` and
+  `function P(r: real) -> P { (r, 2 * r) }`, `P(3)` was an
+  `incompatible-type` error, because the tuple that the body returns was
+  checked against `P`. The body returns the payload, which the constructor
+  checks against the definition of the type: `P(3)` is now `P(3, 6)`, as
+  without the declared result. Compiled code of such a constructor function
+  no longer declines.
+- **Simplifying a quotient or a product of two powers of 0 keeps the two
+  powers** (CE-2201). `simplify()` gave `0^(x-y)` for `0^x / 0^y`, and
+  `0^(x+y)` for `0^x · 0^y`. At `x = 2, y = 1` the quotient is `0/0`, which
+  is `NaN`, but `0^(x-y)` is `0`. A quotient of two powers of 0, or of a
+  constant whose value may be zero, now stays as written, and so does a
+  product of such powers unless every exponent is positive (`z·z` with `z`
+  a constant of value 0 is still `0`). Powers of a free symbol still
+  combine: `a^x / a^y` is `a^(x-y)`.
+- **The Epsil static check reports a type error in a member of a
+  conformance block** (CE-2197). In
+  `type S is P { function on(self: S, h: any) -> string { g(3) } }`, with
+  `function g(x: string)`, the check gave no diagnostic, and the error
+  showed only as the value of a call `S(1).on(2)`. It now gives
+  ``static-type-error: expected `string`, got `3` at `3` ``, as for the same
+  body in an ordinary function. A member of a whole-sum conformance is
+  checked at each variant. A member of a conditional conformance (`where`)
+  is not checked yet (CE-2264).
+- **A sum or a product written with `\limits` or `\nolimits` has its value**
+  (CE-2233). `\sum\limits_{k=1}^{3} k` was an `unexpected-command` error:
+  the parser read `\limits` as the body of the sum. It is now `6`. The parser
+  skips `\limits` and `\nolimits` after `\sum`, `\prod` and `\int`, because
+  these commands change only where TeX draws the bounds.
+- **A function defined by clauses has the type and the derivative of a call
+  that takes a list whole** (CE-2177). After
+  `ce.declare('f', '(broadcastable<number>, number) -> number')` and two
+  clauses for `f`, the call `f([0, 2], 3)` takes the list whole, as the
+  clauses of one name do unless every parameter is `broadcastable<T>`, but
+  it was typed `vector<2>`, and `D(f([x, x^2], 3), x)` gave the list of the
+  derivatives at each element. The call is now typed `unknown`, and its
+  derivative stays unevaluated. The same applies to one clause defined with
+  `DefineFunction` on a name declared so.
+- **An integral of a sum whose differential is in the last factor of the
+  body of the sum has its value** (CE-2231).
+  `\int_1^2 \sum_{k=1}^{3} \frac{k\,dx}{x}` was `9`: the integral found no
+  differential and took the `d` of the numerator as its variable. It is now
+  `6 ln(2)`, as `\int_1^2 \sum_{k=1}^{3} \frac{k}{x}\,dx` gives. The same
+  holds for `\prod`, and for `\int_1^2\int_1^2 \sum_{k=1}^{3} k\frac{dx}{x}\,dy`,
+  where the inner integral is over `x` and the outer one over `y`. A `d`
+  before a variable at the end of the body of the sum
+  (`\sum_{k=1}^{3} d k`) is still a factor.
+- **The numeric value of a point symbol scaled by a list symbol has the
+  scaled point in each cell** (CE-2152). With `t := (1, 2)` and
+  `w := [1, 2]`, `(t·w).N()` was `[t, (2, 4)]`: the cell for the factor 1
+  kept the name of the point. It is now `[(1, 2), (2, 4)]`, as `evaluate()`
+  gives.
+- **`ArgMax` and `ArgMin` with no key function compute each element once**
+  (CE-2146). With `Tick` an operator declared `pure: false` that returns 1,
+  2, 3, … at its successive calls, `ArgMax([Tick(), Tick(), Tick()])`
+  called `Tick` 14 times and stayed unevaluated; it now calls it 3 times and
+  gives `3`. The same holds for `ArgMax(Repeat(Tick(), 3))`.
+- **A pipe into a user function has the type of the call of that function**
+  (CE-2116). `x |> f` is `f(x)`, but when `f` was a function of the program
+  or of the host, the pipe had the type `unknown`, and its value was not
+  checked where it is used. With `function nr(t: real) -> nothing {…}` in
+  Epsil, `(t |> nr) + 3` now gives the error "expected `number`, got
+  `nothing`", as `nr(t) + 3` does, and so does `y + 3` after
+  `let y = t |> nr`. After `ce.assign('f', ce.parse('x \\mapsto x^2'))`,
+  `ce.box(['Pipe', 3, 'f']).type` was `unknown` and is now `number`. A stage
+  that is a parameter or a variable that holds a function is still not
+  typed.
+- **A multiple of a list joined with a list gives one flat list** (CE-2195).
+  With `k := a ↦ Join(2a, [0])`, `k([1, 2])` was `[[2, 4], 0]` and is now
+  `[2, 4, 0]`; `k(3)` is still `[6, 0]`. The same holds for a symbol with no
+  type that is assigned a list after the join is built, and in compiled
+  JavaScript. A function whose parameter is declared a list now accepts
+  such an argument: with `g := (l: list<number>) ↦ Length(l)`,
+  `h := a ↦ g(2a)` was refused when it was defined, and `h([1, 2])` is now
+  `2`.
+- **An assignment to a constant in the collection of a `for` loop is
+  reported** (CE-2176). The collection is read outside the scope of the loop
+  variable, so in `const c = 1` then `for c in (do { c = 3; [1] }) { c }`
+  the assignment `c = 3` is an assignment to the constant. The static check
+  and the run gave no message; they now report "cannot assign a value to
+  the constant `c`" (`constant-assignment`), as for the same assignment
+  outside the loop.
+- **A quotient by a product with the number 0 as a factor no longer
+  simplifies to 0** (CE-2203). `1 / (0·x)` and `y / (0·x)` simplified to `0`,
+  and `y.div(0·x)` gave `0`, but the value of `1 / (0·x)` is `~oo`. The
+  simplified quotient is now kept, and `y.div(0·x)` gives `~oo·y / x`. The
+  product `0·x · 1/(0·x)` now simplifies to `NaN`, its value, not to `0`.
+- **`Sinc` evaluates an operand that is not pure once** (CE-2144). Its
+  operand was evaluated a second time, to find an exact value such as
+  `Sinc(π) = 0`. With a host function `Tick` declared `pure: false` that
+  returns 1, 2, 3, … at each call, `Sinc(Repeat(Tick(), 3))` called `Tick`
+  six times and gave `[Sinc(1), Sinc(3), Sinc(5)]`. It now calls `Tick`
+  three times and gives `[Sinc(1), Sinc(2), Sinc(3)]`.
 
 ### Resolved Issues
 

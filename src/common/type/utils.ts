@@ -2938,9 +2938,10 @@ function broadcastRowShape(
  *   depth (`any`, `list<any>`, an abstract indexed collection whose
  *   elements can be lists) gives `list<R | list<any>>`; any other operand
  *   (a `range`, an abstract `indexed_collection<T>` whose elements cannot
- *   be lists, a union of scalars and lists of rank 1) gives the plain
- *   `list<R>`: a broadcast over an abstract collection is a list of the
- *   cell result (no invented structure).
+ *   be lists, a union of scalars and lists of rank 1) is read as a list of
+ *   rank 1 of open length: alone or beside lists of rank 1 it gives the
+ *   plain `list<R>`, and beside an operand of a higher rank the result has
+ *   that rank (`u / [[1, 2], [3, 4]]` with `u := [1, 2]` is a matrix).
  * A rank-1 all-open result stays plain `list<R>`, which denotes the same
  * values as `vector<R>` (byte-identical to the earlier output for the
  * common unbounded case).
@@ -2970,13 +2971,12 @@ export function broadcastShapedResultType(
   let mixedRanks = false;
   let unknownRank = false;
   let tensorRows = false;
-  let rankOneAbstract = false;
   // Whether some operand of a known rank of 3 or more has rows that may
   // differ in length: an element of such an operand may be a ragged list.
   let raggedDeepRows = false;
   let maxRank = 0;
   for (const t of operandTypes) {
-    const shape = broadcastOperandShape(t);
+    let shape = broadcastOperandShape(t);
     if (shape === null) {
       // The rank is not known. A value of the operand can still be a
       // tensor of rank 2 or more (a `broadcastable<number>` that holds a
@@ -2989,11 +2989,12 @@ export function broadcastShapedResultType(
         unknownRank = true;
         continue;
       }
-      // A scalar or a list of rank 1 (a `range`): the answer is the plain
-      // `list<R>` below, unless another operand is a list of tensors, which
-      // makes the elements of the value tensors too.
-      rankOneAbstract = true;
-      continue;
+      // A scalar or a list of rank 1 (a `range`, an
+      // `indexed_collection<number>`): it is read as a list of rank 1 of
+      // open length. Beside an operand of a higher rank, the value has that
+      // rank: with `u := [1, 2]`, `u / [[1, 2], [3, 4]]` broadcasts `u` over
+      // the rows and is a matrix, which the plain `list<R>` does not hold.
+      shape = { dims: [-1], uniform: true };
     }
     // The rank of this operand is not known: the loop goes on, so that the
     // uniformity of the other operands is known before the answer.
@@ -3026,7 +3027,6 @@ export function broadcastShapedResultType(
       for (let i = 0; i < dims.length; i++) if (dims[i] !== d[i]) dims[i] = -1;
     }
   }
-  if (rankOneAbstract && !tensorRows) return broadcastResultType(elementType);
   if (tensorRows) {
     // An operand is a list whose elements are each a cell or a tensor
     // (`list<broadcastable<number>>`). The broadcast pairs the elements of
@@ -3630,6 +3630,13 @@ function overlapsDeferred(
   param: Readonly<Type>,
   visiting: Set<string> | undefined
 ): boolean {
+  // A transparent alias is its definition: with `U = real | list<real>`, an
+  // operand typed `U` overlaps `list<real>` by its arm `list<real>`. The
+  // unfolded pair goes through the guard of `overlapsNested`, because an
+  // alias can name itself in a nested union (`A = list<integer> | (A | real)`).
+  const rt = resolveTypeAlias(t);
+  const rp = resolveTypeAlias(param);
+  if (rt !== t || rp !== param) return overlapsNested(rt, rp, visiting);
   // Union parameter (`matrix|vector` — the MatrixMultiply/Dot/LinearSolve
   // family): defer if any arm would. Union operand: any arm not refuted.
   if (typeof param !== 'string' && param.kind === 'union')

@@ -141,9 +141,9 @@ function parseIntegralAt(command: string, nIntegrals = 1) {
     // limits and differential (see `nIntegrals`) — while `\iint` / `\iiint`
     // pass nIntegrals=2/3 to bind several differentials to this one level.
 
-    // Skip space or a `\limits` command
+    // Skip space or a `\limits` or `\nolimits` command
     parser.skipVisualSpace();
-    parser.match('\\limits');
+    if (!parser.match('\\limits')) parser.match('\\nolimits');
     parser.skipSpace();
 
     // Are there some superscripts or subscripts?
@@ -938,7 +938,14 @@ function searchMeetsSum(expr: MathJsonExpression): boolean {
   const first = operand(expr, 1);
   if (h === 'Add') return true;
   if (first === null) return false;
-  if (h === 'Divide' || h === 'Negate' || h === 'Delimiter' || h === 'Sequence')
+  if (
+    h === 'Divide' ||
+    h === 'Negate' ||
+    h === 'Delimiter' ||
+    h === 'Sequence' ||
+    h === 'Sum' ||
+    h === 'Product'
+  )
     return searchMeetsSum(first);
   if (h === 'Multiply' || h === 'InvisibleOperator') {
     const args = withoutFinalSpacing(operands(expr));
@@ -1455,6 +1462,20 @@ function parseSubintegrand(
       parseSubintegrand(denominator, binderName)[1].length > 0
     )
       return [['Divide', op1, ['Error', "'unexpected-differential'"]], []];
+  } else if (h === 'Sum' || h === 'Product') {
+    // The body of a big operator: the differential can be in its last
+    // factor, `\frac{k\,dx}{x}` in `\sum_{k=1}^{3} \frac{k\,dx}{x}`. A
+    // differential at the end of the body is not taken: the body stops
+    // before a differential that ends the body of the integral (see
+    // `parseBigOperatorBody()`), so a `d` before a variable that the body
+    // kept is a factor (`d k` in `\int_0^1 \sum_{k=1}^{3} d k \, dx`). A
+    // body that is only the differential (`\sum_{k=1}^{3} (dx)`) is the
+    // sum of 1, as `\frac{dx}{x}` is the integral of `1/x`.
+    if (!endsWithDifferential(op1, binderName)) {
+      const [body, indexes] = parseSubintegrand(op1, binderName);
+      if (indexes.length > 0)
+        return [[h, body ?? 1, ...operands(expr).slice(1)], indexes];
+    }
   } else {
     // Some other function, e.g. trig function, etc...
     const args = operands(expr);
@@ -1470,6 +1491,28 @@ function parseSubintegrand(
   }
 
   return [expr, []];
+}
+
+/**
+ * True when `expr` is a product that ends with a differential (`d k`,
+ * `k\,dx`), or the negation of such a product: the end of `expr`, not a
+ * factor of it, holds the differential.
+ */
+function endsWithDifferential(
+  expr: MathJsonExpression,
+  binderName: (expr: MathJsonExpression | null | undefined) => string | null
+): boolean {
+  const h = operator(expr);
+  if (h === 'Multiply' || h === 'InvisibleOperator')
+    return (
+      parseFinalDiffOperators(
+        withoutFinalSpacing(operands(expr)),
+        binderName
+      )[1].length > 0
+    );
+  if (h === 'Negate' || (h === 'Sequence' && nops(expr) === 1))
+    return endsWithDifferential(operand(expr, 1)!, binderName);
+  return false;
 }
 
 /**

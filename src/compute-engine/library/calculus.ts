@@ -541,7 +541,10 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
 /**
  * `expr` with each free symbol whose value is a formula in one of
  * `variables` replaced by that value (`formulaValueOf`). `visitApplication`
- * is the hook of `rewriteWithBinders` for the calls of `expr`.
+ * is the hook of `rewriteWithBinders` for the calls of `expr`, and
+ * `callValueAt` gives the function value that it applies in place of the
+ * operator of a call (`functionParameterValue`), which the rename below
+ * reads as it reads the value of a symbol.
  *
  * A binder of `expr` other than a calculus operator (`FORMULA_OPERATORS`)
  * does not capture a free name of a value: the index of a `Sum`, the
@@ -571,7 +574,8 @@ function withFormulaValues(
     app: Expression,
     ops: ReadonlyArray<Expression>,
     shadowed: ReadonlySet<string> | undefined
-  ) => Expression | undefined
+  ) => Expression | undefined,
+  callValueAt?: (app: Expression) => Expression | undefined
 ): Expression {
   // The value of each occurrence is read once: the rename reads it before
   // the rewrite does.
@@ -596,7 +600,12 @@ function withFormulaValues(
       const isLiteral = isFunction(node, 'Function');
       if (isFormulaOperator(node) || (isLiteral && node === expr))
         return undefined;
-      const renamed = renameBinderCapturingValues(node, shadowed, valueAt);
+      const renamed = renameBinderCapturingValues(
+        node,
+        shadowed,
+        valueAt,
+        callValueAt
+      );
       if (renamed === undefined) return undefined;
       if (isLiteral) {
         if (literals === undefined) {
@@ -703,12 +712,28 @@ function callOfFunctionParameter(
   replaced: Set<string>
 ): Expression | undefined {
   if (shadowed?.has(app.operator)) return undefined;
-  const value = calledParameterValue(ce, app);
-  if (value === undefined || !value.type.matches('function')) return undefined;
+  const value = functionParameterValue(ce, app);
+  if (value === undefined) return undefined;
   replaced.add(app.operator);
   return ce.function('Apply', [value, ...ops], {
     form: app.isCanonical ? 'canonical' : 'raw',
   });
+}
+
+/**
+ * The function that a parameter of the running function call holds, when
+ * that parameter is the operator of the call `app` (`calledParameterValue`):
+ * the value that `callOfFunctionParameter` applies in place of the call.
+ * `undefined` when the operator is not such a parameter.
+ */
+function functionParameterValue(
+  ce: ComputeEngine,
+  app: Expression
+): Expression | undefined {
+  const value = calledParameterValue(ce, app);
+  return value !== undefined && value.type.matches('function')
+    ? value
+    : undefined;
 }
 
 /**
@@ -741,7 +766,9 @@ function appliedFunctionLiteral(
  * `x ↦ 5·w(x)`, the `w` of the value is the user function `w`, not the
  * parameter. `differentiate()` and the integration read a called function by
  * its name in the current scope, where the name is the parameter. In the
- * pushed scope, the name is the user function.
+ * pushed scope, the name is the user function. `Series` also gives the
+ * names of the calls whose definition the current scope hides
+ * (`hiddenCallNames`).
  *
  * A name is bound only when all its occurrences in `operand` denote one
  * definition that is not the parameter (an occurrence of the parameter that
@@ -773,7 +800,7 @@ function withOperandBindings<T>(
           : callableBindingInContext(ce, name, own);
       if (found === undefined) entry = null;
       else if (entry === undefined) entry = found;
-      else if (entry !== found) entry = null;
+      else if (definitionOf(entry) !== definitionOf(found)) entry = null;
     };
     rewriteWithBinders(
       operand,
@@ -791,7 +818,11 @@ function withOperandBindings<T>(
         return undefined;
       }
     );
-    if (entry && entry !== ce.lookupDefinition(name)) bindings.set(name, entry);
+    if (
+      entry &&
+      definitionOf(entry) !== definitionOf(ce.lookupDefinition(name))
+    )
+      bindings.set(name, entry);
   }
   if (bindings.size === 0) return fn();
   ce.pushScope({ parent: ce.context.lexicalScope, bindings });
@@ -803,6 +834,74 @@ function withOperandBindings<T>(
     bindings.clear();
     ce.popScope();
   }
+}
+
+/**
+ * The operator names of the calls of `operand` that are bound to a
+ * definition that the current scope hides, each with that definition: the
+ * current scope gives the name another definition
+ * (`callableBindingInContext()`). A name bound by a binder of `operand`, and
+ * each name of `exclude`, is left out. The definition recorded for a name is
+ * the one of its first such call.
+ *
+ * `computeSeries()` reads a called function by its name in the current
+ * scope. With `h` a user function, `Series(h(x), x)` boxed, and then a scope
+ * pushed that declares another function `h`, the series was the series of
+ * the new `h`. `withOperandBindings()` binds each of these names to the
+ * definition of the call while the series is computed. It binds no name
+ * whose occurrences have more than one definition: the caller then checks
+ * that each name resolves to its recorded definition, and declines when one
+ * does not.
+ */
+function hiddenCallNames(
+  ce: ComputeEngine,
+  operand: Expression,
+  exclude: readonly string[]
+): Map<string, BoxedDefinition> {
+  const names = new Map<string, BoxedDefinition>();
+  // The definitions of the calls already read: a name can have calls of
+  // two definitions, so the cache is keyed by the definition, not the name.
+  const checked = new Set<object>();
+  rewriteWithBinders(
+    operand,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app, _ops, shadowed) => {
+      const name = app.operator;
+      if (names.has(name) || shadowed?.has(name) || exclude.includes(name))
+        return undefined;
+      const own =
+        app.valueDefinition !== undefined
+          ? { value: app.valueDefinition }
+          : app.operatorDefinition !== undefined
+            ? { operator: app.operatorDefinition }
+            : undefined;
+      if (own === undefined || checked.has(definitionOf(own)!))
+        return undefined;
+      checked.add(definitionOf(own)!);
+      const binding = callableBindingInContext(ce, name, own, app);
+      if (
+        binding !== undefined &&
+        definitionOf(binding) !== definitionOf(ce.lookupDefinition(name))
+      )
+        names.set(name, binding);
+      return undefined;
+    }
+  );
+  return names;
+}
+
+/**
+ * The value or operator definition that `def` holds. Two
+ * `BoxedDefinition` objects can hold the same definition:
+ * `callableBindingInContext()` returns a new one for a call whose scope was
+ * popped.
+ */
+function definitionOf(def: BoxedDefinition | undefined): object | undefined {
+  if (def === undefined) return undefined;
+  return 'value' in def ? def.value : def.operator;
 }
 
 /**
@@ -3724,7 +3823,7 @@ function threadingPlan(
         sig.kind === 'signature' &&
         sig.variadicArg === undefined &&
         e.nops <= (sig.args?.length ?? 0) + (sig.optArgs?.length ?? 0)
-          ? broadcastableParamSlots(sig)
+          ? broadcastableParamSlots(def)
           : undefined;
       libraryCall =
         !def.isUserFunctionDefinition &&
@@ -7798,7 +7897,8 @@ volumes
                 diffVars,
                 undefined,
                 (app, appOps, shadowed) =>
-                  callOfFunctionParameter(ce, app, appOps, shadowed, replaced)
+                  callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
+                (app) => functionParameterValue(ce, app)
               );
 
               // A density or a distribution function of a continuous
@@ -8724,7 +8824,8 @@ volumes
                     appOps,
                     shadowed,
                     replaced
-                  )?.evaluate() ?? appliedFunctionLiteral(ce, app, appOps)
+                  )?.evaluate() ?? appliedFunctionLiteral(ce, app, appOps),
+                (app) => functionParameterValue(ce, app)
               );
           if (withValues !== lifted) {
             substitutedIntegrands.push(withValues);
@@ -11261,13 +11362,27 @@ volumes
           [x],
           undefined,
           (app, appOps, shadowed) =>
-            callOfFunctionParameter(ce, app, appOps, shadowed, replaced)
+            callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
+          (app) => functionParameterValue(ce, app)
         );
         // Inject the limit resolver: series.ts cannot import symbolicLimit
         // (limit.ts imports its laurentData — the 7c pole wiring), so the
         // ±∞ coefficient limits are resolved through this parameter.
-        const result = withOperandBindings(ce, operand, replaced, () =>
-          computeSeries(operand, x, x0, n, ce, symbolicLimit)
+        // A call of `operand` bound to a definition that the current scope
+        // hides is computed with that definition (`hiddenCallNames`). When
+        // the name has occurrences of more than one definition, no single
+        // binding serves them all: the series stays unevaluated.
+        const hidden = hiddenCallNames(ce, operand, [x]);
+        const result = withOperandBindings(
+          ce,
+          operand,
+          new Set([...replaced, ...hidden.keys()]),
+          () => {
+            for (const [name, def] of hidden)
+              if (definitionOf(ce.lookupDefinition(name)) !== definitionOf(def))
+                return undefined;
+            return computeSeries(operand, x, x0, n, ce, symbolicLimit);
+          }
         );
         // No result: leave `Series(...)` unevaluated (deferred singular case).
         if (!result) return undefined;

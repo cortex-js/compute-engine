@@ -26,8 +26,12 @@ import type {
 import { isDictionary, isFunction } from './boxed-expression/type-guards.js';
 import { updateDef, defIsCallableShaped } from './boxed-expression/utils.js';
 import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
-import { functionLiteralParameters } from './boxed-expression/function-literal.js';
-import { literalApplier } from './function-utils.js';
+import {
+  functionLiteralParameters,
+  functionLiteralReturnMarker,
+  functionLiteralReturnType,
+} from './boxed-expression/function-literal.js';
+import { applyAsConstructorPayload, literalApplier } from './function-utils.js';
 
 /**
  * Value constructors minted by a type declaration
@@ -835,6 +839,19 @@ export function installConstructorFunction(
   // the signature of the literal is read once, not at each call.
   const applyLiteral = literalApplier(literal);
 
+  // A declared result that names the type is the result of the constructor,
+  // and the body returns the payload: the payload check of `evaluate` below
+  // replaces the result check of the marker.
+  const declaredResult = functionLiteralReturnType(literal);
+  const marker = functionLiteralReturnMarker(literal);
+  const payloadMarker =
+    marker !== undefined &&
+    typeof declaredResult === 'object' &&
+    declaredResult.kind === 'reference' &&
+    declaredResult.name === name
+      ? marker
+      : undefined;
+
   // Effects flow honestly (§4.5): the constructor's effects are the body's.
   const effects =
     typeof litSig === 'object' && litSig.kind === 'signature'
@@ -941,9 +958,11 @@ export function installConstructorFunction(
         }
       }
 
-      let payload = applyLiteral(ops, {
-        numericApproximation: options.numericApproximation,
-      });
+      let payload = applyAsConstructorPayload(literal, payloadMarker, () =>
+        applyLiteral(ops, {
+          numericApproximation: options.numericApproximation,
+        })
+      );
       if (!payload.isValid) return payload;
 
       // A recursive constructor body returns an ALREADY-TAGGED value — its

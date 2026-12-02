@@ -119,7 +119,12 @@ import {
   uncanonicalParameterDefault,
 } from './boxed-expression/parameter-defaults.js';
 import { settleTypeText } from './library/type-value-utils.js';
-import { apply, exactArgumentSources, lookup } from './function-utils.js';
+import {
+  apply,
+  exactArgumentSources,
+  isUndecidedLiteralApplication,
+  lookup,
+} from './function-utils.js';
 import { operandOptions } from './boxed-expression/boxed-function.js';
 
 //
@@ -3959,6 +3964,62 @@ function groundedImplementationBlock(
 }
 
 /**
+ * The function literals of the implementation block `block` of the
+ * conformance statement for `targetSource`, each grounded at `Self` = the
+ * target, as a call dispatches to them: one copy for each variant when the
+ * target is a sum type that the statement desugars, one copy otherwise.
+ *
+ * Read by the static check of an Epsil program, which canonicalizes each
+ * literal to report the errors of its body: the statement keeps its block
+ * uncanonicalized, so its own canonical form holds none of them.
+ *
+ * Each result has the literal as written (`source`), which the copies of one
+ * member for the variants of a sum share, and the grounded literal.
+ *
+ * Empty for a target that is not a known type (the statement reports it).
+ * A conditional conformance is not handled here: the caller passes no block
+ * for it, see {@link groundedImplementationBlock}.
+ */
+export function groundedConformanceLiterals(
+  ce: IComputeEngine,
+  targetSource: string,
+  block: Expression
+): { source: Expression; grounded: Expression }[] {
+  if (!isFunction(block, 'Dictionary')) return [];
+  const literals = block.ops
+    .map((entry) =>
+      isFunction(entry, 'KeyValuePair') && entry.nops === 2
+        ? entry.ops[1]
+        : undefined
+    )
+    .filter((value): value is Expression => isFunction(value, 'Function'));
+  if (literals.length === 0) return [];
+  const result: { source: Expression; grounded: Expression }[] = [];
+  for (const variant of desugarableSumVariants(ce, targetSource) ?? [
+    targetSource,
+  ]) {
+    let target: Type;
+    try {
+      target = parseType(variant, ce._typeResolver);
+    } catch {
+      continue;
+    }
+    const targetKey = typeToString(target);
+    const resolver = selfSubstitutingResolver(
+      ce._typeResolver,
+      target,
+      targetKey
+    );
+    for (const literal of literals)
+      result.push({
+        source: literal,
+        grounded: memoizedGroundedLiteral(ce, literal, resolver, targetKey),
+      });
+  }
+  return result;
+}
+
+/**
  * The signature an implementation function literal DECLARES.
  *
  * Read STRUCTURALLY off the raw `["Function", body, …params]` expression: the
@@ -6215,13 +6276,21 @@ function dispatchMember(
   );
   if (mismatch !== null) return mismatch;
 
-  return invokeImplementation(
+  const result = invokeImplementation(
     ce,
     selected.impl,
     ops,
     options,
     exactSources ?? writtenExactSources(ce, ops, options.expression)
   );
+  // When the type of an argument does not decide a parameter type of the
+  // implementation, the call keeps its name over the evaluated arguments, as
+  // a call of a function does, and a later evaluation dispatches again and
+  // checks the value: `U("a", 1).move(q)` stays for `q` with no value.
+  return isExpressionImplementation(selected.impl) &&
+    isUndecidedLiteralApplication(result, selected.impl)
+    ? undefined
+    : result;
 }
 
 /**

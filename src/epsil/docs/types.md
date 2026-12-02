@@ -485,6 +485,16 @@ frac(2, 4) == frac(1, 2)
 // ➔ true
 ```
 
+A declared result of a constructor function names the type itself, and the
+body still returns the payload:
+
+```epsil-live
+type pt = tuple<x: real, y: real>
+function pt(r: real) -> pt { (r, 2 * r) }
+pt(3)
+// ➔ pt(3, 6)
+```
+
 A value that already satisfies the definition can be handed to the
 constructor directly — one argument, checked and tagged, body skipped.
 That raw spelling is also how a constructed value prints and reads back

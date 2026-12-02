@@ -3060,17 +3060,25 @@ export function shapedBroadcastResultType(
 }
 
 /**
- * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`. Such
+ * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`, or
+ * is a union with such an arm (`indexed_collection<number> | number`). Such
  * an operand can hold a point as well as a list (`u := (1, 2)` or
  * `u := [1, 2]`).
  */
-export function holdsNumericPoint(t: Readonly<Type>): boolean {
-  const r = resolveTypeAlias(t);
-  return (
-    typeof r !== 'string' &&
-    r.kind === 'indexed_collection' &&
-    isSubtype(r.elements, 'number')
-  );
+export function holdsNumericPoint(
+  t: Readonly<Type>,
+  seen?: AliasDescent
+): boolean {
+  // The alias unfold runs under the descent guard: an alias that names
+  // itself as a union arm (`type alias c = list<integer> | (c | integer)`)
+  // stops at its first repeat on a path.
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (typeof r === 'string') return false;
+  if (r.kind === 'union')
+    return r.types.some((x) => holdsNumericPoint(x, unfolded.seen));
+  return r.kind === 'indexed_collection' && isSubtype(r.elements, 'number');
 }
 
 /**
@@ -3560,6 +3568,44 @@ export function isScalarUnionWithTupleArm(t: Readonly<Type>): boolean {
   return tupleArm;
 }
 
+/**
+ * A union whose every branch is a list or an indexed collection, and at
+ * least one branch has no dimensions (`list<number> | list<tuple>`,
+ * `indexed_collection<number> | list<tuple^2>`): the value is one of these
+ * collections, and its cells are the cells of the branch that holds. Such an
+ * operand is typed arm by arm, one group of arms per branch, and a branch
+ * with dimensions keeps them (`armwiseUnionBroadcastResultType`): `Sin` of a
+ * list of points is a list of points, which one cell for the whole union
+ * (the element of its first branch, `number`) did not describe. A union of
+ * fixed shapes only (`vector<2> | vector<3>`) is not one: it is left to the
+ * typing of fixed shapes (`dimensionlessIndexedElement`). Nor is a union
+ * with a branch that names a union (an alias of `list<integer> | list<tuple>`):
+ * `dimensionlessIndexedElement` reads only the first branch of that union.
+ * Nor is a union with a branch of a rank higher than 1 (`matrix<2x2>`): the
+ * arm-by-arm typing shapes a combination by one branch, which does not give
+ * the rank of the other operands.
+ */
+export function isCollectionOnlyUnion(t: Readonly<Type>): boolean {
+  const resolved = resolveTypeAlias(t);
+  if (typeof resolved === 'string' || resolved.kind !== 'union') return false;
+  let dimensionless = false;
+  for (const branch of resolved.types) {
+    const b = resolveTypeAlias(branch);
+    if (typeof b !== 'string' && b.kind === 'union') return false;
+    if (
+      typeof b !== 'string' &&
+      b.kind === 'list' &&
+      b.dimensions != null &&
+      b.dimensions.length !== 1
+    )
+      return false;
+    if (dimensionlessIndexedElement(b, undefined, true) === undefined)
+      return false;
+    if (dimensionlessIndexedElement(b) !== undefined) dimensionless = true;
+  }
+  return dimensionless;
+}
+
 /** The arms of a union operand, or of a one-arm operand, for
  * `armwiseUnionBroadcastResultType`; `undefined` when the type is not armed.
  * A scalar-or-collection union is classified as
@@ -3586,16 +3632,21 @@ function unionArms(t: Readonly<Type>): UnionArm[] | undefined {
       return undefined;
     return [{ cell: resolved, rewrap: undefined }];
   }
+  const collectionOnly = isCollectionOnlyUnion(resolved);
   if (
     scalarOrCollectionUnionBranches(resolved) === undefined &&
-    !isScalarUnionWithTupleArm(resolved)
+    !isScalarUnionWithTupleArm(resolved) &&
+    !collectionOnly
   )
     return undefined;
-  const scalarSibling = unionHasGenuineScalarBranch(resolved);
+  // A branch with dimensions is an arm of its own beside a genuine scalar
+  // branch, or beside the other branches of a union of collections
+  // (`isCollectionOnlyUnion`).
+  const inUnion = unionHasGenuineScalarBranch(resolved) || collectionOnly;
   const arms: UnionArm[] = [];
   for (const branch of resolved.types) {
     const b = resolveTypeAlias(branch);
-    const element = dimensionlessIndexedElement(b, undefined, scalarSibling);
+    const element = dimensionlessIndexedElement(b, undefined, inUnion);
     if (element !== undefined) {
       const branchArms = collectionBranchArms(b, element);
       if (branchArms === undefined) return undefined;
@@ -5081,8 +5132,10 @@ export function hasAccessibleComponents(expr: Expression): boolean {
  * of 5 `Tuple`s, mirroring the eager-`List` (`mulTensors`) behavior.
  *
  * Returns the eager `List` of per-element results, or `undefined` when there is
- * no finite indexed collection to broadcast over, or a broadcastable operand's
- * length is not statically known (the caller then stays inert). This is the
+ * no finite indexed collection to broadcast over, when a broadcastable
+ * operand's length is not statically known, or when the walk of a broadcast
+ * operand misses elements (`noteIncompleteWalk()`); the caller then stays
+ * inert. This is the
  * post-evaluation counterpart to the pre-evaluation broadcast in
  * `BoxedFunction._computeValue` (step 2): the lazy `Add`/`Multiply` operators
  * only see their collection-shaped operands *after* evaluating them, so their
@@ -5160,6 +5213,11 @@ export function broadcastOverIndexedCollections(
     );
   }
 
+  // No cell: the shortest operand of a pairing is empty
+  // (`PointList([], xs)`). No iterator is made, so a walk of another operand
+  // that would miss elements does not make the result unknown.
+  if (n === 0) return ce._fn('List', []);
+
   const options = { numericApproximation };
   // Stream the broadcast operands with hoisted `each()` iterators instead of
   // indexing `x.at(i)` per element: `at()` re-resolves the accessor chain on
@@ -5167,8 +5225,14 @@ export function broadcastOverIndexedCollections(
   // lambda per access — so an n-element zip paid O(n) lambda constructions
   // and O(n·ops) collection-type checks (Tycho item 52: a 4001-element
   // `PointList` transpose ground for ~300 ms per consumer).
+  //
+  // A walk that misses elements (`noteIncompleteWalk()`) answers `undefined`:
+  // `Reverse(Sort([3, x, 1]))` has 3 elements, but `Sort` cannot order `x`,
+  // so the walk of the view yields nothing, and each cell held `Nothing`.
   const broadcast = xs.map((x) => isBroadcast(x));
+  const started = incompleteWalkCount();
   const iters = xs.map((x, k) => (broadcast[k] ? x.each() : undefined));
+  if (incompleteWalkCount() !== started) return undefined;
   const results: Expression[] = [];
   for (let i = 1; i <= n; i++) {
     const args: Expression[] = [];
@@ -5178,7 +5242,9 @@ export function broadcastOverIndexedCollections(
         args.push(xs[k]);
         continue;
       }
+      const before = incompleteWalkCount();
       const { value, done } = it.next();
+      if (incompleteWalkCount() !== before) return undefined;
       args.push(done || value === undefined ? ce.Nothing : value);
     }
     results.push(ce._fn(operator, args).evaluate(options));

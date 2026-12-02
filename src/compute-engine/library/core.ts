@@ -98,6 +98,7 @@ import {
   callFrameReceivedCollection,
   exactArgumentSources,
   inlineCallParameters,
+  isPayloadMarkerOfApplication,
   literalArgumentsWithDefaults,
   noteShieldedResult,
   shadowsQualifiedName,
@@ -401,6 +402,7 @@ import {
   withApproximatedInferredParams,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
+import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
 import {
   annotateBroadcastErrors,
   broadcastableParamSlots,
@@ -2639,22 +2641,53 @@ function qualifiedLibraryCall(
 }
 
 /**
+ * The stage `stage` of a pipe bound in the scope of the pipe, when it is the
+ * name of a user function: a symbol that resolves there to an operator
+ * definition that is not the library's (`function nr(t) {…}` in Epsil, a
+ * function declared by the host). Otherwise `undefined`, and the stage stays
+ * held.
+ *
+ * `x |> f` is `f(x)`, and the call `f(x)` binds `f` when it is
+ * canonicalized, so the pipe binds it at the same time. The type handler
+ * then types the pipe as that call (`pipeNamedStageType`): before, the held
+ * name was typed `unknown`, and `(t |> nr) + 3` with `nr` returning
+ * `nothing` gave no error where `nr(t) + 3` does. A name that resolves to a
+ * value (a parameter, a local, a variable that holds a function) or to
+ * nothing yet stays held: a parameter `F` is the function that
+ * `(F) ↦ (3 |> F)` calls, and a definition can still arrive before the
+ * evaluation.
+ */
+function pipeUserFunctionStage(
+  ce: ComputeEngine,
+  stage: Expression
+): Expression | undefined {
+  if (!isSymbol(stage) || stage.isCanonical) return undefined;
+  const def = ce.lookupDefinition(stage.symbol);
+  if (def === undefined || !('operator' in def)) return undefined;
+  if (resolvesToSystemBinding(ce, stage.symbol)) return undefined;
+  return stage.canonical;
+}
+
+/**
  * The static type of a `Pipe` whose stage is the name of a LIBRARY operator
- * (`16 |> Sqrt`, `xs |> Sort`). `x |> f` is `f(x)`, so its type is the type
- * of that call, which `context.derive` gives from the operator's definition
- * and the topic's type, with the operator's own broadcast lift
- * (`[1, 4] |> Sqrt` is a list). This canonicalizes and evaluates nothing.
- * `Pipe` is `lazy`, so the stage arrives unbound and its own type is
- * `unknown`: without this, `16 |> Sqrt` was typed `unknown` while
+ * (`16 |> Sqrt`, `xs |> Sort`), or the name of a user function that the
+ * canonical handler bound (`pipeUserFunctionStage`). `x |> f` is `f(x)`, so
+ * its type is the type of that call, which `context.derive` gives from the
+ * operator's definition and the topic's type, with the operator's own
+ * broadcast lift (`[1, 4] |> Sqrt` is a list). This canonicalizes and
+ * evaluates nothing. Without this, `16 |> Sqrt` was typed `unknown` while
  * `Sqrt(16)` is typed `4`.
  *
- * Returns `undefined` for any other stage. A user name (`x |> f`) is not
- * typed: the held name is looked up where the type is read, and a function
- * parameter or a block local with the same name is the binding the pipe
- * calls (`resolvesToSystemBinding()`). A user function literal also maps
- * over a collection argument (`lambdaBroadcastType`,
- * `boxed-expression/boxed-function.ts`), which `context.derive` does not
- * model.
+ * `context.derive` looks the name up where the type is read, which is not
+ * always the scope of the pipe. A held library name is typed only when it
+ * resolves there to the library binding (`resolvesToSystemBinding()`): a
+ * function parameter or a block local with the same name is the binding the
+ * pipe calls. A bound user name is typed only when it resolves there to its
+ * own binding. Otherwise (`lookupByName` is `false`) the pipe is `unknown`,
+ * not the result of the signature, which does not hold the broadcast lift
+ * of a `broadcastable<T>` parameter.
+ *
+ * Returns `undefined` for any other stage.
  */
 function pipeNamedStageType(
   context: TypeHandlerContext,
@@ -2663,13 +2696,27 @@ function pipeNamedStageType(
 ): Type | undefined {
   if (topic === undefined) return undefined;
   const st = stage.structureOf?.();
-  if (st?.kind !== 'symbol' || st.lookupByName === false) return undefined;
-  if (!resolvesToSystemBinding(context.engine, st.name)) return undefined;
-  if (context.engine.lookupDefinition(st.name)?.operator === undefined)
+  if (st?.kind !== 'symbol') return undefined;
+  // A bound stage has the type of its definition: a signature, or the
+  // intersection of the signatures of an overload set. A held name is
+  // `unknown`.
+  const bound = stage.type !== 'never' && isSubtype(stage.type, 'function');
+  const declined = bound ? 'unknown' : undefined;
+  if (st.lookupByName === false) return declined;
+  if (!bound && !resolvesToSystemBinding(context.engine, st.name))
     return undefined;
-  return context.derive(st.name, [
-    describeType(heldOperandType(context, topic)),
-  ]);
+  if (context.engine.lookupDefinition(st.name)?.operator === undefined)
+    return declined;
+  // For a user function, the descriptor keeps the structure of the topic,
+  // as in `pipeImplicitMapType`: the call typing reads it to tell an
+  // application typed `unknown`, which can give a list that a
+  // `broadcastable<T>` parameter maps, from a scalar.
+  const described = describeType(heldOperandType(context, topic));
+  return (
+    context.derive(st.name, [
+      bound ? { ...described, structureOf: topic.structureOf } : described,
+    ]) ?? declined
+  );
 }
 
 /**
@@ -6937,6 +6984,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // An error of the evaluation of the statement is the value: it is
         // not replaced by `Nothing` or by the error of the ascription.
         if (statement !== undefined) return v.isValid ? statement : v;
+        // The result marker of a constructor function that names its own
+        // type: the body returns the payload, which the constructor checks.
+        if (
+          options.expression !== undefined &&
+          isPayloadMarkerOfApplication(options.expression)
+        )
+          return v;
         return ascriptionViolation(options.engine, v, t) ?? v;
       },
       // Only the ascribed operand is evaluated, not the type.
@@ -6947,6 +7001,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // An error of the evaluation of the statement is the value, as in
         // `evaluate` above.
         if (statement !== undefined) return v.isValid ? statement : v;
+        if (
+          options.expression !== undefined &&
+          isPayloadMarkerOfApplication(options.expression)
+        )
+          return v;
         return ascriptionViolation(options.engine, v, t) ?? v;
       },
     },
@@ -7926,8 +7985,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // collection of that result rather than the result itself, and when the
       // stage is a call that gets the piped value as an implicit argument
       // (`pipeImplicitTopicCallType`), where the pipe is that completed call.
-      // A stage that is the name of a library operator (`16 |> Sqrt`) is
-      // typed as the call of that operator (`pipeNamedStageType`).
+      // A stage that is the name of a library operator (`16 |> Sqrt`) or of
+      // a user function (`t |> nr`) is typed as the call of that function
+      // (`pipeNamedStageType`).
       type: ([x, f], context) =>
         BoxedType.forResult(
           f
@@ -7949,7 +8009,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // between canonicalization and evaluation, held operands are
         // deliberately unbound per the lazy contract, and a non-refutable type
         // is accepted under overlap-deferred validation (§D6.2). We do not
-        // bind/canonicalize the non-literal operands here.
+        // bind/canonicalize the non-literal operands here, except the name
+        // of a user function, which the call `f(x)` binds too
+        // (`pipeUserFunctionStage`).
         if (ce.strict && isRefutablePipeTarget(ops[1]))
           return ce._fn('Pipe', [
             ops[0],
@@ -7977,11 +8039,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // handler treats a chained topic as plumbing already.
         const topic = isFunction(ops[0], 'Pipe') ? ops[0].canonical : ops[0];
         if (literal !== undefined) return ce._fn('Pipe', [topic, literal]);
-        if (topic !== ops[0]) return ce._fn('Pipe', [topic, ops[1]]);
+        const stage = pipeUserFunctionStage(ce, ops[1]) ?? ops[1];
+        if (topic !== ops[0] || stage !== ops[1])
+          return ce._fn('Pipe', [topic, stage]);
         return ce._fn('Pipe', ops);
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
-        // The held operands arrive UNBOUND; `.canonical` binds their operator
+        // The held operands arrive UNBOUND, except a stage that names a user
+        // function, which the canonical handler bound
+        // (`pipeUserFunctionStage`); `.canonical` binds their operator
         // definitions (without substituting values). Canonicalizing keeps a
         // bare function reference intact — it is *evaluation*, not binding,
         // that strips it.
@@ -8275,11 +8341,24 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             : undefined;
         if (knotName !== undefined) {
           const knot = ce._recursionKnots.get(knotName);
-          if (knot !== undefined) knot.depth += 1;
-          else {
+          if (knot !== undefined) {
+            knot.depth += 1;
+            // Two definitions of the name are in flight, and a named
+            // self-call cannot tell which literal it calls: it keeps the
+            // `argument-names-unavailable` error.
+            knot.signature = undefined;
+          } else {
             const binding = ce.lookupDefinition(knotName);
+            // The parameter names of the literal, for a named self-call
+            // (`f(x, n: n - 1)`): the placeholder has none
+            // (`_recursionKnots`).
+            const signature = selfCallSignatureOf(ce, args[1]);
             if (binding !== undefined)
-              ce._recursionKnots.set(knotName, { depth: 1, binding });
+              ce._recursionKnots.set(knotName, {
+                depth: 1,
+                binding,
+                signature,
+              });
             // Else the name is a free name
             // until the install below declares it (rule 7 of
             // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`): the knot
@@ -8291,6 +8370,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               ce._recursionKnots.set(knotName, {
                 depth: 1,
                 binding: ce.context.lexicalScope,
+                signature,
               });
           }
         }

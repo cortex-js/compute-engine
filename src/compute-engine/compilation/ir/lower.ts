@@ -5257,7 +5257,15 @@ function lowerOnce(
     }
     if (b.effects !== effects && drawSites(b.current().body.slice(start)) > 0)
       decline(e, `the value of ${name}, which has an effect`);
+    // A real value where the name is typed integer is read as it is when
+    // the engine types the value `v` itself as integer: the engine can type
+    // a value more narrowly than the lowering builds it (the call `f(2)` of
+    // a function with a real parameter is typed from its argument, the
+    // value is built through the real parameter), and a real holds every
+    // integer. The readers of `x` read its lane. A value that the engine
+    // does not type as integer (`x/2` under a declared `integer`) declines.
     const t = inputIR(e.type.type);
+    const integral = () => inputIR(v.type.type)?.lane === 'integer';
     if (
       t !== undefined &&
       (t.shape.length !== type(x).shape.length ||
@@ -5266,7 +5274,10 @@ function lowerOnce(
           const k = typeof m === 'number' ? m : constant(m.v);
           return typeof n === 'number' && k !== undefined && n !== k;
         }) ||
-        !widensTo(type(x).lane, t.lane))
+        !(
+          widensTo(type(x).lane, t.lane) ||
+          (t.lane === 'integer' && type(x).lane === 'real' && integral())
+        ))
     )
       decline(
         e,

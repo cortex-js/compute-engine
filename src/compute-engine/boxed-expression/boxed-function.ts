@@ -243,6 +243,7 @@ import {
 import {
   failedWalkErrorSince,
   incompleteWalkCount,
+  noteIncompleteWalk,
   takeBackIncompleteWalks,
   walksRecordedSince,
   unlessWalkMissedElements,
@@ -301,7 +302,7 @@ import {
   mapOwnIndexClause,
   binderBoundAt,
   bindsStatementTargets,
-  implicitIntegralVariables,
+  implicitFormulaVariables,
   flatBoundIndexAt,
   integralPointVariables,
   rawClauseOrdering,
@@ -579,11 +580,13 @@ import {
   pointComponentRefuted,
   runtimeCheckExemptParam,
   runtimeConformanceError,
+  unwitnessedParam,
   isAbsentableCollectionOperand,
   settledAbsentableValue,
   collectionSourceSlot,
   isCollectionSourceOperator,
   isOptimumFunctionOperand,
+  mapsOverUntypedOperand,
 } from './validate.js';
 import { admissionOf, concreteValueOf } from './value-membership.js';
 import {
@@ -8279,8 +8282,13 @@ export class BoxedFunction
         if (!iter && !isFunction(evaluated)) iter = evaluated.each();
       }
 
-      // Return an empty generator if no iterator is defined
-      if (!iter) return (function* () {})();
+      // Return an empty generator if no iterator is defined. A declined
+      // evaluation of a collection with a count has elements that cannot be
+      // computed now (`declinedWithElements()`), so the walk misses them.
+      if (!iter) {
+        if (declinedWithElements(this, 1)) noteIncompleteWalk();
+        return (function* () {})();
+      }
     }
 
     const engine = this.engine;
@@ -8547,16 +8555,20 @@ export class BoxedFunction
       can !== true || (evaluated !== this && evaluated.isCollection),
       `canEnumerate for "${this.operator}" answered true but evaluate() declined`
     );
-    if (evaluated === this) return undefined;
     // Evaluation may DECLINE into an equal-but-distinct instance; delegating
     // to another handler-less function expression would re-enter this
     // fallback. Non-function results (a string, a dictionary) dispatch their
     // own `at` overrides, which cannot re-enter.
     if (
-      isFunction(evaluated) &&
-      evaluated.operatorDefinition?.collection?.at === undefined
-    )
+      evaluated === this ||
+      (isFunction(evaluated) &&
+        evaluated.operatorDefinition?.collection?.at === undefined)
+    ) {
+      // A declined evaluation at a position inside the count has an element
+      // that cannot be computed now (`declinedWithElements()`).
+      if (declinedWithElements(this, Math.abs(index))) noteIncompleteWalk();
       return undefined;
+    }
     return evaluated.at(index);
   }
 
@@ -9683,15 +9695,17 @@ export class BoxedFunction
             );
         if (lazy) return lazy;
 
-        const items =
-          unindexed === 'lift' ? zipLiftingUnindexed(cellOps) : zip(cellOps);
-        if (!items) return this.engine._fn('List', []);
+        // A walk of an operand that misses elements leaves the application
+        // unevaluated (`zipRows()`).
+        const rows = zipRows(cellOps, unindexed === 'lift');
+        if (rows === undefined) return this._withSameBinding(bops);
 
         const results: Expression[] = [];
         while (true) {
-          const { done, value } = items.next();
-          if (done) break;
-          results.push(this._withSameBinding(value).evaluate(options));
+          const step = rows.next();
+          if (step === undefined) return this._withSameBinding(bops);
+          if (step.done) break;
+          results.push(this._withSameBinding(step.value).evaluate(options));
         }
 
         // Always wrap in a `List` — even a single-element broadcast — so the
@@ -11094,19 +11108,23 @@ export class BoxedFunction
                 );
             if (lazy) return lazy;
 
-            const items =
-              unindexed === 'lift'
-                ? zipLiftingUnindexed(cellOps)
-                : zip(cellOps);
-            if (!items) return this.engine._fn('List', []);
+            // A walk that misses elements (mirrors the sync path). Every row
+            // is pulled before a cell starts: a cell started before a later
+            // pull misses elements would be dropped with its promise, and
+            // its rejection would not be handled.
+            const rows = zipRows(cellOps, unindexed === 'lift');
+            if (rows === undefined) return this._withSameBinding(bops);
 
-            const results: Promise<Expression>[] = [];
+            const cells: Expression[][] = [];
             while (true) {
-              const { done, value } = items.next();
-              if (done) break;
-
-              results.push(this._withSameBinding(value).evaluateAsync(options));
+              const step = rows.next();
+              if (step === undefined) return this._withSameBinding(bops);
+              if (step.done) break;
+              cells.push(step.value);
             }
+            const results = cells.map((cell) =>
+              this._withSameBinding(cell).evaluateAsync(options)
+            );
 
             // Always wrap in a `List` — even a single-element broadcast — so
             // the value matches the `list<E>` broadcast type, and a lone
@@ -17984,7 +18002,9 @@ function partialLiteralCallType(
  * function. A union, or an alias of one, is refused when each of its arms
  * is (`unionArms`). The answer is true only when the evaluation refuses
  * every value of the type of the argument; when in doubt it is false.
- * False in non-strict mode and for a call with a `Spread` argument.
+ * False in non-strict mode and for a call with a `Spread` argument, and
+ * for an argument whose number type comes from a mapping operator over an
+ * untyped operand, at a collection parameter (CE-2195).
  */
 function literalAnnotationsRefuse(
   value: Expression | undefined,
@@ -17999,9 +18019,20 @@ function literalAnnotationsRefuse(
     .filter((p) => !isRestParameter(p))
     .map((p) => declaredParamType(p) ?? 'any');
   if (types.every((t) => t === 'any')) return false;
-  return operands
-    .slice(0, types.length)
-    .some((d, i) => annotationRefusesOperand(types[i], d));
+  return operands.slice(0, types.length).some((d, i) => {
+    // An operand that the argument check admits provisionally at a
+    // collection parameter (`2a` with `a` untyped,
+    // `mapsOverUntypedOperand()`) is decided by its value. Only an
+    // expression operand can tell: the heads of a descriptor call cannot.
+    const x = ops[i];
+    if (
+      isExpression(x) &&
+      isSubtype(types[i], COLLECTION_SHAPE_TYPE) &&
+      mapsOverUntypedOperand(x, types[i])
+    )
+      return false;
+    return annotationRefusesOperand(types[i], d);
+  });
 }
 
 /**
@@ -18243,7 +18274,7 @@ function wholeArgumentHolds(
   return ops.some((op, i) => {
     if (maps(i) || !op.isValid) return false;
     const p = signatureParamAt(declared, i);
-    if (p === undefined || runtimeCheckExemptParam(p)) return false;
+    if (p === undefined || unwitnessedParam(p)) return false;
     if (concreteValueOf(op) !== undefined || isSymbol(op, 'Nothing'))
       return false;
     if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
@@ -18258,9 +18289,11 @@ function wholeArgumentHolds(
 
 /**
  * True when an EVALUATED argument of a user function has no concrete value
- * and its type does not show that it fits the SCALAR parameter type that the
- * author declared. The call then stays over its evaluated arguments, and a
- * later evaluation checks the value (`declaredScalarConformance`).
+ * and its type does not show that it fits the parameter type that the author
+ * declared, a scalar, a list or a tuple. The call then stays over
+ * its evaluated arguments, and a later evaluation checks the value
+ * (`declaredScalarConformance`). With `F = (x: list<real>) ↦ x` and `s` with
+ * no value, `F(s)` stays.
  *
  * With `h` declared `(integer) -> integer` and assigned `k ↦ 2k`, and `m` a
  * symbol with no value, `h(m)` stays `h(m)`. If the body was applied, the
@@ -18313,19 +18346,61 @@ function declaredArgumentUndecidedAt(
   if (!op.isValid || concreteValueOf(op) !== undefined) return false;
   if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
   const p = signatureParamAt(declared, i);
-  if (p === undefined || runtimeCheckExemptParam(p)) return false;
+  // A parameter that holds only collection kinds is checked too: the call
+  // of a user function checks its value (`list<real>` refuses `3`).
+  if (p === undefined || unwitnessedParam(p)) return false;
   if (isSymbol(op) && isSubtype({ kind: 'symbol', name: op.symbol }, p))
     return false;
   const type = op.type.type;
   // A collection (`Range(1, 2)`) has its value already: no later assignment
   // decides it, and the call must not stay for it. A string counts as a
   // collection of characters, but a symbol typed `string` can have no value.
-  if (isSubtype(type, 'collection') && !isSubtype(type, 'string')) return false;
-  const fits = isSubtype(type, p);
+  // A symbol with no value is not such a collection, also when its type is
+  // a collection type: its later value decides.
+  if (
+    !isSymbol(op) &&
+    isSubtype(type, 'collection') &&
+    !isSubtype(type, 'string')
+  )
+    return false;
+  // A component of a tuple or an element of a list declared `unknown` stands
+  // for a real number, as a symbol with no declared type does:
+  // `q: tuple<unknown, unknown>` fits `tuple<real, real>`, not
+  // `tuple<integer, integer>`.
+  const fits =
+    isSubtype(type, p) ||
+    (isSymbol(op) && isSubtype(unknownComponentsAsReal(type), p));
   const inferred = hasInferredUnknown(op);
   if (isSubtype('real', p)) return !fits && !(isSymbol(op) && inferred);
   if (!fits) return true;
   return inferred && (isSymbol(op) || isSubtype(type, 'number'));
+}
+
+/** The type `t` with each component of a tuple and each element of a list
+ * that is `unknown` read as `real`, through union arms, nested tuples and
+ * lists, and transparent aliases. Any other type is returned as it is. */
+function unknownComponentsAsReal(t: Type, depth = 0): Type {
+  // A transparent alias is read as the type it names. The depth bounds the
+  // walk of an alias that names itself (`A = tuple<A, real> | real`).
+  if (depth > 8) return t;
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'string') return r;
+  const component = (c: Type): Type =>
+    resolveTypeAlias(c) === 'unknown'
+      ? 'real'
+      : unknownComponentsAsReal(c, depth + 1);
+  if (r.kind === 'tuple')
+    return {
+      ...r,
+      elements: r.elements.map((e) => ({ ...e, type: component(e.type) })),
+    };
+  if (r.kind === 'list') return { ...r, elements: component(r.elements) };
+  if (r.kind === 'union')
+    return {
+      ...r,
+      types: r.types.map((a) => unknownComponentsAsReal(a, depth + 1)),
+    };
+  return t;
 }
 
 /**
@@ -19624,6 +19699,17 @@ export function broadcastableParamSlots(
   source: BoxedOperatorDefinition | Type | undefined
 ): BroadcastSlotPlan | undefined {
   if (source === undefined) return undefined;
+  // The clauses of one name take a collection whole unless the definition
+  // maps (`installClauseList()` sets `broadcastable` when every parameter of
+  // its one signature maps): a `broadcastable<T>` parameter beside another
+  // parameter does not map, so the type and the derivative of the call do
+  // not read a plan that the evaluation does not follow.
+  if (
+    isOperatorDefinition(source) &&
+    (source as { _isMultiClause?: boolean })._isMultiClause === true &&
+    source.broadcastable !== true
+  )
+    return undefined;
   const sigType = isOperatorDefinition(source)
     ? source.signature?.type
     : source;
@@ -21790,6 +21876,63 @@ function zipLiftingUnindexed(
     ops,
     (x) => zipParticipates(x) && !isUnindexedCollectionOperand(x)
   );
+}
+
+/**
+ * True when `expr`, an eager producer whose evaluation declined, has an
+ * element at `position` (1-based, from either end) by the count that its
+ * `elementCount` handler states.
+ *
+ * `Sort([3, x, 1])` has 3 elements, but it cannot order `x`, so its
+ * evaluation stays unevaluated and has no element to give. A read or a walk
+ * of it then finds nothing where elements exist: it records an incomplete
+ * walk (`noteIncompleteWalk()`), so that a consumer that measures the walk
+ * stays unevaluated. Without it, a view that reads the source by position
+ * (`Reverse`, `Most`, `Take`) walked no element, and
+ * `Reverse(Sort([3, x, 1])) + 1` was `[]`.
+ *
+ * Only an `elementCount` handler is read. The count of an arithmetic
+ * broadcast comes from its operands (`2P` for a point `P` with no value has
+ * the count 2) and does not tell that elements were missed.
+ */
+function declinedWithElements(expr: BoxedFunction, position: number): boolean {
+  if (position < 1) return false;
+  if (expr.operatorDefinition?.elementCount === undefined) return false;
+  // A count that is not a safe integer is a `bigint`, and finite.
+  const count = expr.count;
+  if (typeof count === 'bigint') return BigInt(position) <= count;
+  return count !== undefined && Number.isFinite(count) && position <= count;
+}
+
+/**
+ * The rows of the eager zip of an element-wise broadcast over `ops`
+ * (`zipLiftingUnindexed()` when `liftUnindexed`, otherwise `zip()`), with
+ * each pull measured: `next()` answers `undefined` when the pull recorded an
+ * incomplete walk (`incomplete-walks.ts`). The whole zip is `undefined` when
+ * its start recorded one.
+ *
+ * A participant can have a count and no elements to walk: `Reverse(Sort([3,
+ * x, 1]))` has 3 elements, but `Sort` cannot order `x` and stays unevaluated,
+ * so the walk of the view yields nothing. The shortest zip then gave `[]` for
+ * `Reverse(Sort([3, x, 1])) + 1`. On `undefined`, the caller leaves the
+ * application unevaluated, as it is for `Sort([3, x, 1]) + 1`.
+ */
+function zipRows(
+  ops: ReadonlyArray<Expression>,
+  liftUnindexed: boolean
+):
+  | { next: () => IteratorResult<Expression[], unknown> | undefined }
+  | undefined {
+  const started = incompleteWalkCount();
+  const items = liftUnindexed ? zipLiftingUnindexed(ops) : zip(ops);
+  if (incompleteWalkCount() !== started) return undefined;
+  return {
+    next: () => {
+      const before = incompleteWalkCount();
+      const step = items.next();
+      return incompleteWalkCount() === before ? step : undefined;
+    },
+  };
 }
 
 /**
@@ -24653,10 +24796,13 @@ function subsBinderView(expr: Expression):
   const indefinite = integralPointVariables(expr);
   // The variables of the definite limits of an `Integrate` that name no
   // variable are bound in the integrand (operand 0) only, as the
-  // free-variable walk reads them (`implicitIntegralVariables()`): with
+  // free-variable walk reads them (`implicitFormulaVariables()`): with
   // `Limits(Nothing, 0, 1)`, `Integrate(x·y, …).subs({x: 3})` keeps `x`.
+  // So is the variable of the implicit form of a `Limit`, `NLimit`, `ND` or
+  // `NIntegrate` that is not canonical: `Limit(sin(y)/y, 0).subs({y: 3})`
+  // keeps `y`.
   const implicit = new Set(
-    [...(implicitIntegralVariables(expr) ?? [])].filter(notWildcard)
+    [...(implicitFormulaVariables(expr) ?? [])].filter(notWildcard)
   );
   // The integrand of an indefinite `Integrate` is read by its body too, as
   // the free-variable walk reads it.

@@ -1618,8 +1618,13 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
           // 2/π. Read on the operand BEFORE its numeric evaluation (under
           // `.N()` the handler receives the float `3.14…`, whose sinc is
           // `1.2e-25`), as the trigonometric factory reads its raw operand.
+          // Only a pure operand: evaluating a call that is not pure again
+          // (a host function that returns a new value at each call) would
+          // call it a second time, and give the sinc of another value.
           const raw =
-            isFunction(expression) && expression.nops === 1
+            isFunction(expression) &&
+            expression.nops === 1 &&
+            expression.op1.isPure === true
               ? expression.op1
               : x;
           // Not at 0 (the evaluated operand): `sinc(0) = 1` below, where

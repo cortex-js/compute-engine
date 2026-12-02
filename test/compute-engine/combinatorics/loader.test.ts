@@ -143,8 +143,17 @@ describe('domains', () => {
     expect(e.evaluate().json).toBe(1);
   });
 
-  test('a list that is not integers is a type error', () => {
-    expect(ce.box(['MajorIndex', ['List', 1.5]]).isValid).toBe(false);
+  test('a list whose type has no integer is a type error', () => {
+    expect(ce.box(['MajorIndex', ['List', { str: 'a' }]]).isValid).toBe(false);
+  });
+
+  test('a list whose type overlaps the domain is admitted and stays unevaluated', () => {
+    // The alias `permutation` reads as `list<integer>`, and `[1.5]`, of
+    // type `vector<real^1>`, overlaps it (CE-2119).
+    expect(evaluated(ce, ['MajorIndex', ['List', 1.5]])).toEqual([
+      'MajorIndex',
+      ['List', 1.5],
+    ]);
   });
 
   test('the empty list is the empty permutation and the empty partition', () => {

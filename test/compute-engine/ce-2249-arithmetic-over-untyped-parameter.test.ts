@@ -208,10 +208,24 @@ describe('CE-2249: the cases that are still refused when the literal is boxed', 
       'a parameter with a use that requires a number',
       fn(['Add', ['Range', 'n'], ['First', ['Add', 'n', 1]]], 'n'),
     ],
-    ['a symbol that is not a parameter', ['First', ['Add', 'q', 1]]],
     ['numbers', ['First', ['Add', 1, 2]]],
   ])('%s', (_label, expr) => {
     expect(new ComputeEngine().expr(expr).isValid).toBe(false);
+  });
+});
+
+describe('CE-2249: a symbol with no type that is not a parameter', () => {
+  // The same admission holds for a symbol with no type (CE-2195): the value
+  // of the symbol decides when the expression is evaluated.
+  test('the value of the symbol decides', () => {
+    const ce = new ComputeEngine();
+    const e = ce.expr(['First', ['Add', 'q', 1]]);
+    expect(e.isValid).toBe(true);
+    expect(e.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "indexed_collection", "number"), q + 1)'
+    );
+    ce.assign('q', ['List', 1, 2]);
+    expect(e.evaluate().json).toEqual(2);
   });
 });
 
