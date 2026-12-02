@@ -39,6 +39,15 @@
 
 ### Resolved Issues
 
+- **A function defined by clauses has the type and the derivative of a call
+  that takes a list whole** (CE-2177). After
+  `ce.declare('f', '(broadcastable<number>, number) -> number')` and two
+  clauses for `f`, the call `f([0, 2], 3)` takes the list whole, as the
+  clauses of one name do unless every parameter is `broadcastable<T>`, but
+  it was typed `vector<2>`, and `D(f([x, x^2], 3), x)` gave the list of the
+  derivatives at each element. The call is now typed `unknown`, and its
+  derivative stays unevaluated. The same applies to one clause defined with
+  `DefineFunction` on a name declared so.
 - **An integral of a sum whose differential is in the last factor of the
   body of the sum has its value** (CE-2231).
   `\int_1^2 \sum_{k=1}^{3} \frac{k\,dx}{x}` was `9`: the integral found no

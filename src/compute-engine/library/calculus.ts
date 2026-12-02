@@ -3724,7 +3724,7 @@ function threadingPlan(
         sig.kind === 'signature' &&
         sig.variadicArg === undefined &&
         e.nops <= (sig.args?.length ?? 0) + (sig.optArgs?.length ?? 0)
-          ? broadcastableParamSlots(sig)
+          ? broadcastableParamSlots(def)
           : undefined;
       libraryCall =
         !def.isUserFunctionDefinition &&

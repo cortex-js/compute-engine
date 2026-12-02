@@ -19638,6 +19638,17 @@ export function broadcastableParamSlots(
   source: BoxedOperatorDefinition | Type | undefined
 ): BroadcastSlotPlan | undefined {
   if (source === undefined) return undefined;
+  // The clauses of one name take a collection whole unless the definition
+  // maps (`installClauseList()` sets `broadcastable` when every parameter of
+  // its one signature maps): a `broadcastable<T>` parameter beside another
+  // parameter does not map, so the type and the derivative of the call do
+  // not read a plan that the evaluation does not follow.
+  if (
+    isOperatorDefinition(source) &&
+    (source as { _isMultiClause?: boolean })._isMultiClause === true &&
+    source.broadcastable !== true
+  )
+    return undefined;
   const sigType = isOperatorDefinition(source)
     ? source.signature?.type
     : source;
