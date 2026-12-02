@@ -39,6 +39,11 @@
 
 ### Resolved Issues
 
+- **`ArgMax` and `ArgMin` with no key function compute each element once**
+  (CE-2146). With `Tick` an operator declared `pure: false` that returns 1,
+  2, 3, … at its successive calls, `ArgMax([Tick(), Tick(), Tick()])`
+  called `Tick` 14 times and stayed unevaluated; it now calls it 3 times and
+  gives `3`. The same holds for `ArgMax(Repeat(Tick(), 3))`.
 - **A pipe into a user function has the type of the call of that function**
   (CE-2116). `x |> f` is `f(x)`, but when `f` was a function of the program
   or of the host, the pipe had the type `unknown`, and its value was not

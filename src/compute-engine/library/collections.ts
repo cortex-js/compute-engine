@@ -29887,7 +29887,14 @@ function* extremumBy(
   let index = 0;
   for (const item of xs.each()) {
     index += 1;
-    const key = f ? yield* applyCallback(f, [item], route) : item;
+    // With no key function the key is the value of the element, computed
+    // once: the operator is `lazy`, so an element of its operand can be
+    // unevaluated (`ArgMax([Tick(), Tick()])`), and each comparison of the
+    // element as written would compute it again, with a new value for an
+    // operator that is not pure.
+    const key = f
+      ? yield* applyCallback(f, [item], route)
+      : yield* elementValue(item, route);
     if (key === undefined) return undefined;
     // A failed cell, or a key computed from one, cannot be compared: the
     // comparison demands its value, so the answer is its error, as for `Max`.
@@ -29910,6 +29917,21 @@ function* extremumBy(
     yield undefined;
   }
   return best;
+}
+
+/**
+ * The value of the element `item` of a collection walk on `route` (see
+ * `CallbackRoute`), as a step of the walk: `yield* elementValue(…)`. On the
+ * asynchronous route the element is evaluated with `evaluateAsync()` and the
+ * options of the route, and its `Promise` is yielded to the driver, as for
+ * `applyCallback()`.
+ */
+function* elementValue(
+  item: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
+  if (route === undefined) return item.evaluate();
+  return (yield item.evaluateAsync(route)) as Expression;
 }
 
 /** Read the `[first, last]` bounds of a `Slice` span operand — the second
