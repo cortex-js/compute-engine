@@ -1456,10 +1456,13 @@ const MAX_CANCELLATION_EXTRA_DIGITS = 200;
  * that value keeps fewer digits than the working precision but at least
  * `CANCELLATION_DIGITS`, its loss is measured, and the sum is computed one
  * more time at a precision that covers it. Otherwise the precision is not
- * raised again: a sum that still cancels (an identity whose value is 0, or a
- * sum that loses more than about twice the working precision) gives `sum`,
- * the value at the working precision, which then has no correct digit
- * (CE-1313). The precision is never
+ * raised again. A sum that is exactly 0 at the raised precision (an identity
+ * whose value is 0, `y − 10^30 − 1`) gives the float `0`, also when the
+ * value at the working precision is the rounding noise of the terms (`-1`
+ * at 21 digits, CE-2221). A sum that still cancels but is not 0 (one that
+ * loses more than about twice the working precision) gives `sum`, the value
+ * at the working precision, which then has no correct digit (CE-1313). The
+ * precision is never
  * raised by more than `MAX_CANCELLATION_EXTRA_DIGITS`. The result is rounded
  * to the working precision.
  *
@@ -1535,7 +1538,10 @@ function cancelledSumAtRaisedPrecision(
     result = sumAt(digits);
     if (result === undefined || result.lost === undefined) return sum;
   }
-  if (digits - result.lost < working) return sum;
+  // A sum that is exactly 0 at the raised precision gives the float 0: its
+  // error is below the magnitude of the terms times `10^-digits`, and the
+  // value at the working precision is rounding noise of the terms (CE-2221).
+  if (digits - result.lost < working && !result.value.isZero()) return sum;
   const value = result.value;
   // The value is a float, also when its double is an integer: a rounding
   // function (`Floor`) takes an exact operand as the exact value, and the

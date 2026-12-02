@@ -157,10 +157,28 @@ describe('N of an exact sum that cancels', () => {
       ).toBe('0.333333333333333333333');
     });
 
+    test('a sum that is exactly 0 is the float 0 (CE-2221)', () => {
+      // At 21 digits, the rounding noise of the terms is `-1`.
+      const ce = engine();
+      const s: MathJsonExpression = ['Add', 'y', ['Negate', P], -1];
+      const v = ce.box(s).N();
+      expect(v.re).toBe(0);
+      expect(v.isExact).toBe(false);
+      expect(ce.box(['Equal', s, 0]).N().json).toBe('True');
+      expect(ce.box(['Sign', s]).N().re).toBe(0);
+      // With no variable: √(10⁶⁰ + 2·10³⁰ + 1) − 10³⁰ − 1
+      const r: MathJsonExpression = [
+        'Sqrt',
+        ['Add', ['Power', 10, 60], ['Multiply', 2, P], 1],
+      ];
+      expect(ce.box(['Add', r, ['Negate', P], -1]).N().re).toBe(0);
+    });
+
     test('at machine precision', () => {
       const ce = engine();
       ce.precision = 'machine';
       expect(ce.box(['Subtract', 'y', P]).N().re).toBe(1);
+      expect(ce.box(['Add', 'y', ['Negate', P], -1]).N().re).toBe(0);
     });
 
     test('on the asynchronous route', async () => {

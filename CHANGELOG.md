@@ -51,6 +51,14 @@
 
 ### Resolved Issues
 
+- **`.N()` of a sum of large exact numbers whose value is exactly 0 gives
+  `0`** (CE-2221). With `y` assigned the integer `10^30 + 1`,
+  `(y - 10^30 - 1).N()` was `-1`, the rounding error of the terms at 21
+  digits, so `(y - 10^30 - 1 = 0).N()` was `False` and
+  `Sign(y - 10^30 - 1).N()` was `-1`. The sum is now the float `0`, the
+  comparison is `True` and the sign is `0`, as with `evaluate()`. The same
+  holds for a sum with no variable, such as
+  `√(10^60 + 2·10^30 + 1) - 10^30 - 1`.
 - **A function whose parameter is declared `broadcastable<A | B>` compiles
   for each shape of argument that is an arm of the union** (CE-2239). With
   `m := (a: broadcastable<number | tuple>, b: broadcastable<number | tuple>)
