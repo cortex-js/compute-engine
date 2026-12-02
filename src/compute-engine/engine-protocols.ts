@@ -119,7 +119,12 @@ import {
   uncanonicalParameterDefault,
 } from './boxed-expression/parameter-defaults.js';
 import { settleTypeText } from './library/type-value-utils.js';
-import { apply, exactArgumentSources, lookup } from './function-utils.js';
+import {
+  apply,
+  exactArgumentSources,
+  isUndecidedLiteralApplication,
+  lookup,
+} from './function-utils.js';
 import { operandOptions } from './boxed-expression/boxed-function.js';
 
 //
@@ -6271,13 +6276,21 @@ function dispatchMember(
   );
   if (mismatch !== null) return mismatch;
 
-  return invokeImplementation(
+  const result = invokeImplementation(
     ce,
     selected.impl,
     ops,
     options,
     exactSources ?? writtenExactSources(ce, ops, options.expression)
   );
+  // When the type of an argument does not decide a parameter type of the
+  // implementation, the call keeps its name over the evaluated arguments, as
+  // a call of a function does, and a later evaluation dispatches again and
+  // checks the value: `U("a", 1).move(q)` stays for `q` with no value.
+  return isExpressionImplementation(selected.impl) &&
+    isUndecidedLiteralApplication(result, selected.impl)
+    ? undefined
+    : result;
 }
 
 /**

@@ -313,18 +313,27 @@ const UNDECIDED_APPLICATIONS = new WeakSet<Expression>();
 /** True when `result` is the inert application that `literal` itself answers
  * for an argument whose type does not decide an annotation. An inner literal
  * can answer such a node as the value of the body of `literal`: that is a
- * value of `literal`, and the call of `literal` does not wait. */
+ * value of `literal`, and the call of `literal` does not wait. A literal that
+ * is not canonical (the implementation of a protocol member) is applied
+ * through a canonical copy (`makeLambda()`), and that copy is the head of the
+ * node: `CANONICAL_COPY_SOURCES` gives the literal it was made from. */
 export function isUndecidedLiteralApplication(
   result: Expression | undefined,
   literal: Expression
 ): boolean {
-  return (
-    result !== undefined &&
-    UNDECIDED_APPLICATIONS.has(result) &&
-    isFunction(result, 'Apply') &&
-    result.op1 === literal
-  );
+  if (
+    result === undefined ||
+    !UNDECIDED_APPLICATIONS.has(result) ||
+    !isFunction(result, 'Apply')
+  )
+    return false;
+  const head = result.op1;
+  return head === literal || CANONICAL_COPY_SOURCES.get(head) === literal;
 }
+
+/** The literal that each canonical copy made by `makeLambda()` comes from,
+ * for a literal that was not canonical. */
+const CANONICAL_COPY_SOURCES = new WeakMap<Expression, Expression>();
 
 /***
  * ### THEORY OF OPERATIONS
@@ -8815,6 +8824,7 @@ function makeLambda(
   // throwing (`apply()` uses `makeLambda(fn)?.(...)`).
   if (!canonicalExpr) return undefined;
 
+  if (canonicalExpr !== expr) CANONICAL_COPY_SOURCES.set(canonicalExpr, expr);
   expr = canonicalExpr;
 
   // An expression that DENOTES a function without being a literal (a

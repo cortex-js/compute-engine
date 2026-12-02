@@ -7,7 +7,10 @@
   `F = (x: list<real>) ↦ x` and `s` with no value, `F(s)` gave `s`, and
   after `s := 3` that result gave `3`, where `F(3)` is an
   `incompatible-type` error. The call now stays `F(s)`, as at a scalar
-  parameter, and its later evaluation checks the value. This applies to a
+  parameter, and its later evaluation checks the value. A call of a member
+  of a protocol stays by its name in the same case: `U("a", 1).move(q)`
+  stays `move(U("a", 1), q)`, where it gave an `Apply` of the function
+  literal of the implementation. This applies to a
   symbol with no declared type and to one typed `real | list<real>`. A
   symbol whose type is an alias of a union, such as `U = real | list<real>`,
   is no longer refused at a `list<real>` parameter before it has a value:

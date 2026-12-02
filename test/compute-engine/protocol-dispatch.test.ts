@@ -1455,14 +1455,35 @@ type U = tuple<kind: string, n: real> is Movable {
     );
   });
 
-  test('a symbol with no value reaches the member, as it reaches a function', () => {
-    // The dispatch checks an argument with a decided type only, at a point
-    // parameter as at a `real` parameter.
+  test('a member call stays by name for a symbol with no value, as a function call does', () => {
+    // A symbol with no declared type does not fit `tuple<real, real>`, so
+    // both calls stay, by name, until `q` has a value (CE-2119).
     const viaFunction = outcome(
       'function plain(u: U, v: tuple<real, real>) -> U { U(u.kind, u.n + v[1]) }\nplain(U("a", 1), q)'
     );
-    expect(viaFunction.errors).toEqual([]);
-    expect(outcome('U("a", 1).move(q)')).toEqual(viaFunction);
+    expect(viaFunction).toEqual({
+      errors: [],
+      value: 'plain(U("a", 1), q)',
+    });
+    expect(outcome('U("a", 1).move(q)')).toEqual({
+      errors: [],
+      value: 'move(U("a", 1), q)',
+    });
+  });
+
+  test('a member call that stays for a symbol with no value checks the value when it is evaluated again', () => {
+    for (const source of [
+      'U("a", 1).move(q)',
+      'move(U("a", 1), q)',
+      'Movable.move(U("a", 1), q)',
+    ]) {
+      const ce = engineFor(MOVABLE);
+      const held = executeEpsil(ce, source).value;
+      ce.assign('q', ce.expr(['Tuple', 2, 3]));
+      expect(held.evaluate().toString()).toBe('U("a", 3)');
+      ce.assign('q', ce.expr(['Tuple', { str: 'a' }, { str: 'b' }]));
+      expect(errorCode(held.evaluate().toString())).toBe('incompatible-type');
+    }
   });
 
   test('an argument with a known type is still refused when the call is boxed', () => {
