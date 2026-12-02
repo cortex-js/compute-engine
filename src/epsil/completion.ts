@@ -180,8 +180,8 @@ export type EpsilCompletionItem = {
    * of the source) admits a list of the expected type too. A host may hide
    * the names that are `'never'`. */
   fit?: 'match' | 'maybe' | 'never';
-  /** The characters of `label` that the typed word matched, for a hump or
-   * a subsequence match: offsets into `label`, end excluded, sorted, not
+  /** The characters of `label` that the typed word matched, for a hump
+   * match: offsets into `label`, end excluded, sorted, not
    * overlapping, adjacent characters in one range (`idM` matches
    * `identityMatrix` at `[[0, 2], [8, 9]]`). Absent for a prefix match:
    * the first `range[1] - range[0]` characters of `label` matched. */
@@ -203,9 +203,10 @@ export type EpsilCompletions = {
    * first those whose label starts with the word, then, for a name and a
    * word of two characters or more, those whose humps the word matches
    * (`idM` gives `identityMatrix`, `invH` gives `inverseHaversine`: each
-   * character continues a hump or starts a later one), then those that hold
-   * the characters of the word in order from their first character (`ivs`
-   * gives `inverse`). Within each of the three, the items are sorted by
+   * character continues a hump or starts a later one). A label that holds
+   * the characters of the word in order, with a run that starts inside a
+   * hump, does not match (`fte` does not give `filter`). Within each of the
+   * two, the items are sorted by
    * `rank`, then the names that may fit before those that cannot (`fit`),
    * then locals before globals, then label. */
   items: EpsilCompletionItem[];
@@ -1264,9 +1265,8 @@ export function visibleBindings(
 
 /**
  * Keep the items that match `prefix`, sort them and drop the sort tier.
- * The prefix matches come first, then the hump matches, then the
- * subsequence matches (`matchClass`). A hump or subsequence match gets its
- * `matchRanges`.
+ * The prefix matches come first, then the hump matches (`matchClass`). A
+ * hump match gets its `matchRanges`.
  */
 function finish(
   items: (EpsilCompletionItem & { tier: number })[],
@@ -1302,11 +1302,12 @@ function finish(
 
 /**
  * How the label of `item` matches the word `prefix`, ignoring case: `order`
- * is 0 when it starts with the word, 1 when the word matches its humps, 2
- * when the word is a subsequence of it that starts at its first character,
- * -1 when it does not match. A word of one character, a fix-it, a keyword
- * and a likely value match by prefix only. `positions` are the offsets in
- * the label of the characters of the word, for a hump or subsequence match.
+ * is 0 when it starts with the word, 1 when the word matches its humps, -1
+ * when it does not match. A word whose characters are only somewhere in the
+ * label, in order, does not match: `fte` does not match `filter`, whose `t`
+ * and `e` start no hump. A word of one character, a fix-it, a keyword and a
+ * likely value match by prefix only. `positions` are the offsets in the
+ * label of the characters of the word, for a hump match.
  */
 function matchClass(
   item: EpsilCompletionItem,
@@ -1327,8 +1328,6 @@ function matchClass(
     return { order: -1 };
   const humps = matchesHumps(label, prefix);
   if (humps !== undefined) return { order: 1, positions: humps };
-  const subsequence = matchesSubsequence(label, prefix);
-  if (subsequence !== undefined) return { order: 2, positions: subsequence };
   return { order: -1 };
 }
 
@@ -1448,20 +1447,6 @@ function matchesHumps(label: string, word: string): number[] | undefined {
     end = from[k][end];
   }
   return positions;
-}
-
-/**
- * Where the characters of `word` are in `label` in order, ignoring case,
- * the first one at the start of the label: each character at its first
- * place after the one before (`ivs` on `inverse` gives 0, 2, 5).
- * `undefined` when they are not.
- */
-function matchesSubsequence(label: string, word: string): number[] | undefined {
-  if (label.length === 0 || !sameLetter(label[0], word[0])) return undefined;
-  const positions = [0];
-  for (let i = 1; i < label.length && positions.length < word.length; i++)
-    if (sameLetter(label[i], word[positions.length])) positions.push(i);
-  return positions.length === word.length ? positions : undefined;
 }
 
 /** Whether `start` is inside a string, a LaTeX island or a comment. */

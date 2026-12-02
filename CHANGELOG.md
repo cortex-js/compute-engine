@@ -8,6 +8,15 @@
   declared `broadcastable<T>`, which the signature shows. The VS Code
   extension did not build against 0.209.0, because its debugger read a
   function of the engine that 0.209.0 removed.
+- **A completion no longer offers a name whose letters only appear
+  somewhere in it** (CE-2244). The word matches a name when the name starts
+  with it, or when each run of the word starts a hump of the name: its first
+  character, a capital after a character that is not a capital, the last
+  capital of an acronym before a lowercase letter, the first digit of a
+  number, or a character after `_`. Before, `fte` offered `filter` and
+  `flatten`, and `sn` offered 29 names such as `scan` and `sign`; now they
+  offer none. `idM` still gives `identityMatrix`, and
+  `parFr` still gives `partialFraction`.
 
 ## 0.209.0 _2026-12-01_
 
