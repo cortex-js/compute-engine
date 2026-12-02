@@ -114,7 +114,13 @@ export interface PreparedDocumentDefinition {
    * the formal `tuple<real, real>`, the argument `[q]` of type
    * `list<unknown>` is an error. A parameter passed on has the type that its
    * function infers for it, usually open: in `g(q) = d(q)`, `q` is
-   * `collection<any> | tuple`, so the call `d(q)` gives no evidence.
+   * `collection<any> | tuple`, so the call `d(q)` gives no evidence. An
+   * entry can be `broadcastable<T>`: a parameter with no stated type that
+   * is passed to a parameter stated `broadcastable<T>` is typed
+   * `broadcastable<T>` in its function, and that type is not open. With
+   * `f` stated `(x: broadcastable<number>)` and `P(x) = 2 f(x)`, the entry
+   * of `f` is `broadcastable<number>`. Such an entry repeats the stated
+   * type of the function; it is not evidence from a value.
    *
    * An entry is `undefined` when the function has no call, when no call has
    * an argument of a type that is not open at that position, when the type
