@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **`Negate` and `Add` of a union of lists are typed one list at a time**
+  (CE-2154). With `y: list<number> | list<tuple>`, `Negate(y)` was typed
+  `list<number | tuple>`, which also holds a list that mixes numbers and
+  points, and is now `list<number> | list<tuple>`. With
+  `a: list<number> | list<tuple<number, number>>`, `a + 2` was typed
+  `list<number | tuple<number, number>>` and is now `list<number>`, because a
+  point plus a number is an error.
+
 - **The result type of a generic signature counts an argument whose type is
   not known yet** (CE-1798). Such an argument (a symbol with no declared
   type, or a parameter of a function literal) at a parameter declared as a
@@ -89,6 +97,22 @@
   `indexed_collection<number>`.
 
 ### Resolved Issues
+
+- **The type of an element-wise function of a union of lists holds each
+  list** (CE-2154). For an operand declared `list<number> | list<tuple>`, the
+  type was read from the first list only, so a list of points gave a type that
+  does not hold its value:
+
+  ```js
+  ce.declare('y', 'list<number> | list<tuple>');
+  ce.box(['Sin', 'y']).type; // was list<number>, now list<number> | list<tuple>
+  ```
+
+  `Sqrt`, `Power`, `Multiply` and the other element-wise functions are typed
+  in the same way, one list at a time. A list with a length keeps it:
+  `Sin(u · [1, 2])` with `u: indexed_collection<number>` is
+  `indexed_collection<number> | list<tuple^2>`. The types of `Negate` and
+  `Add` of such a union are narrower now (see Behavior Changes).
 
 - **An expression that reads a symbol whose value is a call of a function
   compiles also when the engine types the call more narrowly than the function's

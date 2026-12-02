@@ -3568,6 +3568,44 @@ export function isScalarUnionWithTupleArm(t: Readonly<Type>): boolean {
   return tupleArm;
 }
 
+/**
+ * A union whose every branch is a list or an indexed collection, and at
+ * least one branch has no dimensions (`list<number> | list<tuple>`,
+ * `indexed_collection<number> | list<tuple^2>`): the value is one of these
+ * collections, and its cells are the cells of the branch that holds. Such an
+ * operand is typed arm by arm, one group of arms per branch, and a branch
+ * with dimensions keeps them (`armwiseUnionBroadcastResultType`): `Sin` of a
+ * list of points is a list of points, which one cell for the whole union
+ * (the element of its first branch, `number`) did not describe. A union of
+ * fixed shapes only (`vector<2> | vector<3>`) is not one: it is left to the
+ * typing of fixed shapes (`dimensionlessIndexedElement`). Nor is a union
+ * with a branch that names a union (an alias of `list<integer> | list<tuple>`):
+ * `dimensionlessIndexedElement` reads only the first branch of that union.
+ * Nor is a union with a branch of a rank higher than 1 (`matrix<2x2>`): the
+ * arm-by-arm typing shapes a combination by one branch, which does not give
+ * the rank of the other operands.
+ */
+export function isCollectionOnlyUnion(t: Readonly<Type>): boolean {
+  const resolved = resolveTypeAlias(t);
+  if (typeof resolved === 'string' || resolved.kind !== 'union') return false;
+  let dimensionless = false;
+  for (const branch of resolved.types) {
+    const b = resolveTypeAlias(branch);
+    if (typeof b !== 'string' && b.kind === 'union') return false;
+    if (
+      typeof b !== 'string' &&
+      b.kind === 'list' &&
+      b.dimensions != null &&
+      b.dimensions.length !== 1
+    )
+      return false;
+    if (dimensionlessIndexedElement(b, undefined, true) === undefined)
+      return false;
+    if (dimensionlessIndexedElement(b) !== undefined) dimensionless = true;
+  }
+  return dimensionless;
+}
+
 /** The arms of a union operand, or of a one-arm operand, for
  * `armwiseUnionBroadcastResultType`; `undefined` when the type is not armed.
  * A scalar-or-collection union is classified as
@@ -3594,16 +3632,21 @@ function unionArms(t: Readonly<Type>): UnionArm[] | undefined {
       return undefined;
     return [{ cell: resolved, rewrap: undefined }];
   }
+  const collectionOnly = isCollectionOnlyUnion(resolved);
   if (
     scalarOrCollectionUnionBranches(resolved) === undefined &&
-    !isScalarUnionWithTupleArm(resolved)
+    !isScalarUnionWithTupleArm(resolved) &&
+    !collectionOnly
   )
     return undefined;
-  const scalarSibling = unionHasGenuineScalarBranch(resolved);
+  // A branch with dimensions is an arm of its own beside a genuine scalar
+  // branch, or beside the other branches of a union of collections
+  // (`isCollectionOnlyUnion`).
+  const inUnion = unionHasGenuineScalarBranch(resolved) || collectionOnly;
   const arms: UnionArm[] = [];
   for (const branch of resolved.types) {
     const b = resolveTypeAlias(branch);
-    const element = dimensionlessIndexedElement(b, undefined, scalarSibling);
+    const element = dimensionlessIndexedElement(b, undefined, inUnion);
     if (element !== undefined) {
       const branchArms = collectionBranchArms(b, element);
       if (branchArms === undefined) return undefined;
