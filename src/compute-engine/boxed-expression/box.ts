@@ -1051,6 +1051,12 @@ function boxFunctionInternal(
             ? ops[0]
             : box(ce, ops[0], options);
         if (isNumber(imOp)) return imaginaryNumber(ce, imOp, options);
+        // An operand that is not pure keeps its calls in a canonical
+        // `Multiply`, which threads over a collection at evaluation. The
+        // `.mul()` method threads now: over `Repeat(Tick(), 3)` it calls the
+        // impure `Tick` when the expression is boxed, and each evaluation
+        // gives the same numbers.
+        if (!imOp.isPure) return ce.function('Multiply', [imOp, ce.I]);
         return imOp.mul(ce.I);
       }
       if (ops.length === 2) {

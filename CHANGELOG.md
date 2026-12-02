@@ -90,6 +90,14 @@
 
 ### Resolved Issues
 
+- **`Complex` with one operand that is not pure calls that operand at each
+  evaluation** (CE-2148). With `Tick` declared `pure: false`,
+  `["Complex", ["Repeat", ["Tick"], 3]]` called `Tick` three times when the
+  expression was boxed and became a list of three fixed numbers, so each
+  evaluation gave the same list. The expression is now
+  `["Multiply", ["Complex", 0, 1], ["Repeat", ["Tick"], 3]]`, and each
+  evaluation calls `Tick` again.
+
 - **An arithmetic operation or a function over a view of a `Sort` that cannot
   order its elements stays unevaluated** (CE-1982). `Sort([3, x, 1])` cannot
   order `x` and stays unevaluated, and a view that reads it by position
