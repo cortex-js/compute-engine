@@ -139,8 +139,11 @@
   }
  ],
  "recompileDivergence": {
-  "$comment": "Allowlist for scripts/fungrim/recompile-drift.ts -- the 'no silent drops' gate. The gate full-recompiles the slice and FAILS if any committed simplify rule would be dropped (or any new rule added) without an entry here, so a future silent drop/add is impossible. The artifact is currently FULLY REPRODUCIBLE from compile-rules.ts (the self-test's sign-neutral fallback recovers the rules that only fire within the full rule set), so both lists are EMPTY -- any nonzero divergence is a real signal to investigate (a self-test false-negative to keep, a dead rule to drop, or a missing rule to add). Keyed by bare entry id.",
-  "dropped": {},
+  "$comment": "Allowlist for scripts/fungrim/recompile-drift.ts -- the 'no silent drops' gate. The gate full-recompiles the slice and FAILS if any committed simplify rule would be dropped (or any new rule added) without an entry here, so a future silent drop/add is impossible. The artifact is currently FULLY REPRODUCIBLE from compile-rules.ts (the self-test's sign-neutral fallback recovers the rules that only fire within the full rule set), so the lists hold only the entries below, each with its issue -- any other divergence is a real signal to investigate (a self-test false-negative to keep, a dead rule to drop, or a missing rule to add). Keyed by bare entry id.",
+  "dropped": {
+   "0e649f": "CE-2245: dead at run time since CE-2225 (e6b21a237). The guard NotElement(_z, Lattice(1, _tau)) is evaluated with the bound occurrence of _z (the parameter of the function literal), and an assumption about z no longer applies to a bound variable of the same name. The rule stays in the artifact; remove this entry with the fix of CE-2245.",
+   "e677fb": "CE-2245: the same as 0e649f, for the derivative of WeierstrassZeta."
+  },
   "added": {}
  }
 }
