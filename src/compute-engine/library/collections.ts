@@ -62,6 +62,7 @@ import {
   absentMarkerIsNumeric,
   checkCollectionOperand,
   isUntypedAtCollectionSlot,
+  isMappedNumberApplication,
   mapsOverUntypedOperand,
   canonicalValueOperand,
   isOptimumFunctionOperand,
@@ -27305,6 +27306,9 @@ function isProvablyScalarJoinOperand(op: Expression): boolean {
   // So can a mapping operator applied to one, or to a symbol with no type
   // (`2a`): its type `number` describes only a number argument (CE-2195).
   if (mapsOverUntypedOperand(op)) return false;
+  // And a local, a conditional or a `Block` that carries the value of an
+  // arithmetic expression over a parameter with no declared type (CE-2259).
+  if (isMappedNumberApplication(op)) return false;
   const atomic = (t: Type): boolean => {
     if (t === 'unknown' || t === 'any' || t === 'value') return false;
     if (typeof t !== 'string' && t.kind === 'union')

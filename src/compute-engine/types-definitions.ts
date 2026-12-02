@@ -2605,6 +2605,13 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
    * @internal */
   _requiresInitialization?: boolean;
 
+  /** The initializer of a local with no declared type, when it is typed as
+   * a number only by the scalar reading of a parameter with no declared
+   * type (`let s = u + v`): the value of the local can be a list
+   * (`isMappedNumberApplication()`, `validate.ts`).
+   * @internal */
+  _mappedNumberInitializer?: Expression;
+
   /** Install an element refinement of the placeholder skeleton without
    * disturbing `_placeholderSkeleton` (the public `type` setter maintains
    * the skeleton on every explicit write and would clear it).

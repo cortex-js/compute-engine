@@ -790,15 +790,44 @@ export function isMappedNumberParameter(expr: Expression): boolean {
  * such an application. With `u` and `v` parameters with no declared type,
  * `u + v` is typed `number`, and it is a list when `u` or `v` is bound to a
  * list: a parameter with no declared type takes its argument whole.
+ *
+ * The value of such an expression is carried, and is one too (CE-2259): a
+ * local whose initializer is one (`let s = u + v`), an `If`, a `Which` or a
+ * `Block` with a value branch that is one, and a `Filter` over one. Their
+ * types are not changed: the admission reads this test, every other reader
+ * reads the type.
  */
 export function isMappedNumberApplication(expr: Expression): boolean {
-  if (!isFunction(expr)) return false;
+  return carriesMappedNumber(expr, new Set());
+}
+
+/** `isMappedNumberApplication()`. `seen` holds the initializers of the
+ * locals already read: an initializer can name its own local
+ * (`Declare(s, s + u)`), and one that is read again adds nothing. */
+function carriesMappedNumber(expr: Expression, seen: Set<Expression>): boolean {
   const t = expr.type.type;
   if (t === 'never' || !isSubtype(t, 'number')) return false;
+  const maps = (x: Expression): boolean =>
+    isMappedNumberParameter(x) || carriesMappedNumber(x, seen);
+  if (isSymbol(expr)) {
+    const initializer = expr.valueDefinition?._mappedNumberInitializer;
+    if (initializer === undefined || seen.has(initializer)) return false;
+    seen.add(initializer);
+    return carriesMappedNumber(initializer, seen);
+  }
+  if (!isFunction(expr)) return false;
+  switch (expr.operator) {
+    case 'If':
+      return expr.ops.slice(1).some(maps);
+    case 'Which':
+      return expr.ops.some((x, i) => i % 2 === 1 && maps(x));
+    case 'Block':
+      return expr.ops.length > 0 && maps(expr.ops[expr.ops.length - 1]);
+    case 'Filter':
+      return maps(expr.op1);
+  }
   if (expr.operatorDefinition?.broadcastable !== true) return false;
-  return expr.ops.some(
-    (x) => isMappedNumberParameter(x) || isMappedNumberApplication(x)
-  );
+  return expr.ops.some(maps);
 }
 
 /**

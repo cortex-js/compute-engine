@@ -388,6 +388,19 @@
   and now gives `[4, 6]`, and so does a spread in a list or a set
   (`[...(u + v)]`)
   ([#665](https://github.com/cortex-js/compute-engine/issues/665)).
+- **The same holds when the arithmetic expression is stored in a local, or
+  is a branch of a conditional** (CE-2259). With parameters `u`, `v` and `w`
+  that have no declared type, each of these was an `incompatible-type` error
+  when the function was boxed, and now gives its value for the arguments
+  `[1, 2]`, `[3, 4]` and `1`: in Epsil,
+  `function f(u, v) { let s = u + v; first(s) }` gives `4`;
+  `First(If(w > 0, u + v, u - v))`, the same with `Which`, and
+  `First(Block(u + v))` give `4`; `First(Filter(u + v, x ↦ x > 4))` gives
+  `6`. With number arguments the call gives the error when it is evaluated.
+  For the same reason, a `Join` of such a local no longer wraps it in a list:
+  `let s = u + v; Join(s, [9])` gave `[[4, 6], 9]` and now gives
+  `[4, 6, 9]`, and so does a spread of the local in a list or a set
+  (`[...s, 9]`).
 
 ## 0.209.0 _2026-12-01_
 
