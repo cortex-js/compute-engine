@@ -182,8 +182,25 @@ describe('BINDING UNITS: MATRIX EVIDENCE', () => {
     const body: MathJsonExpression = [
       'Block', ['Length', 'B'], ['Determinant', ['Multiply', 2, 'A']],
     ];
+    // A parameter with no declared type takes its argument whole, so `2A`
+    // is a matrix when `A` is bound to one: the literal is valid, and the
+    // value of the argument decides when the call is evaluated (CE-2249).
     const unspecified = ce.box(['Function', body, 'A', 'B']);
-    expect(unspecified.isValid).toBe(false);
+    expect(unspecified.isValid).toBe(true);
+    expect(
+      ce.box(['Apply', unspecified, A, ['List', 1, 2]]).evaluate().json
+    ).toBe(-8);
+    expect(
+      ce
+        .box(['Apply', unspecified, ['List', 1, 2], ['List', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('Error("expected-square-matrix", "[2,4]")');
+    // The determinant of a number is the number (the 1×1 matrix), as for an
+    // operand typed `any` that holds a number.
+    expect(
+      ce.box(['Apply', unspecified, 3, ['List', 1, 2]]).evaluate().json
+    ).toBe(6);
     const f = ce.box(['Function', body, ['Typed', 'A', "'matrix'"], 'B']);
     expect(f.isValid).toBe(true);
     expect(typeOf(f)).toBe('(A: matrix, B: collection) -> number');

@@ -783,6 +783,54 @@ export function isMappedNumberParameter(expr: Expression): boolean {
 }
 
 /**
+ * True when `expr` is an application typed as a number only by the scalar
+ * reading of a parameter with no declared type: an application of an
+ * operator that maps over a collection (`Add`, `Negate`, `Sin`), with an
+ * operand that is a mapped number parameter (`isMappedNumberParameter()`) or
+ * such an application. With `u` and `v` parameters with no declared type,
+ * `u + v` is typed `number`, and it is a list when `u` or `v` is bound to a
+ * list: a parameter with no declared type takes its argument whole.
+ *
+ * The value of such an expression is carried, and is one too (CE-2259): a
+ * local whose initializer is one (`let s = u + v`), an `If`, a `Which` or a
+ * `Block` with a value branch that is one, and a `Filter` over one. Their
+ * types are not changed: the admission reads this test, every other reader
+ * reads the type.
+ */
+export function isMappedNumberApplication(expr: Expression): boolean {
+  return carriesMappedNumber(expr, new Set());
+}
+
+/** `isMappedNumberApplication()`. `seen` holds the initializers of the
+ * locals already read: an initializer can name its own local
+ * (`Declare(s, s + u)`), and one that is read again adds nothing. */
+function carriesMappedNumber(expr: Expression, seen: Set<Expression>): boolean {
+  const t = expr.type.type;
+  if (t === 'never' || !isSubtype(t, 'number')) return false;
+  const maps = (x: Expression): boolean =>
+    isMappedNumberParameter(x) || carriesMappedNumber(x, seen);
+  if (isSymbol(expr)) {
+    const initializer = expr.valueDefinition?._mappedNumberInitializer;
+    if (initializer === undefined || seen.has(initializer)) return false;
+    seen.add(initializer);
+    return carriesMappedNumber(initializer, seen);
+  }
+  if (!isFunction(expr)) return false;
+  switch (expr.operator) {
+    case 'If':
+      return expr.ops.slice(1).some(maps);
+    case 'Which':
+      return expr.ops.some((x, i) => i % 2 === 1 && maps(x));
+    case 'Block':
+      return expr.ops.length > 0 && maps(expr.ops[expr.ops.length - 1]);
+    case 'Filter':
+      return maps(expr.op1);
+  }
+  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  return expr.ops.some(maps);
+}
+
+/**
  * True when `expr` has no type yet where a slot of type `slot` requires a
  * collection: its type is `unknown`, or it is a mapped number parameter
  * (`isMappedNumberParameter()`) and `slot` can hold numbers. The
@@ -836,6 +884,29 @@ export function mapsOverUntypedOperand(
 }
 
 /**
+ * True when the operand `op` is admitted at a parameter of type `param` that
+ * requires a collection, although its type is a number type. The admission
+ * is provisional: the value of the operand decides when the call is
+ * evaluated. Two cases:
+ *
+ * - `op` maps over an operand with no type (`mapsOverUntypedOperand()`), and
+ *   `param` accepts a list of numbers and has no matrix arm;
+ * - `op` is an arithmetic expression over a parameter with no declared type
+ *   (`isMappedNumberApplication()`), and `param` can hold numbers. A
+ *   parameter takes its argument whole, so a matrix or a set slot admits it
+ *   too: `(u, v) |-> First(u + v)` gives `4` for `[1, 2]` and `[3, 4]`, and
+ *   an `incompatible-type` error for `1` and `2`.
+ */
+function admitsMappingOverUntypedOperand(op: Expression, param: Type): boolean {
+  if (
+    isSubtype(param, COLLECTION_SHAPE_TYPE) &&
+    mapsOverUntypedOperand(op, param)
+  )
+    return true;
+  return typeCouldBeNumericCollection(param) && isMappedNumberApplication(op);
+}
+
+/**
  * Validate the collection operand of a LAZY collection operator's canonical
  * handler. This is like `checkType(engine, op, type)`, but fail-open: an
  * operand whose type is not PROVABLY incompatible (`unknown`/`any`/`value`,
@@ -883,6 +954,9 @@ export function checkCollectionOperand(
   // as the refusal of the boxing does (`refusedCollectionSourceOperands`).
   if (isSymbol(x) && hasInferredType(x)) return x;
   if (typeof t !== 'string' && t.kind === 'broadcastable') return x;
+  // An arithmetic expression over a parameter with no declared type is a
+  // list when the parameter is bound to one (`isMappedNumberApplication`).
+  if (isMappedNumberApplication(x)) return x;
   if (absentTupleSlotsMatchSource(x, type)) return x;
   // An operand that can be absent as a whole is admitted when its other arms
   // are: every collection operator answers `Missing` for an absent source.
@@ -4528,8 +4602,7 @@ export function validateArguments(
       stripMissing,
       untypedAtCollectionSlot: (op: Expression, param: Type) =>
         (!op.type.isUnknown && isUntypedAtCollectionSlot(op, param)) ||
-        (isSubtype(param, COLLECTION_SHAPE_TYPE) &&
-          mapsOverUntypedOperand(op, param)),
+        admitsMappingOverUntypedOperand(op, param),
       // The provisional admission of a symbol with an inferred type at a
       // collection parameter, which full validation performs for a library
       // operator (see `isProvisionalCollectionOperand`).
@@ -5289,13 +5362,10 @@ export function validateArguments(
       // An application of a mapping operator to such a parameter, or to a
       // symbol with no type (`2a`), or a free name that only such operators
       // typed (`z` after `2z`), at a collection slot: its type `number`
-      // describes only a number argument (`mapsOverUntypedOperand()`).
-      // Admitted provisionally: nothing is narrowed, and the evaluation reads
-      // the value.
-      if (
-        isSubtype(param, COLLECTION_SHAPE_TYPE) &&
-        mapsOverUntypedOperand(op, param)
-      ) {
+      // describes only a number argument
+      // (`admitsMappingOverUntypedOperand()`). Admitted provisionally:
+      // nothing is narrowed, and the evaluation reads the value.
+      if (admitsMappingOverUntypedOperand(op, param)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         continue;
@@ -5583,10 +5653,7 @@ export function validateArguments(
       }
       // A mapping operator over an untyped operand — see the required-param
       // gate.
-      if (
-        isSubtype(param, COLLECTION_SHAPE_TYPE) &&
-        mapsOverUntypedOperand(op, param)
-      ) {
+      if (admitsMappingOverUntypedOperand(op, param)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         i += 1;
@@ -5830,10 +5897,7 @@ export function validateArguments(
         }
         // A mapping operator over an untyped operand — see the
         // required-param gate.
-        if (
-          isSubtype(varParam, COLLECTION_SHAPE_TYPE) &&
-          mapsOverUntypedOperand(op, varParam)
-        ) {
+        if (admitsMappingOverUntypedOperand(op, varParam)) {
           result.push(op);
           deferredIdx.add(result.length - 1);
           continue;

@@ -30,6 +30,7 @@ import {
   devolveValueElements,
   expectsCharacterNotString,
   inferNumericArgs,
+  isMappedNumberApplication,
 } from '../boxed-expression/validate.js';
 import {
   collectTuplePattern,
@@ -9083,9 +9084,20 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const type = value.isValid
             ? (initializationType(value) ?? 'unknown')
             : 'unknown';
-          if (isSymbol(symbolExpr))
+          if (isSymbol(symbolExpr)) {
             initializeLocalContract(ce, symbolExpr.symbol, type, constant);
-          else if (isFunction(symbolExpr, 'Tuple')) {
+            // `let s = u + v` with `u` and `v` parameters with no declared
+            // type: `s` is typed `number`, and its value can be a list
+            // (CE-2259, `isMappedNumberApplication()`).
+            const local = ce.context.lexicalScope.bindings.get(
+              symbolExpr.symbol
+            );
+            if (local && isValueDef(local) && local.value._blockLocal)
+              local.value._mappedNumberInitializer =
+                value.isValid && isMappedNumberApplication(value)
+                  ? value
+                  : undefined;
+          } else if (isFunction(symbolExpr, 'Tuple')) {
             const leaves = tuplePatternLeafTypes(symbolExpr, type);
             for (const name of tuplePatternNames(symbolExpr))
               initializeLocalContract(

@@ -467,6 +467,50 @@
   six times and gave `[Sinc(1), Sinc(3), Sinc(5)]`. It now calls `Tick`
   three times and gives `[Sinc(1), Sinc(2), Sinc(3)]`.
 
+### Resolved Issues
+
+- **A function whose body reads the elements of an arithmetic expression
+  over its parameters is no longer an error.** With parameters that have no
+  declared type, `(u, v) ↦ First(u + v)` was an `incompatible-type` error
+  for every call, because `u + v` was read as a number when the function was
+  made. A parameter with no declared type takes a list whole, so `u + v` can
+  be a list: the function applied to `[1, 2]` and `[3, 4]` now gives `4`.
+  The same holds for the other operators that require a collection (`Last`,
+  `At`, `Rest`, `Sort`, `Reverse`, `Take`, `Reduce`, `Map`, `Filter`) and for
+  the other operators that work element by element (`-u`, `2u`, `Sin(u)`).
+  With number arguments the call gives the error when it is evaluated. A
+  parameter declared `number` or `broadcastable<number>` is a number in the
+  body, and the function is refused as before. For the same reason,
+  `(u, v) ↦ Join(u + v)` applied to `[1, 2]` and `[3, 4]` gave `[[4, 6]]`
+  and now gives `[4, 6]`, and so does a spread in a list or a set
+  (`[...(u + v)]`)
+  ([#665](https://github.com/cortex-js/compute-engine/issues/665)).
+- **The same holds when the arithmetic expression is stored in a local, or
+  is a branch of a conditional** (CE-2259). With parameters `u`, `v` and `w`
+  that have no declared type, each of these was an `incompatible-type` error
+  when the function was boxed, and now gives its value for the arguments
+  `[1, 2]`, `[3, 4]` and `1`: in Epsil,
+  `function f(u, v) { let s = u + v; first(s) }` gives `4`;
+  `First(If(w > 0, u + v, u - v))`, the same with `Which`, and
+  `First(Block(u + v))` give `4`; `First(Filter(u + v, x ↦ x > 4))` gives
+  `6`. With number arguments the call gives the error when it is evaluated.
+  For the same reason, a `Join` of such a local no longer wraps it in a list:
+  `let s = u + v; Join(s, [9])` gave `[[4, 6], 9]` and now gives
+  `[4, 6, 9]`, and so does a spread of the local in a list or a set
+  (`[...s, 9]`).
+
+### Performance
+
+- **A document with many rows that call a function defined by cases is
+  prepared faster** (CE-2257). The type of a call of a function is derived
+  from its body with the types of the arguments, and that derivation runs
+  again after each declaration. In 0.209.0 two reads made it slow: each call
+  read the type of the whole function to test for a partial application,
+  also when it had an argument for each parameter, and the derivation
+  computed the type of each list in the body although it reads only its
+  shape. A graph of 66 rows that took 2.0 s to build on 0.208.0 and 3.4 s on
+  0.209.0 now takes 2.4 s.
+
 ## 0.209.0 _2026-12-01_
 
 ### Breaking Changes

@@ -234,6 +234,8 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
   /** The source declaration reserves a slot without an initial value.
    * @internal */
   _requiresInitialization?: boolean;
+  /** See `types-definitions.ts`. @internal */
+  _mappedNumberInitializer?: Expression;
   _programVariable: boolean;
   /** History of writes to this definition's type. Structural mirror of
    * `TypeProvenanceEntry[]` — the full type lives in `types-definitions.ts`,

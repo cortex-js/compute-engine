@@ -350,6 +350,9 @@ export class _BoxedValueDefinition
   /** The source declaration reserves a slot without an initial value. */
   _requiresInitialization = false;
 
+  /** See `BoxedValueDefinition._mappedNumberInitializer`. */
+  _mappedNumberInitializer: Expression | undefined = undefined;
+
   /** Memo of the signature derived from `_signatureSkeleton`, keyed on the
    * identities of the skeleton and of the stored value's type object.
    */
@@ -1089,6 +1092,7 @@ export class _BoxedValueDefinition
       _signatureSkeleton: this._signatureSkeleton,
       _fixedInitializationType: this._fixedInitializationType,
       _requiresInitialization: this._requiresInitialization,
+      _mappedNumberInitializer: this._mappedNumberInitializer,
       // COPIED, not aliased: provenance is appended to in place, so a
       // snapshot sharing the array would grow with the writes it exists to
       // undo and restore the post-write history.
@@ -1134,6 +1138,8 @@ export class _BoxedValueDefinition
     this._signatureSkeleton = s._signatureSkeleton as Type | undefined;
     this._fixedInitializationType = s._fixedInitializationType as boolean;
     this._requiresInitialization = s._requiresInitialization as boolean;
+    this._mappedNumberInitializer = s._mappedNumberInitializer as
+      Expression | undefined;
     this._typeProvenance = s._typeProvenance as
       TypeProvenanceEntry[] | undefined;
     this.effectsDeclared = s.effectsDeclared as boolean;
