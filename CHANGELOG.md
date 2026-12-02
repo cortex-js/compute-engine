@@ -2,6 +2,22 @@
 
 ### Behavior Changes
 
+- **A `Limit` kept as written binds the variable written after its formula
+  also when the formula does not contain it** (CE-2211). In
+  `Limit(t^2, x, 0)` boxed with `form: 'raw'` or `form: 'structural'`, or
+  below a `Hold`, `x` was a free variable, so `subs()` replaced the variable
+  of the limit and made it the limit as `t` approaches 3:
+
+  ```js
+  const e = ce.box(['Limit', ['Power', 't', 2], 'x', 0], { form: 'raw' });
+  e.freeVariables; // was ['t', 'x'], now ['t']
+  e.subs({ x: 3 }).evaluate(); // was 9, now t^2
+  ```
+
+  The canonical form already gave `['t']` and `t^2`. A formula that names a
+  function (`Limit(Sin, x, 1)`) or that is not a number (`Limit([1, 2], x,
+  1)`) still makes `x` the point, as in the canonical form.
+
 - **A call of a function at a list or a tuple parameter stays unevaluated
   for a symbol with no value whose type does not fit** (CE-2119). With
   `F = (x: list<real>) ↦ x` and `s` with no value, `F(s)` gave `s`, and

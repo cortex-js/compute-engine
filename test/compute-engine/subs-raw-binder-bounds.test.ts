@@ -406,6 +406,85 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
     ]);
   });
 
+  // CE-2211. The canonical handler reads the type of the formula: a
+  // numeric formula that does not contain the symbol still has the symbol
+  // as its variable.
+  test('a numeric formula without the variable binds it', () => {
+    const t2 = ['Power', 't', 2];
+    check(['Limit', t2, 'x', 0], { x: 3 }, ['t'], t2);
+    check(['Limit', t2, ['To', 'x', 0]], { x: 3 }, ['t'], t2);
+    check(
+      ['Limit', ['Delimiter', ['Sin', 't']], 'x', 0, 1],
+      { x: 3 },
+      ['t'],
+      ['Sin', 't']
+    );
+    check(['Limit', ['f', 't'], 'x', 0], { x: 3 }, ['t'], ['f', 't']);
+    check(['Limit', 'c', 'x', 0], { x: 3 }, ['c'], 'c');
+    expect(written(['Limit', t2, 'x', 0], { x: 3 }, 'raw')).toEqual([
+      'Limit',
+      t2,
+      'x',
+      0,
+    ]);
+  });
+
+  test('a formula that is not a number makes the symbol the point', () => {
+    for (const form of ['raw', 'structural', 'canonical'] as const) {
+      const list = new ComputeEngine().expr(['Limit', ['List', 1, 2], 'x', 1], {
+        form,
+      });
+      expect(list.freeVariables).toEqual(['x']);
+      const engine = new ComputeEngine();
+      engine.declare('g', 'function');
+      const g = engine.expr(['Limit', 'g', 'x', 1], { form });
+      expect(g.freeVariables).toEqual(['g', 'x']);
+      const inverse = new ComputeEngine().expr(
+        ['Limit', ['InverseFunction', 'Sin'], 'x', 1],
+        { form }
+      );
+      expect(inverse.freeVariables).toEqual(['x']);
+      // `Sin` of a list broadcasts: the formula is a list.
+      const broadcast = new ComputeEngine().expr(
+        ['Limit', ['Sin', ['List', 0, 1]], 'x', 1],
+        { form }
+      );
+      expect(broadcast.freeVariables).toEqual(['x']);
+      // The declared result of `h` is a list.
+      const declared = new ComputeEngine();
+      declared.declare('h', '(real) -> list<real>');
+      expect(
+        declared.expr(['Limit', ['h', 2], 'x', 1], { form }).freeVariables
+      ).toEqual(['x']);
+    }
+    // The canonical form reads a macro as its body, and the type of `If`
+    // from its branches: the node as written does not bind `x`.
+    const macro = new ComputeEngine();
+    macro.declare('F', { macro: 'Sin' });
+    expect(
+      macro.expr(['Limit', 'F', 'x', 1], { form: 'raw' }).freeVariables
+    ).toContain('x');
+    expect(
+      new ComputeEngine().expr(
+        ['Limit', ['If', 'True', 'True', 'False'], 'x', 1],
+        {
+          form: 'raw',
+        }
+      ).freeVariables
+    ).toContain('x');
+    // A structural formula keeps the definition it was boxed with.
+    const engine = new ComputeEngine();
+    engine.declare('L', 'list<real>');
+    const held = engine.expr(['Limit', 'L', 'x', 1], { form: 'structural' });
+    engine.pushScope();
+    engine.declare('L', 'real');
+    expect(held.freeVariables).toEqual(['L', 'x']);
+    engine.popScope();
+    expect(written(['Limit', ['List', 1, 2], 'x', 1], { x: 2 }, 'raw')).toEqual(
+      ['Limit', ['List', 1, 2], 2, 1]
+    );
+  });
+
   test('the symbol after a function name is the point', () => {
     for (const form of ['raw', 'structural'] as const) {
       const e = new ComputeEngine().expr(['Limit', 'Sin', 'a', 1], { form });

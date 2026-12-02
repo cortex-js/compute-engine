@@ -1,8 +1,16 @@
-import type { TypeString } from '../../common/type/types.js';
-import type { Expression, OperandRole, Scope } from '../global-types.js';
+import type { Type, TypeString } from '../../common/type/types.js';
+import type {
+  BoxedOperatorDefinition,
+  BoxedValueDefinition,
+  Expression,
+  OperandRole,
+  Scope,
+} from '../global-types.js';
 
+import { isSubtype } from '../../common/type/subtype.js';
+import { functionResult } from '../../common/type/utils.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
-import { isValueDef } from './definition-guards.js';
+import { isOperatorDef, isValueDef } from './definition-guards.js';
 import {
   implicitVariableCandidates,
   isImplicitVariableCandidate,
@@ -893,12 +901,11 @@ export function declaredBinders(
  * `Limit(1/x, Pi, 1)` is the limit at π from above. A user definition of
  * the name `Limit` binds nothing.
  *
- * Limitation: the formula must contain the symbol. When it does not
- * (`Limit(c, x, 0)`, or `Limit(G, x, 0)` with `G := sin(x)`), the canonical
- * handler tells a variable `x` from a point `x` (`Limit(Sin, x, 1)` is the
- * limit of the sine at the point `x`) with the type of the canonical
- * formula, which the syntax does not give. The symbol is then read as free,
- * so `subs()` replaces it.
+ * When the formula does not contain the symbol (`Limit(t^2, x, 0)`, or
+ * `Limit(G, x, 0)` with `G := sin(x)`), the canonical handler tells a
+ * variable `x` from a point `x` (`Limit(Sin, x, 1)` is the limit of the sine
+ * at the point `x`) with the type of the canonical formula. The node as
+ * written reads that type from definitions (`limitFormulaIsNumeric()`).
  */
 function heldLimitVariable(expr: Expression): string | undefined {
   if (!isFunction(expr, 'Limit') || expr.isCanonical) return undefined;
@@ -916,12 +923,125 @@ function heldLimitVariable(expr: Expression): string | undefined {
   else if ((count === 3 || count === 4) && isSymbol(second)) variable = second;
   else return undefined;
   const name = variable.symbol;
-  if (!f.has(name)) return undefined;
+  if (!f.has(name) && limitFormulaIsNumeric(f) !== true) return undefined;
   // The symbol of a structural node keeps the definition it was boxed with,
   // which the canonical handler reads; a raw symbol has none, and its name
   // is read in the current scope.
   if (isConstantSymbol(variable)) return undefined;
   return isLibraryOperator(expr, 'Limit') ? name : undefined;
+}
+
+/**
+ * Whether the canonical handler of `Limit` reads the formula `f` of
+ * `Limit(f, x, a)`, which does not contain `x`, as an expression in the
+ * variable `x` (`true`) or as a function whose point is `x` (`false`), or
+ * `undefined` when the definitions do not tell.
+ *
+ * The handler takes `x` as the variable when the canonical formula does not
+ * name a function (`limitOperandNamesFunction()`) and its type is unknown or
+ * shares the type `number` in one direction. Here the type is read without
+ * a canonical form, which a walk cannot make (it declares the symbols of
+ * the formula in the current scope), by `definedType()`. When that type is
+ * not known, the symbol stays free, as before the canonical form reads it.
+ */
+function limitFormulaIsNumeric(f: Expression): boolean | undefined {
+  const type = definedType(f);
+  if (type === undefined) return undefined;
+  if (type === 'unknown') return true;
+  if (isSubtype(type, 'function')) return false;
+  return isSubtype(type, 'number') || isSubtype('number', type);
+}
+
+/**
+ * The type of the formula `e` that is not canonical, read from definitions,
+ * or `undefined` when they do not tell. A symbol or an operator of a
+ * structural node keeps the definition it was boxed with; one of a raw node
+ * is read in the current scope.
+ *
+ * - A parenthesized expression is the expression it holds.
+ * - A symbol that names an operator (`Sin`) is a function. A macro is not
+ *   read. Another symbol has the type of its definition (`unknown` with no
+ *   definition).
+ * - An application has the result of the signature of its operator when
+ *   that result is numeric or has no value in common with `number`
+ *   (`unknown` for an operator with no definition, or for a symbol of the
+ *   type `function`), and an operator that gives a function value
+ *   (`InverseFunction(Sin)`) gives a function. The type is not known when the
+ *   result is broader (`any` for `If`), when an operand can be a collection
+ *   (`Sin([0, 1])` broadcasts to a list), or when the operator is a symbol
+ *   whose value is not a function (`c(t)` with `c := 5`, which the canonical
+ *   form reads as a product).
+ * - Another expression, a literal or a canonical expression, has its own
+ *   type.
+ *
+ * Limitation: the `type` handler of an operator can give a narrower type
+ * than the result of its signature, which is read instead. Both are
+ * numeric for the arithmetic and the elementary functions.
+ */
+function definedType(e: Expression): Type | undefined {
+  while (isFunction(e, 'Delimiter')) {
+    let inner: Expression | undefined = e.op1;
+    if (isFunction(inner, 'Sequence')) {
+      if (inner.nops !== 1) return undefined;
+      inner = inner.op1;
+    }
+    if (inner === undefined) return undefined;
+    e = inner;
+  }
+  if (isSymbol(e)) {
+    const { operator, value } = definitionsOf(e, e.symbol);
+    if (operator !== undefined) return 'function';
+    // A macro stands for its body, which the canonical form reads.
+    if (value?.macro !== undefined) return undefined;
+    return value?.type.type ?? 'unknown';
+  }
+  if (!isFunction(e) || e.isCanonical) return e.type.type;
+  if (FUNCTION_VALUED_OPERATORS.has(e.operator)) return 'function';
+  for (const op of e.ops) {
+    const t = definedType(op);
+    if (
+      t === undefined ||
+      (t !== 'unknown' && !isSubtype(t, 'number') && !isSubtype(t, 'boolean'))
+    )
+      return undefined;
+  }
+  const { operator, value } = definitionsOf(e, e.operator);
+  if (operator !== undefined) {
+    // A broad result (`any` for `If`) does not tell what the `type` handler
+    // gives.
+    const result = functionResult(operator.signature.type) ?? 'unknown';
+    return result !== 'unknown' &&
+      (isSubtype(result, 'number') ||
+        e.engine.type(result).isDisjointFrom('number'))
+      ? result
+      : undefined;
+  }
+  if (value === undefined) return 'unknown';
+  const head = value.type.type;
+  if (head === 'unknown' || !isSubtype(head, 'function')) return undefined;
+  return functionResult(head) ?? 'unknown';
+}
+
+/**
+ * The definitions of the name `name` of the symbol or operator of `e`: the
+ * definition that `e` keeps when it is bound (a structural node), or the
+ * definition of `name` in the current scope (a raw node).
+ */
+function definitionsOf(
+  e: Expression,
+  name: string
+): {
+  operator: BoxedOperatorDefinition | undefined;
+  value: BoxedValueDefinition | undefined;
+} {
+  const operator = e.operatorDefinition;
+  const value = e.valueDefinition;
+  if (operator !== undefined || value !== undefined) return { operator, value };
+  const def = e.engine.lookupDefinition(name);
+  return {
+    operator: isOperatorDef(def) ? def.operator : undefined,
+    value: isValueDef(def) ? def.value : undefined,
+  };
 }
 
 /**

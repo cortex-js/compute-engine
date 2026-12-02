@@ -619,9 +619,19 @@ literal with the parameter `y`, so the node as written binds `y` in the
 formula and where `y` is written, and its point and direction read the
 enclosing `y` (`heldLimitVariable()` in `binding-sites.ts`). The
 free-variable walk and `subs()` then give the same result for the two forms.
-The variable is read from the syntax, so the formula must contain it: in
-`Limit(t^2, x, 0)` as written, `x` stays free, where the canonical form binds
-it.
+When the formula does not contain `y`, the canonical form takes `y` as the
+variable unless the formula names a function or has a type that is not
+numeric (`Limit(Sin, y, 1)` and `Limit([1, 2], y, 1)` take `y` as the point).
+The node as written reads that type from definitions: the definition of a
+symbol formula, or the result of the signature of the operator of the formula
+(`definedType()` in `binding-sites.ts`). So `Limit(t^2, x, 0)` as written
+binds `x`, as its canonical form does. When the definitions do not give the
+type, `x` stays free: a macro, a signature whose result is broader than a
+number (`any` for `If`), an operand that can be a collection (`Sin([0, 1])`
+broadcasts to a list), or an operator that is a symbol whose value is not a
+function (`c(t)` with `c := 5`). An operator whose `type` handler gives a
+narrower numeric type than the result of its signature is read with the
+result of its signature.
 
 A form that writes no variable binds the variable that its canonical form
 chooses, also when the node is not canonical. In `Limit(f, a)`,
