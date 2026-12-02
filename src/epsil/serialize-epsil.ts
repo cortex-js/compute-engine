@@ -1034,6 +1034,7 @@ export function serializeEpsil(
     //
     //   Import(Nothing, a, Tuple(b, c))  →  import a, b as c
     //   Import("./g.epsil", All)         →  from "./g.epsil" import all
+    //   Import("logo", Tuple(default, logo, Whole))  →  import "logo" as logo
     //   Export(a, Tuple(b, c))           →  export a, b as c
     //
     // An `Export` of the names of the declaration just before it is the
@@ -1052,6 +1053,22 @@ export function serializeEpsil(
           : `from "${escapeString(specifier)}" import `;
       if (items.length === 1 && symbol(items[0]) === 'All')
         return fmt.text(head + 'all');
+      // `import "…" as x`: one item `Tuple(default, x, Whole)`.
+      const item = items[0];
+      if (
+        specifier !== null &&
+        items.length === 1 &&
+        operator(item) === 'Tuple' &&
+        nops(item) === 3 &&
+        symbol(operand(item, 1)) === 'default' &&
+        symbol(operand(item, 3)) === 'Whole'
+      ) {
+        const local = symbol(operand(item, 2));
+        if (local !== null)
+          return fmt.text(
+            `import "${escapeString(specifier)}" as ${moduleItemName(local)}`
+          );
+      }
       const blocks = items.map((item) => moduleItem(item, 'import'));
       if (blocks.some((b) => b === null)) return serializeGenericFunction(expr);
       return fmt.line(

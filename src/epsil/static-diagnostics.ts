@@ -4612,14 +4612,17 @@ export function describeError(error: MathJsonExpression): string {
           : `\`${payload[0]}\` is imported, so it is read only: declare a new name for the new value, or change \`${payload[0]}\` in the program that exports it`;
       break;
     case 'unresolved-import':
-      // Payload: [name, specifier?]. The resolver of the host gave nothing
-      // for the name, or there is no resolver.
+      // Payload: [name, specifier?, 'whole'?]. The resolver of the host gave
+      // nothing for the name, or there is no resolver. `whole` marks
+      // `import "…" as x`, which names no name.
       detail =
         payload.length === 0
           ? 'an imported name is not found'
           : payload[1] === undefined
             ? `no host supplies the name \`${payload[0]}\` to this program`
-            : `\`${payload[0]}\` cannot be imported from "${payload[1]}"`;
+            : payload[2] === 'whole'
+              ? `the source "${payload[1]}" has no value to import`
+              : `\`${payload[0]}\` cannot be imported from "${payload[1]}"`;
       break;
     case 'import-conflict':
       // Payload: [local name]. Two imports of one local name, or an import

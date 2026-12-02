@@ -76,6 +76,24 @@ Programs stored in files (`from "./geometry.epsil"`) are parsed, but there is
 no loader for them yet. Such an import is an error unless the host resolves
 the string.
 
+## Importing a source as a whole
+
+`import "…" as name` takes the source itself, not a name that it exports. In
+a notebook, a picture, a table or a drawing has one value and no exported
+names, and its label is a string:
+
+```epsil
+import "Sales 2026" as sales
+from "primes" import sieve
+```
+
+`as` is required: the string is not a name. The import is the same as
+`from "…" import default as name`: the value of a source is its export
+`default`, and a host that supplies one spelling supplies both. The rules
+below apply unchanged.
+
+What this form means for a program stored in a file is not decided yet.
+
 ## Exporting a name
 
 `export` before a `const` declaration or a function definition exports the
@@ -226,12 +244,19 @@ programInterface("import gain as g\nexport const k = 2 * g");
 //   }
 ```
 
+An import with a `from` has a `specifier` and a `specifierRange`, the range
+of the string with its quotes: a notebook that renames a block rewrites the
+string there. `import "…" as name` is the item
+`{ specifier, specifierRange, name: "default", local, whole: true, range }`.
+
 **The `resolveImport` option** of `executeEpsil()` and `checkEpsil()` finds
 the definition of each imported name. It receives `{ specifier, name }` and
 returns `{ scope, name }`: the scope that holds the definition and, when it
 differs from the requested name, the name of the definition in that scope.
 It returns `undefined` for a name that does not resolve. The option sets
-`ce.importResolver` for the run.
+`ce.importResolver` for the run. For `import "…" as name` the request is
+`{ specifier, name: "default", whole: true }`; a resolver that answers the
+export `default` serves both spellings of the import.
 
 This host runs two programs, each in its own scope. The second imports a
 function of the first, and the function reads a local of the first:

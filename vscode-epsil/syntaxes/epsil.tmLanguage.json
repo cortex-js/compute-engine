@@ -25,7 +25,7 @@
     "`import` and `export` are keywords everywhere. The contextual `from`, `as`",
     "and `all` are keywords only in these statements: `from` at the start of a",
     "line before a string, `all` alone after `import`, `as` between two names",
-    "of an `import` or `export` list.",
+    "of an `import` or `export` list or after the string of `import \"…\" as x`.",
     "",
     "Known conservative divergences from the lexer, all line-oriented because",
     "TextMate tokenizes one line at a time:",
@@ -425,6 +425,9 @@
               "include": "#module-list-parenthesized"
             },
             {
+              "include": "#module-whole-alias"
+            },
+            {
               "include": "#module-item-alias"
             },
             {
@@ -596,6 +599,14 @@
           "match": "[^\\u0000-\\u002F\\u003A-\\u0040\\u005B-\\u005E\\u0060\\u007B-\\u00A7\\u00A9\\u00AB\\u00AC\\u00AE\\u00B0\\u00B1\\u00B6\\u00BB\\u00BF\\u00D7\\u00F7\\u1680\\u180E\\u2000-\\u200A\\u200E\\u200F\\u2010-\\u203E\\u2041-\\u2053\\u205F\\u2190-\\u2775\\u2794-\\u2E7F\\u3000-\\u3003\\u3008-\\u3020\\u3030\\uFD3E\\uFD3F\\uFE45\\uFE46\\uFFFE\\uFFFF\\u00B2-\\u00B3\\u00B9\\u02B0\\u02B2-\\u02B3\\u02B7-\\u02B8\\u02E1-\\u02E3\\u1D43\\u1D47-\\u1D49\\u1D4D\\u1D4F-\\u1D50\\u1D52\\u1D56-\\u1D58\\u1D5B\\u1D62-\\u1D65\\u1D9C\\u1DA0\\u1DBB\\u2070-\\u2071\\u2074-\\u207B\\u207D-\\u208B\\u208D-\\u208E\\u2090-\\u2093\\u2095-\\u209C\\u2C7C]+(?:[\\u1D62-\\u1D65\\u2080-\\u2089\\u2090-\\u2093\\u2095-\\u209C\\u2C7C]+(?![\\u1D62-\\u1D65\\u2080-\\u208B\\u208D-\\u208E\\u2090-\\u2093\\u2095-\\u209C\\u2C7C]))?"
         }
       ]
+    },
+    "module-whole-alias": {
+      "match": "(?<=[\"#])\\s+(as)(?=\\s+(?:[^\\u0000-\\u002F\\u003A-\\u0040\\u005B-\\u005E\\u0060\\u007B-\\u00A7\\u00A9\\u00AB\\u00AC\\u00AE\\u00B0\\u00B1\\u00B6\\u00BB\\u00BF\\u00D7\\u00F7\\u1680\\u180E\\u2000-\\u200A\\u200E\\u200F\\u2010-\\u203E\\u2041-\\u2053\\u205F\\u2190-\\u2775\\u2794-\\u2C7B\\u2C7D-\\u2E7F\\u3000-\\u3003\\u3008-\\u3020\\u3030\\uFD3E\\uFD3F\\uFE45\\uFE46\\uFFFE\\uFFFF\\u00B2-\\u00B3\\u00B9\\u02B0\\u02B2-\\u02B3\\u02B7-\\u02B8\\u02E1-\\u02E3\\u1D43\\u1D47-\\u1D49\\u1D4D\\u1D4F-\\u1D50\\u1D52\\u1D56-\\u1D58\\u1D5B\\u1D9C\\u1DA0\\u1DBB\\u2070-\\u2071\\u2074-\\u207B\\u207D-\\u207F\\u208A-\\u208B\\u208D-\\u208E]|`))",
+      "captures": {
+        "1": {
+          "name": "keyword.control.import.epsil"
+        }
+      }
     }
   }
 }

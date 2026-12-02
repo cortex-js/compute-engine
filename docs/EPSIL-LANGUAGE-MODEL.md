@@ -172,6 +172,7 @@ held, of type `nothing` and value `Nothing`
 | `from "./g.epsil" import area` | `["Import", {str: "./g.epsil"}, "area"]`      |
 | `from "./g.epsil" import all`  | `["Import", {str: "./g.epsil"}, "All"]`       |
 | `import All`                   | `["Import", "Nothing", ["Tuple", "All", "All"]]` |
+| `import "logo" as logo`        | `["Import", {str: "logo"}, ["Tuple", "default", "logo", "Whole"]]` |
 | `export a, b as c`             | `["Export", "a", ["Tuple", "b", "c"]]`        |
 | `export const k = 5`           | the `Declare` of `k`, then `["Export", "k"]`  |
 
@@ -179,6 +180,12 @@ held, of type `nothing` and value `Nothing`
   `local` or `["Tuple", local, public]`. The source of an import is a string
   or `Nothing` (the host). The symbol `All` as an item is `import all`; a
   name `All` is always the pair, so the two do not collide.
+- `import "<specifier>" as <local>` imports the source as a whole. It is the
+  same import as `from "<specifier>" import default as <local>`; its item
+  `["Tuple", "default", local, "Whole"]` keeps the spelling for the
+  serializer, and the engine accepts it only with a string source. A reader
+  of the first two names sees the `default` import. `as` is required
+  (`literal-expected`).
 - The prefix form `export <declaration>` lowers to the declaration, followed
   by an `Export` of the names that it binds: the name of a `DefineFunction`,
   or the names of a `Declare`, `_` excepted in a destructuring pattern. Both
@@ -206,13 +213,15 @@ held, of type `nothing` and value `Nothing`
   follows as the prefix form; every other `Export` prints as a list.
 - `programInterface(source)` (`src/epsil/program-interface.ts`) reads the
   `Import` and `Export` statements of the parsed program, with no engine: an
-  import is `{specifier?, name, local, range}` (`name` and `local` are `"*"`
-  for `import all`), an export `{local, name, range}`.
+  import is `{specifier?, specifierRange?, name, local, whole?, range}`
+  (`name` and `local` are `"*"` for `import all`; `whole` is `true` for
+  `import "…" as x`, whose `name` is `"default"`), an export
+  `{local, name, range}`.
 
 The engine side (`Import` and `Export` in
 `src/compute-engine/library/control-structures.ts`): the canonical form of a
 `Program` handles its `Import` statements before every other statement,
-calling `ce.importResolver` with `{specifier?, name}` for each item, then
+calling `ce.importResolver` with `{specifier?, name, whole?}` for each item, then
 `ce.bindImport()` for each item when every item of the program has resolved:
 a failed import binds nothing. Each `Export` item must name, in the scope of the program, a
 constant or a function that the program declares at its top level (before or
@@ -221,8 +230,8 @@ after the `Export`), or an import view. A `Program` with an `Import` or
 first such error: `unresolved-import` (no answer of the resolver, no own
 binding of the name in the scope of the answer, or no resolver for an import
 with no specifier; its arguments are the requested name, then the specifier
-when there is one), `import-conflict` (two imports of one local name, a
-top-level declaration of the program with that name, or a binding of the
+when there is one, then `'whole'` for `import "…" as x`), `import-conflict`
+(two imports of one local name, a top-level declaration of the program with that name, or a binding of the
 scope that is not a view), `unsupported-specifier` (a specifier when no
 resolver is set), `unsupported-import-all` (the item `All`),
 `invalid-export`, `duplicate-export`. The static check of an Epsil program

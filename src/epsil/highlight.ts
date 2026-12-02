@@ -593,13 +593,23 @@ function isFromKeyword(tokens: Token[], i: number): boolean {
 }
 
 /** In an `import` or `export` statement, is `tokens[i]` the `as` between
- * two names, or the `all` that is the whole list of `import all`? */
+ * two names, the `as` of `import "…" as x`, or the `all` that is the whole
+ * list of `import all`? */
 function isModuleWord(tokens: Token[], i: number): boolean {
   const prev = tokens[i - 1];
   const next = tokens[i + 1];
   const isName = (t: Token | undefined) =>
     t !== undefined && (t.type === 'SYMBOL' || t.type === 'VERBATIM_SYMBOL');
-  if (tokens[i].text === 'as') return isName(prev) && isName(next);
+  if (tokens[i].text === 'as') {
+    if (!isName(next)) return false;
+    if (isName(prev)) return true;
+    const before = tokens[i - 2];
+    return (
+      prev?.type === 'STRING' &&
+      before?.type === 'SYMBOL' &&
+      before.text === 'import'
+    );
+  }
   if (tokens[i].text === 'all')
     return (
       prev?.type === 'SYMBOL' &&

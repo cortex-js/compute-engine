@@ -43,6 +43,7 @@ import {
   type ProtocolFunctionMember,
 } from './occurrences.js';
 import { parseEpsil } from './parse-epsil.js';
+import { isWholeSourceItem } from './program-interface.js';
 import { islandParser } from './latex-islands.js';
 import { HARD_RESERVED_WORDS } from './reserved-words.js';
 import {
@@ -494,7 +495,11 @@ function importRequestAt(
       if (offsetOf(pair ? operand(item, 2) : item) !== start) continue;
       const name = symbol(pair ? operand(item, 1) : item);
       if (name === null) return undefined;
-      return { ...(specifier === undefined ? {} : { specifier }), name };
+      return {
+        ...(specifier === undefined ? {} : { specifier }),
+        name,
+        ...(isWholeSourceItem(item) ? { whole: true as const } : {}),
+      };
     }
   }
   return undefined;
