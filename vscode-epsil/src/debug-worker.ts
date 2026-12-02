@@ -41,9 +41,6 @@ import {
   setDebugStatementResultHook,
 } from '../../src/common/debug-hook.js';
 import { typeToString } from '../../src/common/type/serialize.js';
-// Deep import of an `@internal` engine helper (the broadcast gate); the
-// matching cross-reference note lives at its definition in `boxed-function.ts`.
-import { paramsAreScalar } from '../../src/compute-engine/boxed-expression/boxed-function.js';
 import type { MathJsonExpression } from '../../src/math-json/types.js';
 import {
   operands,
@@ -215,12 +212,9 @@ function collectBindings(
  * the parameter names to boot. Display-only — the engine's arrow type is
  * untouched.
  *
- * The signature also cannot show the lambda AUTO-BROADCAST, which is derived
- * rather than written: a scalar-typed (or unannotated) parameter list makes
- * the function map over an indexed collection argument, while a single
- * collection-typed parameter binds the whole argument. That difference is what
- * turns `f([1,2,3])` into three calls instead of one, so it is marked here
- * with the same gate the broadcast arms use (`paramsAreScalar`).
+ * The signature shows where the function maps over a list: only at a
+ * parameter declared `broadcastable<T>`. A parameter with no declared type
+ * takes the list whole, and one declared with another type refuses it.
  */
 function signatureDisplay(
   def: Extract<BoxedDefinition, { operator: unknown }>
@@ -230,14 +224,7 @@ function signatureDisplay(
   const lambda = opDef.lambda;
   if (lambda === undefined) return fallback;
 
-  const broadcast = paramsAreScalar(opDef)
-    ? ' [elementwise]'
-    : ' [binds whole]';
-
-  // A NULLARY lambda has no parameters to display, but it still broadcasts —
-  // `f() = 5; f([1,2,3])` evaluates to `[5,5,5]` — so it takes the marker too
-  // (`paramsAreScalar` of an empty parameter list is true).
-  if (lambda.parameters.length === 0) return `${fallback}${broadcast}`;
+  if (lambda.parameters.length === 0) return fallback;
 
   const scope = lambda.body.localScope;
   const params = lambda.parameters.map(({ name, type }) => {
@@ -256,8 +243,8 @@ function signatureDisplay(
     st !== undefined && typeof st !== 'string' && st.kind === 'signature'
       ? st.result
       : undefined;
-  if (result === undefined) return `${fallback}${broadcast}`;
-  return `(${params.join(', ')}) -> ${typeToString(result)}${broadcast}`;
+  if (result === undefined) return fallback;
+  return `(${params.join(', ')}) -> ${typeToString(result)}`;
 }
 
 function definitionVariable(name: string, def: BoxedDefinition): VariableInfo {

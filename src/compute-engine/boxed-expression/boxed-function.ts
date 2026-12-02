@@ -19217,20 +19217,6 @@ function resolvedArm(
   return selected;
 }
 
-/** Returns true when every formal parameter of a signature is a scalar
- * type (not a collection/list/tuple/function).
- *
- * Accepts either a `Type` (typically from a function-typed value) or a
- * `BoxedOperatorDefinition` (whose `signature.type` is inspected).
- *
- * Conservative: unknown/any and non-signature types are treated as scalar,
- * which makes this a permissive default for inferred lambda signatures.
- *
- * NOTE: deep-imported by `vscode-epsil/src/debug-worker.ts` — moving or
- * renaming this export must update that import (vscode-epsil has no test
- * harness to catch the break).
- * @internal
- */
 /**
  * The value requirement an `inferOperandTypes` handler receives for a result
  * requirement `t`, or `undefined` when `t` says nothing an operand could

@@ -1,3 +1,14 @@
+## [Unreleased]
+
+### Behavior Changes
+
+- **The Epsil debugger shows the signature of a function without the marker
+  `[elementwise]` or `[binds whole]`.** Since 0.209.0 the declared type of
+  each parameter says where a function maps over a list: only at a parameter
+  declared `broadcastable<T>`, which the signature shows. The VS Code
+  extension did not build against 0.209.0, because its debugger read a
+  function of the engine that 0.209.0 removed.
+
 ## 0.209.0 _2026-12-01_
 
 ### Breaking Changes
