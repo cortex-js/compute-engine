@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
 import { setDebugStatementHook } from '../../src/common/debug-hook';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // The value of a program is a value. When the last statement gives a finite
@@ -19,7 +20,8 @@ async function forms(source: string, ce = new ComputeEngine()) {
     json: r.value.json,
     latex: r.value.latex,
     text: r.value.toString(),
-    diagnostics: r.diagnostics.map((d) => d.message),
+    // Some programs below bind a local that they never read.
+    diagnostics: withoutUnreadLocals(r.diagnostics).map((d) => d.message),
   });
   const sync = read(executeEpsil(ce, source));
   const async_ = read(await executeEpsilAsync(new ComputeEngine(), source));

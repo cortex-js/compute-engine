@@ -667,6 +667,130 @@ describe('hold: a caller local in a nested held call', () => {
       )
     ).toBe(30);
   });
+
+  // CE-2142: below a binder (`Sum`, `Product`, a comprehension, a definite
+  // integral, a function literal), a caller local is read too.
+  test('a caller local below a binder', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(Sum(p * i, (i, 1, 2)), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(24);
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(Product(p * i, (i, 1, 2)), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(32);
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(((x) => p * x)(j), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        'hold id(e) = e; function f(a, b) { id(id(Integrate(x, (x, a, b)))) }; f(0, 2)'
+      )
+    ).toBe(2);
+    expect(
+      value(
+        'hold id(e) = e; function f(L) { id(id(Sum(x, x in L))) }; f([1, 2, 5])'
+      )
+    ).toBe(8);
+  });
+
+  test('a caller local in a bound of a clause', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(Sum(p * i, (i, 1, p + 1)), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(48);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(Sum(i, (i, 1, p)))) }; f(2)')
+    ).toBe(3);
+    // The index of an inner clause in the bound of the next one, also with
+    // a caller local of the same name.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Sum(i * j, (i, 1, p), (j, 1, i)))) }; f(2)'
+      )
+    ).toBe(7);
+    expect(
+      value(
+        'hold id(e) = e; function f(i) { id(id(Sum(i * j, (i, 1, 2), (j, 1, i)))) }; f(30)'
+      )
+    ).toBe(7);
+    // A bound reads the caller local with the name of its own index.
+    expect(
+      value('hold id(e) = e; function f(i) { id(id(Sum(i, (i, 1, i)))) }; f(3)')
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id([x for x in x])) }; f([4, 5])'
+      )
+    ).toEqual(['List', 4, 5]);
+    // The condition of a clause reads its index.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id([x for x in [true, false] if x])) }; f(false)'
+      )
+    ).toEqual(['List', 'True']);
+    // The clause of a quantifier is in the scope of its own index.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id(ForAll(Tuple(x, 1, x), x > 0))) }; f(3)'
+      )
+    ).toEqual(['ForAll', ['Tuple', 'x', 1, 'x'], ['Less', 0, 'x']]);
+    // The index of a later clause is not in scope in an earlier one.
+    expect(
+      value(
+        'hold id(e) = e; function f(ys) { id(id([x for x in ys, ys in [1]])) }; f([4, 5])'
+      )
+    ).toEqual(['List', 4, 5]);
+  });
+
+  test('a name that a binder binds is not replaced', () => {
+    const { value } = fresh();
+    // The index of a `Sum`, the parameter of a function literal and the
+    // index of a comprehension, each with a caller local of the same name.
+    expect(
+      value(
+        H +
+          'function f(i) { mySum(mySum(Sum(i, (i, 1, 2)), j, 2), k, 2) }; f(100)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(x) { mySum(mySum(((x) => 3 * x)(j), j, 2), k, 2) }; f(100)'
+      )
+    ).toBe(18);
+    expect(
+      value(
+        'hold id(e) = e; function f(y) { id(id([y * 2 for y in [1, 2]])) }; f(10)'
+      )
+    ).toEqual(['List', 2, 4]);
+    // The variable of `D` and of an indefinite integral is the variable of
+    // the result.
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3, x))) }; f(5)')
+    ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(Integrate(x, x))) }; f(5)')
+    ).toEqual(['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]]);
+    // Also when the variable is not written.
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
+    ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
+    ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+  });
 });
 
 // CE-1260: a binder of the body of a hold function that is not a `bind`
@@ -747,5 +871,135 @@ describe('hold: a sum over one point with a `bind` index', () => {
 
   test('a function that is not held gives the same value', () => {
     expect(fresh().value('f(b, i) = Sum(b, (i, 1, 1))\nf(5, 2)')).toBe(5);
+  });
+});
+
+// CE-2168: the argument of a hold function is evaluated outside the calling
+// function, so a store into a local of the caller that the callee cannot see
+// would be lost. Such a call is an error, not the value before the store.
+describe('hold: an argument that changes a local of the caller', () => {
+  const ERR = (name: string) => [
+    'Error',
+    ['ErrorCode', "'held-argument-writes-caller-local'", `'${name}'`],
+  ];
+
+  test('a store, a compound store and an element store are errors', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f() { let q = 3; let r = id(do { q = q + 1; q }); [r, q] }; f()'
+      )
+    ).toEqual(ERR('q'));
+    expect(
+      value(
+        'hold twice(e) = e + e; function f() { let q = 3; twice(do { q = q + 1; q }) }; f()'
+      )
+    ).toEqual(ERR('q'));
+    expect(
+      value(
+        'hold id(e) = e; function f() { let q = 3; id(do { q += 1; q }) }; f()'
+      )
+    ).toEqual(ERR('q'));
+    expect(
+      value('hold id(e) = e; function f(p) { id(do { p = p + 1; p }) }; f(3)')
+    ).toEqual(ERR('p'));
+    expect(
+      value(
+        'hold id(e) = e; function f() { let a = [1, 2]; id(do { a[1] = 5; a }) }; f()'
+      )
+    ).toEqual(ERR('a'));
+    expect(
+      value(
+        'hold id(e) = e; function f() { let q = 3; id(Sum(do { q = q + 1; k }, k, 1, 3)) }; f()'
+      )
+    ).toEqual(ERR('q'));
+    expect(
+      value(
+        'hold id(e) = e; function f() { let q = 1; let s = 2; id(do { (q, s) := (5, 6); q + s }) }; f()'
+      )
+    ).toEqual(ERR('q'));
+  });
+
+  test('the call is an error also when the body does not read the argument', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold k(e) = 1; function f() { let q = 3; k(do { q = 5; q }) }; f()'
+      )
+    ).toEqual(ERR('q'));
+    // A hold function with a `bind` parameter.
+    expect(
+      value(
+        'hold k(e, bind i) = 1; function f() { let q = 3; k(do { q = 5; q }, j) }; f()'
+      )
+    ).toEqual(ERR('q'));
+  });
+
+  test('a store into a cell of an array or a field of an object is kept', () => {
+    const { value } = fresh();
+    // The store changes the array in place, and the caller has the same
+    // array.
+    expect(
+      value(
+        'hold id(e) = e; function f() { let a = arrayFrom([1, 2, 3], "integer"); id(do { a[2] = 9; 0 }); a[2] }; f()'
+      )
+    ).toBe(9);
+    expect(
+      value(
+        'type S = object{px: array<integer>}; hold id(e) = e; function f() { let s = S(px: arrayFrom([1, 2, 3], "integer")); id(do { s.px[2] = 9; 0 }); s.px[2] }; f()'
+      )
+    ).toBe(9);
+    // The array on the path is changed, not the list or the record that
+    // holds it.
+    expect(
+      value(
+        'hold id(e) = e; function f() { let m = [arrayFrom([1, 2], "integer")]; id(do { m[1][2] = 9; 0 }); m[1][2] }; f()'
+      )
+    ).toBe(9);
+    expect(
+      value(
+        'hold id(e) = e; function f() { let r = {arr -> arrayFrom([1, 2], "integer")}; id(do { r.arr[1] = 7; 0 }); r.arr[1] }; f()'
+      )
+    ).toBe(7);
+    // A container that a call gives: `q` is read, not stored.
+    expect(
+      value(
+        'hold id(e) = e; let arr = arrayFrom([1, 2], "integer"); function row(k) { arr }; function f() { let q = 1; id(do { row(q)[1] += 1; 0 }); arr[1] }; f()'
+      )
+    ).toBe(2);
+    // An element of a list of lists gives the variable a new list.
+    expect(
+      value(
+        'hold id(e) = e; function f() { let a = [[1, 2], [3]]; id(do { a[1][2] = 9; a }) }; f()'
+      )
+    ).toEqual(ERR('a'));
+  });
+
+  test('a store that the callee can see, or into a local of the argument, is kept', () => {
+    const { value } = fresh();
+    // At the top level.
+    expect(value('hold id(e) = e; let q = 3; id(do { q = q + 1; q })')).toBe(4);
+    // A hold function defined in the calling function.
+    expect(
+      value(
+        'function f() { let q = 3; hold id(e) = e; let r = id(do { q = q + 1; q }); [r, q] }; f()'
+      )
+    ).toEqual(['List', 4, 4]);
+    // A local that the argument declares, also with the name of a local of
+    // the caller.
+    expect(
+      value(
+        'hold id(e) = e; function f() { let q = 3; id(do { let q = 5; q = q + 1; q }) }; f()'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f() { let q = 3; id(do { let s = 0; s = s + q; s }) }; f()'
+      )
+    ).toBe(3);
+    // A read of a local of the caller.
+    expect(
+      value('hold id(e) = e; function f() { let q = 3; q = q + 1; id(q) }; f()')
+    ).toBe(4);
   });
 });

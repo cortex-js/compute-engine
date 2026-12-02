@@ -234,6 +234,18 @@ Write `1 => do { a = 2 }` to assign, or `1 => a == 2` if the comparison was mean
 
 The warning applies to the whole body of a `match` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (`a[1] = 2`, `p.x = 2`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (`let r = match k { 1 => a = 2 }`, a lambda passed to `map` or `solve`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.
 
+## `unused-variable`
+
+A `let` or `const` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in `function f(n) { let unused = n * 2; n + 1 }` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.
+
+Remove the declaration, or read the name where it was meant. When the value has an effect (`let r = print(x)`), keep it as a statement (`print(x)`). When the value is not needed, start the name with `_` (`let _t = …`), which gets no warning. An assignment to the name is not a read. A binding at the top level of a program gets no warning, because another cell of a notebook, or the host, can read it. It is a warning: the program still runs.
+
+## `overwritten-before-read`
+
+A local variable is given a value, by its `let` or by an assignment statement, and the next statement of the same block that uses the name assigns it again, before anything reads the first value. So in `let s = 0; s = n * n; s` the value `0` is never read.
+
+Remove the first value (`let s = n * n`), or read the name where it was meant. The warning is given only when no path of the program can read the first value: not when the second assignment is in a branch, when a function, a comprehension or a held expression of the scope reads the name, when a `break` or a `continue` is between the two statements, for a `const`, or for a binding at the top level of a program. It is a warning: the program still runs.
+
 ## `list-changed-in-place`
 
 A list was changed in place with a method, as in JavaScript or Python: `xs.push(e)` or `xs.append(e)`. An Epsil list is a value and does not change in place, and a list has no `push` or `append` member. Write `xs = append(xs, e)`, which gives a new list and assigns it to `xs`. To build a list in a loop, a comprehension is often shorter: `[e for x in xs]`.
@@ -419,6 +431,12 @@ To add to a variable in each pass, use the statement form: `parallel for x in xs
 ## `assignment-in-operand`
 
 An assignment is a statement, not a value. In `f(a := 2)` and in `x = (a := 2) + 1` the assignment is an operand of another expression. Write the assignment as a statement of its own, then use the name: `a := 2; f(a)`. The compound assignment `+=` is an assignment too: write `s += 1; f(s)`, not `f(s += 1)`.
+
+## `held-argument-writes-caller-local`
+
+The argument of a call of a hold function changes a variable of the calling function: `id(do { q = q + 1; q })` in a function with the local `q`. The body of a hold function evaluates its argument where it reads the parameter, outside the calling function, so the change cannot reach the variable. The call is this error, also when the body does not read the parameter.
+
+Write the change as a statement before the call, and give the variable: `q = q + 1; id(q)`. A variable that the hold function can see, of the top level or of the function where the hold function is defined, is not this error: the body of the hold function changes it. A store into a cell of an array or into a field of an object is not this error either: it changes the array or the object in place, which the calling function has too.
 
 ## `assignment-type-mismatch`
 

@@ -264,7 +264,7 @@ function areaOfPath(path) {
   )
     return 'compilation';
   if (
-    /^src\/compute-engine\/(boxed-expression|numerics)\/|^src\/compute-engine\/engine-[^/]*\.ts$/.test(
+    /^src\/compute-engine\/(boxed-expression|numerics)\/|^src\/compute-engine\/(?!types-)[^/]*\.ts$/.test(
       path
     )
   )

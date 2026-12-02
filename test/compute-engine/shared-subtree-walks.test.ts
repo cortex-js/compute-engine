@@ -12,6 +12,8 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import type { Expression } from '../../src/compute-engine/global-types';
 import { compile } from '../../src/compute-engine/compilation/compile-expression';
+import { typeMayHoldMatrix } from '../../src/compute-engine/boxed-expression/matrix-operand';
+import { provenShapeMismatch } from '../../src/compute-engine/collection-utils';
 
 const HANG_GUARD_MS = 30_000;
 
@@ -179,5 +181,45 @@ describe('WALKS OF A TREE WITH SHARED OPERANDS', () => {
     );
     expect(value.operator).toBe('Add');
     expect(value.isConstant).toBe(true);
+  });
+
+  it('reads a shared node again at another depth (CE-2134)', () => {
+    // `typeMayHoldMatrix()` reads the operands of an element-wise call to
+    // depth 8 and the type below. `sin(g(x))` is not a matrix by its
+    // operand (`g(x)` is typed `unknown`), but its type admits a matrix. So
+    // the shared node answers false at depth 1 and true at depth 8, and a
+    // walk that skips a node it has seen at another depth gives false.
+    const ce = new ComputeEngine();
+    const sines = (x: Expression, n: number): Expression =>
+      tower(n, x, (t) => ce._fn('Sin', [t]));
+    const shared = ce._fn('Sin', [ce.function('g', [ce.symbol('x')])]);
+    expect(typeMayHoldMatrix(ce._fn('Add', [shared, shared]))).toBe(false);
+    expect(typeMayHoldMatrix(ce._fn('Add', [shared, sines(shared, 7)]))).toBe(
+      true
+    );
+    expect(typeMayHoldMatrix(ce._fn('Add', [sines(shared, 7), shared]))).toBe(
+      true
+    );
+  });
+
+  it('reads the shape of a product of shared factors (CE-2134)', () => {
+    // The shape of a sum's operand is read through `Negate` and `Multiply`
+    // (`provenListShape()`). A tower of products with the same node as both
+    // factors has 2^40 paths.
+    const ce = new ComputeEngine();
+    ce.declare('p', 'list<real^2>');
+    ce.declare('q', 'list<real^3>');
+    ce.declare('y', 'real');
+    const scalar = tower(40, ce.symbol('y'), (t) => ce._fn('Multiply', [t, t]));
+    expect(
+      timed(() => provenShapeMismatch(ce, [scalar, ce.symbol('p')]))
+    ).toBeUndefined();
+    const scaled = tower(40, ce.symbol('p'), (t) =>
+      ce._fn('Multiply', [ce._fn('Negate', [t]), ce.symbol('y')])
+    );
+    expect(
+      timed(() => provenShapeMismatch(ce, [scaled, ce.symbol('q')]))?.toString()
+    ).toBe('Error("incompatible-dimensions", "2 vs 3")');
+    expect(provenShapeMismatch(ce, [scaled, ce.symbol('p')])).toBeUndefined();
   });
 });

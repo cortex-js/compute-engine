@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 // CE-1681: a local of a function body declared with `let` and an unannotated
 // function literal, which no `Assign` of the body writes, takes named
@@ -11,7 +12,8 @@ function run(source: string) {
   const ce = new ComputeEngine();
   const r = executeEpsil(ce, source);
   return {
-    codes: r.diagnostics.map((d) => d.code),
+    // Some programs below declare a local that they never read.
+    codes: withoutUnreadLocals(r.diagnostics).map((d) => d.code),
     value: r.value?.toString(),
   };
 }

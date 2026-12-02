@@ -25,6 +25,7 @@ import {
   executeEpsil,
   executeEpsilAsync,
 } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 type Json = any;
 
@@ -879,7 +880,8 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION', () => {
     const ce = new ComputeEngine();
     ce._debugBindings = debug;
     const r = executeEpsil(ce, source);
-    expect(r.diagnostics).toEqual([]);
+    // Some cases shadow a local that they never read.
+    expect(withoutUnreadLocals(r.diagnostics)).toEqual([]);
     return r.value!.json;
   }
 
@@ -985,7 +987,8 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
     const ce = new ComputeEngine();
     ce._debugBindings = debug;
     const r = executeEpsil(ce, source);
-    expect(r.diagnostics).toEqual([]);
+    // Some cases shadow a local that they never read.
+    expect(withoutUnreadLocals(r.diagnostics)).toEqual([]);
     return r.value!.json;
   }
 
@@ -1128,9 +1131,12 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
       ]) {
         const ce = new ComputeEngine();
         ce._debugBindings = debug;
-        const result = executeEpsil(ce, source);
-        expect(result.diagnostics.length).toBeGreaterThan(0);
-        expect(result.diagnostics.every(d => d.message[3] === 'expected-function')).toBe(true);
+        // The outer `f` is never read.
+        const diagnostics = withoutUnreadLocals(
+          executeEpsil(ce, source).diagnostics
+        );
+        expect(diagnostics.length).toBeGreaterThan(0);
+        expect(diagnostics.every(d => d.message[3] === 'expected-function')).toBe(true);
       }
     }
   });

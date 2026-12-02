@@ -325,6 +325,54 @@ describe('CE-1952 item D: a colour input on JavaScript', () => {
     expect(differences(got, want, 1e-12)).toEqual([]);
   });
 
+  // CE-2078: an If of the input, held in sRGB, and an sRGB colour is a
+  // colour held in sRGB, of a head that the code does not know.
+  const JOIN: Json = ['If', ['Greater', 'x', 0.5], 'tint', ['Rgb', 0.1, 0.2, 0.3]];
+  test.each([
+    ['the field r', ['Field', JOIN, { str: 'r' }]],
+    ['the field l', ['Field', JOIN, { str: 'l' }]],
+    ['the field alpha', ['Field', JOIN, { str: 'alpha' }]],
+    ['ColorDelta', ['ColorDelta', JOIN, ['Rgb', 0, 0, 0]]],
+  ])('%s of an If of a colour input and an sRGB colour compiles to the value of the interpreter', (_, json) => {
+    const ce = tintEngine(true);
+    const r = compile(ce.box(json as never), JS);
+    expect(r.code).not.toMatch(/Math\.cbrt\(_/);
+    for (const tint of TINTS)
+      for (const x of [0.1, 0.9]) {
+        const got = r.run!({ x, tint: tintObject(ce, tint) } as never);
+        expect(got).toBeCloseTo(withTint(ce, json, tint, { x }).re, 12);
+      }
+  });
+
+  test('a conversion of an If of a colour input and an sRGB colour gives the colour of the interpreter', () => {
+    const ce = tintEngine(true);
+    const forms = [['AsOklab', JOIN], ['AsRgb', JOIN], JOIN];
+    // Every compilation comes first: `withTint()` gives `tint` a value.
+    const compiled = forms.map((json) => compile(ce.box(json as never), JS));
+    for (const [j, json] of forms.entries()) {
+      const r = compiled[j];
+      for (const tint of TINTS)
+        for (const x of [0.1, 0.9]) {
+          const got = r.run!({ x, tint: tintObject(ce, tint) } as never);
+          // The result of the join itself is held in sRGB, as an input is.
+          const want = colorOf(
+            withTint(ce, json === JOIN ? ['AsRgb', JOIN] : json, tint, { x })
+          )!;
+          expect(differences(got, want, 1e-12)).toEqual([]);
+        }
+    }
+  });
+
+  test.each([
+    ['AsHsv', ['AsHsv', JOIN]],
+    ['the field hex', ['Field', JOIN, { str: 'hex' }]],
+  ])('%s of an If of a colour input and an sRGB colour declines', (_, json) => {
+    const ce = tintEngine(true);
+    expect(failure(() => compile(ce.box(json as never), JS))).toMatch(
+      /several spaces/
+    );
+  });
+
   test('a value that is not a colour object throws a TypeError', () => {
     const ce = tintEngine(true);
     const r = compile(ce.box(SHADE as never), JS);

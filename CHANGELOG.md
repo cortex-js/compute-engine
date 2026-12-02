@@ -1,5 +1,28 @@
 ## [Unreleased]
 
+### New Features
+
+- **Epsil warns about a local variable whose value is never read**
+  (CE-2186). `checkEpsil`, `epsil check` and a program run give the warning
+  `unused-variable` for a `let` or `const` of a block, of a loop body or of
+  a function body whose name nothing reads, and `overwritten-before-read`
+  for a value that the next statement that uses the name replaces:
+
+  ```epsil
+  function f(n: integer) -> integer {
+    let unused = n * 2   // unused-variable: "unused" is never read
+    n + 1
+  }
+  function g(n: integer) -> integer {
+    let s = 0            // overwritten-before-read
+    s = n * n
+    s
+  }
+  ```
+
+  A binding at the top level of a program, which another cell can read, and
+  a name that starts with `_` get no warning. The program still runs.
+
 ### Behavior Changes
 
 - **`Negate` and `Add` of a union of lists are typed one list at a time**
@@ -97,6 +120,80 @@
   `indexed_collection<number>`.
 
 ### Resolved Issues
+
+- **`ce.withTimeLimit()` stops a sum or a product of large exact terms near
+  the limit** (CE-2134). Before, the limit was checked once every 1,024
+  evaluated nodes, and an evaluation of few nodes, each a sum of many large
+  terms, returned a value with no error several seconds after the limit. This
+  evaluation returned a value after 6.3 s at `k = 60`, and now throws a
+  `CancellationError` within a few tens of milliseconds of the limit at
+  `k = 80`:
+
+  ```js
+  const c = () => ['f', ['Subtract', 'k', 1]];
+  ce.declare('f', '(integer) -> real');
+  ce.assign('f', ce.box(['Function',
+    ['If', ['Equal', 'k', 0], 1,
+      ['Add', c(), ['Multiply', ['Sin', c()], ['Cos', c()]]]], 'k']));
+  ce.withTimeLimit({ ms: 500 }, () => ce.box(['f', 80]).evaluate());
+  ```
+
+  The canonical form of such a sum is also faster: a term shared by several
+  operands is read once at each level, not once for each path to it. At
+  `k = 60` the evaluation takes about 0.5 s.
+
+- **A hold function whose argument changes a variable of the calling
+  function gives an error, not a wrong value** (CE-2168). Before, the change
+  was lost: each read of the variable in the argument gave its value before
+  the call, and the caller kept that value. This program gave `[3, 3]`, and
+  now gives the error `held-argument-writes-caller-local`:
+
+  ```epsil
+  hold id(e) = e
+  function f() { let q = 3; let r = id(do { q = q + 1; q }); [r, q] }
+  f()
+  ```
+
+  The call is an error also when the body of the hold function does not read
+  the argument. An argument that does not change a variable of the caller,
+  and a variable that the hold function can see (of the top level, or of the
+  function where the hold function is defined), and a store into a cell of
+  an array or a field of an object, are not changed. Write the change before
+  the call: `q = q + 1; id(q)`.
+
+- **An `if` of a colour input and an sRGB colour compiles with no colour
+  conversion** (CE-2078). The compiled code holds a colour input in sRGB, but
+  the join of such an input and an `Rgb` colour converted both arms to OKLCh,
+  as for colours of two spaces. So a store of the result in an `array<color>`
+  declined when the colour was a local of compiled code; a colour variable of
+  the engine was held by value, not as a reference, with the option
+  `references`; and with `asRgb` at the store each pixel converted the colour
+  to OKLCh and back, about 18 times slower. The compiled loop of a Tycho `fill`
+  now compiles with `ink` as a reference and runs at about the speed of the
+  same loop with a variable in each arm:
+
+  ```
+  picture.fill((x, y) => if x > y { ink } else { rgb255(0, 0, 0) })
+  ```
+
+  The join is in sRGB, and an operator whose value depends on the space of the
+  colour (`asHsv`, the field `hex`) declines on it, as on a colour input.
+
+- **In a function, a sum inside the held operand of a nested call of a hold
+  function reads the function's locals** (CE-2142). A local or a parameter of
+  the function below a `Sum`, a `Product`, a comprehension, a definite
+  integral or a function literal in that operand stayed a name in the result:
+
+  ```
+  hold mySum(body, bind i, n) = Sum(body, (i, 1, n))
+  function f(p) { mySum(mySum(Sum(p * i, (i, 1, 2)), j, 2), k, 2) }
+  f(2)  // was 12p, now 24
+  ```
+
+  A bound of a clause (`(i, 1, p)`) is read too. A name that such an operator
+  binds (the index of the `Sum`, a parameter of the literal) stays a name.
+  Below a block, `D`, `Series`, `Limit`, an indefinite integral or another
+  held operator, such as `Hold`, the name stays a name, as before.
 
 - **The type of an element-wise function of a union of lists holds each
   list** (CE-2154). For an operand declared `list<number> | list<tuple>`, the

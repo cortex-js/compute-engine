@@ -4211,7 +4211,7 @@ export function isObjectType(type: Type, seen?: Set<TypeReference>): boolean {
 /** Whether `type` is an array type: bare `array`, an `array<T>`, or a
  * nominal type whose definition is one (as `isObjectType()` reads a declared
  * object type). */
-function isArrayType(type: Type, seen?: Set<TypeReference>): boolean {
+export function isArrayType(type: Type, seen?: Set<TypeReference>): boolean {
   if (type === 'array') return true;
   if (typeof type === 'string') return false;
   if (type.kind === 'array') return true;

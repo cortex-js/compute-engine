@@ -3,6 +3,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { checkSource } from '../../src/cli/check';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { compile } from '../../src/compute-engine/compilation/compile-expression';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // A local of a function body is made only by a `let` (a `Declare`) at the
@@ -29,10 +30,13 @@ function run(source: string): {
 } {
   const ce = new ComputeEngine();
   const { value, diagnostics } = executeEpsil(ce, source);
+  // Many programs below declare a local that they never read, on purpose.
   return {
     ce,
     value: value.json,
-    diagnostics: diagnostics.map((d) => d.message.map(String).join(' ')),
+    diagnostics: withoutUnreadLocals(diagnostics).map((d) =>
+      d.message.map(String).join(' ')
+    ),
   };
 }
 
@@ -479,7 +483,9 @@ describe('A USE OF A LOCAL BEFORE ITS DECLARATION IS A STATIC ERROR', () => {
   // before the program runs. A use in the body of a function literal is not
   // a use: it runs when the function is called.
   const codes = (source: string): string[] =>
-    executeEpsil(new ComputeEngine(), source).diagnostics.map((d) =>
+    withoutUnreadLocals(
+      executeEpsil(new ComputeEngine(), source).diagnostics
+    ).map((d) =>
       String(d.message[0] === 'static-type-error' ? d.message[3] : d.message[0])
     );
 
@@ -532,7 +538,7 @@ describe('A USE OF A LOCAL BEFORE ITS DECLARATION IS A STATIC ERROR', () => {
   ])('an assignment that reads the name is an error, a let reads the outer name: %j', (source, withLet) => {
     const run = (src: string) => executeEpsil(new ComputeEngine(), src);
     expect(codes(source)).toEqual(['assignment-to-undeclared-variable']);
-    expect(run(withLet).diagnostics).toEqual([]);
+    expect(withoutUnreadLocals(run(withLet).diagnostics)).toEqual([]);
   });
 
   test.each([
@@ -770,7 +776,9 @@ describe('THE STATIC CHECK READS THE NESTED BLOCKS OF A FUNCTION BODY', () => {
   // than once.
   const codes = (source: string): string[] => [
     ...new Set(
-      executeEpsil(new ComputeEngine(), source).diagnostics.map((d) =>
+      withoutUnreadLocals(
+        executeEpsil(new ComputeEngine(), source).diagnostics
+      ).map((d) =>
         String(
           d.message[0] === 'static-type-error' ? d.message[3] : d.message[0]
         )

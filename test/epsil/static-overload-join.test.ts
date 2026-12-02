@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // The result type of an overloaded call on an untyped parameter. An untyped
@@ -12,7 +13,10 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 //
 
 function run(source: string): ReturnType<typeof executeEpsil> {
-  return executeEpsil(new ComputeEngine(), source);
+  const result = executeEpsil(new ComputeEngine(), source);
+  // Some programs below bind a local that they never read.
+  result.diagnostics = withoutUnreadLocals(result.diagnostics);
+  return result;
 }
 
 describe('EPSIL — overloaded result type on an untyped parameter', () => {

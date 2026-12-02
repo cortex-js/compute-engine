@@ -37,9 +37,13 @@ import {
 } from './boxed-expression/binders.js';
 import {
   binderBoundAt,
+  binderShadowAt,
   declaredBinders,
+  type DeclaredBinders,
   mapOwnIndexClause,
+  ownIndexClause,
   ownIndexClauseAt,
+  type OwnIndexClause,
   pointVariableNames,
   someOwnIndexClause,
 } from './boxed-expression/binding-sites.js';
@@ -55,6 +59,7 @@ import type {
   IComputeEngine as ComputeEngine,
   Scope,
   ParameterRecord,
+  OperandRole,
 } from './global-types.js';
 import type { EffectHandlers } from './types-effects.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
@@ -174,7 +179,7 @@ import {
   type ProvisionalCapture,
   type ProvisionalDependent,
 } from './boxed-expression/provisional-application.js';
-import { isShadowOf } from './library-shadowing.js';
+import { isLibraryOperator, isShadowOf } from './library-shadowing.js';
 import { isScratchBinding } from './scratch-scopes.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import { isExactRealLiteral } from './boxed-expression/constraint-subject.js';
@@ -237,6 +242,7 @@ import type {
   ParameterDefault,
   Type,
 } from '../common/type/types.js';
+import { hasRecordField } from '../common/type/types.js';
 import { parseType } from '../common/type/parse.js';
 import { isPolymorphicType } from '../common/type/instantiate.js';
 import {
@@ -250,9 +256,16 @@ import {
   withoutFailedElementCheck,
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
-import { isSubtype, widen } from '../common/type/subtype.js';
+import {
+  isArrayType,
+  isObjectType,
+  isSubtype,
+  resolveTypeReference,
+  widen,
+} from '../common/type/subtype.js';
 import { typeToString } from '../common/type/serialize.js';
 import {
+  collectionElementType,
   DECLARED_MISSING_MESSAGE,
   declaredTypeNamesMissing,
   hasKindArm,
@@ -8089,6 +8102,172 @@ function adoptHeldLazyViews(
 }
 
 /**
+ * The binding of `name` on the scope chain from `start` that is the binding
+ * `own`, or `undefined` when the chain has no such binding.
+ */
+function reachableFrom(
+  start: Scope | null | undefined,
+  name: string,
+  own: BoxedValueDefinition
+): BoxedValueDefinition | undefined {
+  for (let s = start; s; s = s.parent) {
+    const found = s.bindings.get(name);
+    if (
+      found !== undefined &&
+      'value' in found &&
+      sameBindingDef(found.value, own)
+    )
+      return found.value;
+  }
+  return undefined;
+}
+
+/**
+ * The name of a binding of the caller's frames that the canonical held
+ * argument `arg` stores into (the target of an `Assign` or an `AddTo` of the
+ * library, or the variable of an element or a field that it stores), when
+ * the callee cannot reach that binding from `captured`, the scope that it
+ * was defined in. Else `undefined`.
+ *
+ * `inlineFrameLocals()` replaces each read of such a binding with its value
+ * at the call, so the store would change nothing that the caller sees, and
+ * the reads after it would give the value before the call.
+ *
+ * A store into an element or a field of an array or an object is not such a
+ * store: it changes the array or the object in place, and the replacement
+ * gives the callee the same array or object. A store into an element of a
+ * list that a variable holds gives the variable a new list, and is.
+ *
+ * The target of an `Assign` is held, so its symbol has no binding: its name
+ * is looked up from the innermost scope of `arg` that holds the store. A
+ * binding that the argument declares itself (`do { let q = 5; q = q + 1 }`)
+ * is then found first, and it is not of the caller's frames. The held
+ * operand of another hold call inside the argument is not canonical, and is
+ * not tested here: its names are bound when that call evaluates it.
+ */
+function callerLocalStore(
+  ce: ComputeEngine,
+  arg: Expression,
+  captured: Scope | null | undefined
+): string | undefined {
+  // The binding that `sym` denotes at a store in `scope`.
+  const bindingOf = (
+    sym: Expression,
+    scope: Scope | null | undefined
+  ): BoxedValueDefinition | undefined => {
+    if (!isSymbol(sym)) return undefined;
+    if (sym.isCanonical) return sym.valueDefinition;
+    for (let s = scope; s; s = s.parent) {
+      const found = s.bindings.get(sym.symbol);
+      if (found !== undefined)
+        return 'value' in found ? found.value : undefined;
+    }
+    return undefined;
+  };
+  // Whether `sym` in `scope` is a binding of the caller's frames that the
+  // callee cannot reach.
+  const isCallerLocal = (
+    sym: Expression,
+    scope: Scope | null | undefined
+  ): sym is Expression & { symbol: string } => {
+    const own = bindingOf(sym, scope);
+    if (own === undefined || !isSymbol(sym)) return false;
+    if (reachableFrom(captured, sym.symbol, own) !== undefined) return false;
+    return (
+      reachableFrom(ce.context.lexicalScope, sym.symbol, own) !== undefined
+    );
+  };
+  // Whether a value of type `t` is changed in place by a store into one of
+  // its elements or fields.
+  const isReference = (t: Type | undefined): boolean =>
+    t !== undefined && (isArrayType(t) || isObjectType(t));
+  // The type of the field that `step` (a `Field`) selects in a value of
+  // type `t`, or `undefined` when it is not known.
+  const fieldType = (
+    t: Type | undefined,
+    step: Expression
+  ): Type | undefined => {
+    if (t === undefined || !isFunction(step)) return undefined;
+    const resolved = resolveTypeReference(t) ?? t;
+    const key = isString(step.op2) ? step.op2.string : undefined;
+    if (
+      key === undefined ||
+      typeof resolved !== 'object' ||
+      resolved.kind !== 'record' ||
+      !hasRecordField(resolved, key)
+    )
+      return undefined;
+    return resolved.elements[key];
+  };
+  // The name of the variable whose store by the target `target` in `scope`
+  // would be lost: `q` for `q`, `a` for `a[i]` when `a` holds a list, each
+  // variable of a destructuring pattern. A store into an element or a field
+  // stops at the first container on its path, from the variable, that is
+  // changed in place (an array or an object): `m[1][2]` with `m` a list of
+  // arrays changes the array, not `m`. A container that is not a variable
+  // (`row(q)[1]`) is not a variable of the caller, and the names that
+  // compute it are reads.
+  const lostVariable = (
+    target: Expression,
+    scope: Scope | null | undefined
+  ): string | undefined => {
+    if (isSymbol(target))
+      return isCallerLocal(target, scope) ? target.symbol : undefined;
+    if (isFunction(target, 'Tuple') || isFunction(target, 'List')) {
+      for (const op of target.ops) {
+        const name = lostVariable(op, scope);
+        if (name !== undefined) return name;
+      }
+      return undefined;
+    }
+    const path: (Expression & FunctionInterface)[] = [];
+    let root = target;
+    while (isFunction(root, 'At') || isFunction(root, 'Field')) {
+      path.unshift(root);
+      root = root.op1;
+    }
+    if (path.length === 0 || !isCallerLocal(root, scope)) return undefined;
+    let t: Type | undefined = bindingOf(root, scope)?.type.type;
+    // Each index of an `At` selects one level: `m[1][2]` is `At(m, 1, 2)`.
+    for (const step of path) {
+      const levels = step.operator === 'At' ? step.nops - 1 : 1;
+      for (let k = 0; k < levels; k++) {
+        if (isReference(t)) return undefined;
+        t =
+          step.operator === 'At'
+            ? t === undefined
+              ? undefined
+              : collectionElementType(t)
+            : fieldType(t, step);
+      }
+    }
+    return root.symbol;
+  };
+  const seen = new Set<Expression>();
+  const visit = (
+    e: Expression,
+    scope: Scope | null | undefined
+  ): string | undefined => {
+    if (!isFunction(e) || !e.isCanonical || seen.has(e)) return undefined;
+    seen.add(e);
+    const inner = e.localScope ?? scope;
+    if (
+      (e.operator === 'Assign' || e.operator === 'AddTo') &&
+      isLibraryOperator(e)
+    ) {
+      const written = lostVariable(e.op1, inner);
+      if (written !== undefined) return written;
+    }
+    for (const op of e.ops) {
+      const name = visit(op, inner);
+      if (name !== undefined) return name;
+    }
+    return undefined;
+  };
+  return visit(arg, ce.context.lexicalScope);
+}
+
+/**
  * Substitute, in a HELD argument, every symbol bound in the CALLER's frames
  * that the callee cannot reach: a symbol whose live binding is found on the
  * current (caller's) scope chain but not on `captured` — the callee's
@@ -8132,22 +8311,6 @@ function inlineFrameLocals(
   cuts: { count: number } = { count: 0 },
   byName = true
 ): Expression {
-  const reachableFrom = (
-    start: Scope | null | undefined,
-    name: string,
-    own: BoxedValueDefinition
-  ): BoxedValueDefinition | undefined => {
-    for (let s = start; s; s = s.parent) {
-      const found = s.bindings.get(name);
-      if (
-        found !== undefined &&
-        'value' in found &&
-        sameBindingDef(found.value, own)
-      )
-        return found.value;
-    }
-    return undefined;
-  };
   // The value of the caller-frame binding `own` of `name`, inlined, or
   // `undefined` when the name stays.
   const frameValue = (
@@ -8192,7 +8355,10 @@ function inlineFrameLocals(
   // replace them. `symbolOperands` holds the canonical calls of a hold
   // function whose held operand is a bare symbol (`id(p)` in `id(id(p))`).
   const symbolOperands: HeldSymbolOperands = new Map();
-  const reads = byName ? heldReadNodes(ce, expr, symbolOperands) : undefined;
+  const clauses: HeldClauses = new Map();
+  const reads = byName
+    ? heldReadNodes(ce, expr, symbolOperands, clauses)
+    : undefined;
   const replaced = new WeakSet<Expression>();
   const isRead = (node: Expression) =>
     reads !== undefined && (reads.has(node) || replaced.has(node));
@@ -8259,8 +8425,11 @@ function inlineFrameLocals(
     },
     // A node of a held operand whose operands are reads: each operand that
     // is a symbol, and the head, is replaced by name. The names that the
-    // node binds (the `bind` arguments of a call of a hold function) are
-    // not.
+    // node binds (the `bind` arguments of a call of a hold function, the
+    // index of a clause of a `Sum`) are not. A clause of a binder
+    // (`clauses`) is not visited as a node (`rewriteWithBinders` walks
+    // its operands one by one), so its operands that are symbols are
+    // replaced here.
     reads === undefined || reads.size === 0
       ? undefined
       : (node, shadowed) => {
@@ -8268,10 +8437,36 @@ function inlineFrameLocals(
           const bound = new Set(heldBoundNames(node));
           const read = (name: string) =>
             bound.has(name) ? undefined : readByName(name, shadowed);
+          const readSymbol = (op: Expression) =>
+            isSymbol(op) && !op.isCanonical ? read(op.symbol) : undefined;
           let ops: Expression[] | undefined;
+          let binders: DeclaredBinders | undefined;
           node.ops.forEach((op, i) => {
-            const v =
-              isSymbol(op) && !op.isCanonical ? read(op.symbol) : undefined;
+            let v = readSymbol(op);
+            if (v === undefined && isFunction(op) && clauses.has(op)) {
+              // The names of the node in scope in the clause: an index of a
+              // later clause of a `Loop` or a `Comprehension` is not. The
+              // operands of the clause that are outside the scope of its own
+              // index (`ownIndexClause()`: the bounds of a range clause and
+              // the collection of an `Element` clause of a `Sum`, …) read
+              // that name from the enclosing scope.
+              const own = clauses.get(op);
+              binders ??= declaredBinders(node, 'pre');
+              const visible = binderShadowAt(binders, i, undefined) ?? bound;
+              const clauseOps = op.ops.map((x, j) => {
+                if (!isSymbol(x) || x.isCanonical) return x;
+                const hidden =
+                  visible.has(x.symbol) &&
+                  !(own?.outside(j) === true && own.names.includes(x.symbol));
+                return (
+                  (hidden ? undefined : readByName(x.symbol, shadowed)) ?? x
+                );
+              });
+              if (clauseOps.some((x, j) => x !== op.ops[j])) {
+                v = ce.function(op.operator, clauseOps, { form: 'raw' });
+                replaced.add(v);
+              }
+            }
             if (v !== undefined && ops === undefined)
               ops = node.ops.slice(0, i);
             ops?.push(v ?? op);
@@ -8309,8 +8504,73 @@ type HeldSymbolOperands = Map<
   { indices: number[]; bound: Set<string> }
 >;
 
+/**
+ * The clauses of the binders among the read nodes of a held operand (`(i, 1,
+ * n)` in `Sum(p · i, (i, 1, n))`), each with the operands that do not see
+ * its own index (`i` in the bound of `(i, 1, i)`), or `undefined` when every
+ * operand sees it.
+ */
+type HeldClauses = Map<Expression, OwnIndexClause | undefined>;
+
 /** The operators that are lazy and whose operands are reads. */
 const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
+
+/** The operators of a clause of a held binder (`(i, 1, n)`, `i ∈ S`): the
+ * operands other than the index are reads. */
+const HELD_CLAUSE_OPERATORS = new Set([
+  'Limits',
+  'Tuple',
+  'Triple',
+  'Pair',
+  'Single',
+  'Element',
+]);
+
+/** The operators whose variable can be a variable of their value, also
+ * when it is not written (`D(x^3)`): they are not binders for
+ * `heldBinderRoles()`. */
+const HELD_POINT_VARIABLE_OPERATORS = new Set(['D', 'Series', 'Limit']);
+
+/**
+ * The roles of the operands of the node `e` of a held operand, an
+ * application of the operator definition `op`, when `e` is a binder whose
+ * operands are reads other than the names it binds; `undefined` otherwise.
+ * Such a binder is a `Function` literal (no roles: `[]`), or an operator
+ * whose `operands` handler gives an operand of `e` a `bound` or `clause`
+ * role (`Sum`, `Product`, `Loop`, a definite `Integrate`, `ForAll`, …) and
+ * none the `opaque` role. A name that the node binds (`heldBoundNames()`) shadows the caller's
+ * binding of that name where it is in scope, and in a clause of the node
+ * (`clauses` in `heldReadNodes()`) except in the bounds of the clause that
+ * binds it: such a name stays a name, as it does below a node that is not a
+ * read node.
+ *
+ * A node with a variable that its value is a function of
+ * (`pointVariableNames()`: the variable of `D`, of `Series`, of an
+ * indefinite `Integrate`, written or inferred) is not a binder here:
+ * `heldBoundNames()` leaves that variable out, and a caller local of the
+ * same name would replace it.
+ */
+function heldBinderRoles(
+  e: Expression,
+  op: BoxedOperatorDefinition | undefined
+): ReadonlyArray<OperandRole['kind']> | undefined {
+  if (!isFunction(e)) return undefined;
+  if (e.operator === 'Function') return [];
+  if (
+    op?.bindingSites === undefined ||
+    HELD_POINT_VARIABLE_OPERATORS.has(e.operator) ||
+    pointVariableNames(e) !== undefined
+  )
+    return undefined;
+  const roles = op.operandRoles(e.ops);
+  // With no operand in a `bound` or `clause` role, the variable is inferred
+  // (`Integrate(x^2)`).
+  return roles === undefined ||
+    roles.includes('opaque') ||
+    !roles.some((role) => role === 'bound' || role === 'clause')
+    ? undefined
+    : roles;
+}
 
 /**
  * The nodes of the held operands in `expr` (not canonical) whose operands
@@ -8318,10 +8578,10 @@ const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
  * call of a hold function other than a `bind` argument. Below it, a node
  * whose operands are reads is a call of a hold function (its `bind`
  * arguments excluded), of an operator that is not lazy other than
- * `KeyValuePair`, of an operator of `HELD_READ_OPERATORS`, or of a local
- * that holds a function. Any other node (`Assign`, `Module`, `Block`,
- * `Sum`, `Function`, `Dictionary`, …) can hold names that are not reads, and
- * nothing below it is a read node.
+ * `KeyValuePair`, of an operator of `HELD_READ_OPERATORS`, of a binder
+ * (`heldBinderRoles()`), or of a local that holds a function. Any other node
+ * (`Assign`, `Module`, `Block`, `Dictionary`, …) can hold names that are not
+ * reads, and nothing below it is a read node.
  *
  * A canonical call of a hold function is not a read node: its held operands
  * that are bare symbols go in `symbolOperands`, with the names that its
@@ -8330,7 +8590,8 @@ const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
 function heldReadNodes(
   ce: ComputeEngine,
   expr: Expression,
-  symbolOperands: HeldSymbolOperands
+  symbolOperands: HeldSymbolOperands,
+  clauses: HeldClauses
 ): Set<Expression> {
   const reads = new Set<Expression>();
   const others = new Set<Expression>();
@@ -8369,16 +8630,42 @@ function heldReadNodes(
     const op =
       def !== undefined && 'operator' in def ? def.operator : undefined;
     const hold = holdCall(op);
+    const roles =
+      hold === undefined && !HELD_READ_OPERATORS.has(e.operator)
+        ? heldBinderRoles(e, op)
+        : undefined;
     if (
       hold === undefined &&
+      roles === undefined &&
       !HELD_READ_OPERATORS.has(e.operator) &&
       (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
       (def === undefined || !('value' in def))
     )
       return notRead(e);
     reads.add(e);
-    for (const x of hold === undefined ? e.ops : heldOperands(e.ops, hold))
-      held(x);
+    if (hold !== undefined) {
+      for (const x of heldOperands(e.ops, hold)) held(x);
+      return;
+    }
+    const isClause = (x: Expression, i: number) =>
+      roles?.[i] === 'clause' &&
+      isFunction(x) &&
+      !x.isCanonical &&
+      HELD_CLAUSE_OPERATORS.has(x.operator);
+    const binders = roles?.includes('clause')
+      ? declaredBinders(e, 'pre')
+      : undefined;
+    e.ops.forEach((x, i) => {
+      if (!isFunction(x) || !isClause(x, i)) return held(x);
+      // A clause shared by two binders reads no own index.
+      clauses.set(
+        x,
+        clauses.has(x) || binders === undefined
+          ? undefined
+          : ownIndexClause(e.operator, x, i, binders.boundAt)
+      );
+      for (const y of x.ops) held(y);
+    });
   };
   const canonical = (e: Expression): void => {
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
@@ -8402,7 +8689,10 @@ function heldReadNodes(
     if (indices.length > 0) symbolOperands.set(e, { indices, bound });
   };
   canonical(expr);
-  for (const e of others) reads.delete(e);
+  for (const e of others) {
+    reads.delete(e);
+    clauses.delete(e);
+  }
   return reads;
 }
 
@@ -8412,14 +8702,31 @@ function heldReadNodes(
  * symbol bound in the caller's frames that the callee cannot reach replaced
  * by its value (`inlineFrameLocals`). `captured` is the scope the literal
  * was defined in.
+ *
+ * An argument that stores into such a binding (`id(do { q = q + 1; q })` in
+ * a function with the local `q`) is the error
+ * `held-argument-writes-caller-local` instead: with the replacement, the
+ * store would be lost. An error argument is the value of the call, so the
+ * call is this error also when the body does not read the parameter.
  */
 function heldArgumentValue(
   ce: ComputeEngine,
   arg: Expression,
   captured: Scope | null | undefined
 ): Expression {
-  return inlineFrameLocals(ce, arg.canonical, captured);
+  const canonical = arg.canonical;
+  const written = callerLocalStore(ce, canonical, captured);
+  if (written !== undefined) {
+    const error = ce.error(['held-argument-writes-caller-local', written]);
+    HELD_STORE_ERRORS.add(error);
+    return error;
+  }
+  return inlineFrameLocals(ce, canonical, captured);
 }
+
+/** The errors `held-argument-writes-caller-local` that `heldArgumentValue()`
+ * gave. */
+const HELD_STORE_ERRORS = new WeakSet<Expression>();
 
 /**
  * Replace, in a HELD operand, each symbol that denotes a parameter of a
@@ -9274,11 +9581,15 @@ function makeLambda(
       // (`heldArgumentValue()`), as for an application with no bound
       // variable.
       if (options.holdArguments && name !== undefined && arg !== undefined) {
-        substitutions[name] = heldArgumentValue(
+        const held = heldArgumentValue(
           ce,
           arg,
           definingScopeOf(ce, bodyFn.localScope!) ?? ce.context.lexicalScope
         );
+        // An argument that stores into a local of the caller is the value
+        // of the call, as on the route with no bound variable.
+        if (HELD_STORE_ERRORS.has(held)) return held;
+        substitutions[name] = held;
         continue;
       }
       keptParams.push(params[i]);

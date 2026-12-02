@@ -6,6 +6,7 @@ import { compile } from '../../src/compute-engine/compilation/compile-expression
 import { staticDiagnostics } from '../../src/epsil/static-diagnostics';
 import type { ParsingDiagnostic } from '../../src/epsil/diagnostics';
 import { typeToString } from '../../src/common/type/serialize';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // Redefinition rules for types, protocols, and function clauses.
@@ -146,7 +147,8 @@ describe('SAME-SCOPE RE-DECLARATION — `let`/`const` (ruled 2026-09-05)', () =>
       'function h() { let a = 1\n let a = 2\n a }\nh()',
       'function h() { let a = 1\n let (a, b) = (2, 3)\n a }\nh()',
     ]) {
-      const { diagnostics } = checkSource(source);
+      // The second program never reads `b`.
+      const diagnostics = withoutUnreadLocals(checkSource(source).diagnostics);
       expect([source, staticCodeOf(diagnostics[0]?.message)]).toEqual([
         source,
         'variable-redeclaration',
@@ -208,11 +210,14 @@ describe('SAME-SCOPE RE-DECLARATION — `let`/`const` (ruled 2026-09-05)', () =>
     ]);
     expect(run(source).value).toBe(4);
     // The same, inside a block.
-    const block = checkSource(
-      'function h() { let a = 1\n let (a, b) = (2, 3)\n let b = 4\n b }'
+    // The first `a` is never read.
+    const block = withoutUnreadLocals(
+      checkSource(
+        'function h() { let a = 1\n let (a, b) = (2, 3)\n let b = 4\n b }'
+      ).diagnostics
     );
-    expect(block.diagnostics).toHaveLength(1);
-    expect(staticCodeOf(block.diagnostics[0].message)).toBe(
+    expect(block).toHaveLength(1);
+    expect(staticCodeOf(block[0].message)).toBe(
       'variable-redeclaration'
     );
   });

@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../src/compute-engine';
 import type { Expression } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // A lazy collection (`filter`, `map`, `rest`, …) reads the names of its
@@ -24,7 +25,8 @@ function run(source: string): {
   const parseLatex = (latex: string): MathJsonExpression =>
     ce.parse(latex).json;
   const { value, diagnostics } = executeEpsil(ce, source, { parseLatex });
-  return { value, diagnostics };
+  // Some programs below bind a local that they never read.
+  return { value, diagnostics: withoutUnreadLocals(diagnostics) };
 }
 
 /** The elements of a collection value, enumerated (a lazy collection prints

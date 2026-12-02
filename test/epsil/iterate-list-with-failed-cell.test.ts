@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // A list with a failed cell is a collection that can be iterated
@@ -68,9 +69,10 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
   } {
     const source = G + body;
     const result = executeEpsil(new ComputeEngine(), source);
+    // Some bodies below bind a local that they never read.
     return {
       value: result.value.toString(),
-      at: result.diagnostics.map(
+      at: withoutUnreadLocals(result.diagnostics).map(
         (d) => `${d.range[0]}:${source.slice(d.range[0], d.range[1])}`
       ),
       lines: result.diagnostics.map(
@@ -361,9 +363,10 @@ describe('EPSIL A MAP OR FILTER VIEW OVER A LITERAL WITH A FAILED CELL', () => {
   function report(body: string): { value: string; at: string[] } {
     const source = G + body;
     const result = executeEpsil(new ComputeEngine(), source);
+    // Some bodies below bind a local that they never read.
     return {
       value: result.value.toString(),
-      at: result.diagnostics.map(
+      at: withoutUnreadLocals(result.diagnostics).map(
         (d) => `${d.range[0]}:${source.slice(d.range[0], d.range[1])}`
       ),
     };

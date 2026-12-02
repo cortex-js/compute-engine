@@ -6,6 +6,7 @@ import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { canonicalLibraryName } from '../../src/epsil/library-names';
 import { describeName } from '../../src/cli/doc';
 import type { MathJsonExpression } from '../../src/math-json/types';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // Default values of parameters in Epsil: `function f(x, k: number = 2)`,
@@ -56,7 +57,10 @@ function run(source: string) {
   return {
     ce,
     value: result.value?.json,
-    diagnostics: result.diagnostics.map((d) => d.message),
+    // Some programs below bind a local that they never read.
+    diagnostics: withoutUnreadLocals(result.diagnostics).map(
+      (d) => d.message
+    ),
   };
 }
 
@@ -575,7 +579,10 @@ type Money = tuple<cents: integer>
 type Money is P { function f(self: Money, k: real) -> real { floor(k) } }
 function g(m: Money) { let D = 100; f(m) }`
     );
-    expect(r.diagnostics).toEqual([]);
+    // The default does not read the local `D`, so nothing reads it.
+    expect(r.diagnostics.map((d) => d.message)).toEqual([
+      ['unused-variable', 'D'],
+    ]);
     const call = ce.box(['g', ['Money', 1]]);
     expect(call.N().toString()).toBe('5');
   });

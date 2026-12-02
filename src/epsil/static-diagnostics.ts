@@ -78,6 +78,7 @@ import {
   type BindingGroup,
 } from './occurrences.js';
 import { binderSitesOf } from './resolve-library-names.js';
+import { unusedBindingDiagnostics } from './unused-bindings.js';
 import { DefinitionRestorePoint } from '../compute-engine/boxed-expression/definition-restore-point.js';
 import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
 import { kindRegistryRollbackPoint } from '../compute-engine/boxed-expression/value-kinds.js';
@@ -874,6 +875,7 @@ function canonicalizationDiagnostics(
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
+    diagnostics.push(...unusedBindingDiagnostics(ast, source, bindings));
     diagnostics.push(...qualifiedNameDiagnostics(ce, ast));
 
     // The assignments to an imported name, which the run time refuses
