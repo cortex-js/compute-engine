@@ -39,6 +39,11 @@
 
 ### Resolved Issues
 
+- **The numeric value of a point symbol scaled by a list symbol has the
+  scaled point in each cell** (CE-2152). With `t := (1, 2)` and
+  `w := [1, 2]`, `(t·w).N()` was `[t, (2, 4)]`: the cell for the factor 1
+  kept the name of the point. It is now `[(1, 2), (2, 4)]`, as `evaluate()`
+  gives.
 - **`ArgMax` and `ArgMin` with no key function compute each element once**
   (CE-2146). With `Tick` an operator declared `pure: false` that returns 1,
   2, 3, … at its successive calls, `ArgMax([Tick(), Tick(), Tick()])`

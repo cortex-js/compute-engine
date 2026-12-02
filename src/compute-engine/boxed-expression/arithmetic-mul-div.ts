@@ -4067,9 +4067,21 @@ export function mulNEvaluated(
   // came back `(Map(…), Map(…))` while `evaluate()` kept the view of points).
   // Leave it to the post-evaluation re-dispatch, where the collection wins the
   // dispatch exactly as it does on the exact route (`mulImpl`).
+  // A tuple factor with no accessible components (a symbol that holds a
+  // point) is also left to the re-dispatch, which reads its value after the
+  // `.N()` map. `mulTuples` keeps such a factor whole and drops a unit
+  // factor, so here the cell `1·t` of a broadcast was the symbol `t`, not
+  // its value, while the cell `2·t` stayed inert and was computed
+  // (CE-2152).
   let tupleInert = false;
   if (xs.some((x) => isTuple(x))) {
-    if (xs.some((x) => !isTuple(x) && isBroadcastCollectionType(x)))
+    if (
+      xs.some(
+        (x) =>
+          (!isTuple(x) && isBroadcastCollectionType(x)) ||
+          (isTuple(x) && !hasAccessibleComponents(x))
+      )
+    )
       tupleInert = true;
     else {
       const r = mulTuples(ce, xs, true);

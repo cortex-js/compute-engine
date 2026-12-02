@@ -2864,6 +2864,57 @@ describe('a list times a point types as a list of points', () => {
   });
 });
 
+// CE-2152: the cell `1·t` of the broadcast kept the symbol `t` on the `.N()`
+// route: `(t · w).N()` with `t := (1, 2)` and `w := [1, 2]` was `[t, (2, 4)]`.
+describe('the numeric value of a point symbol scaled by a list (CE-2152)', () => {
+  function engine(): ComputeEngine {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'tuple<number, number>');
+    ce.declare('u', 'indexed_collection<number>');
+    ce.declare('w', 'list<number>');
+    ce.declare('z', 'tuple<number, number>');
+    return ce;
+  }
+
+  const SCALED = ['List', ['Tuple', 1, 2], ['Tuple', 2, 4]];
+
+  test.each([
+    [['Multiply', 't', 'w']],
+    [['Multiply', 'w', 't']],
+    [['Multiply', 'u', 'w']],
+    [['Multiply', 't', ['List', 1, 2]]],
+  ])('the numeric value of %j is the list of scaled points', (json) => {
+    const ce = engine();
+    const q = ce.box(json as never);
+    ce.assign('t', ['Tuple', 1, 2]);
+    ce.assign('u', ['Tuple', 1, 2]);
+    ce.assign('w', ['List', 1, 2]);
+    expect(q.N().json).toEqual(SCALED);
+    expect(q.evaluate().json).toEqual(SCALED);
+  });
+
+  test('a point symbol times 1 is the value of the point', () => {
+    const ce = engine();
+    ce.assign('t', ['Tuple', 1, 2]);
+    const product = ce._fn('Multiply', [ce.symbol('t'), ce.One]);
+    expect(product.N().json).toEqual(['Tuple', 1, 2]);
+  });
+
+  test('a point symbol with no value stays symbolic', () => {
+    const ce = engine();
+    expect(ce.box(['Multiply', 'z', 'w']).N().json).toEqual([
+      'Multiply',
+      'w',
+      'z',
+    ]);
+    expect(ce.box(['Multiply', 'z', ['List', 1, 2]]).N().json).toEqual([
+      'List',
+      'z',
+      ['Multiply', 2, 'z'],
+    ]);
+  });
+});
+
 describe('a list of numbers plus a point is typed error', () => {
   // A sum of a point and a list of numbers maps over the list, and each
   // element is a `number + point` sum, which is an `incompatible-type` error.
