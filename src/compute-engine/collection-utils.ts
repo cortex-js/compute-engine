@@ -6875,10 +6875,18 @@ export function defaultCollectionHandlers(
  *   `list`, which could later hold a matrix). The list stays a plain `Tuple`.
  * - A collection known to be infinite (`Range(1, +oo)`) is not a source: a
  *   point list of it has no value.
+ *
+ * The test evaluates nothing: the serializer and the canonical form call it.
+ * A `Range` is infinite when a bound is written as an infinity. The count
+ * of a `Range` is not read, because it evaluates a bound that is not a
+ * number literal: `Range(1, Length(L))` computed `L` each time a point with
+ * that coordinate was written as LaTeX (CE-2295).
  */
 export function isPointListCoordinateSource(op: Expression): boolean {
-  if (op.isFiniteCollection === false) return false;
-  return isListCoordinateType(op.type.type);
+  if (!isListCoordinateType(op.type.type)) return false;
+  if (isFunction(op, 'Range'))
+    return !op.ops.some((x) => x.re === Infinity || x.re === -Infinity);
+  return op.isFiniteCollection !== false;
 }
 
 /**
