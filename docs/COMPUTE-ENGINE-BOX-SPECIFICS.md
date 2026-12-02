@@ -199,7 +199,7 @@ after the other. The areas, by the files they change most:
 | Area                       | Main files                                                                                   |
 | -------------------------- | -------------------------------------------------------------------------------------------- |
 | Compilation                | `src/compute-engine/compilation/`, `src/compile.ts`, `src/runtime.ts`                         |
-| Evaluation and expressions | `src/compute-engine/boxed-expression/`, the `engine-*.ts` files, `src/compute-engine/numerics/` |
+| Evaluation and expressions | `src/compute-engine/boxed-expression/`, `src/compute-engine/numerics/`, the other `.ts` files directly in `src/compute-engine/` |
 | Library and symbolic       | `src/compute-engine/library/`, `src/compute-engine/symbolic/`, `src/compute-engine/rubi/`       |
 | LaTeX                      | `src/compute-engine/latex-syntax/`, `src/latex-syntax.ts`                                     |
 | Epsil                      | `src/epsil/`, `src/epsil.ts`                                                                  |
