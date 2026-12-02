@@ -4296,15 +4296,59 @@ export function isProvablyNumberOrNumberList(expr: Expression): boolean {
  * A declared type is read as fixed, as `isProvablyScalarNumber` reads it: a
  * sum built before a change of the declared type of its symbol keeps its
  * error.
+ *
+ * `memo` holds the answer of each `Negate` and `Multiply` node already read
+ * (`null` for no shape), so a factor shared by several operands is read
+ * once, not once per path.
  */
-function provenListShape(expr: Expression): readonly number[] | undefined {
+function provenListShape(
+  expr: Expression,
+  memo: Map<Expression, readonly number[] | null>
+): readonly number[] | undefined {
+  if (
+    isFunction(expr) &&
+    (expr.operator === 'Negate' || expr.operator === 'Multiply')
+  ) {
+    const known = memo.get(expr);
+    if (known !== undefined) return known ?? undefined;
+    const shape = provenProductShape(expr, memo);
+    memo.set(expr, shape ?? null);
+    return shape;
+  }
+  return provenOperandShape(expr);
+}
+
+/** The shape of a `Negate` or a `Multiply` (`provenListShape()`). */
+function provenProductShape(
+  expr: Expression & FunctionInterface,
+  memo: Map<Expression, readonly number[] | null>
+): readonly number[] | undefined {
+  if (!isLibraryOperator(expr)) return undefined;
+  if (expr.operator === 'Negate') return provenListShape(expr.op1, memo);
+  // The factor with a shape is found first: a type that proves a shape is
+  // not a number type, so it is the one factor that is not provably scalar.
+  // The other factors are walked only when there is one, which a product of
+  // numbers (`sin(A)·cos(A)`, with `A` a large tree) does not have.
+  let shape: readonly number[] | undefined;
+  let index = -1;
+  for (const [i, op] of expr.ops.entries()) {
+    const s = provenListShape(op, memo);
+    if (s === undefined) continue;
+    if (shape !== undefined) return undefined;
+    shape = s;
+    index = i;
+  }
+  if (shape === undefined) return undefined;
+  return expr.ops.every((op, i) => i === index || isProvablyScalarNumber(op))
+    ? shape
+    : undefined;
+}
+
+/** The shape of an operand that is not a `Negate` or a `Multiply`
+ * (`provenListShape()`). */
+function provenOperandShape(expr: Expression): readonly number[] | undefined {
   if (isFunction(expr)) {
     if (!isLibraryOperator(expr)) return undefined;
-    if (expr.operator === 'Negate') return provenListShape(expr.op1);
-    if (expr.operator === 'Multiply') {
-      const lists = expr.ops.filter((op) => !isProvablyScalarNumber(op));
-      return lists.length === 1 ? provenListShape(lists[0]) : undefined;
-    }
     if (expr.operator !== 'List') return undefined;
     if (expr.nops === 0) return [0];
   } else if (isSymbol(expr)) {
@@ -4341,8 +4385,9 @@ export function provenShapeMismatch(
   const sources: (readonly number[])[] = [];
   const show = (shape: readonly number[]): string =>
     shape.map((n) => (n < 0 ? '?' : `${n}`)).join('x');
+  const memo = new Map<Expression, readonly number[] | null>();
   for (const op of ops) {
-    const shape = provenListShape(op);
+    const shape = provenListShape(op, memo);
     if (shape === undefined) continue;
     for (let j = 0; j < shape.length; j++) {
       const n = shape[j];

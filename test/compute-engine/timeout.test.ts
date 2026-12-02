@@ -471,6 +471,37 @@ describe('TIMEOUT', () => {
     });
   });
 
+  describe('Folds of large exact sums (CE-2134)', () => {
+    // `f(k) = f(k-1) + sin(f(k-1))·cos(f(k-1))` on an exact `k`: the calls
+    // after the first are memo hits, so the evaluation makes few node
+    // evaluations, and the canonical form of each level's sum walks every
+    // term below it. Without a check of the clock in the fold of `Add`, no
+    // deadline check fired before the end, and the evaluation returned a
+    // value, with no error, long after the limit.
+    it('throws a CancellationError soon after the limit', () => {
+      const call = () => ['f', ['Subtract', 'k', 1]];
+      ce.declare('f', '(integer) -> real');
+      ce.assign(
+        'f',
+        ce.box([
+          'Function',
+          [
+            'If',
+            ['Equal', 'k', 0],
+            1,
+            ['Add', call(), ['Multiply', ['Sin', call()], ['Cos', call()]]],
+          ],
+          'k',
+        ])
+      );
+      // The evaluation takes about 1.4 s with no limit on the development
+      // machine, 7 times the limit.
+      expect(() => limited(() => ce.box(['f', 80]).evaluate())).toThrow(
+        CancellationError
+      );
+    });
+  });
+
   describe('Symbolic integration (power expansion / rule scan)', () => {
     // Integrating `(trinomial)^p` symbolically expands the power into a
     // multinomial with `C(p+2, 2)` terms, then scans the integration rule set

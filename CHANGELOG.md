@@ -121,6 +121,27 @@
 
 ### Resolved Issues
 
+- **`ce.withTimeLimit()` stops a sum or a product of large exact terms near
+  the limit** (CE-2134). Before, the limit was checked once every 1,024
+  evaluated nodes, and an evaluation of few nodes, each a sum of many large
+  terms, returned a value with no error several seconds after the limit. This
+  evaluation returned a value after 6.3 s at `k = 60`, and now throws a
+  `CancellationError` within a few tens of milliseconds of the limit at
+  `k = 80`:
+
+  ```js
+  const c = () => ['f', ['Subtract', 'k', 1]];
+  ce.declare('f', '(integer) -> real');
+  ce.assign('f', ce.box(['Function',
+    ['If', ['Equal', 'k', 0], 1,
+      ['Add', c(), ['Multiply', ['Sin', c()], ['Cos', c()]]]], 'k']));
+  ce.withTimeLimit({ ms: 500 }, () => ce.box(['f', 80]).evaluate());
+  ```
+
+  The canonical form of such a sum is also faster: a term shared by several
+  operands is read once at each level, not once for each path to it. At
+  `k = 60` the evaluation takes about 0.5 s.
+
 - **A hold function whose argument changes a variable of the calling
   function gives an error, not a wrong value** (CE-2168). Before, the change
   was lost: each read of the variable in the argument gave its value before

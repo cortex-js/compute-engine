@@ -102,19 +102,42 @@ export function mayBeMatrixPowerBase(x: Expression): boolean {
  * product of calls of functions that were not declared (`f(x)·g(x)`) is
  * still sorted.
  */
-export function typeMayHoldMatrix(x: Expression, depth = 0): boolean {
+export function typeMayHoldMatrix(x: Expression): boolean {
+  return typeMayHoldMatrixIn(x, 0, new Map());
+}
+
+/** How many levels of element-wise applications `typeMayHoldMatrix()` reads
+ * through before it reads a type. */
+const MATRIX_OPERAND_DESCENT = 8;
+
+/** The walk of `typeMayHoldMatrix()`. A true answer ends the whole walk, so
+ * each walk that `walked` records gave false: `walked` maps a node to a bit
+ * set of the depths at which it was walked, and a node shared by several
+ * operands is walked once at each depth, not once per path. The answer at
+ * a node depends on its depth (the descent stops at
+ * `MATRIX_OPERAND_DESCENT`), so the depth is part of the key. */
+function typeMayHoldMatrixIn(
+  x: Expression,
+  depth: number,
+  walked: Map<Expression, number>
+): boolean {
   // An application of an element-wise operator (`Power`, `Add`, `Sin`, …)
   // has the shape of its operands, so its operands are read, not its type:
   // `g(x)^2` with `g` a function that was not declared is typed
   // `broadcastable<number>`, but it is a matrix only if `g(x)` is, and
   // `g(x)` is typed `unknown`.
   if (
-    depth < 8 &&
+    depth < MATRIX_OPERAND_DESCENT &&
     isFunction(x) &&
     x.operator !== 'List' &&
     x.operatorDefinition?.broadcastable === true
-  )
-    return x.ops.some((op) => typeMayHoldMatrix(op, depth + 1));
+  ) {
+    const bit = 1 << depth;
+    const depths = walked.get(x) ?? 0;
+    if ((depths & bit) !== 0) return false;
+    walked.set(x, depths | bit);
+    return x.ops.some((op) => typeMayHoldMatrixIn(op, depth + 1, walked));
+  }
   const t = x.type.type;
   if (t === 'unknown') return isFixedUnknownSymbol(x);
   if (resolveTypeAlias(t) === 'expression') return isFunctionParameterSymbol(x);

@@ -497,6 +497,7 @@ import {
   runAsync,
   CancellationError,
   checkDeadline,
+  frameNow,
 } from '../../common/interruptible.js';
 import {
   EventLoopPacer,
@@ -20620,6 +20621,21 @@ function kindEvaluatedOperands(
 }
 
 /**
+ * Throw the cancellation of an enclosing `withTimeLimit` span when its time
+ * has passed. The evaluation checks the deadline once every 1,024 node
+ * evaluations (`_computeValueUnabsorbed()`), but one fold of `Add` or
+ * `Multiply` can cost more than that many node evaluations: the canonical
+ * form of a sum of large exact terms walks the terms (CE-2134). So each fold
+ * reads the clock too. It reads only the time: `checkDeadline()` is called
+ * only when the time has passed, and then throws before it counts a step,
+ * so the steps of a step budget do not change.
+ */
+function checkFoldDeadline(ce: ComputeEngine): void {
+  const frame = ce._deadlineFrame;
+  if (frame !== undefined && frameNow(frame) >= frame.at) checkDeadline(frame);
+}
+
+/**
  * The value of `Add(...ops)` from the values `evaluated` of its operands (one
  * value per operand, in order). `Add` is lazy: the handler evaluates the
  * operands itself, synchronously in `evaluate` and with `evaluateAsync` in
@@ -20639,6 +20655,7 @@ function addEvaluatedOperands(
     'numericApproximation' | 'engine' | 'expression'
   > & { again?: ReadAgainForms }
 ): Expression | undefined {
+  checkFoldDeadline(engine!);
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
     'Add',
@@ -20870,6 +20887,7 @@ function mulEvaluatedOperands(
     'numericApproximation' | 'engine' | 'expression'
   > & { again?: ReadAgainForms }
 ): Expression | undefined {
+  checkFoldDeadline(engine!);
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
     'Multiply',
