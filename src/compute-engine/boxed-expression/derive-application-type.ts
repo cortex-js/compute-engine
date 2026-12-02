@@ -21,7 +21,6 @@ import {
   freeTypeVariables,
   paramAt,
   readTypeVariablesAsBounds,
-  substituteTypeVariables,
 } from '../../common/type/instantiate.js';
 import {
   cannotHoldAList,
@@ -95,6 +94,7 @@ import { isFunction } from './type-guards.js';
 import { shadowsLibraryName } from '../library-shadowing.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 import {
+  instantiateSolvedArm,
   instantiatedResultTypeOverActuals,
   isThreadableAt,
   solveArmOverActuals,
@@ -1513,12 +1513,7 @@ function instantiateArmOverActuals(
   if (!isGenericSignature(arm)) return arm;
   const solved = solveArmOverActuals(arm, actuals, ctx);
   if (solved.failures.length > 0) return undefined;
-  const substituted = substituteTypeVariables(arm, solved.bindings);
-  return (
-    freeTypeVariables(substituted).size === 0
-      ? substituted
-      : readTypeVariablesAsBounds(substituted)
-  ) as FunctionSignature;
+  return instantiateSolvedArm(arm, solved);
 }
 
 /** Whether `arm` has a `where` clause. */

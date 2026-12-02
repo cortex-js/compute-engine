@@ -2,6 +2,26 @@
 
 ### Behavior Changes
 
+- **The result type of a generic signature counts an argument whose type is
+  not known yet** (CE-1798). Such an argument (a symbol with no declared
+  type, or a parameter of a function literal) at a parameter declared as a
+  bare type variable gives no type to the variable, so the variable was
+  solved from the other arguments only, and the result type was too narrow:
+
+  ```js
+  ce.declare('ff', '(indexed_collection<T>, T) -> list<T> where T: any');
+  ce.declare('t', 'unknown');
+  ce.box(['ff', ['List', 1, 2], 't']).type; // was list<integer>, now list<unknown>
+  ```
+
+  `t` can hold `0.5`. In the result type the variable is now read as the
+  join of its solution and its bound (`real` for `where T: real`), or as
+  `unknown` when it has no bound or the bound `any` (an absence arm of the
+  solution stays: `missing | unknown`). A variable that
+  occurs in a parameter of a result function, in an `array`, in a field of
+  an object type, under a negation or in an argument of a named type keeps
+  its solution.
+
 - **A `Limit` kept as written binds the variable written after its formula
   also when the formula does not contain it** (CE-2211). In
   `Limit(t^2, x, 0)` boxed with `form: 'raw'` or `form: 'structural'`, or

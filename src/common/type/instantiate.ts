@@ -1272,6 +1272,13 @@ export interface TypeInferenceResult {
    * under a constructor still absorbs the JOIN, but is NOT listed here,
    * except a nested `unknown` under `InferenceOptions.waiveNestedUnknown`. */
   absorbed: ReadonlySet<string>;
+  /** The bindings that instantiate the RESULT type, when they differ from
+   * `bindings`. An operand that contributes no bound (an inferable symbol)
+   * can still hold any value of the variable's declared bound, so the result
+   * reads the variable as the join of its binding and that bound (see
+   * `withInferableOperandsInResult()`, `generic-instantiation.ts`). The
+   * parameters keep `bindings`. */
+  resultBindings?: TypeBindings;
   /** Variables that got NO call-site bound AND carry no declared bound, so S3
    * fell back to `unknown`. Used for DISPLAY only: an error message reads
    * better showing the parameter's ground skeleton (`indexed_collection`) than

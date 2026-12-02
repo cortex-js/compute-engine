@@ -5,11 +5,18 @@ import {
   hasFreeTypeVariables,
   liftedCallbackActual,
   parameterPositions,
+  readTypeVariablesAsBounds,
   solveTypeArguments,
   substituteTypeVariables,
   type TypeInferenceResult,
 } from '../../common/type/instantiate.js';
-import { isSubtype, provablyDisjoint } from '../../common/type/subtype.js';
+import {
+  isSubtype,
+  joinUnresolvedArm,
+  provablyDisjoint,
+  widen,
+} from '../../common/type/subtype.js';
+import { reduceType } from '../../common/type/reduce.js';
 import { widenValueTypes } from '../../common/type/widen-value.js';
 import {
   dictionaryValueValuesType,
@@ -451,7 +458,159 @@ export function solveArmOverActuals(
       },
     }
   );
-  return refineResultSideFromCallbacks(solved, skippedArrowSlots, ops);
+  return withInferableOperandsInResult(
+    arm,
+    refineResultSideFromCallbacks(solved, skippedArrowSlots, ops),
+    positions,
+    ops
+  );
+}
+
+/**
+ * The ground signature of the generic `arm` for the solution `solved`: the
+ * parameters instantiated with `solved.bindings`, the result with
+ * `solved.resultBindings` when it is set. A variable that is still free
+ * (unreachable: the solver is total) is read as its bound, because an open
+ * type must never reach `isSubtype` or `matches` (§4.2).
+ */
+export function instantiateSolvedArm(
+  arm: FunctionSignature,
+  solved: TypeInferenceResult
+): FunctionSignature {
+  let substituted = substituteTypeVariables(
+    arm,
+    solved.bindings
+  ) as FunctionSignature;
+  if (solved.resultBindings !== undefined)
+    substituted = {
+      ...substituted,
+      result: substituteTypeVariables(arm.result, solved.resultBindings),
+    };
+  return (
+    freeTypeVariables(substituted).size === 0
+      ? substituted
+      : readTypeVariablesAsBounds(substituted)
+  ) as FunctionSignature;
+}
+
+/**
+ * `solved` with the bindings that type the result
+ * (`TypeInferenceResult.resultBindings`) when an inferable operand sits at a
+ * bare-variable parameter.
+ *
+ * Such an operand (a symbol whose type is still `unknown`) contributes no
+ * bound, so the variable is solved from the other operands only. The
+ * operand is not narrowed to that solution: the narrowing after the call
+ * writes the declared bound of the variable on it, and writes nothing for
+ * the bound `any` (`inferenceTypeWithKindsAt()`, `validate.ts`). So it can
+ * hold any value of the bound, and the result reads the variable as the
+ * join of its binding and the bound. When the variable has no bound or the
+ * bound `any`, it reads as the type of the operand: `unknown`, or `any` for
+ * a symbol whose inferred type is `any`. With `ff: (indexed_collection<T>, T) ->
+ * list<T> where T: any` and `t` untyped, `ff([1, 2], t)` is a
+ * `list<unknown>`, not a `list<integer>`: `t` can be `0.5`.
+ *
+ * Only a variable that occurs in covariant positions of the result is read
+ * this way: a wider type in a parameter of a result function, or in a
+ * mutable `array<T>`, would claim more of the function or of the array.
+ */
+function withInferableOperandsInResult(
+  arm: FunctionSignature,
+  solved: TypeInferenceResult,
+  positions: ReadonlyArray<Type | undefined>,
+  ops: ReadonlyArray<SolveActual | undefined>
+): TypeInferenceResult {
+  let resultBindings: Record<string, Type> | undefined;
+  for (const tp of arm.typeParams ?? []) {
+    if (tp.kind === 'value') continue;
+    const binding = solved.bindings[tp.name];
+    // `any` and `unknown` already hold every value.
+    if (binding === undefined || binding === 'any' || binding === 'unknown')
+      continue;
+    // The types of the inferable operands at a bare `tp`: `unknown`, or
+    // `any` for a symbol whose inferred type is `any`.
+    const inferableTypes = positions.flatMap((p, i) => {
+      const op = ops[i];
+      return op !== undefined &&
+        op.valid &&
+        op.inferable &&
+        typeof p === 'object' &&
+        p.kind === 'variable' &&
+        p.name === tp.name
+        ? [op.type]
+        : [];
+    });
+    if (inferableTypes.length === 0) continue;
+    if (!occursOnlyCovariantly(arm.result, tp.name)) continue;
+    const bound = tp.bound;
+    const held: Type =
+      bound === undefined ||
+      bound === 'any' ||
+      bound === 'unknown' ||
+      hasFreeTypeVariables(bound)
+        ? inferableTypes.every((t) => t === 'any')
+          ? 'any'
+          : 'unknown'
+        : bound;
+    if (held !== 'unknown' && held !== 'any' && isSubtype(held, binding))
+      continue;
+    resultBindings ??= { ...(solved.resultBindings ?? solved.bindings) };
+    // `unknown` is joined as an unresolved arm, which keeps an absence arm
+    // of the binding (`list<missing | unknown>`), as `Append` keeps it.
+    resultBindings[tp.name] =
+      held === 'any'
+        ? held
+        : held === 'unknown'
+          ? reduceType(joinUnresolvedArm([binding, held]))
+          : widen(binding, held);
+  }
+  if (resultBindings === undefined) return solved;
+  return { ...solved, resultBindings };
+}
+
+/**
+ * True when every occurrence of the type variable `name` in `t` is in a
+ * covariant position: not in a parameter of a signature, not under a
+ * negation, and not in an argument of an applied reference, in an `array`
+ * or in a field of an `object`, whose variance this walk does not decide.
+ */
+function occursOnlyCovariantly(t: Type, name: string): boolean {
+  if (typeof t === 'string') return true;
+  switch (t.kind) {
+    case 'signature':
+      return (
+        ![
+          ...(t.args ?? []),
+          ...(t.optArgs ?? []),
+          ...(t.variadicArg ? [t.variadicArg] : []),
+        ].some((a) => freeTypeVariables(a.type).has(name)) &&
+        occursOnlyCovariantly(t.result, name)
+      );
+    case 'negation':
+    case 'reference':
+    case 'array':
+    case 'object':
+      return !freeTypeVariables(t).has(name);
+    case 'union':
+    case 'intersection':
+      return t.types.every((x) => occursOnlyCovariantly(x, name));
+    case 'list':
+    case 'set':
+    case 'collection':
+    case 'indexed_collection':
+    case 'broadcastable':
+      return occursOnlyCovariantly(t.elements, name);
+    case 'tuple':
+      return t.elements.every((el) => occursOnlyCovariantly(el.type, name));
+    case 'dictionary':
+      return occursOnlyCovariantly(t.values, name);
+    case 'record':
+      return Object.values(t.elements).every((x) =>
+        occursOnlyCovariantly(x, name)
+      );
+    default:
+      return true;
+  }
 }
 
 /**
@@ -736,7 +895,10 @@ export function instantiatedResultType(
   const poly = polytypeArm(arm);
   if (poly === undefined) return undefined;
   const solved = solveArm(poly, ops, ctx);
-  const result = substituteTypeVariables(poly.result, solved.bindings);
+  const result = substituteTypeVariables(
+    poly.result,
+    solved.resultBindings ?? solved.bindings
+  );
   return freeTypeVariables(result).size === 0 ? result : 'unknown';
 }
 
@@ -750,6 +912,9 @@ export function instantiatedResultTypeOverActuals(
   const poly = polytypeArm(arm);
   if (poly === undefined) return undefined;
   const solved = solveArmOverActuals(poly, ops, ctx);
-  const result = substituteTypeVariables(poly.result, solved.bindings);
+  const result = substituteTypeVariables(
+    poly.result,
+    solved.resultBindings ?? solved.bindings
+  );
   return freeTypeVariables(result).size === 0 ? result : 'unknown';
 }
