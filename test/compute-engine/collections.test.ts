@@ -5461,6 +5461,77 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
       expect(expr.evaluate().json).toEqual(expr.json);
     });
 
+    // A broadcast over the reversed Sort, or over another view that reads
+    // the Sort by position, walks no element: it stays unevaluated, as it
+    // does over the Sort itself (CE-1982). It gave `[]`, and `Sum` over the
+    // `Insert` gave `0`.
+    test.each<[Expression]>([
+      [['Add', reversed, 1]],
+      [['Multiply', 2, reversed]],
+      [['Sin', reversed]],
+      [['Less', reversed, ['List', 1, 2, 3]]],
+      [['Add', reversed, ['List', 1, 2, 3]]],
+      [['Add', ['Most', sorted], 1]],
+      [['Add', ['Take', sorted, 2], 1]],
+      [['Add', ['RotateLeft', sorted, 1], 1]],
+      [['Add', ['Insert', sorted, 1, 0], 1]],
+      [['Sum', ['Insert', sorted, 1, 0]]],
+      [['Sum', ['Most', sorted]]],
+    ])('a broadcast or a sum %j stays unevaluated', (input) => {
+      const expr = local.expr(input);
+      expect(expr.evaluate().json).toEqual(expr.json);
+    });
+
+    test('a sum of the reversed Sort over a domain keeps the view', () => {
+      const input: Expression = [
+        'Sum',
+        reversed,
+        ['Element', 'k', ['List', 1, 2]],
+      ];
+      expect(local.expr(input).evaluate().json).toEqual([
+        'Add',
+        reversed,
+        reversed,
+      ]);
+    });
+
+    test('the asynchronous route leaves a broadcast over the reversed Sort unevaluated', async () => {
+      const expr = local.expr(['Add', reversed, 1]);
+      expect((await expr.evaluateAsync()).json).toEqual(expr.json);
+    });
+
+    // The walk misses elements after two rows.
+    test('a broadcast over a Join that ends with the reversed Sort stays unevaluated', async () => {
+      const expr = local.expr(['Add', ['Join', ['List', 1, 2], reversed], 1]);
+      expect(expr.evaluate().json).toEqual(expr.json);
+      expect((await expr.evaluateAsync()).json).toEqual(expr.json);
+    });
+
+    test('a PointList with an empty operand is empty beside a Join with the Sort', () => {
+      expect(
+        local
+          .expr(['PointList', ['List'], ['Join', ['List', 1], sorted]])
+          .evaluate().json
+      ).toEqual(['List']);
+    });
+
+    test.each<[Expression, Expression]>([
+      [
+        ['Add', ['Reverse', ['Sort', ['List', 3, 2, 1]]], 1],
+        ['List', 4, 3, 2],
+      ],
+      [
+        ['Add', ['Most', ['Sort', ['List', 3, 2, 1]]], 1],
+        ['List', 2, 3],
+      ],
+      [['Sum', ['Insert', ['Sort', ['List', 3, 2, 1]], 1, 0]], 6],
+    ])(
+      'a broadcast %j over a Sort that orders its elements evaluates to %j',
+      (input, expected) => {
+        expect(local.expr(input).evaluate().json).toEqual(expected);
+      }
+    );
+
     test.each<[Expression, Expression]>([
       [
         [

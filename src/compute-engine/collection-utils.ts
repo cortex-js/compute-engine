@@ -5089,8 +5089,10 @@ export function hasAccessibleComponents(expr: Expression): boolean {
  * of 5 `Tuple`s, mirroring the eager-`List` (`mulTensors`) behavior.
  *
  * Returns the eager `List` of per-element results, or `undefined` when there is
- * no finite indexed collection to broadcast over, or a broadcastable operand's
- * length is not statically known (the caller then stays inert). This is the
+ * no finite indexed collection to broadcast over, when a broadcastable
+ * operand's length is not statically known, or when the walk of a broadcast
+ * operand misses elements (`noteIncompleteWalk()`); the caller then stays
+ * inert. This is the
  * post-evaluation counterpart to the pre-evaluation broadcast in
  * `BoxedFunction._computeValue` (step 2): the lazy `Add`/`Multiply` operators
  * only see their collection-shaped operands *after* evaluating them, so their
@@ -5168,6 +5170,11 @@ export function broadcastOverIndexedCollections(
     );
   }
 
+  // No cell: the shortest operand of a pairing is empty
+  // (`PointList([], xs)`). No iterator is made, so a walk of another operand
+  // that would miss elements does not make the result unknown.
+  if (n === 0) return ce._fn('List', []);
+
   const options = { numericApproximation };
   // Stream the broadcast operands with hoisted `each()` iterators instead of
   // indexing `x.at(i)` per element: `at()` re-resolves the accessor chain on
@@ -5175,8 +5182,14 @@ export function broadcastOverIndexedCollections(
   // lambda per access — so an n-element zip paid O(n) lambda constructions
   // and O(n·ops) collection-type checks (Tycho item 52: a 4001-element
   // `PointList` transpose ground for ~300 ms per consumer).
+  //
+  // A walk that misses elements (`noteIncompleteWalk()`) answers `undefined`:
+  // `Reverse(Sort([3, x, 1]))` has 3 elements, but `Sort` cannot order `x`,
+  // so the walk of the view yields nothing, and each cell held `Nothing`.
   const broadcast = xs.map((x) => isBroadcast(x));
+  const started = incompleteWalkCount();
   const iters = xs.map((x, k) => (broadcast[k] ? x.each() : undefined));
+  if (incompleteWalkCount() !== started) return undefined;
   const results: Expression[] = [];
   for (let i = 1; i <= n; i++) {
     const args: Expression[] = [];
@@ -5186,7 +5199,9 @@ export function broadcastOverIndexedCollections(
         args.push(xs[k]);
         continue;
       }
+      const before = incompleteWalkCount();
       const { value, done } = it.next();
+      if (incompleteWalkCount() !== before) return undefined;
       args.push(done || value === undefined ? ce.Nothing : value);
     }
     results.push(ce._fn(operator, args).evaluate(options));

@@ -243,6 +243,7 @@ import {
 import {
   failedWalkErrorSince,
   incompleteWalkCount,
+  noteIncompleteWalk,
   takeBackIncompleteWalks,
   walksRecordedSince,
   unlessWalkMissedElements,
@@ -8281,8 +8282,13 @@ export class BoxedFunction
         if (!iter && !isFunction(evaluated)) iter = evaluated.each();
       }
 
-      // Return an empty generator if no iterator is defined
-      if (!iter) return (function* () {})();
+      // Return an empty generator if no iterator is defined. A declined
+      // evaluation of a collection with a count has elements that cannot be
+      // computed now (`declinedWithElements()`), so the walk misses them.
+      if (!iter) {
+        if (declinedWithElements(this, 1)) noteIncompleteWalk();
+        return (function* () {})();
+      }
     }
 
     const engine = this.engine;
@@ -8549,16 +8555,20 @@ export class BoxedFunction
       can !== true || (evaluated !== this && evaluated.isCollection),
       `canEnumerate for "${this.operator}" answered true but evaluate() declined`
     );
-    if (evaluated === this) return undefined;
     // Evaluation may DECLINE into an equal-but-distinct instance; delegating
     // to another handler-less function expression would re-enter this
     // fallback. Non-function results (a string, a dictionary) dispatch their
     // own `at` overrides, which cannot re-enter.
     if (
-      isFunction(evaluated) &&
-      evaluated.operatorDefinition?.collection?.at === undefined
-    )
+      evaluated === this ||
+      (isFunction(evaluated) &&
+        evaluated.operatorDefinition?.collection?.at === undefined)
+    ) {
+      // A declined evaluation at a position inside the count has an element
+      // that cannot be computed now (`declinedWithElements()`).
+      if (declinedWithElements(this, Math.abs(index))) noteIncompleteWalk();
       return undefined;
+    }
     return evaluated.at(index);
   }
 
@@ -9685,15 +9695,17 @@ export class BoxedFunction
             );
         if (lazy) return lazy;
 
-        const items =
-          unindexed === 'lift' ? zipLiftingUnindexed(cellOps) : zip(cellOps);
-        if (!items) return this.engine._fn('List', []);
+        // A walk of an operand that misses elements leaves the application
+        // unevaluated (`zipRows()`).
+        const rows = zipRows(cellOps, unindexed === 'lift');
+        if (rows === undefined) return this._withSameBinding(bops);
 
         const results: Expression[] = [];
         while (true) {
-          const { done, value } = items.next();
-          if (done) break;
-          results.push(this._withSameBinding(value).evaluate(options));
+          const step = rows.next();
+          if (step === undefined) return this._withSameBinding(bops);
+          if (step.done) break;
+          results.push(this._withSameBinding(step.value).evaluate(options));
         }
 
         // Always wrap in a `List` — even a single-element broadcast — so the
@@ -11096,19 +11108,23 @@ export class BoxedFunction
                 );
             if (lazy) return lazy;
 
-            const items =
-              unindexed === 'lift'
-                ? zipLiftingUnindexed(cellOps)
-                : zip(cellOps);
-            if (!items) return this.engine._fn('List', []);
+            // A walk that misses elements (mirrors the sync path). Every row
+            // is pulled before a cell starts: a cell started before a later
+            // pull misses elements would be dropped with its promise, and
+            // its rejection would not be handled.
+            const rows = zipRows(cellOps, unindexed === 'lift');
+            if (rows === undefined) return this._withSameBinding(bops);
 
-            const results: Promise<Expression>[] = [];
+            const cells: Expression[][] = [];
             while (true) {
-              const { done, value } = items.next();
-              if (done) break;
-
-              results.push(this._withSameBinding(value).evaluateAsync(options));
+              const step = rows.next();
+              if (step === undefined) return this._withSameBinding(bops);
+              if (step.done) break;
+              cells.push(step.value);
             }
+            const results = cells.map((cell) =>
+              this._withSameBinding(cell).evaluateAsync(options)
+            );
 
             // Always wrap in a `List` — even a single-element broadcast — so
             // the value matches the `list<E>` broadcast type, and a lone
@@ -21860,6 +21876,63 @@ function zipLiftingUnindexed(
     ops,
     (x) => zipParticipates(x) && !isUnindexedCollectionOperand(x)
   );
+}
+
+/**
+ * True when `expr`, an eager producer whose evaluation declined, has an
+ * element at `position` (1-based, from either end) by the count that its
+ * `elementCount` handler states.
+ *
+ * `Sort([3, x, 1])` has 3 elements, but it cannot order `x`, so its
+ * evaluation stays unevaluated and has no element to give. A read or a walk
+ * of it then finds nothing where elements exist: it records an incomplete
+ * walk (`noteIncompleteWalk()`), so that a consumer that measures the walk
+ * stays unevaluated. Without it, a view that reads the source by position
+ * (`Reverse`, `Most`, `Take`) walked no element, and
+ * `Reverse(Sort([3, x, 1])) + 1` was `[]`.
+ *
+ * Only an `elementCount` handler is read. The count of an arithmetic
+ * broadcast comes from its operands (`2P` for a point `P` with no value has
+ * the count 2) and does not tell that elements were missed.
+ */
+function declinedWithElements(expr: BoxedFunction, position: number): boolean {
+  if (position < 1) return false;
+  if (expr.operatorDefinition?.elementCount === undefined) return false;
+  // A count that is not a safe integer is a `bigint`, and finite.
+  const count = expr.count;
+  if (typeof count === 'bigint') return BigInt(position) <= count;
+  return count !== undefined && Number.isFinite(count) && position <= count;
+}
+
+/**
+ * The rows of the eager zip of an element-wise broadcast over `ops`
+ * (`zipLiftingUnindexed()` when `liftUnindexed`, otherwise `zip()`), with
+ * each pull measured: `next()` answers `undefined` when the pull recorded an
+ * incomplete walk (`incomplete-walks.ts`). The whole zip is `undefined` when
+ * its start recorded one.
+ *
+ * A participant can have a count and no elements to walk: `Reverse(Sort([3,
+ * x, 1]))` has 3 elements, but `Sort` cannot order `x` and stays unevaluated,
+ * so the walk of the view yields nothing. The shortest zip then gave `[]` for
+ * `Reverse(Sort([3, x, 1])) + 1`. On `undefined`, the caller leaves the
+ * application unevaluated, as it is for `Sort([3, x, 1]) + 1`.
+ */
+function zipRows(
+  ops: ReadonlyArray<Expression>,
+  liftUnindexed: boolean
+):
+  | { next: () => IteratorResult<Expression[], unknown> | undefined }
+  | undefined {
+  const started = incompleteWalkCount();
+  const items = liftUnindexed ? zipLiftingUnindexed(ops) : zip(ops);
+  if (incompleteWalkCount() !== started) return undefined;
+  return {
+    next: () => {
+      const before = incompleteWalkCount();
+      const step = items.next();
+      return incompleteWalkCount() === before ? step : undefined;
+    },
+  };
 }
 
 /**

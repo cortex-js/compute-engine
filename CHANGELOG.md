@@ -90,6 +90,24 @@
 
 ### Resolved Issues
 
+- **An arithmetic operation or a function over a view of a `Sort` that cannot
+  order its elements stays unevaluated** (CE-1982). `Sort([3, x, 1])` cannot
+  order `x` and stays unevaluated, and a view that reads it by position
+  (`Reverse`, `Most`, `Take`, `Insert`, …) had no element to give, so the result
+  was empty:
+
+  ```js
+  ce.declare('x', 'real');
+  const r = ['Reverse', ['Sort', ['List', 3, 'x', 1]]];
+  ce.expr(['Add', r, 1]).evaluate(); // was [], now Reverse(Sort([3, x, 1])) + 1
+  ce.expr(['Sum', ['Insert', ['Sort', ['List', 3, 'x', 1]], 1, 0]]).evaluate();
+  // was 0, now unevaluated
+  ```
+
+  `Sin`, `Multiply`, `Less` and the other element-wise operators gave `[]` too,
+  and `Add(r, [1, 2, 3])` gave a list of three errors. `Sum` over
+  `Most(Sort([3, x, 1]))` threw an exception.
+
 - **A series keeps the function that each call of its expression was written
   with** (CE-2128). A `Series` boxed before a scope that declares another
   function of the same name was the series of the new function:
