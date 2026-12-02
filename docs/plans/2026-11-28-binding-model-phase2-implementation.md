@@ -184,7 +184,10 @@ test, and a measurement of the blast radius (suite) before the rule lands.
   the open form `R | tuple | list<R | tuple | list<any>>`
   (`openDepthScalarArms`), the type of an operator that maps applied to a
   value typed `unknown`: `PointList(X(x) + 1, 1)` with `X` declared
-  `(unknown) -> unknown` is typed as a point, as `PointList(X(x), 1)` is. The
+  `(unknown) -> unknown` is typed as a point, as `PointList(X(x), 1)` is.
+  The rule reads the type only, so it also holds when the open form comes
+  from a symbol declared `broadcastable<unknown>`: `PointList(u + 1, 1)` is
+  typed as a point, where `PointList(u, 1)` is typed `any`. The
   structural reads answer only for a list of points:
   `PointList([(1, 2), (3, 4), (5, 6)], 7)` has no count before evaluation,
   and its element 2 is `7`.

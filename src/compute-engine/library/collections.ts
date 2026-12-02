@@ -7254,6 +7254,13 @@ type PointListComponentRole = 'list' | 'refused' | 'maybe' | 'other';
  * declared `(unknown) -> unknown`. The coordinate is read as the operand
  * `X(x)` alone is read, so `PointList(X(x), 1)` and `PointList(X(x) + 1, 1)`
  * are both typed as a point.
+ *
+ * The type does not say which operand gave the open form, so the rule holds
+ * for each of them. A symbol declared `broadcastable<unknown>` gives it too:
+ * with `u` declared so, `PointList(u, 1)` is typed `any` and
+ * `PointList(u + 1, 1)` is typed as a point, where `u := [1, 2]` gives a
+ * list of points. The type is then narrower than the value, as it is for a
+ * component typed `unknown` that holds a list.
  */
 function pointListComponentRole(t: Type): PointListComponentRole {
   if (isPointListPairingComponentType(t)) return 'list';
