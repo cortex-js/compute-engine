@@ -62,6 +62,22 @@ export function isFreeName(expr: Expression | null | undefined): boolean {
 }
 
 /**
+ * True when `expr` is a free name (`isFreeName()`) that resolves to no
+ * definition and whose type is a number only because operators that map
+ * over a collection required it: `z` in `2z`. Its value can still be a list
+ * (`BoxedSymbol._isMappedNumberFreeName`, CE-2195).
+ */
+export function isMappedNumberFreeName(
+  expr: Expression | null | undefined
+): boolean {
+  return (
+    isFreeName(expr) &&
+    (expr as { _isMappedNumberFreeName?: boolean })._isMappedNumberFreeName ===
+      true
+  );
+}
+
+/**
  * True when `expr` is a call with a free head: a canonical call whose head
  * had no definition when it was boxed
  * (`BoxedFunction._freeHeadScope`, `binding-unit.ts`). Like a free name,

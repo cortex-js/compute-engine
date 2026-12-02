@@ -49,6 +49,14 @@
   `ce.box(['Pipe', 3, 'f']).type` was `unknown` and is now `number`. A stage
   that is a parameter or a variable that holds a function is still not
   typed.
+- **A multiple of a list joined with a list gives one flat list** (CE-2195).
+  With `k := a ↦ Join(2a, [0])`, `k([1, 2])` was `[[2, 4], 0]` and is now
+  `[2, 4, 0]`; `k(3)` is still `[6, 0]`. The same holds for a symbol with no
+  type that is assigned a list after the join is built, and in compiled
+  JavaScript. A function whose parameter is declared a list now accepts
+  such an argument: with `g := (l: list<number>) ↦ Length(l)`,
+  `h := a ↦ g(2a)` was refused when it was defined, and `h([1, 2])` is now
+  `2`.
 
 ## 0.209.0 _2026-12-01_
 

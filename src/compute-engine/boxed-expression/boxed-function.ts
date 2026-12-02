@@ -584,6 +584,7 @@ import {
   collectionSourceSlot,
   isCollectionSourceOperator,
   isOptimumFunctionOperand,
+  mapsOverUntypedOperand,
 } from './validate.js';
 import { admissionOf, concreteValueOf } from './value-membership.js';
 import {
@@ -17984,7 +17985,9 @@ function partialLiteralCallType(
  * function. A union, or an alias of one, is refused when each of its arms
  * is (`unionArms`). The answer is true only when the evaluation refuses
  * every value of the type of the argument; when in doubt it is false.
- * False in non-strict mode and for a call with a `Spread` argument.
+ * False in non-strict mode and for a call with a `Spread` argument, and
+ * for an argument whose number type comes from a mapping operator over an
+ * untyped operand, at a collection parameter (CE-2195).
  */
 function literalAnnotationsRefuse(
   value: Expression | undefined,
@@ -17999,9 +18002,20 @@ function literalAnnotationsRefuse(
     .filter((p) => !isRestParameter(p))
     .map((p) => declaredParamType(p) ?? 'any');
   if (types.every((t) => t === 'any')) return false;
-  return operands
-    .slice(0, types.length)
-    .some((d, i) => annotationRefusesOperand(types[i], d));
+  return operands.slice(0, types.length).some((d, i) => {
+    // An operand that the argument check admits provisionally at a
+    // collection parameter (`2a` with `a` untyped,
+    // `mapsOverUntypedOperand()`) is decided by its value. Only an
+    // expression operand can tell: the heads of a descriptor call cannot.
+    const x = ops[i];
+    if (
+      isExpression(x) &&
+      isSubtype(types[i], COLLECTION_SHAPE_TYPE) &&
+      mapsOverUntypedOperand(x, types[i])
+    )
+      return false;
+    return annotationRefusesOperand(types[i], d);
+  });
 }
 
 /**

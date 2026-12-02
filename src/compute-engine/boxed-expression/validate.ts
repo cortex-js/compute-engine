@@ -150,6 +150,7 @@ import {
   containsContinuationOperand,
   hasInferredType,
   isFreeName,
+  isMappedNumberFreeName,
   resolvedValueDefinition,
 } from './type-guards.js';
 import { narrowStringLiteralToCharacter } from './boxed-character.js';
@@ -793,6 +794,34 @@ export function isUntypedAtCollectionSlot(
 ): boolean {
   if (expr.type.isUnknown) return true;
   return typeCouldBeNumericCollection(slot) && isMappedNumberParameter(expr);
+}
+
+/**
+ * True when `expr` is a number only because an operator that maps over a
+ * collection (a `broadcastable` operator, such as `Multiply` or `Sin`) gives
+ * a number for a number: the operator is applied to an operand with no type
+ * yet (`isUntypedAtCollectionSlot()`, `isMappedNumberFreeName()`),
+ * directly or through other such operators. With `a` untyped, `2a` and
+ * `2a + 1` are typed `number`, but their value is a list when the value of
+ * `a` is a list. So their type is not a proof that the value is one number,
+ * at a slot that requires a collection (`slot`) or where `Join` wraps one
+ * value in a list. The argument check admits such an operand
+ * provisionally, and the evaluation decides from the value (CE-2195). A
+ * free name that only such operators typed (`z` after `2z`) is one too.
+ */
+export function mapsOverUntypedOperand(
+  expr: Expression,
+  slot: Type = 'collection'
+): boolean {
+  if (!typeCouldBeNumericCollection(slot)) return false;
+  if (isMappedNumberFreeName(expr)) return true;
+  if (!isFunction(expr) || !expr.isValid) return false;
+  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  const t = expr.type.type;
+  if (t === 'never' || !isSubtype(t, 'number')) return false;
+  return expr.ops.some(
+    (x) => isUntypedAtCollectionSlot(x, slot) || mapsOverUntypedOperand(x, slot)
+  );
 }
 
 /**
@@ -4480,7 +4509,9 @@ export function validateArguments(
       couldBeUnkeyedCollection: couldBeUnkeyedCollectionOperand,
       stripMissing,
       untypedAtCollectionSlot: (op: Expression, param: Type) =>
-        !op.type.isUnknown && isUntypedAtCollectionSlot(op, param),
+        (!op.type.isUnknown && isUntypedAtCollectionSlot(op, param)) ||
+        (isSubtype(param, COLLECTION_SHAPE_TYPE) &&
+          mapsOverUntypedOperand(op, param)),
       // The provisional admission of a symbol with an inferred type at a
       // collection parameter, which full validation performs for a library
       // operator (see `isProvisionalCollectionOperand`).
@@ -5237,6 +5268,20 @@ export function validateArguments(
         result.push(op);
         continue;
       }
+      // An application of a mapping operator to such a parameter, or to a
+      // symbol with no type (`2a`), or a free name that only such operators
+      // typed (`z` after `2z`), at a collection slot: its type `number`
+      // describes only a number argument (`mapsOverUntypedOperand()`).
+      // Admitted provisionally: nothing is narrowed, and the evaluation reads
+      // the value.
+      if (
+        isSubtype(param, COLLECTION_SHAPE_TYPE) &&
+        mapsOverUntypedOperand(op, param)
+      ) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        continue;
+      }
       if (internals?.trial) {
         // A trial admits a bare operator by the write-free precondition.
         // Only the winning arm can request a rebuild of the construction.
@@ -5518,6 +5563,17 @@ export function validateArguments(
         i += 1;
         continue;
       }
+      // A mapping operator over an untyped operand — see the required-param
+      // gate.
+      if (
+        isSubtype(param, COLLECTION_SHAPE_TYPE) &&
+        mapsOverUntypedOperand(op, param)
+      ) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        i += 1;
+        continue;
+      }
       if (internals?.trial) {
         if (isRepairableOperatorSymbol(ce, op)) {
           result.push(op);
@@ -5752,6 +5808,16 @@ export function validateArguments(
         // `Max(1, N)` places the bare builtin `N` in a variadic slot.
         if (!op.type.isUnknown && isUntypedAtCollectionSlot(op, varParam)) {
           result.push(op);
+          continue;
+        }
+        // A mapping operator over an untyped operand — see the
+        // required-param gate.
+        if (
+          isSubtype(varParam, COLLECTION_SHAPE_TYPE) &&
+          mapsOverUntypedOperand(op, varParam)
+        ) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
           continue;
         }
         if (internals?.trial) {

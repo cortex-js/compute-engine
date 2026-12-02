@@ -62,6 +62,7 @@ import {
   absentMarkerIsNumeric,
   checkCollectionOperand,
   isUntypedAtCollectionSlot,
+  mapsOverUntypedOperand,
   canonicalValueOperand,
   isOptimumFunctionOperand,
   inferOptimumDomain,
@@ -12638,7 +12639,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
       return undefined;
     let total = 0;
     for (const op of expr.ops) {
-      if (isAtomicJoinOperand(op)) {
+      if (isOneElementJoinOperand(op)) {
         total += 1;
         continue;
       }
@@ -12681,10 +12682,12 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
   isEmpty: (expr) => {
     if (!isFunction(expr)) return undefined;
     if (expr.nops === 0) return true;
-    // An atomic (tuple) operand IS one element, so it is never empty.
+    // An atomic (tuple) operand IS one element, so it is never empty, and
+    // so is an operand whose value is now one number
+    // (`settledScalarJoinOperand`).
     return kleeneAnd(
       expr.ops.map((op) =>
-        isAtomicJoinOperand(op) ? false : op.isEmptyCollection
+        isOneElementJoinOperand(op) ? false : op.isEmptyCollection
       )
     );
   },
@@ -12701,7 +12704,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     const isSet = producesSet(expr);
     return kleeneAnd(
       expr.ops.map((op) => {
-        if (isAtomicJoinOperand(op)) return true;
+        if (isOneElementJoinOperand(op)) return true;
         const finite = finitenessOfSource(op);
         if (finite !== false || !isSet) return finite;
         return op.type.matches('set<any>') ? false : undefined;
@@ -12739,16 +12742,20 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     // Three-valued: an operand that cannot decide membership leaves the
     // whole query undecided (`.some()` would report a definite `false`).
     return kleeneOr(
-      expr.ops.map((op) =>
-        isAtomicJoinOperand(op) ? op.isSame(target) : op.contains(target)
-      )
+      expr.ops.map((op) => {
+        if (isAtomicJoinOperand(op)) return op.isSame(target);
+        const value = settledScalarJoinOperand(op);
+        return value !== undefined ? value.isSame(target) : op.contains(target);
+      })
     );
   },
   iterator: (expr) => {
     if (!isFunction(expr))
       return { next: () => ({ value: undefined, done: true }) };
+    // An operand whose value is now one number is one element
+    // (`settledScalarJoinOperand`): its `each()` has no element.
     const sources = expr.ops.map((op) =>
-      isAtomicJoinOperand(op) ? op : op.each()
+      isAtomicJoinOperand(op) ? op : (settledScalarJoinOperand(op) ?? op.each())
     );
     let index = 0;
     const concatenation: Iterator<Expression> = {
@@ -12789,8 +12796,20 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
   at: (expr: Expression, index: number | string): undefined | Expression => {
     if (typeof index !== 'number' || !isFunction(expr)) return undefined;
 
+    // An operand that the canonical form did not wrap (`2z`, CE-2195) and
+    // whose value is now one number is that value, one element, as in the
+    // `iterator` handler.
+    const settled = new Set<Expression>();
+    const ops = expr.ops.map((op) => {
+      const value = settledScalarJoinOperand(op);
+      if (value === undefined) return op;
+      settled.add(value);
+      return value;
+    });
+    const single = (op: Expression): boolean =>
+      isAtomicJoinOperand(op) || settled.has(op);
     const countOf = (op: Expression): number | undefined =>
-      isAtomicJoinOperand(op) ? 1 : smallCount(op);
+      single(op) ? 1 : smallCount(op);
 
     // A set-kind result has to be indexed through the DEDUPLICATED
     // enumeration, and a keyed one through the MERGED entries, so that
@@ -12801,7 +12820,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     if (producesMergedView(expr)) {
       return distinctAt(expr, index, () => {
         let total = 0;
-        for (const op of expr.ops) {
+        for (const op of ops) {
           const count = countOf(op);
           if (count === undefined || !Number.isFinite(count)) return undefined;
           total += count;
@@ -12813,7 +12832,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     // A negative index counts from the end of the joined collection
     if (index < 0) {
       let total = 0;
-      for (const op of expr.ops) {
+      for (const op of ops) {
         const count = countOf(op);
         if (count === undefined || !Number.isFinite(count)) return undefined;
         total += count;
@@ -12823,13 +12842,13 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
     if (index < 1) return undefined;
 
     // Walk the sources, skipping over each one's elements
-    for (const op of expr.ops) {
+    for (const op of ops) {
       // A count that is a `bigint`, or a `number` that is not a safe integer
       // (`Range(1, 10^20)`), is larger than every position that `index` can
       // hold, so the element is in this part. `smallCount()` reads such a
       // count as not known, and `First(Join(Permutations(Range(1, 25)),
       // [1]))` was `Missing`.
-      const exact = isAtomicJoinOperand(op) ? 1 : op.count;
+      const exact = single(op) ? 1 : op.count;
       const count =
         typeof exact === 'bigint' ||
         (typeof exact === 'number' &&
@@ -12839,7 +12858,7 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
           : exact;
       if (count === undefined) return undefined;
       if (index <= count) {
-        if (isAtomicJoinOperand(op)) return op;
+        if (single(op)) return op;
         if (op.isIndexedCollection) return op.at(index);
         // An application with no collection handlers whose type is a list
         // (a broadcast `L + P`, `PointList(A, B)`) is not an indexed
@@ -27149,6 +27168,33 @@ export function* reduceCollection<T>(
 }
 
 /**
+ * The value of a `Join` operand that the canonical form did not wrap because
+ * its value could be a list (`2z` with `z` untyped when the join was built,
+ * CE-2195), when that value is now one number: the operand is then one
+ * element, as in the evaluation. `undefined` for every other operand. Reads
+ * the value by evaluating the operand, which is done only for an operand
+ * whose type is not a collection (`2z` once `z` holds a number), never for
+ * a source of elements such as `Sort(L)`.
+ */
+function settledScalarJoinOperand(op: Expression): Expression | undefined {
+  if (isAtomicJoinOperand(op) || op.isCollection) return undefined;
+  if (typeCouldBeCollection(op.type.type)) return undefined;
+  const value = op.evaluate();
+  return !value.isCollection && isProvablyScalarJoinOperand(value)
+    ? value
+    : undefined;
+}
+
+/**
+ * True when the `Join` operand `op` is one element: a tuple
+ * (`isAtomicJoinOperand`), or an operand whose value is now one number
+ * (`settledScalarJoinOperand`).
+ */
+function isOneElementJoinOperand(op: Expression): boolean {
+  return isAtomicJoinOperand(op) || settledScalarJoinOperand(op) !== undefined;
+}
+
+/**
  * Is this `Join` operand contributed as a single element rather than spliced?
  *
  * A tuple is an `indexed_collection` (load-bearing — see
@@ -27163,10 +27209,11 @@ export function* reduceCollection<T>(
  *
  * Keyed on the static type, so a tuple-typed symbol routes too.
  *
- * A SCALAR operand never reaches this predicate: the `canonical` handler
- * wraps it in a one-element `List` (`wrapScalarJoinOperand`), so
- * `Join([1, 2], 3)` is `Join([1, 2], [3])` and every handler here sees only
- * collections and tuples.
+ * A provable SCALAR operand never reaches this predicate: the `canonical`
+ * handler wraps it in a one-element `List` (`wrapScalarJoinOperand`), so
+ * `Join([1, 2], 3)` is `Join([1, 2], [3])`. An operand that may be a list
+ * (`2z` with `z` untyped) is not wrapped; when its value is one number, it
+ * is one element too (`settledScalarJoinOperand`).
  */
 function isAtomicJoinOperand(op: Expression): boolean {
   return isTupleOrTupleUnionShapedType(op.type.type);
@@ -27272,6 +27319,9 @@ function isProvablyScalarJoinOperand(op: Expression): boolean {
   if (isTupleOrTupleUnionShapedType(op.type.type)) return false;
   // A mapped number parameter can be a collection (CE-1270).
   if (isUntypedAtCollectionSlot(op)) return false;
+  // So can a mapping operator applied to one, or to a symbol with no type
+  // (`2a`): its type `number` describes only a number argument (CE-2195).
+  if (mapsOverUntypedOperand(op)) return false;
   const atomic = (t: Type): boolean => {
     if (t === 'unknown' || t === 'any' || t === 'value') return false;
     if (typeof t !== 'string' && t.kind === 'union')

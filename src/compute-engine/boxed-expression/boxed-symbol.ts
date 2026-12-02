@@ -1180,6 +1180,29 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   /**
+   * True when this occurrence is a free name that resolves to no definition,
+   * and whose type is a number only because operators that map over a
+   * collection required it (`2z`): its unit recorded only uses that map
+   * (`setScalarUsesMap()` in `_inferInEnvironment()`), so the value of the
+   * name can still be a list. The free-name counterpart of
+   * `isMappedNumberParameter()` (`validate.ts`), read by
+   * `isMappedNumberFreeName()` (`type-guards.ts`, CE-2195).
+   */
+  get _isMappedNumberFreeName(): boolean {
+    if (!this._isFreeName || this._def !== undefined) return false;
+    if (this._freeNameBinding() !== undefined) return false;
+    const t = this.type.type;
+    if (t === 'never' || !isSubtype(t, 'number')) return false;
+    const home = this._homeScope!;
+    const state = this.engine._boxingState;
+    const uses =
+      state.trialEnvironment()?.scalarUsesMap(home, this._id) ??
+      state.currentOperation()?.scalarUsesMap(home, this._id) ??
+      this._env?.scalarUsesMap(home, this._id);
+    return uses === true;
+  }
+
+  /**
    * The entry that this occurrence reads under the key `key` (a home scope
    * or a value definition): the entry of the environment of the operation
    * in progress, through its parents, and else the entry of the environment
