@@ -48,6 +48,11 @@
   body in an ordinary function. A member of a whole-sum conformance is
   checked at each variant. A member of a conditional conformance (`where`)
   is not checked yet (CE-2264).
+- **A sum or a product written with `\limits` or `\nolimits` has its value**
+  (CE-2233). `\sum\limits_{k=1}^{3} k` was an `unexpected-command` error:
+  the parser read `\limits` as the body of the sum. It is now `6`. The parser
+  skips `\limits` and `\nolimits` after `\sum`, `\prod` and `\int`, because
+  these commands change only where TeX draws the bounds.
 - **A function defined by clauses has the type and the derivative of a call
   that takes a list whole** (CE-2177). After
   `ce.declare('f', '(broadcastable<number>, number) -> number')` and two

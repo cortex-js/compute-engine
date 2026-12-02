@@ -5396,6 +5396,9 @@ function parseBigOp(name: string, minPrec: number) {
         })
       );
     parser.skipSpace();
+    // `\limits` and `\nolimits` change only where TeX draws the bounds
+    if (parser.match('\\limits') || parser.match('\\nolimits'))
+      parser.skipSpace();
 
     // Diagnostics: checkpoint before the sub/superscripts so that references to
     // the bound index variable — in the subscript (`i=1`) and in the body —

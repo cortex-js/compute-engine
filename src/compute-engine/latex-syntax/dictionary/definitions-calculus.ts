@@ -141,9 +141,9 @@ function parseIntegralAt(command: string, nIntegrals = 1) {
     // limits and differential (see `nIntegrals`) — while `\iint` / `\iiint`
     // pass nIntegrals=2/3 to bind several differentials to this one level.
 
-    // Skip space or a `\limits` command
+    // Skip space or a `\limits` or `\nolimits` command
     parser.skipVisualSpace();
-    parser.match('\\limits');
+    if (!parser.match('\\limits')) parser.match('\\nolimits');
     parser.skipSpace();
 
     // Are there some superscripts or subscripts?
