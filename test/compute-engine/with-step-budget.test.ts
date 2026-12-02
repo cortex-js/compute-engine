@@ -176,7 +176,7 @@ describe('withStepBudget', () => {
   test('an Epsil program under a spent budget answers an error value naming the budget', () => {
     const ce = new ComputeEngine();
     const r = ce.withStepBudget({ steps: 0, label: 'epsil' }, () =>
-      executeEpsil(ce, 'sum(k^2 for k in 1..20000)')
+      executeEpsil(ce, 'sum([k^2 for k in 1..20000])')
     );
     expect(r.value.operator).toBe('Error');
     expect(r.value.ops?.[1]?.string).toBe('step-budget');

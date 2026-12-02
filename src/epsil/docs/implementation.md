@@ -70,7 +70,14 @@ Ignoring source-location metadata, the expression is:
 ```
 
 Empty source gives `["Program"]`. The parser recovers from most syntax errors
-and returns a partial expression alongside its diagnostics. Every parsed node also carries source offsets so a
+and returns a partial expression alongside its diagnostics. `executeEpsil` does
+not run a program whose parse has an error: it returns the diagnostics and
+`Nothing`, because the partial expression is the parser's guess at the
+program. A warning does not stop the run. `checkEpsil` and the editor
+functions read the partial expression. With a parse error, the static type
+check covers the top-level statements that hold no error and read no name
+that a statement with an error may bind; `executeEpsil` and `checkEpsil`
+report its diagnostics with the parse errors. Every parsed node also carries source offsets so a
 host can associate a diagnostic or expression with the original text.
 
 The tree is exactly what was written: the lowercase spelling of a library
@@ -276,6 +283,15 @@ Host-state pragmas remain disabled unless
 `allowHostPragmas: true` is explicitly supplied. Pragma values are computed by
 the parser and inserted into the produced MathJSON before execution begins.
 
+The `resolveImport` option resolves the `import` statements of the program:
+given `{ specifier?, name }`, it returns the scope that holds the definition
+(`{ scope, name? }`), or `undefined`. It is set as `ce.importResolver` for the
+run, and the previous resolver is put back when the run ends, also when it
+throws. `executeEpsilAsync()`, `checkEpsil()` and the editor functions
+(`epsilCompletions()`, `epsilHover()`, `epsilDefinition()`,
+`epsilSignatureHelp()`) take the same option; the editor functions read the
+type of an imported name from the definition that it resolves to.
+
 A host can give an evaluation an explicit time budget by wrapping it in the
 engine's `withTimeLimit()` span:
 
@@ -290,7 +306,98 @@ When the budget expires the program stops: `result.value` is the
 `Error("Timeout exceeded", "timeout")` of the statement that hit the deadline,
 `result.valueRange` points at that statement, and no later statement runs.
 See [Evaluation](/epsil/evaluation/#interruptibility) for the rest of the
-cancellation model.
+cancellation model. The option `timeLimitMs` does the same without the span:
+`executeEpsil(ce, source, { timeLimitMs: 500 })`. It bounds the whole run,
+beside `statementTimeLimitMs`, which bounds each statement.
+
+### What a run reports
+
+Beside `value` and `diagnostics`, the result describes the run statement by
+statement:
+
+- `values`: each top-level name that the program declares (`let`, `const`)
+  or assigns, with its value after the run (`expression`), the type of its
+  binding (`type`), `constant`, and the annotation as written
+  (`declaredType`). A name that the program only reads from the scope
+  around it is not listed, and neither is a function.
+- `functions`: each function of a `function` statement, with one canonical
+  `DefineFunction` MathJSON expression for each clause. A host boxes and
+  evaluates the clauses on another engine to declare the function there.
+- `statements`: one report for each statement that ran, in source order:
+  its range, its route (`declaration` for a `function`, `type`, `protocol`,
+  conformance, `import` or `export` statement, `interpreted` otherwise), the
+  top-level names it declares or assigns, and its time in milliseconds.
+
+```js
+const ce = new ComputeEngine();
+const result = executeEpsil(
+  ce,
+  "const t = 1/3\nfunction f(x) { x + t }\nlet y = f(1)\ny"
+);
+result.values.map((v) => [v.name, v.type.toString(), v.expression.toString()]);
+// ➔ [["t", "rational<0.33..0.34>", "1/3"], ["y", "number", "4/3"]]
+result.functions[0].clauses;
+// ➔ [["DefineFunction", "f", ["Function", ["Block", ["Add", "x", "t"]], "x"]]]
+result.statements.map((s) => [s.route, s.names]);
+// ➔ [["interpreted", ["t"]], ["declaration", ["f"]], ["interpreted", ["y"]], ["interpreted", []]]
+```
+
+The names stay bound in the scope the program ran in, so
+`ce.box("y").evaluate()` gives `4/3` after the run.
+
+A statement whose value holds an error, and which reads a name that an
+earlier statement that failed set, also through a function of the program,
+gives one diagnostic, `depends-on-failed`, in place of a `runtime-error` that
+repeats the first failure. It underlines the place that the `runtime-error`
+would have underlined, and its note points at the failed statement. A
+statement whose value also holds an error of its own keeps the
+`runtime-error` of that error. The last statement keeps its error as the
+value of the program.
+
+### The compile modes
+
+With `mode: 'compile'`, each statement that is not a declaration is
+compiled to JavaScript on its own and run. Its inputs are the names it
+reads, and the names that the functions it calls read; its outputs are the
+names it writes. A value goes from one compiled statement to the next as a
+JavaScript value; each top-level name is bound in the scope of the program
+when the run ends. Every number is a float: a statement that runs with the
+engine gives the numeric value of its result.
+
+A statement that does not compile runs with the engine, and the next
+statement is compiled again. Its report has the route `interpreted` and
+`declined`, with a code, a message and the input that caused it, when one
+did: the code of the compiler (`outside-profile`, ...), `symbolic-input` (a
+name with no value), `unknown-input-type` (a name whose type is not one
+shape), `stale-read` (a function that the statement calls reads a name that
+the statement assigns), `unsupported-type` (a string, a record, a function
+value, a complex number) or `result-mismatch` (the compiled value is not of
+the type of the name). The report of a compiled statement has the route
+`compiled`, and its `time` is split into `compile`, `run` and `convert`.
+
+```js
+const ce = new ComputeEngine();
+const result = executeEpsil(
+  ce,
+  'const t = 1/3\nlet s = 0\nfor i in 1..10 { s += i * t }\nlet name = "total"\ns',
+  { mode: "compile" }
+);
+result.statements.map((s) => [s.route, s.declined?.code]);
+// ➔ [["compiled"], ["compiled"], ["compiled"], ["interpreted", "unsupported-type"], ["compiled"]]
+result.values.map((v) => [v.name, v.type.toString(), v.js]);
+// ➔ [["t", "real", 0.3333333333333333], ["s", "number", 18.333333333333332], ["name", "string", undefined]]
+```
+
+`iterationBudget` limits the loop passes of each compiled statement: over
+it, the value of the program is
+`Error("Compiled code ran more than 100 ...", "iteration-limit-exceeded")`
+and the run stops. With `parallel: true`, `executeEpsilAsync()` runs the
+`parallel for` loops of a compiled statement on `ce.workers`, and the report
+of the statement lists them in `loops`. A run with `debug` hooks uses the
+interpret mode.
+
+`mode: 'compile-only'` makes a statement that does not compile an error,
+`compile-declined`, for tests that check that a program compiles whole.
 
 ### Asynchronous execution
 
@@ -1113,7 +1220,13 @@ same call. The option `pipes` (`false` by default) also writes a chain of
 three or more nested calls as a pipeline, as `epsil fix --pipes` does; the
 guard then reads each stage that has one `_` as the call it stands for. It
 needs `ce`, whose library tells which functions read their operand as
-written; without `ce`, no pipeline is written.
+written; without `ce`, no pipeline is written. The option `loops` (`false` by
+default) also writes a loop that builds a list or counts as a comprehension or
+the length of a comprehension, as `epsil fix --loops` does. The two forms parse to different
+MathJSON, so the rule checks conditions instead (the body and the collection
+call only library functions without effect, the variable is written nowhere else) and the
+program must have no new static error. `epsilIdioms()` lists these rewrites
+when `ce` is given.
 
 `epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
 rewrite, each checked alone against the source, with its offsets and its

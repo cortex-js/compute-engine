@@ -144,6 +144,7 @@ import {
   SYMBOL_DEFAULT_MESSAGE,
   boxParameterDefault,
   isConstantSymbolDefault,
+  laterLiteralConstantDefault,
   literalSymbolNames,
   markSignatureMarkerOperand,
   literalParameterDefault,
@@ -1288,7 +1289,9 @@ export function canonicalFunctionLiteralArguments(
   // number, a string, a boolean, `[]`, `{}`, or a constant symbol
   // (`isConstantSymbolDefault()`: a constant — a library constant or a
   // symbol declared constant — or a symbol that the annotation of the
-  // parameter lists, `mode: symbol<Auto> = Auto`). The
+  // parameter lists, `mode: symbol<Auto> = Auto`), or a top-level constant
+  // with a literal value that the program declares later, whose value is
+  // the default (`laterLiteralConstantDefault()`). The
   // symbol is checked before the default is canonicalized, so that a
   // refused symbol is not declared. Its
   // check against the parameter type happens after the body is
@@ -1327,7 +1330,19 @@ export function canonicalFunctionLiteralArguments(
         ],
         x.toString()
       );
+    // A top-level constant with a literal value that the program declares
+    // after this statement (user decision D7): the default is its value, so
+    // a call made before the `const` statement runs gets it too.
+    const later =
+      name !== undefined
+        ? laterLiteralConstantDefault(
+            ce,
+            name,
+            functionLiteralParameterType(target)
+          )
+        : undefined;
     if (
+      later === undefined &&
       name !== undefined &&
       name !== 'True' &&
       name !== 'False' &&
@@ -1337,7 +1352,7 @@ export function canonicalFunctionLiteralArguments(
         ['expected-a-literal-default', SYMBOL_DEFAULT_MESSAGE],
         x.toString()
       );
-    const defaultOp = x.op2.canonical;
+    const defaultOp = later ?? x.op2.canonical;
     if (literalParameterDefault(defaultOp) === undefined)
       return ce.error(
         [
@@ -3770,13 +3785,18 @@ function awaitedApplication(
  * An application that waits because the type of an argument does not decide an
  * annotation of the literal (`isUndecidedLiteralApplication`) has the same
  * answer: `declined` when the caller supplies one, otherwise the inert `Apply`.
+ *
+ * `lambdaCell` keeps the function that calls a function literal
+ * (`makeLambda()`) between the calls of one caller (`literalApplier()`).
+ * Without it, each call makes that function again.
  */
 export function apply(
   fn: Expression,
   args: ReadonlyArray<Expression>,
   options?: ApplyOptions,
   errorPolicy: ErrorArgPolicy = 'bubble',
-  declined?: Expression
+  declined?: Expression,
+  lambdaCell?: LambdaCell
 ): Expression {
   // Rung 2: applying something that IS an error bubbles it (`err(x)`), as does
   // applying a function literal to an error argument.
@@ -3832,7 +3852,11 @@ export function apply(
   if (isFunction(fn, 'Apply') && denotesFunction(fn.op1))
     return fn.engine._fn('Apply', [fn.op1, ...args]);
 
-  const result = makeLambda(fn, errorPolicy)?.(args, options);
+  const lambda =
+    lambdaCell === undefined
+      ? makeLambda(fn, errorPolicy)
+      : (lambdaCell.lambda ??= makeLambda(fn, errorPolicy));
+  const result = lambda?.(args, options);
   // An application with awaited statements (`awaitStatements`) answers a
   // `Promise`, which gives `undefined` when the application declines.
   if (isThenable(result))
@@ -3850,6 +3874,28 @@ export function apply(
       ? (declined ?? result)
       : result;
   return declined ?? fn.engine.function('Apply', [fn, ...args]);
+}
+
+/** The function that calls a function literal (`makeLambda()`), kept between
+ * the calls of `apply()` that one caller makes for one literal. */
+type LambdaCell = { lambda?: ReturnType<typeof makeLambda> };
+
+/**
+ * A function that applies `fn` to arguments, with the answer of
+ * `apply(fn, args, options)`.
+ *
+ * The function that calls a function literal (`makeLambda()`) is made at the
+ * first call and kept for the later ones, as the definition of a named
+ * function keeps it (`applicable()`). `apply()` alone makes it at each call,
+ * and with it the signature of the literal: each call parses the type
+ * annotations of the parameters again. Use this function when one literal is
+ * applied many times, for example the constructor function of a type.
+ */
+export function literalApplier(
+  fn: Expression
+): (args: ReadonlyArray<Expression>, options?: ApplyOptions) => Expression {
+  const cell: LambdaCell = {};
+  return (args, options) => apply(fn, args, options, 'bubble', undefined, cell);
 }
 
 /**
@@ -3949,9 +3995,16 @@ export function evaluateStatements(
       ].includes(op.operator);
     try {
       if (program) checkDeadline(ce._deadlineFrame);
+      // The runner of the `compile` mode of `executeEpsil()`, if any, runs
+      // the statement as compiled code or evaluates it.
+      const runner = program ? ce._epsilStatementRunner : undefined;
       const evaluate = () =>
         ce._boxingState.asProgramStatement(() =>
-          op.evaluate(i === last ? lastStatementOptions : undefined)
+          runner === undefined
+            ? op.evaluate(i === last ? lastStatementOptions : undefined)
+            : runner.run(op, i, () =>
+                op.evaluate(i === last ? lastStatementOptions : undefined)
+              )
         );
       result =
         program && ce._epsilStatementTimeLimitMs !== undefined
@@ -4024,7 +4077,8 @@ export function evaluateStatements(
       h === 'Break' ||
       h === 'Continue' ||
       (!program && h === 'Error') ||
-      (program && isTimeoutCancellation(failure))
+      (program && isTimeoutCancellation(failure)) ||
+      (program && ce._epsilStatementRunner?.stopped === true)
     )
       break;
   }
@@ -4050,6 +4104,10 @@ function programFailureValue(ce: ComputeEngine, error: unknown): Expression {
   if (error instanceof Error && error.name === 'ConstantAssignmentError') {
     const name = (error as Error & { constantName: string }).constantName;
     return ce.error(['constant-assignment', name]);
+  }
+  if (error instanceof Error && error.name === 'ReadOnlyImportError') {
+    const name = (error as Error & { importName: string }).importName;
+    return ce.error(['read-only-import', name]);
   }
   return ce._fn('Error', [ce.string(message)]);
 }
@@ -4361,7 +4419,7 @@ export async function evaluateStatementsAsync(
       if (program) inOwnFrame(() => checkDeadline(ce._deadlineFrame));
       if (signal?.aborted)
         throw new CancellationError({ cause: signal.reason });
-      const evaluate = () =>
+      const evaluateOp = () =>
         op.evaluateAsync({
           signal,
           numericApproximation: i === last ? numericApproximation : undefined,
@@ -4369,6 +4427,37 @@ export async function evaluateStatementsAsync(
           _contextStack: stack,
           _precisionWindow: precisionWindow,
         });
+      // The runner of the `compile` mode of `executeEpsilAsync()`, if any,
+      // runs the statement as compiled code or evaluates it, with the
+      // deadline frame of the statement on the engine when it starts. After
+      // an `await` of an earlier statement, the frame on the engine is the
+      // frame outside the run: the frame of the statement is the one its
+      // context stack carries, merged with a span around this call (the
+      // statement time limit), as `runWithEvaluationEffects()` merges them.
+      // An evaluation that the runner starts after a wait reads the same
+      // frame, as `evaluateOp()` reads it when it starts.
+      const runner = program ? ce._epsilStatementRunner : undefined;
+      const evaluate =
+        runner === undefined
+          ? evaluateOp
+          : () => {
+              const frame = mergeDeadlineFrames(
+                ce._deadlineFrame,
+                deadlineFrameOf(stack)
+              );
+              const inFrame = <T>(fn: () => T): T => {
+                const outside = ce._deadlineFrame;
+                ce._deadlineFrame = frame;
+                try {
+                  return fn();
+                } finally {
+                  ce._deadlineFrame = outside;
+                }
+              };
+              return inFrame(() =>
+                runner.runAsync(op, i, () => inFrame(evaluateOp), signal)
+              );
+            };
       result = await inOwnFrame(() =>
         program && ce._epsilStatementTimeLimitMs !== undefined
           ? (() => {
@@ -4437,7 +4526,8 @@ export async function evaluateStatementsAsync(
       h === 'Break' ||
       h === 'Continue' ||
       (!program && h === 'Error') ||
-      (program && isTimeoutCancellation(failure))
+      (program && isTimeoutCancellation(failure)) ||
+      (program && ce._epsilStatementRunner?.stopped === true)
     )
       break;
   }
@@ -6178,23 +6268,29 @@ function placeholderBindings(expr: Expression): Set<BoxedValueDefinition> {
     if (e.operator === 'Block' && scope !== undefined) {
       const locals = new Set(blockLocalNames(e));
       for (const [name, b] of scope.bindings) {
-        if (!('value' in b) || locals.has(name)) continue;
-        const def = b.value;
-        if (
-          def.inferredType &&
-          def.value === undefined &&
-          def._blockLocal !== true &&
-          (b as { _declaredByStatement?: boolean })._declaredByStatement !==
-            true &&
-          !isFunctionLiteralParameter(def)
-        )
-          result.add(def);
+        if (!locals.has(name) && isPlaceholderEntry(b))
+          result.add((b as { value: BoxedValueDefinition }).value);
       }
     }
     for (const op of e.ops) visit(op);
   };
   visit(expr);
   return result;
+}
+
+/** True when the scope entry `entry` of a `Block` holds a binding that
+ * boxing declared for a free symbol (`placeholderBindings`). */
+function isPlaceholderEntry(entry: BoxedDefinition | undefined): boolean {
+  if (entry === undefined || !('value' in entry)) return false;
+  const def = entry.value;
+  return (
+    def.inferredType &&
+    def.value === undefined &&
+    def._blockLocal !== true &&
+    (entry as { _declaredByStatement?: boolean })._declaredByStatement !==
+      true &&
+    !isFunctionLiteralParameter(def)
+  );
 }
 
 /** Every name in `exprs`: the symbols, the operators and the bound names.
@@ -6298,6 +6394,80 @@ export function renameCapturingBinder(
     if (e instanceof UnavoidableCapture) return undefined;
     throw e;
   }
+}
+
+/**
+ * The binder `node` with each bound name renamed to a fresh name that would
+ * capture a free name of a value that a rewrite puts below it
+ * (`renameCapturingBinder`), for the `visitBinder` hook of
+ * `rewriteWithBinders`. `shadowed` holds the names shadowed at `node`, and
+ * `valueAt` gives the value that the rewrite puts in place of a symbol that
+ * no binder shadows, or `undefined` when it keeps the symbol. The calculus
+ * operators use it when they read the formula that a symbol holds
+ * (`withFormulaValues()`, `library/calculus.ts`): with `G := sin(x)`,
+ * `Sum(G, Limits(x, 1, 3))` becomes `Sum(sin(x), Limits(x_1, 1, 3))`.
+ *
+ * `undefined` when `node` binds no name that captures, and when the rename
+ * cannot be decided before the node runs: the rewrite then puts the value
+ * below the binder as it is.
+ *
+ * The names that `node` binds are the parameters of a `Function` literal,
+ * the names of its scope and the locals of a `Block`. A name of the scope
+ * that holds the binding of a parameter of a literal
+ * (`isEnclosingParameterEntry`), or of the scope of a `Block` that holds a
+ * binding that boxing made for a free symbol (`isPlaceholderEntry`), is not
+ * bound by `node`. A held node other than a literal (it is not canonical
+ * and has no scope) is not renamed: the walk of the rewrite does not read
+ * the names that its syntax binds.
+ */
+export function renameBinderCapturingValues(
+  node: Expression,
+  shadowed: ReadonlySet<string> | undefined,
+  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined
+): Expression | undefined {
+  if (!isFunction(node)) return undefined;
+  const isLiteral = node.operator === 'Function';
+  if (!isLiteral && !node.isCanonical && node.localScope === undefined)
+    return undefined;
+  const isBlock = node.operator === 'Block';
+  const locals = blockLocalNames(isLiteral ? node.ops[0] : node);
+  const bound = [
+    ...boundVariableNames(node).filter((name) => {
+      const entry = node.localScope?.bindings.get(name);
+      return (
+        locals.includes(name) ||
+        !(
+          isEnclosingParameterEntry(entry) ||
+          (isBlock && isPlaceholderEntry(entry))
+        )
+      );
+    }),
+    ...locals.filter((name) => !node.localScope?.bindings.has(name)),
+  ];
+  if (bound.length === 0) return undefined;
+  // Every value that the rewrite puts below `node`: the fresh names avoid
+  // their names too.
+  const values = new Map<Expression, ReadonlySet<string>>();
+  const captured = new Set<string>();
+  rewriteWithBinders(
+    node,
+    (sym, here) => {
+      if (here === undefined || here.has(sym.symbol)) return sym;
+      const value = valueAt(sym);
+      if (value === undefined) return sym;
+      let free = values.get(value);
+      if (free === undefined) {
+        free = freeNamesOf(value);
+        values.set(value, free);
+      }
+      for (const name of bound)
+        if (here.has(name) && free.has(name)) captured.add(name);
+      return sym;
+    },
+    shadowed
+  );
+  if (captured.size === 0) return undefined;
+  return renameCapturingBinder(node, [...captured], [...values.keys()], false);
 }
 
 /**

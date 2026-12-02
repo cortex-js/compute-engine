@@ -1,4 +1,8 @@
 import type { MathJsonExpression } from '../../src/math-json/types';
+import {
+  hasTruthTableRow,
+  truthTableBits,
+} from '../../src/compute-engine/symbolic/logic-utils';
 import { engine as ce } from '../utils';
 
 function box(expr: any) {
@@ -846,6 +850,457 @@ describe('Prime Implicants and Minimal Forms', () => {
     // A XOR B = (A ∧ ¬B) ∨ (¬A ∧ B) - two prime implicants
     const result = ce.expr(['PrimeImplicants', ['Xor', 'A', 'B']]).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(`[!A && B,A && !B]`);
+  });
+
+  // CE-1859: the truth table of the formula is computed for all its rows at
+  // once (`truthTableBits()`), and a round of the Quine-McCluskey algorithm
+  // finds the terms that combine by a key, not by a comparison of each pair.
+  describe('the truth table and the terms of a large formula (CE-1859)', () => {
+    type Json = MathJsonExpression;
+    const NAMES = Array.from(
+      { length: 12 },
+      (_, i) => `Q${String.fromCharCode(65 + i)}`
+    );
+
+    /** A repeatable sequence of numbers in [0, 1). */
+    const sequence = (seed: number) => () => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed / 2 ** 31;
+    };
+
+    /** The value of a formula for an assignment, by the definition of each
+     * connective. */
+    function truth(expr: Json, env: Record<string, boolean>): boolean {
+      if (typeof expr === 'string') {
+        if (expr === 'True') return true;
+        if (expr === 'False') return false;
+        return env[expr];
+      }
+      const [head, ...ops] = expr as [string, ...Json[]];
+      const values = ops.map((x) => truth(x, env));
+      if (head === 'Not') return !values[0];
+      if (head === 'And') return values.every(Boolean);
+      if (head === 'Or') return values.some(Boolean);
+      if (head === 'Nand') return !values.every(Boolean);
+      if (head === 'Nor') return !values.some(Boolean);
+      if (head === 'Xor') return values.filter(Boolean).length % 2 === 1;
+      if (head === 'Implies') return !values[0] || values[1];
+      if (head === 'Equivalent') return values[0] === values[1];
+      throw new Error(`unexpected ${JSON.stringify(expr)}`);
+    }
+
+    function assignments(names: string[]): Record<string, boolean>[] {
+      const result: Record<string, boolean>[] = [];
+      for (let i = 0; i < 1 << names.length; i++)
+        result.push(
+          Object.fromEntries(names.map((v, k) => [v, ((i >> k) & 1) === 1]))
+        );
+      return result;
+    }
+
+    it('reads each connective as the interpreter evaluates it', () => {
+      // This pins the reference `truth()` of the tests below to the
+      // interpreter, one connective at a time.
+      const formulas: Json[] = [
+        ['Xor', 'QA', 'QB', 'QC'],
+        ['Nand', 'QA', 'QB', 'QC'],
+        ['Nor', 'QA', 'QB', 'QC'],
+        ['Implies', 'QA', 'QB'],
+        ['Equivalent', 'QA', 'QB'],
+      ];
+      for (const formula of formulas)
+        for (const env of assignments(['QA', 'QB', 'QC'])) {
+          const value = ce
+            .expr(formula)
+            .subs(
+              Object.fromEntries(
+                Object.entries(env).map(([k, v]) => [k, v ? 'True' : 'False'])
+              )
+            )
+            .evaluate();
+          expect(value.json).toBe(truth(formula, env) ? 'True' : 'False');
+        }
+    });
+
+    it('gives forms that have the value of the formula in every row', () => {
+      const random = sequence(1859);
+      const pick = <T>(xs: T[]): T => xs[Math.floor(random() * xs.length)];
+      const formula = (names: string[], depth: number): Json => {
+        const r = random();
+        if (depth === 0 || r < 0.25)
+          return random() < 0.06 ? pick(['True', 'False']) : pick(names);
+        if (r < 0.4) return ['Not', formula(names, depth - 1)];
+        if (r < 0.6)
+          return [
+            pick(['Implies', 'Equivalent']),
+            formula(names, depth - 1),
+            formula(names, depth - 1),
+          ];
+        return [
+          pick(['And', 'Or', 'Xor', 'Nand', 'Nor']),
+          ...Array.from({ length: 1 + Math.floor(random() * 4) }, () =>
+            formula(names, depth - 1)
+          ),
+        ];
+      };
+      // With 5 variables the table has 32 rows, one element of the bit set;
+      // with 6 and 7 variables it has two and four elements.
+      for (let n = 0; n < 60; n++) {
+        const names = NAMES.slice(0, 2 + (n % 6));
+        const expr = formula(names, 2 + (n % 4));
+        const dnf = ce.expr(['MinimalDNF', expr]).evaluate().json;
+        const cnf = ce.expr(['MinimalCNF', expr]).evaluate().json;
+        for (const env of assignments(names)) {
+          expect(truth(dnf, env)).toBe(truth(expr, env));
+          expect(truth(cnf, env)).toBe(truth(expr, env));
+        }
+      }
+    });
+
+    it('keeps the order of the terms', () => {
+      // The disjunctive normal form of a truth table of 5 variables, which
+      // takes several rounds of the algorithm. The order of the prime
+      // implicants and the terms of the cover are part of the result: the
+      // order comes from the order in which the terms of a round combine.
+      const random = sequence(5);
+      const names = NAMES.slice(0, 5);
+      const table: Json = [
+        'Or',
+        ...assignments(names)
+          .filter(() => random() < 0.5)
+          .map((env): Json => [
+            'And',
+            ...names.map((v): Json => (env[v] ? v : ['Not', v])),
+          ]),
+      ];
+      // `a` is the variable `QA` and `A` is `Not(QA)`; the literals of a
+      // term are written together and the terms are separated by a space.
+      const operands = (expr: Json): Json[] =>
+        Array.isArray(expr) && expr[0] !== 'Not'
+          ? (expr.slice(1) as Json[])
+          : [expr];
+      const literal = (expr: Json): string =>
+        typeof expr === 'string'
+          ? expr[1].toLowerCase()
+          : ((expr as Json[])[1] as string)[1];
+      const compact = (op: string): string =>
+        operands(ce.expr([op, table]).evaluate().json)
+          .map((term) => operands(term).map(literal).join(''))
+          .join(' ');
+      expect(compact('PrimeImplicants')).toBe(
+        'bcDE ACe ADe BDe ACd CdE aBD aBE aCE aDE Abe Abd bCd Abc'
+      );
+      expect(compact('PrimeImplicates')).toBe(
+        'abde acde abCe abCD bCDE AbDE ABdE ACDE ABCE ABCD'
+      );
+      expect(compact('MinimalDNF')).toBe('aBE bCd ADe Abc BDe ACd aDE');
+      expect(compact('MinimalCNF')).toBe('acde AbDE ABdE ABCD abCe abCD');
+    });
+
+    it('stops when the step budget of the caller is spent', () => {
+      // A disjunction of 12 variables has about 500,000 terms.
+      const expr = ce.expr(['PrimeImplicants', ['Or', ...NAMES]]);
+      expect(() =>
+        ce.withStepBudget({ steps: 10 }, () => expr.evaluate())
+      ).toThrow('Step budget exhausted');
+    });
+
+    it('gives the prime implicants of a disjunction of 12 variables', () => {
+      // This formula has many terms in each round of the algorithm: each
+      // product of literals that has at least one positive literal.
+      const result = ce.expr(['PrimeImplicants', ['Or', ...NAMES]]).evaluate();
+      expect((result.json as string[]).slice(1).sort()).toEqual(NAMES);
+      expect(ce.expr(['MinimalDNF', ['Or', ...NAMES]]).evaluate().json).toEqual(
+        ['Or', ...[...NAMES].reverse()]
+      );
+    });
+
+    it('gives the prime implicates of a conjunction of 12 variables', () => {
+      const result = ce.expr(['PrimeImplicates', ['And', ...NAMES]]).evaluate();
+      expect((result.json as string[]).slice(1).sort()).toEqual(NAMES);
+      expect(
+        ce.expr(['MinimalCNF', ['And', ...NAMES]]).evaluate().json
+      ).toEqual(['And', ...NAMES]);
+    });
+
+    it('does not evaluate the formula again for each row', () => {
+      // The disjunctive normal form of a truth table of 8 variables.
+      const random = sequence(8);
+      const names = NAMES.slice(0, 8);
+      const table: Json = [
+        'Or',
+        ...assignments(names)
+          .filter(() => random() < 0.5)
+          .map((env): Json => [
+            'And',
+            ...names.map((v): Json => (env[v] ? v : ['Not', v])),
+          ]),
+      ];
+      // A step is one cancellation check of the engine, so the count does
+      // not depend on the machine. An evaluation of the formula for each of
+      // the 256 rows spends more steps than this limit; the bit-set table
+      // spends one step for some hundred nodes of the formula.
+      const BUDGET = 1_000_000;
+      const steps = (expr: Json): number => {
+        const boxed = ce.expr(expr);
+        return ce.withStepBudget({ steps: BUDGET }, () => {
+          boxed.evaluate();
+          return BUDGET - ce.stepsLeft!;
+        });
+      };
+      const operand = steps(table);
+      for (const op of [
+        'MinimalDNF',
+        'MinimalCNF',
+        'PrimeImplicants',
+        'PrimeImplicates',
+        'TruthTable',
+      ])
+        expect(steps([op, table]) - operand).toBeLessThan(20);
+    });
+
+    // CE-2215: `IsSatisfiable`, `IsTautology` and `TruthTable` read the
+    // bit-set table too. The first two compute it in blocks of 2^15 rows
+    // (`hasTruthTableRow()`), so a formula of more than 15 variables has
+    // more than one block.
+    describe('IsSatisfiable, IsTautology and TruthTable (CE-2215)', () => {
+      const MANY = Array.from(
+        { length: 20 },
+        (_, i) => `Q${String.fromCharCode(65 + i)}`
+      );
+
+      /** De Morgan's law for the variables `names`, which is always true. */
+      const deMorgan = (names: string[]): Json => [
+        'Equivalent',
+        ['Not', ['And', ...names]],
+        ['Or', ...names.map((v): Json => ['Not', v])],
+      ];
+
+      /** The conjunction that is true in the row `row` only. The first
+       * variable is the most significant bit of the row number. */
+      const rowOnly = (names: string[], row: number): Json => [
+        'And',
+        ...names.map(
+          (v, j): Json =>
+            (row >> (names.length - 1 - j)) & 1 ? v : ['Not', v]
+        ),
+      ];
+
+      const evaluate = (expr: Json): Json => ce.expr(expr).evaluate().json;
+
+      it('decides a formula of 20 variables without an evaluation for each row', () => {
+        // A step is one cancellation check of the engine, so the count
+        // does not depend on the machine. An evaluation of the formula for
+        // each row spends about one step for 50 rows, so it spends 100
+        // steps in the first 10,000 of the 1,048,576 rows. The bit-set
+        // table spends 3 steps.
+        const law = deMorgan(MANY);
+        const within = (expr: Json): Json => {
+          const boxed = ce.expr(expr);
+          return ce.withStepBudget({ steps: 100 }, () => boxed.evaluate().json);
+        };
+        expect(within(['IsTautology', law])).toBe('True');
+        expect(within(['IsSatisfiable', ['Not', law]])).toBe('False');
+        expect(within(['IsSatisfiable', law])).toBe('True');
+        expect(within(['IsTautology', ['Not', law]])).toBe('False');
+      });
+
+      it('finds the one row that decides, in each block of the table', () => {
+        // 17 variables: 4 blocks of 2^15 rows. The rows are the first and
+        // the last of the table, the last and the first of two blocks that
+        // follow each other, and a row inside each of the two other blocks.
+        const names = MANY.slice(0, 17);
+        const rows = [
+          0,
+          2 ** 15 - 1,
+          2 ** 15,
+          2 * 2 ** 15 + 4097,
+          3 * 2 ** 15 + 31,
+          2 ** 17 - 1,
+        ];
+        for (const row of rows) {
+          const one = ce.expr(rowOnly(names, row));
+          expect(hasTruthTableRow(one, names, true)).toBe(true);
+          expect(hasTruthTableRow(one, names, false)).toBe(true);
+          // No assignment other than the one of `row` makes it true.
+          const table = truthTableBits(one, names)!;
+          expect(table.findIndex((word) => word !== 0)).toBe(row >>> 5);
+          expect(Array.from(table.filter((word) => word !== 0))).toEqual([
+            2 ** (row & 31),
+          ]);
+
+          expect(evaluate(['IsSatisfiable', rowOnly(names, row)])).toBe('True');
+          expect(evaluate(['IsTautology', ['Not', rowOnly(names, row)]])).toBe(
+            'False'
+          );
+        }
+        expect(evaluate(['IsTautology', deMorgan(names)])).toBe('True');
+        expect(evaluate(['IsSatisfiable', ['Not', deMorgan(names)]])).toBe(
+          'False'
+        );
+      });
+
+      it('finds no row in a table where the formula has one value', () => {
+        // `ce.expr()` does not evaluate, so these formulas keep their
+        // connectives. The tables of 1 and 3 variables use a part of one
+        // element of the bit set, and the table of 17 variables has 4 blocks.
+        for (const count of [1, 3, 5, 6, 15, 16, 17]) {
+          const names = MANY.slice(0, count);
+          const some = rowOnly(names, 2 ** count - 2);
+          const never = ce.expr(['Xor', some, some]);
+          const always = ce.expr(['Equivalent', some, some]);
+          expect(hasTruthTableRow(never, names, true)).toBe(false);
+          expect(hasTruthTableRow(never, names, false)).toBe(true);
+          expect(hasTruthTableRow(always, names, false)).toBe(false);
+          expect(hasTruthTableRow(always, names, true)).toBe(true);
+        }
+        expect(hasTruthTableRow(ce.expr('True'), [], true)).toBe(true);
+        expect(hasTruthTableRow(ce.expr('True'), [], false)).toBe(false);
+        expect(hasTruthTableRow(ce.expr('False'), [], true)).toBe(false);
+      });
+
+      it('agrees with the whole table for formulas of 16 to 18 variables', () => {
+        const random = sequence(2215);
+        const pick = <T>(xs: T[]): T => xs[Math.floor(random() * xs.length)];
+        const formula = (names: string[], depth: number): Json => {
+          if (depth === 0) return pick(names);
+          const r = random();
+          if (r < 0.2) return ['Not', formula(names, depth - 1)];
+          if (r < 0.4)
+            return [
+              pick(['Implies', 'Equivalent']),
+              formula(names, depth - 1),
+              formula(names, depth - 1),
+            ];
+          // A conjunction or a disjunction of many operands has few rows,
+          // or few rows that it does not have.
+          return [
+            pick(['And', 'Or', 'Nand', 'Nor', 'Xor']),
+            ...Array.from({ length: 2 + Math.floor(random() * 12) }, () =>
+              formula(names, depth - 1)
+            ),
+          ];
+        };
+        let withoutTrueRow = 0;
+        let withoutFalseRow = 0;
+        for (let n = 0; n < 40; n++) {
+          const names = MANY.slice(0, 16 + (n % 3));
+          // Every other formula is a conjunction with the negation of one
+          // of its operands, or the negation of such a conjunction, so that
+          // some formulas have no true row and some have no false row.
+          const part = formula(names, 2);
+          const expr: Json =
+            n % 4 === 1
+              ? ['And', part, formula(names, 1), ['Not', part]]
+              : n % 4 === 3
+                ? ['Nand', part, formula(names, 1), ['Not', part]]
+                : part;
+          const boxed = ce.expr(expr);
+          const table = truthTableBits(boxed, names)!;
+          const hasTrue = table.some((word) => word !== 0);
+          const hasFalse = table.some((word) => word !== -1 >>> 0);
+          expect(hasTruthTableRow(boxed, names, true)).toBe(hasTrue);
+          expect(hasTruthTableRow(boxed, names, false)).toBe(hasFalse);
+          if (!hasTrue) withoutTrueRow += 1;
+          if (!hasFalse) withoutFalseRow += 1;
+        }
+        // The formulas hold both cases where every block is computed.
+        expect(withoutTrueRow).toBeGreaterThanOrEqual(10);
+        expect(withoutFalseRow).toBeGreaterThanOrEqual(10);
+      });
+
+      it('gives the rows of a truth table of 6 and 7 variables', () => {
+        // 64 and 128 rows: two and four elements of the bit set.
+        const random = sequence(64);
+        for (const count of [6, 7]) {
+          const names = MANY.slice(0, count);
+          const expr: Json = [
+            'Xor',
+            ['And', names[0], ['Not', names[count - 1]]],
+            ['Implies', names[1], ['Nor', names[2], names[3]]],
+            [
+              'Or',
+              ...Array.from({ length: 6 }, (_, k) =>
+                rowOnly(names, (k * 37 + Math.floor(random() * 8)) % 2 ** count)
+              ),
+            ],
+          ];
+          const result = evaluate(['TruthTable', expr]) as Json[];
+          expect(result[0]).toBe('List');
+          expect(result[1]).toEqual([
+            'List',
+            ...names.map((v) => `'${v}'`),
+            "'Result'",
+          ]);
+          expect(result.length).toBe(2 + 2 ** count);
+          for (let i = 0; i < 2 ** count; i++) {
+            const values = names.map(
+              (_, j) => ((i >> (count - 1 - j)) & 1) === 1
+            );
+            const env = Object.fromEntries(
+              names.map((v, j) => [v, values[j]])
+            );
+            expect(result[2 + i]).toEqual([
+              'List',
+              ...values.map((x) => (x ? 'True' : 'False')),
+              truth(expr, env) ? 'True' : 'False',
+            ]);
+          }
+        }
+      });
+
+      it('gives a truth table of 10 variables, and none of 11', () => {
+        const ten = MANY.slice(0, 10);
+        const result = evaluate(['TruthTable', deMorgan(ten)]) as Json[];
+        expect(result.length).toBe(2 + 1024);
+        expect(result.slice(2).every((row) => (row as Json[])[11] === 'True')).toBe(
+          true
+        );
+        const eleven = deMorgan(MANY.slice(0, 11));
+        expect((evaluate(['TruthTable', eleven]) as Json[])[0]).toBe(
+          'TruthTable'
+        );
+      });
+
+      it('stays unevaluated for more than 20 variables', () => {
+        const names = [...MANY, 'QU'];
+        expect((evaluate(['IsTautology', deMorgan(names)]) as Json[])[0]).toBe(
+          'IsTautology'
+        );
+        expect(
+          (evaluate(['IsSatisfiable', ['And', ...names]]) as Json[])[0]
+        ).toBe('IsSatisfiable');
+      });
+    });
+
+    it('numbers the rows of the table with the first variable as the most significant bit', () => {
+      const rows = (expr: Json, names: string[]): number[] | undefined => {
+        const table = truthTableBits(ce.expr(expr), names);
+        if (table === undefined) return undefined;
+        const result: number[] = [];
+        for (let i = 0; i < 1 << names.length; i++)
+          if ((table[i >>> 5] >>> (i & 31)) & 1) result.push(i);
+        return result;
+      };
+      expect(rows(['And', 'QA', ['Not', 'QB']], ['QA', 'QB'])).toEqual([2]);
+      expect(rows(['Implies', 'QA', 'QB'], ['QA', 'QB'])).toEqual([0, 1, 3]);
+      // A table of 64 rows, in two elements of the bit set.
+      const six = NAMES.slice(0, 6);
+      expect(rows(['And', ...six], six)).toEqual([63]);
+      expect(rows(['Nor', ...six], six)).toEqual([0]);
+      expect(rows(['And', 'QA', ['Not', 'QF']], six)).toEqual(
+        Array.from({ length: 16 }, (_, k) => 32 + 2 * k)
+      );
+    });
+
+    it('has no table for an expression that is not a formula of the variables', () => {
+      expect(truthTableBits(ce.expr(['And', 'QA', 'QB']), ['QA'])).toBe(
+        undefined
+      );
+      expect(
+        truthTableBits(ce.expr(['And', 'QA', ['Greater', 'x', 0]]), ['QA'])
+      ).toBe(undefined);
+    });
   });
 });
 

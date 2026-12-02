@@ -483,7 +483,15 @@ is `cos(x)`). A parameter of the running call whose value varies with the variab
 read too: with `g(f) := D(f, x)`, `g(x^2)` is `2x`
 (`parameterValueVariesWith()`, `boxed-expression/binders.ts`). `Sum`,
 `Product`, the comprehensions and the other iteration binders keep the rule
-above: with `G := sin(x)`, `Σ_{x=1}^{3} G` is `3sin(x)`.
+above: with `G := sin(x)`, `Σ_{x=1}^{3} G` is `3sin(x)`. They keep it in the
+operand of a calculus operator too, and so do the parameter of a function
+literal of a call and a local of a `Block`: `∫_0^1 Σ_{x=1}^{3} G dx` is
+`3(1 − cos(1))`, and `D(Σ_{x=1}^{n} G·x, x)` is `Σ_{x_1=1}^{n} x_1·cos(x)`.
+The calculus operator renames such a binder to a fresh name before it puts
+the formula below it (`withFormulaValues()`, `library/calculus.ts`). A
+calculus operator in the operand keeps its variable, which is the variable
+of the formula: `∫_0^1 x·(∫_0^1 G dx) dx` is `(1 − cos(1))/2`. A held binder
+(an operand of `Hold`) is not renamed.
 
 A declaration in a pushed scope does not re-point an occurrence that was
 bound earlier; `ce.rebind(expr)` does. `D`, `Integrate`, `Limit` and `Solve`
@@ -603,6 +611,18 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
 The implementation is `implicitVariableCandidates()` and
 `defaultImplicitVariable()` in `src/compute-engine/boxed-expression/utils.ts`.
 
+A form that writes its variable binds it also when the node is not canonical.
+A `Limit` that is a raw or structural node, or held content, writes its
+variable after its formula: `Limit(f, y, a)`, `Limit(f, y, a, direction)` or
+`Limit(f, To(y, a))`. The canonical form holds the formula as a function
+literal with the parameter `y`, so the node as written binds `y` in the
+formula and where `y` is written, and its point and direction read the
+enclosing `y` (`heldLimitVariable()` in `binding-sites.ts`). The
+free-variable walk and `subs()` then give the same result for the two forms.
+The variable is read from the syntax, so the formula must contain it: in
+`Limit(t^2, x, 0)` as written, `x` stays free, where the canonical form binds
+it.
+
 Shielding hides the value of the definition of the variable for the extent
 of the evaluation (`withValueShield()`, `boxed-expression/utils.ts`;
 `boxed-expression/hidden-values.ts`): a read of the value finds none, the type
@@ -711,6 +731,22 @@ sequence is canonical before evaluation. Function statements keep their global
 clause semantics; a variable initialized with a function is still a variable
 and cannot be read before its declaration runs.
 
+A function statement of a Program defines a function of the scope in which
+the Program runs. When only an enclosing scope binds the name (a Program run
+in a child scope, such as a cell of a notebook whose section defines a
+function of that name), the canonical form of the statement declares the name
+in the current scope before it installs the clause. The new function has only
+the clauses of the current scope, the calls of the Program are bound to it,
+and the definition of the enclosing scope is unchanged: with
+`function scale(x) { 2 * x }` in a scope and `function scale(x) { 5 * x }` in
+a Program of a child scope, `scale(3)` is `15` in the child scope and `6` in
+the enclosing scope. A name that the current scope binds is not shadowed: a
+later Program of the same scope adds a clause to the function or replaces
+one. The function of an alias type is an ordinary function and follows this
+rule. The constructor function of a nominal type is installed by a route of
+its own, also in the current scope: a Program of a child scope that defines
+it leaves the constructor function of the enclosing scope unchanged.
+
 A Program `Declare` establishes a value binding and its assignment contract.
 An unannotated mutable numeric initializer uses the existing widened `number`
 type; a function initializer or callable alias uses `function`. An explicit
@@ -734,6 +770,63 @@ can retain a reaching literal or function value at a particular use without
 changing a declaration or simulating assignment. Uncertain writes, branches or
 effects may discard these facts. Such facts provide argument diagnostics, not
 new binding contracts or compilation shape information.
+
+### Import views
+
+An import view is a binding of one scope that holds a definition of another
+scope (`src/compute-engine/import-views.ts`). The Epsil `import` statement
+makes one through the `Import` operator of `Program`; a host makes one
+directly.
+
+- `ce.bindImport(name, { scope: source, name: sourceName }, target)` sets
+  the binding `name` of `target` (by default, `ce.context.lexicalScope`) to
+  the definition object that `source` holds as an OWN binding under
+  `sourceName` (by default, `name`). The two scopes hold the same object, so
+  a read through the view gives the current value of the source binding, and
+  a function defined in `source` runs in the scope where it was defined: its
+  free names resolve there, never in `target`.
+- `ce.bindImport()` throws when `source` has no own binding of the name (a
+  binding of an outer scope of `source` does not count), and when `target`
+  has an own binding of `name` that is not a view. A view can be bound again,
+  to the same definition or to another one: a host that runs the exporting
+  program again binds the new definition. A `Program` run again in the same
+  scope binds its imports again.
+- `ce.unbindImport(name, scope)` removes a view of `scope` (by default, the
+  current lexical scope) and leaves the definition of the owner as it is. It
+  returns `false` when `scope` holds no view of that name. `ce.undeclare()`
+  refuses a view: it would retire the definition of the owner. The owner's
+  definition is not retired, so an expression boxed before the call can keep
+  the definition it was bound to: box the expression again to read the scope
+  as it is now.
+- The record of the views is per scope and per name (a `WeakMap` from the
+  scope to a map of its names to the definition bound as a view), not on the
+  definition. A name is a view only while the scope binds that definition: a
+  binding that replaces a removed view is not a view. The scope that owns the
+  definition still writes it, and the importer reads the new value.
+- A write through a view is refused and changes nothing. An `Assign`, an
+  `AddTo`, a `DefineFunction` or a `Declare` of a name whose binding, found
+  from the current scope outward, is a view of the scope that holds it is
+  the error value `["Error", ["ErrorCode", "read-only-import", name]]`. One
+  exception: a top-level declaration of a `Program` that does not import the
+  name replaces a view that its scope holds, as it replaces a declaration of
+  an earlier program; the view is removed and the name is an ordinary
+  binding of the scope. A top-level declaration of a name that the same
+  program imports is `import-conflict`. The host writes `ce.assign()`, the `value` setter
+  of a boxed symbol and `ce.undeclare()` throw a `ReadOnlyImportError`,
+  identified by its `name` property.
+- A declaration in a nested scope (a block local, a parameter) shadows a
+  view, as it shadows any outer name, and a write to that local is an
+  ordinary write. A `DefineFunction` of a `Program` run in a child scope
+  shadows a view of an outer scope too: its canonical form declares the name
+  in the current scope before it installs the clause, so the call that
+  follows is bound to the new function and the owner's function is
+  unchanged.
+- The scope of the view counts as a holder of the value of the definition,
+  so that the end of a frame of the source scope does not dispose it. The
+  view is recorded as borrowed in an inspectable scope: `dispose()` of the
+  importing scope leaves the definition of the owner as it was.
+- Until the first view is bound (in any engine of the process), the checks
+  of the writes return at once.
 
 ### Activations
 

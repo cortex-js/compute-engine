@@ -11,9 +11,11 @@
 import type {
   BoxedDefinition,
   BoxedOperatorDefinition,
+  Expression,
   TaggedOperatorDefinition,
   TaggedValueDefinition,
 } from '../global-types';
+import type { TypeReference } from '../../common/type/types.js';
 import { DEFAULT_COMPLEXITY } from './constants.js';
 
 export function isValueDef(
@@ -263,4 +265,45 @@ export function isHostFunctionDefinition(
     d._isMultiClause !== true &&
     d[PROTOCOL_DISPATCHER_MARK] === undefined
   );
+}
+
+/**
+ * The nominal type that the operator definition `def` constructs, when `def`
+ * is a user constructor function (a function that has the name of a nominal
+ * type, installed by `installConstructorFunction()` in
+ * `type-constructors.ts`); else `undefined`. That function stores the type
+ * on the definition, and this guard reads it here so that argument
+ * validation need not import `type-constructors.ts`.
+ */
+export function constructorFunctionType(
+  def: BoxedOperatorDefinition | undefined
+): TypeReference | undefined {
+  const d = def as
+    | {
+        _mintedTypeConstructor?: string;
+        _constructorFunction?: { type: TypeReference };
+      }
+    | undefined;
+  if (d?._mintedTypeConstructor !== 'constructor') return undefined;
+  return d._constructorFunction?.type;
+}
+
+/**
+ * The function literal of the user constructor function that the operator
+ * definition `def` holds (see `constructorFunctionType()`); else
+ * `undefined`. Such a definition has no `lambda`: its `evaluate` handler
+ * applies the literal, so a walk that follows the body of each function a
+ * call can run (the dependency snapshot of a memo) reads the literal here.
+ */
+export function constructorFunctionLiteral(
+  def: BoxedOperatorDefinition | undefined
+): Expression | undefined {
+  const d = def as
+    | {
+        _mintedTypeConstructor?: string;
+        _constructorFunction?: { literal: Expression };
+      }
+    | undefined;
+  if (d?._mintedTypeConstructor !== 'constructor') return undefined;
+  return d._constructorFunction?.literal;
 }

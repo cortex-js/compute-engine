@@ -503,7 +503,7 @@ describe('specificity', () => {
        }`
     );
     expect(value(ce, 'compare(["a"],["b"])')).toBe('"narrow"');
-    expect(value(ce, 'compare({1,2},{3,4})')).toBe('"wide"');
+    expect(value(ce, 'compare(set(1,2),set(3,4))')).toBe('"wide"');
   });
 });
 

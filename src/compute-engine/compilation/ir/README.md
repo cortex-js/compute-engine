@@ -4583,7 +4583,15 @@ tuple, the discharges of `absent()`.
   (`Listed` of `lower-context.ts`, `Lowering.listed`): a `List` or a `Tuple`
   literal node of the program of listed elements, a field of a record of listed
   fields, the parameter of a function given a listed argument at its first call,
-  and a call of a function whose body is listed. The interpreter holds a
+  and a call of a function whose body is listed. `ListFrom(L)` of one list of
+  scalars (the lanes `real`, `integer`, `boolean` and `string`) is listed too
+  (`listFromListed()` of `lower.ts`, CE-2170): the interpreter's value is the
+  `List` of the elements of `L`, of any length. Its value is a copy of the
+  value of `L`, which the other readers of `L` share and which stays as it
+  was. The copy costs one loop over the list only where a reader takes the
+  list whole (a function of the host) and `L` is not a build: the passes join
+  the copy with the build of `L`, and remove it where every reader reads
+  elements (`sum(listFrom(g))`). The interpreter holds a
   `Range`, a `Linspace` or a `Reverse` as a lazy collection, which the code
   holds as the array of its elements: such a value inside a list, a tuple or a
   record declines. At the top of an argument the interpreter passes the `List`

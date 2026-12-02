@@ -256,8 +256,25 @@ _expression_) _block_
 
 _for-statement_ → **`for`** _symbol_ **`in`** _expression_ _block_
 
+_module-item_ → _symbol_ \[**`as`** _symbol_\]
+
+_import-statement_ → \[**`from`** (_single-line-string_ | _extended-string_)\]
+**`import`**
+((_module-item_)#**`,`** | **`(`** (_module-item_)#**`,`** \[**`,`**\] **`)`** |
+**`all`**)
+&nbsp;&nbsp;&nbsp;&nbsp;— the string has no interpolation; **`all`** needs
+**`from`**; **`from`**, **`as`** and **`all`** are keywords only in an
+_import-statement_ or an _export-statement_
+
+_export-statement_ → **`export`** (_declaration_ | _function-definition_) |
+**`export`** (_module-item_)#**`,`**
+&nbsp;&nbsp;&nbsp;&nbsp;— both statements are valid only at the top level of
+a program, and the imports come before every other statement, see
+[Imports and Exports](/epsil/modules/)
+
 _statement_ → _declaration_ | _type-declaration_ | _function-definition_ |
-_while-statement_ | _for-statement_ | _expression_
+_while-statement_ | _for-statement_ | _import-statement_ |
+_export-statement_ | _expression_
 
 _statement-separator_ → **`;`** | _linebreak_
 

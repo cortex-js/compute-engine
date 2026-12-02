@@ -21,7 +21,7 @@ import { executeEpsil } from '../../src/epsil';
 import type { MathJsonExpression } from '../../src/math-json';
 
 const LIST = '[1, 2, 3]';
-const SET = '{1, 2, 3}';
+const SET = 'set(1, 2, 3)';
 
 // [operator, Epsil body over `xs`, expected type of `h`, arguments]
 const EPSIL_CASES: [string, string, string, string[]][] = [

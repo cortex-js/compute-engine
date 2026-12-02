@@ -17,6 +17,7 @@ import type { MathJsonExpression } from '../math-json/types.js';
 import type { ParsingDiagnostic } from './diagnostics.js';
 import { _formatOffRegions, formatEpsil } from './format-epsil.js';
 import { tokenize } from './lexer.js';
+import { checkEpsil } from './check-epsil.js';
 import { parseEpsil } from './parse-epsil.js';
 import { resolveLibraryNames } from './resolve-library-names.js';
 import { serializeEpsil } from './serialize-epsil.js';
@@ -41,6 +42,11 @@ export type FixEpsilOptions = {
    * `sum(map(f, integerDigits(n)))` becomes
    * `integerDigits(n) |> map(f, _) |> sum`. Default: `false`. */
   pipes?: boolean;
+  /** Also rewrite a loop that builds a list or counts into the expression it
+   * stands for (needs `ce`): `let out = []` followed by
+   * `for x in xs { out = append(out, e) }` becomes
+   * `let out = [e for x in xs]`. Default: `false`. */
+  loops?: boolean;
 };
 
 /** The result of {@link fixEpsil}. */
@@ -114,6 +120,9 @@ export function fixEpsil(
       ...(options?.pipes && options.ce
         ? findChains(text, ast, tokens, options.ce)
         : []),
+      ...(options?.loops && options.ce
+        ? findLoops(text, ast, tokens, options.ce)
+        : []),
     ]
       .sort(innermostFirst)
       .filter(
@@ -125,7 +134,14 @@ export function fixEpsil(
       );
     let applied = false;
     for (const candidate of candidates) {
-      const rewrite = tryRewrite(text, ast, tokens, candidate, parse);
+      const rewrite = tryRewrite(
+        text,
+        ast,
+        tokens,
+        candidate,
+        parse,
+        options?.ce
+      );
       if (rewrite === undefined) {
         refused.push([
           candidate.start,
@@ -206,13 +222,24 @@ export function epsilIdioms(
   const tokens = tokenize(source);
   const result: EpsilIdiom[] = [];
   const range = options?.range;
-  for (const candidate of findCandidates(source, parsed.ast, tokens)) {
+  const ce = options?.ce;
+  for (const candidate of [
+    ...findCandidates(source, parsed.ast, tokens),
+    ...(ce ? findLoops(source, parsed.ast, tokens, ce) : []),
+  ]) {
     if (
       range !== undefined &&
       (candidate.end < range[0] || candidate.start > range[1])
     )
       continue;
-    const rewrite = tryRewrite(source, parsed.ast, tokens, candidate, parse);
+    const rewrite = tryRewrite(
+      source,
+      parsed.ast,
+      tokens,
+      candidate,
+      parse,
+      ce
+    );
     if (rewrite !== undefined)
       result.push({
         start: candidate.start,
@@ -247,6 +274,8 @@ type Candidate = {
   fixed?: string;
   /** A chain of calls rewritten as a pipeline (`pipes`). */
   chain?: boolean;
+  /** A loop rewritten as the expression it stands for (`loops`). */
+  loop?: LoopRewrite;
 };
 
 /** The innermost candidates first; on the same range, a call written in its
@@ -370,6 +399,528 @@ function callShape(
  * arguments as written. */
 function declaresHold(ast: MathJsonExpression): boolean {
   return JSON.stringify(ast).includes('{"sym":"hold"');
+}
+
+//
+// ─── Loops ───────────────────────────────────────────────────────────────────
+//
+
+/**
+ * A declaration followed by the loop that fills it:
+ *
+ * - `let v = []` and `for x in xs { v = append(v, e) }` (or `v = [...v, e]`),
+ *   with or without `if p { … }` around the statement: `[e for x in xs if p]`;
+ * - `let v = 0` and `for x in xs { if p { v += 1 } }`:
+ *   `length([x for x in xs if p])`. Not `count(xs, x => p)`, which stays
+ *   unevaluated when `p` cannot be decided for an element, where the loop and
+ *   the comprehension skip it.
+ *
+ * The two forms parse to different MathJSON, so the guard of the other rules
+ * cannot check the rewrite; the conditions of {@link findLoops} are its proof
+ * (`docs/plans/2026-11-30-epsil-fix-restructure.md`, section 3.3).
+ */
+type LoopRewrite = {
+  rule: 'list' | 'count';
+  /** The keys from the root to the `fn` array that holds the statements. */
+  list: (string | number)[];
+  /** The index in that array of the declaration; the loop follows it. */
+  index: number;
+  /** The nodes, without offsets, that the rewrite must keep. */
+  element: unknown;
+  condition: unknown;
+  collection: unknown;
+  variable: string;
+  /** The source text of each part. */
+  texts: { element?: string; condition?: string; collection: string };
+};
+
+/** The heads that write a variable. */
+const WRITES = new Set([
+  'Assign',
+  'AddTo',
+  'SubtractFrom',
+  'MultiplyBy',
+  'DivideBy',
+  'Declare',
+]);
+
+/** The library functions that read, compare or store an operand of the type
+ * `any` without calling it: the accessors, the comparisons, the logical
+ * operators and the constructors. */
+const ACCESSORS = new Set([
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'And',
+  'Or',
+  'Not',
+  'String',
+  'At',
+  'Length',
+  'Element',
+  'Field',
+  'Tuple',
+  'Pair',
+  'List',
+  'Set',
+  'Dictionary',
+  'KeyValuePair',
+]);
+
+function findLoops(
+  text: string,
+  ast: MathJsonExpression,
+  tokens: Token[],
+  ce: ComputeEngine
+): Candidate[] {
+  if (declaresHold(ast)) return [];
+  const off = offRegions(text);
+  const json = JSON.stringify(withoutOffsets(ast));
+  const result: Candidate[] = [];
+
+  const visit = (x: unknown, path: (string | number)[]): void => {
+    if (Array.isArray(x)) {
+      x.forEach((y, i) => visit(y, [...path, i]));
+      return;
+    }
+    if (x === null || typeof x !== 'object') return;
+    const node = x as Node;
+    for (const [k, v] of Object.entries(node))
+      if (k !== 'sourceOffsets') visit(v, [...path, k]);
+    const fn = node.fn;
+    if (!Array.isArray(fn) || (fn[0] !== 'Program' && fn[0] !== 'Block'))
+      return;
+    for (let i = 1; i + 1 < fn.length; i++) {
+      const c = loopCandidate(text, json, fn[i], fn[i + 1], ce);
+      if (c === undefined) continue;
+      if (off.some(([s, e]) => c.start < e && c.end > s)) continue;
+      c.loop!.list = [...path, 'fn'];
+      c.loop!.index = i;
+      result.push(c);
+    }
+  };
+  visit(ast, []);
+  void tokens;
+  return result;
+}
+
+function loopCandidate(
+  text: string,
+  json: string,
+  declaration: unknown,
+  loop: unknown,
+  ce: ComputeEngine
+): Candidate | undefined {
+  const fnOf = (x: unknown): unknown[] | undefined =>
+    x !== null && typeof x === 'object' && Array.isArray((x as Node).fn)
+      ? ((x as Node).fn as unknown[])
+      : undefined;
+  const symOf = (x: unknown): string | undefined =>
+    x !== null && typeof x === 'object' && typeof (x as Node).sym === 'string'
+      ? ((x as Node).sym as string)
+      : undefined;
+  const offsetsOf = (x: unknown) => (x as Node | null)?.sourceOffsets;
+
+  // `let v = <init>`, with no type.
+  const d = fnOf(declaration);
+  if (d?.[0] !== 'Declare' || d.length !== 3) return;
+  const variable = symOf(d[1]);
+  const dict = fnOf(d[2]);
+  if (variable === undefined || dict?.[0] !== 'Dictionary' || dict.length !== 2)
+    return;
+  const kv = fnOf(dict[1]);
+  if (kv?.[0] !== 'KeyValuePair' || symOf(kv[1]) !== 'value') return;
+  const init = withoutOffsets(kv[2]);
+
+  // `for x in xs { S }`, or `{ if p { S } }`.
+  const l = fnOf(loop);
+  if (l?.[0] !== 'Loop' || l.length !== 3) return;
+  const element = fnOf(l[2]);
+  if (element?.[0] !== 'Element' || element.length !== 3) return;
+  const x = symOf(element[1]);
+  if (x === undefined || x === variable) return;
+  const body = fnOf(l[1]);
+  if (body?.[0] !== 'Block' || body.length !== 2) return;
+  let statement = body[1];
+  let condition: unknown;
+  const guard = fnOf(statement);
+  if (guard?.[0] === 'If') {
+    if (guard.length !== 3) return;
+    const then = fnOf(guard[2]);
+    if (then?.[0] !== 'Block' || then.length !== 2) return;
+    condition = guard[1];
+    statement = then[1];
+  }
+
+  const s = fnOf(statement);
+  if (s === undefined || symOf(s[1]) !== variable) return;
+  let rule: 'list' | 'count';
+  let value: unknown;
+  const one = (y: unknown) =>
+    JSON.stringify(withoutOffsets(y)) === '{"num":"1"}';
+  const isV = (y: unknown) => symOf(y) === variable;
+  if (JSON.stringify(init) === '{"fn":["List"]}') {
+    rule = 'list';
+    if (s[0] !== 'Assign' || s.length !== 3) return;
+    const a = fnOf(s[2]);
+    // `v = append(v, e)` or `v = [...v, e]`.
+    if (
+      (a?.[0] === 'Append' || a?.[0] === 'append') &&
+      a.length === 3 &&
+      isV(a[1])
+    )
+      value = a[2];
+    else if (
+      a?.[0] === 'List' &&
+      a.length === 3 &&
+      fnOf(a[1])?.[0] === 'Spread' &&
+      isV(fnOf(a[1])![1])
+    )
+      value = a[2];
+    else return;
+    // A program that defines `append` has its own meaning for it.
+    if (a[0] === 'append' && json.includes('"sym":"append"')) return;
+  } else if (JSON.stringify(init) === '{"num":"0"}') {
+    rule = 'count';
+    if (condition === undefined) return;
+    const a = fnOf(s[2]);
+    const counts =
+      (s[0] === 'AddTo' && s.length === 3 && one(s[2])) ||
+      (s[0] === 'Assign' &&
+        s.length === 3 &&
+        a?.[0] === 'Add' &&
+        a.length === 3 &&
+        ((isV(a[1]) && one(a[2])) || (one(a[1]) && isV(a[2]))));
+    if (!counts) return;
+    if (json.includes('"sym":"length"')) return;
+  } else return;
+
+  const collection = element[2];
+  // The parts mention neither the variable nor a write, and have no effect:
+  // a comprehension may be evaluated later than the loop, or once per read.
+  for (const part of [value, condition]) {
+    if (part === undefined) continue;
+    const j = JSON.stringify(withoutOffsets(part));
+    if (j.includes(`{"sym":${JSON.stringify(variable)}}`)) return;
+    if (!isPure(part, ce)) return;
+  }
+  const cj = JSON.stringify(withoutOffsets(collection));
+  if (cj.includes(`{"sym":${JSON.stringify(variable)}}`)) return;
+  // A comprehension reads its collection when it is read, maybe more than
+  // once: the collection has no effect either.
+  if (!isPure(collection, ce)) return;
+  // A loop over an infinite range does not end; a comprehension is lazy.
+  if (
+    /"sym":"(PositiveInfinity|NegativeInfinity|ComplexInfinity)"|"num":"[+-]?Infinity"/.test(
+      cj
+    )
+  )
+    return;
+  // The variable is written nowhere else.
+  let writes = 0;
+  const countWrites = (y: unknown): void => {
+    if (Array.isArray(y)) return y.forEach(countWrites);
+    if (y === null || typeof y !== 'object') return;
+    const f = (y as Node).fn;
+    if (Array.isArray(f) && WRITES.has(f[0] as string)) {
+      const target = JSON.stringify(withoutOffsets(f[1]));
+      if (target.includes(`{"sym":${JSON.stringify(variable)}}`)) writes++;
+    }
+    Object.values(y).forEach(countWrites);
+  };
+  countWrites(JSON.parse(json));
+  if (writes !== 2) return;
+
+  // The offsets, and no comment outside the parts that keep their text.
+  const range = [offsetsOf(declaration), offsetsOf(loop)];
+  const parts = [value, condition, collection].map(offsetsOf);
+  if (range.some((r) => r === undefined)) return;
+  if (
+    parts.some(
+      (r, i) =>
+        r === undefined && [value, condition, collection][i] !== undefined
+    )
+  )
+    return;
+  const [start] = range[0]!;
+  const end = range[1]![1];
+  if (!/^\s*$/.test(text.slice(range[0]![1], range[1]![0]))) return;
+  let rest = text.slice(start, end);
+  for (const r of parts
+    .filter((r): r is [number, number] => r !== undefined)
+    .sort((a, b) => b[0] - a[0]))
+    rest = rest.slice(0, r[0] - start) + rest.slice(r[1] - start);
+  if (rest.includes('//') || rest.includes('/*')) return;
+
+  const slice = (r?: [number, number]) =>
+    r ? text.slice(r[0], r[1]) : undefined;
+  return {
+    start,
+    end,
+    path: [],
+    name: 'Loop',
+    operands: [],
+    loop: {
+      rule,
+      list: [],
+      index: 0,
+      element: value === undefined ? undefined : withoutOffsets(value),
+      condition:
+        condition === undefined ? undefined : withoutOffsets(condition),
+      collection: withoutOffsets(collection),
+      variable,
+      texts: {
+        element: slice(parts[0]),
+        condition: slice(parts[1]),
+        collection: slice(parts[2])!,
+      },
+    },
+  };
+}
+
+/**
+ * `true` when evaluating `x` has no effect, whenever and however often it is
+ * evaluated: each call is of a library function that is pure, and no name of
+ * the program is given to a library function where it could be called (a
+ * name may hold a function with an effect). The simple, sound version: a
+ * call of a function of the program is refused.
+ */
+function isPure(x: unknown, ce: ComputeEngine): boolean {
+  if (Array.isArray(x)) return x.every((y) => isPure(y, ce));
+  if (x === null || typeof x !== 'object') return true;
+  const fn = (x as Node).fn;
+  if (!Array.isArray(fn)) return true;
+  const head = fn[0];
+  if (typeof head !== 'string') return false;
+  if (head === 'Function') return isPure(fn[1], ce);
+  if (WRITES.has(head)) return false;
+  const def = ce.lookupDefinition(head);
+  if (def === undefined || !('operator' in def) || def.operator.pure !== true)
+    return false;
+  const callable = ACCESSORS.has(head)
+    ? () => false
+    : callableParameters(String(def.operator.signature));
+  for (const [i, operand] of fn.slice(1).entries()) {
+    // Where the function could call its operand, only a function of the
+    // library or a function literal: a name of the program, or an
+    // expression (`[g][1]`), may hold a function with an effect.
+    if (callable(i) && !isLibraryFunctionOrLiteral(operand, ce)) return false;
+    if (!isPure(operand, ce)) return false;
+  }
+  return true;
+}
+
+function isLibraryFunctionOrLiteral(x: unknown, ce: ComputeEngine): boolean {
+  if (x === null || typeof x !== 'object') return true;
+  const node = x as Node;
+  if ('num' in node || 'str' in node) return true;
+  if (typeof node.sym === 'string') {
+    const d = ce.lookupDefinition(node.sym);
+    return d !== undefined && 'operator' in d;
+  }
+  return Array.isArray(node.fn) && node.fn[0] === 'Function';
+}
+
+/** Which operands of a function with this signature may be called: a
+ * parameter whose type has a function type in it, or is `any` or `unknown`. An overloaded signature: an operand that any overload may call.
+ * A signature that does not read as expected: every operand. */
+function callableParameters(signature: string): (i: number) => boolean {
+  const s = signature.replace(/->/g, '→');
+  // The overloads, `(…) → R & (…) → R`, each in parentheses.
+  const overloads = s.startsWith('((')
+    ? splitTopLevel(s.slice(1, closingParen(s, 0)), '&')
+    : [s];
+  const parts = overloads.map((o) => {
+    const t = o.trim();
+    const close = closingParen(t, 0);
+    if (!t.startsWith('(') || close < 0) return undefined;
+    const params = splitTopLevel(t.slice(1, close), ',').filter(
+      (p) => p.trim() !== ''
+    );
+    return params.map((p) => {
+      const type = p.replace(/^\s*\w+\s*:/, '').trim();
+      return (
+        /→|\bfunction\b/.test(type) || /^(any|unknown)\b[?*+]?$/.test(type)
+      );
+    });
+  });
+  if (parts.some((p) => p === undefined)) return () => true;
+  return (i) =>
+    (parts as boolean[][]).some((callable) =>
+      callable.length === 0
+        ? false
+        : i < callable.length
+          ? callable[i]
+          : callable[callable.length - 1]
+    );
+}
+
+/** The offset of the parenthesis that closes the one at `open`, or -1. */
+function closingParen(s: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === '(') depth++;
+    else if (s[i] === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** `s` split at each `separator` outside parentheses and angle brackets. */
+function splitTopLevel(s: string, separator: string): string[] {
+  const result: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of s) {
+    if ('(<'.includes(ch)) depth++;
+    else if (')>'.includes(ch)) depth--;
+    if (ch === separator && depth === 0) {
+      result.push(current);
+      current = '';
+    } else current += ch;
+  }
+  result.push(current);
+  return result;
+}
+
+function tryLoopRewrite(
+  text: string,
+  ast: MathJsonExpression,
+  c: Candidate,
+  loop: LoopRewrite,
+  parse: Parser,
+  ce: ComputeEngine
+): { text: string; ast: MathJsonExpression; replacement: string } | undefined {
+  const { variable: v, texts } = loop;
+  const x = loopVariableOf(ast, loop);
+  if (x === undefined) return undefined;
+  const writes: string[] = [];
+  const e = texts.element;
+  const p = texts.condition;
+  const xs = texts.collection;
+  for (const [ep, pp] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
+    const E = ep ? `(${e})` : e;
+    const P = pp ? `(${p})` : p;
+    writes.push(
+      loop.rule === 'list'
+        ? `let ${v} = [${E} for ${x} in ${xs}${p === undefined ? '' : ` if ${P}`}]`
+        : `let ${v} = length([${x} for ${x} in ${xs} if ${P}])`
+    );
+  }
+  const before = staticErrors(ce, text);
+  for (const replacement of new Set(writes)) {
+    const next = text.slice(0, c.start) + replacement + text.slice(c.end);
+    const parsed = parse(next);
+    if (!parsed.ok) continue;
+    if (!sameRewrite(ast, parsed.ast, loop, x)) continue;
+    // The new declaration has another inferred type: a later use must not
+    // become a static error.
+    const after = staticErrors(ce, next);
+    if (after.some((m) => !before.includes(m))) continue;
+    return { text: next, ast: parsed.ast, replacement };
+  }
+  return undefined;
+}
+
+function loopVariableOf(
+  ast: MathJsonExpression,
+  loop: LoopRewrite
+): string | undefined {
+  const list = loop.list.reduce<unknown>(
+    (x, k) => (x as Record<string | number, unknown>)?.[k],
+    ast
+  ) as unknown[];
+  const l = (list?.[loop.index + 1] as Node)?.fn as unknown[];
+  const element = (l?.[2] as Node)?.fn as unknown[];
+  const sym = (element?.[1] as Node)?.sym;
+  return typeof sym === 'string' ? sym : undefined;
+}
+
+/** `true` when `after` is `before` with the declaration and the loop
+ * replaced by the declaration of the expression the loop stands for, with
+ * the same element, condition and collection. */
+function sameRewrite(
+  before: MathJsonExpression,
+  after: MathJsonExpression,
+  loop: LoopRewrite,
+  x: string
+): boolean {
+  const get = (root: unknown) =>
+    loop.list.reduce<unknown>(
+      (y, k) => (y as Record<string | number, unknown>)?.[k],
+      withoutOffsets(root)
+    ) as unknown[] | undefined;
+  const list = get(after);
+  const declaration = (list?.[loop.index] as Node | undefined)?.fn as
+    unknown[] | undefined;
+  if (declaration?.[0] !== 'Declare') return false;
+  const value = (
+    ((declaration[2] as Node)?.fn as unknown[])?.[1] as Node | undefined
+  )?.fn as unknown[] | undefined;
+  const init = value?.[2];
+  const json = JSON.stringify;
+  const X = { sym: x };
+  const expected =
+    loop.rule === 'list'
+      ? {
+          fn: [
+            'Comprehension',
+            loop.element,
+            {
+              fn: [
+                'Element',
+                X,
+                loop.collection,
+                ...(loop.condition === undefined ? [] : [loop.condition]),
+              ],
+            },
+          ],
+        }
+      : {
+          fn: [
+            'Length',
+            {
+              fn: [
+                'Comprehension',
+                X,
+                { fn: ['Element', X, loop.collection, loop.condition] },
+              ],
+            },
+          ],
+        };
+  if (json(init) !== json(expected)) return false;
+  const old = get(before)!;
+  const rebuilt = [
+    ...old.slice(0, loop.index),
+    list![loop.index],
+    ...old.slice(loop.index + 2),
+  ];
+  return (
+    json(replaceAt(withoutOffsets(before), loop.list, rebuilt)) ===
+    json(withoutOffsets(after))
+  );
+}
+
+/** The messages of the static errors of a program, `[]` when the check
+ * throws. */
+function staticErrors(ce: ComputeEngine, text: string): string[] {
+  try {
+    return checkEpsil(ce, text)
+      .diagnostics.filter((d) => d.severity === 'error')
+      .map((d) => JSON.stringify(d.message));
+  } catch {
+    return [];
+  }
 }
 
 //
@@ -647,8 +1198,13 @@ function tryRewrite(
   ast: MathJsonExpression,
   tokens: Token[],
   c: Candidate,
-  parse: Parser
+  parse: Parser,
+  ce?: ComputeEngine
 ): { text: string; ast: MathJsonExpression; replacement: string } | undefined {
+  if (c.loop !== undefined)
+    return ce === undefined
+      ? undefined
+      : tryLoopRewrite(text, ast, c, c.loop, parse, ce);
   const expected = JSON.stringify(
     expandPipes(
       c.expected === undefined

@@ -82,6 +82,16 @@ describe('an error in the argument of a renamed call', () => {
     // the statement that holds the error is the last one: it is underlined,
     // not the `u` of `u/2`.
     'function g(x) { Ln(x) * 2 }\nlet v = [u/2, g("a")]',
+  ])('a frame recorded outside the statement: %s', (program) => {
+    const src = `${prefix}${program}\n0`;
+    const stmt = program.slice(program.lastIndexOf('\n') + 1);
+    // The last element, between `, ` and the closing bracket.
+    const start = src.lastIndexOf(stmt) + stmt.lastIndexOf(', ') + 2;
+    const end = src.lastIndexOf(stmt) + stmt.length - 1;
+    expect(errorRanges(src, stmt)).toEqual([[start, end]]);
+  });
+
+  test.each([
     // The same frame, recorded in the statement of `x`.
     'let x = Ln(w) * 2\nlet v = [u/2, x]',
     // The frame `Power argument 2` of `2^w`, recorded in the statement of
@@ -92,13 +102,28 @@ describe('an error in the argument of a renamed call', () => {
     'let z = w/2\n[u/2, z]',
     'let z = 2^w\n[Exp(u), z]',
     'let z = w/2\n(u/2, z)',
-  ])('a frame recorded outside the statement: %s', (program) => {
+  ])('a frame recorded in the failed statement: %s', (program) => {
+    // The statement reads the name that the failed first statement set, so
+    // it gives `depends-on-failed`, with a note at the first statement.
     const src = `${prefix}${program}\n0`;
+    const failed = program.slice(0, program.indexOf('\n'));
     const stmt = program.slice(program.lastIndexOf('\n') + 1);
     // The last element, between `, ` and the closing bracket.
     const start = src.lastIndexOf(stmt) + stmt.lastIndexOf(', ') + 2;
     const end = src.lastIndexOf(stmt) + stmt.length - 1;
-    expect(errorRanges(src, stmt)).toEqual([[start, end]]);
+    const d = executeEpsil(new ComputeEngine(), src).diagnostics.filter(
+      (x) =>
+        Array.isArray(x.message) &&
+        x.message[0] === 'depends-on-failed' &&
+        x.range[0] >= src.lastIndexOf(stmt)
+    );
+    expect(d.map((x) => x.range)).toEqual([[start, end]]);
+    expect(d[0].notes).toEqual([
+      {
+        message: expect.any(String),
+        range: [src.indexOf(failed), src.indexOf(failed) + failed.length],
+      },
+    ]);
   });
 
   test('a call that stays a division is not changed', () => {
@@ -164,9 +189,17 @@ describe('the message names the written call', () => {
   test('a frame recorded in an earlier statement is not changed', () => {
     // The frame `Multiply argument 2` was recorded by `Ln(w) * 2` in the
     // statement of `x`. It is not the frame of the division `u/2`, whose
-    // canonical form is `Multiply(1/2, u)`.
-    expect(frames('let x = Ln(w) * 2\nlet v = [u/2, x]')).toBe(
-      'in Ln argument 1, in Multiply argument 2'
+    // canonical form is `Multiply(1/2, u)`. The statement reads the failed
+    // `x`: its `depends-on-failed` carries the chain as its fourth element.
+    const src = `${prefix}let x = Ln(w) * 2\nlet v = [u/2, x]\n0`;
+    const d = executeEpsil(new ComputeEngine(), src).diagnostics.find(
+      (x) => Array.isArray(x.message) && x.message[0] === 'depends-on-failed'
     );
+    expect(d!.message).toEqual([
+      'depends-on-failed',
+      'x',
+      '',
+      'in Ln argument 1, in Multiply argument 2',
+    ]);
   });
 });

@@ -1,0 +1,6 @@
+// Count the words longer than four letters, with a counter.
+let words = ["apple", "fig", "banana", "kiwi", "cherry"]
+let count = 0
+for w in words { if length(w) > 4 { count = count + 1 } }
+count
+// ➔ 3

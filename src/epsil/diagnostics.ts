@@ -46,11 +46,20 @@ export type DiagnosticCode =
   | 'protocol-extends-member-conflict' // %0 = protocol name, %1 = the conflict (the member and its two declaring protocols) — at the end of a `ce.parse()` batch, a protocol whose closure declares one member name twice, left by the replacement of a protocol it extends; reported by every batch until resolved
   | 'protocol-implementation-pending' // (warning) %0 = conformance target, %1 = protocol name, %2 = why it is pending ('' for the ordinary declare-then-implement case; a description of what moved when a protocol replacement or a target-type redefinition left the edge unsatisfied) — a conformance still without an implementation at the end of a `ce.parse()` batch
   | 'protocol-in-type-position' // %0 = protocol name — a PROTOCOL used where a type is expected (`function f(x: Comparable)`); protocols are not types (ruling P8), so the annotation must be a constrained variable instead
+  | 'misplaced-import' // an `import` statement that is not a direct statement of a program (inside a block, a function body or an interpolation); imports are declarations of the program
+  | 'misplaced-export' // an `export` statement that is not a direct statement of a program; exports are declarations of the program
+  | 'import-not-first' // an `import` statement after a statement that is not an import (comments and pragmas excepted): the imports of a program come first
+  | 'import-all-without-from' // `import all` with no `from "…"`: an import of the names that the host supplies names each name
+  | 'invalid-import-specifier' // %0 = `multiline` or `interpolated` — the specifier of `from "…" import` is a single-line string with no `\(…)` interpolation
+  | 'empty-import-list' // an `import` statement that names nothing (`import`, `import ()`)
+  | 'empty-export-list' // an `export` statement that names nothing
+  | 'unsupported-export' // %0 = `type` or `protocol` — types and protocols are engine-wide, so a program sees them without an import; only a `const` and a function are exported
   | 'host-pragma-disabled' // %0 = pragma name (host-state pragmas gated off)
   | 'error-directive' // %0 = message from a `#error` pragma
   | 'format-directive-ignored' // %0 = the comment — a `// epsil-format:` comment that `formatEpsil` did not apply: its value is not `off` or `on`, or it is not on a line of its own between statements
   | 'format-failed' // %0 = what differs — `formatEpsil` produced a text that does not parse to the same program or does not keep the same comments (a defect of the formatter); the source is left as it is
   | 'runtime-error' // %0 = error description (non-final statement evaluated to an error value), %1 = breadcrumb frame chain ('' when the error was raised in place, e.g. "in Ln argument 1, in Add argument 2"), %2 = engine error code (keys `epsil doc <code>` extended docs)
+  | 'depends-on-failed' // %0 = the name, %1 = the function of the program through which the statement reads it ('' when it reads the name itself), %2 = the breadcrumb frame chain of the error in the statement, as in `runtime-error` (not rendered) — a top-level statement whose value holds an error reads a name that an earlier top-level statement that failed wrote last; reported once, in place of the `runtime-error` that the failure causes in the statement (not for the last statement, whose error is the value of the program)
   | 'static-type-error' // %0 = error description, %1 = offending statement in Epsil form (a type error the engine detects at canonicalization time, before anything runs)
   | 'evaluation-canceled' // %0 = machine-readable CancellationCause, %1 = error description (non-final statement hit a cap breach: timeout/iteration/recursion)
   | 'unknown-function' // %0 = called name, %1 = suggested known operator ("did you mean")
@@ -86,6 +95,8 @@ export type DiagnosticCode =
   | 'match-not-exhaustive' // (warning) %0 = the subject's declared type, %1 = the uncovered alternatives spelled as patterns (`red(), yellow()`) — a `match` on a closed type (a sugar-declared sum, or `boolean`) with no case for some inhabitant, so that subject evaluates to the `match-no-case` error value. Static tier only: the subject must be a name with a declared annotation in scope
   | 'equation-not-assignment' // (warning) %0 = the equation as written — the whole body of a `match` case, a conditional branch or a function is `name = value`, where `name` is a declared variable that is not a constant, or an element or a field of such a variable (`a[1] = value`, `p.x = value`), and nothing reads the value of the body. In expression position `=` compares, so the variable keeps its value. Static tier only. Write `do { name = value }` to assign (a function that writes a variable outside itself also declares the `scope` effect), or `==` if the comparison was meant
   | 'nominal-tuple-comparison' // (warning) %0 = nominal type name, %1 = comparison result for values
+  | 'list-changed-in-place' // %0 = the receiver as written, %1 = `push` or `append`, %2 = the element as written — `xs.push(e)` or `xs.append(e)` on a list: a list does not change in place; write `xs = append(xs, e)`. Static tier only
+  | 'add-to-one-element-list' // (warning; an error when the list has no element type) %0 = the target as written, %1 = the element as written — `xs += [e]` on a list adds `e` to each element of `xs`, as `+` does on lists; to append, write `xs = append(xs, e)`. Static tier only
   | 'if-let-equal-expected' // an `if let` head is missing the `=` between its pattern and its subject
   | 'if-let-irrefutable' // (warning) %0 = binding name — an `if let` pattern that matches anything (a bare binding or `_`, no type guard), so the statement cannot fail and an `else` would never run; a plain `let` binds unconditionally
   | 'while-let-equal-expected' // a `while let` head is missing the `=` between its pattern and its subject

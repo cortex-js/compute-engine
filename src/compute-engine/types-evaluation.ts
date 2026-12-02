@@ -134,6 +134,12 @@ export type ScopeDeclaration = KernelScopeDeclaration<BoxedDefinition>;
 /** One outer-definition narrowing observed by an {@link InspectableScope}. */
 export type ScopeNarrowing = KernelScopeNarrowing<BoxedDefinition>;
 
+export type {
+  ImportRequest,
+  ImportSource,
+  ImportResolver,
+} from './types-engine.js';
+
 /** Where `_infer()` routes narrowing captures. @internal */
 export type NarrowingSink = KernelNarrowingSink<BoxedDefinition>;
 

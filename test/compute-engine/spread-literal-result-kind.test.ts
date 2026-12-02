@@ -8,7 +8,7 @@
  * without deduplication), a range, a lazy view. Its canonical form is
  * `ListJoin(a, [0])`. Before, it was `Join(a, [0])`, and `Join` adopts the
  * kind of its operands, so `g(a) = [...a, 0]` called with a set returned a
- * set. A set literal with a spread, `{...a, 0}`, is always a set.
+ * set. A set with a spread, `set(...a, 0)`, is always a set.
  *
  * Part 2. `Join` and `Append` over an operand declared with an abstract
  * collection type (`collection<T>`), which may hold a set, are typed
@@ -48,7 +48,7 @@ function materialized(expr: Expression): Expression {
 // in the canonical order, so `{3, 1}` contributes `1, 3`.
 const SOURCES: [string, string, MathJson, string][] = [
   ['a list', '[3, 1, 1]', ['List', 3, 1, 1], '3,1,1'],
-  ['a set', '{3, 1}', ['Set', 3, 1], '1,3'],
+  ['a set', 'set(3, 1)', ['Set', 3, 1], '1,3'],
   ['a range', '1..3', ['Range', 1, 3], '1,2,3'],
   [
     'a lazy Map',
@@ -124,10 +124,10 @@ describe('A list literal with a spread is a list', () => {
       });
 
       test('a set literal with a spread is a set', () => {
-        const v = epsil(`let s = ${source}\n{...s, 0}`);
+        const v = epsil(`let s = ${source}\nset(...s, 0)`);
         expect(materialized(v).operator).toBe('Set');
         expect(v.toString()).toBe(setString(`${elements},0`));
-        const w = epsil(`g(a) = {...a, 0}\ng(${source})`);
+        const w = epsil(`g(a) = set(...a, 0)\ng(${source})`);
         expect(materialized(w).operator).toBe('Set');
         expect(w.toString()).toBe(setString(`${elements},0`));
 
@@ -144,9 +144,9 @@ describe('A list literal with a spread is a list', () => {
 
   test('two spreads', () => {
     expect(
-      epsil('let a = {3, 1}\nlet b = [1, 2]\n[...a, ...b]').toString()
+      epsil('let a = set(3, 1)\nlet b = [1, 2]\n[...a, ...b]').toString()
     ).toBe('[1,3,1,2]');
-    expect(epsil('g(a, b) = [...a, ...b]\ng({3, 1}, 1..2)').toString()).toBe(
+    expect(epsil('g(a, b) = [...a, ...b]\ng(set(3, 1), 1..2)').toString()).toBe(
       '[1,3,1,2]'
     );
     const ce = new ComputeEngine();
@@ -159,9 +159,9 @@ describe('A list literal with a spread is a list', () => {
   });
 
   test('spread of a call result', () => {
-    expect(epsil('f(n) = {n, n + 1}\n[...f(1), 0]').toString()).toBe('[1,2,0]');
+    expect(epsil('f(n) = set(n, n + 1)\n[...f(1), 0]').toString()).toBe('[1,2,0]');
     expect(
-      epsil('f(n) = {n, n + 1}\ng(n) = [...f(n), 0]\ng(4)').toString()
+      epsil('f(n) = set(n, n + 1)\ng(n) = [...f(n), 0]\ng(4)').toString()
     ).toBe('[4,5,0]');
   });
 

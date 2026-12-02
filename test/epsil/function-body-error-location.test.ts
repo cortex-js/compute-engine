@@ -29,6 +29,26 @@ function underlines(src: string, marker = 'let v'): string[] {
     .map((d) => src.slice(d.range[0], d.range[1]));
 }
 
+/** For each `depends-on-failed` diagnostic of the statement that starts
+ * with `marker`: the text it underlines, and the text of the failed
+ * statement that its note points at. A statement that reads the value of a
+ * failed statement gives this diagnostic in place of a `runtime-error`. */
+function dependencies(src: string, marker = 'let v'): [string, string][] {
+  const result = executeEpsil(new ComputeEngine(), src);
+  const at = src.indexOf(marker);
+  return result.diagnostics
+    .filter(
+      (d) =>
+        Array.isArray(d.message) &&
+        d.message[0] === 'depends-on-failed' &&
+        d.range[0] >= at
+    )
+    .map((d) => {
+      const note = d.notes![0].range!;
+      return [src.slice(d.range[0], d.range[1]), src.slice(note[0], note[1])];
+    });
+}
+
 describe('an error in the body of a called function', () => {
   test.each([
     ['function g(x) { Ln(x) + 1 }', 'let v = y + g("a")', 'g("a")'],
@@ -75,7 +95,7 @@ describe('an error in the body of a called function', () => {
     // the body is not the product `3 * y` of the statement.
     const src =
       'function g(x) { (e) => e * x }\nlet y = 5\nlet h = g("a")\nlet v = 3 * y + h(2)\n0';
-    expect(underlines(src)).toEqual(['h(2)']);
+    expect(dependencies(src)).toEqual([['h(2)', 'let h = g("a")']]);
   });
 });
 
@@ -155,13 +175,7 @@ describe('an error in an element of a written list or tuple', () => {
     ['let w: any = "s"\nlet v = [1, y + Ln(w)]', 'w'],
     // A `Sequence` is spliced into the list, so a position of the value is
     // not a written position: the element is not known.
-    [
-      'let e = g("a")\nlet v = [Sequence(1, e), Sequence()]',
-      'let v = [Sequence(1, e), Sequence()]',
-    ],
     ['let v: any = 0\nv = [y + 1, g("a")]', 'g("a")'],
-    // The element reads an error made by an earlier statement.
-    ['let x = g("a")\nlet v = [y + 1, x]', 'x'],
     // The element that holds the error is not known, and another element
     // calls a function: the frames of its body select no element.
     [
@@ -188,18 +202,14 @@ describe('an error in an element of a written list or tuple', () => {
       'let v = [[y + 1], [g("a")]] + u',
     ],
     ['let u = [1, 2]\nlet v = [[y + 1, g("a")] + u, 3]', '[y + 1, g("a")] + u'],
-    [
-      'let u = [1, 2]\nlet x = g("a")\nlet v = [y + 1, x] + u',
-      'let v = [y + 1, x] + u',
-    ],
     // The frames select the element that calls the function, or no other
     // element calls a function.
     ['let u = [1, 2]\nlet v = [y + 1, Sqrt(g("a"))] + u', 'g("a")'],
     ['let u = [1, 2]\nlet w: any = "s"\nlet v = [1, y + Ln(w)] + u', 'w'],
     ['let w: any = "s"\nlet v = Ln(w) + Length([g(1), 2])', 'w'],
-    // A set literal records no frame for its elements either.
-    ['let v = {y + 1, g("a")}', 'let v = {y + 1, g("a")}'],
-    ['let v = [{y + 1, g("a")}, 2]', '{y + 1, g("a")}'],
+    // A set records no frame for its elements either.
+    ['let v = Set(y + 1, g("a"))', 'let v = Set(y + 1, g("a"))'],
+    ['let v = [Set(y + 1, g("a")), 2]', 'Set(y + 1, g("a"))'],
     // The argument of the parameter of a function literal can be an error
     // made in a function body.
     [
@@ -234,6 +244,26 @@ describe('an error in an element of a written list or tuple', () => {
     expect(underlines(`${fn}${stmt}\n0`)).toEqual([expected]);
   });
 
+  // An element reads an error made by an earlier statement: the statement
+  // gives `depends-on-failed`, which points at the element, or at the read
+  // of the name when the element is not known, and its note at the failed
+  // statement.
+  test.each([
+    [
+      'let e = g("a")\nlet v = [Sequence(1, e), Sequence()]',
+      'e',
+      'let e = g("a")',
+    ],
+    ['let x = g("a")\nlet v = [y + 1, x]', 'x', 'let x = g("a")'],
+    [
+      'let u = [1, 2]\nlet x = g("a")\nlet v = [y + 1, x] + u',
+      'x',
+      'let x = g("a")',
+    ],
+  ])('%s: depends on the failed statement at %s', (stmt, at, failed) => {
+    expect(dependencies(`${fn}${stmt}\n0`)).toEqual([[at, failed]]);
+  });
+
   test('the list is the value of the program', () => {
     const src = `${fn}[y + 1, g("a")]`;
     const range = executeEpsil(new ComputeEngine(), src).valueRange!;
@@ -247,9 +277,10 @@ describe('an error in an element of a written list or tuple', () => {
 
   test('a stored value that gives no value is not the element', () => {
     // `e(-1)` gives an empty `Sequence`, so position 1 of the new `m` holds
-    // its old element 2, which the `let` of `m` made.
+    // its old element 2, which the `let` of `m` made. The statement depends
+    // on that `let`, which failed: the diagnostic points at the read of `m`.
     const src = `${fn}let m = [1, g("a")]\nfunction e(x) { if x > 0 { x } else { Sequence() } }\nm[1] = e(-1)\n0`;
-    expect(underlines(src, 'm[1] =')).toEqual(['m[1] = e(-1)']);
+    expect(dependencies(src, 'm[1] =')).toEqual([['m', 'let m = [1, g("a")]']]);
   });
 });
 
@@ -258,30 +289,40 @@ describe('an error made by an earlier statement', () => {
   // was recorded by the statement that assigned `w2`.
   test.each(['Sin', 'Ln'])('%s(x) is not underlined', (fn) => {
     const src = `let q: any = "a"\nlet x = 2\nlet w2: any = ${fn}(q)\nlet v = w2 * ${fn}(x)\n0`;
-    expect(underlines(src)).toEqual(['w2']);
+    expect(dependencies(src)).toEqual([['w2', `let w2: any = ${fn}(q)`]]);
   });
 
   // The value of the statement holds the error of `x` in a tuple or a set:
   // the sum did not fail, and records no frame. The frames
   // `Ln argument 1, Add argument 2` recorded by the statement of `x` would
   // select the `y` of `ln(y)`.
+  // The statement depends on the failed statement of `x`, so it gives
+  // `depends-on-failed`. Where the `runtime-error` it replaces underlined
+  // the whole statement, it underlines the read of the name.
   const prefix = 'let w: any = "s"\nlet y = 2\nlet x = y + ln(w)\n';
   test.each([
-    ['let v = Tuple(x, 1) + ln(y)', 'let v = Tuple(x, 1) + ln(y)'],
-    ['let v = Tuple(x, 1) - ln(y)', 'let v = Tuple(x, 1) - ln(y)'],
-    ['let v = set(x) + ln(y)', 'let v = set(x) + ln(y)'],
-    ['let v = Tuple(x) + ln(2)', 'let v = Tuple(x) + ln(2)'],
-    // A variable holds the tuple.
-    ['let t = Tuple(x, 1)\nlet v = t + ln(y)', 'let v = t + ln(y)'],
+    ['let v = Tuple(x, 1) + ln(y)', 'x', 'let x = y + ln(w)'],
+    ['let v = Tuple(x, 1) - ln(y)', 'x', 'let x = y + ln(w)'],
+    ['let v = set(x) + ln(y)', 'x', 'let x = y + ln(w)'],
+    ['let v = Tuple(x) + ln(2)', 'x', 'let x = y + ln(w)'],
+    // A variable holds the tuple, and the statement of `t` failed too.
+    ['let t = Tuple(x, 1)\nlet v = t + ln(y)', 't', 'let t = Tuple(x, 1)'],
+    // The sum records its frame, which selects the operand.
+    ['let v = do { x } + ln(y)', 'do { x }', 'let x = y + ln(w)'],
+    ['let v = x + ln(y)', 'x', 'let x = y + ln(w)'],
+  ])('%s depends on the failed statement at %s', (stmt, at, failed) => {
+    expect(dependencies(`${prefix}${stmt}\n0`)).toEqual([[at, failed]]);
+  });
+
+  // A statement that also makes an error of its own keeps the
+  // `runtime-error` of that error.
+  test.each([
     // The error was made by `Ln(w)`, but the other tuple can hold an error
     // made outside the statement.
     [
       'let v = Tuple(y, Ln(w)) + Tuple(x)',
       'let v = Tuple(y, Ln(w)) + Tuple(x)',
     ],
-    // The sum records its frame, which selects the operand.
-    ['let v = do { x } + ln(y)', 'do { x }'],
-    ['let v = x + ln(y)', 'x'],
     // No other element can hold an error made outside the statement.
     ['let v = Tuple(Ln(w), 1) + Tuple(y, 2)', 'w'],
     // The error bubbled out of the statement, and the frames of the

@@ -1,6 +1,16 @@
 import type { ComputeEngine } from '../compute-engine.js';
 import type { MathJsonExpression } from '../math-json/types.js';
-import { operand, operands, operator, symbol } from '../math-json/utils.js';
+import {
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
+import type {
+  ImportRequest,
+  ImportResolver,
+} from '../compute-engine/global-types.js';
 
 import { libraryTwinOf } from '../compute-engine/engine-protocols.js';
 
@@ -16,6 +26,7 @@ import {
 } from './completion.js';
 import { definitionSitesByOffset } from './definition-sites.js';
 import {
+  describeImportedName,
   describeLibraryName,
   definitionExamples,
   describeName,
@@ -99,12 +110,15 @@ export type EpsilDefinition = {
   header: [start: number, end: number];
 };
 
-/** The options of `parseEpsil()` that the editor functions take. */
+/** The options of `parseEpsil()` that the editor functions take, and the
+ * resolver of the `import` statements (`ExecuteEpsilOptions.resolveImport`),
+ * from which an imported name has its type and its documentation. */
 type SourceOptions = {
   typeNames?: readonly string[];
   protocolNames?: readonly string[];
   sumVariants?: Readonly<Record<string, string>>;
   parseLatex?: (latex: string) => MathJsonExpression;
+  resolveImport?: ImportResolver;
 };
 
 /** The contextual words that head a statement, with the operators of the
@@ -197,11 +211,13 @@ export function epsilHover(
   if (at === undefined) return null;
   const { range, written, group, ast } = at;
 
+  if (group?.kind === 'import') return importHover(ce, at, group, options);
+
   if (group !== undefined && group.kind !== 'free') {
     const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
     const { detail } = declarationDetail(
       ce,
-      declarationOf(group, collectDeclarations(ast)),
+      declarationOf(group, collectDeclarations(ast, options?.resolveImport)),
       source,
       new Set([...(options?.typeNames ?? []), ...sourceTypes.keys()])
     );
@@ -417,6 +433,71 @@ function startsNode(
   // the spans of its operands (the return type of a function is written
   // before the body that the `Typed` node spans).
   return operands(ast).some((op) => startsNode(op, start, heads));
+}
+
+/**
+ * The hover of a local name of an `import` statement: the definition that
+ * it resolves to with `options.resolveImport`, described as `describeName()`
+ * describes a binding of the engine (its signature or its type, its `///`
+ * comment and its examples). With no resolver, or when the name does not
+ * resolve, a `variable` with no detail.
+ */
+function importHover(
+  ce: ComputeEngine,
+  at: NameAt,
+  group: BindingGroup,
+  options: SourceOptions | undefined
+): EpsilHover {
+  const { range, written } = at;
+  const definition = group.occurrences.find((o) => o.role === 'definition');
+  const request =
+    definition === undefined
+      ? undefined
+      : importRequestAt(at.ast, definition.start);
+  const entry =
+    request === undefined
+      ? undefined
+      : describeImportedName(ce, options?.resolveImport, request, at.name);
+  if (entry === undefined) return { range, name: written, kind: 'variable' };
+  const detail = entry.signature ?? entry.type;
+  return {
+    range,
+    name: written,
+    kind:
+      entry.kind === 'function' || entry.kind === 'opaque'
+        ? 'function'
+        : 'variable',
+    ...(detail === undefined ? {} : { detail }),
+    ...(entry.description === undefined
+      ? {}
+      : { description: entry.description }),
+    ...(entry.examples === undefined ? {} : { examples: entry.examples }),
+  };
+}
+
+/** The request of the item of a top-level `import` statement of `ast` whose
+ * local name starts at `start`: the name in the exporter and the specifier. */
+function importRequestAt(
+  ast: MathJsonExpression | null,
+  start: number
+): ImportRequest | undefined {
+  const offsetOf = (node: MathJsonExpression | null) =>
+    typeof node === 'object' && node !== null && !Array.isArray(node)
+      ? (node as { sourceOffsets?: [number, number] }).sourceOffsets?.[0]
+      : undefined;
+  const statements = operator(ast) === 'Program' ? operands(ast) : [ast];
+  for (const statement of statements) {
+    if (statement === null || operator(statement) !== 'Import') continue;
+    const specifier = stringValue(operand(statement, 1)) ?? undefined;
+    for (const item of operands(statement).slice(1)) {
+      const pair = operator(item) === 'Tuple';
+      if (offsetOf(pair ? operand(item, 2) : item) !== start) continue;
+      const name = symbol(pair ? operand(item, 1) : item);
+      if (name === null) return undefined;
+      return { ...(specifier === undefined ? {} : { specifier }), name };
+    }
+  }
+  return undefined;
 }
 
 /** The hover of a name that the source does not bind, or of a qualified

@@ -1,4 +1,5 @@
 import {
+  ComputeEngine,
   Expression,
   PatternMatchOptions,
   ExpressionInput,
@@ -1633,5 +1634,172 @@ describe('Repeated Wildcards in Nested Contexts', () => {
       expect(result).not.toBeNull();
       expect(result?._x?.toString()).toBe('x');
     });
+  });
+});
+
+// CE-2227. The product of two matrices does not commute, so a pattern that
+// is a product matches a product of matrices with the matrices in the same
+// order only. A scalar factor commutes with every factor.
+describe('A product of matrices', () => {
+  // Its own engine: the test declares the types of its symbols.
+  const engine = new ComputeEngine();
+  for (const name of ['A', 'B', 'C']) engine.declare(name, 'matrix');
+  engine.declare('s', 'real');
+  engine.declare('t', 'real');
+
+  const captures = (
+    subject: MathJsonExpression,
+    pattern: MathJsonExpression
+  ): Record<string, string> | null => {
+    const result = engine.box(subject).match(pattern);
+    if (result === null) return null;
+    return Object.fromEntries(
+      Object.entries(result).map(([k, v]) => [k, v.toString()])
+    );
+  };
+
+  test('the matrices match in the written order only', () => {
+    expect(captures(['Multiply', 'C', 'A'], ['Multiply', 'A', 'C'])).toBeNull();
+    expect(captures(['Multiply', 'C', 'A'], ['Multiply', 'C', 'A'])).toEqual({});
+    expect(
+      captures(['Multiply', 'B', 'A', 'C'], ['Multiply', 'C', 'B', 'A'])
+    ).toBeNull();
+  });
+
+  test('a scalar factor matches at any place', () => {
+    const subject = ['Multiply', 2, 's', 'A', 'B'];
+    expect(captures(subject, ['Multiply', 'A', 2, 'B', 's'])).toEqual({});
+    expect(captures(subject, ['Multiply', 's', 'B', 2, 'A'])).toBeNull();
+    expect(captures(subject, ['Multiply', 'A', '_k', 'B', 's'])).toEqual({
+      _k: '2',
+    });
+    expect(captures(subject, ['Multiply', '_k', '_j', 'A', 'B'])).toEqual({
+      _k: '2',
+      _j: 's',
+    });
+  });
+
+  test('a wildcard keeps its place between the matrices', () => {
+    const subject = ['Multiply', 'A', 'B', 'C'];
+    expect(captures(subject, ['Multiply', 'A', '_x', 'C'])).toEqual({
+      _x: 'B',
+    });
+    expect(captures(subject, ['Multiply', '_x', 'A', 'C'])).toBeNull();
+    expect(captures(subject, ['Multiply', '_x', '_y', '_z'])).toEqual({
+      _x: 'A',
+      _y: 'B',
+      _z: 'C',
+    });
+    expect(captures(['Multiply', 'A', 'B'], ['Multiply', '_x', 'A'])).toBeNull();
+    expect(captures(['Multiply', 'A', 'B'], ['Multiply', 'A', '_x'])).toEqual({
+      _x: 'B',
+    });
+  });
+
+  test('a repeated wildcard takes the same matrix at each place', () => {
+    const pattern = engine.box(['Multiply', '_x', '_y', '_x'], { form: 'raw' });
+    const match = (subject: MathJsonExpression) =>
+      engine.box(subject).match(pattern);
+    expect(match(['Multiply', 'A', 'B', 'A'])).not.toBeNull();
+    expect(match(['Multiply', 'A', 'A', 'B'])).toBeNull();
+  });
+
+  test('a sequence wildcard takes the matrices that follow each other', () => {
+    const subject = ['Multiply', 'A', 'B', 'C'];
+    expect(captures(subject, ['Multiply', 'A', '__x'])).toEqual({
+      __x: 'B * C',
+    });
+    expect(captures(subject, ['Multiply', '__x', 'C'])).toEqual({
+      __x: 'A * B',
+    });
+    expect(captures(subject, ['Multiply', '__x', 'B', '__y'])).toEqual({
+      __x: 'A',
+      __y: 'C',
+    });
+    // `A` and `C` do not follow each other.
+    expect(captures(subject, ['Multiply', 'B', '__x'])).toBeNull();
+    expect(captures(subject, ['Multiply', '__x', 'B'])).toBeNull();
+    expect(captures(subject, ['Multiply', 'A', 'B', 'C', '___x'])).toEqual({
+      ___x: '1',
+    });
+    expect(captures(subject, ['Multiply', 'A', 'B', '__x', 'C'])).toBeNull();
+  });
+
+  test('a sequence wildcard takes the scalar factors that are left', () => {
+    expect(
+      captures(['Multiply', 2, 's', 'A', 'B'], ['Multiply', 's', 'A', '__x'])
+    ).toEqual({ __x: '2B' });
+    // Each `__` wildcard takes one factor or more: a scalar when no matrix
+    // is at its place.
+    expect(
+      captures(
+        ['Multiply', 's', 't', 'A', 'B'],
+        ['Multiply', '__x', 'A', '__y', 'B']
+      )
+    ).toEqual({ __x: 's', __y: 't' });
+    expect(
+      captures(['Multiply', 2, 'B', 'A'], ['Multiply', '___x', 'A', '__y'])
+    ).toEqual({ ___x: 'B', __y: '2' });
+    expect(
+      captures(['Multiply', 'B', 'A'], ['Multiply', '___x', 'A', '__y'])
+    ).toBeNull();
+    // A wildcard that has a value takes the scalar with that value.
+    const preset = engine
+      .box(['Multiply', 2, 's', 'A', 'B'])
+      .match(['Multiply', '__x', 'A', '__y', 'B'], {
+        substitution: { __y: engine.number(2) },
+      });
+    expect(preset?.__x.toString()).toBe('s');
+    expect(preset?.__y.toString()).toBe('2');
+  });
+
+  test('a wildcard for the coefficient takes the scalar factor', () => {
+    // The pattern of a rule keeps its written order. (The canonical form of
+    // a product of wildcards only is sorted: `__x * _k`.)
+    const pattern = ['Multiply', '_k', '__x'];
+    const result = engine
+      .box(['Multiply', 2, 'A', 'B'])
+      .match(engine.box(pattern, { form: 'raw' }));
+    expect(result?._k.toString()).toBe('2');
+    expect(result?.__x.toString()).toBe('A * B');
+    // A wildcard that can take a scalar or a matrix takes the scalar.
+    expect(
+      captures(['Multiply', 2, 'A', 'B'], ['Multiply', 'A', '_k', '__x'])
+    ).toEqual({ _k: '2', __x: 'B' });
+    // The condition of a rule reads the captures of the first match.
+    const coefficient = engine.box(['Multiply', 2, 'A', 'B']).replace({
+      match: pattern,
+      replace: '_k',
+      condition: (sub) => sub._k.isNumberLiteral,
+    });
+    expect(coefficient?.toString()).toBe('2');
+  });
+
+  test('a product with one matrix matches in any order', () => {
+    expect(captures(['Multiply', 2, 'A'], ['Multiply', 'A', 2])).toEqual({});
+    expect(captures(['Multiply', 's', 'A'], ['Multiply', 'A', '_k'])).toEqual({
+      _k: 's',
+    });
+    expect(captures(['Multiply', 's', 't'], ['Multiply', 't', 's'])).toEqual({});
+  });
+
+  test('a rule of replace() for a product in another order does not apply', () => {
+    const rule = { match: ['Multiply', 'A', 'C'], replace: 'B' };
+    expect(engine.box(['Multiply', 'C', 'A']).replace(rule)).toBeNull();
+    expect(engine.box(['Multiply', 'A', 'C']).replace(rule)?.toString()).toBe(
+      'B'
+    );
+  });
+
+  test('a missing factor of the pattern is 1', () => {
+    const result = engine
+      .box(['Multiply', 'A', 'B'])
+      .match(['Multiply', '_a', '_b', '_c'], { matchMissingTerms: true });
+    expect(result).not.toBeNull();
+    // One wildcard is `1`, and the others take `A` then `B`, in the order
+    // of the pattern.
+    const values = ['_a', '_b', '_c'].map((name) => result![name].toString());
+    expect(values.filter((v) => v !== '1')).toEqual(['A', 'B']);
+    expect(values.filter((v) => v === '1')).toEqual(['1']);
   });
 });

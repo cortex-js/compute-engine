@@ -3210,3 +3210,125 @@ describe('A quotient by a constant inside a sum or a product', () => {
     ).toBe('sqrt(2) * arctan(3 - 2sqrt(2))');
   });
 });
+
+describe('A subexpression is simplified once', () => {
+  // CE-2030. A step is one deadline check of the engine
+  // (`ce.withStepBudget()`), and the simplification of a node spends at least
+  // one. The counts below are for an engine of their own, so that the types
+  // that another test inferred for the symbols do not change them.
+  function simplifySteps(expr: Expression): {
+    steps: number;
+    input: number;
+    output: number;
+  } {
+    const engine = new ComputeEngine();
+    const boxed = engine.expr(expr);
+    const budget = 100_000;
+    const [steps, result] = engine.withStepBudget({ steps: budget }, () => {
+      const r = boxed.simplify();
+      return [budget - engine.stepsLeft!, r] as const;
+    });
+    // The value at one point, before and after
+    const point: Record<string, number> = {};
+    boxed.unknowns.forEach((name, i) => (point[name] = 0.3 + 0.17 * i));
+    return {
+      steps,
+      input: boxed.subs(point).N().re,
+      output: result.subs(point).N().re,
+    };
+  }
+
+  test('nested products of sums', () => {
+    // (a₀ + 1)(b₀ + (a₁ + 1)(b₁ + … sin x)), six levels: 332 steps. Without
+    // the memo of the nested calls, the operands of each level were
+    // simplified again on each pass and for each trial of a rule: 25,967
+    // steps, and 18 times more for each two more levels.
+    let expr: Expression = ['Sin', 'x'];
+    for (let i = 0; i < 6; i++)
+      expr = ['Multiply', ['Add', `a_${i}`, 1], ['Add', `b_${i}`, expr]];
+    const { steps, input, output } = simplifySteps(expr);
+    expect(steps).toBeLessThan(3_000);
+    expect(output).toBeCloseTo(input, 9);
+  });
+
+  test('an operand that occurs twice at each level', () => {
+    // sin(b·u + u + a) with u the level below, ten levels: the expression
+    // has 1,024 copies of the innermost level, and 32 steps. Without the
+    // memo, 2,561 steps.
+    let expr: Expression = 'x';
+    for (let i = 0; i < 10; i++)
+      expr = ['Sin', ['Add', ['Multiply', `b_${i}`, expr], expr, `a_${i}`]];
+    const { steps, input, output } = simplifySteps(expr);
+    expect(steps).toBeLessThan(300);
+    expect(output).toBeCloseTo(input, 9);
+  });
+
+  test('two nodes with the same spelling and different bindings', () => {
+    // The free `k` is a complex number, so its √(k²) stays. The `k` of the
+    // sum is its index, an integer, so its √(k²) is |k|.
+    const engine = new ComputeEngine();
+    engine.declare('k', 'complex');
+    const root: Expression = ['Sqrt', ['Power', 'k', 2]];
+    expect(
+      engine.expr(['List', root, ['Sum', root, ['Limits', 'k', 1, 'n']]]).simplify()
+        .json
+    ).toEqual(['List', root, ['Sum', ['Abs', 'k'], ['Limits', 'k', 1, 'n']]]);
+  });
+
+  test('an exact number and a float with the same value', () => {
+    // `isSame()` holds for `|0.5y|` and `|y/2|`: the result of one is not
+    // the result of the other.
+    const engine = new ComputeEngine();
+    engine.declare('y', 'real');
+    const float: Expression = ['Abs', ['Multiply', 0.5, 'y']];
+    const exact: Expression = ['Abs', ['Multiply', ['Rational', 1, 2], 'y']];
+    expect(engine.expr(float).isSame(engine.expr(exact))).toBe(true);
+    expect(engine.expr(['List', float, exact]).simplify().json).toEqual([
+      'List',
+      ['Multiply', 0.5, ['Abs', 'y']],
+      ['Multiply', ['Rational', 1, 2], ['Abs', 'y']],
+    ]);
+  });
+
+  test('a string and the character with the same content', () => {
+    // `isSame()` holds for the two calls of `Length`, and they have the same
+    // digest. A string has a length; a character is not a collection, so its
+    // `Length` stays as written.
+    const engine = new ComputeEngine();
+    const ofString: Expression = ['Length', { str: 'a' }];
+    const ofCharacter: Expression = ['Length', ['CharacterFrom', { str: 'a' }]];
+    const a = engine.expr(ofString);
+    const b = engine.expr(ofCharacter);
+    expect(a.isSame(b)).toBe(true);
+    expect(a.digest).toBe(b.digest);
+    expect(engine.expr(['List', ofString, ofCharacter]).simplify().json).toEqual(
+      ['List', 1, b.json]
+    );
+    expect(engine.expr(['List', ofCharacter, ofString]).simplify().json).toEqual(
+      ['List', b.json, 1]
+    );
+  });
+
+  test('two constants with the same name and the same value in two scopes', () => {
+    // `isSame()` holds for the two `sin(k)`: a constant is compared by its
+    // value, and 0.5 is the same number as 1/2. The sine of the float is a
+    // float, and the sine of the exact number stays as written.
+    const engine = new ComputeEngine();
+    const sineOf = (value: Expression) => {
+      engine.pushScope();
+      engine.declare('k', { type: 'real', isConstant: true, value });
+      const result = engine.expr(['Sin', 'k']);
+      engine.popScope();
+      return result;
+    };
+    const float = sineOf(0.5);
+    const exact = sineOf(['Rational', 1, 2]);
+    expect(float.isSame(exact)).toBe(true);
+    const [a, b] = engine.function('List', [float, exact]).simplify().ops!;
+    expect(a.re).toBeCloseTo(Math.sin(0.5), 12);
+    expect(b.json).toEqual(['Sin', 'k']);
+    const [c, d] = engine.function('List', [exact, float]).simplify().ops!;
+    expect(c.json).toEqual(['Sin', 'k']);
+    expect(d.re).toBeCloseTo(Math.sin(0.5), 12);
+  });
+});

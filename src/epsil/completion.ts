@@ -13,7 +13,10 @@ import type {
   FunctionSignature,
   Type,
 } from '../common/type/types.js';
-import type { Scope } from '../compute-engine/global-types.js';
+import type {
+  ImportResolver,
+  Scope,
+} from '../compute-engine/global-types.js';
 import { isOptionalField } from '../common/type/types.js';
 import { isEffectSubset } from '../common/type/effects.js';
 import { substituteTypeVariables } from '../common/type/instantiate.js';
@@ -54,7 +57,12 @@ import {
 } from './characters.js';
 import { callAt, dictionaryAt, isFunctionHeader } from './call-at.js';
 import { definitionSitesByOffset } from './definition-sites.js';
-import { definitionSourceExamples, describeName } from './describe-name.js';
+import {
+  definitionSourceExamples,
+  definitionTypeText,
+  describeName,
+  importedDefinition,
+} from './describe-name.js';
 import { epsilExamples } from './example-spelling.js';
 import {
   definitionDocs,
@@ -359,7 +367,9 @@ const LIBRARY_ENTRIES = new WeakMap<ComputeEngine, LibraryEntry[]>();
  * The options are those of `parseEpsil()`: the type, protocol and sum
  * variant names that the source may use without declaring them, and the
  * parser of the `$…$` LaTeX islands, which is by default the LaTeX syntax
- * of the engine, as in `executeEpsil()`.
+ * of the engine, as in `executeEpsil()`. With `resolveImport`, as in
+ * `executeEpsil()`, the local name of an `import` has the type of the
+ * definition that it resolves to; without it, its type is not known.
  */
 export function epsilCompletions(
   ce: ComputeEngine,
@@ -370,6 +380,10 @@ export function epsilCompletions(
     protocolNames?: readonly string[];
     sumVariants?: Readonly<Record<string, string>>;
     parseLatex?: (latex: string) => MathJsonExpression;
+    /** The resolver of the `import` statements (`ce.importResolver`): an
+     * imported name has the type of the definition that it resolves to.
+     * Nothing is bound on the engine. */
+    resolveImport?: ImportResolver;
   }
 ): EpsilCompletions {
   options = { ...options, parseLatex: islandParser(ce, options?.parseLatex) };
@@ -429,7 +443,7 @@ export function epsilCompletions(
     visibleAt: start,
     defined: definedOutsideProgram(ce),
   });
-  const declarations = collectDeclarations(ast);
+  const declarations = collectDeclarations(ast, options?.resolveImport);
   const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
 
   const items: (EpsilCompletionItem & { tier: number })[] = [];
@@ -919,8 +933,17 @@ export function epsilCompletions(
   const textLength = text.length;
   for (const group of visible.values()) {
     const declaration = declarationOf(group, declarations);
+    // An imported name is a function when the definition that it resolves
+    // to is (`collectDeclarations()`).
+    const importedFunction =
+      group.kind === 'import' &&
+      declaration?.kind === 'value' &&
+      (() => {
+        const t = parseSourceType(ce, declaration.type, typeNames);
+        return typeof t === 'object' && t.kind === 'signature';
+      })();
     const kind: EpsilCompletionItem['kind'] =
-      group.kind === 'function'
+      group.kind === 'function' || importedFunction
         ? 'function'
         : group.kind === 'type'
           ? 'type'
@@ -1187,6 +1210,7 @@ export function contextAt(
     | {
         typeNames?: readonly string[];
         sumVariants?: Readonly<Record<string, string>>;
+        resolveImport?: ImportResolver;
       }
     | undefined
 ): Context {
@@ -1204,7 +1228,7 @@ export function contextAt(
       placeholder,
       start
     ),
-    declarations: collectDeclarations(ast),
+    declarations: collectDeclarations(ast, options?.resolveImport),
     sourceTypes,
     text,
     typeNames: sourceTypeNames(options?.typeNames, sourceTypes),
@@ -5590,9 +5614,12 @@ export function declarationOf(
 /** What the source declares about each name, keyed by the start offset of
  * the name in its declaration: the type of a `let` or of a parameter, the
  * literal value of a `let` with no type, the parameter and result types of a
- * `function`, the body of a `type`. */
+ * `function`, the body of a `type`, and the type of the local name of an
+ * `import` item, when `resolveImport` resolves it (`importedDefinition()`;
+ * the item is then a `value` declaration of that type). */
 export function collectDeclarations(
-  ast: MathJsonExpression | null
+  ast: MathJsonExpression | null,
+  resolveImport?: ImportResolver
 ): Map<number, Declaration> {
   const result = new Map<number, Declaration>();
   const record = (name: MathJsonExpression | null, d: Declaration) => {
@@ -5683,6 +5710,24 @@ export function collectDeclarations(
       record(operand(node, 1), { kind: 'type', detail: variants.join(' | ') });
     } else if (head === 'DeclareProtocol') {
       record(operand(node, 1), { kind: 'protocol' });
+    } else if (head === 'Import') {
+      if (resolveImport === undefined) return;
+      const specifier = stringValue(operand(node, 1)) ?? undefined;
+      for (const item of operands(node).slice(1)) {
+        // `import all` is the symbol `All`; a name `All` is `Tuple(All, All)`.
+        if (symbol(item) === 'All') continue;
+        const pair = operator(item) === 'Tuple';
+        const name = symbol(pair ? operand(item, 1) : item);
+        const local = pair ? operand(item, 2) : item;
+        if (name === null) continue;
+        const def = importedDefinition(resolveImport, {
+          ...(specifier === undefined ? {} : { specifier }),
+          name,
+        });
+        if (def !== undefined)
+          record(local, { kind: 'value', type: definitionTypeText(def) });
+      }
+      return;
     }
     for (const op of operands(node)) visit(op);
   };

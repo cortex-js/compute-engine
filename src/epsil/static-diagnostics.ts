@@ -97,6 +97,7 @@ import {
 // share ONE definition of clause identity without this module importing the
 // engine — the same arrangement as `unboundSignatureHint` above.
 import {
+  bodyReadBeforeInstall,
   canonInstallSkipped,
   clauseSignatureOf,
   sameParameterDomain,
@@ -236,6 +237,19 @@ const CANONICALIZATION_ERROR_CODES = new Set([
   // A point used as a DIVISOR (`x / (1, 2)`), which has no reciprocal. Minted by
   // `canonicalDivide`, so it is settled before anything runs.
   'no-division-by-point',
+  // The `Import` and `Export` statements of a program
+  // (`docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports"): the canonical form
+  // of a `Program` resolves each import and checks each export before any
+  // statement runs, and replaces a statement in error by its error value
+  // (`bindProgramImports()` and `checkProgramExports()`,
+  // `library/control-structures.ts`). Each is reported at its item
+  // (`moduleItemRange()`).
+  'unresolved-import',
+  'import-conflict',
+  'unsupported-specifier',
+  'unsupported-import-all',
+  'invalid-export',
+  'duplicate-export',
   'incompatible-type',
   'incompatible-dimensions',
   'invalid-axis',
@@ -772,6 +786,7 @@ function canonicalizationDiagnostics(
     // Where this program binds each of its names, for the "defined here" note a
     // signature error carries (see `signatureNotes()`).
     const defSites = definitionSites(ast);
+    const emptyLists = emptyListNames(ast);
 
     const constants = new Map<string, [number, number]>();
 
@@ -860,9 +875,22 @@ function canonicalizationDiagnostics(
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
     diagnostics.push(...qualifiedNameDiagnostics(ce, ast));
 
+    // The assignments to an imported name, which the run time refuses
+    // (`read-only-import`), by the index of the statement that holds each.
+    const importWrites = importWriteDiagnostics(
+      ce,
+      ast,
+      source,
+      rawStatements,
+      program
+    );
+
     let statementIndex = -1;
     for (const statement of statements) {
       statementIndex += 1;
+      diagnostics.push(
+        ...(importWrites.byStatement.get(order[statementIndex]) ?? [])
+      );
       const redefinition = redefinitionDiagnostic(
         statement,
         source,
@@ -976,6 +1004,9 @@ function canonicalizationDiagnostics(
       // are known. The boxed statement gives the static types of rule 2.
       diagnostics.push(...parallelLoopDiagnostics(ce, statement, boxed));
 
+      // `xs.push(e)` and `xs += [e]` on a list (CE-2174).
+      diagnostics.push(...listAppendDiagnostics(boxed, source, emptyLists));
+
       // A declaration whose initializer PROVABLY cannot satisfy the annotation
       // is a static problem too, even though `Declare` only enforces it at
       // evaluation time (see `declaredTypeMismatch`). A provable mismatch
@@ -1025,6 +1056,40 @@ function canonicalizationDiagnostics(
 
       const errors: MathJsonExpression[] = [];
       collectErrors(canonical, errors);
+      // The errors that only the second read of a function that calls itself
+      // finds (`secondReadOfSelfCalls()`), and the canonical literal that
+      // holds them. An error that the statement already holds is the same
+      // problem, and is reported from the statement. A program whose
+      // preparation was interrupted gets no second read: a statement that
+      // was not boxed can hold the clause that accepts the call.
+      const secondRead =
+        preparationFailure === undefined
+          ? secondReadOfSelfCalls(ce, narrowed[order[statementIndex]], boxed)
+          : undefined;
+      const secondReadErrors: MathJsonExpression[] = [];
+      let secondReadCanonical: MathJsonExpression | undefined;
+      if (secondRead !== undefined) {
+        const known = new Set(errors.map((error) => JSON.stringify(error)));
+        const found: MathJsonExpression[] = [];
+        try {
+          const json = secondRead.json;
+          collectErrors(json, found);
+          secondReadCanonical = json;
+        } catch (error) {
+          // As for the statement above: the run reports what a serializer
+          // that fails hides here.
+          if (error instanceof CancellationError) throw error;
+          found.length = 0;
+        }
+        for (const error of found)
+          if (!known.has(JSON.stringify(error))) secondReadErrors.push(error);
+        errors.push(...secondReadErrors);
+      }
+      // The canonical tree that holds `error`.
+      const treeOf = (error: MathJsonExpression): MathJsonExpression =>
+        secondReadCanonical !== undefined && secondReadErrors.includes(error)
+          ? secondReadCanonical
+          : canonical;
       // Pair each collected JSON error with its BOXED twin, keyed by serialized
       // identity: the boxed error's site operand carries the faulted operand's
       // own binding, which the provenance note reads scope-accurately
@@ -1041,6 +1106,16 @@ function canonicalizationDiagnostics(
         ReturnType<ComputeEngine['box']>[]
       >();
       indexBoxedErrors(boxed, boxedErrorsByJson, diagnostics);
+      if (secondRead !== undefined && secondReadErrors.length > 0) {
+        const twins = new Map<string, ReturnType<ComputeEngine['box']>[]>();
+        indexBoxedErrors(secondRead, twins);
+        for (const error of secondReadErrors) {
+          const key = JSON.stringify(error);
+          const nodes = twins.get(key);
+          if (nodes !== undefined && !boxedErrorsByJson.has(key))
+            boxedErrorsByJson.set(key, nodes);
+        }
+      }
       const firstTwin = (error: MathJsonExpression) =>
         boxedErrorsByJson.get(JSON.stringify(error))?.[0];
       const occurrences = new Map<string, number>();
@@ -1131,6 +1206,18 @@ function canonicalizationDiagnostics(
           )
             siteRange = [siteRange[0], siteRange[0] + name.length];
         }
+        // An `Import` or `Export` statement in error is reported at its item.
+        // A conflict of an import with a top-level `function` statement is
+        // reported once, as `read-only-import` at the statement.
+        if (MODULE_STATEMENT_CODES.has(code)) {
+          const name = stringValue(operand(operand(error, 1), 2)) ?? '';
+          if (
+            code === 'import-conflict' &&
+            importWrites.reportedClauses.has(name)
+          )
+            continue;
+          siteRange = moduleItemRange(statement, code, name);
+        }
         const description = describeError(error);
         // Dedup and authored-subtraction key on the SITE-LESS description
         // (`dedupKey`): the site operand the engine now attaches names WHERE,
@@ -1165,7 +1252,7 @@ function canonicalizationDiagnostics(
         const frame = pipeStageFrames.has(error)
           ? pipeStageFrames.get(error)
           : writtenFrame(
-              canonical,
+              treeOf(error),
               error,
               statement,
               faultedArgumentRange(firstTwin(error))
@@ -1239,7 +1326,7 @@ function canonicalizationDiagnostics(
         };
         const callee = pipeStageFrames.has(error)
           ? { frame, renamed: false }
-          : calleeFrame(canonical, error, frame, located.call);
+          : calleeFrame(treeOf(error), error, frame, located.call);
         const notes = signatureNotes(ce, error, {
           calleeType: flow.calleeType(firstTwin(error)),
           definitionSites: defSites,
@@ -1260,7 +1347,7 @@ function canonicalizationDiagnostics(
         if (code === 'incompatible-type' && callee.frame !== undefined) {
           const swap = swappedArgumentsFixit(
             ce,
-            boxed,
+            treeOf(error) === canonical ? boxed : secondRead,
             firstTwin(error),
             located.call,
             callee.frame,
@@ -1289,6 +1376,18 @@ function canonicalizationDiagnostics(
                   !receiverMissesFirstSlot(ce, name, receiverType)
                 );
           if (fixit !== undefined) diagnostic.fixits = [fixit];
+          // `xs.append(e)` on a list: the JavaScript or Python way to add to
+          // a list (CE-2174).
+          const list =
+            (name === 'append' || name === 'push') && receiverType !== null
+              ? listInPlaceDiagnostic(statement, [from, to], name, source)
+              : undefined;
+          if (list !== undefined && isListTypeString(receiverType!)) {
+            diagnostic.message = list.message;
+            diagnostic.range = [from, to];
+            if (list.fixits === undefined) delete diagnostic.fixits;
+            else diagnostic.fixits = list.fixits;
+          }
         }
         // Path-2 refinement (user-ruled 2026-08-23): when the mismatch is
         // only POSSIBLE — the faulted operand is a symbol whose recorded
@@ -2509,6 +2608,252 @@ export function constantAssignmentError(name: string): MathJsonExpression {
   ];
 }
 
+/** The codes of an `Import` or `Export` statement in error, which the
+ * pass reports at the item that the error names (`moduleItemRange()`). */
+const MODULE_STATEMENT_CODES: ReadonlySet<string> = new Set([
+  'unresolved-import',
+  'import-conflict',
+  'unsupported-specifier',
+  'unsupported-import-all',
+  'invalid-export',
+  'duplicate-export',
+]);
+
+/** One item of a raw `Import` or `Export` statement: `name` (both names
+ * the same) or `["Tuple", first, second]`. For an import, `first` is the
+ * name in the exporter and `second` the local name; for an export, `first`
+ * is the local name and `second` the public name. */
+type ModuleItem = {
+  first: string;
+  second: string;
+  /** The source range of the item, `name` or `first as second`. */
+  range: [number, number] | undefined;
+  /** The source range of the local name. */
+  localRange: [number, number] | undefined;
+  /** The item is the symbol `All` of `import all`. */
+  all: boolean;
+};
+
+/** The items of the raw `Import` or `Export` statement `statement`. */
+function moduleItems(statement: MathJsonExpression): ModuleItem[] {
+  const isImport = operator(statement) === 'Import';
+  const ops = [...operands(statement)].slice(isImport ? 1 : 0);
+  const result: ModuleItem[] = [];
+  for (const item of ops) {
+    const name = symbol(item);
+    if (name !== null) {
+      result.push({
+        first: name,
+        second: name,
+        range: offsetsOf(item),
+        localRange: offsetsOf(item),
+        all: isImport && name === 'All',
+      });
+      continue;
+    }
+    if (operator(item) !== 'Tuple') continue;
+    const [a, b] = [operand(item, 1), operand(item, 2)];
+    const first = symbol(a);
+    const second = symbol(b);
+    if (first === null || second === null) continue;
+    result.push({
+      first,
+      second,
+      range: offsetsOf(item),
+      localRange: offsetsOf(isImport ? b : a),
+      all: false,
+    });
+  }
+  return result;
+}
+
+/** The `sourceOffsets` of a raw node, when it has them. */
+function offsetsOf(
+  node: MathJsonExpression | null
+): [number, number] | undefined {
+  return typeof node === 'object' && node !== null && !Array.isArray(node)
+    ? (node as { sourceOffsets?: [number, number] }).sourceOffsets
+    : undefined;
+}
+
+/**
+ * The source range of the item of the raw `Import` or `Export` statement
+ * `statement` that the error `code` with the name `name` is about:
+ *
+ * - `unresolved-import`: the item that requests `name`;
+ * - `import-conflict`: the last item whose local name is `name` (the second
+ *   of two imports of one name in one statement);
+ * - `unsupported-import-all`: the item `all`;
+ * - `unsupported-specifier`: the source;
+ * - `invalid-export`: the item that exports the local name `name`;
+ * - `duplicate-export`: the last item whose public name is `name`.
+ *
+ * `undefined` when no item matches: the diagnostic then has the range of
+ * the statement.
+ */
+function moduleItemRange(
+  statement: MathJsonExpression,
+  code: string,
+  name: string
+): [number, number] | undefined {
+  const items = moduleItems(statement);
+  const last = (test: (item: ModuleItem) => boolean) =>
+    items.filter(test).pop()?.range;
+  switch (code) {
+    case 'unresolved-import':
+      return items.find((item) => !item.all && item.first === name)?.range;
+    case 'import-conflict':
+      return last((item) => !item.all && item.second === name);
+    case 'unsupported-import-all':
+      return items.find((item) => item.all)?.range;
+    case 'unsupported-specifier':
+      return offsetsOf(operand(statement, 1));
+    case 'invalid-export':
+      return items.find((item) => item.first === name)?.range;
+    case 'duplicate-export':
+      return last((item) => item.second === name);
+  }
+  return undefined;
+}
+
+/**
+ * The assignments to an imported name, which the run time refuses with the
+ * error `read-only-import` (the view of `ce.bindImport()` is read only,
+ * `docs/SCOPING-MODEL.md`, "Import views"): `=`, `:=`, `+=`,
+ * and an element assignment that rebinds the name (`xs[1] = 2`), at any
+ * depth, also in a function body. A `let`, a parameter or a loop variable of
+ * the same name in a nested scope shadows the import: an assignment to it is
+ * not reported. A top-level `function` statement of an imported name, a
+ * new clause of the imported function, is reported too, at the statement;
+ * the engine refuses the program for it (`import-conflict`), which the pass
+ * then does not report a second time (`reportedClauses`). A top-level `let`
+ * or `const` of the name is left to `import-conflict`.
+ *
+ * The scope-aware walk of the program (`documentBindings()`) binds the local
+ * name of each item of an `import` statement in the whole program, and each
+ * write of that binding is an occurrence of its group, as for a constant
+ * (`registerConstant()`). A store of a cell of an array (`writeSites()`)
+ * does not change the binding, and is not reported.
+ *
+ * Each diagnostic is a `static-type-error` that carries the engine code
+ * `read-only-import`, at the assignment, with a note on the item of the
+ * import. `byStatement` holds them by the index of the top-level statement
+ * that holds the assignment.
+ */
+function importWriteDiagnostics(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  source: string,
+  statements: MathJsonExpression[],
+  program: ReturnType<ComputeEngine['box']>
+): {
+  byStatement: Map<number, ParsingDiagnostic[]>;
+  reportedClauses: Set<string>;
+} {
+  const byStatement = new Map<number, ParsingDiagnostic[]>();
+  const reportedClauses = new Set<string>();
+  const items = statements
+    .filter((statement) => operator(statement) === 'Import')
+    .flatMap(moduleItems)
+    .filter((item) => !item.all && item.localRange !== undefined);
+  if (items.length === 0) return { byStatement, reportedClauses };
+
+  const writes = constantWritesOf(ce, ast, source, statements, program);
+  for (const item of items) {
+    const local = item.second;
+    const start = item.localRange![0];
+    const group = writes.byName
+      .get(local)
+      ?.find((g) =>
+        g.occurrences.some((o) => o.role === 'definition' && o.start === start)
+      );
+    if (group === undefined) continue;
+    const named = writes.byName.get(local) ?? [];
+    for (const occurrence of group.occurrences) {
+      if (occurrence.start === start) continue;
+      // As in `registerConstant()`: a binding of the name in a nested scope
+      // that holds the occurrence shadows the import, also when the write
+      // comes before its declaration (`do { c = 5; let c = 2 }` writes the
+      // local, which has no value yet). The initializer of a `let` or a
+      // `const` of the name still reads the outer name (`let c = c + 1`).
+      const shadowed = named.some(
+        (other) =>
+          other !== group &&
+          other.kind !== 'free' &&
+          other.scope[0] <= occurrence.start &&
+          occurrence.end <= other.scope[1] &&
+          (other.scope[0] !== group.scope[0] ||
+            other.scope[1] !== group.scope[1]) &&
+          !(
+            other.kind === 'variable' &&
+            other.declaration !== undefined &&
+            other.declaration[0] <= occurrence.start &&
+            occurrence.end <= other.declaration[1]
+          ) &&
+          // The collection of a `for` is read outside the scope of its
+          // variable (`hidden`): a write there writes the import.
+          !(
+            other.hidden !== undefined &&
+            other.hidden[0] <= occurrence.start &&
+            occurrence.end <= other.hidden[1]
+          )
+      );
+      if (shadowed) continue;
+      const index = statementHolding(writes, occurrence.start, occurrence.end);
+      if (index < 0) continue;
+      const statement = statements[index];
+      let site: MathJsonExpression;
+      if (occurrence.role === 'definition') {
+        // Another definition of the binding of the import: a top-level
+        // `function` statement of the name. A `let` or a `const` is
+        // `import-conflict`.
+        if (operator(statement) !== 'DefineFunction') continue;
+        reportedClauses.add(local);
+        site = statement;
+      } else {
+        const isWrite =
+          occurrence.role === 'write' ||
+          writes.compoundTargets.has(occurrence.start);
+        if (!isWrite || writes.cellStores.has(occurrence.start)) continue;
+        site = assignmentWriting(statement, occurrence.start) ?? statement;
+      }
+      const [from, to] = statementRange(site, source);
+      const diagnostic: ParsingDiagnostic = {
+        severity: 'error',
+        message: [
+          'static-type-error',
+          describeError(importAssignmentError(local)),
+          epsilSnippet(site),
+          'read-only-import',
+        ],
+        code: 'read-only-import',
+        range: [from, to, from],
+        ...(item.range === undefined
+          ? {}
+          : {
+              notes: [
+                { message: `\`${local}\` is imported here`, range: item.range },
+              ],
+            }),
+      };
+      const list = byStatement.get(index);
+      if (list === undefined) byStatement.set(index, [diagnostic]);
+      else list.push(diagnostic);
+    }
+  }
+  return { byStatement, reportedClauses };
+}
+
+/**
+ * The error value of an assignment to the imported name `name`. The run
+ * time makes it from the `ReadOnlyImportError` that the engine throws
+ * (`compute-engine/import-views.ts`), and the static check describes the
+ * same value, so both tiers describe the problem with the same words.
+ */
+function importAssignmentError(name: string): MathJsonExpression {
+  return ['Error', ['ErrorCode', { str: 'read-only-import' }, { str: name }]];
+}
+
 /** Whether the raw node `node` is a `const` declaration:
  * `["Declare", target, type?, ["Dictionary", …, ["KeyValuePair",
  * "constant", "True"]]]`. */
@@ -3117,6 +3462,43 @@ function dotCallFixit(
   source: string,
   firstSlotFits: boolean
 ): Fixit | undefined {
+  const parts = dotCallParts(statement, [from, to], name, source);
+  if (parts === undefined) return undefined;
+  const { range, receiver, callee, args, pipeFits } = parts;
+  let value: string;
+  if (args === '')
+    value = pipeFits ? `${receiver} |> ${callee}` : `${callee}(${receiver})`;
+  else if (firstSlotFits) value = `${callee}(${receiver}, ${args})`;
+  else {
+    value = `${receiver} |> ${callee}(${args})`;
+    if (!pipeFits) value = `(${value})`;
+  }
+  return [range[0], range[1], value];
+}
+
+/**
+ * The parts of the dotted call `recv.f(args)` of `statement` with the
+ * member `name`, at `[from, to)`, as written in `source`: its range, the
+ * receiver, the name, the arguments, whether the call is a statement of its
+ * own (`statement`), the nearest function that holds it, and whether a pipe needs no parentheses there
+ * (`pipeFits`). `undefined` when the call is not found in the source.
+ */
+function dotCallParts(
+  statement: MathJsonExpression,
+  [from, to]: [number, number],
+  name: string,
+  source: string
+):
+  | {
+      range: [number, number];
+      receiver: string;
+      callee: string;
+      args: string;
+      statement: boolean;
+      enclosingFunction: MathJsonExpression | undefined;
+      pipeFits: boolean;
+    }
+  | undefined {
   // The `MemberCall` node of the diagnostic and its parent: the node whose
   // range is the diagnostic's, or else the one call of `name` inside it.
   let found: [MathJsonExpression, MathJsonExpression[]] | undefined;
@@ -3143,7 +3525,8 @@ function dotCallFixit(
   visit(statement, []);
   found ??= candidates.length === 1 ? candidates[0] : undefined;
   if (found === undefined) return undefined;
-  const [node, [parent, grandparent, greatGrandparent]] = found;
+  const [node, ancestors] = found;
+  const [parent, grandparent, greatGrandparent] = ancestors;
   const range = sourceRangeOf(node)!;
   const receiverRange = sourceRangeOf(operand(node, 1));
   if (receiverRange === undefined || source[range[1] - 1] !== ')')
@@ -3173,15 +3556,64 @@ function dotCallFixit(
       symbol(operand(parent, 1)) === 'value' &&
       operator(grandparent ?? null) === 'Dictionary' &&
       operator(greatGrandparent ?? null) === 'Declare');
-  let value: string;
-  if (args === '')
-    value = pipeFits ? `${receiver} |> ${callee}` : `${callee}(${receiver})`;
-  else if (firstSlotFits) value = `${callee}(${receiver}, ${args})`;
-  else {
-    value = `${receiver} |> ${callee}(${args})`;
-    if (!pipeFits) value = `(${value})`;
+  return {
+    range,
+    receiver,
+    callee,
+    args,
+    statement: parentHead === 'Program' || parentHead === 'Block',
+    enclosingFunction: ancestors.find((a) => operator(a) === 'Function'),
+    pipeFits,
+  };
+}
+
+/**
+ * The function literal of a `function` statement whose body calls the
+ * function itself, boxed a second time, or `undefined` when the statement
+ * needs no second read.
+ *
+ * The engine reads the body of a function with no declared signature before
+ * it installs the clause, with each call of the function typed `unknown`
+ * (`bodyReadBeforeInstall()`). The canonical statement then holds no error
+ * for `let y = f(t - 1)` followed by `y + 1` in a function of result
+ * `nothing`. The run refuses that definition: it installs the literal again
+ * when the statement runs, and then reads the body against the signature of
+ * the name.
+ *
+ * The second read boxes the literal as written, in the scope of the check,
+ * when every statement of the program is boxed. Each name of the body then
+ * has the type that it has at the end of the program, and a call of the
+ * function has the type that the same call has in a later statement. So a
+ * call that only a clause of a later statement accepts has the result of
+ * that clause, and a call over a list is a broadcast: these two bodies,
+ * which the first read cannot type, get no error.
+ *
+ * `statement` is the statement as it was boxed, with its guarded reads
+ * narrowed, and `boxed` is its canonical form.
+ */
+function secondReadOfSelfCalls(
+  ce: ComputeEngine,
+  statement: MathJsonExpression,
+  boxed: ReturnType<ComputeEngine['box']>
+): ReturnType<ComputeEngine['box']> | undefined {
+  if (!bodyReadBeforeInstall(boxed)) return undefined;
+  if (operator(statement) !== 'DefineFunction') return undefined;
+  const name = declarationName(operand(statement, 1));
+  const literal = operand(statement, 2);
+  if (
+    name === undefined ||
+    literal === null ||
+    operator(literal) !== 'Function' ||
+    !containsOperator(literal, name)
+  )
+    return undefined;
+  try {
+    return ce.expr(literal);
+  } catch (error) {
+    // The run reports a literal that cannot be boxed a second time.
+    if (error instanceof CancellationError) throw error;
+    return undefined;
   }
-  return [range[0], range[1], value];
 }
 
 /**
@@ -3985,6 +4417,67 @@ export function describeError(error: MathJsonExpression): string {
           ? 'cannot assign a value to a constant'
           : `cannot assign a value to the constant \`${payload[0]}\``;
       break;
+    case 'read-only-import':
+      // Payload: [name]. A write through a view (`ReadOnlyImportError`,
+      // `compute-engine/import-views.ts`).
+      detail =
+        payload.length === 0
+          ? 'an imported name is read only'
+          : `\`${payload[0]}\` is imported, so it is read only: declare a new name for the new value, or change \`${payload[0]}\` in the program that exports it`;
+      break;
+    case 'unresolved-import':
+      // Payload: [name, specifier?]. The resolver of the host gave nothing
+      // for the name, or there is no resolver.
+      detail =
+        payload.length === 0
+          ? 'an imported name is not found'
+          : payload[1] === undefined
+            ? `no host supplies the name \`${payload[0]}\` to this program`
+            : `\`${payload[0]}\` cannot be imported from "${payload[1]}"`;
+      break;
+    case 'import-conflict':
+      // Payload: [local name]. Two imports of one local name, or an import
+      // and a top-level declaration of the name.
+      detail =
+        payload.length === 0
+          ? 'an imported name is declared a second time'
+          : `\`${payload[0]}\` is imported, and the program imports or declares it a second time: give the import another name, \`import ${payload[0]} as other\``;
+      break;
+    case 'unsupported-import-all':
+      detail = '`import all` is not supported yet: name each imported name';
+      break;
+    case 'unsupported-specifier':
+      // Payload: [specifier] when no host resolves the sources of imports
+      // (`ce.importResolver` is not set); none for a source that is not a
+      // string.
+      detail =
+        payload.length === 0
+          ? 'the source of an import is a string'
+          : `nothing can be imported from "${payload[0]}": no host supplies this source, and a file cannot be imported yet`;
+      break;
+    case 'invalid-export':
+      // Payload: [local name]. Not a `const` or a function of the top level
+      // of the program, nor an imported name.
+      detail =
+        payload.length === 0
+          ? 'only a constant or a function is exported'
+          : `\`${payload[0]}\` cannot be exported: an export names a \`const\` or a function declared at the top level of the program, or an imported name`;
+      break;
+    case 'duplicate-export':
+      // Payload: [public name].
+      detail =
+        payload.length === 0
+          ? 'two exports have the same name'
+          : `two exports have the name \`${payload[0]}\`: rename one with \`export x as other\``;
+      break;
+    case 'misplaced-import':
+      detail =
+        'an `import` statement is valid only at the top level of a program';
+      break;
+    case 'misplaced-export':
+      detail =
+        'an `export` statement is valid only at the top level of a program';
+      break;
     case 'control-outside-loop':
       // Payload: [`Break` or `Continue`, `function` or `program`]. The value
       // left a function body or reached a statement of the program
@@ -4144,4 +4637,270 @@ function statementRange(
       ? (statement as { sourceOffsets?: [number, number] }).sourceOffsets
       : undefined) ?? [0, source.length]
   );
+}
+
+/**
+ * The ways of a programmer coming from JavaScript or Python to add to a list,
+ * in the boxed statement `root` (CE-2174):
+ *
+ * - `xs.push(e)` and `xs.append(e)` on a list, which a list does not have:
+ *   the error `list-changed-in-place`;
+ * - `xs += [e]` on a list, which adds `e` to each element, as `+` does on
+ *   lists: the warning `add-to-one-element-list`, an error when `xs` is one
+ *   of `emptyLists` (`let xs = []`), where the addition fails.
+ *
+ * Each has the fixit `xs = append(xs, e)` when `xs` is a name and the call
+ * is a statement of its own, outside a function or on a variable that the
+ * enclosing function declares.
+ */
+function listAppendDiagnostics(
+  root: ReturnType<ComputeEngine['box']>,
+  source: string,
+  emptyLists: ReadonlySet<string>
+): ParsingDiagnostic[] {
+  const result: ParsingDiagnostic[] = [];
+  const text = (x: ReturnType<ComputeEngine['box']> | undefined) => {
+    const r = sourceOffsetsOfBoxed(x);
+    return r === undefined ? undefined : source.slice(r[0], r[1]);
+  };
+  const isList = (x: ReturnType<ComputeEngine['box']>): boolean => {
+    try {
+      const t = x.type.type;
+      return t !== 'never' && isSubtype(t, 'list');
+    } catch {
+      return false;
+    }
+  };
+  const fixit = (
+    range: [number, number],
+    target: ReturnType<ComputeEngine['box']>,
+    element: string,
+    statement: boolean,
+    locals: ReadonlySet<string> | null
+  ): Fixit[] | undefined => {
+    if (
+      !statement ||
+      !isSymbol(target) ||
+      (locals !== null && !locals.has(target.symbol))
+    )
+      return undefined;
+    const written = text(target);
+    if (written === undefined) return undefined;
+    return [
+      [range[0], range[1], `${written} = append(${written}, ${element})`],
+    ];
+  };
+  const visit = (
+    x: ReturnType<ComputeEngine['box']>,
+    statement: boolean,
+    locals: ReadonlySet<string> | null
+  ): void => {
+    const range = sourceOffsetsOfBoxed(x);
+    const ops = opsOf(x);
+    if (x.operator === 'Apply' && range !== undefined) {
+      const field = ops[0];
+      const key = field?.operator === 'Field' ? opsOf(field)[1] : undefined;
+      const name = key !== undefined && isString(key) ? key.string : undefined;
+      const receiver = field === undefined ? undefined : opsOf(field)[0];
+      if (
+        (name === 'push' || name === 'append') &&
+        receiver !== undefined &&
+        isList(receiver)
+      ) {
+        const args = ops.slice(1);
+        const texts = args.map(text);
+        const element =
+          args.length > 0 && texts.every((s) => s !== undefined)
+            ? texts.join(', ')
+            : undefined;
+        const diagnostic: ParsingDiagnostic = {
+          severity: 'error',
+          message: [
+            'list-changed-in-place',
+            text(receiver) ?? 'xs',
+            name,
+            element ?? 'e',
+          ],
+          range,
+        };
+        const fix =
+          element === undefined
+            ? undefined
+            : fixit(range, receiver, element, statement, locals);
+        if (fix !== undefined) diagnostic.fixits = fix;
+        result.push(diagnostic);
+      }
+    }
+    if (x.operator === 'AddTo' && range !== undefined) {
+      const [target, value] = ops;
+      if (
+        target !== undefined &&
+        value?.operator === 'List' &&
+        opsOf(value).length === 1 &&
+        isList(target)
+      ) {
+        const element = text(opsOf(value)[0]);
+        if (element !== undefined) {
+          const diagnostic: ParsingDiagnostic = {
+            severity:
+              isSymbol(target) && emptyLists.has(target.symbol)
+                ? 'error'
+                : 'warning',
+            message: ['add-to-one-element-list', text(target) ?? 'xs', element],
+            range,
+          };
+          // The fixit for a warning must be safe to apply, and this one
+          // changes the value (`[1] += [5]` is `[6]`, the append `[1, 5]`):
+          // only the error, where the addition fails, has it.
+          const fix =
+            diagnostic.severity === 'error'
+              ? fixit(range, target, element, statement, locals)
+              : undefined;
+          if (fix !== undefined) diagnostic.fixits = fix;
+          result.push(diagnostic);
+        }
+      }
+    }
+    // In a function, the fixit is offered only for a variable that the
+    // function declares: a write to an outer variable needs the `scope`
+    // effect, a write to a parameter is lost when the function returns,
+    // and the body of a lambda is a value, where `=` compares.
+    const inner = x.operator === 'Function' ? declaredIn(x.json) : locals;
+    for (const op of ops) visit(op, x.operator === 'Block', inner);
+    // The value of a `let` is a dictionary entry.
+    if (isDictionary(x)) for (const v of x.values) visit(v, false, locals);
+  };
+  visit(root, true, null);
+  return result;
+}
+
+/** The operands of `x`, `[]` for an atom. */
+function opsOf(
+  x: ReturnType<ComputeEngine['box']>
+): ReadonlyArray<ReturnType<ComputeEngine['box']>> {
+  return isFunction(x) ? x.ops : [];
+}
+
+/**
+ * The `list-changed-in-place` message and fixit of the dotted call
+ * `xs.append(e)` or `xs.push(e)` at `[from, to)` of `statement`: the fixit
+ * `xs = append(xs, e)` when `xs` is a name, the call is a statement of its
+ * own, and `xs` is not a variable or a parameter of an enclosing function
+ * (see {@link listAppendDiagnostics}). `undefined` when the call is not found in the source.
+ */
+function listInPlaceDiagnostic(
+  statement: MathJsonExpression,
+  range: [number, number],
+  name: string,
+  source: string
+): Pick<ParsingDiagnostic, 'message' | 'fixits'> | undefined {
+  const parts = dotCallParts(statement, range, name, source);
+  if (parts === undefined) return undefined;
+  const { receiver, args } = parts;
+  const result: Pick<ParsingDiagnostic, 'message' | 'fixits'> = {
+    message: [
+      'list-changed-in-place',
+      receiver,
+      name,
+      args === '' ? 'e' : args,
+    ],
+  };
+  if (
+    parts.statement &&
+    (parts.enclosingFunction === undefined ||
+      declaredIn(parts.enclosingFunction).has(receiver)) &&
+    args !== '' &&
+    /^[\p{L}_][\p{L}\p{N}_]*$/u.test(receiver)
+  )
+    result.fixits = [
+      [
+        parts.range[0],
+        parts.range[1],
+        `${receiver} = append(${receiver}, ${args})`,
+      ],
+    ];
+  return result;
+}
+
+/** `true` when the type string `text` names a list type. */
+function isListTypeString(text: string): boolean {
+  try {
+    return isSubtype(parseType(text), 'list');
+  } catch {
+    return false;
+  }
+}
+
+/** The names that the body of the function `fn` declares, not counting
+ * the bodies of the functions inside it. */
+function declaredIn(fn: MathJsonExpression): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: MathJsonExpression, top: boolean): void => {
+    const head = operator(node);
+    if (head === '' || (head === 'Function' && !top)) return;
+    const name = symbol(operand(node, 1));
+    if (head === 'Declare' && name !== null) names.add(name);
+    for (const op of operands(node)) visit(op, false);
+  };
+  visit(fn, true);
+  return names;
+}
+
+/** The heads whose `Element` operands bind an iteration variable. */
+const ITERATING_HEADS = new Set([
+  'Loop',
+  'ParallelLoop',
+  'Comprehension',
+  'Sum',
+  'Product',
+]);
+
+/** The symbols in `node`. */
+function symbolsIn(node: MathJsonExpression | null): string[] {
+  if (node === null) return [];
+  const name = symbol(node);
+  if (name !== null) return [name];
+  return operands(node).flatMap(symbolsIn);
+}
+
+/**
+ * The names that the program `ast` declares with the initializer `[]` and
+ * never binds otherwise (another declaration, an assignment, a parameter, a
+ * loop variable): `xs` after `let xs = []`. A
+ * `+=` on such a name adds to the empty list, which fails. Names, not
+ * scopes: a name declared twice in two scopes is left out.
+ */
+function emptyListNames(ast: MathJsonExpression): Set<string> {
+  const declared = new Set<string>();
+  const assigned = new Set<string>();
+  const visit = (node: MathJsonExpression): void => {
+    const head = operator(node);
+    if (head === '') return;
+    const name = symbol(operand(node, 1));
+    if (head === 'Declare' && name !== null) {
+      const value = operands(node).at(-1) ?? null;
+      const entry = operator(value) === 'Dictionary' ? operand(value, 1) : null;
+      const initial = entry === null ? null : operand(entry, 2);
+      if (operator(initial) === 'List' && nops(initial) === 0)
+        declared.add(name);
+      else assigned.add(name);
+    }
+    // Any other write: `xs = …`, `(xs, ys) = …`, `xs[1] = …`.
+    if (head === 'Assign')
+      for (const s of symbolsIn(operand(node, 1))) assigned.add(s);
+    // A name that another binding gives: a parameter, a loop variable.
+    if (head === 'Function')
+      for (const param of operands(node).slice(1))
+        for (const s of symbolsIn(param)) assigned.add(s);
+    // An `Element` binds only as the iterator of one of these heads; `x in L`
+    // elsewhere is a membership test.
+    if (ITERATING_HEADS.has(head))
+      for (const op of operands(node).slice(1))
+        if (operator(op) === 'Element')
+          for (const s of symbolsIn(operand(op, 1))) assigned.add(s);
+    for (const op of operands(node)) visit(op);
+  };
+  visit(ast);
+  for (const name of assigned) declared.delete(name);
+  return declared;
 }

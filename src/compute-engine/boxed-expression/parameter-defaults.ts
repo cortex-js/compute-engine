@@ -407,12 +407,21 @@ export function beforeProgramDeclarations<T>(
 }
 
 /** Preserve source-order constant-default admission while Program hoists
- * functions. These are declaration facts, never evaluated constant values. */
+ * functions. These are declaration facts, never evaluated constant values.
+ *
+ * `literals` holds the top-level constants of the program whose value is a
+ * literal default (`literalConstantDeclarationDefault()`). Such a constant
+ * declared after the statement is a default too (user decision D7,
+ * `docs/plans/2026-12-01-ce1255-3-program-runner.md`, 4.1): the default of
+ * a function literal that names it is its literal value
+ * (`laterLiteralConstantDefault()`), so a call made before the `const`
+ * statement runs gets the value too. */
 export function withEarlierConstantDeclarations<T>(
   ce: ComputeEngine,
   declarations: ReadonlySet<string>,
   earlier: ReadonlySet<string>,
-  fn: () => T
+  fn: () => T,
+  literals?: ReadonlyMap<string, ParameterDefault>
 ): T {
   if (declarations.size === 0) return fn();
   const scope = ce.context.lexicalScope;
@@ -421,12 +430,100 @@ export function withEarlierConstantDeclarations<T>(
   for (const name of declarations)
     overlay.set(name, earlier.has(name) ? 'const' : 'variable');
   CONSTANT_DECLARATIONS.set(scope, overlay);
+  const savedLiterals = LATER_LITERAL_CONSTANTS.get(scope);
+  const later = new Map<string, ParameterDefault>();
+  for (const [name, d] of literals ?? [])
+    if (!earlier.has(name)) later.set(name, d);
+  if (later.size > 0) LATER_LITERAL_CONSTANTS.set(scope, later);
   try {
     return fn();
   } finally {
     if (saved === undefined) CONSTANT_DECLARATIONS.delete(scope);
     else CONSTANT_DECLARATIONS.set(scope, saved);
+    if (savedLiterals === undefined) LATER_LITERAL_CONSTANTS.delete(scope);
+    else LATER_LITERAL_CONSTANTS.set(scope, savedLiterals);
   }
+}
+
+/** For the scope of a program whose statement is being canonicalized, the
+ * top-level constants with a literal value that the program declares after
+ * that statement. See {@link withEarlierConstantDeclarations}. */
+const LATER_LITERAL_CONSTANTS = new WeakMap<
+  Scope,
+  ReadonlyMap<string, ParameterDefault>
+>();
+
+/**
+ * The default value that the symbol default `name` of a parameter of type
+ * `type` stands for when it names a top-level constant with a literal value
+ * that the program declares after the statement being canonicalized (user
+ * decision D7), or `undefined`. The nearest scope that declares the name or
+ * binds it decides, as in `isConstantSymbolDefault()`: a local of the same
+ * name hides the constant. A symbol that the parameter type lists is that
+ * symbol, not the constant.
+ */
+export function laterLiteralConstantDefault(
+  ce: ComputeEngine,
+  name: string,
+  type: Type | undefined
+): Expression | undefined {
+  if (type !== undefined && literalSymbolNames(type).includes(name))
+    return undefined;
+  for (
+    let scope: Scope | null | undefined = ce.context.lexicalScope;
+    scope;
+    scope = scope.parent
+  ) {
+    const d = LATER_LITERAL_CONSTANTS.get(scope)?.get(name);
+    if (d !== undefined) return boxParameterDefault(ce, d);
+    if (
+      CONSTANT_DECLARATIONS.get(scope)?.has(name) ||
+      scope.bindings.get(name) !== undefined
+    )
+      return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The default value that the constant declaration `op` gives, when `op` is
+ * a `Declare` of one symbol with `constant: True` and a value that is a
+ * literal default: a number, a string, a boolean, `[]` or `{}`
+ * (`uncanonicalParameterDefault()`). `undefined` for any other statement,
+ * and for a value that is a symbol or an expression (`const c = sqrt(2)`).
+ * `op` may be canonical or not.
+ */
+export function literalConstantDeclarationDefault(
+  op: Expression
+): ParameterDefault | undefined {
+  if (!isFunction(op, 'Declare') || !isSymbol(op.op1)) return undefined;
+  const attributes = op.ops[op.ops.length - 1];
+  const entry = (key: string): Expression | undefined => {
+    if (isDictionary(attributes)) return attributes.get(key);
+    if (!isFunction(attributes, 'Dictionary')) return undefined;
+    for (const pair of attributes.ops)
+      if (
+        isFunction(pair, 'KeyValuePair') &&
+        (isString(pair.op1)
+          ? pair.op1.string
+          : isSymbol(pair.op1)
+            ? pair.op1.symbol
+            : '') === key
+      )
+        return pair.op2;
+    return undefined;
+  };
+  const flag = entry('constant');
+  if (
+    flag === undefined ||
+    (isString(flag) ? flag.string : isSymbol(flag) ? flag.symbol : '') !==
+      'True'
+  )
+    return undefined;
+  const value = op.nops === 4 ? op.ops[2] : entry('value');
+  if (value === undefined) return undefined;
+  const d = uncanonicalParameterDefault(value);
+  return d === undefined || d.kind === 'symbol' ? undefined : d;
 }
 
 /**

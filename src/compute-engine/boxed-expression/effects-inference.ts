@@ -36,6 +36,7 @@ import {
   isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import { isAssignedLocal } from './declared-local.js';
+import { indexedProtocolsWithFunction } from '../protocol-member-index.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
 import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
 import { scopeActivationTemplate } from './ambient-chain.js';
@@ -4049,8 +4050,10 @@ function dispatcherCallsOperand(
     )
       return true;
   }
-  for (const record of Object.values(ce._protocolRegistry)) {
-    if (record.members[member]?.kind !== 'function') continue;
+  for (const record of indexedProtocolsWithFunction(
+    ce._protocolRegistry,
+    member
+  )) {
     for (const edge of record.conformances) {
       if (edge.pending) continue;
       const impl = edge.impl?.[member];

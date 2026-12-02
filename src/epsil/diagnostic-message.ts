@@ -68,6 +68,24 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `"${args[0]}" declares its type variables twice: "function ${args[0]}<T>(…)" and "… where T" are the same binding site, so use one or the other`;
     case 'generic-clause-unsupported':
       return `"${args[0]}" is generic; generic functions are single-clause — they cannot use literal parameters or be extended with more clauses`;
+    case 'misplaced-import':
+      return `An "import" statement is valid only at the top level of a program, not in a block or a function body`;
+    case 'misplaced-export':
+      return `An "export" statement is valid only at the top level of a program, not in a block or a function body`;
+    case 'import-not-first':
+      return `The "import" statements of a program come before every other statement; move this one up`;
+    case 'import-all-without-from':
+      return `"import all" needs a source, as in 'from "./shapes.epsil" import all'; to import names that the host supplies, name each one: "import a, b"`;
+    case 'invalid-import-specifier':
+      return args[0] === 'interpolated'
+        ? `The source after "from" is a plain string: it cannot hold an interpolation "\\(…)"`
+        : `The source after "from" is a string on one line`;
+    case 'empty-import-list':
+      return `Expected a name after "import"`;
+    case 'empty-export-list':
+      return `Expected a name or a declaration after "export"`;
+    case 'unsupported-export':
+      return `A ${args[0] === 'protocol' ? 'protocol' : 'type'} cannot be exported: types and protocols are visible to every program without an import. Remove "export"`;
     case 'control-outside-loop':
       return `"${args[0]}" is only valid inside a "while" or "for" body; the loop context resets at every function and lambda boundary`;
     case 'assign-in-condition':
@@ -75,7 +93,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'chained-assignment':
       return `An assignment is a statement, not a value, so assignments do not chain; write two statements, "b := 5; a := b", or "a := (b == 5)" if the comparison was meant`;
     case 'add-to-target':
-      return `The target of "+=" must be a variable or an element at integer positions: "s += e", "L[i] += e" or "p.pixels[i] += e"`;
+      return `The target of "+=" or "-=" must be a variable or an element at integer positions: "s += e", "L[i] += e" or "p.pixels[i] += e"`;
     case 'parallel-clause-not-first':
       return `Only the first clause of a comprehension can be "parallel": the other clauses run in order inside each pass of the first one`;
     case 'parallel-outer-write':
@@ -106,6 +124,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The "match" on a "${args[0]}" value has no case for ${args[1]}; add a case for each, or a final "_" case`;
     case 'equation-not-assignment':
       return `"${args[0]}" here is an equation, not an assignment, and nothing reads its value; write "do { ${args[0]} }" to assign (a function that writes a variable outside itself also declares the "scope" effect), or "==" to compare`;
+    case 'list-changed-in-place':
+      return `A list does not change in place, and "${args[1]}" is not a function of a list: write "${args[0]} = append(${args[0]}, ${args[2]})"`;
+    case 'add-to-one-element-list':
+      return `"+=" adds "${args[1]}" to each element of "${args[0]}", as "+" does on lists; to append, write "${args[0]} = append(${args[0]}, ${args[1]})"`;
     case 'nominal-tuple-comparison':
       return `Comparing a "${args[0]}" value with a plain tuple gives ${args[1]}. To compare the fields, use a "${args[0]}" value on both sides.`;
     case 'range-pattern-empty':
@@ -119,6 +141,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       // not rendered: the caret already points at the innermost source-mapped
       // frame. It stays in the diagnostic data for machine consumers.
       return `Runtime error: ${args[0]}`;
+    case 'depends-on-failed':
+      return args[1]
+        ? `This statement reads "${args[0]}" through "${args[1]}", and the statement that set "${args[0]}" failed; fix that error first`
+        : `This statement reads "${args[0]}", and the statement that set it failed; fix that error first`;
     case 'static-type-error': {
       // The canonicalization walk collects more than type errors (`missing`,
       // `unexpected-argument`, …), so the label follows the error code

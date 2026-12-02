@@ -1413,9 +1413,16 @@ ReplaceAll(expr, rules): apply one or more replacement rules to `expr`, then eva
 
 A rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `to`; in Epsil `->` builds a dictionary entry, which is not a rule). Several rules may be given as extra arguments or as a `List`/`set` of rules; they are applied simultaneously in a single pass.
 
+A rule whose left side is a sum or a product, with no term or factor that is a wildcard, also replaces some of the terms of a longer sum, or some of the factors of a longer product, and keeps the others, so `replaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one group of terms or factors of a sum or product. A product that has a matrix factor keeps the order of its factors, so it is replaced whole only.
+
 ```epsil
 replaceAll(x^2 + x, Rule(x, 3))
 // ➔ 12
+```
+
+```epsil
+replaceAll(a*b*c, Rule(a*b, z))
+// ➔ c * z
 ```
 
 ### Rule

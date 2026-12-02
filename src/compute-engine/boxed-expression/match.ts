@@ -15,6 +15,7 @@ import {
   wildcardType,
 } from './pattern-utils.js';
 import { isOperatorDef } from './utils.js';
+import { orderedProductOperands } from './matrix-operand.js';
 import { sameNamesAndCallHeads, sameSyntactic } from './compare.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import {
@@ -477,15 +478,8 @@ function matchOnce(
         patternOperatorDefinition(pattern)?.commutativeMatch === true;
       result =
         commutativeMatch && matchPerms
-          ? matchPermutation(expr, pattern, substitution, options)
+          ? matchCommutative(expr, pattern, substitution, options)
           : matchArguments(expr, pattern.ops, substitution, options);
-      // The permutation search is bounded (its permutation generator
-      // refuses more than six operands, and the anchor-based path has its
-      // own combination cap), so a pattern it declines could still match
-      // in exact written order. Positional matching is one of the
-      // permutations — never let the bound lose it.
-      if (result === null && commutativeMatch && matchPerms)
-        result = matchArguments(expr, pattern.ops, substitution, options);
 
       // When matchMissingTerms is enabled and the expression has fewer
       // operands than the pattern (e.g. `3x^2+5` vs pattern `ax^2+bx+c`),
@@ -1165,6 +1159,207 @@ function matchCommutativeWithAnchors(
 }
 
 /**
+ * Match the operands of `expr` with the operands of `pattern`, for an
+ * operator whose operands a pattern can give in any order
+ * (`commutativeMatch`). `expr` and `pattern` are calls of the same operator.
+ *
+ * A product that keeps the order of its matrix operands
+ * (`orderedProductOperands()`) is not commutative: `C·A` and `A·C` are two
+ * different values. Such a product is matched by `matchOrderedProduct()`.
+ */
+function matchCommutative(
+  expr: Expression,
+  pattern: Expression,
+  substitution: BoxedSubstitution,
+  options: MatchOptions
+): BoxedSubstitution | null {
+  if (!isFunction(expr) || !isFunction(pattern)) return null;
+  // The permutation search is bounded (its permutation generator refuses
+  // more than six operands, and the anchor-based path has its own
+  // combination cap), so a pattern it declines could still match in the
+  // written order. The match in the written order is one of the
+  // permutations: the bound must not lose it.
+  const result =
+    matchPermutation(expr, pattern, substitution, options) ??
+    matchArguments(expr, pattern.ops, substitution, options);
+
+  // The search above takes the operands in any order, so its match is not
+  // one for a product of matrices. The test for such a product reads the
+  // type of each operand, so it is made only for a product that matches in
+  // some order: most products that a rule is tried on match in none, and a
+  // product that matches in no order does not match in the written order.
+  if (result === null || expr.operator !== 'Multiply') return result;
+  const ordered = orderedProductOperands(expr.ops);
+  if (ordered === undefined) return result;
+  // The match in the written order moves no operand, so it is a match for
+  // a product of matrices too. It is tried first: a pattern whose operands
+  // are in the order of the subject (`_k·__x` for `2·A·B`) keeps the
+  // captures it has for a commutative product.
+  return (
+    matchArguments(expr, pattern.ops, substitution, options) ??
+    matchOrderedProduct(expr.ops, ordered, pattern.ops, substitution, options)
+  );
+}
+
+/**
+ * The number of steps of the search of `matchOrderedProduct()` before it
+ * gives up. The search tries each scalar operand for each operand of the
+ * pattern, each number of ordered operands for each sequence wildcard, and
+ * each sequence wildcard for each scalar operand that is left, so its time
+ * grows as a power of the number of operands. A product that reaches the
+ * limit does not match.
+ */
+const MAX_ORDERED_PRODUCT_STEPS = 1000;
+
+/**
+ * Match the operands `ops` of a product of matrices with the operands
+ * `patterns` of a pattern that is a product. `ordered[i]` is `true` when
+ * `ops[i]` keeps its written order (a matrix, or an operand that can be
+ * one), and `false` when it is a scalar (`orderedProductOperands()`).
+ *
+ * The product of two matrices does not commute, and a scalar commutes with
+ * every operand. So the operands of the pattern are taken in their written
+ * order, and each one matches any scalar operand that is not taken yet or
+ * the next ordered operand: `A·C` does not match `C·A`, and `A·_k·C` matches
+ * both `2·A·C` and `A·B·C`. A scalar operand is tried first, so a wildcard
+ * that can take a scalar or a matrix takes the scalar. A sequence wildcard
+ * (`__x`, `___x`) takes the next ordered operands, as many as the match
+ * needs. The scalar operands that no operand of the pattern takes go to the
+ * sequence wildcards (`captureSequences()`): `A·__x` matches `2·A·B` with
+ * `2·B` for `__x`.
+ *
+ * The classification comes from the operands of the subject, not from the
+ * pattern: the names of the pattern of a rule are not bound to the
+ * declarations of the caller, so their types do not say which are matrices.
+ */
+function matchOrderedProduct(
+  ops: ReadonlyArray<Expression>,
+  ordered: ReadonlyArray<boolean>,
+  patterns: ReadonlyArray<Expression>,
+  substitution: BoxedSubstitution,
+  options: MatchOptions
+): BoxedSubstitution | null {
+  const scalars = ops.filter((_, i) => !ordered[i]);
+  const tensors = ops.filter((_, i) => ordered[i]);
+
+  const isSequence = patterns.map((p) => {
+    const type = wildcardType(p);
+    return type === 'Sequence' || type === 'OptionalSequence';
+  });
+  if (!isSequence.some(Boolean) && patterns.length !== ops.length) return null;
+
+  // The scalar operands that an operand of the pattern has taken.
+  const taken = scalars.map(() => false);
+  // For each sequence wildcard, the ordered operands it takes: those from
+  // `runs[i][0]` to `runs[i][1]`, the last one excluded.
+  const runs: ([number, number] | undefined)[] = patterns.map(() => undefined);
+  let steps = 0;
+
+  // The captures of the sequence wildcards, once every other operand of the
+  // pattern has its operand. Each scalar that is left goes to one sequence
+  // wildcard: the first wildcard is tried first, so it takes them all
+  // unless another wildcard needs one. A wildcard `__x` takes one operand or
+  // more, so `__x·A·__y·B` matches `s·t·A·B` with `s` for `__x` and `t` for
+  // `__y`, and a wildcard that has a value already takes the same value.
+  const captureSequences = (
+    sub: BoxedSubstitution
+  ): BoxedSubstitution | null => {
+    const rest = scalars.filter((_, i) => !taken[i]);
+    const sequences = patterns.flatMap((_, i) => (runs[i] ? [i] : []));
+    if (sequences.length === 0) return rest.length > 0 ? null : sub;
+    // `shares[n]` holds the scalars that go to the wildcard `sequences[n]`.
+    const shares: Expression[][] = sequences.map(() => []);
+
+    const capture = (): BoxedSubstitution | null => {
+      let result: BoxedSubstitution | null = sub;
+      for (let n = 0; n < sequences.length && result !== null; n++) {
+        const i = sequences[n];
+        const [start, end] = runs[i]!;
+        const captured = [...shares[n], ...tensors.slice(start, end)];
+        if (captured.length === 0 && wildcardType(patterns[i]) === 'Sequence')
+          return null;
+        result = captureWildcard(
+          wildcardName(patterns[i])!,
+          capturedProduct(ops[0].engine, captured),
+          result
+        );
+      }
+      return result;
+    };
+
+    // Give the scalars from `rest[k]` to the wildcards.
+    const share = (k: number): BoxedSubstitution | null => {
+      steps += 1;
+      if (steps > MAX_ORDERED_PRODUCT_STEPS) return null;
+      if (k === rest.length) return capture();
+      for (const scalarsOfWildcard of shares) {
+        scalarsOfWildcard.push(rest[k]);
+        const result = share(k + 1);
+        scalarsOfWildcard.pop();
+        if (result !== null) return result;
+      }
+      return null;
+    };
+    return share(0);
+  };
+
+  // Match the operands of the pattern from `patterns[i]`, with the ordered
+  // operands from `tensors[j]` and the scalars that are not taken.
+  const search = (
+    i: number,
+    j: number,
+    sub: BoxedSubstitution
+  ): BoxedSubstitution | null => {
+    steps += 1;
+    if (steps > MAX_ORDERED_PRODUCT_STEPS) return null;
+    if (i === patterns.length)
+      return j === tensors.length ? captureSequences(sub) : null;
+    const pattern = patterns[i];
+
+    if (isSequence[i]) {
+      for (let end = j; end <= tensors.length; end++) {
+        runs[i] = [j, end];
+        const result = search(i + 1, end, sub);
+        if (result !== null) return result;
+      }
+      runs[i] = undefined;
+      return null;
+    }
+
+    for (let k = 0; k < scalars.length; k++) {
+      if (taken[k]) continue;
+      const captures = matchOnce(scalars[k], pattern, sub, options);
+      if (captures === null) continue;
+      taken[k] = true;
+      const result = search(i + 1, j, captures);
+      taken[k] = false;
+      if (result !== null) return result;
+    }
+    if (j < tensors.length) {
+      const captures = matchOnce(tensors[j], pattern, sub, options);
+      if (captures !== null) return search(i + 1, j + 1, captures);
+    }
+    return null;
+  };
+
+  return search(0, 0, substitution);
+}
+
+/**
+ * The value that a sequence wildcard of a product captures: `1` for no
+ * operand, the operand when there is one, and their product, in the order
+ * given, when there are more (as `captureOps()` of `matchArguments()`).
+ */
+function capturedProduct(
+  ce: Expression['engine'],
+  ops: ReadonlyArray<Expression>
+): Expression {
+  if (ops.length === 0) return ce.One;
+  if (ops.length === 1) return ops[0];
+  return ce.function('Multiply', ops, { form: 'raw' });
+}
+
+/**
  * Match a list of patterns against operands of expression, appending wildcards (named) to
  * *substitution* (along the way). If a successful match, returns the new substitution (or the same
  * if no named wildcard), or *null* for no match.
@@ -1483,7 +1678,7 @@ function matchWithMissingTerms(
 
     // Create a sub-pattern with only the active ops and try matching
     const subPattern = ce.function(operator, activePatOps, { form: 'raw' });
-    let sub = matchPermutation(expr, subPattern, substitution, options);
+    let sub = matchCommutative(expr, subPattern, substitution, options);
     if (sub === null) continue;
 
     // For each identity pattern op, try to match it against the identity value

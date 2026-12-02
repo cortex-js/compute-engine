@@ -59,6 +59,10 @@ route (default 60000), `--out <dir>` changes the output directory. The script is
 - `rosetta/`: classic Rosetta Code tasks, written as our own programs from the
   task idea (the site's content is GFDL and is not copied).
 - `symbolic/`: exact and symbolic computation, which is what Epsil is for.
+- `translated/`: programs written as a programmer coming from JavaScript or
+  Python writes them first (an empty list and a loop that appends, a counter);
+  `test/epsil/fix-epsil.test.ts` checks that `epsil fix --loops` keeps their
+  values.
 - `language/`: minimal reproductions of language and library findings, one per
   file, most of them `known-failure`.
 

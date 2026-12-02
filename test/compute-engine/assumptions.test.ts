@@ -953,3 +953,157 @@ describe('A MODULUS BOUND IMPLIES FINITE, NOT REAL', () => {
     ]);
   });
 });
+
+// CE-2225. An assertion is about one definition. A parameter of a function
+// literal, the index of a sum or of a product and the variable of a limit
+// are other variables than a symbol of the same name, so the assumptions
+// about that symbol say nothing about them.
+describe('AN ASSUMPTION DOES NOT APPLY TO A BOUND VARIABLE OF THE SAME NAME', () => {
+  const positive = (name: string): ComputeEngine => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Greater', name, 0]));
+    return ce;
+  };
+
+  test('the sum of |k| for k from -3 to 3 keeps its value', () => {
+    const ce = positive('k');
+    const sum = ce.expr(['Sum', ['Abs', 'k'], ['Limits', 'k', -3, 3]]);
+    expect(sum.evaluate().json).toEqual(12);
+    expect(sum.simplify().evaluate().json).toEqual(12);
+    // The body is not rewritten to `k`, whose sum has another closed form.
+    expect(
+      ce.expr(['Sum', ['Abs', 'k'], ['Limits', 'k', -3, 'n']]).simplify().json
+    ).toEqual(['Sum', ['Abs', 'k'], ['Limits', 'k', -3, 'n']]);
+  });
+
+  test('a membership assumption does not reach the index of a sum', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Element', 'k', 'PositiveIntegers']));
+    const sum = ce.expr(['Sum', ['Abs', 'k'], ['Limits', 'k', -3, 3]]);
+    expect(sum.simplify().evaluate().json).toEqual(12);
+  });
+
+  test('the product of |k| for k from -3 to -1 keeps its value', () => {
+    const ce = positive('k');
+    const product = ce.expr(['Product', ['Abs', 'k'], ['Limits', 'k', -3, -1]]);
+    expect(product.evaluate().json).toEqual(6);
+    expect(product.simplify().evaluate().json).toEqual(6);
+  });
+
+  test('the parameter of a function literal keeps its absolute value', () => {
+    const ce = positive('x');
+    const f = ['Function', ['Abs', 'x'], 'x'];
+    expect(ce.expr(f).simplify().json).toEqual([
+      'Function',
+      ['Block', ['Abs', 'x']],
+      'x',
+    ]);
+    expect(ce.expr(['Apply', f, -2]).simplify().json).toEqual(2);
+  });
+
+  test('a limit over x does not read the sign of the symbol x', () => {
+    // |x|/x has no limit at 0: it is 1 from the right and -1 from the left.
+    const ce = positive('x');
+    const f = ['Function', ['Divide', ['Abs', 'x'], 'x'], 'x'];
+    expect(ce.expr(['Limit', f, 0]).evaluate().operator).toEqual('Limit');
+    expect(ce.expr(['Limit', f, 0, -1]).evaluate().json).toEqual(-1);
+  });
+
+  // Each predicate is true of the symbol `k` after its assumption, and it is
+  // not decided for the index `k` of a sum.
+  test.each([
+    ['k > 0', ['Greater', 'k', 0], ['Greater', 'k', 0]],
+    ['k in 1..10', ['Element', 'k', ['Range', 1, 10]], ['GreaterEqual', 'k', 1]],
+    ['|k| < 1', ['Less', ['Abs', 'k'], 1], ['Less', ['Abs', 'k'], 1]],
+    ['k > m', ['Greater', 'k', 'm'], ['Greater', 'k', 'm']],
+    ['k != 0', ['NotEqual', 'k', 0], ['NotEqual', 'k', 0]],
+    ['k = 5', ['Equal', 'k', 5], ['Equal', 'k', 5]],
+    [
+      'k in {1, 2}',
+      ['Element', 'k', ['Set', 1, 2]],
+      ['Element', 'k', ['Set', 1, 2]],
+    ],
+    [
+      'k not in {0}',
+      ['NotElement', 'k', ['Set', 0]],
+      ['NotElement', 'k', ['Set', 0]],
+    ],
+  ])('%s is not decided for the index of a sum', (_, assumption, predicate) => {
+    const ce = new ComputeEngine();
+    ce.declare('m', 'real');
+    ce.assume(ce.expr(assumption));
+    expect(ce.expr(predicate).evaluate().json).toEqual('True');
+
+    const sum = ce.expr(['Sum', predicate, ['Limits', 'k', -3, 3]]);
+    const body = sum.op1.evaluate();
+    expect(body.json).not.toEqual('True');
+    expect(body.json).not.toEqual('False');
+  });
+
+  test('a comparison of two squares is not decided for the index of a sum', () => {
+    const ce = new ComputeEngine();
+    ce.declare('m', 'real');
+    ce.assume(ce.expr(['Greater', 'k', 'm']));
+    ce.assume(ce.expr(['Greater', 'm', 0]));
+    const predicate = ['Greater', ['Power', 'k', 2], ['Power', 'm', 2]];
+    expect(ce.expr(predicate).evaluate().json).toEqual('True');
+    const sum = ce.expr(['Sum', predicate, ['Limits', 'k', -3, 3]]);
+    expect(sum.op1.evaluate().json).not.toEqual('True');
+  });
+
+  test('the sign of Real(k) is not known for the index of a sum', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Greater', ['Real', 'k'], 0]));
+    expect(ce.expr(['Real', 'k']).isPositive).toBe(true);
+    const sum = ce.expr(['Sum', ['Real', 'k'], ['Limits', 'k', -3, 3]]);
+    expect(sum.op1.isPositive).toBeUndefined();
+  });
+
+  test('a free symbol in the body of a sum keeps its assumptions', () => {
+    const ce = positive('x');
+    expect(
+      ce.expr(['Sum', ['Multiply', ['Abs', 'x'], 'k'], ['Limits', 'k', 1, 3]])
+        .simplify().json
+    ).toEqual(['Multiply', 6, 'x']);
+  });
+
+  test('the result of a derivative or of an antiderivative is simplified with the assumptions of its variable', () => {
+    // The variable of `D` and of an indefinite integral is bound while the
+    // operator works, as it is for a symbol with a declared type
+    // (`x: real<0<..>`). The result is an expression of the symbol `x`.
+    const ce = positive('x');
+    const derivative = ce.expr(['D', ['Abs', 'x'], 'x']).evaluate();
+    expect(derivative.json).toEqual(['Sign', 'x']);
+    expect(derivative.simplify().json).toEqual(1);
+    const antiderivative = ce
+      .expr(['Integrate', ['Divide', 1, 'x'], 'x'])
+      .evaluate();
+    expect(antiderivative.json).toEqual(['Ln', ['Abs', 'x']]);
+    expect(antiderivative.simplify().json).toEqual(['Ln', 'x']);
+  });
+
+  test('ask() gives the type of the index of a sum, not the type of the symbol', () => {
+    const ce = new ComputeEngine();
+    ce.declare('k', 'real');
+    ce.assume(ce.expr(['Greater', 'k', 0]));
+    // The type is given as a string expression.
+    expect(ce.ask(ce.expr(['Element', 'k', '_T']))[0]?._T.json).toEqual(
+      "'real<0<..>'"
+    );
+    const index = ce.expr(['Sum', 'k', ['Limits', 'k', -3, 3]]).op1;
+    expect(ce.ask(ce.expr(['Element', index, '_T']))[0]?._T.json).toEqual(
+      "'integer<-3..3>'"
+    );
+    // No stored fact is about the index.
+    expect(ce.ask(ce.expr(['Greater', index, '_b']))).toEqual([]);
+    expect(ce.ask(ce.expr(['Greater', 'k', '_b']))).toHaveLength(1);
+  });
+
+  test('a symbol declared after its assumption keeps the assumption', () => {
+    // The declaration replaces the definition that `assume()` made.
+    const ce = positive('x');
+    ce.declare('x', 'real');
+    expect(ce.expr('x').isPositive).toBe(true);
+    expect(ce.expr(['Sqrt', ['Power', 'x', 2]]).simplify().json).toEqual('x');
+  });
+});

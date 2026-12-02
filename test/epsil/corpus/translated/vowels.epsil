@@ -1,0 +1,8 @@
+// Count the vowels of a sentence, character by character.
+let sentence = "the quick brown fox"
+let vowels = 0
+for ch in characters(sentence) {
+  if ch in ["a", "e", "i", "o", "u"] { vowels += 1 }
+}
+vowels
+// ➔ 5

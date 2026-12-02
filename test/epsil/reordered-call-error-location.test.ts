@@ -35,6 +35,27 @@ function underlines(
     .map((d) => src.slice(d.range[0], d.range[1]));
 }
 
+/** For each `depends-on-failed` diagnostic of the statement that starts
+ * with `marker`: the text it underlines, and the text of the failed
+ * statement that its note points at. A statement that reads the value of a
+ * failed statement gives this diagnostic in place of a `runtime-error`, at
+ * the place that the `runtime-error` underlined. */
+function dependencies(src: string, marker = 'let v'): [string, string][] {
+  const result = executeEpsil(new ComputeEngine(), src);
+  const at = src.indexOf(marker);
+  return result.diagnostics
+    .filter(
+      (d) =>
+        Array.isArray(d.message) &&
+        d.message[0] === 'depends-on-failed' &&
+        d.range[0] >= at
+    )
+    .map((d) => {
+      const note = d.notes![0].range!;
+      return [src.slice(d.range[0], d.range[1]), src.slice(note[0], note[1])];
+    });
+}
+
 describe('an error in an operand of a sum or product', () => {
   const prefix = 'let w: any = "s"\n';
 
@@ -236,17 +257,17 @@ describe('an error in an operand of a commutative or associative function', () =
 
   test('a commutative function sorts its operands', () => {
     const src = `function op(a, b) commutative { [a, b] }\n${failing}let v = op(z, w)\n0`;
-    expect(underlines(src)).toEqual(['w']);
+    expect(dependencies(src)).toEqual([['w', 'let w = Ln("a")']]);
   });
 
   test('two equal operands of a commutative function', () => {
     const src = `function op(a, b) commutative { [a, b] }\n${failing}let v = op(w, w)\n0`;
-    expect(underlines(src)).toEqual(['w']);
+    expect(dependencies(src)).toEqual([['w', 'let w = Ln("a")']]);
   });
 
   test('an associative function flattens its nested calls', () => {
     const src = `function op(a, b) associative { [a, b] }\n${failing}let v = op(z, op(y, w))\n0`;
-    expect(underlines(src)).toEqual(['w']);
+    expect(dependencies(src)).toEqual([['w', 'let w = Ln("a")']]);
   });
 });
 
@@ -254,7 +275,8 @@ describe('an error value made in an earlier statement', () => {
   // The error of `Ln("a")` has the frame `Ln argument 1`. When the error is
   // the value of `x`, a later statement that also calls `Ln` must not
   // underline the argument of that call: the `2` of `Ln(2)` is not the value
-  // `"a"` that the error names.
+  // `"a"` that the error names. The statement reads the failed `x`, so it
+  // gives `depends-on-failed` at `x`, with a note at the statement of `x`.
   const failing = 'let x = Ln("a")\n';
 
   test.each([
@@ -262,12 +284,14 @@ describe('an error value made in an earlier statement', () => {
     ['let v = 2 * x * Ln(3)', 'x'],
     ['let v = Max(Ln(2), x)', 'x'],
   ])('%s underlines %s', (stmt, expected) => {
-    expect(underlines(`${failing}${stmt}\n0`)).toEqual([expected]);
+    expect(dependencies(`${failing}${stmt}\n0`)).toEqual([
+      [expected, 'let x = Ln("a")'],
+    ]);
   });
 
   test('a commutative function', () => {
     const src = `function op(a, b) commutative { [a, b] }\n${failing}let v = op(Ln(2), x)\n0`;
-    expect(underlines(src)).toEqual(['x']);
+    expect(dependencies(src)).toEqual([['x', 'let x = Ln("a")']]);
   });
 
   test('the call that made the error is still underlined', () => {
@@ -277,7 +301,9 @@ describe('an error value made in an earlier statement', () => {
   });
 
   test('no call of the statement made the error', () => {
-    expect(underlines(`${failing}let v = x + Ln(2) + Ln(3)\n0`)).toEqual(['x']);
+    expect(dependencies(`${failing}let v = x + Ln(2) + Ln(3)\n0`)).toEqual([
+      ['x', 'let x = Ln("a")'],
+    ]);
   });
 });
 
@@ -314,7 +340,7 @@ describe('an error in one of two calls of the same function', () => {
     // inside `x`, so the frame `Ln argument 1` was recorded by an earlier
     // statement, and `x` is underlined.
     const src = 'let x = Ln("a")\nlet y = 2\nlet v = x + Ln(y) + Ln(2)\n0';
-    expect(underlines(src)).toEqual(['x']);
+    expect(dependencies(src)).toEqual([['x', 'let x = Ln("a")']]);
   });
 
   test.each([
@@ -325,7 +351,7 @@ describe('an error in one of two calls of the same function', () => {
     // The frame `If argument 3` selects the `else` branch, and the error is
     // in `x`, not in the `Ln("a")` of the other branch.
     const src = `let x = Ln("a")\nlet n = 2\n${stmt}\n0`;
-    expect(underlines(src)).toEqual(['x']);
+    expect(dependencies(src)).toEqual([['x', 'let x = Ln("a")']]);
   });
 
   test('three calls of the same function', () => {
@@ -431,7 +457,7 @@ describe('an error in the second operand of a subtraction with a unary minus', (
     // subtraction names `x`, so the frame `Negate argument 1` was not
     // recorded by the subtraction.
     const src = `${prefix}let x: any = -s\nlet v = [x - y, 1]\n0`;
-    expect(underlines(src)).toEqual(['x']);
+    expect(dependencies(src)).toEqual([['x', 'let x: any = -s']]);
   });
 
   test.each([
@@ -499,6 +525,18 @@ describe('the frames of an error in the second operand of a subtraction', () => 
         (x) => Array.isArray(x.message) && x.message[0] === 'runtime-error'
       )
       .map((d) => String(d.message[2]));
+  }
+
+  /** The frames of each `depends-on-failed` diagnostic (its fourth
+   * element): a statement that reads a failed name keeps the chain of the
+   * `runtime-error` that it replaces. */
+  function dependentFrames(program: string): string[] {
+    const src = `${prefix}${program}\n0`;
+    return executeEpsil(new ComputeEngine(), src)
+      .diagnostics.filter(
+        (x) => Array.isArray(x.message) && x.message[0] === 'depends-on-failed'
+      )
+      .map((d) => String(d.message[3]));
   }
 
   test.each([
@@ -626,10 +664,13 @@ describe('the frames of an error in the second operand of a subtraction', () => 
     ).toEqual([
       'in Ln argument 1, in Negate argument 1, in Subtract argument 2',
     ]);
-    // The error of `x` is reported for its statement, and again for the
-    // statement that reads `x`.
-    expect(runtimeFrames('let x = 1 - ln(w)\nlet v = 5 - x')).toEqual([
+    // The error of `x` is reported for its statement, and the statement
+    // that reads `x` gives `depends-on-failed`, with the frames of its error.
+    const program = 'let x = 1 - ln(w)\nlet v = 5 - x';
+    expect(runtimeFrames(program)).toEqual([
       'in Ln argument 1, in Subtract argument 2',
+    ]);
+    expect(dependentFrames(program)).toEqual([
       'in Ln argument 1, in Negate argument 1, in Add argument 1, in Subtract argument 2',
     ]);
   });
@@ -640,7 +681,9 @@ describe('the frames of an error in the second operand of a subtraction', () => 
     // that no written call of the statement matches, so no frame of the
     // statement selects an operand, and the subtraction `Sin(_) - ln(y)`
     // does not name them.
-    const frames = runtimeFrames(
+    // The statement reads the failed `x`: the frames are those of its
+    // `depends-on-failed`.
+    const frames = dependentFrames(
       'let y = 2\nlet x = y + -ln(w)\nlet v = x |> Sin(_) - ln(y)'
     );
     expect(frames[frames.length - 1]).toBe(

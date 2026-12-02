@@ -860,7 +860,7 @@ describe('AN EMPTY OPERAND DECIDES BEFORE AN OPERAND WITH NO VALUE', () => {
 describe('EPSIL', () => {
   test('abs of a set literal is the number of its elements', () => {
     const ce2 = new ComputeEngine();
-    expect(executeEpsil(ce2, 'abs({1, 2, 3})').value.json).toBe(3);
+    expect(executeEpsil(ce2, 'abs(set(1, 2, 3))').value.json).toBe(3);
     expect(executeEpsil(ce2, 'abs([-1, 2])').value.json).toEqual([
       'List',
       1,

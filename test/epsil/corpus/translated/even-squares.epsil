@@ -1,0 +1,7 @@
+// The squares of the even numbers of a list, written as a JavaScript or
+// Python programmer writes it first: an empty list and a loop that appends.
+let numbers = [3, 8, 1, 6, 4, 7]
+let squares = []
+for n in numbers { if n % 2 == 0 { squares = append(squares, n^2) } }
+squares
+// ➔ [64,36,16]

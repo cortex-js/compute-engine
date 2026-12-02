@@ -47,6 +47,7 @@ function does.
 | `#^2 &` | `x => x^2` — no slot/`&` syntax |
 | `expr /. x -> 3` | `replaceAll(expr, Rule(x, 3))` |
 | `expr /. f[x_] /; x > 1 -> 0` | `replaceAll(expr, Rule(f(_x), 0, x => x > 1))` |
+| `a b c /. a b -> z` | `replaceAll(a*b*c, Rule(a*b, z))` — a rule for a product or a sum also replaces some of the factors or terms |
 | `a == b`, `SameQ[a, b]` | `a == b`, `a === b` — see below |
 | `expr // N` | `expr \|> N` (or `~>`) |
 | `N[expr]`, `N[expr, 25]` | `N(expr)`, `N(expr, 25)` |

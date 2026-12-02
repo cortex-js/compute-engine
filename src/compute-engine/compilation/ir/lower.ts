@@ -3776,7 +3776,9 @@ function lowerOnce(
         if (e.nops > 2) return lists.mapLists(e);
         if (e.nops !== 2) decline(e, 'Map with no list');
         return lists.build(e, e.ops[1], e.ops[0], false);
-      // Every list of the slice is listed: `ListFrom(L)` is `L`.
+      // `ListFrom(L)` has the elements of `L`; for a function of the host
+      // it is a `List` where `L` can be a lazy collection
+      // (`listFromListed()`).
       case 'ListFrom': {
         const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
         if (array !== undefined) return arrays.listFrom(e, array);
@@ -3813,7 +3815,7 @@ function lowerOnce(
           type(v).shape.length === 0
         )
           decline(e, 'ListFrom of other than one list');
-        return v;
+        return listFromListed(e, v);
       }
       // `min(max(x, lo), hi)`, the interpreter's: `hi` when `lo > hi`.
       case 'Clamp': {
@@ -7072,6 +7074,31 @@ function lowerOnce(
     else if (elements.every((x) => listedOf(cx, x) === true))
       cx.listed.set(v, true);
     return v;
+  };
+
+  /** The value of `ListFrom(L)` (`e`), where `v` is the value of the list
+   *  `L`. The interpreter's value is the `List` of the elements of `L`, of
+   *  any length, also where it holds `L` as a lazy collection (a `Flatten`
+   *  of a `Map`, a `Range`). So a list of scalars is listed (`Listed`;
+   *  CE-2170): a copy of `v`, since the other readers of `L` share `v`,
+   *  which is not listed. Only in a lowering that tracks the `Listed` of its
+   *  values, the only one that reads it. A list of lists or of tuples is
+   *  `v`: the interpreter keeps each element as it is, which can be a lazy
+   *  collection. */
+  const listFromListed = (e: Fn, v: V): V => {
+    const t = type(v);
+    if (
+      !cx.trackListed ||
+      fullyListed(listedOf(cx, v)) ||
+      t.shape.length !== 1 ||
+      tuples.has(v) ||
+      !['real', 'integer', 'boolean', 'string'].includes(t.lane)
+    )
+      return v;
+    const s = lists.listSource(v);
+    const copy = lists.built(e, s.length, s.at);
+    cx.listed.set(copy, true);
+    return copy;
   };
 
   /** The `List` `e` of at least `PACKED_LIST` real number literals, as one

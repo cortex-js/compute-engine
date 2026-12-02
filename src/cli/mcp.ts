@@ -157,6 +157,11 @@ const TOOLS = [
           type: 'number',
           description: 'The column that a line should not pass (default: 80)',
         },
+        loops: {
+          type: 'boolean',
+          description:
+            'Also write a loop that builds a list or counts as the expression it stands for: "let out = []" followed by "for x in xs { out = append(out, x^2) }" becomes "let out = [x^2 for x in xs]" (default: false)',
+        },
         pipes: {
           type: 'boolean',
           description:
@@ -876,6 +881,7 @@ class McpServer {
             margin,
             ce: new ComputeEngine(),
             pipes: args.pipes === true,
+            loops: args.loops === true,
           })
         : formatEpsil(source, { margin });
     if (!result.ok)

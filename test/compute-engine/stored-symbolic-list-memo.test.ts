@@ -169,3 +169,94 @@ describe('the value of the derivative of a path of linear pieces', () => {
     ).toEqual([-3, 2, -3, 2]);
   });
 });
+
+describe('a symbol whose value holds a dictionary (CE-2090)', () => {
+  // The stored-value memo keeps a list or a value of a nominal type that
+  // holds a dictionary, when each value of the dictionary is canonical and
+  // pure: a variable that holds a record is read at each use of one of its
+  // fields. The stored value here is a list of one dictionary.
+  const listOfDictionary = (ce: ComputeEngine, value: unknown) =>
+    ce.function('List', [
+      ce.box([
+        'Dictionary',
+        ['KeyValuePair', { str: 'k' }, value],
+        ['KeyValuePair', { str: 'n' }, 1],
+      ] as never),
+    ]);
+
+  test('an assignment to another symbol does not evaluate the values again', () => {
+    const { ce, calls } = probeEngine();
+    ce.assign('L', listOfDictionary(ce, ['Probe', 'u']));
+    const first = ce.box('L').evaluate();
+    expect(first.toString()).toBe('[{"k" -> Probe(u), "n" -> 1}]');
+    const before = calls();
+    ce.assign('z', 3);
+    const again = ce.box('L').evaluate();
+    expect(calls()).toBe(before);
+    expect(again).toBe(first);
+  });
+
+  test('an assignment to a symbol that a value reads gives the new value', () => {
+    const { ce, calls } = probeEngine();
+    ce.assign('a', 2);
+    ce.assign('L', listOfDictionary(ce, ['Probe', 'a']));
+    expect(ce.box('L').evaluate().json).toEqual([
+      'List',
+      { dict: { k: 20, n: 1 } },
+    ]);
+    const before = calls();
+    ce.assign('a', 5);
+    expect(ce.box('L').evaluate().json).toEqual([
+      'List',
+      { dict: { k: 50, n: 1 } },
+    ]);
+    expect(calls()).toBeGreaterThan(before);
+  });
+
+  test('a call frame that binds a name the dictionary reads gives the value of the call', () => {
+    // As for a list of symbolic elements: `L` is resolved in its own
+    // bindings, so a read inside a call whose parameter is also named `u`
+    // gives the value of the global `u`.
+    const { ce } = probeEngine();
+    ce.assign('L', listOfDictionary(ce, ['Probe', 'u']));
+    ce.declare('g', 'function');
+    ce.assign('g', ce.box(['Function', 'L', 'u']));
+    const outside = ce.box('L').evaluate().toString();
+    expect(ce.box(['g', 4]).evaluate().toString()).toBe(outside);
+    ce.declare('u', 'real');
+    ce.assign('u', 7);
+    const seventy = ['List', { dict: { k: 70, n: 1 } }];
+    expect(ce.box('L').evaluate().json).toEqual(seventy);
+    expect(ce.box(['g', 4]).evaluate().json).toEqual(seventy);
+  });
+
+  test('a value that draws a random number is evaluated at each read', () => {
+    const { ce } = probeEngine();
+    ce.assign('L', listOfDictionary(ce, ['Random']));
+    const first = ce.box('L').evaluate();
+    expect(ce.box('L').evaluate().isSame(first)).toBe(false);
+  });
+
+  test('a value that reads a symbol that draws a random number is evaluated at each read', () => {
+    const { ce } = probeEngine();
+    ce.declare('r', { type: 'real', value: ce.box(['Random']) });
+    ce.assign('L', listOfDictionary(ce, 'r'));
+    const first = ce.box('L').evaluate();
+    expect(ce.box('L').evaluate().isSame(first)).toBe(false);
+  });
+
+  test('a value that is not canonical is bound at each read', () => {
+    // A dictionary is canonical whatever its values are. A raw value has no
+    // binding to record as a dependency, so the read is not remembered.
+    const { ce } = probeEngine();
+    const raw = ce.box(
+      ['Dictionary', ['KeyValuePair', { str: 'k' }, ['Add', 'a', 1]]],
+      { form: 'raw' }
+    );
+    ce.assign('L', ce.function('List', [raw]));
+    ce.assign('a', 3);
+    expect(ce.box('L').evaluate().json).toEqual(['List', { dict: { k: 4 } }]);
+    ce.assign('a', 4);
+    expect(ce.box('L').evaluate().json).toEqual(['List', { dict: { k: 5 } }]);
+  });
+});

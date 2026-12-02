@@ -95,6 +95,32 @@ export function canonInstallSkippedName(scope: object, name: string): boolean {
 }
 
 /**
+ * The canonical `function` statements whose body was read while a call of the
+ * function in its own body had no result type.
+ *
+ * `DefineFunction` reads the body of a function that has no declared
+ * signature before it installs the clause, so a call of the function in that
+ * body is typed `unknown`: `let y = f(t - 1)` then `y + 1` under `-> nothing`
+ * holds no error in the canonical statement. The Epsil static checker reads
+ * the body of such a statement a second time, after every statement of the
+ * program is installed, when the call has the type that the installed clauses
+ * give it.
+ *
+ * A statement is recorded only when its clause was installed: a clause that
+ * the canonical route skipped or refused leaves the name without a signature
+ * to type the call against. Weakly keyed on the canonical statement.
+ */
+const BODY_READ_BEFORE_INSTALL = new WeakSet<object>();
+
+export function noteBodyReadBeforeInstall(statement: object): void {
+  BODY_READ_BEFORE_INSTALL.add(statement);
+}
+
+export function bodyReadBeforeInstall(statement: object | undefined): boolean {
+  return statement !== undefined && BODY_READ_BEFORE_INSTALL.has(statement);
+}
+
+/**
  * CLAUSE PROVENANCE — the two side-channels that describe a LONE clause, which
  * `multi-clause.ts` §4.2 keeps in the plain single-function representation
  * rather than in clause storage, so neither has anywhere else to live:

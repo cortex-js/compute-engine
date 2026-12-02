@@ -648,3 +648,63 @@ describe('array at machine precision', () => {
     ).toBeUndefined();
   });
 });
+
+describe('Declaring a store-backed list with a type', () => {
+  // The check of a declared type reads the elements of a collection for a
+  // failed element (`failedElementRefusedBy`). A list of machine numbers
+  // holds none, so the check answers from `array` and boxes nothing.
+  const values = Float64Array.from({ length: 10_000 }, (_, i) => Math.sin(i));
+
+  test('a typed declaration boxes no element', () => {
+    let n = 0;
+    expect(
+      boxedNumbersDuring(() =>
+        ce.declare(`storeTyped${n++}`, {
+          type: 'list<real>',
+          value: ce.list(values),
+        })
+      )
+    ).toBe(0);
+    expect(
+      boxedNumbersDuring(() =>
+        ce.declare(`storeVector${n++}`, {
+          type: 'vector<real^10000>',
+          value: ce.list(values),
+          isConstant: true,
+        })
+      )
+    ).toBe(0);
+  });
+
+  test('the declared value keeps the numbers and its type', () => {
+    ce.declare('storeKept', { type: 'list<real>', value: ce.list(values) });
+    const value = ce.box('storeKept').value!;
+    expect(value.array?.length).toBe(10_000);
+    expect(value.array?.[7]).toBe(values[7]);
+    expect(ce.box('storeKept').type.toString()).toBe('list<real>');
+  });
+
+  test('a declared type that the numbers do not match is still refused', () => {
+    expect(() =>
+      ce.declare('storeAsIntegers', {
+        type: 'list<integer>',
+        value: ce.list(values),
+      })
+    ).toThrow();
+    expect(() =>
+      ce.declare('storeAsStrings', {
+        type: 'list<string>',
+        value: ce.list([1, 2, 3]),
+      })
+    ).toThrow();
+  });
+
+  test('a List literal with a failed element is still refused', () => {
+    expect(() =>
+      ce.declare('literalWithFailed', {
+        type: 'list<number>',
+        value: ce.box(['List', 1, ['Divide', 1, { str: 'a' }], 3]),
+      })
+    ).toThrow();
+  });
+});

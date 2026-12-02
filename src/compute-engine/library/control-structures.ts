@@ -2,6 +2,7 @@ import { initializationType } from '../boxed-expression/proved-absent-domain.js'
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
+  literalConstantDeclarationDefault,
   withEarlierConstantDeclarations,
 } from '../boxed-expression/parameter-defaults.js';
 import { scopeActivation } from '../boxed-expression/ambient-chain.js';
@@ -115,7 +116,7 @@ import {
   isSubtype,
   provablyDisjoint,
 } from '../../common/type/subtype.js';
-import type { Type } from '../../common/type/types.js';
+import type { ParameterDefault, Type } from '../../common/type/types.js';
 import { isPolymorphicType } from '../../common/type/instantiate.js';
 import {
   functionLiteralDeclaredSignature,
@@ -220,6 +221,11 @@ import {
   markDeclaredLocal,
   markSingleFunctionLocal,
 } from '../boxed-expression/declared-local.js';
+import {
+  isImportView,
+  removeImportView,
+  settleImportViews,
+} from '../import-views.js';
 
 /**
  * The supertype a restriction condition is checked against to be typed as a
@@ -416,6 +422,9 @@ export const PROGRAM_DEFINITION: OperatorDefinition = {
   scoped: false,
   canonical: canonicalProgram,
   evaluate: (ops, options) => {
+    // An `Import` or `Export` in error stops the whole program.
+    const moduleFailure = moduleStatementError(ops);
+    if (moduleFailure !== undefined) return moduleFailure;
     const ce = options.engine;
     const saved = ce._epsilBatchId;
     const frame = ce._deadlineFrame;
@@ -434,9 +443,12 @@ export const PROGRAM_DEFINITION: OperatorDefinition = {
     } finally {
       ce._epsilBatchId = saved;
       ce._deadlineFrame = frame;
+      settleImportViews(ce.context.lexicalScope);
     }
   },
   evaluateAsync: async (ops, options) => {
+    const moduleFailure = moduleStatementError(ops);
+    if (moduleFailure !== undefined) return moduleFailure;
     const ce = options.engine;
     const saved = ce._epsilBatchId;
     const frame = ce._deadlineFrame;
@@ -458,9 +470,35 @@ export const PROGRAM_DEFINITION: OperatorDefinition = {
       ce._epsilBatchId = saved;
       ce.withEvaluationContext(options, () => {
         ce._deadlineFrame = frame;
+        settleImportViews(ce.context.lexicalScope);
       });
     }
   },
+};
+
+/**
+ * `Import` and `Export` are declarations of a `Program`, valid only as one
+ * of its direct statements: `canonicalSequence()` handles them there, and
+ * never calls the `canonical` handler below. Anywhere else, the statement
+ * is the error `misplaced-import` or `misplaced-export`
+ * (`docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports").
+ */
+export const IMPORT_DEFINITION: OperatorDefinition = {
+  description:
+    'Import names into a program: `Import(source, item, …)`, where `source` is a string or `Nothing` (the host) and an item is a name, `Tuple(name, local)` or `All`. Valid only as a statement of a `Program`; each local name is a read-only view of the definition that `ce.importResolver` finds.',
+  lazy: true,
+  signature: '(any*) -> nothing',
+  canonical: (_ops, { engine: ce }) => ce.error('misplaced-import'),
+  evaluate: (_ops, { engine: ce }) => ce.Nothing,
+};
+
+export const EXPORT_DEFINITION: OperatorDefinition = {
+  description:
+    'Export names of a program: `Export(item, …)`, where an item is a name or `Tuple(local, public)`. Valid only as a statement of a `Program`; each local name is a constant or a function that the program declares at its top level, or an imported name.',
+  lazy: true,
+  signature: '(any*) -> nothing',
+  canonical: (_ops, { engine: ce }) => ce.error('misplaced-export'),
+  evaluate: (_ops, { engine: ce }) => ce.Nothing,
 };
 
 /**
@@ -4719,6 +4757,251 @@ export function programStatementWrites(
 }
 export { programSourceOrder } from '../statement-position.js';
 
+/**
+ * The `Import` and `Export` statements of programs that are in error. A
+ * `Program` with one of them evaluates no statement, and its value is the
+ * first of them (`docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports").
+ */
+const MODULE_STATEMENT_ERRORS = new WeakSet<Expression>();
+
+/** The first `Import` or `Export` statement in error of a program, whose
+ * statements are `ops`. */
+export function moduleStatementError(
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  return ops.find((op) => MODULE_STATEMENT_ERRORS.has(op));
+}
+
+/** The error value `code` (with `name` and the strings of `more`) of the
+ * statement `op`, with the source offsets of `op`, recorded as an `Import`
+ * or `Export` in error. */
+function moduleError(
+  ce: ComputeEngine,
+  op: Expression,
+  code: string,
+  name?: string,
+  ...more: string[]
+): Expression {
+  const error = ce.error(name === undefined ? code : [code, name, ...more]);
+  const result = isFunction(error)
+    ? ce._fn(error.operator, error.ops, {
+        metadata: { sourceOffsets: op.sourceOffsets },
+      })
+    : error;
+  MODULE_STATEMENT_ERRORS.add(result);
+  return result;
+}
+
+/** The canonical form of an `Import` or `Export` statement that is not in
+ * error: the statement with its operands raw, and `Nothing` as its value. */
+function moduleStatement(ce: ComputeEngine, op: Expression): Expression {
+  return ce._fn(op.operator, isFunction(op) ? op.ops : [], {
+    metadata: { sourceOffsets: op.sourceOffsets },
+  });
+}
+
+/** The name and the local name of an item `name` or `Tuple(name, local)`
+ * of an `Import` or `Export` statement, or `undefined` for another form. */
+function moduleItem(item: Expression): [string, string] | undefined {
+  const name = sym(item);
+  if (name !== undefined) return [name, name];
+  if (!isFunction(item, 'Tuple') || item.nops !== 2) return undefined;
+  const [first, second] = [sym(item.op1), sym(item.op2)];
+  return first === undefined || second === undefined
+    ? undefined
+    : [first, second];
+}
+
+/** The names that the statement `op` of a program declares at its top
+ * level: a function statement, or the targets of a `Declare`. */
+function topLevelDeclaredNames(ce: ComputeEngine, op: Expression): string[] {
+  const local = localFunctionName(ce, op);
+  if (local !== undefined) return [local];
+  if (!isFunction(op, 'Declare')) return [];
+  const target = op.op1;
+  return (
+    isSymbol(target)
+      ? [target.symbol]
+      : isFunction(target, 'Tuple')
+        ? tuplePatternNames(target)
+        : []
+  ).filter((name) => name !== 'Nothing');
+}
+
+/**
+ * Resolve and bind the `Import` statements of the program `source` in
+ * `scope`, before any other statement is canonicalized: for each item, call
+ * `ce.importResolver`, then, when every item of every `Import` statement has
+ * resolved, `ce.bindImport()` for each of them. An error binds nothing.
+ * Returns the canonical form of each `Import` statement, and the local name
+ * of each item.
+ *
+ * Errors: `unresolved-import` (no answer of the resolver, no binding of the
+ * name in the scope of the answer, or no resolver for an import with no
+ * specifier; its arguments are the requested name, then the specifier when
+ * there is one), `import-conflict` (two imports of one local name, a top-level
+ * declaration of the program with that name, or a binding of the scope that
+ * is not a view), `unsupported-import-all` (the item `All`),
+ * `unsupported-specifier` (a specifier when no resolver is set, with the
+ * specifier as its argument, or a source that is neither a string nor
+ * `Nothing`).
+ */
+function bindProgramImports(
+  ce: ComputeEngine,
+  source: ReadonlyArray<Expression>,
+  scope: Scope
+): { results: Map<Expression, Expression>; locals: Set<string> } {
+  const results = new Map<Expression, Expression>();
+  const locals = new Set<string>();
+  const imports = source.filter((op) => op.operator === 'Import');
+  if (imports.length === 0) return { results, locals };
+  const declared = new Set(
+    source.flatMap((op) => topLevelDeclaredNames(ce, typedStatement(op)))
+  );
+  const resolver = ce.importResolver;
+  // The views to bind, by statement, once every statement has resolved.
+  type View = { local: string; scope: Scope; name: string; requested: string };
+  const pending = new Map<Expression, View[]>();
+  // The arguments of `unresolved-import`: the specifier tells the message
+  // which source does not have the name.
+  const unresolved = (op: Expression, name: string, specifier?: string) =>
+    moduleError(
+      ce,
+      op,
+      'unresolved-import',
+      name,
+      ...(specifier === undefined ? [] : [specifier])
+    );
+  for (const op of imports) {
+    const [from, ...items] = isFunction(op) ? op.ops : [];
+    const specifier = isString(from) ? from.string : undefined;
+    let error: Expression | undefined =
+      specifier === undefined && sym(from) !== 'Nothing'
+        ? moduleError(ce, op, 'unsupported-specifier')
+        : specifier !== undefined && resolver === undefined
+          ? moduleError(ce, op, 'unsupported-specifier', specifier)
+          : undefined;
+    const views: View[] = [];
+    for (const item of items) {
+      if (error !== undefined) break;
+      if (sym(item) === 'All') {
+        error = moduleError(ce, op, 'unsupported-import-all');
+        break;
+      }
+      const names = moduleItem(item);
+      if (names === undefined) {
+        error = moduleError(ce, op, 'unexpected-argument', item.toString());
+        break;
+      }
+      const [name, local] = names;
+      if (
+        locals.has(local) ||
+        declared.has(local) ||
+        (scope.bindings.has(local) && !isImportView(scope, local))
+      ) {
+        locals.add(local);
+        error = moduleError(ce, op, 'import-conflict', local);
+        break;
+      }
+      locals.add(local);
+      const found = resolver?.({
+        ...(specifier !== undefined ? { specifier } : {}),
+        name,
+      });
+      // The name in the source scope is the requested name, not the local
+      // name, unless the resolver names it.
+      const sourceName = found?.name ?? name;
+      if (found === undefined || !found.scope.bindings.has(sourceName)) {
+        error = unresolved(op, name, specifier);
+        break;
+      }
+      views.push({
+        local,
+        scope: found.scope,
+        name: sourceName,
+        requested: name,
+      });
+    }
+    if (error !== undefined) results.set(op, error);
+    else pending.set(op, views);
+  }
+  // A program with an `Import` in error does not run, and binds nothing.
+  if (pending.size !== imports.length) {
+    for (const op of pending.keys()) results.set(op, moduleStatement(ce, op));
+    return { results, locals };
+  }
+  for (const [op, views] of pending) {
+    let error: Expression | undefined = undefined;
+    const from = isFunction(op) ? op.ops[0] : undefined;
+    for (const view of views) {
+      try {
+        ce.bindImport(
+          view.local,
+          { scope: view.scope, name: view.name },
+          scope
+        );
+      } catch {
+        error = unresolved(
+          op,
+          view.requested,
+          isString(from) ? from.string : undefined
+        );
+        break;
+      }
+    }
+    results.set(op, error ?? moduleStatement(ce, op));
+  }
+  return { results, locals };
+}
+
+/**
+ * Check the `Export` statements of a program. Each local name must be, in
+ * `scope`, a constant or a function that the program declares at its top
+ * level (`exportable`), or a view (`ce.bindImport()`). Errors:
+ * `invalid-export` (no such name, or a variable) and `duplicate-export`
+ * (two exports of one public name).
+ */
+function checkProgramExports(
+  ce: ComputeEngine,
+  source: ReadonlyArray<Expression>,
+  scope: Scope,
+  exportable: (name: string) => boolean
+): Map<Expression, Expression> {
+  const results = new Map<Expression, Expression>();
+  const published = new Set<string>();
+  // A view counts only for a name that the program does not declare at its
+  // top level: a declaration replaces the view, and decides.
+  const declared = new Set(
+    source.flatMap((op) => topLevelDeclaredNames(ce, typedStatement(op)))
+  );
+  for (const op of source) {
+    if (op.operator !== 'Export') continue;
+    let error: Expression | undefined = undefined;
+    for (const item of isFunction(op) ? op.ops : []) {
+      const names = moduleItem(item);
+      if (names === undefined) {
+        error = moduleError(ce, op, 'unexpected-argument', item.toString());
+        break;
+      }
+      const [local, name] = names;
+      if (
+        !exportable(local) &&
+        (declared.has(local) || !isImportView(scope, local))
+      ) {
+        error = moduleError(ce, op, 'invalid-export', local);
+        break;
+      }
+      if (published.has(name)) {
+        error = moduleError(ce, op, 'duplicate-export', name);
+        break;
+      }
+      published.add(name);
+    }
+    results.set(op, error ?? moduleStatement(ce, op));
+  }
+  return results;
+}
+
 function canonicalSequence(
   source: ReadonlyArray<Expression>,
   options: { engine: ComputeEngine; scope: Scope | undefined },
@@ -4733,6 +5016,7 @@ function canonicalSequence(
       .map((x) => (isFunction(x) ? sym(x.op1)! : ''))
   );
   const rank = (i: number): number => {
+    if (source[i].operator === 'Import') return -1;
     const op = typedStatement(source[i]);
     if (
       ['DeclareType', 'DeclareSumType', 'DeclareProtocol'].includes(op.operator)
@@ -4758,8 +5042,17 @@ function canonicalSequence(
     : undefined;
   const constantIndexes = program ? new Map<string, number>() : undefined;
   let constantDeclarations: ReadonlySet<string> = new Set();
+  // The top-level constants of the program with a literal value, which a
+  // default parameter may name wherever they are declared (user decision
+  // D7): filled once the declarations of the program are accepted.
+  const literalConstants = new Map<string, ParameterDefault>();
   const completed = program ? new Map<Expression, Expression>() : undefined;
   const early = program ? new Map<Expression, Expression>() : undefined;
+  // The canonical forms of the `Import` and `Export` statements of a
+  // program.
+  let moduleResults: Map<Expression, Expression> | undefined = undefined;
+  // The local names of the items of the `Import` statements of a program.
+  let importedLocals: ReadonlySet<string> = new Set();
   const canonicalizeStatement = (op: Expression): Expression => {
     const canonicalize = () =>
       program && isFunction(op) && !op.isCanonical
@@ -4796,7 +5089,8 @@ function canonicalSequence(
               withProgramStatement(() =>
                 withPairedFunctionNames(functions, canonicalize)
               )
-            )
+            ),
+          literalConstants
         );
       } else statement = canonicalize();
     } catch (error) {
@@ -4824,6 +5118,15 @@ function canonicalSequence(
     return statement;
   };
   if (program) {
+    // The imports are bound before any other statement is canonicalized, so
+    // that every statement reads an imported name as the view.
+    const imports = bindProgramImports(
+      ce,
+      source,
+      scope ?? ce.context.lexicalScope
+    );
+    moduleResults = imports.results;
+    importedLocals = imports.locals;
     // The statements of rank 0 are canonicalized before the declarations of
     // the program are collected below, and a `DeclareProtocol` checks there
     // that a symbol default names a constant. The declarations of the
@@ -4859,6 +5162,8 @@ function canonicalSequence(
     constantDeclarations = declared;
     beforeProgramDeclarations(ce, () => {
       for (const i of order) {
+        // An `Import` (rank -1) sorts first and is handled above.
+        if (rank(i) < 0) continue;
         if (rank(i) !== 0) break;
         early!.set(source[i], canonicalizeStatement(source[i]));
       }
@@ -4941,6 +5246,26 @@ function canonicalSequence(
     // A function statement declares a local too (`localFunctionName()`).
     for (const statement of program ? source : ops) {
       const op = typedStatement(statement);
+      // A top-level declaration of a name that the program imports is a
+      // conflict. One of a name that the scope of the program holds as a
+      // view left by an earlier program (`ce.bindImport()`) replaces the
+      // view, as a declaration of an earlier program is replaced.
+      if (program && scope !== undefined) {
+        const names = topLevelDeclaredNames(ce, op);
+        const conflict = names.find(
+          (name) => importedLocals.has(name) && isImportView(scope, name)
+        );
+        if (conflict !== undefined) {
+          refused.set(statement, ce.error(['import-conflict', conflict]));
+          continue;
+        }
+        // The view of a name that a `Declare` declares is removed when the
+        // name is hoisted (`hoistDeclared()`), after its binding is kept as
+        // the previous one.
+        const fnName = localFunctionName(ce, op);
+        if (fnName !== undefined && !importedLocals.has(fnName))
+          removeImportView(ce, scope, fnName);
+      }
       const local = localFunctionName(ce, op);
       if (local !== undefined && program) {
         if (
@@ -5015,6 +5340,14 @@ function canonicalSequence(
     declaredConstants,
     functionInitialized,
   } = staticDeclarations(ce, acceptedStatements, program);
+  if (program && moduleResults !== undefined)
+    for (const [op, result] of checkProgramExports(
+      ce,
+      source,
+      scope ?? ce.context.lexicalScope,
+      (name) => acceptedFunctions.has(name) || declaredConstants.has(name)
+    ))
+      moduleResults.set(op, result);
   // The locals of a block that hold one function literal for the whole
   // block (`markSingleFunctionLocal()`): one `Declare` with a function
   // literal and no type, and no `Assign` of the block, at any depth, whose
@@ -5055,6 +5388,9 @@ function canonicalSequence(
       for (const name of names)
         if (declaredConstants.has(name))
           constantIndexes!.set(name, sourceIndex!.get(statement)!);
+      const literal = literalConstantDeclarationDefault(op);
+      if (literal !== undefined && declaredConstants.has(sym(op.op1)!))
+        literalConstants.set(sym(op.op1)!, literal);
     }
   const hoistedNames = declaredNames.filter((name) =>
     (program ? acceptedDeclarations : accepted).has(name)
@@ -5092,6 +5428,11 @@ function canonicalSequence(
     }
     if (program && existing !== undefined)
       previousBindings!.set(name, existing);
+    // A view left by an earlier program is replaced as any binding of an
+    // earlier program: its initializer reads it, and a failed declaration
+    // puts it back (`declareSteps()`, `library/core.ts`).
+    if (program && !importedLocals.has(name))
+      removeImportView(ce, scope, name, true);
     const knownType = declaredTypes.get(name);
     const persistentType =
       knownType !== undefined &&
@@ -5273,7 +5614,10 @@ function canonicalSequence(
             metadata: { sourceOffsets: op.sourceOffsets },
           });
         }
-        const statement = early?.get(op) ?? canonicalizeStatement(prepared);
+        const statement =
+          moduleResults?.get(op) ??
+          early?.get(op) ??
+          canonicalizeStatement(prepared);
         if (
           program &&
           (isFunction(statement, 'Declare') || isFunction(statement, 'Assign'))
@@ -5474,6 +5818,13 @@ function withUseBeforeDeclarationErrors(
   if (declaredAt.size === 0) return statements;
   const check = useBeforeDeclarationCheck(ce, declaredAt);
   return statements.map((statement, i) => {
+    // An `Export` names a declaration that can come after it, and an
+    // `Import` reads no local.
+    if (
+      program &&
+      (statement.operator === 'Export' || statement.operator === 'Import')
+    )
+      return statement;
     const error = check(statement, i);
     return error === undefined || !isFunction(error)
       ? statement

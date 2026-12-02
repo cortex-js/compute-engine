@@ -11,6 +11,8 @@ import { isWildcard, wildcardName } from './boxed-expression/pattern-utils.js';
 import { isSymbol, isFunction } from './boxed-expression/type-guards.js';
 import {
   contextAssumptions,
+  factsAreAbout,
+  factsAreAboutSymbolsOf,
   isFactTrue,
   subjectOf,
   typeWithFacts,
@@ -189,6 +191,54 @@ export function ask(
     result.push(m);
   };
 
+  // For a closed predicate (no wildcards), fall back to verify(). This
+  // makes `ask()` useful for "is this known?" queries even when the fact is
+  // not explicitly stored in the assumptions DB (e.g. declarations).
+  //
+  // Skipped inside a verify() call, to prevent infinite recursion:
+  //   verify(Equal(x,0)) → Equal.evaluate() → eq() → ask(NotEqual(x,0)) → verify()
+  const verifyClosedPredicate = (): void => {
+    if (result.length > 0 || patternHasWildcards(pat) || ce._isVerifying)
+      return;
+    // Use the canonical form so symbol declarations/definitions are visible
+    // to the evaluator.
+    const verified = verify(ce, ce.expr(pattern, { form: 'canonical' }));
+    if (verified === true) pushResult({});
+  };
+
+  // B1: Element(x, _T) can be answered from the declared/inferred type of x.
+  // The symbol is boxed again by its name, so that a pattern that is not
+  // canonical has a type. A bound variable with the name of a symbol with
+  // assumptions (`factsAreAbout()`) is not that symbol: its own type is read.
+  if (isFunction(pat, 'Element')) {
+    const patOp1 = pat.op1;
+    const patOp2 = pat.op2;
+    if (isSymbol(patOp1) && isWildcard(patOp2)) {
+      const typeWildcard = wildcardName(patOp2);
+      if (typeWildcard && !typeWildcard.startsWith('__')) {
+        const symbolType = typeWithFacts(
+          factsAreAbout(patOp1) ? ce.expr(patOp1.symbol) : patOp1
+        );
+        if (!symbolType.isUnknown) {
+          pushResult({
+            [typeWildcard]: ce.expr(symbolType.toString(), {
+              form: 'raw',
+            }),
+          });
+        }
+      }
+    }
+  }
+
+  // The stored facts are matched by the names of the symbols of the pattern.
+  // When a symbol of the pattern reads another definition than the one the
+  // facts of its name are about (the index `k` of a sum after
+  // `assume(k > 0)`), no stored fact is about the pattern.
+  if (!factsAreAboutSymbolsOf(pat)) {
+    verifyClosedPredicate();
+    return result;
+  }
+
   const assumptions = contextAssumptions(ce);
 
   const candidatesFromAssumptions = (): string[] => {
@@ -258,25 +308,6 @@ export function ask(
       },
     ];
   };
-
-  // B1: Element(x, _T) can be answered from the declared/inferred type of x
-  if (isFunction(pat, 'Element')) {
-    const patOp1 = pat.op1;
-    const patOp2 = pat.op2;
-    if (isSymbol(patOp1) && isWildcard(patOp2)) {
-      const typeWildcard = wildcardName(patOp2);
-      if (typeWildcard && !typeWildcard.startsWith('__')) {
-        const symbolType = typeWithFacts(ce.expr(patOp1.symbol));
-        if (!symbolType.isUnknown) {
-          pushResult({
-            [typeWildcard]: ce.expr(symbolType.toString(), {
-              form: 'raw',
-            }),
-          });
-        }
-      }
-    }
-  }
 
   // B2: Inequality bound queries, e.g. Greater(x, _k) -> {_k: lowerBound}
   if (
@@ -368,20 +399,8 @@ export function ask(
     }
   }
 
-  // B3: For closed predicates (no wildcards), fall back to verify().
-  // This makes `ask()` useful for "is this known?" queries even when the
-  // fact is not explicitly stored in the assumptions DB (e.g. declarations).
-  //
-  // IMPORTANT: Skip this if we're already inside a verify() call to prevent
-  // infinite recursion. The recursion occurs when:
-  //   verify(Equal(x,0)) → Equal.evaluate() → eq() → ask(NotEqual(x,0)) → verify()
-  // By checking _isVerifying, we break this cycle.
-  if (result.length === 0 && !patternHasWildcards(pat) && !ce._isVerifying) {
-    // Use the canonical form so symbol declarations/definitions are visible
-    // to the evaluator.
-    const verified = verify(ce, ce.expr(pattern, { form: 'canonical' }));
-    if (verified === true) pushResult({});
-  }
+  // B3: the fallback for a closed predicate.
+  verifyClosedPredicate();
 
   return result;
 }

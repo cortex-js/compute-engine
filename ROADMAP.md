@@ -1112,52 +1112,23 @@ grammar on CE main reads about 210 with no signal. The full reply is in Tycho's
 
 ## Epsil
 
-### CE-311. Make cross-program redefinition an error on the Epsil route and delete the old mechanism
+### CE-2188. Types and protocols owned by a program and declared once per scope
 
-**Status:** ready; task. User decision 2026-08-18. Plan:
-`docs/plans/2026-08-18-checkpoint-restore-design.md`. Approved 2026-11-01.
-**Witness:** corpus; User decision 2026-08-18 approves the work and the text
-says the stage can start; label `proposed` conflicts.
+**Status:** ready (approved 2026-11-30); capability, L. Spec:
+`docs/plans/2026-11-30-scoped-types-and-protocols.md`. Replaces CE-311. Lands
+in a CE release that Tycho adopts only after CE-2178.2 and Tycho's adoption of
+export in code cells (spec, section 5). The index `member -> protocol records`
+(spec, section 4.2) is on main (`9e642a0f373c609f69b4d2f3368a5b4dbfc4dcd0`). **Witness:** corpus; Tycho's notebook
+declares a type again at each Run of a cell, and the in-place update of a
+declared type costs about 1,000 source lines and 1,894 test lines of repair
+code.
 
-User decision 2026-08-18 (Tycho agrees): a cross-program redefinition of types,
-protocols, conformances or same-signature clauses becomes an ERROR on the Epsil
-(`executeEpsil`) route only. The box route and the host API keep the current
-replace/throw semantics permanently: Tycho's recompute passes re-assert
-declarations through the box route every 300 ms and depend on idempotency. The
-notebook edit gesture used the engine `checkpoint()`/`restore()` API, which is
-removed (decision D9 of `docs/plans/2026-11-11-bound-once-spec.md`).
-
-- **CE-311.1** The last stage: flip the Epsil route to strict and delete the
-  superseded machinery (about 1,384 source lines, 1,891 test lines and 92 test
-  changes; §5 of the plan). Tycho's requirement was met from 2026-10-16 by a
-  notebook that restored the checkpoint before the first changed cell and
-  replayed the cells from there (Tycho `docs/COMPUTE_ENGINE.md`, section
-  "Checkpoint / Restore"). The checkpoint API is removed since 2026-11-12: how
-  Tycho's notebook replays an edited cell is to be checked before this stage
-  starts. Until it lands, both mechanisms exist together.
-
-### CE-1255. One route for an Epsil program, the sites of its names, and a program runner
-
-**Status:** ready (approved 2026-11-12); capability, L. CE-1255.1 and
-CE-1255.2 are on main. Spec: `docs/plans/2026-11-12-program-operator-spec.md`. **Witness:** corpus;
-Tycho's prelude runner (`~/dev/tycho/src/plot-core/prelude-runner.ts`) holds a
-copy of the engine's scoping rules and compiles a program statement by statement
-by hand.
-
-Tycho does not hold a copy of the engine's scoping rules: the engine gives what
-the prelude runner derives by hand. The sites query (CE-1255.2) is
-`epsilProgramSites()` (`src/epsil/program-sites.ts`): it resolves the names
-with the scope walk of the source and the scopes of the engine, not with the
-decisions of the preparation that the
-[plan](docs/plans/2026-11-19-program-sites.md) describes, and its comparison
-with Tycho's prelude walker ("Checks before adoption") is not run. One piece
-remains.
-
-- **CE-1255.3** The program runner (a separate entry above `compile()`, with an
-  asynchronous form): each value statement is a compile unit, a statement that
-  declines runs in the interpreter and the run continues compiled, every
-  top-level value is returned with its static type. A spec of its own first; the
-  opinion of the compiler session is in the spec above.
+Only a `Program` declares a type, protocol or conformance; a name is declared
+once per scope, and a program in an inner scope shadows it; the host
+declaration calls run a one-statement program. A record is never updated in
+place, a conformance lives on the record of its owner, and the repair code
+goes. Steps: spec, section 9. A prototype of an earlier form measured the test
+changes and the cost (spec, section 8).
 
 ### CE-1664. Epsil editor completion: fewer names where few fit, better matching, richer insertion
 
@@ -1183,6 +1154,34 @@ program and the library.
 - **CE-1664.11** LaTeX commands inside a `$…$` island (`$\fr` gives `\frac`),
   from MathLive's command list. Lowest priority: the interactive math editor
   covers LaTeX input.
+
+### CE-2178. Epsil imports from a file, and the export of types
+
+**Status:** waits for user (design); capability, L. The feature and its stages
+were approved 2026-11-30. Spec:
+`docs/plans/2026-11-30-epsil-import-export.md` (stage 1, names supplied by the
+host, is on main). **Witness:** plausible; a program split over several
+`.epsil` files, and a library of functions that several programs share.
+
+`import` and `export` exist for names that a host supplies. Two stages
+remain, each with a design document first.
+
+- **CE-2178.1** File modules: `from "./geometry.epsil" import area`. The
+  accepted decisions are in `docs/plans/2026-09-05-epsil-import-system.md`
+  (explicit exports, immutable exports, one instance of a module per session,
+  restricted initialization, cycles refused, explicit `.epsil` paths), with the
+  three changes of section 7 of the spec. The loader resolves a path to a
+  scope and binds each import with `ce.bindImport()`, as a host does. That
+  draft lists what is still open: how a free symbol of a module keeps its
+  identity when it is printed and serialized, the checks of initialization
+  (no external effect, no persistent mutable state), an asynchronous
+  preparation step for a host that fetches sources, and `import all`
+  (`unsupported-import-all` today). The CLI and the VS Code extension supply
+  the resolver; today a specifier with no host is `unsupported-specifier`.
+- **CE-2178.2** Types and protocols (`export type` is `unsupported-export`
+  today), namespace imports (`geometry::area`) and dynamic import. Types and
+  protocols are engine-wide today; their export needs the identity owned by a
+  program of CE-2188, which ships with it.
 
 ## Performance
 

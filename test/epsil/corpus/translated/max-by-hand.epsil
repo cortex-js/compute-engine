@@ -1,0 +1,6 @@
+// The largest element, found by hand.
+let xs = [4, 17, 9, 12]
+let best = xs[1]
+for x in xs { if x > best { best = x } }
+best
+// ➔ 17

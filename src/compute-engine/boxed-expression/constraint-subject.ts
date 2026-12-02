@@ -790,6 +790,13 @@ export type FactIndex = {
    * to that base.
    */
   exclusionsByDefinition: Map<BoxedValueDefinition, Type[]>;
+  /**
+   * For each symbol name, the definitions that the assertions about this
+   * name were recorded against. `factsAreAbout()` tests the definition of a
+   * parameter, a binder variable or a block local against this set before a
+   * read from an index keyed by name.
+   */
+  definitionsByName: Map<string, Set<BoxedValueDefinition>>;
 };
 
 /** A single ≥ edge `u ≥ to` (strict = `u > to`) in the assumed-inequality graph. */
@@ -802,6 +809,7 @@ const EMPTY_FACT_INDEX: FactIndex = Object.freeze({
   inequalitySubjects: new Set<string>(),
   typeByDefinition: new Map<BoxedValueDefinition, Type[]>(),
   exclusionsByDefinition: new Map<BoxedValueDefinition, Type[]>(),
+  definitionsByName: new Map<string, Set<BoxedValueDefinition>>(),
 });
 
 /** The type available to a proof about this expression in the current context. */
@@ -828,6 +836,64 @@ export function typeWithFacts(expr: Expression): BoxedType {
     return result;
   };
   return read(expr);
+}
+
+/**
+ * Whether the facts recorded under the name of the symbol `expr` apply to
+ * this occurrence.
+ *
+ * An assertion is about a definition, but every index of `FactIndex` other
+ * than the two keyed by definition is keyed by the name of its subject. A
+ * parameter of a function literal, the variable of a binder (the index of a
+ * sum) or the local of a block can have the name of a symbol with
+ * assumptions, and it is another variable: after `assume(k > 0)`, the `k` of
+ * `Sum(Abs(k), Limits(k, -3, 3))` takes negative values. A reader that holds
+ * the occurrence calls this function before a read by name, and reads
+ * nothing when the answer is `false`.
+ *
+ * `false` only for such a variable, when no assertion under its name was
+ * recorded against its definition. An occurrence that reads a definition
+ * found by its name in a chain of scopes keeps the facts of its name: a
+ * declaration that replaces a definition made by `assume()`
+ * (`assume(x > 0)`, then `declare('x', 'real')`) makes a new definition, and
+ * the assertion still names the first one.
+ */
+export function factsAreAbout(expr: Expression): boolean {
+  if (!isSymbol(expr)) return true;
+  const ce = expr.engine;
+  if (!hasAssumptions(ce)) return true;
+  const defs = getFactIndex(ce).definitionsByName.get(expr.symbol);
+  if (defs === undefined) return true;
+  const symbol = expr as Expression & {
+    _readDefinition?(): BoxedDefinition | undefined;
+  };
+  if (symbol._readDefinition?.() !== undefined) return true;
+  const def = expr.valueDefinition;
+  return def === undefined || defs.has(def);
+}
+
+/**
+ * `factsAreAbout()` for the symbol of a subject term: `expr` itself for a
+ * bare symbol, its operand for a part extractor (`Real(x)`, `Abs(x)`).
+ * `true` for an expression that is not a subject term.
+ */
+export function factsAreAboutSubject(expr: Expression): boolean {
+  if (isSymbol(expr)) return factsAreAbout(expr);
+  if (subjectOf(expr) === undefined || !isFunction(expr)) return true;
+  return factsAreAbout(expr.op1);
+}
+
+/** `factsAreAbout()` for every symbol that occurs in `expr`. */
+export function factsAreAboutSymbolsOf(expr: Expression): boolean {
+  if (!hasAssumptions(expr.engine)) return true;
+  const visited = new Set<Expression>();
+  const visit = (node: Expression): boolean => {
+    if (isSymbol(node)) return factsAreAbout(node);
+    if (!isFunction(node) || visited.has(node)) return true;
+    visited.add(node);
+    return node.ops.every(visit);
+  };
+  return visit(expr);
 }
 
 function symbolTypeWithFacts(expr: Expression): BoxedType {
@@ -1374,6 +1440,7 @@ function buildFactIndex(
   const inequalitySubjects = new Set<string>();
   const typeByDefinition = new Map<BoxedValueDefinition, Type[]>();
   const exclusionsByDefinition = new Map<BoxedValueDefinition, Type[]>();
+  const definitionsByName = new Map<string, Set<BoxedValueDefinition>>();
 
   const addGeEdge = (from: string, to: string, strict: boolean): void => {
     let arr = geEdges.get(from);
@@ -1411,13 +1478,20 @@ function buildFactIndex(
     // names the definition it is about (the identity rule of §2.2); every
     // other index below is keyed by subject NAME and reads the key's
     // assertions as a whole.
-    for (const record of records)
+    for (const record of records) {
       collectTypeContributions(
         assumption,
         record,
         typeByDefinition,
         exclusionsByDefinition
       );
+      for (const subject of record.subjects) {
+        const defs = definitionsByName.get(subject.symbol);
+        if (defs === undefined)
+          definitionsByName.set(subject.symbol, new Set([subject.def]));
+        else defs.add(subject.def);
+      }
+    }
 
     // Collect the legacy-scan gate set BEFORE the truth-value filter: the
     // legacy scan iterates every stored entry regardless of its value, so
@@ -1484,6 +1558,7 @@ function buildFactIndex(
     inequalitySubjects,
     typeByDefinition,
     exclusionsByDefinition,
+    definitionsByName,
   };
 }
 
@@ -1883,15 +1958,21 @@ export function signFromChains(
   ce: ComputeEngine,
   expr: Expression
 ): Sign | undefined {
-  // Bare symbol difference a - b.
   const d = symbolDifference(expr);
+  const dsq = differenceOfSquares(expr);
+  if (d === undefined && dsq === undefined) return undefined;
+
+  // The chains are found by the names of the two symbols, so they are read
+  // only when they are about the definitions that the symbols of `expr` read.
+  if (!factsAreAboutSymbolsOf(expr)) return undefined;
+
+  // Bare symbol difference a - b.
   if (d !== undefined) {
     const s = relationToSign(relationFromChains(ce, d.pos, d.neg));
     if (s !== undefined) return s;
   }
 
   // Difference of equally-scaled squares k(a² − b²) = k(a−b)(a+b), k > 0.
-  const dsq = differenceOfSquares(expr);
   if (dsq !== undefined) {
     const a = ce.symbol(dsq.a);
     const b = ce.symbol(dsq.b);

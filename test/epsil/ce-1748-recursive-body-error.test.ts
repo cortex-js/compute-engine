@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
+import { checkEpsil } from '../../src/epsil/check-epsil';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 
 //
@@ -8,9 +9,12 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 // `nothing` at `y`", as for the same body with a function defined before.
 // Before, the message said that the initializer is not a function.
 //
-// While the body is boxed, the self-call has no result type: a later clause
-// of the same name or a broadcast over a list can give it another result
-// than the stated one, so the static check does not report the error.
+// CE-1933: the static check reports that error too. While the body is
+// boxed, the self-call has no result type: a later clause of the same name
+// or a broadcast over a list can give it another result than the stated
+// one. The static check reads the body a second time when every statement
+// of the program is installed, and the self-call then has the type that the
+// installed clauses give it.
 //
 
 function engine(): ComputeEngine {
@@ -43,7 +47,9 @@ const BODY_ERROR = 'expected `number`, got `nothing` at `y`';
 describe('CE-1748: a function whose body reads a Nothing self-call', () => {
   test('alone, the value of the program is the error of the body', () => {
     const { errors, value } = run(READS_SELF_CALL);
-    expect(errors).toEqual([]);
+    // The static check reports the error (CE-1933).
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(BODY_ERROR);
     expect(value).toBe(
       'Error(ErrorCode("incompatible-type", "number", "nothing"), y)'
     );
@@ -53,10 +59,14 @@ describe('CE-1748: a function whose body reads a Nothing self-call', () => {
     ['after another statement', `const a = 1\n${READS_SELF_CALL}`],
     ['before another statement', `${READS_SELF_CALL}\nconst a = 1`],
   ])('%s, the run reports the error of the body', (_, src) => {
+    // The error of the static check (CE-1933), then the refusal of the
+    // definition when it runs.
     const { errors } = run(src);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain(BODY_ERROR);
-    expect(errors[0]).not.toContain('initializer is not a function');
+    expect(errors).toHaveLength(2);
+    for (const error of errors) {
+      expect(error).toContain(BODY_ERROR);
+      expect(error).not.toContain('initializer is not a function');
+    }
   });
 
   test('the same body with a function defined before gives the same error', () => {
@@ -115,6 +125,17 @@ fib(5)`,
     expect(r.value.toString()).toBe('[1,2]');
   });
 
+  test('the run reports the static error, then the refusal of the definition', () => {
+    // As for a body that calls a function defined before, whose error the
+    // static check always reported.
+    const r = executeEpsil(engine(), `${READS_SELF_CALL}\nconst a = 1\na`);
+    expect(r.diagnostics.map((d) => d.message[0])).toEqual([
+      'static-type-error',
+      'runtime-error',
+    ]);
+    expect(r.value.toString()).toBe('1');
+  });
+
   test('a declared signature does not call a literal with an error "not a function"', () => {
     const ce = new ComputeEngine();
     ce.declare('kk', '(real) -> real');
@@ -132,5 +153,117 @@ fib(5)`,
         message: expect.not.stringContaining('not a function'),
       })
     );
+  });
+});
+
+/** The diagnostics of the static check of `source`: the message and the
+ * source text of the range of each. */
+function check(source: string): { message: unknown; at: string }[] {
+  return checkEpsil(engine(), source).diagnostics.map((d) => ({
+    message: d.message,
+    at: source.slice(d.range[0], d.range[1]),
+  }));
+}
+
+describe('CE-1933: the static check reads the body of a function that calls itself', () => {
+  const STATIC_BODY_ERROR = {
+    message: ['static-type-error', BODY_ERROR, 'y + 1', 'incompatible-type'],
+    at: 'y',
+  };
+
+  test('an error in a body that reads the value of the self-call is reported', () => {
+    expect(check(READS_SELF_CALL)).toEqual([STATIC_BODY_ERROR]);
+  });
+
+  test('the report is the report of the same body with a function defined before', () => {
+    expect(
+      check(`function nr(t: real) -> nothing { figureDraw(0) }
+function g(t: real) -> nothing { if t > 0 { let y = nr(t)
+  figureDraw(y + 1) } else { figureDraw(0) } }`)
+    ).toEqual([STATIC_BODY_ERROR]);
+  });
+
+  test.each([
+    [
+      'with no stated result',
+      `function rec(t: real) { if t > 0 { let y = rec(t - 1)
+  figureDraw(y + 1) } else { figureDraw(0) } }`,
+    ],
+    [
+      'with a parameter that has no type',
+      `function rec(t) -> nothing { if t > 0 { let y = rec(t - 1)
+  figureDraw(y + 1) } else { figureDraw(0) } }`,
+    ],
+  ])('the error is reported %s', (_, src) => {
+    expect(check(src)).toEqual([STATIC_BODY_ERROR]);
+  });
+
+  test('a self-call with an argument that no clause accepts is reported', () => {
+    expect(
+      check('function f(x: real) -> real { if x > 0 { f("s") } else { 0 } }')
+    ).toEqual([
+      {
+        message: [
+          'static-type-error',
+          'expected `real`, got `string` at `s`',
+          'f("s")',
+          'incompatible-type',
+        ],
+        at: '"s"',
+      },
+    ]);
+  });
+
+  test.each([
+    [
+      'a self-call whose value is not read',
+      `function rec4(t: real) -> nothing { if t > 0 { rec4(t - 1) } else { figureDraw(0) } }`,
+    ],
+    [
+      'a stated result that the body accepts',
+      `function rec5(t: real) -> real { if t > 0 { let y = rec5(t - 1)
+  y + 1 } else { 0 } }`,
+    ],
+    [
+      // The self-call `f("s")` reaches the second clause, of result `real`.
+      'a self-call that reaches a clause defined later',
+      `function f(x: real) -> string { if x > 0 { let y = f("s")
+  String(y + 1) } else { "n" } }
+function f(x: string) -> real { 5 }`,
+    ],
+    [
+      // The self-call over a list broadcasts, and gives a list.
+      'a self-call that broadcasts',
+      `function fib(n: integer) -> number { if n <= 1 { n } else { let ys = fib([n - 1, n - 2])
+  ys[1] + ys[2] } }`,
+    ],
+    [
+      // The declared signature types the self-call when the body is first
+      // read, with `n` an integer: the body is not read a second time, where
+      // `n` would have no type and `n - 1` would not be an integer.
+      'a function with a declared signature and a parameter with no type',
+      `let fact: (integer) -> integer
+function fact(n) { if n <= 1 { 1 } else { n * fact(n - 1) } }`,
+    ],
+  ])('%s gives no static error', (_, src) => {
+    expect(check(src)).toEqual([]);
+  });
+
+  test('a body that holds another error is reported with that error only', () => {
+    // The clause of a body with an error is not installed, so the self-call
+    // has no signature to be typed against: the error of `y + 1` shows when
+    // `t + "s"` is corrected.
+    expect(
+      check(`function rec(t: real) -> nothing { if t > 0 { let y = rec(t - 1)
+  figureDraw(y + 1) } else { figureDraw(t + "s") } }`).map(
+        (d) => (d.message as string[])[1]
+      )
+    ).toEqual(['expected `number`, got `string` at `s`']);
+  });
+
+  test('the check defines no function on the engine', () => {
+    const ce = engine();
+    checkEpsil(ce, READS_SELF_CALL);
+    expect(ce.lookupDefinition('rec3')).toBeUndefined();
   });
 });

@@ -83,7 +83,8 @@ but a call whose first argument no implementation of the member serves
 still calls the library function (see
 [Protocols](/epsil/protocols/)). The qualified name `std::name` always names the library
 definition: `std::floor(x)` calls the library function wherever the program
-binds `floor` or `Floor`.
+binds `floor` or `Floor`. An [imported name](/epsil/modules/) shadows a
+library name in the same way.
 
 ```epsil
 let sum = 0

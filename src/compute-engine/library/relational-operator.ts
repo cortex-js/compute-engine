@@ -61,6 +61,7 @@ import { reduceModulo } from '../boxed-expression/modular-arithmetic.js';
 import {
   subjectOf,
   finiteNumericValue,
+  factsAreAboutSubject,
   hasAssumptions,
   decideComparisonFromBounds,
   signFromChains,
@@ -136,23 +137,31 @@ function compareFromAssumedBounds(
   // as its machine projection: `u ≥ 1` does not entail `u ≥ 1 + 10⁻³⁰`,
   // and both constants are the double 1.
 
+  // The bounds are found by the name of the subject, so they are read only
+  // when they are about the definition that its symbol reads: the index `k`
+  // of a sum is not the `k` of `assume(k > 0)`.
+
   // subject < k / subject ≤ k
   let subject = subjectOf(lhs);
-  if (subject !== undefined && finiteNumericValue(rhs) !== undefined)
+  if (subject !== undefined && finiteNumericValue(rhs) !== undefined) {
+    if (!factsAreAboutSubject(lhs)) return undefined;
     return decideComparisonFromBounds(
       getInequalityBoundsFromAssumptions(ce, subject),
       rhs,
       strict ? 'less' : 'lessEqual'
     );
+  }
 
   // k < subject / k ≤ subject ⇔ subject > k / subject ≥ k
   subject = subjectOf(rhs);
-  if (subject !== undefined && finiteNumericValue(lhs) !== undefined)
+  if (subject !== undefined && finiteNumericValue(lhs) !== undefined) {
+    if (!factsAreAboutSubject(rhs)) return undefined;
     return decideComparisonFromBounds(
       getInequalityBoundsFromAssumptions(ce, subject),
       lhs,
       strict ? 'greater' : 'greaterEqual'
     );
+  }
 
   // Symbol/expression comparison via assumed inequality chains and the sign of
   // the difference `rhs - lhs` (transitive ≥-closure, and even-power

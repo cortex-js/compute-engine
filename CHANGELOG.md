@@ -155,6 +155,53 @@
 
 ### New Features
 
+- **The result of `executeEpsil()` describes the run statement by
+  statement.** `values` lists each top-level name that the program declares
+  or assigns, with its value after the run, the type of its binding, whether
+  it is a `const` and its annotation as written. `functions` gives the clauses
+  of each function as canonical `DefineFunction` MathJSON, the attributes of a
+  `hold` function included, so a host can declare the function again on
+  another engine. `statements` has one report for each statement that ran:
+  its range, `declaration` or `interpreted`, the names it declares or assigns,
+  and its time. `executeEpsilAsync()` gives the same fields. The option
+  `timeLimitMs` bounds the whole run, without a `ce.withTimeLimit()` span
+  around the call.
+
+- **`executeEpsil()` runs a program as compiled JavaScript with
+  `mode: 'compile'`.** Each statement that is not a declaration is compiled
+  on its own and run; a statement that does not compile runs with the engine,
+  and its report says why (`declined`: the code of the compiler, or
+  `symbolic-input` for a name with no value, `unknown-input-type`,
+  `stale-read` for a name that a function the statement calls reads while
+  the statement assigns it, `unsupported-type` for a string, a record or a
+  function value). The next statement is compiled again. Every number is a
+  float: `const t = 1/3` is `0.3333333333333333`, also when the statement
+  ran with the engine. Values pass from one compiled statement to the next
+  as JavaScript values, and each top-level name is bound in the scope of the
+  program when the run ends; `values[].js` gives the JavaScript value of a
+  name that a compiled statement wrote last. A program of 50 statements with
+  ten loops of 100,000 passes ran in about 70 ms against 33 s in the
+  interpret mode; each statement adds about 0.4 ms of compilation.
+  `iterationBudget` limits the loop passes of each compiled statement (over
+  it, the run stops with an error), and `parallel: true` runs the
+  `parallel for` loops of `executeEpsilAsync()` on `ce.workers`.
+  `mode: 'compile-only'` makes a statement that does not compile an error,
+  for tests.
+
+- **A statement that reads the result of a failed statement gives one
+  diagnostic.** In the program `let a = g("s")`, `let b = a + 1`,
+  `let c = b * 2`, `0`, where `g` refuses a string, the statements of `b` and
+  `c` each give `depends-on-failed`, which points at the statement that set
+  the name they read, instead of a `runtime-error` that repeats the first
+  failure. A read through a function
+  of the program counts too. The last statement keeps its error as the value
+  of the program.
+
+- **Epsil has `-=`.** `s -= e` subtracts `e` from a variable or an element
+  (`L[i] -= 1`): it is `s += -e` (`["AddTo", s, ["Negate", e]]`), also in a
+  `parallel for` loop. Before, `-=` was a syntax error, and a program that used
+  it ran without that statement.
+
 - **`epsil format` and `formatEpsil()` write a program in the Epsil style.**
   The style is fixed: an indent of two spaces, lines within 80 columns,
   `x^2` and `1..10` tight and the other operators spaced, one element per
@@ -186,7 +233,335 @@
   `epsil mcp` server has a `fix` tool; in VS Code, the light bulb on such a
   call offers its rewrite. With `--pipes`, a chain of three or more nested
   calls becomes a pipeline: `sum(map(f, integerDigits(n)))` becomes
-  `integerDigits(n) |> map(f, _) |> sum`.
+  `integerDigits(n) |> map(f, _) |> sum`. With `--loops`, a loop that builds a
+  list or counts becomes a comprehension:
+  `let out = []` followed by `for x in xs { out = append(out, x^2) }` becomes
+  `let out = [x^2 for x in xs]`. The VS Code light bulb offers the same
+  rewrite on such a loop.
+
+- **Epsil has `import` and `export`.** A program imports a name that its host
+  supplies and exports the names that it makes available to other programs:
+
+  ```epsil
+  import samples, gain as g
+
+  export const threshold = 0.5
+  export function scale(xs: list<real>) { xs |> map(x => g * x) }
+  ```
+
+  An import with no `from` asks the host for the name: a notebook supplies the
+  names that its other cells export. An imported name is a read-only view of
+  the definition: a read gives its current value, and an imported function
+  runs in the scope where it was defined. An assignment to it is the error
+  `read-only-import`. Only a `const` and a function are exported
+  (`invalid-export` otherwise). Every import is resolved before the program
+  runs: a name that does not resolve is the error `unresolved-import`, and no
+  statement runs. The list form `export a, b as c` exports names declared
+  elsewhere in the program, and re-exports an import. `from "…" import …`
+  passes its string to the host; a file cannot be imported yet
+  (`unsupported-specifier` with no host), and types and protocols are not
+  exported yet (`unsupported-export`).
+
+  For a host: `programInterface(source)` lists the imports and the exports of
+  a source with no evaluation; the option `resolveImport` of `executeEpsil()`
+  and `checkEpsil()` gives, for each import, the scope that holds the
+  definition; `ce.bindImport(name, { scope }, target)` binds a read-only view
+  of a definition of one scope in another scope, `ce.unbindImport(name,
+  target)` removes it, and `ce.importResolver` is the resolver of the
+  `Import` statements of a `Program`. The MathJSON forms
+  are `["Import", source, …items]` and `["Export", …items]`.
+
+### Behavior Changes
+
+- **A derivative and an indefinite integral do not use the assumptions about
+  their variable while they are computed** (CE-2225). The variable is bound
+  in the body, as it is for a symbol with a declared type such as
+  `real<0<..>`. After `ce.assume(ce.parse('x > 0'))`, `\frac{d}{dx} |x|`
+  evaluates to `Sign(x)` (before, `1`) and `\int \frac{1}{x} dx` to `ln(|x|)`
+  (before, `ln(x)`). The result is an expression of the symbol `x`, so
+  `simplify()` of the result gives `1` and `ln(x)`. `\int \sqrt{x^2} dx` now
+  stays as written (before, `x^2/2`).
+
+- **A `ReplaceAll` rule for a sum or a product replaces some of the terms of a
+  longer sum, or some of the factors of a longer product** (CE-2060). A sum and
+  a product take their operands in any order and grouping, so the rule
+  `a*b -> z` applies to the factors `a` and `b` of `a*b*c`.
+  `ReplaceAll(t(1, 12)*t(12, 11)*u(5), Rule(t(_x, _a)*t(_a, _w), t(_x, _w)))`
+  was returned unchanged and is now `u(5)*t(1, 11)`;
+  `ReplaceAll(x + 1 + y, Rule(x + 1, z))` was `x + y + 1` and is now `y + z`.
+  The other rules still apply to the terms and factors that the rule leaves.
+  Each call replaces one group of terms or factors of a sum or product, so a
+  chain of contractions takes one call for each step. A rule that has a
+  wildcard as a term or a factor (`2*_x`, `a*b*__c`) matches a whole sum or
+  product only, as before, and so does a rule applied to a product that has a
+  matrix factor, because a matrix product keeps the order of its factors.
+
+- **`import` and `export` are keywords of Epsil.** They were reserved and not
+  in use, so each was an ordinary name. A statement that starts with `import`
+  or `export` is now an import or an export (`import = 3` is a syntax error),
+  and a use of the name in an expression is reported as `reserved-word`.
+  Write such a name in its verbatim form: `` `import` ``.
+
+- **An Epsil program whose parse has an error does not run.**
+  `executeEpsil()` returns the diagnostics and the value `Nothing`, and runs
+  no statement. The tree that the parser recovered is a guess at the program:
+  `while n < 100 { n *= 2 }` lost `n *= 2` and never ended. This includes
+  the errors that recover with a meaning, which ran before: a wrong lambda
+  arrow (`x -> x + 1`), `break` or `Break()` outside a loop (the next
+  statements ran), a library name as the head of a definition (`Sin(x) := 5`),
+  `xs["a"] = 1`, `(a, b) = (b, a)`, a `type` in a block, `{1, 2}` and
+  `{a: 1}`. A warning does not stop the run. `checkEpsil()` and the editor
+  functions keep the recovered tree (CE-2182).
+
+### Improvements
+
+- **An Epsil default parameter can name a literal `const` written later.** A
+  default may name a top-level `const` of the same program whose value is a
+  number, a string, a boolean, `[]` or `{}`, also when the `const` is written
+  after the function, and the default is that value:
+  `function f(k = c) { k + 1 }; const c = 2; f()` gives `3`, and a call made
+  before the `const` statement runs gets `2` too. Before, the default was the
+  static error `expected-a-literal-default` and the call failed. Any other
+  `const` written after the function, a `let`, and a `const` of an inner
+  block written after the function are still refused, and the statements
+  still run in their order.
+
+- **Epsil reports the JavaScript and Python ways of adding to a list.**
+  `xs.push(e)` and `xs.append(e)` on a list are the static error
+  `list-changed-in-place`: a list does not change in place. `xs += [e]` on
+  a list is the warning `add-to-one-element-list`: `+` on lists adds element
+  by element, so `out = [1]; out += [5]` gives `[6]`; it is an error after
+  `let xs = []`, where the addition fails. The errors have the fixit
+  `xs = append(xs, e)` when the call or the `+=` is a statement of its own
+  outside a function, or on a list that the function declares (CE-2174).
+
+- **An Epsil program with a syntax error still gets its type errors.**
+  `checkEpsil()`, `executeEpsil()` and `epsil check` type-check the
+  top-level statements that hold no parse error, and report those errors with
+  the parse error. Before, one unclosed bracket hid every type error of the
+  program. A statement that reads a name that a statement with an error may
+  bind is not checked, since the type of that name is a guess (CE-2184).
+
+- **Compiled JavaScript passes a list that `listFrom` builds to a function of
+  the host.** A timer callback that draws a polyline through computed points,
+  with the coordinates collected by
+  `listFrom(flatten(map(p => [p[1], p[2]], points)))`, declined ("a list or a
+  tuple that the interpreter can hold as a lazy collection … or that the code
+  does not know as a List or a Tuple literal") and ran in the interpreter. It
+  now compiles, and the host receives the `List` that the interpreter gives,
+  also through a function of the program, inside a tuple or a record, and for
+  a list of a length known only at run time. This applies to `ListFrom` of one
+  list of real numbers, booleans or strings; of another list (of lists, of
+  tuples, of complex numbers), the call still declines (CE-2170).
+
+- **A constructor function takes the record itself with a field of the type
+  `any` or `unknown`.** After
+  `type S = record{fill: string | nothing, size: real}` with its constructor
+  function, `S({fill -> v, size -> 1})` was the static error
+  `incompatible-type` ("expected `record{fill: nothing | string, size: real}`,
+  got `record{fill: any, size: integer}`") when `v` is a parameter declared
+  `any`, the result of a function `(any) -> any` or the result of a function
+  with no declared result, and so was
+  `S({fill -> nothing, size -> later()})` when `later` is declared below the
+  caller, although `S(v, 1)` and `S(nothing, later())` were accepted. Such a
+  field is now accepted, and the constructor checks its value when the call
+  runs: when `v` holds `42`, `S({fill -> v, size -> 1})` is the error
+  `incompatible-type`, as `S(v, 1)` is. The keys and the fields of a known
+  type must fit the definition as before (CE-2172).
+
+### Resolved Issues
+
+- **A pattern for a product of matrices matches the matrices in their written
+  order only** (CE-2227). The product of two matrices does not commute, but a
+  pattern for `A*C` matched `C*A`, so a rule replaced `C*A` by the value
+  given for `A*C`. With `A`, `C` and `D` declared as `matrix`,
+  `ReplaceAll(C*A, Rule(A*C, D))` was `D` and is now `C*A`, and
+  `ce.expr(['Multiply', 'C', 'A']).match(['Multiply', 'A', 'C'])` was `{}`
+  and is now `null`. This holds for `match()`, `replace()` and `ReplaceAll`.
+  A scalar factor still matches at any place: the pattern `A*2*C` matches
+  `2*A*C`. A wildcard in a product with a matrix keeps its place: `A*_x*C`
+  matches `A*B*C` with `B` for `_x`, and `_x*A` does not match `A*B`. A
+  sequence wildcard takes matrices that follow each other: `A*__x` matches
+  `A*B*C`, and `B*__x` does not.
+
+- **An assumption about a symbol does not apply to a bound variable of the
+  same name** (CE-2225). The index of a sum or of a product, the parameter of
+  a function and the variable of a limit are other variables than the symbol.
+  After `ce.assume(ce.parse('k > 0'))`, `\sum_{k=-3}^{3} |k|` simplified to
+  `0`, because `|k|` was rewritten to `k`. It now stays as written, and
+  evaluates to `12`. After `ce.assume(ce.parse('x > 0'))`,
+  `ce.expr(['Apply', ['Function', ['Abs', 'x'], 'x'], -2]).simplify()` was
+  `-2` and is now `2`, and `\lim_{x \to 0} \frac{|x|}{x}` evaluated to `1`
+  and now stays a limit: the function has no limit at `0`. This holds for the
+  sign, the bounds, the comparisons and the memberships of the variable, and
+  for `ce.ask()`. A symbol that is free in the body keeps its assumptions:
+  `\sum_{k=1}^{3} |x| k` is still `6x`.
+
+- **An integral of a sum or a product written without parentheses takes the
+  differential after the sum** (CE-2205). `\int_0^1 \sum_{k=1}^{3} k x \, dx`
+  read `dx` as the factors `d` and `x` of the body of the sum, took `d` as
+  the variable of integration and evaluated to `3x^2`, with no error. It is
+  now the integral over `x`, `3`, as with `\left(\sum_{k=1}^{3} k x\right)`.
+  The same holds for `\prod`, for one differential per integral sign
+  (`\int_0^1\int_0^1 \sum_{k=1}^{3} k x y \, dx \, dy` is `3/2`), and the terms
+  after the differential stay outside the integral
+  (`\int_0^1 \sum_{k=1}^{3} k x \, dx + 1` is `4`). A coefficient named `d`
+  before the differential stays a symbol:
+  `\int_0^1 \sum_{k=1}^{3} d x^k \, dx` is `13/12 * d`.
+
+- **`.N()` of a sum with a variable that holds a large exact number gives the
+  correct digits when the terms cancel** (CE-1979). With `y` assigned the
+  integer `10^30 + 1`, `(y - 10^30).N()` was `0`, so `(y - 10^30 = 1).N()` was
+  `False`. The difference is now `1` and the comparison is `True`, as with
+  `evaluate()`, also for an operand computed from such a variable and for a
+  parameter of a function that is bound to such a number.
+
+- **`epsil check` reports a type error in a function body that reads the
+  value of a call of the function itself** (CE-1933). With a host function
+  `draw` of result `nothing`, `checkEpsil` gave no diagnostic for
+  `function rec(t: real) -> nothing { if t > 0 { let y = rec(t - 1);
+  draw(y + 1) } else { draw(0) } }`, and the error showed only when the
+  program ran. `checkEpsil` now gives the `static-type-error` "expected
+  `number`, got `nothing` at `y`" at `y + 1`, as when `rec` calls a function
+  defined before it. `executeEpsil` gives that diagnostic too, before the
+  `runtime-error` of the definition that it refuses. A call of the function
+  that only another clause of the function accepts, and a call of the
+  function over a list, give no error.
+
+- **`let xs:list<real>=[]`, with no space before `=`, is a declaration.** The
+  lexer read `>=` as one token, and the parser dropped the `=` with it.
+
+- **A variable that holds a call of a constructor function follows the
+  variables that the function reads.** With `let q = 2`,
+  `type scaled = record{x: real}`,
+  `function scaled(n: real) -> scaled { {x -> n * q} }` and
+  `ce.assign('L', ce.box(['List', ['scaled', 3]]))`, the value of `L` was
+  computed once: after `q` changed from 2 to 5, `L` was still
+  `[scaled({x -> 6})]`. It is now `[scaled({x -> 15})]`.
+
+- **A product, a quotient, a power, a negation, a square root or a root that
+  holds the number 0 as a factor is not read as a nonzero value** (CE-2130).
+  The rules `0/a = 0`, `a/a = 1` and `a^0 = 1` read `0·x` and `0^n` as nonzero
+  values:
+
+  ```js
+  ce.box(['Divide', ['Multiply', 0, 'x'], ['Multiply', 0, 'x']]).evaluate(); // was 1, now NaN
+  ce.box(['Divide', 0, ['Multiply', 0, 'x']]).evaluate(); // was 0, now NaN
+  ce.box(['Power', ['Multiply', 0, 'x'], 0]); // was (0x)^0, which simplify() gave as 1; now NaN
+  ```
+
+  `0^n/0^n` was `1`; it stays a quotient until `n` has a value, and
+  `evaluate()` then gives `NaN`.
+
+- **A program that runs in a child scope and defines a function no longer
+  changes a function of the same name of an enclosing scope.** With
+  `function scale(x) { 2 * x }` defined in a scope, a program that ran in a
+  child scope (`ce.createScope({}, scope)`) and defined
+  `function scale(x) { 5 * x }` replaced the function of the enclosing scope:
+  `scale(3)` evaluated there afterwards was `15`. It is now `6`, and `15` in
+  the child scope. The statement defines a function of the child scope, which
+  has only the clauses of that scope: a clause is no longer added to the
+  function of the enclosing scope. A function with the `scope` effect that is
+  defined this way no longer gives the diagnostic `incompatible-type`.
+
+- **`D`, `Integrate`, `Limit`, `Series`, `ND`, `NIntegrate` and `NLimit` of a
+  sum over an index that has the name of their variable read a variable that
+  holds a formula as the sum does** (CE-2138). With `G := sin(x)`,
+  `Sum(G, Limits(x, 1, 3))` is `3sin(x)`: the index does not capture the `x`
+  of `G`. In the operand of a calculus operator over `x`, the index captured
+  it:
+
+  ```js
+  ce.assign('G', ce.box(['Sin', 'x']));
+  const sum = ['Sum', 'G', ['Limits', 'x', 1, 3]];
+  ce.box(['Integrate', sum, ['Limits', 'x', 0, 1]]).evaluate();
+  // was sin(1) + sin(2) + sin(3), now 3 - 3cos(1)
+  ce.box(['D', sum, 'x']).evaluate(); // was 0, now 3cos(x)
+  ```
+
+  The same holds for a `Product`, for the parameter of a function literal
+  that is called (`Apply(Function(G, x), 2)`) and for another name of the
+  formula (`y` in `G := y·sin(x)` below a sum over `y`). A sum that stays
+  symbolic shows a new name for its index:
+  `D(Sum(G·x, Limits(x, 1, n)), x)` is `Sum(x_1·cos(x), Limits(x_1, 1, n))`.
+
+- **A `Limit` that is kept as written binds the variable written after its
+  formula** (CE-2140). In `Limit(f, y, a)`, `Limit(f, y, a, direction)` and
+  `Limit(f, To(y, a))` boxed with `form: 'raw'` or `form: 'structural'`, or
+  below a `Hold`, `y` was a free variable, so `subs()` replaced the variable
+  of the limit:
+
+  ```js
+  const e = ce.box(['Limit', ['Divide', ['Sin', 'y'], 'y'], 'y', 0], {
+    form: 'raw',
+  });
+  e.freeVariables; // was ['y'], now []
+  e.subs({ y: 3 }).evaluate(); // was sin(3)/3, now 1
+  ```
+
+  The canonical form already gave `[]` and `1`. A `y` in the point or in the
+  direction is the `y` of the enclosing scope, and `subs()` replaces it. The
+  formula must contain the variable: in `Limit(t^2, x, 0)` kept as written,
+  `x` is still a free variable.
+
+### Performance
+
+- **Declaring a large numeric list with a type no longer boxes its
+  elements.** `ce.declare(name, { type, value: ce.list(values) })`, and a
+  typed assignment of such a list, checked each element for a failed element
+  and boxed all of them to do so. A list of machine numbers cannot hold a
+  failed element, so the check now answers at once: declaring a list of
+  484,000 reals with the type `list<real>` takes about 8 ms instead of about
+  500 ms.
+- **A call of a protocol member no longer scans every protocol.** The engine
+  keeps an index from a member name to the protocols that declare it, rebuilt
+  after a protocol is declared. With 200 protocols declared, a loop of member
+  calls and property reads takes about 15% less time, and declaring 20 types
+  again takes 58 ms instead of 150 ms; with a few protocols the time is
+  unchanged.
+
+- **`simplify()` simplifies each subexpression once, so a deep expression no
+  longer takes minutes.** The antiderivative that the integration rules give
+  for `f = (a + b sin(e+fx))^m (c + d sin(e+fx)) (A + C sin²(e+fx))`, an
+  expression of about 500 nodes and 18 levels, took about 6 minutes to
+  simplify and now takes about 5 s. A product of sums nested 6 levels deep,
+  `(a₀ + 1)(b₀ + (a₁ + 1)(b₁ + … sin x))`, took about 2 s and now takes about
+  0.13 s. The results of these two are the same. Before, each pass over a
+  level simplified the operands of that level again, so the time grew by a
+  constant factor with each level. `ce.expr(['Integrate', f, 'x']).evaluate()`
+  now returns the antiderivative of `f` simplified; before, it was returned
+  unsimplified.
+
+- **`MinimalDNF`, `MinimalCNF`, `PrimeImplicants` and `PrimeImplicates` no
+  longer take seconds or minutes for an expression of 10 to 12 variables.**
+  `MinimalDNF(Or(a, b, c, d, e, f, g, h, i, j, k, l))`, with 12 variables, took
+  about 31 s and now takes about 0.2 s. `MinimalDNF` of an `Or` of the 515
+  true rows of a truth table of 10 variables took about 20 s and now takes
+  about 0.13 s. The results are the same. Before, the expression was evaluated
+  again for each assignment of truth values to its variables, and each round of
+  the Quine-McCluskey algorithm compared its terms two by two.
+
+- **`IsTautology`, `IsSatisfiable` and `TruthTable` no longer take seconds or
+  minutes for an expression of many variables.** `IsTautology` of De Morgan's
+  law for 16 variables,
+  `Equivalent(Not(And(a, b, …, p)), Or(Not(a), Not(b), …, Not(p)))`, took about
+  20 s and now takes about 3 ms; for 20 variables, the most that `IsTautology`
+  and `IsSatisfiable` accept, it takes about 5 ms. `TruthTable` of an `Or` of
+  the 515 true rows of a truth table of 10 variables took about 20 s and now
+  takes about 0.09 s. The results are the same. Before, the expression was
+  evaluated again for each assignment of truth values to its variables.
+
+- **A value of a record type with a constructor function is no longer built
+  again at each use.** With a type `Shape` of 10 fields and
+  `function Shape(kind: string, geom: list, …) -> Shape { {kind -> kind, …} }`,
+  a read of a field of a variable that holds a `Shape` took about 70 µs and now
+  takes about 18 µs, and a call of a function with such a value as its argument
+  took about 195 µs and now takes about 50 µs. The call `Shape("segment", …)`
+  took about 165 µs and now takes about 90 µs, and the call
+  `Shape({kind -> "segment", …})` about 65 µs and now about 50 µs. Before, each
+  read of the variable evaluated the record and checked it against the type
+  again, and each call of the constructor function parsed the type annotations
+  of its parameters again.
 
 ### Improvements
 

@@ -448,7 +448,8 @@ export function simplifyValueBlind(
   const shadow = assignedVariableNames(expr).filter(
     (n) => !holdsKindValue(ce.box(n))
   );
-  if (shadow.length === 0) return simplify(expr, options);
+  if (shadow.length === 0)
+    return withSimplifyMemo(() => simplify(expr, options));
 
   // The values are hidden for the simplification (`withHiddenValues()`),
   // under a cache key of its own (`ce._withValueShieldKey`): a sign derived
@@ -460,11 +461,223 @@ export function simplifyValueBlind(
     if (isValueDef(def)) defs.push(def.value);
   }
   return withHiddenValues(defs, () =>
-    ce._withValueShieldKey(() => simplify(expr, options))
+    ce._withValueShieldKey(() =>
+      withSimplifyMemo(() => simplify(expr, options))
+    )
   );
 }
 
-export function simplify(
+/**
+ * The results of the nested `simplify()` calls of one simplification, so that
+ * a subexpression is simplified once.
+ *
+ * The driver simplifies the operands of a node on each pass of its loop,
+ * again after a rule rewrote the node, and again in the trial expansion.
+ * Each of these calls simplifies the operands of the operand in the same way,
+ * so without the memo the number of calls is exponential in the depth of the
+ * expression, while the number of different subexpressions stays small.
+ *
+ * A result is kept for a node, and it is also the result of each other node
+ * that has the same structure, the same number literals and the same
+ * bindings: the rules and the trial expansion build such nodes again and
+ * again. Two nodes are the same for the memo when all of these hold:
+ * - they have the same `digest`, that is the same MathJSON: the exact `1/2`
+ *   and the float `0.5` are different;
+ * - `isSame()` holds, which compares the binding of each symbol and of each
+ *   call head: the `k` of a sum index and a free `k` are different, and so
+ *   are a call of the library `Sqrt` and a call of a user function `Sqrt`;
+ * - at each position, their nodes have the same kind and read the same
+ *   definition (`sameKindsAndDefinitions()`): the string `"a"` and the
+ *   character `a` have the same digest and `isSame()` holds for them, but
+ *   `Length` has a value for the first only;
+ * - both are canonical, or both are structural.
+ *
+ * A result is kept for one set of options and one evaluation context,
+ * because both change the result (`noExpansionTrial`, the rules, the scope
+ * that `simplifyShadowedCallsMasked()` pushes).
+ *
+ * The memo lasts for one call of a public `simplify()` method
+ * (`simplifyValueBlind()`, `simplifyFromOutside()`). The definitions, the
+ * assumptions and the hidden values do not change during that time. A public
+ * `simplify()` method that a rule or an evaluate handler calls starts a memo
+ * of its own: it can run in another scope, or during the folding of a
+ * constant (`isFoldingConstant()`).
+ *
+ * One thing can change during that time: the type that the engine infers
+ * for a symbol with no declared type, when a rule makes a new expression
+ * with that symbol. A result that was computed with the wider type is kept.
+ * It is still a correct result; without the memo, a later pass over the
+ * same node could simplify it further.
+ */
+class SimplifyMemoResults {
+  /** The result of each node that was looked up */
+  private readonly byNode = new Map<Expression, RuleSteps>();
+  /** For each digest, the nodes that were simplified, with their result */
+  private readonly byDigest = new Map<
+    string,
+    { expr: Expression; result: RuleSteps }[]
+  >();
+
+  constructor(
+    readonly options: Partial<InternalSimplifyOptions> | undefined,
+    readonly context: unknown
+  ) {}
+
+  get(expr: Expression): RuleSteps | undefined {
+    const known = this.byNode.get(expr);
+    if (known !== undefined) return known;
+    const candidates = this.byDigest.get(expr.digest);
+    if (candidates === undefined) return undefined;
+    for (const { expr: other, result } of candidates) {
+      if (
+        other.isCanonical !== expr.isCanonical ||
+        other.isStructural !== expr.isStructural ||
+        !other.isSame(expr) ||
+        !sameKindsAndDefinitions(other, expr)
+      )
+        continue;
+      // A chain with no step says that `other` is already simplified, and
+      // its value is `other`: the same answer for `expr` has the value
+      // `expr`, so that the caller keeps its own node.
+      const steps: RuleSteps =
+        result.length === 1 ? [{ value: expr, because: 'initial' }] : result;
+      this.byNode.set(expr, steps);
+      return steps;
+    }
+    return undefined;
+  }
+
+  set(expr: Expression, result: RuleSteps): void {
+    this.byNode.set(expr, result);
+    const digest = expr.digest;
+    const candidates = this.byDigest.get(digest);
+    if (candidates === undefined) this.byDigest.set(digest, [{ expr, result }]);
+    else candidates.push({ expr, result });
+  }
+}
+
+/**
+ * True when `a` and `b`, two expressions with the same digest for which
+ * `isSame()` holds, also have, at each position, nodes of the same kind
+ * that read the same definition.
+ *
+ * The digest and `isSame()` do not tell a string from the character with
+ * the same content, and they do not read the order of the entries of a
+ * dictionary. So the nodes at one position must have the same kind, and a
+ * node that is not a function expression, a number, a symbol or a string
+ * (a character, a dictionary, an object) is the same only as itself.
+ *
+ * `isSame()` also holds for two symbols, or two call heads, that read
+ * different definitions which denote the same thing: two constants of the
+ * same name with the same value in two scopes, where one can hold the float
+ * `0.5` and the other the exact `1/2`, and two sums with the same spelling,
+ * each with its own index. So the two nodes at one position must read the
+ * same definition (`baseDefinition`).
+ */
+function sameKindsAndDefinitions(a: Expression, b: Expression): boolean {
+  if (a === b) return true;
+  if (a._kind !== b._kind) return false;
+  if (isFunction(a) && isFunction(b)) {
+    if (a.baseDefinition !== b.baseDefinition) return false;
+    // Two lists that keep their numbers without boxes hold only numbers,
+    // which `isSame()` compared.
+    if (a._numericStore !== undefined && b._numericStore !== undefined)
+      return true;
+    if (a.nops !== b.nops) return false;
+    return a.ops.every((x, i) => sameKindsAndDefinitions(x, b.ops[i]));
+  }
+  if (isSymbol(a)) return a.baseDefinition === b.baseDefinition;
+  return isNumber(a) || isString(a);
+}
+
+let simplifyMemo: SimplifyMemoResults[] | undefined;
+
+/**
+ * `simplify()` for a caller outside this file (`BoxedNumber.simplify()`,
+ * `explain()`), with a memo of its own, as `simplifyValueBlind()` has: such
+ * a caller can run in another scope than the simplification around it, or
+ * during the folding of a constant.
+ */
+export function simplifyFromOutside(
+  expr: Expression,
+  options?: Partial<InternalSimplifyOptions>
+): RuleSteps {
+  return withSimplifyMemo(() => simplify(expr, options));
+}
+
+function withSimplifyMemo<T>(fn: () => T): T {
+  const saved = simplifyMemo;
+  simplifyMemo = [];
+  try {
+    return fn();
+  } finally {
+    simplifyMemo = saved;
+  }
+}
+
+/** True when `a` and `b` have the same value for each option. The values are
+ * compared by identity: the nested calls receive the rule set, the cost
+ * function and the set of shadowed names of the call that started them. */
+function sameSimplifyOptions(
+  a: Partial<InternalSimplifyOptions> | undefined,
+  b: Partial<InternalSimplifyOptions> | undefined
+): boolean {
+  if (a === b) return true;
+  const x = (a ?? {}) as Record<string, unknown>;
+  const y = (b ?? {}) as Record<string, unknown>;
+  for (const k in x) if (x[k] !== y[k]) return false;
+  for (const k in y) if (x[k] !== y[k]) return false;
+  return true;
+}
+
+/** The results that the memo holds for `options` in the current evaluation
+ * context. */
+function simplifyMemoResults(
+  memo: SimplifyMemoResults[],
+  ce: Expression['engine'],
+  options: Partial<InternalSimplifyOptions> | undefined
+): SimplifyMemoResults {
+  const context = ce.context;
+  for (const results of memo)
+    if (
+      results.context === context &&
+      sameSimplifyOptions(results.options, options)
+    )
+      return results;
+  const results = new SimplifyMemoResults(options, context);
+  memo.push(results);
+  return results;
+}
+
+function simplify(
+  expr: Expression,
+  options?: Partial<InternalSimplifyOptions>,
+  steps?: RuleSteps
+): RuleSteps {
+  // Each entry point of this file starts a memo (`simplifyValueBlind()`,
+  // `simplifyFromOutside()`). A call that continues a chain of steps depends
+  // on that chain, and a number, a symbol or a string has no operands to
+  // simplify again. An expression that is not pure is simplified each time:
+  // its result is not known to be the same for two calls. The elements of a
+  // list are simplified one by one, each with the memo, and the digest of a
+  // list of many numbers costs more than that walk.
+  if (
+    simplifyMemo === undefined ||
+    steps !== undefined ||
+    !isFunction(expr) ||
+    expr.operator === 'List' ||
+    expr.isPure !== true
+  )
+    return simplifyWithoutMemo(expr, options, steps);
+  const results = simplifyMemoResults(simplifyMemo, expr.engine, options);
+  const known = results.get(expr);
+  if (known !== undefined) return known;
+  const result = simplifyWithoutMemo(expr, options);
+  results.set(expr, result);
+  return result;
+}
+
+function simplifyWithoutMemo(
   expr: Expression,
   options?: Partial<InternalSimplifyOptions>,
   steps?: RuleSteps

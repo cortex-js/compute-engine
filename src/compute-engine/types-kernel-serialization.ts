@@ -367,6 +367,11 @@ export type PatternMatchOptions<T = unknown> = {
   /**
    * If true (default), commutative operators may match with permuted operands.
    * If false, operand order must match exactly.
+   *
+   * The product of two matrices is not commutative. In a product that has
+   * two or more matrix operands, the matrix operands match in their written
+   * order, also when this option is true; the scalar operands match in any
+   * order.
    */
   matchPermutations?: boolean;
 

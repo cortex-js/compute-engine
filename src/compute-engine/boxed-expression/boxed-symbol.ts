@@ -6,6 +6,7 @@ import { anyMacroDeclared, expandMacro } from './macro.js';
 import { isScratchBinding } from '../scratch-scopes.js';
 import { noteKindTypeDeclaration } from './residue-class.js';
 import { assertWritableImport } from './prepared-import-binding.js';
+import { assertNotImportView } from '../import-views.js';
 import type {
   MathJsonExpression,
   MathJsonSymbol,
@@ -114,6 +115,7 @@ import {
 import { matchesSymbol } from '../../math-json/utils.js';
 import { getSignFromAssumptions } from '../assume.js';
 import {
+  factsAreAbout,
   getFactIndex,
   hasAssumptions,
   typeWithFacts,
@@ -2115,6 +2117,13 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       throw new Error(`Cannot set value of non-canonical ${this._id}`);
     // Refuse a write to a sealed binding before the assumptions are cleared.
     assertWritableImport(this._id, this._def);
+    // The scope whose chain gave the definition, not the current scope: a
+    // symbol boxed in an importing scope writes through its view from any
+    // scope.
+    assertNotImportView(
+      this._id,
+      this._defHome ?? this.engine.context.lexicalScope
+    );
 
     //
     // Clear assumptions about this symbol
@@ -2510,7 +2519,12 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // give with the sign of its type, below: with `p: integer<1..>` and
     // `assume(p ≥ 0)`, the assumption gives only `non-negative`, and the
     // type gives `positive`. Before, an assumption hid the sign of the type.
-    const assumed = getSignFromAssumptions(this.engine, this.symbol);
+    // The assumptions are found by name, so they are read only when they
+    // are about the definition of this occurrence: the index `k` of a sum is
+    // not the `k` of `assume(k > 0)`.
+    const assumed = factsAreAbout(this)
+      ? getSignFromAssumptions(this.engine, this.symbol)
+      : undefined;
 
     // A RANGED declaration carries a sign: a symbol declared
     // `integer<1..>` is positive, `real<0..>` non-negative, `real<..0>`
@@ -2709,7 +2723,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // The type cannot prove real-ness. A stored `NotElement(x, RealNumbers)`
     // fact — e.g. derived from `assume(Im(x) > 0)` — refutes it
     // (docs/fungrim/FUNGRIM-PLAN-3-ASSUMPTIONS.md §5.1e): types cannot express negation.
-    if (hasAssumptions(this.engine)) {
+    if (hasAssumptions(this.engine) && factsAreAbout(this)) {
       const facts = getFactIndex(this.engine).membership.get(this._id);
       if (facts?.notIn.some((s) => isSymbol(s, 'RealNumbers'))) return false;
     }
@@ -3241,7 +3255,11 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       if (CACHE_STATS) recordCache('storedValue', 'declineStore');
       return result;
     }
-    const deps = snapshotMemoDeps(value);
+    // The values of a dictionary are walked for their dependencies
+    // (`dictionaryValues`), so that a value that holds a dictionary is
+    // remembered: a variable that holds a record is read at each use of one
+    // of its fields, and each read evaluated the record again.
+    const deps = snapshotMemoDeps(value, { dictionaryValues: true });
     if (deps === undefined) {
       if (CACHE_STATS) recordCache('storedValue', 'declineStore');
       return result;

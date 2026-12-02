@@ -96,3 +96,99 @@ describe('CE-1611: the rules apply to the other operands', () => {
     expect(json(['Divide', 0, ['Power', 't', 'z']])).toEqual(0);
   });
 });
+
+//
+// CE-2130: the number 0 written as a factor (`0·x`, `0^n`, `-(0^n)`, `√(0·x)`,
+// `x/0`) is read as the constant `z` is. The canonical form keeps these
+// operands, because their value is 0, an infinity or NaN.
+//
+describe('CE-2130: a quotient by an operand that holds the number 0', () => {
+  // Its own engine: `n` gets a value in the last test.
+  const ce = new ComputeEngine();
+  ce.declare('L', 'list<real>');
+  const json = (x: MathJsonExpression) => ce.box(x).json;
+  const evaluate = (x: MathJsonExpression) => ce.box(x).evaluate().json;
+  const simplify = (x: MathJsonExpression) => ce.box(x).simplify().json;
+  const simplifiedValue = (x: MathJsonExpression) =>
+    ce.box(x).simplify().evaluate().json;
+
+  const zx: MathJsonExpression = ['Multiply', 0, 'x'];
+  const zn: MathJsonExpression = ['Power', 0, 'n'];
+
+  test('the operand divided by itself is kept, and its value is NaN', () => {
+    expect(json(['Divide', zx, zx])).toEqual(['Divide', zx, zx]);
+    expect(evaluate(['Divide', zx, zx])).toEqual('NaN');
+    expect(ce.box(['Divide', zx, zx]).N().json).toEqual('NaN');
+    // The simplified form is a quotient: its value is the value of `0/0`
+    expect(simplifiedValue(['Divide', zx, zx])).toEqual('NaN');
+    expect(ce.parse('\\frac{0x}{0x}').evaluate().json).toEqual('NaN');
+
+    // `0^n` has no value until `n` has one: the quotient is kept
+    expect(json(['Divide', zn, zn])).toEqual(['Divide', zn, zn]);
+    expect(evaluate(['Divide', zn, zn])).toEqual(['Divide', zn, zn]);
+    // `0/0`, `NaN/NaN` or `∞/∞`, for each `n`
+    expect(simplify(['Divide', zn, zn])).toEqual('NaN');
+    expect(ce.parse('\\frac{0^n}{0^n}').json).toEqual(['Divide', zn, zn]);
+  });
+
+  test('a float 0, a negation, a square root and a quotient by 0', () => {
+    const f: MathJsonExpression = ['Multiply', { num: '0.0' }, 'x'];
+    expect(evaluate(['Divide', f, f])).toEqual('NaN');
+    const nzn: MathJsonExpression = ['Negate', zn];
+    expect(json(['Divide', nzn, nzn])).toEqual(['Divide', nzn, nzn]);
+    expect(evaluate(['Divide', ['Sqrt', zx], ['Sqrt', zx]])).toEqual('NaN');
+    const x0: MathJsonExpression = ['Divide', 'x', 0];
+    expect(json(['Divide', x0, x0])).toEqual(['Divide', x0, x0]);
+  });
+
+  test('a common factor does not hide it', () => {
+    const xzn: MathJsonExpression = ['Multiply', 'x', zn];
+    expect(json(['Divide', xzn, xzn])).toEqual(['Divide', xzn, xzn]);
+    expect(evaluate(['Divide', xzn, xzn])).toEqual(['Divide', zn, zn]);
+    expect(evaluate(['Divide', ['Multiply', 2, 'x', zn], xzn])).toEqual([
+      'Divide',
+      ['Multiply', 2, zn],
+      zn,
+    ]);
+  });
+
+  test('0 divided by it is kept, and its value is NaN', () => {
+    expect(json(['Divide', 0, zx])).toEqual(['Divide', 0, zx]);
+    expect(evaluate(['Divide', 0, zx])).toEqual('NaN');
+    expect(simplifiedValue(['Divide', 0, zx])).toEqual('NaN');
+    expect(json(['Divide', 0, zn])).toEqual(['Divide', 0, zn]);
+    expect(evaluate(['Divide', 0, zn])).toEqual(['Divide', 0, zn]);
+    expect(ce.parse('\\frac{0}{0x}').evaluate().json).toEqual('NaN');
+  });
+
+  test('its power 0 is NaN', () => {
+    expect(json(['Power', zx, 0])).toEqual('NaN');
+    expect(json(['Power', ['Negate', zn], 0])).toEqual('NaN');
+    expect(simplify(['Power', zx, 0])).toEqual('NaN');
+    expect(evaluate(['Expand', ['Power', zx, 0]])).toEqual('NaN');
+    // A base that is a list is not the number NaN
+    const zL: MathJsonExpression = ['Multiply', 0, 'L'];
+    expect(json(['Power', zL, 0])).toEqual(['Power', zL, 0]);
+  });
+
+  test('the rules apply to the other operands', () => {
+    const tx: MathJsonExpression = ['Multiply', 2, 'x'];
+    expect(json(['Divide', tx, tx])).toEqual(1);
+    expect(json(['Divide', 0, tx])).toEqual(0);
+    expect(json(['Divide', ['Power', 2, 'n'], ['Power', 2, 'n']])).toEqual(1);
+    // A sum and an exponent do not hold the factor
+    expect(json(['Divide', ['Add', 'x', 0], ['Add', 'x', 0]])).toEqual(1);
+    expect(json(['Divide', ['Power', 'x', 0], ['Power', 'x', 0]])).toEqual(1);
+    expect(simplify(['Power', tx, 0])).toEqual(1);
+  });
+
+  test('the kept quotient of powers of 0 is NaN for each exponent', () => {
+    ce.declare('n', 'integer');
+    for (const value of [2, 0, -1]) {
+      ce.assign('n', value);
+      expect(evaluate(['Divide', zn, zn])).toEqual('NaN');
+    }
+    ce.assign('n', 2);
+    expect(evaluate(['Divide', 0, zn])).toEqual('NaN');
+  });
+});

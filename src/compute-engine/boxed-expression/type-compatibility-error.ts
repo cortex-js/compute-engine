@@ -466,6 +466,10 @@ function refusedInLiteral(
   declared: Readonly<Type>,
   walk: FailedElementWalk
 ): Expression | undefined {
+  // A list of machine numbers (a store of `ce.list()`, or a `List` whose
+  // elements are all machine numbers) holds no failed element, whatever the
+  // declared type: `array` answers a store without boxing its elements.
+  if (isFunction(held, 'List') && held.array !== undefined) return undefined;
   const resolved = resolveTypeAlias(declared);
   if (typeof resolved === 'object' && resolved.kind === 'union') {
     const valueType = held.type.type;

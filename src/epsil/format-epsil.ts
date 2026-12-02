@@ -977,8 +977,69 @@ class Formatter {
     // the groups of the statement.
     const last = lastTok(item);
     const trail = last ? last.trail.splice(0) : [];
-    const doc = this.expr(item, DEFAULT_CONTEXT);
+    const doc = this.moduleStatement(item) ?? this.expr(item, DEFAULT_CONTEXT);
     return [...before, doc, ...trail.map(trailingComment)];
+  }
+
+  /** An `import` or `export` statement, or `undefined` for another
+   * statement. A list is `import a, b as c`, with one space after each comma
+   * and a break after a comma when it does not fit, or `import (…)`, laid
+   * out as any parenthesized list. `export` before a declaration is followed
+   * by the declaration, laid out as a statement. */
+  private moduleStatement(item: Elem[]): Doc | undefined {
+    let at: number;
+    if (isWord(item[0], 'import')) at = 1;
+    else if (isWord(item[0], 'export')) at = 1;
+    else if (
+      isWord(item[0], 'from') &&
+      item[1]?.kind === 'tok' &&
+      item[1].tok.type === 'STRING' &&
+      isWord(item[2], 'import')
+    )
+      at = 3;
+    else return undefined;
+    const head = join(
+      ' ',
+      item.slice(0, at).map((e) => this.tok(e as TokNode))
+    );
+    const rest = item.slice(at);
+    if (rest.length === 0) return undefined;
+    if (
+      isWord(item[at - 1], 'import') &&
+      rest.length === 1 &&
+      rest[0].kind === 'group' &&
+      rest[0].open.tok.type === 'OPEN_PAREN'
+    )
+      return [head, ' ', this.group(rest[0], DEFAULT_CONTEXT)];
+    const isListToken = (e: Elem) =>
+      e.kind === 'tok' &&
+      (e.tok.type === 'SYMBOL' ||
+        e.tok.type === 'VERBATIM_SYMBOL' ||
+        e.tok.type === 'COMMA');
+    if (!rest.every(isListToken)) {
+      if (!isWord(item[0], 'export')) return undefined;
+      // `export const k = 5`, `export function f(x) { … }`.
+      return [head, ' ', this.expr(rest, DEFAULT_CONTEXT)];
+    }
+    // The items between the commas, each `name` or `name as local`.
+    const items: Doc[][] = [[]];
+    for (const e of rest as TokNode[]) {
+      if (e.tok.type === 'COMMA') {
+        items[items.length - 1].push(this.tok(e));
+        items.push([]);
+      } else {
+        const current = items[items.length - 1];
+        if (current.length > 0) current.push(' ');
+        current.push(this.tok(e));
+      }
+    }
+    const [first, ...others] = items;
+    return group([
+      head,
+      ' ',
+      first,
+      indent(others.map((other) => [line, other])),
+    ]);
   }
 
   private expr(elems: Elem[], ctx: Context): Doc {

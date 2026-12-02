@@ -148,7 +148,12 @@ export function parseFormatArguments(
       'write': { type: 'boolean' },
       'no-color': { type: 'boolean' },
       // `epsil fix` only.
-      ...(verb === 'Fixing' ? { pipes: { type: 'boolean' as const } } : {}),
+      ...(verb === 'Fixing'
+        ? {
+            pipes: { type: 'boolean' as const },
+            loops: { type: 'boolean' as const },
+          }
+        : {}),
     },
     true
   );
@@ -175,6 +180,7 @@ export function parseFormatArguments(
     check,
     write,
     pipes: values.pipes === true,
+    loops: values.loops === true,
     color: values['no-color'] !== true && env.NO_COLOR === undefined,
   };
 }

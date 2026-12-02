@@ -62,6 +62,8 @@ import type {
   RulePurpose,
   Scope,
   InspectableScope,
+  ImportResolver,
+  ImportSource,
   NarrowingSink,
   EvalContext,
   ExpressionInput,
@@ -91,6 +93,7 @@ import type {
   InferenceCauseContext,
   EvaluateOptions,
   ParameterRecord,
+  EpsilStatementRunner,
 } from './global-types.js';
 
 import type {
@@ -240,6 +243,7 @@ import {
   declareProtocolImpl,
   declareProtocolImplementationImpl,
 } from './engine-protocols.js';
+import { noteProtocolRegistryWrite } from './protocol-member-index.js';
 
 import {
   pushScope as pushScopeImpl,
@@ -257,6 +261,10 @@ import {
   createScope as createScopeImpl,
   inHarvestScope,
 } from './engine-inspectable-scope.js';
+import {
+  bindImport as bindImportImpl,
+  unbindImport as unbindImportImpl,
+} from './import-views.js';
 
 import {
   ask as askImpl,
@@ -757,6 +765,9 @@ export class ComputeEngine implements IComputeEngine {
       ) => void)
     | undefined = undefined;
 
+  /** See `IComputeEngine._epsilStatementRunner`. @internal */
+  _epsilStatementRunner: EpsilStatementRunner | undefined = undefined;
+
   /** Capture the registry's state and return a rollback thunk restoring it.
    *
    * For the Epsil STATIC PRE-PASS, which canonicalizes every top-level
@@ -1041,6 +1052,8 @@ export class ComputeEngine implements IComputeEngine {
         }
       }
       if (changed) {
+        // Every write above of an entry or of `members` set `changed`.
+        noteProtocolRegistryWrite(registry);
         this._noteStateEvent({ kind: 'config' });
         // A rollback is itself a change to the conformance registry: a derived
         // dispatcher effect union computed while the pre-pass registrations
@@ -3341,6 +3354,19 @@ export class ComputeEngine implements IComputeEngine {
     parent?: Scope
   ): InspectableScope {
     return createScopeImpl(this, bindings, parent);
+  }
+
+  /** See `IComputeEngine.importResolver`. */
+  importResolver: ImportResolver | undefined = undefined;
+
+  /** See `IComputeEngine.bindImport()`. */
+  bindImport(name: string, source: ImportSource, scope?: Scope): void {
+    bindImportImpl(this, name, source, scope);
+  }
+
+  /** See `IComputeEngine.unbindImport()`. */
+  unbindImport(name: string, scope?: Scope): boolean {
+    return unbindImportImpl(this, name, scope);
   }
 
   /** @internal */

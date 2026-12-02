@@ -1,9 +1,14 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { main, type CliIo } from '../../src/cli/main';
-import { ComputeEngine, epsilIdioms, fixEpsil } from '../../src/epsil';
+import {
+  ComputeEngine,
+  epsilIdioms,
+  executeEpsil,
+  fixEpsil,
+} from '../../src/epsil';
 
 const ce = new ComputeEngine();
 
@@ -224,6 +229,106 @@ describe('fixEpsil: pipes', () => {
   });
 });
 
+describe('fixEpsil: loops', () => {
+  const loops = (source: string) => {
+    const result = fixEpsil(source, { ce, loops: true });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    const again = fixEpsil(result.text, { ce, loops: true });
+    expect(again.ok && again.text).toBe(result.text);
+    return result.text;
+  };
+
+  test.each([
+    [
+      'let out = []\nfor x in xs { out = append(out, x^2) }',
+      'let out = [x^2 for x in xs]',
+    ],
+    [
+      'let out = []\nfor x in xs { if x % 2 == 0 { out = [...out, x * n] } }',
+      'let out = [x * n for x in xs if x % 2 == 0]',
+    ],
+    [
+      'let c = 0\nfor w in words { if length(w) > 3 { c += 1 } }',
+      'let c = length([w for w in words if length(w) > 3])',
+    ],
+    [
+      'let c = 0\nfor w in words { if length(w) > 3 { c = c + 1 } }',
+      'let c = length([w for w in words if length(w) > 3])',
+    ],
+    [
+      'let ps = []\nfor i in 1..3 { ps = append(ps, (i, d[i])) }',
+      'let ps = [(i, d[i]) for i in 1..3]',
+    ],
+  ])('%s', (source, expected) => {
+    expect(loops(source)).toBe(`${expected}\n`);
+  });
+
+  test.each([
+    // A call of a function of the program, which could have an effect: a
+    // comprehension may be evaluated later than the loop.
+    ['let out = []\nfor x in xs { out = append(out, f(x)) }'],
+    ['let out = []\nfor x in xs { out = append(out, print(x)) }'],
+    // A name given where a library function could call it.
+    ['let out = []\nfor x in xs { out = append(out, map(ys, g)) }'],
+    // The variable is written again after the loop.
+    [
+      'let out = []\nfor x in xs { out = append(out, x) }\nout = append(out, 1)',
+    ],
+    // A loop over an infinite range does not end; a comprehension is lazy.
+    ['let out = []\nfor x in 1..oo { out = append(out, x) }'],
+    // A comment would be lost.
+    ['let out = []\n// why\nfor x in xs { out = append(out, x) }'],
+    // A sum: `sum` compensates the rounding of each addition, a loop does not.
+    ['let s = 0\nfor x in xs { s += x }'],
+    // A count with no condition, and a counter named `length`.
+    ['let c = 0\nfor x in xs { c += 1 }'],
+    ['let length = 0\nfor x in xs { if x > 1 { length += 1 } }'],
+    // A collection with an effect: a comprehension reads it when it is read.
+    ['let out = []\nfor x in [random(), 1] { out = append(out, x * 1) }'],
+    ['let out = []\nfor x in f() { out = append(out, x) }'],
+    // A function reached through an expression, where `map` calls it.
+    ['let out = []\nfor x in xs { out = append(out, map([g][1], [x])) }'],
+    // Two statements in the body.
+    ['let out = []\nfor x in xs {\n  let y = x + 1\n  out = append(out, y)\n}'],
+  ])('%s stays', (source) => {
+    expect(loops(source)).toBe(`${source}\n`);
+  });
+
+  test('without the option, no rewrite', () => {
+    const source = 'let out = []\nfor x in xs { out = append(out, x^2) }';
+    expect(fix(source)).toBe(`${source}\n`);
+  });
+
+  test('the editor offers the rewrite', () => {
+    const source = 'let c = 0\nfor w in ws { if length(w) > 3 { c += 1 } }\nc';
+    expect(epsilIdioms(source, { ce, range: [12, 12] })).toEqual([
+      {
+        start: 0,
+        end: 53,
+        text: source.slice(0, 53),
+        replacement: 'let c = length([w for w in ws if length(w) > 3])',
+      },
+    ]);
+  });
+
+  // The programs of `corpus/translated/` are written as a programmer coming
+  // from JavaScript or Python writes them first.
+  const dir = join(__dirname, 'corpus/translated');
+  const value = (source: string) => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    return `${result.value?.toString()} ${JSON.stringify(result.diagnostics.map((d) => d.message))}`;
+  };
+  test.each(readdirSync(dir).filter((f) => f.endsWith('.epsil')))(
+    'corpus/translated/%s keeps its value',
+    (name) => {
+      const source = readFileSync(join(dir, name), 'utf8');
+      const result = fixEpsil(source, { ce: new ComputeEngine(), loops: true });
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+      expect(value(result.text)).toBe(value(source));
+    }
+  );
+});
+
 describe('epsilIdioms', () => {
   test('lists each call checked alone against the source', () => {
     expect(epsilIdioms('And(p, Not(q)) + String(c)', { ce })).toEqual([
@@ -294,6 +399,14 @@ describe('epsil fix', () => {
     expect(stdout()).toBe('integerDigits(n) |> map(f, _) |> sum\n');
     const format = makeIo('x\n');
     expect(await main(['format', '--pipes'], format.io)).toBe(2);
+  });
+
+  test('--loops writes a loop as a comprehension', async () => {
+    const { io, stdout } = makeIo(
+      'let out = []\nfor x in xs { out = append(out, x + 1) }\n'
+    );
+    expect(await main(['fix', '--loops'], io)).toBe(0);
+    expect(stdout()).toBe('let out = [x + 1 for x in xs]\n');
   });
 
   test('several files need --write or --check', async () => {

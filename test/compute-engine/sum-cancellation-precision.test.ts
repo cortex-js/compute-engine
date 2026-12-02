@@ -5,6 +5,7 @@
  * computed with mpmath at 60 digits.
  */
 import { ComputeEngine } from '../../src/compute-engine';
+import type { MathJsonExpression } from '../../src/math-json/types';
 
 describe('N of an exact sum that cancels', () => {
   test('a power of e minus an integer', () => {
@@ -117,6 +118,92 @@ describe('N of an exact sum that cancels', () => {
     ]);
     expect(x.N().re).toBeCloseTo(-0.0198013332266971, 14);
     expect(calls).toBe(50);
+  });
+
+  describe('a variable that holds an exact number (CE-1979)', () => {
+    // `10^30` stays a `Power`, and its numeric value is a float: added to
+    // it, the 31 digits of `y` are rounded to the working precision.
+    const P: MathJsonExpression = ['Power', 10, 30];
+    const engine = () => {
+      const ce = new ComputeEngine();
+      ce.assign('y', ce.box(['Add', P, 1]).evaluate());
+      return ce;
+    };
+
+    test('a difference of the variable and a number close to it', () => {
+      const ce = engine();
+      const d: MathJsonExpression = ['Subtract', 'y', P];
+      expect(ce.box(d).N().toString()).toBe('1');
+      expect(ce.box(['Equal', d, 1]).N().json).toBe('True');
+      expect(ce.box(['Less', d, 1]).N().json).toBe('False');
+      expect(ce.box(['Add', 'y', ['Negate', P], 'Pi']).N().toString()).toBe(
+        '4.14159265358979323846'
+      );
+    });
+
+    test('an operand computed from the variable', () => {
+      const ce = engine();
+      expect(
+        ce
+          .box(['Subtract', ['Multiply', 2, 'y'], ['Multiply', 2, P]])
+          .N()
+          .toString()
+      ).toBe('2');
+      expect(
+        ce
+          .box(['Subtract', ['Divide', 'y', 3], ['Divide', P, 3]])
+          .N()
+          .toString()
+      ).toBe('0.333333333333333333333');
+    });
+
+    test('at machine precision', () => {
+      const ce = engine();
+      ce.precision = 'machine';
+      expect(ce.box(['Subtract', 'y', P]).N().re).toBe(1);
+    });
+
+    test('on the asynchronous route', async () => {
+      const ce = engine();
+      const r = await ce
+        .box(['Subtract', 'y', P])
+        .evaluateAsync({ numericApproximation: true });
+      expect(r.toString()).toBe('1');
+    });
+
+    test('a parameter bound to an exact argument, in a body of several statements', () => {
+      // The body applies a comparison, so the parameter is bound to the
+      // exact value of the argument, as `y` is above.
+      const ce = new ComputeEngine();
+      const body = (last: MathJsonExpression): MathJsonExpression => [
+        'Function',
+        ['Block', ['Declare', 'z', 'integer'], ['Assign', 'z', 1], last],
+        'x',
+      ];
+      const d: MathJsonExpression = ['Subtract', 'x', P];
+      ce.assign('f', ce.box(body(['Equal', d, 1])));
+      ce.assign('g', ce.box(body(['Less', d, 1])));
+      expect(ce.box(['f', ['Add', P, 1]]).N().json).toBe('True');
+      expect(ce.box(['g', ['Add', P, 1]]).N().json).toBe('False');
+    });
+
+    test('a sum of integer values stays an exact integer', () => {
+      // No digit is lost in a sum of exact rational values, so it is not
+      // computed again, and its value is not a float.
+      const ce = new ComputeEngine();
+      ce.assign('k', 1001);
+      const r = ce.box(['Subtract', 'k', 1000]).N();
+      expect(r.isExact).toBe(true);
+      expect(r.re).toBe(1);
+    });
+
+    test('a variable that holds a float is not read at a higher precision', () => {
+      // The float `10^30 + 1` rounded to 21 digits is `10^30`: its other
+      // digits are not known.
+      const ce = new ComputeEngine();
+      ce.assign('t', ce.box({ num: '1.00000000000000000000e30' }));
+      expect(ce.box(['Subtract', 't', P]).N().re).toBe(0);
+    });
   });
 
   test('the precision of the engine is restored', () => {

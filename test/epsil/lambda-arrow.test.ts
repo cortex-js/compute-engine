@@ -399,7 +399,11 @@ describe('EPSIL LAMBDA ARROW — the retired `|->` spelling', () => {
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'mapsto-arrow-legacy',
     ]);
-    expect(value.re).toBe(42);
+    // The program does not run (CE-2182); the tree holds the lambda.
+    expect(value.json).toBe('Nothing');
+    expect(JSON.stringify(parseEpsil('let t = () |-> 42')[0])).toContain(
+      '"Function"'
+    );
   });
 
   test('the legacy arrow still recovers a typed parameter list', () => {

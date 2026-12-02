@@ -41,6 +41,7 @@ import {
   serializeListDomain,
 } from './definitions-sets.js';
 import { withoutFunctionArgumentStop } from './definitions-trigonometry.js';
+import { parseBigOperatorBody } from './definitions-calculus.js';
 import {
   endsTabularCell,
   endsWithSuperscript,
@@ -5381,10 +5382,19 @@ function parseBigOp(name: string, minPrec: number) {
     // caller's own condition (the next trig command, for the argument of
     // `\sin`) must not end the body, or `\sin\sum_{k=1}^{n}\cos k` loses
     // its `\cos k`.
-    const body: Terminator = {
-      minPrec,
-      condition: (p) => endsTabularCell(p.peek),
-    };
+    //
+    // At the top level of the body of an integral, the body also stops
+    // before the differential of the integral
+    // (`\int_0^1 \sum_{k=1}^{3} k x \, dx`, see `parseBigOperatorBody()`).
+    // The command (`\sum`, `\prod`) is the token before the index.
+    const operatorStart = parser.index - 1;
+    const parseBody = () =>
+      parseBigOperatorBody(parser, operatorStart, (atDifferential) =>
+        parser.parseExpression({
+          minPrec,
+          condition: (p) => endsTabularCell(p.peek) || atDifferential(p),
+        })
+      );
     parser.skipSpace();
 
     // Diagnostics: checkpoint before the sub/superscripts so that references to
@@ -5426,7 +5436,7 @@ function parseBigOp(name: string, minPrec: number) {
     // `\sum ⟨body⟩`, so parsing back to `Reduce(body, op)` made the
     // round-trip lossy.
     if (!sup && !sub) {
-      let collection = parser.parseExpression(body);
+      let collection = parseBody();
       if (collection !== null)
         collection = parser._liftRestrictions(collection);
       parser.popSymbolTable();
@@ -5474,7 +5484,7 @@ function parseBigOp(name: string, minPrec: number) {
     //
 
     const bodyStartToken = parser.index;
-    let fn = parser.parseExpression(body);
+    let fn = parseBody();
     // The body is a group: a restriction in it (`\sum_{n=1}^{N} a_n\{c\}`)
     // covers the body, and its condition can read the index.
     if (fn !== null) fn = parser._liftRestrictions(fn);

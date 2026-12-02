@@ -1,0 +1,7 @@
+// A sum in a loop. `sum` adds with compensated rounding and a loop does not,
+// so `epsil fix` does not rewrite a sum.
+let prices = [19.99, 5.49, 3.75]
+let total = 0
+for p in prices { total += p }
+total
+// ➔ 29.23

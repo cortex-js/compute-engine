@@ -492,6 +492,26 @@ That raw spelling is also how a constructed value prints and reads back
 round trip injects the payload unchanged and a normalizing constructor's
 values stay equal after it.
 
+A field of that record can have the type `any` or `unknown`: a parameter
+declared `any`, the result of a function with no declared result, or the
+result of a function that is declared later in the program. The check of
+the program accepts the field, and the constructor
+checks its value when the call runs, as it checks an argument of the same
+type:
+
+```epsil-live
+type circle = record{x: number, y: number, r: number}
+function circle(x, y, r) { {x -> x, y -> y, r -> r} }
+function unit(x: any) { circle({x -> x, y -> 0, r -> 1}) }
+unit(2) == circle(2, 0, 1)
+// ➔ true
+```
+
+`unit("a")` is an `incompatible-type` error when it runs. The keys and the
+other fields must still fit the definition when the program is checked, and
+so must a component typed `any` inside a field, such as `v` in
+`{pos -> (v, 1)}`.
+
 Because the payload spelling must construct unchanged, a constructor's
 parameters have to be *distinguishable* from the payload itself: a
 `function` whose parameters could also be a valid payload — same number of
@@ -984,7 +1004,9 @@ is a `NaN` argument. Write `g(x ?? 2)` to replace an absent argument.
 A default is a constant: a number, a string, `true`, `false`, `[]`, `{}`, a
 constant (a library constant, `over: set = Integers`, `k: real = pi`, or a
 symbol declared constant before the function is defined, such as a `const`
-written before it in the same program, with any value), or a symbol that
+written before it in the same program, with any value, or a top-level
+`const` with a literal value written anywhere in the program, whose value is
+then the default), or a symbol that
 the parameter type lists (`mode: symbol<Auto> | symbol<Manual> = Auto`). A
 call that leaves out the argument receives that value, as if it had written
 it. A default that names a variable (`(k = n) => k`), or a symbol that is not

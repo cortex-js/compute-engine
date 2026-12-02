@@ -876,3 +876,39 @@ describe('Dictionary subs()', () => {
     expect(r.json).toEqual(['List', { dict: { a: 4 } }]);
   });
 });
+
+describe('Dictionary evaluation keeps a dictionary of values (CE-2090)', () => {
+  const ce = new ComputeEngine();
+
+  test('a dictionary whose values evaluate to themselves is its own value', () => {
+    const d = ce.box([
+      'Dictionary',
+      ['KeyValuePair', { str: 'geom' }, ['List', 1, 2]],
+      ['KeyValuePair', { str: 'at' }, ['Tuple', 1, 0]],
+      ['KeyValuePair', { str: 'label' }, 'Nothing'],
+      ['KeyValuePair', { str: 'name' }, { str: 's' }],
+    ]);
+    expect(d.evaluate()).toBe(d);
+  });
+
+  test('a dictionary with a value that changes gives a new dictionary', () => {
+    ce.assign('w', 2);
+    const d = ce.box([
+      'Dictionary',
+      ['KeyValuePair', { str: 'geom' }, ['List', 1, 2]],
+      ['KeyValuePair', { str: 'sum' }, ['Add', 'w', 1]],
+    ]);
+    const value = d.evaluate();
+    expect(value).not.toBe(d);
+    expect(value.json).toEqual({ dict: { geom: [1, 2], sum: 3 } });
+    // An exact number is its own value, and its approximation is not.
+    const exact = ce.box([
+      'Dictionary',
+      ['KeyValuePair', { str: 'third' }, ['Rational', 1, 3]],
+    ]);
+    expect(exact.evaluate()).toBe(exact);
+    const numeric = exact.N();
+    expect(numeric).not.toBe(exact);
+    expect(numeric.get('third')!.re).toBeCloseTo(1 / 3, 12);
+  });
+});

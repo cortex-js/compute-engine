@@ -1,0 +1,442 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import {
+  executeEpsil,
+  executeEpsilAsync,
+  epsilDiagnosticMessage,
+} from '../../src/epsil';
+import type { ExecuteEpsilResult } from '../../src/epsil';
+
+// The fields of the result of `executeEpsil()` that describe the run
+// statement by statement (`values`, `functions`, `statements`), the options
+// of the run (`mode`, `iterationBudget`, `parallel`, `timeLimitMs`) and the
+// diagnostic `depends-on-failed`: work items W1, W3 and W4 of
+// `docs/plans/2026-12-01-ce1255-3-program-runner.md`, in the `interpret`
+// mode.
+
+/** The values of a result, as a host reads them. */
+const valuesOf = (r: ExecuteEpsilResult) =>
+  r.values.map((v) => ({
+    name: v.name,
+    type: v.type.toString(),
+    constant: v.constant,
+    declaredType: v.declaredType,
+    route: v.route,
+    expression: v.expression.toString(),
+    js: v.js,
+  }));
+
+describe('EXECUTE EPSIL RESULTS — values', () => {
+  test('each name that the program declares or assigns, in order', () => {
+    const ce = new ComputeEngine();
+    const r = executeEpsil(
+      ce,
+      [
+        'let a = 1',
+        'const t = 1/3',
+        'const b: integer = 2',
+        'let (p, q) = (3, 4)',
+        'a += 1',
+        'let xs: list<real> = [1, 2]',
+        'xs[1] = 9',
+        'let v: real',
+        'function f(x) { x + 1 }',
+        'let s = 0',
+        'for i in 1..3 { s += i }',
+        'let h = (u) => u^2',
+        'f(a)',
+      ].join('\n')
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(valuesOf(r)).toEqual([
+      {
+        name: 'a',
+        type: 'number',
+        constant: false,
+        declaredType: undefined,
+        route: 'interpreted',
+        expression: '2',
+        js: undefined,
+      },
+      {
+        name: 't',
+        type: 'rational<0.33..0.34>',
+        constant: true,
+        declaredType: undefined,
+        route: 'interpreted',
+        expression: '1/3',
+        js: undefined,
+      },
+      {
+        name: 'b',
+        type: 'integer',
+        constant: true,
+        declaredType: 'integer',
+        route: 'interpreted',
+        expression: '2',
+        js: undefined,
+      },
+      {
+        name: 'p',
+        type: 'number',
+        constant: false,
+        declaredType: undefined,
+        route: 'interpreted',
+        expression: '3',
+        js: undefined,
+      },
+      {
+        name: 'q',
+        type: 'number',
+        constant: false,
+        declaredType: undefined,
+        route: 'interpreted',
+        expression: '4',
+        js: undefined,
+      },
+      {
+        name: 'xs',
+        type: 'list<real>',
+        constant: false,
+        declaredType: 'list<real>',
+        route: 'interpreted',
+        expression: '[9,2]',
+        js: undefined,
+      },
+      {
+        name: 'v',
+        type: 'real',
+        constant: false,
+        declaredType: 'real',
+        route: 'interpreted',
+        expression: 'v',
+        js: undefined,
+      },
+      {
+        name: 's',
+        type: 'number',
+        constant: false,
+        declaredType: undefined,
+        route: 'interpreted',
+        expression: '6',
+        js: undefined,
+      },
+      {
+        name: 'h',
+        type: 'function',
+        constant: false,
+        declaredType: undefined,
+        route: 'interpreted',
+        expression: '(u) => u^2',
+        js: undefined,
+      },
+    ]);
+  });
+
+  test('a name read from the scope around the program is not listed', () => {
+    // A notebook: the second cell reads `x` and `y` of the first, and
+    // assigns `x`.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let x = 1\nlet y = 2');
+    const r = executeEpsil(ce, 'x = x + y\nlet z = x * 10\nz');
+    expect(r.diagnostics).toEqual([]);
+    expect(r.values.map((v) => [v.name, v.expression.toString()])).toEqual([
+      ['x', '3'],
+      ['z', '30'],
+    ]);
+  });
+
+  test('a program that does not run has no values and no statements', () => {
+    const r = executeEpsil(new ComputeEngine(), 'let = 3');
+    expect(r.diagnostics.length).toBeGreaterThan(0);
+    expect(r.values).toEqual([]);
+    expect(r.functions).toEqual([]);
+    expect(r.statements).toEqual([]);
+  });
+});
+
+describe('EXECUTE EPSIL RESULTS — the scope after the run', () => {
+  test('each top-level name is bound in the scope the program ran in', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'let a = 2\nconst c = 1/3\nfunction f(x) { x + a }\nlet b = f(1)\nb'
+    );
+    expect(ce.box('a').evaluate().toString()).toBe('2');
+    expect(ce.box('c').evaluate().toString()).toBe('1/3');
+    expect(ce.box('b').evaluate().toString()).toBe('3');
+    expect(ce.box(['f', 5]).evaluate().toString()).toBe('7');
+  });
+
+  test('the asynchronous run binds them too', async () => {
+    const ce = new ComputeEngine();
+    await executeEpsilAsync(ce, 'let a = 2\nlet b = a^2');
+    expect(ce.box('b').evaluate().toString()).toBe('4');
+  });
+});
+
+describe('EXECUTE EPSIL RESULTS — functions', () => {
+  test('the clauses of each function, as canonical MathJSON', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      [
+        'function f(x) { x + 1 }',
+        'let y = 2',
+        'function f(x, y) { x + y }',
+        'hold function g(x: real, k = 2) -> real { x * k }',
+        'f(y)',
+      ].join('\n')
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.functions).toEqual([
+      {
+        name: 'f',
+        clauses: [
+          [
+            'DefineFunction',
+            'f',
+            ['Function', ['Block', ['Add', 'x', 1]], 'x'],
+          ],
+          [
+            'DefineFunction',
+            'f',
+            ['Function', ['Block', ['Add', 'x', 'y']], 'x', 'y'],
+          ],
+        ],
+      },
+      {
+        name: 'g',
+        clauses: [
+          [
+            'DefineFunction',
+            'g',
+            [
+              'Function',
+              ['Block', ['Typed', ['Multiply', 'k', 'x'], "'real'"]],
+              ['Typed', 'x', "'real'"],
+              ['Optional', 'k', 2],
+            ],
+            { dict: { hold: true } },
+          ],
+        ],
+      },
+    ]);
+  });
+
+  test('the clauses define the functions again on another engine', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'function f(x) { x + 1 }\nfunction f(x, y) { x * y }'
+    );
+    const other = new ComputeEngine();
+    for (const { clauses } of r.functions)
+      for (const clause of clauses) other.box(clause).evaluate();
+    expect(other.box(['f', 4]).evaluate().toString()).toBe('5');
+    expect(other.box(['f', 4, 3]).evaluate().toString()).toBe('12');
+  });
+});
+
+describe('EXECUTE EPSIL RESULTS — statements', () => {
+  test('one report for each statement, in source order', () => {
+    const source = [
+      'let a = f(2)',
+      'function f(x) { x^2 }',
+      'type P = record{x: real}',
+      'let s = 0',
+      'for i in 1..3 { s += i }',
+      'a + s',
+    ].join('\n');
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.diagnostics).toEqual([]);
+    expect(String(r.value)).toBe('10');
+    expect(
+      r.statements.map((s) => [
+        source.slice(s.range[0], s.range[1]),
+        s.route,
+        s.names,
+      ])
+    ).toEqual([
+      ['let a = f(2)', 'interpreted', ['a']],
+      ['function f(x) { x^2 }', 'declaration', ['f']],
+      ['type P = record{x: real}', 'declaration', ['P']],
+      ['let s = 0', 'interpreted', ['s']],
+      ['for i in 1..3 { s += i }', 'interpreted', ['s']],
+      ['a + s', 'interpreted', []],
+    ]);
+    for (const s of r.statements) {
+      expect(s.time.run).toBeGreaterThanOrEqual(0);
+      expect(Number.isFinite(s.time.run)).toBe(true);
+    }
+  });
+
+  test('an assignment in a function body is not a name of the statement', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'let n = 0\nfunction bump() scope { n = n + 1 }\nbump()\nn'
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.statements.map((s) => s.names)).toEqual([['n'], ['bump'], [], []]);
+    expect(String(r.value)).toBe('1');
+  });
+
+  test('the asynchronous run gives the same reports', async () => {
+    const source = 'function f(x) { x + 1 }\nlet a = f(1)\nlet b = a * 2\nb';
+    const sync = executeEpsil(new ComputeEngine(), source);
+    const async = await executeEpsilAsync(new ComputeEngine(), source);
+    const shape = (r: ExecuteEpsilResult) => ({
+      statements: r.statements.map((s) => [s.range, s.route, s.names]),
+      values: valuesOf(r),
+      functions: r.functions,
+    });
+    expect(shape(async)).toEqual(shape(sync));
+  });
+});
+
+describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
+  const source = [
+    'function g(x: integer) { x }',
+    'let a = g("s")',
+    'let b = a + 1',
+    'function k() { a * 2 }',
+    'let c = k()',
+    'let d = 5',
+    'd',
+  ].join('\n');
+
+  test('a statement that reads a failed name gives one diagnostic', () => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(String(r.value)).toBe('5');
+    const codes = r.diagnostics.map((d) => [
+      d.message[0],
+      source.slice(d.range[0], d.range[1]),
+    ]);
+    // The failure of `let a = g("s")` is reported at that statement (by
+    // the static pass and by the run); the statements that read `a` give
+    // `depends-on-failed`, the second one through `k`.
+    expect(codes).toEqual([
+      ['static-type-error', '"s"'],
+      ['runtime-error', '"s"'],
+      ['depends-on-failed', 'a'],
+      ['depends-on-failed', 'k'],
+    ]);
+    const [, , direct, through] = r.diagnostics;
+    expect(direct.message.slice(0, 3)).toEqual(['depends-on-failed', 'a', '']);
+    expect(through.message.slice(0, 3)).toEqual([
+      'depends-on-failed',
+      'a',
+      'k',
+    ]);
+    expect(direct.notes).toEqual([
+      {
+        message: '`a` is set here, by a statement that failed',
+        range: [29, 43],
+      },
+    ]);
+    expect(source.slice(29, 43)).toBe('let a = g("s")');
+    expect(epsilDiagnosticMessage(through)).toBe(
+      'This statement reads "a" through "k", and the statement that set "a" failed; fix that error first'
+    );
+  });
+
+  test('the dependency is transitive, and names the statement read', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'let a = "x" + 1\nlet b = a + 1\nlet c = b * 2\n0'
+    );
+    expect(r.diagnostics.map((d) => d.message.slice(0, 2))).toEqual([
+      ['static-type-error', expect.any(String)],
+      ['runtime-error', expect.any(String)],
+      ['depends-on-failed', 'a'],
+      ['depends-on-failed', 'b'],
+    ]);
+  });
+
+  test('the asynchronous run gives the same diagnostics', async () => {
+    const sync = executeEpsil(new ComputeEngine(), source);
+    const async = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(async.diagnostics).toEqual(sync.diagnostics);
+  });
+
+  test('a statement with an error of its own keeps its diagnostic', () => {
+    // `b` reads the failed `a`, and has an error that `a` did not make:
+    // the error of `ln("t")` is reported as a `runtime-error`.
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'function g(x: integer) { x }\nlet a = g("s")\nlet b = a + ln("t")\n0'
+    );
+    expect(
+      r.diagnostics
+        .filter((d) => d.message[0] !== 'static-type-error')
+        .map((d) => [d.message[0], d.message[1]])
+    ).toEqual([
+      ['runtime-error', 'expected `integer`, got `string` at `s`'],
+      ['runtime-error', 'expected `number`, got `string` at `t`'],
+    ]);
+  });
+
+  test('a statement that reads the name with no error gives none', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'let a = [1, "x" + 1]\nlet n = a[1]\nn'
+    );
+    expect(String(r.value)).toBe('1');
+    expect(r.diagnostics.map((d) => d.message[0])).not.toContain(
+      'depends-on-failed'
+    );
+  });
+});
+
+describe('EXECUTE EPSIL RESULTS — options', () => {
+  test('an unknown mode throws', async () => {
+    const ce = new ComputeEngine();
+    const fast = { mode: 'fast' } as unknown as { mode: 'interpret' };
+    expect(() => executeEpsil(ce, '1', fast)).toThrow(/unknown mode/);
+    await expect(executeEpsilAsync(ce, '1', fast)).rejects.toThrow(
+      /unknown mode/
+    );
+    expect(String(executeEpsil(ce, '1 + 1', { mode: 'interpret' }).value)).toBe(
+      '2'
+    );
+  });
+
+  test('iterationBudget is checked, and excludes parallel', async () => {
+    const ce = new ComputeEngine();
+    expect(() => executeEpsil(ce, '1', { iterationBudget: 0 })).toThrow(
+      /iterationBudget/
+    );
+    expect(() => executeEpsil(ce, '1', { iterationBudget: NaN })).toThrow(
+      /iterationBudget/
+    );
+    await expect(
+      executeEpsilAsync(ce, '1', { iterationBudget: 100, parallel: true })
+    ).rejects.toThrow(/cannot be used together/);
+    // The interpret mode compiles no statement: the budget does not apply.
+    const r = executeEpsil(ce, 'let s = 0\nfor i in 1..1000 { s += i }\ns', {
+      iterationBudget: 10,
+    });
+    expect(String(r.value)).toBe('500500');
+    const p = await executeEpsilAsync(ce, '2 + 3', { parallel: true });
+    expect(String(p.value)).toBe('5');
+  });
+
+  test('timeLimitMs bounds the whole run', async () => {
+    const ce = new ComputeEngine();
+    expect(() => executeEpsil(ce, '1', { timeLimitMs: -1 })).toThrow(
+      /timeLimitMs/
+    );
+    const source = 'let n = 0\nwhile true { n += 1 }\nlet after = 1\nafter';
+    for (const r of [
+      executeEpsil(ce, source, { timeLimitMs: 50 }),
+      await executeEpsilAsync(new ComputeEngine(), source, {
+        timeLimitMs: 50,
+      }),
+    ]) {
+      expect(r.value.operator).toBe('Error');
+      expect(r.value.op2.toString()).toBe('"timeout"');
+      // The loop is the last statement that ran.
+      expect(r.statements.map((s) => s.names)).toEqual([['n'], ['n']]);
+      expect(r.values.map((v) => v.name)).toEqual(['n']);
+    }
+    // No limit is left on the engine after the run.
+    expect(String(executeEpsil(ce, '1 + 1').value)).toBe('2');
+  });
+});

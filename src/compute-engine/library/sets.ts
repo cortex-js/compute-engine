@@ -37,6 +37,8 @@ import {
 } from '../boxed-expression/residue-class.js';
 import {
   contextAssumptions,
+  factsAreAboutSubject,
+  factsAreAboutSymbolsOf,
   getFactIndex,
   hasAssumptions,
   isFactTrue,
@@ -2215,7 +2217,7 @@ function notEqualKleene(
   // Stored disequality facts for the subject (bare symbol or part term)
   if (hasAssumptions(ce)) {
     const subject = subjectOf(x);
-    if (subject !== undefined) {
+    if (subject !== undefined && factsAreAboutSubject(x)) {
       const facts = getFactIndex(ce).bySubject.get(subjectKey(subject));
       if (facts?.notEqual.some((v) => v.isSame(e))) return true;
     }
@@ -2410,8 +2412,10 @@ function membershipKleene(
     }
   }
 
-  // 5. Stored membership/exclusion facts, matched exactly (design §5.1c)
-  if (hasAssumptions(ce)) {
+  // 5. Stored membership/exclusion facts, matched exactly (design §5.1c).
+  // The facts are found by the names of the symbols of `x`, so they are
+  // read only when they are about the definitions that these symbols read.
+  if (hasAssumptions(ce) && factsAreAboutSymbolsOf(x)) {
     const xSymbol = sym(x);
     if (xSymbol) {
       const facts = getFactIndex(ce).membership.get(xSymbol);

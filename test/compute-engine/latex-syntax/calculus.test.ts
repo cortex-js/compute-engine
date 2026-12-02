@@ -945,6 +945,402 @@ describe('DIFFERENTIALS IN THE NUMERATOR OF A MULTIPLE INTEGRAL', () => {
   });
 });
 
+// CE-2205. A big operator reads the product after it as its body. At the top
+// level of the body of an integral, the body of the big operator ends before
+// a differential that no other differential follows, and the integral reads
+// it.
+describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () => {
+  const engine = new ComputeEngine();
+  const raw = (latex: string) => engine.parse(latex, { form: 'raw' }).json;
+  const value = (latex: string) => engine.parse(latex).evaluate().toString();
+  const sumOfKX = [
+    'Sum',
+    ['InvisibleOperator', 'k', 'x'],
+    ['Tuple', 'k', 1, 3],
+  ];
+
+  test('the integral of a sum written without parentheses', () => {
+    const latex = '\\int_0^1 \\sum_{k=1}^{3} k x \\, dx';
+    expect(raw(latex)).toEqual(['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]);
+    expect(value(latex)).toBe('3');
+    expect(value(latex)).toBe(
+      value('\\int_0^1 \\left(\\sum_{k=1}^{3} k x\\right) dx')
+    );
+    expect(value('\\int_0^1 \\sum_{k=1}^{3} \\sin(x) \\, dx')).toBe(
+      '3 - 3cos(1)'
+    );
+    expect(value('\\int_0^1 \\prod_{k=1}^{2} x \\, dx')).toBe('1/3');
+    expect(value('\\int \\sum_{k=1}^{3} x^k dx')).toBe(
+      '1/4 * x^4 + 1/3 * x^3 + 1/2 * x^2'
+    );
+    expect(value('\\int_0^1 2\\sum_{k=1}^{3} k x \\, dx')).toBe('6');
+    expect(value('\\int_0^1 -\\sum_{k=1}^{3} k x \\, dx')).toBe('-3');
+    expect(value('\\int_0^1 x \\sum_{k=1}^{3} k \\, dx')).toBe('3');
+    // After an operator, a term, a fraction and a function with no
+    // parentheses, the sum is at the top level of the body
+    expect(value('\\int_0^1 x \\times \\sum_{k=1}^{3} k \\, dx')).toBe('3');
+    expect(value('\\int_0^1 1 - 2\\sum_{k=1}^{3} k x \\, dx')).toBe('-5');
+    expect(value('\\int_0^1 \\frac{1}{2}\\sum_{k=1}^{3} k x \\, dx')).toBe('3/2');
+    expect(value('\\int_0^1 \\cos x \\sum_{k=1}^{3} k \\, dx')).toBe(
+      '1/6 * sin(6)'
+    );
+  });
+
+  test('each spelling of the differential', () => {
+    for (const differential of [
+      'dx',
+      'd x',
+      '\\mathrm{d}x',
+      '\\operatorname{d}x',
+      '\\differentialD x',
+      '\\cdot dx',
+    ])
+      expect(raw(`\\int_0^1 \\sum_{k=1}^{3} k x ${differential}`)).toEqual([
+        'Integrate',
+        sumOfKX,
+        ['Tuple', 'x', 0, 1],
+      ]);
+  });
+
+  test('the body of the big operator ends where the body of the integral ends', () => {
+    // A division, the argument of a function, and a nested big operator
+    expect(value('\\int_0^1 \\sum_{k=1}^{3} x^k/k \\, dx')).toBe('3/4');
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} \\sin k x \\, dx')).toEqual([
+      'Integrate',
+      ['Sum', ['Sin', ['InvisibleOperator', 'k', 'x']], ['Tuple', 'k', 1, 3]],
+      ['Tuple', 'x', 0, 1],
+    ]);
+    expect(
+      raw('\\int_0^1 \\sum_{i=1}^{2}\\sum_{j=1}^{2} i j x \\, dx')
+    ).toEqual([
+      'Integrate',
+      [
+        'Sum',
+        [
+          'Sum',
+          ['InvisibleOperator', 'i', 'j', 'x'],
+          ['Tuple', 'j', 1, 2],
+        ],
+        ['Tuple', 'i', 1, 2],
+      ],
+      ['Tuple', 'x', 0, 1],
+    ]);
+    expect(value('\\int_0^1 \\sum_{i=1}^{2}\\sum_{j=1}^{2} i j x \\, dx')).toBe(
+      '9/2'
+    );
+    expect(value('\\int_0^1 \\sin\\sum_{k=1}^{3} k x \\, dx')).toBe(
+      '1/6 - 1/6 * cos(6)'
+    );
+  });
+
+  test('the terms and the factors after the differential are outside the integral', () => {
+    const integral = ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]];
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx + 1')).toEqual([
+      'Add',
+      integral,
+      1,
+    ]);
+    expect(
+      raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx + \\int_3^4 u\\,du')
+    ).toEqual(['Add', integral, ['Integrate', 'u', ['Tuple', 'u', 3, 4]]]);
+    expect(
+      value(
+        '\\int_0^1 \\sum_{k=1}^{3} k x \\, dx - \\int_0^1 \\sum_{k=1}^{3} k y \\, dy'
+      )
+    ).toBe('0');
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx = 3')).toEqual([
+      'Equal',
+      integral,
+      3,
+    ]);
+    // As `\int_0^1 x\,dx \cdot 2` and `\int_0^1 x\,dx \int_0^1 y\,dy`
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\cdot 2')).toEqual([
+      'Multiply',
+      integral,
+      2,
+    ]);
+    expect(
+      raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\int_0^1 y\\,dy')
+    ).toEqual([
+      'InvisibleOperator',
+      integral,
+      ['Integrate', 'y', ['Tuple', 'y', 0, 1]],
+    ]);
+  });
+
+  test('one differential for each integral sign', () => {
+    const sumOfKXY = [
+      'Sum',
+      ['InvisibleOperator', 'k', 'x', 'y'],
+      ['Tuple', 'k', 1, 3],
+    ];
+    expect(
+      raw('\\int_0^1\\int_0^1 \\sum_{k=1}^{3} k x y \\, dx \\, dy')
+    ).toEqual([
+      'Integrate',
+      ['Integrate', sumOfKXY, ['Tuple', 'x', 0, 1]],
+      ['Tuple', 'y', 0, 1],
+    ]);
+    expect(
+      value('\\int_0^1\\int_0^1 \\sum_{k=1}^{3} k x y \\, dx \\, dy')
+    ).toBe('3/2');
+    for (const differentials of [
+      '\\, dx \\, dy',
+      'dx dy',
+      'dxdy',
+      '\\,\\mathrm{d}x\\,\\mathrm{d}y',
+    ])
+      expect(raw(`\\iint \\sum_{k=1}^{3} k x y ${differentials}`)).toEqual([
+        'Integrate',
+        sumOfKXY,
+        'y',
+        'x',
+      ]);
+    // The inner integral is in the body of the sum, and takes `dx`
+    expect(
+      raw('\\int_0^1 \\sum_{k=1}^{3} \\int_0^1 k x y \\, dx \\, dy')
+    ).toEqual([
+      'Integrate',
+      [
+        'Sum',
+        [
+          'Integrate',
+          ['InvisibleOperator', 'k', 'x', 'y'],
+          ['Tuple', 'x', 0, 1],
+        ],
+        ['Tuple', 'k', 1, 3],
+      ],
+      ['Tuple', 'y', 0, 1],
+    ]);
+    // One sign and two differentials: the sign takes the last one, and the
+    // `d` of the first one is a symbol, as in `\int_1^2 \frac{dx}{x}\,dy`
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx \\, dy')).toEqual([
+      'Integrate',
+      [
+        'Sum',
+        ['InvisibleOperator', 'k', 'x', ['HorizontalSpacing', 3], 'd', 'x'],
+        ['Tuple', 'k', 1, 3],
+      ],
+      ['Tuple', 'y', 0, 1],
+    ]);
+  });
+
+  test('a coefficient named d in the body of the big operator', () => {
+    // Only the last differential is the differential of the integral
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} d x^k \\, dx')).toEqual([
+      'Integrate',
+      [
+        'Sum',
+        ['InvisibleOperator', 'd', ['Power', 'x', 'k']],
+        ['Tuple', 'k', 1, 3],
+      ],
+      ['Tuple', 'x', 0, 1],
+    ]);
+    expect(value('\\int_0^1 \\sum_{k=1}^{3} d x^k \\, dx')).toBe('13/12 * d');
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} d k \\, dx')).toEqual([
+      'Integrate',
+      ['Sum', ['InvisibleOperator', 'd', 'k'], ['Tuple', 'k', 1, 3]],
+      ['Tuple', 'x', 0, 1],
+    ]);
+    // The differential of the integral follows in a later term
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} c d x_k + 1 \\, dx')).toEqual([
+      'Integrate',
+      [
+        'Add',
+        [
+          'Sum',
+          ['InvisibleOperator', 'c', 'd', ['Subscript', 'x', 'k']],
+          ['Tuple', 'k', 1, 3],
+        ],
+        1,
+      ],
+      ['Tuple', 'x', 0, 1],
+    ]);
+  });
+
+  test('a sum in a group of the body keeps a d before a variable as a factor', () => {
+    expect(
+      raw('\\int_0^1 \\left(\\sum_{k=1}^{3} d x k\\right) dx')
+    ).toEqual([
+      'Integrate',
+      [
+        'Delimiter',
+        ['Sum', ['InvisibleOperator', 'd', 'x', 'k'], ['Tuple', 'k', 1, 3]],
+      ],
+      ['Tuple', 'x', 0, 1],
+    ]);
+    // The `d k` of the sum in parentheses depends on its index: it stays
+    // in the body of that sum when a later sum ends before `dx`
+    expect(
+      raw('\\int_0^1 (\\sum_{k=1}^{3} k d k) \\sum_{j=1}^{2} j x\\,dx')
+    ).toEqual([
+      'Integrate',
+      [
+        'InvisibleOperator',
+        [
+          'Delimiter',
+          ['Sum', ['InvisibleOperator', 'k', 'd', 'k'], ['Tuple', 'k', 1, 3]],
+        ],
+        ['Sum', ['InvisibleOperator', 'j', 'x'], ['Tuple', 'j', 1, 2]],
+      ],
+      ['Tuple', 'x', 0, 1],
+    ]);
+    expect(
+      value('\\int_0^1 (\\sum_{k=1}^{3} k d k) \\sum_{j=1}^{2} j x\\,dx')
+    ).toBe('21d');
+    // Each spelling of a group: the differential of the integral is in a
+    // fraction, so no differential follows the sum at the top level
+    const sumOfKDK = [
+      'Sum',
+      ['InvisibleOperator', 'k', 'd', 'k'],
+      ['Tuple', 'k', 1, 3],
+    ];
+    for (const [open, close, operator] of [
+      ['(', ')', 'Delimiter'],
+      ['\\lparen', '\\rparen', 'Delimiter'],
+      ['\\left(', '\\right)', 'Delimiter'],
+      ['|', '|', 'Abs'],
+      ['\\lfloor', '\\rfloor', 'Floor'],
+    ])
+      expect(
+        raw(`\\int_1^2 ${open}\\sum_{k=1}^{3} k d k${close} \\frac{dx}{x}`)
+      ).toEqual([
+        'Integrate',
+        ['Multiply', [operator, sumOfKDK], ['Divide', 1, 'x']],
+        ['Tuple', 'x', 1, 2],
+      ]);
+    // A cell of a matrix: the body of the sum holds `d x_k`
+    expect(
+      JSON.stringify(
+        raw(
+          '\\int_0^1 \\begin{pmatrix} \\sum_{k=1}^{3} c\\,d x_k \\\\ 1\\end{pmatrix} dx'
+        )
+      )
+    ).toContain(
+      JSON.stringify([
+        'Sum',
+        [
+          'InvisibleOperator',
+          'c',
+          ['HorizontalSpacing', 3],
+          'd',
+          ['Subscript', 'x', 'k'],
+        ],
+        ['Tuple', 'k', 1, 3],
+      ])
+    );
+    // An integral in parentheses takes one differential: the enclosing
+    // integral reads none inside the parentheses
+    expect(
+      raw('\\int_0^1 (\\int_0^1 \\sum_{k=1}^{3} k d k\\,dx)\\,dy')
+    ).toEqual([
+      'Integrate',
+      ['Delimiter', ['Integrate', sumOfKDK, ['Tuple', 'x', 0, 1]]],
+      ['Tuple', 'y', 0, 1],
+    ]);
+    // In an exponent, and in the argument of a function in parentheses
+    expect(raw('\\int_0^1 y^{\\sum_{k=1}^{3} k d x}')).toEqual([
+      'Integrate',
+      [
+        'Power',
+        'y',
+        ['Sum', ['InvisibleOperator', 'k', 'd', 'x'], ['Tuple', 'k', 1, 3]],
+      ],
+      ['Tuple', 'Nothing', 0, 1],
+    ]);
+    expect(raw('\\int_0^1 f(\\sum_{k=1}^{3} k d x)')).toEqual([
+      'Integrate',
+      [
+        'InvisibleOperator',
+        'f',
+        [
+          'Delimiter',
+          ['Sum', ['InvisibleOperator', 'k', 'd', 'x'], ['Tuple', 'k', 1, 3]],
+        ],
+      ],
+      ['Tuple', 'Nothing', 0, 1],
+    ]);
+  });
+
+  test('a sum with no body before the differential keeps it', () => {
+    expect(raw('\\int_0^1 \\sum_{k=1}^{3} dx')).toEqual([
+      'Integrate',
+      ['Sum', ['InvisibleOperator', 'd', 'x'], ['Tuple', 'k', 1, 3]],
+      ['Tuple', 'Nothing', 0, 1],
+    ]);
+  });
+
+  test('the integral in a group ends at the end of the group', () => {
+    expect(
+      raw('\\left(\\int_0^1 \\sum_{k=1}^{3} k x \\, dx\\right) + 1')
+    ).toEqual([
+      'Add',
+      ['Delimiter', ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]],
+      1,
+    ]);
+  });
+
+  test('outside an integral, a d before a variable is a product', () => {
+    expect(raw('\\sum_{k=1}^{3} k x \\, dx')).toEqual([
+      'Sum',
+      ['InvisibleOperator', 'k', 'x', ['HorizontalSpacing', 3], 'd', 'x'],
+      ['Tuple', 'k', 1, 3],
+    ]);
+    // The sum is not in the body of the integral
+    expect(raw('\\sum_{k=1}^{3} \\int_0^1 k x \\, dx')).toEqual([
+      'Sum',
+      ['Integrate', ['InvisibleOperator', 'k', 'x'], ['Tuple', 'x', 0, 1]],
+      ['Tuple', 'k', 1, 3],
+    ]);
+  });
+
+  test('in a cell of a cases environment', () => {
+    expect(
+      raw(
+        '\\begin{cases} \\int_0^1 \\sum_{k=1}^{3} k x \\, dx & t > 0 \\\\ 1 & t \\le 0 \\end{cases}'
+      )
+    ).toEqual([
+      'Which',
+      ['Greater', 't', 0],
+      ['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]],
+      ['LessEqual', 't', 0],
+      1,
+    ]);
+  });
+
+  test('no undeclared-symbol diagnostic for the d or the variable of the differential', () => {
+    const undeclared = (latex: string) =>
+      (
+        new ComputeEngine().parse(latex, { diagnostics: true })
+          .parseDiagnostics ?? []
+      )
+        .filter((d) => d.code === 'undeclared-symbol')
+        .map((d) => d.detail?.name);
+    expect(undeclared('\\int_0^1 \\sum_{k=1}^{3} k x \\, dx')).toEqual([]);
+    // A free symbol of the body is still reported
+    expect(undeclared('\\int_0^1 \\sum_{k=1}^{3} k x y \\, dx')).toEqual(['y']);
+  });
+
+  test('each integral of a long sum or product of integrals of sums ends at its differential', () => {
+    // No integral is in the body of another one, so the parser reads each
+    // integral once: the differentials after an integral sign are not
+    // searched for the differential of an earlier integral.
+    const count = 40;
+    const integral = '\\int_0^1 \\sum_{k=1}^{3} k x \\, dx';
+    for (const [separator, operator] of [
+      [' + ', 'Add'],
+      [' ', 'InvisibleOperator'],
+      [' \\cdot ', 'Multiply'],
+    ]) {
+      const result = raw(Array(count).fill(integral).join(separator));
+      expect(result).toEqual([
+        operator,
+        ...Array(count).fill(['Integrate', sumOfKX, ['Tuple', 'x', 0, 1]]),
+      ]);
+    }
+  });
+});
+
 describe('EXOTIC INTEGRALS', () => {
   test('\\oint - contour integral', () => {
     expect(parse('\\oint_V f(s) ds')).toMatchSnapshot();

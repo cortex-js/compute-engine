@@ -208,9 +208,12 @@ import {
   evaluateSolve,
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
+import { isImportView, resolvesToImportView } from '../import-views.js';
 import {
   BLOCK_DEFINITION,
   PROGRAM_DEFINITION,
+  IMPORT_DEFINITION,
+  EXPORT_DEFINITION,
   declareHasValue,
   programStatementWrites,
   elementRebindingFailure,
@@ -256,7 +259,10 @@ import {
   isPolymorphicType,
   substituteTypeVariables,
 } from '../../common/type/instantiate.js';
-import type { Rule, RuleConditionFunction } from '../types-evaluation.js';
+import type {
+  BoxedRuleSet,
+  RuleConditionFunction,
+} from '../types-evaluation.js';
 import type { BoxedSubstitution } from '../types-serialization.js';
 import { wildcardName } from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
@@ -265,7 +271,12 @@ import {
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import { scopeForRebuild } from '../boxed-expression/binding-sites.js';
-import { markQualifiedName, shadowsLibraryName } from '../library-shadowing.js';
+import { isTensorProductOperand } from '../boxed-expression/order.js';
+import {
+  isLibraryOperator,
+  markQualifiedName,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { arityBounds } from '../boxed-expression/overload.js';
 import {
   admissionOf,
@@ -305,6 +316,7 @@ import {
 } from '../multi-clause.js';
 import {
   canonInstallSkippedName,
+  noteBodyReadBeforeInstall,
   noteCanonInstallSkippedName,
 } from '../clause-identity.js';
 import {
@@ -4341,6 +4353,43 @@ function functionLocalOf(
     : undefined;
 }
 
+/**
+ * True when a function statement of `name` that is canonicalized now defines
+ * a new function of the current scope, because only an enclosing scope
+ * other than the system scope binds the name: a function definition shadows
+ * a function of the same name of an enclosing scope and leaves it unchanged
+ * (`declareLocalClauseTarget()`, `multi-clause.ts`, gives the same rule
+ * when the statement runs).
+ *
+ * False for a name that the current scope binds (the statement adds a clause
+ * to that definition, or replaces it), for a library definition and for a
+ * protocol dispatcher, which the canonical handler of `DefineFunction`
+ * shadows by rules of their own.
+ *
+ * The scope of the Epsil static check stands for the scope of the program
+ * that it checks: a name that the scope of the program binds is not
+ * inherited there.
+ */
+function definedOnlyByEnclosingScope(ce: ComputeEngine, name: string): boolean {
+  const scope = ce.context.lexicalScope;
+  if (scope.bindings.has(name)) return false;
+  // The frame of the check is found by its scope, not at the top of the
+  // stack: the canonicalization of a statement runs in a frame of its own
+  // on the same scope.
+  if (
+    ce._staticTypeCheckDepth > 0 &&
+    scope.parent?.bindings.has(name) === true &&
+    ce.contextStack.some(
+      (frame) =>
+        frame.name === 'epsil:static-check' && frame.lexicalScope === scope
+    )
+  )
+    return false;
+  const existing = ce.lookupDefinition(name);
+  if (existing === undefined || isProtocolDispatcher(existing)) return false;
+  return ce.contextStack[0]?.lexicalScope.bindings.get(name) !== existing;
+}
+
 /** True when the attributes dictionary `attributes` of a `Declare` holds
  * `constant -> True`. */
 function hasConstantAttribute(attributes: Expression | undefined): boolean {
@@ -5992,6 +6041,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // any function literal. Its handlers live in `control-structures.ts`.
     Block: BLOCK_DEFINITION,
     Program: PROGRAM_DEFINITION,
+    Import: IMPORT_DEFINITION,
+    Export: EXPORT_DEFINITION,
 
     // The sole member of the unit type, `nothing`
     Nothing: {
@@ -8114,8 +8165,25 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // at clause-install time is too late — the error is already baked into
         // the canonical body — which is why this sits before `args[1].canonical`
         // rather than in `defineFunctionClause`.
+        // A view of an OUTER scope (`ce.bindImport()`) is shadowed below
+        // (`isInheritedView`): the new function is not the imported one, and
+        // takes none of its declared signature.
+        const inheritsView =
+          symbolName !== undefined &&
+          !ce.context.lexicalScope.bindings.has(symbolName) &&
+          resolvesToImportView(symbolName, ce.context.lexicalScope);
+        // A definition of an enclosing scope is shadowed below too
+        // (`definedOnlyByEnclosingScope()`), and the new function takes none
+        // of its declared signature. The constructor function of a nominal
+        // type is left out: it has an install of its own, in the current
+        // scope (`installConstructorFunction()` below). The function of an
+        // alias type is an ordinary function, and is shadowed.
+        const inheritsOuter =
+          symbolName !== undefined &&
+          !isCtorTarget &&
+          definedOnlyByEnclosingScope(ce, symbolName);
         const declaredForParams =
-          symbolName === undefined
+          symbolName === undefined || inheritsView || inheritsOuter
             ? undefined
             : declaredSignatureOf(ce.lookupDefinition(symbolName));
 
@@ -8131,6 +8199,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // scope — the recursive self-call and the block's own bare calls —
         // must canonicalize against the shell, not against the dispatcher.
         // A same-scope dispatcher is REPLACED, so it needs no shell.
+        // A definition of an enclosing scope other than the system scope is
+        // pre-shadowed as well (`inheritsOuter`): the install below finds its
+        // target through the scope chain, and without the shell it writes
+        // the clause on the definition of the enclosing scope, which every
+        // other scope below that one then calls.
         if (symbolName !== undefined && !isCtorTarget) {
           const existing = ce.lookupDefinition(symbolName);
           const systemScope = ce.contextStack[0]?.lexicalScope;
@@ -8142,11 +8215,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const isInheritedDispatcher =
             isProtocolDispatcher(existing) &&
             ce.context.lexicalScope.bindings.get(symbolName) !== existing;
+          // A view of an OUTER scope (`ce.bindImport()`) is shadowed too: the
+          // install below must not write through to the imported definition.
+          const isInheritedView = inheritsView;
           if (existing === undefined) ce.symbol(symbolName);
-          else if (isBuiltin && isOperatorDef(existing) && isProgramStatement())
+          else if (
+            isInheritedView ||
+            inheritsOuter ||
+            (isBuiltin && isOperatorDef(existing) && isProgramStatement())
+          )
             // A Program function statement installs an ordinary clause.
             // Its shadow must be inferred so installation keeps the
-            // clause's parameter names.
+            // clause's parameter names (and, for a view or a definition of
+            // an enclosing scope, the effects of the clause).
             ce._declareSymbolValue(symbolName, {
               type: 'unknown',
               inferred: true,
@@ -8343,6 +8424,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // generic function are still not argument-checked until it has
           // evaluated; closing that needs the two routes to agree on which one
           // owns the install, which is a larger change than this one.
+          let clauseInstalled = false;
           if (
             !isCtorTarget &&
             !isAliasTarget &&
@@ -8397,6 +8479,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                     origin,
                     attributes,
                   });
+                clauseInstalled = true;
               } catch (e) {
                 // A malformed or conflicting clause is diagnosed on the
                 // evaluate route, which runs the same installation and turns
@@ -8422,7 +8505,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               }
             }
           }
-          return ce._fn('DefineFunction', [symbol, canonFn, ...attrs]);
+          const statement = ce._fn('DefineFunction', [
+            symbol,
+            canonFn,
+            ...attrs,
+          ]);
+          // Under the knot, a call of the function in the body was typed
+          // `unknown`, so the body can hold an error that this read did not
+          // find. The Epsil static check reads the body of such a statement
+          // again when every statement of the program is installed.
+          if (knotName !== undefined && clauseInstalled)
+            noteBodyReadBeforeInstall(statement);
+          return statement;
         } finally {
           releaseKnot();
         }
@@ -10752,6 +10846,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'in Epsil `->` builds a dictionary entry, which is not a rule). Several',
         'rules may be given as extra arguments or as a `List`/`Set` of rules;',
         'they are applied simultaneously in a single pass.',
+        'A rule whose left side is a sum or a product, with no term or factor',
+        'that is a wildcard, also replaces some of the terms of a longer sum,',
+        'or some of the factors of a longer product, and keeps the others, so',
+        '`ReplaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one',
+        'group of terms or factors of a sum or product. A product that has a',
+        'matrix factor keeps the order of its factors, so it is replaced whole',
+        'only.',
       ],
       // Hold the arguments: the target must not evaluate before substitution,
       // and the rules carry raw `To`/`Rule` forms.
@@ -10770,7 +10871,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           sample: 'Rule(x, 3)',
         },
       ],
-      examples: ['ReplaceAll(x^2 + x, Rule(x, 3))'],
+      examples: [
+        'ReplaceAll(x^2 + x, Rule(x, 3))',
+        'ReplaceAll(a*b*c, Rule(a*b, z))',
+      ],
       canonical: (ops, { engine: ce }) => {
         if (ops.length < 2) return ce._fn('ReplaceAll', checkArity(ce, ops, 2));
         return ce._fn('ReplaceAll', ops);
@@ -10806,7 +10910,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // part, the first rule that matches replaces it.
         // No prototype: a rule for `__proto__` or `constructor` is a key.
         const substitution: Record<string, Expression> = Object.create(null);
-        const patternRules: Rule[] = [];
+        const patternRules: PatternRule[] = [];
         const order: ReplaceAllRule[] = [];
         for (const r of ruleOps) {
           if (!isFunction(r, 'To') && !isFunction(r, 'Rule')) return undefined;
@@ -10839,9 +10943,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               order.push({ symbol: s });
             }
           } else {
-            const rule = { match: lhs, replace: rhs, condition };
+            const rule = patternRule(lhs, rhs, condition);
             patternRules.push(rule);
-            order.push({ rule });
+            order.push(rule);
           }
         }
 
@@ -14794,10 +14898,24 @@ function isUnicodeScalarSource(expr: Expression): boolean {
  * that no rule matches has its operands visited. (`replace()` with
  * `recursive` goes bottom-up, one rule at a time over the whole tree, so a
  * later rule would see an earlier rule's output.)
+ *
+ * A rule for a sum or a product can replace some of the operands of a part
+ * (`replaceSomeOperands()`): the other operands of the part are visited.
  */
-function replaceTopDown(expr: Expression, rules: Rule[]): Expression {
-  const hit = expr.replace(rules, { once: true });
-  if (hit !== null) return hit;
+function replaceTopDown(
+  expr: Expression,
+  rules: ReadonlyArray<PatternRule>
+): Expression {
+  for (const rule of rules) {
+    const hit = expr.replace(rule.rules, { once: true });
+    if (hit !== null) return hit;
+    const some = replaceSomeOperands(expr, rule);
+    if (some !== null)
+      return rebuildPart(some.part, [
+        some.replacement,
+        ...some.others.map((op) => replaceTopDown(op, rules)),
+      ]);
+  }
   if (!isFunction(expr)) return expr;
   let changed = false;
   const ops = expr.ops.map((op) => {
@@ -14830,16 +14948,136 @@ function rebuildPart(
   );
 }
 
+/**
+ * A pattern rule of `ReplaceAll`, boxed once for all the parts it is tried
+ * on. `rules` holds the rule, which replaces a whole part.
+ *
+ * `partial` is set when the left side of the rule is a sum or a product and
+ * none of its operands is a wildcard: `terms` holds the patterns of its
+ * operands. Such a rule also replaces some of the operands of a longer sum
+ * or product (`replaceSomeOperands()`). A wildcard operand already says how
+ * many of the other operands it takes, one (`_c`) or all of them (`__c`), so
+ * a rule that has one matches a whole part only.
+ */
+type PatternRule = {
+  rules: BoxedRuleSet;
+  partial?: {
+    operator: 'Add' | 'Multiply';
+    terms: ReadonlyArray<Expression>;
+  };
+};
+
 /** A rule of `ReplaceAll`: a rule for a name, or a pattern rule. */
-type ReplaceAllRule =
-  | { symbol: string }
-  | {
-      rule: {
-        match: Expression;
-        replace: Expression;
-        condition?: RuleConditionFunction;
-      };
-    };
+type ReplaceAllRule = { symbol: string } | PatternRule;
+
+/** The pattern rule `lhs → rhs` of `ReplaceAll`, with its condition. */
+function patternRule(
+  lhs: Expression,
+  rhs: Expression,
+  condition: RuleConditionFunction | undefined
+): PatternRule {
+  const rules = lhs.engine.rules([{ match: lhs, replace: rhs, condition }]);
+  const operator = isLibraryOperator(lhs, 'Add')
+    ? 'Add'
+    : isLibraryOperator(lhs, 'Multiply')
+      ? 'Multiply'
+      : undefined;
+  if (operator === undefined || !isFunction(lhs)) return { rules };
+  if (lhs.ops.some((op) => wildcardName(op) !== null)) return { rules };
+  return { rules, partial: { operator, terms: lhs.ops } };
+}
+
+/**
+ * The number of operands that `replaceSomeOperands()` compares with a term of
+ * a rule, for one part, before it gives up. The search tries each operand
+ * for each term, so a sum of many terms that all match the first terms of a
+ * rule and never the last one would take a time that grows as a power of
+ * the number of terms. A part that reaches the limit is not replaced.
+ */
+const MAX_PARTIAL_MATCH_TESTS = 10_000;
+
+/**
+ * A rule for a sum or a product applied to some of the operands of the
+ * longer sum or product `expr`: `a*b → d` replaces the factors `a` and `b`
+ * of `a*b*c`. A sum and a product take their operands in any order and in
+ * any grouping, so `a*b*c` is `(a*b)*c`.
+ *
+ * The result is `null` when the rule does not apply. Otherwise it gives the
+ * part `part` (`expr` as a call), the replacement of the chosen operands and
+ * the operands `others` that the rule did not match, as they are in `expr`:
+ * the caller applies the rules to them and rebuilds the part.
+ *
+ * The rule is applied to the sum or product of the chosen operands alone,
+ * so it gives what it gives for an expression that has only these operands,
+ * and its condition can refuse them: the search then goes on with other
+ * operands.
+ */
+function replaceSomeOperands(
+  expr: Expression,
+  rule: PatternRule
+): {
+  part: Expression & { operator: string };
+  replacement: Expression;
+  others: Expression[];
+} | null {
+  const partial = rule.partial;
+  if (partial === undefined) return null;
+  const { operator, terms } = partial;
+  if (!isFunction(expr) || !isLibraryOperator(expr, operator)) return null;
+  const ops = expr.ops;
+  if (ops.length <= terms.length) return null;
+  // A product with a matrix factor is a matrix product, which keeps the
+  // order of its factors: `B*A*C` has no factor `A*C` to move in front of
+  // `B`, and `B*C` is not a part of it. Such a product is replaced whole
+  // only.
+  if (operator === 'Multiply' && ops.some(isTensorProductOperand)) return null;
+  const ce = expr.engine;
+
+  let tests = 0;
+  // The indexes of the operands chosen for the terms before `terms[k]`.
+  const chosen: number[] = [];
+  // The groups of operands that the rule did not replace. A rule with two
+  // terms of the same form (`k(_x)*k(_y)`) reaches each group once for each
+  // order of its operands, and gives the same answer each time.
+  const refused = new Set<string>();
+  const search = (k: number, sub: BoxedSubstitution): Expression | null => {
+    if (k === terms.length) {
+      const group = [...chosen].sort((a, b) => a - b);
+      const key = group.join(',');
+      if (refused.has(key)) return null;
+      const replacement = withCallableBinding(expr, () =>
+        ce.function(
+          operator,
+          group.map((i) => ops[i])
+        )
+      ).replace(rule.rules, { once: true });
+      if (replacement === null) refused.add(key);
+      return replacement;
+    }
+    for (let i = 0; i < ops.length; i++) {
+      if (chosen.includes(i)) continue;
+      tests += 1;
+      if (tests > MAX_PARTIAL_MATCH_TESTS) return null;
+      // A wildcard that occurs in two terms takes the same value in both:
+      // the captures of the earlier terms are given to the match.
+      const captures = ops[i].match(terms[k], { substitution: sub });
+      if (captures === null) continue;
+      chosen.push(i);
+      const replacement = search(k + 1, captures);
+      if (replacement !== null) return replacement;
+      chosen.pop();
+    }
+    return null;
+  };
+
+  const replacement = search(0, {});
+  if (replacement === null) return null;
+  return {
+    part: expr,
+    replacement,
+    others: ops.filter((_, i) => !chosen.includes(i)),
+  };
+}
 
 /**
  * The condition of a `Rule(lhs, rhs, predicate)` of `ReplaceAll`: the
@@ -14915,9 +15153,6 @@ function replaceAllMixed(
   order: ReadonlyArray<ReplaceAllRule>
 ): Expression | undefined {
   const ce = target.engine;
-  const rules = order.map((r) =>
-    'rule' in r ? { rules: ce.rules([r.rule]) } : r
-  );
 
   // `hit` is `true` when a pattern rule replaced a part of `expr`: `expr` is
   // then the rebuilt part, with `subs()` applied to its other parts.
@@ -14925,7 +15160,7 @@ function replaceAllMixed(
   const walk = (
     expr: Expression
   ): { expr: Expression; hit: boolean } | null => {
-    for (const r of rules) {
+    for (const r of order) {
       // A rule for a name: `subs()` replaces this part.
       if ('symbol' in r) {
         if (isSymbol(expr, r.symbol)) return { expr, hit: false };
@@ -14933,6 +15168,20 @@ function replaceAllMixed(
       }
       const replaced = expr.replace(r.rules, { once: true });
       if (replaced !== null) return { expr: replaced, hit: true };
+      // A rule that replaces some of the operands of a sum or a product:
+      // the other operands are parts as the operands of a rebuilt part are.
+      // A sum and a product bind no name, so `subs()` of each operand alone
+      // gives what `subs()` of the whole node gives.
+      const some = replaceSomeOperands(expr, r);
+      if (some !== null) {
+        const ops = [some.replacement];
+        for (const op of some.others) {
+          const part = walk(op);
+          if (part === null) return null;
+          ops.push(part.hit ? part.expr : op.subs(substitution));
+        }
+        return { expr: rebuildPart(some.part, ops), hit: true };
+      }
     }
     if (!isFunction(expr)) return { expr, hit: false };
     const parts: { expr: Expression; hit: boolean }[] = [];
@@ -16132,6 +16381,10 @@ function* declareValueSteps(
     const refused =
       absenceMarkerBindingError(ce, name) ?? moduleBindingError(ce, name);
     if (refused !== undefined) return refused;
+    // A declaration in the scope that holds the name as a view
+    // (`ce.bindImport()`) would replace the view.
+    if (name !== undefined && isImportView(ce.context.lexicalScope, name))
+      return ce.error(['read-only-import', name]);
   }
   // Separate an optional trailing attributes dictionary. When the last
   // operand (with arity ≥ 2) is a `Dictionary`, it carries definition
