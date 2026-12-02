@@ -39,6 +39,16 @@
 
 ### Resolved Issues
 
+- **`epsil check` reports a type error in a function body that reads the
+  value of a call of a function defined later in the program** (CE-2217).
+  With a host function `draw` of result `nothing`, `checkEpsil` gave no
+  diagnostic for
+  `function g(t: real) -> nothing { if t > 0 { let y = h(t); draw(y + 1) } else { draw(0) } }`
+  followed by `function h(t: real) -> nothing { draw(0) }`, and the error
+  showed only when the program ran. `checkEpsil` now gives the
+  `static-type-error` "expected `number`, got `nothing` at `y`" at `y + 1`,
+  as when `h` is defined before `g`. The same applies to two functions that
+  call each other.
 - **A derivative, an integral or a series of a sum whose summand calls a
   function argument keeps the names of the argument apart from the index of
   the sum** (CE-2207). With `g := w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)`,

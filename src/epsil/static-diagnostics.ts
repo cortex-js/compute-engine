@@ -886,6 +886,16 @@ function canonicalizationDiagnostics(
       program
     );
 
+    // The position in `statements` of the last `function` statement that
+    // defines each name, for the second read of a body that calls a function
+    // defined later (`secondReadOfBody()`).
+    const lastFunctionStatement = new Map<string, number>();
+    statements.forEach((statement, index) => {
+      if (operator(statement) !== 'DefineFunction') return;
+      const name = declarationName(operand(statement, 1));
+      if (name !== undefined) lastFunctionStatement.set(name, index);
+    });
+
     let statementIndex = -1;
     for (const statement of statements) {
       statementIndex += 1;
@@ -1057,15 +1067,21 @@ function canonicalizationDiagnostics(
 
       const errors: MathJsonExpression[] = [];
       collectErrors(canonical, errors);
-      // The errors that only the second read of a function that calls itself
-      // finds (`secondReadOfSelfCalls()`), and the canonical literal that
-      // holds them. An error that the statement already holds is the same
-      // problem, and is reported from the statement. A program whose
-      // preparation was interrupted gets no second read: a statement that
-      // was not boxed can hold the clause that accepts the call.
+      // The errors that only the second read of a function that calls itself,
+      // or a function defined later, finds (`secondReadOfBody()`), and the
+      // canonical literal that holds them. An error that the statement
+      // already holds is the same problem, and is reported from the
+      // statement. A program whose preparation was interrupted gets no
+      // second read: a statement that was not boxed can hold the clause that
+      // accepts the call.
       const secondRead =
         preparationFailure === undefined
-          ? secondReadOfSelfCalls(ce, narrowed[order[statementIndex]], boxed)
+          ? secondReadOfBody(
+              ce,
+              narrowed[order[statementIndex]],
+              boxed,
+              (name) => (lastFunctionStatement.get(name) ?? -1) > statementIndex
+            )
           : undefined;
       const secondReadErrors: MathJsonExpression[] = [];
       let secondReadCanonical: MathJsonExpression | undefined;
@@ -3658,8 +3674,9 @@ function dotCallParts(
 
 /**
  * The function literal of a `function` statement whose body calls the
- * function itself, boxed a second time, or `undefined` when the statement
- * needs no second read.
+ * function itself, or a function that a later statement of the program
+ * defines, boxed a second time, or `undefined` when the statement needs no
+ * second read.
  *
  * The engine reads the body of a function with no declared signature before
  * it installs the clause, with each call of the function typed `unknown`
@@ -3667,7 +3684,9 @@ function dotCallParts(
  * for `let y = f(t - 1)` followed by `y + 1` in a function of result
  * `nothing`. The run refuses that definition: it installs the literal again
  * when the statement runs, and then reads the body against the signature of
- * the name.
+ * the name. A call of a function that a later statement defines has no
+ * result type either when the body is read, and the run reads the body again
+ * when the later statement defines the function (CE-2217).
  *
  * The second read boxes the literal as written, in the scope of the check,
  * when every statement of the program is boxed. Each name of the body then
@@ -3678,12 +3697,14 @@ function dotCallParts(
  * which the first read cannot type, get no error.
  *
  * `statement` is the statement as it was boxed, with its guarded reads
- * narrowed, and `boxed` is its canonical form.
+ * narrowed, and `boxed` is its canonical form. `definedLater` tells whether
+ * a `function` statement after it defines a name.
  */
-function secondReadOfSelfCalls(
+function secondReadOfBody(
   ce: ComputeEngine,
   statement: MathJsonExpression,
-  boxed: ReturnType<ComputeEngine['box']>
+  boxed: ReturnType<ComputeEngine['box']>,
+  definedLater: (name: string) => boolean
 ): ReturnType<ComputeEngine['box']> | undefined {
   if (!bodyReadBeforeInstall(boxed)) return undefined;
   if (operator(statement) !== 'DefineFunction') return undefined;
@@ -3693,7 +3714,10 @@ function secondReadOfSelfCalls(
     name === undefined ||
     literal === null ||
     operator(literal) !== 'Function' ||
-    !containsOperator(literal, name)
+    !containsOperatorWhere(
+      literal,
+      (head) => head === name || definedLater(head)
+    )
   )
     return undefined;
   try {
@@ -4264,9 +4288,18 @@ function operandKey(expr: MathJsonExpression): string | undefined {
 
 /** Whether a call with the operator `name` is in `expr`. */
 function containsOperator(expr: MathJsonExpression, name: string): boolean {
-  if (operator(expr) === '') return false;
-  if (operator(expr) === name) return true;
-  return [...operands(expr)].some((op) => containsOperator(op, name));
+  return containsOperatorWhere(expr, (head) => head === name);
+}
+
+/** Whether `expr` holds a node whose operator satisfies `test`. */
+function containsOperatorWhere(
+  expr: MathJsonExpression,
+  test: (head: string) => boolean
+): boolean {
+  const head = operator(expr);
+  if (head === '') return false;
+  if (test(head)) return true;
+  return [...operands(expr)].some((op) => containsOperatorWhere(op, test));
 }
 
 /** The call whose operand is the node `error`, found by identity in `root`
