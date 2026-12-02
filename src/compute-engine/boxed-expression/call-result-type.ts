@@ -2772,9 +2772,15 @@ function literalBodyResultTypeInContext(
       // elements as derived here: the type of an enclosing list literal
       // then reads its rows, and `[[t, 1], [2, 3]]` with `t: integer` is a
       // `matrix<integer^(2x2)>`, not a `list<vector<integer^2>>`.
+      //
+      // Only the structure of the node is read here. The descriptor is made
+      // with the derived type, so that the type of the node is not computed:
+      // that type reads the parameters at their types in the literal, the
+      // walk does not use it, and it is computed again after each
+      // declaration (CE-2257).
       const shape =
         t !== undefined && expr.operator === 'List'
-          ? describe(expr).structureOf?.()
+          ? describe(expr, t).structureOf?.()
           : undefined;
       // A `Derivative` keeps its structure too: the type of an application
       // of it reads the head, because the derivative is a whole function

@@ -402,6 +402,18 @@
   `[4, 6, 9]`, and so does a spread of the local in a list or a set
   (`[...s, 9]`).
 
+### Performance
+
+- **A document with many rows that call a function defined by cases is
+  prepared faster** (CE-2257). The type of a call of a function is derived
+  from its body with the types of the arguments, and that derivation runs
+  again after each declaration. In 0.209.0 two reads made it slow: each call
+  read the type of the whole function to test for a partial application,
+  also when it had an argument for each parameter, and the derivation
+  computed the type of each list in the body although it reads only its
+  shape. A graph of 66 rows that took 2.0 s to build on 0.208.0 and 3.4 s on
+  0.209.0 now takes 2.4 s.
+
 ## 0.209.0 _2026-12-01_
 
 ### Breaking Changes

@@ -17970,6 +17970,12 @@ function partialLiteralCallType(
 ): Type | undefined {
   if (value === undefined || !isFunction(value, 'Function')) return undefined;
   if (ops.some((x) => x.operator === 'Spread')) return undefined;
+  // A call with an argument for each parameter that is not a rest parameter
+  // is not a partial application. This test reads the parameters of the
+  // literal and not its type, which is computed from its body: most calls
+  // stop here.
+  const fixed = value.ops.slice(1).filter((p) => !isRestParameter(p)).length;
+  if (ops.length >= fixed) return undefined;
   const sig = value.type.type;
   if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
   if (sig.typeParams !== undefined && sig.typeParams.length > 0)
