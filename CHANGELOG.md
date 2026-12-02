@@ -57,6 +57,11 @@
   such an argument: with `g := (l: list<number>) ↦ Length(l)`,
   `h := a ↦ g(2a)` was refused when it was defined, and `h([1, 2])` is now
   `2`.
+- **A quotient by a product with the number 0 as a factor no longer
+  simplifies to 0** (CE-2203). `1 / (0·x)` and `y / (0·x)` simplified to `0`,
+  and `y.div(0·x)` gave `0`, but the value of `1 / (0·x)` is `~oo`. The
+  simplified quotient is now kept, and `y.div(0·x)` gives `~oo·y / x`. The
+  product `0·x · 1/(0·x)` now simplifies to `NaN`, its value, not to `0`.
 
 ## 0.209.0 _2026-12-01_
 

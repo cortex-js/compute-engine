@@ -483,6 +483,15 @@ export class Product {
         if (isLiteral(term, 1)) return;
 
         if (term.isSame(0)) {
+          // A negative exponent makes the factor `0^(-p)`, which is `~oo`,
+          // not 0: a divisor `0·x` reaches here as the factor `0` with the
+          // exponent -1. The factor goes through the infinity arm below, so
+          // `0·(1/0)` is `NaN` as `0·~oo` is, and `∞·(1/0)` is `~oo`; this
+          // test comes before the `∞·0` test below.
+          if (isNeg(exp)) {
+            this.mul(this.engine.ComplexInfinity, [1, 1], inversePower);
+            return;
+          }
           // infinity * 0 -> NaN (indeterminate form). The unsigned complex
           // infinity counts too. Canonical sorting places `~oo` before the
           // zero, so `Multiply(~oo, 0)` — and with it every broadcast
