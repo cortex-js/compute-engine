@@ -93,6 +93,9 @@ REPO_OF_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 COMMON_DIR="$(cd "$(git -C "$REPO_OF_SCRIPT" rev-parse --path-format=absolute --git-common-dir)" && pwd -P)"
 REPO="$(dirname "$COMMON_DIR")"
 export REPO
+# Links node_modules into a worktree and removes a worktree: on Windows the
+# link is a junction, which `git worktree remove` must never reach.
+WT_NODE_MODULES="$REPO_OF_SCRIPT/scripts/worktree-node-modules.mjs"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/compute-engine-ci-nightly"
 LABEL="local.compute-engine.ci-nightly"
@@ -205,7 +208,7 @@ claim_worktree() {
   fi
   for wt in "$WT" "$STATE_DIR"/wt-*; do
     [ -d "$wt" ] || continue
-    git -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+    node "$WT_NODE_MODULES" remove "$REPO" "$wt" >/dev/null 2>&1
   done
   git -C "$REPO" worktree prune
   echo "$$" > "$WT_OWNER"
@@ -255,7 +258,7 @@ finish_run() {
     RUN_CHILD=""
   fi
   if [ -n "$RUN_WT" ]; then
-    git -C "$REPO" worktree remove --force "$RUN_WT" >> "$RUN_LOG" 2>&1 || rm -rf "$RUN_WT"
+    node "$WT_NODE_MODULES" remove "$REPO" "$RUN_WT" >> "$RUN_LOG" 2>&1
     git -C "$REPO" worktree prune
     rm -f "$WT_OWNER"
     RUN_WT=""
@@ -380,7 +383,7 @@ cmd_run() {
   fi
   RUN_WT="$WT"
   if ! git -C "$REPO" worktree add --detach "$WT" "$sha" >> "$log" 2>&1 ||
-    ! ln -s "$REPO/node_modules" "$WT/node_modules"; then
+    ! node "$WT_NODE_MODULES" link "$WT" "$REPO/node_modules" >> "$log" 2>&1; then
     finish_run
     write_state "$STATE_DIR/attempt.json" "$sha" "$started" "$(now)" 1 error "$log"
     echo "ci-nightly: could not make the worktree (see $log)"

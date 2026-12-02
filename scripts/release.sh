@@ -425,16 +425,19 @@ rm -f "$UPLOAD_MARK"
 # left by an earlier release that stopped is removed first. It is kept when
 # a step fails, for a look, and removed after step 8.
 PUBLISH_WT="${XDG_STATE_HOME:-$HOME/.local/state}/compute-engine-release/worktree"
+# scripts/worktree-node-modules.mjs links node_modules and removes the
+# worktree: on Windows the link is a junction, which `git worktree remove`
+# must never reach.
 remove_publish_wt() {
   if [ -e "$PUBLISH_WT" ]; then
-    git worktree remove --force "$PUBLISH_WT" > /dev/null 2>&1 || rm -rf "$PUBLISH_WT"
+    node scripts/worktree-node-modules.mjs remove "$(pwd -P)" "$PUBLISH_WT"
   fi
   git worktree prune
 }
 remove_publish_wt
 mkdir -p "$(dirname "$PUBLISH_WT")"
 if ! git worktree add -q --detach "$PUBLISH_WT" "$RELEASE_SHA" ||
-  ! ln -s "$(pwd -P)/node_modules" "$PUBLISH_WT/node_modules"; then
+  ! node scripts/worktree-node-modules.mjs link "$PUBLISH_WT" "$(pwd -P)/node_modules"; then
   fail "Could not make the publish worktree $PUBLISH_WT. Nothing was published. The release commit ${RELEASE_SHA:0:9} stays: run 'npm run release' again, with no version argument."
 fi
 echo "→ Publishing from a worktree at ${RELEASE_SHA:0:9}: $PUBLISH_WT"
