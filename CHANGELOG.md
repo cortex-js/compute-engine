@@ -90,6 +90,24 @@
 
 ### Resolved Issues
 
+- **An expression that reads a symbol whose value is a call of a function
+  compiles also when the engine types the call more narrowly than the function's
+  result** (CE-2193). The engine types the call `f(2)` from its argument, so its
+  cells are integers, but the compiled code builds the value through the
+  declared `real` parameter, and the compilation declined:
+
+  ```js
+  ce.declare('f', {
+    type: '(real) -> list<real^2>',
+    value: ['Function', ['Block', ['List', 'x', ['Add', 'x', 1]]], 'x'],
+  });
+  ce.declare('L', { value: ce.box(['f', 2]) });
+  compile(ce.box(['At', 'L', 1])).success; // was false, now true
+  ```
+
+  A value that the engine does not type as an integer still declines where the
+  symbol is declared `integer`.
+
 - **`Complex` with one operand that is not pure calls that operand at each
   evaluation** (CE-2148). With `Tick` declared `pure: false`,
   `["Complex", ["Repeat", ["Tick"], 3]]` called `Tick` three times when the
