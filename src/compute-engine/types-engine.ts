@@ -1538,8 +1538,23 @@ export interface IComputeEngine {
    * `unknown`-typed value records no evidence, so the local keeps the type
    * of its other assignments, which is the function's own result once the
    * clause is installed.
+   *
+   * `signature` holds the parameter names of the function literal of the
+   * definition, read from the literal as written (`selfCallSignatureOf()`),
+   * when it gives them: a named self-call that resolves to the placeholder
+   * binding is put in the order of these parameters (`box.ts`), because the
+   * placeholder's bare `function` type has no parameter names. It is
+   * cleared, for the rest of the outer definition, when a second definition
+   * of the name starts while the knot is open.
    * @internal */
-  readonly _recursionKnots: Map<string, { depth: number; binding: object }>;
+  readonly _recursionKnots: Map<
+    string,
+    {
+      depth: number;
+      binding: object;
+      signature?: Type;
+    }
+  >;
 
   /** Allocate the next assumption-record id. Each `assume()` insertion takes
    * one, so two assertions of the same normalized fact stay distinguishable.

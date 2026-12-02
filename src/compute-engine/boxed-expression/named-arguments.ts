@@ -364,6 +364,40 @@ export function inlineLiteralSignature(
   };
 }
 
+/**
+ * The signature that a named self-call in the body of the function literal
+ * `literal` is matched against while the literal is defined
+ * (`IComputeEngine._recursionKnots`), or `undefined` when the literal gives
+ * no parameter names ({@link inlineLiteralSignature}).
+ *
+ * A default that names a symbol is left out of the signature: inserted into
+ * the self-call, the symbol would be read in the scope of the body, where a
+ * local of the same name can hide the constant that the default names
+ * (`const w = 2; function f(n, k = w, z = 0) { let w = 9; f(n - 1, z: 0) }`).
+ * A self-call that skips such a parameter is then
+ * `argument-optional-skipped`, and one that supplies it is matched as usual.
+ * A value default needs no scope, and fills a skipped parameter.
+ */
+export function selfCallSignatureOf(
+  ce: ComputeEngine,
+  literal: ExpressionInput | undefined
+): Type | undefined {
+  const signature = inlineLiteralSignature(ce, literal);
+  if (
+    signature === undefined ||
+    typeof signature !== 'object' ||
+    signature.kind !== 'signature' ||
+    !signature.optArgs?.some((a) => a.default?.kind === 'symbol')
+  )
+    return signature;
+  return {
+    ...signature,
+    optArgs: signature.optArgs.map((a) =>
+      a.default?.kind === 'symbol' ? { ...a, default: undefined } : a
+    ),
+  };
+}
+
 /** The `[nameExpression, valueExpression]` operands of a carrier, whatever
  * spelling it arrived in. */
 function carrierOperands(

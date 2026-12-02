@@ -123,6 +123,8 @@ A call passed arguments by name, but the called function has no declaration the 
 
 Named arguments are checked against the declaration the call resolves through; with no declaration visible there is nothing to check the names against. For a variable, only its declared type counts, never the function it holds now: that function can change after the call is written. A local of a function body declared with `let` and a lambda, with no type (`let h = (x, y) => x - y`), takes the names of that lambda only when no assignment of the body writes the local. Call it positionally, move the definition before the call, or declare the variable with a signature that names its parameters (`let g: (x: number, y: number) -> number = …`).
 
+A function that calls itself in its own body takes the names of its own parameters: `function pw(x, n) { if n == 0 { 1 } else { x * pw(x, n: n - 1) } }` is accepted. A self-call in a later clause of a function with several clauses (`function f(0) { 1 }`, then `function f(n) { n * f(n: n - 1) }`) has no single list of names to match, and is this error: call it positionally.
+
 The same error covers an OVERLOADED function whose overloads accept the call but disagree about which argument fills which parameter — the names then pick an argument order rather than just an implementation, and the engine will not guess. Call it positionally, or give the overloads distinct parameter types.
 
 ## `argument-names-required`
@@ -137,7 +139,7 @@ A named argument supplied an optional parameter while an optional parameter decl
 
 Arguments are matched to declared positions, and there is no way to leave a hole in the argument list — so an optional parameter can only be named when every optional parameter declared before it is also supplied (by position or by name). Supply the earlier optional too, or omit both.
 
-A parameter with a default value is never the cause: when a named argument skips it, it takes its default. With `function f(x, density: number = 1, factor: number = 2)`, the call `f(3, factor: 5)` is `f(3, 1, 5)`. Only an optional parameter WITHOUT a default (`number?` in a declared signature) leaves a hole.
+A parameter with a default value is never the cause: when a named argument skips it, it takes its default. With `function f(x, density: number = 1, factor: number = 2)`, the call `f(3, factor: 5)` is `f(3, 1, 5)`. Only an optional parameter WITHOUT a default (`number?` in a declared signature) leaves a hole. One exception: a function that calls itself by name in its own body, with named arguments, does not fill a skipped parameter whose default names a constant (`k = weight`), because a local of the body can have the same name. Supply that argument in the self-call.
 
 ## `default-value-invalid`
 

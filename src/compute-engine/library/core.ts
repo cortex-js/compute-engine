@@ -402,6 +402,7 @@ import {
   withApproximatedInferredParams,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
+import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
 import {
   annotateBroadcastErrors,
   broadcastableParamSlots,
@@ -8340,11 +8341,24 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             : undefined;
         if (knotName !== undefined) {
           const knot = ce._recursionKnots.get(knotName);
-          if (knot !== undefined) knot.depth += 1;
-          else {
+          if (knot !== undefined) {
+            knot.depth += 1;
+            // Two definitions of the name are in flight, and a named
+            // self-call cannot tell which literal it calls: it keeps the
+            // `argument-names-unavailable` error.
+            knot.signature = undefined;
+          } else {
             const binding = ce.lookupDefinition(knotName);
+            // The parameter names of the literal, for a named self-call
+            // (`f(x, n: n - 1)`): the placeholder has none
+            // (`_recursionKnots`).
+            const signature = selfCallSignatureOf(ce, args[1]);
             if (binding !== undefined)
-              ce._recursionKnots.set(knotName, { depth: 1, binding });
+              ce._recursionKnots.set(knotName, {
+                depth: 1,
+                binding,
+                signature,
+              });
             // Else the name is a free name
             // until the install below declares it (rule 7 of
             // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`): the knot
@@ -8356,6 +8370,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
               ce._recursionKnots.set(knotName, {
                 depth: 1,
                 binding: ce.context.lexicalScope,
+                signature,
               });
           }
         }

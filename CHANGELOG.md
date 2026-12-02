@@ -70,6 +70,20 @@
 
 ### Resolved Issues
 
+- **In Epsil, a function can call itself with named arguments** (CE-2219).
+  When the function declares no signature before its definition, the named
+  self-call was an `argument-names-unavailable` error, and the definition
+  was refused:
+
+  ```epsil
+  function pw(x: real, n: integer) -> real { if n == 0 { 1 } else { x * pw(x, n: n - 1) } }
+  pw(2, n: 3) // was an error, now 8
+  ```
+
+  The names of a self-call are now matched against the parameters of the
+  function being defined. A self-call in a later clause of a function with
+  several clauses still gives the error: call it positionally.
+
 - **A polynomial operator keeps its variable symbolic inside a producer of
   an operand, and `PolynomialGCD` finds a common factor in several variables
   when its variable has a value** (CE-2124). With `x := 5`, an `Expand(…)`
