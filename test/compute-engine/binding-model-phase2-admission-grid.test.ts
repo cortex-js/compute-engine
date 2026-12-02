@@ -92,16 +92,12 @@ const KNOWN: [RegExp, string][] = [
     'the type of a list of Nothing has no dimension, so it does not match the dimensioned type of the call',
   ],
   [
-    /\| symbol: - := .* \| \(d\) /,
-    'a symbol with no declared type is bound (ERROR-MODEL.md, "A symbolic argument whose type does not decide"), and a later value outside the parameter type is not checked in that result',
+    /^(real|number|real \| list<real>|U|broadcastable<real>) \| [^|]+ \| [^|]+ \| symbol: - := .* \| \(d\) /,
+    'at a parameter that admits every real number, a symbol with no declared type is bound (ERROR-MODEL.md, "A symbolic argument whose type does not decide"), and a later value outside the parameter type is not checked in that result',
   ],
   [
-    /^list<real> \| [^|]+ \| [^|]+ \| symbol: real \| list<real> := 2\.5 \| \(d\) /,
-    'a symbol typed real | list<real> at list<real> is bound, not held, and a later scalar value is not checked in that result',
-  ],
-  [
-    /^list<real> \| [^|]+ \| [^|]+ \| symbol: U := \["List",1,2\] \| \((c|d)\) /,
-    'the validation at boxing refuses a symbol typed with the alias U = real | list<real> at list<real>, whatever its value',
+    / \| beside a map \| [^|]+ \| symbol: - := .* \| \(d\) /,
+    'beside a map, a symbol with no declared type is bound in each cell (ERROR-MODEL.md, "Not in this rule"), and a later value outside the parameter type is not checked in that result',
   ],
   [
     /^integer \| beside a map \| (assigned|declared value) \| symbol: real := 2\.5 \| \(d\) /,

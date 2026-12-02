@@ -2774,19 +2774,26 @@ function unionOfCallableAndNumericArms(t: Type): boolean {
 }
 
 export function runtimeCheckExemptParam(t: Type): boolean {
+  if (unwitnessedParam(t)) return true;
+  return paramArms(t).every(isCollectionKindArm);
+}
+
+/**
+ * True when no value decides the admission at the parameter `t`: `t` has a
+ * free type variable, or an arm that is `any`, `unknown`, `function` or a
+ * signature. A parameter that holds only collection kinds is not included:
+ * a library handler checks such a value itself (`runtimeCheckExemptParam`),
+ * but a user function checks it at the call.
+ */
+export function unwitnessedParam(t: Type): boolean {
   if (freeTypeVariables(t).size > 0) return true;
-  const arms = paramArms(t);
-  if (
-    arms.some(
-      (a) =>
-        a === 'function' ||
-        a === 'any' ||
-        a === 'unknown' ||
-        (typeof a !== 'string' && a.kind === 'signature')
-    )
-  )
-    return true;
-  return arms.every(isCollectionKindArm);
+  return paramArms(t).some(
+    (a) =>
+      a === 'function' ||
+      a === 'any' ||
+      a === 'unknown' ||
+      (typeof a !== 'string' && a.kind === 'signature')
+  );
 }
 
 /** One checkable parameter position: its (instantiated, ground) type, plus

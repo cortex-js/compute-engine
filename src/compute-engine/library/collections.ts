@@ -18770,7 +18770,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // the call counts its unfold. Without the guard the walk overflows the
         // stack.
         const unfolded = unfoldAliasOnDescent(t, seen);
-        const rt = unfolded?.type ?? resolveTypeAlias(t);
+        // The alias reaches itself on this path again, after the join of the
+        // other arms below folded back to it: the type of an element is not
+        // read further, and `any` is the sound answer.
+        if (unfolded === undefined) return 'any';
+        const rt = unfolded.type;
         if (
           typeof rt !== 'string' &&
           rt.kind === 'union' &&
@@ -18781,23 +18785,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ) {
           const results: Type[] = [];
           const others: Type[] = [];
-          for (const arm of rt.types) {
-            if (isCutOnDescent(arm, unfolded?.seen)) continue;
+          // A nested union that is not an alias is read arm by arm, so that
+          // an alias that names itself inside it (`A = tuple<real, real> |
+          // (A | list<string>)`) is cut here like a bare arm.
+          const visit = (arm: Type): void => {
+            if (isCutOnDescent(arm, unfolded.seen)) return;
             const r = resolveTypeAlias(arm);
             if (r === 'missing' || r === 'nothing') results.push(r);
             else if (typeof r !== 'string' && r.kind === 'tuple')
               results.push(tupleResult(r));
-            else if (typeof r !== 'string' && r.kind === 'union')
-              others.push(arm);
-            else others.push(r);
-          }
+            else if (typeof r !== 'string' && r.kind === 'union') {
+              if (r === arm) r.types.forEach(visit);
+              else others.push(arm);
+            } else others.push(r);
+          };
+          rt.types.forEach(visit);
           if (others.length > 0)
             results.push(
               scalarResultType(
                 others.length === 1
                   ? others[0]
                   : (reduceType({ kind: 'union', types: others }) ?? 'any'),
-                unfolded?.seen
+                unfolded.seen
               )
             );
           return reduceType({ kind: 'union', types: results }) ?? 'any';

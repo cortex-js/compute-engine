@@ -2,6 +2,18 @@
 
 ### Behavior Changes
 
+- **A call of a function at a list or a tuple parameter stays unevaluated
+  for a symbol with no value whose type does not fit** (CE-2119). With
+  `F = (x: list<real>) ↦ x` and `s` with no value, `F(s)` gave `s`, and
+  after `s := 3` that result gave `3`, where `F(3)` is an
+  `incompatible-type` error. The call now stays `F(s)`, as at a scalar
+  parameter, and its later evaluation checks the value. This applies to a
+  symbol with no declared type and to one typed `real | list<real>`. A
+  symbol whose type is an alias of a union, such as `U = real | list<real>`,
+  is no longer refused at a `list<real>` parameter before it has a value:
+  its value decides. A component of a tuple or an element of a list declared
+  `unknown` stands for a real number, so `q: tuple<unknown, unknown>` fits
+  `tuple<real, real>`.
 - **The Epsil debugger shows the signature of a function without the marker
   `[elementwise]` or `[binds whole]`.** Since 0.209.0 the declared type of
   each parameter says where a function maps over a list: only at a parameter

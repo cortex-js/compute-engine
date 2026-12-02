@@ -3630,6 +3630,13 @@ function overlapsDeferred(
   param: Readonly<Type>,
   visiting: Set<string> | undefined
 ): boolean {
+  // A transparent alias is its definition: with `U = real | list<real>`, an
+  // operand typed `U` overlaps `list<real>` by its arm `list<real>`. The
+  // unfolded pair goes through the guard of `overlapsNested`, because an
+  // alias can name itself in a nested union (`A = list<integer> | (A | real)`).
+  const rt = resolveTypeAlias(t);
+  const rp = resolveTypeAlias(param);
+  if (rt !== t || rp !== param) return overlapsNested(rt, rp, visiting);
   // Union parameter (`matrix|vector` — the MatrixMultiply/Dot/LinearSolve
   // family): defer if any arm would. Union operand: any arm not refuted.
   if (typeof param !== 'string' && param.kind === 'union')

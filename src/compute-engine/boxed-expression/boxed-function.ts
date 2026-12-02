@@ -579,6 +579,7 @@ import {
   pointComponentRefuted,
   runtimeCheckExemptParam,
   runtimeConformanceError,
+  unwitnessedParam,
   isAbsentableCollectionOperand,
   settledAbsentableValue,
   collectionSourceSlot,
@@ -18257,7 +18258,7 @@ function wholeArgumentHolds(
   return ops.some((op, i) => {
     if (maps(i) || !op.isValid) return false;
     const p = signatureParamAt(declared, i);
-    if (p === undefined || runtimeCheckExemptParam(p)) return false;
+    if (p === undefined || unwitnessedParam(p)) return false;
     if (concreteValueOf(op) !== undefined || isSymbol(op, 'Nothing'))
       return false;
     if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
@@ -18272,9 +18273,11 @@ function wholeArgumentHolds(
 
 /**
  * True when an EVALUATED argument of a user function has no concrete value
- * and its type does not show that it fits the SCALAR parameter type that the
- * author declared. The call then stays over its evaluated arguments, and a
- * later evaluation checks the value (`declaredScalarConformance`).
+ * and its type does not show that it fits the parameter type that the author
+ * declared, a scalar, a list or a tuple. The call then stays over
+ * its evaluated arguments, and a later evaluation checks the value
+ * (`declaredScalarConformance`). With `F = (x: list<real>) ↦ x` and `s` with
+ * no value, `F(s)` stays.
  *
  * With `h` declared `(integer) -> integer` and assigned `k ↦ 2k`, and `m` a
  * symbol with no value, `h(m)` stays `h(m)`. If the body was applied, the
@@ -18327,19 +18330,61 @@ function declaredArgumentUndecidedAt(
   if (!op.isValid || concreteValueOf(op) !== undefined) return false;
   if (isFunction(op, 'List') || isFunction(op, 'Tuple')) return false;
   const p = signatureParamAt(declared, i);
-  if (p === undefined || runtimeCheckExemptParam(p)) return false;
+  // A parameter that holds only collection kinds is checked too: the call
+  // of a user function checks its value (`list<real>` refuses `3`).
+  if (p === undefined || unwitnessedParam(p)) return false;
   if (isSymbol(op) && isSubtype({ kind: 'symbol', name: op.symbol }, p))
     return false;
   const type = op.type.type;
   // A collection (`Range(1, 2)`) has its value already: no later assignment
   // decides it, and the call must not stay for it. A string counts as a
   // collection of characters, but a symbol typed `string` can have no value.
-  if (isSubtype(type, 'collection') && !isSubtype(type, 'string')) return false;
-  const fits = isSubtype(type, p);
+  // A symbol with no value is not such a collection, also when its type is
+  // a collection type: its later value decides.
+  if (
+    !isSymbol(op) &&
+    isSubtype(type, 'collection') &&
+    !isSubtype(type, 'string')
+  )
+    return false;
+  // A component of a tuple or an element of a list declared `unknown` stands
+  // for a real number, as a symbol with no declared type does:
+  // `q: tuple<unknown, unknown>` fits `tuple<real, real>`, not
+  // `tuple<integer, integer>`.
+  const fits =
+    isSubtype(type, p) ||
+    (isSymbol(op) && isSubtype(unknownComponentsAsReal(type), p));
   const inferred = hasInferredUnknown(op);
   if (isSubtype('real', p)) return !fits && !(isSymbol(op) && inferred);
   if (!fits) return true;
   return inferred && (isSymbol(op) || isSubtype(type, 'number'));
+}
+
+/** The type `t` with each component of a tuple and each element of a list
+ * that is `unknown` read as `real`, through union arms, nested tuples and
+ * lists, and transparent aliases. Any other type is returned as it is. */
+function unknownComponentsAsReal(t: Type, depth = 0): Type {
+  // A transparent alias is read as the type it names. The depth bounds the
+  // walk of an alias that names itself (`A = tuple<A, real> | real`).
+  if (depth > 8) return t;
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'string') return r;
+  const component = (c: Type): Type =>
+    resolveTypeAlias(c) === 'unknown'
+      ? 'real'
+      : unknownComponentsAsReal(c, depth + 1);
+  if (r.kind === 'tuple')
+    return {
+      ...r,
+      elements: r.elements.map((e) => ({ ...e, type: component(e.type) })),
+    };
+  if (r.kind === 'list') return { ...r, elements: component(r.elements) };
+  if (r.kind === 'union')
+    return {
+      ...r,
+      types: r.types.map((a) => unknownComponentsAsReal(a, depth + 1)),
+    };
+  return t;
 }
 
 /**
