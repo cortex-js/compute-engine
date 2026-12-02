@@ -778,6 +778,38 @@ export function isMappedNumberParameter(expr: Expression): boolean {
 }
 
 /**
+ * True when `expr` is an application typed as a number only by the scalar
+ * reading of a parameter with no declared type: an application of an
+ * operator that maps over a collection (`Add`, `Negate`, `Sin`), with an
+ * operand that is a mapped number parameter (`isMappedNumberParameter()`) or
+ * such an application. With `u` and `v` parameters with no declared type,
+ * `u + v` is typed `number`, and it is a list when `u` or `v` is bound to a
+ * list: a parameter with no declared type takes its argument whole.
+ */
+export function isMappedNumberApplication(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  const t = expr.type.type;
+  if (t === 'never' || !isSubtype(t, 'number')) return false;
+  if (expr.operatorDefinition?.broadcastable !== true) return false;
+  return expr.ops.some(
+    (x) => isMappedNumberParameter(x) || isMappedNumberApplication(x)
+  );
+}
+
+/**
+ * True when the operand `op` is admitted at a parameter of type `param` that
+ * requires a collection, although its type is a number type: `op` is a
+ * mapped number application (`isMappedNumberApplication()`) and `param` can
+ * hold numbers. The admission is provisional: the value of the operand
+ * decides when the call is evaluated, so `(u, v) |-> First(u + v)` gives `4`
+ * for `[1, 2]` and `[3, 4]`, and an `incompatible-type` error for `1` and
+ * `2`.
+ */
+function admitsMappedNumberApplication(op: Expression, param: Type): boolean {
+  return typeCouldBeNumericCollection(param) && isMappedNumberApplication(op);
+}
+
+/**
  * True when `expr` has no type yet where a slot of type `slot` requires a
  * collection: its type is `unknown`, or it is a mapped number parameter
  * (`isMappedNumberParameter()`) and `slot` can hold numbers. The
@@ -843,6 +875,9 @@ export function checkCollectionOperand(
   // as the refusal of the boxing does (`refusedCollectionSourceOperands`).
   if (isSymbol(x) && hasInferredType(x)) return x;
   if (typeof t !== 'string' && t.kind === 'broadcastable') return x;
+  // An arithmetic expression over a parameter with no declared type is a
+  // list when the parameter is bound to one (`isMappedNumberApplication`).
+  if (isMappedNumberApplication(x)) return x;
   if (absentTupleSlotsMatchSource(x, type)) return x;
   // An operand that can be absent as a whole is admitted when its other arms
   // are: every collection operator answers `Missing` for an absent source.
@@ -4480,7 +4515,8 @@ export function validateArguments(
       couldBeUnkeyedCollection: couldBeUnkeyedCollectionOperand,
       stripMissing,
       untypedAtCollectionSlot: (op: Expression, param: Type) =>
-        !op.type.isUnknown && isUntypedAtCollectionSlot(op, param),
+        (!op.type.isUnknown && isUntypedAtCollectionSlot(op, param)) ||
+        admitsMappedNumberApplication(op, param),
       // The provisional admission of a symbol with an inferred type at a
       // collection parameter, which full validation performs for a library
       // operator (see `isProvisionalCollectionOperand`).
@@ -5237,6 +5273,14 @@ export function validateArguments(
         result.push(op);
         continue;
       }
+      // An arithmetic expression over a parameter with no declared type, at
+      // a collection slot — see `admitsMappedNumberApplication`. Deferred:
+      // the value decides when the call is evaluated.
+      if (admitsMappedNumberApplication(op, param)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        continue;
+      }
       if (internals?.trial) {
         // A trial admits a bare operator by the write-free precondition.
         // Only the winning arm can request a rebuild of the construction.
@@ -5518,6 +5562,13 @@ export function validateArguments(
         i += 1;
         continue;
       }
+      // See the required-param gate (`admitsMappedNumberApplication`).
+      if (admitsMappedNumberApplication(op, param)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        i += 1;
+        continue;
+      }
       if (internals?.trial) {
         if (isRepairableOperatorSymbol(ce, op)) {
           result.push(op);
@@ -5752,6 +5803,12 @@ export function validateArguments(
         // `Max(1, N)` places the bare builtin `N` in a variadic slot.
         if (!op.type.isUnknown && isUntypedAtCollectionSlot(op, varParam)) {
           result.push(op);
+          continue;
+        }
+        // See the required-param gate (`admitsMappedNumberApplication`).
+        if (admitsMappedNumberApplication(op, varParam)) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
           continue;
         }
         if (internals?.trial) {

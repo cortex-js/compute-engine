@@ -61,6 +61,7 @@ import {
   widenUnannotatedLiteralParams,
   absentMarkerIsNumeric,
   checkCollectionOperand,
+  isMappedNumberApplication,
   isUntypedAtCollectionSlot,
   canonicalValueOperand,
   isOptimumFunctionOperand,
@@ -27270,8 +27271,10 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
 function isProvablyScalarJoinOperand(op: Expression): boolean {
   if (!op.isValid) return false;
   if (isTupleOrTupleUnionShapedType(op.type.type)) return false;
-  // A mapped number parameter can be a collection (CE-1270).
-  if (isUntypedAtCollectionSlot(op)) return false;
+  // A mapped number parameter can be a collection (CE-1270), and so can an
+  // arithmetic expression over one (`isMappedNumberApplication`).
+  if (isUntypedAtCollectionSlot(op) || isMappedNumberApplication(op))
+    return false;
   const atomic = (t: Type): boolean => {
     if (t === 'unknown' || t === 'any' || t === 'value') return false;
     if (typeof t !== 'string' && t.kind === 'union')

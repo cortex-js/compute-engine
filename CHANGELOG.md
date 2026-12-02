@@ -9,6 +9,25 @@
   extension did not build against 0.209.0, because its debugger read a
   function of the engine that 0.209.0 removed.
 
+### Resolved Issues
+
+- **A function whose body reads the elements of an arithmetic expression
+  over its parameters is no longer an error.** With parameters that have no
+  declared type, `(u, v) ↦ First(u + v)` was an `incompatible-type` error
+  for every call, because `u + v` was read as a number when the function was
+  made. A parameter with no declared type takes a list whole, so `u + v` can
+  be a list: the function applied to `[1, 2]` and `[3, 4]` now gives `4`.
+  The same holds for the other operators that require a collection (`Last`,
+  `At`, `Rest`, `Sort`, `Reverse`, `Take`, `Reduce`, `Map`, `Filter`) and for
+  the other operators that work element by element (`-u`, `2u`, `Sin(u)`).
+  With number arguments the call gives the error when it is evaluated. A
+  parameter declared `number` or `broadcastable<number>` is a number in the
+  body, and the function is refused as before. For the same reason,
+  `(u, v) ↦ Join(u + v)` applied to `[1, 2]` and `[3, 4]` gave `[[4, 6]]`
+  and now gives `[4, 6]`, and so does a spread in a list or a set
+  (`[...(u + v)]`)
+  ([#665](https://github.com/cortex-js/compute-engine/issues/665)).
+
 ## 0.209.0 _2026-12-01_
 
 ### Breaking Changes
