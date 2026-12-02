@@ -70,6 +70,21 @@
 
 ### Resolved Issues
 
+- **The evaluation of a sum with a decimal term adds its exact terms first**
+  (CE-2223). Each exact term was rounded to the working precision when it
+  was added to the decimal term, so two large exact terms that nearly cancel
+  lost their difference:
+
+  ```js
+  const n = { num: '1000000000000000000000000000001' }; // 10^30 + 1
+  ce.box(['Add', n, ['Negate', ['Power', 10, 30]], 1.5]).evaluate();
+  // was 1.5, now 2.5
+  ```
+
+  At machine precision, the last digit of such a sum can change, because the
+  terms are added in another order. `.N()` of the sum above still gives
+  `1.5` (CE-2276).
+
 - **A `Limit`, `NLimit`, `ND` or `NIntegrate` that is kept as written and
   writes no variable binds the variable of its formula** (CE-2209). Boxed
   with `form: 'raw'` or `form: 'structural'`, or below a `Hold`, the variable

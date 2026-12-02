@@ -1708,13 +1708,22 @@ export class ExactNumericValue extends NumericValue {
   ): NumericValue[] {
     if (values.length === 1) return values;
 
-    // If we have some inexact values, just do a simple sum. A float complex
+    // If we have some inexact values, the sum is a float. A float complex
     // value is inexact also when its parts are integers (`1/2 + 1.0i` is a
     // float); the exact imaginary unit `i` is an `ExactNumericValue`.
+    // The exact values are added first, exactly, and their sum is then
+    // added to the floats: rounding each exact value to the precision as it
+    // meets the float sum loses the difference of two exact values that
+    // nearly cancel (`(10^30 + 1) − 10^30 + 1.5` gave `1.5`).
     if (values.some((x) => !x.isExact)) {
       if (values.length === 2) return [values[0].add(values[1], prec)];
+      const exact = values.filter((x) => x.isExact);
       let sum = factory(0);
-      for (const value of values) sum = sum.add(value, prec);
+      if (exact.length > 0)
+        for (const value of ExactNumericValue.sum(exact, factory, prec))
+          sum = sum.add(value, prec);
+      for (const value of values)
+        if (!value.isExact) sum = sum.add(value, prec);
       return [sum];
     }
 
