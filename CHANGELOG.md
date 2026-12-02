@@ -39,6 +39,18 @@
 
 ### Resolved Issues
 
+- **A function whose parameter is declared `broadcastable<A | B>` compiles
+  for each shape of argument that is an arm of the union** (CE-2239). With
+  `m := (a: broadcastable<number | tuple>, b: broadcastable<number | tuple>)
+  ↦ (a + b)/2`, `m(t, 2)` for `t: real` declined ("the parameter a of m is
+  not a scalar"); it now compiles and gives `3` at `t = 4`, and
+  `m((1, 2), (3, 4))` still gives `(2, 3)`. A list of numbers or of points
+  at such a parameter maps, one element per call, as the interpreter does.
+  A list of points at a parameter declared `broadcastable<unknown>` or
+  `broadcastable<any>` also maps now: with
+  `f := (p: broadcastable<unknown>) ↦ p^2`, `f([(1, 2), (3, 4)])` gives
+  `[(1, 4), (9, 16)]` in compiled code, where it declined. A parameter
+  declared with a union of shapes and no `broadcastable` still declines.
 - **`epsil check` reports a type error in a function body that reads the
   value of a call of a function defined later in the program** (CE-2217).
   With a host function `draw` of result `nothing`, `checkEpsil` gave no
