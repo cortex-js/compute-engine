@@ -60,6 +60,7 @@ import {
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
 import { diagnosticFlow } from './diagnostic-flow.js';
+import { groundedConformanceLiterals } from '../compute-engine/engine-protocols.js';
 import {
   isDictionary,
   isFunction,
@@ -1085,11 +1086,54 @@ function canonicalizationDiagnostics(
           if (!known.has(JSON.stringify(error))) secondReadErrors.push(error);
         errors.push(...secondReadErrors);
       }
+      // The errors in the bodies of the members of a conformance block
+      // (`type S is P { … }`), each with the canonical member that holds it.
+      // The statement keeps its block uncanonicalized, so `canonical` holds
+      // none of them; the run time canonicalizes a member when a call
+      // dispatches to it.
+      // `twins` indexes the boxed errors of the member (see
+      // `indexBoxedErrors`), so that an error that two members give is
+      // located in its own member.
+      type Member = {
+        source: unknown;
+        json: MathJsonExpression;
+        boxed: ReturnType<ComputeEngine['box']>;
+        twins: Map<string, ReturnType<ComputeEngine['box']>[]>;
+      };
+      const members: Member[] = [];
+      // The members as written, in block order.
+      const memberSources: unknown[] = [];
+      const memberOf = new Map<MathJsonExpression, Member>();
+      // The position in `memberSources` of the member that holds an error,
+      // for the errors of a member and of the pipes in it.
+      const memberIndexOf = new Map<MathJsonExpression, number>();
+      for (const node of conformanceMembers(ce, boxed)) {
+        let member: Member;
+        try {
+          member = { ...node, json: node.boxed.json, twins: new Map() };
+        } catch (error) {
+          // As for the statement above.
+          if (error instanceof CancellationError) throw error;
+          continue;
+        }
+        members.push(member);
+        if (!memberSources.includes(member.source))
+          memberSources.push(member.source);
+        const index = memberSources.indexOf(member.source);
+        const found: MathJsonExpression[] = [];
+        collectErrors(member.json, found);
+        for (const error of found) {
+          errors.push(error);
+          memberOf.set(error, member);
+          memberIndexOf.set(error, index);
+        }
+      }
       // The canonical tree that holds `error`.
       const treeOf = (error: MathJsonExpression): MathJsonExpression =>
-        secondReadCanonical !== undefined && secondReadErrors.includes(error)
+        memberOf.get(error)?.json ??
+        (secondReadCanonical !== undefined && secondReadErrors.includes(error)
           ? secondReadCanonical
-          : canonical;
+          : canonical);
       // Pair each collected JSON error with its BOXED twin, keyed by serialized
       // identity: the boxed error's site operand carries the faulted operand's
       // own binding, which the provenance note reads scope-accurately
@@ -1116,8 +1160,22 @@ function canonicalizationDiagnostics(
             boxedErrorsByJson.set(key, nodes);
         }
       }
-      const firstTwin = (error: MathJsonExpression) =>
-        boxedErrorsByJson.get(JSON.stringify(error))?.[0];
+      // The twins of the members follow those of the statement, in the
+      // order their JSON errors were collected: two members that give the
+      // same error each keep the twin that has their own source range.
+      for (const member of new Set(memberOf.values())) {
+        indexBoxedErrors(member.boxed, member.twins);
+        for (const [key, nodes] of member.twins) {
+          const known = boxedErrorsByJson.get(key);
+          if (known !== undefined) known.push(...nodes);
+          else boxedErrorsByJson.set(key, nodes);
+        }
+      }
+      const firstTwin = (error: MathJsonExpression) => {
+        const key = JSON.stringify(error);
+        return (memberOf.get(error)?.twins.get(key) ??
+          boxedErrorsByJson.get(key))?.[0];
+      };
       const occurrences = new Map<string, number>();
 
       // The errors inside the held stage of a pipe (`xs |> Filter("a")`). The
@@ -1131,9 +1189,19 @@ function canonicalizationDiagnostics(
         MathJsonExpression,
         ErrorFrameRef | undefined
       >();
-      for (const site of pipeStageErrors(ce, boxed)) {
+      const roots = [
+        { root: boxed, member: undefined as number | undefined },
+        ...members.map((m) => ({
+          root: m.boxed,
+          member: memberSources.indexOf(m.source),
+        })),
+      ];
+      for (const { site, member } of roots.flatMap(({ root, member }) =>
+        pipeStageErrors(ce, root).map((site) => ({ site, member }))
+      )) {
         errors.push(site.error);
         pipeStageFrames.set(site.error, site.frame);
+        if (member !== undefined) memberIndexOf.set(site.error, member);
         const key = JSON.stringify(site.error);
         if (site.boxed === undefined) continue;
         const twins = boxedErrorsByJson.get(key);
@@ -1239,8 +1307,18 @@ function canonicalizationDiagnostics(
         // the same description: `(map(x -> x + 1, [1]), f(y -> y + 1))` has
         // two errors "a key must be a string", and only the one of `map` is
         // reported as a rule. The errors reported at each site are deduped
-        // after the locator, on their range.
-        if (!perSite && seen.has(key)) continue;
+        // after the locator, on their range. Each member of a conformance
+        // block is deduped on its own, as a function statement is.
+        // The error of a member is located in the member as written.
+        const memberIndex = memberIndexOf.get(error);
+        const seenKey =
+          memberIndex === undefined ? key : `${key}#${memberIndex}`;
+        if (!perSite && seen.has(seenKey)) continue;
+        const scope =
+          (memberIndex === undefined
+            ? undefined
+            : rawConformanceMembers(statement)[memberIndex]) ?? statement;
+        const [scopeStart, scopeEnd] = statementRange(scope, source);
 
         // Where the error sits in the canonical tree names the call it belongs
         // to — the stand-in for the `ErrorTrace` breadcrumb a runtime error
@@ -1254,13 +1332,13 @@ function canonicalizationDiagnostics(
           : writtenFrame(
               treeOf(error),
               error,
-              statement,
+              scope,
               faultedArgumentRange(firstTwin(error))
             );
         const located = locateError(
           frame === undefined ? [] : [frame],
-          statement,
-          [start, end],
+          scope,
+          [scopeStart, scopeEnd],
           // A named call was permuted into declaration order, so the frame's
           // argument index counts declaration slots; the callee's declared
           // names let the locator find the WRITTEN argument that fills the
@@ -1278,7 +1356,7 @@ function canonicalizationDiagnostics(
         // the frame: two equal errors in one function body), the source range
         // that the engine recorded on the error names the site.
         const recorded =
-          located.range[0] === start && located.range[1] === end
+          located.range[0] === scopeStart && located.range[1] === scopeEnd
             ? sourceOffsetsOfBoxed(firstTwin(error))
             : undefined;
         const [from, to] = siteRange ?? recorded ?? located.range;
@@ -1302,7 +1380,7 @@ function canonicalizationDiagnostics(
           const siteKey = `${key}@${from}:${to}`;
           if (seen.has(siteKey)) continue;
           seen.add(siteKey);
-        } else seen.add(key);
+        } else seen.add(seenKey);
 
         const diagnostic: ParsingDiagnostic = {
           severity: 'error',
@@ -1347,7 +1425,8 @@ function canonicalizationDiagnostics(
         if (code === 'incompatible-type' && callee.frame !== undefined) {
           const swap = swappedArgumentsFixit(
             ce,
-            treeOf(error) === canonical ? boxed : secondRead,
+            memberOf.get(error)?.boxed ??
+              (treeOf(error) === canonical ? boxed : secondRead),
             firstTwin(error),
             located.call,
             callee.frame,
@@ -3624,6 +3703,68 @@ function secondReadOfSelfCalls(
     if (error instanceof CancellationError) throw error;
     return undefined;
   }
+}
+
+/**
+ * The function members of the implementation block of the conformance
+ * statement `boxed` (`type S is P { function on(self: S) { … } }`), each
+ * grounded at `Self` = the target and canonicalized as a call that dispatches
+ * to it canonicalizes it. Empty for every other statement, for a conformance
+ * statement in error, and for a conditional conformance (`where`), whose
+ * `Self` is a pattern with no single ground form (CE-2264).
+ *
+ * `source` is the member as written: the copies of one member for the
+ * variants of a sum share it.
+ */
+function conformanceMembers(
+  ce: ComputeEngine,
+  boxed: ReturnType<ComputeEngine['box']>
+): { source: unknown; boxed: ReturnType<ComputeEngine['box']> }[] {
+  if (!isFunction(boxed, 'DeclareConformance')) return [];
+  const [target, , whereOrBlock, block] = boxed.ops;
+  if (whereOrBlock === undefined || block !== undefined) return [];
+  const targetSource = isString(target)
+    ? target.string
+    : isSymbol(target)
+      ? target.symbol
+      : undefined;
+  if (targetSource === undefined) return [];
+  const members: ReturnType<typeof conformanceMembers> = [];
+  for (const { source, grounded } of groundedConformanceLiterals(
+    ce,
+    targetSource,
+    whereOrBlock
+  )) {
+    try {
+      members.push({ source, boxed: grounded.canonical });
+    } catch (error) {
+      // The run reports a member that cannot be canonicalized when a call
+      // dispatches to it.
+      if (error instanceof CancellationError) throw error;
+    }
+  }
+  return members;
+}
+
+/**
+ * The function members of the implementation block of the raw conformance
+ * statement `statement`, as written and in block order: the order of the
+ * `source` of {@link conformanceMembers}. Each carries its source range.
+ */
+function rawConformanceMembers(
+  statement: MathJsonExpression
+): MathJsonExpression[] {
+  if (operator(statement) !== 'DeclareConformance') return [];
+  const block = [...operands(statement)][2];
+  if (block === undefined || operator(block) !== 'Dictionary') return [];
+  const members: MathJsonExpression[] = [];
+  for (const entry of operands(block)) {
+    if (operator(entry) !== 'KeyValuePair') continue;
+    const value = [...operands(entry)][1];
+    if (value !== undefined && operator(value) === 'Function')
+      members.push(value);
+  }
+  return members;
 }
 
 /**

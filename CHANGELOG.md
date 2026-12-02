@@ -39,6 +39,15 @@
 
 ### Resolved Issues
 
+- **The Epsil static check reports a type error in a member of a
+  conformance block** (CE-2197). In
+  `type S is P { function on(self: S, h: any) -> string { g(3) } }`, with
+  `function g(x: string)`, the check gave no diagnostic, and the error
+  showed only as the value of a call `S(1).on(2)`. It now gives
+  ``static-type-error: expected `string`, got `3` at `3` ``, as for the same
+  body in an ordinary function. A member of a whole-sum conformance is
+  checked at each variant. A member of a conditional conformance (`where`)
+  is not checked yet (CE-2264).
 - **A function defined by clauses has the type and the derivative of a call
   that takes a list whole** (CE-2177). After
   `ce.declare('f', '(broadcastable<number>, number) -> number')` and two
