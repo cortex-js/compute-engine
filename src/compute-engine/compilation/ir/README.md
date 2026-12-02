@@ -4586,25 +4586,25 @@ tuple, the discharges of `absent()`.
   and a call of a function whose body is listed. `ListFrom(L)` of one list of
   scalars (the lanes `real`, `integer`, `boolean` and `string`) is listed too
   (`listFromListed()` of `lower.ts`, CE-2170): the interpreter's value is the
-  `List` of the elements of `L`, of any length. Its value is a copy of the
-  value of `L`, which the other readers of `L` share and which stays as it
-  was. The copy costs one loop over the list only where a reader takes the
-  list whole (a function of the host) and `L` is not a build: the passes join
-  the copy with the build of `L`, and remove it where every reader reads
-  elements (`sum(listFrom(g))`). The interpreter holds a
-  `Range`, a `Linspace` or a `Reverse` as a lazy collection, which the code
-  holds as the array of its elements: such a value inside a list, a tuple or a
-  record declines. At the top of an argument the interpreter passes the `List`
-  of the elements of a finite lazy indexed collection (`listedHostArguments()`
-  of `listed-element.ts`, CE-1807), so there a list of scalars whose static type
-  is a list and whose length is a constant of at most `ce.maxCollectionSize` is
-  taken whatever made it (`listedByHost()` of `lower.ts`): a `Range`, a `Map`,
-  an element-wise sum, a constant, an `if` of two lists. A list of a run-time
-  length there declines. The constructor function of a declared type is a
-  function of the host for the interpreter (`isHostFunctionDefinition()`), so
-  the interpreter lists its arguments too: its parameter is listed where the
-  argument is such a list, or the value of a pure `Filter` of the library, of a
-  run-time length (`listedByConstructor()` of `lower.ts`, `listedArguments()` of
+  `List` of the elements of `L`, of any length. Its value is a copy of the value
+  of `L`, which the other readers of `L` share and which stays as it was. The
+  copy costs one loop over the list only where a reader takes the list whole (a
+  function of the host) and `L` is not a build: the passes join the copy with
+  the build of `L`, and remove it where every reader reads elements
+  (`sum(listFrom(g))`). The interpreter holds a `Range`, a `Linspace` or a
+  `Reverse` as a lazy collection, which the code holds as the array of its
+  elements: such a value inside a list, a tuple or a record declines. At the top
+  of an argument the interpreter passes the `List` of the elements of a finite
+  lazy indexed collection (`listedHostArguments()` of `listed-element.ts`,
+  CE-1807), so there a list of scalars whose static type is a list and whose
+  length is a constant of at most `ce.maxCollectionSize` is taken whatever made
+  it (`listedByHost()` of `lower.ts`): a `Range`, a `Map`, an element-wise sum,
+  a constant, an `if` of two lists. A list of a run-time length there declines.
+  The constructor function of a declared type is a function of the host for the
+  interpreter (`isHostFunctionDefinition()`), so the interpreter lists its
+  arguments too: its parameter is listed where the argument is such a list, or
+  the value of a pure `Filter` of the library, of a run-time length
+  (`listedByConstructor()` of `lower.ts`, `listedArguments()` of
   `lower-functions.ts`; CE-1958). Above `ce.maxCollectionSize` elements the
   interpreter keeps the `Filter`, a known limitation of
   `docs/COMPILATION-MODEL.md`. A `List()` of the program is listed as a literal

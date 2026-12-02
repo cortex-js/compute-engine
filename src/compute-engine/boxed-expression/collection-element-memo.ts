@@ -33,7 +33,10 @@ import {
   type ObjectDeps,
 } from './object-deps';
 import { containsObject } from './object-walk';
-import { isTransitivelyPure, subscriptEvaluateReads } from './transitive-purity';
+import {
+  isTransitivelyPure,
+  subscriptEvaluateReads,
+} from './transitive-purity';
 import { beginStoreGuard, type StoreGuard } from './store-guard';
 import { cacheOff } from '../../common/cache-switches';
 import { CancellationError } from '../../common/interruptible';

@@ -1045,7 +1045,7 @@ export function truthTableBits(
   expr: Expression,
   variables: ReadonlyArray<string>
 ): Uint32Array | undefined {
-  const words = Math.max(1, 2 ** variables.length >>> 5);
+  const words = Math.max(1, (2 ** variables.length) >>> 5);
   return formulaTable(expr, variableColumns(variables, 0, words), words);
 }
 

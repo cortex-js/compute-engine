@@ -80,8 +80,7 @@ export function resolvesToImportView(name: string, scope: Scope): boolean {
  * declaration in `scope` would replace the view.
  */
 export function assertNoOwnImportView(name: string, scope: Scope): void {
-  if (anyView && isImportView(scope, name))
-    throw new ReadOnlyImportError(name);
+  if (anyView && isImportView(scope, name)) throw new ReadOnlyImportError(name);
 }
 
 /** See `IComputeEngine.bindImport()`. */

@@ -13,10 +13,7 @@ import type {
   FunctionSignature,
   Type,
 } from '../common/type/types.js';
-import type {
-  ImportResolver,
-  Scope,
-} from '../compute-engine/global-types.js';
+import type { ImportResolver, Scope } from '../compute-engine/global-types.js';
 import { isOptionalField } from '../common/type/types.js';
 import { isEffectSubset } from '../common/type/effects.js';
 import { substituteTypeVariables } from '../common/type/instantiate.js';
