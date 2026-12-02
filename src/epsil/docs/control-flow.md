@@ -335,6 +335,19 @@ a `lazy` operator, and `DefineFunction` carries it as the attribute
 - The effects of an argument are the caller's business: they contribute to
   the call exactly as they would under an ordinary function, since the body
   may evaluate the argument.
+- An argument cannot change a variable of the calling function that the hold
+  function cannot see: the body evaluates the argument outside the calling
+  function. Such a call is the error `held-argument-writes-caller-local`,
+  also when the body does not read the parameter. Write the change before
+  the call:
+
+  ```epsil
+  hold id(e) = e
+  function f() { let q = 3; id(do { q = q + 1; q }) }
+  f()   // ➔ the error held-argument-writes-caller-local
+  function g() { let q = 3; q = q + 1; id(q) }
+  g()   // ➔ 4
+  ```
 
 `hold` is a contextual keyword, like `type`: it claims a statement only as
 the prefix of a function definition, and stays a legal identifier everywhere

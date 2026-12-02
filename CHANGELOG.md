@@ -121,6 +121,25 @@
 
 ### Resolved Issues
 
+- **A hold function whose argument changes a variable of the calling
+  function gives an error, not a wrong value** (CE-2168). Before, the change
+  was lost: each read of the variable in the argument gave its value before
+  the call, and the caller kept that value. This program gave `[3, 3]`, and
+  now gives the error `held-argument-writes-caller-local`:
+
+  ```epsil
+  hold id(e) = e
+  function f() { let q = 3; let r = id(do { q = q + 1; q }); [r, q] }
+  f()
+  ```
+
+  The call is an error also when the body of the hold function does not read
+  the argument. An argument that does not change a variable of the caller,
+  and a variable that the hold function can see (of the top level, or of the
+  function where the hold function is defined), and a store into a cell of
+  an array or a field of an object, are not changed. Write the change before
+  the call: `q = q + 1; id(q)`.
+
 - **An `if` of a colour input and an sRGB colour compiles with no colour
   conversion** (CE-2078). The compiled code holds a colour input in sRGB, but
   the join of such an input and an `Rgb` colour converted both arms to OKLCh,

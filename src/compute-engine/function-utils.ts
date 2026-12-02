@@ -179,7 +179,7 @@ import {
   type ProvisionalCapture,
   type ProvisionalDependent,
 } from './boxed-expression/provisional-application.js';
-import { isShadowOf } from './library-shadowing.js';
+import { isLibraryOperator, isShadowOf } from './library-shadowing.js';
 import { isScratchBinding } from './scratch-scopes.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import { isExactRealLiteral } from './boxed-expression/constraint-subject.js';
@@ -242,6 +242,7 @@ import type {
   ParameterDefault,
   Type,
 } from '../common/type/types.js';
+import { hasRecordField } from '../common/type/types.js';
 import { parseType } from '../common/type/parse.js';
 import { isPolymorphicType } from '../common/type/instantiate.js';
 import {
@@ -255,9 +256,16 @@ import {
   withoutFailedElementCheck,
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
-import { isSubtype, widen } from '../common/type/subtype.js';
+import {
+  isArrayType,
+  isObjectType,
+  isSubtype,
+  resolveTypeReference,
+  widen,
+} from '../common/type/subtype.js';
 import { typeToString } from '../common/type/serialize.js';
 import {
+  collectionElementType,
   DECLARED_MISSING_MESSAGE,
   declaredTypeNamesMissing,
   hasKindArm,
@@ -8094,6 +8102,172 @@ function adoptHeldLazyViews(
 }
 
 /**
+ * The binding of `name` on the scope chain from `start` that is the binding
+ * `own`, or `undefined` when the chain has no such binding.
+ */
+function reachableFrom(
+  start: Scope | null | undefined,
+  name: string,
+  own: BoxedValueDefinition
+): BoxedValueDefinition | undefined {
+  for (let s = start; s; s = s.parent) {
+    const found = s.bindings.get(name);
+    if (
+      found !== undefined &&
+      'value' in found &&
+      sameBindingDef(found.value, own)
+    )
+      return found.value;
+  }
+  return undefined;
+}
+
+/**
+ * The name of a binding of the caller's frames that the canonical held
+ * argument `arg` stores into (the target of an `Assign` or an `AddTo` of the
+ * library, or the variable of an element or a field that it stores), when
+ * the callee cannot reach that binding from `captured`, the scope that it
+ * was defined in. Else `undefined`.
+ *
+ * `inlineFrameLocals()` replaces each read of such a binding with its value
+ * at the call, so the store would change nothing that the caller sees, and
+ * the reads after it would give the value before the call.
+ *
+ * A store into an element or a field of an array or an object is not such a
+ * store: it changes the array or the object in place, and the replacement
+ * gives the callee the same array or object. A store into an element of a
+ * list that a variable holds gives the variable a new list, and is.
+ *
+ * The target of an `Assign` is held, so its symbol has no binding: its name
+ * is looked up from the innermost scope of `arg` that holds the store. A
+ * binding that the argument declares itself (`do { let q = 5; q = q + 1 }`)
+ * is then found first, and it is not of the caller's frames. The held
+ * operand of another hold call inside the argument is not canonical, and is
+ * not tested here: its names are bound when that call evaluates it.
+ */
+function callerLocalStore(
+  ce: ComputeEngine,
+  arg: Expression,
+  captured: Scope | null | undefined
+): string | undefined {
+  // The binding that `sym` denotes at a store in `scope`.
+  const bindingOf = (
+    sym: Expression,
+    scope: Scope | null | undefined
+  ): BoxedValueDefinition | undefined => {
+    if (!isSymbol(sym)) return undefined;
+    if (sym.isCanonical) return sym.valueDefinition;
+    for (let s = scope; s; s = s.parent) {
+      const found = s.bindings.get(sym.symbol);
+      if (found !== undefined)
+        return 'value' in found ? found.value : undefined;
+    }
+    return undefined;
+  };
+  // Whether `sym` in `scope` is a binding of the caller's frames that the
+  // callee cannot reach.
+  const isCallerLocal = (
+    sym: Expression,
+    scope: Scope | null | undefined
+  ): sym is Expression & { symbol: string } => {
+    const own = bindingOf(sym, scope);
+    if (own === undefined || !isSymbol(sym)) return false;
+    if (reachableFrom(captured, sym.symbol, own) !== undefined) return false;
+    return (
+      reachableFrom(ce.context.lexicalScope, sym.symbol, own) !== undefined
+    );
+  };
+  // Whether a value of type `t` is changed in place by a store into one of
+  // its elements or fields.
+  const isReference = (t: Type | undefined): boolean =>
+    t !== undefined && (isArrayType(t) || isObjectType(t));
+  // The type of the field that `step` (a `Field`) selects in a value of
+  // type `t`, or `undefined` when it is not known.
+  const fieldType = (
+    t: Type | undefined,
+    step: Expression
+  ): Type | undefined => {
+    if (t === undefined || !isFunction(step)) return undefined;
+    const resolved = resolveTypeReference(t) ?? t;
+    const key = isString(step.op2) ? step.op2.string : undefined;
+    if (
+      key === undefined ||
+      typeof resolved !== 'object' ||
+      resolved.kind !== 'record' ||
+      !hasRecordField(resolved, key)
+    )
+      return undefined;
+    return resolved.elements[key];
+  };
+  // The name of the variable whose store by the target `target` in `scope`
+  // would be lost: `q` for `q`, `a` for `a[i]` when `a` holds a list, each
+  // variable of a destructuring pattern. A store into an element or a field
+  // stops at the first container on its path, from the variable, that is
+  // changed in place (an array or an object): `m[1][2]` with `m` a list of
+  // arrays changes the array, not `m`. A container that is not a variable
+  // (`row(q)[1]`) is not a variable of the caller, and the names that
+  // compute it are reads.
+  const lostVariable = (
+    target: Expression,
+    scope: Scope | null | undefined
+  ): string | undefined => {
+    if (isSymbol(target))
+      return isCallerLocal(target, scope) ? target.symbol : undefined;
+    if (isFunction(target, 'Tuple') || isFunction(target, 'List')) {
+      for (const op of target.ops) {
+        const name = lostVariable(op, scope);
+        if (name !== undefined) return name;
+      }
+      return undefined;
+    }
+    const path: (Expression & FunctionInterface)[] = [];
+    let root = target;
+    while (isFunction(root, 'At') || isFunction(root, 'Field')) {
+      path.unshift(root);
+      root = root.op1;
+    }
+    if (path.length === 0 || !isCallerLocal(root, scope)) return undefined;
+    let t: Type | undefined = bindingOf(root, scope)?.type.type;
+    // Each index of an `At` selects one level: `m[1][2]` is `At(m, 1, 2)`.
+    for (const step of path) {
+      const levels = step.operator === 'At' ? step.nops - 1 : 1;
+      for (let k = 0; k < levels; k++) {
+        if (isReference(t)) return undefined;
+        t =
+          step.operator === 'At'
+            ? t === undefined
+              ? undefined
+              : collectionElementType(t)
+            : fieldType(t, step);
+      }
+    }
+    return root.symbol;
+  };
+  const seen = new Set<Expression>();
+  const visit = (
+    e: Expression,
+    scope: Scope | null | undefined
+  ): string | undefined => {
+    if (!isFunction(e) || !e.isCanonical || seen.has(e)) return undefined;
+    seen.add(e);
+    const inner = e.localScope ?? scope;
+    if (
+      (e.operator === 'Assign' || e.operator === 'AddTo') &&
+      isLibraryOperator(e)
+    ) {
+      const written = lostVariable(e.op1, inner);
+      if (written !== undefined) return written;
+    }
+    for (const op of e.ops) {
+      const name = visit(op, inner);
+      if (name !== undefined) return name;
+    }
+    return undefined;
+  };
+  return visit(arg, ce.context.lexicalScope);
+}
+
+/**
  * Substitute, in a HELD argument, every symbol bound in the CALLER's frames
  * that the callee cannot reach: a symbol whose live binding is found on the
  * current (caller's) scope chain but not on `captured` — the callee's
@@ -8137,22 +8311,6 @@ function inlineFrameLocals(
   cuts: { count: number } = { count: 0 },
   byName = true
 ): Expression {
-  const reachableFrom = (
-    start: Scope | null | undefined,
-    name: string,
-    own: BoxedValueDefinition
-  ): BoxedValueDefinition | undefined => {
-    for (let s = start; s; s = s.parent) {
-      const found = s.bindings.get(name);
-      if (
-        found !== undefined &&
-        'value' in found &&
-        sameBindingDef(found.value, own)
-      )
-        return found.value;
-    }
-    return undefined;
-  };
   // The value of the caller-frame binding `own` of `name`, inlined, or
   // `undefined` when the name stays.
   const frameValue = (
@@ -8544,14 +8702,31 @@ function heldReadNodes(
  * symbol bound in the caller's frames that the callee cannot reach replaced
  * by its value (`inlineFrameLocals`). `captured` is the scope the literal
  * was defined in.
+ *
+ * An argument that stores into such a binding (`id(do { q = q + 1; q })` in
+ * a function with the local `q`) is the error
+ * `held-argument-writes-caller-local` instead: with the replacement, the
+ * store would be lost. An error argument is the value of the call, so the
+ * call is this error also when the body does not read the parameter.
  */
 function heldArgumentValue(
   ce: ComputeEngine,
   arg: Expression,
   captured: Scope | null | undefined
 ): Expression {
-  return inlineFrameLocals(ce, arg.canonical, captured);
+  const canonical = arg.canonical;
+  const written = callerLocalStore(ce, canonical, captured);
+  if (written !== undefined) {
+    const error = ce.error(['held-argument-writes-caller-local', written]);
+    HELD_STORE_ERRORS.add(error);
+    return error;
+  }
+  return inlineFrameLocals(ce, canonical, captured);
 }
+
+/** The errors `held-argument-writes-caller-local` that `heldArgumentValue()`
+ * gave. */
+const HELD_STORE_ERRORS = new WeakSet<Expression>();
 
 /**
  * Replace, in a HELD operand, each symbol that denotes a parameter of a
@@ -9406,11 +9581,15 @@ function makeLambda(
       // (`heldArgumentValue()`), as for an application with no bound
       // variable.
       if (options.holdArguments && name !== undefined && arg !== undefined) {
-        substitutions[name] = heldArgumentValue(
+        const held = heldArgumentValue(
           ce,
           arg,
           definingScopeOf(ce, bodyFn.localScope!) ?? ce.context.lexicalScope
         );
+        // An argument that stores into a local of the caller is the value
+        // of the call, as on the route with no bound variable.
+        if (HELD_STORE_ERRORS.has(held)) return held;
+        substitutions[name] = held;
         continue;
       }
       keptParams.push(params[i]);
