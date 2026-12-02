@@ -667,6 +667,130 @@ describe('hold: a caller local in a nested held call', () => {
       )
     ).toBe(30);
   });
+
+  // CE-2142: below a binder (`Sum`, `Product`, a comprehension, a definite
+  // integral, a function literal), a caller local is read too.
+  test('a caller local below a binder', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(Sum(p * i, (i, 1, 2)), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(24);
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(Product(p * i, (i, 1, 2)), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(32);
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(((x) => p * x)(j), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        'hold id(e) = e; function f(a, b) { id(id(Integrate(x, (x, a, b)))) }; f(0, 2)'
+      )
+    ).toBe(2);
+    expect(
+      value(
+        'hold id(e) = e; function f(L) { id(id(Sum(x, x in L))) }; f([1, 2, 5])'
+      )
+    ).toBe(8);
+  });
+
+  test('a caller local in a bound of a clause', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(Sum(p * i, (i, 1, p + 1)), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(48);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(Sum(i, (i, 1, p)))) }; f(2)')
+    ).toBe(3);
+    // The index of an inner clause in the bound of the next one, also with
+    // a caller local of the same name.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Sum(i * j, (i, 1, p), (j, 1, i)))) }; f(2)'
+      )
+    ).toBe(7);
+    expect(
+      value(
+        'hold id(e) = e; function f(i) { id(id(Sum(i * j, (i, 1, 2), (j, 1, i)))) }; f(30)'
+      )
+    ).toBe(7);
+    // A bound reads the caller local with the name of its own index.
+    expect(
+      value('hold id(e) = e; function f(i) { id(id(Sum(i, (i, 1, i)))) }; f(3)')
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id([x for x in x])) }; f([4, 5])'
+      )
+    ).toEqual(['List', 4, 5]);
+    // The condition of a clause reads its index.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id([x for x in [true, false] if x])) }; f(false)'
+      )
+    ).toEqual(['List', 'True']);
+    // The clause of a quantifier is in the scope of its own index.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id(ForAll(Tuple(x, 1, x), x > 0))) }; f(3)'
+      )
+    ).toEqual(['ForAll', ['Tuple', 'x', 1, 'x'], ['Less', 0, 'x']]);
+    // The index of a later clause is not in scope in an earlier one.
+    expect(
+      value(
+        'hold id(e) = e; function f(ys) { id(id([x for x in ys, ys in [1]])) }; f([4, 5])'
+      )
+    ).toEqual(['List', 4, 5]);
+  });
+
+  test('a name that a binder binds is not replaced', () => {
+    const { value } = fresh();
+    // The index of a `Sum`, the parameter of a function literal and the
+    // index of a comprehension, each with a caller local of the same name.
+    expect(
+      value(
+        H +
+          'function f(i) { mySum(mySum(Sum(i, (i, 1, 2)), j, 2), k, 2) }; f(100)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(x) { mySum(mySum(((x) => 3 * x)(j), j, 2), k, 2) }; f(100)'
+      )
+    ).toBe(18);
+    expect(
+      value(
+        'hold id(e) = e; function f(y) { id(id([y * 2 for y in [1, 2]])) }; f(10)'
+      )
+    ).toEqual(['List', 2, 4]);
+    // The variable of `D` and of an indefinite integral is the variable of
+    // the result.
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3, x))) }; f(5)')
+    ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(Integrate(x, x))) }; f(5)')
+    ).toEqual(['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]]);
+    // Also when the variable is not written.
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
+    ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
+    ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+  });
 });
 
 // CE-1260: a binder of the body of a hold function that is not a `bind`

@@ -37,9 +37,13 @@ import {
 } from './boxed-expression/binders.js';
 import {
   binderBoundAt,
+  binderShadowAt,
   declaredBinders,
+  type DeclaredBinders,
   mapOwnIndexClause,
+  ownIndexClause,
   ownIndexClauseAt,
+  type OwnIndexClause,
   pointVariableNames,
   someOwnIndexClause,
 } from './boxed-expression/binding-sites.js';
@@ -55,6 +59,7 @@ import type {
   IComputeEngine as ComputeEngine,
   Scope,
   ParameterRecord,
+  OperandRole,
 } from './global-types.js';
 import type { EffectHandlers } from './types-effects.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
@@ -8192,7 +8197,10 @@ function inlineFrameLocals(
   // replace them. `symbolOperands` holds the canonical calls of a hold
   // function whose held operand is a bare symbol (`id(p)` in `id(id(p))`).
   const symbolOperands: HeldSymbolOperands = new Map();
-  const reads = byName ? heldReadNodes(ce, expr, symbolOperands) : undefined;
+  const clauses: HeldClauses = new Map();
+  const reads = byName
+    ? heldReadNodes(ce, expr, symbolOperands, clauses)
+    : undefined;
   const replaced = new WeakSet<Expression>();
   const isRead = (node: Expression) =>
     reads !== undefined && (reads.has(node) || replaced.has(node));
@@ -8259,8 +8267,11 @@ function inlineFrameLocals(
     },
     // A node of a held operand whose operands are reads: each operand that
     // is a symbol, and the head, is replaced by name. The names that the
-    // node binds (the `bind` arguments of a call of a hold function) are
-    // not.
+    // node binds (the `bind` arguments of a call of a hold function, the
+    // index of a clause of a `Sum`) are not. A clause of a binder
+    // (`clauses`) is not visited as a node (`rewriteWithBinders` walks
+    // its operands one by one), so its operands that are symbols are
+    // replaced here.
     reads === undefined || reads.size === 0
       ? undefined
       : (node, shadowed) => {
@@ -8268,10 +8279,36 @@ function inlineFrameLocals(
           const bound = new Set(heldBoundNames(node));
           const read = (name: string) =>
             bound.has(name) ? undefined : readByName(name, shadowed);
+          const readSymbol = (op: Expression) =>
+            isSymbol(op) && !op.isCanonical ? read(op.symbol) : undefined;
           let ops: Expression[] | undefined;
+          let binders: DeclaredBinders | undefined;
           node.ops.forEach((op, i) => {
-            const v =
-              isSymbol(op) && !op.isCanonical ? read(op.symbol) : undefined;
+            let v = readSymbol(op);
+            if (v === undefined && isFunction(op) && clauses.has(op)) {
+              // The names of the node in scope in the clause: an index of a
+              // later clause of a `Loop` or a `Comprehension` is not. The
+              // operands of the clause that are outside the scope of its own
+              // index (`ownIndexClause()`: the bounds of a range clause and
+              // the collection of an `Element` clause of a `Sum`, …) read
+              // that name from the enclosing scope.
+              const own = clauses.get(op);
+              binders ??= declaredBinders(node, 'pre');
+              const visible = binderShadowAt(binders, i, undefined) ?? bound;
+              const clauseOps = op.ops.map((x, j) => {
+                if (!isSymbol(x) || x.isCanonical) return x;
+                const hidden =
+                  visible.has(x.symbol) &&
+                  !(own?.outside(j) === true && own.names.includes(x.symbol));
+                return (
+                  (hidden ? undefined : readByName(x.symbol, shadowed)) ?? x
+                );
+              });
+              if (clauseOps.some((x, j) => x !== op.ops[j])) {
+                v = ce.function(op.operator, clauseOps, { form: 'raw' });
+                replaced.add(v);
+              }
+            }
             if (v !== undefined && ops === undefined)
               ops = node.ops.slice(0, i);
             ops?.push(v ?? op);
@@ -8309,8 +8346,73 @@ type HeldSymbolOperands = Map<
   { indices: number[]; bound: Set<string> }
 >;
 
+/**
+ * The clauses of the binders among the read nodes of a held operand (`(i, 1,
+ * n)` in `Sum(p · i, (i, 1, n))`), each with the operands that do not see
+ * its own index (`i` in the bound of `(i, 1, i)`), or `undefined` when every
+ * operand sees it.
+ */
+type HeldClauses = Map<Expression, OwnIndexClause | undefined>;
+
 /** The operators that are lazy and whose operands are reads. */
 const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
+
+/** The operators of a clause of a held binder (`(i, 1, n)`, `i ∈ S`): the
+ * operands other than the index are reads. */
+const HELD_CLAUSE_OPERATORS = new Set([
+  'Limits',
+  'Tuple',
+  'Triple',
+  'Pair',
+  'Single',
+  'Element',
+]);
+
+/** The operators whose variable can be a variable of their value, also
+ * when it is not written (`D(x^3)`): they are not binders for
+ * `heldBinderRoles()`. */
+const HELD_POINT_VARIABLE_OPERATORS = new Set(['D', 'Series', 'Limit']);
+
+/**
+ * The roles of the operands of the node `e` of a held operand, an
+ * application of the operator definition `op`, when `e` is a binder whose
+ * operands are reads other than the names it binds; `undefined` otherwise.
+ * Such a binder is a `Function` literal (no roles: `[]`), or an operator
+ * whose `operands` handler gives an operand of `e` a `bound` or `clause`
+ * role (`Sum`, `Product`, `Loop`, a definite `Integrate`, `ForAll`, …) and
+ * none the `opaque` role. A name that the node binds (`heldBoundNames()`) shadows the caller's
+ * binding of that name where it is in scope, and in a clause of the node
+ * (`clauses` in `heldReadNodes()`) except in the bounds of the clause that
+ * binds it: such a name stays a name, as it does below a node that is not a
+ * read node.
+ *
+ * A node with a variable that its value is a function of
+ * (`pointVariableNames()`: the variable of `D`, of `Series`, of an
+ * indefinite `Integrate`, written or inferred) is not a binder here:
+ * `heldBoundNames()` leaves that variable out, and a caller local of the
+ * same name would replace it.
+ */
+function heldBinderRoles(
+  e: Expression,
+  op: BoxedOperatorDefinition | undefined
+): ReadonlyArray<OperandRole['kind']> | undefined {
+  if (!isFunction(e)) return undefined;
+  if (e.operator === 'Function') return [];
+  if (
+    op?.bindingSites === undefined ||
+    HELD_POINT_VARIABLE_OPERATORS.has(e.operator) ||
+    pointVariableNames(e) !== undefined
+  )
+    return undefined;
+  const roles = op.operandRoles(e.ops);
+  // With no operand in a `bound` or `clause` role, the variable is inferred
+  // (`Integrate(x^2)`).
+  return roles === undefined ||
+    roles.includes('opaque') ||
+    !roles.some((role) => role === 'bound' || role === 'clause')
+    ? undefined
+    : roles;
+}
 
 /**
  * The nodes of the held operands in `expr` (not canonical) whose operands
@@ -8318,10 +8420,10 @@ const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
  * call of a hold function other than a `bind` argument. Below it, a node
  * whose operands are reads is a call of a hold function (its `bind`
  * arguments excluded), of an operator that is not lazy other than
- * `KeyValuePair`, of an operator of `HELD_READ_OPERATORS`, or of a local
- * that holds a function. Any other node (`Assign`, `Module`, `Block`,
- * `Sum`, `Function`, `Dictionary`, …) can hold names that are not reads, and
- * nothing below it is a read node.
+ * `KeyValuePair`, of an operator of `HELD_READ_OPERATORS`, of a binder
+ * (`heldBinderRoles()`), or of a local that holds a function. Any other node
+ * (`Assign`, `Module`, `Block`, `Dictionary`, …) can hold names that are not
+ * reads, and nothing below it is a read node.
  *
  * A canonical call of a hold function is not a read node: its held operands
  * that are bare symbols go in `symbolOperands`, with the names that its
@@ -8330,7 +8432,8 @@ const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
 function heldReadNodes(
   ce: ComputeEngine,
   expr: Expression,
-  symbolOperands: HeldSymbolOperands
+  symbolOperands: HeldSymbolOperands,
+  clauses: HeldClauses
 ): Set<Expression> {
   const reads = new Set<Expression>();
   const others = new Set<Expression>();
@@ -8369,16 +8472,42 @@ function heldReadNodes(
     const op =
       def !== undefined && 'operator' in def ? def.operator : undefined;
     const hold = holdCall(op);
+    const roles =
+      hold === undefined && !HELD_READ_OPERATORS.has(e.operator)
+        ? heldBinderRoles(e, op)
+        : undefined;
     if (
       hold === undefined &&
+      roles === undefined &&
       !HELD_READ_OPERATORS.has(e.operator) &&
       (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
       (def === undefined || !('value' in def))
     )
       return notRead(e);
     reads.add(e);
-    for (const x of hold === undefined ? e.ops : heldOperands(e.ops, hold))
-      held(x);
+    if (hold !== undefined) {
+      for (const x of heldOperands(e.ops, hold)) held(x);
+      return;
+    }
+    const isClause = (x: Expression, i: number) =>
+      roles?.[i] === 'clause' &&
+      isFunction(x) &&
+      !x.isCanonical &&
+      HELD_CLAUSE_OPERATORS.has(x.operator);
+    const binders = roles?.includes('clause')
+      ? declaredBinders(e, 'pre')
+      : undefined;
+    e.ops.forEach((x, i) => {
+      if (!isFunction(x) || !isClause(x, i)) return held(x);
+      // A clause shared by two binders reads no own index.
+      clauses.set(
+        x,
+        clauses.has(x) || binders === undefined
+          ? undefined
+          : ownIndexClause(e.operator, x, i, binders.boundAt)
+      );
+      for (const y of x.ops) held(y);
+    });
   };
   const canonical = (e: Expression): void => {
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
@@ -8402,7 +8531,10 @@ function heldReadNodes(
     if (indices.length > 0) symbolOperands.set(e, { indices, bound });
   };
   canonical(expr);
-  for (const e of others) reads.delete(e);
+  for (const e of others) {
+    reads.delete(e);
+    clauses.delete(e);
+  }
   return reads;
 }
 

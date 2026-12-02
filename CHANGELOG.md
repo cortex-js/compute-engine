@@ -139,6 +139,22 @@
   The join is in sRGB, and an operator whose value depends on the space of the
   colour (`asHsv`, the field `hex`) declines on it, as on a colour input.
 
+- **In a function, a sum inside the held operand of a nested call of a hold
+  function reads the function's locals** (CE-2142). A local or a parameter of
+  the function below a `Sum`, a `Product`, a comprehension, a definite
+  integral or a function literal in that operand stayed a name in the result:
+
+  ```
+  hold mySum(body, bind i, n) = Sum(body, (i, 1, n))
+  function f(p) { mySum(mySum(Sum(p * i, (i, 1, 2)), j, 2), k, 2) }
+  f(2)  // was 12p, now 24
+  ```
+
+  A bound of a clause (`(i, 1, p)`) is read too. A name that such an operator
+  binds (the index of the `Sum`, a parameter of the literal) stays a name.
+  Below a block, `D`, `Series`, `Limit`, an indefinite integral or another
+  held operator, such as `Hold`, the name stays a name, as before.
+
 - **The type of an element-wise function of a union of lists holds each
   list** (CE-2154). For an operand declared `list<number> | list<tuple>`, the
   type was read from the first list only, so a list of points gave a type that
