@@ -32,6 +32,7 @@ initialization, and it is the first stage (section 6).
 
 ```text
 import-statement ::= ["from" specifier] "import" import-list
+                   | "import" specifier "as" name
 import-list      ::= item ("," item)* | "(" item ("," item)* [","] ")" | "all"
 export-statement ::= "export" declaration
                    | "export" item ("," item)*
@@ -53,6 +54,11 @@ export scaled as result              // list form: a name declared elsewhere
 - **An import with no `from`** names the host: the notebook that holds the
   cell, or the application that runs the program. A program run with no host
   that supplies names (the CLI) gets `unresolved-import` for it.
+- **`import "specifier" as name`** (CE-2296) takes the source as a whole: it
+  is the same import as `from "specifier" import default as name`, and the
+  request to the resolver carries `whole: true`. Stage 2 decides what the
+  form means for a file module; a namespace of the file's exports is the
+  likely answer, and a file resolver then reads `whole`, not `default`.
 - **A specifier is an opaque string for the host.** Stage 2 defines the file
   profile (`"./x.epsil"`). A notebook can give a meaning to other strings later
   (a section name, a cell label) with no change to the language.

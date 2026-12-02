@@ -136,10 +136,17 @@ export type EpsilStatementRunner = {
 
 /** The request of an `Import` statement to `ce.importResolver`: the name
  * `name`, from the source `specifier`, or from the host when there is no
- * specifier.
+ * specifier. `whole` is `true` for `import "…" as x`, which takes the source
+ * as a whole: its `name` is `"default"`, so a resolver that answers the
+ * export `default` serves both `import "…" as x` and
+ * `from "…" import default as x`.
  *
  * @category Definitions */
-export type ImportRequest = { specifier?: string; name: string };
+export type ImportRequest = {
+  specifier?: string;
+  name: string;
+  whole?: true;
+};
 
 /** The answer of `ce.importResolver`: the scope that holds the definition,
  * and the name of the definition in that scope (by default, the requested

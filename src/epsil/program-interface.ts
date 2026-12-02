@@ -13,15 +13,24 @@ import { parseEpsil } from './parse-epsil.js';
 
 /** An imported name of {@link ProgramInterface}. */
 export type ProgramImport = {
-  /** The string after `from`. Absent for an import of a name that the host
-   * supplies (`import x`). */
+  /** The string after `from`, or after `import` in `import "…" as x`.
+   * Absent for an import of a name that the host supplies (`import x`). */
   specifier?: string;
+  /** The source range of the specifier string, quotes included: a host
+   * that renames a source rewrites the string there. Present when
+   * `specifier` is. */
+  specifierRange?: [number, number];
   /** The name in the exporter. `"*"` for `from "…" import all`, which names
-   * no name (`*` cannot be the name of a symbol). */
+   * no name (`*` cannot be the name of a symbol). `"default"` for
+   * `import "…" as x`. */
   name: string;
   /** The name in the program: the name after `as`, or `name`. */
   local: string;
-  /** The source range of the item, `name` or `name as local`. */
+  /** `true` for `import "…" as x`, which takes the source as a whole: the
+   * same import as `from "…" import default as x`. */
+  whole?: true;
+  /** The source range of the item, `name` or `name as local`; for
+   * `import "…" as x`, from the string to `x`. */
   range: [number, number];
 };
 
@@ -93,15 +102,20 @@ export function programInterface(source: string): ProgramInterface {
         source !== null && typeof source === 'object' && 'str' in source
           ? source.str
           : undefined;
+      const specifierFields =
+        specifier === undefined || source === null
+          ? {}
+          : { specifier, specifierRange: rangeOf(source, statement) };
       for (const item of operands(statement).slice(1)) {
         const names = itemNames(item);
         if (names === null) continue;
         // `import all` is the symbol `All`; a name `All` is `(All, All)`.
         const all = symbol(item) === 'All';
         imports.push({
-          ...(specifier === undefined ? {} : { specifier }),
+          ...specifierFields,
           name: all ? '*' : names[0],
           local: all ? '*' : names[1],
+          ...(isWholeSourceItem(item) ? { whole: true as const } : {}),
           range: rangeOf(item, statement),
         });
       }
@@ -120,8 +134,20 @@ export function programInterface(source: string): ProgramInterface {
   return { imports, exports, diagnostics };
 }
 
+/** Whether `item` is the item of `import "…" as x`:
+ * `["Tuple", default, x, Whole]`. */
+export function isWholeSourceItem(item: MathJsonExpression | null): boolean {
+  return (
+    operator(item) === 'Tuple' &&
+    operands(item).length === 3 &&
+    symbol(operand(item, 1)) === 'default' &&
+    symbol(operand(item, 3)) === 'Whole'
+  );
+}
+
 /** The two names of an item, `[name, name]` for a symbol and `[a, b]` for
- * `["Tuple", a, b]`, or `null` for another shape. */
+ * `["Tuple", a, b]` (or `["Tuple", a, b, Whole]`), or `null` for another
+ * shape. */
 function itemNames(item: MathJsonExpression): [string, string] | null {
   const name = symbol(item);
   if (name !== null) return [name, name];

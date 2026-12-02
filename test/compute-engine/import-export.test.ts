@@ -404,6 +404,55 @@ describe('Program: Import', () => {
     expect(importer.bindings.get('lim')).toBe(owner.bindings.get('threshold'));
   });
 
+  test('a whole-source import: Tuple(default, local, Whole)', () => {
+    const owner = exporter();
+    const requests: unknown[] = [];
+    ce.importResolver = (request) => {
+      requests.push(request);
+      return { scope: owner, name: 'threshold' };
+    };
+    const importer = ce.createScope({});
+    expect(
+      run(importer, [
+        'Program',
+        ['Import', "'logo'", ['Tuple', 'default', 'logo', 'Whole']],
+        'logo',
+      ])
+    ).toEqual(5);
+    expect(requests).toEqual([
+      { specifier: 'logo', name: 'default', whole: true },
+    ]);
+    expect(importer.bindings.get('logo')).toBe(
+      owner.bindings.get('threshold')
+    );
+    // An unresolved whole-source import adds the marker `whole`.
+    ce.importResolver = () => undefined;
+    expect(
+      run(ce.createScope({}), [
+        'Program',
+        ['Import', "'logo'", ['Tuple', 'default', 'logo', 'Whole']],
+      ])
+    ).toEqual(error('unresolved-import', 'default', 'logo', 'whole'));
+    // The first name is `default`.
+    expect(
+      run(ce.createScope({}), [
+        'Program',
+        ['Import', "'logo'", ['Tuple', 'other', 'logo', 'Whole']],
+      ])
+    ).toEqual(
+      error('unexpected-argument', '("other", "logo", "Whole")')
+    );
+    // The item needs a specifier, and is not an export item.
+    expect(
+      run(ce.createScope({}), [
+        'Program',
+        ['Import', 'Nothing', ['Tuple', 'default', 'logo', 'Whole']],
+      ])
+    ).toEqual(
+      error('unexpected-argument', '("default", "logo", "Whole")')
+    );
+  });
+
   test('a resolver answer that names another source name', () => {
     const owner = exporter();
     ce.importResolver = () => ({ scope: owner, name: 'threshold' });

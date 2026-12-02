@@ -4800,12 +4800,29 @@ function moduleStatement(ce: ComputeEngine, op: Expression): Expression {
   });
 }
 
+/** Whether `item` is the item `Tuple(default, local, Whole)` of the
+ * whole-source import `import "…" as local`. */
+function isWholeSourceItem(item: Expression): boolean {
+  return (
+    isFunction(item, 'Tuple') &&
+    item.nops === 3 &&
+    sym(item.ops[0]) === 'default' &&
+    sym(item.ops[2]) === 'Whole'
+  );
+}
+
 /** The name and the local name of an item `name` or `Tuple(name, local)`
- * of an `Import` or `Export` statement, or `undefined` for another form. */
-function moduleItem(item: Expression): [string, string] | undefined {
+ * of an `Import` or `Export` statement, or `undefined` for another form.
+ * With `whole`, an import item, the item can also be
+ * `Tuple(default, local, Whole)` (`import "…" as local`). */
+function moduleItem(
+  item: Expression,
+  whole = false
+): [string, string] | undefined {
   const name = sym(item);
   if (name !== undefined) return [name, name];
-  if (!isFunction(item, 'Tuple') || item.nops !== 2) return undefined;
+  if (!isFunction(item, 'Tuple')) return undefined;
+  if (item.nops !== 2 && !(whole && isWholeSourceItem(item))) return undefined;
   const [first, second] = [sym(item.op1), sym(item.op2)];
   return first === undefined || second === undefined
     ? undefined
@@ -4839,7 +4856,7 @@ function topLevelDeclaredNames(ce: ComputeEngine, op: Expression): string[] {
  * Errors: `unresolved-import` (no answer of the resolver, no binding of the
  * name in the scope of the answer, or no resolver for an import with no
  * specifier; its arguments are the requested name, then the specifier when
- * there is one), `import-conflict` (two imports of one local name, a top-level
+ * there is one, then `whole` for a whole-source item), `import-conflict` (two imports of one local name, a top-level
  * declaration of the program with that name, or a binding of the scope that
  * is not a view), `unsupported-import-all` (the item `All`),
  * `unsupported-specifier` (a specifier when no resolver is set, with the
@@ -4864,13 +4881,20 @@ function bindProgramImports(
   const pending = new Map<Expression, View[]>();
   // The arguments of `unresolved-import`: the specifier tells the message
   // which source does not have the name.
-  const unresolved = (op: Expression, name: string, specifier?: string) =>
+  // A whole-source import (`import "…" as x`) adds the marker `whole`.
+  const unresolved = (
+    op: Expression,
+    name: string,
+    specifier?: string,
+    whole = false
+  ) =>
     moduleError(
       ce,
       op,
       'unresolved-import',
       name,
-      ...(specifier === undefined ? [] : [specifier])
+      ...(specifier === undefined ? [] : [specifier]),
+      ...(whole && specifier !== undefined ? ['whole'] : [])
     );
   for (const op of imports) {
     const [from, ...items] = isFunction(op) ? op.ops : [];
@@ -4888,7 +4912,7 @@ function bindProgramImports(
         error = moduleError(ce, op, 'unsupported-import-all');
         break;
       }
-      const names = moduleItem(item);
+      const names = moduleItem(item, specifier !== undefined);
       if (names === undefined) {
         error = moduleError(ce, op, 'unexpected-argument', item.toString());
         break;
@@ -4907,12 +4931,13 @@ function bindProgramImports(
       const found = resolver?.({
         ...(specifier !== undefined ? { specifier } : {}),
         name,
+        ...(isWholeSourceItem(item) ? { whole: true as const } : {}),
       });
       // The name in the source scope is the requested name, not the local
       // name, unless the resolver names it.
       const sourceName = found?.name ?? name;
       if (found === undefined || !found.scope.bindings.has(sourceName)) {
-        error = unresolved(op, name, specifier);
+        error = unresolved(op, name, specifier, isWholeSourceItem(item));
         break;
       }
       views.push({

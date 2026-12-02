@@ -149,6 +149,104 @@ describe('the notebook case', () => {
   });
 });
 
+describe('a whole-source import', () => {
+  /** A resolver of one source `logo` whose value is the constant
+   * `threshold` of cell A, answered for the export `default`. */
+  function logoResolver(requests: unknown[]): ImportResolver {
+    return (request) => {
+      requests.push(request);
+      return request.specifier === 'logo' && request.name === 'default'
+        ? { scope: cellA, name: 'threshold' }
+        : undefined;
+    };
+  }
+
+  test('the resolver is asked for `default`, with `whole`', () => {
+    const requests: unknown[] = [];
+    const result = runIn(cell(), 'import "logo" as logo\nlogo + 1', {
+      resolveImport: logoResolver(requests),
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(6);
+    // Once by the static check of the run, once by the run.
+    expect(requests).toEqual([
+      { specifier: 'logo', name: 'default', whole: true },
+      { specifier: 'logo', name: 'default', whole: true },
+    ]);
+  });
+
+  test('the same resolver serves `from "…" import default as …`', () => {
+    const requests: unknown[] = [];
+    const result = runIn(
+      cell(),
+      'from "logo" import default as logo\nlogo + 1',
+      { resolveImport: logoResolver(requests) }
+    );
+    expect(result.value.json).toEqual(6);
+    expect(requests[0]).toEqual({ specifier: 'logo', name: 'default' });
+  });
+
+  test('an unresolved source is reported at the item', () => {
+    const source = 'import "nope" as n\nn';
+    expect(
+      located(
+        source,
+        checkEpsil(ce, source, { resolveImport: logoResolver([]) })
+          .diagnostics
+      )
+    ).toEqual([
+      {
+        code: 'unresolved-import',
+        at: '"nope" as n',
+        message:
+          'Static error: the source "nope" has no value to import in `import "nope" as n`',
+      },
+    ]);
+  });
+
+  test('`from "…" import default as …` keeps the message that names the name', () => {
+    const source = 'from "nope" import default as n\nn';
+    expect(
+      located(
+        source,
+        checkEpsil(ce, source, { resolveImport: logoResolver([]) })
+          .diagnostics
+      ).map((d) => d.message)
+    ).toEqual([
+      'Static error: `default` cannot be imported from "nope" in `from "nope" import default as n`',
+    ]);
+  });
+
+  test('hover and completion ask the resolver with `whole`', () => {
+    const requests: unknown[] = [];
+    const source = 'import "logo" as logo\nlogo + 1';
+    expect(
+      epsilHover(ce, source, source.lastIndexOf('logo') + 1, {
+        resolveImport: logoResolver(requests),
+      })
+    ).toMatchObject({ name: 'logo', kind: 'variable', detail: 'integer' });
+    expect(requests).toContainEqual({
+      specifier: 'logo',
+      name: 'default',
+      whole: true,
+    });
+    const items = epsilCompletions(ce, 'import "logo" as logo\nlo', 25, {
+      resolveImport: logoResolver([]),
+    }).items.filter((i) => i.label === 'logo');
+    expect(items).toEqual([
+      expect.objectContaining({ kind: 'variable', detail: 'integer' }),
+    ]);
+  });
+
+  test('definition: the item is the definition site of the local name', () => {
+    const source = 'import "logo" as logo\nlogo';
+    expect(epsilDefinition(ce, source, source.length - 1)).toEqual({
+      name: [17, 21],
+      header: [7, 21],
+    });
+  });
+});
+
 describe('the rules at the level of the source', () => {
   test('R1: imports come first, at the top level', () => {
     for (const [source, code] of [

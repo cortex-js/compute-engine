@@ -83,6 +83,7 @@ import {
   type BindingGroup,
 } from './occurrences.js';
 import { parseEpsil } from './parse-epsil.js';
+import { isWholeSourceItem } from './program-interface.js';
 import { islandParser } from './latex-islands.js';
 import { SPECIFIER_WORDS } from './parser.js';
 import {
@@ -5705,6 +5706,7 @@ export function collectDeclarations(
         const def = importedDefinition(resolveImport, {
           ...(specifier === undefined ? {} : { specifier }),
           name,
+          ...(isWholeSourceItem(item) ? { whole: true as const } : {}),
         });
         if (def !== undefined)
           record(local, { kind: 'value', type: definitionTypeText(def) });

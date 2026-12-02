@@ -1,6 +1,7 @@
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { formatEpsil, programInterface } from '../../src/epsil';
+import { isWholeSourceItem } from '../../src/epsil/program-interface';
 import { epsilHighlightTokens } from '../../src/epsil-highlight';
 
 // The syntax of `import` and `export`
@@ -120,6 +121,16 @@ describe('IMPORT: the forms', () => {
       'import `import` as i',
       ['Import', 'Nothing', ['Tuple', 'import', 'i']],
     ],
+    [
+      'a whole source',
+      'import "logo" as logo',
+      ['Import', { str: 'logo' }, ['Tuple', 'default', 'logo', 'Whole']],
+    ],
+    [
+      'a whole source with a raw string and a verbatim name',
+      'import #"Sales "2026""# as `as`',
+      ['Import', { str: 'Sales "2026"' }, ['Tuple', 'default', 'as', 'Whole']],
+    ],
   ])('%s: `%s`', (_what, source, expected) => {
     expect(statements(source)).toEqual([expected]);
   });
@@ -149,6 +160,23 @@ describe('IMPORT: the forms', () => {
     expect(statement.sourceOffsets).toEqual([0, 27]);
     expect(statement.fn[2].sourceOffsets).toEqual([18, 24]);
     expect(statement.fn[3].sourceOffsets).toEqual([26, 27]);
+  });
+
+  test('the range of a whole-source import: the item runs from the string', () => {
+    const [value] = parseEpsil('import "logo" as logo');
+    const statement = (value as { fn: any[] }).fn[1];
+    expect(statement.sourceOffsets).toEqual([0, 21]);
+    expect(statement.fn[1].sourceOffsets).toEqual([7, 13]);
+    expect(statement.fn[2].sourceOffsets).toEqual([7, 21]);
+  });
+
+  test('a whole-source import and a list import of one program', () => {
+    expect(
+      statements('import "Sales 2026" as sales\nfrom "primes" import sieve')
+    ).toEqual([
+      ['Import', { str: 'Sales 2026' }, ['Tuple', 'default', 'sales', 'Whole']],
+      ['Import', { str: 'primes' }, 'sieve'],
+    ]);
   });
 });
 
@@ -344,6 +372,36 @@ describe('IMPORT and EXPORT: diagnostics', () => {
       [['closing-bracket-expected', [7, 8]]],
     ],
     ['an active word as a name', 'import if', [['reserved-word', [7, 9]]]],
+    [
+      'a whole source without `as`',
+      'import "logo"\nlogo',
+      [['literal-expected', [7, 13]]],
+    ],
+    [
+      'a whole source with a name instead of `as`',
+      'import "logo" logo',
+      [['literal-expected', [14, 18]]],
+    ],
+    [
+      'a whole source with no name after `as`',
+      'import "logo" as',
+      [['symbol-expected', [16, 16]]],
+    ],
+    [
+      'a whole source with an interpolated specifier',
+      'import "\\(x)" as y',
+      [['invalid-import-specifier', [7, 13]]],
+    ],
+    [
+      'a whole source in a block',
+      'do { import "a" as b }',
+      [['misplaced-import', [5, 20]]],
+    ],
+    [
+      'a whole source after another statement',
+      'x = 1\nimport "a" as b',
+      [['import-not-first', [6, 21]]],
+    ],
     ['`import` in an expression', 'y = import', [['reserved-word', [4, 10]]]],
     ['`export` in an expression', 'f(export)', [['reserved-word', [2, 8]]]],
   ])('%s: `%s`', (_what, source, expected) => {
@@ -417,6 +475,8 @@ describe('IMPORT and EXPORT: serializeEpsil()', () => {
     ['import All', 'import All'],
     ['import x, all, `as` as `from`', 'import x, `all`, `as` as from'],
     ['import `import`, `while` as n', 'import `import`, `while` as n'],
+    ['import "logo" as logo', 'import "logo" as logo'],
+    ['import #"a"b"# as `all`', 'import "a\\"b" as `all`'],
     ['export a, b as c', 'export a, b as c'],
     ['export const k = 5', 'export const k = 5'],
     ['const k = 5\nexport k', 'export const k = 5'],
@@ -453,6 +513,7 @@ describe('IMPORT and EXPORT: the formatter', () => {
     ['import samples,gain   as g', 'import samples, gain as g\n'],
     ['from   "./g.epsil"  import area', 'from "./g.epsil" import area\n'],
     ['from "./g.epsil" import all', 'from "./g.epsil" import all\n'],
+    ['import   "logo"   as   logo', 'import "logo" as logo\n'],
     ['import (a,\n  b as c,\n)', 'import (a, b as c)\n'],
     ['import(a, b)', 'import (a, b)\n'],
     ['import `all`,`as` as `from`', 'import `all`, `as` as `from`\n'],
@@ -533,6 +594,17 @@ describe('IMPORT and EXPORT: the highlighter', () => {
     ]);
   });
 
+  test('the `as` of a whole-source import', () => {
+    expect(words('import "logo" as logo\nx as y')).toEqual([
+      'import:moduleKeyword',
+      'as:moduleKeyword',
+      'logo:variableName',
+      'x:variableName',
+      'as:variableName',
+      'y:variableName',
+    ]);
+  });
+
   test('`as` in a parenthesized list over several lines', () => {
     expect(words('import (\n  a as b,\n)\nx as y')).toEqual([
       'import:moduleKeyword',
@@ -575,6 +647,7 @@ describe('programInterface()', () => {
       { name: 'gain', local: 'g', range: at('gain as g') },
       {
         specifier: './geometry.epsil',
+        specifierRange: at('"./geometry.epsil"'),
         name: 'area',
         local: 'area',
         range: at('area'),
@@ -610,9 +683,47 @@ describe('programInterface()', () => {
     expect(
       programInterface('from "./g.epsil" import all\nimport All').imports
     ).toEqual([
-      { specifier: './g.epsil', name: '*', local: '*', range: [24, 27] },
+      {
+        specifier: './g.epsil',
+        specifierRange: [5, 16],
+        name: '*',
+        local: '*',
+        range: [24, 27],
+      },
       { name: 'All', local: 'All', range: [35, 38] },
     ]);
+  });
+
+  test('a whole-source import', () => {
+    const source = 'import "Sales 2026" as sales\nfrom "primes" import sieve';
+    expect(programInterface(source)).toEqual({
+      imports: [
+        {
+          specifier: 'Sales 2026',
+          specifierRange: [7, 19],
+          name: 'default',
+          local: 'sales',
+          whole: true,
+          range: [7, 28],
+        },
+        {
+          specifier: 'primes',
+          specifierRange: [34, 42],
+          name: 'sieve',
+          local: 'sieve',
+          range: [50, 55],
+        },
+      ],
+      exports: [],
+      diagnostics: [],
+    });
+  });
+
+  test('a three-name item whose first name is not `default` is not whole', () => {
+    // Hand-written MathJSON: the parser makes no such item.
+    expect(isWholeSourceItem(['Tuple', 'default', 'logo', 'Whole'])).toBe(true);
+    expect(isWholeSourceItem(['Tuple', 'other', 'logo', 'Whole'])).toBe(false);
+    expect(isWholeSourceItem(['Tuple', 'default', 'logo'])).toBe(false);
   });
 
   test('a misplaced statement is not part of the interface', () => {

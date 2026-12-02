@@ -1,4 +1,4 @@
-## [Unreleased]
+## 0.210.0 _2026-12-02_
 
 ### New Features
 
@@ -22,6 +22,22 @@
 
   A binding at the top level of a program, which another cell can read, and
   a name that starts with `_` get no warning. The program still runs.
+
+- **Epsil imports a source as a whole: `import "…" as name`** (CE-2296). A
+  notebook cell can now use a block that has one value and no exported names,
+  such as a picture or a table, by its label:
+
+  ```epsil
+  import "Sales 2026" as sales
+  from "primes" import sieve
+  ```
+
+  It is the same import as `from "Sales 2026" import default as sales`: the
+  resolver receives `{ specifier, name: "default", whole: true }`, so a
+  resolver that answers the export `default` serves both spellings.
+  `programInterface()` marks the import with `whole: true`, and gives every
+  import with a specifier a `specifierRange`, the range of the string, so
+  that a host that renames a block can rewrite it.
 
 ### Behavior Changes
 

@@ -1531,6 +1531,8 @@ export class Parser {
   //   import (a, b,)                → ["Import", Nothing, a, b]
   //   from "./g.epsil" import area  → ["Import", {str:"./g.epsil"}, area]
   //   from "./g.epsil" import all   → ["Import", {str:"./g.epsil"}, All]
+  //   import "logo" as logo         → ["Import", {str:"logo"},
+  //                                      ["Tuple", default, logo, Whole]]
   //   export a, b as c              → ["Export", a, ["Tuple", b, c]]
   //   export const k = 5            → ["Declare", k, …], ["Export", k]
   //
@@ -1559,32 +1561,38 @@ export class Parser {
     );
   }
 
+  /** The specifier string of an import, at the cursor: a single-line string
+   * with no interpolation, a name that the host or the loader reads, not a
+   * value of the program. */
+  private parseImportSpecifier(): MathJsonExpression {
+    const specTok = this.advance(); // STRING
+    this.harvest(specTok);
+    const parts = specTok.parts ?? [];
+    if (/^#*"""/.test(specTok.text))
+      this.error(
+        ['invalid-import-specifier', 'multiline'],
+        specTok.start,
+        specTok.end
+      );
+    else if (parts.some((part) => typeof part !== 'string'))
+      this.error(
+        ['invalid-import-specifier', 'interpolated'],
+        specTok.start,
+        specTok.end
+      );
+    const text = parts.filter((part) => typeof part === 'string').join('');
+    return this.wrap({ str: text }, specTok.start, specTok.end);
+  }
+
   /** `import item, …`, `import (item, …)` or `import all`, with an optional
    * `from "specifier"` head whose `from` token is `fromTok` (already
-   * consumed, the cursor on the string). */
+   * consumed, the cursor on the string); or the whole-source import
+   * `import "specifier" as local`. */
   private parseImportStatement(fromTok?: Token): MathJsonExpression | null {
     const start = (fromTok ?? this.current).start;
     let source: MathJsonExpression | null = null;
     if (fromTok !== undefined) {
-      const specTok = this.advance(); // STRING
-      this.harvest(specTok);
-      const parts = specTok.parts ?? [];
-      // A specifier is a single-line string with no interpolation: a name
-      // that the host or the loader reads, not a value of the program.
-      if (/^#*"""/.test(specTok.text))
-        this.error(
-          ['invalid-import-specifier', 'multiline'],
-          specTok.start,
-          specTok.end
-        );
-      else if (parts.some((part) => typeof part !== 'string'))
-        this.error(
-          ['invalid-import-specifier', 'interpolated'],
-          specTok.start,
-          specTok.end
-        );
-      const text = parts.filter((part) => typeof part === 'string').join('');
-      source = this.wrap({ str: text }, specTok.start, specTok.end);
+      source = this.parseImportSpecifier();
       const t = this.current;
       if (t.type !== 'SYMBOL' || t.text !== 'import' || t.precededByLinebreak) {
         this.error(['literal-expected', 'import'], t.start, t.end);
@@ -1593,6 +1601,12 @@ export class Parser {
       }
     }
     const kw = this.advance(); // 'import'
+    if (
+      fromTok === undefined &&
+      this.check('STRING') &&
+      !this.current.precededByLinebreak
+    )
+      return this.parseWholeSourceImport(kw);
     source ??= this.wrap({ sym: 'Nothing' }, kw.start, kw.end);
 
     let items: MathJsonExpression[];
@@ -1624,6 +1638,52 @@ export class Parser {
       );
     }
 
+    return this.finishImport(source, items, start);
+  }
+
+  /** `import "specifier" as local`, after the `import` keyword `kw`: the
+   * source as a whole, which is the export `default` of the source. The item
+   * is `["Tuple", default, local, Whole]`, with the range from the string to
+   * the local name; the symbol `Whole` marks the form, and a reader of the
+   * first two names sees `from "specifier" import default as local`. `as` is
+   * required: a specifier is not a name. */
+  private parseWholeSourceImport(kw: Token): MathJsonExpression | null {
+    const source = this.parseImportSpecifier();
+    const as = this.current;
+    if (as.type !== 'SYMBOL' || as.text !== 'as' || as.precededByLinebreak) {
+      // At the string when the statement ends there (`import "logo"`).
+      if (this.endsStatement(as))
+        this.error(
+          ['literal-expected', 'as'],
+          this.localStart(source) ?? kw.start,
+          this.previousEnd()
+        );
+      else this.error(['literal-expected', 'as'], as.start, as.end);
+      this.recoverAtStatementBoundary();
+      return null;
+    }
+    this.advance();
+    const local = this.parseModuleItemName();
+    if (local === null) {
+      this.recoverAtStatementBoundary();
+      return null;
+    }
+    const itemStart = this.localStart(source) ?? kw.start;
+    const item = this.wrap(
+      ['Tuple', { sym: 'default' }, local, { sym: 'Whole' }],
+      itemStart,
+      this.previousEnd()
+    );
+    return this.finishImport(source, [item], kw.start);
+  }
+
+  /** The `Import` statement from `start` to the last token, with the
+   * diagnostics of its place in the program. */
+  private finishImport(
+    source: MathJsonExpression,
+    items: MathJsonExpression[],
+    start: number
+  ): MathJsonExpression {
     const end = this.previousEnd();
     if (!this.atTopLevelOfProgram())
       this.error(['misplaced-import'], start, end);
