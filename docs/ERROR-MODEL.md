@@ -2085,7 +2085,19 @@ Not in this rule, for a declared parameter and for an annotated one:
 
 - An element of a declared `broadcastable<T>` map or of a point-list map: with
   `h` declared `(broadcastable<integer>) -> integer`, `h([m, 1])` applies the
-  body to `m` (`[2m, 2]`). A list at a plain scalar parameter is not mapped:
+  body to `m` (`[2m, 2]`). An element with a declared type that neither fits
+  the parameter nor is provably outside it is decided by its value. With no
+  value, its cell is the call of the function on it, which stays by the rule
+  above: with `z` declared `real`, `h([z, 1])` is `[h(z), 2]`, then `[6, 2]`
+  after `z := 3`, and an `incompatible-type` error in the first cell after
+  `z := 1.5`. Two limits. When a mapped parameter has a type that can hold a
+  list (`broadcastable<number | list<number>>`), such an element with no value
+  is still the `incompatible-type` error of its cell. When another mapped
+  argument is a list of lists, the row maps again and the element is a scalar
+  beside a mapped argument (the next item): with `F` declared
+  `(broadcastable<integer>, broadcastable<real>) -> real` and assigned
+  `(k, x) ↦ k x`, `F([z], [[1, 2]])` is `[[z, 2z]]`, as `F(z, [1, 2])` is
+  `[z, 2z]`. A list at a plain scalar parameter is not mapped:
   the parameter is strict, and with `h` declared `(integer) -> integer`,
   `h([m, 1])` is an `incompatible-type` error (P2 of
   `docs/plans/2026-11-28-parameter-binding-model.md`).

@@ -588,7 +588,12 @@ import {
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
 } from './validate.js';
-import { admissionOf, concreteValueOf } from './value-membership.js';
+import {
+  admissionOf,
+  concreteValueOf,
+  evidenceAdmissionOf,
+  type Admission,
+} from './value-membership.js';
 import {
   functionLiteralArrowEffects,
   functionLiteralCallSignatureType,
@@ -9817,6 +9822,7 @@ export class BoxedFunction
           declaredOps,
           (x) => isFiniteBroadcastParticipant(x),
           options,
+          this,
           this.ops
         );
         if (mapped) return mapped;
@@ -10453,6 +10459,7 @@ export class BoxedFunction
           tail,
           isPostEvalBroadcastOperand,
           options,
+          this,
           tail.length === this.ops.length ? this.ops : undefined
         );
         if (mapped) return mapped;
@@ -11211,6 +11218,7 @@ export class BoxedFunction
           declaredOps,
           (x) => isFiniteBroadcastParticipant(x),
           options,
+          this,
           this.ops
         );
         if (mapped) return mapped;
@@ -11798,6 +11806,7 @@ export class BoxedFunction
           tail,
           isPostEvalBroadcastOperand,
           options,
+          this,
           tail.length === this.ops.length ? this.ops : undefined
         );
         if (mapped) return mapped;
@@ -19140,6 +19149,7 @@ function applyFunctionLiteralWith(
         ops,
         mapsOver,
         options,
+        expr,
         ops.length === expr.ops.length ? expr.ops : undefined
       ).then(
         (mapped) =>
@@ -19154,6 +19164,7 @@ function applyFunctionLiteralWith(
       ops,
       mapsOver,
       options,
+      expr,
       ops.length === expr.ops.length ? expr.ops : undefined
     );
     if (mapped) return mapped;
@@ -20808,6 +20819,9 @@ function declaredBroadcast(
   ops: ReadonlyArray<Expression>,
   isBroadcastOperand: (x: Expression, i: number) => boolean,
   options: Partial<EvaluateOptions> | undefined,
+  /** The call that is mapped: a cell that is a call of the function keeps
+   * its binding (`declaredBroadcastElement`). */
+  call: BoxedFunction,
   canonicalOps?: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (declaredWholeAbsence(plan, ops, canonicalOps)) return ce.Missing;
@@ -20858,7 +20872,8 @@ function declaredBroadcast(
             plan,
             value,
             isBroadcastOperand,
-            options
+            options,
+            call
           ) ??
             declaredBroadcastElement(
               ce,
@@ -20866,7 +20881,8 @@ function declaredBroadcast(
               literal,
               plan,
               value,
-              setup.mask
+              setup.mask,
+              call
             ).evaluate(options)
         );
         continue;
@@ -20878,7 +20894,8 @@ function declaredBroadcast(
           literal,
           plan,
           value,
-          setup.mask
+          setup.mask,
+          call
         ).evaluate(options)
       );
     }
@@ -21159,6 +21176,8 @@ async function declaredBroadcastAsync(
   ops: ReadonlyArray<Expression>,
   isBroadcastOperand: (x: Expression, i: number) => boolean,
   options: Partial<EvaluateOptions> | undefined,
+  /** The call that is mapped, as for `declaredBroadcast`. */
+  call: BoxedFunction,
   canonicalOps?: ReadonlyArray<Expression>
 ): Promise<Expression | undefined> {
   isBroadcastOperand = withTupleSlots(plan, isBroadcastOperand);
@@ -21232,7 +21251,8 @@ async function declaredBroadcastAsync(
               plan,
               value,
               isBroadcastOperand,
-              options
+              options,
+              call
             )
           : undefined;
         results.push(
@@ -21249,7 +21269,8 @@ async function declaredBroadcastAsync(
                       literal,
                       plan,
                       value,
-                      setup.mask
+                      setup.mask,
+                      call
                     ).evaluateAsync(options)
                   )
               )
@@ -21259,7 +21280,8 @@ async function declaredBroadcastAsync(
                 literal,
                 plan,
                 value,
-                setup.mask
+                setup.mask,
+                call
               ).evaluateAsync(options)
           ).catch((e) => {
             throw withBroadcastThrowContext(e, operator, setup.mapped, index);
@@ -21398,9 +21420,29 @@ function declaredElementError(
       continue;
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
+    // An element whose value or type does not refuse `t` is not an error
+    // (`elementVerdict`): it is a scalar beside the collections of the next
+    // level, where the body is applied to it, as in a direct call with a
+    // symbolic scalar beside a mapped argument.
+    if (elementVerdict(el, t) !== 'refute') continue;
     return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
   return undefined;
+}
+
+/**
+ * The verdict for the element `el` of a mapped list at a slot of element
+ * type `t`, when the declared type of `el` does not fit `t`: `admit` when
+ * its concrete value is a `t` (a symbol declared `number | string` that
+ * holds `4`, at `number`), `refute` when its concrete value is not a `t` or
+ * its type is provably outside `t`, `undecidable` otherwise (a symbol with
+ * no value, an expression typed `any`).
+ *
+ * A point type is decided before, component by component (`fitsPointSlot`):
+ * an element that it does not accept is refused here.
+ */
+function elementVerdict(el: Expression, t: Type): Admission {
+  return isPointParameterType(t) ? 'refute' : evidenceAdmissionOf(el, t);
 }
 
 /**
@@ -21517,6 +21559,12 @@ function declaredSlotType(
  * (`broadcastable<T>` itself would admit the nested collection). Only a
  * PROVABLE violation errors — an element of unknown type still binds, exactly
  * as `validateArguments` defers a provisional type.
+ *
+ * An element whose declared type does not fit `T` is decided by its concrete
+ * value when it has one (a symbol declared `number | string` that holds `4`
+ * fits `number`). With no concrete value and a type that `T` does not
+ * provably refuse, the expression returned is the call of the function on
+ * the row, with the binding of `call`, when `namedElementCall` allows it.
  */
 export function declaredBroadcastElement(
   ce: Expression['engine'],
@@ -21524,8 +21572,11 @@ export function declaredBroadcastElement(
   literal: Expression,
   plan: BroadcastSlotPlan,
   row: ReadonlyArray<Expression>,
-  mask: ReadonlyArray<boolean>
+  mask: ReadonlyArray<boolean>,
+  /** The call that is mapped, when it is a call by name. */
+  call?: BoxedFunction
 ): Expression {
+  let undecided = false;
   for (let i = 0; i < row.length; i++) {
     if (!mask[i]) continue;
     const t = plan.at(i).elements;
@@ -21548,12 +21599,54 @@ export function declaredBroadcastElement(
     }
     if (acceptsNaNPointElement(el, t)) continue;
     if (fitsPointSlot(el, t)) continue;
+    // The declared type of the element does not show that it fits `t`: its
+    // value decides when it has a concrete one. With `y` declared
+    // `number | tuple<real, real>` and `y := 4`, `y` fits `number`.
+    const verdict = elementVerdict(el, t);
+    if (verdict === 'admit') continue;
+    // With no concrete value, an element that `t` does not provably refuse
+    // is decided by the call of the function on it (`namedElementCall`).
+    if (
+      verdict === 'undecidable' &&
+      call !== undefined &&
+      namedElementCall(plan, mask)
+    ) {
+      undecided = true;
+      continue;
+    }
     return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
+  // The call on the row has the binding of the call that is mapped: a
+  // definition of the same name in the current scope does not take it.
+  if (undecided && call !== undefined) return call._withSameBinding(row);
   // The element binds whole: a collection element is not mapped again
   // (`ApplyWhole`; `Apply` of a literal with a `broadcastable<T>` parameter
   // maps over it).
   return ce._fn('ApplyWhole', [literal, ...row]);
+}
+
+/**
+ * Whether the cell of a declared-`broadcastable<T>` map for a row with an
+ * element that has no concrete value, and whose type neither fits `T` nor
+ * is provably outside it, is the call of the function on the row: the call
+ * checks the value of each argument, and stays unevaluated while an
+ * argument has none. With `T := (a: broadcastable<number>) ↦ 2a` and `y`
+ * declared `number | tuple<real, real>` with no value, `T([y, y])` is
+ * `[T(y), T(y)]`, as `T(y)` stays `T(y)`.
+ *
+ * Only in a call whose every mapped slot maps to the cells
+ * (`slotMapsOneRank` is false): the lazy map of such a call has the same
+ * element function (`lazyElementFunction`), so the size of the source does
+ * not change the value. At a slot that maps one rank, the call by name
+ * would map an element that is a list again, where the element binds whole:
+ * such an element is an `incompatible-type` error. So is such an element of
+ * a function literal applied in place, which has no name to call.
+ */
+function namedElementCall(
+  plan: BroadcastSlotPlan,
+  mask: ReadonlyArray<boolean>
+): boolean {
+  return !mask.some((m, j) => m && slotMapsOneRank(plan, j));
 }
 
 /** The function literal a declared-`broadcastable<T>` map applies per element,

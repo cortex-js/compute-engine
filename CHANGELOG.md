@@ -1,3 +1,26 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **A function with a `broadcastable<T>` parameter, applied to a list of
+  symbols whose declared type is wider than `T`, reads the value of each
+  symbol** (CE-2115). With `T := (a: broadcastable<number>) ↦ 2a` and `y`
+  declared `number | tuple<real, real>`, `T([y, y])` was a list of two
+  `incompatible-type` errors, also after `y := 4`, while `T(y)` and
+  `Apply` of the same function gave the value. Each element is now decided
+  by its value, and an element with no value stays as a call of the
+  function, as `T(y)` does:
+
+  ```
+  y := 4       T([y, y])   // was [Error, Error], now [8, 8]
+  y unset      T([y, y])   // was [Error, Error], now [T(y), T(y)]
+  ```
+
+  An element whose value the parameter refuses (`y := "ab"` for `y`
+  declared `number | string`) is still the `incompatible-type` error of its
+  cell. So is an element with no value at a parameter whose `T` can hold a
+  list, such as `broadcastable<number | list<number>>`.
+
 ## 0.210.1 _2026-12-02_
 
 ### Performance

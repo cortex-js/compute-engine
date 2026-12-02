@@ -1912,6 +1912,178 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
       ['Tuple', 2, 4],
     ]);
   });
+
+  // CE-2115. The declared type of `y` does not show that it fits `number`:
+  // the value of `y` decides, and with no value the cell is the call
+  // `T(y)`, which stays as the direct call `T(y)` stays.
+  //
+  // The three routes of a named call: a name assigned an annotated literal,
+  // a name declared with a signature and assigned a literal with no
+  // annotation, and a name declared with a signature and a literal as its
+  // `evaluate`.
+  const routes: [string, (ce: ComputeEngine) => void][] = [
+    ['assigned', (ce) => define(ce, 'T', T)],
+    [
+      'declared, then assigned',
+      (ce) => {
+        ce.declare('T', '(broadcastable<number>) -> any');
+        define(ce, 'T', fn(['Multiply', 2, 'a'], 'a'));
+      },
+    ],
+    [
+      'declared with an evaluate literal',
+      (ce) =>
+        ce.declare('T', {
+          signature: '(broadcastable<number>) -> any',
+          evaluate: fn(['Multiply', 2, 'a'], 'a'),
+        } as never),
+    ],
+  ];
+  for (const [what, declareT] of routes) {
+    test(`[y, y] with y := 4: ${what}`, async () => {
+      const ce = engine();
+      declareT(ce);
+      ce.declare('y', 'number | tuple<real, real>');
+      ce.assign('y', 4);
+      const x = ce.box(['T', ['List', 'y', 'y']] as never);
+      expect(x.evaluate().json).toEqual(['List', 8, 8]);
+      expect((await x.evaluateAsync()).json).toEqual(['List', 8, 8]);
+      expect(value(ce, ['T', ['List', 'y', 1]]).json).toEqual(['List', 8, 2]);
+    });
+
+    test(`[y, y] with no value for y stays, then follows the value: ${what}`, async () => {
+      const ce = engine();
+      declareT(ce);
+      ce.declare('y', 'number | tuple<real, real>');
+      const x = ce.box(['T', ['List', 'y', 'y']] as never);
+      const held = ['List', ['T', 'y'], ['T', 'y']];
+      expect(value(ce, ['T', 'y']).json).toEqual(['T', 'y']);
+      expect(x.evaluate().json).toEqual(held);
+      expect((await x.evaluateAsync()).json).toEqual(held);
+      expect(value(ce, ['T', ['List', 'y', 1]]).json).toEqual([
+        'List',
+        ['T', 'y'],
+        2,
+      ]);
+      ce.assign('y', 4);
+      expect(x.evaluate().json).toEqual(['List', 8, 8]);
+      ce.assign('y', ce.box(['Tuple', 1, 2]));
+      expect(x.evaluate().json).toEqual([
+        'List',
+        ['Tuple', 2, 4],
+        ['Tuple', 2, 4],
+      ]);
+    });
+  }
+
+  test('a cell that stays keeps the binding of the call', async () => {
+    // A definition of `T` in a later scope does not take the cells of a
+    // call that was boxed before it.
+    const ce = engine();
+    define(ce, 'T', T);
+    ce.declare('y', 'number | tuple<real, real>');
+    const x = ce.box(['T', ['List', 'y', 'y']] as never);
+    ce.pushScope();
+    ce.declare('T', '(number) -> number');
+    const v = x.evaluate();
+    const w = await x.evaluateAsync();
+    ce.popScope();
+    for (const cells of [v, w]) {
+      expect(cells.json).toEqual(['List', ['T', 'y'], ['T', 'y']]);
+      for (const cell of cells.ops!)
+        expect(cell.baseDefinition).toBe(x.baseDefinition);
+    }
+  });
+
+  test('a value that the parameter refuses is the error of its cell', () => {
+    const ce = engine();
+    define(ce, 'T', T);
+    ce.declare('w', 'number | string');
+    ce.assign('w', ce.string('ab'));
+    const v = value(ce, ['T', ['List', 'w', 1]]);
+    expect(errorCode(v.ops![0])).toBe('incompatible-type');
+    expect(v.ops![1].json).toBe(2);
+  });
+
+  test('a symbol declared real at broadcastable<integer>', () => {
+    const ce = engine();
+    ce.declare('h', '(broadcastable<integer>) -> integer');
+    define(ce, 'h', fn(['Multiply', 2, 'k'], 'k'));
+    ce.declare('z', 'real');
+    const x = ce.box(['h', ['List', 'z', 1]] as never);
+    expect(x.evaluate().json).toEqual(['List', ['h', 'z'], 2]);
+    ce.assign('z', 3);
+    expect(x.evaluate().json).toEqual(['List', 6, 2]);
+    ce.assign('z', 1.5);
+    expect(errorCode(x.evaluate().ops![0])).toBe('incompatible-type');
+  });
+
+  test('an element typed any is decided by its value', () => {
+    const ce = engine();
+    define(ce, 'T', T);
+    ce.declare('L', 'list<any>');
+    const x = ce.box(['T', ['List', ['First', 'L']]] as never);
+    expect(x.evaluate().json).toEqual(['List', ['T', ['First', 'L']]]);
+    ce.assign('L', ce.box(['List', 5, 6]));
+    expect(x.evaluate().json).toEqual(['List', 10]);
+    ce.assign('L', ce.box(['List', { str: 'ab' }, 6]));
+    expect(errorCode(x.evaluate().ops![0])).toBe('incompatible-type');
+  });
+
+  // Two mapped parameters. A row with a second list maps again, and `y` is
+  // then a scalar beside that list: the body is applied to it, as in the
+  // direct call `F(y, [1, 2])`.
+  test('two mapped parameters', () => {
+    const ce = engine();
+    define(
+      ce,
+      'F',
+      fn(
+        ['Add', 'a', 'b'],
+        typed('a', 'broadcastable<number>'),
+        typed('b', 'broadcastable<number>')
+      )
+    );
+    ce.declare('y', 'number | tuple<real, real>');
+    const flat = ce.box(['F', ['List', 'y', 'y'], ['List', 1, 2]] as never);
+    const nested = ce.box([
+      'F',
+      ['List', 'y', 'y'],
+      ['List', ['List', 1, 2], ['List', 3, 4]],
+    ] as never);
+    expect(flat.evaluate().json).toEqual([
+      'List',
+      ['F', 'y', 1],
+      ['F', 'y', 2],
+    ]);
+    expect(nested.evaluate().json).toEqual([
+      'List',
+      value(ce, ['F', 'y', ['List', 1, 2]]).json,
+      value(ce, ['F', 'y', ['List', 3, 4]]).json,
+    ]);
+    ce.assign('y', 4);
+    expect(flat.evaluate().json).toEqual(['List', 5, 6]);
+    expect(nested.evaluate().json).toEqual([
+      'List',
+      ['List', 5, 6],
+      ['List', 7, 8],
+    ]);
+  });
+
+  test('a parameter that maps one rank reads the value too', () => {
+    const ce = engine();
+    define(
+      ce,
+      'G',
+      fn(
+        ['Multiply', 2, 'a'],
+        typed('a', 'broadcastable<number | list<number>>')
+      )
+    );
+    ce.declare('w', 'number | string');
+    ce.assign('w', 4);
+    expect(value(ce, ['G', ['List', 'w', 'w']]).json).toEqual(['List', 8, 8]);
+  });
 });
 
 describe('A TRANSPARENT ALIAS OF A UNION BESIDE A MAP', () => {
