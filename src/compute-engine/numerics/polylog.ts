@@ -67,10 +67,8 @@ function polylogNegativeIntegerComplex(n: number, z: Complex): Complex {
 /**
  * Liₙ(z) for an integer order n, or `undefined` when n is outside the range
  * that this function handles (n < −EULERIAN_MAX_ORDER). The poles at z = 1
- * of the orders 1, 0 and −1 are returned as a complex infinity (the compiled
- * lane reads it as `Infinity`). For n ≤ −2, z = 1 is the point value ζ(n) of
- * the Hurwitz-zeta continuation, the same value `polylogReduce` gives in the
- * interpreter, not the pole of the rational closed form.
+ * of every order n ≤ 1 are returned as a complex infinity (the compiled
+ * lane reads it as `Infinity`), as Liₙ(z) ~ Γ(1 − n)(−ln z)ⁿ⁻¹ diverges.
  */
 function polylogIntegerOrderComplex(
   n: number,
@@ -83,7 +81,7 @@ function polylogIntegerOrderComplex(
   if (n === 0) return z.div(C_ONE.sub(z));
   if (n === -1) return z.div(C_ONE.sub(z).pow(2));
   if (n < -EULERIAN_MAX_ORDER) return undefined;
-  if (atOne) return hurwitzZetaComplex(new Complex(n, 0), C_ONE);
+  if (atOne) return new Complex(Infinity, 0);
   return polylogNegativeIntegerComplex(-n, z);
 }
 
@@ -199,6 +197,9 @@ function polylogInsideDisk(s: Complex, z: Complex): Complex {
 export function polylogOrderComplex(s: Complex, z: Complex): Complex {
   if (s.isNaN() || z.isNaN()) return C_NAN;
   if (z.isZero()) return C_ZERO;
+  // z = 1: ζ(s) for Re s > 1; Liₛ(z) ~ Γ(1 − s)(−ln z)ˢ⁻¹ diverges (or, on
+  // Re s = 1, has no limit) for Re s ≤ 1.
+  if (z.im === 0 && z.re === 1 && s.re <= 1) return new Complex(Infinity, 0);
   if (s.im === 0 && Number.isInteger(s.re)) {
     const r = polylogIntegerOrderComplex(s.re, z);
     if (r !== undefined) return r;
@@ -223,7 +224,7 @@ export function polylogOrderComplex(s: Complex, z: Complex): Complex {
  * agrees with the interpreter: z = 0 is 0, the orders 1, 0 and −1 are
  * −ln(1 − z), z/(1 − z) and z/(1 − z)², an integer order n ≥ 2 goes to the
  * dedicated kernel, and n ≤ −2 to the Eulerian closed form. A pole (z = 1
- * with s ∈ {1, 0, −1}) is `Infinity`. `NaN` for a genuinely complex value
+ * with s ≤ 1) is `Infinity`. `NaN` for a genuinely complex value
  * (z > 1, except for an order that is an integer ≤ 0, where the value is
  * a real rational function of z), and wherever `polylogOrderComplex`
  * declines.
@@ -243,6 +244,7 @@ export function polylogOrderReal(s: number, z: number): number {
     if (s === 0) return z === 1 ? Infinity : z / (1 - z);
     if (s === -1) return z === 1 ? Infinity : z / ((1 - z) * (1 - z));
   }
+  if (z === 1 && s <= 1) return Infinity;
   if (z > 1 && !(integerOrder && s <= 0)) return NaN;
   const r = polylogOrderComplex(new Complex(s, 0), new Complex(z, 0));
   return r.re;

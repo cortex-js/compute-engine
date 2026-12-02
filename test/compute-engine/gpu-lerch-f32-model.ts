@@ -1323,6 +1323,7 @@ export function gpuPolyLogModel(s: number, z: number): number {
     if (z === 1) return Infinity;
     return div(z, mul(sub(1, z), sub(1, z)));
   }
+  if (z === 1 && s < 1) return Infinity;
   if (s <= -2 && s >= -12 && s === floor(s) && z !== 1) {
     lastRoute = 'eulerian';
     const n = -s;

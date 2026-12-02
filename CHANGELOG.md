@@ -21,6 +21,20 @@
   cell. So is an element with no value at a parameter whose `T` can hold a
   list, such as `broadcastable<number | list<number>>`.
 
+- **`PolyLog(s, 1)` is `ζ(s)` only for `Re s > 1`, and a complex infinity
+  below it** (#680, contributed by [enumeratio](https://github.com/enumeratio)).
+  As `z → 1`, `Liₛ(z) ~ Γ(1 − s)(−ln z)ˢ⁻¹` diverges for `Re s < 1`, and on
+  `Re s = 1` there is no limit; `PolyLog` answered `Zeta(s)` for every order
+  `s`. `PolyLog(-1/2, 1)` was `Zeta(-1/2)` (`-0.2079`), `PolyLog(0.5, 1)` was
+  `-1.4604`, `PolyLog(-4.038, 1)` was `-0.000299`, `PolyLog(0.5 + 2i, 1)` was
+  `0.4405 − 0.3116i` and `PolyLog(1 + 2i, 1)` was `Zeta(1 + 2i)`; all are now
+  `ComplexInfinity`, as `PolyLog(0, 1)` and `PolyLog(-1, 1)` already were
+  (`PolyLog(1, 1)` stays `+∞`). `PolyLog(1.5, 1)`, `PolyLog(2, 1)` and
+  `PolyLog(3 + i, 1)` are still `Zeta(s)`. A symbolic order whose real part is
+  not known to exceed 1 stays unevaluated. The compiled JavaScript and GLSL
+  code give `Infinity` at `z = 1` for `Re s ≤ 1`, as for the orders 1, 0 and
+  −1.
+
 ## 0.210.1 _2026-12-02_
 
 ### Performance

@@ -1321,7 +1321,7 @@ vec2 _gpu_ir_poly_log_inversion(float s, float z) {
   _gpu_ir_poly_log: `// PolyLog(s, z). The integer orders the interpreter answers in closed form
 // come first, so the shader agrees with it there: z = 0 is 0; the orders 1,
 // 0 and -1 are -ln(1 - z), z/(1 - z) and z/(1 - z)^2, with a pole (+inf)
-// at z = 1; an order -n, 2 <= n <= 12, is the Eulerian closed form
+// at z = 1, as for every order s < 1; an order -n, 2 <= n <= 12, is the Eulerian closed form
 // z * sum_k A(n,k) z^k / (1 - z)^(n+1), which for |z| > 1 is summed in
 // u = z/(1 - z) and v = 1/(1 - z) (|u|, |v| <= 1 for z < -1) so that it does
 // not overflow. Every other order uses Li_s(z) = z * Phi(z, s, 1), and where
@@ -1346,6 +1346,8 @@ float _gpu_ir_poly_log(float s, float z) {
     // Not (1 - z)², which overflows for |z| above 1.8e19.
     return (z / (1.0 - z)) / (1.0 - z);
   }
+  // Li_s(1) diverges for s < 1 (the orders 1, 0 and -1 are above).
+  if (z == 1.0 && s < 1.0) return uintBitsToFloat(0x7f800000u);
   if (s <= -2.0 && s >= -12.0 && s == floor(s) && z != 1.0) {
     int n = int(-s);
     // Row n of the Eulerian numbers, built in place from row 0 = [1]:

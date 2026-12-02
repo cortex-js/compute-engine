@@ -515,7 +515,7 @@ export const GLSL_COMPLEX_SPECIAL_HELPERS: Readonly<Record<string, string>> = {
   return vec3(v, rsz + abs(other.x) + abs(other.y) + mag);
 }`,
   // PolyLog(s, z): the real helper on the real axis where it has a value;
-  // ζ(s) at z = 1; z Φ(z, s, 1) by the series for |z| <= 1/2; then
+  // ζ(s) at z = 1 for Re s > 1, +inf below; z Φ(z, s, 1) by the series for |z| <= 1/2; then
   // _gpu_ir_cpolylog_mu for |ln z| <= 3.5, which holds 1/2 < |z| <= 2;
   // then _gpu_ir_cpolylog_inv.
   _gpu_ir_cpolylog: `vec2 _gpu_ir_cpolylog(vec2 s, vec2 z) {
@@ -524,7 +524,7 @@ export const GLSL_COMPLEX_SPECIAL_HELPERS: Readonly<Record<string, string>> = {
     float r = _gpu_ir_poly_log(s.x, z.x);
     if ((floatBitsToUint(r) & 0x7FFFFFFFu) <= 0x7F800000u) return vec2(r, 0.0);
   }
-  if (z.x == 1.0 && z.y == 0.0) return _gpu_ir_czeta(s);
+  if (z.x == 1.0 && z.y == 0.0) return s.x > 1.0 ? _gpu_ir_czeta(s) : vec2(${INF}, 0.0);
   if (_gpu_ir_chypot(z.x, z.y) <= 0.5) {
     vec3 r = _gpu_ir_clerch_series(z, s, vec2(1.0, 0.0));
     return _gpu_ir_cz_mul(z, _gpu_ir_clerch_checked(r));
