@@ -69,6 +69,12 @@
   and `y.div(0·x)` gave `0`, but the value of `1 / (0·x)` is `~oo`. The
   simplified quotient is now kept, and `y.div(0·x)` gives `~oo·y / x`. The
   product `0·x · 1/(0·x)` now simplifies to `NaN`, its value, not to `0`.
+- **`Sinc` evaluates an operand that is not pure once** (CE-2144). Its
+  operand was evaluated a second time, to find an exact value such as
+  `Sinc(π) = 0`. With a host function `Tick` declared `pure: false` that
+  returns 1, 2, 3, … at each call, `Sinc(Repeat(Tick(), 3))` called `Tick`
+  six times and gave `[Sinc(1), Sinc(3), Sinc(5)]`. It now calls `Tick`
+  three times and gives `[Sinc(1), Sinc(2), Sinc(3)]`.
 
 ## 0.209.0 _2026-12-01_
 
