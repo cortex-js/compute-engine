@@ -11,6 +11,10 @@ import { isEligibleRealRewrite } from '../function-properties/index.js';
 import { isCollectionShaped } from '../collection-utils.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import {
+  isConstantThatMayBeZero,
+  isConstantZero,
+} from '../boxed-expression/maybe-zero.js';
+import {
   isProvablyScalar,
   isSquareMatrixTyped,
   mayBeMatrixValued,
@@ -568,6 +572,14 @@ function rationalizeQuadraticQuotient(x: Expression): Expression | undefined {
  * `x/x` as `1` (a generic symbol is treated as non-zero), so `x^a · x^{-a}`
  * is `1` and `x^a / x^b` is `x^{a-b}` for an unconstrained `x`.
  *
+ * A base that is the number 0, or a constant whose value may be zero (see
+ * `isConstantThatMayBeZero()`), is not a free symbol: its power with an
+ * exponent that is not positive has no finite value, and the combined power
+ * can have one. `0^x / 0^y` is `0/0` at `x = 2, y = 1`, but `0^{x-y}` is `0`.
+ * Such a base is combined only in a product where every exponent is
+ * positive: `0^a · 0^b` and `0^{a+b}` are both `0`. A quotient of such
+ * powers is never combined.
+ *
  * The base must not be provably non-finite (`isFinite === false`, for example
  * a symbol declared `signed_infinity`). At `u = +∞` and `a = 1`, the product
  * `u^a · u^{-a}` is `∞ · 0`, which is indeterminate, not `1`. A base whose
@@ -609,6 +621,11 @@ export function canCombineSameBase(
   kind: 'product' | 'quotient'
 ): boolean {
   if (base.isFinite === false) return false;
+  if (
+    isConstantThatMayBeZero(base) &&
+    (kind === 'quotient' || !exponents.every((e) => e.isPositive === true))
+  )
+    return false;
   // A base that draws (`Random()`) is a different value at each occurrence:
   // `Random()^2·Random()` is not `Random()^3`, and `Random()/Random()` is
   // not `1`.
@@ -1455,6 +1472,17 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
           because: 'a^m / a^n -> a^{m-n}',
         };
       }
+
+      // `0^n / 0^n` is `0/0`, `∞/∞` or `NaN/NaN` for each `n`, so its value
+      // is `NaN`. The rule above does not combine a base that is zero, so
+      // that `0^x / 0^y` keeps its value at each point.
+      if (
+        baseNum?.isSame(baseDenom) &&
+        expNum?.isSame(expDenom) &&
+        isConstantZero(baseNum) &&
+        baseNum.type.matches('number')
+      )
+        return { value: ce.NaN, because: '0^n / 0^n -> NaN' };
     }
 
     // a^m / a -> a^{m-1}

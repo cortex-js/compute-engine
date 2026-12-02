@@ -39,6 +39,14 @@
 
 ### Resolved Issues
 
+- **Simplifying a quotient or a product of two powers of 0 keeps the two
+  powers** (CE-2201). `simplify()` gave `0^(x-y)` for `0^x / 0^y`, and
+  `0^(x+y)` for `0^x · 0^y`. At `x = 2, y = 1` the quotient is `0/0`, which
+  is `NaN`, but `0^(x-y)` is `0`. A quotient of two powers of 0, or of a
+  constant whose value may be zero, now stays as written, and so does a
+  product of such powers unless every exponent is positive (`z·z` with `z`
+  a constant of value 0 is still `0`). Powers of a free symbol still
+  combine: `a^x / a^y` is `a^(x-y)`.
 - **The Epsil static check reports a type error in a member of a
   conformance block** (CE-2197). In
   `type S is P { function on(self: S, h: any) -> string { g(3) } }`, with

@@ -1213,10 +1213,14 @@ export const SIMPLIFY_RULES: Rule[] = [
       // a scalar, and the integer powers of the same base are combined, as
       // `evaluate()` combines them: `f(x)^2·f(x)^{-1}` is `f(x)`. The test
       // `canCombineSameBase()` below does not combine them, because the type
-      // of `f(x)` does not exclude a collection.
+      // of `f(x)` does not exclude a collection. A base that may be zero
+      // (`z·f(x)` with `z` a constant of value 0) takes this path only with a
+      // positive exponent: `(z·f(x))^2·(z·f(x))^{-1}` is `0·∞`, not `z·f(x)`,
+      // and `canCombineSameBase()` refuses it.
       const scalarPowerOfPossibleMatrix =
         !hasMatrix &&
         exactIntegerSign(exp) !== '' &&
+        (exactIntegerSign(exp) === '+' || !isConstantThatMayBeZero(base)) &&
         !hasCollectionShape(base) &&
         mayBeTensorProductOperand(base);
 
