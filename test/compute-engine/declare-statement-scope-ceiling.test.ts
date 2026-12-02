@@ -174,7 +174,9 @@ describe('a top-level `let` of an Epsil program', () => {
     const result = run(
       'function h(x) { let g = () => do { x = x + 1; x }; 3 }\nh(1)'
     );
-    expect(result.diagnostics).toEqual([]);
+    expect(result.diagnostics.map((d) => d.message)).toEqual([
+      ['unused-variable', 'g'],
+    ]);
     expect(result.value?.json).toBe(3);
   });
 

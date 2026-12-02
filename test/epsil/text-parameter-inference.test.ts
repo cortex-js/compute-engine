@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // A use of an untyped function parameter at a text parameter
@@ -18,7 +19,10 @@ function run(source: string): ReturnType<typeof executeEpsil> {
   const ce = new ComputeEngine();
   const parseLatex = (latex: string): MathJsonExpression =>
     ce.parse(latex).json;
-  return executeEpsil(ce, source, { parseLatex });
+  const result = executeEpsil(ce, source, { parseLatex });
+  // Some programs below bind a local that they never read.
+  result.diagnostics = withoutUnreadLocals(result.diagnostics);
+  return result;
 }
 
 describe('EPSIL — a text use followed by a collection use of a parameter', () => {

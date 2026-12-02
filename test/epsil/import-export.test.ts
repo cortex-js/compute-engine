@@ -15,6 +15,7 @@ import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations';
 import { documentBindings } from '../../src/epsil/occurrences';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import type { ImportResolver } from '../../src/compute-engine/global-types';
+import { withoutUnreadLocals } from '../utils';
 
 // The wiring of `import` and `export` into Epsil
 // (`docs/EPSIL-LANGUAGE-MODEL.md`, "Imports and exports"): the option `resolveImport`
@@ -191,7 +192,10 @@ describe('the rules at the level of the source', () => {
       ].join('\n'),
       { resolveImport: resolverOf(CELL_A, cellA) }
     );
-    expect(result.diagnostics).toEqual([]);
+    // The local `threshold` is assigned again before it is read.
+    expect(result.diagnostics.map((d) => d.message)).toEqual([
+      ['overwritten-before-read', 'threshold'],
+    ]);
     expect(result.value.json).toEqual(['List', 2, 5]);
   });
 
@@ -438,9 +442,11 @@ describe('the static diagnostic read-only-import', () => {
    * exports of cell A: the text at the range of each, and the text of its
    * note. */
   function writes(source: string) {
-    return checkEpsil(ce, source, {
-      resolveImport: resolverOf(CELL_A, cellA),
-    }).diagnostics.map((d) => ({
+    return withoutUnreadLocals(
+      checkEpsil(ce, source, {
+        resolveImport: resolverOf(CELL_A, cellA),
+      }).diagnostics
+    ).map((d) => ({
       code: d.code,
       at: source.slice(d.range[0], d.range[1]),
       notes: (d.notes ?? []).map(

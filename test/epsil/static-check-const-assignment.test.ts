@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { checkSource } from '../../src/cli/check';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // An assignment to a name that an earlier top-level `const` declaration
@@ -16,8 +17,10 @@ import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations';
 const DESCRIPTION = (name: string) =>
   `cannot assign a value to the constant \`${name}\``;
 
+// The programs below assign constants, and many of their locals are never
+// read: the diagnostics are read without the warnings about such locals.
 function check(source: string) {
-  return checkSource(source).diagnostics.map((d) => ({
+  return withoutUnreadLocals(checkSource(source).diagnostics).map((d) => ({
     message: d.message,
     at: source.slice(d.range[0], d.range[1]),
     notes: (d.notes ?? []).map((n) => ({
@@ -31,7 +34,9 @@ function check(source: string) {
 }
 
 function run(source: string, ce = new ComputeEngine()) {
-  return executeEpsil(ce, source);
+  const result = executeEpsil(ce, source);
+  result.diagnostics = withoutUnreadLocals(result.diagnostics);
+  return result;
 }
 
 describe('ENGINE: THE REFUSAL CARRIES A STABLE CODE', () => {
@@ -461,12 +466,12 @@ function sites(
 }
 
 const CHECK = (source: string) =>
-  sites(source, checkSource(source).diagnostics);
+  sites(source, withoutUnreadLocals(checkSource(source).diagnostics));
 const RUN = (source: string, ce = new ComputeEngine()) => {
   const r = executeEpsil(ce, source);
   return {
     value: r.value.toString(),
-    diagnostics: sites(source, r.diagnostics),
+    diagnostics: sites(source, withoutUnreadLocals(r.diagnostics)),
   };
 };
 

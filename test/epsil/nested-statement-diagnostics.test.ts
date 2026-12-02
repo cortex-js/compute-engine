@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // A NESTED statement (in a loop body, a function body, an `if` branch, a
@@ -16,11 +17,13 @@ function run(
   ce = new ComputeEngine()
 ): ReturnType<typeof executeEpsil> & { at: string[]; codes: string[] } {
   const result = executeEpsil(ce, source);
+  // Several programs below bind a local (`tmp`, `z`) that they never read.
+  const diagnostics = withoutUnreadLocals(result.diagnostics);
   return {
     ...result,
     // The source text under each diagnostic.
-    at: result.diagnostics.map((d) => source.slice(d.range[0], d.range[1])),
-    codes: result.diagnostics.map((d) => String(d.message[0])),
+    at: diagnostics.map((d) => source.slice(d.range[0], d.range[1])),
+    codes: diagnostics.map((d) => String(d.message[0])),
   };
 }
 

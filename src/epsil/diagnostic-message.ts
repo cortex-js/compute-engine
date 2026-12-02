@@ -124,6 +124,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The "match" on a "${args[0]}" value has no case for ${args[1]}; add a case for each, or a final "_" case`;
     case 'equation-not-assignment':
       return `"${args[0]}" here is an equation, not an assignment, and nothing reads its value; write "do { ${args[0]} }" to assign (a function that writes a variable outside itself also declares the "scope" effect), or "==" to compare`;
+    case 'unused-variable':
+      return `"${args[0]}" is never read; remove the declaration (keep its value as a statement if it has an effect), or start the name with "_" if the value is not needed`;
+    case 'overwritten-before-read':
+      return `The value given to "${args[0]}" here is never read: "${args[0]}" is assigned again before it is read`;
     case 'list-changed-in-place':
       return `A list does not change in place, and "${args[1]}" is not a function of a list: write "${args[0]} = append(${args[0]}, ${args[2]})"`;
     case 'add-to-one-element-list':

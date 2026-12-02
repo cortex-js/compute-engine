@@ -529,6 +529,7 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
       single.diagnostics.map((d) => d.message)
     );
     expect(listed.diagnostics.map((d) => d.message)).toEqual([
+      ['unused-variable', 'ignored'],
       ['runtime-error', 'bad', '', 'bad'],
     ]);
     // The asynchronous route reports it too.
@@ -539,6 +540,7 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
       { parseLatex: (latex) => ce3.parse(latex).json }
     );
     expect(async.diagnostics.map((d) => d.message)).toEqual([
+      ['unused-variable', 'ignored'],
       ['runtime-error', 'bad', '', 'bad'],
     ]);
   });

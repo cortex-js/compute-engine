@@ -234,6 +234,18 @@ Write `1 => do { a = 2 }` to assign, or `1 => a == 2` if the comparison was mean
 
 The warning applies to the whole body of a `match` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (`a[1] = 2`, `p.x = 2`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (`let r = match k { 1 => a = 2 }`, a lambda passed to `map` or `solve`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.
 
+## `unused-variable`
+
+A `let` or `const` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in `function f(n) { let unused = n * 2; n + 1 }` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.
+
+Remove the declaration, or read the name where it was meant. When the value has an effect (`let r = print(x)`), keep it as a statement (`print(x)`). When the value is not needed, start the name with `_` (`let _t = …`), which gets no warning. An assignment to the name is not a read. A binding at the top level of a program gets no warning, because another cell of a notebook, or the host, can read it. It is a warning: the program still runs.
+
+## `overwritten-before-read`
+
+A local variable is given a value, by its `let` or by an assignment statement, and the next statement of the same block that uses the name assigns it again, before anything reads the first value. So in `let s = 0; s = n * n; s` the value `0` is never read.
+
+Remove the first value (`let s = n * n`), or read the name where it was meant. The warning is given only when no path of the program can read the first value: not when the second assignment is in a branch, when a function, a comprehension or a held expression of the scope reads the name, when a `break` or a `continue` is between the two statements, for a `const`, or for a binding at the top level of a program. It is a warning: the program still runs.
+
 ## `list-changed-in-place`
 
 A list was changed in place with a method, as in JavaScript or Python: `xs.push(e)` or `xs.append(e)`. An Epsil list is a value and does not change in place, and a list has no `push` or `append` member. Write `xs = append(xs, e)`, which gives a new list and assigns it to `xs`. To build a list in a loop, a comprehension is often shorter: `[e for x in xs]`.

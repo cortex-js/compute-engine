@@ -1,5 +1,28 @@
 ## [Unreleased]
 
+### New Features
+
+- **Epsil warns about a local variable whose value is never read**
+  (CE-2186). `checkEpsil`, `epsil check` and a program run give the warning
+  `unused-variable` for a `let` or `const` of a block, of a loop body or of
+  a function body whose name nothing reads, and `overwritten-before-read`
+  for a value that the next statement that uses the name replaces:
+
+  ```epsil
+  function f(n: integer) -> integer {
+    let unused = n * 2   // unused-variable: "unused" is never read
+    n + 1
+  }
+  function g(n: integer) -> integer {
+    let s = 0            // overwritten-before-read
+    s = n * n
+    s
+  }
+  ```
+
+  A binding at the top level of a program, which another cell can read, and
+  a name that starts with `_` get no warning. The program still runs.
+
 ### Behavior Changes
 
 - **`Negate` and `Add` of a union of lists are typed one list at a time**

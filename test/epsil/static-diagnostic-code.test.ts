@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { checkEpsil } from '../../src/epsil/check-epsil';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // A `static-type-error` diagnostic carries the engine error code in its
@@ -12,7 +13,10 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 
 /** The `code` of each diagnostic and the source text at its range. */
 function check(source: string): [string | undefined, string][] {
-  return checkEpsil(new ComputeEngine(), source).diagnostics.map((d) => [
+  // Some programs below bind a local that they never read.
+  return withoutUnreadLocals(
+    checkEpsil(new ComputeEngine(), source).diagnostics
+  ).map((d) => [
     d.code,
     source.slice(d.range[0], d.range[1]),
   ]);

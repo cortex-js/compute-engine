@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 //
 // A use of a local of a block before the statement that declares it is a
@@ -19,8 +20,9 @@ function run(source: string): {
   const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
   return {
     value: value.json,
-    // The code of each diagnostic and the source text at it.
-    diagnostics: diagnostics.map((d) => [
+    // The code of each diagnostic and the source text at it. Some programs
+    // below declare a local that they never read.
+    diagnostics: withoutUnreadLocals(diagnostics).map((d) => [
       String(d.message[3] ?? d.message[0]),
       source.slice(d.range[0], d.range[1]),
     ]),

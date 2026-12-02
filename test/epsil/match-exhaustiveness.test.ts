@@ -338,7 +338,7 @@ describe('MATCH EXHAUSTIVENESS — where the subject type comes from', () => {
           let (u, v) = (1, 2)
           match u { red() => 1 }
         }`)
-    ).toEqual([]);
+    ).toEqual([['unused-variable', 'v']]);
   });
 
   test('a shadowing binding makes the name unknown again', () => {

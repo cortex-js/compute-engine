@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { explainErrorCode } from '../../src/epsil/error-explanations';
+import { withoutUnreadLocals } from '../utils';
 
 // Block declarations establish fixed contracts; initialization may occur later.
 // Declaration placement and statement-only assignment remain static rules,
@@ -448,9 +449,10 @@ describe('A REASSIGNMENT KEEPS THE TYPE OF THE LOCAL', () => {
 describe('REVIEW FIXES OF THE RULES OF BLOCK LOCALS', () => {
   const epsil = (source: string) => {
     const r = executeEpsil(new ComputeEngine(), source);
+    // Several programs below give a local a value that they never read.
     return {
       value: r.value?.toString(),
-      codes: r.diagnostics.map((d) =>
+      codes: withoutUnreadLocals(r.diagnostics).map((d) =>
         String(
           d.message[0] === 'static-type-error' ? d.message[3] : d.message[0]
         )

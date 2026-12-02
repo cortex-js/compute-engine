@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { checkEpsil } from '../../src/epsil/check-epsil';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../utils';
 
 // CE-2219: a function with no declared signature that calls itself with a
 // named argument matches the names against the parameters of its own
@@ -18,7 +19,10 @@ function run(source: string) {
 }
 
 function check(source: string) {
-  return checkEpsil(new ComputeEngine(), source).diagnostics.map((d) => d.code);
+  // Some programs below declare a local that they never read.
+  return withoutUnreadLocals(
+    checkEpsil(new ComputeEngine(), source).diagnostics
+  ).map((d) => d.code);
 }
 
 describe('CE-2219: a named self-call of a function', () => {

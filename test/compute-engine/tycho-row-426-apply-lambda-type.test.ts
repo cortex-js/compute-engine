@@ -38,6 +38,7 @@ import {
   isFunction,
 } from '../../src/compute-engine/boxed-expression/type-guards';
 import { isSubtype } from '../../src/common/type/subtype';
+import { withoutUnreadLocals } from '../utils';
 import type { Type } from '../../src/common/type/types';
 
 type Json = any;
@@ -1041,7 +1042,9 @@ describe('row 426 fourth review: every store of a plain value copies it', () => 
       const ce = new ComputeEngine();
       ce.declare('y', 'real');
       const result = executeEpsil(ce, `function f(x) { ${body} }\nf(3)`);
-      expect(result.diagnostics).toEqual([]);
+      // The second and third bodies give `r` a first value that they never
+      // read, and the third never reads `s`.
+      expect(withoutUnreadLocals(result.diagnostics)).toEqual([]);
       expect(result.value.toString()).toBe('If(y < 3, {3}, {0})');
     }
   });

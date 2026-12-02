@@ -502,3 +502,18 @@ export function opsReads(f: () => void): number {
   }
   return count;
 }
+
+/**
+ * The diagnostics other than the warnings about a local whose value is never
+ * read (`unused-variable`, `overwritten-before-read`). A test of another rule
+ * whose program has such a local, on purpose, reads its diagnostics with
+ * this filter.
+ */
+export function withoutUnreadLocals<T extends { message: unknown }>(
+  diagnostics: readonly T[]
+): T[] {
+  return diagnostics.filter((d) => {
+    const code = Array.isArray(d.message) ? d.message[0] : d.message;
+    return code !== 'unused-variable' && code !== 'overwritten-before-read';
+  });
+}
