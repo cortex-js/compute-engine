@@ -7242,6 +7242,60 @@ class SymbolicRecursion {
 const activeApplications = new Map<number, number>();
 
 /**
+ * The applications of a constructor function whose declared result is its
+ * own type (`function P(r: real) -> P { (r, 2 * r) }`) that are running: the
+ * result marker of the literal, the structural hash of the literal, and the
+ * depth of the application in `activeApplications`.
+ *
+ * The body of such a function computes the payload, not a value of the type,
+ * and the constructor checks the payload against the definition and tags it
+ * (`installConstructorFunction()`). So, in that application, the result
+ * check of the marker (the `Typed` handler) does not apply: a tuple payload
+ * is never a value of the nominal type. The exemption is for that
+ * application only, at its depth: the same literal can also be the value of
+ * an ordinary function, whose result check applies, also in a call that the
+ * body of the constructor makes.
+ */
+const payloadApplications: {
+  marker: Expression;
+  hash: number;
+  depth: number;
+}[] = [];
+
+/** Apply `literal` with `f`, as the constructor function of a type whose
+ * declared result is that type: `marker`, the result marker of the literal,
+ * gives the payload in this application (`isPayloadMarkerOfApplication()`).
+ * With no marker, `f` runs as it is. */
+export function applyAsConstructorPayload<T>(
+  literal: Expression,
+  marker: Expression | undefined,
+  f: () => T
+): T {
+  if (marker === undefined) return f();
+  const hash = literal.hash;
+  payloadApplications.push({
+    marker,
+    hash,
+    depth: (activeApplications.get(hash) ?? 0) + 1,
+  });
+  try {
+    return f();
+  } finally {
+    payloadApplications.pop();
+  }
+}
+
+/** True when `marker`, the `Typed` result marker of a function literal, is
+ * evaluated in an application that `applyAsConstructorPayload()` started,
+ * and not in another application of the same literal nested in it. */
+export function isPayloadMarkerOfApplication(marker: Expression): boolean {
+  return payloadApplications.some(
+    (x) =>
+      x.marker === marker && (activeApplications.get(x.hash) ?? 0) === x.depth
+  );
+}
+
+/**
  * The call frames of the applications whose statements are awaited
  * (`ApplyOptions.awaitStatements`) and have not ended, each with the
  * structural hash of its literal, and the number of such applications for
@@ -9462,6 +9516,19 @@ function makeLambda(
    * route leaves such an application unevaluated, and its answer must not
    * be served to the asynchronous route, or the reverse.
    */
+  /** The result marker of the literal (the `Typed` last statement of the
+   *  body), or `undefined`. */
+  const resultMarker = isFunction(bodyFn.ops[bodyFn.ops.length - 1], 'Typed')
+    ? bodyFn.ops[bodyFn.ops.length - 1]
+    : undefined;
+  /** `C` when a call of a constructor function applies this literal and
+   *  gives its payload (`isPayloadMarkerOfApplication()`): the same literal
+   *  can be the value of an ordinary function too, whose result check makes
+   *  another answer, and the two answers must not be confused. */
+  const payloadKey = (): string =>
+    resultMarker !== undefined && isPayloadMarkerOfApplication(resultMarker)
+      ? 'C'
+      : '';
   const applicationMemoArgs = (
     args: ReadonlyArray<Expression>,
     iterationStatements: ReadonlyArray<Expression> | undefined,
@@ -9470,7 +9537,7 @@ function makeLambda(
     iterationStatements === undefined &&
     args.every((a) => isNumber(a)) &&
     isPureComputedEffects(effectsOf(body))
-      ? `${asyncOnly ? 'A' : ''}${ce._factsHidden() ? 'H' : ''}|${args
+      ? `${asyncOnly ? 'A' : ''}${ce._factsHidden() ? 'H' : ''}${payloadKey()}|${args
           .map((a) => (Object.is(a.re, -0) ? '-0' : JSON.stringify(a.json)))
           .join('|')}`
       : undefined;

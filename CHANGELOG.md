@@ -39,6 +39,14 @@
 
 ### Resolved Issues
 
+- **An Epsil constructor function can declare its own type as its result**
+  (CE-2199). With `type P = tuple<x: real, y: real>` and
+  `function P(r: real) -> P { (r, 2 * r) }`, `P(3)` was an
+  `incompatible-type` error, because the tuple that the body returns was
+  checked against `P`. The body returns the payload, which the constructor
+  checks against the definition of the type: `P(3)` is now `P(3, 6)`, as
+  without the declared result. Compiled code of such a constructor function
+  no longer declines.
 - **Simplifying a quotient or a product of two powers of 0 keeps the two
   powers** (CE-2201). `simplify()` gave `0^(x-y)` for `0^x / 0^y`, and
   `0^(x+y)` for `0^x · 0^y`. At `x = 2, y = 1` the quotient is `0/0`, which

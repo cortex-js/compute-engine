@@ -98,6 +98,7 @@ import {
   callFrameReceivedCollection,
   exactArgumentSources,
   inlineCallParameters,
+  isPayloadMarkerOfApplication,
   literalArgumentsWithDefaults,
   noteShieldedResult,
   shadowsQualifiedName,
@@ -6982,6 +6983,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // An error of the evaluation of the statement is the value: it is
         // not replaced by `Nothing` or by the error of the ascription.
         if (statement !== undefined) return v.isValid ? statement : v;
+        // The result marker of a constructor function that names its own
+        // type: the body returns the payload, which the constructor checks.
+        if (
+          options.expression !== undefined &&
+          isPayloadMarkerOfApplication(options.expression)
+        )
+          return v;
         return ascriptionViolation(options.engine, v, t) ?? v;
       },
       // Only the ascribed operand is evaluated, not the type.
@@ -6992,6 +7000,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // An error of the evaluation of the statement is the value, as in
         // `evaluate` above.
         if (statement !== undefined) return v.isValid ? statement : v;
+        if (
+          options.expression !== undefined &&
+          isPayloadMarkerOfApplication(options.expression)
+        )
+          return v;
         return ascriptionViolation(options.engine, v, t) ?? v;
       },
     },

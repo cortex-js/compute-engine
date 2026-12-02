@@ -728,7 +728,10 @@ export function recordLowering(
       decline(e, `${what}, a variant of a sum`);
     const t = type(v);
     const n = def.elements.length;
-    const pt = payload.type.type;
+    // A body declared of the type itself (`function V2(r: real) -> V2 {
+    // (r, 2 * r) }`) is proven by the static type of its tuple, as in
+    // `declared()`.
+    const pt = payloadType(payload, d.nominal);
     const values: V[] | undefined =
       typeof pt !== 'object' || pt.kind !== 'tuple' || pt.elements.length !== n
         ? undefined
