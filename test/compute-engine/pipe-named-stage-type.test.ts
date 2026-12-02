@@ -5,9 +5,12 @@
  * is `unknown`: before, every such pipe was typed `unknown`, and the Epsil
  * static check could not see `let s: string = 16 |> sqrt`.
  *
- * A user name (`x |> f`) is not typed: the held name can only be looked up
- * where the type is read, and a function parameter with the same name is
- * the function the pipe calls (`pipeNamedStageType`, `library/core.ts`).
+ * The name of a user function (`x |> f`) is bound in the scope of the pipe
+ * when the pipe is canonicalized, as in the call `f(x)`, and the pipe is
+ * typed as that call (`pipeUserFunctionStage`, `library/core.ts`). A name
+ * that resolves to a value there, such as a function parameter, stays held
+ * and is not typed: the type is read in another scope, where the name can
+ * resolve to another binding.
  */
 
 import { ComputeEngine } from '../../src/compute-engine';
@@ -38,7 +41,11 @@ describe('a pipe whose stage is an operator name', () => {
 
   test('gets the broadcast lift of the operator', () => {
     const ce = new ComputeEngine();
-    const { value } = check(ce, ['Pipe', ['List', 1, 4, 9], 'Sqrt'], 'vector<3>');
+    const { value } = check(
+      ce,
+      ['Pipe', ['List', 1, 4, 9], 'Sqrt'],
+      'vector<3>'
+    );
     expect(value).toBe('[1,2,3]');
   });
 
@@ -55,16 +62,82 @@ describe('a pipe whose stage is an operator name', () => {
 });
 
 describe('a pipe whose stage is a user name', () => {
-  // The stage is held unbound, so its name could only be looked up where the
-  // type is read. A function parameter with the same name is the function
-  // the pipe calls, so a user name is not typed (`resolvesToSystemBinding`).
-  test('is not typed', () => {
+  // The canonical handler binds the name of a user function in the scope of
+  // the pipe, so the pipe is typed as the call of that function.
+  test('of a user function is typed as the call', () => {
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('x \\mapsto x^2'));
-    check(ce, ['Pipe', 3, 'f'], 'unknown');
-    // `[1, 2] |> f` maps the function over the list.
-    const { value } = check(ce, ['Pipe', ['List', 1, 2], 'f'], 'unknown');
+    check(ce, ['Pipe', 3, 'f'], 'number');
+    expect(ce.box(['f', 3]).type.toString()).toBe('number');
+    // `[1, 2] |> f` maps the function over the list, as `f([1, 2])` does.
+    const { value } = check(ce, ['Pipe', ['List', 1, 2], 'f'], 'vector<2>');
     expect(value).toBe('[1,4]');
+    expect(ce.box(['f', ['List', 1, 2]]).type.toString()).toBe('vector<2>');
+  });
+
+  test('of a host function is typed by its signature', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(real) -> string',
+      evaluate: () => ce.string('s'),
+    });
+    check(ce, ['Pipe', 3, 'h'], 'string');
+  });
+
+  test('of a broadcastable function keeps the lift of a topic typed `unknown`', () => {
+    // `source()` is typed `unknown` and gives a list, which `twice` maps.
+    const ce = new ComputeEngine();
+    ce.declare('source', {
+      signature: '() -> unknown',
+      evaluate: () => ce.box(['List', 1, 2]),
+    });
+    ce.declare('twice', {
+      signature: '(broadcastable<real>) -> real',
+      evaluate: ([x]) => x.mul(2),
+    });
+    const pipe = ce.box(['Pipe', ['source'], 'twice']);
+    const value = pipe.evaluate();
+    expect(value.toString()).toBe('[2,4]');
+    expect(isSubtype(value.type.type, pipe.type.type)).toBe(true);
+  });
+
+  test('of an overload set is typed as the call', () => {
+    // The clause `broadcastable<number>` receives the list whole, so the
+    // call `m([1, 2])` is typed `unknown`, and the pipe too.
+    const ce = new ComputeEngine();
+    const clause = (body: any, param: string, type: string) => [
+      'Function',
+      body,
+      ['Typed', param, `'${type}'`],
+    ];
+    ce.box([
+      'DefineFunction',
+      'm',
+      clause(['Add', 'x', 1], 'x', 'broadcastable<number>'),
+    ]).evaluate();
+    ce.box(['DefineFunction', 'm', clause('s', 's', 'string')]).evaluate();
+    expect(ce.box(['m', ['List', 1, 2]]).type.toString()).toBe('unknown');
+    const { value } = check(ce, ['Pipe', ['List', 1, 2], 'm'], 'unknown');
+    expect(value).toBe('[2,3]');
+  });
+
+  test('read in a scope where the name has another binding is not typed', () => {
+    // The pipe calls the `f` of the popped scope, which maps over the list.
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('f', {
+      signature: '(broadcastable<real>) -> real',
+      evaluate: ([x]) => x.mul(2),
+    });
+    const pipe = ce.box(['Pipe', ['List', 1, 2], 'f']);
+    ce.popScope();
+    expect(pipe.type.toString()).toBe('unknown');
+    expect(pipe.evaluate().toString()).toBe('[2,4]');
+  });
+
+  test('that is not defined is not typed', () => {
+    const ce = new ComputeEngine();
+    check(ce, ['Pipe', 3, 'g'], 'unknown');
   });
 
   test('a parameter that has the name of a global is not typed by the global', () => {
@@ -122,8 +195,9 @@ describe('the Epsil static check', () => {
       value: '4',
       diagnostics: [],
     });
-    expect(
-      run('let g = (x) => x + 1\nlet n: integer = 3 |> g\nn')
-    ).toEqual({ value: '4', diagnostics: [] });
+    expect(run('let g = (x) => x + 1\nlet n: integer = 3 |> g\nn')).toEqual({
+      value: '4',
+      diagnostics: [],
+    });
   });
 });

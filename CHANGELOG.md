@@ -37,6 +37,19 @@
   `indexed_collection<number> | list<tuple^2>`, not
   `indexed_collection<number>`.
 
+### Resolved Issues
+
+- **A pipe into a user function has the type of the call of that function**
+  (CE-2116). `x |> f` is `f(x)`, but when `f` was a function of the program
+  or of the host, the pipe had the type `unknown`, and its value was not
+  checked where it is used. With `function nr(t: real) -> nothing {…}` in
+  Epsil, `(t |> nr) + 3` now gives the error "expected `number`, got
+  `nothing`", as `nr(t) + 3` does, and so does `y + 3` after
+  `let y = t |> nr`. After `ce.assign('f', ce.parse('x \\mapsto x^2'))`,
+  `ce.box(['Pipe', 3, 'f']).type` was `unknown` and is now `number`. A stage
+  that is a parameter or a variable that holds a function is still not
+  typed.
+
 ## 0.209.0 _2026-12-01_
 
 ### Breaking Changes
