@@ -179,6 +179,23 @@ describe('a mapping operator over an untyped operand', () => {
     expect(ce2.box(['g', 2]).isValid).toBe(false);
   });
 
+  test('not at a parameter declared a set or a matrix', () => {
+    // A mapping operator gives a list for a list: never a set, and a
+    // matrix-accepting slot refuses an operand whose shape is not stated.
+    const ce2 = new ComputeEngine();
+    expect(ce2.box(['SetMinus', ['Multiply', 2, 'w'], 'p']).isValid).toBe(
+      false
+    );
+    expect(
+      ce2.box(['Determinant', ['Add', 'u', ['Multiply', 2, 'v']]]).isValid
+    ).toBe(false);
+    ce2.assign(
+      'f',
+      ce2.box(['Function', ['Length', 's'], ['Typed', 's', "'set<number>'"]])
+    );
+    expect(ce2.box(['f', ['Multiply', 2, 'y']]).isValid).toBe(false);
+  });
+
   test('at a parameter declared a list, of a name declared a function', () => {
     const ce2 = new ComputeEngine();
     ce2.declare('g', 'function');

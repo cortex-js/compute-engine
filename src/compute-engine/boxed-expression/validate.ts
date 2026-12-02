@@ -165,6 +165,10 @@ import {
 // the strength of their static element type.
 const INDEXED_COLLECTION_OF_NUMBER = parseType('indexed_collection<number>');
 
+// The value of a mapping operator over a list: `mapsOverUntypedOperand()`
+// admits such an operator only at a slot that accepts it.
+const LIST_OF_INTEGERS = parseType('list<integer>');
+
 // `typeCouldBeNumericCollection` / `typeCouldBeNumericTuple` — the COULD-
 // semantics predicates `checkNumericArgs` uses to admit collection/tuple
 // operands — are imported from `collection-utils.ts`, where the
@@ -808,12 +812,19 @@ export function isUntypedAtCollectionSlot(
  * value in a list. The argument check admits such an operand
  * provisionally, and the evaluation decides from the value (CE-2195). A
  * free name that only such operators typed (`z` after `2z`) is one too.
+ *
+ * Such an operator gives a list for a list, never a set, so the slot must
+ * accept a list of numbers. A slot with a matrix arm (`hasMatrixArm()`)
+ * refuses an operand whose shape is not stated. So at a set slot
+ * (`SetMinus`) or a slot that accepts a matrix (`Determinant`, the second
+ * operand of `LinearSolve`), `2a` and `A + 2B` are still refused.
  */
 export function mapsOverUntypedOperand(
   expr: Expression,
   slot: Type = 'collection'
 ): boolean {
   if (!typeCouldBeNumericCollection(slot)) return false;
+  if (!isSubtype(LIST_OF_INTEGERS, slot) || hasMatrixArm(slot)) return false;
   if (isMappedNumberFreeName(expr)) return true;
   if (!isFunction(expr) || !expr.isValid) return false;
   if (expr.operatorDefinition?.broadcastable !== true) return false;
