@@ -70,6 +70,24 @@
 
 ### Resolved Issues
 
+- **A series keeps the function that each call of its expression was written
+  with** (CE-2128). A `Series` boxed before a scope that declares another
+  function of the same name was the series of the new function:
+
+  ```js
+  ce.declare('h', 'function');
+  ce.assign('h', ce.box(['Function', ['Power', 't', 2], 't']));
+  const s = ce.box(['Series', ['h', 'x'], 'x', 0, 3]);
+  ce.pushScope();
+  ce.declare('h', 'function');
+  ce.assign('h', ce.box(['Function', ['Multiply', 't', 100], 't']));
+  s.evaluate(); // was 100x + BigO(x^4), now x^2 + BigO(x^4)
+  ```
+
+  The same applies to a library function, such as `Sin`, in a scope that
+  declares a user function `Sin`. When calls of one name in the expression
+  have two definitions, the series stays unevaluated.
+
 - **In Epsil, a function can call itself with named arguments** (CE-2219).
   When the function declares no signature before its definition, the named
   self-call was an `argument-names-unavailable` error, and the definition
