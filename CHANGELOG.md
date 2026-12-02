@@ -413,6 +413,13 @@
   computed the type of each list in the body although it reads only its
   shape. A graph of 66 rows that took 2.0 s to build on 0.208.0 and 3.4 s on
   0.209.0 now takes 2.4 s.
+- **Writing a point with a range coordinate as LaTeX no longer computes the
+  bound of the range** (CE-2295). `toLatex()` of
+  `PointList(0, Range(1, Length(L)))` evaluated `L`, three times for each
+  point, to learn whether the range is finite: a regression of 0.209.0 for
+  `PointList`, and the behavior of earlier releases for a `Tuple` with such
+  a coordinate. A range is now infinite only when a bound is written as an
+  infinity, and nothing is evaluated.
 
 ## 0.209.0 _2026-12-01_
 
