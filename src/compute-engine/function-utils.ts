@@ -6407,6 +6407,13 @@ export function renameCapturingBinder(
  * (`withFormulaValues()`, `library/calculus.ts`): with `G := sin(x)`,
  * `Sum(G, Limits(x, 1, 3))` becomes `Sum(sin(x), Limits(x_1, 1, 3))`.
  *
+ * `callValueAt`, when given, gives the function value that the rewrite puts
+ * in place of the operator of a call that no binder shadows
+ * (`callOfFunctionParameter()`, `library/calculus.ts`), or `undefined` when
+ * it keeps the call. A free name of that value captures too: in
+ * `w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)` applied to `t ↦ t·y`, the index
+ * `y` is renamed, and the `y` of the value stays the `y` of the caller.
+ *
  * `undefined` when `node` binds no name that captures, and when the rename
  * cannot be decided before the node runs: the rewrite then puts the value
  * below the binder as it is.
@@ -6423,7 +6430,8 @@ export function renameCapturingBinder(
 export function renameBinderCapturingValues(
   node: Expression,
   shadowed: ReadonlySet<string> | undefined,
-  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined
+  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
+  callValueAt?: (app: Expression) => Expression | undefined
 ): Expression | undefined {
   if (!isFunction(node)) return undefined;
   const isLiteral = node.operator === 'Function';
@@ -6449,22 +6457,35 @@ export function renameBinderCapturingValues(
   // their names too.
   const values = new Map<Expression, ReadonlySet<string>>();
   const captured = new Set<string>();
+  const note = (
+    value: Expression | undefined,
+    here: ReadonlySet<string>
+  ): void => {
+    if (value === undefined) return;
+    let free = values.get(value);
+    if (free === undefined) {
+      free = freeNamesOf(value);
+      values.set(value, free);
+    }
+    for (const name of bound)
+      if (here.has(name) && free.has(name)) captured.add(name);
+  };
   rewriteWithBinders(
     node,
     (sym, here) => {
-      if (here === undefined || here.has(sym.symbol)) return sym;
-      const value = valueAt(sym);
-      if (value === undefined) return sym;
-      let free = values.get(value);
-      if (free === undefined) {
-        free = freeNamesOf(value);
-        values.set(value, free);
-      }
-      for (const name of bound)
-        if (here.has(name) && free.has(name)) captured.add(name);
+      if (here !== undefined && !here.has(sym.symbol)) note(valueAt(sym), here);
       return sym;
     },
-    shadowed
+    shadowed,
+    false,
+    undefined,
+    callValueAt === undefined
+      ? undefined
+      : (app, _ops, here) => {
+          if (here !== undefined && !here.has(app.operator))
+            note(callValueAt(app), here);
+          return undefined;
+        }
   );
   if (captured.size === 0) return undefined;
   return renameCapturingBinder(node, [...captured], [...values.keys()], false);

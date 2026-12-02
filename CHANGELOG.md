@@ -39,6 +39,11 @@
 
 ### Resolved Issues
 
+- **A derivative, an integral or a series of a sum whose summand calls a
+  function argument keeps the names of the argument apart from the index of
+  the sum** (CE-2207). With `g := w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)`,
+  `g(t ↦ t·y)` was `3`: the `y` of the argument was read as the index `y`.
+  It is now `2y`. `Integrate` and `Series` read such a sum the same way.
 - **An Epsil constructor function can declare its own type as its result**
   (CE-2199). With `type P = tuple<x: real, y: real>` and
   `function P(r: real) -> P { (r, 2 * r) }`, `P(3)` was an

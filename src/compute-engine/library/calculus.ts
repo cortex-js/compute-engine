@@ -541,7 +541,10 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
 /**
  * `expr` with each free symbol whose value is a formula in one of
  * `variables` replaced by that value (`formulaValueOf`). `visitApplication`
- * is the hook of `rewriteWithBinders` for the calls of `expr`.
+ * is the hook of `rewriteWithBinders` for the calls of `expr`, and
+ * `callValueAt` gives the function value that it applies in place of the
+ * operator of a call (`functionParameterValue`), which the rename below
+ * reads as it reads the value of a symbol.
  *
  * A binder of `expr` other than a calculus operator (`FORMULA_OPERATORS`)
  * does not capture a free name of a value: the index of a `Sum`, the
@@ -571,7 +574,8 @@ function withFormulaValues(
     app: Expression,
     ops: ReadonlyArray<Expression>,
     shadowed: ReadonlySet<string> | undefined
-  ) => Expression | undefined
+  ) => Expression | undefined,
+  callValueAt?: (app: Expression) => Expression | undefined
 ): Expression {
   // The value of each occurrence is read once: the rename reads it before
   // the rewrite does.
@@ -596,7 +600,12 @@ function withFormulaValues(
       const isLiteral = isFunction(node, 'Function');
       if (isFormulaOperator(node) || (isLiteral && node === expr))
         return undefined;
-      const renamed = renameBinderCapturingValues(node, shadowed, valueAt);
+      const renamed = renameBinderCapturingValues(
+        node,
+        shadowed,
+        valueAt,
+        callValueAt
+      );
       if (renamed === undefined) return undefined;
       if (isLiteral) {
         if (literals === undefined) {
@@ -703,12 +712,28 @@ function callOfFunctionParameter(
   replaced: Set<string>
 ): Expression | undefined {
   if (shadowed?.has(app.operator)) return undefined;
-  const value = calledParameterValue(ce, app);
-  if (value === undefined || !value.type.matches('function')) return undefined;
+  const value = functionParameterValue(ce, app);
+  if (value === undefined) return undefined;
   replaced.add(app.operator);
   return ce.function('Apply', [value, ...ops], {
     form: app.isCanonical ? 'canonical' : 'raw',
   });
+}
+
+/**
+ * The function that a parameter of the running function call holds, when
+ * that parameter is the operator of the call `app` (`calledParameterValue`):
+ * the value that `callOfFunctionParameter` applies in place of the call.
+ * `undefined` when the operator is not such a parameter.
+ */
+function functionParameterValue(
+  ce: ComputeEngine,
+  app: Expression
+): Expression | undefined {
+  const value = calledParameterValue(ce, app);
+  return value !== undefined && value.type.matches('function')
+    ? value
+    : undefined;
 }
 
 /**
@@ -7798,7 +7823,8 @@ volumes
                 diffVars,
                 undefined,
                 (app, appOps, shadowed) =>
-                  callOfFunctionParameter(ce, app, appOps, shadowed, replaced)
+                  callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
+                (app) => functionParameterValue(ce, app)
               );
 
               // A density or a distribution function of a continuous
@@ -8724,7 +8750,8 @@ volumes
                     appOps,
                     shadowed,
                     replaced
-                  )?.evaluate() ?? appliedFunctionLiteral(ce, app, appOps)
+                  )?.evaluate() ?? appliedFunctionLiteral(ce, app, appOps),
+                (app) => functionParameterValue(ce, app)
               );
           if (withValues !== lifted) {
             substitutedIntegrands.push(withValues);
@@ -11261,7 +11288,8 @@ volumes
           [x],
           undefined,
           (app, appOps, shadowed) =>
-            callOfFunctionParameter(ce, app, appOps, shadowed, replaced)
+            callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
+          (app) => functionParameterValue(ce, app)
         );
         // Inject the limit resolver: series.ts cannot import symbolicLimit
         // (limit.ts imports its laurentData — the 7c pole wiring), so the
