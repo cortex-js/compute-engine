@@ -301,7 +301,7 @@ import {
   mapOwnIndexClause,
   binderBoundAt,
   bindsStatementTargets,
-  implicitIntegralVariables,
+  implicitFormulaVariables,
   flatBoundIndexAt,
   integralPointVariables,
   rawClauseOrdering,
@@ -24723,10 +24723,13 @@ function subsBinderView(expr: Expression):
   const indefinite = integralPointVariables(expr);
   // The variables of the definite limits of an `Integrate` that name no
   // variable are bound in the integrand (operand 0) only, as the
-  // free-variable walk reads them (`implicitIntegralVariables()`): with
+  // free-variable walk reads them (`implicitFormulaVariables()`): with
   // `Limits(Nothing, 0, 1)`, `Integrate(x·y, …).subs({x: 3})` keeps `x`.
+  // So is the variable of the implicit form of a `Limit`, `NLimit`, `ND` or
+  // `NIntegrate` that is not canonical: `Limit(sin(y)/y, 0).subs({y: 3})`
+  // keeps `y`.
   const implicit = new Set(
-    [...(implicitIntegralVariables(expr) ?? [])].filter(notWildcard)
+    [...(implicitFormulaVariables(expr) ?? [])].filter(notWildcard)
   );
   // The integrand of an indefinite `Integrate` is read by its body too, as
   // the free-variable walk reads it.

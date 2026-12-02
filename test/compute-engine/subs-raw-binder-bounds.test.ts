@@ -279,8 +279,11 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
       expect(e.subs(sub).evaluate().json).toEqual(value);
     }
   };
-  const written = (json: any, sub: Record<string, any>, form: 'raw' | 'structural') =>
-    new ComputeEngine().expr(json, { form }).subs(sub).json;
+  const written = (
+    json: any,
+    sub: Record<string, any>,
+    form: 'raw' | 'structural'
+  ) => new ComputeEngine().expr(json, { form }).subs(sub).json;
 
   test('Limit(f, y, a): subs() keeps the variable', () => {
     const json = ['Limit', sinc, 'y', 0];
@@ -346,7 +349,11 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
       0,
     ]);
     expect(
-      written(['Limit', ['Add', 'a', ['Sin', 'y']], ['To', 'y', 0]], { a: 'y' }, 'raw')
+      written(
+        ['Limit', ['Add', 'a', ['Sin', 'y']], ['To', 'y', 0]],
+        { a: 'y' },
+        'raw'
+      )
     ).toEqual(['Limit', ['Add', 'y', ['Sin', 'y_1']], ['To', 'y_1', 0]]);
     // The point keeps the enclosing `y`.
     expect(
@@ -413,7 +420,9 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
     for (const form of ['raw', 'structural'] as const) {
       const engine = new ComputeEngine();
       engine.declare('c', { type: 'real', isConstant: true, value: 2 });
-      const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], { form });
+      const e = engine.expr(['Limit', ['Multiply', 'c', 'x'], 'c', 1], {
+        form,
+      });
       expect(e.subs({ c: 5 }).json).toEqual([
         'Limit',
         ['Multiply', 5, 'x'],
@@ -455,6 +464,166 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
       const e = engine.expr(['Limit', ['Power', 'y', 2], 'y', 0], { form });
       expect(e.freeVariables).toEqual(['y']);
       expect(e.subs({ y: 3 }).evaluate().json).toEqual(12);
+    }
+  });
+});
+
+describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', () => {
+  // `Limit(f, a)`, `NLimit(f, a)`, `ND(f, a)` and `NIntegrate(f, a, b)` write
+  // no variable: the canonical form binds the first candidate of the
+  // formula. The raw and structural forms bind the same name, in the
+  // formula only.
+  const forms = ['raw', 'structural', 'canonical'] as const;
+  const sinc: any = ['Divide', ['Sin', 'y'], 'y'];
+
+  // Each form has the free variables `free`, and the value `value` (a
+  // number, compared at a tolerance) after the substitution `sub`.
+  const check = (
+    json: any,
+    sub: Record<string, any>,
+    free: string[],
+    value: number
+  ) => {
+    for (const form of forms) {
+      const engine = new ComputeEngine();
+      const e = engine.expr(json, { form });
+      expect(e.freeVariables).toEqual(free);
+      expect(e.subs(sub).evaluate().N().re).toBeCloseTo(value, 6);
+    }
+  };
+
+  test('Limit(f, a): subs() keeps the variable', () => {
+    check(['Limit', sinc, 0], { y: 3 }, [], 1);
+  });
+
+  test('Limit(f, a, direction): subs() keeps the variable', () => {
+    check(['Limit', sinc, 0, 1], { y: 3 }, [], 1);
+  });
+
+  test('NLimit(f, a): subs() keeps the variable', () => {
+    check(['NLimit', sinc, 0], { y: 3 }, [], 1);
+  });
+
+  test('ND(f, a): subs() keeps the variable', () => {
+    check(['ND', ['Power', 'y', 2], 1], { y: 3 }, [], 2);
+  });
+
+  test('NIntegrate(f, a, b): subs() keeps the variable', () => {
+    check(['NIntegrate', ['Power', 'y', 2], 0, 1], { y: 3 }, [], 1 / 3);
+  });
+
+  test('the other symbols of the formula are free', () => {
+    // The variable is the first candidate in sorted order: `b` in `b·x`.
+    const json = ['NIntegrate', ['Multiply', 'x', 'b'], 0, 'x'];
+    check(json, { x: 2, b: 5 }, ['x'], 4);
+    expect(
+      new ComputeEngine().expr(json, { form: 'raw' }).subs({ x: 2, b: 5 }).json
+    ).toEqual(['NIntegrate', ['Multiply', 2, 'b'], 0, 2]);
+  });
+
+  test('the point reads the enclosing variable of the same name', () => {
+    // `Limit(y·z, y)`: the variable `y` is bound in the formula, and the
+    // point `y` is free.
+    for (const form of ['raw', 'structural'] as const) {
+      const e = new ComputeEngine().expr(
+        ['Limit', ['Multiply', 'y', 'z'], 'y'],
+        { form }
+      );
+      expect(e.freeVariables).toEqual(['y', 'z']);
+      expect(e.subs({ y: 3, z: 2 }).json).toEqual([
+        'Limit',
+        ['Multiply', 'y', 2],
+        3,
+      ]);
+    }
+  });
+
+  test('a constant after the formula is the point', () => {
+    // `Limit(1/x, Pi, 1)` is the limit at π from above: `x` is bound.
+    for (const form of ['raw', 'structural'] as const) {
+      const e = new ComputeEngine().expr(
+        ['Limit', ['Divide', 1, 'x'], 'Pi', 1],
+        { form }
+      );
+      expect(e.freeVariables).toEqual([]);
+      expect(e.subs({ x: 3 }).json).toEqual([
+        'Limit',
+        ['Divide', 1, 'x'],
+        'Pi',
+        1,
+      ]);
+    }
+  });
+
+  test('a lone symbol is not bound', () => {
+    // A lone symbol names a function or holds a formula.
+    for (const form of forms) {
+      const e = new ComputeEngine().expr(['Limit', 'y', 0], { form });
+      expect(e.freeVariables).toEqual(['y']);
+    }
+  });
+
+  test('a parenthesized formula is the expression it holds', () => {
+    const free = (json: any) =>
+      forms.map(
+        (form) => new ComputeEngine().expr(json, { form }).freeVariables
+      );
+    // A parenthesized formula binds its first candidate.
+    expect(free(['Limit', ['Delimiter', ['Multiply', 'y', 'z']], 0])).toEqual([
+      ['z'],
+      ['z'],
+      ['z'],
+    ]);
+    // A parenthesized literal names its own parameter.
+    expect(
+      free([
+        'NIntegrate',
+        ['Delimiter', ['Function', ['Multiply', 'y', 'z'], 'y']],
+        0,
+        1,
+      ])
+    ).toEqual([['z'], ['z'], ['z']]);
+    // A parenthesized lone symbol is a lone symbol.
+    expect(free(['Limit', ['Delimiter', 'y'], 0])).toEqual([
+      ['y'],
+      ['y'],
+      ['y'],
+    ]);
+  });
+
+  test('an operand that denotes a function binds nothing', () => {
+    // The order `n` of `Derivative(Sin, n)` is free, as in the canonical
+    // form.
+    for (const form of forms) {
+      const e = new ComputeEngine().expr(
+        ['ND', ['Derivative', 'Sin', 'n'], 1],
+        { form }
+      );
+      expect(e.freeVariables).toEqual(['n']);
+    }
+  });
+
+  test('a To point with no variable is the point of the implicit form', () => {
+    // `To(2, 1)` names no variable: the limit binds `y`, as the canonical
+    // form does.
+    for (const form of forms) {
+      const e = new ComputeEngine().expr(
+        ['Limit', ['Multiply', 'y', 'z'], ['To', 2, 1]],
+        { form }
+      );
+      expect(e.freeVariables).toEqual(['z']);
+    }
+  });
+
+  test('a user function named ND binds nothing', () => {
+    for (const form of ['raw', 'structural'] as const) {
+      const engine = new ComputeEngine();
+      engine
+        .expr(['Assign', 'ND', ['Function', ['Add', 'f', 'p'], 'f', 'p']])
+        .evaluate();
+      const e = engine.expr(['ND', ['Power', 'y', 2], 1], { form });
+      expect(e.freeVariables).toEqual(['y']);
+      expect(e.subs({ y: 3 }).evaluate().json).toEqual(10);
     }
   });
 });

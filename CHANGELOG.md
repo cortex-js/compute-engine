@@ -54,6 +54,25 @@
 
 ### Resolved Issues
 
+- **A `Limit`, `NLimit`, `ND` or `NIntegrate` that is kept as written and
+  writes no variable binds the variable of its formula** (CE-2209). Boxed
+  with `form: 'raw'` or `form: 'structural'`, or below a `Hold`, the variable
+  that the canonical form chooses from the formula was a free variable, so
+  `subs()` replaced it:
+
+  ```js
+  const e = ce.box(['Limit', ['Divide', ['Sin', 'y'], 'y'], 0], {
+    form: 'raw',
+  });
+  e.freeVariables; // was ['y'], now []
+  e.subs({ y: 3 }).evaluate(); // was sin(3)/3, now 1
+  ```
+
+  `ND(y^2, 1)` with `y` replaced by 3 was about `0`, and is now `2`. The
+  variable is the first symbol of the formula in sorted order, as in the
+  canonical form. The other symbols of the formula, and a symbol of the same
+  name in the point or the bounds, stay free.
+
 - **`.N()` of a sum of large exact numbers whose value is exactly 0 gives
   `0`** (CE-2221). With `y` assigned the integer `10^30 + 1`,
   `(y - 10^30 - 1).N()` was `-1`, the rounding error of the terms at 21

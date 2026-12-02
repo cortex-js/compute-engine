@@ -623,6 +623,18 @@ The variable is read from the syntax, so the formula must contain it: in
 `Limit(t^2, x, 0)` as written, `x` stays free, where the canonical form binds
 it.
 
+A form that writes no variable binds the variable that its canonical form
+chooses, also when the node is not canonical. In `Limit(f, a)`,
+`Limit(f, a, direction)`, `NLimit(f, a)`, `ND(f, a)` and `NIntegrate(f, a, b)`
+as written, the first candidate of `f` in sorted order is bound in `f` only,
+and the point and the bounds read the enclosing symbol of that name
+(`implicitFormulaVariables()` in `binding-sites.ts`): `Limit(sin(y)/y, 0)`
+with `y` replaced by 3 stays the limit `1`. A formula that is a function
+literal, a lone symbol or a formula with an anonymous slot (`_`) binds no
+symbol here. As for `Integrate`, the candidates are read from the formula as
+written, and the canonical form reads them from the canonical formula: the two
+differ when canonicalization removes a candidate (`0·x + y`).
+
 Shielding hides the value of the definition of the variable for the extent
 of the evaluation (`withValueShield()`, `boxed-expression/utils.ts`;
 `boxed-expression/hidden-values.ts`): a read of the value finds none, the type
