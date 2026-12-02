@@ -574,6 +574,10 @@ export function polynomialGCD(
  * more in `variable` is a common factor, made monic in `variable`; a result
  * that does not hold `variable` is a unit of that field, so the GCD stays `1`.
  *
+ * `variable` must have no value: the multivariate pass evaluates `Expand`,
+ * which replaces a symbol by its value. A caller whose variable may have one
+ * runs this function under `withValueShield()`.
+ *
  * Examples:
  * - `(x + y + 1)³(x − y)` and `(x + y + 1)²(x + 2y)` → `(x + y + 1)²`, expanded
  * - `x·y` and `y²` → `1` (`y` is a unit when the variable is `x`)

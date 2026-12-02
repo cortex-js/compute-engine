@@ -136,6 +136,52 @@ describe('POLYNOMIAL OPERATORS never substitute the variable they are asked abou
     ).toBe('(x - 1) * (x + 1)');
   });
 
+  test('a producer inside an operand keeps a valued variable symbolic', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const square = ['Expand', ['Power', ['Add', 'x', 1], 2]];
+    expect(ce.box(['PolynomialDegree', square, 'x']).evaluate().json).toBe(2);
+    expect(
+      ce
+        .box(['PolynomialQuotient', square, ['Add', 'x', 1], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('x + 1');
+    expect(
+      ce
+        .box(['PolynomialGCD', square, ['Add', 'x', 1], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('x + 1');
+  });
+
+  test('PolynomialGCD in several variables with a valued variable', () => {
+    // CE-2124: the common factor (x + y + 1)^2 holds `x` and `y`.
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const a = [
+      'Expand',
+      ['Multiply', ['Power', ['Add', 'x', 'y', 1], 3], ['Subtract', 'x', 'y']],
+    ];
+    const b = [
+      'Expand',
+      [
+        'Multiply',
+        ['Power', ['Add', 'x', 'y', 1], 2],
+        ['Add', 'x', ['Multiply', 2, 'y']],
+      ],
+    ];
+    expect(ce.box(['PolynomialGCD', a, b, 'x']).evaluate().toString()).toBe(
+      'x^2 + y^2 + 2x * y + 2x + 2y + 1'
+    );
+    // `y` has a value too: the GCD is a polynomial in `x` alone.
+    ce.assign('y', 2);
+    expect(ce.box(['PolynomialGCD', a, b, 'x']).evaluate().toString()).toBe(
+      'x^2 + 6x + 9'
+    );
+    expect(ce.box('x').evaluate().json).toBe(5);
+  });
+
   test('a bound polynomial keeps a valued variable symbolic', () => {
     const ce = new ComputeEngine();
     ce.assign('p', ce.parse('x^2 - 1'));

@@ -70,6 +70,22 @@
 
 ### Resolved Issues
 
+- **A polynomial operator keeps its variable symbolic inside a producer of
+  an operand, and `PolynomialGCD` finds a common factor in several variables
+  when its variable has a value** (CE-2124). With `x := 5`, an `Expand(…)`
+  in an operand of `PolynomialDegree`, `PolynomialQuotient`,
+  `PolynomialGCD` and the other polynomial operators replaced `x` by 5:
+
+  ```js
+  ce.assign('x', 5);
+  ce.box(['PolynomialDegree', ['Expand', ['Power', ['Add', 'x', 1], 2]], 'x'])
+    .evaluate(); // was 0, now 2
+  ```
+
+  `PolynomialGCD(Expand((x + y + 1)^3 (x - y)), Expand((x + y + 1)^2 (x + 2y)), x)`
+  gave `1` and now gives `x^2 + y^2 + 2xy + 2x + 2y + 1`, as when `x` has
+  no value.
+
 - **The evaluation of a sum with a decimal term adds its exact terms first**
   (CE-2223). Each exact term was rounded to the working precision when it
   was added to the decimal term, so two large exact terms that nearly cancel
