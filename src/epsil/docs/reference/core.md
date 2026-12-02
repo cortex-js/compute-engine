@@ -775,6 +775,12 @@ evaluateAt(x => x^2, 1, 3)
 // ➔ 8
 ```
 
+### Export
+
+`(any*) -> nothing`
+
+Export names of a program: `Export(item, …)`, where an item is a name or `Tuple(local, public)`. Valid only as a statement of a `program`; each local name is a constant or a function that the program declares at its top level, or an imported name.
+
 ### findRoot
 
 MathJSON `FindRoot` · `(equations: any, params: any, options: dictionary?) -> dictionary`
@@ -886,6 +892,12 @@ Return the argument unchanged
 identity(x + 1)
 // ➔ x + 1
 ```
+
+### Import
+
+`(any*) -> nothing`
+
+Import names into a program: `Import(source, item, …)`, where `source` is a string or `nothing` (the host) and an item is a name, `Tuple(name, local)` or `all`. Valid only as a statement of a `program`; each local name is a read-only view of the definition that `ce.importResolver` finds.
 
 ### IndexedSequence
 
