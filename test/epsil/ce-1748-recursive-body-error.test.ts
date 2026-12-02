@@ -232,9 +232,11 @@ function g(t: real) -> nothing { if t > 0 { let y = nr(t)
 function f(x: string) -> real { 5 }`,
     ],
     [
-      // The self-call over a list broadcasts, and gives a list.
+      // The self-call over a list broadcasts, and gives a list: the parameter
+      // is declared `broadcastable<integer>`. Declared `integer`, it refuses
+      // the list.
       'a self-call that broadcasts',
-      `function fib(n: integer) -> number { if n <= 1 { n } else { let ys = fib([n - 1, n - 2])
+      `function fib(n: broadcastable<integer>) -> number { if n <= 1 { n } else { let ys = fib([n - 1, n - 2])
   ys[1] + ys[2] } }`,
     ],
     [

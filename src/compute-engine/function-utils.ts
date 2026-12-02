@@ -9085,12 +9085,13 @@ function makeLambda(
   // list, and it is the last parameter, so it does not shift the others.
   // A parameter declared `broadcastable<T>` binds a value that is not a
   // collection as a `T`, so `NaN` and `Missing` are read at `T`.
-  const parameterSlotType = (p: Expression): Type | undefined => {
+  // The types are read once here, not at each call: reading one parses the
+  // annotation of the parameter.
+  const slotTypes: ReadonlyArray<Type | undefined> = params.map((p) => {
     const t = functionLiteralParameterType(p);
     return typeof t === 'object' && t.kind === 'broadcastable' ? t.elements : t;
-  };
-  const numericParamIndexes = params.reduce<number[]>((acc, p, i) => {
-    const t = parameterSlotType(p);
+  });
+  const numericParamIndexes = slotTypes.reduce<number[]>((acc, t, i) => {
     if (t !== undefined && isSubtype(t, 'number')) acc.push(i);
     return acc;
   }, []);
@@ -9099,14 +9100,12 @@ function makeLambda(
    * point arm is accepted (`acceptsNaNPointAt()`): at
    * `tuple<real, real> | string`, the point `(NaN, NaN)` is accepted. */
   const pointParamTypes = new Map<number, Type>();
-  params.forEach((p, i) => {
-    const t = parameterSlotType(p);
+  slotTypes.forEach((t, i) => {
     if (t !== undefined && hasPointArm(t)) pointParamTypes.set(i, t);
   });
   /** The parameters where `Missing` makes the call `Missing`: the numeric
    * parameters and the parameters annotated as a point. */
-  const absentResultParamIndexes = params.reduce<number[]>((acc, p, i) => {
-    const t = parameterSlotType(p);
+  const absentResultParamIndexes = slotTypes.reduce<number[]>((acc, t, i) => {
     if (
       t !== undefined &&
       (isSubtype(t, 'number') || pointArity(t) !== undefined)
@@ -9136,7 +9135,7 @@ function makeLambda(
       if (v === undefined) return arg;
       // The admission that the validation at boxing and the type of a call
       // read too (`acceptsAbsentOrNaNTypeAt()`, `collection-utils.ts`).
-      const slot = i < params.length ? parameterSlotType(params[i]) : undefined;
+      const slot = slotTypes[i];
       if (slot === undefined || !acceptsAbsentOrNaNValueAt(v, slot)) return arg;
       changed = true;
       return { ...arg, type: 'any' as Type };
