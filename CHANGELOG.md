@@ -121,6 +121,24 @@
 
 ### Resolved Issues
 
+- **An `if` of a colour input and an sRGB colour compiles with no colour
+  conversion** (CE-2078). The compiled code holds a colour input in sRGB, but
+  the join of such an input and an `Rgb` colour converted both arms to OKLCh,
+  as for colours of two spaces. So a store of the result in an `array<color>`
+  declined when the colour was a local of compiled code; a colour variable of
+  the engine was held by value, not as a reference, with the option
+  `references`; and with `asRgb` at the store each pixel converted the colour
+  to OKLCh and back, about 18 times slower. The compiled loop of a Tycho `fill`
+  now compiles with `ink` as a reference and runs at about the speed of the
+  same loop with a variable in each arm:
+
+  ```
+  picture.fill((x, y) => if x > y { ink } else { rgb255(0, 0, 0) })
+  ```
+
+  The join is in sRGB, and an operator whose value depends on the space of the
+  colour (`asHsv`, the field `hex`) declines on it, as on a colour input.
+
 - **The type of an element-wise function of a union of lists holds each
   list** (CE-2154). For an operand declared `list<number> | list<tuple>`, the
   type was read from the first list only, so a list of points gave a type that

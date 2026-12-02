@@ -624,9 +624,9 @@ head of the interpreter's value, and every colour value has one;
 `typeToString()` prints `color<rgb>`, so the key of a user function
 (`laneKey()`) differs for each space. `mixed` marks a value whose head is not
 known when the code is compiled: a join of colours of two spaces, held in OKLCh,
-and a colour input, held in sRGB. `joinType()` joins two colours of one space;
-the lowering converts the others first. No code reads a space at run time,
-except `color.in`.
+and a colour input or a join of a colour input and an sRGB colour, held in sRGB.
+`joinType()` joins two colours of one space; the lowering converts the others
+first. No code reads a space at run time, except `color.in`.
 
 **The rows** (`operators.ts`). A colour is four parts, three channels and the
 alpha:
@@ -694,11 +694,15 @@ alpha:
   are not proved.
 - A join (`If`, `Which`, a `Block` local that an `If` or a `Loop` writes) of
   colours of two spaces converts each arm to OKLCh (`oklch()`) and marks the
-  value `mixed` (`mixed()`); a local that a loop writes with another space
-  lowers the program again with the local in OKLCh (`WidenList`, `wide`). Past
-  `INLINE_JOINS` (16) conversions of arms in one program an arm converts with
-  `color.oklch.<space>`, so that a `Which` of many arms grows by a call per arm.
-  A list literal of colours of two spaces converts each element to OKLCh. A
+  value `mixed` (`mixed()`); a local that a loop writes with another space, or
+  with a `mixed` colour where it starts with one that is not, lowers the program
+  again with the local in OKLCh (`WidenList`, `wide`). Past `INLINE_JOINS` (16)
+  conversions of arms in one program an arm converts with `color.oklch.<space>`,
+  so that a `Which` of many arms grows by a call per arm. An `If` or a `Which`
+  of colours of one space, of which one is `mixed` (a colour input and an
+  `Rgb`), stays in that space and is marked `mixed` (CE-2078). A list literal of
+  colours of two spaces converts each element to OKLCh; one of colours of one
+  space, of which some are `mixed`, is a list of that space, marked `mixed`. A
   tuple or a record whose colour fields have two spaces does not join ("arms of
   two types").
 

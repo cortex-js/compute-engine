@@ -610,6 +610,123 @@ let paint = (i: integer) => do { px[i] = hsl(210, 0.5, 0.3, 0.5); 0 }`
     expect(failures).toEqual([]);
   });
 
+  test('an If of a colour input and an sRGB colour is stored with the bytes of the interpreter, with no conversion to OKLCh (CE-2078)', () => {
+    // Both arms are held in sRGB: the join is in sRGB too, and the store
+    // reads the parts of the arm taken.
+    const own = new Uint8Array(4);
+    const ceI = engineWith(own);
+    ceI.declare('tint', 'color');
+    ceI.declare('k', 'integer');
+    ceI.declare('x', 'real');
+    const c = compile(
+      ceI.expr([
+        'Block',
+        [
+          'Assign',
+          ['At', 'px', 'k'],
+          ['If', ['Greater', 'x', 0], 'tint', ['Rgb255', 10, 20, 30]],
+        ],
+        0,
+      ] as never),
+      { to: 'javascript', fallback: false } as never
+    ) as unknown as {
+      code: string;
+      run: (vars: Record<string, unknown>) => unknown;
+    };
+    expect(c.code).not.toMatch(/Math\.cbrt|_SYS\.ir\.pow/);
+    const failures: string[] = [];
+    let n = 0;
+    for (const space of SPACES)
+      for (let i = 0; i < VALUES.length; i += 29) {
+        const [x, y, z] = [VALUES[i], VALUES[(i * 5 + 3) % VALUES.length], VALUES[(i * 11 + 1) % VALUES.length]];
+        const ch = channelsOf(space, x, y, z);
+        const alpha = n++ % 3 === 0 ? undefined : VALUES[(i * 3) % VALUES.length];
+        const tint = { space, c0: ch[0], c1: ch[1], c2: ch[2], alpha };
+        c.run({ k: 1, x: 1, tint });
+        const expected = colorCellBytes(space, ch[0], ch[1], ch[2], alpha ?? 1);
+        if ([...own].join() !== expected.join())
+          failures.push(`${space}(${ch.join(', ')}, ${alpha}): ${[...own]} vs ${expected}`);
+        c.run({ k: 1, x: -1, tint });
+        if ([...own].join() !== '10,20,30,255')
+          failures.push(`the literal arm: ${[...own]}`);
+      }
+    expect(n).toBeGreaterThan(100);
+    expect(failures).toEqual([]);
+  });
+
+  test('the elements of a list literal of an sRGB colour and a colour input are stored with the bytes of the interpreter (CE-2078)', () => {
+    // `for c in [Rgb255(10, 20, 30), tint] { px[k] = c }`: the list is of
+    // sRGB colours, marked `mixed`, and the last store is the input.
+    const own = new Uint8Array(4);
+    const ceI = engineWith(own);
+    ceI.declare('tint', 'color');
+    ceI.declare('k', 'integer');
+    const c = compile(
+      ceI.expr([
+        'Block',
+        [
+          'Loop',
+          ['Block', ['Assign', ['At', 'px', 'k'], 'c']],
+          ['Element', 'c', ['List', ['Rgb255', 10, 20, 30], 'tint']],
+        ],
+        0,
+      ] as never),
+      { to: 'javascript', fallback: false } as never
+    ) as unknown as {
+      code: string;
+      run: (vars: Record<string, unknown>) => unknown;
+    };
+    expect(c.code).not.toMatch(/Math\.cbrt|_SYS\.ir\.pow/);
+    const tint = { space: 'oklch', c0: 0.7, c1: 0.4, c2: 30, alpha: 0.5 };
+    c.run({ k: 1, tint });
+    expect([...own]).toEqual(colorCellBytes('oklch', 0.7, 0.4, 30, 0.5));
+  });
+
+  test('with the option references, a colour variable in one arm of an If and an sRGB colour in the other is a reference (CE-2078)', () => {
+    // The witness: the function that Tycho's `fill` calls for each pixel.
+    const W = 4;
+    const ceI = new ComputeEngine();
+    run(ceI, 'let ink = rgb255(200, 0, 0)');
+    const kernel = run(
+      ceI,
+      '(x, y) => if x > y { ink } else { rgb255(0, 0, 0) }'
+    );
+    ceI.pushScope();
+    ceI.declare('kernel', { value: kernel });
+    const loop = run(
+      ceI,
+      `(y: integer, out: array<color>) => do {
+        for x in 0..${W - 1} { out[y * ${W} + x + 1] = kernel(x, y) }
+        0
+      }`
+    );
+    const c = compile((loop as unknown as { op1: never }).op1, {
+      inputs: { y: 'integer', out: 'array<color>' },
+      references: true,
+      fallback: false,
+    } as never) as unknown as {
+      success: boolean;
+      code: string;
+      references?: { name: string }[];
+      readReferences: (f: unknown) => Record<string, unknown>;
+      run: (vars: Record<string, unknown>) => unknown;
+    };
+    ceI.popScope();
+    expect(c.success).toBe(true);
+    expect((c.references ?? []).map((r) => r.name)).toEqual(['ink']);
+    expect(c.code).not.toMatch(/Math\.cbrt|_SYS\.ir\.pow/);
+    const out = ceI.array(new Uint8Array(W * W * 4), 'color');
+    const bytes = () => Array.from(asArray(out).cells as ArrayLike<number>);
+    for (const red of [100, 250]) {
+      run(ceI, `ink = rgb255(${red}, 0, 0)`);
+      const values = c.readReferences(kernel);
+      for (let y = 0; y < W; y++) c.run({ ...values, y, out });
+      // The pixel (x, y) = (1, 0) is ink; (0, 1) is black.
+      expect(bytes().slice(4, 8)).toEqual([red, 0, 0, 255]);
+      expect(bytes().slice(16, 20)).toEqual([0, 0, 0, 255]);
+    }
+  });
+
   test('a store of a colour of two spaces declines', () => {
     run(
       ce,

@@ -6104,13 +6104,14 @@ function lowerOnce(
     ): V => {
       const points = whole?.points === true;
       // Colours of two spaces: each arm in OKLCh, a colour that can be of
-      // either space at run time (`IRType.mixed`, `lower-colors.ts`).
+      // either space at run time (`IRType.mixed`, `lower-colors.ts`). Two
+      // colours of one space of which one is `mixed` (a colour input, held
+      // in sRGB, and an `Rgb`) join in that space, marked `mixed`: the
+      // parts of each arm are already the colour in that space (CE-2078).
       const [tx, ty] = [type(x), type(y)];
-      const mixed =
-        tx.lane === 'color' &&
-        ty.lane === 'color' &&
-        (tx.space !== ty.space || tx.mixed !== ty.mixed);
-      if (mixed) {
+      const colours = tx.lane === 'color' && ty.lane === 'color';
+      const mixed = colours && (tx.space !== ty.space || tx.mixed !== ty.mixed);
+      if (colours && tx.space !== ty.space) {
         if (tx.shape.length > 0 || ty.shape.length > 0)
           decline(node, 'arms that are lists of colours of two spaces');
         x = b.reopen(a.region, () => colors.oklch(node, x));
@@ -7132,16 +7133,13 @@ function lowerOnce(
 
   /** The elements `elements` of a list: colours of two spaces are each in
    *  OKLCh, a colour that can be of several spaces (`IRType.mixed`,
-   *  `lower-colors.ts`). */
+   *  `lower-colors.ts`). Colours of one space of which some are `mixed`
+   *  (a colour input and an `Rgb`) stay in that space: `joinType()` marks
+   *  the list `mixed` (CE-2078). */
   const oneSpace = (e: Fn, elements: V[]): V[] =>
     elements.every(
       (v) => type(v).lane === 'color' && type(v).shape.length === 0
-    ) &&
-    elements.some(
-      (v) =>
-        type(v).space !== type(elements[0]).space ||
-        type(v).mixed !== type(elements[0]).mixed
-    )
+    ) && elements.some((v) => type(v).space !== type(elements[0]).space)
       ? elements.map((v) => colors.mixed(e, v))
       : elements;
 

@@ -170,7 +170,8 @@ export type IRType = {
    *  not known when the code is compiled, and this value is the same colour
    *  in `space`: a colour that can be of several spaces (an `If` of an
    *  `Rgb` and an `Oklch`), held in OKLCh, or a colour input, which the
-   *  host gives in a space of its choice, held in sRGB. An operator whose
+   *  host gives in a space of its choice, held in sRGB (also its join with
+   *  an sRGB colour). An operator whose
    *  value depends on the head (`AsHsv`, `ColorToString`, `GamutMap`, a
    *  function of the host) declines such a value. */
   readonly space?: ColorSpace;
