@@ -2696,7 +2696,7 @@ function holdsMappedCollection(t: Type): boolean {
  * `list`/`indexed_collection` spellings carry no element type but ARE mapped
  * (they peel to unrestricted `any`). The call-site typing of a generic
  * broadcast reads the same test to split a union operand into the arms the
- * broadcast maps and the arms it binds whole (`unionOperandArmsResult`,
+ * broadcast maps and the arms it binds whole (`operandArms`,
  * `boxed-expression/boxed-function.ts`). */
 export function isMappedActual(t: Type): boolean {
   if (t === 'list' || t === 'indexed_collection' || t === 'range') return true;

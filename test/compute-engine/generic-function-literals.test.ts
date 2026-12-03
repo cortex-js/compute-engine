@@ -856,8 +856,9 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     );
   });
 
-  // Pending: CE-2189 (the type covers only the mapped call).
-  test.skip('a UNION actual distributes the peel only when EVERY member maps', () => {
+  // CE-2189: the type of the call holds the value of the arm that binds
+  // whole, as well as the value of the arm that the call maps.
+  test('a UNION actual distributes the peel only when EVERY member maps', () => {
     // `x` is declared `broadcastable<T>` with an unbounded `T`, which can
     // hold a list: a list value is mapped one rank, and a value that the
     // broadcast never maps (a set, a tuple, a string) is bound whole. The
@@ -947,8 +948,7 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     }
   });
 
-  // Pending: CE-2189 (the type covers only the mapped call).
-  test.skip('an abstract collection operand is typed mapped and whole', () => {
+  test('an abstract collection operand is typed mapped and whole', () => {
     // `x` is declared `broadcastable<T>` with an unbounded `T`. A value of
     // `collection<integer>` can be a list, which the call maps one rank, or
     // a set, which the call binds whole. The static type is the union of
@@ -1016,8 +1016,7 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     }
   });
 
-  // Pending: CE-2189 (the type covers only the mapped call).
-  test.skip('several operands that may be mapped or whole are typed over every combination', () => {
+  test('several operands that may be mapped or whole are typed over every combination', () => {
     // Both parameters are declared `broadcastable<T>` with an unbounded
     // `T`. Each operand takes its value independently: with two abstract
     // collections, both may be lists (the call zips them), both may be sets
@@ -1056,6 +1055,137 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
         expect(evaluated.toString()).toBe(expected);
         expect(evaluated.type.matches(staticType)).toBe(true);
       }
+    }
+  });
+
+  test('an operand that is an expression, or a call in a function body, is typed arm by arm too (CE-2189)', () => {
+    const SIG = '(x: broadcastable<T>) -> tuple<T, T> where T';
+    const both =
+      'list<tuple<integer, integer>> | tuple<set<integer>, set<integer>>';
+    for (const [flag, expected] of [
+      ['True', '[(1, 1),(2, 2)]'],
+      ['False', '(Set(3, 4), Set(3, 4))'],
+    ] as const) {
+      const ce = declareAssign(SIG, ['Function', ['Tuple', 'x', 'x'], 'x']);
+      ce.declare('c', 'boolean');
+      ce.declare('L', 'list<integer>');
+      ce.declare('s', 'set<integer>');
+      // The operand is a selection between a list and a set.
+      const call = ['f', ['If', 'c', 'L', 's']];
+      const staticType = ce.box(call as any).type;
+      expect(staticType.toString()).toBe(both);
+      // The same call in the body of another function, which is typed from
+      // the types of its operands.
+      ce.assign('q', ce.box(['Function', call, 'k'] as any));
+      const inBody = ce.box(['q', 1] as any).type;
+      expect(inBody.toString()).toBe(both);
+      ce.assign('L', ce.box(['List', 1, 2] as any));
+      ce.assign('s', ce.box(['Set', 3, 4] as any));
+      ce.assign('c', ce.box(flag));
+      const evaluated = ce.box(call as any).evaluate();
+      expect(evaluated.toString()).toBe(expected);
+      expect(evaluated.type.matches(staticType)).toBe(true);
+      expect(ce.box(['q', 1] as any).evaluate().type.matches(inBody)).toBe(
+        true
+      );
+    }
+    // The literal that carries its signature, which the engine holds as an
+    // operator definition: a call in the body of another function, and
+    // `Apply` of the function.
+    for (const [value, expected] of [
+      [['List', 1, 2], '[(1, 1),(2, 2)]'],
+      [['Set', 1, 2], '(Set(1, 2), Set(1, 2))'],
+    ] as const) {
+      for (const call of [
+        ['q', 1],
+        ['Apply', 'f', 'u'],
+      ]) {
+        const fixture = fresh();
+        fixture.assign('f', e1(fixture, ['Tuple', 'x', 'x'], SIG));
+        fixture.declare('u', 'list<integer> | set<integer>');
+        fixture.assign(
+          'q',
+          fixture.box(['Function', ['f', 'u'], 'k'] as any)
+        );
+        const staticType = fixture.box(call as any).type;
+        expect(staticType.toString()).toBe(both);
+        fixture.assign('u', fixture.box(value as any));
+        const evaluated = fixture.box(call as any).evaluate();
+        expect(evaluated.toString()).toBe(expected);
+        expect(evaluated.type.matches(staticType)).toBe(true);
+      }
+    }
+    // A transparent alias of the union is read through.
+    const ce = declareAssign(SIG, ['Function', ['Tuple', 'x', 'x'], 'x']);
+    ce.declareType('ListOrSet', 'list<integer> | set<integer>', {
+      alias: true,
+    });
+    ce.declare('u', 'ListOrSet');
+    expect(ce.box(['f', 'u'] as any).type.toString()).toBe(both);
+  });
+
+  test('each arm solves the type variables of its own call (CE-2189)', () => {
+    // `T` is `integer` for the list arm of `a` and `set<integer>` for its
+    // set arm, and `U` is solved from the second operand in both. A list
+    // beside the set is mapped, with the set passed whole at each element.
+    for (const [second, expectedStatic, values] of [
+      [
+        ['List', 5, 6],
+        'list<tuple<integer, integer>> | list<tuple<set<integer>, integer>>',
+        [
+          [['List', 1, 2], '[(1, 5),(2, 6)]'],
+          [['Set', 1, 2], '[(Set(1, 2), 5),(Set(1, 2), 6)]'],
+        ],
+      ],
+      [
+        7,
+        'list<tuple<integer, integer>> | tuple<set<integer>, integer>',
+        [
+          [['List', 1, 2], '[(1, 7),(2, 7)]'],
+          [['Set', 1, 2], '(Set(1, 2), 7)'],
+        ],
+      ],
+    ] as const) {
+      for (const [value, expected] of values) {
+        const ce = fresh();
+        ce.declare(
+          'h',
+          '(x: broadcastable<T>, y: broadcastable<U>) -> tuple<T, U> where T, U'
+        );
+        ce.assign(
+          'h',
+          ce.box(['Function', ['Tuple', 'x', 'y'], 'x', 'y'] as any)
+        );
+        ce.declare('a', 'list<integer> | set<integer>');
+        const staticType = ce.box(['h', 'a', second] as any).type;
+        expect(staticType.toString()).toBe(expectedStatic);
+        ce.assign('a', ce.box(value as any));
+        const evaluated = ce.box(['h', 'a', second] as any).evaluate();
+        expect(evaluated.toString()).toBe(expected);
+        expect(evaluated.type.matches(staticType)).toBe(true);
+      }
+    }
+  });
+
+  test('a `broadcastable<E>` arm is not read as a list (CE-2189)', () => {
+    // A value of `broadcastable<integer>` can be an integer, which the call
+    // binds whole, so the operand is not typed arm by arm: the type holds
+    // the call over an integer, over a list and over a set.
+    for (const [value, expected] of [
+      [5, '(5, 5)'],
+      [['List', 1, 2], '[(1, 1),(2, 2)]'],
+      [['Set', 1, 2], '(Set(1, 2), Set(1, 2))'],
+    ] as const) {
+      const ce = declareAssign(
+        '(x: broadcastable<T>) -> tuple<T, T> where T',
+        ['Function', ['Tuple', 'x', 'x'], 'x']
+      );
+      ce.declare('u', 'broadcastable<integer> | set<integer>');
+      const staticType = ce.box(['f', 'u'] as any).type;
+      ce.assign('u', ce.box(value as any));
+      const evaluated = ce.box(['f', 'u'] as any).evaluate();
+      expect(evaluated.toString()).toBe(expected);
+      expect(evaluated.type.matches(staticType)).toBe(true);
     }
   });
 

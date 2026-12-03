@@ -2,6 +2,28 @@
 
 ### Resolved Issues
 
+- **The type of a call of a generic function with a `broadcastable<T>`
+  parameter holds the value for an argument that is not a list** (CE-2189).
+  With `f` declared `(x: broadcastable<T>) -> tuple<T, T> where T` and `u`
+  declared `list<integer> | set<integer>`, `f(u)` maps over a list and
+  takes a set whole, but its type described only the call over a list. The
+  call is now typed once for the values that it maps and once for the
+  values that it takes whole, and the type is the union.
+
+  ```
+  f(u).type   // was list<tuple<integer | set<integer>, integer | set<integer>>>
+              // now list<tuple<integer, integer>> | tuple<set<integer>, set<integer>>
+  u := Set(1, 2)   f(u)   // (Set(1, 2), Set(1, 2)), which the type now holds
+  ```
+
+  The same holds for an argument declared `collection<integer>`, which can
+  be a list or a set: the type of `f(c)` was
+  `broadcastable<tuple<collection<integer>, collection<integer>>>` and is
+  now
+  `list<tuple<integer, integer>> | tuple<collection<integer>, collection<integer>>`.
+  With several such arguments, the type is the union over the combinations,
+  and `any` for more than 8 combinations.
+
 - **A function declared with a `broadcastable<T>` parameter and a bound on
   `T` maps over a list whose type does not state its elements** (CE-2187).
   With `g` declared `(x: broadcastable<T>) -> tuple<T, T> where T: number`
