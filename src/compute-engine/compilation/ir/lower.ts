@@ -3377,6 +3377,8 @@ function lowerOnce(
         // local `c` of `let c = n^2` is `number` there); the bigint mode
         // has `pow.int`.
         const m = interval || bigint ? undefined : literalExponent(e);
+        const sign = bigint ? signPower(e) : undefined;
+        if (sign !== undefined) return sign;
         if (m !== undefined) {
           const x = value(e.ops[0])!;
           if (type(x).lane !== 'integer' || type(x).shape.length > 0)
@@ -4670,16 +4672,21 @@ function lowerOnce(
     }
     const library = (y: Expression, name: string, n: number) =>
       isFunction(y, name) && y.nops === n && isLibrary(y as Fn);
-    if (!library(x, 'Add', 2)) return undefined;
-    const [s, t] = (x as Fn).ops;
-    const k = library(s, 'Negate', 1) ? 0 : library(t, 'Negate', 1) ? 1 : -1;
-    if (k < 0) return undefined;
-    const mod = (k === 0 ? s : t) as Fn;
-    const a = k === 0 ? t : s;
-    const m = mod.ops[0];
-    if (!library(m, 'Mod', 2)) return undefined;
-    const [ma, mc] = (m as Fn).ops;
-    if (!ma.isSame(a)) return undefined;
+    // `a` is the sum of the other terms: the canonical form flattens
+    // `(x - 1) - Mod(x - 1, 2)` into `x - Mod(x - 1, 2) - 1`.
+    if (!isFunction(x, 'Add') || !isLibrary(x) || x.nops < 2) return undefined;
+    const terms = x.ops;
+    const negated = (y: Expression) =>
+      library(y, 'Negate', 1) && library((y as Fn).ops[0], 'Mod', 2);
+    const k = terms.findIndex(negated);
+    if (k < 0 || terms.some((y, i) => i > k && negated(y))) return undefined;
+    const m = (terms[k] as Fn).ops[0];
+    const others = terms.filter((_, i) => i !== k);
+    const sum = others.length === 1 ? others[0] : ce.function('Add', others);
+    // `a` is the dividend of the `Mod`, a node of the program: `sum` is built
+    // here, outside its scopes.
+    const [a, mc] = (m as Fn).ops;
+    if (!a.isSame(sum)) return undefined;
     if (q !== undefined) {
       const r = rational(mc);
       if (r === undefined || r[1] !== 1n || r[0] !== q) return undefined;
@@ -4701,6 +4708,26 @@ function lowerOnce(
     ]);
   };
 
+  /** The bigint mode: `(-1)^j` of an integer `j` is `1 - 2·Mod(j, 2)`, for
+   *  a negative `j` as well (the value is `±1`, never a rational). A base
+   *  that is not the literal `-1` is `undefined`. */
+  const signPower = (e: Fn): V | undefined => {
+    if (e.nops !== 2 || !isLibrary(e) || e.ops[1].isInteger !== true)
+      return undefined;
+    const base = rational(e.ops[0]);
+    if (base === undefined || base[0] !== -1n || base[1] !== 1n)
+      return undefined;
+    const j = value(e.ops[1])!;
+    if (type(j).lane !== 'integer' || type(j).shape.length !== 0)
+      return undefined;
+    const int = (k: number) => b.constant(k, 'integer');
+    const parity = apply(e, 'Mod', [j, int(2)]);
+    return apply(e, 'Subtract', [
+      int(1),
+      apply(e, 'Multiply', [int(2), parity]),
+    ]);
+  };
+
   /** The bigint mode: `Floor`, `Ceil`, `Round` or `Truncate` of a product
    *  of exact rational literals and integers (the canonical form of `n/2`
    *  is `Multiply(1/2, n)`) is the quotient of `a = p · integers` by `q`,
@@ -4712,8 +4739,32 @@ function lowerOnce(
    *  integer. */
   const roundedQuotient = (e: Fn): V | undefined => {
     const [x] = e.ops;
-    if (e.nops !== 1 || !isFunction(x, 'Multiply') || !isLibrary(x))
-      return undefined;
+    if (e.nops !== 1) return undefined;
+    // An integer is its own rounding (the canonical `Floor(2n/2)` is
+    // `Floor(n)`).
+    if (x.isInteger === true) {
+      const v = value(x)!;
+      return type(v).lane === 'integer' && type(v).shape.length === 0
+        ? v
+        : undefined;
+    }
+    // `Floor(a/b)` of two integers, `b` not a literal (a literal `b` is
+    // the product by `1/b`): the floor division, `b = 0` a pole as in `Mod`.
+    if (
+      e.operator === 'Floor' &&
+      isFunction(x, 'Divide') &&
+      isLibrary(x) &&
+      x.nops === 2 &&
+      x.ops.every((op) => op.isInteger === true)
+    ) {
+      const [va, vb] = x.ops.map((op) => value(op)!);
+      return [va, vb].every(
+        (v) => type(v).lane === 'integer' && type(v).shape.length === 0
+      )
+        ? apply(e, ofOp('floordiv.int'), [va, vb])
+        : undefined;
+    }
+    if (!isFunction(x, 'Multiply') || !isLibrary(x)) return undefined;
     let [p, q] = [1n, 1n];
     const others: Expression[] = [];
     for (const op of x.ops) {

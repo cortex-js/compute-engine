@@ -515,7 +515,8 @@ export const GLSL_COMPLEX_SPECIAL_HELPERS: Readonly<Record<string, string>> = {
   return vec3(v, rsz + abs(other.x) + abs(other.y) + mag);
 }`,
   // PolyLog(s, z): the real helper on the real axis where it has a value;
-  // ζ(s) at z = 1; z Φ(z, s, 1) by the series for |z| <= 1/2; then
+  // at z = 1, ζ(s) for Re s > 1, +inf for Re s < 1 and s = 1, NaN on the
+  // rest of Re s = 1; z Φ(z, s, 1) by the series for |z| <= 1/2; then
   // _gpu_ir_cpolylog_mu for |ln z| <= 3.5, which holds 1/2 < |z| <= 2;
   // then _gpu_ir_cpolylog_inv.
   _gpu_ir_cpolylog: `vec2 _gpu_ir_cpolylog(vec2 s, vec2 z) {
@@ -524,7 +525,10 @@ export const GLSL_COMPLEX_SPECIAL_HELPERS: Readonly<Record<string, string>> = {
     float r = _gpu_ir_poly_log(s.x, z.x);
     if ((floatBitsToUint(r) & 0x7FFFFFFFu) <= 0x7F800000u) return vec2(r, 0.0);
   }
-  if (z.x == 1.0 && z.y == 0.0) return _gpu_ir_czeta(s);
+  if (z.x == 1.0 && z.y == 0.0) {
+    if (s.x > 1.0) return _gpu_ir_czeta(s);
+    return s.x == 1.0 && s.y != 0.0 ? vec2(${NAN}) : vec2(${INF}, 0.0);
+  }
   if (_gpu_ir_chypot(z.x, z.y) <= 0.5) {
     vec3 r = _gpu_ir_clerch_series(z, s, vec2(1.0, 0.0));
     return _gpu_ir_cz_mul(z, _gpu_ir_clerch_checked(r));
@@ -534,8 +538,9 @@ export const GLSL_COMPLEX_SPECIAL_HELPERS: Readonly<Record<string, string>> = {
   return _gpu_ir_clerch_checked(_gpu_ir_cpolylog_inv(s, z));
 }`,
   // LerchPhi(z, s, a): the real helper on the real axis where it has a
-  // value; the series for |z| <= 1/2; Li_s(z)/z for a = 1; ζ(s, a) at
-  // z = 1; _gpu_ir_clerch_asym for |z| <= 1; NaN past the unit circle.
+  // value; the series for |z| <= 1/2; ζ(s, a) at z = 1, before the next
+  // route, because Li_s(1) is a pole for Re s <= 1 and Φ(1, s, 1) is ζ(s);
+  // Li_s(z)/z for a = 1; _gpu_ir_clerch_asym for |z| <= 1; NaN past the unit circle.
   _gpu_ir_clerch_phi: `vec2 _gpu_ir_clerch_phi(vec2 z, vec2 s, vec2 a) {
   if ((floatBitsToUint(z.x) & 0x7FFFFFFFu) >= 0x7F800000u || (floatBitsToUint(z.y) & 0x7FFFFFFFu) >= 0x7F800000u || (floatBitsToUint(s.x) & 0x7FFFFFFFu) >= 0x7F800000u || (floatBitsToUint(s.y) & 0x7FFFFFFFu) >= 0x7F800000u || (floatBitsToUint(a.x) & 0x7FFFFFFFu) >= 0x7F800000u || (floatBitsToUint(a.y) & 0x7FFFFFFFu) >= 0x7F800000u) return vec2(${NAN});
   if (z.y == 0.0 && s.y == 0.0 && a.y == 0.0) {
@@ -544,8 +549,8 @@ export const GLSL_COMPLEX_SPECIAL_HELPERS: Readonly<Record<string, string>> = {
   }
   float rz = _gpu_ir_chypot(z.x, z.y);
   if (rz <= 0.5) return _gpu_ir_clerch_checked(_gpu_ir_clerch_series(z, s, a));
-  if (a.x == 1.0 && a.y == 0.0) return _gpu_ir_cz_mul(_gpu_ir_cpolylog(s, z), _gpu_ir_cinv(z));
   if (z.x == 1.0 && z.y == 0.0) return _gpu_ir_churwitz_zeta(s, a);
+  if (a.x == 1.0 && a.y == 0.0) return _gpu_ir_cz_mul(_gpu_ir_cpolylog(s, z), _gpu_ir_cinv(z));
   if (rz <= 1.0) return _gpu_ir_clerch_checked(_gpu_ir_clerch_asym(z, s, a));
   return vec2(${NAN});
 }`,

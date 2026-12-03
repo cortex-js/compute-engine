@@ -3208,7 +3208,7 @@ lists the operations).
 **Which nodes compile.** Every value is an integer or a boolean. The
 arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
 `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` with an exponent proved
-nonnegative, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`),
+nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`),
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `If` with
 an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
@@ -3217,9 +3217,12 @@ compile. A loop counts with a `bigint` index, so `Sum(Mod(k, 7), k = 1..n)`
 is exact at any `n`. `Floor`, `Ceil`, `Round` and `Truncate` of a product
 of integers and rational constants compile to an exact division of integers:
 `Floor(n/2)`, `Ceil((n + 1)/3)`, `Round(3n/4)` (with the default
-`roundingTies`). The quotient `(a − Mod(a, c))/c` of integers `a` and `c`
-with no effect is the floor division `⌊a/c⌋`, also of a constant `c`
-(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`); another quotient declines.
+`roundingTies`). `Floor(n/m)` of two integers is the floor division
+`⌊n/m⌋`, and each of the four of an integer is that integer. The quotient
+`(a − Mod(a, c))/c` of integers `a` and `c` with no effect is the floor
+division `⌊a/c⌋`, also of a constant `c` and of a sum `a`
+(`(n − Mod(n, m!))/m!`, `(n − Mod(n, 3))/3`, `(n − 1 − Mod(n − 1, 2))/2`);
+another quotient declines.
 
 **What declines.** A node off the integer lane declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with
@@ -3230,9 +3233,9 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | --------------------------------------------- | ------------------------------------------------------------- |
 | `n + x`, `n + 10π`                            | a real value                                                  |
 | `n/3`, `n < 7/2`, `Sum(i, i = 1..n/2)`        | a rational constant has no `bigint` value                     |
-| `Floor(n/m)`                                  | a quotient of two integers is not an integer                  |
+| `Ceil(n/m)`, `Round(n/m)`, `Truncate(n/m)`    | a quotient of two integers is not an integer (`Floor(n/m)` compiles) |
 | `Floor(Sqrt(n))`                              | `Sqrt` of an integer is not an integer                        |
-| `n^m`                                         | the exponent is not proved nonnegative (`n^m` is a rational at `m < 0`) |
+| `n^m`, `2^m`                                  | the exponent is not proved nonnegative (`n^m` is a rational at `m < 0`; `(-1)^m` compiles) |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
 | `If(n < 0, n)`                                | an `If` with no else has the value `NaN`                      |
 | `IsPrime(n)`, `DigitSum(n)`, `String(n)`      | an operator that the mode does not spell                      |

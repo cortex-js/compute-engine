@@ -2058,7 +2058,8 @@ function orthogonalPolynomialDefinition(
  *   Li₁(z)  = −ln(1 − z)
  *   Li₀(z)  = z/(1 − z)
  *   Li₋₁(z) = z/(1 − z)²
- *   Liₛ(1)  = ζ(s)             (any s ≠ 1, cortex-js/compute-engine#340)
+ *   Liₛ(1)  = ζ(s)             (Re s > 1; ~∞ for Re s < 1; unevaluated on
+ *                                  Re s = 1, s ≠ 1, where it has no value)
  *   Liₛ(−1) = (2^{1−s} − 1) ζ(s)   (any s with |s − 1| ≥ 1e−6, the
  *                                  Dirichlet eta identity)
  *   Li₋ₙ(z) = z·Σₖ A(n,k) zᵏ / (1 − z)ⁿ⁺¹   (2 ≤ n ≤ 12, a number z ≠ 1;
@@ -2095,15 +2096,25 @@ function polylogReduce(
       engine.function('Power', [oneMinusZ(), engine.number(2)]),
     ]);
 
-  // z = 1, any remaining order: Liₛ(1) = ζ(s) (cortex-js/compute-engine#340)
-  // — the Hurwitz-zeta continuation's OWN point value at z = 1 (mpmath and
-  // Wolfram's `PolyLog[s,1] = Zeta[s]`), distinct from — and, for a
-  // non-positive integer s, discontinuous with — the z → 1 boundary limit
-  // of a FIXED order's rational closed form; the sInt ∈ {−1, 0, 1} forms
-  // above already answer that limit (a pole) unconditionally on z, ahead
-  // of this branch.
-  if (isNumber(z) && !z.isComplex && z.isSame(1))
-    return engine.function('Zeta', [s]);
+  // z = 1: Liₛ(1) = ζ(s) for Re s > 1. Below it Liₛ(z) ~ Γ(1 − s)(−ln z)ˢ⁻¹
+  // as z → 1 diverges for Re s < 1, so a number order with Re s < 1 is a
+  // complex infinity, as the orders 1, 0 and −1 are above. On Re s = 1,
+  // s ≠ 1, that term has the modulus |Γ(1 − s)| and no limit: the value is
+  // bounded and does not exist, so the call stays unevaluated. So does an
+  // order whose real part is not known to exceed 1.
+  if (isNumber(z) && !z.isComplex && z.isSame(1)) {
+    if (isNumber(s)) {
+      // A real order is compared exactly: `s.re` is a double, which is 1 for
+      // an exact order within one rounding step of 1.
+      const [above, below] =
+        s.im === 0
+          ? [s.isGreater(1) === true, s.isLess(1) === true]
+          : [s.re > 1, s.re < 1];
+      if (above) return engine.function('Zeta', [s]);
+      return below ? engine.ComplexInfinity : undefined;
+    }
+    return s.isGreater(1) === true ? engine.function('Zeta', [s]) : undefined;
+  }
 
   // z = −1, any remaining order: the Dirichlet eta identity
   // Liₛ(−1) = (2^{1−s} − 1) ζ(s) = −η(s), valid for every s (not only an
@@ -2154,7 +2165,7 @@ function polylogReduce(
   }
 
   // A negative integer order −n, 2 ≤ n ≤ EULERIAN_MAX_ORDER, and a number
-  // z (z = 1 took the ζ point value above): the rational closed form
+  // z (z = 1 took its own value above): the rational closed form
   //   Li₋ₙ(z) = z·Σₖ A(n,k) zᵏ / (1 − z)ⁿ⁺¹,
   // with the Eulerian numbers A(n,k) (`eulerianRow`). An exact z gives an
   // exact value (`PolyLog(-2, 1/2)` is 6). A symbolic z stays symbolic

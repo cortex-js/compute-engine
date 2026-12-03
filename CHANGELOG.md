@@ -21,6 +21,36 @@
   cell. So is an element with no value at a parameter whose `T` can hold a
   list, such as `broadcastable<number | list<number>>`.
 
+- **`PolyLog(s, 1)` is `ζ(s)` only for `Re s > 1`, and a complex infinity
+  for `Re s < 1`** (#680, contributed by
+  [enumeratio](https://github.com/enumeratio)). As `z → 1`,
+  `Liₛ(z) ~ Γ(1 − s)(−ln z)ˢ⁻¹` diverges for `Re s < 1`; `PolyLog` answered
+  `Zeta(s)` for every order `s`. `PolyLog(-1/2, 1)` was `Zeta(-1/2)`
+  (`-0.2079`), `PolyLog(0.5, 1)` was `-1.4604`, `PolyLog(-4.038, 1)` was
+  `-0.000299` and `PolyLog(0.5 + 2i, 1)` was `0.4405 − 0.3116i`; all are now
+  `ComplexInfinity`, as `PolyLog(0, 1)` and `PolyLog(-1, 1)` already were
+  (`PolyLog(1, 1)` stays `+∞`). `PolyLog(1.5, 1)`, `PolyLog(2, 1)` and
+  `PolyLog(3 + i, 1)` are still `Zeta(s)`. On the line `Re s = 1`, `s ≠ 1`,
+  the function is bounded near `z = 1` and has no limit: `PolyLog(1 + 2i, 1)`
+  was `Zeta(1 + 2i)` and now stays unevaluated. So does a symbolic order
+  whose real part is not known to exceed 1. The compiled JavaScript and GLSL
+  code give `Infinity` at `z = 1` for `Re s < 1`, as for the orders 1, 0 and
+  −1, and `NaN` on `Re s = 1`, `s ≠ 1`.
+
+- **The `bigint` compile mode lowers `Floor(a/b)` of two integers, a sum over
+  a literal divisor, `Floor` of an integer and `(-1)^j`** (#676, contributed
+  by [enumeratio](https://github.com/enumeratio)). `Floor(a/b)` with a
+  run-time `b` declined ("whose value is not an integer") and is now the floor
+  division, rounding toward -infinity (`Floor(-7/2)` is `-4`), with a zero
+  divisor a pole as for `Mod`. `(x - 1 - Mod(x - 1, 2))/2` declined because the
+  canonical form flattens the sum to `1/2 (x - Mod(x - 1, 2) - 1)`; it is now
+  the floor division of `x - 1` by 2. `Floor(2n/2)`, whose canonical form is
+  `Floor(n)`, threw "Floor ... in the bigint mode" and is now `n`, as are
+  `Ceil`, `Round` and `Truncate` of an integer. `Power(-1, j)` of an integer
+  `j` declined and is now `1 - 2 Mod(j, 2)`, which is `1` or `-1` also for
+  `j < 0`. `Power(2, n)` of an `integer` `n` still declines: its value is a
+  rational at `n < 0`. All agree with `evaluate()`.
+
 ## 0.210.1 _2026-12-02_
 
 ### Performance

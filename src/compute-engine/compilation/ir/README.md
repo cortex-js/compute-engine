@@ -1247,18 +1247,22 @@ real `pow` and the exact identities `x * 1` and `x / 1`.
 
 Declined, each with its cause: a real or complex value anywhere (an input that
 is not of a subtype of `integer`, a real literal, `Pi`, a row with no integer
-signature such as `Divide`, `Sqrt` or `Hypot`), so also `Floor(n/m)`,
+signature such as `Divide`, `Sqrt` or `Hypot`), so also `Ceil(n/m)`,
 `Floor(Sqrt(n))`, a division under an integer promise
 (`Declare(t, integer, n/m)`) and a comparison with a rational constant
 (`n < 7/2`); a `Power` whose exponent is not proved nonnegative (a constant
 `>= 0`, an `Abs`, an even power, a sum or a product of such values: `n^m` is a
-rational at `m < 0`); `Floor`, `Ceil`, `Round`, `Truncate` of an operand other
-than a product of rational constants and integers (the syntax does not spell
-them; `Floor(n/3)` is `Floor(1/3·n)`, the floor division `floordiv.int` of `n`
-by 3, and `Round(n/2)` with a `roundingTies` other than the default declines); a
-quotient other than `(a − Mod(a, c))/c` of pure integers, which is
-`floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c`, which is
-`p·floordiv.int(a, c)`); `If` with no else of a number and `Which` with no
+rational at `m < 0`; the base `-1` is the exception, `(-1)^j` of an integer `j`
+is `1 − 2·Mod(j, 2)`); `Floor`, `Ceil`, `Round`, `Truncate` of an operand other
+than an integer (the value is the operand) or a product of rational constants
+and integers (the syntax does not spell them; `Floor(n/3)` is `Floor(1/3·n)`,
+the floor division `floordiv.int` of `n` by 3, and `Round(n/2)` with a
+`roundingTies` other than the default declines), except `Floor(a/b)` of two
+integers, which is `floordiv.int(a, b)` (`Ceil`, `Round` and `Truncate` of such
+a quotient decline); a quotient other than `(a − Mod(a, c))/c` of pure integers,
+which is `floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c`,
+which is `p·floordiv.int(a, c)`; `a` can be a sum, whose terms the canonical
+form puts on both sides of the `Mod` term); `If` with no else of a number and `Which` with no
 `True` clause (their value is `NaN`); `Max` and `Min` of a list (their identity
 is `±∞`); `Factorial2` (`(−5)!!` is `1/3`); a `Sum` or a `Product` with an
 `iterationBudget` (its value over the budget is `NaN`); a random frame, a draw
