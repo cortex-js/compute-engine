@@ -143,6 +143,18 @@ describe('Matrix-operator typing (declared symbols)', () => {
 });
 
 describe('Matrix-operator typing (undeclared symbols)', () => {
+  test('Determinant rejects a boolean matrix', () => {
+    const ce = new ComputeEngine();
+    const det = ce.box([
+      'Determinant',
+      ['List', ['List', 'True', 'False'], ['List', 'False', 'True']],
+    ]);
+    expect(det.isValid).toBe(false);
+    expect(JSON.stringify(det.json)).toContain(
+      `["ErrorCode","'incompatible-type'","'matrix'","'matrix<boolean^(2x2)>'"]`
+    );
+  });
+
   test('an unspecified sum does not establish a determinant operand shape', () => {
     const ce = new ComputeEngine();
     const e = ce.parse('\\det(A+2B)');

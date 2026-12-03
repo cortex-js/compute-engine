@@ -18,7 +18,6 @@
  * meet and the join, and runs a corpus check for covariance, transitivity,
  * antisymmetry and the soundness of `narrow`.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
 import { parseType } from '../../../src/common/type/parse';
 import {
   cannotHoldAList,
@@ -45,12 +44,12 @@ import {
   listTensorRank,
   type FunctionSignature,
   type Type,
+  type TypeReference,
+  type TypeResolver,
 } from '../../../src/common/type/types';
 import { inferTypeArguments } from '../../../src/common/type/instantiate';
 import { cellTypeCanHoldANumber } from '../../../src/common/type/primitive';
 import { conditionalTargetInstance } from '../../../src/common/type/conditional-conformance';
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 const t = (s: string): Type => parseType(s);
 const str = (x: Type): string => typeToString(x);
@@ -176,20 +175,8 @@ describe('EVERY HEAD TAKES THE SAME CELLS (option U)', () => {
     expect(parseType(printed)).toEqual(parsed);
   });
 
-  test('a matrix of booleans is not a numeric matrix: Determinant refuses it', () => {
-    // The bare names keep number cells, and the linear-algebra signatures
-    // use the bare names, so accepting `matrix<boolean>` as a type does not
-    // make a matrix of booleans an operand of `Determinant`.
-    const ce = new ComputeEngine();
-    expect(isSubtype(t('matrix<boolean>'), t('matrix'))).toBe(false);
-    const det = ce.box([
-      'Determinant',
-      ['List', ['List', 'True', 'False'], ['List', 'False', 'True']],
-    ]);
-    expect(det.isValid).toBe(false);
-    expect(JSON.stringify(det.json)).toContain(
-      `["ErrorCode","'incompatible-type'","'matrix'","'matrix<boolean^(2x2)>'"]`
-    );
+  test('a boolean matrix is outside the bare numeric matrix type', () => {
+    expect(sub('matrix<boolean>', 'matrix')).toBe(false);
   });
 
   // The cells of a named head cannot be lists either, even when they can
@@ -361,49 +348,6 @@ describe('EVERY HEAD TAKES THE SAME CELLS (option U)', () => {
     expect(cellTypeMayCarryDimensions('T' as Type)).toBe(true);
     expect(cellTypeCanHoldANumber('string')).toBe(false);
     expect(cellTypeCanHoldANumber('boolean')).toBe(false);
-  });
-
-  test.each([
-    'function mm(a: matrix<T^(MxN)>, b: matrix<T^(NxP)>) -> matrix<T^(MxP)> where T, M, N, P { a }',
-    'function vv(a: vector<T>) -> T where T { a[1] }',
-    'function tt(a: tensor<T>) -> tensor<T> where T { a }',
-    'function dot(a: vector<real^N>, b: vector<real^N>) -> real where N { 0 }',
-  ])('the Epsil definition %s has no diagnostic', (source) => {
-    const ce = new ComputeEngine();
-    expect(executeEpsil(ce, source).diagnostics).toEqual([]);
-  });
-
-  test('a generic matrix function defined in Epsil applies to a matrix', () => {
-    const ce = new ComputeEngine();
-    const r = executeEpsil(
-      ce,
-      'function mm(a: matrix<T^(MxN)>, b: matrix<T^(NxP)>) -> matrix<T^(MxP)> where T, M, N, P { a }\nmm([[1, 2], [3, 4]], [[1], [2]])'
-    );
-    expect(r.diagnostics).toEqual([]);
-    expect(r.value.toString()).toBe('[[1,2],[3,4]]');
-  });
-
-  test('a non-numeric cell type is accepted on the Epsil route', () => {
-    const ce = new ComputeEngine();
-    expect(
-      executeEpsil(
-        ce,
-        'function ok(a: vector<string>, b: matrix<boolean>) -> string { "x" }'
-      ).diagnostics
-    ).toEqual([]);
-  });
-
-  test('a list with two axes is refused on the Epsil route, with the message', () => {
-    const ce = new ComputeEngine();
-    const messages = executeEpsil(
-      ce,
-      'function bad(a: list<boolean^(2x2)>) -> string { "x" }'
-    ).diagnostics.map((d) =>
-      Array.isArray(d.message) ? d.message.join(' ') : String(d.message)
-    );
-    expect(messages.join('\n')).toContain(
-      'but this type has 2 axes. Write `matrix<boolean^(2x2)>` instead'
-    );
   });
 });
 
@@ -1085,9 +1029,16 @@ describe('A TENSOR OF UNKNOWN RANK AGAINST A RECURSIVE ALIAS', () => {
   // `tensor<integer> <: nest` asks whether the elements of the tensor,
   // `integer | tensor<integer>`, are `nest | integer`, which asks
   // `tensor<integer> <: nest` again. Every query overflowed the stack.
-  const ce = new ComputeEngine();
-  ce.declareType('nest', 'list<nest | integer>', { alias: true });
-  const nest = ce.type('nest').type as Type;
+  const nest: TypeReference = {
+    kind: 'reference',
+    name: 'nest',
+    alias: true,
+    def: undefined,
+  };
+  nest.def = {
+    kind: 'list',
+    elements: { kind: 'union', types: [nest, 'integer'] },
+  };
   const ten = t('tensor<integer>');
   test('isSubtype answers coinductively', () => {
     expect(isSubtype(ten, nest)).toBe(true);
@@ -1107,8 +1058,6 @@ describe('A TENSOR OF UNKNOWN RANK AGAINST A RECURSIVE ALIAS', () => {
 });
 
 describe('GENERIC INFERENCE READS THE ELEMENTS OF A TENSOR OF UNKNOWN RANK', () => {
-  // The engine installs the type algebra the solver needs.
-  new ComputeEngine();
   const bindT = (param: string, actual: string): string => {
     const r = inferTypeArguments(
       parseType(`(${param}) -> T where T`) as FunctionSignature,
@@ -1315,63 +1264,6 @@ describe('STATIC SHAPE READERS', () => {
     ).toBe('list<integer | list<any>>');
   });
 
-  test('the broadcast result type holds the value (engine)', () => {
-    // Each check uses a fresh engine, so a declaration does not leak.
-    const check = (decls: Record<string, [string, string]>, latex: string) => {
-      const ce = new ComputeEngine();
-      for (const [name, [type, value]] of Object.entries(decls)) {
-        ce.declare(name, type);
-        ce.assign(name, ce.parse(value));
-      }
-      const expr = ce.parse(latex);
-      const value = expr.evaluate();
-      return {
-        type: expr.type.toString(),
-        member: value.type.matches(expr.type),
-      };
-    };
-    // A tensor of unknown rank holding a matrix, compared with a number.
-    expect(check({ T: ['tensor<integer>', '[[1,2],[3,4]]'] }, 'T < 3')).toEqual(
-      { type: 'tensor<boolean>', member: true }
-    );
-    // A union of ranks holding a matrix.
-    expect(
-      check(
-        { U: ['list<integer> | matrix<integer>', '[[1,2],[3,4]]'] },
-        'U < 3'
-      )
-    ).toEqual({ type: 'tensor<boolean>', member: true });
-    // A vector against a matrix, with a boolean result.
-    expect(
-      check(
-        {
-          V: ['vector<integer>', '[1, 2]'],
-          M: ['matrix<integer>', '[[1,2],[3,4]]'],
-        },
-        'V < M'
-      )
-    ).toEqual({ type: 'tensor<boolean>', member: true });
-    // An operand of unknown rank beside a ragged list: the value
-    // `[[0], [0, 2]]` is not a tensor.
-    const r = check(
-      {
-        T: ['tensor<integer>', '[1, 2]'],
-        R: ['list<list<integer>>', '[[1], [2, 3]]'],
-      },
-      '\\operatorname{Mod}(T, R)'
-    );
-    expect(r).toEqual({ type: 'list<list<any> | nan | real>', member: true });
-    // Two operands of known ranks, one ragged: one list level per axis.
-    expect(
-      check(
-        {
-          V: ['list<integer>', '[1, 2]'],
-          R: ['list<list<integer>>', '[[1], [2, 3]]'],
-        },
-        '\\operatorname{Mod}(V, R)'
-      )
-    ).toEqual({ type: 'list<list<nan | real>>', member: true });
-  });
   test('broadcastElementType reads the cells of a tensor and the T of a broadcastable', () => {
     expect(str(broadcastElementType(t('broadcastable<number>')))).toBe(
       'number'
@@ -1577,22 +1469,50 @@ describe('an alias as a cell type', () => {
   // An alias denotes the values of its definition, so an alias of a list
   // is refused as a cell type, as the spelled-out definition is. A nominal
   // type is opaque and stays accepted.
-  const ce = new ComputeEngine();
-  ce.declareType('Row', 'vector<integer^3>', { alias: true });
-  ce.declareType('Num', 'integer | rational', { alias: true });
-  ce.declareType('NominalRow', 'vector<integer^3>');
+  const records = new Map<string, TypeReference>([
+    [
+      'Row',
+      {
+        kind: 'reference',
+        name: 'Row',
+        alias: true,
+        def: t('vector<integer^3>'),
+      },
+    ],
+    [
+      'Num',
+      {
+        kind: 'reference',
+        name: 'Num',
+        alias: true,
+        def: t('integer | rational'),
+      },
+    ],
+    [
+      'NominalRow',
+      {
+        kind: 'reference',
+        name: 'NominalRow',
+        alias: false,
+        def: t('vector<integer^3>'),
+      },
+    ],
+  ]);
+  const resolver: TypeResolver = {
+    names: [...records.keys()],
+    resolve: (name) => records.get(name),
+    forward: () => undefined,
+  };
 
   test.each(['list<Row^2>', 'matrix<Row^(2x2)>', 'tensor<Row>', 'vector<Row>'])(
     '%s is refused',
     (s) => {
-      expect(() => ce.declare(`x${s.length}${s[0]}`, s)).toThrow(
-        /cannot be lists/
-      );
+      expect(() => parseType(s, resolver)).toThrow(/cannot be lists/);
     }
   );
 
   test('the message names the spelling with one shape', () => {
-    expect(() => ce.declare('r2', 'list<Row^2>')).toThrow(
+    expect(() => parseType('list<Row^2>', resolver)).toThrow(
       '`matrix<integer^(2x3)>`'
     );
   });
@@ -1600,7 +1520,7 @@ describe('an alias as a cell type', () => {
   test.each(['list<Row>', 'list<Num^2>', 'list<NominalRow^2>'])(
     '%s is accepted',
     (s) => {
-      expect(() => ce.type(s)).not.toThrow();
+      expect(() => parseType(s, resolver)).not.toThrow();
     }
   );
 });

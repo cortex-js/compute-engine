@@ -264,11 +264,6 @@ describe('TUPLEFROM RESULT TYPE', () => {
       'tuple<integer, integer, integer>',
     ],
     [
-      'absent cell',
-      ['TupleFrom', ['List', 1, 'Missing', 3]],
-      'tuple<integer, missing, integer>',
-    ],
-    [
       // The cell is kept. The static type does not name the components (a
       // sound, wider type); the value is `tuple<integer, nothing, integer>`.
       'Nothing cell',
@@ -358,6 +353,12 @@ describe('TUPLEFROM RESULT TYPE', () => {
     ['Missing', ['TupleFrom', 'Missing'], 'missing'],
   ])('%s', (_label, json, expected) => {
     expect(staticType(ce.box(json as any))).toBe(expected);
+  });
+
+  test('TupleFrom preserves a Missing cell in the value and its type', () => {
+    const expr = ce.box(['TupleFrom', ['List', 1, 'Missing', 3]]);
+    expect(staticType(expr)).toBe('tuple<integer, missing, integer>');
+    expect(expr.evaluate().json).toEqual(['Tuple', 1, 'Missing', 3]);
   });
 
   test('restricted list', () => {

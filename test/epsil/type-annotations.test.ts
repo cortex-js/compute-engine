@@ -1,3 +1,5 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { validEpsil } from '../utils';
@@ -386,5 +388,105 @@ describe('EPSIL — a record/object field list vs. a block body', () => {
         'A record type is written with braces: `record{key: type, …}`',
       ],
     ]);
+  });
+});
+
+describe('COMMENTS IN TYPE DECLARATIONS AND ANNOTATIONS', () => {
+  const ce = new ComputeEngine();
+
+  beforeEach(() => ce.pushScope());
+  afterEach(() => ce.popScope());
+
+  function run(source: string) {
+    const { value, diagnostics } = executeEpsil(ce, source);
+    return {
+      value: String(value),
+      diagnostics: diagnostics.map((diagnostic) => diagnostic.message),
+    };
+  }
+
+  test('a line comment inside a multi-line `object{…}` body', () => {
+    expect(
+      run(
+        `type Obj = object{
+  // the name
+  nn: string
+}
+Obj(nn: "xx").nn`
+      )
+    ).toEqual({ value: '"xx"', diagnostics: [] });
+  });
+
+  test('a block comment in a one-line `object{…}` body', () => {
+    expect(
+      run(
+        `type Obj = object{ /* the name */ nn: string }
+Obj(nn: "yy").nn`
+      )
+    ).toEqual({ value: '"yy"', diagnostics: [] });
+  });
+
+  test('a comment is the LAST thing before the closing brace', () => {
+    expect(
+      run(
+        `type Obj = object{
+  nn: string
+  // and that is all
+}
+Obj(nn: "zz").nn`
+      )
+    ).toEqual({ value: '"zz"', diagnostics: [] });
+  });
+
+  test('comments in a `record{…}` body', () => {
+    expect(
+      run(
+        `type alias rec = record{
+  // the abscissa
+  xx: number,
+  yy: number /* the ordinate */
+}
+let pp: rec = {xx -> 1, yy -> 2}
+pp.yy`
+      )
+    ).toEqual({ value: '2', diagnostics: [] });
+  });
+
+  test('comments in a `tuple<…>` body', () => {
+    expect(
+      run(
+        `type alias pair = tuple<
+  // the first
+  integer,
+  integer /* the second */
+>
+let pp: pair = (3, 4)
+pp`
+      )
+    ).toEqual({ value: '(3, 4)', diagnostics: [] });
+  });
+
+  test('a comment in an annotation and in a return type', () => {
+    expect(
+      run(
+        `function ff(nn: /* count */ integer) -> // doubled
+  integer { nn * 2 }
+ff(21)`
+      )
+    ).toEqual({ value: '42', diagnostics: [] });
+  });
+
+  test('an unterminated block comment in a type body reports, and terminates', () => {
+    // The type parse ends at the comment (it consumes to end of input); the
+    // unterminated comment itself is reported by Epsil's own lexer. What
+    // matters here is that this returns at all rather than looping.
+    const result = run(
+      `type Obj = object{
+  /* never closed
+  nn: string
+}
+1`
+    );
+    expect(result.diagnostics).toContain('end-of-comment-expected');
   });
 });

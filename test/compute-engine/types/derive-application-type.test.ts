@@ -330,3 +330,29 @@ describe('deriveApplicationType', () => {
     );
   });
 });
+
+describe('Boxed handler results', () => {
+  test('normalizes an ordinary boxed type at both application boundaries', () => {
+    ce.declare('EchoResult', {
+      signature: '(number) -> number',
+      type: ([operand], { engine }) => engine.type(operand.type),
+    });
+    ce.declare('RecursiveResult', {
+      signature: '(number) -> number',
+      type: (operands, { engine, derive }) =>
+        engine.type(derive('EchoResult', operands)!),
+    });
+    expect(ce.box(['EchoResult', 2]).type.toString()).toBe('integer');
+    expect(ce.box(['RecursiveResult', 2]).type.toString()).toBe('integer');
+  });
+
+  test('preserves a precise boxed result from a handler, even when frozen', () => {
+    const boxed = new BoxedType('real<2..3>', ce._typeResolver);
+    Object.freeze(boxed);
+    ce.declare('FrozenResult', {
+      signature: '() -> real',
+      type: () => boxed,
+    });
+    expect(ce.box(['FrozenResult']).type).toBe(boxed);
+  });
+});

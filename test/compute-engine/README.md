@@ -16,6 +16,11 @@ explain.
 | `collections/`, `calculus/`, `combinatorics/`, `symbolic/`, `assumptions/` | The corresponding domain contracts |
 | `internals/`, `concurrency/` | Engine services, caching, workers and cancellation |
 
+Test the shared type system directly in `test/common/type/`. Supply a small
+type resolver when a case needs named types. Put tests of Compute Engine's
+use of those types in `test/compute-engine/types/` and Epsil type syntax
+and diagnostics in `test/epsil/`.
+
 Call kernels directly against stored reference values. Use representative
 inputs in boxed and compiled tests to exercise the adapter, including its
 error and decline behavior. Compiler tests can box the input program and

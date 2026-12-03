@@ -316,3 +316,58 @@ describe('a union with a collection alternative is possibly-a-collection', () =>
     ).toBe(false);
   });
 });
+
+describe('Broadcast result types for rank and shape combinations', () => {
+  beforeEach(() => ce.pushScope());
+  afterEach(() => ce.popScope());
+
+  test.each<[string, Record<string, [string, string]>, string, string]>([
+    [
+      'unknown-rank tensor and scalar',
+      { T: ['tensor<integer>', '[[1,2],[3,4]]'] },
+      'T < 3',
+      'tensor<boolean>',
+    ],
+    [
+      'union of ranks and scalar',
+      { U: ['list<integer> | matrix<integer>', '[[1,2],[3,4]]'] },
+      'U < 3',
+      'tensor<boolean>',
+    ],
+    [
+      'vector and matrix',
+      {
+        V: ['vector<integer>', '[1, 2]'],
+        M: ['matrix<integer>', '[[1,2],[3,4]]'],
+      },
+      'V < M',
+      'tensor<boolean>',
+    ],
+    [
+      'unknown-rank tensor and ragged list',
+      {
+        T: ['tensor<integer>', '[1, 2]'],
+        R: ['list<list<integer>>', '[[1], [2, 3]]'],
+      },
+      '\\operatorname{Mod}(T, R)',
+      'list<list<any> | nan | real>',
+    ],
+    [
+      'known ranks with a ragged list',
+      {
+        V: ['list<integer>', '[1, 2]'],
+        R: ['list<list<integer>>', '[[1], [2, 3]]'],
+      },
+      '\\operatorname{Mod}(V, R)',
+      'list<list<nan | real>>',
+    ],
+  ])('%s', (_label, declarations, latex, expected) => {
+    for (const [name, [type, value]] of Object.entries(declarations)) {
+      ce.declare(name, type);
+      ce.assign(name, ce.parse(value));
+    }
+    const expr = ce.parse(latex);
+    expect(expr.type.toString()).toBe(expected);
+    expect(expr.evaluate().type.matches(expr.type)).toBe(true);
+  });
+});

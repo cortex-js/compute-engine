@@ -14,7 +14,8 @@
  * values of its listed fields.
  */
 import { collectionElementType } from '../../../src/common/type/utils';
-import type { Type } from '../../../src/common/type/types';
+import { applyTypeReference } from '../../../src/common/type/reference';
+import type { Type, TypeReference } from '../../../src/common/type/types';
 
 /** The messages of the `console.assert` calls that fail while `f` runs. */
 function assertFailures(f: () => void): string[] {
@@ -152,16 +153,26 @@ describe('collectionElementType of a tuple of a recursive named type', () => {
   test('does not throw on tuple<tree<T>, tree<T>>', () => {
     // A structural comparison of the members would follow the recursive
     // definition of `tree` without end.
-    const { ComputeEngine } = require('../../../src/compute-engine');
-    const ce = new ComputeEngine();
-    ce.declareType('tree', 'tuple<value: T, children: list<tree<T>>>', {
+    const tree: TypeReference = {
+      kind: 'reference',
+      name: 'tree',
+      alias: false,
+      def: undefined,
       typeParams: [{ name: 'T', variance: 'out' }],
-    });
-    ce.declare('first', {
-      signature: '(tuple<tree<T>, tree<T>>) -> T where T',
-    });
-    const param = ce.lookupDefinition('first').operator.signature.type.args[0]
-      .type as Type;
+      _varianceState: 'verified',
+    };
+    const applied = applyTypeReference(tree, [T]);
+    tree.def = {
+      kind: 'tuple',
+      elements: [
+        { name: 'value', type: T },
+        { name: 'children', type: { kind: 'list', elements: applied } },
+      ],
+    };
+    const param: Type = {
+      kind: 'tuple',
+      elements: [{ type: applied }, { type: applyTypeReference(tree, [T]) }],
+    };
     const { result, failures } = elementOf(param);
     expect(result).toBeDefined();
     expect(failures).toEqual([]);
