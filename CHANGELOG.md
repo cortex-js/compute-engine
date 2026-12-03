@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **The LaTeX of `Triangle`, the color heads, `ColorDelta`, `Distance`,
+  `Apply` and `Chop` is written under the head's own name,** as a head with no
+  entry is (#670, contributed by [enumeratio](https://github.com/enumeratio)).
+  This changes the printed LaTeX. `Triangle(1)` was
+  `\operatorname{triangle}(1)` and is `\operatorname{Triangle}(1)`; likewise
+  `Rgb`, `Hsl`, `Hsv`, `Oklab`, `Oklch` (was `\operatorname{rgb}(1)`...),
+  `AsRgb`, `AsHsl`, `AsHsv`, `AsOklab`, `AsOklch` (was
+  `\operatorname{asRgb}(1)`...), `ColorDelta` (was
+  `\operatorname{colorDelta}(1)`), `Distance` (was
+  `\operatorname{distance}(1)`) and `Apply` (was
+  `\operatorname{apply}(f_{(k)}, x, y)`). `Chop(1)` was `\mathrm{chop}(1)` and
+  is `\mathrm{Chop}(1)`. Every lowercase spelling (the Desmos-style
+  `\operatorname{rgb}(...)` and the rest) still parses to the same head, and so
+  does the own-name form.
+
 ### Resolved Issues
 
 - **A function with a `broadcastable<T>` parameter, applied to a list of

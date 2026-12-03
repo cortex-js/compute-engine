@@ -332,7 +332,7 @@ describe('Distance', () => {
     const expr = ce.parse('\\operatorname{distance}((0, 0), (3, 4))');
     expect(expr.operator).toBe('Distance');
     expect(expr.evaluate().re).toBe(5);
-    expect(expr.toLatex()).toContain('\\operatorname{distance}');
+    expect(expr.toLatex()).toContain('\\operatorname{Distance}');
   });
 });
 
@@ -439,7 +439,7 @@ describe('Geometric primitive heads (opaque)', () => {
   test('Triangle round-trips through LaTeX', () => {
     const expr = ce.parse('\\operatorname{triangle}(1, 2, 3)');
     expect(expr.operator).toBe('Triangle');
-    expect(expr.toLatex()).toContain('\\operatorname{triangle}');
+    expect(expr.toLatex()).toContain('\\operatorname{Triangle}');
   });
 });
 
