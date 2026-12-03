@@ -22,8 +22,9 @@ error and decline behavior. Compiler tests can box the input program and
 use an independently calculated expected result. Keep integration tests
 when their assertions exercise the interaction between layers. Reuse one
 `ComputeEngine` for cases with the same configuration and independent inputs.
-Use separate engines when the behavior depends on isolation or different
-configuration.
+For a loop that parses independent fragments, use a fresh lexical scope per
+fragment and pop it in `finally`. Use separate engines when the test needs
+engine-wide isolation or different configuration.
 
 Use the nightly tier for large grids and the performance tier for timing
 assertions. See the [coding style guide](../../CODING-STYLEGUIDE.md#behavior-and-tests)

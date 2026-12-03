@@ -92,15 +92,15 @@ describe('SYM P0-4 — real-only rewrites bail on declared-complex operands', ()
     ['|z^2|', '|z^2|'],
   ];
 
+  const complexEngine = new ComputeEngine();
+  complexEngine.declare('z', 'complex');
   for (const [src, expected] of complexTable) {
     test(`${src} with z:complex stays ${expected}`, () => {
-      const ce = new ComputeEngine();
-      ce.declare('z', 'complex');
-      expect(ce.parse(src).simplify().toString()).toBe(expected);
-      // Numeric identity at z = i.
-      const orig = ce.parse(src);
+      const orig = complexEngine.parse(src);
       const simp = orig.simplify();
-      expect(close(nv(orig.subs({ z: ce.I })), nv(simp.subs({ z: ce.I })))).toBe(
+      expect(simp.toString()).toBe(expected);
+      const atI = { z: complexEngine.I };
+      expect(close(nv(orig.subs(atI)), nv(simp.subs(atI)))).toBe(
         true
       );
     });
@@ -129,10 +129,15 @@ describe('generic-real convention still fires for unconstrained symbols', () => 
     ['|x|^2', 'x^2'],
     ['|x^3|', '|x|^3'], // odd: keeps Abs (sound for complex too)
   ];
+  const ce = new ComputeEngine();
   for (const [src, expected] of cases) {
     test(`${src} → ${expected}`, () => {
-      const ce = new ComputeEngine();
-      expect(ce.parse(src).simplify().toString()).toBe(expected);
+      ce.pushScope();
+      try {
+        expect(ce.parse(src).simplify().toString()).toBe(expected);
+      } finally {
+        ce.popScope();
+      }
     });
   }
 });
@@ -146,10 +151,15 @@ describe('logarithms of unconstrained symbols are not combined or split', () => 
     ['\\ln(x/y)', 'ln(x / y)'],
     ['\\ln(1/x)', 'ln(1 / x)'],
   ];
+  const ce = new ComputeEngine();
   for (const [src, expected] of cases) {
     test(`${src} → ${expected}`, () => {
-      const ce = new ComputeEngine();
-      expect(ce.parse(src).simplify().toString()).toBe(expected);
+      ce.pushScope();
+      try {
+        expect(ce.parse(src).simplify().toString()).toBe(expected);
+      } finally {
+        ce.popScope();
+      }
     });
   }
 });
@@ -163,10 +173,15 @@ describe('branch-cut-safe behaviors that must not regress', () => {
     ['\\ln(x y)', 'ln(x * y)'],
     ['|\\sinh x|', 'sinh(|x|)'],
   ];
+  const ce = new ComputeEngine();
   for (const [src, expected] of unchanged) {
     test(`${src} → ${expected}`, () => {
-      const ce = new ComputeEngine();
-      expect(ce.parse(src).simplify().toString()).toBe(expected);
+      ce.pushScope();
+      try {
+        expect(ce.parse(src).simplify().toString()).toBe(expected);
+      } finally {
+        ce.popScope();
+      }
     });
   }
 

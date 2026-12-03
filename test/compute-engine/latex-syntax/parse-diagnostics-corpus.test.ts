@@ -64,6 +64,7 @@ function loadCorpus(): { input: string; category: string }[] {
 describe('parse-diagnostics corpus bound-variable gate', () => {
   jest.setTimeout(180000);
 
+  const ce = new ComputeEngine();
   const corpus = loadCorpus();
   const ledgerInputs = new Set(SKIP_LEDGER.map((e) => e.input));
 
@@ -89,40 +90,42 @@ describe('parse-diagnostics corpus bound-variable gate', () => {
     try {
       for (const { input } of corpus) {
         current = input;
-        // Fresh engine per input: the engine narrows free-symbol types from
-        // usage persistently, so a shared engine lets one fragment's inference
-        // contaminate another's parse. Corpus fragments are independent inputs.
-        const ce = new ComputeEngine();
-        let e;
+        // Keep the fragment's inferred bindings local to this inspection.
+        ce.pushScope();
         try {
-          e = ce.parse(input, { diagnostics: true });
-        } catch {
-          continue; // a parse throw is out of scope for this property
-        }
+          let e;
+          try {
+            e = ce.parse(input, { diagnostics: true });
+          } catch {
+            continue; // a parse throw is out of scope for this property
+          }
 
-        // Secondary invariant (output inspection): the post-check is
-        // detect-only, so a bound-only diagnostic CAN survive in the output —
-        // but only for a ledgered canonicalization artifact. Any bound-only
-        // survivor for a NON-ledgered input signals an unwired binder.
-        if (!e.isCanonical || ledgerInputs.has(input)) continue;
-        let free: Set<string>;
-        let symbols: Set<string>;
-        try {
-          free = new Set(e.freeVariables);
-          symbols = new Set(e.symbols);
-        } catch {
-          continue;
-        }
-        for (const d of e.parseDiagnostics ?? []) {
-          if (d.code !== 'undeclared-symbol') continue;
-          const name = d.detail?.name;
-          if (typeof name !== 'string') continue;
-          if (symbols.has(name) && !free.has(name))
-            propertyViolations.push({
-              input,
-              name,
-              json: JSON.stringify(e.json).slice(0, 100),
-            });
+          // Secondary invariant (output inspection): the post-check is
+          // detect-only, so a bound-only diagnostic CAN survive in the output —
+          // but only for a ledgered canonicalization artifact. Any bound-only
+          // survivor for a NON-ledgered input signals an unwired binder.
+          if (!e.isCanonical || ledgerInputs.has(input)) continue;
+          let free: Set<string>;
+          let symbols: Set<string>;
+          try {
+            free = new Set(e.freeVariables);
+            symbols = new Set(e.symbols);
+          } catch {
+            continue;
+          }
+          for (const d of e.parseDiagnostics ?? []) {
+            if (d.code !== 'undeclared-symbol') continue;
+            const name = d.detail?.name;
+            if (typeof name !== 'string') continue;
+            if (symbols.has(name) && !free.has(name))
+              propertyViolations.push({
+                input,
+                name,
+                json: JSON.stringify(e.json).slice(0, 100),
+              });
+          }
+        } finally {
+          ce.popScope();
         }
       }
     } finally {
@@ -159,11 +162,13 @@ describe('parse-diagnostics corpus bound-variable gate', () => {
         const m = String(args[0] ?? '').match(/bound-only "([^"]+)"/);
         if (m) hits.push(m[1]);
       }) as typeof console.assert;
+      ce.pushScope();
       try {
-        new ComputeEngine().parse(input, { diagnostics: true });
+        ce.parse(input, { diagnostics: true });
       } catch {
         /* ignore */
       } finally {
+        ce.popScope();
         console.assert = realAssert;
       }
       expect(hits.length).toBeGreaterThan(0);

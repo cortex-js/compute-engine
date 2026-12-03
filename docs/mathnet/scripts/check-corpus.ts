@@ -28,14 +28,13 @@ const corpus = JSON.parse(fs.readFileSync(corpusPath, 'utf8'));
 const showFailures = process.argv.includes('--failures');
 const update = process.argv.includes('--update');
 
+const ce = new ComputeEngine();
+
 /** Current parser outcome: 'clean', 'throw', or the first error code. */
 function outcome(input: string): string {
-  // A fresh engine per input: the engine narrows free-symbol types from
-  // usage persistently, so a shared engine lets one fragment's inference
-  // contaminate another's parse (e.g. an early `A \setminus B` narrows `A`
-  // to a set and breaks a later `\frac{AB^2}{PC}`). Fragments are
-  // independent inputs; measure them independently.
-  const ce = new ComputeEngine();
+  // Each fragment gets its own inference scope. A set operation on A in one
+  // fragment must leave A available as a scalar in the next.
+  ce.pushScope();
   try {
     const expr = ce.parse(input);
     const json = JSON.stringify(expr.json);
@@ -48,6 +47,8 @@ function outcome(input: string): string {
     return code ?? "'error'";
   } catch {
     return 'throw';
+  } finally {
+    ce.popScope();
   }
 }
 
