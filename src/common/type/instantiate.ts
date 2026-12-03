@@ -1230,6 +1230,15 @@ export interface InferenceOptions {
    * top-level `error` operand contributes no bound either (see
    * `joinBounds`). */
   waiveNestedUnknown?: boolean;
+  /** The solve is for a call. A call maps over the argument of a parameter
+   * declared `broadcastable<T>` down to its cells, and the application of
+   * the function to a cell checks that cell against the declared bound of
+   * `T`. So `T` is solved from the part of the cell type that is inside the
+   * bound (`appliedCellBounds`). Set only by the call validation
+   * (`solveArm`, `generic-instantiation.ts`). Signature subtyping
+   * (`Poly <: Ground`) applies the function to no cell and leaves it unset:
+   * there the whole cell type must satisfy the bound. */
+  cellsCheckedWhenApplied?: boolean;
 }
 
 /** Why an instantiation is unsatisfiable (§8 blame). */
@@ -1332,6 +1341,8 @@ interface SolverState {
    * admitted by a broadcast lift, so its contributed actual is its element
    * type, not the whole operand. */
   liftedAt?: (index: number) => boolean;
+  /** The `cellsCheckedWhenApplied` option of the solve. */
+  cellsCheckedWhenApplied: boolean;
 }
 
 /**
@@ -1451,6 +1462,7 @@ export function solveTypeArguments(
     valueFailures: [],
     rawType: opts?.rawType,
     liftedAt: opts?.lifted,
+    cellsCheckedWhenApplied: opts?.cellsCheckedWhenApplied === true,
   };
 
   const positions = parameterPositions(arm, actuals.length);
@@ -2272,6 +2284,117 @@ function isListLikeType(t: Type): boolean {
 }
 
 /**
+ * The type that a `broadcastable<…>` parameter reads one level into an
+ * argument of type `t`: the element of a list, of an indexed collection or
+ * of a `broadcastable`, the cells of a tensor of unknown rank (`tensor<S>`
+ * is the collection arm of `broadcastable<S>`), and `t` itself for any other
+ * type, which the call does not map over.
+ */
+function broadcastElementOf(t: Type): Type {
+  if (t === 'list' || t === 'indexed_collection') return elementTypeOf(t)!;
+  if (typeof t !== 'object') return t;
+  if (t.kind === 'list' && t.dimensions === null) return t.elements;
+  if (
+    t.kind === 'broadcastable' ||
+    t.kind === 'list' ||
+    t.kind === 'indexed_collection'
+  )
+    return elementTypeOf(t)!;
+  return t;
+}
+
+/**
+ * The cells of the element type `inner` of an argument that a call maps over
+ * down to its cells: each list level is removed in turn. A union whose arms
+ * are all lists (the rows of a ragged list,
+ * `vector<integer^2> | vector<integer^3>`) descends arm by arm, and the
+ * elements of the arms are joined.
+ */
+function broadcastLeavesOf(inner: Type): Type {
+  for (;;) {
+    let next: Type | undefined;
+    if (isListLikeType(inner)) next = broadcastElementOf(inner);
+    else if (
+      typeof inner === 'object' &&
+      inner.kind === 'union' &&
+      inner.types.every(isListLikeType)
+    )
+      next = algebra().widen(...inner.types.map(broadcastElementOf));
+    if (next === undefined || next === inner) return inner;
+    inner = next;
+  }
+}
+
+/**
+ * The lower bounds that an argument of type `actual` gives to the variable
+ * `T` of a parameter declared `broadcastable<T>`, when `T` has the declared
+ * bound `bound` and that bound cannot hold a list (`T: number`).
+ *
+ * The call maps over the argument down to its cells and applies the function
+ * to each cell, and that application checks the cell against `bound`: a cell
+ * outside the bound gives an error for that cell. So `T` is solved from the
+ * cells that are applied, which are the part of the cell type that is inside
+ * the bound. With `g: (x: broadcastable<T>) -> tuple<T, T> where T: number`,
+ * `g(b)` for `b: list<any>` solves `T = number`, and the call is checked and
+ * typed as for the parameter `broadcastable<number>`. Checked against the
+ * whole cell type, `any` failed the bound and the call was refused, where
+ * the same function declared with `broadcastable<number>` maps over `b`.
+ *
+ * Each arm of a union argument is read apart, and an arm with no cell inside
+ * the bound (the `set<integer>` of `list<integer> | set<integer>`, which the
+ * call does not map over) gives no bound when another arm gives one. A
+ * transparent alias is read through its definition
+ * (`expandAliasesForLift`); when the depth of its cells is not known (an
+ * alias that nests itself in a list element), the cell type is `any`.
+ *
+ * When no arm has a cell inside the bound, the answer is the cell types as
+ * they are, so that the bound fails and the argument is refused. The same
+ * when a cell type names a tuple beside the bound
+ * (`list<real | tuple<real, real>>`): the call maps a tuple cell over its
+ * components and gives a tuple of results, not an error, and the type of the
+ * call has no such arm. A cell type that holds every value (`any`, `value`,
+ * `expression`) is read as for the parameter `broadcastable<number>`. An `unknown` cell
+ * type is kept: it is a placeholder, which the solve of a call waives
+ * (`InferenceOptions.waiveNestedUnknown`).
+ */
+function appliedCellBounds(actual: Type, bound: Type): Type[] {
+  const expanded = expandAliasesForLift(actual);
+  const arms: ReadonlyArray<Type> =
+    expanded === null
+      ? ['any']
+      : typeof expanded === 'object' && expanded.kind === 'union'
+        ? expanded.types
+        : [expanded];
+  const cells = arms.map((arm) => {
+    // A value of an abstract collection type can be a list, which the call
+    // maps over, so its element is read as the element of a list is. A set
+    // of that type is refused when the call is evaluated.
+    const element =
+      arm === 'collection'
+        ? 'any'
+        : typeof arm === 'object' && arm.kind === 'collection'
+          ? arm.elements
+          : broadcastElementOf(arm === 'range' ? RANGE_STRUCTURAL_TYPE : arm);
+    return broadcastLeavesOf(element);
+  });
+  const applied: Type[] = [];
+  for (const cell of cells) {
+    if (cell === 'unknown' || algebra().isSubtype(cell, bound)) {
+      applied.push(cell);
+      continue;
+    }
+    if (
+      !algebra().isSubtype('value', cell) &&
+      algebra().narrow(cell, 'tuple') !== 'never'
+    )
+      return cells;
+    const inside = algebra().narrow(cell, bound);
+    if (inside !== 'never') applied.push(inside);
+  }
+  return applied.length > 0 ? applied : cells;
+}
+
+/**
  * The element type ONE index into `actual` yields.
  *
  * Mirrors `collectionElementType` (`common/type/utils.ts`) EXACTLY — including
@@ -2713,6 +2836,35 @@ function walkPattern(
       : algebra().isSubtype(pattern, actual);
   }
 
+  // A parameter declared `broadcastable<T>` whose `T` has a declared bound
+  // that cannot hold a list (`T: number`), in the solve of a call: the call
+  // maps over the argument down to its cells, and `T` is solved from the
+  // cells that the function is applied to (`appliedCellBounds`). This comes
+  // before the unfold of an alias and the distribution of a union below,
+  // which read one arm at a time: the cells of an alias that names itself
+  // are read through `expandAliasesForLift`, and an arm of a union that the
+  // call does not map over gives no bound beside an arm that it maps over.
+  if (
+    s.cellsCheckedWhenApplied &&
+    topLevel &&
+    typeof pattern === 'object' &&
+    pattern.kind === 'broadcastable' &&
+    isVariable(pattern.elements) &&
+    pattern.elements.value !== true &&
+    !s.valueParams.has(pattern.elements.name)
+  ) {
+    const bound = s.declared.get(pattern.elements.name);
+    if (
+      bound !== undefined &&
+      elementPatternCannotHoldAList(s, pattern.elements)
+    ) {
+      if (phase === 'lower' && covariant)
+        for (const cell of appliedCellBounds(actual, bound))
+          addBound(s.lower, pattern.elements.name, cell, index, false);
+      return true;
+    }
+  }
+
   // A STRUCTURAL alias actual is its definition, so a composite pattern must
   // see that structure: with `L` an alias of `list<integer | missing>` and
   // `a: L`, `Sort(a)` binds `T` from the list's elements instead of leaving
@@ -2881,18 +3033,7 @@ function walkPattern(
       // except a tensor of unknown rank, `tensor<S>`, which binds `T ≥ S`
       // (its cells), since `tensor<S>` is the collection arm of
       // `broadcastable<S>`.
-      const descend = (t: Type): Type =>
-        typeof t === 'object' && t.kind === 'list' && t.dimensions === null
-          ? t.elements
-          : typeof t === 'object' &&
-              (t.kind === 'broadcastable' ||
-                t.kind === 'list' ||
-                t.kind === 'indexed_collection')
-            ? elementTypeOf(t)!
-            : t === 'list' || t === 'indexed_collection'
-              ? elementTypeOf(t)!
-              : t;
-      let inner = descend(actual);
+      let inner = broadcastElementOf(actual);
       // When the element pattern, read at the declared bounds of its
       // variables, cannot hold a list (`broadcastable<T> where T: number`),
       // the call maps to the cells of a nested collection, as a declared
@@ -2902,22 +3043,8 @@ function walkPattern(
       // `T: number`, so the call was refused (ROADMAP CE-409). An element
       // pattern that can hold a list (no bound, `T: value`) keeps the
       // one-level reading: such a slot maps exactly one rank.
-      // A union whose arms are all lists (the rows of a ragged list,
-      // `vector<integer^2> | vector<integer^3>`) descends arm by arm, and
-      // the elements of the arms are joined.
       if (elementPatternCannotHoldAList(s, pattern.elements))
-        for (;;) {
-          let next: Type | undefined;
-          if (isListLikeType(inner)) next = descend(inner);
-          else if (
-            typeof inner === 'object' &&
-            inner.kind === 'union' &&
-            inner.types.every(isListLikeType)
-          )
-            next = algebra().widen(...inner.types.map(descend));
-          if (next === undefined || next === inner) break;
-          inner = next;
-        }
+        inner = broadcastLeavesOf(inner);
       return walkPattern(
         s,
         pattern.elements,

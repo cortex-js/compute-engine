@@ -8,6 +8,7 @@ import {
 } from '../../src/common/type/subtype';
 import { reduceType, typesOverlap } from '../../src/common/type/reduce';
 import { typeToString } from '../../src/common/type/serialize';
+import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
 
 // A time limit in this file guards a hang only: it is at least 30 s and at
 // least 100 times the time of the timed work alone, because a worker of a
@@ -1842,8 +1843,7 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     ce.assign('g', ce.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
   };
 
-  // Pending: CE-2187 (a generic `broadcastable<T>` refuses this argument).
-  it.skip('a generic call over a broadcastable or an operand of any depth', () => {
+  it('a generic call over a broadcastable or an operand of any depth', () => {
     expect(typed('broadcastable<integer>', MATRIX, ['g', 'b'], generic)).toBe(
       'broadcastable<tuple<integer, integer>>'
     );
@@ -1851,14 +1851,18 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
       typed('broadcastable<integer>', ['List', 1, 2], ['g', 'b'], generic)
     ).toBe('broadcastable<tuple<integer, integer>>');
     // An operand typed `any` can hold a list with rows of different
-    // lengths (CE-1290).
+    // lengths (CE-1290). The function is applied to each cell, and that
+    // application checks the cell against the bound of `T`, so `T` is the
+    // part of `any` inside the bound, `number`: the call has the type that
+    // the declaration `(x: broadcastable<number>) -> tuple<number, number>`
+    // gives it (CE-2187).
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('any', value, ['g', 'b'], generic)).toBe(
-        'list<list<any> | tuple<any, any>> | tuple<any, any>'
+        'list<list<any> | tuple<number, number>> | tuple<number, number>'
       );
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('list<any>', value, ['g', 'b'], generic)).toBe(
-        'list<list<any> | tuple<any, any>>'
+        'list<list<any> | tuple<number, number>>'
       );
     for (const value of [MATRIX, ['List', 1, 2]])
       expect(
@@ -1871,6 +1875,145 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
       expect(
         typed('indexed_collection<list<integer>>', value, ['g', 'b'], generic)
       ).toBe('list<list<tuple<integer, integer>>>');
+  });
+
+  // CE-2187. The declaration with the bound in place of `T` is the
+  // reference: each call below has the type and the value that
+  // `(x: broadcastable<number>) -> tuple<number, number>` gives it.
+  it('a generic call over a list whose type does not state its elements', () => {
+    const ce = new ComputeEngine();
+    generic(ce);
+    ce.declare('b', 'list<any>');
+    ce.assign('b', ce.box(['List', 1, 2]));
+    expect(ce.box(['g', 'b']).evaluate().toString()).toBe('[(1, 1),(2, 2)]');
+    // The call through `Apply` binds the argument in the same way. A
+    // function literal has no declared bound, so it has no such case.
+    expect(ce.box(['Apply', 'g', 'b']).evaluate().toString()).toBe(
+      '[(1, 1),(2, 2)]'
+    );
+    for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
+      expect(typed('list<any>', value, ['Apply', 'g', 'b'], generic)).toBe(
+        'list<list<any> | tuple<number, number>>'
+      );
+    // An abstract collection can hold a list, which the call maps over.
+    for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
+      expect(typed('collection<any>', value, ['g', 'b'], generic)).toBe(
+        'list<list<any> | tuple<number, number>> | tuple<number, number>'
+      );
+    // A collection of lists of an open length, or a symbol declared
+    // `collection` that holds one, can hold rows of different lengths.
+    for (const value of [MATRIX, RAGGED])
+      expect(
+        typed('collection<list<integer>>', value, ['g', 'b'], generic)
+      ).toBe(
+        'list<list<any> | tuple<integer, integer>> | tuple<integer, integer>'
+      );
+    expect(typed('collection', RAGGED, ['g', 'b'], generic)).toBe(
+      'list<list<any> | tuple<integer, integer>> | tuple<integer, integer>'
+    );
+    expect(
+      typed('collection<integer>', ['List', 1, 2], ['g', 'b'], generic)
+    ).toBe('broadcastable<tuple<integer, integer>>');
+    // A number result over a `collection<any>` is `any`, which holds the
+    // tuple that the call gives for a tuple value.
+    const identity = (ce: ComputeEngine) => {
+      ce.declare('g', '(x: broadcastable<T>) -> T where T: number');
+      ce.assign('g', ce.box(['Function', 'x', 'x'] as any));
+    };
+    for (const value of [RAGGED, ['Tuple', 1, 2]])
+      expect(typed('collection<any>', value, ['g', 'b'], identity)).toBe('any');
+    // The cells that are numbers give the type; a set is not mapped over.
+    expect(
+      typed('list<integer> | set<integer>', ['List', 1, 2], ['g', 'b'], generic)
+    ).toBe('list<tuple<integer, integer>>');
+    expect(
+      typed('list<number | string>', ['List', 1, 2], ['g', 'b'], generic)
+    ).toBe('list<tuple<number, number>>');
+  });
+
+  it('a generic call gives an error for a cell outside the bound', () => {
+    const ce = new ComputeEngine();
+    generic(ce);
+    ce.declare('b', 'list<any>');
+    ce.assign('b', ce.box(['List', { str: 'a' }, 2] as any));
+    const value = ce.box(['g', 'b']).evaluate();
+    expect(isFunction(value) && value.ops.map((x) => x.isValid)).toEqual([
+      false,
+      true,
+    ]);
+    expect(isFunction(value) && value.ops[1].toString()).toBe('(2, 2)');
+    // A list with no cell inside the bound is refused when the call is
+    // boxed, and so is a scalar outside the bound.
+    ce.declare('s', 'list<string>');
+    expect(ce.box(['g', 's']).isValid).toBe(false);
+    expect(ce.box(['g', { str: 'a' }] as any).isValid).toBe(false);
+  });
+
+  // The call maps a tuple cell over its components and gives a tuple of
+  // results, which the type of the call does not describe (CE-2315 for the
+  // declaration that is not generic). The generic call refuses the argument.
+  it('a generic call refuses a cell type that names a tuple', () => {
+    for (const d of [
+      'list<real | tuple<real, real>>',
+      'list<integer> | list<tuple<real, real>>',
+      'list<integer> | tuple<integer, integer>',
+    ]) {
+      const ce = new ComputeEngine();
+      generic(ce);
+      ce.declare('b', d);
+      ce.assign('b', ce.box(['List', 1, 2]));
+      for (const expr of [
+        ['g', 'b'],
+        ['Apply', 'g', 'b'],
+      ]) {
+        const value = ce.box(expr as any).evaluate();
+        expect(value.isValid).toBe(false);
+        expect(value.toString()).toContain('"broadcastable<number>"');
+      }
+    }
+  });
+
+  // The related case of CE-2187, for a declaration that is not generic: a
+  // `broadcastable<T>` operand whose `T` can hold a list of an open length
+  // can hold a list with rows of different lengths, and the call maps it at
+  // its cells. `broadcastable<R>` does not hold that value.
+  it('a call over a broadcastable of lists of an open length', () => {
+    const declared = (result: string, body: any) => (ce: ComputeEngine) => {
+      ce.declareType('lcyc', 'lcyc | list<integer>', { alias: true });
+      ce.declare('g', `(x: broadcastable<number>) -> ${result}`);
+      ce.assign('g', ce.box(['Function', body, 'x'] as any));
+    };
+    const pair = declared('tuple<number, number>', ['Tuple', 'x', 'x']);
+    for (const d of ['broadcastable<list<integer>>', 'broadcastable<lcyc>'])
+      for (const value of [RAGGED, MATRIX, ['List', 1, 2]])
+        expect(typed(d, value, ['g', 'b'], pair)).toBe(
+          'list<list<any> | tuple<number, number>> | tuple<number, number>'
+        );
+    // The same for a union with such an arm, for a collection of lists of
+    // an open length, and for a symbol declared `collection` that holds a
+    // list with rows of different lengths.
+    for (const [d, value] of [
+      ['integer | broadcastable<list<integer>>', RAGGED],
+      ['integer | broadcastable<list<integer>>', 3],
+      ['collection<list<integer>>', RAGGED],
+      ['collection', RAGGED],
+    ] as const)
+      expect(typed(d, value, ['g', 'b'], pair)).toBe(
+        'list<list<any> | tuple<number, number>> | tuple<number, number>'
+      );
+    const d = 'broadcastable<list<integer>>';
+    expect(
+      typed(d, RAGGED, ['g', 'b'], declared('number', ['Multiply', 2, 'x']))
+    ).toBe('list<list<any> | number> | number');
+    expect(
+      typed(d, RAGGED, ['g', 'b'], declared('boolean', ['Less', 'x', 2]))
+    ).toBe('boolean | list<boolean | list<any>>');
+    // The rows of a `broadcastable<list<integer^2>>` have two cells, so the
+    // value is a tensor, which `broadcastable<R>` holds.
+    for (const value of [MATRIX, ['List', 1, 2]])
+      expect(
+        typed('broadcastable<list<integer^2>>', value, ['g', 'b'], pair)
+      ).toBe('broadcastable<tuple<number, number>>');
   });
 });
 
@@ -1934,9 +2077,7 @@ describe('chains of aliases of plain lists, sets and tuples', () => {
       typeToString(
         reduceType({ kind: 'intersection', types: [T('C2'), T('D2')] })
       )
-    ).toBe(
-      'list<list<never>> | tuple<list<never>, list<never>>'
-    );
+    ).toBe('list<list<never>> | tuple<list<never>, list<never>>');
   });
 });
 

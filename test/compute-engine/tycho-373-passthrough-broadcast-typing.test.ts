@@ -343,8 +343,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Pending: CE-2187 (a generic `broadcastable<T>` refuses this argument).
-  test.skip('a generic literal over a list whose element is a self-referential alias', () => {
+  test('a generic literal over a list whose element is a self-referential alias', () => {
     // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
     // cannot hold a list, so the call maps the literal over the leaves of
     // the operand.
@@ -370,8 +369,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     expect(value.type.matches(call.type)).toBe(true);
   });
 
-  // Pending: CE-2187 (a generic `broadcastable<T>` refuses this argument).
-  test.skip('a generic literal over an alias that nests itself in a list element', () => {
+  test('a generic literal over an alias that nests itself in a list element', () => {
     // `x` is declared `broadcastable<T>` with `T` bounded by `number`, which
     // cannot hold a list, so the call maps the literal over the leaves of
     // the operand.

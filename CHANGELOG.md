@@ -2,6 +2,35 @@
 
 ### Resolved Issues
 
+- **A function declared with a `broadcastable<T>` parameter and a bound on
+  `T` maps over a list whose type does not state its elements** (CE-2187).
+  With `g` declared `(x: broadcastable<T>) -> tuple<T, T> where T: number`
+  and `b` declared `list<any>`, `g(b)` was an `incompatible-type` error for
+  `b`, while the same function declared
+  `(x: broadcastable<number>) -> tuple<number, number>` mapped over `b`. The
+  two declarations now give the same value and the same type: each element
+  is checked when the function is applied to it.
+
+  ```
+  b := [1, 2]     g(b)   // was Error(incompatible-type), now [(1, 1), (2, 2)]
+  b := ["a", 2]   g(b)   // was Error(incompatible-type), now [Error(…), (2, 2)]
+  ```
+
+  The same holds for an argument declared `any`, `collection<any>`,
+  `list<integer> | set<integer>`, or a list of a type alias that names
+  itself (the elements of an alias that nests itself in a list are read as
+  `any`). An argument whose declared type has no element inside the bound
+  (`list<string>`) is still refused, and so is an argument whose element
+  type names a tuple (`list<real | tuple<real, real>>`).
+
+  The type of a call of a function declared with a
+  `broadcastable<number>` parameter, over an argument declared
+  `broadcastable<list<integer>>` or `collection<list<integer>>`, now holds a
+  list with rows of different lengths. For the result
+  `tuple<number, number>` it was `broadcastable<tuple<number, number>>`,
+  which does not hold `[[(1, 1), (2, 2)], [(3, 3)]]`, and is now
+  `list<list<any> | tuple<number, number>> | tuple<number, number>`.
+
 - **A function with a `broadcastable<T>` parameter, applied to a list of
   symbols whose declared type is wider than `T`, reads the value of each
   symbol** (CE-2115). With `T := (a: broadcastable<number>) ↦ 2a` and `y`

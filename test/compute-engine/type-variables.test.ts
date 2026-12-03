@@ -818,6 +818,52 @@ describe('SOLVER — the §4.7 worked examples (unit)', () => {
     ).toBe('string');
   });
 
+  test('`broadcastable<T>` with a bound that cannot hold a list: a call solves `T` from the cells inside the bound (CE-2187)', () => {
+    const sig = '(broadcastable<T>) -> tuple<T, T> where T: number';
+    const call = { cellsCheckedWhenApplied: true };
+    const solved = (actual: string) => solve(sig, [actual], call);
+    const atNumber = '(broadcastable<number>) -> tuple<number, number>';
+    // A call applies the function to each cell and checks the cell there,
+    // so the cells outside the bound do not refuse the argument.
+    expect(solved('list<any>')).toBe(atNumber);
+    expect(solved('any')).toBe(atNumber);
+    expect(solved('collection<any>')).toBe(atNumber);
+    expect(solved('list<number | string>')).toBe(atNumber);
+    // An arm that the call does not map over gives no bound beside an arm
+    // that it maps over.
+    expect(solved('list<integer> | set<integer>')).toBe(
+      '(broadcastable<integer>) -> tuple<integer, integer>'
+    );
+    // Cells inside the bound bind as they are.
+    expect(solved('matrix<integer^(2x3)>')).toBe(
+      '(broadcastable<integer>) -> tuple<integer, integer>'
+    );
+    // No cell inside the bound: the argument is refused.
+    expect(solved('list<string>')).toMatch(/^FAIL /);
+    expect(solved('set<integer>')).toMatch(/^FAIL /);
+    expect(solved('string')).toMatch(/^FAIL /);
+    // A cell type that names a tuple beside the bound: the call maps a
+    // tuple cell over its components, which gives no error for that cell,
+    // so the argument is refused.
+    expect(solved('list<real | tuple<real, real>>')).toMatch(/^FAIL /);
+    expect(solved('list<integer> | list<tuple<real, real>>')).toMatch(/^FAIL /);
+    expect(solved('list<integer> | tuple<integer, integer>')).toMatch(/^FAIL /);
+    // Signature subtyping applies the function to no cell: the whole cell
+    // type must satisfy the bound.
+    expect(solve(sig, ['list<any>'])).toMatch(/^FAIL /);
+    expect(solve(sig, ['list<integer>'])).toBe(
+      '(broadcastable<integer>) -> tuple<integer, integer>'
+    );
+    // A `T` that can hold a list maps one rank: it binds to the rows.
+    expect(
+      solve(
+        '(broadcastable<T>) -> T where T: value',
+        ['matrix<integer^(2x3)>'],
+        call
+      )
+    ).toBe('(broadcastable<vector<integer^3>>) -> vector<integer^3>');
+  });
+
   test('a UNION actual distributes — every arm contributes a bound', () => {
     expect(
       solvedVar('(list<T>) -> T where T', ['list<integer> | list<string>'], 'T')
@@ -1195,7 +1241,9 @@ describe('END TO END — a user-declared generic operator', () => {
     expect(ce.box(['vTuple', xs]).type.toString()).toBe(
       'tuple<vector<integer^3>>'
     );
-    expect(ce.box(['vList', xs]).type.toString()).toBe('list<vector<integer^3>>');
+    expect(ce.box(['vList', xs]).type.toString()).toBe(
+      'list<vector<integer^3>>'
+    );
     // A BOUNDED echo is still an echo.
     ce.declare('vBounded', '(T) -> T where T: indexed_collection');
     expect(ce.box(['vBounded', xs]).type.toString()).toBe('vector<integer^3>');
@@ -1772,7 +1820,6 @@ describe('ROUTE PARITY — `ce.function`, `ce.box`, `ce.parse`', () => {
 });
 
 describe('COMPILE (§6)', () => {
-
   test('a generic user function itself DECLINES cleanly (no throw)', () => {
     const ce = fresh();
     ce.declare('gg', {

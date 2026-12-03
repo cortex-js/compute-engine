@@ -15492,6 +15492,18 @@ function lambdaBroadcastType(
       })
     )
       return openTriggerBroadcastType(perElementResult, true);
+    // A `broadcastable<T>` or `collection<T>` operand whose `T` can hold a
+    // list of an open length can hold a list with rows of different lengths
+    // (`operandMayHoldRaggedList`), which the call maps at its cells: with
+    // `g: (x: broadcastable<number>) -> tuple<number, number>` and
+    // `v: broadcastable<list<integer>>`, `g(v)` is
+    // `[[(1, 1), (2, 2)], [(3, 3)]]` for `v := [[1, 2], [3]]`, which
+    // `broadcastable<tuple<number, number>>` does not hold.
+    if (
+      !broadcastableHoldsListsOfAnyDepth(perElementResult) &&
+      triggers.some((i) => operandMayHoldRaggedList(ops[i].type))
+    )
+      return listOfAnyDepth();
     return broadcastableOf(perElementResult);
   }
   return undefined;
@@ -15689,6 +15701,39 @@ function mayHoldRaggedList(t: Type): boolean {
     typeof r !== 'string' &&
     r.kind === 'broadcastable' &&
     mayHoldOpenLengthList(r.elements, undefined)
+  );
+}
+
+/** `mayHoldRaggedList()` for the operand of a call whose result is not a
+ * top type, read through the other forms of such an operand: an abstract
+ * `collection<T>` whose `T` can hold a list of an open length, a bare
+ * `collection`, and a union with an arm that can hold such a list
+ * (`integer | broadcastable<list<integer>>`). A `T` that is a union with two
+ * list arms can hold rows of two lengths
+ * (`vector<integer^1> | vector<integer^2>`, the element type of a symbol
+ * declared `collection` that holds `[[1, 2], [3]]`). An alias that the
+ * descent guard `seen` cuts (it names itself as a union arm) adds no
+ * value. */
+function operandMayHoldRaggedList(t0: Type, seen0?: AliasDescent): boolean {
+  const unfolded = unfoldAliasOnDescent(t0, seen0);
+  if (unfolded === undefined) return false;
+  const t = unfolded.type;
+  if (typeof t === 'string')
+    return t === 'any' || t === 'value' || t === 'collection';
+  if (t.kind === 'union')
+    return t.types.some((m) => operandMayHoldRaggedList(m, unfolded.seen));
+  if (t.kind !== 'broadcastable' && t.kind !== 'collection') return false;
+  const rows = resolveTypeAlias(t.elements);
+  if (
+    typeof rows === 'object' &&
+    rows.kind === 'union' &&
+    rows.types.filter((m) => typeof m === 'object' && m.kind === 'list')
+      .length > 1
+  )
+    return true;
+  return mayHoldOpenLengthList(
+    t.elements,
+    descendIntoConstructor(unfolded.seen)
   );
 }
 

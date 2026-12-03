@@ -406,6 +406,9 @@ export function solveArmOverActuals(
       // (`tuple<unknown>`) is waived provisionally, in parity with the
       // ground path (`InferenceOptions.waiveNestedUnknown`).
       waiveNestedUnknown: true,
+      // The application of the function to a cell of a mapped argument
+      // checks that cell (`InferenceOptions.cellsCheckedWhenApplied`).
+      cellsCheckedWhenApplied: true,
       skip: (i) => {
         if (ctx?.lazy) return true;
         const op = ops[i];
