@@ -60,6 +60,28 @@ type Use = 'absent' | 'pointwise' | 'whole';
 
 const MEMO = new WeakMap<Expression, readonly boolean[]>();
 
+/** The state of one analysis (`pointwiseUntypedParameters()`). */
+type Analysis = {
+  /** The literals whose analysis has started and not ended: a call of one
+   * of them is a cycle of calls. */
+  running: Set<Expression>;
+  /** The results of the analyses that ended, for each literal: one for
+   * each signature and each set of positions that receive a list (`lists`,
+   * as a string). A callee is then analysed once, not once for each of its
+   * calls: a chain of n functions that each call the previous one five
+   * times has 5^n calls. A result is read again while other literals run
+   * than when it was computed. That is correct because the walk is
+   * monotone: a cycle of calls gives `false` for each parameter, and a
+   * `false` from a callee can only make a use `whole`. A kept result is
+   * thus `true` only where an analysis of the literal alone gives `true`,
+   * and `false` binds the list whole, which is always correct. A new rule
+   * of the walk must keep this property. */
+  ended: Map<
+    Expression,
+    { sig: Type | undefined; lists: string; at: readonly boolean[] }[]
+  >;
+};
+
 /** For each parameter of the function literal `literal`: true when it has
  * no stated type and every use of it in the body is pointwise (see the
  * header). `sig` is the signature that decides the parameter types (the
@@ -72,13 +94,18 @@ export function pointwiseUntypedParameters(
   sig?: Type,
   lists?: ReadonlySet<number>
 ): readonly boolean[] {
-  return pointwiseOf(literal, sig, new Set(), lists);
+  return pointwiseOf(
+    literal,
+    sig,
+    { running: new Set(), ended: new Map() },
+    lists
+  );
 }
 
 function pointwiseOf(
   literal: Expression,
   sig: Type | undefined,
-  running: Set<Expression>,
+  state: Analysis,
   lists?: ReadonlySet<number>
 ): readonly boolean[] {
   if (!isFunction(literal, 'Function')) return [];
@@ -113,11 +140,21 @@ function pointwiseOf(
   // `t ↦ g(g(t))` over three elements draws its six numbers in another
   // order, and the map of `t ↦ If(t > 0, g(t), 0)` draws for the positive
   // elements only, where the interpreter draws for each element.
-  if (names.size === 0 || running.has(literal) || !literal.ops[0].isPure) {
+  if (
+    names.size === 0 ||
+    state.running.has(literal) ||
+    !literal.ops[0].isPure
+  ) {
     const none = params.map(() => false);
     return none;
   }
-  running.add(literal);
+  const listsKey =
+    lists === undefined ? 'any' : [...lists].sort((a, b) => a - b).join(',');
+  const ended = state.ended
+    .get(literal)
+    ?.find((r) => r.sig === sig && r.lists === listsKey);
+  if (ended !== undefined) return ended.at;
+  state.running.add(literal);
   let result: boolean[];
   try {
     // The walk reads the uses of every untyped parameter together: a
@@ -132,7 +169,7 @@ function pointwiseOf(
               (n, i): n is string => n !== undefined && lists.has(i)
             )
           );
-    const use = walk(literal.ops[0], names, listNames, running, new Map());
+    const use = walk(literal.ops[0], names, listNames, state, new Map());
     result = untyped.map((u, i) => {
       const name = nameAt[i];
       return (
@@ -143,8 +180,12 @@ function pointwiseOf(
       );
     });
   } finally {
-    running.delete(literal);
+    state.running.delete(literal);
   }
+  const results = state.ended.get(literal);
+  if (results === undefined)
+    state.ended.set(literal, [{ sig, lists: listsKey, at: result }]);
+  else results.push({ sig, lists: listsKey, at: result });
   if (sig === undefined && lists === undefined) MEMO.set(literal, result);
   return result;
 }
@@ -261,7 +302,7 @@ function walk(
   e: Expression,
   names: ReadonlySet<string>,
   listNames: ReadonlySet<string>,
-  running: Set<Expression>,
+  state: Analysis,
   memo: Map<Expression, Use>
 ): Use {
   if (isSymbol(e)) return names.has(e.symbol) ? 'pointwise' : 'absent';
@@ -270,7 +311,7 @@ function walk(
   // depends only on the node, for one analysis of one literal.
   const known = memo.get(e);
   if (known !== undefined) return known;
-  const use = walkNode(e, names, listNames, running, memo);
+  const use = walkNode(e, names, listNames, state, memo);
   memo.set(e, use);
   return use;
 }
@@ -279,10 +320,10 @@ function walkNode(
   e: Expression & FunctionInterface,
   names: ReadonlySet<string>,
   listNames: ReadonlySet<string>,
-  running: Set<Expression>,
+  state: Analysis,
   memo: Map<Expression, Use>
 ): Use {
-  const uses = e.ops.map((x) => walk(x, names, listNames, running, memo));
+  const uses = e.ops.map((x) => walk(x, names, listNames, state, memo));
   const all = join(uses);
   if (all === 'absent') return 'absent';
   if (all === 'whole') return 'whole';
@@ -356,7 +397,7 @@ function walkNode(
               [...listNames].some((n) => occurs(x, n)) ? [i] : []
             )
           );
-    const at = pointwiseOf(callee, declared, running, lists);
+    const at = pointwiseOf(callee, declared, state, lists);
     const plan = broadcastableParamSlots(declared ?? callee.type.type);
     return siblingsOk((i) => {
       if (at[i] === true) return true;

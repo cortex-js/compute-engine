@@ -72,6 +72,16 @@
   `j < 0`. `Power(2, n)` of an `integer` `n` still declines: its value is a
   rational at `n < 0`. All agree with `evaluate()`.
 
+### Performance
+
+- **The time to compile a call of a function grows with the number of the
+  functions that it calls, not with the number of the calls** (CE-2305). With
+  `c_0 := x ↦ Sin(x) + 1` and each `c_j` a function whose body calls
+  `c_{j-1}` five times, each function of the chain multiplied the time of
+  `compile()` of `c_j(x)` by about five: `c_9(x)` took 8 s, and `c_12(x)` did
+  not end. `c_12(x)` now compiles in less than 0.1 s. The compiled code does
+  not change.
+
 ## 0.210.1 _2026-12-02_
 
 ### Performance
