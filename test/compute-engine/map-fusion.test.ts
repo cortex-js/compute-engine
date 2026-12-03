@@ -814,7 +814,10 @@ describe('Map fusion: closed-over variables', () => {
       const ce = new ComputeEngine();
       // The residue must be `x + 3`, never `x + Min(Max(k, 3k), …)`.
       expect(
-        ce.box(['Add', 'x', ['Min', nested]]).evaluate().toString()
+        ce
+          .box(['Add', 'x', ['Min', nested]])
+          .evaluate()
+          .toString()
       ).toBe('x + 3');
     });
 
@@ -823,24 +826,55 @@ describe('Map fusion: closed-over variables', () => {
       // max over j of (max over i of i·j·k) at k = 2 → i=2, j=3 → 12
       const inner3 = [
         'Map',
-        [
-          'Function',
-          ['Multiply', 'i', ['Multiply', 'j', 'k']],
-          'i',
-        ],
+        ['Function', ['Multiply', 'i', ['Multiply', 'j', 'k']], 'i'],
         ['List', 1, 2],
       ];
-      const mid = [
-        'Map',
-        ['Function', ['Max', inner3], 'j'],
-        ['List', 1, 3],
-      ];
+      const mid = ['Map', ['Function', ['Max', inner3], 'j'], ['List', 1, 3]];
       expect(
         ce
-          .box(['ListFrom', ['Map', ['Function', ['Max', mid], 'k'], ['List', 2]]])
+          .box([
+            'ListFrom',
+            ['Map', ['Function', ['Max', mid], 'k'], ['List', 2]],
+          ])
           .evaluate()
           .toString()
       ).toBe('[12]');
+    });
+
+    // CE-1331. The middle level does not read its own parameter, so it is
+    // lowered, and the drain of the innermost level must find the frame of
+    // the middle level on the links to reach the value of `k`.
+    test('the capture skips a level that does not read its parameter', () => {
+      const ce = new ComputeEngine();
+      const inner3 = [
+        'Map',
+        ['Function', ['Multiply', 'i', 'k'], 'i'],
+        ['List', 1, 2],
+      ];
+      const mid = ['Map', ['Function', ['Max', inner3], 'j'], ['List', 1, 3]];
+      expect(
+        ce
+          .box([
+            'ListFrom',
+            ['Map', ['Function', ['Max', mid], 'k'], ['List', 2]],
+          ])
+          .evaluate()
+          .toString()
+      ).toBe('[4]');
+    });
+
+    test('a triple sum of distances over a list of points (CE-1331)', () => {
+      const ce = new ComputeEngine();
+      ce.assign('P', ce.box(['List', ['Tuple', 0, 0], ['Tuple', 3, 4]]));
+      const sumOver = (body: any, v: string) => [
+        'Sum',
+        ['Map', ['Function', body, v], 'P'],
+      ];
+      const expr = ce.box(
+        sumOver(sumOver(sumOver(['Distance', 'q0', 'q2'], 'q2'), 'q1'), 'q0')
+      );
+      expect(expr.evaluate().toString()).toBe('20');
+      expect(expr.N().toString()).toBe('20');
     });
 
     test('the LaTeX surface the item was filed from', () => {
@@ -1246,7 +1280,9 @@ describe('Map fusion: Error elements bubble, they are not laundered', () => {
       'us2',
     ] as any);
     // The inferred annotation is observed on request; `.json` leaves it out.
-    expect(fused.ops[0].toMathJson({ prettify: false, inferredAnnotations: true })).toEqual([
+    expect(
+      fused.ops[0].toMathJson({ prettify: false, inferredAnnotations: true })
+    ).toEqual([
       'Function',
       ['Block', ['Multiply', 3, 'w']],
       ['Typed', 'w', "'integer'"],

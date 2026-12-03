@@ -2,6 +2,7 @@ import { withCallableBinding } from '../boxed-expression/binders.js';
 import type {
   Expression,
   IComputeEngine as ComputeEngine,
+  Scope,
 } from '../global-types.js';
 
 import type { LoweredLevel } from './map-broadcast-shape.js';
@@ -16,7 +17,10 @@ import {
   isInvalidNonCollection,
 } from '../boxed-expression/error-value.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
-import { activationOnLinks } from '../boxed-expression/ambient-chain.js';
+import {
+  activationOnLinks,
+  registerCallFrame,
+} from '../boxed-expression/ambient-chain.js';
 import { lazyBroadcastOrigin } from '../collection-utils.js';
 
 // The broadcast-shape walk moved to `map-broadcast-shape.js` (a leaf shared
@@ -357,12 +361,29 @@ export function makeSpineRunner(
             // activation holds the values of the current iteration: the
             // chain starts at that activation when the closure's parent is
             // such a scope (`activationOnLinks`).
+            //
+            // The frame is registered as a call frame of the body scope, with
+            // no binding and no value, as the general route registers the
+            // frame of its call (`holdBodyLocals()` in `function-utils.ts`).
+            // A function literal nested in an operand has the body scope as
+            // the parent of its own scope, and its drain finds this frame on
+            // the links: the chain from it reaches the values of the
+            // enclosing call. Without the registration, the nested drain
+            // starts at the body scope itself, whose parent is the valueless
+            // scope of the enclosing literal: in
+            // `q0 ↦ Sum(Map(q1 ↦ Sum(Map(q2 ↦ Distance(q0, q2), P)), P))`
+            // `q0` had no value at the innermost level (CE-1331).
             const templateParent = level.closureScope?.parent;
             const closureParent = templateParent
               ? activationOnLinks(ce.context.lexicalScope, templateParent)
               : templateParent;
             if (closureParent) {
-              ce.pushScope({ parent: closureParent, bindings: new Map() });
+              const frame: Scope = {
+                parent: closureParent,
+                bindings: new Map(),
+              };
+              registerCallFrame(frame, level.closureScope!, new Map());
+              ce.pushScope(frame);
               try {
                 v = (
                   level.application === undefined

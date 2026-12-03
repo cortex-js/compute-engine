@@ -20,6 +20,14 @@
 
 ### Resolved Issues
 
+- **A `Map` nested three levels deep reads a parameter of the outer function
+  when the middle function does not read its own parameter** (CE-1331). With
+  `P = [(0, 0), (3, 4)]`,
+  `Sum(Map(q0 ↦ Sum(Map(q1 ↦ Sum(Map(q2 ↦ Distance(q0, q2), P)), P)), P))`
+  gave an `incompatible-type` error, and
+  `ListFrom(Map(k ↦ Max(Map(j ↦ Max(Map(i ↦ i·k, [1, 2])), [1, 3])), [2]))`
+  gave `[max(max(2, 4), max(2, 4))]`. They now give `20` and `[4]`.
+
 - **A parameter with no declared type, piped into a protocol member named as
   a library function that takes its collection last, reaches the member**
   (CE-1973). With a type `Stack` that has a member `map`,
