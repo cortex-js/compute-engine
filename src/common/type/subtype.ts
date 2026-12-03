@@ -2788,7 +2788,7 @@ function alphaEquivalentSignatures(
 /**
  * The number of `isSubtype` queries answered since the module loaded — a
  * measurement counter for the load-immune cost pins in
- * `test/compute-engine/composite-type-synthesis.test.ts`, which count the
+ * `test/compute-engine/types/composite-type-synthesis.test.ts`, which count the
  * type-structure walks typing a list of tuples costs per element (a timing
  * bound would depend on the load of the machine, a count does not). The
  * pins read it through the module export because an ES-module export cannot
@@ -4784,7 +4784,7 @@ function widen2(a: Readonly<Type>, b: Readonly<Type>): Readonly<Type> {
   // (`widenElementTypes`, user decision 2026-09-25). An infinity is not
   // kept apart: a finite type joined with an infinity is `number`, the
   // only common supertype of two of the three disjoint children of
-  // `number` (`test/compute-engine/lattice-phase0.test.ts`). The test is
+  // `number` (`test/compute-engine/types/finite-number-lattice.test.ts`). The test is
   // `isSubtype(…, 'nan')`, not `=== 'nan'`, so the literal type of a NaN
   // element (`{ kind: 'value', value: NaN }`, the type of each operand of
   // `[NaN, 1]`) keeps its arm too: the boxed list and the packed `ce.list()`

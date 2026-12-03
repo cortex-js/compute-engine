@@ -2511,7 +2511,7 @@ function absentCollectionComparison(ops: ReadonlyArray<Expression>): boolean {
  * this handler broadcast and rebuilt the identical node, and evaluating it
  * re-entered the pre-evaluation guard — `M = [1,2]` with `M` declared
  * `vector<2>` overflowed the stack out of `evaluate()` on a bare engine.
- * Pinned by `test/compute-engine/relational-broadcast-recursion.test.ts`.
+ * Pinned by `test/compute-engine/collections/relational-broadcast-recursion.test.ts`.
  */
 function undecidedCollectionComparison(
   ops: ReadonlyArray<Expression>

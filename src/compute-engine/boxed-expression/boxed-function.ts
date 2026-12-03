@@ -5526,7 +5526,7 @@ export class BoxedFunction
         // finite, which evaluates `Len(f) - 1` with `f` unbound; with a host
         // `Len` that gives 0 for a symbol, the call then read `-1` from the
         // memo and took the last element
-        // (`test/compute-engine/static-view-evaluation-memos.test.ts`).
+        // (`test/compute-engine/evaluation/static-view-evaluation-memos.test.ts`).
         if (
           evaluatedBefore &&
           !impure &&
@@ -6227,7 +6227,7 @@ export class BoxedFunction
     // finite, which evaluates `Len(f)` with `f` unbound, and a host `Len`
     // that gives the symbolic `Box(0)` for a symbol would give `Box(0)` again
     // in the call, where `f` is a list
-    // (`test/compute-engine/static-view-evaluation-memos.test.ts`).
+    // (`test/compute-engine/evaluation/static-view-evaluation-memos.test.ts`).
     if (staticViewDiverges(this.engine)) return false;
     if (!this.isCanonical) return false;
     const def = this.operatorDefinition;
@@ -6273,7 +6273,7 @@ export class BoxedFunction
    *
    * Being a lazy view with an `evaluate` handler IS the conditional-handler
    * regime, so no other operator class is swept in by THIS rule; the regime
-   * inventory is pinned in `test/compute-engine/lazy-collection-regimes.test.ts`.
+   * inventory is pinned in `test/compute-engine/collections/lazy-collection-regimes.test.ts`.
    * The inert rule (`_isMemoizableInertEvaluation`) is the second rule of the
    * same memo, for ordinary nodes on the synchronous route only.
    *
@@ -7748,7 +7748,7 @@ export class BoxedFunction
       // definition and both auto-declare their head. Reporting 2 for the
       // first is `count` outrunning the walk — promising elements that `at()`
       // cannot deliver — which is settled as `undefined`; the invariant is
-      // pinned by `test/compute-engine/tycho-item-167-broadcast-count.test.ts`
+      // pinned by `test/compute-engine/collections/tycho-item-167-broadcast-count.test.ts`
       // ("count does not outrun the walk"). A declared SYMBOL has no such
       // ambiguity: its type is the user's own declaration. The shape that
       // the type of a bound head promises is answered by `staticShape`
@@ -16805,7 +16805,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
   // single Stage 2 construction seam (`effects-inference.ts`). Nothing else in
   // the engine may assemble a `Function` literal's signature: a second builder
   // silently reintroduces the inline-callback gap. Guarded by
-  // `test/compute-engine/effects-seam.test.ts`.
+  // `test/compute-engine/evaluation/effects-seam.test.ts`.
   // The parameter and result types
   // are read in the scope that the literal is written in
   // (`functionLiteralCallSignatureType()`).
@@ -22522,7 +22522,7 @@ function isOperatorDefinition(
  * handler on each of those operators, because the presence of an `evaluate`
  * handler is exactly what tells the step below that an operator materializes
  * itself: adding one to `Take` disabled materialization for every list and
- * range source (measured: 24 failures in `test/compute-engine/collections.test.ts`).
+ * range source (measured: 24 failures in `test/compute-engine/collections/collections.test.ts`).
  *
  * Laziness is not lost by being eager here — a string is always finite, and
  * its characters are already segmented and in memory.

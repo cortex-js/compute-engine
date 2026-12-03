@@ -1128,7 +1128,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // function was evaluated again at each read. The write of a boxing that
     // is not in an operation stays: `ce.infer()` reports its entries (rule
     // 11).
-    // (`test/compute-engine/binding-units-caches.test.ts`, "a stored value
+    // (`test/compute-engine/binding/binding-units-caches.test.ts`, "a stored value
     // whose call rebuilds the index of a comprehension")
     const def = this._def;
     if (

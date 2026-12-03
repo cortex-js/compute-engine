@@ -54,7 +54,7 @@
 
 /** The name of each cache that has an off switch. Each name is read by at
  * least one `cacheOff()` call in the source
- * (`test/compute-engine/cache-switches.test.ts` checks it). */
+ * (`test/compute-engine/internals/cache-switches.test.ts` checks it). */
 export const CACHE_SWITCHES = [
   'appmemo', // application memo of function literals (`function-utils.ts`)
   'approx', // approximations of the comparisons (`boxed-expression/compare.ts`)

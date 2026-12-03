@@ -451,7 +451,7 @@ interpreted instead; the same holds for non-finite VALUE-literal clauses (`oo`,
 
 The shared handler implementations (and per-operator dispatch) live in
 `src/compute-engine/library/type-handlers.ts`; the convention is pinned by
-`test/compute-engine/non-finite-typing.test.ts`.
+`test/compute-engine/types/non-finite-typing.test.ts`.
 
 ### Definitions: the semantics of symbols and operators
 
@@ -1427,7 +1427,7 @@ collection contracts. In particular:
   when every operand is constant and the node is pure: a redefinition of the
   operator in place changes the answer (`f(2)` after `f(x) = x + 1` is
   redefined) while the operands stay constant. A memo with no version key is
-  invalidated by no change (`test/compute-engine/constant-node-cache-key.test.ts`).
+  invalidated by no change (`test/compute-engine/internals/constant-node-cache-key.test.ts`).
 - A lazy handler must canonicalize the held operands it consumes. Binding with
   `op.canonical` does not substitute assigned symbol values. Box and parse input
   can contain unresolved syntax that direct function construction has resolved.

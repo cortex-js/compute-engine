@@ -1927,7 +1927,7 @@ function touchardSeries(
 /**
  * Closed forms for the named series families beyond the plain p-series and
  * geometric entries (each identity numerically verified — see
- * `test/compute-engine/infinite-series.test.ts`):
+ * `test/compute-engine/calculus/infinite-series.test.ts`):
  *
  *   - alternating p-series `Σ_{k=1}^∞ (−1)^{k+m}/k^s = ±η(s)` with
  *     `η(1) = ln 2`, `η(s) = (1 − 2^{1−s})·ζ(s)` for `s > 1`;

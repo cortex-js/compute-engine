@@ -311,7 +311,7 @@ await scenario('logpoint', async (c) => {
 
 // ── S7: break on error values ────────────────────────────────────────────
 // (The statement-level hook inside bodies is pinned at the engine level in
-// test/compute-engine/debug-hook.test.ts; Epsil catches most body errors
+// test/compute-engine/internals/debug-hook.test.ts; Epsil catches most body errors
 // statically, so the deterministic end-to-end shape is a top-level error.)
 await scenario('error values filter', async (c) => {
   await c.start(fixture('features-error.epsil'));

@@ -68,7 +68,7 @@ locks, review, and the core tests required before staging. Do not run aggregate
 CI before every staging action.
 
 Jest discovers `jest.config.cjs` automatically. For example, run
-`npx jest -w 2 -- test/compute-engine/arithmetic.test.ts`; no `--config` flag is
+`npx jest -w 2 -- test/compute-engine/evaluation/arithmetic.test.ts`; no `--config` flag is
 needed.
 
 For Bessel functions, run the direct kernel suite at
@@ -78,12 +78,11 @@ kernel run to check every reference row at all three precisions. The full
 nightly pipeline also runs this grid. The standalone `npm run test:nightly`
 command selects only the files under `test/compute-engine/nightly/`.
 
-A file-name pattern does not select every compiler test. The pattern
-`test/compute-engine/compile-` misses `compile.test.ts` and
-`list-valued-summand-compile.test.ts`, and about 35 other test files compile to
-GLSL or WGSL, some through a helper such as `glslCode(…)` that a search for
-`to: 'glsl'` does not find. After a change to emitted code, search `test/` for
-the emitted text that changed, or run the full suite.
+See the [test layout](test/compute-engine/README.md) for suite ownership.
+The `test/compute-engine/compilation/` directory is the starting point for
+compiler tests. Some other suites exercise the compiler as part of a larger
+contract. After a change to emitted code, search `test/` for the emitted text
+that changed, or run the full suite.
 
 ## Completing delegated tasks
 

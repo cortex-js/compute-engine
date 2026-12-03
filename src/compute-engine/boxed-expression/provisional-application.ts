@@ -570,7 +570,7 @@ export function repairProvisionalDependents(
   // its body in a new scope too, so typing nested calls of such functions
   // replaced their stored literals over and over, invalidated each other's
   // memoized signatures, and took exponential time in the nesting depth
-  // (Tycho item 336, `test/compute-engine/tycho-item-336-nested-signature-derivation.test.ts`).
+  // (Tycho item 336, `test/compute-engine/types/tycho-item-336-nested-signature-derivation.test.ts`).
   // A declaration in a scope on a waiting literal's chain (the global scope,
   // or the scope a definition was made in) still repairs that definition.
   //

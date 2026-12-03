@@ -2576,7 +2576,7 @@ function nonFiniteTrigValue(
  *   (`1/3`, `√2`, a bigint) loses the old `.re` float-projection proof and
  *   widens (accepted rational-literal residue, ruling O4 of the plan doc).
  *   The adopted claims are pinned in
- *   `test/compute-engine/type-handler-parity.test.ts` ("bounded inverse
+ *   `test/compute-engine/types/type-handler-parity.test.ts` ("bounded inverse
  *   trig heads read ranged types").
  */
 function trigFunction(

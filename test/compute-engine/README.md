@@ -1,0 +1,27 @@
+# Compute Engine tests
+
+Put a test in the suite that owns the behavior it checks. Name the file and
+the test for the current contract. Keep issue numbers beside the cases they
+explain.
+
+| Directory | Contracts |
+| --- | --- |
+| `numerics/` | Direct numeric kernels, accuracy and enclosures |
+| `boxing/` | MathJSON admission, expression forms and canonicalization |
+| `evaluation/` | Operator results, numeric dispatch, exactness and errors |
+| `compilation/` | Lowering, emitted code and execution on a target |
+| `binding/` | Argument admission, application, declarations and scope |
+| `types/` | Type syntax, inference, subtyping and protocols |
+| `latex-syntax/`, `epsil/` | Syntax and language integration |
+| `collections/`, `calculus/`, `combinatorics/`, `symbolic/`, `assumptions/` | The corresponding domain contracts |
+| `internals/`, `concurrency/` | Engine services, caching, workers and cancellation |
+
+Call kernels directly against stored reference values. Use representative
+inputs in boxed and compiled tests to exercise the adapter, including its
+error and decline behavior. Compiler tests can box the input program and
+use an independently calculated expected result. Keep integration tests
+when their assertions exercise the interaction between layers.
+
+Use the nightly tier for large grids and the performance tier for timing
+assertions. See the [coding style guide](../../CODING-STYLEGUIDE.md#behavior-and-tests)
+and [build instructions](../../BUILD.md) for details.

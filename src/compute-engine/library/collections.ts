@@ -15029,7 +15029,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // declines when its predicate gives an error for the searched value
       // (a predicate that fails, or a typed parameter that refuses the
       // value). The predicate did not judge that value, so the membership
-      // is not known (`test/compute-engine/filter-predicate-errors.test.ts`).
+      // is not known (`test/compute-engine/assumptions/filter-predicate-errors.test.ts`).
       if (found === undefined && xs.isValid) return undefined;
       if (found === true) return ce.True;
       // A failed cell (an element that is, or holds, an `Error`) could hold
@@ -20431,8 +20431,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // the constructed call (`_resolvedOverload`), as the default path does;
     // result typing in `resolvedArm` (`boxed-expression/boxed-function.ts`)
     // reads it. The `Slice` type pins in
-    // `test/compute-engine/type-variables-collections.test.ts` and
-    // `test/compute-engine/collections.test.ts` cover that path.
+    // `test/compute-engine/types/type-variables-collections.test.ts` and
+    // `test/compute-engine/collections/collections.test.ts` cover that path.
     canonical: (ops, { engine: ce }) => {
       const args = flatten(ops);
       const resolutionOut: { resolution?: OverloadResolution } = {};
@@ -27103,7 +27103,7 @@ function tally(
  * element plus once more. Ruling B8 ("pinned everywhere operands evaluate",
  * `docs/TYPE_SYSTEM_ROADMAP.md` Appendix B) requires lazy materialization not
  * to duplicate evaluations. The counts are pinned in
- * `test/compute-engine/lazy-callback-count.test.ts`.
+ * `test/compute-engine/collections/lazy-callback-count.test.ts`.
  *
  * A walk that produced elements settles the question on its own. When it
  * produced nothing, a collection that is provably ENUMERABLE settles it too:
@@ -27280,7 +27280,7 @@ function mayBeAbsentCollectionOperand(op: Expression): boolean {
  * wrapped as the one-element list it contributes, so `Join([1, 2], 3)` is
  * `[1, 2, 3]` and `Join(1, 2, 3)` is `[1, 2, 3]`: the Desmos reading of
  * `join`, and consistent with list-versus-scalar arithmetic (pinned in
- * `test/compute-engine/join-scalar-operand.test.ts`). Every other operand is
+ * `test/compute-engine/collections/join-scalar-operand.test.ts`). Every other operand is
  * returned unchanged: a tuple is atomic
  * already (`isAtomicJoinOperand`), a string is a collection of characters,
  * and an operand whose type says nothing (`unknown`, `any`, `value` — an

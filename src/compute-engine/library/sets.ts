@@ -1065,7 +1065,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       // declines when its predicate gives an error for the searched value
       // (a predicate that fails, or a typed parameter that refuses the
       // value). The predicate did not judge that value, so the membership
-      // is not known (`test/compute-engine/filter-predicate-errors.test.ts`).
+      // is not known (`test/compute-engine/assumptions/filter-predicate-errors.test.ts`).
       if (result === undefined && collection.isValid) return undefined;
       // A failed cell (an element that is, or holds, an `Error`) could be
       // the value: only a match among the valid cells decides, otherwise the

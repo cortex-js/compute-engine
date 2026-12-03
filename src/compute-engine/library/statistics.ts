@@ -2332,7 +2332,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
  * the language the number of callback runs is observable — ruling B8 ("pinned
  * everywhere operands evaluate", `docs/TYPE_SYSTEM_ROADMAP.md` Appendix B)
  * requires lazy materialization not to duplicate evaluations. Counts are
- * pinned in `test/compute-engine/lazy-callback-count.test.ts`.
+ * pinned in `test/compute-engine/collections/lazy-callback-count.test.ts`.
  */
 function collectData(
   ce: ComputeEngine,
@@ -2891,7 +2891,7 @@ function hasUnwalkableDataCollection(ops: ReadonlyArray<Expression>): boolean {
  * complex or not a number at all before it blames the shape, and
  * re-enumerating the operands to find out would run a lazy element callback a
  * second time (ruling B8, pinned in
- * `test/compute-engine/lazy-callback-count.test.ts`). Handing the already
+ * `test/compute-engine/collections/lazy-callback-count.test.ts`). Handing the already
  * materialized elements to `shapeError` keeps the enumeration single.
  *
  * `admitAbsent` accepts an ABSENT datum — the `Missing` symbol — as data

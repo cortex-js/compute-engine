@@ -6329,7 +6329,7 @@ export function validateArguments(
       // runtime gate owns it. No library head spells such a bound yet
       // (`Conjugate` keeps `T: number`, which admits `nan` and never fails
       // here); the seam is pinned on a declared operator in
-      // `test/compute-engine/error-model.test.ts`.
+      // `test/compute-engine/evaluation/error-model.test.ts`.
       // A bound violation is the only failure a NaN literal can raise here
       // (it demands no contravariant instantiation). Deferred like the
       // sibling admissions, so the final inference pass does not narrow a

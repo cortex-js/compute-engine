@@ -635,7 +635,7 @@ export function namesBoundAt(st: OperandStructure): readonly string[] {
 /**
  * The number of descriptors `describe()` has built since the module loaded —
  * a measurement counter for the load-immune cost pins in
- * `test/compute-engine/composite-type-synthesis.test.ts` (one descriptor per
+ * `test/compute-engine/types/composite-type-synthesis.test.ts` (one descriptor per
  * operand of a derivation; a list of N tuples must cost O(N) of them, not
  * O(N) per level). Read through the module export because an ES-module
  * export cannot be spied on. Incremented only under `COUNT_STATS` (the test

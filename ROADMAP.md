@@ -1136,7 +1136,7 @@ changes and the cost (spec, section 8).
 order; CE-1664.11 last. Builds on CE-1661 (the `fit` field, the types of
 unannotated names, functions judged by signature) and CE-1663 (members after
 `.`). File: `src/epsil/completion.ts`; tests in
-`test/compute-engine/epsil-completion.test.ts`. **Witness:** plausible;
+`test/compute-engine/epsil/completion.test.ts`. **Witness:** plausible;
 `epsilCompletions` lists all of about 600 names at each position below, where
 the context allows a few.
 
@@ -1293,7 +1293,7 @@ fit or a 2000-column plot takes under 10 ms and cannot gain. Tycho caps fits at
   frame (`deadlineFrameOf()`, `evaluation-epoch.ts`). Part 2 of row 441 (a pool
   for an engine inside a dedicated worker) needed no change: tested in Node and
   in three browsers on 2026-10-24
-  (`test/compute-engine/ce-314-3-nested-pool.test.ts`,
+  (`test/compute-engine/concurrency/ce-314-3-nested-pool.test.ts`,
   `benchmarks/workers/nested-pool-browser-probe.mjs`) and documented in
   `cortexjs.io/docs/compute-engine/13-guide-compile.md`.
 - The name stays `broadcast`/`broadcastAsync` (Tycho's feedback 2026-10-24: "one
@@ -1371,5 +1371,5 @@ one). A gain needs a change of design, for example one of:
 
 Every change keeps the enclosure of each result equal, endpoint for endpoint, to
 that of the current runtime; the interval contract tests
-(`test/compute-engine/ir-interval-contract.test.ts`) and a comparison over
+(`test/compute-engine/compilation/ir-interval-contract.test.ts`) and a comparison over
 random operands check it.

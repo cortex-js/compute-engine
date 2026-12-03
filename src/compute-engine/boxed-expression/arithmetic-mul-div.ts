@@ -3953,7 +3953,7 @@ function exactCoefficientOutOfRange(
  * `3 · 5 · (2 · 4 · … · 2n)` is `15 · (2 · 4 · … · 2n)`. `expand()` keeps
  * such a product whole for the same reason. `negate()` does not: it negates
  * the first sample, and `-(2 · 4 · … · 2n)` is `(-2) · 4 · … · 2n`
- * (`test/compute-engine/ce-163-negated-continuation.test.ts`). A coefficient
+ * (`test/compute-engine/evaluation/ce-163-negated-continuation.test.ts`). A coefficient
  * `0` or `NaN` gives the answer of `Product` for that
  * coefficient (`0` or `NaN`). (ROADMAP CE-462.)
  */

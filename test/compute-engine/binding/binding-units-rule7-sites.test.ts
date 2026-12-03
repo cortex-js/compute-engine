@@ -1,0 +1,91 @@
+// Rule 7 of `docs/plans/2026-11-09-binding-units-slice-1-spec.md` ("a free
+// name is not an unbound symbol"): sites that read "no definition" as "an unbound symbol" or "not
+// a function" read the definition that a free name, a free call head or a
+// forward call reference resolves to now.
+
+import { ComputeEngine } from '../../../src/compute-engine';
+import { isFreeCallHead } from '../../../src/compute-engine/boxed-expression/type-guards';
+import type { Expression } from '../../../src/compute-engine';
+
+function engine(): ComputeEngine {
+  return new ComputeEngine();
+}
+
+/** The first call of `name` in `e`, depth first. */
+function callOf(e: Expression, name: string): Expression | undefined {
+  if (e.operator === name && e.ops !== undefined) return e;
+  for (const op of e.ops ?? []) {
+    const found = callOf(op, name);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+describe('binding units, rule 7 sites', () => {
+  test('D of a call with a free head reads a later data declaration of the head', () => {
+    const ce = engine();
+    const e = ce.box(['D', ['g', 'x'], 'x']);
+    expect(isFreeCallHead(e.op1)).toBe(true);
+    ce.declare('g', 'real');
+    const result = e.evaluate().json as unknown[];
+    expect(result[0]).toBe('Error');
+    expect(result[1]).toEqual([
+      'ErrorCode',
+      "'expected-function'",
+      "'g'",
+      "'real'",
+    ]);
+  });
+
+  test('a telescoping sum over a free call head telescopes', () => {
+    const ce = engine();
+    expect(
+      ce
+        .expr([
+          'Sum',
+          ['Subtract', ['g', ['Add', 'k', 1]], ['g', 'k']],
+          ['Tuple', 'k', 0, 'n'],
+        ])
+        .evaluate().json
+    ).toEqual(['Subtract', ['g', ['Add', 'n', 1]], ['g', 0]]);
+  });
+
+  test('a free name boxed in the scope of a binder after its canonicalization has the home scope of the body', () => {
+    const ce = engine();
+    const sum = ce.expr([
+      'Sum',
+      ['Multiply', 'c', 'k'],
+      ['Tuple', 'k', 1, 'n'],
+    ]);
+    const inBody = callOf(sum, 'Multiply')!.ops!.find((x) => x.symbol === 'c')!;
+    // `subs()` in the scope of the `Sum` boxes `c` again.
+    const again = ce._inScope(sum.localScope, () => ce.box('c'));
+    expect(again.isSame(inBody)).toBe(true);
+  });
+
+  test('simplify() of a call with a free head gives a canonical call', () => {
+    const ce = engine();
+    const call = ce.box(['a', ['Add', 'n', 'n', 1]]);
+    expect(isFreeCallHead(call)).toBe(true);
+    const simplified = call.simplify();
+    expect(simplified.isCanonical).toBe(true);
+    expect(isFreeCallHead(simplified)).toBe(true);
+    expect(
+      ce
+        .expr([
+          'RSolve',
+          ['Equal', ['a', ['Add', 'n', 'n', 1]], ['a', 'n']],
+          'a',
+          'n',
+        ])
+        .evaluate().operator
+    ).toBe('RSolve');
+  });
+
+  test('GroupBy with a free call head as the key reports the unknown function', () => {
+    const ce = engine();
+    expect(() =>
+      ce.box(['GroupBy', ['List', 1, 2, 3, 4], 'Even']).evaluate()
+    ).toThrow(/Unknown function "Even"/);
+  });
+});

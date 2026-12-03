@@ -216,6 +216,8 @@ and HTTPS deployment options.
 
 [Build](BUILD.md) instructions
 
+See the [test layout](test/compute-engine/README.md) for where to add a test.
+
 **Q** How is the project structured?
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for an overview of the codebase.

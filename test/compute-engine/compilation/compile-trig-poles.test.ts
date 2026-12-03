@@ -1,0 +1,207 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import type { Expression } from '../../../src/compute-engine';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+
+//
+// THE POLES OF `Tan`, `Cot`, `Sec` AND `Csc` IN COMPILED CODE
+//
+// The interpreter answers the unsigned pole `~oo` when the argument `x` of
+// one of these functions is within its rounding error of a pole: when the
+// machine value `y` is infinite or `|y|·min(|x|, 2⁴⁰)·100·2⁻⁵³ ≥ 1`
+// (`isMachineTrigPole`, `numerics/numeric.ts`). Compiled JavaScript
+// answers `Infinity` at the same arguments, the double that
+// stands for `~oo`. Without the rule, `Math.tan(π/2)` gives
+// `16331239353195370`.
+//
+
+const HEADS = ['Tan', 'Cot', 'Sec', 'Csc'] as const;
+
+/** Arguments near every pole of the four functions, and ordinary ones. */
+const ANGLES: number[] = [];
+for (let k = -12; k <= 12; k++) {
+  const a = (k * Math.PI) / 12;
+  ANGLES.push(a, a + 1e-13, a - 1e-13, a + 1e-7, a + 1e-3);
+}
+ANGLES.push(1e-13, -1e-13, 5e-324, -5e-324, 0.5, -2.5, 100, 1e18, 1e22, -1e22);
+// The double nearest to `kπ` and to `(2k + 1)π/2` for a large `k`: a pole,
+// as the allowed error is relative to the argument.
+for (const k of [100, 200, 500, 1000, 1e4, 1e6, 1e9, -1000])
+  ANGLES.push(k * Math.PI, ((2 * k + 1) * Math.PI) / 2);
+
+/** Is `v` the unsigned pole `~oo`? At machine precision `N()` spells it as
+ * the complex number with two infinite parts. */
+function isPole(v: Expression): boolean {
+  return (
+    v.symbol === 'ComplexInfinity' || (v.re === Infinity && v.im === Infinity)
+  );
+}
+
+function machineEngine(): ComputeEngine {
+  const ce = new ComputeEngine();
+  ce.precision = 'machine';
+  return ce;
+}
+
+describe('compiled JavaScript answers the interpreter value away from a pole', () => {
+  const ce = machineEngine();
+
+  test.each(HEADS)('%s', (head) => {
+    const f = compile(ce.box([head, 'x']));
+    expect(f.success).toBe(true);
+    for (const x of ANGLES) {
+      const expected = ce.box([head, x]).N();
+      const actual = f.run!({ x }) as number;
+      // Compiled code has no fidelity at a pole (docs/COMPILATION-MODEL.md).
+      if (!isPole(expected))
+        expect([head, x, actual]).toEqual([head, x, expected.re]);
+    }
+  });
+
+  test('values next to the poles, spelled out', () => {
+    const at = (head: string, x: number) =>
+      compile(ce.box([head, 'x'])).run!({ x });
+    // The pole at 0 is exact, and `1e-13` is far from it relative to its
+    // own rounding error: the value is the double, not the pole.
+    expect(at('Cot', 1e-13)).toBe(1 / Math.tan(1e-13));
+    expect(at('Cot', -1e-13)).toBe(1 / Math.tan(-1e-13));
+    expect(at('Tan', 1.5707954)).toBe(Math.tan(1.5707954));
+    // An overflow at a nonzero angle below `π/2` is not a pole but `csc` or
+    // `cot` of a tiny angle, above the largest double: the value keeps the
+    // sign of the angle, `-Infinity` being the compiled `-oo` (the
+    // interpreter answers `-oo` at machine precision).
+    expect(at('Csc', 5e-324)).toBe(Infinity);
+    expect(at('Csc', -5e-324)).toBe(-Infinity);
+    expect(at('Cot', 5e-324)).toBe(Infinity);
+    expect(at('Cot', -5e-324)).toBe(-Infinity);
+    expect(ce.box(['Csc', -5e-324]).N().toString()).toBe('-oo');
+    expect(at('Tan', 1)).toBe(Math.tan(1));
+    expect(at('Cot', 1e22)).toBe(1 / Math.tan(1e22));
+  });
+});
+
+describe('compiled interval-js answers `singular` where the interpreter answers the pole', () => {
+  // A point interval at a double within its rounding error of a pole is
+  // `singular`, by the same rule (`isMachineTrigPole`) the interpreter and
+  // compiled JavaScript apply; elsewhere the enclosure holds the double.
+  // Before, only the double nearest the pole was found (`π/2 + 10⁻¹⁵` gave a
+  // finite enclosure near `−9.5·10¹⁴`), and a pole just below the lower
+  // bound was never found (`cot` at `π + 1 ulp`).
+  const ce = machineEngine();
+  type Result = {
+    kind: string;
+    value?: { lo: number; hi: number };
+    at?: number;
+  };
+
+  test.each(HEADS)('%s', (head) => {
+    const f = compile(ce.box([head, 'x']), { to: 'interval-js' });
+    expect(f.success).toBe(true);
+    for (const x of ANGLES) {
+      const expected = ce.box([head, x]).N();
+      const actual = f.run!({ x: { lo: x, hi: x } }) as Result;
+      // A signed overflow (`csc(5e-324)` is `+oo`) has no finite
+      // enclosure: the interval answer is `singular` too.
+      if (isPole(expected) || !Number.isFinite(expected.re))
+        expect([head, x, actual.kind]).toEqual([head, x, 'singular']);
+      else {
+        expect([head, x, actual.kind]).toEqual([head, x, 'interval']);
+        expect(actual.value!.lo).toBeLessThanOrEqual(expected.re);
+        expect(actual.value!.hi).toBeGreaterThanOrEqual(expected.re);
+      }
+    }
+  });
+
+  test('the pole is located, and a wide interval keeps its verdict', () => {
+    const at = (head: string, lo: number, hi = lo) =>
+      compile(ce.box([head, 'x']), { to: 'interval-js' }).run!({
+        x: { lo, hi },
+      }) as Result;
+    const piPlusUlp = 3.1415926535897936;
+    expect(at('Cot', piPlusUlp)).toEqual({ kind: 'singular', at: Math.PI });
+    expect(at('Tan', Math.PI / 2 + 1e-15)).toEqual({
+      kind: 'singular',
+      at: Math.PI / 2,
+    });
+    // A pole within the tolerance below the lower bound is found. It is
+    // BELOW the real lower bound (`π < π + 1 ulp`), so `cot` is continuous
+    // on the interval and tends to `+∞` toward the pole: the half-line from
+    // `cot(π + 1)` (CE-522.3, a pole at an endpoint).
+    const nearPole = at('Cot', piPlusUlp, Math.PI + 1);
+    expect(nearPole.kind).toBe('partial');
+    expect(nearPole.value!.hi).toBe(Infinity);
+    expect(nearPole.value!.lo).toBeLessThanOrEqual(
+      1 / Math.tan(Math.PI + 1)
+    );
+    // Away from every pole, an ordinary enclosure.
+    expect(at('Tan', 0.1, 1.4).kind).toBe('interval');
+    expect(at('Cot', 0.1, 3).kind).toBe('interval');
+    // The pole at 0 is exact: `cot` of a tiny angle is its large value.
+    expect(at('Cot', 1e-13).kind).toBe('interval');
+    // Below the tolerance of the search too: the pole at 0 is inside only
+    // an interval that contains 0.
+    expect(at('Cot', 1e-16).kind).toBe('interval');
+    expect(at('Csc', -1e-16).kind).toBe('interval');
+    expect(at('Csc', 1e-16, 1e-3).kind).toBe('interval');
+    expect(at('Cot', -1e-16, 1e-16)).toEqual({ kind: 'singular', at: 0 });
+    // Above 2⁴⁰ the pole search cannot resolve a multiple of π at a point,
+    // which is decided by its value, as the interpreter does. A wider
+    // interval keeps the search: near 2⁴⁵ the doubles are 2⁻⁷ apart, so a
+    // pole computed as `π/2 + n·π` is still a double near the true pole, and
+    // an interval of width below π around it is found `singular` at it.
+    expect(at('Tan', 1e22).kind).toBe('interval');
+    const n = Math.round((2 ** 45 - Math.PI / 2) / Math.PI);
+    const pole = Math.PI / 2 + n * Math.PI;
+    expect(at('Tan', pole - 1, pole + 1)).toEqual({
+      kind: 'singular',
+      at: pole,
+    });
+    // A pole at the upper endpoint of a wide interval is reported there, not
+    // at the pole nearest the lower endpoint.
+    const wide = at('Tan', -1.4, Math.PI / 2 - 1e-14);
+    expect(wide.kind).toBe('singular');
+    expect(wide.at).toBeGreaterThan(1.5);
+    expect(wide.at).toBeLessThanOrEqual(Math.PI / 2 - 1e-14);
+  });
+});
+
+describe('a lazy Map over a list with a pole', () => {
+  // Above a hundred elements `Tan(L).N()` is a lazy `Map` whose function is
+  // compiled. A real double cannot tell `+oo` from `~oo`, so an infinite
+  // compiled value is computed again by the interpreter.
+  const ce = machineEngine();
+  const xs = Array.from({ length: 200 }, (_, i) => 0.1 + i * 0.01);
+  xs[0] = 1.5707963267948966;
+  xs[1] = 1e-13;
+  ce.declare('L', { value: ce.box(['List', ...xs]) });
+
+  test.each(HEADS)('%s', (head) => {
+    const lazy = ce.box([head, 'L']).N();
+    const actual = [...lazy.each()].slice(0, 4).map((x) => x.json);
+    const expected = xs.slice(0, 4).map((x) => ce.box([head, x]).N().json);
+    expect(actual).toEqual(expected);
+  });
+
+  test('`1/x` at zero is `~oo`, as in the interpreter', () => {
+    ce.declare('Z', { value: ce.box(['List', 0, ...xs]) });
+    const lazy = ce.box(['Divide', 1, ['Sin', 'Z']]).N();
+    expect([...lazy.each()][0].json).toEqual(
+      ce.box(['Divide', 1, ['Sin', 0]]).N().json
+    );
+  });
+});
+
+describe('an operand used twice in the emitted code is computed once', () => {
+  const ce = new ComputeEngine();
+  const draws = (code: string) =>
+    code.split('_SYS.drawNextRandomNumber()').length - 1;
+
+  test.each(['Coth', 'Round', 'Fract', 'Haversine'])('%s', (head) => {
+    const code = compile(ce.box([head, ['Random']])).code;
+    expect(draws(code)).toBe(1);
+  });
+
+  test('an odd real root', () => {
+    const code = compile(ce.box(['Root', ['Random'], 5])).code;
+    expect(draws(code)).toBe(1);
+  });
+});

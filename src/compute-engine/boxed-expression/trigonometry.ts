@@ -760,7 +760,7 @@ function bigZeroAndPoleDust(
  * `x` (in radians) is within its rounding error of a pole, that is when
  * `|value|·min(|x|, 2⁴⁰)·100·2⁻⁵³ ≥ 1` (`isMachineTrigPole`). Compiled
  * JavaScript uses the same rule, and the routes must agree at
- * every argument (`test/compute-engine/compile-trig-poles.test.ts`).
+ * every argument (`test/compute-engine/compilation/compile-trig-poles.test.ts`).
  */
 function poleDust(
   ce: ComputeEngine,

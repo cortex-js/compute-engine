@@ -75,7 +75,7 @@
  *
  * The disposition of each family is recorded at its own site; this is the
  * index. Each wired family carries an adversarial evaluate → store →
- * re-evaluate test (`test/compute-engine/object-caching.test.ts`), which is the
+ * re-evaluate test (`test/compute-engine/evaluation/object-caching.test.ts`), which is the
  * inventory's only empirical proof; `CE_OBJECT_STORE_BUMPS_ANY` makes every
  * store advance `any` so that a suspected staleness bug in the field can be
  * bisected to a missing family in one run.

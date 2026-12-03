@@ -136,7 +136,7 @@ import { matchPatternReferences } from './pattern-utils.js';
  * - {@link inferFunctionLiteralEffects} — the walk itself, used by
  *   `boxed-operator-definition.ts` to stamp a user function's definition.
  *
- * The guard test is `test/compute-engine/effects-seam.test.ts`.
+ * The guard test is `test/compute-engine/evaluation/effects-seam.test.ts`.
  */
 
 /** The outcome of the static effect walk over a `Function` literal's body. */
@@ -428,7 +428,7 @@ export function hasSignaturePlaceholder(t: Type): boolean {
  * admits the absence marker (`string | missing`). A bare parameter of a
  * function literal accepts an absent argument (the body runs with
  * `Missing`, user decision of 2026-09-30, pinned by
- * `test/compute-engine/absent-argument-annotated-parameter.test.ts`), but its
+ * `test/compute-engine/binding/absent-argument-annotated-parameter.test.ts`), but its
  * placeholder type `unknown` excludes `missing`, so the contravariant check
  * `string | missing <: unknown` refused `s ↦ IsMissing(s)` under the
  * declaration `(string | missing) -> unknown`, which is the declaration a
@@ -1278,7 +1278,7 @@ function excludesEveryScalar(t: Type): boolean {
  *   with an annotated parameter, whose signature is derived from the type
  *   of its literal when it is assigned, and an `Assign` of `h` that is not
  *   a statement of the same list (inside an `If` or a nested `Block`). The
- *   tests in `test/compute-engine/whole-collection-parameter.test.ts` pin
+ *   tests in `test/compute-engine/binding/whole-collection-parameter.test.ts` pin
  *   both orders.
  * - A local of the body assigned a function literal before the call
  *   (`let h = (t) => count(t)` or `h = (t) => count(t)`, then `h(xs)`) is

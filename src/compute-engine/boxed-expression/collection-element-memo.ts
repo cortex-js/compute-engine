@@ -325,7 +325,7 @@ export const ELEMENT_MEMO_CAP = 100_000;
  * denotes the enclosing call's activation — a dependency that changes with
  * every element of the `Map`. Excluding it for the whole tree let the
  * application memo serve one element's result for all of them (issue #438,
- * `test/compute-engine/review-collection-regressions.test.ts`).
+ * `test/compute-engine/collections/review-collection-regressions.test.ts`).
  */
 function boundDefsOf(expr: Expression): BoxedValueDefinition[] {
   const out: BoxedValueDefinition[] = [];

@@ -4309,7 +4309,7 @@ function letFunctionLiteral(
  * list every lazy collection whose callback is a user function, also over a
  * literal source: the callback then runs for every element at the
  * assignment, where the documented contract is that it runs only for the
- * elements a consumer reads (`test/compute-engine/lazy-callback-count.test.ts`).
+ * elements a consumer reads (`test/compute-engine/collections/lazy-callback-count.test.ts`).
  *
  * A parameter of a function literal INSIDE `expr` (`c` in `c => c > k`) has
  * no definition in this scope, unless a variable of the same name exists:
@@ -10457,7 +10457,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // operator is `Function`, before any definition handler is consulted.
       // A handler here would be unreachable, and a second builder is what the
       // single construction seam forbids
-      // (`test/compute-engine/effects-seam.test.ts`).
+      // (`test/compute-engine/evaluation/effects-seam.test.ts`).
       canonical: (args, { engine }) =>
         canonicalFunctionLiteralOperands(engine, args) ?? null,
 

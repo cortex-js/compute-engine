@@ -1347,7 +1347,7 @@ type FactorMemoEntry = {
  * for a sub-quotient they have already seen, so the same sub-quotient is
  * factored again at every place it occurs, and the number of factorizations
  * grows exponentially with the nesting depth. Measured 2026-09-22 on the
- * witness of `test/compute-engine/factor-nested-quotients.test.ts`, the
+ * witness of `test/compute-engine/symbolic/factor-nested-quotients.test.ts`, the
  * function `√(x+√(x+√(x+√(x+x))))`: its second derivative factored 20,678
  * expressions where 51 are distinct, and its third 1,166,395 where 1,091 are.
  *
@@ -1377,7 +1377,7 @@ export const MAX_FACTOR_MEMO_ENTRIES = 4096;
  * the memo did not answer. Monotonic for the lifetime of the process, so a
  * test reads it before and after a computation and asserts on the
  * difference. It is a count of WORK, which is what the nested-quotient
- * guard in `test/compute-engine/factor-nested-quotients.test.ts` pins:
+ * guard in `test/compute-engine/symbolic/factor-nested-quotients.test.ts` pins:
  * an assertion on elapsed time would measure the machine instead.
  */
 let _factorMisses = 0;

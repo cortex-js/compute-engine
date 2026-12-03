@@ -164,6 +164,6 @@ quadrature, with a Monte-Carlo fallback). See the project `ARCHITECTURE.md`
 - `test/compute-engine/latex-syntax/calculus.test.ts` — parse + serialize +
   round-trip snapshots (incl. `MULTIPLE INTEGRALS`, `EXOTIC INTEGRALS`).
   **Snapshot suite — eval tests alone won't catch a broken parse structure.**
-- `test/compute-engine/calculus.test.ts` — `DEFINITE INTEGRATION` (resolves
+- `test/compute-engine/calculus/calculus.test.ts` — `DEFINITE INTEGRATION` (resolves
   symbolically, then applies the limits).
-- `test/compute-engine/integration-rules.test.ts` — rule-driven integration.
+- `test/compute-engine/symbolic/integration-rules.test.ts` — rule-driven integration.

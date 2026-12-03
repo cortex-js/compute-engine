@@ -1,4 +1,4 @@
-import { SerializeLatexOptions } from '../../../src/compute-engine/latex-syntax/public.ts';
+import type { SerializeLatexOptions } from '../../../src/latex-syntax';
 import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
 import { exprToString, engine as ce } from '../../utils';
 

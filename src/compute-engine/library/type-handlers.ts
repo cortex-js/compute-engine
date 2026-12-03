@@ -807,7 +807,7 @@ function containsNumber(
  * bounded inverse heads converted — they are the one family whose
  * conversion changed derived types. (A symbol ranged by `ce.assume`
  * carries both channels, which is why those rows agree.) The changed rows
- * are pinned in `test/compute-engine/type-handler-parity.test.ts`
+ * are pinned in `test/compute-engine/types/type-handler-parity.test.ts`
  * ("bounded inverse trig heads read ranged types").
  */
 function provablyIn(

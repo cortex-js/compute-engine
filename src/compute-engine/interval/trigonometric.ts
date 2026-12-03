@@ -205,7 +205,7 @@ function compareWithPiMultiple(x: number, m: number): -1 | 0 | 1 | undefined {
  * and compiled JavaScript apply (`machinePole`), and the point at the exact
  * pole 0 (`cot(0)`, `csc(0)`) is the pole `~oo` of the interpreter. The
  * compiled `interval-js` code answers `singular` wherever the interpreter
- * answers that pole (`test/compute-engine/compile-trig-poles.test.ts`).
+ * answers that pole (`test/compute-engine/compilation/compile-trig-poles.test.ts`).
  */
 function poleSide(
   x: Interval,

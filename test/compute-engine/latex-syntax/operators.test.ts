@@ -4,7 +4,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('OPERATOR oprel', () => {
   test('x=1', () =>
-    expect(check('x=1')).toMatchInlineSnapshot(`["Equal", "x", 1]`));
+    expect(ce.parse('x=1', { form: 'raw' }).json).toEqual(['Equal', 'x', 1]));
   test('x=1+1', () =>
     expect(check('x=1+1')).toMatchInlineSnapshot(`
       box       = ["Equal", "x", ["Add", 1, 1]]
@@ -17,7 +17,7 @@ describe('OPERATOR oprel', () => {
     `));
 
   test('x<1', () =>
-    expect(check('x<1')).toMatchInlineSnapshot(`["Less", "x", 1]`));
+    expect(ce.parse('x<1', { form: 'raw' }).json).toEqual(['Less', 'x', 1]));
   test('x<1+1', () =>
     expect(check('x<1+1')).toMatchInlineSnapshot(`
       box       = ["Less", "x", ["Add", 1, 1]]
@@ -174,9 +174,12 @@ describe('OPERATOR invisible', () => {
 });
 
 describe('OPERATOR prefix', () => {
-  test('-1 // Negate', () => expect(check('-1')).toMatchInlineSnapshot(`-1`));
+  test('-1 parses as negation and canonicalizes to a negative literal', () => {
+    expect(ce.parse('-1', { form: 'raw' }).json).toEqual(['Negate', 1]);
+    expect(ce.parse('-1').json).toBe(-1);
+  });
   test('-x // Negate', () =>
-    expect(check('-x')).toMatchInlineSnapshot(`["Negate", "x"]`));
+    expect(ce.parse('-x', { form: 'raw' }).json).toEqual(['Negate', 'x']));
   test('-x-1 // Negate', () =>
     expect(check('-x-1')).toMatchInlineSnapshot(
       `["Subtract", ["Negate", "x"], 1]`
@@ -221,16 +224,16 @@ describe('OPERATOR prefix', () => {
     `));
 
   test('+1 // Infix plus', () =>
-    expect(check('+1')).toMatchInlineSnapshot(`1`));
+    expect(ce.parse('+1', { form: 'raw' }).json).toBe(1));
   test('+x // Infix plus', () =>
-    expect(check('+x')).toMatchInlineSnapshot(`x`));
+    expect(ce.parse('+x', { form: 'raw' }).json).toBe('x'));
   test('+i // Infix plus', () =>
     expect(check('+i')).toMatchInlineSnapshot(`
       box       = i
       canonical = ["Complex", 0, 1]
     `));
   test('+\\infty // Infix plus', () =>
-    expect(check('+\\infty')).toMatchInlineSnapshot(`PositiveInfinity`));
+    expect(ce.parse('+\\infty', { form: 'raw' }).json).toBe('PositiveInfinity'));
 });
 
 describe('OPERATOR infix', () => {
@@ -734,7 +737,7 @@ describe('Double negation (was C-style --/++)', () => {
       canonical = ["Add", "x", "y"]
     `));
   test('x++y', () =>
-    expect(check('x++y')).toMatchInlineSnapshot(`["Add", "x", "y"]`));
+    expect(ce.parse('x++y', { form: 'raw' }).json).toEqual(['Add', 'x', 'y']));
 
   test('Subtract(x, Negate(y)) serializes with parens', () =>
     expect(

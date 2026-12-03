@@ -2478,7 +2478,7 @@ export function typeCouldBeNumericCollection(
   // vector-valued function to a declared-but-not-yet-assigned callee produces)
   // was refused, so a `Divide` numerator's parse validity depended on whether
   // its callees had been assigned yet (Tycho item 188, pinned in
-  // `test/compute-engine/tycho-item-188-broadcastable-vector-divide.test.ts`);
+  // `test/compute-engine/collections/tycho-item-188-broadcastable-vector-divide.test.ts`);
   // and a mixed union base (`integer | string`) was refused here while
   // the identical `list<integer | string>` was admitted. Delegating
   // keeps this kind in lockstep with every other collection kind by
@@ -3360,7 +3360,7 @@ export function broadcastSiblingType(t: Readonly<Type>): Type {
   // A transparent alias is unfolded so the sibling contributes the
   // collection type it names: the broadcast result is typed by the structure
   // it builds, never by an operand's alias name (the alias policy of the
-  // broadcast lift, `test/compute-engine/alias-broadcast-lift.test.ts`).
+  // broadcast lift, `test/compute-engine/collections/alias-broadcast-lift.test.ts`).
   t = resolveTypeAlias(t);
   if (typeof t === 'string' || t.kind !== 'union') return t as Type;
   const scalarSibling = unionHasGenuineScalarBranch(t);
@@ -4654,7 +4654,7 @@ function everyArmIsShaped(
  * even when the declaration is a tuple (`type point = tuple<x: number, y:
  * number>`), so it is never equal to the structural tuple with the same
  * components: `point(1, 2) = (1, 2)` is `False` (pinned in
- * `test/compute-engine/type-constructors.test.ts`).
+ * `test/compute-engine/types/type-constructors.test.ts`).
  *
  * `couldMatch(t, 'tuple')` is not this test: it accepts `tuple<integer,
  * missing>` (the bare `tuple` admits every arity and slot type), but it
@@ -4886,7 +4886,7 @@ export function isShapedNumericType(t: Type, seen?: AliasDescent): boolean {
  * lift policy to shaped operands only. A nominal reference is never
  * unfolded ({@link resolveTypeAlias}).
  *
- * Pinned in `test/compute-engine/alias-broadcast-lift.test.ts`.
+ * Pinned in `test/compute-engine/collections/alias-broadcast-lift.test.ts`.
  */
 export function resolveShapedTypeAlias(t: Type): Type {
   const resolved = resolveTypeAlias(t);

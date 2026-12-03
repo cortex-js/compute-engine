@@ -265,7 +265,7 @@ function applyOpInterval(op: string, args: Interval[]): Interval | undefined {
       // definition, so a `'Ceiling'` case here would be dead code that
       // silently declined every `Ceil` body. Every name in this switch is
       // pinned by an end-to-end compile test in
-      // `test/compute-engine/map-exact-compile.test.ts` ("supported heads"),
+      // `test/compute-engine/compilation/map-exact-compile.test.ts` ("supported heads"),
       // which is what keeps the list from drifting.
       if (args.length !== 1) return undefined;
       return args[0];

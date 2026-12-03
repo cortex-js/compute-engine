@@ -758,7 +758,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * the constructor), not on the prototype: the documented
    * "spread a boxed definition and override a handler" idiom
    * (`{ ...ce.lookupDefinition('At').operator, evaluate }`, see
-   * `test/compute-engine/declare-spread-override.test.ts`) copies own
+   * `test/compute-engine/binding/declare-spread-override.test.ts`) copies own
    * enumerable properties only, and it relies on the signature — the carrier
    * of both the parameter types and the effect specifier — surviving the
    * spread. */
