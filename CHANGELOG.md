@@ -2,6 +2,18 @@
 
 ### Resolved Issues
 
+- **An arithmetic operation on a part of a shuffled list gives the elements
+  of the part** (CE-2284). A view that reads its source by position (`Take`,
+  `Drop`, `Rest`, `Most`, `Reverse`, `Slice`, `RotateLeft`, `RotateRight`,
+  `Cycle`, `Insert`, `DeleteAt`, `ReplaceAt`, `Partition`, `Permutations`,
+  `Combinations`, `Differences`, `SlidingWindow`) read no element of a `RandomShuffle`, so a broadcast over
+  the view gave an empty list. The view now reads one shuffle for each walk.
+
+  ```
+  Take(RandomShuffle([1, 2, 3, 4, 5]), 2) + 10   // was [], now two elements, such as [13, 11]
+  Reverse(RandomShuffle([1, 2, 3])) + 1          // was [], now a permutation of [2, 3, 4]
+  ```
+
 - **A function with a list parameter refuses a list that holds an element of
   another type** (CE-2272). With `h` declared `(list<integer>) -> integer`,
   `h([1.5])` ran the body and gave a value, because the type of `[1.5]`,

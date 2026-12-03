@@ -223,6 +223,7 @@ import {
   isAbsentScalarTerm,
   collectionSourceOperands,
   viewOverListedSource,
+  viewOverDrawnSource,
   operandsWithListedFlatMaps,
   operandsWithListedFlatMapsAsync,
   pushListingMemo,
@@ -8193,6 +8194,12 @@ export class BoxedFunction
     // An operator that opted out of being a collection for THIS instance has
     // inert handlers: enumerate nothing rather than iterate a scalar.
     if (this._optedOutOfCollection) return (function* () {})();
+
+    // A view over an eager source that draws (`Take(RandomShuffle(xs), 2)`)
+    // walks the same view over one evaluation of the source
+    // (`viewOverDrawnSource()`): the source refuses to be read by position.
+    const overDrawn = viewOverDrawnSource(this, rebuildWithSameBinding);
+    if (overDrawn !== undefined) return overDrawn.each();
 
     // Element memo (Tycho item 126): a flagged lazy operator serves a
     // repeated walk of an unmodified instance from its cached elements

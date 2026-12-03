@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
+import { executeEpsil } from '../../src/epsil/execute-epsil';
 
 /**
  * # Eager collection producers: delivery and enumerability
@@ -113,6 +114,95 @@ describe('delivery: the at() materialize fallback (Defect A)', () => {
         .box(['Take', ['RandomShuffle', ['List', 1, 2, 3]], 2])
         .at(1)
     ).toBeUndefined();
+  });
+
+  // The WALK of a view that reads an impure eager source by position walks
+  // the view over one evaluation of the source: one draw per walk. It walked
+  // nothing, and a broadcast over the view zipped no element and gave `[]`
+  // (CE-2284).
+  describe('a view over a drawing source walks one draw', () => {
+    const shuffled = ['RandomShuffle', ['List', 1, 2, 3, 4, 5]] as const;
+
+    // The elements of the evaluation of `input`, a list of numbers.
+    function values(input: unknown): number[] {
+      const result = ce()
+        .expr(input as any)
+        .evaluate();
+      expect(result.operator).toBe('List');
+      return [...result.each()].map((x) => x.re);
+    }
+
+    it('Take(RandomShuffle(xs), 2) + 10 gives two distinct elements', () => {
+      const result = values(['Add', ['Take', shuffled, 2], 10]);
+      expect(result).toHaveLength(2);
+      expect(new Set(result).size).toBe(2);
+      for (const x of result) expect([11, 12, 13, 14, 15]).toContain(x);
+    });
+
+    it.each([
+      ['Reverse', ['Reverse', shuffled]],
+      ['Rest', ['Rest', shuffled]],
+      ['Most', ['Most', shuffled]],
+      ['RotateLeft', ['RotateLeft', shuffled, 1]],
+      ['Take of Reverse', ['Take', ['Reverse', shuffled], 3]],
+      ['Take of Cycle', ['Take', ['Cycle', shuffled], 5]],
+    ])('%s gives a part of one permutation', (_: string, view: unknown) => {
+      const result = values(['Add', view, 1]);
+      expect(result.length).toBeGreaterThan(2);
+      expect(new Set(result).size).toBe(result.length);
+      for (const x of result) expect([2, 3, 4, 5, 6]).toContain(x);
+    });
+
+    it('a walk of the unevaluated view gives its elements', () => {
+      const take = ce().box(['Take', shuffled, 2]);
+      const walked = [...take.each()].map((x) => x.re);
+      expect(walked).toHaveLength(2);
+      expect(new Set(walked).size).toBe(2);
+    });
+
+    it.each([
+      ['Partition', ['Partition', shuffled, 2]],
+      ['SlidingWindow', ['SlidingWindow', shuffled, 2]],
+    ])(
+      'Take of %s gives the first blocks of one permutation',
+      (name: string, view: unknown) => {
+        const take = ce().box(['Take', view, 2] as any);
+        const blocks = [...take.each()].map((b) =>
+          [...b.each()].map((x) => x.re)
+        );
+        expect(blocks.map((b) => b.length)).toEqual([2, 2]);
+        for (const x of blocks.flat()) expect([1, 2, 3, 4, 5]).toContain(x);
+        // Both blocks come from one shuffle: the blocks of a partition are
+        // disjoint, and two windows overlap by one element.
+        if (name === 'Partition') expect(new Set(blocks.flat()).size).toBe(4);
+        else expect(blocks[0][1]).toBe(blocks[1][0]);
+      }
+    );
+
+    it('Take of Differences gives two differences of one permutation', () => {
+      const result = values([
+        'Add',
+        ['Take', ['Differences', shuffled], 2],
+        0.5,
+      ]);
+      expect(result).toHaveLength(2);
+      for (const x of result) expect(Number.isInteger(x - 0.5)).toBe(true);
+    });
+
+    it('a qualified library view over a shadowed name keeps its binding', () => {
+      const r = executeEpsil(
+        new ComputeEngine(),
+        'function Take(x, n) { 0 }\nstd::Take(RandomShuffle([1, 2, 3, 4, 5]), 2) + 10'
+      );
+      expect(r.diagnostics).toEqual([]);
+      expect(r.value.operator).toBe('List');
+      expect(r.value.nops).toBe(2);
+    });
+
+    it('a source whose evaluation declines leaves the broadcast unevaluated', () => {
+      const expr = ce().expr(['Add', ['Take', ['RandomShuffle', 'xs'], 2], 1]);
+      expect(expr.evaluate().operator).not.toBe('List');
+    });
   });
 
   it('the evaluated form is computed once per walk, not per index', () => {

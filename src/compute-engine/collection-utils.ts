@@ -1066,6 +1066,87 @@ export function viewOverListedSource(
 }
 
 /**
+ * The library views that read their source collection, their `op1`, by
+ * position: in their walk, or in their `at()`, which the walk of a view over
+ * them reads. See {@link viewOverDrawnSource}.
+ */
+const VIEWS_THAT_READ_THE_SOURCE_BY_POSITION = new Set([
+  ...VIEWS_THAT_NEED_THE_SOURCE_COUNT,
+  'Take',
+  'Drop',
+  'Rest',
+  'Slice',
+  'Cycle',
+  'Partition',
+  'Permutations',
+  'Combinations',
+  'Differences',
+  'SlidingWindow',
+]);
+
+/**
+ * For the walk of a library view that reads its source by position
+ * (`VIEWS_THAT_READ_THE_SOURCE_BY_POSITION`), when the source (`op1`) is an
+ * eager producer that draws when it is evaluated (`RandomShuffle(xs)`): the
+ * same view over the VALUE of the source, evaluated once for this walk. So
+ * `Take(RandomShuffle([1, 2, 3, 4, 5]), 2)` walks two elements of one
+ * shuffle.
+ *
+ * Such a source has no `at` handler, and its `at()` refuses to read a
+ * cached evaluation (`BoxedFunction._materializedAt`), because reads in
+ * different generations would mix the elements of different draws. A view
+ * that reads its source by position (`Take`, `Reverse`, `Most`, …) then read
+ * no element, and a consumer of the walk (the zip of `Take(…, 2) + 10`) read
+ * an empty collection. One evaluation for each walk gives one draw for each
+ * walk, as the walk of the source itself does (`BoxedFunction.each()`).
+ *
+ * The source can be at the end of a chain of such views, through the `op1`
+ * of each one: `Take(Reverse(RandomShuffle(xs)), 2)` reads `Reverse` by
+ * position, which reads `RandomShuffle` by position. The chain is rebuilt
+ * over the value of the source.
+ *
+ * The answer is `undefined` when `expr` is not such a view, or when the
+ * evaluation of the source does not give a collection with an `at` handler:
+ * the walk then reads the source as before. Each rebuilt view keeps the
+ * definition that its node is bound to (`rebuild`), so a qualified library
+ * call (`std::Take`) is not rebuilt as a user function of the same name.
+ */
+export function viewOverDrawnSource(
+  expr: Expression,
+  rebuild: RebuildWithSameBinding
+): Expression | undefined {
+  if (!isFunction(expr) || expr.nops === 0) return undefined;
+  if (!VIEWS_THAT_READ_THE_SOURCE_BY_POSITION.has(expr.operator))
+    return undefined;
+  if (!isLibraryOperator(expr, expr.operator)) return undefined;
+  const value =
+    valueOfDrawingSource(expr.op1) ?? viewOverDrawnSource(expr.op1, rebuild);
+  if (value === undefined) return undefined;
+  return rebuild(expr, [value, ...expr.ops.slice(1)]);
+}
+
+/**
+ * The value of `source` when it is an eager producer that draws when it is
+ * evaluated (see {@link viewOverDrawnSource}), and the value is a collection
+ * that can be read by position; `undefined` otherwise.
+ */
+function valueOfDrawingSource(source: Expression): Expression | undefined {
+  if (!isFunction(source) || !source.isValid) return undefined;
+  const def = source.operatorDefinition;
+  if (def === undefined || def.collection !== undefined) return undefined;
+  if (!typeCouldBeUnkeyedCollection(source.type.type)) return undefined;
+  if (isDrawFreeBroadcast(source)) return undefined;
+  const value = source.evaluate();
+  if (
+    value === source ||
+    !isFunction(value) ||
+    value.operatorDefinition?.collection?.at === undefined
+  )
+    return undefined;
+  return value;
+}
+
+/**
  * True when `xs`'s elements can actually be ENUMERATED — so that a walk of it
  * that yields nothing means the collection is EMPTY, rather than that there
  * was nothing to walk.
