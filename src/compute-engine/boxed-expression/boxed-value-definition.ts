@@ -2521,9 +2521,9 @@ function givesSignature(v: Expression): boolean {
 /**
  * The type that a local of a block takes from its first value, the value
  * type `t` widened: every numeric type to `number`, a string type to
- * `string`, a boolean type to `boolean`, and the element types of a list, a
- * set and a tuple the same way (a list loses its dimensions). Any other type
- * is kept.
+ * `string`, `character` to `character | string`, a boolean type to
+ * `boolean`, and the element types of a list, a set and a tuple the same way
+ * (a list loses its dimensions). Any other type is kept.
  *
  */
 export function widenLocalType(ce: ComputeEngine, t: Type): Type {
@@ -2558,11 +2558,19 @@ export function widenLocalType(ce: ComputeEngine, t: Type): Type {
       const arms: Type[] = [];
       const seen = new Set<string>();
       for (const x of t.types) {
-        const arm = widenLocalType(ce, x);
-        const key = typeToString(arm);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        arms.push(arm);
+        const widened = widenLocalType(ce, x);
+        // `character` widens to the union `character | string`: its arms
+        // join the others.
+        const parts =
+          typeof widened === 'object' && widened.kind === 'union'
+            ? widened.types
+            : [widened];
+        for (const arm of parts) {
+          const key = typeToString(arm);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          arms.push(arm);
+        }
       }
       return arms.length === 1 ? arms[0] : { ...t, types: arms };
     }
@@ -2570,7 +2578,13 @@ export function widenLocalType(ce: ComputeEngine, t: Type): Type {
   }
   const bt = ce.type(t);
   if (bt.matches('number')) return 'number';
-  if (bt.matches('string') || bt.matches('character')) return 'string';
+  if (bt.matches('string')) return 'string';
+  // `character` and `string` are disjoint, so `string` would refuse the
+  // value the local holds: a list element of a local `kept = Characters(s)`
+  // typed `string` is refused at a parameter `list<string>` that the call
+  // infers from the type of the local.
+  if (bt.matches('character'))
+    return { kind: 'union', types: ['character', 'string'] };
   if (bt.matches('boolean')) return 'boolean';
   return t;
 }
