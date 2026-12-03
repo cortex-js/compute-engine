@@ -97,6 +97,7 @@ import {
   inferGenericBoundArgs,
   inferNumericArgs,
   pointComponentRefuted,
+  listElementRefuted,
   refusesAbsentArgument,
   runtimeCheckExemptParam,
 } from './validate.js';
@@ -3414,6 +3415,9 @@ function keepProvisionalOperands(
       // A point with a component that its position refutes cannot fit
       // either, whatever value the free variables of the other components
       // take: `(1.5, x)` at `tuple<integer, integer>` (`pointComponentRefuted`).
+      // Nor can a list with an element that the element type of its
+      // parameter refuses: `[1.5, x]` at `list<integer>`
+      // (`listElementRefuted`).
       if (
         params.length > 0 &&
         params.every((p) =>
@@ -3421,7 +3425,8 @@ function keepProvisionalOperands(
             ? mappedOperandCannotFit(orig.type.type, p.elements)
             : orig.type.isDisjointFrom(p) ||
               !typesOverlap(orig.type.type, p) ||
-              pointComponentRefuted(orig, p)
+              pointComponentRefuted(orig, p) ||
+              listElementRefuted(orig, p)
         )
       )
         return r;

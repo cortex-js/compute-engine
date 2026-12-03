@@ -2744,6 +2744,161 @@ export function pointComponentRefuted(op: Expression, param: Type): boolean {
   return refutedByTupleArm;
 }
 
+/**
+ * Whether `op` is a `List` that every arm of the parameter type `param`
+ * refuses, and at least one arm refuses it by an element: an arm that
+ * states an element type (`list<integer>`, `matrix<real>`,
+ * `indexed_collection<string>`, `collection<integer>`) refuses the list
+ * when its element type refuses an element (`listElementRefused()`), and
+ * every other arm (`string`, a tuple, a set) refuses it when its type does
+ * not overlap the type of the list. A symbol that holds a `List` is judged
+ * by that list, as a symbol that holds a `Tuple` is at a tuple parameter
+ * (`pointComponentRefuted()`).
+ *
+ * The type of the list `[1.5]` is `vector<real^1>`, which overlaps
+ * `list<integer>`, and the type of `[1, "a"]` is `list<integer | string>`,
+ * so the overlap deferral alone admits them. A library operator checks the
+ * elements in its handler. A user function has no handler, so without this
+ * test nothing refused the list: with `H: (list<integer>) -> integer` and
+ * the body `x ↦ x[1]`, `H([1.5])` was valid, typed `integer`, and gave
+ * `1.5`. With this test, the call is an `incompatible-type` error when it
+ * is boxed, for the literal and for a symbol that holds it, and when it is
+ * evaluated, for an argument that evaluates to such a list
+ * (`docs/ERROR-MODEL.md`, "Admission for the uncertain").
+ *
+ * The answer is `false` for an operand that is not a `List` (a `Range`, a
+ * lazy collection, a symbol with no value): its elements are not read. It
+ * is `false` for a list whose refused shape no element shows (three
+ * elements at `vector<integer^2>`): the types decide that case.
+ */
+export function listElementRefuted(op: Expression, param: Type): boolean {
+  const held = isSymbol(op) ? op.valueDefinition?.value : undefined;
+  const list = held !== undefined && held !== op ? held : op;
+  if (!isFunction(list, 'List')) return false;
+  // `admissionOf()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  return listRefusal(list, param) === 'element';
+}
+
+/**
+ * How the type `t` refuses the `List` value `list`: `'element'` when no arm
+ * of `t` can hold the list and an arm with an element type refuses one of
+ * its elements, `'type'` when no arm states an element type and no arm
+ * overlaps the type of the list (`[2]` at `integer`), and `undefined` when
+ * an arm can hold the list.
+ */
+function listRefusal(
+  list: Expression & { ops: ReadonlyArray<Expression> },
+  t: Type
+): 'element' | 'type' | undefined {
+  const listType = list.type.type;
+  // The element type of the list holds the type of each element.
+  const elementArms = paramArms(collectionElementType(listType) ?? 'unknown');
+  let refusal: 'element' | 'type' = 'type';
+  for (const arm of paramArms(t)) {
+    if (
+      typeof arm === 'string' ||
+      (arm.kind !== 'list' &&
+        arm.kind !== 'collection' &&
+        arm.kind !== 'indexed_collection')
+    ) {
+      if (typesOverlap(listType, arm)) return undefined;
+      continue;
+    }
+    const element = collectionElementType(arm);
+    if (element === undefined) return undefined;
+    // When each arm of the element type of the list fits `element` or is
+    // `missing`, no element is refused, and the elements are not read: the
+    // cost of a list of 100,000 numbers with one `Missing` at `list<real>`
+    // is the cost of this test.
+    if (
+      !elementArms.every((a) => a === 'missing' || isSubtype(a, element)) &&
+      list.ops.some((el) => listElementRefused(el, element))
+    ) {
+      refusal = 'element';
+      continue;
+    }
+    // No element is refused. The arm still refuses the list when its shape
+    // (a length, the dimensions of a matrix) excludes the list: `[1, 2, 3.5]`
+    // is not a `vector<real^2>`, so `vector<real^2> | list<integer>` refuses
+    // it. The shapes are compared without the cells: the cells of a list
+    // with an absent element (`list<missing>`, `list<tuple<missing, integer>>`)
+    // overlap those of no arm, and the test above has judged each element.
+    if (typesOverlap(shapeOf(listType), shapeOf(arm))) return undefined;
+  }
+  return refusal;
+}
+
+/** The list type `t` with cells of any type: its length or its dimensions. */
+function shapeOf(t: Type): Type {
+  return typeof t !== 'string' && t.kind === 'list'
+    ? { ...t, elements: 'any' }
+    : t;
+}
+
+/**
+ * Whether each arm of the type `element` refuses the tuple `point`, which
+ * has an absent coordinate: a tuple arm of the same length refuses it by a
+ * coordinate that is present (`admissionOf()`), and every other arm (a tuple
+ * of another length, `string`) refuses it when its type does not overlap the
+ * type of the tuple. `(Missing, 3)` is not refused at
+ * `tuple<integer, integer>`; `(Missing, 1.5)` and `(Missing, 3, 4)` are.
+ */
+function pointWithAbsentRefused(
+  point: Expression & { ops: ReadonlyArray<Expression> },
+  element: Type
+): boolean {
+  for (const arm of paramArms(resolveTypeReference(element) ?? element)) {
+    const slot = resolveTypeReference(arm) ?? arm;
+    if (
+      typeof slot !== 'string' &&
+      slot.kind === 'tuple' &&
+      slot.elements.length === point.ops.length
+    ) {
+      if (
+        !point.ops.some(
+          (c, k) =>
+            !isAbsentSymbol(c) &&
+            admissionOf(c, slot.elements[k].type) === 'refute'
+        )
+      )
+        return false;
+    } else if (typesOverlap(point.type.type, slot)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether the element type `element` of a parameter of a user function
+ * refuses the element `el` of a `List` argument:
+ *
+ * - a concrete value is decided by its value, and a symbolic element is
+ *   refused only when its type is provably disjoint from `element`
+ *   (`admissionOf()`): `1.5`, `"a"` and `NaN` are refused at `integer`, `y`
+ *   with no type is not. An eager list holds its `NaN`, so `[1.5, NaN]` is
+ *   refused at `list<real>` and fits `list<number>`;
+ * - a `List` element is refused when no arm of `element` can hold it
+ *   (`listRefusal()`), and a `Tuple` element when a component is refused
+ *   (`pointComponentRefuted()`).
+ *
+ * `Missing` is not refused: a collection whose elements may be absent is
+ * admitted when it fits without them, and the operator that reads the
+ * absent element answers when it runs (`absentElementsMatchParam()`). A
+ * `Tuple` element with an absent coordinate (a row of a `Zip` of lists with
+ * absent elements) is judged by its other coordinates
+ * (`pointWithAbsentRefused()`). An element that is an error is not refused:
+ * it is its own diagnosis.
+ */
+function listElementRefused(el: Expression, element: Type): boolean {
+  if (!el.isValid || isAbsentSymbol(el)) return false;
+  if (isFunction(el, 'List')) return listRefusal(el, element) !== undefined;
+  if (isFunction(el, 'Tuple') && el.ops.some(isAbsentSymbol))
+    return pointWithAbsentRefused(el, element);
+  return (
+    admissionOf(el, element) === 'refute' || pointComponentRefuted(el, element)
+  );
+}
+
 const MATRIX_OF_INTEGERS = parseType('matrix<integer>');
 const LIST_OF_NUMBERS = parseType('list<number>');
 
@@ -4324,6 +4479,22 @@ export interface ValidateArgumentsInternals {
    * (`userFunction`). A trial of an overload arm receives the answer of the
    * call it is a trial for. */
   provisionalCollectionOperands?: boolean;
+  /** Whether a `List` argument with an element that the element type of
+   * its parameter refuses is refused (`listElementRefuted`). Unset, the
+   * answer is false for a library operator, whose handler checks the
+   * elements, and true for a user function (`userFunction`), whose body
+   * receives the list as it is. The application of a function literal to
+   * its evaluated arguments sets it (`makeLambda()`, `function-utils.ts`),
+   * and a trial of an overload arm receives the answer of the call it is a
+   * trial for. */
+  listElementCheck?: boolean;
+}
+
+/** See `ValidateArgumentsInternals.listElementCheck`. */
+function checksListElements(
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  return internals?.listElementCheck ?? internals?.userFunction === true;
 }
 
 /** See `ValidateArgumentsInternals.provisionalCollectionOperands`. */
@@ -4653,6 +4824,11 @@ export function validateArguments(
             // (`isProvisionalCollectionOperand`).
             provisionalCollectionOperands:
               admitsProvisionalCollectionOperands(internals),
+            // The check of the elements of a list is the call's too: a
+            // trial that admitted `[1.5]` at an arm `(list<integer>)`
+            // would select that arm, and final validation would then
+            // refuse the call instead of selecting an arm `(list<real>)`.
+            listElementCheck: checksListElements(internals),
           }
         );
         // `null` = valid, operands unchanged. In trial mode no repair
@@ -5296,6 +5472,14 @@ export function validateArguments(
         isValid = false;
         continue;
       }
+      // A list with an element that the parameter of a user function
+      // refuses is refused before any provisional admission — see
+      // `listElementRefuted`.
+      if (checksListElements(internals) && listElementRefuted(op, param)) {
+        result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
+        isValid = false;
+        continue;
+      }
       // Design E §3: an arrow-typed slot admits by COMPATIBILITY, not
       // subtyping. Admitted operands carry no evidence of the slot's arrow
       // (it is a per-call supply, not the operand's own contract), so they
@@ -5581,7 +5765,11 @@ export function validateArguments(
       }
       // An absent argument at an annotated parameter of a function literal —
       // see the required-param gate.
-      if (refusesAbsentArgument(ce, op, param, internals, i)) {
+      if (
+        refusesAbsentArgument(ce, op, param, internals, i) ||
+        // A list with a refused element — see the required-param gate.
+        (checksListElements(internals) && listElementRefuted(op, param))
+      ) {
         result.push(
           ce.typeError(
             displayOptParams[i - params.length] ?? param,
@@ -5844,6 +6032,12 @@ export function validateArguments(
         if (acceptsNaNArgument(op, varParam, internals)) {
           result.push(op);
           deferredIdx.add(result.length - 1);
+          continue;
+        }
+        // A list with a refused element — see the required-param gate.
+        if (checksListElements(internals) && listElementRefuted(op, varParam)) {
+          result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
+          isValid = false;
           continue;
         }
         // Design E §3 compatibility admission — see the required-param gate.

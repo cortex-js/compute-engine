@@ -78,9 +78,11 @@ describe('Apply of a function literal with typed parameters', () => {
     ['a list parameter and an untyped scalar parameter', ['Apply', ['Function', ['Add', ['At', 'H', 1], 'n'], typed('H', 'list<real>'), 'n'], 'L', 5], '7', 7],
     ['a list parameter and a real input', ['Apply', ['Function', ['Add', ['At', 'H', 1], 'k'], typed('H', 'list<real>'), typed('k', 'real')], 'L', 'x'], '2.5', 2.5],
     ['a body that reads a local outside', ['Block', ['Declare', 'q', "'real'", 10], ['Apply', ['Function', ['Add', ['At', 'H', 1], 'q'], typed('H', 'list<real>')], 'L']], '12', 12],
-    // The interpreter does not check the elements of a list against the
-    // type of its parameter (CE-1483): the list keeps its lane.
-    ['a list of reals at a list<integer> parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<integer>')], 'L'], '2.5', 2.5, { L: [2.5, 3, 4] }],
+    // The interpreter refuses a list with an element that the element type
+    // of its parameter refuses (CE-2272). The static type `list<real>` of
+    // `L` does not show the error, so the compiled value is unspecified; the
+    // compiled list keeps its lane (CE-1483).
+    ['a list of reals at a list<integer> parameter', ['Apply', ['Function', ['At', 'H', 1], typed('H', 'list<integer>')], 'L'], 'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^3>"), [2.5,3,4])', 2.5, { L: [2.5, 3, 4] }],
     // A list at an untyped parameter that the body reads by index: the
     // signature is not scalar, so the interpreter binds it whole (CE-1909).
     ['the witness with untyped parameters', ['Apply', ['Function', ['Block', ['Add', ['At', 'H', 1], 'n']], 'H', 'n'], 'L', 5], '7', 7],

@@ -115,6 +115,17 @@ r                  // Error(ErrorCode("incompatible-type", "integer", "1.5"), â€
 At a parameter typed `real` or `number`, the body is applied to a name with no
 type and no value: with `function f(x: real) { x^2 }`, `f(x)` gives `x^2`.
 
+A list parameter checks the elements that the list holds:
+
+```epsil
+function first(xs: list<integer>) -> integer { xs[1] }
+first([7, 2])   // 7
+first([1.5])    // Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])
+```
+
+A `NaN` element is refused at `list<real>` and `list<integer>`; declare
+`list<number>` for a list that can hold `NaN`.
+
 A **return** annotation (`-> integer`) is recorded in the function's
 signature and shown by `about`. The value that a call returns is checked
 against it, and a value of another type is an `incompatible-type` error:

@@ -293,8 +293,16 @@ type ValidateArgumentsFn = (
   ops: ReadonlyArray<Expression>,
   signature: Type,
   lazy?: boolean,
-  threadable?: boolean
+  threadable?: boolean,
+  stripMissing?: undefined,
+  internals?: { listElementCheck?: boolean }
 ) => ReadonlyArray<Expression> | null;
+
+/** The options of `validateArguments` for the evaluated arguments of a
+ * function literal: a list with an element that the element type of its
+ * parameter refuses is refused, as when the call is boxed
+ * (`listElementRefuted()`, `boxed-expression/validate.ts`). */
+const LITERAL_ARGUMENT_CHECKS = { listElementCheck: true } as const;
 
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
@@ -10260,7 +10268,11 @@ function makeLambda(
           const validated = _validateArguments(
             ce,
             evaluatedKnownArgs,
-            prefixSig
+            prefixSig,
+            undefined,
+            undefined,
+            undefined,
+            LITERAL_ARGUMENT_CHECKS
           );
           if (validated !== null) {
             // Any invalid operand: mismatch — return the inert application.
@@ -10457,7 +10469,11 @@ function makeLambda(
         acceptNaNAtNumericParams(
           relaxBareParams(parameterSignature()),
           evaluatedArgs
-        )
+        ),
+        undefined,
+        undefined,
+        undefined,
+        LITERAL_ARGUMENT_CHECKS
       );
       if (validated !== null) {
         // Any invalid operand: mismatch — return the inert application.

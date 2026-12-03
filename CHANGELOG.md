@@ -2,6 +2,33 @@
 
 ### Resolved Issues
 
+- **A function with a list parameter refuses a list that holds an element of
+  another type** (CE-2272). With `h` declared `(list<integer>) -> integer`,
+  `h([1.5])` ran the body and gave a value, because the type of `[1.5]`,
+  `vector<real^1>`, shares the empty list with `list<integer>`. The elements
+  that the list holds are now checked against the element type of the
+  parameter. The call is an `incompatible-type` error when the list is
+  written in the call or held by a symbol, and when the argument evaluates to
+  such a list. A function literal with an annotated parameter and an Epsil
+  `function` do the same.
+
+  ```
+  h := x ↦ x[1]
+  h([1.5])      // was 1.5, now Error(incompatible-type, "list<integer>", "vector<real^1>")
+  h([1, "a"])   // was 1, now Error(incompatible-type, "list<integer>", "list<integer | string>")
+  h([7, 2])     // 7, as before
+  ```
+
+  The same holds for a parameter declared `vector<T>`, `matrix<T>`,
+  `tensor<T>`, `indexed_collection<T>` or `collection<T>`, for each level of
+  a nested list, and for a union parameter when each of its members refuses
+  the list. A list with a `NaN` element is refused at `list<real>` and
+  `list<integer>` and fits `list<number>`: `[1, NaN]` was refused at
+  `list<real>` already, and `[1.5, NaN]` now is too. A `Missing` element, an
+  element with no value and a lazy collection such as `Range(1, 3)` are not
+  refused. Library operators do not change: they check the elements when
+  they run.
+
 - **The type of a call of a generic function with a `broadcastable<T>`
   parameter holds the value for an argument that is not a list** (CE-2189).
   With `f` declared `(x: broadcastable<T>) -> tuple<T, T> where T` and `u`

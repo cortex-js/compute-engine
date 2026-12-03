@@ -230,8 +230,8 @@ describe('CE-1921: element types and other arguments', () => {
 
 describe('CE-1921: the declines that remain', () => {
   const ce = engine();
-  test('an element type that does not admit the elements (the interpreter gives an error)', () => {
-    expectDeclines(ce, ['gr', ['List', 't', "'a'"]], /a scalar argument of gr/);
+  test('an element type that does not admit the elements: an error of the canonical form', () => {
+    expectDeclines(ce, ['gr', ['List', 't', "'a'"]], /incompatible-type/);
   });
   test('a tuple at a parameter list: an error of the canonical form', () => {
     expectDeclines(ce, ['g', ['Tuple', 't', "'a'"]], /incompatible-type/);

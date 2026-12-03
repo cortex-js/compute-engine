@@ -180,3 +180,285 @@ k(1, [1, 2])`
     );
   });
 });
+
+// CE-2272: the type of `[1.5]` is `vector<real^1>`, which shares the empty
+// list with `list<integer>`, so the types alone admit the call. The elements
+// that the list holds decide.
+describe('a list parameter refuses a list that holds an element it cannot hold', () => {
+  const str = (s: string) => ({ str: s });
+
+  // A function declared `signature`, whose body returns its first element.
+  const engine = (signature: string): ComputeEngine => {
+    const ce = new ComputeEngine();
+    ce.declare('h', signature);
+    ce.assign('h', ce.box(['Function', ['At', 'x', 1], 'x']));
+    return ce;
+  };
+  const call = (signature: string, arg: unknown) =>
+    engine(signature).box(['h', arg] as never);
+  const valid = (signature: string, arg: unknown) =>
+    call(signature, arg).isValid;
+
+  const INTEGERS = '(list<integer>) -> unknown';
+
+  test('a literal list is refused when the call is boxed', () => {
+    const refused = call(INTEGERS, ['List', 1.5]);
+    expect(refused.type.toString()).toBe('error');
+    expect(refused.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])'
+    );
+    expect(valid(INTEGERS, ['List', 1, str('a')])).toBe(false);
+    expect(valid(INTEGERS, ['List', 1, ['Rational', 1, 2]])).toBe(false);
+    expect(valid(INTEGERS, ['List', 1, ['Complex', 0, 1]])).toBe(false);
+    expect(valid(INTEGERS, ['List', 1, 'PositiveInfinity'])).toBe(false);
+    expect(valid(INTEGERS, ['List', 1, ['List', 2]])).toBe(false);
+    expect(valid('(list<string>) -> unknown', ['List', str('a'), 1])).toBe(
+      false
+    );
+  });
+
+  test('a list whose elements fit is bound', () => {
+    expect(call(INTEGERS, ['List', 7, 2]).evaluate().json).toBe(7);
+    // `7.0` is the integer 7.
+    expect(call(INTEGERS, ['List', 7.0, 2]).evaluate().json).toBe(7);
+    expect(valid(INTEGERS, ['List'])).toBe(true);
+    expect(valid(INTEGERS, ['Range', 1, 3])).toBe(true);
+    expect(
+      call('(list<real>) -> unknown', [
+        'List',
+        1.5,
+        ['Rational', 1, 2],
+      ]).evaluate().json
+    ).toBe(1.5);
+  });
+
+  test('one refused element refuses a list with elements that have no value', () => {
+    expect(valid(INTEGERS, ['List', 1, 'y'])).toBe(true);
+    expect(valid(INTEGERS, ['List', 1.5, 'y'])).toBe(false);
+    expect(
+      valid('(list<list<integer>>) -> unknown', ['List', ['List', 1.5, 'y']])
+    ).toBe(false);
+  });
+
+  test('a symbol that holds such a list is refused', () => {
+    const ce = engine(INTEGERS);
+    ce.assign('held', ['List', 1.5]);
+    ce.assign('fits', ['List', 4, 5]);
+    expect(ce.box(['h', 'held']).evaluate().json).toEqual([
+      'Error',
+      [
+        'ErrorCode',
+        "'incompatible-type'",
+        "'list<integer>'",
+        "'vector<real^1>'",
+      ],
+      'held',
+      ['ErrorTrace', ['ErrorFrame', "'h'", 1]],
+    ]);
+    expect(ce.box(['h', 'fits']).evaluate().json).toBe(4);
+  });
+
+  test('an argument whose value is such a list is refused when the call is evaluated', () => {
+    const ce = engine(INTEGERS);
+    ce.declare('g', '() -> list');
+    ce.assign('g', ce.box(['Function', ['List', 1.5]]));
+    ce.declare('ok', '() -> list');
+    ce.assign('ok', ce.box(['Function', ['List', 8]]));
+    const refused = ce.box(['h', ['g']]);
+    expect(refused.isValid).toBe(true);
+    expect(refused.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])'
+    );
+    expect(ce.box(['h', ['ok']]).evaluate().json).toBe(8);
+  });
+
+  test('each level of a nested list is checked', () => {
+    const rows = ['List', ['List', 1, 2], ['List', 3, 4.5]];
+    expect(valid('(list<list<integer>>) -> unknown', rows)).toBe(false);
+    expect(valid('(matrix<integer>) -> unknown', rows)).toBe(false);
+    expect(valid('(tensor<integer>) -> unknown', rows)).toBe(false);
+    expect(valid('(tensor<integer>) -> unknown', ['List', 1.5])).toBe(false);
+    expect(valid('(matrix<real>) -> unknown', rows)).toBe(true);
+    expect(
+      valid('(list<tuple<integer, integer>>) -> unknown', [
+        'List',
+        ['Tuple', 1, 2.5],
+      ])
+    ).toBe(false);
+  });
+
+  test('the other collection types that state an element type', () => {
+    expect(
+      valid('(indexed_collection<integer>) -> unknown', ['List', 1.5])
+    ).toBe(false);
+    expect(valid('(collection<integer>) -> unknown', ['List', 1.5])).toBe(
+      false
+    );
+    expect(valid('(vector<integer>) -> unknown', ['List', 1.5])).toBe(false);
+    expect(valid('(list<integer<0..5>>) -> unknown', ['List', 7])).toBe(false);
+    expect(valid('(list<integer<0..5>>) -> unknown', ['List', 3])).toBe(true);
+    // A bare `list` states no element type.
+    expect(valid('(list) -> unknown', ['List', 1.5, str('a')])).toBe(true);
+  });
+
+  test('a union parameter refuses the list only when each arm refuses it', () => {
+    expect(valid('(list<integer> | string) -> unknown', ['List', 1.5])).toBe(
+      false
+    );
+    expect(
+      valid('(list<integer> | list<string>) -> unknown', ['List', 1.5])
+    ).toBe(false);
+    expect(
+      valid('(list<integer> | list<string>) -> unknown', ['List', str('a')])
+    ).toBe(true);
+    expect(
+      valid('(list<integer> | list<real>) -> unknown', ['List', 1.5])
+    ).toBe(true);
+  });
+
+  test('an arm whose length excludes the list does not hold it', () => {
+    const either = '(vector<real^2> | list<integer>) -> unknown';
+    expect(valid(either, ['List', 1, 2, 3.5])).toBe(false);
+    expect(valid(either, ['List', 1.5])).toBe(false);
+    expect(valid(either, ['List', 1, 2.5])).toBe(true);
+    expect(valid(either, ['List', 1, 2, 3])).toBe(true);
+    expect(valid(either, ['List', 'Missing', 'Missing', 1])).toBe(true);
+    const matrices = '(matrix<real^(2x2)> | list<list<integer>>) -> unknown';
+    expect(valid(matrices, ['List', ['List', 1, 2], ['List', 3, 4.5]])).toBe(
+      true
+    );
+    expect(
+      valid(matrices, ['List', ['List', 1, 2, 3], ['List', 3, 4.5, 6]])
+    ).toBe(false);
+  });
+
+  test('a tuple element with an absent coordinate is judged by its other coordinates', () => {
+    const points = '(list<tuple<integer, integer>>) -> unknown';
+    const point = ['Tuple', 1, 2];
+    expect(
+      valid(points, ['List', point, ['Tuple', 'Missing', 'Missing']])
+    ).toBe(true);
+    expect(valid(points, ['List', point, ['Tuple', 'Missing', 3]])).toBe(true);
+    expect(valid(points, ['List', point, ['Tuple', 'Missing', 1.5]])).toBe(
+      false
+    );
+    // A tuple of another length is not a pair, with or without an absent
+    // coordinate.
+    expect(valid(points, ['List', point, ['Tuple', 'Missing', 3, 4]])).toBe(
+      false
+    );
+    const rows = '(list<list<tuple<integer, integer>>>) -> unknown';
+    expect(
+      valid(rows, ['List', ['List', ['Tuple', 'Missing', 3]], ['List', point]])
+    ).toBe(true);
+    expect(
+      valid(rows, [
+        'List',
+        ['List', ['Tuple', 'Missing', 1.5]],
+        ['List', point],
+      ])
+    ).toBe(false);
+  });
+
+  test('a nested list of absent elements is left to the body', () => {
+    const rows = '(list<list<integer>>) -> unknown';
+    expect(
+      valid(rows, ['List', ['List', 'Missing', 'Missing'], ['List', 1, 2]])
+    ).toBe(true);
+    expect(
+      valid(rows, ['List', ['List', 'Missing', 'Missing'], ['List', 1.5, 2]])
+    ).toBe(false);
+  });
+
+  test('an eager list holds its NaN, and an absent element is left to the body', () => {
+    expect(valid('(list<real>) -> unknown', ['List', 1.5, 'NaN'])).toBe(false);
+    expect(valid(INTEGERS, ['List', 1, 'NaN'])).toBe(false);
+    expect(valid('(list<number>) -> unknown', ['List', 1.5, 'NaN'])).toBe(true);
+    expect(valid(INTEGERS, ['List', 1, 'Missing'])).toBe(true);
+    expect(
+      valid('(list<string>) -> unknown', ['List', str('a'), 'Missing'])
+    ).toBe(true);
+  });
+
+  test('an optional and a variadic list parameter', () => {
+    const ce = new ComputeEngine();
+    ce.declare('q', '(integer, list<integer>?) -> integer');
+    ce.declare('v', '(list<integer>+) -> integer');
+    expect(ce.box(['q', 1, ['List', 1.5]]).isValid).toBe(false);
+    expect(ce.box(['q', 1, ['List', 2]]).isValid).toBe(true);
+    expect(ce.box(['v', ['List', 1], ['List', 1.5]]).isValid).toBe(false);
+    expect(ce.box(['v', ['List', 1], ['List', 2]]).isValid).toBe(true);
+  });
+
+  test('an annotated parameter of a function literal refuses such a list', () => {
+    const ce = new ComputeEngine();
+    const literal = ['Function', 3, ['Typed', 'x', str('list<integer>')]];
+    expect(
+      ce
+        .box(['Apply', literal, ['List', 1.5]] as never)
+        .evaluate()
+        .toString()
+    ).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])'
+    );
+    expect(
+      ce.box(['Apply', literal, ['List', 1, 2]] as never).evaluate().json
+    ).toBe(3);
+  });
+
+  test('a function literal applied to its first argument only refuses such a list', () => {
+    const ce = new ComputeEngine();
+    const literal = ['Function', 3, ['Typed', 'x', str('list<integer>')], 'y'];
+    expect(
+      ce
+        .box(['Apply', literal, ['List', 1.5]] as never)
+        .evaluate()
+        .toString()
+    ).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])'
+    );
+    const partial = ce.box(['Apply', literal, ['List', 1]] as never).evaluate();
+    expect(partial.isValid).toBe(true);
+    expect(ce.box(['Apply', partial, 5] as never).evaluate().json).toBe(3);
+  });
+
+  test('an overloaded function takes the arm that holds the list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('o', '((list<integer>) -> integer) & ((list<real>) -> real)');
+    expect(ce.box(['o', ['List', 1.5]]).type.toString()).toBe('real');
+    expect(ce.box(['o', ['List', 1]]).type.toString()).toBe('integer');
+  });
+
+  test('a library operator still checks the elements when it runs', () => {
+    // `docs/ERROR-MODEL.md`, "Admission for the uncertain".
+    const ce = new ComputeEngine();
+    const sum = ce.box(['Sum', ['List', str('a'), str('b')]]);
+    expect(sum.isValid).toBe(true);
+    expect(sum.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "number", "string"))'
+    );
+  });
+
+  test('the Epsil route reports the list, also through a parameter with no type', () => {
+    const run = (source: string) => executeEpsil(new ComputeEngine(), source);
+    const refused = run(
+      `function f(xs: list<integer>) -> integer { xs[1] }
+f([1.5])`
+    );
+    expect(refused.value!.toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])'
+    );
+    expect(
+      refused.diagnostics.filter((d) => d.message[0] === 'static-type-error')
+    ).toHaveLength(1);
+    expect(
+      run(
+        `function f(xs: list<integer>) -> integer { xs[1] }
+function g(ys) { f(ys) }
+[g([1.5]), g([7])]`
+      ).value!.toString()
+    ).toBe(
+      '[Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5]),7]'
+    );
+  });
+});

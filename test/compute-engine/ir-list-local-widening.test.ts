@@ -249,11 +249,14 @@ describe('A list argument of Apply bound whole (CE-1483)', () => {
   };
 
   test('a list of reals at a list<integer> or list<real<0..1>> parameter', () => {
-    // The interpreter checks no element: 2.5, 0.5, 3.5.
-    for (const [t, body] of [
-      ['list<integer>', ['At', 'H', 1]],
-      ['list<integer>', ['Mod', ['At', 'H', 1], 2]],
-      ['list<real<0..1>>', ['At', 'H', 1]],
+    // The interpreter refuses the list, whose element 2.5 the element type
+    // refuses (CE-2272). The static type `list<real>` of `L` does not show
+    // the error, so the compiled value is unspecified: the compiled list
+    // keeps its lane and gives 2.5, 0.5, 3.5.
+    for (const [t, body, compiled] of [
+      ['list<integer>', ['At', 'H', 1], 2.5],
+      ['list<integer>', ['Mod', ['At', 'H', 1], 2], 0.5],
+      ['list<real<0..1>>', ['At', 'H', 1], 2.5],
       [
         'list<integer>',
         [
@@ -266,10 +269,12 @@ describe('A list argument of Apply bound whole (CE-1483)', () => {
           ['AddTo', ['At', 'L', 1], 1],
           ['At', 'L', 1],
         ],
+        3.5,
       ],
     ] as const) {
       const [got, want] = both(['Apply', literal(t, body), 'L']);
-      expect(got).toBe(want);
+      expect(want).toBe('error');
+      expect(got).toBe(compiled);
     }
   });
 
@@ -352,32 +357,52 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
     for (const k of Object.keys(args[3])) expect(code.code).toMatch(`_.${k}`);
     expect(code.run(args[3])).toEqual(p.want());
   };
+  /** The interpreter refuses the list, whose element the element type of
+   *  the parameter refuses (CE-2272). The static type of the input does not
+   *  show the error, so the compiled value is unspecified: the compiled list
+   *  keeps its lane, and the call gives `compiled`. */
+  const refused = (compiled: unknown, ...args: Parameters<typeof run>) => {
+    const p = run(...args);
+    const code = p.compiled();
+    for (const k of Object.keys(args[3])) expect(code.code).toMatch(`_.${k}`);
+    expect(p.want()).toBe('error');
+    expect(code.run(args[3])).toEqual(compiled);
+  };
   const real = { L: 'list<real>' };
 
   test('the function of a list of reals is on the real lane', () => {
-    // The interpreter checks no element: 2.5, not an error.
-    agree('function g(H: list<integer>) -> real { H[1] }', ['g', 'L'], real, {
-      L: [2.5, 1],
-    });
-    agree(
+    refused(
+      2.5,
+      'function g(H: list<integer>) -> real { H[1] }',
+      ['g', 'L'],
+      real,
+      {
+        L: [2.5, 1],
+      }
+    );
+    refused(
+      2.5,
       'function g(H: list<integer>) -> real { H[1] }\nfunction f(n) { g([n, 1]) }',
       ['f', 'x'],
       { x: 'real' },
       { x: 2.5 }
     );
-    agree(
+    refused(
+      2.5,
       'function g(H: list<integer>) -> real { H[1] }',
       ['g', 'L'],
       { L: 'list<nan | real | signed_infinity>' },
       { L: [2.5, 1] }
     );
-    agree(
+    refused(
+      3.5,
       'function g(H: list<integer^2>) -> real { H[1] + H[2] }',
       ['g', 'L'],
       { L: 'list<real^2>' },
       { L: [2.5, 1] }
     );
-    agree(
+    refused(
+      1.5,
       'function g(H: list<integer>) -> real { H[1] % 2 }',
       ['g', 'L'],
       real,
@@ -385,13 +410,15 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
         L: [3.5, 1],
       }
     );
-    agree(
+    refused(
+      3.75,
       'function g(H: list<integer>) -> real { let s = 0; for k in 1..Length(H) { s = s + H[k] }; s }',
       ['g', 'L'],
       real,
       { L: [2.5, 1, 0.25] }
     );
-    agree(
+    refused(
+      [2.5, 1],
       'function g(H: list<integer>) -> list<real> { H }',
       ['g', 'L'],
       real,
@@ -412,10 +439,14 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
     const code = p.compiled();
     expect(code.code).toMatch(/u0_g\(/);
     expect(code.code).toMatch(/u1_g\(/);
+    // The interpreter refuses `g(L)` (CE-2272); the compiled value is
+    // unspecified (see `refused`).
     expect(code.run(inputs)).toBe(14);
-    expect(p.want()).toBe(14);
-    // A recursive call of the other lane, which does not call back: 3.
-    agree(
+    expect(() => p.want()).toThrow(/incompatible-type/);
+    // A recursive call of the other lane, which does not call back: 3. The
+    // interpreter refuses the recursive call `g([2.5, 1], 1)`.
+    refused(
+      3,
       'function g(H: list<integer>, k: integer) -> real { if k <= 0 { H[1] } else { g([H[1] + 0.5, 1], k - 1) } }',
       ['g', 'M', 'k'],
       { M: 'list<integer>', k: 'integer' },
@@ -446,7 +477,8 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
 
   test('an integer result of a real body and a cycle between the lanes decline', () => {
     // The result `integer`, declared or inferred by Epsil from the
-    // parameter, does not hold the real body (the interpreter gives 2.5).
+    // parameter, does not hold the real body (the interpreter refuses the
+    // list, CE-2272).
     for (const source of [
       'function g(H: list<integer>) -> integer { H[1] }',
       'function g(H: list<integer>) { H[1] }',
@@ -454,7 +486,7 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
       expect(
         failure(() => run(source, ['g', 'L'], real, { L: [2.5, 1] }).compiled())
       ).toMatch(/a body of g that is not integer/);
-    // The interpreter gives 2.5.
+    // The interpreter refuses the list (CE-2272).
     expect(
       failure(() =>
         run(
