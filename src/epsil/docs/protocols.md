@@ -356,9 +356,13 @@ The same rule places a value piped into such a call. With a member
 `take(self: Self, n: integer)`, a value of a conforming type is the
 receiver of the member (`s |> take(2)` is `s.take(2)`), and a value of
 another type goes where the library function takes it:
-`[1, 2, 3] |> take(2)` is `[1, 2]`, as without the protocol. A piped value
-with no declared type (an untyped parameter) is placed as the library
-function places it.
+`[1, 2, 3] |> take(2)` is `[1, 2]`, as without the protocol. A piped
+parameter with no declared type is placed by the value it receives: in
+`function f(s) { s |> map(k => k) }`, the call `f(Stack(1, []))` calls the
+member `map` of `Stack`, and `f([1, 2])` calls the library function.
+Another piped expression whose type is not known, such as `s[1]` or
+`g(s)`, is placed as the library function places it: write `s[1].map(f)`,
+or declare the type.
 
 Two situations take the bare name away. A definition of your own of the
 same name (a `function`, a `let`, a parameter) that is lexically visible

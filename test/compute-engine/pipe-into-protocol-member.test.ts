@@ -85,9 +85,7 @@ describe('A VALUE PIPED INTO A MEMBER OF ITS TYPE', () => {
   });
 
   test('gives the pipe the type of the member call', () => {
-    expect(value(GRID, 'let k: integer = Grid(1, []) |> tint(2)\nk')).toBe(
-      '3'
-    );
+    expect(value(GRID, 'let k: integer = Grid(1, []) |> tint(2)\nk')).toBe('3');
     const [, diagnostics] = run(
       GRID,
       'let k: string = Grid(1, []) |> tint(2)\nk'
@@ -146,13 +144,11 @@ type Dot = tuple<r: integer> is B {
 });
 
 describe('A VALUE OF UNKNOWN TYPE PIPED INTO A MEMBER', () => {
-  // A parameter with no declared type has no type when the pipe places it.
+  // A parameter with no declared type has no static type. The evaluation of
+  // the pipe places it by the value that it receives.
   test('is the receiver when no library function has the name', () => {
     expect(
-      value(
-        GRID,
-        'function recolor(g) { g |> tint(2) }\nrecolor(Grid(1, []))'
-      )
+      value(GRID, 'function recolor(g) { g |> tint(2) }\nrecolor(Grid(1, []))')
     ).toBe('3');
     expect(
       value(
@@ -179,21 +175,28 @@ describe('A VALUE OF UNKNOWN TYPE PIPED INTO A MEMBER', () => {
     );
   });
 
-  test('is placed last by the library function `map`, which a conforming value does not fit', () => {
-    // `s |> map(f)` is `map(f, s)` for a list, so it is for a value of
-    // unknown type. The member `map` is not reached: declare the type of
-    // the parameter, or write `s.map(f)`.
-    const [result] = run(
-      STACK,
-      'function f(s) { s |> map(k => k) }\nf(Stack(1, []))'
-    );
-    expect(result).toContain('incompatible-type');
+  test('a parameter is placed by the value it receives (CE-1973)', () => {
+    // `map` takes its collection last, so the type of the parameter alone
+    // would place `s` after the callback. The pipe reads the value of the
+    // parameter: a `Stack` is the receiver of the member, as with a
+    // declared type or `s.map(f)`, and a list is the collection of the
+    // library function.
+    const program = 'function f(s) { s |> map(k => 2 * k) }\n';
+    expect(value(STACK, program + 'f(Stack(1, []))')).toBe('101');
+    expect(value(STACK, program + 'f([1, 2])')).toBe('[2,4]');
+    expect(value('', program + 'f([1, 2])')).toBe('[2,4]');
     expect(
       value(STACK, 'function f(s: Stack) { s |> map(k => k) }\nf(Stack(1, []))')
     ).toBe('101');
     expect(
       value(STACK, 'function f(s) { s.map(k => k) }\nf(Stack(1, []))')
     ).toBe('101');
+    // A value of a type that conforms to no protocol of a member with no
+    // library function of its name is not the receiver, as when it is
+    // piped directly (`2 |> tint(Grid(1, []))`).
+    expect(value(GRID, 'function r(g) { g |> tint(Grid(1, [])) }\nr(2)')).toBe(
+      '3'
+    );
   });
 
   test('a later stage of a chain is given the value of the stage before it', () => {
@@ -226,7 +229,10 @@ describe('A VALUE PIPED INTO A MEMBER NAMED AS A LIBRARY FUNCTION', () => {
     ['3 |> fill(2)', '[2,2,2]'],
     ['[1, 2, 3] |> take(_, 2)', '[1,2]'],
     ['[1, 2, 3] |> std::take(2)', '[1,2]'],
-    ['function firstTwo(xs: list) { xs |> take(2) }\nfirstTwo([7, 8, 9])', '[7,8]'],
+    [
+      'function firstTwo(xs: list) { xs |> take(2) }\nfirstTwo([7, 8, 9])',
+      '[7,8]',
+    ],
   ];
 
   test.each(programs)(

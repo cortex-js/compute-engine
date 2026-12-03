@@ -1093,11 +1093,21 @@ function isRefutablePipeTarget(f: Expression): boolean {
  * were previously arity errors. A type mismatch surfaces from the completed
  * call (`5 |> Take(10)` reports `Take`'s collection parameter), which names
  * the actual problem better than an `Apply` fallback would.
+ *
+ * With `byValue`, a piped symbol whose type is not decided and that has a
+ * value is placed in the call of a protocol member as that value is
+ * (`pipedMemberCall`): the parameter `s` of `function f(s) { s |> map(g) }`
+ * is the receiver of the member `map` when `f` receives a value of a type
+ * that conforms. Reading the value of a symbol has no effect. Only the
+ * evaluate handler of `Pipe` passes it: the static readers (the type
+ * handler, the static diagnostics, the compiler) have no value to read, so
+ * the static type of such a pipe stays `unknown`.
  */
 function pipeStageWithImplicitTopic(
   ce: ComputeEngine,
   rhs: Expression,
-  topic: Expression
+  topic: Expression,
+  byValue = false
 ): Expression | undefined {
   if (!isFunction(rhs)) return undefined;
   let name = rhs.operator;
@@ -1133,7 +1143,18 @@ function pipeStageWithImplicitTopic(
           ce,
           name,
           topic.type.type,
-          topic._literalType !== undefined
+          topic._literalType !== undefined,
+          byValue && isSymbol(topic)
+            ? () => {
+                const value = topic.value;
+                return value === undefined
+                  ? undefined
+                  : {
+                      type: value.type.type,
+                      literal: value._literalType !== undefined,
+                    };
+              }
+            : undefined
         )
       : undefined;
   const arms = member?.signatures ?? signatureArms(opDef?.signature.type);
@@ -1358,14 +1379,17 @@ function groundTypeVariables(arm: FunctionSignature, type: Type): Type {
  * `topic` is the canonical piped value. Returns `undefined` when the stage is
  * already canonical: the canonical handler of `Pipe` canonicalizes a
  * function-literal stage itself, so its errors are already in the tree.
+ * `byValue` is passed to `pipeStageWithImplicitTopic` by the evaluate
+ * handler only.
  */
 export function pipeStageAsCall(
   ce: ComputeEngine,
   topic: Expression,
-  stage: Expression
+  stage: Expression,
+  byValue = false
 ): { call: Expression; topicAt?: number; written?: Expression } | undefined {
   if (stage.isCanonical) return undefined;
-  const implicit = pipeStageWithImplicitTopic(ce, stage, topic);
+  const implicit = pipeStageWithImplicitTopic(ce, stage, topic, byValue);
   if (isFunction(implicit)) {
     // The stage has no placeholder of its own (a condition of the implicit
     // argument), so the `_` that `pipeStageWithImplicitTopic` inserted is the
@@ -2217,7 +2241,8 @@ function pipeStep(
   // rewritten stage is raw, exactly like the held operand, so the
   // shorthand machinery below binds the topic to the placeholder as
   // usual.
-  const stageForMap = pipeStageWithImplicitTopic(ce, rawStage, x) ?? rawStage;
+  const stageForMap =
+    pipeStageWithImplicitTopic(ce, rawStage, x, true) ?? rawStage;
 
   // The completed call is built with the piped value IN its slot, not
   // through the `_` placeholder, which is the identity-function
@@ -2232,7 +2257,7 @@ function pipeStep(
   // (`errorValue`), as for the application of a function literal whose
   // body evaluates to that call.
   if (stageForMap !== rawStage) {
-    const completed = pipeStageAsCall(ce, x, rawStage);
+    const completed = pipeStageAsCall(ce, x, rawStage, true);
     if (completed?.topicAt !== undefined)
       return { kind: 'evaluate', expr: completed.call, embeddedError: true };
   }

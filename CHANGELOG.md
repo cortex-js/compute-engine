@@ -10,7 +10,24 @@
   `[f(x) + 1, f(x) + 2]`, and is now `Add(f(x), [1, 2])`. The evaluation gives
   the same list.
 
+- A parameter with no declared type, piped into a call of a protocol member
+  that no library function shares the name of, is placed by the value that
+  it receives (CE-1973). A value of a type that conforms to no protocol of
+  the member is no longer the receiver: with a type `Grid` that has a member
+  `tint`, `function r(g) { g |> tint(Grid(1, [])) }` gave a
+  `protocol-implementation-missing` error for `r(2)`, and now gives the
+  value of `2 |> tint(Grid(1, []))`.
+
 ### Resolved Issues
+
+- **A parameter with no declared type, piped into a protocol member named as
+  a library function that takes its collection last, reaches the member**
+  (CE-1973). With a type `Stack` that has a member `map`,
+  `function f(s) { s |> map(k => k) }` gave an `incompatible-type` error for
+  `f(Stack(1, []))`, where `s.map(k => k)` and a parameter declared
+  `s: Stack` call the member. The pipe now places such a parameter by the
+  value that it receives: `f(Stack(1, []))` calls the member, and `f([1, 2])`
+  calls the library function `map`.
 
 - **A function that adds up a mapped or filtered list of arithmetic on its
   parameters gives the value when it is called with lists** (CE-2261). With

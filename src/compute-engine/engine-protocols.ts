@@ -5747,12 +5747,20 @@ function selfBindingTarget(
  * case it takes no piped value. `topic` is the type of the piped value, and
  * `literal` says that the piped value is a number literal, which conforms
  * by its tier, as the receiver of a call does ({@link receiverType}).
+ *
+ * `valueOf`, when given, reads the value of the piped value, and is called
+ * only when `topic` is not decided. The value then takes the place of the
+ * piped value in the rules above, so that the parameter `s` of
+ * `function f(s) { s |> map(g) }` is placed in the call as the value that
+ * `f` receives is placed. Only the evaluate handler of `Pipe` gives it: a
+ * static reader has no value to read.
  */
 export function pipedMemberCall(
   ce: ProtocolReadView & Pick<PureEngineView, 'lookupDefinition'>,
   member: string,
   topic: Type,
-  literal: boolean
+  literal: boolean,
+  valueOf?: () => { type: Type; literal: boolean } | undefined
 ):
   | { signatures: ReadonlyArray<FunctionSignature>; receiver: boolean }
   | undefined {
@@ -5767,8 +5775,15 @@ export function pipedMemberCall(
       .filter((shape): shape is FunctionSignature => shape !== null);
   const all = protocolsWithMember(ce, member);
 
-  const type = literal ? stripNumericRanges(topic) : widenValueTypes(topic);
-  const decided = type !== 'error' && isDecidedReceiverType(type);
+  let type = literal ? stripNumericRanges(topic) : widenValueTypes(topic);
+  let decided = type !== 'error' && isDecidedReceiverType(type);
+  const value = !decided && type !== 'error' ? valueOf?.() : undefined;
+  if (value !== undefined) {
+    type = value.literal
+      ? stripNumericRanges(value.type)
+      : widenValueTypes(value.type);
+    decided = type !== 'error' && isDecidedReceiverType(type);
+  }
   if (decided) {
     const conformed = requirementsOf(
       all.filter((record) =>
