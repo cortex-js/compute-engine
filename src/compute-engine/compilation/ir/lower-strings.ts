@@ -62,9 +62,11 @@ export const TEXT_LIST_MAKERS: readonly string[] = Object.freeze([
   'filter',
 ]);
 
-/** A static type of text: a string or a character. */
-const isText = (x: Expression): boolean =>
-  isSubtype(x.type.type, 'string') || isSubtype(x.type.type, 'character');
+const TEXT_TYPE: Type = { kind: 'union', types: ['character', 'string'] };
+
+/** A static type of text: a string, a character, or either (a block local
+ *  that first holds a character is typed `character | string`). */
+const isText = (x: Expression): boolean => isSubtype(x.type.type, TEXT_TYPE);
 
 /** A row of a string result, or of a string operand when an operand of
  *  `e` is text (`Equal` of two numbers is not text). A node of one is never
