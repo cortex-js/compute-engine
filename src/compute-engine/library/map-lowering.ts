@@ -17,6 +17,7 @@ import {
 } from '../boxed-expression/error-value.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
 import { activationOnLinks } from '../boxed-expression/ambient-chain.js';
+import { lazyBroadcastOrigin } from '../collection-utils.js';
 
 // The broadcast-shape walk moved to `map-broadcast-shape.js` (a leaf shared
 // with `map-auto-compile.js`, which cannot import this module — it is imported
@@ -162,12 +163,24 @@ export function lowerMapSpine(expr: Expression): LoweredSpine | undefined {
 
   const levels: LoweredLevel[] = [level];
   let bases: Expression[];
+  // The lazy map of an element-wise application of a user function is not
+  // fused with another level. As a source, it is a base: its cells are read
+  // through its own handlers, which give a failed cell the error of the eager
+  // loop (`lazyBroadcastCell()` in `collections.ts`), and a level of the
+  // spine is applied without them. As the drained map, it is the one level
+  // of its spine, so the base row is the row of its own sources, which those
+  // handlers read.
+  const single = lazyBroadcastOrigin(expr) !== undefined;
   for (;;) {
-    if (level.arity !== 1) {
+    if (level.arity !== 1 || single) {
       bases = [...level.sources];
       break;
     }
     const source = level.sources[0];
+    if (lazyBroadcastOrigin(source) !== undefined) {
+      bases = [source];
+      break;
+    }
     if (hasAnnotatedParams(source)) typeExprs.push(source);
     const inner = lowerLevel(source);
     if (!inner) {

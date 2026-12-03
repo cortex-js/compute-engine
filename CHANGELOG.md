@@ -21,6 +21,27 @@
   cell. So is an element with no value at a parameter whose `T` can hold a
   list, such as `broadcastable<number | list<number>>`.
 
+- **The error of a refused element of a `broadcastable<T>` argument is the
+  same for a list of any length** (CE-2118). A list of more than 100
+  elements is mapped lazily. The error of a refused element of such a list
+  had no element-wise entry, so it did not say which element failed, and for
+  a parameter such as `broadcastable<list<integer>>` it named the operator
+  that read the element, not the call. With
+  `wh := (v: broadcastable<list<integer>>) ↦ Length(v)` and a list `L` whose
+  second element is `"b"`:
+
+  ```
+  At(wh(L), 2)   // L has 3 elements
+  // Error(…, ErrorTrace(ErrorFrame("wh", 1), ErrorBroadcast("wh", 2, 3)))
+
+  At(wh(L), 2)   // L has 101 elements
+  // was Error(…, ErrorTrace(ErrorFrame("At", 1)))
+  // now Error(…, ErrorTrace(ErrorFrame("wh", 1), ErrorBroadcast("wh", 2, 101)))
+  ```
+
+  `Apply` of a function literal to a long list gets the element-wise entry
+  too. The values of the cells that succeed do not change.
+
 - **`PolyLog(s, 1)` is `ζ(s)` only for `Re s > 1`, and a complex infinity
   for `Re s < 1`** (#680, contributed by
   [enumeratio](https://github.com/enumeratio)). As `z → 1`,

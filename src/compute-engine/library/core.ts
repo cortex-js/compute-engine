@@ -1857,6 +1857,10 @@ function applyLiteralMapped(
       const t = plan.at(i).elements;
       return m && t !== undefined && !cannotHoldAList(t);
     });
+  // A failed cell of the lazy map has the error of the cells below
+  // (`origin`, `LazyBroadcastOrigin` in `collection-utils.ts`): the
+  // `ErrorBroadcast` entry of `applyCellsValue`, and, for a map of one rank,
+  // the error of the element that `declaredBroadcastElement` refuses.
   const lazy = oneRank
     ? lazyBroadcastMapIfNeeded(
         ce,
@@ -1868,6 +1872,22 @@ function applyLiteralMapped(
           strictLengths: false,
           callee: fn,
           paramTypes: (i) => (mask[i] ? plan.at(i).elements : undefined),
+          origin: {
+            operator: 'Apply',
+            refusal: (items) => {
+              let k = 0;
+              const row = args.map((x, i) => (mask[i] ? items[k++] : x));
+              const cell = declaredBroadcastElement(
+                ce,
+                undefined,
+                fn,
+                plan,
+                row,
+                mask
+              );
+              return isFunction(cell, 'Error') ? cell : undefined;
+            },
+          },
         }
       )
     : lazyBroadcastMapIfNeeded(
@@ -1878,7 +1898,7 @@ function applyLiteralMapped(
         numericApproximation === true,
         // Only the mapped arguments are compared (`zipLengthMismatch`
         // above): the callee and an argument bound whole are not.
-        { strictLengths: false }
+        { strictLengths: false, origin: { operator: 'Apply' } }
       );
   if (lazy) return lazy;
   const rows = zipBroadcast(args, mapped);

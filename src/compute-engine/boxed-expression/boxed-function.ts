@@ -20591,7 +20591,9 @@ function setupDeclaredBroadcast(
   plan: BroadcastSlotPlan,
   ops: ReadonlyArray<Expression>,
   isBroadcastOperand: (x: Expression, i: number) => boolean,
-  numericApproximation: boolean
+  numericApproximation: boolean,
+  /** The call that is mapped (`declaredBroadcastElement`). */
+  call: BoxedFunction
 ):
   | { value: Expression; rows?: undefined }
   | {
@@ -20674,7 +20676,28 @@ function setupDeclaredBroadcast(
     // (`absentPointGuard`), as the eager loop has it (`hasAbsentPoint`). Its
     // parameter annotation admits `missing`, so the absent point reaches the
     // test.
-    lazyElementFunction(ce, operator, literal, plan, ops, mask)
+    //
+    // A cell that the element function refuses has the error of the eager
+    // loop (`origin`): the element function is a function literal, which has
+    // no name for the frame of the call, and it does not know the position
+    // of its element.
+    {
+      ...lazyElementFunction(ce, operator, literal, plan, ops, mask),
+      origin: {
+        operator,
+        refusal: (items) =>
+          declaredRowRefusal(
+            ce,
+            operator,
+            literal,
+            plan,
+            declaredRow(ops, mask, items),
+            mask,
+            isBroadcastOperand,
+            call
+          ),
+      },
+    }
   );
   if (lazy) return { value: lazy };
 
@@ -20683,14 +20706,65 @@ function setupDeclaredBroadcast(
     next() {
       const { done, value } = inner.next();
       if (done) return { done: true, value: undefined };
-      const row: Expression[] = [];
-      let k = 0;
-      for (let i = 0; i < ops.length; i++)
-        row.push(mask[i] ? value[k++] : ops[i]);
-      return { done: false, value: row };
+      return { done: false, value: declaredRow(ops, mask, value) };
     },
   };
   return { rows, mapped, mask };
+}
+
+/** The arguments of one cell of a declared map of `ops` over the slots
+ * `mask`: a mapped slot takes its element, in the order of `elements`, and
+ * every other slot takes its operand whole. */
+function declaredRow(
+  ops: ReadonlyArray<Expression>,
+  mask: ReadonlyArray<boolean>,
+  elements: ReadonlyArray<Expression>
+): Expression[] {
+  const row: Expression[] = [];
+  let k = 0;
+  for (let i = 0; i < ops.length; i++)
+    row.push(mask[i] ? elements[k++] : ops[i]);
+  return row;
+}
+
+/**
+ * The error that the eager loop of `declaredBroadcast` gives for the row
+ * `row` when it refuses an element before the function is applied
+ * (`declaredElementError`, `declaredBroadcastElement`), or `undefined` when
+ * it refuses none: the cell is then `Missing`, a map of the row, or the
+ * value of the function. A failed cell of the lazy map of the same call
+ * takes this error (`LazyBroadcastOrigin.refusal`).
+ */
+function declaredRowRefusal(
+  ce: Expression['engine'],
+  operator: string,
+  literal: Expression,
+  plan: BroadcastSlotPlan,
+  row: ReadonlyArray<Expression>,
+  mask: ReadonlyArray<boolean>,
+  isBroadcastOperand: (x: Expression, i: number) => boolean,
+  call: BoxedFunction
+): Expression | undefined {
+  if (hasAbsentPoint(plan, row, mask)) return undefined;
+  if (mapsToCells(plan, row, mask, isBroadcastOperand))
+    return declaredElementError(
+      ce,
+      operator,
+      plan,
+      row,
+      mask,
+      isBroadcastOperand
+    );
+  const cell = declaredBroadcastElement(
+    ce,
+    operator,
+    literal,
+    plan,
+    row,
+    mask,
+    call
+  );
+  return isFunction(cell, 'Error') ? cell : undefined;
 }
 
 /** The options of the lazy map of `setupDeclaredBroadcast`: its element
@@ -20834,7 +20908,8 @@ function declaredBroadcast(
     plan,
     ops,
     isBroadcastOperand,
-    options?.numericApproximation ?? false
+    options?.numericApproximation ?? false,
+    call
   );
   if (!setup) return undefined;
   if (setup.value) return setup.value;
@@ -21206,7 +21281,8 @@ async function declaredBroadcastAsync(
         plan,
         ops,
         isBroadcastOperand,
-        options?.numericApproximation ?? false
+        options?.numericApproximation ?? false,
+        call
       );
       if (!setup) return { value: undefined };
       if (setup.value) return { value: setup.value };

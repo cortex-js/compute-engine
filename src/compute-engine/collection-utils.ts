@@ -5476,6 +5476,9 @@ export function lazyBroadcastMap(
  * (e.g. `isBroadcastableCollection`), so a mixed finite+infinite broadcast maps
  * all collections as `Map` sources and the variadic `Map` enforces
  * shortest-input semantics at iteration time.
+ *
+ * `origin` is recorded for the lazy `Map` (`lazyBroadcastOrigin()`), so that
+ * a failed cell has the error of the eager loop of the caller.
  */
 export function lazyBroadcastMapIfNeeded(
   ce: Expression['engine'],
@@ -5487,6 +5490,7 @@ export function lazyBroadcastMapIfNeeded(
     strictLengths?: boolean;
     callee?: Expression;
     paramTypes?: (i: number) => Type | undefined;
+    origin?: LazyBroadcastOrigin;
   }
 ): Expression | undefined {
   let minKnown = Infinity;
@@ -5526,7 +5530,7 @@ export function lazyBroadcastMapIfNeeded(
     const eager = machineBroadcast(ce, operator, ops, numericApproximation);
     if (eager !== undefined) return eager;
   }
-  return lazyBroadcastMap(
+  const lazy = lazyBroadcastMap(
     ce,
     operator,
     ops,
@@ -5536,6 +5540,57 @@ export function lazyBroadcastMapIfNeeded(
     options?.callee,
     options?.paramTypes
   );
+  // A length mismatch gives an error, which is not a map.
+  if (options?.origin !== undefined && isFunction(lazy, 'Map'))
+    LAZY_BROADCAST_ORIGINS.set(lazy.op1, options.origin);
+  return lazy;
+}
+
+/**
+ * The element-wise application of a user function that a lazy `Map` stands
+ * for. The eager loop of such an application gives a failed cell the frame
+ * of the call and an `ErrorBroadcast` entry with the position of the element
+ * (`annotateBroadcastErrors()` in `boxed-expression/boxed-function.ts`). The
+ * lazy `Map` computes a cell with its element function, which knows neither
+ * the call nor the position. The cell handlers of `Map` read this record and
+ * give a failed cell the error of the eager loop (`lazyBroadcastCell()` in
+ * `library/collections.ts`), so the error does not depend on the size of the
+ * source.
+ */
+export type LazyBroadcastOrigin = {
+  /** The function that the `ErrorBroadcast` entry names. */
+  operator: string;
+  /**
+   * The error that the eager loop gives for the cell of `items`, one element
+   * per source of the `Map` in the order of the sources, when it refuses one
+   * of them before the function is applied; `undefined` when it refuses
+   * none.
+   */
+  refusal?: (items: ReadonlyArray<Expression>) => Expression | undefined;
+};
+
+/**
+ * The record of each element function of a lazy `Map` that is an
+ * element-wise application. The key is the element function, not the `Map`:
+ * the evaluation of a `Map` makes a new `Map` expression with the same
+ * element function, so a map read through a symbol that holds it, or through
+ * a view such as `Take`, keeps its record.
+ *
+ * The record is kept beside the expression and not in it, so the MathJSON of
+ * the map and the values of its cells are those of the same `Map` written by
+ * hand. A `Map` made again from that MathJSON has no record, and its failed
+ * cells have the error of its element function alone.
+ */
+const LAZY_BROADCAST_ORIGINS = new WeakMap<Expression, LazyBroadcastOrigin>();
+
+/** The element-wise application that the lazy `Map` `expr` stands for
+ * (`LazyBroadcastOrigin`), or `undefined` for any other expression. */
+export function lazyBroadcastOrigin(
+  expr: Expression
+): LazyBroadcastOrigin | undefined {
+  return isFunction(expr, 'Map')
+    ? LAZY_BROADCAST_ORIGINS.get(expr.op1)
+    : undefined;
 }
 
 /**
@@ -5767,6 +5822,11 @@ export function lazyMapNumericApproximation(
   if (wrappedFn.isCanonical && !wrappedFn.isValid) return undefined;
   const rewrapped = ce.function('Map', [wrappedFn, ...expr.ops.slice(1)]);
   if (!isFunction(rewrapped, 'Map') || !rewrapped.op1.isValid) return undefined;
+  // The rewrap has the sources of `expr`, in the same order, and its element
+  // function approximates the one of `expr`, so it stands for the same
+  // element-wise application.
+  const origin = lazyBroadcastOrigin(expr);
+  if (origin !== undefined) LAZY_BROADCAST_ORIGINS.set(rewrapped.op1, origin);
   // A rewrap around the literal a symbol holds NOW is valid for this frame
   // only (see the memo note in the JSDoc). So is a rewrap of a `Map` that
   // reads a name bound in a scope other than the global scope: a `Map` in

@@ -102,6 +102,8 @@ import {
   typeCouldBeList,
   typeCouldBeTuple,
   lazyBroadcastMap,
+  lazyBroadcastOrigin,
+  type LazyBroadcastOrigin,
   MAX_SIZE_EAGER_COLLECTION,
   typeCouldBeCollection,
   windowedCollectionOps,
@@ -192,6 +194,7 @@ import {
   firstFailedElementError,
   isInvalidNonCollection,
   mayHoldFailedElement,
+  withBroadcastFrame,
   withErrorFrames,
 } from '../boxed-expression/error-value.js';
 import { isWildcard } from '../boxed-expression/pattern-utils.js';
@@ -16041,11 +16044,23 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // would answer type questions differently for the same element, and
         // an at()-only workload would keep paying the per-cell literal-type
         // cost the drain no longer pays.
+        const origin = lazyBroadcastOrigin(expr);
+        const row: MapRow | undefined = origin === undefined ? undefined : {};
         const v = computeBroadcastCell(expr.engine, () =>
-          mapAtCell(expr, index)
+          mapAtCell(expr, index, row)
         );
         if (v === undefined) return undefined;
-        return absentCellMarker(expr)?.(v) ?? v;
+        const cell = absentCellMarker(expr)?.(v) ?? v;
+        // A set-kind map records no row: its cell comes from the iterator,
+        // which gave it the error of the eager loop.
+        if (origin === undefined || row?.items === undefined || cell.isValid)
+          return cell;
+        const length = finiteSmallCount(expr);
+        // The `At` operator calls this handler with the index as written,
+        // which counts from the end when it is negative.
+        const position =
+          index < 0 && length !== undefined ? length + 1 + index : index;
+        return lazyBroadcastCell(origin, cell, row.items, position, length);
       },
     },
   },
@@ -27865,7 +27880,11 @@ function snapshotListJoin(
  * separated so the handler can run it inside a broadcast-cell window
  * (`broadcast-cell-widening.ts`) without re-indenting the logic.
  */
-function mapAtCell(expr: Expression, index: number): Expression | undefined {
+function mapAtCell(
+  expr: Expression,
+  index: number,
+  row?: MapRow
+): Expression | undefined {
   if (!isFunction(expr)) return undefined;
 
   // A set-kind result is indexed through the DEDUPLICATED enumeration,
@@ -27909,6 +27928,9 @@ function mapAtCell(expr: Expression, index: number): Expression | undefined {
       if (!raw) return undefined;
       items = [raw];
     }
+    // The base row is the row of the sources of `expr` when the spine has
+    // one level.
+    if (row !== undefined && levels.length === 1) row.items = items;
     // A failed level short-circuits the whole access to `undefined` —
     // the general `at` path returns `undefined` (never a marker) as
     // soon as one level's application declines.
@@ -27923,6 +27945,7 @@ function mapAtCell(expr: Expression, index: number): Expression | undefined {
     if (index < 1) return undefined;
     const items = collections.map((c) => mapSource(c).at(index));
     if (items.some((x) => x === undefined)) return undefined;
+    if (row !== undefined) row.items = items as Expression[];
     // Each at() access is its own micro-drain (resets the
     // once-per-drain attempt bound, so a cleared `{symbol}` mark can
     // re-attempt on an at()-only access pattern).
@@ -27949,6 +27972,7 @@ function mapAtCell(expr: Expression, index: number): Expression | undefined {
   if (!Number.isFinite(index) || index === 0) return undefined;
   const raw = source.at(index);
   if (!raw) return undefined;
+  if (row !== undefined) row.items = [raw];
   // Each at() access is its own micro-drain (see the zip form above).
   const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.([raw]);
   if (compiled !== undefined) return compiled;
@@ -27988,21 +28012,105 @@ function failedArgumentError(
  * lowered-spine runner, so the general `zipWith` and `makeLambda` paths below
  * are covered by the same one seam. Indexed access opens it too, through the
  * same helper, so both routes answer alike.
+ *
+ * A failed cell of the lazy map of an element-wise application has the
+ * error of the eager loop of that application (`lazyBroadcastCell`), as on
+ * indexed access.
  */
 function mapIterator(expr: Expression): Iterator<Expression> {
-  const inner = mapIteratorImpl(expr);
   const ce = expr.engine;
   const marker = absentCellMarker(expr);
-  if (marker === undefined)
+  const origin = lazyBroadcastOrigin(expr);
+  if (origin === undefined) {
+    const inner = mapIteratorImpl(expr);
+    if (marker === undefined)
+      return {
+        next: () => computeBroadcastCell(ce, () => inner.next()),
+      };
     return {
-      next: () => computeBroadcastCell(ce, () => inner.next()),
+      next: () => {
+        const r = computeBroadcastCell(ce, () => inner.next());
+        return r.done ? r : { value: marker(r.value), done: false };
+      },
     };
+  }
+  const row: MapRow = {};
+  const inner = mapIteratorImpl(expr, row);
+  let index = 0;
+  // The number of elements is read at the first failed cell, once for the
+  // walk.
+  let length: number | undefined;
+  let counted = false;
   return {
     next: () => {
       const r = computeBroadcastCell(ce, () => inner.next());
-      return r.done ? r : { value: marker(r.value), done: false };
+      if (r.done) return r;
+      index += 1;
+      const cell = marker?.(r.value) ?? r.value;
+      if (cell.isValid || row.items === undefined)
+        return { value: cell, done: false };
+      if (!counted) {
+        length = finiteSmallCount(expr);
+        counted = true;
+      }
+      return {
+        value: lazyBroadcastCell(origin, cell, row.items, index, length),
+        done: false,
+      };
     },
   };
+}
+
+/**
+ * The row of the last cell that a cell route of `Map` computed (`mapAtCell`,
+ * `mapIteratorImpl`): one element per source, as read from the source, in the
+ * order of the sources. The route writes it for the caller, which reads the
+ * elements of a failed cell without a second read of the sources.
+ */
+type MapRow = { items?: ReadonlyArray<Expression> };
+
+/** The number of elements of `expr` when it is known, finite, and a
+ * `number`. */
+function finiteSmallCount(expr: Expression): number | undefined {
+  const count = smallCount(expr);
+  return count !== undefined && Number.isFinite(count) ? count : undefined;
+}
+
+/**
+ * The failed cell `cell` of the lazy map of an element-wise application
+ * (`origin`), as the eager loop of that application gives it. `items` is the
+ * row of the cell (`MapRow`), `position` its position from 1, and `length`
+ * the number of elements of the map.
+ *
+ * The cell takes the error of the eager loop when that loop refuses an
+ * element of the row (`LazyBroadcastOrigin.refusal`): the frame names the
+ * call and the position of the argument, where the element function gives
+ * the inert application of a function literal with no name. The cell then
+ * gets the `ErrorBroadcast` entry of its position, as the eager loop adds it
+ * (`annotateBroadcastErrors()` in `boxed-expression/boxed-function.ts`).
+ * With `bump := (n: broadcastable<integer>) ↦ n + 1`, the second cell of
+ * `bump` of a list whose second element is `"b"` has the same error for a
+ * list of 3 elements and for a list of 101.
+ *
+ * A map over a source of unknown or infinite length has no number of
+ * elements (`length` is `undefined`), and its failed cells get no entry. The
+ * eager loop never maps such a source, so the error still does not depend on
+ * the size of the source.
+ */
+function lazyBroadcastCell(
+  origin: LazyBroadcastOrigin,
+  cell: Expression,
+  items: ReadonlyArray<Expression>,
+  position: number,
+  length: number | undefined
+): Expression {
+  const failed = origin.refusal?.(items) ?? cell;
+  if (length === undefined || position < 1) return failed;
+  return withBroadcastFrame(failed, {
+    operator: origin.operator,
+    index: position,
+    length,
+  });
 }
 
 /**
@@ -28058,7 +28166,7 @@ function computeAbsentCellMarker(
   return (v) => (isNumber(v) && v.isNaN ? missing : v);
 }
 
-function mapIteratorImpl(expr: Expression): Iterator<Expression> {
+function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
   if (!isFunction(expr))
     return { next: () => ({ value: undefined, done: true }) };
 
@@ -28082,6 +28190,9 @@ function mapIteratorImpl(expr: Expression): Iterator<Expression> {
       ),
       makeSpineRunner(ce, spine, (levelExpr) => absenceMarker(ce, levelExpr))
     );
+    // The base row is the row of the sources of `expr` when the spine has
+    // one level.
+    const spineRow = spine.levels.length === 1 ? row : undefined;
     if (spine.bases.length > 1) {
       // Variadic bottom level: advance every base lockstep, ending as
       // soon as any source ends (mirrors the zipWith form below).
@@ -28095,6 +28206,7 @@ function mapIteratorImpl(expr: Expression): Iterator<Expression> {
               return { value: undefined, done: true };
             items.push(value);
           }
+          if (spineRow !== undefined) spineRow.items = items;
           // A level that produced no value is a COMPUTATION FAILURE,
           // not an erasure: the runner already substituted the marker,
           // so this fallback is unreachable (kept for type totality).
@@ -28108,10 +28220,11 @@ function mapIteratorImpl(expr: Expression): Iterator<Expression> {
       next: () => {
         const { value: raw, done } = source.next();
         if (done || raw === undefined) return { value: undefined, done: true };
-        const value = raw;
+        const items = [raw];
+        if (spineRow !== undefined) spineRow.items = items;
         // See above: a failed mapping is the marker, not an erasure.
         // The runner substitutes it; this fallback is unreachable.
-        const v = run([value]) ?? absenceMarker(ce, expr);
+        const v = run(items) ?? absenceMarker(ce, expr);
         return { value: v, done: false };
       },
     };
@@ -28143,6 +28256,7 @@ function mapIteratorImpl(expr: Expression): Iterator<Expression> {
             return { value: undefined, done: true };
           items.push(value);
         }
+        if (row !== undefined) row.items = items;
         const compiled = auto?.(items);
         if (compiled !== undefined) return { value: compiled, done: false };
         // A mapping function that produced no value is a COMPUTATION
@@ -28170,13 +28284,14 @@ function mapIteratorImpl(expr: Expression): Iterator<Expression> {
       while (true) {
         const { value: raw, done } = source.next();
         if (done || raw === undefined) return { value: undefined, done: true };
-        const value = raw;
-        const compiled = auto?.([value]);
+        const items = [raw];
+        if (row !== undefined) row.items = items;
+        const compiled = auto?.(items);
         if (compiled !== undefined) return { value: compiled, done: false };
         // See above: a failed mapping is the marker, not an erasure.
         const v =
-          f([value]) ??
-          failedArgumentError([value]) ??
+          f(items) ??
+          failedArgumentError(items) ??
           absenceMarker(expr.engine, expr);
         return { value: v, done: false };
       }
