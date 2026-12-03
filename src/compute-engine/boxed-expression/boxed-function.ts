@@ -23066,9 +23066,43 @@ export function isViewOverHeldEagerSource(x: Expression, depth = 0): boolean {
   if (depth === 0 && hasImpureHeldEagerSource(x, 0)) return true;
   if (x.isFiniteCollection !== undefined) return false;
   return x.ops.some(
-    (op) =>
-      (isTypedAsCollection(op) && isHeldEagerSource(op)) ||
+    (op, index) =>
+      isHeldSourceOfView(x, op, index) ||
       isViewOverHeldEagerSource(op, depth + 1)
+  );
+}
+
+/**
+ * Whether `op`, operand `index` of the lazy view `view`, is a source of the
+ * view that is not a collection value yet (`isHeldEagerSource()`).
+ *
+ * An operand typed as a collection is such a source. So is an operand at a
+ * collection slot of the view (`collectionSourceSlot()`) whatever its static
+ * type: with `u` and `v` parameters with no declared type, `u + v` is typed
+ * `number`, and its value is a list when `u` and `v` are bound to lists
+ * (`isMappedNumberApplication()`, `validate.ts`); with `u` and `v` declared
+ * `any`, it is typed `any`. The view `Map(f, u + v)` then had no finiteness,
+ * and `Sum(Map(f, u + v))` and `Reduce(Map(f, u + v), Add)` stayed
+ * unevaluated. Evaluated once, the source has its value, and a value that is
+ * not a collection is an `incompatible-type` error
+ * (`settleHeldEagerSources()`). An operand at another slot (the initial
+ * value of `Scan`) is not a source. A view whose operator is not one of
+ * `COLLECTION_SOURCE_OPERATORS` (`Rest`, `Take`, `Reverse`) still needs a
+ * source typed as a collection: `Sum(Rest(u + v))` stays unevaluated
+ * (CE-2333).
+ */
+function isHeldSourceOfView(
+  view: Expression & FunctionInterface,
+  op: Expression,
+  index: number
+): boolean {
+  if (!isHeldEagerSource(op)) return false;
+  if (isTypedAsCollection(op)) return true;
+  const def = view.operatorDefinition;
+  return (
+    def !== undefined &&
+    isCollectionSourceOperator(view.operator) &&
+    collectionSourceSlot(def.signature.type, index) !== undefined
   );
 }
 
@@ -23081,9 +23115,8 @@ function hasImpureHeldEagerSource(
   x: Expression & FunctionInterface,
   depth: number
 ): boolean {
-  return x.ops.some((op) => {
-    if (isTypedAsCollection(op) && isHeldEagerSource(op))
-      return !isTransitivelyPure(op);
+  return x.ops.some((op, index) => {
+    if (isHeldSourceOfView(x, op, index)) return !isTransitivelyPure(op);
     return (
       depth < 8 &&
       isFunction(op) &&

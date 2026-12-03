@@ -12,6 +12,15 @@
 
 ### Resolved Issues
 
+- **A function that adds up a mapped or filtered list of arithmetic on its
+  parameters gives the value when it is called with lists** (CE-2261). With
+  `f = x ↦ 2x` and parameters `u` and `v` with no declared type,
+  `((u, v) ↦ Sum(Map(f, u + v)))([1, 2], [3, 4])` returned
+  `Sum(Map(f, [1, 2] + [3, 4]))` unevaluated, and a second evaluation gave `20`.
+  It now gives `20`. The same applies to `Reduce` and `Product` (for `Reduce`,
+  also with parameters declared `any`), and to `Filter` in place of `Map`, where
+  `Reduce(Filter(u + v, p), Add)` was an `incompatible-type` error.
+
 - **A broadcast of an operand that is a number or a list of numbers, beside
   an operand that can hold a matrix, is typed with a tensor** (CE-2248). With
   `s: number | list<number>` and `b: broadcastable<number>`, `s / b` was typed
