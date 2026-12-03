@@ -939,7 +939,10 @@ function expandViaSeeds(
   const op = expr.operator;
   const ops = expr.ops;
 
-  switch (op) {
+  // The named cases are the series of the library operators. A call bound
+  // to a user definition of a library name takes the default path, which
+  // differentiates the call as `D` does.
+  switch (isLibraryOperator(expr) ? op : '') {
     case 'Add': {
       let acc = zeroCoeffs(ce, W);
       for (const t of ops) {
@@ -2157,17 +2160,23 @@ function expandLaurent(
   const op = expr.operator;
   const ops = expr.ops;
 
+  // The named cases, the pole data and the pole quotients are the series of
+  // the library operators. A call bound to a user definition of a library
+  // name gets none of them: it takes the regular composition of the default
+  // path, which differentiates the call as `D` does.
+  const library = isLibraryOperator(expr);
+
   // `LogGamma`, the continuous branch of ln Γ, is `GammaLn` where the
   // argument goes to +∞ (a positive real), so it has the same Stirling
   // series there. On the negative axis the two differ by a multiple of iπ,
   // so `LogGamma` does not take the `ln(Γ(u))` path of `GammaLn` at a pole:
   // it keeps the generic path below.
-  if (op === 'LogGamma' && ops.length === 1) {
+  if (library && op === 'LogGamma' && ops.length === 1) {
     const stirling = gammaLnLaurent(ce, ops[0], x, x0, W);
     if (stirling) return stirling;
   }
 
-  switch (op) {
+  switch (library ? op : '') {
     case 'Add': {
       let acc = lConst(ce, ce.Zero, W);
       for (const t of ops) {
@@ -2306,7 +2315,7 @@ function expandLaurent(
       // Special-function pole: expand `Op` about the pole `b0` and compose.
       // `composeSpecial` operates in numerator units, so a Puiseux argument
       // (`Γ(√x)` → `1/√x − γ + …`) rides the same path.
-      if (SPECIAL_POLE_FNS.has(op)) {
+      if (library && SPECIAL_POLE_FNS.has(op)) {
         const special = specialLaurent(ce, op, b0, W);
         if (special) {
           const w = addLaurent(ce, inner, lConst(ce, b0.neg(), W), W);
@@ -2335,7 +2344,7 @@ function expandLaurent(
       // Pole-carrying trig/hyperbolic: rewrite to a quotient and retry. The
       // quotient's reciprocal path is denominator-aware, so a Puiseux argument
       // (`csc(√x)` → `1/√x + √x/6 + …`) works too.
-      const rewrite = POLE_QUOTIENT[op];
+      const rewrite = library ? POLE_QUOTIENT[op] : undefined;
       if (rewrite) return expandLaurent(rewrite(ce, ops[0]), x, x0, ce, W);
 
       return null;
