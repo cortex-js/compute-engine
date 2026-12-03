@@ -1,6 +1,12 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+// Keep each case’s bindings local to that case.
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * A canonical `Multiply` is FLAT: `Multiply` is associative, so no operand of
  * a canonical `Multiply` is itself a `Multiply`.
@@ -70,21 +76,18 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('a parenthesized product of a number and a symbol folds', () => {
-      const ce = new ComputeEngine();
       const expr = ce.parse('2(3x)');
       expectFlatProduct(expr);
       expect(opStrings(expr)).toEqual(['6', 'x']);
     });
 
     test('plain products are unchanged', () => {
-      const ce = new ComputeEngine();
       expect(opStrings(ce.parse('2xy'))).toEqual(['2', 'x', 'y']);
       expect(opStrings(ce.parse('2x'))).toEqual(['2', 'x']);
       expect(opStrings(ce.parse('xyz'))).toEqual(['x', 'y', 'z']);
     });
 
     test('a parenthesized sum is NOT distributed or flattened away', () => {
-      const ce = new ComputeEngine();
       const expr = ce.parse('2(x+1)');
       expectFlatProduct(expr);
       expect(opStrings(expr)).toEqual(['2', 'x + 1']);
@@ -101,14 +104,12 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
 
   describe('box route', () => {
     test('an explicitly nested Multiply flattens', () => {
-      const ce = new ComputeEngine();
       const expr = ce.box(['Multiply', 2, 'f', ['Multiply', 'a', 'b']]);
       expectFlatProduct(expr);
       expect(opStrings(expr)).toEqual(['2', 'a', 'b', 'f']);
     });
 
     test('a deeply nested Multiply flattens', () => {
-      const ce = new ComputeEngine();
       const expr = ce.box([
         'Multiply',
         'x',
@@ -132,7 +133,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('ce.function builds a flat product', () => {
-      const ce = new ComputeEngine();
       const expr = ce.function('Multiply', [
         ce.number(2),
         ce.function('Multiply', [ce.symbol('a'), ce.symbol('b')]),
@@ -157,7 +157,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
         : expr.toString();
 
     test('a barrier nested two levels deep is not spliced or folded across', () => {
-      const ce = new ComputeEngine();
       // `2(4(2 · … · n))`: the inner `2` belongs to the elided pattern, so it
       // must not be folded with the outer `2` and `4` into `16`.
       const expr = ce.parse(
@@ -173,7 +172,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('a barrier nested two levels deep survives the box route', () => {
-      const ce = new ComputeEngine();
       const expr = ce.box([
         'InvisibleOperator',
         2,
@@ -194,7 +192,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('a raw-boxed Multiply holds a deep barrier back (checkNumericArgs route)', () => {
-      const ce = new ComputeEngine();
       // The barrier sits two levels down in a RAW `Multiply` (no
       // InvisibleOperator/Delimiter wrapper), so it is `checkNumericArgs`'s
       // flatten — not `canonicalMultiply`'s — that must hold it back whole.
@@ -211,7 +208,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('a Sequence-wrapped barrier is held back (box route)', () => {
-      const ce = new ComputeEngine();
       // `flatten()` descends `Sequence` as well as the requested head, so a
       // barrier hiding behind a `Sequence` wrapper is spliced just like a
       // nested `Multiply` would be — the barrier check has to see through
@@ -234,7 +230,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('a Sequence-wrapped barrier keeps its anchor away from a numeric sibling', () => {
-      const ce = new ComputeEngine();
       // The `2` belongs to the elided pattern (the `2n` anchor): splicing the
       // barrier would strand it next to the outer `3` as a fellow direct
       // operand of one fold.
@@ -256,7 +251,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('an unrelated nested product still flattens next to a barrier', () => {
-      const ce = new ComputeEngine();
       const expr = ce.box([
         'InvisibleOperator',
         ['Delimiter', ['Multiply', 'a', 'ContinuationPlaceholder']],
@@ -275,7 +269,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('the parse route agrees: barrier held, sibling product lifted', () => {
-      const ce = new ComputeEngine();
       const expr = ce.parse('(2 \\cdot \\dots \\cdot n)(xy)c');
       expect(tree(expr)).toEqual([
         'Multiply',
@@ -292,7 +285,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     // one chain and slide the two `2`s together — destroying the elided
     // pattern and the round trip.
     test('a nested barrier keeps its nesting and source order in MathJSON', () => {
-      const ce = new ComputeEngine();
       const expr = ce.parse(
         '2\\left(4\\left(2 \\cdot \\dots \\cdot n\\right)\\right)'
       );
@@ -304,7 +296,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('a nested barrier serializes with its parentheses and round-trips', () => {
-      const ce = new ComputeEngine();
       const expr = ce.parse(
         '2\\left(4\\left(2 \\cdot \\dots \\cdot n\\right)\\right)'
       );
@@ -313,7 +304,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('a one-level nested barrier round-trips too', () => {
-      const ce = new ComputeEngine();
       const expr = ce.parse('2\\left(2 \\cdot \\dots \\cdot n\\right)');
       expect(expr.latex).toBe('2\\times(2\\times\\dots\\times n)');
       expect(ce.parse(expr.latex).isSame(expr)).toBe(true);
@@ -338,7 +328,6 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
    */
   describe('post-fold sign re-extraction', () => {
     test('i · i · a · b → Negate(Multiply(a, b))', () => {
-      const ce = new ComputeEngine();
       expect(
         ce.box(['Multiply', ['Complex', 0, 1], ['Complex', 0, 1], 'a', 'b'])
           .json
@@ -346,14 +335,12 @@ describe('CANONICAL MULTIPLY IS FLAT', () => {
     });
 
     test('i · i · 2 · a → Multiply(-2, a) — the sign folds into the coefficient', () => {
-      const ce = new ComputeEngine();
       expect(
         ce.box(['Multiply', ['Complex', 0, 1], ['Complex', 0, 1], 2, 'a']).json
       ).toEqual(['Multiply', -2, 'a']);
     });
 
     test('i · i → -1', () => {
-      const ce = new ComputeEngine();
       expect(
         ce.box(['Multiply', ['Complex', 0, 1], ['Complex', 0, 1]]).json
       ).toEqual(-1);

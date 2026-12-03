@@ -30,6 +30,12 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 
+const ce = new ComputeEngine();
+
+// Keep each case’s bindings local to that case.
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /** Top-level head of a MathJSON value, or null for an atom (number/symbol/string). */
 function head(json: any): string | null {
   if (Array.isArray(json))
@@ -74,34 +80,29 @@ describe('CONTRACT 2a: box(json, {canonical:false}).json structural fidelity', (
   ];
 
   test.each(identical)('byte-identical: %s', (_name, json) => {
-    const ce = new ComputeEngine();
     expect(J(ce.box(json as any, { canonical: false }).json)).toBe(J(json));
   });
 
   // --- documented normalization cases (LOCKED, not identity) -------------
   test('object-form sym → shorthand symbol', () => {
-    const ce = new ComputeEngine();
     expect(ce.box({ sym: 'alpha' } as any, { canonical: false }).json).toBe(
       'alpha'
     );
   });
 
   test('object-form str → shorthand string', () => {
-    const ce = new ComputeEngine();
     expect(ce.box({ str: 'hello' } as any, { canonical: false }).json).toBe(
       "'hello'"
     );
   });
 
   test('object-form fn → bare array shorthand', () => {
-    const ce = new ComputeEngine();
     expect(
       J(ce.box({ fn: ['Add', 'x', 1] } as any, { canonical: false }).json)
     ).toBe(J(['Add', 'x', 1]));
   });
 
   test('object-form sym/str normalized recursively inside a container', () => {
-    const ce = new ComputeEngine();
     const out = ce.box(
       [
         'Dictionary',
@@ -116,12 +117,10 @@ describe('CONTRACT 2a: box(json, {canonical:false}).json structural fidelity', (
   });
 
   test('{num:"NaN"} normalizes to "NaN" symbol', () => {
-    const ce = new ComputeEngine();
     expect(ce.box({ num: 'NaN' } as any, { canonical: false }).json).toBe('NaN');
   });
 
   test('num-object trailing-zero / excess-precision trimmed', () => {
-    const ce = new ComputeEngine();
     const out = ce.box(
       { num: '3.14159265358979323846264338327950288419716939937510' } as any,
       { canonical: false }
@@ -133,7 +132,6 @@ describe('CONTRACT 2a: box(json, {canonical:false}).json structural fidelity', (
   });
 
   test('d-suffix num-object collapses to a machine number', () => {
-    const ce = new ComputeEngine();
     expect(ce.box({ num: '1.23d' } as any, { canonical: false }).json).toBe(
       1.23
     );
@@ -141,7 +139,6 @@ describe('CONTRACT 2a: box(json, {canonical:false}).json structural fidelity', (
 
   // --- explicit preservation assertions ----------------------------------
   test('Sequence is NOT flattened into its parent', () => {
-    const ce = new ComputeEngine();
     const out = ce.box(['Add', ['Sequence', 1, 2], 'x'] as any, {
       canonical: false,
     }).json;
@@ -150,7 +147,6 @@ describe('CONTRACT 2a: box(json, {canonical:false}).json structural fidelity', (
   });
 
   test('Delimiter / InvisibleOperator preserved as distinct heads', () => {
-    const ce = new ComputeEngine();
     expect(
       head(
         ce.box(['Delimiter', ['Sequence', 'x', 'y']] as any, {
@@ -166,7 +162,6 @@ describe('CONTRACT 2a: box(json, {canonical:false}).json structural fidelity', (
   });
 
   test('Subscript and At stay distinct heads (no collapse)', () => {
-    const ce = new ComputeEngine();
     expect(
       head(ce.box(['Subscript', 'a', 1] as any, { canonical: false }).json)
     ).toBe('Subscript');
@@ -176,20 +171,17 @@ describe('CONTRACT 2a: box(json, {canonical:false}).json structural fidelity', (
   });
 
   test('unknown head is preserved verbatim (no rejection)', () => {
-    const ce = new ComputeEngine();
     const out = ce.box(['FooBar', 1, 'x'] as any, { canonical: false }).json;
     expect(J(out)).toBe(J(['FooBar', 1, 'x']));
   });
 
   test('operand order is preserved (no canonical reordering)', () => {
-    const ce = new ComputeEngine();
     const out = ce.box(['Add', 'x', 1] as any, { canonical: false }).json;
     // Canonical Add would fold/reorder; non-canonical keeps ["Add","x",1].
     expect(J(out)).toBe(J(['Add', 'x', 1]));
   });
 
   test('Rational head is NOT rewritten to Divide (distinct heads preserved)', () => {
-    const ce = new ComputeEngine();
     expect(
       head(ce.box(['Rational', 1, 3] as any, { canonical: false }).json)
     ).toBe('Rational');
@@ -247,7 +239,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
   ];
 
   test.each(roundTrips)('round-trips: %s', (latex) => {
-    const ce = new ComputeEngine();
     const e1 = ce.parse(latex, { canonical: false });
     const e2 = ce.parse(e1.latex, { canonical: false });
     expect(J(e2.json)).toBe(J(e1.json));
@@ -259,7 +250,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
   // subscript form remains only as an opt-in (`indexStyle: 'subscript'`).
   describe('former exception (i): At round-trips by default (bracket serialization)', () => {
     test('a[1] serializes to a[1] and round-trips to At over an undeclared base', () => {
-      const ce = new ComputeEngine();
       const e1 = ce.parse('a[1]', { canonical: false });
       expect(J(e1.json)).toBe(J(['At', 'a', 1]));
       expect(e1.latex).toBe('a[1]');
@@ -268,7 +258,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
     });
 
     test('RESIDUAL EXCEPTION: opt-in subscript style is lossy over an undeclared base', () => {
-      const ce = new ComputeEngine();
       const e1 = ce.parse('a[1]', { canonical: false });
       const subLatex = (e1 as any).toLatex({
         indexStyle: () => 'subscript',
@@ -296,7 +285,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
   // CLOSED by chained postfix indexing: a bracket group following an `At`
   // nests (`a[2][3]` → `At(At(a,2),3)`) and serializes back to `a[2][3]`.
   test('former exception (ii): a[2][3] parses to a nested At and round-trips', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('a[2][3]', { canonical: false });
     expect(J(e.json)).toBe(J(['At', ['At', 'a', 2], 3]));
     expect(e.errors.length).toBe(0);
@@ -315,7 +303,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
     test.each(fixedPoint)(
       'serialize→parse→serialize→parse is a fixed point: %s',
       (latex) => {
-        const ce = new ComputeEngine();
         const e0 = ce.parse(latex, { canonical: false });
         const e1 = ce.parse(e0.latex, { canonical: false });
         const e2 = ce.parse(e1.latex, { canonical: false });
@@ -330,7 +317,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
       // (`2^{-3}`), not as `\frac{1}{2^3}`, so the first round-trip already
       // gives the source back. A symbol base (`x^{-2}`) is still written as a
       // fraction and only reaches the fixed point after one round-trip.
-      const ce = new ComputeEngine();
       const e0 = ce.parse('2^{-3}', { canonical: false });
       expect(J(e0.json)).toBe(J(['Power', 2, ['Negate', 3]]));
       const e1 = ce.parse(e0.latex, { canonical: false });
@@ -344,7 +330,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
     test.each(['1.5e-10', '0.0001', '5\\times10^{-8}'])(
       'small-float class is a stable fixed point: %s',
       (latex) => {
-        const ce = new ComputeEngine();
         const e0 = ce.parse(latex, { canonical: false });
         const e1 = ce.parse(e0.latex, { canonical: false });
         const e2 = ce.parse(e1.latex, { canonical: false });
@@ -360,7 +345,6 @@ describe('CONTRACT 2b: non-canonical .latex round-trip fidelity', () => {
 // ===========================================================================
 describe('CONTRACT 3: transform then canonicalize-once equals parse of final form', () => {
   test('route comparison 1: quadratic subs (x → a+1)', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('x^2 + 2x + 1', { canonical: false });
     const sub = e.subs({ x: ce.parse('a+1', { canonical: false }) });
     const routeA = ce.box(sub.json).evaluate();
@@ -369,7 +353,6 @@ describe('CONTRACT 3: transform then canonicalize-once equals parse of final for
   });
 
   test('route comparison 2: raw JSON rewrite (x → π/4) inside sin+cos', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('\\sin(x) + \\cos(x)', { canonical: false });
     const json = JSON.parse(JSON.stringify(e.json));
     const walk = (n: any): any =>
@@ -380,7 +363,6 @@ describe('CONTRACT 3: transform then canonicalize-once equals parse of final for
   });
 
   test('route comparison 3: Sum bound subs (n → 10)', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('\\sum_{k=1}^{n} k^2', { canonical: false });
     const sub = e.subs({ n: ce.box(10, { canonical: false }) });
     const routeA = ce.box(sub.json).evaluate();
@@ -389,7 +371,6 @@ describe('CONTRACT 3: transform then canonicalize-once equals parse of final for
   });
 
   test('route comparison 4: cases/Which subs (x → -3)', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse(
       '\\begin{cases} x^2 & x < 0 \\\\ 2x & x \\geq 0 \\end{cases}',
       { canonical: false }
@@ -438,14 +419,12 @@ describe('CONTRACT 3: transform then canonicalize-once equals parse of final for
 
   // --- .subs-on-non-canonical properties ---------------------------------
   test('subs keeps the result non-canonical', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('x^2 + 2x + 1', { canonical: false });
     const sub = e.subs({ x: ce.parse('a+1', { canonical: false }) });
     expect(sub.isCanonical).toBe(false);
   });
 
   test('subs does not canonicalize as a side effect (2x + x stays unfolded)', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('2x + x', { canonical: false });
     expect(J(e.json)).toBe(J(['Add', ['InvisibleOperator', 2, 'x'], 'x']));
     const sub = e.subs({ x: ce.box('y', { canonical: false }) });
@@ -455,7 +434,6 @@ describe('CONTRACT 3: transform then canonicalize-once equals parse of final for
   });
 
   test('subs substitutes inside InvisibleOperator/Delimiter structures', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('g(x) + 1', { canonical: false });
     const sub = e.subs({ x: ce.box(2, { canonical: false }) });
     expect(J(sub.json)).toBe(
@@ -667,7 +645,6 @@ describe('CONTRACT 5: compile from a re-boxed non-canonical expression matches c
   );
 
   test('run-value parity: \\max(x, 2x-1)', () => {
-    const ce = new ComputeEngine();
     const eA = ce.parse('\\max(x, 2x-1)');
     const ncJson = ce.parse('\\max(x, 2x-1)', { canonical: false }).json;
     const eB = ce.box(JSON.parse(JSON.stringify(ncJson)));
@@ -678,7 +655,6 @@ describe('CONTRACT 5: compile from a re-boxed non-canonical expression matches c
   });
 
   test('sharp edge: compiling a non-canonical InvisibleOperator expression fails (success=false), not silently succeeds', () => {
-    const ce = new ComputeEngine();
     const eNC = ce.parse('2x', { canonical: false }); // ["InvisibleOperator",2,"x"]
     const c = compile(eNC) as any;
     // Current contract: compile fails closed on the raw InvisibleOperator head.
@@ -720,7 +696,6 @@ describe('CONTRACT 6: documented non-canonical head vocabulary', () => {
   ];
 
   test.each(shapes)('%s → head', (latex, expectedHead) => {
-    const ce = new ComputeEngine();
     const e = ce.parse(latex, { canonical: false });
     expect(head(e.json)).toBe(expectedHead);
   });
@@ -736,7 +711,6 @@ describe('CONTRACT 6: documented non-canonical head vocabulary', () => {
   // Desmos convention), which emits the Comprehension head already in the
   // raw AST — there is no List(ForAll)→Comprehension desugar stage anywhere.
   test('the ∈ qualifier spelling stays List(ForAll(Element(...), body)) — not a comprehension', () => {
-    const ce = new ComputeEngine();
     const shape = [
       'List',
       ['ForAll', ['Element', 'x', ['Range', 1, 10]], ['Power', 'x', 2]],
@@ -754,7 +728,6 @@ describe('CONTRACT 6: documented non-canonical head vocabulary', () => {
   });
 
   test('the = binding comprehension has a Comprehension head even non-canonically', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('[x^2 \\text{ for } x = 1..10]', { canonical: false });
     expect(J(e.json)).toBe(
       J(['Comprehension', ['Power', 'x', 2], ['Element', 'x', ['Range', 1, 10]]])
@@ -762,19 +735,16 @@ describe('CONTRACT 6: documented non-canonical head vocabulary', () => {
   });
 
   test('Delimiter carries a string-argument convention for tuple syntax', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('(1,2)', { canonical: false });
     expect(J(e.json)).toBe(J(['Delimiter', ['Sequence', 1, 2], "'(,)'"]));
   });
 
   test("f'(2) is Apply(Derivative(f,1), 2)", () => {
-    const ce = new ComputeEngine();
     const e = ce.parse("f'(2)", { canonical: false });
     expect(J(e.json)).toBe(J(['Apply', ['Derivative', 'f', 1], 2]));
   });
 
   test('unit juxtaposition is InvisibleOperator(3, __unit__(m))', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('3\\,\\mathrm{m}', { canonical: false });
     expect(J(e.json)).toBe(J(['InvisibleOperator', 3, ['__unit__', 'm']]));
   });
@@ -784,7 +754,6 @@ describe('CONTRACT 6: documented non-canonical head vocabulary', () => {
   test.each(['2+', '\\left(a+\\right)'])(
     'malformed input surfaces an Error node: %s',
     (latex) => {
-      const ce = new ComputeEngine();
       const e = ce.parse(latex, { canonical: false });
       expect(J(e.json)).toContain('Error');
     }

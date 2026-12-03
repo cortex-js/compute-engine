@@ -1,5 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
 describe('A3.1 — ce.maxCollectionSize config', () => {
   test('defaults to 10000', () => {
     const ce = new ComputeEngine();
@@ -51,40 +53,34 @@ describe('A3.1 — ce.maxCollectionSize config', () => {
 
 describe('A3.2 — Empty-list validity', () => {
   test('parses \\left[\\right] to an empty List', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('\\left[\\right]');
     expect(expr.operator).toEqual('List');
     expect(expr.nops).toEqual(0);
   });
 
   test('parses [] (MathJSON literal) to an empty List', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['List']);
     expect(expr.operator).toEqual('List');
     expect(expr.nops).toEqual(0);
   });
 
   test('empty list reports count 0 and isEmptyCollection true', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('\\left[\\right]');
     expect(expr.count).toEqual(0);
     expect(expr.isEmptyCollection).toBe(true);
   });
 
   test('iterating an empty list yields no elements', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('\\left[\\right]');
     const values = [...expr.each()];
     expect(values).toHaveLength(0);
   });
 
   test('Length([]) evaluates to 0', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Length', ['List']]).evaluate().re).toEqual(0);
   });
 
   test('Count([]) evaluates to 0', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Count', ['List']]).evaluate().re).toEqual(0);
   });
 
@@ -97,7 +93,6 @@ describe('A3.2 — Empty-list validity', () => {
   });
 
   test('empty list LaTeX round-trip', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('\\left[\\right]');
     const round = ce.parse(expr.latex);
     expect(round.operator).toEqual('List');
@@ -107,37 +102,30 @@ describe('A3.2 — Empty-list validity', () => {
 
 describe('A3.3 — Reducer arity-1 forms', () => {
   test('Sum([1,2,3,4,5]) → 15', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Sum', ['List', 1, 2, 3, 4, 5]]).evaluate().re).toEqual(15);
   });
 
   test('Sum([]) → 0', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Sum', ['List']]).evaluate().re).toEqual(0);
   });
 
   test('Sum(Range(1,10)) → 55', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Sum', ['Range', 1, 10]]).evaluate().re).toEqual(55);
   });
 
   test('Sum still works in big-op form Sum(i, [i,1,10])', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\sum_{i=1}^{10} i').evaluate().re).toEqual(55);
   });
 
   test('Max([3,1,4,1,5,9,2,6]) → 9', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Max', ['List', 3, 1, 4, 1, 5, 9, 2, 6]]).evaluate().re).toEqual(9);
   });
 
   test('Min([3,1,4,1,5,9,2,6]) → 1', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Min', ['List', 3, 1, 4, 1, 5, 9, 2, 6]]).evaluate().re).toEqual(1);
   });
 
   test('Count([10,20,30]) → 3', () => {
-    const ce = new ComputeEngine();
     expect(ce.expr(['Count', ['List', 10, 20, 30]]).evaluate().re).toEqual(3);
   });
 
@@ -149,7 +137,6 @@ describe('A3.3 — Reducer arity-1 forms', () => {
   });
 
   test('Sum of an infinite collection stays symbolic (does not hang)', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['Sum', ['Repeat', 1]]).evaluate();
     // Symbolic fallback: the reducer leaves the expression in its lazy form
     // when the collection has no finite count.
@@ -213,13 +200,11 @@ describe('A3.4 — Mixed-kind / mixed-dim list type', () => {
 
 describe('A3.5 — Indexing extensions', () => {
   test('At(L, i) — integer index still works', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr(['At', ['List', 10, 20, 30, 40], 2]).evaluate();
     expect(expr.re).toEqual(20);
   });
 
   test('At(L, [i, j, k]) — list of indices returns picked sublist', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr([
       'At',
       ['List', 10, 20, 30, 40, 50],
@@ -230,7 +215,6 @@ describe('A3.5 — Indexing extensions', () => {
   });
 
   test('At(L, [bool, bool, bool, bool]) — boolean mask returns filtered sublist', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr([
       'At',
       ['List', 10, 20, 30, 40],
@@ -242,7 +226,6 @@ describe('A3.5 — Indexing extensions', () => {
 
   // A boolean mask is read up to the shorter of the mask and the collection.
   test('boolean mask shorter than the collection keeps nothing past its end', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr([
       'At',
       ['List', 10, 20, 30, 40, 50],
@@ -252,7 +235,6 @@ describe('A3.5 — Indexing extensions', () => {
   });
 
   test('At with empty index list returns empty list', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr([
       'At',
       ['List', 10, 20, 30],
@@ -263,7 +245,6 @@ describe('A3.5 — Indexing extensions', () => {
   });
 
   test('At with out-of-range index in list: filters or yields Nothing for that slot', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr([
       'At',
       ['List', 10, 20, 30],
@@ -275,7 +256,6 @@ describe('A3.5 — Indexing extensions', () => {
   });
 
   test('At with predicate-derived mask works (manual case)', () => {
-    const ce = new ComputeEngine();
     const expr = ce.expr([
       'At',
       ['List', 1, 2, 3, 4, 5],

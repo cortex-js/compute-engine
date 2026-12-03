@@ -8,6 +8,12 @@ import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 import { isProvablyNumberList } from '../../../src/compute-engine/collection-utils';
 
+const ce = new ComputeEngine();
+
+// Keep each case’s bindings local to that case.
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Vector-space semantics for numeric tuples (points/vectors in ℝⁿ).
  * See docs/plans/2026-07-07-tuple-point-semantics.md.
@@ -100,7 +106,6 @@ describe('POINT/TUPLE ARITHMETIC — T1 literal component-wise', () => {
   });
 
   test('exactness: (1,2)+(√2, 1) keeps radicals symbolic', () => {
-    const ce = new ComputeEngine();
     const r = ce
       .box(['Add', ['Tuple', 1, 2], ['Tuple', ['Sqrt', 2], 1]])
       .evaluate();
@@ -110,14 +115,12 @@ describe('POINT/TUPLE ARITHMETIC — T1 literal component-wise', () => {
   });
 
   test('unequal arity → Error at evaluation', () => {
-    const ce = new ComputeEngine();
     const r = ce.parse('(1,2)+(1,2,3)').evaluate();
     expect(r.operator).toBe('Error');
     expect(errorCode(r)).toBe('incompatible-type');
   });
 
   test('Pair/Triple canonicalize to Tuple and add component-wise', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Add', ['Pair', 1, 2], ['Pair', 3, 4]]).evaluate();
     expect(r.operator).toBe('Tuple');
     expect(r.toString()).toBe('(4, 6)');
@@ -126,35 +129,30 @@ describe('POINT/TUPLE ARITHMETIC — T1 literal component-wise', () => {
 
 describe('POINT/TUPLE ARITHMETIC — T2 rejected operations', () => {
   test('1 + (2,3) → Error(incompatible-type)', () => {
-    const ce = new ComputeEngine();
     const r = ce.parse('1+(2,3)');
     expect(r.operator).toBe('Error');
     expect(errorCode(r)).toBe('incompatible-type');
   });
 
   test('(2,3) + 1 → Error(incompatible-type)', () => {
-    const ce = new ComputeEngine();
     const r = ce.parse('(2,3)+1');
     expect(r.operator).toBe('Error');
     expect(errorCode(r)).toBe('incompatible-type');
   });
 
   test('(1,2) · (3,4) → Error(no-product-between-points)', () => {
-    const ce = new ComputeEngine();
     const r = ce.parse('(1,2)\\cdot(3,4)');
     expect(r.operator).toBe('Error');
     expect(errorCode(r)).toBe('no-product-between-points');
   });
 
   test('1 / (2,3) → Error(no-division-by-point)', () => {
-    const ce = new ComputeEngine();
     const r = ce.parse('1/(2,3)');
     expect(r.operator).toBe('Error');
     expect(errorCode(r)).toBe('no-division-by-point');
   });
 
   test('(1,2) / (3,4) → Error(no-division-by-point)', () => {
-    const ce = new ComputeEngine();
     const r = ce.parse('(1,2)/(3,4)');
     expect(r.operator).toBe('Error');
     expect(errorCode(r)).toBe('no-division-by-point');
@@ -211,7 +209,6 @@ describe('POINT/TUPLE ARITHMETIC — T2 rejected operations', () => {
   // 3-vectors and answers `incompatible-dimensions` for a pair of plane
   // points, so naming it there would bounce the user into a second rejection.
   test('a product between points suggests Dot, and Cross only in 3-D', () => {
-    const ce = new ComputeEngine();
     const plane = ce.parse('(1,2)\\cdot(3,4)').latex;
     expect(plane).toContain('\\mathrm{Dot}');
     expect(plane).not.toContain('\\mathrm{Cross}');
@@ -227,7 +224,6 @@ describe('POINT/TUPLE ARITHMETIC — T2 rejected operations', () => {
   // an inner product to someone who wrote a division, which is not a remedy —
   // a point has no reciprocal, and there is no operator to reach for.
   test('a point divisor says a point cannot be a divisor, not "use Dot"', () => {
-    const ce = new ComputeEngine();
     const divided = ce.parse('1/(2,3)').latex;
     expect(divided).toContain('divisor');
     expect(divided).not.toContain('\\mathrm{Dot}');
@@ -235,7 +231,6 @@ describe('POINT/TUPLE ARITHMETIC — T2 rejected operations', () => {
 
   test('the scalar+tuple ADD rejection renders unchanged', () => {
     // A different mistake: points DO add, so there is no operator to suggest.
-    const ce = new ComputeEngine();
     expect(ce.parse('1+(2,3)').latex).not.toContain('\\mathrm{Dot}');
   });
 
@@ -321,7 +316,6 @@ describe('POINT/TUPLE ARITHMETIC — follow-up defects', () => {
   // A tuple whose elements are `any` (member access on an undeclared symbol)
   // must stay symbolic instead of erroring in `checkNumericArgs`.
   test('scalar · (undeclared.x, undeclared.y) stays valid & symbolic', () => {
-    const ce = new ComputeEngine();
     // `w_0` is UNDECLARED, so `(w_0.x, w_0.y)` types as `tuple<any, any>`.
     const r = ce.parse('t^{2}\\cdot\\left(w_{0}.x,w_{0}.y\\right)');
     expect(r.isValid).toBe(true);
@@ -329,7 +323,6 @@ describe('POINT/TUPLE ARITHMETIC — follow-up defects', () => {
   });
 
   test('a numeric tuple with any-typed components is admitted by validation', () => {
-    const ce = new ComputeEngine();
     // Add of an unknown-result function and an any-element tuple.
     const r = ce.parse('\\left(a.x, a.y\\right)+\\left(1,2\\right)');
     expect(r.isValid).toBe(true);
@@ -374,7 +367,6 @@ describe('POINT/TUPLE ARITHMETIC — follow-up defects', () => {
 
   // Literals remain provable scalars — the existing rejections must survive.
   test('literal scalar + tuple still errors', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('1+(2,3)').operator).toBe('Error');
     expect(ce.parse('(2,3)+1').operator).toBe('Error');
   });
@@ -386,14 +378,12 @@ describe('POINT/TUPLE ARITHMETIC — follow-up defects', () => {
   // instead of stripping the trivial divisor, so the numerator (the same
   // Multiply) re-entered the serializer forever.
   test('canonical scalar × tuple serializes without stack overflow', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('3(1,2)').latex).toBe('3(1,2)');
     expect(ce.box(['Multiply', 2, ['Tuple', 1, 2]]).latex).toBe('2(1,2)');
     expect(ce.box(['Multiply', 2, ['Tuple', 1, 2]]).toString()).toBe('2(1, 2)');
   });
 
   test('tuple-typed expression / ±1 strips the trivial divisor', () => {
-    const ce = new ComputeEngine();
     const m: any = ['Multiply', 2, ['Tuple', 1, 2]];
     expect(ce.box(['Divide', m, 1]).json).toEqual(m);
     expect(ce.box(['Divide', m, -1]).json).toEqual([
@@ -745,7 +735,6 @@ describe('POINT/TUPLE ARITHMETIC — follow-up defects', () => {
 // docs/COLLECTIONS-MODEL.md.
 describe('POINT/TUPLE ARITHMETIC — dishonest collection-broadcast types', () => {
   test('Tuple + list-broadcast Multiply stays a valid symbolic Add', () => {
-    const ce = new ComputeEngine();
     const r = ce.box([
       'Add',
       ['Tuple', 1, 2],
@@ -757,14 +746,12 @@ describe('POINT/TUPLE ARITHMETIC — dishonest collection-broadcast types', () =
   });
 
   test('At on a list-broadcast Multiply value stays valid (symbolic)', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['At', ['Multiply', ['List', 1, 2], 'x'], 1]);
     expect(r.isValid).toBe(true);
     expect(r.operator).toBe('At');
   });
 
   test('At on a tuple with list-broadcast components stays valid', () => {
-    const ce = new ComputeEngine();
     const r = ce.box([
       'At',
       ['Tuple', ['Multiply', ['List', 1, 2], 'x'], 2],
@@ -778,14 +765,12 @@ describe('POINT/TUPLE ARITHMETIC — dishonest collection-broadcast types', () =
   // rejections: a provable scalar / string value is still not an indexed
   // collection.
   test('At still rejects a provable scalar-number value', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['At', 5, 1]);
     expect(r.isValid).toBe(false);
     expect(errorCode(r.op1)).toBe('incompatible-type');
   });
 
   test('At now ACCEPTS a string value (strings are collections of characters)', () => {
-    const ce = new ComputeEngine();
     // Strings became indexed collections of characters, so `At` accepts one:
     // the former `incompatible-type` refusal is gone and the call selects the
     // first character.
@@ -796,7 +781,6 @@ describe('POINT/TUPLE ARITHMETIC — dishonest collection-broadcast types', () =
 
   // Genuine collection access is unaffected by the custom canonical handler.
   test('At on a genuine List still evaluates', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['At', ['List', 10, 20, 30], 2])
@@ -1017,7 +1001,6 @@ describe('ELEMENTWISE BROADCAST — Tycho corpus regressions', () => {
   });
 
   test('scalar · tuple and tuple · tuple are unchanged', () => {
-    const ce = new ComputeEngine();
     // scalar · tuple scales component-wise (stays a Tuple)
     expect(ce.box(['Multiply', 2, ['Tuple', 1, 2]]).evaluate().json).toEqual([
       'Tuple',
@@ -1039,7 +1022,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   // byte-identical to the historical behavior. Above the threshold, a lazy
   // `Map` form is returned instead of enumerating every element.
   test('small Add stays an eager List (byte-identical)', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Add', ['List', 1, 2, 3], 1]).evaluate();
     expect(r.operator).toBe('List');
     expect(r.isLazyCollection).toBe(false);
@@ -1047,7 +1029,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('threshold boundary: 100 eager, 101 lazy', () => {
-    const ce = new ComputeEngine();
     const at100 = ce.box(['Add', ['Range', 1, 100], 1]).evaluate();
     expect(at100.operator).toBe('List');
     expect(at100.isLazyCollection).toBe(false);
@@ -1063,7 +1044,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   // `isLazyCollection`, which an eager evaluation could not produce — and by
   // the fact that evaluation returns at all over a 10⁸-element source.
   test('Add(Range(1,1e8), 1) evaluates to a lazy Map without enumerating', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Add', ['Range', 1, 1e8], 1]).evaluate();
     expect(r.operator).toBe('Map');
     expect(r.isLazyCollection).toBe(true);
@@ -1076,7 +1056,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('Multiply(Range(1,1e8), 2) is lazy', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Multiply', ['Range', 1, 1e8], 2]).evaluate();
     expect(r.operator).toBe('Map');
     expect(r.count).toBe(1e8);
@@ -1087,7 +1066,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('a broadcastable unary op over a huge Range is lazy', () => {
-    const ce = new ComputeEngine();
     // As above: the lazy `Map` result and the fact that evaluation terminates
     // over 10⁸ elements are together the whole assertion.
     const r = ce.box(['Sin', ['Range', 1, 1e8]]).evaluate();
@@ -1098,7 +1076,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('two huge collections broadcast to a lazy variadic Map', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Add', ['Range', 1, 1e8], ['Range', 1, 1e8]]).evaluate();
     expect(r.operator).toBe('Map');
     expect(r.isLazyCollection).toBe(true);
@@ -1106,7 +1083,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('small two-collection Add stays an eager List', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Add', ['List', 1, 2], ['List', 3, 4]]).evaluate();
     expect(r.operator).toBe('List');
     expect(r.json).toEqual(['List', 4, 6]);
@@ -1139,7 +1115,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('an infinite collection broadcasts to a lazy Map', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Add', ['Cycle', ['List', 1, 2]], 1]).evaluate();
     // A `Cycle` is an infinite indexed collection: it can't be materialized or
     // eagerly zipped, so the broadcast returns the lazy `Map` form rather than
@@ -1156,7 +1131,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('an unknown-length collection (Filter) broadcasts to a lazy Map, not a truncated List', () => {
-    const ce = new ComputeEngine();
     // `Filter`'s count is `undefined` (it reports `isFiniteCollection === true`
     // yet an unknown size). The eager zip path treats an unknown count as 1 and
     // used to truncate this to the single-element `["List", 4]`. It must instead
@@ -1242,7 +1216,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('a mixed finite + INFINITE sum is a length mismatch, not a truncated zip', () => {
-    const ce = new ComputeEngine();
     // Audit finding (2026-07-27): this shape used to lazify into a
     // shortest-input `Map` ([11, 22, 31]) because the lazify branch ran with
     // no mismatch check — while `Less` on the same operands errored. An
@@ -1255,7 +1228,6 @@ describe('ELEMENTWISE BROADCAST — hybrid laziness (huge collections)', () => {
   });
 
   test('.N() over an infinite source threads the numeric wrap', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Sin', ['Cycle', ['List', 1, 2]]]).N();
     expect(r.operator).toBe('Map');
     // First element floats on access rather than staying symbolic `sin(1)`.
@@ -1268,14 +1240,12 @@ describe('POINT/TUPLE ARITHMETIC — component accessors on non-indexed collecti
   // point-component accessor used to read its first element as `undefined` and
   // misclassify a non-empty Set of points as empty (→ a silently-wrong `[]`).
   test('PointX/PointY broadcast over a Set of points (C4)', () => {
-    const ce = new ComputeEngine();
     const s = ce.box(['Set', ['Tuple', 1, 2], ['Tuple', 3, 4]]);
     expect(ce.box(['PointX', s]).evaluate().json).toEqual(['List', 1, 3]);
     expect(ce.box(['PointY', s]).evaluate().json).toEqual(['List', 2, 4]);
   });
 
   test('PointX/PointY still broadcast over a List of points', () => {
-    const ce = new ComputeEngine();
     const l = ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]);
     expect(ce.box(['PointX', l]).evaluate().json).toEqual(['List', 1, 3]);
     expect(ce.box(['PointY', l]).evaluate().json).toEqual(['List', 2, 4]);
@@ -1289,7 +1259,6 @@ describe('POINT/TUPLE ARITHMETIC — component accessors on non-indexed collecti
     // error). `set<tuple<integer, integer>>` PROVES the points are 2-D, so the
     // mismatch is reported at type-check time and the WHOLE application errors
     // — not one marker per point.
-    const ce = new ComputeEngine();
     const s = ce.box(['Set', ['Tuple', 1, 2], ['Tuple', 3, 4]]);
     const z = ce.box(['PointZ', s]);
     expect(z.isValid).toBe(false);
@@ -1339,7 +1308,6 @@ describe('POINT/TUPLE ARITHMETIC — plain Tuple is data (no zip)', () => {
   });
 
   test('(a) explicit Tuple(-6, [1,2,3]) stays an inert Tuple', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Tuple', -6, ['List', 1, 2, 3]]).evaluate();
     expect(r.json).toEqual(['Tuple', -6, ['List', 1, 2, 3]]);
   });
@@ -1347,7 +1315,6 @@ describe('POINT/TUPLE ARITHMETIC — plain Tuple is data (no zip)', () => {
   test('(b) 2·(1, 0.3n) scales component-wise (numeric tuple), no error', () => {
     // With `n` symbolic, `(1, 0.3n)` is a numeric tuple (a point), so scalar
     // multiplication scales each component: `(2, 0.6n)`. No zip, no error.
-    const ce = new ComputeEngine();
     const r = ce
       .box(['Multiply', 2, ['Tuple', 1, ['Multiply', 0.3, 'n']]])
       .evaluate();
@@ -1377,7 +1344,6 @@ describe('POINT/TUPLE ARITHMETIC — plain Tuple is data (no zip)', () => {
   });
 
   test('(b′) point-list + point broadcasts the point over the list', () => {
-    const ce = new ComputeEngine();
     const pts = ce.box(['PointList', -6, ['List', 1, 2, 3]]).evaluate();
     const r = ce.box(['Add', pts, ['Tuple', 1, 2]]).evaluate();
     expect(r.json).toEqual([
@@ -1411,7 +1377,6 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
     );
 
   test('PointList(1, 2) → a plain point (Tuple)', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['PointList', 1, 2]).evaluate();
     expect(r.json).toEqual(['Tuple', 1, 2]);
   });
@@ -1428,7 +1393,6 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
   });
 
   test('PointList(-6, [1,2,3]) transposes to the List of point-tuples', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['PointList', -6, ['List', 1, 2, 3]]).evaluate();
     expect(r.json).toEqual([
       'List',
@@ -1447,7 +1411,6 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
   // and re-materialized per coordinate projection — eagerly (a 4001-point
   // transpose cost ~300 ms per consumer).
   test('PointList with >100 components is the lazy Map transpose', () => {
-    const ce = new ComputeEngine();
     const ys = Array.from({ length: 200 }, (_, i) => i);
     const r = ce.box(['PointList', -6, ['List', ...ys]]).evaluate();
     expect(r.operator).toBe('Map');
@@ -1458,7 +1421,6 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
   });
 
   test('PointList(...).N() with >100 components projects numeric point-tuples', () => {
-    const ce = new ComputeEngine();
     const ys = Array.from({ length: 200 }, (_, i) => i);
     const r = ce.box(['PointList', -6, ['List', ...ys]]).N();
     expect(r.operator).toBe('Map');
@@ -1469,7 +1431,6 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
   });
 
   test('two list components of different lengths zip to the shorter', () => {
-    const ce = new ComputeEngine();
     const r = ce
       .box(['PointList', ['List', 1, 2, 3], ['List', 10, 20]])
       .evaluate();
@@ -1477,14 +1438,12 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
   });
 
   test('empty list component yields an empty List', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['PointList', 1, ['List']]).evaluate();
     expect(r.operator).toBe('List');
     expect(r.json).toEqual(['List']);
   });
 
   test('infinite Range component fails closed (stays inert, no hang)', () => {
-    const ce = new ComputeEngine();
     const r = ce
       .parse('\\operatorname{PointList}(1, \\mathrm{Range}(1, \\infty))')
       .evaluate();
@@ -1499,7 +1458,6 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
     // A coordinate is a number or a list of numbers. A set has no i-th
     // element to pair with the other components: beside a list component,
     // the boxing refuses it.
-    const ce = new ComputeEngine();
     const r = ce.box(['PointList', ['List', 1, 2], ['Set', 1, 2]]).evaluate();
     expect(r.isValid).toBe(false);
     expect(JSON.stringify(r.json)).toContain("'incompatible-type'");
@@ -1508,20 +1466,17 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
   test('with no list component, a set component is held in the tuple', () => {
     // A `PointList` with no list component is the plain tuple of its
     // components, whatever they are.
-    const ce = new ComputeEngine();
     const r = ce.box(['PointList', 1, ['Set', 1, 2]]).evaluate();
     expect(r.json).toEqual(['Tuple', 1, ['Set', 1, 2]]);
   });
 
   test('PointList(1,2) compares equal to the Tuple it evaluates to', () => {
-    const ce = new ComputeEngine();
     expect(
       ce.box(['Equal', ['PointList', 1, 2], ['Tuple', 1, 2]]).evaluate().symbol
     ).toBe('True');
   });
 
   test('LaTeX round-trip identity (canonical and non-canonical parse)', () => {
-    const ce = new ComputeEngine();
     const box = ce.box(['PointList', 1, ['List', 1, 2, 3]]);
     expect(ce.parse(box.latex).json).toEqual([
       'PointList',
@@ -1560,7 +1515,6 @@ describe('POINT/TUPLE ARITHMETIC — PointList zips', () => {
  */
 describe('POINT/TUPLE ARITHMETIC — Tuple is atomic for broadcast', () => {
   test('f(x):=2x applied to a tuple scales it component-wise (stays a Tuple)', () => {
-    const ce = new ComputeEngine();
     ce.parse('f(x) \\coloneq 2x').evaluate();
     const r = ce.parse('f((1,2))').evaluate();
     expect(r.operator).toBe('Tuple');
@@ -1568,7 +1522,6 @@ describe('POINT/TUPLE ARITHMETIC — Tuple is atomic for broadcast', () => {
   });
 
   test('f(x):=2x applied to a List still broadcasts element-wise', () => {
-    const ce = new ComputeEngine();
     ce.parse('f(x) \\coloneq 2x').evaluate();
     const r = ce.parse('f([1,2])').evaluate();
     expect(r.operator).toBe('List');
@@ -1576,7 +1529,6 @@ describe('POINT/TUPLE ARITHMETIC — Tuple is atomic for broadcast', () => {
   });
 
   test('f(x):=2x broadcasts over a List of tuples, binding each tuple whole', () => {
-    const ce = new ComputeEngine();
     ce.parse('f(x) \\coloneq 2x').evaluate();
     const r = ce
       .box(['f', ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]])
@@ -1586,7 +1538,6 @@ describe('POINT/TUPLE ARITHMETIC — Tuple is atomic for broadcast', () => {
   });
 
   test('a body using Add keeps the tuple atomic too', () => {
-    const ce = new ComputeEngine();
     ce.parse('h(x) \\coloneq x+x').evaluate();
     const r = ce.parse('h((1,2))').evaluate();
     expect(r.operator).toBe('Tuple');
@@ -1594,7 +1545,6 @@ describe('POINT/TUPLE ARITHMETIC — Tuple is atomic for broadcast', () => {
   });
 
   test('a broadcastable builtin (Sin) does not broadcast into a Tuple', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Sin', ['Tuple', 1, 2]]).evaluate();
     // Stays inert/symbolic rather than mapping into a List (Desmos also errors
     // on sin of a point).
@@ -1892,7 +1842,6 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
   // LAST component, so a parametric curve returned only its y-component on
   // every compilation target (found alongside Tycho item 62).
   test('a comma-delimited body is a Tuple, not a Block', () => {
-    const ce = new ComputeEngine();
     const f = ce.parse('t \\mapsto (\\cos t, \\sin t)', {
       strict: false,
       canonical: false,
@@ -1922,7 +1871,6 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
   });
 
   test('it agrees with the equivalent `g(t) := …` assignment form', () => {
-    const ce = new ComputeEngine();
     ce.parse('g(t) := (\\cos t, \\sin t)', { strict: false }).evaluate();
     const viaAssign = ce.parse('g(0.5)', { strict: false }).N();
     const f = ce.parse('t \\mapsto (\\cos t, \\sin t)', { strict: false });
@@ -1934,7 +1882,6 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
   // `Block` only when the sequence contains an `Assign`, so a genuine statement
   // block arrives already built and a plain `(a; b)` must not lose `a`.
   test('a semicolon-delimited data body is a Tuple, not a Block', () => {
-    const ce = new ComputeEngine();
     const f = ce.parse('t \\mapsto (a; b)', {
       strict: false,
       canonical: false,
@@ -1952,14 +1899,12 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
   });
 
   test('semicolon-separated rows agree with the bare literal', () => {
-    const ce = new ComputeEngine();
     const f = ce.parse('t \\mapsto (1, 2; 3, 4)', { strict: false });
     const bare = ce.parse('(1, 2; 3, 4)', { strict: false });
     expect(ce.box(['Apply', f, 0]).evaluate().json).toEqual(bare.json);
   });
 
   test('a body that really is a statement block stays a Block', () => {
-    const ce = new ComputeEngine();
     const f = ce.parse('t \\mapsto (x := 1; x+1)', {
       strict: false,
       canonical: false,
@@ -1973,7 +1918,6 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
   });
 
   test('single-expression and undelimited bodies are unchanged', () => {
-    const ce = new ComputeEngine();
     expect(
       ce.parse('t \\mapsto (t+1)', { strict: false, canonical: false }).json
     ).toEqual(['Function', ['Add', 't', 1], 't']);
@@ -1983,7 +1927,6 @@ describe('POINT/TUPLE ARITHMETIC — point-valued `\\mapsto` body', () => {
   });
 
   test('a lambda in an argument list does not swallow the following argument', () => {
-    const ce = new ComputeEngine();
     expect(
       ce.parse('\\mathrm{Map}(x \\mapsto x^2, [1,2,3])', {
         strict: false,
@@ -2094,7 +2037,6 @@ describe('POINT/TUPLE ARITHMETIC — point LIST scaled or divided elementwise', 
   });
 
   test('dividing two point lists errors per element', () => {
-    const ce = new ComputeEngine();
     const value = ce
       .box([
         'Divide',
@@ -2217,7 +2159,6 @@ describe('POINT/TUPLE ARITHMETIC — zipped point-list quotient folds its elemen
   });
 
   test('the zipped element agrees with the single-tuple quotient', () => {
-    const ce = new ComputeEngine();
     const single = ce.box(['Divide', T, norm(T)]).evaluate();
     expect(single.operator).toBe('Tuple');
 
@@ -2233,14 +2174,12 @@ describe('POINT/TUPLE ARITHMETIC — zipped point-list quotient folds its elemen
   // quotient, and `mulN` scales a tuple through `mulTuples`), so only the
   // exact route was showing the inert product.
   test('.N() of the zipped quotient folds too', () => {
-    const ce = new ComputeEngine();
     const points = ['List', T, U];
     const n = ce.box(['Divide', points, norm(points)]).N();
     expect(n.ops!.map((op) => op.operator)).toEqual(['Tuple', 'Tuple']);
   });
 
   test('an inexact divisor list folds each element (box route)', () => {
-    const ce = new ComputeEngine();
     const r = ce
       .box([
         'Divide',
@@ -2253,7 +2192,6 @@ describe('POINT/TUPLE ARITHMETIC — zipped point-list quotient folds its elemen
   });
 
   test('an inexact divisor list folds each element (parse route)', () => {
-    const ce = new ComputeEngine();
     const r = ce.parse('\\frac{[(1,2),(3,4)]}{[1.25,2.5]}').evaluate();
     expect(r.toString()).toBe('[(0.8, 1.6),(1.2, 1.6)]');
     expect(r.ops!.map((op) => op.operator)).toEqual(['Tuple', 'Tuple']);
@@ -2270,7 +2208,6 @@ describe('POINT/TUPLE ARITHMETIC — zipped point-list quotient folds its elemen
   });
 
   test('the single-tuple quotient is unchanged', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Divide', ['Tuple', 3, 4], 5])
@@ -2290,7 +2227,6 @@ describe('POINT/TUPLE ARITHMETIC — zipped point-list quotient folds its elemen
   // short-circuit to a bare scalar `~oo`. A NaN divisor divides each
   // component too, so the quotient is the `NaN` point (CE-1583).
   test('a zero or NaN divisor answers as the single-tuple form does', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Divide', ['Tuple', 3, 4], 0])
@@ -2322,7 +2258,6 @@ describe('POINT/TUPLE ARITHMETIC — zipped point-list quotient folds its elemen
   // Control: the product route folds through `mulTuples`, which `mulImpl`
   // dispatches to before assembling a `Product` — the arm `div()` was missing.
   test('the zipped PRODUCT folds its elements, in either operand order', () => {
-    const ce = new ComputeEngine();
     const points = ['List', ['Tuple', 3, 4], ['Tuple', 6, 8]];
     const scalars = ['List', 5, 0.5];
 
@@ -2396,7 +2331,6 @@ describe('POINT/TUPLE ARITHMETIC — a point list negates point by point', () =>
   });
 
   test('a nested point negates component-wise, as the product does', () => {
-    const ce = new ComputeEngine();
     const nested = ['Tuple', 1, ['Tuple', 2, 3]];
     expect(ce.box(['Negate', nested]).evaluate().toString()).toBe(
       '(-1, (-2, -3))'
@@ -2504,7 +2438,6 @@ describe('POINT/TUPLE ARITHMETIC — a MathJSON Tuple with list coordinates does
   });
 
   test('a non-numeric tuple is refused exactly as the product refuses it', () => {
-    const ce = new ComputeEngine();
     const strings = ['Tuple', { str: 'a' }, { str: 'b' }];
     const quotient = ce.box(['Divide', strings, 2]).evaluate();
     const product = ce.box(['Multiply', 2, strings]).evaluate();
@@ -2514,7 +2447,6 @@ describe('POINT/TUPLE ARITHMETIC — a MathJSON Tuple with list coordinates does
   });
 
   test('a nested point divides component-wise, as the product scales it', () => {
-    const ce = new ComputeEngine();
     const nested = ['Tuple', 1, ['Tuple', 2, 3]];
     expect(ce.box(['Divide', nested, 2]).evaluate().toString()).toBe(
       '(1/2, (1, 3/2))'
@@ -2558,7 +2490,6 @@ describe('POINT/TUPLE ARITHMETIC — a MathJSON Tuple with list coordinates does
     // tuple that cannot be numeric (dual-review finding, both legs). The
     // gate is `couldBeNumericTuple`, the same admission the `Divide` type
     // handler uses.
-    const ce = new ComputeEngine();
     const t = ce.tuple(ce.string('a'), ce.string('b'));
     expect(t.neg().operator).toBe('Negate');
     expect(t.div(-1).operator).toBe('Negate');
@@ -2577,7 +2508,6 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
    */
 
   test('a list over zero broadcasts, on the canonical, N and value routes', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Divide', ['List', 1, 2], 0])
@@ -2608,7 +2538,6 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
   });
 
   test('each element takes its own degenerate answer: 0/0 = NaN per slot', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Divide', ['List', 0, 1], 0])
@@ -2618,7 +2547,6 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
   });
 
   test('a vector and a matrix numerator broadcast recursively', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .parse('\\frac{\\begin{pmatrix}1\\\\2\\end{pmatrix}}{0}')
@@ -2634,7 +2562,6 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
   });
 
   test('an infinite divisor broadcasts to zeros, matching the tuple answer', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Divide', ['Tuple', 1, 2], 'PositiveInfinity'])
@@ -2660,7 +2587,6 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
   });
 
   test('a NaN divisor stays a scalar NaN, as it does for tuples', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Divide', ['List', 1, 2], NaN])
@@ -2709,7 +2635,6 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
   });
 
   test('the compiled JavaScript target answers the same shape', () => {
-    const ce = new ComputeEngine();
     // This pins both the SHAPE parity (a literal-zero divisor used to
     // collapse at canonicalization before the compiler ever saw the list,
     // compiling to one scalar) and the ELEMENT encoding: under the
@@ -2731,7 +2656,6 @@ describe('COLLECTION NUMERATOR over a degenerate divisor keeps its shape', () =>
   });
 
   test('the scalar degenerate answers are unchanged', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Divide', 1, 0]).evaluate().toString()).toBe('~oo');
     expect(ce.box(['Divide', 0, 0]).evaluate().toString()).toBe('NaN');
     // `x` may be zero, so the quotient waits for its value (ROADMAP CE-95).
@@ -2755,7 +2679,6 @@ describe('A zero element times a non-finite factor has no value on every route',
    */
 
   test('the broadcast element answers NaN, like the scalar product', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Multiply', ['List', 0, 1], 'ComplexInfinity'])
@@ -2784,7 +2707,6 @@ describe('A zero element times a non-finite factor has no value on every route',
   });
 
   test('both operand orders of the scalar product agree', () => {
-    const ce = new ComputeEngine();
     const zero = ce.number(0);
     const coo = ce.ComplexInfinity;
     expect(ce._fn('Multiply', [coo, zero]).evaluate().toString()).toBe('NaN');
@@ -2792,7 +2714,6 @@ describe('A zero element times a non-finite factor has no value on every route',
   });
 
   test('the .mul() method routes answer NaN for an infinite cofactor, NaN for NaN', () => {
-    const ce = new ComputeEngine();
     const zero = ce.number(0);
     // Boxed-expression right-hand sides.
     expect(zero.mul(ce.box('PositiveInfinity')).toString()).toBe('NaN');
@@ -2852,7 +2773,6 @@ describe('a list times a point types as a list of points', () => {
     // is that error at every element. It is rejected when the expression is
     // created, as Desmos rejects it ("Cannot multiply a list of points by a
     // point"), and no type claims a list of points for it.
-    const ce = new ComputeEngine();
     const expr = ce.box([
       'Multiply',
       ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],

@@ -1,5 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+// Keep each case’s bindings local to that case.
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * A DEGENERATE big operator has structurally equal lower and upper bounds
  * (`Σ_{i=a}^{a}`): its domain is the single point `i = a`, so it has exactly
@@ -21,12 +27,10 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('degenerate big operator: symbolic bounds, index USED', () => {
   test('Sum — parse route', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\sum_{i=x}^{x} i^2').evaluate().toString()).toBe('x^2');
   });
 
   test('Sum — box route', () => {
-    const ce = new ComputeEngine();
     expect(
       ce.box(['Sum', ['Square', 'i'], ['Limits', 'i', 'x', 'x']]).evaluate()
         .toString()
@@ -34,12 +38,10 @@ describe('degenerate big operator: symbolic bounds, index USED', () => {
   });
 
   test('Product — parse route', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\prod_{i=x}^{x} 2i').evaluate().toString()).toBe('2x');
   });
 
   test('Product — box route', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Product', ['Multiply', 2, 'i'], ['Limits', 'i', 'x', 'x']])
@@ -49,7 +51,6 @@ describe('degenerate big operator: symbolic bounds, index USED', () => {
   });
 
   test('the reduction is exact; .N() numericizes as usual', () => {
-    const ce = new ComputeEngine();
     // A transcendental of an exact argument stays symbolic under both.
     expect(ce.parse('\\sum_{i=x}^{x}\\sqrt{i}').evaluate().toString()).toBe(
       'sqrt(x)'
@@ -69,7 +70,6 @@ describe('degenerate big operator: symbolic bounds, index USED', () => {
   });
 
   test('evaluateAsync agrees with evaluate', async () => {
-    const ce = new ComputeEngine();
     expect(
       (await ce.parse('\\sum_{i=x}^{x} i^2').evaluateAsync()).toString()
     ).toBe('x^2');
@@ -85,7 +85,6 @@ describe('degenerate big operator: symbolic bounds, index USED', () => {
   });
 
   test('GUARD: declines when substituting would capture', () => {
-    const ce = new ComputeEngine();
     // The inner `Sum` rebinds `x`, the symbol the outer index would become.
     const expr = ce.box([
       'Sum',
@@ -98,7 +97,6 @@ describe('degenerate big operator: symbolic bounds, index USED', () => {
   });
 
   test('GUARD: a capture-unsafe decline does not fall through to a closed form', async () => {
-    const ce = new ComputeEngine();
     // A telescoping body `g(i+1) − g(i)` whose `g` binds `x`, the symbol the
     // degenerate bound would substitute in. `symbolicSumClosedForm` performs
     // that same substitution with NO capture guard of its own, so declining
@@ -136,7 +134,6 @@ describe('degenerate big operator: symbolic bounds, index USED', () => {
 
 describe('degenerate big operator: index UNUSED folds at canonicalization', () => {
   test('Sum, symbolic bound — parse route', () => {
-    const ce = new ComputeEngine();
     // The Desmos "identity wrapper" golf spelling.
     const expr = ce.parse('\\sum_{i=d}^{d} f(x)');
     expect(expr.toString()).toBe('f(x)');
@@ -144,13 +141,11 @@ describe('degenerate big operator: index UNUSED folds at canonicalization', () =
   });
 
   test('Sum, symbolic bound — box route', () => {
-    const ce = new ComputeEngine();
     const expr = ce.box(['Sum', ['Multiply', 'a', 'y'], ['Limits', 'i', 'd', 'd']]);
     expect(expr.toString()).toBe('a * y');
   });
 
   test('Sum, literal bound', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\sum_{i=5}^{5} y').toString()).toBe('y');
     expect(
       ce.box(['Sum', 'y', ['Limits', 'i', 5, 5]]).toString()
@@ -158,7 +153,6 @@ describe('degenerate big operator: index UNUSED folds at canonicalization', () =
   });
 
   test('Product, symbolic and literal bounds', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\prod_{i=d}^{d} 2y').toString()).toBe('2y');
     expect(
       ce.box(['Product', ['Multiply', 2, 'y'], ['Limits', 'i', 5, 5]]).toString()
@@ -175,14 +169,12 @@ describe('degenerate big operator: index UNUSED folds at canonicalization', () =
   });
 
   test('a degenerate set is dropped, the other indexing sets survive', () => {
-    const ce = new ComputeEngine();
     const expr = ce.box(['Sum', 'j', ['Limits', 'i', 'd', 'd'], ['Limits', 'j', 1, 3]]);
     expect(expr.toString()).toBe('sum_(j=1)^(3)(j)');
     expect(expr.evaluate().re).toEqual(6);
   });
 
   test('an index that IS used keeps its indexing set', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\sum_{i=x}^{x} i^2').toString()).toBe(
       'sum_(i=x)^(x)(i^2)'
     );
@@ -203,7 +195,6 @@ describe('degenerate big operator: index UNUSED folds at canonicalization', () =
   });
 
   test("a dropped set's index must not be referenced by a sibling set", () => {
-    const ce = new ComputeEngine();
     // `i` does not occur in the body, but the second set's lower bound reads
     // it: dropping `Limits(i, 5, 5)` would strand that `i` free.
     const expr = ce.box([
@@ -216,7 +207,6 @@ describe('degenerate big operator: index UNUSED folds at canonicalization', () =
   });
 
   test('a clause of one value stays when an Element clause reads its index (CE-1801)', () => {
-    const ce = new ComputeEngine();
     // The collection of the `Element` clause reads `i`.
     const limits = ['Limits', 'i', 2, 2];
     const element = ['Element', 'j', ['Range', 1, 'i']];
@@ -247,7 +237,6 @@ describe('degenerate big operator: index UNUSED folds at canonicalization', () =
   });
 
   test('impure bounds are not a point (canonicalization)', () => {
-    const ce = new ComputeEngine();
     // Two independent draws, not one endpoint repeated.
     expect(
       ce
@@ -263,7 +252,6 @@ describe('degenerate big operator: index UNUSED folds at canonicalization', () =
 
 describe('degenerate big operator: unchanged behaviors', () => {
   test('literal equal bounds with the index used still enumerate', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\sum_{i=5}^{5} i^2').evaluate().re).toEqual(25);
     expect(ce.box(['Sum', ['Square', 'i'], ['Limits', 'i', 5, 5]]).evaluate().re)
       .toEqual(25);
@@ -271,7 +259,6 @@ describe('degenerate big operator: unchanged behaviors', () => {
   });
 
   test('PIN: Σ_{i=∞}^{∞} is an infinite-domain question, not a one-term one', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\sum_{i=\\infty}^{\\infty} i^2').evaluate().toString()).toBe(
       'sum_(i=+oo)^(+oo)(i^2)'
     );
@@ -291,7 +278,6 @@ describe('degenerate big operator: unchanged behaviors', () => {
     // it answers the error. A bound that only EVALUATES to an absence is a
     // different case: the sum answers `NaN` (see `missing-union-parameter-slot`
     // and the big-operator tests of `missing-marker-numeric-consumers`).
-    const ce = new ComputeEngine();
     const sum = ce.box(['Sum', ['Square', 'i'], ['Limits', 'i', 'NaN', 'NaN']]);
     expect(sum.isValid).toBe(false);
     expect(sum.evaluate().toString()).toBe(
@@ -304,7 +290,6 @@ describe('degenerate big operator: unchanged behaviors', () => {
   });
 
   test('non-degenerate sums are unchanged', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('\\sum_{i=1}^{3} i').evaluate().re).toEqual(6);
     expect(ce.parse('\\sum_{k=1}^{4}\\frac{1}{k}').evaluate().toString()).toBe(
       '25/12'
@@ -316,7 +301,6 @@ describe('degenerate big operator: unchanged behaviors', () => {
   });
 
   test('PIN: impure bounds stay symbolic under evaluate', () => {
-    const ce = new ComputeEngine();
     const sum = ce.parse(
       '\\sum_{i=\\operatorname{RandomInteger}(1,6)}^{\\operatorname{RandomInteger}(1,6)} i^2'
     );
@@ -326,7 +310,6 @@ describe('degenerate big operator: unchanged behaviors', () => {
   });
 
   test('an index-less `Limits(Nothing, a, a)` reduces to its body', () => {
-    const ce = new ComputeEngine();
     // The structural route bypasses `canonicalBigop`, so the index-less set
     // survives to the evaluate handler — this is what reaches the `Nothing`
     // branch of `degenerateBigOpTerm`.
@@ -347,7 +330,6 @@ describe('degenerate big operator: unchanged behaviors', () => {
   });
 
   test('a degenerate sum nested in a larger expression evaluates correctly', () => {
-    const ce = new ComputeEngine();
     expect(
       ce.parse('3 + \\sum_{i=x}^{x} i^2').evaluate().toString()
     ).toBe('x^2 + 3');

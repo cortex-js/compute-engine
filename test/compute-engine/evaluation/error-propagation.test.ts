@@ -7,6 +7,12 @@ import {
   errorWhere,
 } from '../../../src/compute-engine/boxed-expression/error-value';
 
+const ce = new ComputeEngine();
+
+// Keep each case’s bindings local to that case.
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Rungs 1 and 2 of the error-propagation design
  * (`docs/LANGUAGE-MODEL.md`), plus the `Nothing`
@@ -100,7 +106,6 @@ describe('ERROR PROPAGATION — rung 2: bubbling at application', () => {
   });
 
   test('the motivating case: ("a" + 1) |> (x => 99) is the embedded error', () => {
-    const ce = new ComputeEngine();
     // Not `99` (the body must not run) and not a frozen `Apply`.
     expect(
       ce
@@ -123,7 +128,6 @@ describe('ERROR PROPAGATION — rung 2: bubbling at application', () => {
   });
 
   test('applying something that IS an error bubbles it', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Apply', ERR, 5]).evaluate().toString()).toBe(
       'Error("oops")'
     );
@@ -154,7 +158,6 @@ describe('ERROR PROPAGATION — rung 2: bubbling at application', () => {
 
 describe('ERROR PROPAGATION — rung 3: operators bubble', () => {
   test('`err + 1` bubbles to the bare error', () => {
-    const ce = new ComputeEngine();
     const sum = ce.box(['Add', ERR, 1]);
     expect(sum.evaluate().operator).toBe('Error');
     expect(sum.evaluate().toString()).toBe('Error("oops")');
@@ -163,7 +166,6 @@ describe('ERROR PROPAGATION — rung 3: operators bubble', () => {
   test('a built-in operator bubbles on both the direct and the pipe route', () => {
     // `x |> f ≡ f(x)` must hold for EVERY callee (§3): rung 3 makes both
     // spellings bubble, exactly as rung 2 already did for user functions.
-    const ce = new ComputeEngine();
     expect(ce.box(['Sin', ERR]).evaluate().toString()).toBe('Error("oops")');
     expect(ce.box(['Pipe', ERR, 'Sin']).evaluate().toString()).toBe(
       'Error("oops")'
@@ -171,7 +173,6 @@ describe('ERROR PROPAGATION — rung 3: operators bubble', () => {
   });
 
   test('an operator bubbles an error EMBEDDED in an operand', () => {
-    const ce = new ComputeEngine();
     // `"a" + 1` is an invalid frozen `Add`; `Sin` of it bubbles the embedded
     // validation error, not the frozen tree.
     expect(ce.box(['Sin', BAD]).evaluate().toString()).toBe(
@@ -182,7 +183,6 @@ describe('ERROR PROPAGATION — rung 3: operators bubble', () => {
 
 describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
   test('a bubbled error carries an `ErrorTrace` of frames, innermost first', () => {
-    const ce = new ComputeEngine();
     const err = ce
       .box(['Add', ['Power', 'x', 2], ['Ln', { str: 'a' }], ['Multiply', 2, 'x']])
       .evaluate();
@@ -195,7 +195,6 @@ describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
   });
 
   test('frames accumulate across nested bubbling hops', () => {
-    const ce = new ComputeEngine();
     // `Sin("a" + 1)`: the walk records `Add` argument 1, the bubbling `Sin`
     // node records itself.
     expect(ce.box(['Sin', BAD]).evaluate().json).toEqual([
@@ -207,7 +206,6 @@ describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
   });
 
   test('`errorFrames()`/`errorWhere()` decode the breadcrumb', () => {
-    const ce = new ComputeEngine();
     const err = ce.box(['Sin', BAD]).evaluate();
     expect(errorFrames(err)).toEqual([
       { operator: 'Add', index: 1 },
@@ -222,18 +220,15 @@ describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
   });
 
   test('an error raised in place carries NO breadcrumb (historical shape)', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(ERR).evaluate().json).toEqual(['Error', "'oops'"]);
   });
 
   test('the breadcrumb survives a `box()`/`evaluate()` round trip', () => {
-    const ce = new ComputeEngine();
     const err = ce.box(['Sin', BAD]).evaluate();
     expect(ce.box(err.json).evaluate().json).toEqual(err.json);
   });
 
   test('the breadcrumb is not displayed: `toString()` and LaTeX stay compact', () => {
-    const ce = new ComputeEngine();
     const bubbled = ce.box(['Sin', ERR]).evaluate();
     const raw = ce.box(ERR);
     expect(bubbled.toString()).toBe(raw.toString());
@@ -285,7 +280,6 @@ describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
 
 describe('ERROR PROPAGATION — rung 3: collections freeze, they never bubble', () => {
   test('a `List` keeps the failed cell in place', () => {
-    const ce = new ComputeEngine();
     const list = ce.box(['List', 1, ['Ln', { str: 'a' }], 3]).evaluate();
     expect(list.operator).toBe('List');
     expect(list.count).toBe(3);
@@ -297,7 +291,6 @@ describe('ERROR PROPAGATION — rung 3: collections freeze, they never bubble', 
   test('a `Tuple` keeps the failed cell in place', () => {
     // Measured regression of the naive rung-3 prototype (§6a.2): `Tuple`
     // bubbled because its exemption had ridden on laziness.
-    const ce = new ComputeEngine();
     const tuple = ce.box(['Tuple', 1, ['Ln', { str: 'a' }]]).evaluate();
     expect(tuple.operator).toBe('Tuple');
     expect(tuple.count).toBe(2);
@@ -307,7 +300,6 @@ describe('ERROR PROPAGATION — rung 3: collections freeze, they never bubble', 
     // `Dictionary` has no operator definition (§6a.2 open question): its
     // values take the ordinary per-value evaluation path, so the error
     // bubbles WITHIN the cell and the dictionary survives.
-    const ce = new ComputeEngine();
     const dict = ce
       .box(['Dictionary', ['KeyValuePair', { str: 'k' }, BAD]])
       .evaluate();
@@ -319,7 +311,6 @@ describe('ERROR PROPAGATION — rung 3: collections freeze, they never bubble', 
   test('`Length` of a list with a failed cell counts the cell', () => {
     // The list is a collection with a failed cell: `Length` reads its count
     // and does not demand the value of any cell.
-    const ce = new ComputeEngine();
     expect(
       ce.box(['Length', ['List', 1, ['Ln', { str: 'a' }], 3]]).evaluate().json
     ).toEqual(3);
@@ -342,32 +333,27 @@ describe('ERROR PROPAGATION — NaN does not short-circuit', () => {
   test('the rescue idiom still reaches the inspecting function', () => {
     // The gap-handling idiom §3.1 names: a NaN short-circuit would make this
     // impossible, because the predicate would never be applied.
-    const ce = new ComputeEngine();
     expect(ce.box(['Pipe', 'NaN', 'IsMissing']).evaluate().symbol).toBe('True');
     expect(ce.box(['IsMissing', 'NaN']).evaluate().symbol).toBe('True');
   });
 
   test('`IsError` is False on NaN', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['IsError', 'NaN']).evaluate().symbol).toBe('False');
   });
 });
 
 describe('ERROR PROPAGATION — rung 1: IsError', () => {
   test('True on an error value and on a value embedding one', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['IsError', ERR]).evaluate().symbol).toBe('True');
     expect(ce.box(['IsError', BAD]).evaluate().symbol).toBe('True');
   });
 
   test('False on numbers, symbols, strings, NaN and Nothing', () => {
-    const ce = new ComputeEngine();
     for (const x of [5, 'x', { str: 'a' }, 'NaN', 'Nothing', 'Pi'] as const)
       expect(ce.box(['IsError', x]).evaluate().symbol).toBe('False');
   });
 
   test('reports a failure that only happens at EVALUATION', () => {
-    const ce = new ComputeEngine();
     // A `Match` with no matching case evaluates to `Error("match-no-case", …)`.
     expect(
       ce
@@ -377,7 +363,6 @@ describe('ERROR PROPAGATION — rung 1: IsError', () => {
   });
 
   test('route parity: box, ce.function and Epsil agree', () => {
-    const ce = new ComputeEngine();
     expect(ce.function('IsError', [ce.box(BAD)]).evaluate().symbol).toBe(
       'True'
     );
@@ -397,14 +382,12 @@ describe('ERROR PROPAGATION — rung 1: IsError', () => {
    * (`IsError`, `Type`, `Match`) inspects the error on every route alike.
    */
   test('`("a" + 1) |> IsError` is True — the observer sees the error', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Pipe', BAD, 'IsError']).evaluate().symbol).toBe('True');
     expect(ce.box(['IsError', BAD]).evaluate().symbol).toBe('True');
     expect(epsil('("a" + 1) |> IsError')).toBe('"True"');
   });
 
   test('`Type` is likewise an observer on both routes', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Type', BAD]).evaluate().toString()).toBe(
       'TypeFrom("error")'
     );
@@ -420,7 +403,6 @@ describe('ERROR PROPAGATION — Nothing: an argument like any other, route parit
   const nullary =
     'Error(ErrorCode("incompatible-type", "number", "nothing"), "Nothing")';
   test('the three routes agree for a named function', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'f', ['Function', ['Add', 'x', 1], 'x']]).evaluate();
     expect(ce.box(['f', 'Nothing']).evaluate().toString()).toBe(nullary);
     expect(ce.box(['Pipe', 'Nothing', 'f']).evaluate().toString()).toBe(
@@ -432,7 +414,6 @@ describe('ERROR PROPAGATION — Nothing: an argument like any other, route parit
   });
 
   test('the three routes agree for a `Function` literal callee', () => {
-    const ce = new ComputeEngine();
     const lit: MathJsonExpression = ['Function', ['Add', 'x', 1], 'x'];
     expect(ce.box(['Apply', lit, 'Nothing']).evaluate().toString()).toBe(
       nullary
@@ -495,7 +476,6 @@ describe('ERROR PROPAGATION — collection-embedded errors do not bubble', () =>
   });
 
   test('`IsError` follows the same rule (it asks the same question)', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['IsError', ['List', 1, BAD]]).evaluate().symbol).toBe(
       'False'
     );
@@ -508,7 +488,6 @@ describe('ERROR PROPAGATION — a non-callable value def reports the CALLEE', ()
   // must win over the argument's error — the same gate `applyFunctionLiteral`
   // makes before beta-reducing (`value.type.matches('function')`).
   test('`a := 5; a("x" + 1)` reports the non-callable callee', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'a', 5]).evaluate();
     const calleeError =
       'Error(ErrorCode("incompatible-type", "function", "5"), "5")';
@@ -518,7 +497,6 @@ describe('ERROR PROPAGATION — a non-callable value def reports the CALLEE', ()
   });
 
   test('a function-typed value def still bubbles the argument error', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'b', ['Function', ['Add', 'x', 1], 'x']]).evaluate();
     expect(ce.box(['b', BAD]).evaluate().toString()).toBe(
       'Error(ErrorCode("incompatible-type", "number", "string"), "a")'
@@ -769,7 +747,6 @@ describe('ERROR PROPAGATION — the frame of a sum or a product names the operan
 
 describe('ERROR PROPAGATION — IsError arity and purity', () => {
   test('`IsError()` is an arity error, not a boolean', () => {
-    const ce = new ComputeEngine();
     // Without the arity guard the missing-operand marker would be inspected
     // like any other operand and answer `True`.
     expect(ce.box(['IsError']).evaluate().toString()).toBe('Error("missing")');
@@ -812,7 +789,6 @@ describe('ERROR PROPAGATION — async, first-error and partial application', () 
   });
 
   test('with several error arguments, the FIRST one bubbles', () => {
-    const ce = new ComputeEngine();
     const two: MathJsonExpression = ['Function', ['Add', 'x', 'y'], 'x', 'y'];
     ce.box(['Assign', 'h', two]).evaluate();
     expect(
@@ -861,7 +837,6 @@ describe('ERROR PROPAGATION — rung 3: the §8a route-divergence residue is clo
     ['Together', embedded],
     ['Distribute', embedded],
   ])('`%s` agrees on the direct and the pipe route', (op, expected) => {
-    const ce = new ComputeEngine();
     expect(ce.box([op, BAD]).evaluate().toString()).toBe(expected);
     expect(ce.box(['Pipe', BAD, op]).evaluate().toString()).toBe(expected);
   });
@@ -870,14 +845,12 @@ describe('ERROR PROPAGATION — rung 3: the §8a route-divergence residue is clo
     // `Simplify`'s handler EVALUATES its operand before simplifying, and that
     // evaluation bubbles on its own terms — so both routes yield the bare
     // error rather than the frozen tree.
-    const ce = new ComputeEngine();
     const bare = 'Error(ErrorCode("incompatible-type", "number", "string"), "a")';
     expect(ce.box(['Simplify', BAD]).evaluate().toString()).toBe(bare);
     expect(ce.box(['Pipe', BAD, 'Simplify']).evaluate().toString()).toBe(bare);
   });
 
   test('`Hold` holds a failed expression on both routes', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Hold', BAD]).evaluate().operator).toBe('Hold');
     expect(ce.box(['Pipe', BAD, 'Hold']).evaluate().operator).toBe('Hold');
   });
@@ -964,7 +937,6 @@ describe('ERROR PROPAGATION — Nothing: a written or a computed argument is bou
   });
 
   test('a middle-position `Nothing` keeps its position', () => {
-    const ce = new ComputeEngine();
     // `Apply(x, y => x + y, Nothing, 5)`: `Nothing` binds `x` and `5` binds
     // `y`, so `x + y` is the `incompatible-type` error of `Add`.
     const lit: MathJsonExpression = ['Function', ['Add', 'x', 'y'], 'x', 'y'];
