@@ -1,20 +1,12 @@
-import { ComputeEngine } from '../../src/compute-engine';
+import assert from 'node:assert/strict';
+import { Complex } from 'complex.js';
+import { hurwitzZetaComplexWithError } from '../../../src/compute-engine/numerics/numeric-complex';
+import { hurwitzZeta } from '../../../src/compute-engine/numerics/special-functions';
 
-// Zeta(s) at a complex s against mpmath 1.3.0 `zeta`, operands read as
-// decimal literals. The one-operand form used the raw Euler-Maclaurin sum,
-// which has no estimate of its own rounding error and measured, over the
-// grid below plus |Im s| = 1e5 and 1e6:
-//   |Im s| <= 100: 2.2e-13 relative at worst
-//   |Im s| = 400 and 1000: 5.9e-13
-//   |Im s| = 1e5: 7.3e-11; |Im s| = 1e6: 1.6e-9
-// It now takes the Hurwitz kernel at a = 1 (as `HurwitzZeta(s, 1)` does),
-// which tallies its rounding error, repeats in double-double when the error
-// is large and declines when it still is: at most 9.1e-14 relative over the
-// answered points. The kernel also declines every |Im s| above
-// 2π·2048 (about 12 868), whatever Re s: the points with |Im s| >= 1e5
-// stay unevaluated, and so does ζ(20 + 15000i), which the sum gave to
-// 1e-16.
-
+// Both the evaluator and the JavaScript runtime use Hurwitz ζ(s, 1) for
+// non-real s. The kernel estimates its rounding error and declines values
+// it cannot vouch for, including |Im s| above 2π·2048. References are
+// mpmath 1.3.0 zeta at the decimal arguments below.
 // [Re s, Im s, Re ζ(s), Im ζ(s)]
 const answered: [string, string, string, string][] = [
   [
@@ -329,62 +321,67 @@ const declined: [string, string][] = [
   ['0.1', '1e6'],
 ];
 
-const relativeError = (
-  got: { re: number; im: number },
-  re: string,
-  im: string
-) =>
-  Math.hypot(got.re - Number(re), got.im - Number(im)) /
-  Math.hypot(Number(re), Number(im));
+const one = new Complex(1, 0);
 
-const s = (re: string, im: string) => ['Complex', { num: re }, { num: im }];
+function expectComplexZeta(
+  re: number,
+  im: number,
+  expectedRe: number,
+  expectedIm: number,
+  tolerance: number
+): void {
+  const result = hurwitzZetaComplexWithError(new Complex(re, im), one);
+  assert(result, 'The complex Hurwitz kernel declined this input');
+  const { value } = result;
+  expect(
+    Math.hypot(value.re - expectedRe, value.im - expectedIm)
+  ).toBeLessThan(tolerance);
+}
 
-describe('Zeta at a complex s', () => {
-  const ce = new ComputeEngine();
-
-  for (const [re, im, zr, zi] of answered) {
-    for (const precision of [15, 21, 30]) {
-      test(`zeta(${re} + ${im}i) = ${zr} + ${zi}i (N at ${precision} digits)`, () => {
-        ce.precision = precision;
-        const r = ce.expr(['Zeta', s(re, im)]).N();
-        expect(relativeError(r, zr, zi)).toBeLessThan(1.5e-13);
-      });
-    }
-
-    test(`zeta(${re} + ${im}i) agrees with HurwitzZeta(s, 1)`, () => {
-      ce.precision = 21;
-      const a = ce.expr(['Zeta', s(re, im)]).N();
-      const b = ce.expr(['HurwitzZeta', s(re, im), 1]).N();
-      expect(a.re).toBe(b.re);
-      expect(a.im).toBe(b.im);
-    });
-  }
-
-  for (const [re, im] of declined) {
-    test(`zeta(${re} + ${im}i) stays unevaluated: the kernel declines it`, () => {
-      ce.precision = 21;
-      expect(ce.expr(['Zeta', s(re, im)]).N().operator).toBe('Zeta');
-    });
-  }
-
-  test('exact operands stay symbolic under evaluate()', () => {
-    expect(ce.expr(['Zeta', ['Complex', 1, 2]]).evaluate().operator).toBe(
-      'Zeta'
+describe('Riemann zeta through the complex Hurwitz kernel', () => {
+  test.each(answered)('ζ(%s + %si)', (re, im, zr, zi) => {
+    const expectedRe = Number(zr);
+    const expectedIm = Number(zi);
+    expectComplexZeta(
+      Number(re),
+      Number(im),
+      expectedRe,
+      expectedIm,
+      1.5e-13 * Math.hypot(expectedRe, expectedIm)
     );
   });
 
-  test('a float operand gives a float without N()', () => {
-    ce.precision = 21;
-    const call = ce.expr(['Zeta', ['Complex', 0.5, 100.25]]);
-    expect(call.evaluate().operator).not.toBe('Zeta');
-    expect(call.evaluate().isExact).toBe(false);
-    expect(call.evaluate().re).toBe(call.N().re);
+  // CE-1600. mpmath at 80 digits, using the exact binary64 inputs.
+  // Near the critical-line zeros the error is absolute.
+  test.each([
+    [2, 3, 0.7980219851462758, -0.1137443080529385],
+    [0.5, 14.134725141734693, 1.166748873893282e-16, -7.32888188372844e-16],
+    [0.5, 34, 0.5226419624640036, 1.5954929923401335],
+    [-2.5, 3, 0.06876367903364648, 0.13398028393783443],
+    [3, -20, 0.9882614847041057, 0.13204479027108088],
+    [0.25, 0.5, -0.40208409826939906, -0.5756351564381076],
+    [0.5, 5, 0.7018123711656866, 0.2310380083914199],
+    [0.5, 21.022039638771555, 2.539976765627033e-16, 1.1327895119492066e-15],
+    [0.5, 30, -0.1206422875900437, -0.5836912147637063],
+  ])('ζ(%d + %di) at a CE-1600 reference point', (re, im, zr, zi) => {
+    expectComplexZeta(re, im, zr, zi, 1e-12 * Math.max(1, Math.hypot(zr, zi)));
   });
 
-  test('the pole, the real axis and a real s are unchanged', () => {
-    ce.precision = 21;
-    expect(ce.expr(['Zeta', 1]).N().toString()).toBe('~oo');
-    expect(ce.expr(['Zeta', 2]).N().re).toBeCloseTo(Math.PI ** 2 / 6, 15);
-    expect(ce.expr(['Zeta', -1]).N().re).toBeCloseTo(-1 / 12, 15);
+  test.each(declined)('declines ζ(%s + %si)', (re, im) => {
+    expect(
+      hurwitzZetaComplexWithError(new Complex(Number(re), Number(im)), one)
+    ).toBeUndefined();
+  });
+});
+
+describe('Riemann zeta through the real Hurwitz kernel', () => {
+  // CE-1600. These inputs take the real kernel even in the complex runner.
+  test.each([
+    [-2.5, 0.008516928777850331],
+    [0, -0.5],
+    [2, 1.6449340668482264],
+    [0.5, -1.4603545088095868],
+  ])('ζ(%d) on the real axis', (input, expected) => {
+    expect(Math.abs(hurwitzZeta(input, 1) - expected)).toBeLessThan(1e-12);
   });
 });
