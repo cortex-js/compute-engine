@@ -91,7 +91,8 @@ The main tree is `{{REPO}}`.{{MACHINE}}
    - Otherwise the commit has a defect: fix the source, and add a test for the
      case. A change to the logic of `src/` of more than about five lines gets
      a dual review with the `review-files` skill on the changed files in the
-     worktree, at most two rounds. If the Codex reviewer fails on a usage
+     worktree, at most three rounds (`~/.claude/review-common/PIPELINE.md`
+     step 8a). If the Codex reviewer fails on a usage
      limit, finish the Claude review and say so in the report.
    - When you cannot make a sound fix (no option is clearly sound, a
      documented contract changes, or the cause is not found), change nothing

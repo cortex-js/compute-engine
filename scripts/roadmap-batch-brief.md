@@ -116,7 +116,9 @@ is still going without the lock competes with the next holder.
    new test file does not replace it, because the reviewers look for the
    cases that the tests do not hold. Use the `review-files` skill on the
    changed files in the worktree.
-   At most two review rounds. If the Codex reviewer fails on a usage limit,
+   At most three review rounds, as `~/.claude/review-common/PIPELINE.md`
+   step 8a says, because a fix of the second round's findings that no
+   reviewer reads can bring a new defect. If the Codex reviewer fails on a usage limit,
    finish the Claude review and say so in the report.
 8. Deliver: `git -C /tmp/wt-{{NAME}} diff HEAD > /tmp/{{NAME}}.patch` (copy
    new untracked files by hand), then `git apply --check` and `git apply` in
