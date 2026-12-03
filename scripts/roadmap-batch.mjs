@@ -154,7 +154,7 @@ const sessionsDir = join(homedir(), '.claude', 'sessions');
 
 const usage =
   'Usage: npm run roadmap-batch -- <n | CE-1,CE-2> [--one-at-a-time] [--dry-run]\n' +
-  '   or: roadmap-batch.mjs [--queue <file>] [--out <dir>] [--count <n> | --items CE-1,CE-2] [--concurrency 3 | --one-at-a-time] [--[no-]secondary] [--dry-run]\n' +
+  '   or: roadmap-batch.mjs [--queue <file>] [--out <dir>] [--count <n> | --items CE-1,CE-2] [--concurrency 3 | --one-at-a-time] [--[no-]secondary] [--model opus] [--dry-run]\n' +
   '   or: roadmap-batch.mjs --stop';
 const { values, positionals } = parseArgs({
   allowPositionals: true,
