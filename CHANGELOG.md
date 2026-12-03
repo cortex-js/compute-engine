@@ -89,8 +89,10 @@
   `list<integer>` and fits `list<number>`: `[1, NaN]` was refused at
   `list<real>` already, and `[1.5, NaN]` now is too. A `Missing` element, an
   element with no value and a lazy collection such as `Range(1, 3)` are not
-  refused. Library operators do not change: they check the elements when
-  they run.
+  refused. A character element is not refused at a parameter whose element
+  type holds `string`, because a local whose first value is a list of
+  characters is typed `list<string>`. Library operators do not change: they
+  check the elements when they run.
 
 - **The type of a call of a generic function with a `broadcastable<T>`
   parameter holds the value for an argument that is not a list** (CE-2189).

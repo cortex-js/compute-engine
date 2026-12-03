@@ -462,3 +462,34 @@ function g(ys) { f(ys) }
     );
   });
 });
+
+// A local whose first value is a list of characters is typed `list<string>`
+// (`widenLocalType()`), and a callback that `map` applies to the chunks of
+// that local has its parameter typed `list<string>` from it. A chunk that
+// holds strings and characters (`test/epsil/corpus/exercism/atbash-cipher.epsil`)
+// is admitted: the element check admits a character at `string`. A chunk of
+// characters only is refused by its type, before the element check.
+describe('a list parameter typed from a local of characters admits the characters', () => {
+  test('a chunk of strings and characters is joined', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `up(c) = String(c) if c == "a" else c
+encode(s) = do {
+  let kept = characters(s)
+  stringJoin(map(g => stringJoin(g, ""), chunk(map(up, kept), 2)), " ")
+}
+encode("abca")`
+    );
+    expect(result.value!.toString()).toBe('"ab ca"');
+  });
+
+  test('a string element is still refused at a list of integers', () => {
+    const ce = new ComputeEngine();
+    const call = ce.box([
+      'Apply',
+      ['Function', ['Block', ['At', 'x', 1]], ['Typed', 'x', "'list<integer>'"]],
+      ['List', 1, { str: 'a' }],
+    ]);
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+  });
+});
