@@ -2784,10 +2784,16 @@ export function listElementRefuted(op: Expression, param: Type): boolean {
  * element type holds by its elements: each element is valid, the element
  * type refuses none (`listElementRefused()`), one element has a type that
  * fits the element type (so that the type of the call is not `error`:
- * `[NaN]` and `[(Missing, 3)]` stay refused), and the shape of the list
- * overlaps that of the arm. Such a list is admitted provisionally at a
- * parameter of a user function, whose evaluation checks the evaluated list
- * again.
+ * `[NaN]` and `[(Missing, 3)]` stay refused), one element is a `NaN` or an
+ * absent value that the element type accepts (`acceptsAbsentOrNaNValueAt()`),
+ * and the shape of the list overlaps that of the arm. Such a list is
+ * admitted provisionally at a parameter of a user function, whose
+ * evaluation checks the evaluated list again.
+ *
+ * A list with no such element is left to the types: a list of `Range` rows
+ * (`list<range>`) is refused at a `matrix` parameter of a user function
+ * (`admitsRangeRowsAsMatrix()`), although each range is a
+ * `list<number^?>`.
  *
  * The overlap test of the types compares the element types of the list and
  * of the parameter in either direction only, so a union element type that
@@ -2819,6 +2825,7 @@ export function listElementsAdmitted(op: Expression, param: Type): boolean {
     return (
       element !== undefined &&
       op.ops.some((el) => isSubtype(el.type.type, element)) &&
+      op.ops.some((el) => acceptsAbsentOrNaNValueAt(el, element)) &&
       !op.ops.some((el) => listElementRefused(el, element)) &&
       typesOverlap(shapeOf(listType), shapeOf(arm))
     );

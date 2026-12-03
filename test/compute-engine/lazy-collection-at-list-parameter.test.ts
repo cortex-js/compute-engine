@@ -113,11 +113,12 @@ describe('LAZY COLLECTION AT A LIST PARAMETER', () => {
     expect(value.toString()).toContain(argType);
   });
 
-  test('an eager list with a NaN element is still refused', () => {
-    // The `nan` arm is waived only for a LAZY collection, where it records
-    // the possibility of an out-of-range read. An eager list holds the NaN.
+  test('an eager list with a NaN element is accepted, as a NaN argument is', () => {
+    // A `NaN` element fits `list<real>` as a `NaN` argument fits `real`
+    // (CE-2272). A list of `NaN` elements only is still refused.
     const ce = engine('real');
-    const value = ce.box(['s', ['List', 1, 'NaN']]).evaluate();
+    expect(ce.box(['s', ['List', 1, 'NaN']]).isValid).toBe(true);
+    const value = ce.box(['s', ['List', 'NaN']]).evaluate();
     expect(value.isValid).toBe(false);
     expect(value.toString()).toContain('incompatible-type');
   });
