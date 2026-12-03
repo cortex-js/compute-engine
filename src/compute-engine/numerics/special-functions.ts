@@ -1199,7 +1199,10 @@ export function bigGammaln(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   );
 }
 
-function gammalnCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+/** Cache identity and cancellation state for the arbitrary-precision Gamma kernel. */
+export type GammaContext = Pick<ComputeEngine, '_deadline' | '_deadlineFrame'>;
+
+function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   if (!z.isFinite()) return BigDecimal.NAN;
 
   // Reflection: ln(Gamma(z)) = ln(pi) - ln(|sin(pi*z)|) - ln(Gamma(1-z))
@@ -1407,12 +1410,12 @@ function toGridBits(x: BigNum, B: bigint): bigint {
  * calls at alternating precisions do not rebuild it.
  */
 const stirlingCoefficientCache = new WeakMap<
-  ComputeEngine,
+  GammaContext,
   { bits: number; coeffs: bigint[] }
 >();
 
 function stirlingCoefficientsFixed(
-  ce: ComputeEngine,
+  ce: GammaContext,
   minTerms: number,
   bits: number
 ): { bits: number; coeffs: bigint[] } {
@@ -1654,7 +1657,7 @@ function bigSinPi(x: BigNum, prec: number): BigNum {
  * Note: integer fast paths are in bigGammaln (returning exact ln(n!)).
  * bigGamma goes through exp(ln(...)) so the result is a full-precision float.
  */
-export function bigGamma(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+export function bigGamma(ce: GammaContext, z: BigNum, prec: number): BigNum {
   // Exact: positive integer → (z-1)! (precision-independent, skip the
   // guard). Beyond MAX_EXACT_FACTORIAL_N, fall through to the general path.
   if (z.isInteger() && z.isPositive()) {
@@ -1679,7 +1682,7 @@ export function bigGamma(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   return result;
 }
 
-function gammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+function gammaCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   // Reflection for z < 0.5: Gamma(z) = pi / (sin(pi*z) * Gamma(1-z))
   if (z.lt(BigDecimal.HALF)) {
     // `sin(π·z)` from the distance of z to the nearest integer
@@ -1811,10 +1814,10 @@ export function computeBernoulliEven(
  * garbage-collected (mirrors `factIndexCache` in
  * `boxed-expression/constraint-subject.ts`).
  */
-const bernoulliCache = new WeakMap<ComputeEngine, [bigint, bigint][]>();
+const bernoulliCache = new WeakMap<GammaContext, [bigint, bigint][]>();
 
 export function getBernoulliRationals(
-  ce: ComputeEngine,
+  ce: GammaContext,
   minTerms: number
 ): [bigint, bigint][] {
   const existing = bernoulliCache.get(ce);

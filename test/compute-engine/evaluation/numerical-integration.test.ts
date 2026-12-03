@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { isNumber } from '../../src/compute-engine/boxed-expression/type-guards';
+import { ComputeEngine } from '../../../src/compute-engine';
+import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
 
 /**
  * `NIntegrate(f, a, b)` uses the same methods, in the same order, as
@@ -291,5 +291,33 @@ describe('NIntegrate of a function given by its name', () => {
       evaluate: engine.parse('x \\mapsto 1/x^2'),
     } as any);
     expect(named('h', -1, 2, engine).re).toBe(Infinity);
+  });
+});
+
+describe('Integrate with a peak near a bound', () => {
+  const engine = new ComputeEngine();
+
+  test('Integrate encloses a narrow peak at the bound', () => {
+    const value = (latex: string) =>
+      (engine.parse(latex).N().json as [string, number, number]).slice(1);
+    const [v1, e1] = value('\\int_0^1 e^{-10^8 x}\\,dx');
+    expect(Math.abs(v1 - 1e-8)).toBeLessThanOrEqual(e1);
+    expect(e1).toBeLessThan(1e-18);
+    const [v2, e2] = value('\\int_0^1 \\frac{e^{-10^8 x}}{x^{0.99}}\\,dx');
+    const expected = 1e8 ** (0.99 - 1) * 99.4325851191506;
+    expect(Math.abs(v2 - expected)).toBeLessThanOrEqual(e2);
+    expect(e2).toBeLessThan(1);
+  });
+
+  test('Integrate finds a peak that underflows at the nodes (CE-1312)', () => {
+    const value = engine
+      .box([
+        'Integrate',
+        ['Multiply', ['Power', 'x', 25], ['Exp', ['Negate', 'x']]],
+        ['Limits', 'x', 0, 1e7],
+      ])
+      .N().re;
+    const expected = 1.5511210043330986e25; // 25!
+    expect(Math.abs(value - expected)).toBeLessThan(1e-9 * expected);
   });
 });

@@ -71,6 +71,13 @@ Jest discovers `jest.config.cjs` automatically. For example, run
 `npx jest -w 2 -- test/compute-engine/arithmetic.test.ts`; no `--config` flag is
 needed.
 
+For Bessel functions, run the direct kernel suite at
+`test/compute-engine/numerics/bessel.test.ts` or the boxed operator suite at
+`test/compute-engine/evaluation/bessel.test.ts`. Set `CE_NIGHTLY=1` on the
+kernel run to check every reference row at all three precisions. The full
+nightly pipeline also runs this grid. The standalone `npm run test:nightly`
+command selects only the files under `test/compute-engine/nightly/`.
+
 A file-name pattern does not select every compiler test. The pattern
 `test/compute-engine/compile-` misses `compile.test.ts` and
 `list-valued-summand-compile.test.ts`, and about 35 other test files compile to

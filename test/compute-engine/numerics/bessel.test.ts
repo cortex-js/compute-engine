@@ -1,37 +1,69 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { BigDecimal } from '../../src/big-decimal';
+import { BigDecimal } from '../../../src/big-decimal';
+import {
+  bigBessel,
+  type BesselKind,
+} from '../../../src/compute-engine/numerics/bessel-big';
+import {
+  besselJ,
+  besselY,
+  type HurwitzOperand,
+} from '../../../src/compute-engine/numerics/special-functions';
 
-// BesselJ, BesselY, BesselI and BesselK of a real order and a real argument
-// above machine precision. The golden rows are mpmath 1.3.0 at 140 digits
-// (besselj, bessely, besseli, besselk), rounded to 100: `.N()` at 30, 50 and
-// 100 digits must agree with each to a relative 10^-(p-1), where p is the
-// precision asked for. Measured over a grid of 2,300 cases in orders 0 to 200
-// and arguments 10^-5 to 10^5, the largest error is 0.46 of that bound.
+// The reference values are mpmath at 30 digits, rounded to the nearest
+// double. The error is measured against max(|value|, √(2/(πx))), the size
+// of the oscillation: next to a zero of the function only the absolute
+// error is meaningful.
 
-type Kind = 'J' | 'Y' | 'I' | 'K';
+// [n, x, J_n(x), Y_n(x)]
+const machineRows: [number, number, number, number][] = [
+  [0, 11.5, -0.06765394811166522, -0.22523211169118787],
+  [5, 18, -0.15537009877904934, -0.11248750441606524],
+  [8, 27.75, -0.15293691277472263, 0.023707710080783474],
+  [12, 40, -0.12697799611784807, -0.02362655484363334],
+  [12, 16, 0.11240023492610679, 0.21597027298252575],
+  [30, 60, 0.06819856782673352, 0.08717051871102699],
+  [30, 150, -0.00940746499288182, -0.06513921207907812],
+  [80, 40, 1.029563089370401e-17, -446270248643570.3],
+  [0, 1.5, 0.5118276717359181, 0.38244892379775886],
+  [1, 2.5, 0.49709410246427405, 0.1459181379667858],
+  [3, 100, 0.07628420172033194, 0.02344578668776091],
+  [0, 1000, 0.024786686152420176, 0.0047159179776228135],
+  [-3, 7.5, 0.2580609131934603, -0.15970759193793513],
+  [2, 0.01, 1.2499895833658854e-5, -12732.713800775047],
+];
 
-const ce = new ComputeEngine();
-
-function operand(s: string): unknown {
-  if (s.includes('/')) {
-    const [a, b] = s.split('/');
-    return ['Rational', Number(a), Number(b)];
-  }
-  return /^-?\d+$/.test(s) ? Number(s) : { num: s };
+function error(actual: number, expected: number, x: number): number {
+  const scale = Math.max(Math.abs(expected), Math.sqrt(2 / (Math.PI * x)));
+  return Math.abs(actual - expected) / scale;
 }
 
-function bessel(kind: Kind, order: string, x: string) {
-  return ce.expr([`Bessel${kind}`, operand(order), operand(x)] as any);
-}
+describe('REAL BESSEL KERNELS', () => {
+  test.each(machineRows)('J_%p(%p)', (n, x, j) => {
+    // J_80(40) is 10⁻¹⁷: its relative error is checked too.
+    if (Math.abs(n) > x)
+      expect(Math.abs(besselJ(n, x) / j - 1)).toBeLessThan(1e-14);
+    else expect(error(besselJ(n, x), j, x)).toBeLessThan(2e-14);
+  });
 
-function relativeError(actual: string, expected: string, digits: number) {
-  BigDecimal.precision = digits + 30;
-  const a = new BigDecimal(actual);
-  const e = new BigDecimal(expected);
-  return a.sub(e).abs().div(e.abs());
-}
+  test.each(machineRows)('Y_%p(%p)', (n, x, _, y) => {
+    expect(error(besselY(n, x), y, x)).toBeLessThan(2e-14);
+  });
 
-const GOLDEN: [Kind, string, string, string][] = [
+  // Y_200(1) is about -2.02·10⁴³²: the recurrence overflows a double and
+  // gives -∞, not ∞ − ∞ = NaN at the next step.
+  test.each([
+    [200, 1, -Infinity],
+    [-200, 1, -Infinity],
+    [-201, 1, Infinity],
+    [170, 1, -Infinity],
+  ])('Y_%p(%p) overflows to %p', (n, x, y) => {
+    expect(besselY(n, x)).toBe(y);
+  });
+});
+
+// mpmath 1.3.0 at 140 digits, rounded to 100. The error bound at
+// precision p is 10^-(p-1) relative to the reference value.
+const GOLDEN: [BesselKind, string, string, string][] = [
   [
     'J',
     '0',
@@ -280,129 +312,77 @@ const GOLDEN: [Kind, string, string, string][] = [
   ],
 ];
 
-describe('BESSEL FUNCTIONS AT ARBITRARY PRECISION (mpmath golden table)', () => {
+const nightly = process.env.CE_NIGHTLY === '1';
+// One 100-digit case per function in the standard run. Nightly checks
+// every row at 30, 50 and 100 digits.
+const highPrecisionSentinels = new Set([
+  'J:0:5000',
+  'Y:5/2:0.00001',
+  'I:3:-2.5',
+  'K:33.25:200',
+]);
+
+// The context keys the Gamma caches and carries any active deadline.
+const context = {};
+
+function operand(s: string): HurwitzOperand {
+  const slash = s.indexOf('/');
+  if (slash < 0) return new BigDecimal(s);
+  return [BigInt(s.slice(0, slash)), BigInt(s.slice(slash + 1))];
+}
+
+function expectBessel(
+  kind: BesselKind,
+  order: string,
+  x: string,
+  expected: string,
+  digits: number,
+  tolerance: string
+): void {
+  const value = bigBessel(context, kind, operand(order), operand(x), digits);
+  const reference = new BigDecimal(expected);
+  // A decline fails the same assertion as a value outside the tolerance.
+  const relativeError = value
+    ?.sub(reference, digits + 30)
+    .abs()
+    .div(reference.abs(), digits + 30);
+  expect(relativeError?.lte(new BigDecimal(tolerance))).toBe(true);
+}
+
+describe('arbitrary-precision Bessel kernels', () => {
   for (const digits of [30, 50, 100]) {
     for (const [kind, order, x, expected] of GOLDEN) {
-      test(`N(Bessel${kind}(${order}, ${x}), ${digits}) = ${expected.slice(0, 12)}…`, () => {
-        ce.precision = digits;
-        const value = bessel(kind, order, x).N();
-        const got = (value.bignumRe ?? value.re).toString();
-        const bound = new BigDecimal(`1e-${digits - 1}`);
-        expect(relativeError(got, expected, digits).lte(bound)).toBe(true);
-        ce.precision = 'machine';
+      if (
+        !nightly &&
+        digits !== 30 &&
+        !(digits === 100 && highPrecisionSentinels.has(`${kind}:${order}:${x}`))
+      )
+        continue;
+      test(`${kind}_${order}(${x}) at ${digits} digits`, () => {
+        expectBessel(kind, order, x, expected, digits, `1e-${digits - 1}`);
       });
     }
   }
-});
 
-describe('BESSEL FUNCTIONS: RESULTS AND OPERANDS', () => {
-  afterEach(() => {
-    ce.precision = 'machine';
+  // Closed forms for order 1/2, cross-checked with mpmath at 80 digits:
+  // J: √(2/(3π)) sin(3), K: √(π/6) exp(-3), I: √(2/(3π)) sinh(3).
+  const halfIntegerRows: [BesselKind, string][] = [
+    ['J', '0.06500818287737577811400469640462894639594698685995983204354'],
+    ['K', '0.03602598513176459256551045640482239931606010664606021103353'],
+    ['I', '4.61482290340760094785298030024927703459477781226161327170452'],
+  ];
+  test.each(halfIntegerRows)('%s of order 1/2 at 50 digits', (kind, expected) => {
+    expectBessel(kind, '1/2', '3', expected, 50, '1e-48');
   });
 
-  test('N(BesselJ(1, 1/3), 30) carries 30 digits', () => {
-    ce.precision = 30;
-    expect(
-      ce
-        .expr(['BesselJ', 1, ['Rational', 1, 3]])
-        .N()
-        .toString()
-    ).toBe('0.164362543814270735363798698286');
-  });
-
-  test('BesselJ(0.5, 2) at machine precision is sqrt(2/(2π))·sin 2', () => {
-    const v = ce.expr(['BesselJ', 0.5, 2]).N().re;
-    expect(Math.abs(v - Math.sqrt(1 / Math.PI) * Math.sin(2))).toBeLessThan(
-      1e-15
-    );
-  });
-
-  test('half-integer orders agree with their closed forms at 50 digits', () => {
-    ce.precision = 50;
-    const cases: [string, string][] = [
-      // J_{1/2}(x) = sqrt(2/(πx)) sin x, K_{1/2}(x) = sqrt(π/(2x)) e^{-x}
-      [
-        '["BesselJ", ["Rational", 1, 2], 3]',
-        '["Multiply", ["Sqrt", ["Divide", 2, ["Multiply", "Pi", 3]]], ["Sin", 3]]',
-      ],
-      [
-        '["BesselK", ["Rational", 1, 2], 3]',
-        '["Multiply", ["Sqrt", ["Divide", "Pi", 6]], ["Exp", -3]]',
-      ],
-      [
-        '["BesselI", ["Rational", 1, 2], 3]',
-        '["Multiply", ["Sqrt", ["Divide", 2, ["Multiply", "Pi", 3]]], ["Sinh", 3]]',
-      ],
-    ];
-    for (const [call, closed] of cases) {
-      const a = ce.expr(JSON.parse(call)).N();
-      const b = ce.expr(JSON.parse(closed)).N();
-      const err = relativeError(
-        (a.bignumRe ?? a.re).toString(),
-        (b.bignumRe ?? b.re).toString(),
-        50
-      );
-      expect(err.lte(new BigDecimal('1e-48'))).toBe(true);
-    }
-  });
-
-  test('exact operands stay exact under evaluate()', () => {
-    expect(
-      ce
-        .expr(['BesselJ', 1, ['Rational', 1, 3]])
-        .evaluate()
-        .toString()
-    ).toBe('BesselJ(1, 1/3)');
-    expect(
-      ce
-        .expr(['BesselK', ['Rational', 1, 3], 2])
-        .evaluate()
-        .toString()
-    ).toBe('BesselK(1/3, 2)');
-  });
-
-  test('a float operand gives a float at 30 digits', () => {
-    ce.precision = 30;
-    const v = ce.expr(['BesselI', 1, { num: '0.5' }]).N();
-    expect(v.isExact).toBe(false);
-    expect(v.toString().length).toBeGreaterThan(25);
-  });
-
-  test('J_n(0) stays the exact value', () => {
-    ce.precision = 30;
-    expect(ce.expr(['BesselJ', 0, 0]).N().toString()).toBe('1');
-    expect(ce.expr(['BesselJ', 1, 0]).N().toString()).toBe('0');
-  });
-
-  test('J_n and I_n at a negative argument follow the parity of n', () => {
-    ce.precision = 40;
-    const a = ce.expr(['BesselJ', 3, -2]).N();
-    const b = ce.expr(['BesselJ', 3, 2]).N();
-    expect(a.re).toBe(-b.re);
-    expect(ce.expr(['BesselI', 2, -2]).N().re).toBe(
-      ce.expr(['BesselI', 2, 2]).N().re
-    );
-  });
-
-  test('a call the kernel cannot vouch for stays unevaluated', () => {
-    ce.precision = 30;
-    // I_0(5000) is past the series cap; a non-integer order at a negative
-    // argument and at 0 is complex or a pole.
-    expect(ce.expr(['BesselI', 0, 5000]).N().toString()).toBe(
-      'BesselI(0, 5000)'
-    );
-    expect(ce.expr(['BesselJ', 0.5, -2]).N().toString()).toBe(
-      'BesselJ(0.5, -2)'
-    );
-    expect(ce.expr(['BesselK', 0.5, 0]).N().toString()).toBe('BesselK(0.5, 0)');
-  });
-
-  test('N() with a non-integer order stays real and finite across the heads', () => {
-    for (const kind of ['J', 'Y', 'I', 'K']) {
-      const v = ce.expr([`Bessel${kind}`, { num: '2.5' }, 3]).N();
-      expect(Number.isFinite(v.re)).toBe(true);
-      expect(v.im).toBe(0);
-    }
+  test('J and I at a negative argument follow the parity of the order', () => {
+    const bessel = (kind: BesselKind, order: number, x: number) =>
+      bigBessel(context, kind, new BigDecimal(order), new BigDecimal(x), 40);
+    const j = bessel('J', 3, 2) ?? BigDecimal.NAN;
+    const i = bessel('I', 2, 2) ?? BigDecimal.NAN;
+    expect(j.isFinite()).toBe(true);
+    expect(i.isFinite()).toBe(true);
+    expect(bessel('J', 3, -2)?.eq(j.neg())).toBe(true);
+    expect(bessel('I', 2, -2)?.eq(i)).toBe(true);
   });
 });
-

@@ -1,5 +1,4 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { adaptiveQuadrature } from '../../src/compute-engine/numerics/gauss-kronrod';
+import { adaptiveQuadrature } from '../../../src/compute-engine/numerics/gauss-kronrod';
 
 /**
  * A peak at a bound of the integral that is narrower than the gap between
@@ -10,8 +9,6 @@ import { adaptiveQuadrature } from '../../src/compute-engine/numerics/gauss-kron
  * of 0. The integrand is now sampled in the gap, and the panel is bisected
  * toward the bound until its nodes see the peak.
  */
-
-const ce = new ComputeEngine();
 
 /** `∫₀¹ e^(−r·x)·x^(−α) dx`, for `r` so large that the part past 1 is 0 in
  * double precision: `r^(α − 1)·Γ(1 − α)`. */
@@ -189,15 +186,70 @@ describe('A PEAK AT A BOUND OF THE INTEGRAL', () => {
     expect(Math.abs(r.estimate - 1e-8)).toBeLessThanOrEqual(r.error);
     expect(r.error).toBeLessThan(0.01 * 1e-8);
   });
+});
 
-  test('.N() of the integrals of the issue', () => {
-    const value = (latex: string) =>
-      (ce.parse(latex).N().json as [string, number, number]).slice(1);
-    const [v1, e1] = value('\\int_0^1 e^{-10^8 x}\\,dx');
-    expect(Math.abs(v1 - 1e-8)).toBeLessThanOrEqual(e1);
-    expect(e1).toBeLessThan(1e-18);
-    const [v2, e2] = value('\\int_0^1 \\frac{e^{-10^8 x}}{x^{0.99}}\\,dx');
-    expect(Math.abs(v2 - peakIntegral(1e8, 0.99))).toBeLessThanOrEqual(e2);
-    expect(e2).toBeLessThan(1);
+/**
+ * CE-1312. A peak between a bound of the integral and the node nearest to
+ * it, whose value underflows both at the nodes and at the deepest probe of
+ * `boundGapError` (`numerics/gauss-kronrod.ts`). For `x²⁵·e⁻ˣ` on
+ * `[0, 10⁷]`, the nearest node is at 2680, where `e⁻ˣ` is 0, and the deepest
+ * probe is at `2e-15`, where `x²⁵` is 0: the quadrature gave `0`, converged,
+ * for `25! ≈ 1.55e25`. When the nodes next to a bound are all 0, every probe
+ * is now computed, and the probe at 9.5 sees the peak.
+ */
+
+const FACTORIAL_25 = 1.5511210043330986e25;
+
+describe('a peak that underflows at the bound and nodes (CE-1312)', () => {
+  test.each([
+    [
+      'x²⁵·e⁻ˣ on [0, 10⁷]',
+      (x: number) => x ** 25 * Math.exp(-x),
+      0,
+      1e7,
+      FACTORIAL_25,
+    ],
+    [
+      'x¹⁰⁰·e⁻ˣ/100! on [0, 10⁷]',
+      (x: number) => Math.exp(100 * Math.log(x) - x - 363.73937555556347),
+      0,
+      1e7,
+      1,
+    ],
+    // Unchanged: the integrals that gave the right value before.
+    [
+      '(10⁷ − x)²⁵·e^(x − 10⁷) on [0, 10⁷], the peak next to the upper bound',
+      (x: number) => (1e7 - x) ** 25 * Math.exp(x - 1e7),
+      0,
+      1e7,
+      FACTORIAL_25,
+    ],
+    [
+      'x²⁵·e⁻ˣ on [0, 10⁴]',
+      (x: number) => x ** 25 * Math.exp(-x),
+      0,
+      1e4,
+      FACTORIAL_25,
+    ],
+    [
+      'e^(−(x − 20)²) on [0, 10⁷]',
+      (x: number) => Math.exp(-((x - 20) ** 2)),
+      0,
+      1e7,
+      Math.sqrt(Math.PI),
+    ],
+  ])('%s', (_label, f, a, b, expected) => {
+    let evaluations = 0;
+    const result = adaptiveQuadrature(
+      (x) => {
+        evaluations += 1;
+        return f(x);
+      },
+      a,
+      b
+    );
+    expect(Math.abs(result.estimate - expected)).toBeLessThan(1e-9 * expected);
+    expect(result.error).toBeLessThan(1e-9 * expected);
+    expect(evaluations).toBeLessThan(2000);
   });
 });

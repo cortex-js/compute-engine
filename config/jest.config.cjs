@@ -1,4 +1,5 @@
 module.exports = {
+  rootDir: require('node:path').resolve(__dirname, '..'),
   prettierPath: require.resolve('prettier-2'),
   verbose: false,
   preset: 'ts-jest',
@@ -6,7 +7,7 @@ module.exports = {
   // proxy: engine code reads globals such as `Math` in its inner loops, and
   // those reads were 5 to 10 times slower in the stock environment. See the
   // comment in the file.
-  testEnvironment: '<rootDir>/jest-environment.cjs',
+  testEnvironment: '<rootDir>/config/jest-environment.cjs',
   // Twelve workers on the 18-core development machine (Apple M5 Max, 6 + 12
   // cores with no efficiency cores). Measured full-suite times, on a smaller
   // suite: 163 s with 6 workers, 88 s with 12, 84 s with 16, 89 s with 18;
@@ -55,20 +56,22 @@ module.exports = {
   // synchronous test never fails on this limit: Jest cannot interrupt it, and
   // counts it as passed when it returns.
   testTimeout: process.env.CI || process.env.CE_FULL_SUITE ? 60_000 : 5_000,
-  collectCoverageFrom: ['src/**/*.ts', '!<rootDir>/node_modules/'],
+  collectCoverageFrom: ['src/**/*.ts'],
   coverageReporters: ['lcov'],
-  coverageDirectory: '../coverage',
+  coverageDirectory: '<rootDir>/coverage',
   //   coverageThreshold: {
   //     global: {
   //       lines: 90,
   //       statements: 90,
   //     },
   //   },
-  roots: [
-    '<rootDir>/../test',
-    //, '<rootDir>/../src'
+  // Include untested source files in the coverage denominator.
+  roots: ['<rootDir>/test', '<rootDir>/src'],
+  testMatch: [
+    '<rootDir>/test/**/__tests__/**/*.?([mc])[jt]s?(x)',
+    '<rootDir>/test/**/?(*.)+(spec|test).?([mc])[jt]s?(x)',
   ],
-  setupFilesAfterEnv: ['../test/jest-config.ts'],
+  setupFilesAfterEnv: ['<rootDir>/test/jest-config.ts'],
   // The silent reporter prints only failure details — no per-test lines, but
   // also no final counts, so a full-suite run that fails can end with nothing
   // after the last failure block (and `jest | tail`/`| grep` pipes lose the

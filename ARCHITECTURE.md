@@ -1263,7 +1263,8 @@ requirements. The architectural pieces are:
 - **Build**: `scripts/build.sh` orchestrates declaration generation and the
   esbuild bundler in `scripts/build.mjs`, writing bundles under `dist/`.
 - **Tests**: Jest discovers the root `jest.config.cjs`, which delegates to
-  `config/jest.config.cjs` while preserving that configuration's relative paths.
+  `config/jest.config.cjs`. Jest discovers tests under `test/` and reports
+  coverage for `src/`, including source files that no test imports.
 - **Static checks**: Oxlint checks code, Prettier checks formatting, TypeScript
   checks types, and Madge enforces zero circular dependencies. Oxlint also
   enforces the layering rules and `import/no-cycle`.
