@@ -8,7 +8,7 @@
  * interpreter's value. In WebGL 2 (SwiftShader,
  * `scripts/glsl-check/glsl-driver.ts`) `Digamma` is within float32
  * precision of the interpreter's value (relative to the larger of the value
- * and 1, as `PolyGamma(0, z)` in `ce-1600-glsl-complex-zeta.test.ts`).
+ * and 1, as `PolyGamma(0, z)` in `compilation/complex-special-functions.test.ts`).
  * `Zeta(s, a)` is within 3e-5 of the sum of the sizes of its terms (those
  * left of 0 and the Euler-Maclaurin terms of the Hurwitz zeta), as
  * `HurwitzZeta(s, a)` there: absolute, not relative to the value. Without

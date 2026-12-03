@@ -81,7 +81,7 @@ describe('Zeta of a complex argument on JavaScript', () => {
     expect(r.code).not.toContain('czeta');
   });
 
-  test('GLSL compiles it too (`ce-1600-glsl-complex-zeta.test.ts`)', () => {
+  test('GLSL emits the complex zeta helper', () => {
     const r = compile(ce.box(['Zeta', 'z']), {
       to: 'glsl',
       fallback: false,

@@ -18,18 +18,16 @@
  *
  * The standard run takes every 7th point of each grid of more than 100
  * points, about 1,000 points in all; the nightly run (CE_NIGHTLY=1) takes
- * every point, about 6,300. The points named one by one (next to a zero, a
- * pole, a cut) are in both. The file took 160 to 200 s, and about 120 s with
- * the sample (2026-11-29): 74 s of it are the two `PolyLog` cases of a
- * complex order, whose reference values the interpreter computes at about
- * 0.5 s each.
+ * every point, about 6,300. Each batch uses one shader program to read both
+ * components. Both tiers include the named points near zeros, poles and
+ * branch cuts.
  */
 
 import { existsSync } from 'node:fs';
 import { Complex } from 'complex.js';
-import { compile } from '../../src/compile';
-import { ComputeEngine } from '../../src/compute-engine';
-import { GlslDriver } from '../../scripts/glsl-check/glsl-driver';
+import { compile } from '../../../src/compile';
+import { ComputeEngine } from '../../../src/compute-engine';
+import { GlslDriver } from '../../../scripts/glsl-check/glsl-driver';
 
 type Json = unknown;
 type Cx = { re: number; im: number };
@@ -367,17 +365,22 @@ const VALUE_CASES: ValueCase[] = [
   ),
 ];
 
-function complexShader(code: string, preamble: string, part: '.x' | '.y') {
+function complexShader(
+  code: string,
+  preamble: string,
+  output: 'real' | 'selected' = 'real'
+) {
   return [
     '#version 300 es',
     'precision highp float;',
     'precision highp int;',
     'uniform float u_re;',
     'uniform float u_im;',
+    ...(output === 'selected' ? ['uniform int u_component;'] : []),
     'out vec4 fragColor;',
     preamble,
     `vec2 userFn(vec2 z) { return ${code}; }`,
-    `void main() { fragColor = vec4(userFn(vec2(u_re, u_im))${part}, 0.0, 0.0, 0.0); }`,
+    `void main() { fragColor = vec4(userFn(vec2(u_re, u_im))${output === 'selected' ? '[u_component]' : '.x'}, 0.0, 0.0, 0.0); }`,
   ].join('\n');
 }
 
@@ -399,11 +402,14 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
           .map(([re, im]) => ({ re, im, v: c.value(re, im) }))
           // Next to the largest float an intermediate overflows (NaN).
           .filter(({ v }) => size(v) < 1e37 || !Number.isFinite(size(v)));
+        // The driver compiles each distinct source once per batch.
+        const source = complexShader(r.code, r.preamble ?? '', 'selected');
         const items = points.flatMap(({ re, im }) =>
-          (['.x', '.y'] as const).map((part) => ({
+          (['.x', '.y'] as const).map((part, component) => ({
             name: `${c.label} at (${re}, ${im})${part}`,
-            source: complexShader(r.code, r.preamble ?? '', part),
+            source,
             uniforms: { u_re: re, u_im: im },
+            ints: { u_component: component },
           }))
         );
         const values = await driver.evaluate(items);
@@ -451,7 +457,7 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
         const r = glsl(json);
         return {
           name: JSON.stringify(json),
-          source: complexShader(r.code, r.preamble ?? '', '.x'),
+          source: complexShader(r.code, r.preamble ?? ''),
           uniforms: { u_re: p.re, u_im: p.im },
         };
       });
@@ -479,7 +485,7 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
         const r = glsl(json);
         return {
           name: `${JSON.stringify(json)} at ${p.re} + ${p.im}i`,
-          source: complexShader(r.code, r.preamble ?? '', '.x'),
+          source: complexShader(r.code, r.preamble ?? ''),
           uniforms: { u_re: fr(p.re), u_im: fr(p.im) },
         };
       });
@@ -502,7 +508,7 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
         const r = glsl(json);
         return {
           name: JSON.stringify(json),
-          source: complexShader(r.code, r.preamble ?? '', '.x'),
+          source: complexShader(r.code, r.preamble ?? ''),
           uniforms: { u_re: p.re, u_im: p.im },
         };
       });
