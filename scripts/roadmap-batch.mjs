@@ -121,6 +121,10 @@
  *   --dry-run             Print the briefs and the launch order; start nothing.
  *   --suite-every <n>     Run the full suite after each n items that committed
  *                         and after the last item (default 5). 0: never.
+ *   --model <name>        The model of each session, item or suite (default
+ *                         `opus`), so that the sessions do not take the
+ *                         default model of the user's settings, which the
+ *                         coordinating session may set to another model.
  *   --stop                Ask each batch that runs to stop after the sessions
  *                         that run now (see above); start nothing.
  *
@@ -166,6 +170,7 @@ const { values, positionals } = parseArgs({
     'one-at-a-time': { type: 'boolean', default: false },
     'stop': { type: 'boolean', default: false },
     'suite-every': { type: 'string', default: '5' },
+    'model': { type: 'string', default: 'opus' },
     // On Windows the tree is univac's copy, the only Windows machine with one.
     'secondary': { type: 'boolean', default: process.platform === 'win32' },
   },
@@ -656,6 +661,8 @@ function launch(entry) {
       // session four `node` processes. Plugins, skills and the LSP tool
       // still load.
       '--strict-mcp-config',
+      '--model',
+      values.model,
       entry.brief,
     ],
     {
