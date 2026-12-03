@@ -1262,13 +1262,14 @@ integers, which is `floordiv.int(a, b)` (`Ceil`, `Round` and `Truncate` of such
 a quotient decline); a quotient other than `(a − Mod(a, c))/c` of pure integers,
 which is `floordiv.int(a, c)` (and `p/c·(a − Mod(a, c))` of a constant `c`,
 which is `p·floordiv.int(a, c)`; `a` can be a sum, whose terms the canonical
-form puts on both sides of the `Mod` term); `If` with no else of a number and `Which` with no
-`True` clause (their value is `NaN`); `Max` and `Min` of a list (their identity
-is `±∞`); `Factorial2` (`(−5)!!` is `1/3`); a `Sum` or a `Product` with an
-`iterationBudget` (its value over the budget is `NaN`); a random frame, a draw
-and an integral; and the option `vars`. A decline of a node off the integer lane
-has the code `'bigint-lane'`; another decline (`vars`, an operator outside the
-slice) is `'outside-profile'`. GLSL has no such mode (`'unsupported-mode'`).
+form puts on both sides of the `Mod` term); `If` with no else of a number and
+`Which` with no `True` clause (their value is `NaN`); `Max` and `Min` of a list
+(their identity is `±∞`); `Factorial2` (`(−5)!!` is `1/3`); a `Sum` or a
+`Product` with an `iterationBudget` (its value over the budget is `NaN`); a
+random frame, a draw and an integral; and the option `vars`. A decline of a node
+off the integer lane has the code `'bigint-lane'`; another decline (`vars`, an
+operator outside the slice) is `'outside-profile'`. GLSL has no such mode
+(`'unsupported-mode'`).
 
 The ABI is in `docs/COMPILATION-MODEL.md`, "The `bigint` mode". An integer input
 takes a `bigint` or a safe-integer `number`; the code converts it with
