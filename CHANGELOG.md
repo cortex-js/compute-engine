@@ -1,6 +1,31 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- `.add()` and `.mul()` of a finite collection beside an operand that is not
+  pure (a call of an operator declared `pure: false`, `Random()`, a call of a
+  function whose effects are not known, such as an undeclared function or one
+  declared without a body, or a symbol whose value is such a call) return
+  the sum or product as written, not a list (CE-2286): `[1, 2].add(f(x))` was
+  `[f(x) + 1, f(x) + 2]`, and is now `Add(f(x), [1, 2])`. The evaluation gives
+  the same list.
+
 ### Resolved Issues
+
+- **The methods `.add()` and `.mul()` keep a value that changes at each
+  evaluation** (CE-2286). With `Tick` an operator declared `pure: false` that
+  returns 1, 2, 3, … at its successive calls, `.add()` and `.mul()` of a
+  collection computed each element when the method was called, so each
+  evaluation of the result gave the same numbers. When an operand is not pure
+  and an operand is a finite collection, the methods now return the sum or
+  product as written, and each evaluation computes the elements again.
+
+  ```
+  r = ce.box(["Repeat", ["Tick"], 3])
+  r.add(1)              // was [2, 3, 4], now Add(1, Repeat(Tick(), 3))
+  r.add(1).evaluate()   // [2, 3, 4], then [5, 6, 7] at the next evaluation
+  [1, 2].add(Random())  // was a list of two numbers, now Add([1, 2], Random())
+  ```
 
 - **An arithmetic operation on a part of a shuffled list gives the elements
   of the part** (CE-2284). A view that reads its source by position (`Take`,

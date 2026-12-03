@@ -66,6 +66,7 @@ import {
   isBroadcastableCollection,
   isUnknownLengthBroadcast,
   hasUnresolvedCollectionOperand,
+  walksImpureCollection,
   isUnresolvedCollectionOperand,
   isUnresolvedList,
   lazyBroadcastMap,
@@ -3366,6 +3367,11 @@ export function expandProducts(
  * expansion several normalization paths depend on to reach a fixpoint.
  */
 export function mul(...xs: ReadonlyArray<Expression>): Expression {
+  // A product that walks a collection beside an impure factor stays as
+  // written (`walksImpureCollection()`). The `Multiply` evaluate handler
+  // calls `mulFactoredArray()`, which walks it at each evaluation.
+  if (xs.length > 1 && walksImpureCollection(xs))
+    return xs[0].engine.function('Multiply', xs);
   return mulImpl(xs, true);
 }
 

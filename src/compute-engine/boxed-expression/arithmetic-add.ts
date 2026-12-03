@@ -62,6 +62,7 @@ import {
   isBroadcastableCollection,
   isUnknownLengthBroadcast,
   hasUnresolvedCollectionOperand,
+  walksImpureCollection,
   isUnresolvedCollectionOperand,
   isUnresolvedList,
   broadcastLengthMismatch,
@@ -742,6 +743,11 @@ function absorbScalarsIntoCellBody(
 }
 
 export function add(...xs: ReadonlyArray<Expression>): Expression {
+  // A sum that walks a collection beside an impure operand stays as written
+  // (`walksImpureCollection()`). The `Add` evaluate handler calls
+  // `addArray()`, which walks it at each evaluation.
+  if (xs.length > 1 && walksImpureCollection(xs))
+    return xs[0].engine.function('Add', xs);
   return addArray(xs);
 }
 

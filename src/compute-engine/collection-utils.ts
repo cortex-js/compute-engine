@@ -65,6 +65,7 @@ import { Type } from '../common/type/types.js';
 import type { EvaluateOptions, Scope } from './types-evaluation.js';
 import { CancellationError, checkDeadline } from '../common/interruptible.js';
 import { incompleteWalkCount } from './boxed-expression/incomplete-walks.js';
+import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import {
   appliesAsyncOnlyOperator,
   emptinessAppliesAsyncOnlyOperator,
@@ -1715,6 +1716,31 @@ export function hasUnresolvedCollectionOperand(
   if (!ops.some((x, i) => isParticipant(x, i))) return false;
   return ops.some(
     (x, i) => !isParticipant(x, i) && isUnresolvedCollectionOperand(x)
+  );
+}
+
+/**
+ * True when an element-wise dispatch over `ops` would compute now a value
+ * that each evaluation must compute again: an operand is a finite collection
+ * that the dispatch walks, and an operand is not transitively pure
+ * (`isTransitivelyPure()`: it calls an operator declared `pure: false`, or
+ * it is a symbol whose value does). The walk evaluates each cell, so
+ * `Repeat(Tick(), 3).add(1)`, with `Tick` an impure operator, held the
+ * numbers of one walk, and each later evaluation gave the same numbers. The
+ * functions `add()` and `mul()` keep such a sum or product as written: its
+ * evaluation walks the collection again at each evaluation.
+ *
+ * A call of a function whose effects are not known (an undeclared `f(x)`,
+ * or a function declared without a body) is not pure, so
+ * `[1, 2].add(f(x))` stays as written too. Its value is the same list.
+ *
+ * The cached `isPure` is tested first, so the walk of
+ * `isTransitivelyPure()` runs only when every operand is pure.
+ */
+export function walksImpureCollection(ops: ReadonlyArray<Expression>): boolean {
+  return (
+    ops.some((x) => isFiniteBroadcastParticipant(x)) &&
+    (ops.some((x) => !x.isPure) || ops.some((x) => !isTransitivelyPure(x)))
   );
 }
 
