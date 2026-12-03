@@ -12,6 +12,21 @@
 
 ### Resolved Issues
 
+- **A call of a generic function that has a body, with a collection
+  argument, has a precise type** (CE-2175). A function declared with a type
+  variable that is not `broadcastable<T>`, such as `(x: T) -> tuple<T, T>
+  where T`, receives a list argument whole. When the function had a body,
+  the call was typed `any`. The call is now typed from the body, with the
+  parameter typed as the argument:
+
+  ```
+  ce.declare('f', '(x: T) -> tuple<T, T> where T')
+  ce.declare('L', 'list<list<real>>')
+  ce.assign('f', ce.box(['Function', ['Tuple', 'x', 'x'], 'x']))
+  ce.box(['f', 'L']).type
+  // was any, now tuple<list<list<real>>, list<list<real>>>
+  ```
+
 - **The methods `.add()` and `.mul()` keep a value that changes at each
   evaluation** (CE-2286). With `Tick` an operator declared `pure: false` that
   returns 1, 2, 3, … at its successive calls, `.add()` and `.mul()` of a

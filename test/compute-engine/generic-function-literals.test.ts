@@ -660,11 +660,12 @@ describe('§5.3 — bounds and broadcast (no double-lift)', () => {
     // definition (`_isLambda`) carrying the polytype — the arm that, before
     // this milestone, had neither `instantiatedResultType` nor the D10 echo
     // guard and typed `f([1,2,3])` as `list<vector<…^3>>`. An unbounded
-    // `T` binds the list whole, and the call is typed `any`.
+    // `T` binds the list whole, and the call is typed from the body, which
+    // returns the list (CE-2175).
     const ce = fresh();
     ce.assign('f', e1(ce, 'x', '(x: T) -> T where T'));
     expect(ce.box(['f', ['List', 1, 2, 3]] as any).type.toString()).toBe(
-      'any'
+      'vector<integer^3>'
     );
     expect(
       ce
@@ -674,13 +675,15 @@ describe('§5.3 — bounds and broadcast (no double-lift)', () => {
     ).toBe('[1,2,3]');
     // Rank 2 — where the mixed encoding always showed.
     const m = ['List', ['List', 1, 2], ['List', 3, 4]];
-    expect(ce.box(['f', m] as any).type.toString()).toBe('any');
+    expect(ce.box(['f', m] as any).type.toString()).toBe(
+      'matrix<integer^(2x2)>'
+    );
   });
 
   test('…and the VALUE-DEF arm agrees (the pre-existing half)', () => {
     const ce = declareAssign('(x: T) -> T where T', ['Function', 'x', 'x']);
     expect(ce.box(['f', ['List', 1, 2, 3]] as any).type.toString()).toBe(
-      'any'
+      'vector<integer^3>'
     );
   });
 
@@ -693,7 +696,7 @@ describe('§5.3 — bounds and broadcast (no double-lift)', () => {
     const ce = fresh();
     ce.assign('f', e1(ce, 'x', '(x: T, n: number) -> T where T'));
     const call = ce.box(['f', ['List', 1, 2], 5] as any);
-    expect(call.type.toString()).toBe('any');
+    expect(call.type.toString()).toBe('vector<integer^2>');
     expect(call.evaluate().toString()).toBe('[1,2]');
   });
 
@@ -1780,12 +1783,12 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
 
   test('an UNBOUNDED generic bare-assign identity ECHOES the whole list', () => {
     // An unbounded `T` binds the list whole, so the identity returns the list
-    // itself; the call is typed `any`.
+    // itself; the call is typed from the body (CE-2175).
     const ce = fresh();
     ce.assign('f', e1(ce, 'x', '(x: T) -> T where T'));
     const call = ce.box(['f', ['List', 1, 2, 3]] as any);
     expect(call.evaluate().toString()).toBe('[1,2,3]');
-    expect(call.type.toString()).toBe('any');
+    expect(call.type.toString()).toBe('vector<integer^3>');
   });
 
   test('a GROUND annotated bare-assign broadcasts, and compiles to the same', () => {

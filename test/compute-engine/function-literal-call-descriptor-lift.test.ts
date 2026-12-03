@@ -187,10 +187,11 @@ describe('a call of a function literal over a collection operand', () => {
       ce.declare('id', '(T) -> T where T');
       ce.assign('id', ce.box(['Function', 'x', 'x']));
     };
-    // `T` binds a list whole, and the call is typed `any`.
+    // `T` binds a list whole, and the call is typed from the body, which
+    // returns the list (CE-2175).
     for (const [operand, expected] of [
-      ['list<integer>', 'any'],
-      ['matrix<integer^(2x2)>', 'any'],
+      ['list<integer>', 'list<integer>'],
+      ['matrix<integer^(2x2)>', 'matrix<integer^(2x2)>'],
       ['number', 'number'],
     ]) {
       const { expression, descriptor } = routes(setup, 'id', operand);
