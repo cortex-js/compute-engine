@@ -240,7 +240,7 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
     ).toBe(false);
   });
 
-  test('a symbol that holds such a list is refused', () => {
+  test('a symbol that holds such a list is refused when the call is evaluated', () => {
     const ce = engine(INTEGERS);
     ce.assign('held', ['List', 1.5]);
     ce.assign('fits', ['List', 4, 5]);
@@ -252,10 +252,21 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
         "'list<integer>'",
         "'vector<real^1>'",
       ],
-      'held',
+      ['List', 1.5],
       ['ErrorTrace', ['ErrorFrame', "'h'", 1]],
     ]);
     expect(ce.box(['h', 'fits']).evaluate().json).toBe(4);
+  });
+
+  test('a call boxed while the symbol holds such a list reads its new value', () => {
+    const ce = engine(INTEGERS);
+    ce.assign('held', ['List', 1.5]);
+    const e = ce.box(['h', 'held']);
+    expect(e.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])'
+    );
+    ce.assign('held', ['List', 2]);
+    expect(e.evaluate().json).toBe(2);
   });
 
   test('an argument whose value is such a list is refused when the call is evaluated', () => {
@@ -339,6 +350,13 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
       valid(points, ['List', point, ['Tuple', 'Missing', 'Missing']])
     ).toBe(true);
     expect(valid(points, ['List', point, ['Tuple', 'Missing', 3]])).toBe(true);
+    // Alone, the same tuple is refused: the type of the list then does not
+    // overlap the parameter, and a valid call would be typed `error`.
+    expect(valid(points, ['List', ['Tuple', 'Missing', 3]])).toBe(false);
+    expect(valid(points, ['List', ['Tuple', 'NaN', 'NaN']])).toBe(false);
+    expect(
+      call(points, ['List', point, ['Tuple', 'Missing', 3]]).type.toString()
+    ).not.toBe('error');
     expect(valid(points, ['List', point, ['Tuple', 'Missing', 1.5]])).toBe(
       false
     );
@@ -370,9 +388,49 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
     ).toBe(false);
   });
 
-  test('an eager list holds its NaN, and an absent element is left to the body', () => {
-    expect(valid('(list<real>) -> unknown', ['List', 1.5, 'NaN'])).toBe(false);
-    expect(valid(INTEGERS, ['List', 1, 'NaN'])).toBe(false);
+  test('a NaN element fits where a NaN argument does, and an absent element is left to the body', () => {
+    const REALS = '(list<real>) -> unknown';
+    expect(valid(REALS, ['List', 1.5, 'NaN'])).toBe(true);
+    expect(valid(REALS, ['List', 1, 'NaN'])).toBe(true);
+    expect(call(REALS, ['List', 1, ['Divide', 0, 0]]).evaluate().json).toBe(1);
+    expect(valid(INTEGERS, ['List', 1, 'NaN'])).toBe(true);
+    expect(valid(INTEGERS, ['List', 1.5, 'NaN'])).toBe(false);
+    // The admitted call has the type of a list, not `error`.
+    expect(call(REALS, ['List', 1, 'NaN']).type.toString()).not.toBe('error');
+    expect(call(INTEGERS, ['List', 1, 'NaN']).type.toString()).not.toBe(
+      'error'
+    );
+    // A list of `NaN` elements only stays refused, as its type does.
+    expect(valid(INTEGERS, ['List', 'NaN'])).toBe(false);
+    // An absent element is skipped at any element type.
+    expect(
+      valid('(list<string>) -> unknown', ['List', str('a'), 'Missing', 'y'])
+    ).toBe(true);
+    expect(
+      valid('(list<tuple<string, integer>>) -> unknown', [
+        'List',
+        ['Tuple', str('a'), 1],
+        ['Tuple', 'Missing', 3],
+        'Missing',
+      ])
+    ).toBe(true);
+    // A nested list with a `NaN` element is refused: the type of the inner
+    // list does not fit `list<real>`, so the call would be typed `error`.
+    expect(
+      valid('(list<list<real>>) -> unknown', ['List', ['List', 1, 'NaN']])
+    ).toBe(false);
+    expect(valid('(list<string>) -> unknown', ['List', str('a'), 'NaN'])).toBe(
+      false
+    );
+    // A read past the end of a list of numbers is `NaN`.
+    const ce = engine(REALS);
+    ce.assign('L', ['List', 1, 2]);
+    expect(
+      ce
+        .box(['h', ['List', ['At', 'L', 1], ['At', 'L', 5]]])
+        .evaluate()
+        .json
+    ).toBe(1);
     expect(valid('(list<number>) -> unknown', ['List', 1.5, 'NaN'])).toBe(true);
     expect(valid(INTEGERS, ['List', 1, 'Missing'])).toBe(true);
     expect(

@@ -2751,9 +2751,7 @@ export function pointComponentRefuted(op: Expression, param: Type): boolean {
  * `indexed_collection<string>`, `collection<integer>`) refuses the list
  * when its element type refuses an element (`listElementRefused()`), and
  * every other arm (`string`, a tuple, a set) refuses it when its type does
- * not overlap the type of the list. A symbol that holds a `List` is judged
- * by that list, as a symbol that holds a `Tuple` is at a tuple parameter
- * (`pointComponentRefuted()`).
+ * not overlap the type of the list.
  *
  * The type of the list `[1.5]` is `vector<real^1>`, which overlaps
  * `list<integer>`, and the type of `[1, "a"]` is `list<integer | string>`,
@@ -2762,22 +2760,69 @@ export function pointComponentRefuted(op: Expression, param: Type): boolean {
  * test nothing refused the list: with `H: (list<integer>) -> integer` and
  * the body `x ↦ x[1]`, `H([1.5])` was valid, typed `integer`, and gave
  * `1.5`. With this test, the call is an `incompatible-type` error when it
- * is boxed, for the literal and for a symbol that holds it, and when it is
- * evaluated, for an argument that evaluates to such a list
- * (`docs/ERROR-MODEL.md`, "Admission for the uncertain").
+ * is boxed, for the literal, and when it is evaluated, for an argument that
+ * evaluates to such a list (`docs/ERROR-MODEL.md`, "Admission for the
+ * uncertain").
  *
  * The answer is `false` for an operand that is not a `List` (a `Range`, a
- * lazy collection, a symbol with no value): its elements are not read. It
- * is `false` for a list whose refused shape no element shows (three
- * elements at `vector<integer^2>`): the types decide that case.
+ * lazy collection, a symbol): its elements are not read. A symbol is not
+ * judged by the list it holds when the call is boxed: the boxed call keeps
+ * its refusal, and the symbol can hold another list when the call is
+ * evaluated. The evaluation reads the list then. The answer is `false` for
+ * a list whose refused shape no element shows (three elements at
+ * `vector<integer^2>`): the types decide that case.
  */
 export function listElementRefuted(op: Expression, param: Type): boolean {
-  const held = isSymbol(op) ? op.valueDefinition?.value : undefined;
-  const list = held !== undefined && held !== op ? held : op;
-  if (!isFunction(list, 'List')) return false;
+  if (!isFunction(op, 'List')) return false;
   // `admissionOf()` requires a ground type.
   if (freeTypeVariables(param).size > 0) return false;
-  return listRefusal(list, param) === 'element';
+  return listRefusal(op, param) === 'element';
+}
+
+/**
+ * Whether `op` is a `List` that an arm of the parameter type `param` with an
+ * element type holds by its elements: each element is valid, the element
+ * type refuses none (`listElementRefused()`), one element has a type that
+ * fits the element type (so that the type of the call is not `error`:
+ * `[NaN]` and `[(Missing, 3)]` stay refused), and the shape of the list
+ * overlaps that of the arm. Such a list is admitted provisionally at a
+ * parameter of a user function, whose evaluation checks the evaluated list
+ * again.
+ *
+ * The overlap test of the types compares the element types of the list and
+ * of the parameter in either direction only, so a union element type that
+ * neither holds the other refutes the pair: `[1, NaN]`, typed
+ * `list<integer | nan>`, was refused at `list<real>`, although each element
+ * is accepted there (a `NaN` element as a scalar `NaN` is at `real`,
+ * `acceptsNaNArgument()`), while `[1.5, NaN]`, typed `list<nan | real>`,
+ * was admitted.
+ */
+export function listElementsAdmitted(op: Expression, param: Type): boolean {
+  if (!isFunction(op, 'List') || !op.ops.every((el) => el.isValid))
+    return false;
+  // `admissionOf()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  const listType = op.type.type;
+  return paramArms(param).some((arm) => {
+    if (
+      typeof arm === 'string' ||
+      (arm.kind !== 'list' &&
+        arm.kind !== 'collection' &&
+        arm.kind !== 'indexed_collection')
+    )
+      return false;
+    const element = collectionElementType(arm);
+    // One element whose type fits the element type: the type of the call
+    // then overlaps the parameter, so the call is not typed `error`. A list
+    // of `NaN` or absent elements only (`[NaN]`, `[(Missing, 3)]`) stays
+    // refused, as its type does.
+    return (
+      element !== undefined &&
+      op.ops.some((el) => isSubtype(el.type.type, element)) &&
+      !op.ops.some((el) => listElementRefused(el, element)) &&
+      typesOverlap(shapeOf(listType), shapeOf(arm))
+    );
+  });
 }
 
 /**
@@ -2874,12 +2919,17 @@ function pointWithAbsentRefused(
  *
  * - a concrete value is decided by its value, and a symbolic element is
  *   refused only when its type is provably disjoint from `element`
- *   (`admissionOf()`): `1.5`, `"a"` and `NaN` are refused at `integer`, `y`
- *   with no type is not. An eager list holds its `NaN`, so `[1.5, NaN]` is
- *   refused at `list<real>` and fits `list<number>`;
+ *   (`admissionOf()`): `1.5` and `"a"` are refused at `integer`, `y` with
+ *   no type is not;
  * - a `List` element is refused when no arm of `element` can hold it
  *   (`listRefusal()`), and a `Tuple` element when a component is refused
  *   (`pointComponentRefuted()`).
+ *
+ * A `NaN` element is not refused at an element type at which a user
+ * function accepts a scalar `NaN` (`acceptsAbsentOrNaNValueAt()`, user
+ * decision 2026-09-30): `[1, NaN]` fits `list<integer>`, as `NaN` is what a
+ * read past the end of a list of numbers or `0/0` gives. A `NaN` point fits
+ * an element type with a point arm of its arity.
  *
  * `Missing` is not refused: a collection whose elements may be absent is
  * admitted when it fits without them, and the operator that reads the
@@ -2900,7 +2950,12 @@ function pointWithAbsentRefused(
  * has one.
  */
 function listElementRefused(el: Expression, element: Type): boolean {
-  if (!el.isValid || isAbsentSymbol(el)) return false;
+  if (
+    !el.isValid ||
+    isAbsentSymbol(el) ||
+    acceptsAbsentOrNaNValueAt(el, element)
+  )
+    return false;
   if (isSubtype(el.type.type, 'character') && isSubtype('string', element))
     return false;
   if (isFunction(el, 'List')) return listRefusal(el, element) !== undefined;
@@ -5492,6 +5547,13 @@ export function validateArguments(
         isValid = false;
         continue;
       }
+      // A list that the parameter holds by its elements — see
+      // `listElementsAdmitted`.
+      if (checksListElements(internals) && listElementsAdmitted(op, param)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        continue;
+      }
       // Design E §3: an arrow-typed slot admits by COMPATIBILITY, not
       // subtyping. Admitted operands carry no evidence of the slot's arrow
       // (it is a per-call supply, not the operand's own contract), so they
@@ -5793,6 +5855,14 @@ export function validateArguments(
         i += 1;
         continue;
       }
+      // A list that the parameter holds by its elements — see the
+      // required-param gate.
+      if (checksListElements(internals) && listElementsAdmitted(op, param)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        i += 1;
+        continue;
+      }
       // Design E §3 compatibility admission — see the required-param gate.
       const compat = arrowSlotAdmission(
         ce,
@@ -6050,6 +6120,16 @@ export function validateArguments(
         if (checksListElements(internals) && listElementRefuted(op, varParam)) {
           result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
           isValid = false;
+          continue;
+        }
+        // A list that the parameter holds by its elements — see the
+        // required-param gate.
+        if (
+          checksListElements(internals) &&
+          listElementsAdmitted(op, varParam)
+        ) {
+          result.push(op);
+          deferredIdx.add(result.length - 1);
           continue;
         }
         // Design E §3 compatibility admission — see the required-param gate.

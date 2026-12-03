@@ -123,8 +123,14 @@ first([7, 2])   // 7
 first([1.5])    // Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^1>"), [1.5])
 ```
 
-A `NaN` element is refused at `list<real>` and `list<integer>`; declare
-`list<number>` for a list that can hold `NaN`.
+A `NaN` element is accepted at `list<real>` and `list<integer>`, as a `NaN`
+argument is at `real` and `integer`: `NaN` is what `0/0` or a read past the
+end of a list of numbers gives.
+
+```epsil
+function first(xs: list<integer>) -> integer { xs[1] }
+first([1, NaN])   // 1
+```
 
 A **return** annotation (`-> integer`) is recorded in the function's
 signature and shown by `about`. The value that a call returns is checked

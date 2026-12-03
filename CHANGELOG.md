@@ -45,6 +45,23 @@
   stayed unevaluated. The Epsil solution of the Exercism exercise "atbash
   cipher" gave no value in 0.210.2 and gives its value again.
 
+- **A function with a list parameter reads the list that a symbol holds when
+  the call is evaluated, and accepts a `NaN` element where it accepts a `NaN`
+  argument** (CE-2272). With `h` declared `(list<integer>) -> integer` and
+  `h := xs ↦ xs[1]`, a call `h(L)` built while `L` held `[1.5]` kept its
+  `incompatible-type` error after `L := [2]`; it now gives `2`, and gives the
+  error only while `L` holds `[1.5]`. A list with a `NaN` element was refused
+  at `list<real>` and `list<integer>`, although a `NaN` argument is accepted
+  at `real` and `integer`. It is now accepted, so a list that holds `0/0` or
+  a read past the end of a list of numbers can be passed:
+
+  ```
+  S: (list<real>) -> unknown,  S := xs ↦ xs,  L := [1, 2]
+  S([1, 0/0])         // was Error(incompatible-type, "list<real>", "list<integer | nan^2>"), now [1, NaN]
+  S([L[1], L[5]])     // was the same error, now [1, NaN]
+  h([1.5, NaN])       // Error(incompatible-type, ...), as before
+  ```
+
 ## 0.210.2 _2026-12-02_
 
 ### Behavior Changes
