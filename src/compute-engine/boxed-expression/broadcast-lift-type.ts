@@ -3355,18 +3355,60 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
       types.every((t) => scalarOrListUnionCellType(t) !== undefined)
         ? input.unionCellResult()
         : undefined;
-    const loneUnionResult = loneUnionBroadcastResultType(
-      types,
+    // An operand typed `broadcastable<E>` is not a trigger (it may be a
+    // scalar), but it may also hold a tensor of any rank, and the broadcast
+    // then maps the other operands against it: with `U: vector<real^3>` and
+    // `B: broadcastable<number>` holding a 3 by 2 matrix, `U + B` is a 3 by
+    // 2 matrix, not a `vector<3>`. Such an operand takes part in the shape
+    // as its collection arm (`tensor<E>`), so the result is a tensor of
+    // unknown rank. A union of such a type with scalars
+    // (`broadcastable<real> | integer`) takes part in the same way.
+    const possibleTensors = views.flatMap((v, i) => {
+      if (!mappable(i) || broadcasting.includes(v)) return [];
+      const cell = possibleTensorCell(v.type);
+      return cell === undefined ? [] : [broadcastCollectionArm(cell) as Type];
+    });
+    const loneUnionCell =
       elementCollection ??
-        (unionCell === undefined
-          ? cellResult
-          : // A tuple result is the structured value of one cell, as for
-            // `cellResult` above: it is not unwrapped.
-            hasTupleBranch(unionCell)
-            ? resolveTypeAlias(unionCell)
-            : broadcastElementTypeOf(unionCell))
-    );
-    if (loneUnionResult !== undefined) return loneUnionResult;
+      (unionCell === undefined
+        ? cellResult
+        : // A tuple result is the structured value of one cell, as for
+          // `cellResult` above: it is not unwrapped.
+          hasTupleBranch(unionCell)
+          ? resolveTypeAlias(unionCell)
+          : broadcastElementTypeOf(unionCell));
+    const loneUnionResult = loneUnionBroadcastResultType(types, loneUnionCell);
+    // Beside a possible tensor, the value has the shape of that tensor
+    // whichever arm of the union holds: with `s: number | list<number>` and
+    // `b: broadcastable<number>` holding a 2 by 2 matrix, `s / b` is a 2 by
+    // 2 matrix for `s := [1, 2]` as for `s := 1`. The tensor arm joins the
+    // union. A union arm `indexed_collection<number>` can hold a point,
+    // which a product or a quotient scales by each cell of the tensor
+    // (`pointScaledByCollectionsTypes`): with `a: indexed_collection<number>
+    // | number`, `a := (1, 2)` and `b := [1, 2]`, `a · b` is
+    // `[(1, 2), (2, 4)]`.
+    if (loneUnionResult !== undefined) {
+      if (possibleTensors.length === 0) return loneUnionResult;
+      const arms = [
+        loneUnionResult,
+        shapedBroadcastResultType(possibleTensors, loneUnionCell),
+      ];
+      if (
+        input.armwiseTupleArms === true &&
+        (input.operator === 'Multiply' || input.operator === 'Divide')
+      ) {
+        const positions = broadcasting.map((v) => views.indexOf(v));
+        arms.push(
+          ...pointScaledByCollectionsTypes(
+            [...types, ...possibleTensors],
+            (k) =>
+              k < types.length &&
+              (input.operator === 'Multiply' || positions[k] === 0)
+          )
+        );
+      }
+      return reduceType({ kind: 'union', types: arms });
+    }
 
     // A handler that owns its collection typing and answered a SHAPED
     // collection (`Negate` of a matrix IS the operand's matrix) is not
@@ -3394,19 +3436,8 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // (`list<list<R> | R>`) instead of a cell of the marker.
     const propagates = def.resolvedMissingBehavior === 'propagate';
     const absentCells = types.some((t) => typeContainsMissing(t));
-    // An operand typed `broadcastable<E>` is not a trigger (it may be a
-    // scalar), but it may also hold a tensor of any rank, and the broadcast
-    // then maps the other operands against it: with `U: vector<real^3>` and
-    // `B: broadcastable<number>` holding a 3 by 2 matrix, `U + B` is a 3 by
-    // 2 matrix, not a `vector<3>`. Such an operand takes part in the shape
-    // as its collection arm (`tensor<E>`), so the result is a tensor of
-    // unknown rank. A union of such a type with scalars
-    // (`broadcastable<real> | integer`) takes part in the same way.
-    const possibleTensors = views.flatMap((v, i) => {
-      if (!mappable(i) || broadcasting.includes(v)) return [];
-      const cell = possibleTensorCell(v.type);
-      return cell === undefined ? [] : [broadcastCollectionArm(cell) as Type];
-    });
+    // The shape of the result also reads each possible tensor
+    // (`possibleTensors` above).
     const shapeTypes = [
       ...(propagates && absentCells
         ? types.map((t) =>

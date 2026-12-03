@@ -665,9 +665,11 @@ describe('MAP OVER ROWS OF POINTS WITH AN ABSENT ROW', () => {
 // hold the value.
 //
 describe('PRODUCT OF ROWS OF POINTS AND NUMBERS', () => {
-  function checkProduct(
-    expr: unknown
-  ): { staticType: string; value: string; sound: boolean } {
+  function checkProduct(expr: unknown): {
+    staticType: string;
+    value: string;
+    sound: boolean;
+  } {
     const ce = new ComputeEngine();
     ce.declare('Q', 'list<list<tuple<integer, integer>>>');
     ce.declare('R', 'list<list<tuple<integer, integer>>>');
@@ -912,5 +914,65 @@ describe('CE-2156: an operand of no rank beside a deeper operand', () => {
     expectTypeBetween(ce.box(['Sin', 'u'] as any), {
       atMost: 'indexed_collection<number>',
     });
+  });
+});
+
+// CE-2248: an operand typed as a union of a number and a collection beside an
+// operand typed `broadcastable<number>`. The second operand can hold a
+// matrix, and the value is then a matrix whichever arm of the union holds:
+// with `s := [1, 2]` and `b := [[1, 2], [3, 4]]`, `s / b` is a matrix. The
+// type was `list<number> | number`, which does not hold it.
+//
+describe('CE-2248: a union of a number and a collection beside a broadcastable', () => {
+  const M = ['List', ['List', 1, 2], ['List', 3, 4]];
+  const POINT = ['Tuple', 1, 2];
+  const LIST = ['List', 1, 2];
+
+  function engine(): ComputeEngine {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'indexed_collection<number> | number');
+    ce.declare('s', 'number | list<number>');
+    ce.declare('b', 'broadcastable<number>');
+    ce.declare('c', 'broadcastable<real> | integer');
+    return ce;
+  }
+
+  test.each([
+    [['Divide', 's', 'b'], { s: LIST, b: M }],
+    [['Divide', 's', 'b'], { s: 5, b: M }],
+    [['Divide', 's', 'b'], { s: LIST, b: 3 }],
+    [['Divide', 's', 'b'], { s: LIST, b: LIST }],
+    [['Divide', 'b', 's'], { s: LIST, b: M }],
+    [['Add', 's', 'b'], { s: LIST, b: M }],
+    [['Subtract', 's', 'b'], { s: LIST, b: M }],
+    [['Power', 's', 'b'], { s: LIST, b: M }],
+    [['Sin', ['Divide', 's', 'b']], { s: LIST, b: M }],
+    [['Add', 's', 'c'], { s: LIST, c: M }],
+    [['Divide', 'a', 'b'], { a: LIST, b: M }],
+    [['Add', 'a', 'b'], { a: LIST, b: M }],
+    [['Multiply', 'a', 'b'], { a: LIST, b: M }],
+    // `a` can hold a point, which a product or a quotient scales by each
+    // number of `b`.
+    [['Multiply', 'a', 'b'], { a: POINT, b: M }],
+    [['Multiply', 'b', 'a'], { a: POINT, b: LIST }],
+    [['Divide', 'a', 'b'], { a: POINT, b: M }],
+    [['Divide', 'a', 'b'], { a: POINT, b: LIST }],
+    [['Divide', 'a', 'b'], { a: POINT, b: 3 }],
+  ])('%j holds its value for %j', (json, values) => {
+    const ce = engine();
+    const q = ce.box(json as any);
+    const type = q.type;
+    for (const [name, value] of Object.entries(values))
+      ce.assign(name, ce.box(value as any));
+    const v = q.N();
+    expect(v.operator).not.toBe('Error');
+    expect(v.type.matches(type)).toBe(true);
+  });
+
+  test('without a broadcastable operand the union is carried through', () => {
+    const ce = engine();
+    expect(ce.box(['Divide', 's', 2] as any).type.toString()).toBe(
+      'list<number> | number'
+    );
   });
 });

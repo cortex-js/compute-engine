@@ -12,6 +12,17 @@
 
 ### Resolved Issues
 
+- **A broadcast of an operand that is a number or a list of numbers, beside
+  an operand that can hold a matrix, is typed with a tensor** (CE-2248). With
+  `s: number | list<number>` and `b: broadcastable<number>`, `s / b` was typed
+  `list<number> | number`, but for `s := [1, 2]` and `b := [[1, 2], [3, 4]]`
+  its value is a matrix. It is now typed `number | tensor`. The same applies
+  to `+`, `-`, `·` and `^`, and to an operand typed
+  `indexed_collection<number> | number`, which is now typed
+  `indexed_collection<number> | number | tensor`; under `·` and `/` the type
+  also holds the list of points that the operand gives when it holds a
+  point.
+
 - **A call of a generic function that has a body, with a collection
   argument, has a precise type** (CE-2175). A function declared with a type
   variable that is not `broadcastable<T>`, such as `(x: T) -> tuple<T, T>
