@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { Complex } from 'complex.js';
+import { BigDecimal } from '../../../src/big-decimal';
+import { ComputeEngine } from '../../../src/compute-engine';
 import { hurwitzZetaComplexWithError } from '../../../src/compute-engine/numerics/numeric-complex';
-import { hurwitzZeta } from '../../../src/compute-engine/numerics/special-functions';
+import { bigZeta, hurwitzZeta, zeta } from '../../../src/compute-engine/numerics/special-functions';
 
 // Both the evaluator and the JavaScript runtime use Hurwitz ζ(s, 1) for
 // non-real s. The kernel estimates its rounding error and declines values
@@ -383,5 +385,62 @@ describe('Riemann zeta through the real Hurwitz kernel', () => {
     [0.5, -1.4603545088095868],
   ])('ζ(%d) on the real axis', (input, expected) => {
     expect(Math.abs(hurwitzZeta(input, 1) - expected)).toBeLessThan(1e-12);
+  });
+});
+
+describe('real machine Zeta accuracy', () => {
+  test('machine ζ(3) ≈ 1.2020569031595942 (was 7.1 digits)', () => {
+    expect(zeta(3)).toBeCloseTo(1.2020569031595942, 14);
+  });
+
+  test('machine ζ(0.5) ≈ -1.4603545088095868 (was 8.3 digits)', () => {
+    expect(zeta(0.5)).toBeCloseTo(-1.4603545088095868, 14);
+  });
+
+  test('machine ζ(1.5) ≈ 2.612375348685488', () => {
+    expect(zeta(1.5)).toBeCloseTo(2.612375348685488, 14);
+  });
+
+  test('machine ζ(15) ≈ 1.000030588236307 (was 6.6 digits)', () => {
+    expect(zeta(15)).toBeCloseTo(1.000030588236307, 14);
+  });
+
+  test('machine ζ(30) ≈ 1.0000000009313275 (was on the wrong side of 1)', () => {
+    expect(zeta(30)).toBeCloseTo(1.0000000009313275, 14);
+  });
+
+  test('machine ζ(-11) = 691/32760 exactly (DLMF 25.6.3)', () => {
+    expect(zeta(-11)).toBeCloseTo(0.021092796092796094, 14);
+  });
+});
+
+describe('real arbitrary-precision Zeta', () => {
+  // The kernel uses the engine's numeric cache and cancellation context.
+  const context = new ComputeEngine();
+  const precision = 60;
+  const evaluate = (s: number) => bigZeta(context, new BigDecimal(s), precision);
+
+  // mpmath at 70 digits for the positive inputs. The nonpositive values are rational.
+  test.each<[number, string]>([
+    [0, '-0.5'],
+    [2, '1.64493406684822643647241516664602518921894990120679843773556'],
+    [3, '1.2020569031595942853997381615114499907649862923404988817922'],
+    [4, '1.08232323371113819151600369654116790277475095191872690768298'],
+    [6, '1.01734306198444913971451792979092052790181749003285356184241'],
+    [-1, '-0.08333333333333333333333333333333333333333333333333333333333'],
+    [-3, '0.00833333333333333333333333333333333333333333333333333333333'],
+  ])('ζ(%d) agrees with the reference to 55 digits', (s, expected) => {
+    const reference = new BigDecimal(expected);
+    expect(
+      evaluate(s).sub(reference).div(reference).abs().lt(new BigDecimal('1e-55'))
+    ).toBe(true);
+  });
+
+  test.each([-2, -1_000_000])('ζ(%d) is exactly zero', (s) => {
+    expect(evaluate(s).isZero()).toBe(true);
+  });
+
+  test('ζ(10⁹) rounds to one', () => {
+    expect(evaluate(1e9).eq(BigDecimal.ONE)).toBe(true);
   });
 });

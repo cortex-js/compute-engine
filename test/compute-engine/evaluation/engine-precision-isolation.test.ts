@@ -521,3 +521,63 @@ describe('isSame OF NUMBERS OF TWO ENGINES', () => {
     expect(x.isSame(third)).toBe(same);
   });
 });
+
+/** Number of leading significant digits on which two numeric strings agree. */
+function digitsAgree(got: string, ref: string): number {
+  const norm = (s: string) => {
+    // strip sign, decimal point, exponent, leading zeros
+    let t = s.replace(/^-/, '').replace(/[eE][+-]?\d+$/, '').replace('.', '');
+    t = t.replace(/^0+/, '');
+    return t;
+  };
+  const g = norm(got);
+  const r = norm(ref);
+  let i = 0;
+  while (i < g.length && i < r.length && g[i] === r[i]) i++;
+  return i;
+}
+
+describe('Gamma and Digamma caches respect precision', () => {
+
+  // mpmath dps=210
+  const GAMMA_13 =
+    '2.678938534707747633655692940974677644128689377957301100950428327590417610167743819540982889041188789419159049200072263335719084569504472259977713367708469768167289823050003218342550322247156941817555449952728784394779441305765828401';
+  const PSI_13 =
+    '-3.132033780020806322996419074287268854155428296720418064192751203035170757168755063089433189618374967124697698089277143879910536600399526642702502819527370587967316191020396257504281401746843866444715419366942833388893790384357034';
+
+  test('engine A @30 warms caches, engine B @200 still gets 200 digits', () => {
+    const a = new ComputeEngine();
+    a.precision = 30;
+    a.box(['Gamma', ['Rational', 1, 3]]).N();
+    a.box(['Digamma', ['Rational', 1, 3]]).N();
+
+    const b = new ComputeEngine();
+    b.precision = 200;
+    try {
+      const g = b.box(['Gamma', ['Rational', 1, 3]]).N().toString();
+      const p = b.box(['Digamma', ['Rational', 1, 3]]).N().toString();
+      // Was ~181 correct digits before the round-8 Bernoulli-cache fix.
+      expect(digitsAgree(g, GAMMA_13)).toBeGreaterThanOrEqual(199);
+      expect(digitsAgree(p, PSI_13)).toBeGreaterThanOrEqual(199);
+    } finally {
+      BigDecimal.precision = savedPrecision;
+    }
+  });
+
+  test('same engine, precision churn 500 → 30 → 200 still gets 200 digits', () => {
+    const e = new ComputeEngine();
+    try {
+      e.precision = 500;
+      e.box(['Gamma', ['Rational', 1, 3]]).N();
+      e.precision = 30;
+      e.box(['Gamma', ['Rational', 1, 3]]).N();
+      e.precision = 200;
+      const g = e.box(['Gamma', ['Rational', 1, 3]]).N().toString();
+      const p = e.box(['Digamma', ['Rational', 1, 3]]).N().toString();
+      expect(digitsAgree(g, GAMMA_13)).toBeGreaterThanOrEqual(199);
+      expect(digitsAgree(p, PSI_13)).toBeGreaterThanOrEqual(199);
+    } finally {
+      BigDecimal.precision = savedPrecision;
+    }
+  });
+});

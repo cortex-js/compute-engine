@@ -1,15 +1,4 @@
-/**
- * PolyGamma(m, z) widened to a complex z — cortex-js/compute-engine#340.
- * The native `PolyGamma` already covers every real z at every integer order
- * m >= 0 (library/arithmetic.ts, numerics/special-functions.ts); this suite
- * covers the complex-z kernel (numerics/numeric-complex.ts `polygammaComplex`)
- * layered on top of it, and confirms the real-z path is unchanged.
- *
- * Reference values are `mpmath.polygamma(m, mpc(re, im))` at 30 digits.
- */
-
 import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 import { polygamma } from '../../../src/compute-engine/numerics/special-functions';
 
 const ce = new ComputeEngine();
@@ -25,28 +14,7 @@ function expectComplexApprox(
   expect(Math.abs((got.im ?? 0) - expectedIm) / mag).toBeLessThan(tolerance);
 }
 
-describe('PolyGamma(m, z) at a complex z — evaluate()/N()', () => {
-  const cases: [number, number, number, number, number][] = [
-    // m, re, im, expectedRe, expectedIm
-    [0, 1, 2, 0.71459151537397753, 1.3208072826422302],
-    [1, 1, 2, 0.12493116214094458, -0.47782555014722975],
-    [2, 0.5, 0.5, 3.5118107201640979, 4.5167701079330644],
-    [0, -1, 0.5, 0.47111364277054065, 3.1126885749596478],
-    [3, -2.5, 1, -2.9032639066963831, -0.049043066010140604],
-    [8, 3, 4, 0.0024855495077171479, 0.021497119388720992],
-    [0, 2, -3, 1.2079807107101509, -1.1041296805875762],
-    [4, -0.5, 2, 0.1109929312671876, 0.20144924087670596],
-  ];
-
-  for (const [m, re, im, expectedRe, expectedIm] of cases) {
-    test(`PolyGamma(${m}, ${re}${im >= 0 ? '+' : ''}${im}i) = ${expectedRe.toFixed(6)}${expectedIm >= 0 ? '+' : ''}${expectedIm.toFixed(6)}i`, () => {
-      const n = ce
-        .expr(['PolyGamma', m, ['Complex', re, im]])
-        .N() as unknown as { re: number; im: number };
-      expectComplexApprox(n, expectedRe, expectedIm);
-    });
-  }
-
+describe('boxed PolyGamma with a complex operand', () => {
   test('a compound argument that reduces to a complex literal', () => {
     const n = ce
       .expr(['PolyGamma', 1, ['Add', ['Complex', 1, 2], 0]])
@@ -71,26 +39,6 @@ describe('PolyGamma(m, z) at a complex z — evaluate()/N()', () => {
       };
       expectComplexApprox(n, 0.12493116214094458, -0.47782555014722975);
     }
-  });
-});
-
-describe('PolyGamma at a complex z: real-z results are unchanged', () => {
-  // The same literals `special-functions.test.ts` already pins for the real
-  // kernel — a regression check that the complex widening did not touch the
-  // real branch of `evaluate()`.
-  test('ψ(1) = -γ (via PolyGamma), unchanged', () => {
-    const n = ce.expr(['PolyGamma', 0, 1]).N();
-    expect(Math.abs(n.re - -0.5772156649015329)).toBeLessThan(1e-12);
-  });
-
-  test('ψ⁽³⁾(2.5) unchanged', () => {
-    const n = ce.expr(['PolyGamma', 3, 2.5]).N();
-    expect(Math.abs(n.re - 0.22390584881725206)).toBeLessThan(1e-12);
-  });
-
-  test('ψ⁽⁵⁾(10) unchanged', () => {
-    const n = ce.expr(['PolyGamma', 5, 10]).N();
-    expect(Math.abs(n.re - 3.059451621172682e-4)).toBeLessThan(1e-12);
   });
 });
 
@@ -269,36 +217,5 @@ describe('Digamma and Trigamma at a complex z', () => {
     expect(ce.expr(['Trigamma', ['Complex', 2, 1]]).evaluate().operator).toBe(
       'Trigamma'
     );
-  });
-});
-
-describe('PolyGamma JS compile: a complex-typed argument', () => {
-  ce.declare('pg340_n', 'integer');
-  ce.declare('pg340_z', 'complex');
-  ce.declare('pg340_r', 'real');
-
-  test('compiles to the complex kernel, which gives the value of N() (CE-1600)', () => {
-    const compiled = compile(ce.box(['PolyGamma', 'pg340_n', 'pg340_z']));
-    expect(compiled.success).toBe(true);
-    const got = compiled.run?.({
-      pg340_n: 1,
-      pg340_z: { re: 1, im: 2 },
-    } as any) as unknown as { re: number; im: number };
-    const v = ce.box(['PolyGamma', 1, ['Complex', 1, 2]]).N();
-    expect(got.re).toBeCloseTo(v.re, 12);
-    expect(got.im).toBeCloseTo(v.im, 12);
-  });
-});
-
-describe('PolyGamma of an order above 100 next to a half-integer (CE-189)', () => {
-  // The polynomial in cot(πz) is the only form that does not cancel there; its
-  // coefficients overflow a double from order 120 on, so they are carried
-  // with a power-of-two exponent. Reference values: mpmath at 30 digits.
-  test.each([
-    [120, -0.5, 1e-5, -3.2987648555065279e177, 8.6073259540523873e232],
-    [120, -0.5, 1e-4, -3.2986577240756578e177, 8.6064735137703544e233],
-  ])('PolyGamma(%p, %p + %pi)', (m, re, im, er, ei) => {
-    const v = polygammaN(m, re, im) as unknown as { re: number; im: number };
-    expectComplexRelative(v, er, ei, 1e-12);
   });
 });

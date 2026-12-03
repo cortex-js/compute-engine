@@ -4,7 +4,9 @@ import {
   type BesselKind,
 } from '../../../src/compute-engine/numerics/bessel-big';
 import {
+  besselI,
   besselJ,
+  besselK,
   besselY,
   type HurwitzOperand,
 } from '../../../src/compute-engine/numerics/special-functions';
@@ -385,4 +387,57 @@ describe('arbitrary-precision Bessel kernels', () => {
     expect(bessel('J', 3, -2)?.eq(j.neg())).toBe(true);
     expect(bessel('I', 2, -2)?.eq(i)).toBe(true);
   });
+});
+
+describe('real Bessel kernels across orders and arguments', () => {
+  const kernels = { besselJ, besselY, besselI, besselK };
+  const cases: Record<keyof typeof kernels, [number, number, number, number][]> = {
+  besselJ: [
+    [0, 0, 1, 1e-10],
+    [1, 0, 0, 1e-10],
+    [0, 1, 0.7651976865579666, 1e-10],
+    [1, 1, 0.44005058574493355, 1e-10],
+    [0, 5, -0.17759677131433830, 1e-8],
+    [2, 3, 0.48609126058589108, 1e-8],
+    [5, 10, -0.23406152818679364, 1e-6],
+    [0, 50, 0.05581232766925048, 1e-6],
+  ],
+  besselY: [
+    [0, 1, 0.08825696421567696, 1e-6],
+    [1, 1, -0.78121282130028876, 1e-6],
+    [0, 5, -0.30851762524903357, 1e-6],
+    [2, 3, -0.16040039348492377, 1e-5],
+    [0, 50, -0.09806499547007692, 1e-5],
+  ],
+  besselI: [
+    [0, 0, 1, 1e-10],
+    [1, 0, 0, 1e-10],
+    [0, 1, 1.2660658777520084, 1e-10],
+    [1, 1, 0.56515910399248503, 1e-10],
+    [0, 5, 27.239871823604447, 1e-12],
+    [2, 3, 2.245212440929951, 1e-12],
+    [0, 100, 1.0737517071310738e42, 1e-12],
+    [1, 700, 1.5285003902339006e302, 1e-12],
+    [2, 50, 2.816430640245194e20, 1e-12],
+    [0, 40, 1.48947747934199e16, 1e-12],
+  ],
+  besselK: [
+    [0, 1, 0.42102443824070834, 1e-12],
+    [1, 1, 0.6019072301972346, 1e-12],
+    [0, 5, 0.0036910983340425942, 1e-12],
+    [2, 3, 0.06151045847174204, 1e-12],
+    [0, 10, 1.778006231616765e-5, 1e-12],
+    [2, 20, 6.329543612292228e-10, 1e-12],
+    [3, 15, 1.312086725377046e-7, 1e-12],
+    [1, 40, 8.497131954861039e-19, 1e-12],
+    [0, 100, 4.656628229175902e-45, 1e-12],
+  ],
+  };
+  for (const head of Object.keys(cases) as (keyof typeof kernels)[]) {
+    test.each(cases[head])(`${head}(%p, %p)`, (order, x, expected, tolerance) => {
+      const value = kernels[head](order, x);
+      if (expected === 0) expect(value).toBe(0);
+      else expect(Math.abs(value / expected - 1)).toBeLessThan(tolerance);
+    });
+  }
 });

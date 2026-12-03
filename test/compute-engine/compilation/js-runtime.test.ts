@@ -46,7 +46,7 @@ describe('the same seeded program three ways', () => {
           'WithRandomSeed',
           typeof seed === 'string' ? { str: seed } : seed,
           body,
-        ];
+        ] as const;
         const interpreted = withRandomSeedFrame(ce, 0, () =>
           flat(ce.box(json).evaluate())
         );
@@ -364,7 +364,7 @@ describe('load() applies the input conversions of run()', () => {
 
 describe('the reconstruction digits of a negative base travel with the result', () => {
   const x = 33.3333333333333;
-  const power = ['Power', -2, 'x'];
+  const power = ['Power', -2, 'x'] as const;
 
   test('(-2)^x at x = 33.3333333333333 reads the exponent to 15 digits at machine precision', () => {
     const saved = ce.precision;

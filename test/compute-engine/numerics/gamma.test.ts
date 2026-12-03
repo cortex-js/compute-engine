@@ -1,0 +1,114 @@
+import { Complex } from 'complex.js';
+import { BigDecimal } from '../../../src/big-decimal';
+import { gamma as gammaComplex } from '../../../src/compute-engine/numerics/numeric-complex';
+import { gamma, bigGamma, gammaln } from '../../../src/compute-engine/numerics/special-functions';
+
+describe('real Gamma kernel accuracy and range', () => {
+  test('machine Γ(n) is bit-exact at integer arguments (= (n-1)!)', () => {
+    // Regression: the Lanczos factor Γ(1) ≈ 1 - 3e-16 used to poison the
+    // otherwise-exact integer product (Γ(5) returned 23.999999999999993).
+    let factorial = 1;
+    for (let n = 1; n <= 19; n++) {
+      expect(gamma(n)).toBe(factorial);
+      factorial *= n;
+    }
+  });
+
+  test('machine Γ(z) near a negative integer and past the reflection overflow', () => {
+    const cases: [number, number][] = [
+      [-1.000001, 999999.57729934337931],
+      [-0.999999, -1000000.4227569912748],
+      [-2.0000001, -4999999.5467908204879],
+      [-3.0001, 1666.4573519137095329],
+      [-10.000000001, -275.57316879075266264],
+      [-170.9999, -8.0620470501669080858e-306],
+      [-171.0001, 8.0537561394733231167e-306],
+    ];
+    for (const [z, expected] of cases)
+      expect(Math.abs(gamma(z) / expected - 1)).toBeLessThan(1e-12);
+  });
+
+  test('Γ(z) keeps full relative accuracy for large positive reals', () => {
+    const cases: Array<[number, number]> = [
+      [40.5, 1.2860502482549915e47],
+      [46.5, 8.091157444918836e56],
+      [80.5, 7.989215727687125e117],
+      [140.5, 1.1367323214599712e240],
+      [170.5, 5.56209241456e305],
+    ];
+    for (const [z, expected] of cases) {
+      const actual = gamma(z);
+      expect(Math.abs(actual / expected - 1)).toBeLessThan(5e-15);
+    }
+  });
+});
+
+describe('bigGamma past the exponent range (CE-180.3)', () => {
+  test('a result smaller than the smallest number is NaN, not 0', () => {
+    const v = bigGamma({}, new BigDecimal('-1000000000000000.5'), 21);
+    expect(v.isNaN()).toBe(true);
+    // Just inside the range, the value is still computed.
+    const w = bigGamma({}, new BigDecimal('-100000000000000.5'), 21);
+    expect(w.isNaN()).toBe(false);
+    expect(w.isZero()).toBe(false);
+  });
+});
+
+describe('complex gamma at a large argument (CE-192)', () => {
+  // Reference values from mpmath at 30 digits.
+  test.each([
+    [54.731, 0, 7.8797874499767954e70, 0],
+    [120.3, 0.5, -1.7139346435729035e197, 1.5924680903037904e197],
+    [80.5, 0.25, 3.654391175236337e117, 7.100925854972333e117],
+  ])('Γ(%p + %pi) has a small relative error', (re, im, er, ei) => {
+    const g = gammaComplex(new Complex(re, im));
+    const err = Math.hypot(g.re - er, g.im - ei) / Math.hypot(er, ei);
+    // On the real axis the error was 1.9e-14 before the argument was shifted
+    // down; with the shift it is 7e-15.
+    expect(err).toBeLessThan(im === 0 ? 1e-14 : 3e-14);
+  });
+});
+
+/** |got − ref| in units of ulp(ref) for doubles. */
+function ulpsOf(got: number, ref: number): number {
+  if (got === ref) return 0;
+  return Math.abs(got - ref) / (Math.abs(ref) * (Number.EPSILON / 2));
+}
+
+describe('machine log Gamma accuracy', () => {
+  // mpmath dps=25: loggamma(z)
+  const REFS: [number, number][] = [
+    [1.5, -0.1207822376352452223455184],
+    [10, 12.80182748008146961120772],
+    [50, 144.5657439463448860089184],
+    [100, 359.134205369575398776044],
+    [170, 701.4372638087370853464547],
+    [300, 1409.202067470411787487377],
+  ];
+
+  test.each(REFS)('gammaln(%p) within 4 ulp or 3e-16 absolute', (z, ref) => {
+    // 4 ulp matches the nightly MACHINE_ULP bar for the Wave-3 kernels
+    // (observed: ≤3.75 ulp ≈ 15.7 digits; was ~10.5 digits). The
+    // absolute-error alternative covers small z where ln Γ ≈ 0 and the
+    // relative ulp metric inflates (ln Γ has zeros at z = 1, 2); an absolute
+    // error ≤ 3e-16 in ln Γ means exp(gammaln) — the downstream consumer —
+    // is correct to ~2.7 ulp.
+    const got = gammaln(z);
+    const okUlp = ulpsOf(got, ref) <= 4;
+    const okAbs = Math.abs(got - ref) <= 3e-16;
+    expect(okUlp || okAbs).toBe(true);
+  });
+
+  test('gammaln(1) and gammaln(2) are exactly 0', () => {
+    expect(gammaln(1)).toBe(0);
+    expect(gammaln(2)).toBe(0);
+  });
+
+  test('gamma(150.5) via exp(gammaln) to ≥ 12.5 digits', () => {
+    // mpmath dps=25: gamma(150.5) = 4.661072627097377918444637e+261
+    // (was ~10.5 digits with the 3-term Stirling gammaln)
+    const REF = 4.661072627097377918444637e261;
+    expect(Math.abs(gamma(150.5) / REF - 1)).toBeLessThan(3e-13);
+  });
+
+});

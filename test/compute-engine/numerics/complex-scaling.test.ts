@@ -1,6 +1,4 @@
 import { Complex } from 'complex.js';
-import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 import {
   installComplexScaling,
   originalComplexMethods,
@@ -12,9 +10,7 @@ import {
 // `[2⁻⁵⁰⁰, 2⁵⁰⁰]`, each replacement returns the result of the original
 // method, bit for bit.
 
-// Loading the engine installs the replacements (from
-// `numerics/numeric-complex.ts`). The call here checks that a second call
-// does nothing.
+// Install the replacements directly, before capturing the patched methods.
 installComplexScaling();
 const ORIGINAL = originalComplexMethods()!;
 
@@ -45,7 +41,7 @@ function call(name: string, a: number, b: number): [number, number] {
 }
 
 describe('installComplexScaling()', () => {
-  test('the engine installs the replacements once', () => {
+  test('installs the replacements once', () => {
     expect(ORIGINAL).toBeDefined();
     expect(Pristine).not.toBe(Complex);
     expect(
@@ -384,6 +380,9 @@ describe('values in [2⁻⁵⁰⁰, 2⁵⁰⁰] give the original results', () =
     ])
       POINTS.push([p * m, q * m]);
 
+  const nightly = process.env.CE_NIGHTLY === '1';
+  const usePoint = (i: number) => nightly || i < 60 || (i >= 3000 && i < 3020) || i >= 3400;
+
   const UNARY = [
     'abs',
     'sign',
@@ -416,7 +415,8 @@ describe('values in [2⁻⁵⁰⁰, 2⁵⁰⁰] give the original results', () =
 
   test.each(UNARY)('%s', (name) => {
     const mismatches: string[] = [];
-    for (const [a, b] of POINTS) {
+    for (const [i, [a, b]] of POINTS.entries()) {
+      if (!usePoint(i)) continue;
       const r1 = (new Pristine(a, b)[name] as () => Complex | number)();
       const r2 = (new Complex(a, b)[name] as () => Complex | number)();
       if (!same(r1, r2)) mismatches.push(`${a} + ${b}i`);
@@ -430,54 +430,12 @@ describe('values in [2⁻⁵⁰⁰, 2⁵⁰⁰] give the original results', () =
       // Real, integer and complex exponents
       const c = i % 3 === 0 ? Math.round(8 * random() - 4) : 6 * random() - 3;
       const d = i % 3 === 2 ? 6 * random() - 3 : 0;
+      if (!usePoint(i)) continue;
       const r1 = new Pristine(a, b).pow(c, d);
       const r2 = new Complex(a, b).pow(c, d);
       if (!same(r1, r2)) mismatches.push(`(${a} + ${b}i)^(${c} + ${d}i)`);
     }
     expect(mismatches).toEqual([]);
-  });
-});
-
-describe('engine', () => {
-  // At machine precision, the engine computes `ln z` of a complex value with
-  // `Complex.log()`.
-  const ce = new ComputeEngine();
-  ce.precision = 'machine';
-
-  test('ln of a complex value with tiny parts', () => {
-    const r = ce.box(['Ln', ['Complex', 1e-200, 1e-200]]).N();
-    expect(relativeError(r.re, -460.17044500852916)).toBeLessThanOrEqual(2);
-    expect(relativeError(r.im, 0.7853981633974483)).toBeLessThanOrEqual(2);
-  });
-
-  test('ln of a complex value with large parts', () => {
-    const r = ce.box(['Ln', ['Complex', 3e154, 4e154]]).N();
-    expect(relativeError(r.re, 356.20754223351713)).toBeLessThanOrEqual(2);
-    expect(relativeError(r.im, 0.9272952180016122)).toBeLessThanOrEqual(2);
-  });
-
-  // `|z|` of a complex machine number is computed by the numeric value of
-  // the number (`MachineNumericValue.abs()`), not by `complex.js`. It
-  // squares the parts too, and scales them outside [2⁻⁵⁰⁰, 2⁵⁰⁰]. The
-  // references are from mpmath 1.4.1, rounded to the nearest double.
-  test.each([
-    [3e-200, 4e-200, 5e-200],
-    [-2e-300, 1e-310, 2e-300],
-    [1e200, 1e200, 1.414213562373095e200],
-    [1e300, -3e300, 3.1622776601683795e300],
-  ])('the modulus of %p + %pi', (a, b, ref) => {
-    const z = ['Complex', a, b];
-    expect(relativeError(ce.box(['Abs', z]).N().re, ref)).toBeLessThanOrEqual(
-      2
-    );
-    expect(relativeError(ce.box(['Norm', z]).N().re, ref)).toBeLessThanOrEqual(
-      2
-    );
-    // `Sign` divides by the modulus: before the scaling, it was `~oo` for a
-    // small value and 0 for a large one.
-    const s = ce.box(['Sign', z]).N();
-    expect(relativeError(s.re, a / ref)).toBeLessThanOrEqual(4);
-    expect(relativeError(s.im, b / ref)).toBeLessThanOrEqual(4);
   });
 });
 
@@ -588,37 +546,5 @@ describe('quotient functions of a value with a large part', () => {
       const r2 = new Complex(a, b)[name]();
       expect([r2.re, r2.im]).toEqual([r1.re, r1.im]);
     }
-  });
-
-  // The interpreter and compiled JavaScript use these methods.
-  describe('engine and compiled code', () => {
-    const ce = new ComputeEngine();
-    ce.declare('z', 'complex');
-    test.each([
-      ['Tanh', 1000, 0.5, 1, 0],
-      ['Coth', 1000, 0.5, 1, 0],
-      ['Coth', -1000, 0.5, -1, 0],
-      ['Tan', 0.5, 1000, 0, 1],
-      ['Cot', 0.5, 1000, 0, -1],
-      ['Sec', 0.5, 1000, 0, 0],
-      ['Csc', 0.5, 1000, 0, 0],
-      ['Sech', 1000, 0.5, 0, 0],
-      ['Csch', 1000, 0.5, 0, 0],
-    ] as const)('%s(%p + %pi)', (op, a, b, re, im) => {
-      const n = ce.box([op, ['Complex', a, b]]).N();
-      // A zero part is compared without its sign.
-      expect(n.re === 0 ? 0 : n.re).toBe(re);
-      expect(n.im === 0 ? 0 : n.im).toBe(im);
-      const ev = ce.box([op, ['Complex', a, b]]).evaluate();
-      expect([ev.re, ev.im]).toEqual([n.re, n.im]);
-
-      const f = compile(ce.box([op, 'z']), { to: 'javascript' });
-      expect(f.success).toBe(true);
-      const v = f.run!({ z: { re: a, im: b } }) as
-        number | { re: number; im: number };
-      const [vr, vi] = typeof v === 'number' ? [v, 0] : [v.re, v.im];
-      expect(vr === 0 ? 0 : vr).toBe(re);
-      expect(vi === 0 ? 0 : vi).toBe(im);
-    });
   });
 });

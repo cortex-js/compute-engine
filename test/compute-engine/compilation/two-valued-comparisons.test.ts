@@ -59,6 +59,21 @@ describe('a comparison with an undecided operand is False', () => {
   });
 });
 
+test('compiled Not negates the entire comparison chain (CE-778)', () => {
+  ce.declare('middle', 'real');
+  ce.declare('upper', 'real');
+  const result = compile(ce.box(['Not', ['Less', 3, 'middle', 'upper']]), {
+    fallback: false,
+  });
+  expect(result.success).toBe(true);
+
+  // !(3 < middle && middle < upper), with every combination of link results.
+  expect(result.run!({ middle: 4, upper: 5 })).toBe(false); // both links hold
+  expect(result.run!({ middle: 4, upper: 1 })).toBe(true); // second link fails
+  expect(result.run!({ middle: 2, upper: 5 })).toBe(true); // first link fails
+  expect(result.run!({ middle: 2, upper: 1 })).toBe(true); // both links fail
+});
+
 describe('a connective reads an absent value as False', () => {
   test.each([
     [['Not', 'Missing'], 'True'],
@@ -126,12 +141,8 @@ describe('corpus row neyret/xhlkk7k9aq #1752170633', () => {
     'True',
     7,
   ];
-  const engine = () => {
-    const e = new ComputeEngine();
-    e.declare('c1', 'real');
-    e.declare('c2', 'real');
-    return e;
-  };
+  ce.declare('c1', 'real');
+  ce.declare('c2', 'real');
 
   test.each([
     [{ c1: 0, c2: 2 }, 7],
@@ -140,20 +151,19 @@ describe('corpus row neyret/xhlkk7k9aq #1752170633', () => {
   ])(
     'at %j the value is %d on the interpreter and on JavaScript',
     (at, expected) => {
-      const e = engine();
-      const expr = e.box(json);
+      const expr = ce.box(json);
       const c = compile(expr, { to: 'javascript' } as never) as any;
       expect(c.success).toBe(true);
       expect(c.run(at)).toBe(expected);
       const subs = Object.fromEntries(
-        Object.entries(at).map(([k, v]) => [k, e.number(v)])
+        Object.entries(at).map(([k, v]) => [k, ce.number(v)])
       );
       expect(expr.subs(subs).evaluate().toString()).toBe(String(expected));
     }
   );
 
   test('GLSL compiles it', () => {
-    const c = compile(engine().box(json), { to: 'glsl' } as never) as any;
+    const c = compile(ce.box(json), { to: 'glsl' } as never) as any;
     expect(c.success).toBe(true);
   });
 });
@@ -167,7 +177,7 @@ describe('the type of a comparison with an operand absent as a whole', () => {
     expect(() => e.declare('L', 'list<integer> | missing')).toThrow(
       /cannot be declared/
     );
-    expect(e.box(['Less', 'Missing', 3]).evaluate().symbol).toBe('False');
+    expect(e.box(['Less', 'Missing', 3]).evaluate().json).toBe('False');
   });
 });
 
@@ -175,8 +185,8 @@ describe('a boolean predicate with an absent operand is a boolean', () => {
   // A boolean predicate of the collection and set libraries is two-valued,
   // as a comparison is: an absent operand makes it `False`, and its negated
   // form `True` (user decision 2026-11-02, two-valued comparisons).
-  const p = ['Function', ['Greater', 'x', 1], 'x'];
-  test.each([
+  const p = ['Function', ['Greater', 'x', 1], 'x'] as const;
+  test.each<[MathJsonExpression, string]>([
     [['Any', 'Missing', p], 'False'],
     [['All', 'Missing', p], 'False'],
     [['Contains', 'Missing', 3], 'False'],
@@ -189,7 +199,7 @@ describe('a boolean predicate with an absent operand is a boolean', () => {
     [['Subset', 'Missing', ['Set', 1]], 'False'],
     [['NotSubset', 'Missing', ['Set', 1]], 'True'],
   ])('%j is %s, typed boolean', (json, expected) => {
-    expect(ce.box(json as MathJsonExpression).type.toString()).toBe('boolean');
+    expect(ce.box(json).type.toString()).toBe('boolean');
     expect(value(json)).toBe(expected);
   });
 

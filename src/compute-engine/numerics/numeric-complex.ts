@@ -4791,7 +4791,7 @@ function integrateComplexUnitInterval(f: (s: number) => Complex): Complex {
  * principal value there, which is the real part of this value.
  *
  * The complete and incomplete Π built on this kernel agree with mpmath to
- * about 14 digits (`test/compute-engine/compilation/special-functions.test.ts`,
+ * about 14 digits (`test/compute-engine/evaluation/elliptic-integrals.test.ts`,
  * "COMPLEX-PARAMETER EllipticPi").
  */
 export function carlsonRJComplex(

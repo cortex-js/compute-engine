@@ -42,7 +42,6 @@ describe('javascript: the runtime spelling matches the fold', () => {
   test('base 10 on the complex lane agrees with the fold on the real axis', () => {
     const { value } = js('\\log(x)', { x: 4 }, 'complex');
     expect(value).toBe(Math.log10(4));
-    expect(ce.parse('\\log(4)').N().re).toBe(Math.log10(4));
   });
 
   test('the ratio of a runtime and a folded base-10 log is exact at a power of two', () => {
@@ -66,20 +65,7 @@ describe('javascript: the runtime spelling matches the fold', () => {
   });
 });
 
-describe('the interpreter machine lane uses the same kernels', () => {
-  test('Log(x, 2) and Log(x, 10) agree with Math.log2 / Math.log10 at every sample', () => {
-    const machine = new ComputeEngine();
-    machine.precision = 'machine';
-    for (let x = 1.001; x < 1000; x *= 1.0137) {
-      expect(machine.box(['Log', x, 2]).N().re).toBe(Math.log2(x));
-      expect(machine.box(['Log', x, 10]).N().re).toBe(Math.log10(x));
-    }
-    expect(machine.box(['Log', 0, 2]).N().re).toBe(-Infinity);
-  });
-});
-
-describe('the other targets', () => {
-
+describe('interval logarithm lowering', () => {
   test('the interval target takes the dedicated enclosure', () => {
     expect(code('\\log_{2}(p)', 'interval-js')).toContain('_IA.log2(');
     expect(code('\\log(p)', 'interval-js')).toContain('_IA.log10(');

@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
 import { ComputeEngine } from '../../../src/compute-engine';
 
 const ce = new ComputeEngine({ precision: 'machine' });
@@ -42,6 +44,7 @@ describe('BESSEL FUNCTIONS: RESULTS AND OPERANDS', () => {
   test('a float operand gives a float at 30 digits', () => {
     ce.precision = 30;
     const v = ce.expr(['BesselI', 1, { num: '0.5' }]).N();
+    assert(isNumber(v));
     expect(v.isExact).toBe(false);
     expect(v.toString().length).toBeGreaterThan(25);
   });
@@ -87,4 +90,9 @@ describe('BESSEL FUNCTIONS: RESULTS AND OPERANDS', () => {
     expect(value.bignumRe?.toPrecision(28).toString()).toBe(expected);
     expect(value.im).toBe(0);
   });
+});
+
+test('BesselJ remains symbolic until numeric approximation', () => {
+  const ce = new ComputeEngine();
+  expect(ce.expr(['BesselJ', 0, 1]).evaluate().operator).toBe('BesselJ');
 });

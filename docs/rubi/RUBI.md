@@ -1435,7 +1435,7 @@ first four). Without them, the ~100 affected Chapter-1 rules can still be
     Exactness contract honored (exact args stay symbolic under evaluate,
     numericize under N()/inexact — modeled on SinIntegral). Derivative-table
     entries (d/dx Shi = sinh/x, d/dx Chi = cosh/x) added in
-    `symbolic/derivative.ts`. Unit tests in `special-functions.test.ts` (real,
+    `symbolic/derivative.ts`. Tests in `evaluation/trigonometric-and-exponential-integrals.test.ts` (real,
     all quadrants, imaginary-axis branch, large |z|, exactness).
   - **First-ever ch7 baselines (s120 seed5, foundation ch1/2/3/5/6/§8.8 + ch7):**
     7.1 sine **79/120**, 7.2 cosine **49**, 7.3 tangent **85**, 7.4 cotangent
@@ -1486,7 +1486,7 @@ first four). Without them, the ~100 affected Chapter-1 rules can still be
     ∫arcsinh(2x)² by-parts/IntHide, and ∫1/arccosh(1+2x²) → CoshIntegral/
     SinhIntegral exercising the new kernel end-to-end) in
     `integration-rules.test.ts` (30 s loader `timeLimitMs` for the Chi/Shi-carrying case);
-    Shi/Chi kernel unit tests in `special-functions.test.ts`.
+    Direct Shi/Chi tests in `numerics/trigonometric-integral-kernels.test.ts`.
 - **Phase R22 — the trig-subproblem bridge (ch5 inverse-trig lever) LANDED
   (2026-07-10).** The R20/R21 residual censuses named the
   `(f·x)^m·(d+e·x²)^p·(a+b·InvFn(c·x))^n` family (half-integer `p`) as the biggest
@@ -1653,7 +1653,7 @@ first four). Without them, the ~100 affected Chapter-1 rules can still be
       `x^(n/2)`/`√Log f` branch cut (`dF=0.397` vs `f=0.398−0.004i`, ~1% — a phase
       artifact, not a magnitude error). **Genuine wrongs remain 0** — same
       non-integer-`n` complex-log/fractional-power class as the R20 false-wrongs.
-    - **Tests.** `special-functions.test.ts` — a `COMPLEX-ARGUMENT Erf, Erfi`
+    - **Tests.** `evaluation/error-functions.test.ts` — a `COMPLEX-ARGUMENT Erf, Erfi`
       block (four quadrants, both imaginary half-axes, large-|z|, the exactness
       contract, real-path regression), mirroring the Ei/Si/Ci and Shi/Chi blocks;
       `special-functions-bignum.test.ts` B23 updated (Erf(1+i) now numericizes;

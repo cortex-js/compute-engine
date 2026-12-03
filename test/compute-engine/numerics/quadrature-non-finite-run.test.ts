@@ -1,4 +1,3 @@
-import { ComputeEngine } from '../../../src/compute-engine';
 import { adaptiveQuadrature } from '../../../src/compute-engine/numerics/gauss-kronrod';
 
 /**
@@ -16,39 +15,6 @@ import { adaptiveQuadrature } from '../../../src/compute-engine/numerics/gauss-k
  */
 
 describe('A RUN OF NON-FINITE DOUBLES NEXT TO A SINGULAR ENDPOINT', () => {
-  test('the Mehler–Dirichlet integral has a finite error that covers the true error', () => {
-    const ce = new ComputeEngine();
-    const f = [
-      'Function',
-      [
-        'Multiply',
-        [
-          'Divide',
-          1,
-          [
-            'Sqrt',
-            ['Add', ['Cos', 't'], ['Negate', ['Cos', ['Rational', 1, 2]]]],
-          ],
-        ],
-        ['Cos', ['Multiply', ['Rational', 1, 2], 't']],
-      ],
-      't',
-    ];
-    const result = ce
-      .box(['N', ['Integrate', f, ['Limits', 't', 0, ['Rational', 1, 2]]]])
-      .evaluate();
-    expect(result.operator).toBe('Measurement');
-    const value = result.op1.re;
-    const error = result.op2.re;
-    // The quadrature does not converge here (its error is about `1.2e-7`),
-    // so the engine reports at least the standard error of the Monte-Carlo
-    // estimate it replaces, `|estimate|/√10⁷ ≈ 7e-4` (`integrateRealPart`,
-    // `library/calculus.ts`). Only a finite error that covers the true error
-    // is checked.
-    expect(Number.isFinite(error)).toBe(true);
-    expect(Math.abs(value - Math.PI / Math.SQRT2)).toBeLessThanOrEqual(error);
-  });
-
   // `∫ dt/√(cos t − cos b)` over `[b/2, b]` (singular at the upper endpoint)
   // and the same integral mirrored to `[−b, −b/2]` (singular at the lower
   // endpoint). The reference value comes from `t = b − u²`, with

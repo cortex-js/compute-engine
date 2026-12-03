@@ -20,7 +20,10 @@ Call kernels directly against stored reference values. Use representative
 inputs in boxed and compiled tests to exercise the adapter, including its
 error and decline behavior. Compiler tests can box the input program and
 use an independently calculated expected result. Keep integration tests
-when their assertions exercise the interaction between layers.
+when their assertions exercise the interaction between layers. Reuse one
+`ComputeEngine` for cases with the same configuration and independent inputs.
+Use separate engines when the behavior depends on isolation or different
+configuration.
 
 Use the nightly tier for large grids and the performance tier for timing
 assertions. See the [coding style guide](../../CODING-STYLEGUIDE.md#behavior-and-tests)

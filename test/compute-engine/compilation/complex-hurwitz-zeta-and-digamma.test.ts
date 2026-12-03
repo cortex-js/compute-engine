@@ -15,6 +15,7 @@
  * the browser the value tests are skipped.
  */
 
+import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { Complex } from 'complex.js';
 import { compile } from '../../../src/compile';
@@ -42,7 +43,7 @@ const compileTo = (json: Json, options: object = {}) =>
 const asCx = (v: Cx | number): Cx =>
   typeof v === 'number' ? { re: v, im: 0 } : v;
 
-describe('CE-1732: Zeta(z, a) and Digamma(z) of a complex z compile', () => {
+describe('complex Zeta and Digamma lowering (CE-1732)', () => {
   test.each([
     ['Zeta(z, a)', ['Zeta', 'z', 'a'], '_gpu_ir_czeta_generalized(z, a)'],
     [
@@ -88,7 +89,7 @@ describe('CE-1732: Zeta(z, a) and Digamma(z) of a complex z compile', () => {
   });
 });
 
-describe('CE-1732: the values on JavaScript', () => {
+describe('complex Zeta and Digamma on JavaScript', () => {
   const zeta = compileTo(['Zeta', 'z', 'a']);
   const digamma = compileTo(['Digamma', 'z']);
 
@@ -185,8 +186,14 @@ const steps = (from: number, to: number, step: number): number[] =>
     Number((from + k * step).toFixed(6))
   );
 
-const grid = (xs: number[], ys: number[]): number[][] =>
-  xs.flatMap((x) => ys.map((y) => [x, y]));
+const nightly = process.env.CE_NIGHTLY === '1';
+
+const grid = (xs: number[], ys: number[]): number[][] => {
+  const points = xs.flatMap((x) => ys.map((y) => [x, y]));
+  if (nightly || points.length <= 200) return points;
+  // The real axis uses different helpers. Keep it and sample the complex plane.
+  return points.filter(([, im], i) => im === 0 || i % 7 === 0);
+};
 
 const size = (v: Cx) => Math.hypot(v.re, v.im);
 
@@ -242,17 +249,18 @@ const VALUE_CASES: ValueCase[] = [
   },
 ];
 
-function complexShader(code: string, preamble: string, part: '.x' | '.y') {
+function complexShader(code: string, preamble: string) {
   return [
     '#version 300 es',
     'precision highp float;',
     'precision highp int;',
     'uniform float u_re;',
     'uniform float u_im;',
+    'uniform int u_component;',
     'out vec4 fragColor;',
     preamble,
     `vec2 userFn(vec2 z) { return ${code}; }`,
-    `void main() { fragColor = vec4(userFn(vec2(u_re, u_im))${part}, 0.0, 0.0, 0.0); }`,
+    `void main() { fragColor = vec4(userFn(vec2(u_re, u_im))[u_component], 0.0, 0.0, 0.0); }`,
   ].join('\n');
 }
 
@@ -273,11 +281,13 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
           .map((p) => p.map(fr))
           .map(([re, im]) => ({ re, im, v: c.value(re, im) }))
           .filter(({ v }) => size(v) < 1e37 || !Number.isFinite(size(v)));
+        const source = complexShader(r.code, r.preamble ?? '');
         const items = points.flatMap(({ re, im }) =>
-          (['.x', '.y'] as const).map((part) => ({
-            name: `${c.label} at (${re}, ${im})${part}`,
-            source: complexShader(r.code, r.preamble ?? '', part),
+          [0, 1].map((component) => ({
+            name: `${c.label} at (${re}, ${im}) component ${component}`,
+            source,
             uniforms: { u_re: re, u_im: im },
+            ints: { u_component: component },
           }))
         );
         const values = await driver.evaluate(items);
@@ -311,10 +321,12 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
     test('every term left of 0 down to a = -4200, NaN below', async () => {
       const at = (a: number) => {
         const r = compileTo(['Zeta', 'z', exact(a).json], { to: 'glsl' });
-        return (['.x', '.y'] as const).map((part) => ({
-          name: `Zeta(2 + i, ${a})${part}`,
-          source: complexShader(r.code, r.preamble ?? '', part),
+        const source = complexShader(r.code, r.preamble ?? '');
+        return [0, 1].map((component) => ({
+          name: `Zeta(2 + i, ${a}) component ${component}`,
+          source,
           uniforms: { u_re: 2, u_im: 1 },
+          ints: { u_component: component },
         }));
       };
       const [x, y, nx, ny] = await driver.evaluate([
@@ -322,7 +334,7 @@ function complexShader(code: string, preamble: string, part: '.x' | '.y') {
         ...at(-4200.5),
       ]);
       const v = ce.function('Zeta', [complexOf(2, 1), exact(-4200)]).N();
-      expect(x.ok && y.ok && nx.ok && ny.ok).toBe(true);
+      assert(x.ok && y.ok && nx.ok && ny.ok);
       const err = Math.hypot(x.value - v.re, y.value - v.im);
       expect(err).toBeLessThanOrEqual(
         3e-5 * termScale(new Complex(2, 1), -4200)

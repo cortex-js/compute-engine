@@ -96,7 +96,7 @@ describe('Tycho item 248 — loop-form Sum', () => {
       'Add',
       ['Multiply', ['Subtract', 1, 'v'], 'P'],
       ['Multiply', 'v', 'Q'],
-    ];
+    ] as const;
     const expr = ce.box([
       'Sum',
       [
@@ -276,7 +276,7 @@ describe('Tycho item 248 — reuse of an enclosing CSE temporary', () => {
     // the same number of times, so subsumption keeps only the sum. One
     // temporary holds it, the pass over `P` happens exactly once, and the
     // body reads that temporary.
-    const x = ['Add', ['Min', 'P'], 1];
+    const x = ['Add', ['Min', 'P'], 1] as const;
     const expr = ce.box([
       'Add',
       ['Floor', x],
@@ -305,7 +305,7 @@ describe('Tycho item 248 — reuse of an enclosing CSE temporary', () => {
     // That temporary is `_cse1`: `Min(P)` occurs only inside `Min(P) + 1`,
     // just as often, so subsumption keeps only the sum and the pass over `P`
     // still happens exactly once.
-    const x = ['Add', ['Min', 'P'], 1];
+    const x = ['Add', ['Min', 'P'], 1] as const;
     const expr = ce.box([
       'Add',
       ['Floor', x],
@@ -326,7 +326,7 @@ describe('Tycho item 248 — reuse of an enclosing CSE temporary', () => {
     // sin(j)² + 2 is bound at the outer Sum's body (two occurrences); the
     // inner Sum binds `j` afresh, so its own sin(j)² + 2 must be recomputed
     // from the inner index.
-    const inner = ['Add', ['Power', ['Sin', 'j'], 2], 2];
+    const inner = ['Add', ['Power', ['Sin', 'j'], 2], 2] as const;
     const expr = ce.box([
       'Sum',
       [
@@ -346,7 +346,7 @@ describe('Tycho item 248 — reuse of an enclosing CSE temporary', () => {
   });
 
   it('a lambda parameter shadowing an outer symbol does not read the outer binding', () => {
-    const inner = ['Add', ['Power', 'v', 2], 2];
+    const inner = ['Add', ['Power', 'v', 2], 2] as const;
     const expr = ce.box([
       'Add',
       ['Sqrt', inner],
