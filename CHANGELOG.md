@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **The series of a user function named like a library function is the
+  series of the user function** (CE-2316). With `Zeta := t ↦ 42`,
+  `Series(Zeta(x), x, 1, 2)` was the Laurent series of the library `Zeta`,
+  `1/(x-1) + EulerGamma - …`; it is now `42`. The same held at a pole of
+  `Gamma`, `Digamma`, `Trigamma` and `PolyGamma`, and for a user `Root`
+  and `Beta`: with `Root := (a, b) ↦ 42`, `Series(Root(1 + x, 3), x, 0, 2)`
+  was `1 + x/3 - x²/9 + …`. Such a call is now expanded as a call of the
+  user function, or, for a user `Beta` or `PolyGamma` of two operands, the
+  series stays unevaluated.
+
 - **A function with a `broadcastable<T>` parameter, applied to a list of
   symbols whose declared type is wider than `T`, reads the value of each
   symbol** (CE-2115). With `T := (a: broadcastable<number>) ↦ 2a` and `y`
