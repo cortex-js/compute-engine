@@ -1,14 +1,6 @@
-## 0.210.2 _2026-12-02_
+## [Unreleased]
 
 ### Behavior Changes
-
-- `.add()` and `.mul()` of a finite collection beside an operand that is not
-  pure (a call of an operator declared `pure: false`, `Random()`, a call of a
-  function whose effects are not known, such as an undeclared function or one
-  declared without a body, or a symbol whose value is such a call) return
-  the sum or product as written, not a list (CE-2286): `[1, 2].add(f(x))` was
-  `[f(x) + 1, f(x) + 2]`, and is now `Add(f(x), [1, 2])`. The evaluation gives
-  the same list.
 
 - A parameter with no declared type, piped into a call of a protocol member
   that no library function shares the name of, is placed by the value that
@@ -45,6 +37,27 @@
   It now gives `20`. The same applies to `Reduce` and `Product` (for `Reduce`,
   also with parameters declared `any`), and to `Filter` in place of `Map`, where
   `Reduce(Filter(u + v, p), Add)` was an `incompatible-type` error.
+
+- **A list of characters is accepted where the element type holds
+  `string`** (CE-2272). In 0.210.2 a local whose value is a list of
+  characters is typed `list<string>`, and the element check of 0.210.2
+  refused each character at `string`, so a `Map` over chunks of such a list
+  stayed unevaluated. The Epsil solution of the Exercism exercise "atbash
+  cipher" gave no value in 0.210.2 and gives its value again.
+
+## 0.210.2 _2026-12-02_
+
+### Behavior Changes
+
+- `.add()` and `.mul()` of a finite collection beside an operand that is not
+  pure (a call of an operator declared `pure: false`, `Random()`, a call of a
+  function whose effects are not known, such as an undeclared function or one
+  declared without a body, or a symbol whose value is such a call) return
+  the sum or product as written, not a list (CE-2286): `[1, 2].add(f(x))` was
+  `[f(x) + 1, f(x) + 2]`, and is now `Add(f(x), [1, 2])`. The evaluation gives
+  the same list.
+
+### Resolved Issues
 
 - **A broadcast of an operand that is a number or a list of numbers, beside
   an operand that can hold a matrix, is typed with a tensor** (CE-2248). With
@@ -123,10 +136,8 @@
   `list<integer>` and fits `list<number>`: `[1, NaN]` was refused at
   `list<real>` already, and `[1.5, NaN]` now is too. A `Missing` element, an
   element with no value and a lazy collection such as `Range(1, 3)` are not
-  refused. A character element is not refused at a parameter whose element
-  type holds `string`, because a local whose first value is a list of
-  characters is typed `list<string>`. Library operators do not change: they
-  check the elements when they run.
+  refused. Library operators do not change: they check the elements when
+  they run.
 
 - **The type of a call of a generic function with a `broadcastable<T>`
   parameter holds the value for an argument that is not a list** (CE-2189).
