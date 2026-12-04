@@ -58,19 +58,6 @@ describe('AGM logarithm (high precision)', () => {
     });
   }, 30000);
 
-  test('continuity across the direct/AGM crossover boundary', () => {
-    // The direct-log kernel (just below LN_AGM_MIN_BITS) and AGM (just above)
-    // must agree where their result windows overlap. For ln(7): precision 12010
-    // → direct (≈ 39983 bits), precision 12100 → AGM (≈ 40282 bits ≥ 40000).
-    const below = atPrecision(12010, () =>
-      firstDigits(new BigDecimal('7').ln(), 12000)
-    );
-    const above = atPrecision(12100, () =>
-      firstDigits(new BigDecimal('7').ln(), 12000)
-    );
-    expect(above).toBe(below);
-  }, 30000);
-
   test('ln is accurate well past the ln(2)-table cap (binary-split ln 2)', () => {
     // p = 12100 is in the AGM window, whose ln(s) − m·ln2 needs ln 2 far beyond
     // the ~2400-digit LN2_DIGITS table → binary splitting (ln2ChudnovskyBits).

@@ -1,4 +1,5 @@
 import { BigDecimal } from '../../src/big-decimal';
+import { PI_DIGITS } from '../../src/big-decimal/big-decimal';
 import {
   bigintSqrt,
   piChudnovskyDecimal,
@@ -106,5 +107,24 @@ describe('trig beyond the old ~2350-digit ceiling', () => {
     const acosHalf = new BigDecimal('0.5').acos();
     const piOver3 = BigDecimal.PI.div(new BigDecimal('3'));
     expect(acosHalf.sub(piOver3).abs().lt(new BigDecimal('1e-2590'))).toBe(true);
+  });
+});
+
+describe('PI beyond the digit table', () => {
+  // The value computed at the higher precision is kept, and a lower
+  // precision is a rounding of it, not a new computation.
+  test('a lower precision after a higher one is the rounded value', () => {
+    const saved = BigDecimal.precision;
+    try {
+      BigDecimal.precision = PI_DIGITS.length + 300;
+      const high = BigDecimal.PI;
+      BigDecimal.precision = PI_DIGITS.length + 290;
+      const low = BigDecimal.PI;
+      expect(low.eq(high.toPrecision(PI_DIGITS.length + 294))).toBe(true);
+      BigDecimal.precision = PI_DIGITS.length + 300;
+      expect(BigDecimal.PI.eq(high)).toBe(true);
+    } finally {
+      BigDecimal.precision = saved;
+    }
   });
 });
