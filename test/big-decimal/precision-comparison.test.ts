@@ -1,16 +1,18 @@
 /**
- * Precision comparison: BigDecimal vs Decimal.js
+ * Precision comparison: BigDecimal vs reference values
  *
- * Measures the exact number of correct significant digits for each operation
- * at multiple precision levels. This makes it easy to spot improvements
- * or regressions — any change in digit counts shows up as a snapshot diff.
+ * Checks results at multiple precision levels. Snapshots record matching
+ * significant digits for cases where rounding differences are permitted.
  *
- * For operations that decimal.js doesn't support (Gamma, etc.), we compare
- * against known exact values computed at higher precision.
+ * The Gamma cases use exact values or higher-precision references.
  */
 
 import { BigDecimal } from '../../src/big-decimal';
-import { Decimal } from 'decimal.js';
+import {
+  referencePrecisions as PRECS,
+  references,
+  type ReferencePrecision,
+} from './decimal-reference-values';
 
 // ---------- Helpers ----------
 
@@ -51,15 +53,12 @@ function factorial(n: number): string {
 }
 
 function withPrecision<T>(prec: number, fn: () => T): T {
-  const savedBD = BigDecimal.precision;
-  const savedDJ = Decimal.precision;
+  const savedPrecision = BigDecimal.precision;
   try {
     BigDecimal.precision = prec;
-    Decimal.set({ precision: prec });
     return fn();
   } finally {
-    BigDecimal.precision = savedBD;
-    Decimal.set({ precision: savedDJ });
+    BigDecimal.precision = savedPrecision;
   }
 }
 
@@ -67,13 +66,13 @@ function withPrecision<T>(prec: number, fn: () => T): T {
  * Run a precision comparison and return a summary string for snapshot testing.
  *
  * `ourFn` computes the BigDecimal result at the given precision.
- * `refFn` computes the reference result (decimal.js or exact) at the given precision.
+ * `refFn` computes the reference result at the given precision.
  */
 function precisionReport(
   label: string,
-  precisions: number[],
-  ourFn: (prec: number) => string,
-  refFn: (prec: number) => string
+  precisions: typeof PRECS,
+  ourFn: (prec: ReferencePrecision) => string,
+  refFn: (prec: ReferencePrecision) => string
 ): string {
   const lines: string[] = [label];
   for (const prec of precisions) {
@@ -85,15 +84,11 @@ function precisionReport(
   return lines.join('\n');
 }
 
-// ---------- Tests ----------
-
-const PRECS = [50, 100, 500];
-
 // ================================================================
-// Arithmetic (div, sqrt) — compare with decimal.js
+// Arithmetic (div, sqrt) — compare with reference values
 // ================================================================
 
-describe('Precision: Arithmetic vs decimal.js', () => {
+describe('Precision: Arithmetic vs reference values', () => {
   test('1/7', () => {
     const report = precisionReport(
       '1/7',
@@ -102,7 +97,7 @@ describe('Precision: Arithmetic vs decimal.js', () => {
         withPrecision(p, () =>
           new BigDecimal('1').div(new BigDecimal('7')).toString()
         ),
-      (p) => withPrecision(p, () => new Decimal('1').div('7').toString())
+      (p) => references['1/7'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "1/7
@@ -120,7 +115,7 @@ describe('Precision: Arithmetic vs decimal.js', () => {
         withPrecision(p, () =>
           new BigDecimal('22').div(new BigDecimal('7')).toString()
         ),
-      (p) => withPrecision(p, () => new Decimal('22').div('7').toString())
+      (p) => references['22/7'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "22/7
@@ -135,7 +130,7 @@ describe('Precision: Arithmetic vs decimal.js', () => {
       'sqrt(2)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('2').sqrt().toString()),
-      (p) => withPrecision(p, () => Decimal.sqrt('2').toString())
+      (p) => references['sqrt(2)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "sqrt(2)
@@ -150,7 +145,7 @@ describe('Precision: Arithmetic vs decimal.js', () => {
       'sqrt(3)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('3').sqrt().toString()),
-      (p) => withPrecision(p, () => Decimal.sqrt('3').toString())
+      (p) => references['sqrt(3)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "sqrt(3)
@@ -159,19 +154,24 @@ describe('Precision: Arithmetic vs decimal.js', () => {
         prec=500: 500 matching digits (of 500)"
     `);
   });
+
+  test.each(PRECS)('sqrt(0.5) at %i digits', (p) => {
+    const actual = withPrecision(p, () => new BigDecimal('0.5').sqrt());
+    expect(actual.toString()).toBe(references['sqrt(0.5)'][p]);
+  });
 });
 
 // ================================================================
-// Transcendentals — compare with decimal.js
+// Transcendentals — compare with reference values
 // ================================================================
 
-describe('Precision: Transcendentals vs decimal.js', () => {
+describe('Precision: Transcendentals vs reference values', () => {
   test('exp(1)', () => {
     const report = precisionReport(
       'exp(1)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('1').exp().toString()),
-      (p) => withPrecision(p, () => Decimal.exp('1').toString())
+      (p) => references['exp(1)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "exp(1)
@@ -186,7 +186,7 @@ describe('Precision: Transcendentals vs decimal.js', () => {
       'exp(0.5)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('0.5').exp().toString()),
-      (p) => withPrecision(p, () => Decimal.exp('0.5').toString())
+      (p) => references['exp(0.5)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "exp(0.5)
@@ -201,7 +201,7 @@ describe('Precision: Transcendentals vs decimal.js', () => {
       'exp(10)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('10').exp().toString()),
-      (p) => withPrecision(p, () => Decimal.exp('10').toString())
+      (p) => references['exp(10)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "exp(10)
@@ -216,7 +216,7 @@ describe('Precision: Transcendentals vs decimal.js', () => {
       'exp(-1)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('-1').exp().toString()),
-      (p) => withPrecision(p, () => Decimal.exp('-1').toString())
+      (p) => references['exp(-1)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "exp(-1)
@@ -231,7 +231,7 @@ describe('Precision: Transcendentals vs decimal.js', () => {
       'ln(2)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('2').ln().toString()),
-      (p) => withPrecision(p, () => Decimal.ln('2').toString())
+      (p) => references['ln(2)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "ln(2)
@@ -246,7 +246,7 @@ describe('Precision: Transcendentals vs decimal.js', () => {
       'ln(10)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('10').ln().toString()),
-      (p) => withPrecision(p, () => Decimal.ln('10').toString())
+      (p) => references['ln(10)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "ln(10)
@@ -261,7 +261,7 @@ describe('Precision: Transcendentals vs decimal.js', () => {
       'ln(0.5)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('0.5').ln().toString()),
-      (p) => withPrecision(p, () => Decimal.ln('0.5').toString())
+      (p) => references['ln(0.5)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "ln(0.5)
@@ -273,16 +273,16 @@ describe('Precision: Transcendentals vs decimal.js', () => {
 });
 
 // ================================================================
-// Trigonometry — compare with decimal.js
+// Trigonometry — compare with reference values
 // ================================================================
 
-describe('Precision: Trigonometry vs decimal.js', () => {
+describe('Precision: Trigonometry vs reference values', () => {
   test('sin(1)', () => {
     const report = precisionReport(
       'sin(1)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('1').sin().toString()),
-      (p) => withPrecision(p, () => Decimal.sin('1').toString())
+      (p) => references['sin(1)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "sin(1)
@@ -297,7 +297,7 @@ describe('Precision: Trigonometry vs decimal.js', () => {
       'sin(0.5)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('0.5').sin().toString()),
-      (p) => withPrecision(p, () => Decimal.sin('0.5').toString())
+      (p) => references['sin(0.5)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "sin(0.5)
@@ -312,7 +312,7 @@ describe('Precision: Trigonometry vs decimal.js', () => {
       'sin(2)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('2').sin().toString()),
-      (p) => withPrecision(p, () => Decimal.sin('2').toString())
+      (p) => references['sin(2)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "sin(2)
@@ -327,7 +327,7 @@ describe('Precision: Trigonometry vs decimal.js', () => {
       'cos(1)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('1').cos().toString()),
-      (p) => withPrecision(p, () => Decimal.cos('1').toString())
+      (p) => references['cos(1)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "cos(1)
@@ -342,7 +342,7 @@ describe('Precision: Trigonometry vs decimal.js', () => {
       'cos(0.5)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('0.5').cos().toString()),
-      (p) => withPrecision(p, () => Decimal.cos('0.5').toString())
+      (p) => references['cos(0.5)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "cos(0.5)
@@ -352,12 +352,17 @@ describe('Precision: Trigonometry vs decimal.js', () => {
     `);
   });
 
+  test.each(PRECS)('cos(2) at %i digits', (p) => {
+    const actual = withPrecision(p, () => new BigDecimal('2').cos());
+    expect(actual.toString()).toBe(references['cos(2)'][p]);
+  });
+
   test('atan(1)', () => {
     const report = precisionReport(
       'atan(1)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('1').atan().toString()),
-      (p) => withPrecision(p, () => Decimal.atan('1').toString())
+      (p) => references['atan(1)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "atan(1)
@@ -372,7 +377,7 @@ describe('Precision: Trigonometry vs decimal.js', () => {
       'atan(0.5)',
       PRECS,
       (p) => withPrecision(p, () => new BigDecimal('0.5').atan().toString()),
-      (p) => withPrecision(p, () => Decimal.atan('0.5').toString())
+      (p) => references['atan(0.5)'][p]
     );
     expect(report).toMatchInlineSnapshot(`
       "atan(0.5)
@@ -380,6 +385,11 @@ describe('Precision: Trigonometry vs decimal.js', () => {
         prec=100: 100 matching digits (of 100)
         prec=500: 500 matching digits (of 500)"
     `);
+  });
+
+  test.each(PRECS)('atan(2) at %i digits', (p) => {
+    const actual = withPrecision(p, () => new BigDecimal('2').atan());
+    expect(actual.toString()).toBe(references['atan(2)'][p]);
   });
 });
 

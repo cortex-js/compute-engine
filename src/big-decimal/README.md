@@ -132,35 +132,7 @@ Built on `exp`:
 - `cosh(x) = (exp(x) + 1/exp(x)) / 2`
 - `tanh(x) = (exp(2x) - 1) / (exp(2x) + 1)`
 
-## Performance vs Decimal.js
-
-Benchmarked at precisions 50, 100, and 500. Representative speedups.
-
-> Note: these numbers predate the base-2 kernel (ROADMAP 17.1, June 2026). The
-> transcendental rows (`sqrt`, `cbrt`, `exp`, `ln`, `sin`, `cos`, `atan`,
-> `asin`) are now an additional ~2–4× faster than shown; the arithmetic rows
-> (`add`/`sub`/`mul`/`div`/`eq`) are unchanged.
-
-| Operation | p=50 | p=100 | p=500 |
-| --------- | ---- | ----- | ----- |
-| add       | 1.9x | ~1x   | ~1x   |
-| sub       | 2.8x | 4.0x  | 1.6x  |
-| mul       | 8.3x | 4.2x  | 6.6x  |
-| div       | 2.4x | 1.4x  | 3.4x  |
-| eq        | 5.3x | 8.5x  | 8.8x  |
-| sqrt      | 7.0x | 7.8x  | 40x   |
-| cbrt      | 13x  | 20x   | 153x  |
-| exp       | 9.0x | 13x   | 44x   |
-| ln        | 2.7x | 7.3x  | 11x   |
-| sin       | 3.5x | 3.7x  | 3.8x  |
-| cos       | 3.5x | 3.5x  | 4.4x  |
-| atan      | 72x  | 120x  | 599x  |
-| asin      | 35x  | 87x   | 208x  |
-
-Accuracy is identical: both libraries produce the same significant digits at
-every tested precision (verified via cross-validation tests).
-
-### Why it's faster
+## Performance design
 
 - **Native `bigint`** for the significand vs Decimal.js's base-10^7 digit arrays
   with manual carry propagation. V8's bigint implementation uses optimized

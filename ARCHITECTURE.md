@@ -897,9 +897,8 @@ fall back to floating or arbitrary precision when needed.
   - `BigNumericValue` — arbitrary precision via `BigDecimal`.
 - **`big-decimal/`** is a custom arbitrary-precision decimal type backed by
   native `bigint` (significand × 10^exponent), with its own transcendental
-  functions. It replaces the former `decimal.js` dependency in `src/`;
-  `decimal.js` now appears only in `test/big-decimal/` cross-validation and
-  benchmarks.
+  functions. The precision tests use saved reference values generated with
+  the former `decimal.js` dependency.
 - **`numerics/`** holds the algorithms: rationals, primes/factorization, special
   functions (gamma, zeta, Bessel, …), statistics, interval helpers, and numeric
   integration/extrapolation. Complex numbers use the `complex.js` package.
