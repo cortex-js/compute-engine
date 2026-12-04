@@ -10,6 +10,12 @@
   or in an exponent whose body ends with the differential, when the integral has
   fewer differentials than integral signs.
 
+- **`Expand` expands a power of a sum of up to 8192 terms** (was 4096), so
+  `(x+y+z+w)^{32}` (6545 terms) is expanded. A power whose term count times its
+  exponent is more than 4096² is left as it is, because the coefficients of a
+  binomial grow with the exponent: `(x+1)^{4095}` is expanded, `(x+1)^{4096}`
+  stays a power, as before.
+
 ### Resolved Issues
 
 - **`\rule[raise]{width}{height}` parses as spacing, as `\hspace`** (CE-2325).
@@ -98,6 +104,16 @@
   Compiled code does not compile the mean of points, and falls back to the
   interpreter.
 
+- **Half-integer powers of long decimal inputs now round correctly near a
+  midpoint.** For a 100-digit input `x` whose 7.5th power lies just above
+  1.245, `x.pow(7.5, 3)` now returns 1.25 (previously 1.24).
+
+- **Expanding the product of two large sums no longer runs out of memory**
+  (CE-2378). The product of two sums of 969 terms each ran for minutes and
+  then stopped the process. A product of sums is now kept as a product when
+  one step of its distribution, after the like terms of the earlier steps are
+  combined, would make more than 16384 products of terms.
+
 - **In Epsil, the `argument-name-unknown` diagnostic lists only the parameter
   names that the program writes** (CE-2282). With `function f(0) { 1 }` and
   `function f(n) { n }`, the call `f(m: 4)` gave "declared parameter names:
@@ -180,6 +196,10 @@
   350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
 
 ### Performance
+
+- **Numerical evaluation of `Zeta(3)` uses a faster series.** On an ARM64 Mac,
+  boxing and evaluating `Zeta(3)` at 200 digits fell from 108 µs to 37 µs on
+  a warm engine. At 1,000 digits it fell from 1.34 ms to 0.17 ms.
 
 - Real noninteger Riemann zeta uses Euler–Maclaurin up to 2,048 working
   digits. On an ARM64 Mac, warm `Zeta(1.2)` fell from 525 ms to 72 ms at

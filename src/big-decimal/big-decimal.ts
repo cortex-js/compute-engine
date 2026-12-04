@@ -1023,7 +1023,8 @@ export class BigDecimal {
    * - Zero exponent: 1 (for any non-NaN base)
    * - Negative integer exponent: pow(abs(n)).inv() (uses precision)
    * - Non-integer exponent on positive base: square root and integer powers
-   *   for small half-integers, otherwise exp(n * ln(this))
+   *   for half-integers when the exponent and coefficient permit it,
+   *   otherwise exp(n * ln(this))
    * - Non-integer exponent on negative base: NaN (real-valued result doesn't exist)
    *
    * Special cases:
@@ -1152,62 +1153,62 @@ export class BigDecimal {
       // Normalization removes trailing zeros, so n = odd / 2 exactly.
       const odd = Number(n.significand / 5n);
       const magnitude = Math.abs(odd);
-      // Bound the exact integer power and leave saturation near the exponent
-      // limits to exp().
+      // Leave saturation near the exponent limits to exp().
       if (
-        baseDigits * magnitude <= Math.max(1024, 4 * prec) &&
         Math.abs(this.exponent * magnitude) < 8e15 &&
         (Math.abs(decExpBase) + 1) * magnitude < 8e15
       ) {
-        const coefficient = this.significand ** BigInt(magnitude);
-        const exponent = this.exponent * odd;
-        const digits = bigintDigits(coefficient);
+        const power = BigInt(magnitude);
         const reciprocal = odd < 0;
-        // For coefficient > 1, the reciprocal's leading digit lies one
-        // decade below the negation of the coefficient's leading decade.
-        const decade = reciprocal
-          ? exponent - (coefficient === 1n ? 0 : digits)
-          : exponent + digits - 1;
-        const resultExponent = Math.floor(decade / 2) + 1 - prec;
-        const scale = exponent - 2 * resultExponent;
-        let numerator = reciprocal ? 1n : coefficient;
-        let denominator = reciprocal ? coefficient : 1n;
-        if (scale >= 0) numerator *= pow10(scale);
-        else denominator *= pow10(-scale);
+        // A short exact coefficient is cheaper than two rounded power bounds.
+        if (baseDigits * magnitude <= Math.max(1024, 4 * prec)) {
+          return roundedPowerRoot(
+            this.significand ** power,
+            this.exponent * magnitude,
+            reciprocal,
+            prec
+          );
+        }
 
-        // The scaled result is sqrt(numerator / denominator). Compare its
-        // exact square to the square of the midpoint above the integer root.
-        const lower = bigintSqrt(numerator / denominator);
-        const midpointTwice = 2n * lower + 1n;
-        const midpointSquared = denominator * midpointTwice * midpointTwice;
-        const squareTimesFour = 4n * numerator;
-        const roundUp =
-          squareTimesFour > midpointSquared ||
-          (squareTimesFour === midpointSquared && (lower & 1n) !== 0n);
-        return fromRaw(roundUp ? lower + 1n : lower, resultExponent);
+        // A short coefficient raised to a power that stays near one can
+        // use the logarithm path without running two squaring ladders.
+        const useLog =
+          baseDigits <= prec &&
+          this.exponent < 0 &&
+          (decExpBase === -1 || decExpBase === 0) &&
+          powerStaysNearOne(this, power);
+        if (useLog) {
+          const estimate = fractionalPowerEstimate(this, n, decExpBase, prec);
+          if (!nearRoundingMidpoint(estimate, prec))
+            return estimate.toPrecision(prec);
+        }
+
+        // Round both ends of an enclosing interval. Agreement proves the
+        // rounding of the exact result, even for a reciprocal. Refinement
+        // eventually represents the full integer power if needed. At an exact
+        // midpoint this needs at most twice the midpoint's significant digits.
+        const guard = 16 + Math.ceil(Math.log10(magnitude));
+        for (let work = prec + guard; ; work *= 2) {
+          const lo = positivePowerToward(this, power, work, 'floor');
+          const hi = positivePowerToward(this, power, work, 'ceiling');
+          const fromLo = roundedPowerRoot(
+            lo.significand,
+            lo.exponent,
+            reciprocal,
+            prec
+          );
+          const fromHi = roundedPowerRoot(
+            hi.significand,
+            hi.exponent,
+            reciprocal,
+            prec
+          );
+          if (fromLo.eq(fromHi)) return fromLo;
+        }
       }
     }
 
-    // Positive base, non-integer exponent: exp(n · ln(this)).
-    //
-    // ln() is computed to `precision` *relative* digits, so its absolute
-    // error scales with |ln(this)|; multiplied by n it becomes the result's
-    // relative error — losing ~log10(|n·ln(this)|) digits (e.g. 10^100.5
-    // was correct to only ~47 of 50 digits). Temporarily carry that many
-    // extra digits, capped at 20: beyond |n·ln(this)| ≈ 10^17 the result's
-    // decimal exponent exceeds the representable bound and exp() saturates
-    // to 0/Infinity anyway.
-    const decExpN = n.exponent + n._digitCount() - 1;
-    const argMag = decExpN + Math.log10(Math.abs(decExpBase) * 2.303 + 3) + 1;
-    const extra = Math.min(20, Math.max(2, Math.ceil(argMag) + 2));
-
-    // ln(base) is memoized: kˣ with a repeated base (e.g. 2ˣ, 10ˣ in a loop)
-    // would otherwise recompute a full high-precision logarithm every call.
-    const lnBase = cachedBaseLn(this, prec + extra);
-    return n
-      .mul(lnBase)
-      .exp(prec + extra)
-      .toPrecision(prec);
+    return fractionalPowerEstimate(this, n, decExpBase, prec).toPrecision(prec);
   }
 
   // ---------- Conversion methods ----------
@@ -1515,6 +1516,42 @@ function cachedBaseLn(base: BigDecimal, prec: number): BigDecimal {
   return ln;
 }
 
+function fractionalPowerEstimate(
+  base: BigDecimal,
+  n: BigDecimal,
+  decExpBase: number,
+  prec: number
+): BigDecimal {
+  // Positive base, non-integer exponent: exp(n · ln(base)).
+  //
+  // ln() is computed to `precision` *relative* digits, so its absolute
+  // error scales with |ln(base)|; multiplied by n it becomes the result's
+  // relative error — losing ~log10(|n·ln(base)|) digits (e.g. 10^100.5
+  // was correct to only ~47 of 50 digits). Temporarily carry that many
+  // extra digits, capped at 20: beyond |n·ln(base)| ≈ 10^17 the result's
+  // decimal exponent exceeds the representable bound and exp() saturates
+  // to 0/Infinity anyway.
+  const decExpN = n.exponent + n._digitCount() - 1;
+  const argMag = decExpN + Math.log10(Math.abs(decExpBase) * 2.303 + 3) + 1;
+  const extra = Math.min(20, Math.max(2, Math.ceil(argMag) + 2));
+
+  // ln(base) is memoized: kˣ with a repeated base (e.g. 2ˣ, 10ˣ in a loop)
+  // would otherwise recompute a full high-precision logarithm every call.
+  const lnBase = cachedBaseLn(base, prec + extra);
+  return n.mul(lnBase).exp(prec + extra);
+}
+
+/** Detect an estimated value within 1/128 of a final-place unit of a tie. */
+function nearRoundingMidpoint(value: BigDecimal, prec: number): boolean {
+  const drop = value._digitCount() - prec;
+  if (drop <= 0) return false;
+  const divisor = pow10(drop);
+  const distance = 2n * (value.significand % divisor) - divisor;
+  // This conservative check uses the estimate's guard digits. It does not
+  // make the logarithm and exponential a directed interval.
+  return 64n * (distance < 0n ? -distance : distance) <= divisor;
+}
+
 /**
  * Compute the Euler–Mascheroni constant γ to `digits` significant decimal
  * digits via the (basic) Brent–McMillan algorithm:
@@ -1669,6 +1706,63 @@ function rawUnnormalized(sig: bigint, exp: number): BigDecimal {
   (bd as { significand: bigint }).significand = sig;
   (bd as { exponent: number }).exponent = exp;
   return bd;
+}
+
+/** Bound x^power within [3/4, 4/3] using power·|x − 1| ≤ 1/4. */
+function powerStaysNearOne(x: BigDecimal, power: bigint): boolean {
+  const one = pow10(-x.exponent);
+  const delta = x.significand - one;
+  return 4n * power * (delta < 0n ? -delta : delta) <= one;
+}
+
+/** Positive power bounds obtained by rounding every product outward. */
+function positivePowerToward(
+  x: BigDecimal,
+  power: bigint,
+  prec: number,
+  direction: RoundDir
+): BigDecimal {
+  let base = x.toPrecisionToward(prec, direction);
+  let result = BigDecimal.ONE;
+  while (power > 0n) {
+    if (power & 1n) result = result.mul(base).toPrecisionToward(prec, direction);
+    power >>= 1n;
+    if (power > 0n) base = base.mul(base).toPrecisionToward(prec, direction);
+  }
+  return result;
+}
+
+/** Round the square root or reciprocal square root of a positive decimal. */
+function roundedPowerRoot(
+  coefficient: bigint,
+  powerExponent: number,
+  reciprocal: boolean,
+  prec: number
+): BigDecimal {
+  const exponent = reciprocal ? -powerExponent : powerExponent;
+  const digits = bigintDigits(coefficient);
+  // For coefficient > 1, the reciprocal's leading digit lies one decade
+  // below the negation of the coefficient's leading decade.
+  const decade = reciprocal
+    ? exponent - (coefficient === 1n ? 0 : digits)
+    : exponent + digits - 1;
+  const resultExponent = Math.floor(decade / 2) + 1 - prec;
+  const scale = exponent - 2 * resultExponent;
+  let numerator = reciprocal ? 1n : coefficient;
+  let denominator = reciprocal ? coefficient : 1n;
+  if (scale >= 0) numerator *= pow10(scale);
+  else denominator *= pow10(-scale);
+
+  // The scaled result is sqrt(numerator / denominator). Compare its exact
+  // square to the square of the midpoint above the integer root.
+  const lower = bigintSqrt(numerator / denominator);
+  const midpointTwice = 2n * lower + 1n;
+  const midpointSquared = denominator * midpointTwice * midpointTwice;
+  const squareTimesFour = 4n * numerator;
+  const roundUp =
+    squareTimesFour > midpointSquared ||
+    (squareTimesFour === midpointSquared && (lower & 1n) !== 0n);
+  return fromRaw(roundUp ? lower + 1n : lower, resultExponent);
 }
 
 /**

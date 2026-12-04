@@ -108,10 +108,20 @@ const MAX_ORDERED_EXPANSION_TERMS = 1024;
  * produces. A power with more terms is left as it is: each term computes a
  * coefficient of up to `n` digits in `O(n)` big-integer steps, so
  * `(x^65536 + 1)^65536` (65537 terms of about 20,000 digits) did not return,
- * from `expand()` or from a `simplify()` that tries it. The expansion of
- * `(x + 1)^4000` takes about 1.3 s.
+ * from `expand()` or from a `simplify()` that tries it. The bound admits
+ * `(x + y + z + w)^32` (6545 terms).
  */
-const MAX_MULTINOMIAL_EXPANSION_TERMS = 4096;
+const MAX_MULTINOMIAL_EXPANSION_TERMS = 8192;
+
+/**
+ * The most terms times the exponent in the multinomial expansion of a power
+ * of a sum. A power with more is left as it is. The coefficients of a
+ * binomial grow with the exponent, so its expansion costs more per term than
+ * that of a sum of more terms: `(x + 1)^4095` (bound reached) takes about
+ * 1.5 s, `(x + 1)^8191` about 10 s, `(x + y + z + w)^32` (6545 terms) about
+ * 1 s.
+ */
+const MAX_MULTINOMIAL_EXPANSION_WORK = 4096 * 4096;
 
 /**
  * The number of terms of the multinomial expansion of the power `exp` of a
@@ -211,7 +221,11 @@ function expandPower(base: Expression, exp: number): Expression | null {
   // (a + b + c)^3 = (a + b + c) (a + b + c) (a + b + c) = a^3 + b^3 + c^3 + 3a^2b + 3a^2c + 3b^2a + 3b^2c + 3c^2a + 3c^2b + 6abc
 
   const terms = base.ops;
-  if (multinomialTermCount(terms.length, exp) > MAX_MULTINOMIAL_EXPANSION_TERMS)
+  const termCount = multinomialTermCount(terms.length, exp);
+  if (
+    termCount > MAX_MULTINOMIAL_EXPANSION_TERMS ||
+    termCount * exp > MAX_MULTINOMIAL_EXPANSION_WORK
+  )
     return null;
   const it = powers(terms.length, exp);
 
@@ -221,7 +235,7 @@ function expandPower(base: Expression, exp: number): Expression | null {
   for (const val of it) {
     // The loop makes at most `MAX_MULTINOMIAL_EXPANSION_TERMS` terms, but the
     // big-integer coefficients of a binomial with a high exponent make it
-    // slow: `(x + 1)^4000` takes about 1.3 s. Checkpoint the engine deadline
+    // slow. Checkpoint the engine deadline
     // (stride-amortized) so that the expansion honors the `withTimeLimit`
     // span (e.g. the compiler's symbolic-antiderivative attempt).
     if ((++count & 0xff) === 0) checkDeadline(deadline);

@@ -192,7 +192,8 @@ describe('transformers inline user-defined functions', () => {
 
 /**
  * The multinomial expansion of a power of a sum leaves a power with more
- * than 4096 terms as it is (`MAX_MULTINOMIAL_EXPANSION_TERMS` in
+ * than 8192 terms, or more than 4096^2 terms times the exponent, as it is
+ * (`MAX_MULTINOMIAL_EXPANSION_TERMS` and `MAX_MULTINOMIAL_EXPANSION_WORK` in
  * `boxed-expression/expand.ts`). `(x^65536 + 1)^65536` has 65537 terms with
  * coefficients of about 20,000 digits: its expansion did not return, from
  * `Expand`, from `simplify()`, or from the antiderivative search (CE-1307).
@@ -224,9 +225,10 @@ describe('CE-1307: the expansion of a power of a sum has a bound on its terms', 
     expect(expr.simplify().isSame(expr)).toBe(true);
   });
 
-  test('Expand leaves a power of more than 4096 terms as it is', () => {
-    // (x + 1)^4096 has 4097 terms, (x + y + 1)^90 has C(92, 2) = 4186
-    for (const latex of ['(x+1)^{4096}', '(x+y+1)^{90}']) {
+  test('Expand leaves a power above the bounds as it is', () => {
+    // (x + 1)^4096: 4097 terms times 4096 is more than 4096^2.
+    // (x + y + z + w)^35 has C(38, 3) = 8436 terms.
+    for (const latex of ['(x+1)^{4096}', '(x+y+z+w)^{35}']) {
       const expr = ce.parse(latex);
       expect(ce.expr(['Expand', expr]).evaluate().isSame(expr)).toBe(true);
     }
@@ -236,5 +238,52 @@ describe('CE-1307: the expansion of a power of a sum has a bound on its terms', 
     // (x + y + 1)^10 has C(12, 2) = 66 terms
     const result = ce.expr(['Expand', ce.parse('(x+y+1)^{10}')]).evaluate();
     expect(isFunction(result, 'Add') && result.ops.length).toBe(66);
+  });
+
+  test('Expand expands (x + y + z + w)^32', () => {
+    // C(35, 3) = 6545 terms, whose coefficients sum to 4^32
+    const result = ce
+      .expr(['Expand', ce.parse('(x+y+z+w)^{32}')])
+      .evaluate();
+    expect(isFunction(result, 'Add') && result.ops.length).toBe(6545);
+    const at1 = result.subs({ x: 1, y: 1, z: 1, w: 1 }).evaluate();
+    expect(at1.isSame(ce.number(4n ** 32n))).toBe(true);
+  });
+});
+
+describe('CE-2378: the expansion of a product of sums has a bound on its terms', () => {
+  // A sum of 200 distinct terms in `v`
+  const sum = (v: string) => [
+    'Add',
+    ...Array.from({ length: 200 }, (_, i) => ['Power', v, i]),
+  ];
+
+  test('Expand leaves a product of more than 16384 term products as it is', () => {
+    // 200 * 200 = 40000 products of terms
+    const result = ce
+      .expr(['Expand', ['Multiply', sum('x'), sum('y')]])
+      .evaluate();
+    expect(result.operator).toBe('Multiply');
+    expect(result.nops).toBe(2);
+  });
+
+  test('Expand still distributes a product below the bound', () => {
+    // 128 * 128 = 16384 products of distinct terms
+    const s128 = (v: string) => [
+      'Add',
+      ...Array.from({ length: 128 }, (_, i) => ['Power', v, i]),
+    ];
+    const result = ce
+      .expr(['Expand', ['Multiply', s128('x'), s128('y')]])
+      .evaluate();
+    expect(isFunction(result, 'Add') && result.ops.length).toBe(16384);
+  });
+
+  test('the bound is per step: the like terms are combined after each sum', () => {
+    // (x + 1)(x + 2)…(x + 18): 2^18 products of one term of each sum, but
+    // at most 19 terms after each step
+    const sums = Array.from({ length: 18 }, (_, i) => ['Add', 'x', i + 1]);
+    const result = ce.expr(['Expand', ['Multiply', ...sums]]).evaluate();
+    expect(isFunction(result, 'Add') && result.ops.length).toBe(19);
   });
 });

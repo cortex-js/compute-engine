@@ -3229,6 +3229,9 @@ function expandMatrixProduct(
       terms = choices;
       continue;
     }
+    // A step above `MAX_PRODUCT_EXPANSION_TERMS` keeps the whole product.
+    if (terms.length * choices.length > MAX_PRODUCT_EXPANSION_TERMS)
+      return new Product(ce, ops, { matrixContext: true }).asExpression();
     const products = terms.flatMap((p) =>
       choices.map((t) =>
         new Product(ce, [p, t], { matrixContext: true }).asExpression()
@@ -3245,6 +3248,8 @@ function expandMatrixProduct(
   if (terms === undefined) return scalar ?? ce.One;
   const rest = terms.length === 1 ? terms[0] : addArray(terms);
   if (scalar === undefined) return rest;
+  if (exceedsExpansionBound(scalar, rest))
+    return new Product(ce, ops, { matrixContext: true }).asExpression();
   return expandProduct(scalar, rest, true);
 }
 
@@ -3293,6 +3298,43 @@ export function expandProductsChanges(ops: ReadonlyArray<Expression>): boolean {
   );
 }
 
+/**
+ * The most products of terms that one step of {@link expandProducts} makes
+ * before the like terms are combined: the term count of the product of the
+ * factors already expanded (after its like terms are combined) times the term
+ * count of the next factor. A product with a step above the bound is kept as
+ * a product. Each product of terms costs about 50 µs and the products are held
+ * until they are combined, so the product of two sums of 969 terms each (the
+ * two halves of `(x + y + z + w)^32`) ran for minutes and then the process ran
+ * out of memory (CE-2378). A product of two sums of 128 distinct terms each
+ * takes about 1 s. The bound is per step, not on the product of all the term
+ * counts: `(x + 1)(x + 2)…(x + 18)` has 2^18 products of one term of each sum,
+ * but at most 19 terms after each step.
+ */
+const MAX_PRODUCT_EXPANSION_TERMS = 16384;
+
+/**
+ * The number of terms of `x` that {@link expandProduct} distributes over: the
+ * terms of a sum, after a `Negate` and in the numerator of a `Divide` (see
+ * `hasDistributableSum()`), else 1.
+ */
+function distributedTermCount(x: Expression): number {
+  if (isFunction(x, 'Negate')) return distributedTermCount(x.op1);
+  if (isFunction(x, 'Divide')) return distributedTermCount(x.op1);
+  return isFunction(x, 'Add') ? x.nops : 1;
+}
+
+/**
+ * Would the distribution of the product of `a` and `b` make more than
+ * `MAX_PRODUCT_EXPANSION_TERMS` products of terms?
+ */
+function exceedsExpansionBound(a: Expression, b: Expression): boolean {
+  return (
+    distributedTermCount(a) * distributedTermCount(b) >
+    MAX_PRODUCT_EXPANSION_TERMS
+  );
+}
+
 export function expandProducts(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
@@ -3337,13 +3379,19 @@ export function expandProducts(
       ...ops.filter((x) => !isMergeable(x)),
       ...ops.filter((x) => isMergeable(x)),
     ];
+  // A step above `MAX_PRODUCT_EXPANSION_TERMS` keeps the whole product.
+  const keep = () => new Product(ce, ops, { matrixContext }).asExpression();
+  if (exceedsExpansionBound(ops[ops.length - 2], ops[ops.length - 1]))
+    return keep();
   let rhs = expandProduct(
     ops[ops.length - 2],
     ops[ops.length - 1],
     matrixContext
   );
-  for (let i = ops.length - 3; i >= 0; i--)
+  for (let i = ops.length - 3; i >= 0; i--) {
+    if (exceedsExpansionBound(ops[i], rhs)) return keep();
     rhs = expandProduct(ops[i], rhs, matrixContext);
+  }
   return rhs;
 }
 
