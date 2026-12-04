@@ -26,6 +26,7 @@
     "check:deps": "madge --circular --extensions ts src/compute-engine",
     "check:corpus": "tsx docs/mathnet/scripts/check-corpus.ts",
     "check:roundtrip": "tsx docs/mathnet/scripts/check-roundtrip.ts",
+    "check:integration": "tsx scripts/check-integration.ts",
     "lint": "npm run lint:code",
     "lint:code": "oxlint src",
     "ci:corpus-pipeline": "tsx scripts/fungrim/validate.ts --corpus data/fungrim --check && tsx scripts/fungrim/artifact-freshness.ts && tsx scripts/fungrim/apply-solve-templates.ts --check && tsx scripts/fungrim/recompile-drift.ts && tsx scripts/fungrim/compile-properties.ts --check && tsx scripts/combinatorics/generate.ts --check && tsx scripts/rubi/bundle-corpus.ts && git diff --exit-code -- src/compute-engine/rubi/rubi-rules-data.json && npm run check:corpus && npm run check:roundtrip",

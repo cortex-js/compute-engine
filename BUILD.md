@@ -201,6 +201,16 @@ release requirements. Worker limits and box-lock rules still apply.
 and records a green mark for the shared-machine release guard. It handles the
 box lock and test configuration itself; it does not replace lint or corpus CI.
 
+`npm run check:integration` integrates the inputs of casbench's integration
+benches on the current source and checks each answer by numeric
+differentiation at real points (`scripts/check-integration.ts`; bench H by
+default, `--bench H,F` for both). It needs a local clone of
+https://github.com/casbench/casbench.github.io at `~/dev/casbench.github.io`
+(or `--casbench <dir>`, `CASBENCH_DIR`), and reads the requests of the
+`results/*/<bench>_computeengine.tsv` files there. It is not part of the test
+suite or of CI; run it under the box lock, like a corpus check. The exit code
+is 1 when an answer is wrong.
+
 Declaration generation and source validation share `tsconfig.types.json`.
 `typecheck` checks the public-entry graph, CLI, and compile-time API assertions;
 Jest checks runtime behavior. Consumer checks validate generated declarations
