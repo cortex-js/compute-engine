@@ -12,7 +12,7 @@ import { createIntervalRuntime } from '../../../../src/compute-engine/compilatio
 import { parseEpsil } from '../../../../src/epsil/parse-epsil';
 import { withRandomSeedFrame } from '../../../../src/compute-engine/boxed-expression/utils';
 
-// `scripts/typecheck.sh` type-checks this file (ts-jest does not), so
+// `scripts/typecheck.sh` type-checks this file (Jest does not), so
 // `npm run typecheck` fails if `IntervalInput` refuses a JavaScript boolean
 // or if the inputs of `broadcast()` refuse a boolean or an array of
 // booleans: no call below needs a cast.

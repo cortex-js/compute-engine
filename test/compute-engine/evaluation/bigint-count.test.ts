@@ -23,7 +23,7 @@ function zipIterable(items: ReadonlyArray<Expression>): Iterable<Expression[]> {
  * mixes a `bigint` with a `number` (which throws a `TypeError`).
  *
  * The file is also checked by `npm run typecheck` (`scripts/typecheck.sh`):
- * the type-level pins below are real assertions there, because ts-jest does
+ * the type-level pins below are real assertions there, because Jest does
  * not type-check.
  */
 

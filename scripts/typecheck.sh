@@ -29,7 +29,7 @@ node ./scripts/types.mjs
 #
 # These files assert things about the public TYPES — that a narrowing generic
 # is accepted, that a removed option is rejected, that a `@ts-expect-error`
-# line still errors. ts-jest does NOT type-check in this repo (a test file
+# line still errors. Jest does NOT type-check in this repo (a test file
 # containing `const n: number = 'a'` passes), so running the suite proves
 # nothing about them; measured 2026-08-21, when a shipped migration example
 # that did not compile passed its own test. They are checked here instead, so

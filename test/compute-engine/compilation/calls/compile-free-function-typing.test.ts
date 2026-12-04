@@ -13,8 +13,8 @@
  * consumer at 0.116.0 adoption, the release that told them to migrate to this
  * export.
  *
- * ts-jest typechecks this file, so the type assertions run with the suite: a
- * regression turns the `@ts-expect-error` lines into transform errors.
+ * `scripts/typecheck.sh` type-checks this file (Jest does not): a regression
+ * makes `npm run typecheck` report the `@ts-expect-error` lines as unused.
  */
 import { ComputeEngine, compile } from '../../../../src/compute-engine';
 
