@@ -126,12 +126,12 @@ describe('Matrix-operator typing (declared symbols)', () => {
     expect(ce.parse('2V+1').type.toString()).toBe('vector<3>');
   });
 
-  // A generic `collection`/`set` operand may be non-indexed at runtime, which
-  // the value path never broadcasts — those keep the honest widen.
-  test('set/collection + scalar keeps the honest union', () => {
+  // An arithmetic operator does not map over a set: the value is an
+  // `incompatible-type` error, and the type is `error` (CE-2327).
+  test('set + scalar is typed error, as its value is', () => {
     const ce = engine();
     ce.declare('S', 'set<number>');
-    expect(ce.parse('S+1').type.toString()).toContain('|');
+    expect(ce.parse('S+1').type.toString()).toBe('error');
   });
 
   test('vector + vector → vector, rank preserved', () => {
