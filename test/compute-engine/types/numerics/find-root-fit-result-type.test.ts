@@ -15,7 +15,9 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 //          residualNorm: nan | real | signed_infinity,
 //          iterations: integer, stationary: boolean}
 //
-// `stationary` is in the `FindRoot` record only. `residualNorm` is `NaN`
+// `stationary` is in the `FindRoot` record only; `standardErrors`,
+// `covariance` and `rSquared` are in the `FindFit` record only, each entry
+// `nan | real`. `residualNorm` is `NaN`
 // when no residual was computed (a timeout) and `+∞` when the sum of squares
 // overflows; a record field that holds `+∞` is typed by its tier, the signed
 // pair `signed_infinity`. The keys `timedOut` and `phase` of a
@@ -43,8 +45,14 @@ const OPTIONAL_KEYS =
 const rootType = (params: string) =>
   `record{parameters: ${params}, converged: boolean, residualNorm: ${RESIDUAL_NORM}, iterations: integer, stationary: boolean, ${OPTIONAL_KEYS}}`;
 
-const fitType = (params: string) =>
-  `record{parameters: ${params}, converged: boolean, residualNorm: ${RESIDUAL_NORM}, iterations: integer, ${OPTIONAL_KEYS}}`;
+// `params` is a record of `real` fields: `standardErrors` has the same
+// fields, each `nan | real`, and `covariance` is a square matrix of their
+// number.
+const fitType = (params: string) => {
+  const p = params.split(':').length - 1;
+  const errors = params.replaceAll(': real', ': nan | real');
+  return `record{parameters: ${params}, converged: boolean, residualNorm: ${RESIDUAL_NORM}, iterations: integer, standardErrors: ${errors}, covariance: matrix<nan | real^(${p}x${p})>, rSquared: nan | real, ${OPTIONAL_KEYS}}`;
+};
 
 /** Check the static type of `expr`, evaluate it, and check that the type of
  * the value is a subtype of the static type. Returns the value. */

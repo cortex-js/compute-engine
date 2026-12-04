@@ -505,7 +505,9 @@ of every value is settled at compile time and no code tests a value. The rows
 `Imaginary`, `Conjugate`, `Argument` (real), `Equal`, `NotEqual`, `Gamma` (the
 interpreter's complex kernel off the real axis) and `Sign` (`z/|z|`, 0 at 0)
 have a complex signature, and `Norm` of a complex scalar is its `Abs`; another
-row (a comparison, `Floor`, `Mod`, `Max`, ...) declines a complex operand. The
+row (a comparison, `Floor`, `Mod`, `Max`, ...) declines a complex operand.
+`SphericalHarmonicY` reads real operands and gives a complex value (`sphharmy`,
+a `vec2` on GLSL), and declines a complex operand. The
 JavaScript code calls `COMPLEX_FUNCTIONS` (`_SYS.ir`), which the fold calls too:
 the engine's machine complex functions (`SYS_HELPERS` of the runtime), and the
 ring operations part by part. The result of `compile()` follows the result

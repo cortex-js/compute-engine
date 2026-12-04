@@ -703,7 +703,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Make a new mutable array from the elements of a finite collection, or from the cells of an array, in order.\n\nThe second operand is a string that names the type of the cells, such as `\"integer<0..255>\"`. Without it, the cell type is the element type that a variable initialized with the collection takes (`number` for a list of numbers, `any` for an empty list), or the cell type of an array.\n\nEach evaluation makes a new array. A source whose length is not finite or not known leaves the expression unevaluated.",
+      "description": "Make a new mutable array from the elements of a finite collection, or from the cells of an array, in order.\n\nThe second operand is a string that names the type of the cells, such as `\"integer<0..255>\"`. Without it, the cell type is the element type that a variable initialized with the collection takes (`number` for a list of numbers, `any` for an empty list), or the cell type of an array.\n\nThe cell type chooses the storage, and only an array of machine cells compiles: an integer type with two finite bounds within `-2147483648..2147483647` (`\"integer<0..255>\"`, `\"integer<-1..1>\"`), `\"real\"`, a tuple of four integers within `0..255`, and `\"color\"`. Every other cell type, `\"integer\"` with no bound included, holds one value for each cell, which the interpreter runs and compiled code declines. To keep whole numbers in machine cells, give their range: `\"integer<-1..1>\"` for steps of -1, 0 and 1.\n\nEach evaluation makes a new array. A source whose length is not finite or not known leaves the expression unevaluated.",
       "examples": [
         "ArrayFrom([1, 2, 3])",
         "ArrayFrom(Repeat(0, 4), \"integer<0..255>\")"
@@ -3343,7 +3343,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": true,
-      "description": "Natural exponential function: e^x. Applied to a matrix (or any collection), it broadcasts ELEMENTWISE — it is NOT the matrix exponential e^M (which is not currently implemented).",
+      "description": "Natural exponential function: e^x. Applied to a matrix (or any collection), it broadcasts ELEMENTWISE — it is NOT the matrix exponential e^M, which is `MatrixExp`.",
       "wikidata": "Q168698",
       "examples": [
         "[Exp(1), Exp(Ln(x)), N(Exp(2))]"
@@ -3427,6 +3427,18 @@
         "CDF(ExponentialDistribution(2), 1)",
         "Variance(ExponentialDistribution(2))"
       ]
+    },
+    {
+      "name": "Export",
+      "category": "Core",
+      "arity": "variadic",
+      "signature": "(any*) -> nothing",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": true,
+      "broadcastable": false,
+      "description": "Export names of a program: `Export(item, …)`, where an item is a name or `Tuple(local, public)`. Valid only as a statement of a `Program`; each local name is a constant or a function that the program declares at its top level, or an imported name."
     },
     {
       "name": "ExtendedGCD",
@@ -3596,7 +3608,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Nonlinear least-squares fit of a model to data. FindFit(data, model, params, vars): fit `model` (an expression in `vars` and the parameters) to `data`, a list of (x…, y) tuples or a plain list of y values. Each parameter spec is a bare symbol, (a, a0), or (a, a0, lo, hi) with box constraints. Returns a record {parameters, converged, residualNorm, iterations}. `converged` is true at a stationary point of the sum of squared residuals (a minimum of the misfit, which is not zero for noisy data), and at an exact fit: every residual within the engine's tolerance of the terms its own row computes. The joint form takes a list of models and matching datasets sharing parameters. An optional fifth argument is a dictionary of options: `{global: {b: [lo, hi]}}` searches the named parameters (at most two) over the given range for the lowest sum of squared residuals instead of returning the local minimum nearest the start; `iterations` is then the total over every solver run. The search samples each parameter on a grid: a parameter that scales the phase of a periodic function of a variable (`b` in `cos(b x + c)`) gets a point in every basin of the residual, about `π / (span of x)` apart; `{global: {b: [lo, hi, step]}}` sets the step of the grid instead (when the model is linear in the other parameters; otherwise the solver runs from each point of a coarse grid of 24 points, or 6 × 6). A step on the phase `c` of `a cos(b x + c)` keeps it on the grid; without a step the phase is solved by least squares. With more than 300 data rows the grid is scanned on a stratified sample of 300 rows, and the best grid points are then solved again and refined on every row. With a kernel pool on the engine (`ce.workers`), `evaluateAsync()` scans the grid on the workers and gives the record of `evaluate()`; the solver runs stay on the calling thread. The record of `evaluateAsync()` also has `route`: \"pool\" when the workers scanned the grid, or \"calling-thread\" with a `reason` (\"no-pool\", \"pool-unusable\", \"no-global-search\", \"not-separable\", \"not-compilable\", \"pool-declined\", \"no-points-to-ship\", \"step-budget\", \"setup-timeout\"). On the calling thread `evaluateAsync()` gives the event loop a turn about every 8 ms, and it keeps the limit of a `withTimeLimit` span that encloses the call.",
+      "description": "Nonlinear least-squares fit of a model to data. FindFit(data, model, params, vars): fit `model` (an expression in `vars` and the parameters) to `data`, a list of (x…, y) tuples or a plain list of y values. Each parameter spec is a bare symbol, (a, a0), or (a, a0, lo, hi) with box constraints. Returns a record {parameters, converged, residualNorm, iterations, standardErrors, covariance, rSquared}. `covariance` is the covariance matrix of the parameters, in the order of `params`: `s² (JᵀJ)⁻¹`, with `J` the Jacobian of the residuals at the returned point, `s² = Σr² / (n − p)`, `n` the number of data rows and `p` the number of free parameters. `standardErrors` has the square root of each diagonal entry, keyed by parameter name as `parameters`. `rSquared` is `1 − Σr² / Σ(y − ȳ)²`, with one mean `ȳ` over every row. A parameter held fixed by its bounds (lo = hi) has a standard error of 0; the linear approximation ignores the bounds of the other parameters, also of one at its bound. The values are computed at the returned point when the fit did not converge. The entries of `standardErrors` and `covariance` are NaN when they are not defined: when n ≤ p, when `J` is numerically rank deficient (for example, with a parameter that the model does not mention), when the fit timed out or has no residual. `rSquared` is NaN when the fit has no residual or every y is the same. `converged` is true at a stationary point of the sum of squared residuals (a minimum of the misfit, which is not zero for noisy data), and at an exact fit: every residual within the engine's tolerance of the terms its own row computes. The joint form takes a list of models and matching datasets sharing parameters. An optional fifth argument is a dictionary of options: `{global: {b: [lo, hi]}}` searches the named parameters (at most two) over the given range for the lowest sum of squared residuals instead of returning the local minimum nearest the start; `iterations` is then the total over every solver run. The search samples each parameter on a grid: a parameter that scales the phase of a periodic function of a variable (`b` in `cos(b x + c)`) gets a point in every basin of the residual, about `π / (span of x)` apart; `{global: {b: [lo, hi, step]}}` sets the step of the grid instead (when the model is linear in the other parameters; otherwise the solver runs from each point of a coarse grid of 24 points, or 6 × 6). A step on the phase `c` of `a cos(b x + c)` keeps it on the grid; without a step the phase is solved by least squares. With more than 300 data rows the grid is scanned on a stratified sample of 300 rows, and the best grid points are then solved again and refined on every row. With a kernel pool on the engine (`ce.workers`), `evaluateAsync()` scans the grid on the workers and gives the record of `evaluate()`; the solver runs stay on the calling thread. The record of `evaluateAsync()` also has `route`: \"pool\" when the workers scanned the grid, or \"calling-thread\" with a `reason` (\"no-pool\", \"pool-unusable\", \"no-global-search\", \"not-separable\", \"not-compilable\", \"pool-declined\", \"no-points-to-ship\", \"step-budget\", \"setup-timeout\"). On the calling thread `evaluateAsync()` gives the event loop a turn about every 8 ms, and it keeps the limit of a `withTimeLimit` span that encloses the call.",
       "examples": [
         "FindFit([(0, 1), (1, 3), (2, 5)], a * x + b, [a, b], [x])",
         "FindFit([1, 3, 5], a * x + b, [(a, 1), b], [x])"
@@ -3723,6 +3735,22 @@
       "examples": [
         "ForAll(Element(x, [1, 2, 3]), x > 0)",
         "ForAll(Element(n, Range(1, 10)), n^2 >= n)"
+      ]
+    },
+    {
+      "name": "Fourier",
+      "category": "Linear Algebra",
+      "arity": "optional",
+      "signature": "(data: vector | matrix, options: dictionary?) -> list",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "The discrete Fourier transform of a list of numbers, or the 2D transform (of the rows, then of the columns) of a matrix. With the default convention, `v_s = (1/√n) Σ_r u_r e^(2πi (r−1)(s−1)/n)`, as in Mathematica. Computed in machine precision by an FFT, in O(n log n) for every length; a list of exact numbers stays unevaluated unless approximated with `N`.",
+      "examples": [
+        "Fourier([1.0, 2, 3, 4])",
+        "Fourier([1.0, 2, 3, 4], {parameters -> (1, -1)})"
       ]
     },
     {
@@ -4352,7 +4380,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "`If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `Missing` otherwise, as for a restriction `e1\\{c\\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated.\nWhen `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list."
+      "description": "`If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `Missing` otherwise, as for a restriction `e1\\{c\\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated.\nWhen `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list. A branch with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a list condition is then an `incompatible-type` error."
     },
     {
       "name": "Im",
@@ -4400,6 +4428,18 @@
         "Implies(True, False)",
         "Implies(False, x)"
       ]
+    },
+    {
+      "name": "Import",
+      "category": "Core",
+      "arity": "variadic",
+      "signature": "(any*) -> nothing",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": true,
+      "broadcastable": false,
+      "description": "Import names into a program: `Import(source, item, …)`, where `source` is a string or `Nothing` (the host) and an item is a name, `Tuple(name, local)` or `All`. Valid only as a statement of a `Program`; each local name is a read-only view of the definition that `ce.importResolver` finds."
     },
     {
       "name": "IndexedSequence",
@@ -4661,6 +4701,21 @@
       "description": "Multiplicative inverse of a square matrix.",
       "examples": [
         "Inverse([[1, 2], [3, 4]])"
+      ]
+    },
+    {
+      "name": "InverseFourier",
+      "category": "Linear Algebra",
+      "arity": "optional",
+      "signature": "(data: vector | matrix, options: dictionary?) -> list",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "The inverse discrete Fourier transform of a list of numbers, or the 2D inverse transform of a matrix. With the default convention, `v_r = (1/√n) Σ_s u_s e^(−2πi (r−1)(s−1)/n)`, and `InverseFourier(Fourier(v))` is `v`. Computed in machine precision by an FFT; a list of exact numbers stays unevaluated unless approximated with `N`.",
+      "examples": [
+        "InverseFourier([5.0, -1 - i, -1, -1 + i])"
       ]
     },
     {
@@ -5381,17 +5436,19 @@
     {
       "name": "LegendreP",
       "category": "special-functions",
-      "arity": "2",
-      "signature": "(degree: broadcastable<real>, x: broadcastable<complex>) -> number",
+      "arity": "optional",
+      "signature": "(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
       "broadcastable": true,
-      "description": "Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. P₋ₙ = Pₙ₋₁.",
+      "description": "Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. P₋ₙ = Pₙ₋₁. With three arguments, the associated Legendre function Pₙᵐ(x) = (−1)ᵐ (1 − x²)^(m/2) dᵐPₙ(x)/dxᵐ of an integer order m, with the Condon–Shortley phase (Mathematica's LegendreP[n, m, x]): LegendreP(n, 0, x) = LegendreP(n, x), Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and Pₙᵐ = 0 for m > n.",
       "wikidata": "Q215405",
       "examples": [
-        "LegendreP(2, x)"
+        "LegendreP(2, x)",
+        "LegendreP(2, 1, x)",
+        "LegendreP(2, 1, 0.5)"
       ]
     },
     {
@@ -5520,7 +5577,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Least-squares linear fit b0 + b1·x. Returns Tuple(b0, b1), or the fitted expression if a trailing variable symbol is given.",
+      "description": "Least-squares linear fit b0 + b1·x. Returns Tuple(b0, b1), or the fitted expression if a trailing variable symbol is given. For the standard errors of the coefficients, fit the line with `FindFit(data, a x + b, [a, b], [x])`.",
       "examples": [
         "LinearRegression([1, 2, 3], [2, 4, 7])  // (-2/3, 5/2)",
         "LinearRegression([1, 2, 3], [2, 4, 7], x)  // 5/2 x - 2/3"
@@ -5853,6 +5910,23 @@
       "description": "Return the matrix whose rows are the elements of a list of lists.\n\nThe delimiters and the column format change only how the matrix is displayed in LaTeX.",
       "examples": [
         "Matrix([[1, 2], [3, 4]])"
+      ]
+    },
+    {
+      "name": "MatrixExp",
+      "category": "Linear Algebra",
+      "arity": "1",
+      "signature": "(matrix) -> matrix",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "Matrix exponential e^A of a square matrix: the sum of the series Σ A^k/k!. `Exp` of a matrix is the exponential of each element, not this. The value is exact for a diagonal matrix and for a triangular matrix with equal diagonal entries; and, for a matrix of rational numbers (complex ones included, as 1 + i/2) or an expression times one (e^(tA)), for a 2×2 matrix, a triangular matrix with distinct diagonal entries, and a nilpotent matrix plus a multiple of the identity. Any other matrix of numbers has a value under `N`, computed in machine precision.",
+      "examples": [
+        "MatrixExp([[0, 1], [-1, 0]])",
+        "MatrixExp(t * [[0, 1], [-1, 0]])",
+        "N(MatrixExp([[1, 2, 0], [0, 1, 1], [1, 0, 1]]))"
       ]
     },
     {
@@ -7914,7 +7988,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form. Evaluates to `Nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.",
+      "description": "Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form, with the booleans and the absence markers written `true`, `false`, `nothing` and `missing`, also inside a collection. Evaluates to `Nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.",
       "examples": [
         "Print(\"Hello\", 42)"
       ]
@@ -8464,9 +8538,10 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,\n\nthen evaluate the result (Mathematica `expr /. rules`).\n\nA rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `To`;\n\nin Epsil `->` builds a dictionary entry, which is not a rule). Several\n\nrules may be given as extra arguments or as a `List`/`Set` of rules;\n\nthey are applied simultaneously in a single pass.",
+      "description": "ReplaceAll(expr, rules): apply one or more replacement rules to `expr`,\n\nthen evaluate the result (Mathematica `expr /. rules`).\n\nA rule is `Rule(lhs, rhs)`, or `lhs -> rhs` in LaTeX (parsed as `To`;\n\nin Epsil `->` builds a dictionary entry, which is not a rule). Several\n\nrules may be given as extra arguments or as a `List`/`Set` of rules;\n\nthey are applied simultaneously in a single pass.\n\nA rule whose left side is a sum or a product, with no term or factor\n\nthat is a wildcard, also replaces some of the terms of a longer sum,\n\nor some of the factors of a longer product, and keeps the others, so\n\n`ReplaceAll(a*b*c, Rule(a*b, z))` is `c*z`. Each call replaces one\n\ngroup of terms or factors of a sum or product. A product that has a\n\nmatrix factor keeps the order of its factors, so it is replaced whole\n\nonly.",
       "examples": [
-        "ReplaceAll(x^2 + x, Rule(x, 3))"
+        "ReplaceAll(x^2 + x, Rule(x, 3))",
+        "ReplaceAll(a*b*c, Rule(a*b, z))"
       ]
     },
     {
@@ -9193,6 +9268,23 @@
       "examples": [
         "Sort([3, 1, 2])",
         "Sort([\"pear\", \"fig\", \"apple\"], Length)"
+      ]
+    },
+    {
+      "name": "SphericalHarmonicY",
+      "category": "special-functions",
+      "arity": "4",
+      "signature": "(l: broadcastable<real>, m: broadcastable<real>, theta: broadcastable<complex>, phi: broadcastable<complex>) -> number",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": true,
+      "description": "Spherical harmonic Yₗᵐ(θ, φ) = √((2l+1)/(4π) · (l−m)!/(l+m)!) Pₗᵐ(cos θ) e^(imφ), with θ the polar angle, φ the azimuth and the Condon–Shortley phase of LegendreP(l, m, x). θ and φ are in radians in every angular unit. Yₗᵐ = 0 for |m| > l. A negative or non-integer degree, or a non-integer order, stays unevaluated.",
+      "examples": [
+        "SphericalHarmonicY(1, 0, theta, phi)",
+        "SphericalHarmonicY(2, 1, theta, phi)",
+        "SphericalHarmonicY(1, 0, 0.5, 0)"
       ]
     },
     {
@@ -10513,7 +10605,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "`Which(c1, e1, c2, e2, …)` evaluates to the value of the first `e` whose condition `c` is `True`, and to `Missing` when no condition is `True`. A last clause with the condition `True` is the default. Only the selected expression is evaluated.\nElement-wise selection: when a condition is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position, as `numpy.select` does, and the value is a list. At each position, the first clause whose condition is `True` there gives the value: an expression that is a list gives its element at that position, any other expression gives its own value. With `L = [1, 3, 5]`, `Which(L < 2, 10, L < 4, L, True, 0)` is `[10, 3, 0]`. A selected expression whose type is a list and whose elements cannot be read yet (`foo(L)` with `foo` undeclared) keeps the `Which` symbolic.\n  - A condition that is not a list applies to every position.\n  - Every expression is a number, a point, or a flat list of numbers or of points with the length of the condition, and all have one kind. A nested list, a list of another length, a string and a list of strings are static errors, as is a condition that is a nested list or holds a `Missing` cell. A relation (a boolean) is accepted.\n  - A position that no clause selects holds `NaN` for a number, a point whose coordinates are `NaN` for a point, and `Missing` for a boolean."
+      "description": "`Which(c1, e1, c2, e2, …)` evaluates to the value of the first `e` whose condition `c` is `True`, and to `Missing` when no condition is `True`. A last clause with the condition `True` is the default. Only the selected expression is evaluated.\nElement-wise selection: when a condition is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position, as `numpy.select` does, and the value is a list. At each position, the first clause whose condition is `True` there gives the value: an expression that is a list gives its element at that position, any other expression gives its own value. With `L = [1, 3, 5]`, `Which(L < 2, 10, L < 4, L, True, 0)` is `[10, 3, 0]`. A selected expression whose type is a list and whose elements cannot be read yet (`foo(L)` with `foo` undeclared) keeps the `Which` symbolic.\n  - A condition that is not a list applies to every position.\n  - Every expression is a number, a point, or a flat list of numbers or of points with the length of the condition, and all have one kind. A nested list, a list of another length, a string and a list of strings are static errors, as is a condition that is a nested list or holds a `Missing` cell. A relation (a boolean) is accepted.\n  - An expression with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a condition that is a list, in its clause or an earlier one, is an `incompatible-type` error.\n  - A position that no clause selects holds `NaN` for a number, a point whose coordinates are `NaN` for a point, and `Missing` for a boolean."
     },
     {
       "name": "Wildcard",

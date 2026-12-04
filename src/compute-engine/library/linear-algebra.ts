@@ -109,11 +109,14 @@ import {
   singularValues,
   spectralNorm,
 } from '../numerics/linear-algebra.js';
+import { matrixExponential } from '../numerics/matrix-exponential.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { smallCount } from '../boxed-expression/collection-count.js';
 import { hasInexactLiteral } from '../boxed-expression/rational-body.js';
+import { angularChainFactor } from '../symbolic/angular-unit.js';
+import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 
 /**
  * A determinant computed with a float entry holds exact and float constants
@@ -5501,6 +5504,90 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       },
     }),
 
+    MatrixExp: withRangeRowsListed({
+      examples: [
+        'MatrixExp([[0, 1], [-1, 0]])',
+        'MatrixExp(t * [[0, 1], [-1, 0]])',
+        'N(MatrixExp([[1, 2, 0], [0, 1, 1], [1, 0, 1]]))',
+      ],
+      description:
+        'Matrix exponential e^A of a square matrix: the sum of the series ' +
+        'Σ A^k/k!. `Exp` of a matrix is the exponential of each element, ' +
+        'not this. The value is exact for a diagonal matrix and for a ' +
+        'triangular matrix with equal diagonal entries; and, for a matrix ' +
+        'of rational numbers (complex ones included, as 1 + i/2) or an ' +
+        'expression times one (e^(tA)), for a 2×2 ' +
+        'matrix, a triangular matrix with distinct diagonal entries, and a ' +
+        'nilpotent matrix plus a multiple of the identity. Any other matrix ' +
+        'of numbers has a value under `N`, computed in machine precision.',
+      complexity: 8300,
+      signature: '(matrix) -> matrix',
+      parameters: [
+        {
+          description:
+            'The square matrix; a matrix that is not square gives an error.',
+          sample: '[[0, 1], [-1, 0]]',
+        },
+      ],
+      // The result has the shape of the operand. Its cells are `number`
+      // (`squareMatrixPowerType` with the exponent `'any'`): the
+      // exponential of a real matrix is real, but an entry can overflow to
+      // `+∞`, and a complex matrix gives complex entries.
+      type: ([m], context) => squareMatrixPowerType(m, 'any', context),
+      evaluate: ([mat], { engine: ce, numericApproximation, expression }) => {
+        // A matrix with a zero extent is refused as `MatrixPower` refuses it.
+        const zeroShape = tensorShape(mat);
+        if (
+          zeroShape?.length === 2 &&
+          zeroShape.includes(0) &&
+          zeroShape[0] !== zeroShape[1]
+        )
+          return ce.error('expected-square-matrix', mat.toString());
+        if (!isTensorValue(mat)) return undefined;
+        const packed = packTensor(ce, mat);
+        if (!packed) return undefined;
+        if (!packed.isSquare)
+          return ce.error('expected-square-matrix', mat.toString());
+        const n = mat.shape[0];
+
+        if (!numericApproximation)
+          return (
+            exactMatrixExp(ce, mat, n) ??
+            numericMatrixExp(ce, mat, n, numericApproximation)
+          );
+
+        // Under `.N()` the driver has turned the exact entries of the
+        // operand into floats, and the exact routes need exact entries. As
+        // for the square root of `MatrixPower`, the operand is evaluated
+        // again exactly from the un-numericized node, and the exact value
+        // is approximated at the end: it has the working precision, where
+        // the numeric route has machine precision. The operand count is
+        // checked first because `expression.ops[0]` is the provenance of
+        // `ops[0]` only when nothing reindexed the operands. Only a pure
+        // operand is evaluated again: a second evaluation of `Random()`, of
+        // an assignment or of a host function would run it a second time,
+        // and could give another matrix.
+        if (
+          expression !== undefined &&
+          isFunction(expression) &&
+          expression.nops === 1 &&
+          expression.op1.isPure === true
+        ) {
+          const exact = expression.op1.evaluate();
+          if (
+            isTensorValue(exact) &&
+            exact.shape.length === 2 &&
+            exact.shape[0] === n &&
+            exact.shape[1] === n
+          ) {
+            const result = exactMatrixExp(ce, exact, n);
+            if (result !== undefined) return result.N();
+          }
+        }
+        return numericMatrixExp(ce, mat, n, numericApproximation);
+      },
+    }),
+
     CharacteristicPolynomial: withRangeRowsListed({
       examples: ['CharacteristicPolynomial([[2, 1], [1, 2]], x)'],
       description:
@@ -8081,7 +8168,7 @@ function numericSingularValues(
  * answer for it), and for a matrix whose nonzero entry magnitudes span more
  * than `10^MAX_SINGULAR_VALUE_RANGE_EXPONENT` (its small singular values
  * would come back as 0). `SingularValues` and `SVD` read a complex matrix
- * with this function.
+ * with this function, and `MatrixExp` reads every numeric matrix with it.
  */
 function numericMachineMatrix(
   M: Expression,
@@ -8246,6 +8333,327 @@ function matrixSqrt2x2Exact(
   return ce
     .function('Multiply', [ce.function('Divide', [ce.One, denom]), inner])
     .evaluate();
+}
+
+/**
+ * The largest order of a matrix that `MatrixExp` computes exactly by a
+ * finite series or by the recurrence of Parlett: each takes up to `n`
+ * products of `n × n` matrices of expressions, and the exact entries grow
+ * with `n`. A diagonal matrix has no limit. A larger matrix of numbers has
+ * a value under `.N()`.
+ */
+const MAX_EXACT_MATRIX_EXP_ORDER = 8;
+
+/** The product of two `n × n` matrices of expressions, each entry
+ * evaluated. */
+function expressionMatrixProduct(
+  x: Expression[][],
+  y: Expression[][]
+): Expression[][] {
+  const n = x.length;
+  return x.map((row) =>
+    Array.from({ length: n }, (_, j) =>
+      addAll(row.map((v, k) => v.mul(y[k][j]))).evaluate()
+    )
+  );
+}
+
+/** True when `x` is the exact number 0. `is(0)` compares within the
+ *  tolerance of the engine, so it takes `10^-30` for 0: a structural
+ *  decision of `MatrixExp` that used it would drop that entry. */
+function isExactZero(x: Expression): boolean {
+  return isNumber(x) && x.isExact && x.isSame(0);
+}
+
+/**
+ * `e^c · Σ_{k=0}^{n−1} (s·N)^k / k!`, with `s = 1` when `s` is `undefined`,
+ * the exponential of `c·I + s·N` when the `n × n` matrix `N` is nilpotent,
+ * or `undefined` when `N^n` is not the zero matrix (the entries of each
+ * power are tested with `isExactZero`, so a power that is zero but not
+ * proved so also gives `undefined`). `c·I` commutes with `N`, so
+ * `e^(cI + sN) = e^c · e^(sN)`, and the series of `e^(sN)` ends at
+ * `N^(n−1)`.
+ */
+function nilpotentExp(
+  ce: ComputeEngine,
+  c: Expression,
+  N: Expression[][],
+  s: Expression | undefined
+): Expression[][] | undefined {
+  const n = N.length;
+  const factor = ce.function('Exp', [c]);
+  // `terms[i][j]` holds the terms of the entry `(i, j)` of the sum.
+  const terms: Expression[][][] = N.map((row, i) =>
+    row.map((_, j) => (i === j ? [ce.One] : []))
+  );
+  let power = N;
+  let coefficient: Expression = ce.One;
+  for (let k = 1; k <= n; k++) {
+    if (power.every((row) => row.every(isExactZero)))
+      return terms.map((row) =>
+        row.map((t) =>
+          t.length === 0 ? ce.Zero : factor.mul(addAll(t)).evaluate()
+        )
+      );
+    if (k === n) return undefined;
+    // Every power of a nilpotent matrix has the trace 0: a matrix that
+    // fails this test is rejected before the remaining products. Only a
+    // number is tested: a symbolic trace can have the value 0. A float
+    // trace is rejected too: the numeric route computes such a matrix.
+    const trace = addAll(power.map((row, i) => row[i])).evaluate();
+    if (isNumber(trace) && !isExactZero(trace)) return undefined;
+    coefficient = coefficient.mul(s ?? ce.One).div(k);
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++)
+        if (!isExactZero(power[i][j]))
+          terms[i][j].push(coefficient.mul(power[i][j]));
+    power = expressionMatrixProduct(power, N);
+  }
+  return undefined;
+}
+
+/**
+ * The exponential `e^A` of a square matrix `A` of order `n` in exact
+ * arithmetic, as a `List` of rows, or `undefined` when no exact route
+ * applies. The entries of `A` can be symbolic in the first two routes:
+ *
+ * - A diagonal matrix: `e^A` is diagonal with the entries `e^(aᵢᵢ)`.
+ * - A triangular matrix whose diagonal entries are the same expression
+ *   `c`: `A = cI + N` with `N` strictly triangular, so nilpotent
+ *   (`nilpotentExp`).
+ *
+ * The other routes need `A = s·M`, where `s` is an expression (1 for a
+ * matrix of numbers) and every entry of `M` is an exact number
+ * (`scalarTimesExactMatrix`). The formulas below are valid for every value
+ * of `s`, `s = 0` included, so a symbolic `s` gives the closed form of
+ * `e^(tM)`. They are tried in this order:
+ *
+ * - `M` triangular with distinct diagonal entries: the recurrence of
+ *   Parlett for `f(x) = e^(sx)`, which needs `mⱼⱼ − mᵢᵢ ≠ 0`. A chain of
+ *   decays, `N' = ΛN` with a lower triangular `Λ`, is such a matrix. The
+ *   diagonal entries of the result are `e^(s·mᵢᵢ)`, simpler than those of
+ *   the closed form of order 2.
+ * - Order 2: with `h = tr(M)/2` and `q² = h² − det(M)`,
+ *   `e^(sM) = e^(sh) (cosh(sq) I + sinh(sq)/q (M − hI))`. The two
+ *   functions of `q` are even, so any square root `q` of `q²` gives the
+ *   same matrix. When `q² = 0`, the second term is `s (M − hI)`; when `q²`
+ *   is negative, `q = iw` and the functions are `cos(sw)` and
+ *   `sin(sw)/w`.
+ * - `M − μI` nilpotent, with `μ = tr(M)/n` (the only possible eigenvalue
+ *   of such a matrix): `e^(sM) = e^(sμ) e^(s(M − μI))`, a finite series.
+ *   A nilpotent matrix and a Jordan block are such matrices.
+ *
+ * Any other matrix gives `undefined`: an exact `n × n` matrix needs its
+ * eigenvalues for an exact value, and the numeric route applies under
+ * `.N()`.
+ */
+function exactMatrixExp(
+  ce: ComputeEngine,
+  A: Expression,
+  n: number
+): Expression | undefined {
+  const packed = packTensor(ce, A);
+  if (!packed) return undefined;
+  const a: Expression[][] = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) =>
+      tensorCellExpression(ce, packed.at(i + 1, j + 1), packed.holdsFloat)
+    )
+  );
+  const list = (cells: Expression[][]) =>
+    ce.function('List', cells.map((row) => ce.function('List', row)));
+
+  let upper = true; // every entry below the diagonal is 0
+  let lower = true; // every entry above the diagonal is 0
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < n; j++) {
+      if (i > j && !isExactZero(a[i][j])) upper = false;
+      if (i < j && !isExactZero(a[i][j])) lower = false;
+    }
+
+  if (upper && lower)
+    return list(
+      a.map((row, i) =>
+        row.map((x, j) =>
+          i === j ? ce.function('Exp', [x]).evaluate() : ce.Zero
+        )
+      )
+    );
+
+  if (n > MAX_EXACT_MATRIX_EXP_ORDER) return undefined;
+
+  // The strictly triangular part of `A`, when `A` is triangular.
+  const offDiagonal = (x: Expression[][]) =>
+    x.map((row, i) => row.map((v, j) => (i === j ? ce.Zero : v)));
+
+  if ((upper || lower) && a.every((row, i) => row[i].isSame(a[0][0]))) {
+    const result = nilpotentExp(ce, a[0][0], offDiagonal(a), undefined);
+    if (result !== undefined) return list(result);
+  }
+
+  const factored = scalarTimesExactMatrix(ce, a);
+  if (factored === undefined) return undefined;
+  const { s, m } = factored;
+
+  const mUpper = m.every((row, i) =>
+    row.every((x, j) => j >= i || isExactZero(x))
+  );
+  const mLower = m.every((row, i) =>
+    row.every((x, j) => j <= i || isExactZero(x))
+  );
+  const distinct =
+    (mUpper || mLower) &&
+    m.every((row, i) =>
+      m.every((other, j) => {
+        if (j <= i) return true;
+        const d = row[i].sub(other[j]);
+        return isNumber(d) && d.isExact && !isExactZero(d);
+      })
+    );
+  if (distinct) {
+    // Parlett's recurrence is written for an upper triangular matrix; the
+    // exponential of the transpose is the transpose of the exponential.
+    const t = mUpper ? m : m.map((row, i) => row.map((_, j) => m[j][i]));
+    const F: Expression[][] = t.map((row, i) =>
+      row.map((x, j) =>
+        i === j ? ce.function('Exp', [s.mul(x)]).evaluate() : ce.Zero
+      )
+    );
+    for (let d = 1; d < n; d++)
+      for (let i = 0; i + d < n; i++) {
+        const j = i + d;
+        // From F·T = T·F at (i, j), with the sum over i < k < j:
+        // F_ij (t_jj − t_ii) = t_ij (F_jj − F_ii) + Σ (t_ik F_kj − F_ik t_kj)
+        const terms = [t[i][j].mul(F[j][j].sub(F[i][i]))];
+        for (let k = i + 1; k < j; k++)
+          terms.push(t[i][k].mul(F[k][j]).sub(F[i][k].mul(t[k][j])));
+        F[i][j] = addAll(terms).div(t[j][j].sub(t[i][i])).evaluate();
+      }
+    return list(mUpper ? F : F.map((row, i) => row.map((_, j) => F[j][i])));
+  }
+
+  if (n === 2) {
+    const [[m11, m12], [m21, m22]] = m;
+    const h = m11.add(m22).div(2).evaluate();
+    const q2 = m11.sub(m22).div(2).pow(2).add(m12.mul(m21)).evaluate();
+    if (!isNumber(q2) || !q2.isExact) return undefined;
+    let C: Expression;
+    let S: Expression;
+    if (isExactZero(q2)) {
+      C = ce.One;
+      S = s;
+    } else if (q2.isNegative === true) {
+      const w = q2.neg().sqrt().evaluate();
+      if (hasInexactLiteral(w)) return undefined;
+      // `Cos` and `Sin` read their operand in `ce.angularUnit`, and `s·w`
+      // is in radians: divide by the radians per unit (`π/180` in degrees).
+      const angle = ce.function('Divide', [s.mul(w), angularChainFactor(ce)]);
+      C = ce.function('Cos', [angle]);
+      S = ce.function('Sin', [angle]).div(w);
+    } else {
+      const q = q2.sqrt().evaluate();
+      if (hasInexactLiteral(q)) return undefined;
+      C = ce.function('Cosh', [s.mul(q)]);
+      S = ce.function('Sinh', [s.mul(q)]).div(q);
+    }
+    const E = ce.function('Exp', [s.mul(h)]);
+    return list(
+      m.map((row, i) =>
+        row.map((x, j) =>
+          E.mul(i === j ? C.add(S.mul(x.sub(h))) : S.mul(x)).evaluate()
+        )
+      )
+    );
+  }
+
+  const mu = addAll(m.map((row, i) => row[i]))
+    .div(n)
+    .evaluate();
+  const shifted = m.map((row, i) =>
+    row.map((x, j) => (i === j ? x.sub(mu).evaluate() : x))
+  );
+  const result = nilpotentExp(ce, s.mul(mu), shifted, s);
+  return result === undefined ? undefined : list(result);
+}
+
+/**
+ * `{ s, m }` with `A = s·M`, where `a` holds the entries of `A` and `m`
+ * those of `M`, and every entry of `M` is an exact number literal; or
+ * `undefined`. `s` is 1 when the entries of `A` are exact numbers. For a
+ * matrix with a symbolic entry, `s` is the expression of the first nonzero
+ * entry without its numeric coefficient (`t` for `-2t`), and each entry
+ * divided by `s` must evaluate to an exact number: `[[0, t], [-t, 0]]` is
+ * `t·[[0, 1], [-1, 0]]`.
+ *
+ * The quotient `x/s` cancels `s`, which is not valid when `s = 0`. This
+ * does not make the exponential wrong at `s = 0`: there `A` is the zero
+ * matrix, and every formula of `exactMatrixExp` gives the identity for any
+ * `M` when `s = 0`.
+ */
+function scalarTimesExactMatrix(
+  ce: ComputeEngine,
+  a: Expression[][]
+): { s: Expression; m: Expression[][] } | undefined {
+  // A rational or a Gaussian rational: the sum of two radicals
+  // (`√2 + √3`) is not an exact number literal, and the arithmetic of the
+  // routes would approximate it.
+  const isExactNumber = (x: Expression) => {
+    if (!isNumber(x) || !x.isExact) return false;
+    const v = x.numericValue;
+    return (
+      typeof v === 'number' ||
+      (v instanceof ExactNumericValue && v.radical === 1 && v.imRadical === 1)
+    );
+  };
+  if (a.every((row) => row.every(isExactNumber))) return { s: ce.One, m: a };
+  const first = a.flat().find((x) => !isExactZero(x));
+  if (first === undefined) return undefined;
+  const s = first.toNumericValue()[1];
+  if (isNumber(s)) return undefined;
+  const m = a.map((row) =>
+    row.map((x) => (isExactZero(x) ? ce.Zero : x.div(s).evaluate()))
+  );
+  if (!m.every((row) => row.every(isExactNumber))) return undefined;
+  return { s, m };
+}
+
+/**
+ * The exponential of the square matrix `A` of order `n` in machine
+ * precision (`matrixExponential`, `numerics/matrix-exponential.ts`), as a
+ * `List` of rows of floats, or `undefined`.
+ *
+ * The entries are read by `numericMachineMatrix`: a matrix of exact
+ * entries has a value only under `.N()`, and a symbolic, NaN or infinite
+ * entry gives `undefined`. A matrix with an entry outside the range of a
+ * double also gives `undefined`: the kernel cannot take the power of ten
+ * that `numericMachineMatrix` divides the entries by, because the
+ * exponential is not homogeneous. So does a result with an entry that
+ * overflows a double, which would otherwise be `+∞` where the value is
+ * finite.
+ */
+function numericMatrixExp(
+  ce: ComputeEngine,
+  A: Expression,
+  n: number,
+  numericApproximation: boolean | undefined
+): Expression | undefined {
+  const scaled = numericMachineMatrix(A, n, n, ce, numericApproximation);
+  if (scaled === undefined || scaled.exponent !== 0) return undefined;
+  const result = matrixExponential(scaled.re, scaled.im);
+  if (result === undefined) return undefined;
+  return ce.function(
+    'List',
+    result.re.map((row, i) =>
+      ce.function(
+        'List',
+        row.map((x, j) => {
+          const y = result.im[i][j];
+          return y === 0
+            ? matrixRoutineNumber(ce, x, true)
+            : ce.number(ce._inexactNumericValue({ re: x + 0, im: y + 0 }));
+        })
+      )
+    )
+  );
 }
 
 /**

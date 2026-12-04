@@ -147,6 +147,11 @@ import {
   orthogonalPolynomialComplex,
   type OrthogonalPolynomial,
 } from '../numerics/orthogonal-polynomials.js';
+import {
+  SPHERICAL_HARMONIC_Y,
+  associatedLegendreType,
+  evaluateAssociatedLegendre,
+} from './spherical-harmonics.js';
 
 /**
  * Tier-2 numeric kernels for special functions (ROADMAP item 4).
@@ -1818,11 +1823,15 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
     LegendreP: orthogonalPolynomialDefinition(
       'LegendreP',
       'Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. ' +
-        'P₋ₙ = Pₙ₋₁.',
+        'P₋ₙ = Pₙ₋₁. With three arguments, the associated Legendre function ' +
+        'Pₙᵐ(x) = (−1)ᵐ (1 − x²)^(m/2) dᵐPₙ(x)/dxᵐ of an integer order m, with the Condon–Shortley phase ' +
+        '(Mathematica\'s LegendreP[n, m, x]): LegendreP(n, 0, x) = LegendreP(n, x), ' +
+        'Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and Pₙᵐ = 0 for m > n.',
       'Q215405',
       'The degree n; a negative degree gives P₋ₙ = Pₙ₋₁. A non-integer degree stays unevaluated.',
-      ['LegendreP(2, x)']
+      ['LegendreP(2, x)', 'LegendreP(2, 1, x)', 'LegendreP(2, 1, 0.5)']
     ),
+    SphericalHarmonicY: SPHERICAL_HARMONIC_Y,
     HermiteH: orthogonalPolynomialDefinition(
       'HermiteH',
       "Hermite polynomial Hₙ(x) of the physicists' convention, with H₀ = 1, H₁ = 2x and Hₙ₊₁ = 2x Hₙ − 2n Hₙ₋₁. " +
@@ -1869,7 +1878,7 @@ function orthogonalPolynomialDefinition(
   degreeDescription: string,
   examples: string[]
 ): OperatorDefinition {
-  const generalized = kind === 'LaguerreL';
+  const generalized = kind === 'LaguerreL' || kind === 'LegendreP';
   const xDescription =
     'The point; a number gives the value, a symbol or an expression the expanded polynomial in it.';
   return {
@@ -1886,7 +1895,9 @@ function orthogonalPolynomialDefinition(
           { description: degreeDescription, sample: '3' },
           {
             description:
-              'With two arguments, the point x; with three, the parameter a of the generalized polynomial Lₙ⁽ᵃ⁾.',
+              kind === 'LegendreP'
+                ? 'With two arguments, the point x; with three, the order m of the associated Legendre function Pₙᵐ, an integer.'
+                : 'With two arguments, the point x; with three, the parameter a of the generalized polynomial Lₙ⁽ᵃ⁾.',
             sample: '1/2',
           },
           { description: xDescription, sample: '1/2' },
@@ -1900,11 +1911,16 @@ function orthogonalPolynomialDefinition(
       ? ['reject', 'propagate', 'propagate']
       : ['reject', 'propagate'],
     type: (ops, context) =>
-      BoxedType.forResult(
-        numericTypeHandlerOnTypes(ops),
-        context.engine._typeResolver
-      ),
-    evaluate: guardDigitsN((ops, { numericApproximation, engine: ce }) => {
+      kind === 'LegendreP' && ops.length === 3
+        ? associatedLegendreType(ops, context)
+        : BoxedType.forResult(
+            numericTypeHandlerOnTypes(ops),
+            context.engine._typeResolver
+          ),
+    evaluate: guardDigitsN((ops, options) => {
+      if (kind === 'LegendreP' && ops.length === 3)
+        return evaluateAssociatedLegendre(ops, options);
+      const { numericApproximation, engine: ce } = options;
       const n = ops[0];
       const x = ops[ops.length - 1];
       const a = ops.length === 3 ? ops[1] : undefined;

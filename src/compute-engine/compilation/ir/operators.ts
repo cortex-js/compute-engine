@@ -366,9 +366,17 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('ChebyshevT',   2,          [[[R, R], R, 'chebyshevt']],   { fold: F.chebyshevt }),
   row('ChebyshevU',   2,          [[[R, R], R, 'chebyshevu']],   { fold: F.chebyshevu }),
   row('LegendreP',    2,          [[[R, R], R, 'legendrep']],    { fold: F.legendrep }),
+  // The associated Legendre function Pₙᵐ(x) of an integer degree and
+  // order: NaN for a real x outside [-1, 1] of an odd order, whose value is
+  // imaginary; `mode: 'complex'` declines it.
+  row('LegendreP',    3,          [[[R, R, R], R, 'alegendrep']], { fold: F.alegendrep, ...domain }),
   row('HermiteH',     2,          [[[R, R], R, 'hermiteh']],     { fold: F.hermiteh }),
   row('LaguerreL',    2,          [[[R, R], R, 'laguerrel']],    { fold: F.laguerrel }),
   row('LaguerreL',    3,          [[[R, R, R], R, 'laguerrela']], { fold: F.laguerrela }),
+  // The spherical harmonic Yₗᵐ(θ, φ) of an integer degree and order and a
+  // real θ and φ: complex (e^(imφ)). Its fold is its function of
+  // `COMPLEX_FUNCTIONS`.
+  row('SphericalHarmonicY', 4,    [[[R, R, R, R], C, 'sphharmy']], {}),
   row('LambertW',     1,          rc('lambertw', 1),             { fold: F.lambertw, ...domain }),
   row('LambertW',     2,          [[[R, I], R, 'lambertwk']],    { fold: F.lambertwk, ...domain }),
   row('Fibonacci',    1,          [[[I], I, 'fibonacci.int'], [[R], R, 'fibonacci']], { fold: F.fibonacci }),

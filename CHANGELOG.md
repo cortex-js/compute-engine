@@ -5,7 +5,7 @@
 - **`MatrixExp(A)` is the matrix exponential e^A of a square matrix**
   (CE-2364). `Exp` of a matrix stays element-wise. `evaluate()` gives an exact
   value for a diagonal matrix, for a triangular matrix with equal diagonal
-  entries, and, for a matrix of exact numbers or an expression times one, for
+  entries, and, for a matrix of rational numbers or an expression times one, for
   a 2×2 matrix, a triangular matrix with distinct diagonal entries and a
   nilpotent matrix plus a multiple of the identity:
   `matrixExp([[0, 1], [-1, 0]])` is `[[cos(1), sin(1)], [-sin(1), cos(1)]]`,
@@ -35,7 +35,8 @@
   `-3x * sqrt(1 - x^2)`. `LegendreP(n, 0, x)` is `LegendreP(n, x)`, a negative
   order gives Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and an order m > n gives 0.
   `SphericalHarmonicY(l, m, θ, φ)` is the spherical harmonic Yₗᵐ(θ, φ), with θ
-  the polar angle and φ the azimuth: `sphericalHarmonicY(1, 0, 0.5, 0)` is
+  the polar angle and φ the azimuth, in radians in every angular unit:
+  `sphericalHarmonicY(1, 0, 0.5, 0)` is
   0.428789, and `sphericalHarmonicY(2, 1, theta, phi)` is
   `-3sin(theta) * cos(theta) * e^(i * phi) * sqrt(5 / (24pi))`. Both compile
   to JavaScript and GLSL for real arguments; `SphericalHarmonicY` gives a

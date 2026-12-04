@@ -47,6 +47,7 @@ import {
   isValueDef,
   awaitedOperandOptions,
   reduceParseHeads,
+  reduceKeyedRead,
 } from '../boxed-expression/utils.js';
 import {
   isAbsentArithmeticOperand,
@@ -7866,11 +7867,10 @@ volumes
               isFunction(operand, 'Function') ? operand.op1 : operand,
               diffVars
             );
-            return withValueShield(ce, [...diffVars, ...independent], () => {
-              // `D(Parse("y^2"), y)` differentiates the parsed expression.
-              let f: Expression | undefined = reduceParseHeads(
-                ops[0].canonical
-              );
+            // The derivative of the operand `f0`; `undefined`, or a `D`
+            // node, when it has none.
+            const derive = (f0: Expression): Expression | undefined => {
+              let f: Expression | undefined = f0;
 
               // Unwrap Function literals to get the body for differentiation.
               // For non-Function expressions (e.g., ['f', 'x']), do NOT call
@@ -7935,6 +7935,19 @@ volumes
                 // piecewise result is folded arm by arm.
                 return f === undefined ? undefined : foldDerivativeResult(f);
               });
+            };
+            return withValueShield(ce, [...diffVars, ...independent], () => {
+              // `D(Parse("y^2"), y)` differentiates the parsed expression.
+              const parsed = reduceParseHeads(ops[0].canonical);
+              // The rules have no derivative of a read of a dictionary entry
+              // whose value depends on a variable (`D(d.value, x)`,
+              // `D(sin(d.value), x)`): it is the derivative of the entry
+              // (`reduceKeyedRead()`). A read by position keeps the rules of
+              // the derivative.
+              const entry = reduceKeyedRead(parsed);
+              return (
+                (entry === parsed ? undefined : derive(entry)) ?? derive(parsed)
+              );
             });
           });
         // The memo recorded the decline: the node is its value.

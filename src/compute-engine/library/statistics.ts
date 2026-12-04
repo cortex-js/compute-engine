@@ -1990,7 +1990,9 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
     LinearRegression: {
       description:
         'Least-squares linear fit b0 + b1·x. Returns Tuple(b0, b1), or the ' +
-        'fitted expression if a trailing variable symbol is given.',
+        'fitted expression if a trailing variable symbol is given. For the ' +
+        'standard errors of the coefficients, fit the line with ' +
+        '`FindFit(data, a x + b, [a, b], [x])`.',
       complexity: 1200,
       broadcastable: false,
       examples: [
@@ -2057,7 +2059,23 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         '`vars` and the parameters) to `data`, a list of (x…, y) tuples or a ' +
         'plain list of y values. Each parameter spec is a bare symbol, ' +
         '(a, a0), or (a, a0, lo, hi) with box constraints. Returns a record ' +
-        '{parameters, converged, residualNorm, iterations}. `converged` is ' +
+        '{parameters, converged, residualNorm, iterations, standardErrors, ' +
+        'covariance, rSquared}. `covariance` is the covariance matrix of the ' +
+        'parameters, in the order of `params`: `s² (JᵀJ)⁻¹`, with `J` the ' +
+        'Jacobian of the residuals at the returned point, `s² = Σr² / (n − p)`, ' +
+        '`n` the number of data rows and `p` the number of free parameters. ' +
+        '`standardErrors` has the square root of each diagonal entry, keyed ' +
+        'by parameter name as `parameters`. `rSquared` is ' +
+        '`1 − Σr² / Σ(y − ȳ)²`, with one mean `ȳ` over every row. A ' +
+        'parameter held fixed by its bounds (lo = hi) has a standard error ' +
+        'of 0; the linear approximation ignores the bounds of the other ' +
+        'parameters, also of one at its bound. The values are computed at ' +
+        'the returned point when the fit did not converge. The entries of ' +
+        '`standardErrors` and `covariance` are NaN when they are not ' +
+        'defined: when n ≤ p, when `J` is numerically rank deficient (for ' +
+        'example, with a parameter that the model does not mention), when ' +
+        'the fit timed out or has no residual. `rSquared` is NaN when the ' +
+        'fit has no residual or every y is the same. `converged` is ' +
         'true at a stationary point of the sum of squared residuals (a ' +
         'minimum of the misfit, which is not zero for noisy data), and at ' +
         "an exact fit: every residual within the engine's tolerance of the " +

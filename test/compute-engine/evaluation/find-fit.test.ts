@@ -1067,7 +1067,15 @@ describe('FindFit global option (Tycho row 404)', () => {
   test('a global fit record has the usual keys and iterations is the total over the runs', () => {
     const rec = fitTycho(Y_SAVED, PARAMS, GLOBAL_B);
     expect(rec.keys.sort()).toEqual(
-      ['converged', 'iterations', 'parameters', 'residualNorm'].sort()
+      [
+        'converged',
+        'iterations',
+        'parameters',
+        'residualNorm',
+        'standardErrors',
+        'covariance',
+        'rSquared',
+      ].sort()
     );
     // A multi-start over 24 starts spends more iterations than one run.
     expect(iterations(rec)).toBeGreaterThan(50);
@@ -1146,5 +1154,107 @@ describe('FindFit global option (Tycho row 404)', () => {
     expect(converged(r)).toBe(false);
     for (const name of ['a', 'b', 'c', 'd'])
       expect(Number.isFinite(param(r, name))).toBe(true);
+  });
+});
+
+describe('FindFit standard errors, covariance and rSquared (CE-2370)', () => {
+  const standardError = (rec: Expression, name: string): number =>
+    Number(rec.get('standardErrors')?.get(name)?.re);
+  const covariance = (rec: Expression): number[][] =>
+    rec.get('covariance')!.ops!.map((row) => row.ops!.map((x) => Number(x.re)));
+  const rSquared = (rec: Expression): number => Number(rec.get('rSquared')?.re);
+
+  test('a line: the textbook standard errors of the slope and the intercept', () => {
+    const xs = [1, 2, 3, 4, 5];
+    const ys = [2.1, 3.9, 6.2, 7.8, 10.1];
+    const r = findFit(
+      dataset(xs.map((x, i) => [x, ys[i]])),
+      ['Add', ['Multiply', 'a', 'x'], 'b'],
+      ['List', 'a', 'b'],
+      ['List', 'x']
+    );
+    const n = xs.length;
+    const mx = xs.reduce((s, x) => s + x, 0) / n;
+    const my = ys.reduce((s, y) => s + y, 0) / n;
+    const sxx = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
+    const slope = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / sxx;
+    const intercept = my - slope * mx;
+    const rss = xs.reduce(
+      (s, x, i) => s + (ys[i] - intercept - slope * x) ** 2,
+      0
+    );
+    const sst = ys.reduce((s, y) => s + (y - my) ** 2, 0);
+    const s2 = rss / (n - 2);
+    expect(standardError(r, 'a')).toBeCloseTo(Math.sqrt(s2 / sxx), 9);
+    expect(standardError(r, 'a')).toBeCloseTo(0.0597, 4);
+    expect(standardError(r, 'b')).toBeCloseTo(
+      Math.sqrt(s2 * (1 / n + mx ** 2 / sxx)),
+      9
+    );
+    const c = covariance(r);
+    expect(c[0][1]).toBe(c[1][0]);
+    expect(c[0][1]).toBeCloseTo((-s2 * mx) / sxx, 9);
+    expect(c[0][0]).toBeCloseTo(standardError(r, 'a') ** 2, 12);
+    expect(c[1][1]).toBeCloseTo(standardError(r, 'b') ** 2, 12);
+    expect(rSquared(r)).toBeCloseTo(1 - rss / sst, 9);
+  });
+
+  test('an exponential decay: s² (JᵀJ)⁻¹ at the fitted point', () => {
+    const xs = [0, 0.5, 1, 1.5, 2, 2.5, 3, 4];
+    const ys = [5.1, 3.8, 3.1, 2.3, 1.9, 1.4, 1.1, 0.7];
+    const r = findFit(
+      dataset(xs.map((x, i) => [x, ys[i]])),
+      ['Multiply', 'A', ['Exp', ['Negate', ['Multiply', 'k', 'x']]]],
+      ['List', ['Tuple', 'A', 5], ['Tuple', 'k', 0.5]],
+      ['List', 'x']
+    );
+    expect(converged(r)).toBe(true);
+    // The definition, from the fitted parameters: the Jacobian columns are
+    // ∂/∂A = e^(−kx) and ∂/∂k = −A x e^(−kx).
+    const A = param(r, 'A');
+    const k = param(r, 'k');
+    const n = xs.length;
+    let jaa = 0;
+    let jak = 0;
+    let jkk = 0;
+    let rss = 0;
+    for (let i = 0; i < n; i++) {
+      const e = Math.exp(-k * xs[i]);
+      const dA = e;
+      const dk = -A * xs[i] * e;
+      jaa += dA * dA;
+      jak += dA * dk;
+      jkk += dk * dk;
+      rss += (A * e - ys[i]) ** 2;
+    }
+    const det = jaa * jkk - jak * jak;
+    const s2 = rss / (n - 2);
+    const c = covariance(r);
+    expect(c[0][0]).toBeCloseTo((s2 * jkk) / det, 8);
+    expect(c[1][1]).toBeCloseTo((s2 * jaa) / det, 8);
+    expect(c[0][1]).toBeCloseTo((-s2 * jak) / det, 8);
+    expect(c[0][1]).toBe(c[1][0]);
+    expect(standardError(r, 'k')).toBe(Math.sqrt(c[1][1]));
+    const my = ys.reduce((s, y) => s + y, 0) / n;
+    const sst = ys.reduce((s, y) => s + (y - my) ** 2, 0);
+    expect(rSquared(r)).toBeCloseTo(1 - rss / sst, 9);
+  });
+
+  test('as many points as parameters: no standard error or covariance', () => {
+    const r = findFit(
+      dataset([
+        [1, 2],
+        [2, 5],
+      ]),
+      ['Add', ['Multiply', 'a', 'x'], 'b'],
+      ['List', 'a', 'b'],
+      ['List', 'x']
+    );
+    expect(converged(r)).toBe(true);
+    expect(standardError(r, 'a')).toBeNaN();
+    expect(standardError(r, 'b')).toBeNaN();
+    expect(covariance(r).flat().every(Number.isNaN)).toBe(true);
+    // The fit is exact, so rSquared is 1.
+    expect(rSquared(r)).toBeCloseTo(1, 9);
   });
 });
