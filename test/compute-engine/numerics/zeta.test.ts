@@ -481,6 +481,15 @@ describe('real arbitrary-precision Zeta', () => {
     expect(evaluate(s).isZero()).toBe(true);
   });
 
+  // At 60 digits the direct sum starts at order 84 (including the guard).
+  test.each<[number, string]>([
+    [83, '1.00000000000000000000000010339757656912870993284095591745861'],
+    [84, '1.00000000000000000000000005169878828456431320410133216635551'],
+    [85, '1.00000000000000000000000002584939414228214268127761770845022'],
+  ])('ζ(%d) preserves the tail above one', (s, expected) => {
+    expect(evaluate(s).eq(new BigDecimal(expected))).toBe(true);
+  });
+
   test('ζ(10⁹) rounds to one', () => {
     expect(evaluate(1e9).eq(BigDecimal.ONE)).toBe(true);
   });

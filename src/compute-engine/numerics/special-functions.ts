@@ -3265,13 +3265,32 @@ function zetaCore(
   // Special value: ζ(0) = -1/2
   if (s.isZero()) return BigDecimal.HALF.neg();
 
-  // Special values for positive even integers: ζ(2k) = (-1)^{k+1} B_{2k} (2π)^{2k} / (2(2k)!)
-  // Capped at MAX_EXACT_ZETA_EVEN_N: the Bernoulli-number computation is
-  // O(k²)-ish in the Bernoulli index k = s/2, so this closed form is only
-  // worth it for modest s — beyond the cap the general series below (which
-  // is precision-scaled and magnitude-independent) computes the same value.
+  // From the integral bound on the tail after k = 2, ζ(s) − 1 is
+  // at most 2^(−s)·(1 + 2/(s−1)). At this order ζ(s) rounds
+  // to one at the working precision, including for noninteger s.
+  if (s.gt((prec + 10) * 3.33)) return BigDecimal.ONE;
+
   if (s.isInteger() && s.isPositive()) {
     const sn = s.toNumber();
+    if (sn >= prec) {
+      // At s ≥ prec (which includes 24 guard digits), 16^s exceeds
+      // 10^(prec+4). Fewer than 16 terms each lose less than one scale unit.
+      // After the first zero term k, the tail is at most k^(1−s)/(s−1),
+      // less than one more unit since k ≤ 16 < s−1.
+      const digits = prec + 4;
+      const scale = pow10(digits);
+      const order = s.toBigInt();
+      let sum = scale;
+      for (let k = 2n; ; k++) {
+        checkDeadline(ce._deadlineFrame);
+        const term = scale / k ** order;
+        if (term === 0n) break;
+        sum += term;
+      }
+      return fromRaw(sum, -digits).toPrecision(prec);
+    }
+    // ζ(2k) = |B₂ₖ| (2π)^(2k) / (2 (2k)!). For larger indices the
+    // Bernoulli table costs more than the precision-scaled series below.
     if (sn % 2 === 0 && sn >= 2 && sn <= MAX_EXACT_ZETA_EVEN_N) {
       const k = sn / 2;
       const bernoulli = getBernoulliRationals(ce, k);
@@ -3315,12 +3334,6 @@ function zetaCore(
   }
 
   const wp = prec;
-
-  // Huge s: ζ(s) − 1 = 2^{−s} + 3^{−s} + … < 10^{−(wp+10)}, so ζ(s) rounds
-  // to exactly 1 at this precision. Guard BEFORE the acceleration loop: its
-  // (k+1)^s powers are exact ~s-digit bigints, which for huge s (e.g. 1e9)
-  // exhaust the BigInt size limit (RangeError) long before any deadline.
-  if (s.gt((wp + 10) * 3.33)) return BigDecimal.ONE;
 
   // Euler–Maclaurin supplies its own guard digits. Giving a Bernoulli
   // correction the cost of one direct term balances the first call (when
