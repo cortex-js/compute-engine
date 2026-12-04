@@ -214,6 +214,24 @@
 
 ### Performance
 
+- **`isSame()` compares a node that an expression holds at many places once,
+  not once for each path to it.** A loop that reads its variable twice in each
+  pass, run on whole-number inputs, makes an exact value with 2^n paths, and
+  the time of a call doubled about every pass. With this Epsil function,
+  `f(5, 24)` under `.N()` fell from 7.4 s to 0.4 s on a Windows PC, and
+  `f(5, 80)` takes 7 s:
+
+  ```
+  function f(x: real, n: integer) -> real {
+    let r = x
+    for k in 1..n {
+      let c = sqrt(1 + 1/r)
+      r = max(sqrt(r + c), 1.01)
+    }
+    r
+  }
+  ```
+
 - **Numerical evaluation of `Zeta(3)` uses a faster series.** On an ARM64 Mac,
   boxing and evaluating `Zeta(3)` at 200 digits fell from 108 µs to 37 µs on
   a warm engine. At 1,000 digits it fell from 1.34 ms to 0.17 ms.

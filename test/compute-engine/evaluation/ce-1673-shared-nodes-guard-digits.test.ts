@@ -25,8 +25,8 @@ import { opsReads } from '../../utils';
 /**
  * The number of calls of `evaluate()` of a function expression that `f`
  * makes. Two tests count these, not the reads of operands: other walks of
- * the exact value (`isSame()` of two copies of it) still read each path, at
- * little cost at these sizes.
+ * the exact value read each path, at little cost at these sizes (CE-2158
+ * removed the largest, `isSame()` of two copies of it).
  */
 function evaluations(f: () => void): number {
   const proto = BoxedFunction.prototype;

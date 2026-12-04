@@ -605,6 +605,14 @@ export function same(
     if (a.operator !== b.operator) return false;
     if (!isFunction(b)) return false;
     if (a.nops !== b.nops) return false;
+    if (
+      pairResults !== undefined &&
+      boundA === undefined &&
+      boundB === undefined
+    ) {
+      const known = knownPairResult(a, b, syntactic);
+      if (known !== undefined) return known;
+    }
     if (syntactic !== true && !sameCallHead(a, b, boundA, boundB)) return false;
     // Two function values of one literal are the same only when they read
     // the same activation records (`sameActivationRecords()`). The modes
@@ -639,11 +647,7 @@ export function same(
     const innerB = extendBinders(boundB, boundVariableBindings(b));
     // The elements of a set literal are not ordered: `Set(2, 1)` is the same
     // as `Set(1, 2)`. `isUnorderedSet` is the test `hash` uses too.
-    if (isUnorderedSet(a.operator, a.ops) && isUnorderedSet(b.operator, b.ops))
-      return sameUnordered(a.ops, b.ops, innerA, innerB, syntactic);
-    return a.ops.every((op, i) =>
-      same(op, b.ops[i], innerA, innerB, syntactic)
-    );
+    return sameOperandsOf(a, b, boundA, boundB, innerA, innerB, syntactic);
   }
 
   //
@@ -730,6 +734,123 @@ export function same(
   }
 
   return false;
+}
+
+/**
+ * The answer of `same()` for a pair of function expressions that no binder
+ * encloses, during the current walk, with the mode of that comparison: the
+ * answer depends on the two expressions and the mode only.
+ */
+type PairResult = { syntactic: SameMode; result: boolean };
+
+/** The function nodes that a walk compares before it remembers its pairs. */
+const MEMO_AFTER_VISITS = 64;
+
+/** Is a walk of operands by `same()` in progress? */
+let walkActive = false;
+
+/** The function nodes whose operands the current walk compared. */
+let walkVisits = 0;
+
+/**
+ * The answers of the current walk for pairs of function expressions, keyed
+ * by the first expression, then by the second. `undefined` until the walk
+ * has compared `MEMO_AFTER_VISITS` function nodes.
+ *
+ * An expression can hold the same node at several places (a DAG), and the
+ * number of paths to a node can grow as 2^depth: a loop that reads the
+ * value of the pass before twice makes such a value. Two such expressions
+ * built separately are distinct objects with the same structure, so the
+ * `a === b` exit does not stop the walk at a shared node, and the walk
+ * follows each path (CE-2158). With the memo, each pair of nodes is compared
+ * once. An unequal answer is kept too: `sameUnordered()` tries several
+ * candidates, and a failed candidate does not end the walk. The memo lives
+ * for one outermost call only: a binding can change between two calls, and
+ * an expression is immutable during one.
+ *
+ * Only a pair that no binder encloses (no binder maps) is kept: the answer
+ * for a pair inside a binder depends on the binder maps, and a binder node
+ * makes new maps for its operands at each visit (`extendBinders()`), so a
+ * key with the maps would rarely match and would grow the list of each
+ * pair. Inside a binder, a shared node is compared once for each path, as
+ * before.
+ */
+let pairResults: Map<Expression, Map<Expression, PairResult[]>> | undefined;
+
+/** The answer kept for `a` and `b` in the mode `syntactic`, if any. Each
+ * pair has at most one entry per mode, so at most three. */
+function knownPairResult(
+  a: Expression,
+  b: Expression,
+  syntactic: SameMode
+): boolean | undefined {
+  const results = pairResults?.get(a)?.get(b);
+  if (results === undefined) return undefined;
+  for (const r of results) if (r.syntactic === syntactic) return r.result;
+  return undefined;
+}
+
+/**
+ * Compare the operands of the function expressions `a` and `b`, which have
+ * the same operator, operand count and head. `innerA` and `innerB` are the
+ * binder maps of the operands; `boundA` and `boundB` those of `a` and `b`:
+ * the memo of pairs (`pairResults`) keeps the answer only when both are
+ * `undefined`.
+ *
+ * The outermost call starts a walk and ends it, also on an exception. The
+ * hot path (`Terms.find`, small expressions) compares fewer than
+ * `MEMO_AFTER_VISITS` nodes and allocates nothing.
+ */
+function sameOperandsOf(
+  a: Expression & { ops: ReadonlyArray<Expression> },
+  b: Expression & { ops: ReadonlyArray<Expression> },
+  boundA: BinderMap | undefined,
+  boundB: BinderMap | undefined,
+  innerA: BinderMap | undefined,
+  innerB: BinderMap | undefined,
+  syntactic: SameMode
+): boolean {
+  if (!walkActive) {
+    walkActive = true;
+    try {
+      return compareOperands(a, b, innerA, innerB, syntactic);
+    } finally {
+      walkActive = false;
+      walkVisits = 0;
+      pairResults = undefined;
+    }
+  }
+  walkVisits += 1;
+  if (pairResults === undefined && walkVisits > MEMO_AFTER_VISITS)
+    pairResults = new Map();
+  const result = compareOperands(a, b, innerA, innerB, syntactic);
+  if (
+    pairResults !== undefined &&
+    boundA === undefined &&
+    boundB === undefined
+  ) {
+    let byB = pairResults.get(a);
+    if (byB === undefined) pairResults.set(a, (byB = new Map()));
+    const entry = { syntactic, result };
+    const results = byB.get(b);
+    if (results === undefined) byB.set(b, [entry]);
+    else results.push(entry);
+  }
+  return result;
+}
+
+function compareOperands(
+  a: Expression & { ops: ReadonlyArray<Expression> },
+  b: Expression & { ops: ReadonlyArray<Expression> },
+  innerA: BinderMap | undefined,
+  innerB: BinderMap | undefined,
+  syntactic: SameMode
+): boolean {
+  // The elements of a set literal are not ordered: `Set(2, 1)` is the same
+  // as `Set(1, 2)`. `isUnorderedSet` is the test `hash` uses too.
+  if (isUnorderedSet(a.operator, a.ops) && isUnorderedSet(b.operator, b.ops))
+    return sameUnordered(a.ops, b.ops, innerA, innerB, syntactic);
+  return a.ops.every((op, i) => same(op, b.ops[i], innerA, innerB, syntactic));
 }
 
 /**
