@@ -9,7 +9,12 @@ import {
   isValidType,
   NUMERIC_TYPES_SET,
 } from './primitive.js';
-import { isComplexInfinityValue, requiredFieldKeys } from './types.js';
+import {
+  hasRecordField,
+  isComplexInfinityValue,
+  makeRecordType,
+  requiredFieldKeys,
+} from './types.js';
 import { declarationOf } from './reference.js';
 import { typeToDedupKey, typeToString } from './serialize.js';
 import {
@@ -44,6 +49,7 @@ import type {
   ListType,
   FunctionSignature,
   NumericPrimitiveType,
+  RecordType,
   TypeReference,
   TypeString,
 } from './types.js';
@@ -3585,6 +3591,47 @@ function unknownSlotsFitCollection(
   return isSubtype(filled, param as Type);
 }
 
+/**
+ * Whether a record operand of type `t`, with at least one field typed
+ * `unknown`, defers at the record parameter `param`: the record with each
+ * `unknown` field read as the field of `param` with the same key is a
+ * subtype of `param`. An `unknown` field is a placeholder, as an `unknown`
+ * tuple slot is, so it refutes nothing; the keys, the optional keys and
+ * every other field must fit exactly.
+ *
+ * A symbol declared `record{x: unknown}` with no value defers at
+ * `record{x: integer}`: its later value decides. `record{x: unknown, y:
+ * unknown}` (a key that the parameter does not have) and `record{x:
+ * string}` are still refused. An `unknown` component deeper in a field
+ * (`record{x: tuple<unknown>}`) is not read this way.
+ *
+ * A field of a wider type (`record{x: real}` at `record{x: integer}`) does
+ * not defer, unlike a tuple slot of a wider type. The type of a dictionary
+ * value gives the type of each field value, not the value: `{x: 1.5}` is a
+ * `record{x: real}`. A tuple value is checked component by component
+ * (`pointComponentRefuted`, `validate.ts`), but a dictionary value is not,
+ * so such a deferral would admit `{x: 1.5}` and apply the body to it.
+ */
+function unknownFieldsFitRecord(
+  t: Readonly<RecordType>,
+  param: Readonly<RecordType>
+): boolean {
+  const keys = Object.keys(t.elements);
+  // A transparent alias of `unknown` is `unknown`.
+  const isUnknown = (k: string) =>
+    resolveTypeAlias(t.elements[k]) === 'unknown';
+  if (!keys.some(isUnknown)) return false;
+  // A prototype-free map: a field can be named `__proto__` or `toString`.
+  const elements: Record<string, Type> = Object.create(null);
+  for (const key of keys) {
+    elements[key] =
+      isUnknown(key) && hasRecordField(param, key)
+        ? param.elements[key]
+        : t.elements[key];
+  }
+  return isSubtype(makeRecordType(elements, t.optional), param as Type);
+}
+
 export function overlapsForDeferredValidation(
   t: Readonly<Type>,
   param: Readonly<Type>
@@ -3664,6 +3711,18 @@ function overlapsDeferred(
     return requiredFieldKeys(t).every(
       (key) => !provablyDisjoint(t.elements[key], param.values)
     );
+
+  // A RECORD operand at a record parameter. A record parameter is exempt
+  // from the general overlap admission, as a dictionary parameter is, so an
+  // operand that the subtype relation refuses is admitted only here
+  // (`unknownFieldsFitRecord`).
+  if (
+    typeof t !== 'string' &&
+    typeof param !== 'string' &&
+    t.kind === 'record' &&
+    param.kind === 'record'
+  )
+    return unknownFieldsFitRecord(t, param);
 
   // TUPLE parameters participate too, and only against a tuple operand.
   //

@@ -18677,9 +18677,9 @@ function declaredArgumentUndecidedAt(
     !isSubtype(type, 'string')
   )
     return false;
-  // A component of a tuple or an element of a list declared `unknown` stands
-  // for a real number, as a symbol with no declared type does:
-  // `q: tuple<unknown, unknown>` fits `tuple<real, real>`, not
+  // A component of a tuple, an element of a list or a field of a record
+  // declared `unknown` stands for a real number, as a symbol with no declared
+  // type does: `q: tuple<unknown, unknown>` fits `tuple<real, real>`, not
   // `tuple<integer, integer>`.
   const fits =
     isSubtype(type, p) ||
@@ -18690,9 +18690,10 @@ function declaredArgumentUndecidedAt(
   return inferred && (isSymbol(op) || isSubtype(type, 'number'));
 }
 
-/** The type `t` with each component of a tuple and each element of a list
- * that is `unknown` read as `real`, through union arms, nested tuples and
- * lists, and transparent aliases. Any other type is returned as it is. */
+/** The type `t` with each component of a tuple, each element of a list and
+ * each field of a record that is `unknown` read as `real`, through union
+ * arms, nested tuples, lists and records, and transparent aliases. Any other
+ * type is returned as it is. */
 function unknownComponentsAsReal(t: Type, depth = 0): Type {
   // A transparent alias is read as the type it names. The depth bounds the
   // walk of an alias that names itself (`A = tuple<A, real> | real`).
@@ -18709,6 +18710,13 @@ function unknownComponentsAsReal(t: Type, depth = 0): Type {
       elements: r.elements.map((e) => ({ ...e, type: component(e.type) })),
     };
   if (r.kind === 'list') return { ...r, elements: component(r.elements) };
+  if (r.kind === 'record') {
+    // A prototype-free map: a field can be named `__proto__`.
+    const elements: Record<string, Type> = Object.create(null);
+    for (const key of Object.keys(r.elements))
+      elements[key] = component(r.elements[key]);
+    return { ...r, elements };
+  }
   if (r.kind === 'union')
     return {
       ...r,

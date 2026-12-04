@@ -15,6 +15,16 @@
   parameter that has a default value, and a positional call with fewer arguments
   is still a partial application (CE-2280).
 
+- **A function with a record parameter keeps a call with a symbol that has no
+  value yet** (CE-2270). With `r` declared `record{x: unknown}`, the call of
+  `(x: record{x: integer}) ↦ 7` with `r` was an `incompatible-type` error. It
+  now stays unevaluated, and a later evaluation checks the value: after
+  `r := {x: 2}` the call gives `7`. A field declared `unknown` stands for a real
+  number, as a tuple component declared `unknown` does, so the same call at
+  `record{x: real}` gives `7` at once. A record with a key that the parameter
+  does not have, or a field of another declared type (`record{x: string}` or
+  `record{x: real}` at `record{x: integer}`), is still an error.
+
 ### Behavior Changes
 
 - **An integral of a sum whose body ends with the differential inside braces is
