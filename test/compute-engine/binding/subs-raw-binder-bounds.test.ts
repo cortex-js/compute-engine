@@ -706,3 +706,169 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
     }
   });
 });
+
+describe('RAW IMPLICIT FORM: A REPLACEMENT DOES NOT CHANGE THE VARIABLE', () => {
+  // A replacement that brings in a candidate that sorts before the variable
+  // (`a` before `y`) would change the variable that the rebuilt node
+  // chooses. The node writes its variables instead: the formula of a `Limit`
+  // becomes the function literal of its variable, as the canonical form
+  // holds it, and each limit of an `Integrate` names its variable.
+  const forms = ['raw', 'structural', 'canonical'] as const;
+
+  // In each form, `z` replaced by `a`, then `a` replaced by `3`, gives the
+  // value `value`: `a` is not the variable of the node, so the second
+  // substitution replaces it.
+  const at = (json: any, value: number) => {
+    for (const form of forms) {
+      const e = new ComputeEngine()
+        .expr(json, { form })
+        .subs({ z: 'a' })
+        .subs({ a: 3 });
+      expect(e.evaluate().N().re).toBeCloseTo(value, 6);
+    }
+  };
+
+  test('Limit: the variable stays y', () => {
+    const e = raw(['Limit', ['Multiply', 'y', 'z'], 1]).subs({ z: 'a' });
+    expect(e.json).toEqual([
+      'Limit',
+      ['Function', ['Multiply', 'y', 'a'], 'y'],
+      1,
+    ]);
+    expect(e.evaluate().json).toEqual('a');
+    at(['Limit', ['Multiply', 'y', 'z'], 2], 6);
+  });
+
+  test('NLimit, ND and NIntegrate: the variable stays y', () => {
+    at(['NLimit', ['Multiply', 'y', 'z'], 2], 6);
+    at(['ND', ['Multiply', 'y', 'y', 'z'], 1], 6);
+    at(['NIntegrate', ['Multiply', 'y', 'z'], 0, 1], 1.5);
+  });
+
+  test('Integrate with limits that name no variable: the variable stays y', () => {
+    const json = [
+      'Integrate',
+      ['Multiply', 'y', 'z'],
+      ['Limits', 'Nothing', 0, 1],
+    ];
+    const e = raw(json).subs({ z: 'a' });
+    expect(e.json).toEqual([
+      'Integrate',
+      ['Function', ['Multiply', 'y', 'a'], 'y'],
+      ['Limits', 'Nothing', 0, 1],
+    ]);
+    expect(e.evaluate().toString()).toEqual(
+      ce.expr(['Multiply', ['Rational', 1, 2], 'a']).toString()
+    );
+    // A limit written `Range(0, 1)` is kept as written.
+    expect(
+      raw(['Integrate', ['Multiply', 'y', 'z'], ['Range', 0, 1]]).subs({
+        z: 'a',
+      }).json
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Multiply', 'y', 'a'], 'y'],
+      ['Range', 0, 1],
+    ]);
+    // Two limits: the variables stay `w` and `y`.
+    const two = raw([
+      'Integrate',
+      ['Multiply', 'y', 'z', 'w'],
+      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'Nothing', 0, 1],
+    ]).subs({ z: 'a' });
+    expect(two.json[1]).toEqual([
+      'Function',
+      ['Multiply', 'y', 'a', 'w'],
+      'w',
+      'y',
+    ]);
+    expect(two.subs({ a: 4 }).evaluate().json).toEqual(1);
+  });
+
+  test('a bound that reads the name of a variable reads the enclosing value', () => {
+    // The variables `x` and `y` are bound in the integrand only: the `x` of
+    // the upper bound of the second limit is free, and becomes `2`. The
+    // value is `a·(1/2)·(2²/2) = a`.
+    const e = raw([
+      'Integrate',
+      ['Multiply', 'x', 'y', 'z'],
+      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'Nothing', 0, 'x'],
+    ]).subs({ z: 'a', x: 2 });
+    expect(e.json[3]).toEqual(['Limits', 'Nothing', 0, 2]);
+    expect(e.evaluate().json).toEqual('a');
+  });
+
+  test('a replacement that keeps the variable keeps the formula', () => {
+    // `y·zz` still chooses `y`: the node is rebuilt as written.
+    expect(
+      raw(['Limit', ['Multiply', 'y', 'z'], 1]).subs({ z: 'zz' }).json
+    ).toEqual(['Limit', ['Multiply', 'y', 'zz'], 1]);
+  });
+
+  test('the variable of an indefinite limit stays free', () => {
+    // `∫ y·z` in `y`, with `z` replaced by `a`: `a·y²/2`. The variable is
+    // written in the limit, and a later substitution of `y` applies the
+    // antiderivative at a point: `a·b²/2`.
+    const json = [
+      'Integrate',
+      ['Multiply', 'y', 'z'],
+      ['Limits', 'Nothing', 'Nothing', 'Nothing'],
+    ];
+    const e = raw(json).subs({ z: 'a' });
+    expect(e.json).toEqual([
+      'Integrate',
+      ['Multiply', 'y', 'a'],
+      ['Limits', 'y', 'Nothing', 'Nothing'],
+    ]);
+    const value = (x: any, y: Record<string, number>) =>
+      x.subs(y).evaluate().N().re;
+    expect(value(e.subs({ y: 'b' }), { a: 3, b: 2 })).toBeCloseTo(6, 6);
+    // Replacing the variable itself: `z·b²/2`, not `∫ b·z db` in another
+    // variable.
+    expect(value(raw(json).subs({ y: 'b' }), { z: 3, b: 2 })).toBeCloseTo(6, 6);
+  });
+
+  test('a bound of an indefinite integral reads its own variable outside', () => {
+    // `∫_0^x (∫ x·y·z dy) dx` with `z` replaced by `a` and the outer `x` by
+    // `2`: the inner value is `x·a·y²/2`, and `∫_0^2 x dx = 2`, so `a·y²`.
+    const e = raw([
+      'Integrate',
+      ['Multiply', 'x', 'y', 'z'],
+      ['Limits', 'Nothing', 0, 'x'],
+      ['Limits', 'Nothing', 'Nothing', 'Nothing'],
+    ]).subs({ z: 'a', x: 2 });
+    expect(e.subs({ a: 3, y: 2 }).evaluate().N().re).toBeCloseTo(12, 6);
+  });
+
+  test('a definite variable stays bound when an indefinite one is replaced', () => {
+    // `∫∫ x·y·z dx dy`, `x` from 0 to 1 and `y` indefinite: `z·y²/4`, so
+    // `y` replaced by `w` gives `z·w²/4`.
+    const e = raw([
+      'Integrate',
+      ['Multiply', 'x', 'y', 'z'],
+      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'Nothing', 'Nothing', 'Nothing'],
+    ]).subs({ y: 'w' });
+    expect(e.subs({ w: 2, z: 3 }).evaluate().N().re).toBeCloseTo(3, 6);
+  });
+
+  test('a user definition of Integrate keeps its operand', () => {
+    const engine = new ComputeEngine();
+    engine
+      .expr(['Assign', 'Integrate', ['Function', 'f', 'f', 'l']])
+      .evaluate();
+    const e = engine
+      .expr(
+        ['Integrate', ['Multiply', 'y', 'z'], ['Limits', 'Nothing', 0, 1]],
+        { form: 'raw' }
+      )
+      .subs({ z: 'a' });
+    expect(e.json).toEqual([
+      'Integrate',
+      ['Multiply', 'y', 'a'],
+      ['Limits', 'Nothing', 0, 1],
+    ]);
+  });
+});

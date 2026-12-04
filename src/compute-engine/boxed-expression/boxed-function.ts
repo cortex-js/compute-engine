@@ -307,6 +307,8 @@ import {
   binderBoundAt,
   bindsStatementTargets,
   implicitFormulaVariables,
+  implicitFormulaParameters,
+  writeImplicitVariables,
   flatBoundIndexAt,
   integralPointVariables,
   rawClauseOrdering,
@@ -3898,6 +3900,30 @@ export class BoxedFunction
               !structuralForm && options!.canonical === false
             );
           });
+
+    // A non-canonical `Limit`, `NLimit`, `ND`, `NIntegrate` or `Integrate`
+    // that writes no variable chooses its variables from the candidates of
+    // its formula in sorted order (`implicitFormulaParameters()`,
+    // `binding-sites.ts`). A replacement can bring in a candidate that sorts
+    // before them: `Limit(y·z, 1)` with `z` replaced by `a` would choose `a`
+    // in `y·a`. The node then writes its variables first
+    // (`writeImplicitVariables()`), and the substitution is done into that
+    // node: `Limit(Function(y·a, y), 1)`, whose value is `a`. The variable of
+    // an indefinite limit, which the node does not bind, is written in its
+    // limit, so that its replacement is applied at a point, as for
+    // `Integrate(f, Limits(y, Nothing, Nothing))`.
+    // The node is rebuilt with the function it was written with, as below
+    // (`withCallableBinding()`).
+    if (!this.isCanonical && ops[0] !== undefined && ops[0] !== this._ops[0]) {
+      const written = withCallableBinding(this, () => {
+        const node = writtenImplicitVariables(this, ops, structuralForm);
+        return node?.subs(
+          sub,
+          structuralForm ? { canonical: undefined } : options
+        );
+      });
+      if (written !== undefined) return written;
+    }
 
     const form = structuralForm
       ? 'structural'
@@ -25223,6 +25249,34 @@ function withProvedAbsentDomains(
     result[i] = domain;
   });
   return result;
+}
+
+/**
+ * The non-canonical node `node` with the variables that it chooses from its
+ * formula written (`writeImplicitVariables()`, `binding-sites.ts`), when the
+ * node rebuilt from the substituted operands `ops` would choose other
+ * variables (`implicitFormulaParameters()`), or `undefined`. `Limit(y·z, 1)`
+ * with `z` replaced by `a` gives `Limit(Function(y·z, y), 1)`, into which
+ * `subs()` then substitutes. The node is raw, or structural for a structural
+ * `node`.
+ */
+function writtenImplicitVariables(
+  node: Expression,
+  ops: ReadonlyArray<Expression>,
+  structural: boolean
+): Expression | undefined {
+  const params = implicitFormulaParameters(node);
+  if (params === undefined || !isFunction(node)) return undefined;
+  const rebuilt = implicitFormulaParameters(
+    node.engine.function(node.operator, [...ops], { form: 'raw' })
+  );
+  if (
+    rebuilt !== undefined &&
+    rebuilt.length === params.length &&
+    rebuilt.every((p, i) => p === params[i])
+  )
+    return undefined;
+  return writeImplicitVariables(node, structural ? 'structural' : 'raw');
 }
 
 /**

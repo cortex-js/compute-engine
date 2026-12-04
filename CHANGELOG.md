@@ -18,6 +18,16 @@
 
 ### Resolved Issues
 
+- **`subs()` no longer changes the variable of a non-canonical limit, numeric
+  derivative or integral that writes no variable** (CE-2274). The raw
+  `Limit(y·z, 1)` with `z` replaced by `a` gave `Limit(y·a, 1)`, which takes the
+  limit in `a` (value `y`); it is now `Limit(Function(y·a, y), 1)`, with value
+  `a`, as for the canonical form. The same applies to `NLimit`, `ND`,
+  `NIntegrate`, and to `Integrate` with limits that name no variable:
+  `Integrate(y·z, Limits(Nothing, 0, 1))` with `z` replaced by `a` gave `y/2`;
+  it is now `Integrate(Function(y·a, y), Limits(Nothing, 0, 1))`, with value
+  `a/2`.
+
 - **A derivative or an integral no longer reads a name of a formula as the
   index or the parameter of an inner binder** (CE-2266). With `G := sin(x)` and
   one literal `f = x ↦ G` used twice, the integral of
