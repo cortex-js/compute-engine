@@ -95,6 +95,20 @@
 
 ### Resolved Issues
 
+- **With the integration rules, the integral of `sqrt(a + b*x)/sqrt(1 + x^2)`
+  has the right sign for every `a` and `b`** (CE-2390). For symbolic `a` and
+  `b` the result was the negative of an antiderivative when `a > b`: at
+  `a = 1.7`, `b = 0.6`, `x = 0.21` its derivative was `-1.32245` and the
+  integrand is `1.32245`. The integrals that reduce to it were wrong in the
+  same way, among them `integrate(sqrt(a + b*sinh(x)), x)`,
+  `integrate(sinh(x)/sqrt(a + b*sinh(x)), x)` and
+  `integrate((A + B*sinh(x))/sqrt(a + b*sinh(x)), x)` (casbench bench F,
+  case 485). A rule gave two square roots of one complex value, written in two
+  forms, and one of them was split into a product of the roots of its
+  factors, which is the other branch of the root for some values of the
+  parameters. A root of a product with a factor that is not real is now kept
+  whole.
+
 - **An operator that holds its operand reads a dictionary field as its
   value** (CE-2386). With `let d = {"value" -> 3*(x-1)*(x-2)*x}`,
   `polynomialGCD(d.value, (x-1)*(x-2), x)` gave `1`, and
