@@ -209,6 +209,100 @@ describe('formatEpsil: the style', () => {
     );
   });
 
+  test('a chain whose first operand does not fit after `=` breaks after `=`', () => {
+    const sum =
+      'neighborTemperature(H, c - 1, r, center, boundary, obstacle) + neighborTemperature(H, c + 1, r, center, boundary, obstacle) + neighborTemperature(H, c, r - 1, center, boundary, obstacle) + neighborTemperature(H, c, r + 1, center, boundary, obstacle)';
+    expect(
+      format(
+        `for c in 1..3 {\n  for r in 1..3 {\n    for k in 1..3 {\n      let neighborSum = ${sum}\n      total = total + neighborSum\n    }\n  }\n}`
+      )
+    ).toBe(
+      [
+        'for c in 1..3 {',
+        '  for r in 1..3 {',
+        '    for k in 1..3 {',
+        '      let neighborSum =',
+        '        neighborTemperature(H, c - 1, r, center, boundary, obstacle)',
+        '        + neighborTemperature(H, c + 1, r, center, boundary, obstacle)',
+        '        + neighborTemperature(H, c, r - 1, center, boundary, obstacle)',
+        '        + neighborTemperature(H, c, r + 1, center, boundary, obstacle)',
+        '      total = total + neighborSum',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    );
+    // The first operand fits after `=`: it stays there.
+    expect(format(`let neighborSum = ${sum}`)).toBe(
+      [
+        'let neighborSum = neighborTemperature(H, c - 1, r, center, boundary, obstacle)',
+        '  + neighborTemperature(H, c + 1, r, center, boundary, obstacle)',
+        '  + neighborTemperature(H, c, r - 1, center, boundary, obstacle)',
+        '  + neighborTemperature(H, c, r + 1, center, boundary, obstacle)',
+        '',
+      ].join('\n')
+    );
+    // The first operand does not fit on the next line either: its arguments
+    // break after `=`.
+    expect(format(`let neighborSum = ${sum}`, 50)).toBe(
+      [
+        'let neighborSum = neighborTemperature(',
+        '  H,',
+        '  c - 1,',
+        '  r,',
+        '  center,',
+        '  boundary,',
+        '  obstacle,',
+        ')',
+        '  + neighborTemperature(',
+        '    H,',
+        '    c + 1,',
+        '    r,',
+        '    center,',
+        '    boundary,',
+        '    obstacle,',
+        '  )',
+        '  + neighborTemperature(',
+        '    H,',
+        '    c,',
+        '    r - 1,',
+        '    center,',
+        '    boundary,',
+        '    obstacle,',
+        '  )',
+        '  + neighborTemperature(',
+        '    H,',
+        '    c,',
+        '    r + 1,',
+        '    center,',
+        '    boundary,',
+        '    obstacle,',
+        '  )',
+        '',
+      ].join('\n')
+    );
+    // The same for a compound assignment and for `=>`.
+    const short =
+      'neighborTemperature(H, c - 1, r) + neighborTemperature(H, c + 1, r)';
+    expect(format(`total += ${short}`, 40)).toBe(
+      [
+        'total +=',
+        '  neighborTemperature(H, c - 1, r)',
+        '  + neighborTemperature(H, c + 1, r)',
+        '',
+      ].join('\n')
+    );
+    expect(format(`let g = (c) => ${short}`, 40)).toBe(
+      [
+        'let g = (c) =>',
+        '  neighborTemperature(H, c - 1, r)',
+        '  + neighborTemperature(H, c + 1, r)',
+        '',
+      ].join('\n')
+    );
+  });
+
   test('the continuation lines of a condition are indented by 4', () => {
     expect(
       format(

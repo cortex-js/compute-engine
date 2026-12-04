@@ -308,7 +308,10 @@ style has no options:
 - A long right side of `=` moves to the next line when it fits there whole;
   otherwise it breaks inside its brackets.
 - A chain of operators that does not fit breaks before each operator, so each
-  continuation line starts with the operator. In the condition of `if`,
+  continuation line starts with the operator. When the first operand of a
+  chain on the right side of `=` does not fit on the line of `=` but fits on
+  the next line, the line breaks after `=`, and each operand is on a line of
+  its own, one level in. In the condition of `if`,
   `while` and `for`, the continuation lines are indented by four spaces, so
   they stand apart from the body.
 - A body with one statement is on one line when it fits; a body with several

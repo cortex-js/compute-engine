@@ -12,6 +12,21 @@
 
 ### Resolved Issues
 
+- **`formatEpsil()` breaks after `=` when the first operand of a long chain does
+  not fit on the line of `=`** (CE-2306). In a deep body,
+  `let neighborSum = neighborTemperature(H, c - 1, r, …) + neighborTemperature(…) + …`
+  had the arguments of its first call on six lines, and each other call on one
+  line. Now the line breaks after `=`, and each operand is on a line of its own,
+  one level in:
+
+  ```epsil
+  let neighborSum =
+    neighborTemperature(H, c - 1, r, center, boundary, obstacle)
+    + neighborTemperature(H, c + 1, r, center, boundary, obstacle)
+  ```
+
+  When the first operand fits after `=`, it stays there, as before.
+
 - **`formatEpsil()` and `fixEpsil()` take the `typeNames` option of
   `parseEpsil()`** (CE-2302). A program whose annotation names a type that the
   host declares, such as `let t: Timer | nothing = nothing`, was not formatted:

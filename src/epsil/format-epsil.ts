@@ -485,7 +485,16 @@ function precededByWhitespace(e: Elem): boolean {
 type Doc =
   | string
   | Doc[]
-  | { k: 'group'; c: Doc; brk: boolean; id?: symbol }
+  /** `chain`, for the group of an operator chain: its first operand and
+   * the rest (`c` is `first`, then `rest` indented), so that the right side
+   * of `=` can lay out the chain without the indentation of `rest`. */
+  | {
+      k: 'group';
+      c: Doc;
+      brk: boolean;
+      id?: symbol;
+      chain?: { first: Doc; rest: Doc };
+    }
   | { k: 'indent'; n: number; c: Doc }
   | { k: 'line'; hard: boolean; soft: boolean }
   | { k: 'fill'; parts: Doc[]; reserve: number }
@@ -1281,7 +1290,12 @@ class Formatter {
       else rest.push(line, opDoc, ' ', doc);
     });
     if (split.kind !== 'breakable') return [...parts, ...rest];
-    return group([...parts, indent(rest, ctx.chainIndent)]);
+    return {
+      k: 'group',
+      c: [...parts, indent(rest, ctx.chainIndent)],
+      brk: false,
+      chain: { first: parts, rest },
+    };
   }
 
   /** The target of an assignment, with the space of the source, except in
@@ -2148,7 +2162,34 @@ function printDoc(doc: Doc, width: number): string {
           cmds.push([ind + 2, 'flat', d.rhs]);
           cmds.push([ind + 2, 'break', hardline]);
           cmds.push([ind, 'break', d.head]);
-        } else cmds.push([ind, 'break', all]);
+          break;
+        }
+        // A chain of operators whose first operand does not fit on the line
+        // of `=` but fits on the next line: a break after `=`, then one
+        // operand per line, each one level in.
+        const chain =
+          typeof d.rhs === 'object' &&
+          !Array.isArray(d.rhs) &&
+          d.rhs.k === 'group'
+            ? d.rhs.chain
+            : undefined;
+        if (
+          chain !== undefined &&
+          !hasHard(d.head) &&
+          !fits(
+            [ind, 'flat', [d.head, ' ', chain.first]],
+            [],
+            width - pos,
+            true
+          ) &&
+          fits([ind + 2, 'flat', chain.first], [], width - ind - 2, true)
+        ) {
+          cmds.push([ind + 2, 'break', [chain.first, chain.rest]]);
+          cmds.push([ind + 2, 'break', hardline]);
+          cmds.push([ind, 'break', d.head]);
+          break;
+        }
+        cmds.push([ind, 'break', all]);
         break;
       }
     }
