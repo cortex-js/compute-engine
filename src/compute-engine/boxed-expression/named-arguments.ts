@@ -7,6 +7,7 @@ import { isWildcardFunctionType } from '../../common/type/utils.js';
 import { resolveTypeReference } from '../../common/type/subtype.js';
 import { osaDistance } from '../../common/fuzzy-string-match.js';
 import { stringValue, symbol } from '../../math-json/utils.js';
+import { isLiteralParamName } from '../../math-json/symbols.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
 import type {
   BoxedValueDefinition,
@@ -636,12 +637,15 @@ function quoteList(names: readonly string[]): string {
 }
 
 /** The `argument-name-unknown` diagnostic for a name the callee does not
- * declare, listing `candidates` and pointing at the closest of them. */
+ * declare, listing `candidates` and pointing at the closest of them. A
+ * generated literal-parameter name (`literalParam_1`, from `function f(0)`)
+ * is not listed: the author did not write it and cannot use it. */
 function unknownNameError(
   ce: ComputeEngine,
   spelled: string,
-  candidates: readonly string[]
+  declared: readonly string[]
 ): Expression {
+  const candidates = declared.filter((n) => !isLiteralParamName(n));
   const suggestion = suggestArgumentName(spelled, candidates);
   const detail =
     (suggestion !== undefined ? `did you mean \`${suggestion}\`? ` : '') +

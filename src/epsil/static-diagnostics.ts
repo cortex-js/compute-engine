@@ -1089,6 +1089,38 @@ function canonicalizationDiagnostics(
       let secondReadCanonical: MathJsonExpression | undefined;
       if (secondRead !== undefined) {
         const known = new Set(errors.map((error) => JSON.stringify(error)));
+        // The argument names of the named self-calls that the statement
+        // could not check (`argument-names-unavailable`). A statement that
+        // holds an error is not installed, so the second read matches a
+        // named self-call in a later clause (`function f(n) { n * f(n: n -
+        // 1) }` after `function f(0) { 1 }`) against the earlier clauses
+        // only. An `argument-name-unknown` of the second read at a self-call,
+        // about the same name, is the same problem. A call of another
+        // function keeps its error: the second read resolves a function
+        // defined later, and its error is the one to report.
+        const definition = narrowed[order[statementIndex]];
+        const self =
+          operator(definition) === 'DefineFunction'
+            ? declarationName(operand(definition, 1))
+            : undefined;
+        const isSelfCall = (
+          root: MathJsonExpression,
+          error: MathJsonExpression
+        ): boolean => {
+          const call = enclosingCall(root, error);
+          return (
+            self !== undefined && call !== undefined && operator(call) === self
+          );
+        };
+        const unchecked = new Set(
+          errors
+            .filter(
+              (error) =>
+                errorCode(error) === 'argument-names-unavailable' &&
+                isSelfCall(canonical, error)
+            )
+            .map(argumentNameOfError)
+        );
         const found: MathJsonExpression[] = [];
         try {
           const json = secondRead.json;
@@ -1101,7 +1133,16 @@ function canonicalizationDiagnostics(
           found.length = 0;
         }
         for (const error of found)
-          if (!known.has(JSON.stringify(error))) secondReadErrors.push(error);
+          if (
+            !known.has(JSON.stringify(error)) &&
+            !(
+              secondReadCanonical !== undefined &&
+              errorCode(error) === 'argument-name-unknown' &&
+              unchecked.has(argumentNameOfError(error)) &&
+              isSelfCall(secondReadCanonical, error)
+            )
+          )
+            secondReadErrors.push(error);
         errors.push(...secondReadErrors);
       }
       // The errors in the bodies of the members of a conformance block
@@ -4326,6 +4367,16 @@ function enclosingCall(
     if (nested !== undefined) return nested;
   }
   return undefined;
+}
+
+/** The first payload operand of the `ErrorCode` of an `["Error", cause,
+ * where?]` node, as text: the argument name of a named-argument error
+ * (`argument-name-unknown`). The empty string when there is none. */
+function argumentNameOfError(error: MathJsonExpression): string {
+  const cause = operand(error, 1);
+  if (cause === null || operator(cause) !== 'ErrorCode') return '';
+  const name = operand(cause, 2);
+  return name === null ? '' : text(name);
 }
 
 /** The error code of an `["Error", cause, where?]` node: the head of its

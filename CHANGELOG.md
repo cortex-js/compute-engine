@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **In Epsil, the `argument-name-unknown` diagnostic lists only the parameter
+  names that the program writes** (CE-2282). With `function f(0) { 1 }` and
+  `function f(n) { n }`, the call `f(m: 4)` gave "declared parameter names:
+  `literalParam_1`, `n`", with the generated name of the literal parameter
+  `0`; it now gives "declared parameter names: `n`". A named self-call in a
+  later clause (`function f(n) { n * f(n: n - 1) }` after
+  `function f(0) { 1 }`) now gives one diagnostic,
+  `argument-names-unavailable`, and no `argument-name-unknown` that names
+  `literalParam_1`.
+
 - **`Cancel` reduces a quotient of polynomials to lowest terms when its
   variable has a value** (CE-2278). With `x := 5`,
   `Cancel((x^2 + 2x + 1) / (x + 1), x)` stayed `(x^2 + 2x + 1) / (x + 1)`; it
