@@ -18,6 +18,21 @@
 
 ### Resolved Issues
 
+- **A function declared with a `broadcastable<T>` parameter and a bound on `T`
+  maps over a tuple, and with the bound `value` over a list whose type does not
+  state its elements** (CE-2311). These calls were an `incompatible-type` error
+  for the argument, while the same function declared with the bound in place of
+  `T` mapped over it. The two declarations now give the same value:
+
+  ```
+  g: (x: broadcastable<T>) -> tuple<T, T> where T: number
+  p: tuple<integer, integer> := (1, 2)    g(p)   // now ((1, 1), (2, 2))
+  h: (x: broadcastable<T>) -> tuple<T, T> where T: value
+  b: list<any> := [1, 2]                  h(b)   // now [(1, 1), (2, 2)]
+  ```
+
+  The same holds for a list of tuples and for an argument declared `any`.
+
 - **A function with a `broadcastable<T>` parameter, applied to a list of symbols
   with no value, keeps a call for each symbol in three more cases** (CE-2301).
   The cell was an `incompatible-type` error, while the call on the symbol alone

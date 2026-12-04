@@ -602,6 +602,21 @@ describe('SOLVER — the §4.7 worked examples (unit)', () => {
     expect(solved('list<real | tuple<real, real>>')).toMatch(/^FAIL /);
     expect(solved('list<integer> | list<tuple<real, real>>')).toMatch(/^FAIL /);
     expect(solved('list<integer> | tuple<integer, integer>')).toMatch(/^FAIL /);
+    // An argument that is a tuple or a list of tuples: the call maps each
+    // tuple over its components, so `T` binds to the components (CE-2311).
+    const atInteger = '(broadcastable<integer>) -> tuple<integer, integer>';
+    expect(solved('tuple<integer, integer>')).toBe(atInteger);
+    expect(solved('tuple<integer, tuple<integer, integer>>')).toBe(atInteger);
+    expect(solved('list<tuple<integer, integer>>')).toBe(atInteger);
+    expect(solved('tuple<string, string>')).toMatch(/^FAIL /);
+    // The type of the call is not the tuple of the results for a collection,
+    // an indexed collection or a `broadcastable` of tuples (CE-2315).
+    expect(solved('indexed_collection<tuple<integer, integer>>')).toMatch(
+      /^FAIL /
+    );
+    expect(solved('collection<tuple<integer, integer>>')).toMatch(/^FAIL /);
+    expect(solved('broadcastable<tuple<integer, integer>>')).toMatch(/^FAIL /);
+    expect(solve(sig, ['tuple<integer, integer>'])).toMatch(/^FAIL /);
     // Signature subtyping applies the function to no cell: the whole cell
     // type must satisfy the bound.
     expect(solve(sig, ['list<any>'])).toMatch(/^FAIL /);
@@ -616,6 +631,27 @@ describe('SOLVER — the §4.7 worked examples (unit)', () => {
         call
       )
     ).toBe('(broadcastable<vector<integer^3>>) -> vector<integer^3>');
+  });
+
+  test('`broadcastable<T>` with a bound that can hold a list: a call solves `T` from the part of the element inside the bound (CE-2311)', () => {
+    const sig = '(broadcastable<T>) -> T where T: value';
+    const call = { cellsCheckedWhenApplied: true };
+    expect(solve(sig, ['list<any>'], call)).toBe(
+      '(broadcastable<value>) -> value'
+    );
+    expect(solve(sig, ['any'], call)).toBe('(broadcastable<value>) -> value');
+    expect(solve(sig, ['list<integer>'], call)).toBe(
+      '(broadcastable<integer>) -> integer'
+    );
+    expect(
+      solve(
+        '(broadcastable<T>) -> T where T: real | list<real>',
+        ['list<string>'],
+        call
+      )
+    ).toMatch(/^FAIL /);
+    // Signature subtyping applies the function to no element.
+    expect(solve(sig, ['list<any>'])).toMatch(/^FAIL /);
   });
 
   test('a UNION actual distributes — every arm contributes a bound', () => {

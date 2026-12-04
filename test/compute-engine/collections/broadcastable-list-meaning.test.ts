@@ -1973,6 +1973,119 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     }
   });
 
+  // CE-2311. A tuple maps over its components when `T` cannot hold a
+  // tuple, and a bound that can hold a list reads the part of the element
+  // inside the bound. Each call has the value of the declaration with the
+  // bound in place of `T`, and a type that holds it.
+  it('a generic call over a tuple or a list of tuples maps the components', () => {
+    for (const [d, value, expected, type] of [
+      [
+        'tuple<integer, integer>',
+        ['Tuple', 1, 2],
+        '((1, 1), (2, 2))',
+        'tuple<tuple<integer, integer>, tuple<integer, integer>>',
+      ],
+      [
+        'list<tuple<integer, integer>>',
+        ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+        '[((1, 1), (2, 2)),((3, 3), (4, 4))]',
+        'list<tuple<tuple<integer, integer>, tuple<integer, integer>>>',
+      ],
+    ] as const) {
+      const ce = new ComputeEngine();
+      generic(ce);
+      ce.declare('p', d);
+      ce.assign('p', ce.box(value as any));
+      for (const expr of [
+        ['g', 'p'],
+        ['Apply', 'g', 'p'],
+      ]) {
+        const call = ce.box(expr as any);
+        expect(call.evaluate().toString()).toBe(expected);
+        expect(call.type.toString()).toBe(type);
+      }
+    }
+    // A tuple with a component outside the bound is refused.
+    const ce = new ComputeEngine();
+    generic(ce);
+    ce.declare('s', 'tuple<string, string>');
+    expect(ce.box(['g', 's']).isValid).toBe(false);
+    // A transparent alias of a tuple is read through its definition, and a
+    // component alias keeps its name.
+    ce.declareType('pt', 'tuple<integer, integer>', { alias: true });
+    ce.declareType('ii', 'integer', { alias: true });
+    for (const [name, d, value, expected, type] of [
+      [
+        'p',
+        'pt',
+        ['Tuple', 1, 2],
+        '((1, 1), (2, 2))',
+        'tuple<tuple<integer, integer>, tuple<integer, integer>>',
+      ],
+      [
+        'q',
+        'list<pt>',
+        ['List', ['Tuple', 1, 2]],
+        '[((1, 1), (2, 2))]',
+        'list<tuple<tuple<integer, integer>, tuple<integer, integer>>>',
+      ],
+      [
+        'r',
+        'tuple<pt, integer>',
+        ['Tuple', ['Tuple', 1, 2], 3],
+        '(((1, 1), (2, 2)), (3, 3))',
+        'tuple<tuple<tuple<integer, integer>, tuple<integer, integer>>, tuple<integer, integer>>',
+      ],
+      [
+        'u',
+        'tuple<ii, ii>',
+        ['Tuple', 1, 2],
+        '((1, 1), (2, 2))',
+        'tuple<tuple<ii, ii>, tuple<ii, ii>>',
+      ],
+    ] as const) {
+      ce.declare(name, d);
+      ce.assign(name, ce.box(value as any));
+      const call = ce.box(['g', name]);
+      expect(call.evaluate().toString()).toBe(expected);
+      expect(call.type.toString()).toBe(type);
+    }
+    // An alias that holds itself in a component is not unfolded without
+    // end: the call is typed `any`, as for the declaration with the bound in
+    // place of `T`.
+    ce.declareType('tt', 'tuple<integer, tt>', { alias: true });
+    ce.declare('t', 'tt');
+    expect(ce.box(['g', 't']).type.toString()).toBe('any');
+  });
+
+  it('a generic call with a bound that can hold a list reads the element inside the bound', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', '(x: broadcastable<T>) -> tuple<T, T> where T: value');
+    ce.assign('g', ce.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
+    ce.declare('b', 'list<any>');
+    ce.assign('b', ce.box(['List', 1, 2]));
+    ce.declare('a', 'any');
+    ce.assign('a', ce.box(['List', 1, 2]));
+    for (const expr of [
+      ['g', 'b'],
+      ['Apply', 'g', 'b'],
+      ['g', 'a'],
+    ])
+      expect(
+        ce
+          .box(expr as any)
+          .evaluate()
+          .toString()
+      ).toBe('[(1, 1),(2, 2)]');
+    expect(ce.box(['g', 'b']).type.toString()).toBe(
+      'list<tuple<value, value>>'
+    );
+    // An element type inside the bound keeps its alias name.
+    ce.declareType('pt', 'integer', { alias: true });
+    ce.declare('c', 'list<pt>');
+    expect(ce.box(['g', 'c']).type.toString()).toBe('list<tuple<pt, pt>>');
+  });
+
   // The related case of CE-2187, for a declaration that is not generic: a
   // `broadcastable<T>` operand whose `T` can hold a list of an open length
   // can hold a list with rows of different lengths, and the call maps it at
