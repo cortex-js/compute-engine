@@ -17,6 +17,9 @@
 
 ### Resolved Issues
 
+- BigDecimal tangent preserves small nonzero results on both sides of a
+  multiple of π (CE-2346).
+
 - High-precision sine retains more significant digits for decimal arguments
   very close to a nonzero multiple of π.
 

@@ -760,37 +760,31 @@ BigDecimal.prototype.tan = function (
   // governed by the smaller of |sin|, |cos|, losing −log10(that) digits. A
   // fixed 15-digit guard lost the rest (tan of a 40-digit-π/2 argument @ 50 had
   // ~20 correct); size the guard to the measured cancellation instead. (NU-P1-6)
+  const basePrec = targetPrec + 15 + smallArg;
+  const maxExtra = MAX_PI_DIGITS - e - 30 - basePrec;
   let extra = 0;
-  for (let pass = 0; ; pass++) {
-    const workingPrec = targetPrec + 15 + smallArg + extra;
-    if (e + workingPrec + 30 > MAX_PI_DIGITS) return BigDecimal.NAN;
-
-    const [fp, bits] = toFixedPoint(this, workingPrec);
+  while (extra <= maxExtra) {
+    const [fp, bits] = toFixedPoint(this, basePrec + extra);
     const [sinFp, cosFp] = fpsincos(fp, bits);
 
-    // tan = sin / cos; cos = 0 means we're at a pole (π/2 + nπ) → ±Infinity.
-    if (cosFp === 0n) {
-      // cos underflowed the grid; grow the guard to confirm it is a genuine
-      // pole rather than merely a near-pole before committing to ±Infinity.
-      if (pass >= 3)
-        return sinFp > 0n
-          ? BigDecimal.POSITIVE_INFINITY
-          : BigDecimal.NEGATIVE_INFINITY;
-      extra += targetPrec + 30;
-      continue;
+    // A nonzero decimal is neither a root nor a pole of tangent. A zero on
+    // the binary grid means we need a finer grid to measure cancellation.
+    let nextExtra = extra + targetPrec + 30;
+    if (sinFp !== 0n && cosFp !== 0n) {
+      const loss = Math.max(
+        cancellationLoss(sinFp, bits),
+        cancellationLoss(cosFp, bits)
+      );
+      if (loss <= smallArg + extra + TRIG_GUARD_SLACK) {
+        const tanFp = (sinFp << BigInt(bits)) / cosFp;
+        return fromFixedPoint(tanFp, bits, targetPrec);
+      }
+      nextExtra = loss - smallArg + 5;
     }
-
-    const loss = Math.max(
-      sinFp === 0n ? 0 : cancellationLoss(sinFp, bits),
-      cancellationLoss(cosFp, bits)
-    );
-    if (loss <= extra + TRIG_GUARD_SLACK || pass >= 3) {
-      // Fixed-point division: (sinFp << bits) / cosFp
-      const tanFp = (sinFp << BigInt(bits)) / cosFp;
-      return fromFixedPoint(tanFp, bits, targetPrec);
-    }
-    extra = loss + 5;
+    if (extra === maxExtra) break;
+    extra = Math.min(maxExtra, Math.max(2 * extra, nextExtra));
   }
+  return BigDecimal.NAN;
 };
 
 // ---------- atan ----------

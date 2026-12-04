@@ -190,6 +190,18 @@ describe('BigDecimal tan', () => {
     expect(diff.lt(new BigDecimal('1e-45'))).toBe(true);
   });
 
+  // mpmath at 550 digits, rounded to 15 significant digits.
+  test.each([
+    ['3.141592653589793238462643383279502884197', '-1.69399375105821e-40'],
+    ['3.141592653589793238462643383279502884198', '8.30600624894179e-40'],
+    [
+      '3.141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117067982148086513282306647093844609550582231725359408128481117450284102701938521105559644622948954930381964428810975665933446',
+      '-1.28475648233787e-220',
+    ],
+  ])('tan(%s) resolves the distance from π (CE-2346)', (input, expected) => {
+    expect(new BigDecimal(input).tan(15).toString()).toBe(expected);
+  });
+
   test('tan(x) = sin(x)/cos(x)', () => {
     const x = new BigDecimal('0.7');
     const tanX = x.tan();
