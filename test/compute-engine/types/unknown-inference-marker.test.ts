@@ -1,11 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import {
-  isSubtype,
-  joinUnresolvedArm,
-  narrow,
   provablyAdmits,
-  widen,
 } from '../../../src/common/type/subtype';
 import { reduceType } from '../../../src/common/type/reduce';
 import { parseType } from '../../../src/common/type/parse';
@@ -29,107 +25,7 @@ afterEach(() => ce.popScope());
 
 const s = (t: unknown): string => typeToString(t as any);
 
-describe('D1: the subtype relation reads unknown as unrestricted', () => {
-  test('every type, the markers and any included, is a subtype of unknown', () => {
-    for (const t of [
-      'integer',
-      'string',
-      'expression',
-      'value',
-      'missing',
-      'nothing',
-      'error',
-      'any',
-      'never',
-      'integer | missing',
-      'list<integer | missing>',
-      '!integer',
-      'broadcastable<any>',
-    ])
-      expect(isSubtype(t, 'unknown')).toBe(true);
-  });
-
-  test('unknown proves no contract', () => {
-    for (const t of ['integer', 'expression', 'value', 'missing', 'nothing'])
-      expect(isSubtype('unknown', t)).toBe(false);
-    expect(isSubtype('unknown', 'any')).toBe(true);
-    expect(isSubtype('unknown', 'unknown | integer')).toBe(true);
-  });
-
-  test('the three spellings of an unrestricted list are one set of values', () => {
-    for (const [a, b] of [
-      ['list', 'list<unknown>'],
-      ['list<unknown>', 'list'],
-      ['list<any>', 'list<unknown>'],
-      ['list<unknown>', 'list<any>'],
-    ])
-      expect(ce.type(a).matches(b)).toBe(true);
-    expect(ce.type('list<integer | missing>').matches('list<unknown>')).toBe(
-      true
-    );
-    expect(ce.type('tuple<unknown, missing>').matches('indexed_collection<unknown>')).toBe(
-      true
-    );
-    // The content contracts stay restrictive.
-    expect(ce.type('list<unknown>').matches('list<expression>')).toBe(false);
-    expect(ce.type('list<integer | missing>').matches('list<expression>')).toBe(
-      false
-    );
-  });
-
-  test('a meet resolves unknown; couldMatch sees overlap with the markers', () => {
-    expect(s(narrow('unknown', 'integer'))).toBe('integer');
-    expect(s(narrow('unknown', 'missing'))).toBe('missing');
-    expect(s(narrow('missing', 'unknown'))).toBe('missing');
-    expect(ce.type('unknown').couldMatch('missing')).toBe(true);
-    expect(ce.type('unknown').couldMatch('nothing')).toBe(true);
-    expect(ce.type('unknown').couldMatch('integer')).toBe(true);
-  });
-
-  test('provablyAdmits reads evidence, not the possibility an unknown admits', () => {
-    expect(provablyAdmits('nothing', 'unknown')).toBe(false);
-    expect(provablyAdmits('missing', 'integer | unknown')).toBe(false);
-    expect(provablyAdmits('nothing', 'integer | nothing')).toBe(true);
-    expect(provablyAdmits('missing', 'missing | unknown')).toBe(true);
-    expect(provablyAdmits('nothing', 'any')).toBe(true);
-    expect(provablyAdmits('error', 'unknown')).toBe(false);
-  });
-});
-
 describe('D4: a value-derived join keeps the unresolved arm', () => {
-  test('the inference join is neutral in unknown; the value-derived join keeps the arm', () => {
-    // `widen` reads `unknown` as "no information yet" (a recursion seed, an
-    // unresolved call), so it drops it; `joinUnresolvedArm` reads it as a
-    // cell whose contents are not resolved and keeps it.
-    expect(s(widen('unknown', 'integer'))).toBe('integer');
-    expect(s(joinUnresolvedArm(['unknown', 'integer']))).toBe(
-      'integer | unknown'
-    );
-    expect(s(joinUnresolvedArm(['unknown', 'missing']))).toBe(
-      'missing | unknown'
-    );
-    expect(s(joinUnresolvedArm(['unknown', 'any']))).toBe('any');
-    expect(s(joinUnresolvedArm(['unknown', 'never']))).toBe('unknown');
-    // Beside markers only: a free symbol in a point stays a value slot.
-    expect(s(joinUnresolvedArm(['unknown', 'integer'], true))).toBe('integer');
-    expect(s(joinUnresolvedArm(['unknown', 'missing'], true))).toBe(
-      'missing | unknown'
-    );
-  });
-
-  test('the reducer absorbs a value arm into unknown and keeps a marker arm', () => {
-    expect(s(reduceType(parseType('integer | unknown')))).toBe('unknown');
-    expect(s(reduceType(parseType('missing | unknown')))).toBe(
-      'missing | unknown'
-    );
-    expect(s(reduceType(parseType('nothing | unknown')))).toBe(
-      'nothing | unknown'
-    );
-    expect(s(reduceType(parseType('never | unknown')))).toBe('unknown');
-    expect(s(reduceType(parseType('any | unknown')))).toBe('any');
-    expect(ce.type('missing | unknown').toString()).toBe('missing | unknown');
-  });
-
   test('the type of a collection result holds its value (the ROADMAP defects)', () => {
     ce.declare('fs', 'list<unknown>');
     // The element of `fs` is unresolved: the join is unresolved too, and a

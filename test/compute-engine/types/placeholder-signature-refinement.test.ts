@@ -343,27 +343,3 @@ describe('`any` stays a contract', () => {
     expect(ce.box('h').evaluate().toString()).toEqual('h');
   });
 });
-
-describe('lattice invariants preserved', () => {
-  test('unknown stays one-directional in the raw subtype relation', () => {
-    // Dispatch gates need POSITIVE evidence: making `unknown <: T` true in
-    // the lattice broke canonicalization (`P[1]^2` became `MatrixPower`
-    // because the element access typed `unknown`, which then "matched"
-    // `matrix`). The placeholder ruling is implemented at the declaration
-    // boundary instead — the raw relation must stay strict.
-    expect(ce.type('number').matches('unknown')).toBe(true);
-    expect(ce.type('unknown').matches('number')).toBe(false);
-  });
-
-  test('absence is opt-in for a contract; unknown restricts nothing', () => {
-    // `expression` and `value` are the content contracts that exclude the
-    // markers; `unknown` is a type still to be inferred and every type is a
-    // subtype of it (user decision D1, 2026-10-21).
-    expect(ce.type('nothing').matches('expression')).toBe(false);
-    expect(ce.type('missing').matches('expression')).toBe(false);
-    expect(ce.type('nothing').matches('unknown')).toBe(true);
-    expect(ce.type('missing').matches('unknown')).toBe(true);
-    expect(ce.type('nothing').matches('any')).toBe(true);
-    expect(ce.type('missing').matches('any')).toBe(true);
-  });
-});

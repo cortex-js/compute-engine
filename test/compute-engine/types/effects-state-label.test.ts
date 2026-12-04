@@ -1,53 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { parseType } from '../../../src/common/type/parse';
-import { typeToString } from '../../../src/common/type/serialize';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
 
 beforeEach(() => ce.pushScope());
 afterEach(() => ce.popScope());
-
-//
-// The `state` effect label — Phase 0b of
-// `docs/TYPE-SYSTEM.md`
-// (spec: `docs/TYPE_SYSTEM_ROADMAP.md` Appendix B, "Changing a field is an
-// effect", and its "Changes to shipped documents" items 6-8).
-//
-// The label is INERT: the type system parses, serializes, and bounds it,
-// and inference treats it as an ordinary label, but no evaluator emits it
-// until the object phases land. These tests pin exactly that plumbing.
-//
-
-describe('`state` round-trips in the specifier slot', () => {
-  const roundTrip = (s: string): string => typeToString(parseType(s));
-
-  test('alone', () => {
-    expect(roundTrip('(integer) state -> nothing')).toBe(
-      '(integer) state -> nothing'
-    );
-  });
-
-  test('alphabetical canonical order among labels', () => {
-    // Parsing accepts any order; serialization is canonical.
-    expect(roundTrip('(integer) state random -> integer')).toBe(
-      '(integer) random state -> integer'
-    );
-    expect(roundTrip('(integer) scope state -> integer')).toBe(
-      '(integer) scope state -> integer'
-    );
-  });
-
-  test('exclusive with `any` and `pure`, like every label', () => {
-    expect(() => parseType('(integer) any state -> integer')).toThrow();
-    expect(() => parseType('(integer) pure state -> integer')).toThrow();
-    expect(() => parseType('(integer) state state -> integer')).toThrow();
-  });
-
-  test('an unknown label still fails closed', () => {
-    expect(() => parseType('(integer) mutate -> integer')).toThrow();
-  });
-});
 
 describe('`state` is an ordinary label to inference and contracts', () => {
   test('a declared `state` contract over a pure body installs (over-declaring weakens, and is allowed)', () => {

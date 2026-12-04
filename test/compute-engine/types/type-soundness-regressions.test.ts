@@ -32,20 +32,6 @@ describe('SYM P0-9 — negation subtype is sound both directions', () => {
     ce.declare('x', '!string');
     expect(ce.symbol('x').isInteger).toBe(undefined); // not `true`
   });
-
-  it('!A <: S only for top types', () => {
-    expect(isSubtype('!integer', 'string')).toBe(false);
-  });
-
-  it('A <: !B requires A and B disjoint', () => {
-    // integer<0..10> overlaps integer<5..20>, so it is NOT a subtype of its
-    // complement.
-    expect(isSubtype('integer<0..10>', '!integer<5..20>')).toBe(false);
-    // disjoint ranges → subtype of the complement
-    expect(isSubtype('integer<0..3>', '!integer<5..20>')).toBe(true);
-    // integers are never strings → subtype of !string
-    expect(isSubtype('integer', '!string')).toBe(true);
-  });
 });
 
 describe('SYM P0-16 — assume(x ∈ ℤ) narrows via the meet, not `!isSubtype`', () => {
@@ -442,34 +428,6 @@ describe('Tycho item 89 — rounding a symbolic number stays integer-valued', ()
 });
 
 describe('Tycho item 92 — a union is assignable only when EVERY arm is', () => {
-  const ce = new ComputeEngine();
-
-  it('a union does not match a single arm, whatever the SHAPE of the target', () => {
-    // Composite target (was any-branch: `true`) and primitive target
-    // (already all-branch) now answer the same question the same way.
-    const t = ce.type(
-      'list<tuple<number,number,number>> | tuple<number,number,number>'
-    );
-    expect(t.matches('tuple<number, number, number>')).toBe(false);
-    expect(t.matches('list<unknown>')).toBe(false);
-    expect(ce.type('number | list<number>').matches('number')).toBe(false);
-  });
-
-  it('a union matches a target that covers every arm', () => {
-    expect(
-      ce
-        .type('list<tuple<number,number,number>> | tuple<number,number,number>')
-        .matches('collection')
-    ).toBe(true);
-    expect(
-      ce.type('number | list<number>').matches('collection | number')
-    ).toBe(true);
-    expect(ce.type('integer | real').matches('real')).toBe(true);
-    expect(ce.type('list<integer> | list<real>').matches('list<real>')).toBe(
-      true
-    );
-  });
-
   it('a matrix-accepting union admits a known matrix right-hand side', () => {
     const engine = scopedEngine;
     engine.assign('M', ['List', ['List', 1, 0], ['List', 0, 1]]);

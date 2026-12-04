@@ -1,6 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { couldMatch, isSubtype } from '../../../src/common/type/subtype';
-import { parseType } from '../../../src/common/type/parse';
+import { isSubtype } from '../../../src/common/type/subtype';
 import { resolveTypeForCompilation } from '../../../src/common/type/utils';
 import { typeToString } from '../../../src/common/type/serialize';
 import { clauseListing } from '../../../src/compute-engine/multi-clause';
@@ -34,18 +33,6 @@ afterEach(() => ce.popScope());
 //
 
 /** The type-variable error code carried by the thrown error's message. */
-function codeOf(fn: () => unknown): string {
-  try {
-    fn();
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    const m = message.match(
-      /(unresolved-type-variable|unsolvable-type-variable|unsupported-variable-position)/
-    );
-    return m ? m[1] : `(no code) ${message.replace(/\s+/g, ' ').trim()}`;
-  }
-  return '(did not throw)';
-}
 
 function messageOf(fn: () => unknown): string {
   try {
@@ -173,56 +160,6 @@ describe('RULE U — a declared BOUND still binds through the arm', () => {
   });
 });
 
-describe('RULE U — declaration-time validation', () => {
-  const ce = new ComputeEngine();
-
-  test('TWO open arms are rejected — unsolvable by construction', () => {
-    expect(codeOf(() => ce.type('(T | U) -> tuple<T, U> where T, U'))).toBe(
-      'unsupported-variable-position'
-    );
-    expect(
-      messageOf(() => ce.type('(T | U) -> tuple<T, U> where T, U'))
-    ).toContain(
-      'At most one arm of a union can refer to a type variable, but `T | U` has 2'
-    );
-    // Two arms that are OPEN in the same variable are just as unsolvable.
-    expect(
-      codeOf(() => ce.type('(list<T> | set<T>) -> T where T'))
-    ).toBe('unsupported-variable-position');
-  });
-
-  test('an INTERSECTION stays rejected, steering to a bound', () => {
-    expect(codeOf(() => ce.type('(T & number) -> T where T'))).toBe(
-      'unsupported-variable-position'
-    );
-    expect(messageOf(() => ce.type('(T & number) -> T where T'))).toContain(
-      'The type variable `T` cannot appear in an intersection. To constrain a ' +
-        'type variable, declare a bound on it instead: `where T: number`'
-    );
-  });
-
-  test('a NEGATION stays rejected', () => {
-    expect(codeOf(() => ce.type('(!T) -> T where T'))).toBe(
-      'unsupported-variable-position'
-    );
-    expect(messageOf(() => ce.type('(!T) -> T where T'))).toContain(
-      'The type variable `T` cannot appear in a negation'
-    );
-  });
-
-  test('a union arm no longer poisons what it contains', () => {
-    // The pin this test replaces read the other way: a nested arrow reached
-    // through a union arm used to be a forbidden position because v1 had no
-    // inference rule for it. Rule U supplies one.
-    expect(
-      ce.type('(((T) -> T) | string) -> T where T').isPolymorphic
-    ).toBe(true);
-    expect(
-      ce.type('((integer) -> (T | string)) -> T where T').isPolymorphic
-    ).toBe(true);
-  });
-});
-
 describe('RULE U — variance analysis reaches through the union', () => {
   test('`((T) -> nothing) | string` is a variance violation naming the occurrence', () => {
     const ce = new ComputeEngine();
@@ -244,15 +181,6 @@ describe('RULE U — variance analysis reaches through the union', () => {
 });
 
 describe('RULE U — the consumers', () => {
-  test('`couldMatch` no longer refuses a union-carrying polytype', () => {
-    expect(
-      couldMatch(
-        parseType('(T | missing) -> list<T> where T')!,
-        parseType('(integer) -> list<integer>')!
-      )
-    ).toBe(true);
-  });
-
   test('a union polytype round-trips through parse and serialize', () => {
     const ce = optEngine();
     expect(ce.type('(T | string) -> opt<T> where T').toString()).toBe(

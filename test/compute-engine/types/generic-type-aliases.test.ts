@@ -1,5 +1,4 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { parseType } from '../../../src/common/type/parse';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
@@ -576,33 +575,6 @@ describe('GENERIC TYPE ALIASES — A8 snapshot / A5 generation', () => {
 describe('GENERIC TYPE ALIASES — parse cache (A2)', () => {
   // The pre-seeded parse is UNCACHEABLE: the same text means different things
   // under different seeds. Every order must give the same answers.
-  const body = 'tuple<T, T>';
-
-  test('no seed / seed T / no seed', () => {
-    expect(() => parseType(body)).toThrow(/Unknown type "T"/);
-    expect(parseType(body, undefined, [{ name: 'T' }])).toEqual({
-      kind: 'tuple',
-      elements: [
-        { type: { kind: 'variable', name: 'T' } },
-        { type: { kind: 'variable', name: 'T' } },
-      ],
-    });
-    expect(() => parseType(body)).toThrow(/Unknown type "T"/);
-  });
-
-  test('seed T / no seed / seed T', () => {
-    const a = parseType(body, undefined, [{ name: 'T' }]);
-    expect(() => parseType(body)).toThrow(/Unknown type "T"/);
-    expect(parseType(body, undefined, [{ name: 'T' }])).toEqual(a);
-  });
-
-  test('a differently-seeded parse of the same text is not shared', () => {
-    const withT = parseType('list<T>', undefined, [{ name: 'T' }]);
-    expect(withT).toEqual({ kind: 'list', elements: { kind: 'variable', name: 'T' } });
-    expect(() => parseType('list<T>', undefined, [{ name: 'U' }])).toThrow(
-      /Unknown type "T"/
-    );
-  });
 
   test('substitution never mutates the shared (frozen) body', () => {
     const ce = new ComputeEngine();

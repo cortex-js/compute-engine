@@ -84,15 +84,6 @@ describe('the type residue', () => {
     );
   });
 
-  test('residue is a value, not a number, not a collection', () => {
-    expect(ce.type('residue').matches('value')).toBe(true);
-    expect(ce.type('residue').matches('number')).toBe(false);
-    expect(ce.type('number').matches('residue')).toBe(false);
-    expect(ce.type('residue').matches('collection')).toBe(false);
-    expect(ce.type('residue | integer').toString()).toBe('integer | residue');
-    expect(ce.type('list<residue>').toString()).toBe('list<residue>');
-  });
-
   test('ℤ/nℤ is a set of classes', () => {
     expect(ce.box(['QuotientRing', 'Integers', 5]).type.toString()).toBe(
       'set<residue>'

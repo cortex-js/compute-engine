@@ -140,23 +140,6 @@ function engineWithDeclaredRanges(): ComputeEngine {
 }
 
 describe('INVERSE TRIG: bounded real domain — result type', () => {
-  it('`real` excludes complex (why the old claim was unsound)', () => {
-    expect(ce.type('complex').matches('real')).toBe(false);
-    // …and the join direction that makes `complex` the tightest sound
-    // type for an argument of unknown magnitude.
-    expect(ce.type('real').matches('complex')).toBe(true);
-    // …and why a pole-carrying head cannot claim `complex` alone: the bare
-    // name denotes the FINITE complex numbers, so the signed infinities are
-    // NOT below it and have to be named in the union.
-    expect(ce.type('signed_infinity').matches('complex')).toBe(false);
-    expect(
-      ce.type('signed_infinity').matches('complex | signed_infinity')
-    ).toBe(true);
-    expect(ce.type('complex').matches('complex | signed_infinity')).toBe(
-      true
-    );
-  });
-
   describe('literal arguments', () => {
     for (const [head, arg, expected] of LITERAL_CASES) {
       it(`${head}(${arg}) is ${expected}`, () => {

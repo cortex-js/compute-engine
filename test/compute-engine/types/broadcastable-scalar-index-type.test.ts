@@ -37,12 +37,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
-import { parseType } from '../../../src/common/type/parse';
-import { typeToString } from '../../../src/common/type/serialize';
-import {
-  collectionElementType,
-  indexElementType,
-} from '../../../src/common/type/utils';
 
 type Reading = { value: string; type: string; holds: boolean };
 
@@ -361,35 +355,7 @@ describe('an index by key into broadcastable<record> and broadcastable<dictionar
   });
 });
 
-describe('the element type readers', () => {
-  const show = (t: ReturnType<typeof indexElementType>) =>
-    t === undefined ? 'undefined' : typeToString(t);
-
-  test.each([
-    [POINT, 'number | tensor<tuple<number, number>> | tuple<number, number>'],
-    [TEXT, 'character | string | tensor<string>'],
-  ])('indexElementType(%s) adds the elements of the cell', (decl, expected) => {
-    expect(show(indexElementType(parseType(decl)))).toBe(expected);
-  });
-
-  test.each([
-    [POINT, 'tensor<tuple<number, number>> | tuple<number, number>'],
-    [TEXT, 'string | tensor<string>'],
-  ])(
-    'collectionElementType(%s) still reads a tuple or a string as one cell',
-    (decl, expected) => {
-      expect(show(collectionElementType(parseType(decl)))).toBe(expected);
-    }
-  );
-
-  test('a cell that cannot be indexed adds nothing', () => {
-    const t = parseType('broadcastable<number>');
-    expect(show(indexElementType(t))).toBe(show(collectionElementType(t)));
-  });
-});
-
 describe('compiled JavaScript', () => {
-
   test.each([[['At', 'p', 1]], [['First', 'p']], [['Last', 'p']]])(
     '%j of an operand that may be one string fails closed',
     (json) => {

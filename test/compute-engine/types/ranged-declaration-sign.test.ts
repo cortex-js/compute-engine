@@ -208,27 +208,6 @@ describe('assumption type-refinement — review hardening (2026-08-23)', () => {
   });
 });
 
-describe('signOfType unfolds a transparent alias', () => {
-  test('an alias of a ranged type carries its sign; a recursive alias stops', () => {
-    // Built directly: a TRANSPARENT reference is semantically identical to
-    // its definition, so the sign reads through it; a nominal reference
-    // (alias: false) stays opaque.
-    const { signOfType } = require('../../../src/common/type/utils');
-    const { parseType } = require('../../../src/common/type/parse');
-    const alias = {
-      kind: 'reference',
-      name: 'positive_int',
-      alias: true,
-      def: parseType('integer<1..>'),
-    };
-    expect(signOfType(alias)).toBe('positive');
-    expect(signOfType({ ...alias, alias: false })).toBe(undefined);
-    const recursive: any = { kind: 'reference', name: 'r', alias: true };
-    recursive.def = recursive;
-    expect(signOfType(recursive)).toBe(undefined);
-  });
-});
-
 describe('type-handler consumers of a ranged declaration', () => {
   const ce = new ComputeEngine();
   ce.declare('p', 'integer<1..>');

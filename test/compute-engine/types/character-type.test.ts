@@ -34,48 +34,6 @@ const ZWJ_FAMILY = '\u{1F468}‍\u{1F469}‍\u{1F467}';
  * one grapheme cluster. */
 const FLAG_FR = '\u{1F1EB}\u{1F1F7}';
 
-describe('lattice placement', () => {
-  test('`string` is an indexed collection of characters', () => {
-    expect(ce.type('string').matches('indexed_collection<character>')).toBe(
-      true
-    );
-    expect(ce.type('string').matches('collection')).toBe(true);
-  });
-
-  test('`string` is NO LONGER a scalar; `character` is one', () => {
-    // The `scalar` branch of `value` is now "a boolean, a character, or a
-    // number". A declaration `x: scalar` no longer admits a string.
-    expect(ce.type('string').matches('scalar')).toBe(false);
-    expect(ce.type('character').matches('scalar')).toBe(true);
-  });
-
-  test('`character` and `string` are mutually non-subtypes', () => {
-    // Disjointness is what keeps a character from being statically iterable
-    // while the runtime says it has no elements.
-    expect(ce.type('character').matches('string')).toBe(false);
-    expect(ce.type('string').matches('character')).toBe(false);
-  });
-
-  test('`string` and `list<character>` are SIBLINGS, not subtypes', () => {
-    // Grapheme segmentation is not stable under concatenation, so a string is
-    // not a list of its characters.
-    expect(ce.type('list<character>').matches('string')).toBe(false);
-    expect(ce.type('string').matches('list<character>')).toBe(false);
-  });
-
-  test('a string is NOT broadcast-eligible at the type level', () => {
-    // The type-level mirror of runtime broadcast atomicity: `broadcastable<T>`
-    // means "a T or an indexed collection of T", and a string is neither for
-    // `T = character`, exactly as a tuple is not.
-    expect(ce.type('string').matches('broadcastable<character>')).toBe(false);
-  });
-
-  test('the type parser accepts `character`', () => {
-    expect(ce.type('character').toString()).toBe('character');
-    expect(ce.type('list<character>').toString()).toBe('list<character>');
-  });
-});
-
 describe('construction and validation', () => {
   test('`ce.character` builds a character value', () => {
     const c = ce.character('x');

@@ -2,7 +2,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 import { absorbScalarsIntoCells } from '../../../src/compute-engine/boxed-expression/arithmetic-add';
 import { parseType } from '../../../src/common/type/parse';
-import { closeImaginaryUnderArithmetic } from '../../../src/common/type/reduce';
 import { typeToString } from '../../../src/common/type/serialize';
 import type { Type } from '../../../src/common/type/types';
 
@@ -525,27 +524,6 @@ describe('A UNION WITH AN IMAGINARY MEMBER IN A SUM OR A PRODUCT', () => {
     const e = ce.box(expr as any);
     expect(e.type.toString()).toBe(expected);
     expect(e.evaluate().type.matches(e.type)).toBe(true);
-  });
-});
-
-describe('closeImaginaryUnderArithmetic', () => {
-  test.each<[string, string]>([
-    ['imaginary', 'complex'],
-    ['imaginary | integer', 'complex'],
-    ['imaginary | nan', 'complex | nan'],
-    ['imaginary | infinity', 'complex | infinity'],
-    ['imaginary | string', 'complex | string'],
-    ['real | nan', 'nan | real'],
-    ['integer', 'integer'],
-  ])('%s', (input, expected) => {
-    expect(typeToString(closeImaginaryUnderArithmetic(parseType(input)))).toBe(
-      expected
-    );
-  });
-
-  test('a type with no imaginary member is returned as the same object', () => {
-    const t = parseType('real | nan');
-    expect(closeImaginaryUnderArithmetic(t)).toBe(t);
   });
 });
 

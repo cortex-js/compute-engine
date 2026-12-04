@@ -4784,7 +4784,7 @@ function widen2(a: Readonly<Type>, b: Readonly<Type>): Readonly<Type> {
   // (`widenElementTypes`, user decision 2026-09-25). An infinity is not
   // kept apart: a finite type joined with an infinity is `number`, the
   // only common supertype of two of the three disjoint children of
-  // `number` (`test/compute-engine/types/finite-number-lattice.test.ts`). The test is
+  // `number` (`test/common/type/finite-number-lattice.test.ts`). The test is
   // `isSubtype(…, 'nan')`, not `=== 'nan'`, so the literal type of a NaN
   // element (`{ kind: 'value', value: NaN }`, the type of each operand of
   // `[NaN, 1]`) keeps its arm too: the boxed list and the packed `ce.list()`

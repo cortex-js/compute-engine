@@ -1,7 +1,4 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { collectionElementType } from '../../../src/common/type/utils';
-import { parseType } from '../../../src/common/type/parse';
-import { typeToString } from '../../../src/common/type/serialize';
 
 const scopedEngine = new ComputeEngine();
 
@@ -35,17 +32,6 @@ ce.assign(
 const AT2 = ['Function', ['At', 'x', 2], 'x'];
 
 describe('the entry type of a record', () => {
-  test('collectionElementType', () => {
-    expect(
-      typeToString(collectionElementType(parseType('record{a: integer}'))!)
-    ).toBe('tuple<string, integer>');
-    expect(
-      typeToString(
-        collectionElementType(parseType('record{a: integer, b: string?}'))!
-      )
-    ).toBe('tuple<string, integer | string>');
-  });
-
   test('FlatMap reads every field', () => {
     const e = ce.box(['FlatMap', 'ra', ['Function', ['List', ['At', 'x', 2]], 'x']]);
     expect(e.evaluate().toString()).toBe('[1,"x"]');

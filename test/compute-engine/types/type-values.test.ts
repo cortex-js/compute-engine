@@ -31,10 +31,6 @@ function ev(expr: any): Expression {
 }
 
 describe('the `type` primitive and the type-string grammar (R7)', () => {
-  test('bare `type` parses as the primitive', () => {
-    expect(parseType('type')).toBe('type');
-  });
-
   test('`type X` keeps parsing as a forward reference, not the primitive', () => {
     // The one-token lookahead of `parsePrimitiveType`: `type` followed by an
     // identifier must reach `parseTypeReference` (which owns the
@@ -42,19 +38,6 @@ describe('the `type` primitive and the type-string grammar (R7)', () => {
     // identifier as a syntax error.
     const t = parseType('type node', ce._typeResolver);
     expect(typeof t === 'object' && t.kind === 'reference').toBe(true);
-  });
-
-  test('`type` composes in parameterized and union positions', () => {
-    expect(ce.type('list<type>').toString()).toBe('list<type>');
-    expect(ce.type('type | nothing').toString()).toContain('type');
-  });
-
-  test('lattice placement: an opaque value, not text or a collection', () => {
-    expect(ce.type('type').matches('value')).toBe(true);
-    expect(ce.type('type').matches('any')).toBe(true);
-    expect(ce.type('type').matches('string')).toBe(false);
-    expect(ce.type('type').matches('scalar')).toBe(false);
-    expect(ce.type('type').matches('collection<any>')).toBe(false);
   });
 });
 
@@ -331,7 +314,6 @@ describe('Subtype: `Subtype(t, u)` is true iff t <: u', () => {
 });
 
 describe('compile fail-closed (plan §3.3)', () => {
-
   // A subject the constant folder cannot evaluate away: a Subtype call with
   // a valueless string-typed symbol operand.
   function nonConstantSubtype(eng: ComputeEngine) {
@@ -351,7 +333,6 @@ describe('compile fail-closed (plan §3.3)', () => {
     expect(r2.success).toBe(false);
     expect(String(r2.error)).toMatch(/could not compile/i);
   });
-
 });
 
 describe('MatchesType: the R9 decision regime (phase 2)', () => {
@@ -663,7 +644,6 @@ describe('the Type flip: engine routes and fail-closed (phase 3)', () => {
         .isSame(ev(['TypeFrom', { str: 'list<integer>' }]))
     ).toBe(true);
   });
-
 });
 
 describe('phase-3 review fixes: route parity and throw containment', () => {

@@ -8,9 +8,6 @@ import { parseEpsil } from '../../../src/epsil/parse-epsil';
 import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 import {
-  solveTypeArguments,
-} from '../../../src/common/type/instantiate';
-import {
   contextualCallbackPlan,
   contextualSlotSignature,
   instantiateCallbackSlots,
@@ -232,7 +229,6 @@ describe('phase 0: `CountIf` converts to the contextual signature', () => {
         .toMathJson({ inferredAnnotations: true })
     ).toEqual(['CountIf', 'cs', 'pred']);
   });
-
 });
 
 //
@@ -588,41 +584,6 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
 });
 
 describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
-  const ARM = parseType(
-    '(collection<T>, mapping: (T) any -> U) -> list where T, U'
-  ) as FunctionSignature;
-
-  it('the SOLVER binds `U` from the callback’s result, `T` from the source', () => {
-    // R-D2′ at the constraint level: `U` comes from the slot's RESULT position
-    // only, `T` from the source.
-    const solved = solveTypeArguments(ARM, [
-      parseType('list<integer>'),
-      parseType('(string) -> list<string>'),
-    ]);
-    expect(typeToString(solved.bindings['T'])).toBe('integer');
-    expect(typeToString(solved.bindings['U'])).toBe('list<string>');
-    // The callback's `string` PARAMETER now DOES reach `T` at this level and
-    // conflicts with the source's `integer`: Design E deleted the blanket
-    // "callback parameters never constrain the solve" and moved the skip up
-    // into `solveArm`, which drops an arrow-slot operand only when every
-    // variable in the slot's parameters also occurs at a data position — the
-    // FlatMap case, hence the engine-level admission below (R-E3′, §12b item 1
-    // of `docs/TYPE-SYSTEM.md`). The RAW
-    // solver, which has no such notion, reports the conflict.
-    expect(solved.failures).toEqual([
-      {
-        kind: 'upper',
-        variable: 'T',
-        solution: 'integer',
-        expected: 'string',
-        index: 1,
-        pin: 'integer',
-        detail:
-          '`T` was solved to `integer` (from argument 1); this position requires `T <: string`',
-      },
-    ]);
-  });
-
   it('an INLINE literal’s result reaches the application type', () => {
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box(['FlatMap', 'cs', ['Function', ['List', 'n', 'n'], 'n']]);

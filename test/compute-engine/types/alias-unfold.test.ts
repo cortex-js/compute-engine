@@ -1,7 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { resolveTypeForCompilation } from '../../../src/common/type/utils';
-import type { Type, TypeReference } from '../../../src/common/type/types';
+import type { Type } from '../../../src/common/type/types';
 
 //
 // A STRUCTURAL alias (`{alias: true}`) IS its definition, so an alias
@@ -130,38 +130,6 @@ describe('alias LHS-unfold: recursion is bounded', () => {
     expect(ce.type('integer').matches('json')).toBe(true);
   });
 
-  test('MUTUALLY recursive aliases terminate', () => {
-    // Not reachable through `ce.declareType` (a forward reference to an
-    // undeclared name throws), so the references are built by hand — this is
-    // the shape the depth cutoff exists for: no same-name short-circuit ever
-    // fires, and lhs/rhs unfolds alternate forever.
-    const a: TypeReference = {
-      kind: 'reference',
-      name: 'a',
-      alias: true,
-      def: undefined,
-    };
-    const b: TypeReference = {
-      kind: 'reference',
-      name: 'b',
-      alias: true,
-      def: undefined,
-    };
-    a.def = { kind: 'list', elements: b } as Type;
-    b.def = { kind: 'list', elements: a } as Type;
-
-    // Terminates instead of looping. The answer is `true`: when the same
-    // question (`a <: b`) comes up again inside its own unfold, it is taken
-    // to hold (the coinductive rule of `isSubtype`), and both aliases
-    // describe the same values, lists of lists nested to any depth.
-    expect(isSubtype(a, b)).toBe(true);
-    expect(isSubtype(b, a)).toBe(true);
-    // …and reflexivity still short-circuits.
-    expect(isSubtype(a, a)).toBe(true);
-    // The unfold set is restored: an ordinary question still answers.
-    expect(isSubtype('integer', 'number')).toBe(true);
-  });
-
   test('a LONG acyclic alias chain resolves exactly (no depth cap)', () => {
     // The guard is cycle detection, not a depth cutoff: a chain far longer
     // than the old bound of 24 must still unfold all the way to its body.
@@ -204,27 +172,6 @@ describe('alias LHS-unfold: recursion is bounded', () => {
       ce.declareType(`c${i}`, `c${i - 1}` as Type, { alias: true });
 
     expect(resolveTypeForCompilation(ce.type('c40').type)).toBe('integer');
-  });
-
-  test('resolveTypeForCompilation stops on a cyclic reference', () => {
-    const a: TypeReference = {
-      kind: 'reference',
-      name: 'a',
-      alias: true,
-      def: undefined,
-    };
-    const b: TypeReference = {
-      kind: 'reference',
-      name: 'b',
-      alias: true,
-      def: undefined,
-    };
-    a.def = b;
-    b.def = a;
-
-    // Terminates, answering with an unresolved reference.
-    const resolved = resolveTypeForCompilation(a);
-    expect(typeof resolved === 'object' && resolved.kind).toBe('reference');
   });
 });
 

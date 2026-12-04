@@ -1,6 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
-import { parseType } from '../../../src/common/type/parse';
 
 const ce = new ComputeEngine();
 
@@ -75,12 +74,6 @@ describe('P19: the `is` slot declares', () => {
     ce.declareProtocol('Hashable', {});
     expect(ce.type('(T) -> T where T: collection is Hashable').toString()).toBe(
       '(T) -> T where T: collection is Hashable'
-    );
-  });
-
-  test('a RESOLVER-LESS parse refuses the slot rather than dropping it', () => {
-    expect(() => parseType('(T) -> T where T is Hashable')).toThrow(
-      /protocol-conformance-unsupported/
     );
   });
 });

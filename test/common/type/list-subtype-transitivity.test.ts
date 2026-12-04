@@ -1,4 +1,3 @@
-import { ComputeEngine } from '../../../src/compute-engine';
 import { parseType } from '../../../src/common/type/parse';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { reduceType, typesOverlap } from '../../../src/common/type/reduce';
@@ -28,8 +27,6 @@ import { typeToString } from '../../../src/common/type/serialize';
  * under the element reading, the relations between the two families, and
  * the meets that the readings decide.
  */
-
-new ComputeEngine();
 
 const sub = (a: string, b: string): boolean =>
   isSubtype(parseType(a), parseType(b));

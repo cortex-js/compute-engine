@@ -1,6 +1,4 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { typesOverlap } from '../../../src/common/type/reduce';
-import { parseType } from '../../../src/common/type/parse';
 import { parseEpsil } from '../../../src/epsil/parse-epsil';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { staticDiagnostics } from '../../../src/epsil/static-diagnostics';
@@ -38,49 +36,6 @@ const protocolWithCompare = (name: string): any => [
     ],
   ],
 ];
-
-describe('typesOverlap (the P4/P9 predicate)', () => {
-  const overlap = (a: string, b: string): boolean =>
-    typesOverlap(parseType(a), parseType(b));
-
-  test('overlapping bounded ranges have an inhabited meet', () => {
-    // The case `narrow()` cannot decide — it short-circuits incomparable
-    // pairs to `never` without consulting the numeric ranges (P9).
-    expect(overlap('integer<1..10>', 'integer<5..20>')).toBe(true);
-  });
-
-  test('disjoint ranges do not overlap', () => {
-    expect(overlap('integer<1..10>', 'integer<20..30>')).toBe(false);
-  });
-
-  test('unrelated primitives do not overlap', () => {
-    expect(overlap('integer<1..10>', 'string')).toBe(false);
-    expect(overlap('string', 'integer')).toBe(false);
-  });
-
-  test('comparable types overlap', () => {
-    expect(overlap('number', 'integer')).toBe(true);
-  });
-
-  test('SAME-HEAD applications are decided argument-wise', () => {
-    // `meet2` calls an incomparable non-primitive pair disjoint, so without
-    // the same-head recursion these two would be reported as non-overlapping
-    // and an ambiguous conformance would slip through P4.
-    expect(overlap('list<integer<1..10>>', 'list<integer<5..20>>')).toBe(true);
-    // Two lists with no dimensions share the empty list, so they overlap
-    // even when their elements do not; a fixed-length list is never empty.
-    expect(overlap('list<integer<1..10>>', 'list<integer<20..30>>')).toBe(
-      true
-    );
-    expect(overlap('list<integer<1..10>^2>', 'list<integer<20..30>^2>')).toBe(
-      false
-    );
-  });
-
-  test('different heads do not overlap', () => {
-    expect(overlap('list<string>', 'set<string>')).toBe(false);
-  });
-});
 
 describe('DeclareProtocol (box route)', () => {
   test('evaluates to Nothing and registers the protocol', () => {
