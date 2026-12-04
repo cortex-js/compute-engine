@@ -18,6 +18,24 @@
 
 ### Resolved Issues
 
+- **In a function, a block, an `If` or a `D` inside the held operand of a nested
+  call of a hold function reads the function's locals** (CE-2294). A local or a
+  parameter of the function in such a node stayed a name in the result:
+
+  ```
+  hold mySum(body, bind i, n) = Sum(body, (i, 1, n))
+  function f(p) { mySum(mySum(do { p * j }, j, 2), k, 2) }
+  f(2)  // was 6p, now 12
+  ```
+
+  The same applies to `Which`, a comparison, `And`, `Or`, and to `D`, `Series`
+  and an indefinite integral whose variable is written:
+  `hold id(e) = e; function f(p) { id(id(D(p * x^2, x))) }; f(5)` gave
+  `id(id(D(5x², x)))` and now gives `10x`. A name that a statement of the block
+  declares or assigns, and the variable of the `D`, stay names. Below a `let` or
+  an assignment, a `Limit`, or a `D` whose variable is not written, the name
+  stays a name, as before.
+
 - **`subs()` no longer changes the variable of a non-canonical limit, numeric
   derivative or integral that writes no variable** (CE-2274). The raw
   `Limit(y·z, 1)` with `z` replaced by `a` gave `Limit(y·a, 1)`, which takes the

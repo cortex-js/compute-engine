@@ -8410,16 +8410,17 @@ function inlineFrameLocals(
     }
   };
   // The nodes of held operands whose operands are reads, and the nodes that
-  // replace them. `symbolOperands` holds the canonical calls of a hold
-  // function whose held operand is a bare symbol (`id(p)` in `id(id(p))`).
+  // replace them, each with the names that it shadows. `symbolOperands`
+  // holds the canonical calls of a hold function whose held operand is a
+  // bare symbol (`id(p)` in `id(id(p))`).
   const symbolOperands: HeldSymbolOperands = new Map();
   const clauses: HeldClauses = new Map();
   const reads = byName
     ? heldReadNodes(ce, expr, symbolOperands, clauses)
     : undefined;
-  const replaced = new WeakSet<Expression>();
-  const isRead = (node: Expression) =>
-    reads !== undefined && (reads.has(node) || replaced.has(node));
+  const replaced = new WeakMap<Expression, readonly string[]>();
+  const readShadow = (node: Expression): readonly string[] | undefined =>
+    reads?.get(node) ?? replaced.get(node);
   // The value of the caller-frame binding that `name` finds first on the
   // current scope chain, inlined.
   const readByName = (
@@ -8483,16 +8484,18 @@ function inlineFrameLocals(
     },
     // A node of a held operand whose operands are reads: each operand that
     // is a symbol, and the head, is replaced by name. The names that the
-    // node binds (the `bind` arguments of a call of a hold function, the
-    // index of a clause of a `Sum`) are not. A clause of a binder
-    // (`clauses`) is not visited as a node (`rewriteWithBinders` walks
-    // its operands one by one), so its operands that are symbols are
-    // replaced here.
+    // node shadows (`heldReadNodes()`: the `bind` arguments of a call of a
+    // hold function, the index of a clause of a `Sum`, a local of a
+    // `Block`) are not. A clause of a binder (`clauses`) is not visited as
+    // a node (`rewriteWithBinders` walks its operands one by one), so its
+    // operands that are symbols are replaced here.
     reads === undefined || reads.size === 0
       ? undefined
       : (node, shadowed) => {
-          if (!isFunction(node) || !reads.has(node)) return undefined;
-          const bound = new Set(heldBoundNames(node));
+          if (!isFunction(node)) return undefined;
+          const shadow = reads.get(node);
+          if (shadow === undefined) return undefined;
+          const bound = new Set(shadow);
           const read = (name: string) =>
             bound.has(name) ? undefined : readByName(name, shadowed);
           const readSymbol = (op: Expression) =>
@@ -8522,7 +8525,7 @@ function inlineFrameLocals(
               });
               if (clauseOps.some((x, j) => x !== op.ops[j])) {
                 v = ce.function(op.operator, clauseOps, { form: 'raw' });
-                replaced.add(v);
+                replaced.set(v, heldBoundNames(v));
               }
             }
             if (v !== undefined && ops === undefined)
@@ -8537,17 +8540,19 @@ function inlineFrameLocals(
               : ce.function('Apply', [head, ...(ops ?? node.ops)], {
                   form: 'raw',
                 });
-          replaced.add(next);
+          replaced.set(next, shadow);
           return next;
         },
-    // The `bind` arguments of a call of a hold function in a held operand
-    // shadow its other operands.
+    // The names that a read node shadows (the `bind` arguments of a call
+    // of a hold function, the locals of a `Block`, …) are shadowed in its
+    // operands.
     reads === undefined || reads.size === 0
       ? undefined
       : (node, names) => {
-          if (!isRead(node)) return names;
-          const held = heldBoundNames(node);
-          return held.length === 0 ? names : [...names, ...held];
+          const held = readShadow(node);
+          return held === undefined || held.length === 0
+            ? names
+            : [...names, ...held];
         }
   );
 }
@@ -8570,8 +8575,18 @@ type HeldSymbolOperands = Map<
  */
 type HeldClauses = Map<Expression, OwnIndexClause | undefined>;
 
-/** The operators that are lazy and whose operands are reads. */
-const HELD_READ_OPERATORS = new Set(['Add', 'Multiply', 'List']);
+/** The operators that are lazy and whose operands are reads, and that have
+ * no `operands` handler that tells it (`heldLazyReadRoles()`). */
+const HELD_READ_OPERATORS = new Set([
+  'Add',
+  'Multiply',
+  'List',
+  'And',
+  'Or',
+  'Implies',
+  'Nand',
+  'Nor',
+]);
 
 /** The operators of a clause of a held binder (`(i, 1, n)`, `i ∈ S`): the
  * operands other than the index are reads. */
@@ -8584,29 +8599,25 @@ const HELD_CLAUSE_OPERATORS = new Set([
   'Element',
 ]);
 
-/** The operators whose variable can be a variable of their value, also
- * when it is not written (`D(x^3)`): they are not binders for
- * `heldBinderRoles()`. */
-const HELD_POINT_VARIABLE_OPERATORS = new Set(['D', 'Series', 'Limit']);
-
 /**
  * The roles of the operands of the node `e` of a held operand, an
  * application of the operator definition `op`, when `e` is a binder whose
  * operands are reads other than the names it binds; `undefined` otherwise.
  * Such a binder is a `Function` literal (no roles: `[]`), or an operator
  * whose `operands` handler gives an operand of `e` a `bound` or `clause`
- * role (`Sum`, `Product`, `Loop`, a definite `Integrate`, `ForAll`, …) and
- * none the `opaque` role. A name that the node binds (`heldBoundNames()`) shadows the caller's
- * binding of that name where it is in scope, and in a clause of the node
- * (`clauses` in `heldReadNodes()`) except in the bounds of the clause that
- * binds it: such a name stays a name, as it does below a node that is not a
- * read node.
+ * role (`Sum`, `Product`, `Loop`, a definite `Integrate`, `D`, `ForAll`, …)
+ * and none the `opaque` role. A name that the node binds (`heldBoundNames()`,
+ * and the variable that its value is a function of, `pointVariableNames()`:
+ * the variable of `D`, of `Series`, of an indefinite `Integrate`) shadows
+ * the caller's binding of that name where it is in scope, and in a clause
+ * of the node (`clauses` in `heldReadNodes()`) except in the bounds of the
+ * clause that binds it: such a name stays a name, as it does below a node
+ * that is not a read node.
  *
- * A node with a variable that its value is a function of
- * (`pointVariableNames()`: the variable of `D`, of `Series`, of an
- * indefinite `Integrate`, written or inferred) is not a binder here:
- * `heldBoundNames()` leaves that variable out, and a caller local of the
- * same name would replace it.
+ * A node whose variable is not written (`D(x^3)`, `Integrate(x^2)`) has no
+ * operand in a `bound` or `clause` role, and is not a binder here: its
+ * variable is inferred from the names of its body, so a caller local of
+ * that name would replace it.
  */
 function heldBinderRoles(
   e: Expression,
@@ -8614,20 +8625,125 @@ function heldBinderRoles(
 ): ReadonlyArray<OperandRole['kind']> | undefined {
   if (!isFunction(e)) return undefined;
   if (e.operator === 'Function') return [];
+  if (op?.bindingSites === undefined) return undefined;
+  const roles = op.operandRoles(e.ops);
+  return roles === undefined ||
+    roles.includes('opaque') ||
+    !roles.some((role) => role === 'bound' || role === 'clause') ||
+    e.ops.some(
+      (x, i) => roles[i] === 'bound' && !isHeldBoundVariable(e.operator, x)
+    )
+    ? undefined
+    : roles;
+}
+
+/**
+ * Whether the operand `x` of a held node with the operator `operator`, in a
+ * `bound` role, is a variable that the shadowed names of the node hold
+ * (`heldBoundNames()`, `pointVariableNames()`): a symbol, also wrapped in
+ * `Hold`, or, for a `D`, a higher-order specification `Set(x, n)`. Any other
+ * spelling (`D(f, [x, 2])`, `D(f, Tuple(x, 2))`) holds a variable that these
+ * names leave out, so its node is not a read node.
+ */
+function isHeldBoundVariable(operator: string, x: Expression): boolean {
+  while (isFunction(x, 'Hold') && x.nops === 1) x = x.op1;
+  if (operator === 'D' && isFunction(x, 'Set') && x.nops === 2) x = x.op1;
+  return isSymbol(x);
+}
+
+/**
+ * The lazy operators whose operands are reads by their `value`, `held` or
+ * `statement` roles, and that bind no name by their syntax either. `Set` is
+ * not one: a set-builder `Set(k, Condition(Element(k, S)))` binds `k`.
+ */
+const HELD_LAZY_READ_OPERATORS = new Set([
+  'Block',
+  'If',
+  'Which',
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'IdenticallyEqual',
+]);
+
+/**
+ * Whether the node `e` of a held operand, an application of the lazy
+ * operator definition `op` that is not a binder, has operands that are
+ * reads: its operator is in `HELD_LAZY_READ_OPERATORS`, and its `operands`
+ * handler gives each operand of `e` the `value`, `held` or `statement`
+ * role. Such a node binds no name by its roles, but a statement can declare
+ * one: `heldStatementTargets()` gives the names that it shadows.
+ */
+function heldLazyReadRoles(
+  e: Expression,
+  op: BoxedOperatorDefinition | undefined
+): ReadonlyArray<OperandRole['kind']> | undefined {
   if (
-    op?.bindingSites === undefined ||
-    HELD_POINT_VARIABLE_OPERATORS.has(e.operator) ||
-    pointVariableNames(e) !== undefined
+    !isFunction(e) ||
+    !HELD_LAZY_READ_OPERATORS.has(e.operator) ||
+    op?.lazy !== true ||
+    op.bindingSites !== undefined
   )
     return undefined;
   const roles = op.operandRoles(e.ops);
-  // With no operand in a `bound` or `clause` role, the variable is inferred
-  // (`Integrate(x^2)`).
-  return roles === undefined ||
-    roles.includes('opaque') ||
-    !roles.some((role) => role === 'bound' || role === 'clause')
-    ? undefined
-    : roles;
+  if (roles === undefined || roles.length < e.nops) return undefined;
+  return roles.every(
+    (role) => role === 'value' || role === 'held' || role === 'statement'
+  )
+    ? roles
+    : undefined;
+}
+
+/**
+ * The names that a statement in the node `e`, which is not canonical, can
+ * make a local of a block or a definition of a scope: the target of each
+ * `Declare`, `Assign` and `AddTo` (each name of a tuple or a list pattern)
+ * and the name of each `DefineFunction`, at any depth in the scope of the
+ * node. In a held `Block`, such a name can denote a local of the block
+ * where it is read, and an `Assign` makes a local only when the name is not
+ * visible where the block is canonicalized (`heldBlockAssignTargets()`),
+ * which is not known here. So each of these names is shadowed in the whole
+ * node: it stays a name, as it does below a node that is not a read node.
+ *
+ * The walk does not enter a nested scope (a `Block`, a `Function` literal,
+ * an operator with binding sites): a statement there makes a local of that
+ * scope, which is a read node of its own with its own shadowed names.
+ */
+function heldStatementTargets(e: Expression): string[] {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const visit = (x: Expression): void => {
+    if (!isFunction(x) || x.isCanonical || seen.has(x)) return;
+    seen.add(x);
+    if (
+      x !== e &&
+      (x.operator === 'Block' ||
+        x.operator === 'Function' ||
+        declaredBinders(x, 'pre') !== undefined)
+    )
+      return;
+    if (
+      x.operator === 'Declare' ||
+      x.operator === 'Assign' ||
+      x.operator === 'AddTo' ||
+      x.operator === 'DefineFunction'
+    ) {
+      pattern(x.op1);
+    }
+    for (const op of x.ops) visit(op);
+  };
+  // The names of a target: a symbol, or a tuple or a list of targets.
+  const pattern = (target: Expression): void => {
+    if (isSymbol(target)) names.add(target.symbol);
+    else if (isFunction(target, 'Tuple') || isFunction(target, 'List'))
+      for (const op of target.ops) pattern(op);
+  };
+  visit(e);
+  names.delete('Nothing');
+  return [...names];
 }
 
 /**
@@ -8637,9 +8753,17 @@ function heldBinderRoles(
  * whose operands are reads is a call of a hold function (its `bind`
  * arguments excluded), of an operator that is not lazy other than
  * `KeyValuePair`, of an operator of `HELD_READ_OPERATORS`, of a binder
- * (`heldBinderRoles()`), or of a local that holds a function. Any other node
- * (`Assign`, `Module`, `Block`, `Dictionary`, …) can hold names that are not
- * reads, and nothing below it is a read node.
+ * (`heldBinderRoles()`), of a lazy operator whose operands have the roles of
+ * reads (`heldLazyReadRoles()`: `If`, `Block`, …), or of a local that holds
+ * a function. Any other node (`Assign`, `Declare`, `Module`, `Dictionary`,
+ * `Limit`, …) can hold names that are not reads, and nothing below it is a
+ * read node.
+ *
+ * Each read node maps to the names that it shadows in its operands: the
+ * names that it binds (`heldBoundNames()`), the variable that the value of
+ * a binder is a function of (`pointVariableNames()`), and the names that a
+ * statement of a node with a `statement` operand can declare
+ * (`heldStatementTargets()`).
  *
  * A canonical call of a hold function is not a read node: its held operands
  * that are bare symbols go in `symbolOperands`, with the names that its
@@ -8650,8 +8774,8 @@ function heldReadNodes(
   expr: Expression,
   symbolOperands: HeldSymbolOperands,
   clauses: HeldClauses
-): Set<Expression> {
-  const reads = new Set<Expression>();
+): Map<Expression, readonly string[]> {
+  const reads = new Map<Expression, readonly string[]>();
   const others = new Set<Expression>();
   // A node reached through several operands is scanned once.
   const seenHeld = new Set<Expression>();
@@ -8688,19 +8812,24 @@ function heldReadNodes(
     const op =
       def !== undefined && 'operator' in def ? def.operator : undefined;
     const hold = holdCall(op);
-    const roles =
-      hold === undefined && !HELD_READ_OPERATORS.has(e.operator)
-        ? heldBinderRoles(e, op)
-        : undefined;
+    const other = hold === undefined && !HELD_READ_OPERATORS.has(e.operator);
+    const roles = other ? heldBinderRoles(e, op) : undefined;
+    const lazyRoles =
+      other && roles === undefined ? heldLazyReadRoles(e, op) : undefined;
     if (
-      hold === undefined &&
+      other &&
       roles === undefined &&
-      !HELD_READ_OPERATORS.has(e.operator) &&
+      lazyRoles === undefined &&
       (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
       (def === undefined || !('value' in def))
     )
       return notRead(e);
-    reads.add(e);
+    const shadow = new Set(heldBoundNames(e));
+    if (roles !== undefined)
+      for (const name of pointVariableNames(e) ?? []) shadow.add(name);
+    if (lazyRoles?.includes('statement') === true)
+      for (const name of heldStatementTargets(e)) shadow.add(name);
+    reads.set(e, [...shadow]);
     if (hold !== undefined) {
       for (const x of heldOperands(e.ops, hold)) held(x);
       return;
