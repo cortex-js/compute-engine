@@ -5,7 +5,10 @@ import {
   literalConstantDeclarationDefault,
   withEarlierConstantDeclarations,
 } from '../boxed-expression/parameter-defaults.js';
-import { scopeActivation } from '../boxed-expression/ambient-chain.js';
+import {
+  scopeActivation,
+  scopeWithoutBindings,
+} from '../boxed-expression/ambient-chain.js';
 import {
   carryLazyViewContexts,
   inLazyViewContext,
@@ -7823,7 +7826,12 @@ function scanIndependentClauses(expr: Expression):
     let pattern = false;
     for (const [i, clause] of clauses.entries()) {
       if (!isFunction(clause, 'Element')) return undefined;
-      const coll = clause.ops[1]?.evaluate();
+      // Evaluated as the walk evaluates it: the indexes of this clause and
+      // of the later ones are not visible (`evaluateClauseCollection()`).
+      const coll =
+        clause.ops[1] === undefined
+          ? undefined
+          : evaluateClauseCollection(ce, clause.ops[1], clauses, i);
       // A domain that is an error value: the error is the value of the
       // comprehension (see `comprehensionStream`).
       if (coll?.operator === 'Error') {
@@ -8514,6 +8522,64 @@ function* awaitedBodyValue(
   return (yield awaitBody(body) as unknown as Expression) as Expression;
 }
 
+/** For each clause collection, whether it holds an `Assign`
+ * (`evaluateClauseCollection()`). */
+const collectionAssigns = new WeakMap<Expression, boolean>();
+
+/**
+ * The value of `collExpr`, the collection of clause `index` of `elements`.
+ *
+ * The collection is outside the scope of the index of its clause and of the
+ * indexes of the later clauses (`ownIndexClause()`, `binding-sites.ts`): it
+ * sees the indexes of the earlier clauses only. Its reads of such a name are
+ * bound to the enclosing symbol when the clause is canonicalized
+ * (`withOwnBoundsUnbound()`, `box.ts`), but an `Assign` writes a name,
+ * resolved where it is evaluated, and the loop's activation declares every
+ * index. So the collection is evaluated in that activation without the
+ * names that this clause and the later ones bind first: in
+ * `for c in (do { c = 3; [c] }) { … }`, `c = 3` writes the outer `c`, the
+ * `c` that `[c]` reads. A collection with no `Assign` writes no name, and is
+ * evaluated in the activation: a function that it calls resolves a name in
+ * the scope of its own definition.
+ */
+function evaluateClauseCollection(
+  ce: ComputeEngine,
+  collExpr: Expression,
+  elements: ReadonlyArray<Expression>,
+  index: number
+): Expression {
+  let assigns = collectionAssigns.get(collExpr);
+  if (assigns === undefined) {
+    assigns = containsAssignment(collExpr);
+    collectionAssigns.set(collExpr, assigns);
+  }
+  if (!assigns) return collExpr.evaluate();
+  const scope = ce.context.lexicalScope;
+  const earlier = new Set<string>();
+  for (const elem of elements.slice(0, index))
+    for (const name of clauseIndexNames(elem)) earlier.add(name);
+  const hidden: string[] = [];
+  for (const elem of elements.slice(index))
+    for (const name of clauseIndexNames(elem))
+      if (!earlier.has(name) && scope.bindings.has(name)) hidden.push(name);
+  if (hidden.length === 0) return collExpr.evaluate();
+  ce._pushEvalContext(scopeWithoutBindings(scope, hidden));
+  try {
+    return collExpr.evaluate();
+  } finally {
+    ce._popEvalContext();
+  }
+}
+
+/** The names that the `Element` clause `elem` binds: its index, or the
+ * leaves of its destructuring pattern. */
+function clauseIndexNames(elem: Expression): string[] {
+  if (!isFunction(elem, 'Element')) return [];
+  const idx = elem.ops[0];
+  if (isSymbol(idx)) return idx.symbol === 'Nothing' ? [] : [idx.symbol];
+  return isFunction(idx, 'Tuple') ? tuplePatternNames(idx) : [];
+}
+
 /**
  * Recursive nested iteration over Element clauses. At each leaf, the body is
  * evaluated and handed to `onLeaf`, which may stop the walk by setting
@@ -8561,7 +8627,7 @@ function* runNested(
 
   // Re-evaluate the collection on each entry so that dependent bindings
   // (e.g. `Element(y, Range(1, x))`) see the current value of `x`.
-  const collection = collExpr.evaluate();
+  const collection = evaluateClauseCollection(ce, collExpr, elements, index);
   if (index === 0 && state.parallel === true) state.firstDomain = collection;
   // The Epsil interpreter's hook (see `evaluateStatements`,
   // `function-utils.ts`) also receives the value of a loop or comprehension

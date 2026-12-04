@@ -2,6 +2,12 @@
 
 ### Resolved Issues
 
+- **In Epsil, an assignment in the collection of a `for` loop or of a
+  comprehension clause changes the variable that the collection reads, also
+  when the loop variable has the same name** (CE-2256). With `let c = 5`,
+  `for c in (do { c = 3; [c] }) { s = c }` left `c` at `5`, and the loop read
+  `5` as its element; `c` is now `3`, and the element is `3`.
+
 - **`epsil format` spaces the index of an assignment target as any other
   expression** (CE-2304). `L[2*k] = L[2*k] + 1` gave `L[2*k] = L[2 * k] + 1`,
   with the source spacing kept on the left side only; it now gives

@@ -238,6 +238,26 @@ export function renewIterationActivation(
 }
 
 /**
+ * The scope `scope` without its bindings of `names`, with the same parent.
+ * When `scope` is an activation, the result is an activation of the same
+ * template that shares its values: a write of another local of `scope` in
+ * the result is a write in `scope`. A name of `names` then resolves in the
+ * parents of `scope`, for a read and for a write by name (`Assign`).
+ */
+export function scopeWithoutBindings(
+  scope: Scope,
+  names: Iterable<string>
+): Scope {
+  const bindings = new Map(scope.bindings);
+  for (const name of names) bindings.delete(name);
+  const result: Scope = { ...scope, bindings };
+  const values = activationValues.get(scope);
+  if (values !== undefined)
+    registerScopeActivation(result, scopeTemplates.get(scope), values, true);
+  return result;
+}
+
+/**
  * True when every name resolves from the scope `a` as it resolves from the
  * scope `b`: the two chains of parents reach the same scope, and before it
  * they have, level by level, the same template (an activation of the same
