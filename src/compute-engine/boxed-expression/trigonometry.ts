@@ -1743,7 +1743,13 @@ function inverseSpecialHalfTurns(
  * only when the exact arithmetic gives the exact number 0.
  */
 function isSameSquare(x: Expression, m: Expression): boolean {
-  return isExactZero(x.mul(x).sub(m.mul(m)));
+  const difference = x.mul(x).sub(m.mul(m));
+  if (isExactZero(difference)) return true;
+  // A radical in a denominator (`csc(3π/8) = 2/√(2 + √2)`, the same number as
+  // the table's `√(4 − 2√2)`) leaves the squares as `4/(2 + √2)` and
+  // `4 − 2√2`: only `simplify()` rationalizes the difference to 0. It runs
+  // after the machine values agree, so it is not paid for a miss.
+  return isExactZero(difference.simplify());
 }
 
 /** True when `x` is the exact number literal 0. */

@@ -96,6 +96,14 @@
 
 ### Resolved Issues
 
+- **The inverse circular functions fold a radical denominator at the special
+  angles** (#690, contributed by [enumeratio](https://github.com/enumeratio)).
+  `Arccsc(2/√(2+√2))` and `Arccsc(2/√(2−√2))` were left as written and now
+  give `3π/8` and `π/8`; `Arcsec` of the same arguments gives `π/8` and
+  `3π/8`, and the negative arguments reflect as for the table's own
+  spellings. The table matched `√(4−2√2)` but not `2/√(2+√2)`, the same
+  number, because the squares `4/(2+√2)` and `4−2√2` differ as written.
+
 - **With the integration rules, an antiderivative found by a substitution is
   checked for more values of its parameters** (CE-2424). The numeric check
   that accepts such an answer gave the parameters one set of positive values
