@@ -12,6 +12,10 @@
 
 ### Resolved Issues
 
+- **Half-integer powers of long decimal inputs now round correctly near a
+  midpoint.** For a 100-digit input `x` whose 7.5th power lies just above
+  1.245, `x.pow(7.5, 3)` now returns 1.25 (previously 1.24).
+
 - **High-precision `HurwitzZeta(s, a)` and two-argument `Zeta(s, a)` preserve
   shifts close to a positive integer** (CE-2372). At 100 digits, a shift of
   `1 − 10⁻²³` previously gave the value at exactly `1`.

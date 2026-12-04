@@ -862,6 +862,46 @@ describe('pow()', () => {
     }
   );
 
+  test('long half-integer powers round on either side of the midpoint (CE-2376)', () => {
+    const below = new BigDecimal(
+      '1.0296491062501188680516924448512481301774162511263944629722496697205611576088334813716417337857853769'
+    );
+    const above = below.add(new BigDecimal('1e-100'), 110);
+    const reciprocalBelow = new BigDecimal(
+      '0.9712046501374647843000966204349708121755470940203646672063500578390268737814933247369172609498298999'
+    );
+    const reciprocalAbove = reciprocalBelow.add(new BigDecimal('1e-100'), 110);
+    // Compare x^15 with 1.245² for positive powers and with 1 / 1.245²
+    // in reverse order for negative powers.
+    expect(below.pow(7.5, 3).toString()).toBe('1.24');
+    expect(above.pow(7.5, 3).toString()).toBe('1.25');
+    expect(reciprocalBelow.pow(-7.5, 3).toString()).toBe('1.25');
+    expect(reciprocalAbove.pow(-7.5, 3).toString()).toBe('1.24');
+  });
+
+  test('a large half-integer exponent does not require the exact coefficient', () => {
+    const exponent = new BigDecimal('100000000000.5');
+    const result = new BigDecimal('1.000000000000001').pow(exponent, 50);
+    // The exact radicand would have trillions of digits. mpmath at 150 digits.
+    expect(result.toString()).toBe(
+      '1.0001000050001671708334141678887774760748704611267'
+    );
+  });
+
+  test('a power near one rounds just below a five-digit midpoint', () => {
+    // 1.0001^141.5 = 1.01424986758… lies 0.00133 units in the last
+    // place below 1.01425, inside the margin for refining an estimate.
+    expect(new BigDecimal('1.0001').pow(141.5, 5).toString()).toBe('1.0142');
+  });
+
+  test('a short coefficient with a large half-integer power rounds near a midpoint', () => {
+    const exponent = new BigDecimal('46989303972.5');
+    // mpmath at 180 digits gives the mantissa 1.244999999972719982...
+    expect(new BigDecimal(2).pow(exponent, 3).toString()).toBe(
+      '1.24e+14145189971'
+    );
+  });
+
   test('half-integer powers retain finite values at large decimal exponents', () => {
     expect(new BigDecimal('1e1000').pow(-1.5).toString()).toBe('1e-1500');
     expect(new BigDecimal('1e-1000').pow(-1.5).toString()).toBe('1e+1500');
