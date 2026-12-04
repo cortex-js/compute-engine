@@ -611,10 +611,11 @@ rational points), and how a hint is read from the trace.
 
 ### CE-2026. An on-demand check of the integrator on the casbench H cases
 
-**Status:** ready; task, S. Approved 2026-11-29.
+**Status:** ready; task, S. Approved 2026-11-29; the exceptional-parameter
+column approved 2026-12-04.
 **Witness:** corpus; casbench bench H (`H_osr/rules.tsv`, 641 cases from the
 OpenSymbolicRules integration rules), which reports wrong CE antiderivatives
-(CE-1984, CE-2014).
+(CE-1984, CE-2014), and bench F, case 485 (CE-2390).
 
 A script, `npm run check:integration`, outside the Jest suite: it reads the H
 inputs from a local clone of https://github.com/casbench/casbench.github.io,
@@ -623,9 +624,109 @@ differentiation at real points (the parameter values of casbench's
 `FPARAMS`), and prints the counts of checked, wrong, unanswered and timed-out
 cases, with the wrong ones listed. casbench's own check is a Julia script
 (`lib/integration_check.jl`); this script is a regression signal between its
-runs, not a copy of it. The F set is left out: it is a sample of the Rubi test
-suites, which `scripts/rubi/` already scores. Each wrong answer becomes an
-issue file.
+runs, not a copy of it. Each wrong answer becomes an issue file.
+
+The script reads the F inputs (`F_integration`, 639 cases) too, behind an
+option: F is a sample of the Rubi test suites, which `scripts/rubi/` scores,
+but F case 485 is wrong on the current source (CE-2390).
+
+A second column, "undefined at an exceptional parameter", counts the cases a
+derivative check at generic points passes and that fail at a special value.
+For each answered case the script sets `x` and every parameter to 1, then sets
+each of them in turn to 0, -1 and 2, and evaluates the integrand and the
+antiderivative exactly (rational arithmetic; a point where an operand is not
+rational is skipped). A point where the integrand has a value and the
+antiderivative divides by zero is listed with the case:
+`Integrate(x^m, x)` gives `x^(m+1)/(m+1)`, undefined at `m = -1`;
+`Integrate((a + b x)^m, x)` divides by `b`. These are not wrong answers and
+get no issue file: the count measures what CE-2394 would change. The model is
+`cas/primitive-definedness.ts` of https://github.com/MathInterchange/certicas
+(MIT, 108 lines).
+
+### CE-2392. `verify()` returns a counterexample with its answer
+
+**Status:** waits for user (decision); capability, M.
+**Witness:** plausible; a host that grades an answer. With `x` declared
+`real`, `ce.verify()` returns `undefined` for `\sqrt{x^2} = x`, which `x = -1`
+refutes, and for `(x+1)^2 = x^2 + 2x + 2`, which `x = 0` refutes.
+
+`ce.verify(P)` returns `true` when `P` holds for every value of its free
+variables that their types and the assumptions allow, `false` when `Not(P)`
+holds for every such value, and `undefined` otherwise
+(`verifyInner`, `src/compute-engine/engine-assumptions.ts`). `undefined` does
+not tell "nothing is known" from "there is a value where `P` is false", and a
+host that grades needs the second case and the value.
+
+The result becomes an object:
+
+```ts
+type VerifyResult = {
+  /** The answer `verify()` returns today. */
+  value: boolean | undefined;
+  /** Values of the free variables at which the predicate is `False`.
+   * With `value: undefined`, the predicate does not hold in general. */
+  counterexample?: Record<string, Expression>;
+  /** Values of the free variables at which the predicate is `True`. */
+  example?: Record<string, Expression>;
+};
+```
+
+- `\sqrt{x^2} = x`: `{ value: undefined, counterexample: { x: -1 }, example: { x: 1 } }`.
+- `x > 2` with the assumption `x > 1`: `value: undefined`, with a
+  counterexample (`x = 3/2`) and an example (`x = 3`).
+- `value` keeps its meaning, so `Not`, `And` and `Or` keep the Kleene rule. A
+  counterexample never makes `value` `false`: `false` says that no value
+  satisfies the predicate.
+
+The search runs only when the first pass gives `undefined` and the predicate
+has free variables. It takes a fixed list of exact points for each variable
+(0, 1, -1, 2, 1/2, -2, ...; integers only for a variable of type `integer`;
+points inside the range of a ranged type), keeps the points where every
+assumption evaluates to `True`, and evaluates the predicate exactly at each
+one. Only an exact `False` is a counterexample and only an exact `True` is an
+example: a floating-point difference proves nothing. The number of points has
+a fixed bound and the search runs under the engine's time limit. A value where
+the predicate is undefined (`\ln x` at `x = -1`) is neither; it is not
+reported in the first version.
+
+**Question:** how does a host get the counterexample?
+
+- **(a) Change the return type of `ce.verify()` to `VerifyResult`
+  (recommended).** One method. It breaks every caller: about 150 call sites in
+  12 test files, rewritten mechanically to `.value`, and the guide pages
+  `14-guide-assumptions.md` and `08-guide-types.md`. The internal callers use
+  the function `verify(ce, …)`, which keeps `boolean | undefined`. Tycho and
+  MathLive do not call the method.
+- **(b) Keep `ce.verify()` and add `ce.refute(P)`, which returns the
+  counterexample or `undefined`.** Nothing breaks. A host calls two methods
+  for one question, and the first pass runs twice.
+
+CE-2024 (guided integration) uses the same search for the check of a learner's
+move.
+
+### CE-2394. An antiderivative reports the conditions of the rules that gave it
+
+**Status:** waits for user (design); capability, M.
+**Witness:** corpus; casbench bench H, cases 7, 8 and 166, and bench F, case
+615, as checked by https://github.com/MathInterchange/certicas:
+`Integrate(x^m, x)` gives `x^(m+1)/(m+1)` and `Integrate((a + b x)^m, x)`
+gives `(a + b x)^(m+1)/(b (m+1))`, with no mention of `m = -1` or `b = 0`.
+
+The value of `Integrate` stays the generic answer. `expr.explain('Integrate')`
+(`src/compute-engine/rubi/explain-trace.ts`) adds, to each step that applied a
+rule with a condition on a parameter, the condition as an expression
+(`m ≠ -1`, `b ≠ 0`), and the explanation carries their conjunction. A host
+shows "valid for m ≠ -1" next to the answer. The same record gives the region
+of convergence when a transform is added.
+
+The design note decides: where a condition is recorded (a field of
+`ExplainStep`, or one list on `Explanation`); which conditions are kept (a
+condition the assumptions already entail is left out; a condition of a rule on
+the form of the integrand, not on a value, is left out); whether the built-in
+antiderivative, which has no rule conditions, reports the divisions it makes;
+and whether `Integrate` gets an option that returns a `ConditionalExpression`
+or a `Which` with the exceptional case. The count of CE-2026's second column
+measures how many answers the record changes.
 
 ## Numeric evaluation and special functions
 
