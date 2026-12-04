@@ -2,7 +2,6 @@ module.exports = {
   rootDir: require('node:path').resolve(__dirname, '..'),
   prettierPath: require.resolve('prettier-2'),
   verbose: false,
-  preset: 'ts-jest',
   // The `node` environment, with a global object that is not a contextified
   // proxy: engine code reads globals such as `Math` in its inner loops, and
   // those reads were 5 to 10 times slower in the stock environment. See the
@@ -87,19 +86,37 @@ module.exports = {
   // resolve to `.ts` files under bundler resolution. Strip the extension so
   // jest's resolver finds the TypeScript sources.
   moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
+  // Babel removes the types and converts each module to CommonJS. It does not
+  // check types (`npm run typecheck` does) and does not need the TypeScript
+  // compiler. The options are given here, and no Babel configuration file is
+  // read.
+  // - `allowDeclareFields`: a class field with no initializer (`x: number;`)
+  //   stays a field, as the TypeScript compiler emits it for the `es2022`
+  //   target of `tsconfig.json`. Without it Babel 7 removes the field.
+  // - The CommonJS conversion assigns each export to `exports`, so a test can
+  //   replace an export of a module with `jest.spyOn(module, 'name')`.
+  // - `import()` becomes a `require()` in a promise: Jest runs each file as
+  //   CommonJS, where a real `import()` needs `--experimental-vm-modules`.
+  // The preset and the plugins are resolved here: Babel would resolve a bare
+  // name from the directory where Jest was started. The key of the transform
+  // cache does not hold the version of a Babel package: after a change of
+  // one, clear the cache with `jest --clearCache`.
   transform: {
     '^.+\\.(ts|js)$': [
-      'ts-jest',
+      'babel-jest',
       {
-        useESM: true,
-        tsconfig: {
-          allowJs: true,
-          // TS 6: 'system' module is deprecated; tests run as ESM.
-          module: 'esnext',
-          // TS 6 dropped @types auto-discovery; the base tsconfig restricts
-          // `types` to ["node"], so re-add jest for the test program.
-          types: ['node', 'jest'],
-        },
+        babelrc: false,
+        configFile: false,
+        presets: [
+          [
+            require.resolve('@babel/preset-typescript'),
+            { allowDeclareFields: true },
+          ],
+        ],
+        plugins: [
+          require.resolve('@babel/plugin-transform-dynamic-import'),
+          require.resolve('@babel/plugin-transform-modules-commonjs'),
+        ],
       },
     ],
   },

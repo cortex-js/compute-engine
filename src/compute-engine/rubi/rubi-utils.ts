@@ -1463,6 +1463,13 @@ function nthRoot(u: Expression, n: number): Expression {
   return u.pow(ce.expr(['Rational', 1, n]) as Expression).evaluate();
 }
 
+/** True when `e` holds the imaginary unit or a number that is not real. */
+function hasNonRealNumber(e: Expression): boolean {
+  if (e.symbol === 'ImaginaryUnit') return true;
+  if (isNumber(e)) return e.isComplex;
+  return (e.ops ?? []).some(hasNonRealNumber);
+}
+
 /** flatten Multiply/Divide/Negate into a factor list (denominator factors
  * become synthetic Power(f, −1) so the RtAux power/odd-exponent logic
  * sees them) */
@@ -1606,6 +1613,15 @@ function rtAuxBody(u: Expression, n: number): Expression {
           n
         )
       );
+    // An even root is split no further over a factor that holds a non-real
+    // number: the principal root of the product is taken whole.
+    // `√(z·w) = √z·√w` can fail by a sign for complex `z` and `w`, and two
+    // roots of one value that reach `Rt` in two forms (`−(b·e − a·f)/d` and
+    // `−(b·c − a·d)/d` of 1.1.1.3 #42, equal after #43 normalizes its
+    // integrand) were split differently: for `√(a + b·x)/√(1 + x²)` the
+    // antiderivative was the negative of the correct one when `a > b`
+    // (CE-2390). An odd root keeps the sign steps below.
+    if (n % 2 === 0 && fs.some(hasNonRealNumber)) return nthRoot(u, n);
     // 2. a numeric-negative factor
     const iNeg = fs.findIndex((f) => {
       const r = numVal(f);

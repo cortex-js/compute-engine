@@ -3,7 +3,7 @@ import { compile } from '../../../../src/compute-engine/compilation/compile-expr
 
 // CE-581: the `run()` of a `javascript` compilation accepts an array for a
 // symbol that the code reads as a list, and its TypeScript type admits it
-// (no cast). `scripts/typecheck.sh` type-checks this file (ts-jest does not),
+// (no cast). `scripts/typecheck.sh` type-checks this file (Jest does not),
 // so `npm run typecheck` fails if the type refuses these arrays, or if it
 // accepts a typed array, which `run()` refuses at run time.
 describe('CE-581 a list argument of run() type-checks', () => {

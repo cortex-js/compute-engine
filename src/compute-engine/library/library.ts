@@ -22,6 +22,7 @@ import { UNITS_LIBRARY, canonicalUnit } from './units.js';
 import { QUANTITY_LIBRARY } from './quantity-kind.js';
 import { ENCLOSURE_LIBRARY } from './enclosure.js';
 import { FRACTALS_LIBRARY } from './fractals.js';
+import { FOURIER_LIBRARY } from './fourier.js';
 
 import type { LibraryCategory } from '../latex-syntax/types.js';
 
@@ -172,7 +173,7 @@ export const STANDARD_LIBRARIES: LibraryDefinition[] = [
   {
     name: 'linear-algebra',
     requires: ['arithmetic'],
-    definitions: LINEAR_ALGEBRA_LIBRARY,
+    definitions: [...LINEAR_ALGEBRA_LIBRARY, FOURIER_LIBRARY],
   },
   {
     name: 'statistics',

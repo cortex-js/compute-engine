@@ -780,7 +780,7 @@ MathJSON `Exp` · `(broadcastable<number>) -> number`
 
 - argument 1 — The exponent; a collection is mapped element by element. Sample: `1`.
 
-Natural exponential function: e^x. Applied to a matrix (or any collection), it broadcasts ELEMENTWISE — it is NOT the matrix exponential e^M (which is not currently implemented).
+Natural exponential function: e^x. Applied to a matrix (or any collection), it broadcasts ELEMENTWISE — it is NOT the matrix exponential e^M, which is `matrixExp`.
 
 ```epsil
 [exp(1), exp(ln(x)), N(exp(2))]

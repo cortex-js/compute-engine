@@ -1,6 +1,7 @@
 import { Complex } from 'complex.js';
 import { BigDecimal } from '../../../src/big-decimal';
 import { ComputeEngine } from '../../../src/compute-engine';
+import { bernoulliRational } from '../../../src/compute-engine/numerics/bernoulli';
 import { gamma as gammaComplex } from '../../../src/compute-engine/numerics/numeric-complex';
 import {
   gamma,
@@ -139,6 +140,46 @@ describe('arbitrary-precision Gamma', () => {
     }
   );
 
+  // With 24 guard digits these inputs shift by 15, 16, 17, 66, 67 and 257.
+  // They cover all quartic tails and a deadline-check boundary. References
+  // are mpmath Gamma at 100 extra digits, rounded to the requested precision.
+  test.each<[string, number, string]>([
+    [
+      '59.125', 50,
+      '3.9095312381140790710235703718907483451992589109334e+78',
+    ],
+    [
+      '58.125', 50,
+      '6.7260752483683080791803361236830079057191551155843e+76',
+    ],
+    [
+      '57.125', 50,
+      '1.177431115688106447121284222964202696843615775157e+75',
+    ],
+    [
+      '8.125', 50,
+      '6490.8642321473465798559976465536495223880716076868',
+    ],
+    [
+      '7.125', 50,
+      '910.99848872243460769908738898998589787902759406131',
+    ],
+    [
+      '7.125', 240,
+      '910.998488722434607699087388989985897879027594061308515213511464' +
+        '9123146412806669767272298389418348423723963324553470884640228248' +
+        '1778750196881787239530290464219738730815143118293057106911327528' +
+        '2856216120105275616956228072415516403176187846519',
+    ],
+  ])(
+    'rounds Γ(%s) at %i digits across shift-product boundaries',
+    (z, p, expected) => {
+      const context = { _deadline: Infinity, _deadlineFrame: undefined };
+      const result = bigGamma(context, new BigDecimal(z), p);
+      expect(result.eq(new BigDecimal(expected))).toBe(true);
+    }
+  );
+
   test.each([50, 100, 500])(
     'matches the half-integer identities at %i digits',
     (precision) => {
@@ -220,6 +261,46 @@ describe('higher-order polygamma', () => {
 // ================================================================
 
 describe('Bernoulli number computation', () => {
+  test('large Gamma builds extend a cached Bernoulli prefix and round the last digits', () => {
+    const context = { _deadline: Infinity, _deadlineFrame: undefined };
+    const prefix = getBernoulliRationals(context, 736);
+    const x = new BigDecimal('1.25');
+    // Interrupt after the tangent recurrence has reconstructed the old
+    // column and started extending it. Only completed batches are cached.
+    context._deadline = prefix.length + 10;
+    let tick = 0;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => ++tick);
+    try {
+      expect(() => bigGamma(context, x, 5000)).toThrow('Timeout exceeded');
+    } finally {
+      clock.mockRestore();
+    }
+    expect(getBernoulliRationals(context, 1)).toBe(prefix);
+    context._deadline = Infinity;
+    const result = bigGamma(context, x, 5000).toString();
+    // mpmath at 5100 digits, rounded to 5000 significant digits.
+    expect(result).toHaveLength(5002);
+    expect(result.slice(-48)).toBe(
+      '606242099929163970586913101027020797790053114742'
+    );
+    const grown = getBernoulliRationals(context, 1);
+    expect(grown.length).toBeGreaterThan(prefix.length);
+    expect(grown[prefix.length - 1]).toBe(prefix[prefix.length - 1]);
+  });
+
+  test('Gamma rounds correctly when later Stirling terms reuse a wider coefficient table', () => {
+    const context = { _deadline: Infinity, _deadlineFrame: undefined };
+    const x = new BigDecimal('1.25');
+    bigGamma(context, x, 500);
+    // 146 requested digits plus the 24 guard digits starts the narrower
+    // products. Reference: mpmath Gamma at 280 digits, rounded to 146.
+    const expected =
+      '0.906402477055477077982671288966918000748791920720016366858344499' +
+      '89247981088468228040459003418084607509036793784810517999147288102' +
+      '350563999435661472';
+    expect(bigGamma(context, x, 146).toString()).toBe(expected);
+  });
+
   test('a shorter Stirling series builds fewer Bernoulli numbers at the same precision', () => {
     const ce = new ComputeEngine({ precision: 200 });
     bigDigamma(ce, new BigDecimal('1.1e15'), 200);
@@ -267,8 +348,15 @@ describe('Bernoulli number computation', () => {
     const prefix = getBernoulliRationals(ce, 12);
     const prefixLength = prefix.length;
 
-    ce._deadline = 0;
-    expect(() => getBernoulliRationals(ce, 30)).toThrow();
+    // Let several recurrence rows finish before interrupting the extension.
+    let tick = 0;
+    ce._deadline = 10;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => ++tick);
+    try {
+      expect(() => getBernoulliRationals(ce, 30)).toThrow('Timeout exceeded');
+    } finally {
+      clock.mockRestore();
+    }
     expect(getBernoulliRationals(ce, 12)).toBe(prefix);
 
     ce._deadline = Infinity;
@@ -278,12 +366,10 @@ describe('Bernoulli number computation', () => {
     expect(getBernoulliRationals(ce, 12)).toBe(grown);
   });
 
-  test('can compute 200 Bernoulli numbers without error', () => {
-    const bernoulli = computeBernoulliEven(200);
-    expect(bernoulli.length).toBe(200);
-    // All denominators should be positive
-    for (const [_num, den] of bernoulli) {
-      expect(den > 0n).toBe(true);
-    }
+  test('all 200 reduced pairs agree with the defining Bernoulli recurrence', () => {
+    const table = computeBernoulliEven(200);
+    expect(table).toHaveLength(200);
+    for (let i = 0; i < table.length; i++)
+      expect(table[i]).toEqual(bernoulliRational(2 * (i + 1)));
   });
 });

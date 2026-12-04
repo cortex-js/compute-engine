@@ -47,7 +47,7 @@ describe('a stored signature never carries a proof over an assumption', () => {
     expect(ce.assume(ce.parse('p > 3'))).toBe('ok');
 
     // The DIRECT read still sees the proof: that is what an assumption is for.
-    expect(ce.verify(ce.box(['Greater', 'p', 2]))).toBe(true);
+    expect(ce.verify(ce.box(['Greater', 'p', 2])).value).toBe(true);
     // The STORED signature does not.
     ce.assign('f', ce.box(lambda(['Greater', 'p', 2])));
     expect(storedType(ce, 'f')).toBe('(t: unknown) -> boolean');

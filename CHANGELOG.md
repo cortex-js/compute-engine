@@ -1,5 +1,83 @@
 ## [Unreleased]
 
+### Breaking Changes
+
+- **`ce.verify()` returns an object, `{ value, counterexample?, example? }`
+  (`VerifyResult`).** Read `.value` for the former result: `ce.verify('x > 0')`
+  was `true` and is now `{ value: true }`. `value` keeps its meaning and its
+  three-valued `And`/`Or`/`Not`.
+
+### New Features
+
+- **`ce.verify()` gives a counterexample and an example when it cannot decide
+  a predicate.** When `value` is `undefined`, the engine tries a fixed list of
+  small exact values of the free variables, each a member of the variable's
+  type and satisfying the assumptions about it. `counterexample` is the first
+  point where the predicate is exactly false, and `example` the first where it
+  is exactly true. A point where the predicate can only be decided with
+  floating-point numbers, or where it is not defined, is neither. With `x`
+  declared `real`, `ce.verify('\\sqrt{x^2} = x')` is
+  `{ value: undefined, counterexample: { x: -1 }, example: { x: 0 } }`, and
+  `ce.verify('\\sin^2 x + \\cos^2 x = 1')` has an example and no
+  counterexample.
+
+- **`MatrixExp(A)` is the matrix exponential e^A of a square matrix**
+  (CE-2364). `Exp` of a matrix stays element-wise. `evaluate()` gives an exact
+  value for a diagonal matrix, for a triangular matrix with equal diagonal
+  entries, and, for a matrix of rational numbers or an expression times one, for
+  a 2×2 matrix, a triangular matrix with distinct diagonal entries and a
+  nilpotent matrix plus a multiple of the identity:
+  `matrixExp([[0, 1], [-1, 0]])` is `[[cos(1), sin(1)], [-sin(1), cos(1)]]`,
+  and `matrixExp(t * [[0, 1], [-1, 0]])` is
+  `[[cos(t), sin(t)], [-sin(t), cos(t)]]`. Any other matrix of exact numbers
+  stays unevaluated, and `N` computes it in machine precision by scaling and
+  squaring with a Padé approximant, for real and complex matrices; a matrix
+  with a float entry gets that value from `evaluate()` too. A matrix that is
+  not square is an `expected-square-matrix` error. The JavaScript target compiles
+  `MatrixExp` for square matrices, including matrices of run-time size.
+
+- **Discrete Fourier transform** (CE-2366). `Fourier(list)` and
+  `InverseFourier(list)` (Epsil `fourier`, `inverseFourier`) compute the
+  discrete Fourier transform of a list of real or complex numbers, and the 2D
+  transform of a matrix, by an FFT in O(n log n) for every length (radix 2,
+  and Bluestein's method for the other lengths). The default convention is
+  Mathematica's (`1/√n`, `e^(+2πi…)`); the option `{parameters -> (a, b)}`
+  selects another one, as `FourierParameters` does: `(1, -1)` is the
+  convention of `numpy.fft.fft`. The transform is computed in machine
+  precision: a list of exact numbers stays unevaluated, and `N` computes it.
+  Both transforms compile to JavaScript for vectors and matrices, including
+  expressions with complex entries and literal Fourier parameters.
+
+- **Associated Legendre functions and spherical harmonics** (CE-2368).
+  `LegendreP(n, m, x)` is the associated Legendre function Pₙᵐ(x) of an
+  integer order, with Mathematica's argument order and the Condon–Shortley
+  phase: `legendreP(2, 1, 0.5)` is −1.299038, and `legendreP(2, 1, x)` is
+  `-3x * sqrt(1 - x^2)`. `LegendreP(n, 0, x)` is `LegendreP(n, x)`, a negative
+  order gives Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and an order m > n gives 0.
+  `SphericalHarmonicY(l, m, θ, φ)` is the spherical harmonic Yₗᵐ(θ, φ), with θ
+  the polar angle and φ the azimuth, in radians in every angular unit:
+  `sphericalHarmonicY(1, 0, 0.5, 0)` is
+  0.428789, and `sphericalHarmonicY(2, 1, theta, phi)` is
+  `-3sin(theta) * cos(theta) * e^(i * phi) * sqrt(5 / (24pi))`. Both compile
+  to JavaScript and GLSL for real arguments; `SphericalHarmonicY` gives a
+  complex value, so `abs(sphericalHarmonicY(2, 1, theta, phi))^2` plots the
+  angular density of a hydrogen orbital.
+
+- **`FindFit` reports the uncertainty of the fitted parameters** (CE-2370).
+  The record that `FindFit` returns has three more fields: `standardErrors`
+  (one per parameter, keyed as `parameters`), `covariance` (the covariance
+  matrix of the parameters, `s² (JᵀJ)⁻¹`, with `J` the Jacobian of the
+  residuals at the returned point and `s² = Σr² / (n − p)`, as a list of lists
+  in the order of the parameter list) and `rSquared` (`1 − Σr² / Σ(y − ȳ)²`).
+  A field is `NaN` where its value is not defined: no more data points than
+  free parameters, a Jacobian that is numerically rank-deficient, a fit that
+  timed out or has no residual. A parameter held fixed by its bounds has a
+  standard error of 0. The static type of the record has the three fields.
+  The `FindRoot` record is unchanged, and `LinearRegression` still returns the
+  pair `(b0, b1)`: for the standard error of a slope, fit
+  `FindFit(data, a x + b, [a, b], [x])`. For x = [1..5] and
+  y = [2.1, 3.9, 6.2, 7.8, 10.1] the slope is 1.99 ± 0.0597.
+
 ### Behavior Changes
 
 - **An integral of a sum whose body ends with the differential inside braces is
@@ -159,6 +237,38 @@
   `error`. A call of a function whose body does such an operation has the type
   `error` too. `Abs` of a set is the number of elements of the set, and is not
   changed.
+
+- **No regular expression of the library uses a lookbehind assertion** (#683,
+  contributed by [nathan-ed](https://github.com/nathan-ed)). Safari supports
+  lookbehind assertions only from version 16.4. In a bundle built for Safari 15
+  (iOS 15), a range type with a hexadecimal bound (`integer<0xA<..0x10>`), the
+  units of a siunitx command (`\qty{3}{m.s^{-1}}`) and the code spans of an
+  Epsil description threw "Invalid group specifier name". The three
+  expressions give the same results as before.
+
+- **With the integration rules, the integral of `sqrt(a + b*x)/sqrt(1 + x^2)`
+  has the right sign for every `a` and `b`** (CE-2390). For symbolic `a` and
+  `b` the result was the negative of an antiderivative when `a > b`: at
+  `a = 1.7`, `b = 0.6`, `x = 0.21` its derivative was `-1.32245` and the
+  integrand is `1.32245`. The integrals that reduce to it were wrong in the
+  same way, among them `integrate(sqrt(a + b*sinh(x)), x)`,
+  `integrate(sinh(x)/sqrt(a + b*sinh(x)), x)` and
+  `integrate((A + B*sinh(x))/sqrt(a + b*sinh(x)), x)` (casbench bench F,
+  case 485). A rule gave two square roots of one complex value, written in two
+  forms, and one of them was split into a product of the roots of its
+  factors, which is the other branch of the root for some values of the
+  parameters. A root of a product with a factor that is not real is now kept
+  whole.
+
+- **An operator that holds its operand reads a dictionary field as its
+  value** (CE-2386). With `let d = {"value" -> 3*(x-1)*(x-2)*x}`,
+  `polynomialGCD(d.value, (x-1)*(x-2), x)` gave `1`, and
+  `polynomialDegree(d.value, x)`, `expand(d.value)`, `D(d.value, x)`,
+  `integrate(d.value, x)` and `solve(d.value, x)` stayed unevaluated; each now
+  gives the value it gives for a name bound to `d.value`. The same applies to
+  `d["value"]`, `first(l)`, `last(l)` and an index of a tuple, and to
+  `integrate(l[1], x)`. The element is read, not evaluated, so a variable of
+  the operator keeps no value.
 
 - **`\rule[raise]{width}{height}` parses as spacing, as `\hspace`** (CE-2325).
   In the raw form, `y=x\rule{0pt}{3ex}` was
@@ -356,6 +466,33 @@
     r
   }
   ```
+
+- **High-precision `Gamma` and `LogGamma` build long Bernoulli tables
+  with a tangent-number recurrence.** On an ARM64 Mac the first
+  5,000-digit evaluation of `Gamma(1/3)` on a fresh engine fell from
+  1.80 s to 1.40 s. Later calls reuse the exact Bernoulli numbers. The
+  engine releases the temporary tangent column after each evaluation. On the
+  same machine, raising precision from 2,000 to 5,000 digits now takes
+  1.42 s for the next evaluation of `Gamma(1/3)`, down from 1.78 s.
+
+- **High-precision `Gamma` and `LogGamma` multiply four consecutive shift
+  factors at a time.** On an ARM64 Mac, a warm 1,000-digit evaluation of
+  `Gamma(1/3)` fell from 1.79 ms to 1.45 ms and `Gamma(7.4)` from
+  1.59 ms to 1.22 ms.
+
+- **High-precision Gamma builds its Bernoulli table faster on first use.**
+  On an ARM64 Mac, the first 1,000-digit evaluation on a fresh engine fell
+  from 20.95 ms to 9.38 ms for `Gamma(1/3)` and from 10.63 ms to 8.04 ms
+  for `Gamma(1250.25)`.
+
+- **High-precision `Gamma` and `LogGamma` use narrower multiplications for
+  the smaller terms in their Stirling series.** On an ARM64 Mac, a warm
+  1,000-digit evaluation of `Gamma(1/3)` fell from 2.50 ms to 1.65 ms,
+  and `Gamma(1250.25)` fell from 1.33 ms to 0.61 ms.
+
+- **High-precision `Gamma` and `LogGamma` evaluate long shift products in
+  pairs.** On an ARM64 Mac, boxing and evaluating `Gamma(1/3)` at 1,000
+  digits fell from 3.47 ms to 2.52 ms on a warm engine.
 
 - **Numerical evaluation of `Zeta(3)` uses a faster series.** On an ARM64 Mac,
   boxing and evaluating `Zeta(3)` at 200 digits fell from 108 µs to 37 µs on

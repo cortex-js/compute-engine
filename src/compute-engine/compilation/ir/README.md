@@ -505,7 +505,9 @@ of every value is settled at compile time and no code tests a value. The rows
 `Imaginary`, `Conjugate`, `Argument` (real), `Equal`, `NotEqual`, `Gamma` (the
 interpreter's complex kernel off the real axis) and `Sign` (`z/|z|`, 0 at 0)
 have a complex signature, and `Norm` of a complex scalar is its `Abs`; another
-row (a comparison, `Floor`, `Mod`, `Max`, ...) declines a complex operand. The
+row (a comparison, `Floor`, `Mod`, `Max`, ...) declines a complex operand.
+`SphericalHarmonicY` reads real operands and gives a complex value (`sphharmy`,
+a `vec2` on GLSL), and declines a complex operand. The
 JavaScript code calls `COMPLEX_FUNCTIONS` (`_SYS.ir`), which the fold calls too:
 the engine's machine complex functions (`SYS_HELPERS` of the runtime), and the
 ring operations part by part. The result of `compile()` follows the result
@@ -2859,6 +2861,15 @@ mode decline it. A list of tuples of other elements, or of tuples of two
 lengths, declines.
 
 ## Matrices
+
+On JavaScript, `Fourier` and `InverseFourier` preserve vector or matrix
+dimensions and return complex cells. The lowering selects the 1D or 2D FFT
+and the real or complex input representation from the operand's IR type.
+Literal Fourier options use the interpreter's convention parser.
+`MatrixExp` uses the interpreter's Padé kernel and preserves the real or
+complex cell representation. Dynamic dimension checks survive a read of
+just the result shape. Complex arrays constructed in the program can feed
+any of these kernels. The usual restriction on complex array inputs applies.
 
 A matrix is a list of rank 2 of real or integer numbers whose rows have a stated
 length (`matrix<real^2x3>`, `list<list<real^3>>`, a literal, a build): a list of

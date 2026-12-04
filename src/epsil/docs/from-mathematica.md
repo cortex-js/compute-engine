@@ -243,6 +243,7 @@ This is the part that needs the least translation:
 | `series[f, {x, 0, n}]` | `series(f, x, 0)` — the tail is a `bigO` term |
 | `Det`, `inverse`, `transpose`, `eigenvalues` | `determinant`, `inverse`, `transpose`, `eigenvalues` |
 | `dot`, `cross`, `linearSolve` | same names |
+| `Fourier[u]`, `InverseFourier[v]`, `FourierParameters -> {a, b}` | `fourier(u)`, `inverseFourier(v)`, `fourier(u, {parameters -> (a, b)})` — same default; a list of exact numbers stays unevaluated, `N(fourier(u))` computes it |
 | `pi`, `Infinity`, `I`, `E` | `pi`, `Infinity`, **`i`**, **`e`** — lowercase |
 | `PrimeQ`, `nextPrime`, `factorInteger`, `divisors` | `isPrime`, `nextPrime`, `factorInteger`, `divisors` |
 | `binomial`, `gcd`, `lcm`, `n!` | same |

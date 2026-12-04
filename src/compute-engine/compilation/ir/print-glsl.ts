@@ -838,6 +838,14 @@ export const GLSL: Syntax = deepFreeze({
       text: '_gpu_ir_orthopoly(4, $0, $1)',
       helpers: ['_gpu_ir_orthopoly'],
     },
+    'alegendrep': {
+      text: '_gpu_ir_alegendre($0, $1, $2)',
+      helpers: ['_gpu_ir_alegendre'],
+    },
+    'sphharmy': {
+      text: '_gpu_ir_sphharm($0, $1, $2, $3)',
+      helpers: ['_gpu_ir_sincospi', '_gpu_ir_sphharm'],
+    },
     'digamma': {
       text: '_gpu_ir_digamma($0)',
       helpers: ['_gpu_ir_sincospi', '_gpu_ir_digamma'],
@@ -1636,6 +1644,111 @@ export const GLSL: Syntax = deepFreeze({
     p1 = p2;
   }
   return sgn * p1;
+}`,
+    // The associated Legendre function Pₙᵐ(x) of an integer degree and
+    // order, as `associatedLegendre()` of `numerics/associated-legendre.ts`
+    // computes it: the recurrence in the degree from Pₘᵐ. NaN for an order
+    // below -n (of the normalized degree n), for an odd order at |x| > 1
+    // (the value is imaginary), for a degree past `MAX_NUMERIC_DEGREE` and
+    // for a value past the floats.
+    _gpu_ir_alegendre: `float _gpu_ir_alegendre(float n, float m, float x) {
+  // A degree or an order that is not an integer has no value, and a float
+  // outside the range of an int has no defined conversion.
+  if (n != floor(n) || m != floor(m)) return ${NAN};
+  float d = n < 0.0 ? -n - 1.0 : n;
+  if (m > d) return 0.0;
+  if (m < -d || d > ${MAX_NUMERIC_DEGREE}.0) return ${NAN};
+  int l = int(d);
+  int mm = int(m);
+  int k = abs(mm);
+  // The value is p1 · 2^(60e), p1 rescaled when it leaves [2^-60, 2^60]: a
+  // start past the floats does not become 0 or inf before the recurrence
+  // brings the value back.
+  const float B = 1152921504606846976.0;
+  const float S = 8.673617379884035e-19;
+  int e = 0;
+  float w = (1.0 - x) * (1.0 + x);
+  float p1 = 1.0;
+  if (w >= 0.0) {
+    float s = sqrt(w);
+    for (int i = 1; i <= k; i++) {
+      p1 *= -float(2 * i - 1) * s;
+      if (abs(p1) > B) { p1 *= S; e++; } else if (p1 != 0.0 && abs(p1) < S) { p1 *= B; e--; }
+    }
+  } else {
+    if (k % 2 == 1) return ${NAN};
+    for (int i = 1; 2 * i <= k; i++) {
+      p1 *= float(4 * i - 3) * float(4 * i - 1) * w;
+      if (abs(p1) > B) { p1 *= S; e++; } else if (p1 != 0.0 && abs(p1) < S) { p1 *= B; e--; }
+    }
+  }
+  if (l > k) {
+    float p0 = p1;
+    p1 = float(2 * k + 1) * x * p0;
+    for (int j = k + 1; j < l; j++) {
+      float p2 = (float(2 * j + 1) * x * p1 - float(j + k) * p0) / float(j - k + 1);
+      p0 = p1;
+      p1 = p2;
+      if (abs(p1) > B) { p0 *= S; p1 *= S; e++; }
+      else if (p1 != 0.0 && abs(p1) < S && abs(p0) < S) { p0 *= B; p1 *= B; e--; }
+    }
+  }
+  if (mm < 0) {
+    if (k % 2 == 1) p1 = -p1;
+    for (int j = l - k + 1; j <= l + k; j++) {
+      p1 /= float(j);
+      if (p1 != 0.0 && abs(p1) < S) { p1 *= B; e--; }
+    }
+  }
+  while (e > 0 && !isinf(p1)) { p1 *= B; e--; }
+  while (e < 0 && p1 != 0.0) { p1 *= S; e++; }
+  return isinf(p1) ? ${NAN} : p1;
+}`,
+    // The spherical harmonic Yₗᵐ(θ, φ) as (re, im), as `sphericalHarmonic()`
+    // of `numerics/associated-legendre.ts` computes it: the normalized
+    // recurrence in the degree, which does not overflow. 0 for |m| > l; NaN
+    // for a negative or non-integer degree, a non-integer order and a
+    // degree past `MAX_NUMERIC_DEGREE`.
+    _gpu_ir_sphharm: `vec2 _gpu_ir_sphharm(float l, float m, float theta, float phi) {
+  // A float outside the range of an int has no defined conversion.
+  if (l < 0.0 || l != floor(l) || m != floor(m)) return vec2(${NAN});
+  if (abs(m) > l) return vec2(0.0);
+  if (l > ${MAX_NUMERIC_DEGREE}.0) return vec2(${NAN});
+  int n = int(l);
+  int mm = int(m);
+  int k = abs(mm);
+  vec2 sc = _gpu_ir_sincospi(theta * 0.3183098861837907);
+  float fk = float(k);
+  // Yₖᵏ(θ, 0) = (-1)ᵏ √((2k+1)/(4π) Πᵢ (2i-1)/(2i)) sinᵏθ, as y · 2^(-60 ex):
+  // y is rescaled when sinᵏθ leaves the floats, and back as the recurrence
+  // grows.
+  const float B = 1152921504606846976.0;
+  const float S = 8.673617379884035e-19;
+  int ex = 0;
+  float y = 0.07957747154594767;
+  for (int i = 1; i <= k; i++) y *= float(2 * i - 1) / float(2 * i);
+  y = sqrt((2.0 * fk + 1.0) * y);
+  for (int i = 1; i <= k; i++) {
+    y *= -sc.x;
+    if (y != 0.0 && abs(y) < S) { y *= B; ex++; }
+  }
+  if (n > k) {
+    float y0 = y;
+    y = sqrt(2.0 * fk + 3.0) * sc.y * y0;
+    for (int j = k + 2; j <= n; j++) {
+      float fj = float(j);
+      float a = sqrt((4.0 * fj * fj - 1.0) / (fj * fj - fk * fk));
+      float b = sqrt(((fj - 1.0) * (fj - 1.0) - fk * fk) / (4.0 * (fj - 1.0) * (fj - 1.0) - 1.0));
+      float y2 = a * (sc.y * y - b * y0);
+      y0 = y;
+      y = y2;
+      if (ex > 0 && abs(y) > B) { y0 *= S; y *= S; ex--; }
+    }
+  }
+  while (ex > 0 && y != 0.0) { y *= S; ex--; }
+  if (mm < 0 && k % 2 == 1) y = -y;
+  vec2 e = _gpu_ir_sincospi(m * phi * 0.3183098861837907);
+  return y * vec2(e.y, e.x);
 }`,
     // hav x = sin²(x/2).
     _gpu_ir_hav: `float _gpu_ir_hav(float x) {

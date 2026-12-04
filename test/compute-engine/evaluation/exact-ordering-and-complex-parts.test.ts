@@ -97,14 +97,14 @@ describe('EQUALITY AGAINST AN ASSUMED EXACT VALUE', () => {
   test('x ≠ √2', () => {
     const e = new ComputeEngine();
     e.assume(e.box(['NotEqual', 'x', ['Sqrt', 2]]));
-    expect(e.verify(e.box(['Equal', 'x', ['Sqrt', 2]]))).toBe(false);
-    expect(e.verify(e.box(['NotEqual', 'x', ['Sqrt', 2]]))).toBe(true);
+    expect(e.verify(e.box(['Equal', 'x', ['Sqrt', 2]])).value).toBe(false);
+    expect(e.verify(e.box(['NotEqual', 'x', ['Sqrt', 2]])).value).toBe(true);
   });
 
   test('a fact stated with a float is still found', () => {
     const e = new ComputeEngine();
     e.assume(e.box(['NotEqual', 'w', 0.5]));
-    expect(e.verify(e.box(['Equal', 'w', 0.5]))).toBe(false);
+    expect(e.verify(e.box(['Equal', 'w', 0.5])).value).toBe(false);
   });
 });
 

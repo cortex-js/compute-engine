@@ -800,7 +800,10 @@ function parseSiunitxUnit(parser: Parser): MathJsonExpression | null {
  * millisecond, as LaTeX prints it.
  */
 function siunitxProductsToDsl(text: string): string {
-  return text.replace(/(?<=[^\s./*^(])\s*\.\s*(?=[^\s\d./*^)+-])/g, '*');
+  // The unit before the `.` is matched and put back, rather than checked by a
+  // lookbehind: Safari supports them only from 16.4 (see
+  // no-lookbehind.test.ts).
+  return text.replace(/([^\s./*^(])\s*\.\s*(?=[^\s\d./*^)+-])/g, '$1*');
 }
 
 /**

@@ -609,23 +609,127 @@ MIT), which works on its own expression type. The design note decides the API
 how a move is checked (differentiation and an exact or interval comparison at
 rational points), and how a hint is read from the trace.
 
-### CE-2026. An on-demand check of the integrator on the casbench H cases
+### CE-2394. An antiderivative reports the conditions of the rules that gave it
 
-**Status:** ready; task, S. Approved 2026-11-29.
-**Witness:** corpus; casbench bench H (`H_osr/rules.tsv`, 641 cases from the
-OpenSymbolicRules integration rules), which reports wrong CE antiderivatives
-(CE-1984, CE-2014).
+**Status:** waits for user (design); capability, M.
+**Witness:** corpus; casbench bench H, cases 7, 8 and 166, and bench F, case
+615, as checked by https://github.com/MathInterchange/certicas:
+`Integrate(x^m, x)` gives `x^(m+1)/(m+1)` and `Integrate((a + b x)^m, x)`
+gives `(a + b x)^(m+1)/(b (m+1))`, with no mention of `m = -1` or `b = 0`.
 
-A script, `npm run check:integration`, outside the Jest suite: it reads the H
-inputs from a local clone of https://github.com/casbench/casbench.github.io,
-integrates each case on the current source, checks the result by numeric
-differentiation at real points (the parameter values of casbench's
-`FPARAMS`), and prints the counts of checked, wrong, unanswered and timed-out
-cases, with the wrong ones listed. casbench's own check is a Julia script
-(`lib/integration_check.jl`); this script is a regression signal between its
-runs, not a copy of it. The F set is left out: it is a sample of the Rubi test
-suites, which `scripts/rubi/` already scores. Each wrong answer becomes an
-issue file.
+The value of `Integrate` stays the generic answer. `expr.explain('Integrate')`
+(`src/compute-engine/rubi/explain-trace.ts`) adds, to each step that applied a
+rule with a condition on a parameter, the condition as an expression
+(`m ≠ -1`, `b ≠ 0`), and the explanation carries their conjunction. A host
+shows "valid for m ≠ -1" next to the answer. The same record gives the region
+of convergence when a transform is added.
+
+The design note decides: where a condition is recorded (a field of
+`ExplainStep`, or one list on `Explanation`); which conditions are kept (a
+condition the assumptions already entail is left out; a condition of a rule on
+the form of the integrand, not on a value, is left out); whether the built-in
+antiderivative, which has no rule conditions, reports the divisions it makes;
+and whether `Integrate` gets an option that returns a `ConditionalExpression`
+or a `Which` with the exceptional case. The count "undefined at an
+exceptional parameter" of `npm run check:integration` measures how many
+answers the record changes.
+
+### CE-2424. The derivative check of the Rubi fallbacks samples parameters in more than one order
+
+**Status:** waits for user (approval); task, S.
+**Witness:** measurement; before the fix of CE-2390
+(`4191a0b92971173263790cfbf781c7f1abbfa774`), the hyperbolic-substitution
+fallback accepted an antiderivative of `Sqrt(a + b Sinh(x))` that is correct
+at `a = 0.41`, `b = 0.94`, the values of its check, and the negative of the
+correct one at `a = 1.7`, `b = 0.6`: the sign depends on whether `a > b`.
+
+`antiderivativeVerifies()` (`src/compute-engine/rubi/driver.ts`) compares a
+central difference of a candidate antiderivative with the integrand. It gives
+each parameter one value: the first parameter it meets gets the seed, and
+each next one 0.53 more. Every parameter is positive, and they always
+increase in the order they occur. Of its nine callers, seven check one such
+assignment, and two (the rational-in-hyperbolic fallbacks) check three seeds,
+0.41, 1.31 and 0.73, each in the same increasing order. An answer whose
+branch depends on the order or the sign of two parameters passes when the
+sampled side is the correct one.
+
+Add a second assignment to every call: the same values in the reverse order
+of the parameters, and a third with a negative value when the integrand has a
+real value there. An answer is accepted only when it passes on each
+assignment where the integrand is finite and real at three or more points.
+The check is fail-closed, so a stricter check turns an answer into an
+unanswered integral, never into a different answer. Measure before and after
+with `npm run check:integration -- --bench H,F --json <file>` and with the
+Rubi test files: report each case that goes from checked to unanswered, with
+the assignment that rejects it. Such a case is a wrong answer for some values
+of its parameters and gets an issue file. Report the added time of the two
+benches too.
+
+### CE-2416. Laplace and Z transforms of rational functions
+
+**Status:** waits for user (approval); capability, L.
+**Witness:** corpus; the transform cases of casbench benches D and E (3 and 9
+cases in the scoreboard of https://github.com/MathInterchange/certicas). The
+Compute Engine has no `LaplaceTransform`, `InverseLaplaceTransform`,
+`ZTransform` or `InverseZTransform` operator.
+
+The unilateral transforms, in both directions, for the class that a table and
+partial fractions cover:
+
+- `LaplaceTransform(f, t, s)` for sums of `t^j e^(a t)`, `t^j e^(a t) cos(w t)`
+  and `t^j e^(a t) sin(w t)`: a rational function of `s`.
+- `InverseLaplaceTransform(F, s, t)` for a rational `F` whose denominator
+  splits over the rationals into linear and quadratic factors, by
+  `PartialFraction`. A polynomial part gives derivatives of the Dirac delta at
+  0, which needs a `DiracDelta` operator (the library has `Heaviside` and
+  `KroneckerDelta`, and no delta distribution).
+- `ZTransform(x, n, z)` and `InverseZTransform(X, z, n)` for sums of
+  Kronecker deltas, `n^j a^n` and `n^j r^n cos(n w)`, `n^j r^n sin(n w)`.
+
+A result is checked by transforming it back and comparing the two rational
+functions exactly. The design note decides the conventions (unilateral, lower
+limit 0 from the left for the Laplace transform), whether the result carries
+its region of convergence (`Re(s) > a`, `|z| > R`; CE-2394 defines how a
+result states a condition), and the name and the rules of the delta
+distribution. A model is `cas/rational-laplace.ts` and
+`cas/rational-ztransform.ts` of https://github.com/MathInterchange/certicas
+(MIT).
+
+### CE-2418. An option of `ce.verify()` that turns the search off
+
+**Status:** waits for user (approval); capability, S.
+**Witness:** plausible; a host that calls `ce.verify()` in a loop and reads
+only `value`. An undecided predicate with free variables runs the search of
+`src/compute-engine/engine-verify-search.ts`: up to 64 points, 10 to 70 ms
+measured on trigonometric predicates, where the answer alone takes about
+1 ms.
+
+`ce.verify(query, { evidence: false })` returns `{ value }` and runs no
+search. The default stays the search. The internal function `verify(ce, …)`
+of `engine-assumptions.ts` already gives the answer alone; the option exposes
+it on the public method.
+
+### CE-2420. The search of `ce.verify()` decides membership in a set expression
+
+**Status:** waits for user (approval); capability, S.
+**Witness:** plausible; with `x` declared `real`,
+`ce.assume(Element(x, Interval(0, 1)))` then `ce.verify('x^2 = x')` gives
+`{ value: undefined }` with no counterexample and no example. Every point of
+the search is dropped, because the membership of a point in the interval is
+not decided. The same holds for an assumption of membership in `Set(1, 2, 3)`,
+in `Range(1, 5)` and in `Union(NegativeIntegers, PositiveIntegers)`, and for
+`Element(x, Interval(0, 1))` as the predicate.
+
+`decideExactly()` (`src/compute-engine/engine-verify-search.ts`) decides
+`Element` and `NotElement` of an exact rational only for the 15
+standard-library number sets of `NAMED_SETS`. Add the set expressions whose
+membership of an exact rational is an exact comparison: `Interval` with exact
+rational bounds (open and closed ends), `Range` with integer bounds and step,
+`Set` of exact rational elements, and `Union`, `Intersection` and
+`Complement` of sets that are decided. Every other set stays undecided. The
+engine's own `Element` at the point must give the same answer; a test compares
+the two on each form. `ImaginaryNumbers` stays out: the engine says 0 is not
+a member, which is a convention to settle first.
 
 ## Numeric evaluation and special functions
 

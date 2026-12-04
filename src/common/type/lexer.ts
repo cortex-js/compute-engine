@@ -384,9 +384,10 @@ export class Lexer {
       // sign, a decimal point): after the opening bracket `real<..<3>` the
       // `<` is that bracket, not a marker, and `real <..` is not adjacent.
       // A hexadecimal bound can end with a letter digit (`0xA<..`), so the
-      // whole literal before the `<` is checked for it.
+      // whole literal before the `<` is checked for it. No lookbehind here:
+      // Safari supports them only from 16.4 (see no-lookbehind.test.ts).
       (/[0-9.∞o+-]/.test(this.input[this.pos - 1]) ||
-        /(?<![0-9A-Za-z_])0[xX][0-9a-fA-F]+$/.test(
+        /(?:^|[^0-9A-Za-z_])0[xX][0-9a-fA-F]+$/.test(
           this.input.slice(0, this.pos)
         ))
     ) {

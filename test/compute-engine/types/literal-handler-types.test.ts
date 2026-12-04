@@ -181,7 +181,7 @@ describe('widenValueTypes — the §4.3 walker', () => {
     // Nominal is the default (`alias: true` is the opt-out), and the
     // options object accepts no `nominal` member — the previous
     // `{ nominal: true }` argument was an invalid option that silently
-    // did nothing (ts-jest does not typecheck, so nothing caught it).
+    // did nothing (Jest does not typecheck, so nothing caught it).
     e.declareType('LinkedList', 'tuple<value: integer, next: LinkedList>');
     const rec = e.type('LinkedList').type;
     expect(widenValueTypes(rec)).toBe(rec);

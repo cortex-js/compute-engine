@@ -91,6 +91,10 @@ import { lambertWComplex } from '../numerics/lambert-w-complex.js';
 import { stieltjesGammaReal } from '../numerics/stieltjes.js';
 import { clausen } from '../numerics/clausen.js';
 import { orthogonalPolynomial } from '../numerics/orthogonal-polynomials.js';
+import {
+  associatedLegendre,
+  sphericalHarmonic,
+} from '../numerics/associated-legendre.js';
 import { polylogOrderComplex, polylogOrderReal } from '../numerics/polylog.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
 import {
@@ -1723,6 +1727,10 @@ export const REAL_FUNCTIONS = Object.freeze({
   // recurrence.
   laguerrela: (n: number, a: number, x: number): number =>
     orthogonalPolynomial('LaguerreL', n, x, a),
+  // `LegendreP(n, m, x)`, the associated Legendre function: NaN where the
+  // value is not real or the interpreter leaves the call unevaluated.
+  alegendrep: (n: number, m: number, x: number): number =>
+    associatedLegendre(n, m, x),
   // The principal branch, and the branch `k` (an integer).
   lambertw: (x: number): number => lambertW(x),
   lambertwk: (x: number, k: number): number => lambertW(x, k),
@@ -2212,6 +2220,12 @@ export const COMPLEX_FUNCTIONS = Object.freeze({
   chyp2f1: (a: Cx, b: Cx, c: Cx, z: Cx): Cx =>
     SYS_HELPERS.chypergeometric2F1(a, b, c, z),
   clambertw: (z: Cx): Cx => SYS_HELPERS.clambertW(z),
+  // `SphericalHarmonicY(l, m, θ, φ)` of a real θ and φ: the interpreter's
+  // kernel; NaN parts where the interpreter leaves the call unevaluated.
+  sphharmy: (l: number, m: number, theta: number, phi: number): Cx => {
+    const [re, im] = sphericalHarmonic(l, m, theta, phi);
+    return { re, im };
+  },
   // The smooth escape time of `z -> z^2 + c` (`Mandelbrot(c, n)`,
   // `Julia(z, c, n)`), the interpreter's function. NaN where the
   // interpreter gives the call unevaluated: a point that is not finite, or a

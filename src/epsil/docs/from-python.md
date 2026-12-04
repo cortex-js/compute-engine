@@ -232,6 +232,7 @@ bites more often because Epsil's constants are ordinary names.
 | `10 ** 100` (bigint) | `10^100` — same unbounded integers |
 | `complex(2, 3)` | `2 + 3i` |
 | `statistics.mean/median` | `mean`, `median`, `variance`, `standardDeviation` |
+| `numpy.fft.fft(x)`, `numpy.fft.ifft(X)` | `fourier(x, {parameters -> (1, -1)})`, `inverseFourier(X, {parameters -> (1, -1)})`; without the option, the convention is Mathematica's (`1/√n`, `e^(+2πi…)`) |
 | `math.gcd`, `math.factorial` | `gcd`, `lcm`, `n!` |
 | *(SymPy territory)* | `simplify`, `solve`, `D`, `integrate`, `limit`, `series` are built in |
 

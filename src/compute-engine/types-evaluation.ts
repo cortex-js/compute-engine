@@ -22,6 +22,7 @@ import type {
   RuleSteps as KernelRuleSteps,
   ExplainStep as KernelExplainStep,
   Explanation as KernelExplanation,
+  VerifyResult as KernelVerifyResult,
   Scope as KernelScope,
   InspectableScope as KernelInspectableScope,
   NarrowingSink as KernelNarrowingSink,
@@ -164,3 +165,16 @@ export type FactSubject = KernelFactSubject<BoxedValueDefinition>;
  * @category Assumptions
  */
 export type FactRecord = KernelFactRecord<BoxedValueDefinition>;
+
+/**
+ * The result of `ce.verify()`, specialized to this engine/runtime model.
+ *
+ * ```ts
+ * ce.declare('x', 'real');
+ * ce.verify('\\sqrt{x^2} = x');
+ * // -> { value: undefined, counterexample: { x: -1 }, example: { x: 0 } }
+ * ```
+ *
+ * @category Assumptions
+ */
+export type VerifyResult = KernelVerifyResult<Expression>;

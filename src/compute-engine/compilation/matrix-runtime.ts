@@ -16,6 +16,8 @@
  * shape of the result.
  */
 
+import { dft, dft2, type ComplexVector } from '../numerics/fourier.js';
+import { matrixExponential } from '../numerics/matrix-exponential.js';
 import { numberMatrixInverse } from '../numerics/linear-algebra.js';
 import { MAX_MATRIX_POWER_EXPONENT } from '../numerics/value-scaled-caps.js';
 
@@ -176,7 +178,62 @@ function matrixRowReduce(
   return out;
 }
 
+type Complex = { re: number; im: number };
+
+/** The lowering selects the cell representation and rank before execution. */
+function transformKernels<T>(
+  real: (x: T) => number,
+  imaginary: (x: T) => number
+) {
+  const parts = (data: T[]): ComplexVector => ({
+    re: Float64Array.from(data, real),
+    im: Float64Array.from(data, imaginary),
+  });
+  const cell = (v: ComplexVector, i: number): Complex => ({
+    re: v.re[i] + 0,
+    im: v.im[i] + 0,
+  });
+  function fourier(data: T[], sign: 1 | -1, exponent: number): Complex[] {
+    const n = data.length;
+    const result = dft(parts(data), sign, n ** exponent);
+    return Array.from({ length: n }, (_, i) => cell(result, i));
+  }
+  function fourier2(data: T[][], sign: 1 | -1, exponent: number): Complex[][] {
+    const rows = data.length;
+    const cols = data[0].length;
+    const result = dft2(
+      parts(data.flat()),
+      rows,
+      cols,
+      sign,
+      (rows * cols) ** exponent
+    );
+    return data.map((row, i) => row.map((_, j) => cell(result, i * cols + j)));
+  }
+  function exp(data: T[][]) {
+    const result = matrixExponential(
+      data.map((row) => row.map(real)),
+      data.map((row) => row.map(imaginary))
+    );
+    if (!result) throw new RangeError('MatrixExp has no finite machine result');
+    return result;
+  }
+  return { fourier, fourier2, exp };
+}
+
+const realKernels = transformKernels<number>((x) => x, () => 0);
+const complexKernels = transformKernels<Complex>((x) => x.re, (x) => x.im);
+
 export const MATRIX_HELPERS = {
+  fourier: realKernels.fourier,
+  fourier2: realKernels.fourier2,
+  complexFourier: complexKernels.fourier,
+  complexFourier2: complexKernels.fourier2,
+  matrixExp: (m: number[][]) => realKernels.exp(m).re,
+  complexMatrixExp: (m: Complex[][]) => {
+    const { re, im } = complexKernels.exp(m);
+    return re.map((row, i) => row.map((x, j) => ({ re: x, im: im[i][j] })));
+  },
   matrixDeterminant,
   matrixInverse,
   matrixPower,

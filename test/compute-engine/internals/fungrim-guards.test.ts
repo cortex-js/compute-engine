@@ -385,13 +385,13 @@ describe('Fungrim complex-domain guard acceptance (design §11)', () => {
         const ce = makeEngine();
         ce.pushScope();
         assumeGuard(ce, guard);
-        expect(ce.verify(ce.expr(guard as any))).toBe(true);
+        expect(ce.verify(ce.expr(guard as any)).value).toBe(true);
         ce.popScope();
       });
 
       it('negative control: undefined (not false) without assumptions', () => {
         const ce = makeEngine();
-        expect(ce.verify(ce.expr(guard as any))).toBeUndefined();
+        expect(ce.verify(ce.expr(guard as any)).value).toBeUndefined();
       });
     }
   );
@@ -413,7 +413,7 @@ describe('Fungrim complex-domain guard acceptance (design §11)', () => {
         // Pinned current behavior: not dischargeable... but sound.
         // If this starts returning `true`, the entry can be promoted to
         // the dischargeable list above.
-        expect(ce.verify(ce.expr(guard as any))).toBeUndefined();
+        expect(ce.verify(ce.expr(guard as any)).value).toBeUndefined();
         ce.popScope();
       });
     }
@@ -428,9 +428,9 @@ describe('Fungrim complex-domain guard acceptance (design §11)', () => {
     ];
     ce.pushScope();
     assumeGuard(ce, guard);
-    expect(ce.verify(ce.expr(guard as any))).toBe(true);
+    expect(ce.verify(ce.expr(guard as any)).value).toBe(true);
     ce.popScope();
-    expect(ce.verify(ce.expr(guard as any))).toBeUndefined();
+    expect(ce.verify(ce.expr(guard as any)).value).toBeUndefined();
   });
 });
 

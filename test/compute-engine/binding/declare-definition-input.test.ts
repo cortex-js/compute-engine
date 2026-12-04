@@ -7,7 +7,7 @@ import type {
 
 // The type-level pins in this file (the contextual typing of handler
 // parameters, the `@ts-expect-error` lines) are checked by
-// `scripts/typecheck.sh`; ts-jest does not type-check, so the jest run alone
+// `scripts/typecheck.sh`; Jest does not type-check, so the jest run alone
 // proves only the runtime behavior.
 
 describe('ce.declare() with a boxed operator definition', () => {

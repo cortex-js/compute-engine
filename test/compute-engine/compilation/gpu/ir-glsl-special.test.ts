@@ -156,6 +156,23 @@ const CASES: Case[] = [
     points: [[0, 0.3], [1, -0.7], [3, 0.5], [6, 1.5], [10, -2.5], [-1, 0.5]] },
   { op: 'LaguerreL', inputs: ['n', 'x'], rel: 1e-5, abs: 1e-5,
     points: [[0, 0.3], [1, -0.7], [3, 0.5], [6, 1.5], [10, 4], [-2, 0.5]] },
+  // CE-2368: the associated Legendre function and the spherical harmonics.
+  { op: 'LegendreP', inputs: ['n', 'm', 'x'], rel: 1e-5, abs: 1e-5,
+    points: [[2, 1, 0.5], [2, -1, 0.5], [5, 3, -0.3], [8, 0, 0.9], [3, 4, 0.2], [1, -2, 0.5], [2, 2, 3], [1, 1, 3], [-3, 1, 0.5],
+      [1, 2e6, 0.5]] },
+  // A value in the floats whose factors are not: 1/50! (Pₙ⁻ᵐ), sin⁸⁰θ.
+  { op: 'LegendreP', inputs: ['n', 'm', 'x'], rel: 1e-5, abs: 1e-45,
+    points: [[25, -25, 0], [30, -26, 0.5]] },
+  { op: 'SphericalHarmonicY', inputs: ['n', 'm', 'x', 'y'], rel: 1e-4, abs: 1e-45,
+    json: ['Real', ['SphericalHarmonicY', 'n', 'm', 'x', 'y']],
+    points: [[300, 80, 0.3, 0], [200, 120, 0.3, 0]] },
+  { op: 'SphericalHarmonicY', inputs: ['x', 'y'], rel: 1e-5, abs: 1e-6,
+    json: ['Abs', ['SphericalHarmonicY', 2, 1, 'x', 'y']],
+    points: [[0.7, 0.3], [0, 1], [1.5, -2], [3, 0.5]] },
+  { op: 'SphericalHarmonicY', inputs: ['n', 'm', 'x', 'y'], rel: 1e-5, abs: 1e-6,
+    json: ['Real', ['SphericalHarmonicY', 'n', 'm', 'x', 'y']],
+    points: [[1, 0, 0.5, 0], [2, 1, 0.7, 0.3], [2, -1, 0.7, 0.3], [6, 3, 1.2, -0.8], [3, 4, 0.5, 0.5], [-1, 0, 0.5, 0],
+      [2, 3e6, 0.5, 0.5]] },
   // CE-1511. Next to -1/e the condition of W₀ is 1/(1 + W₀): the series
   // (below -1/e + 0.01), Halley's iteration and Newton's iteration of the
   // logarithm (above e) each meet the tolerance; NaN below -1/e. The float

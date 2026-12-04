@@ -81,7 +81,7 @@ function predicateFromArg(
 
 /** Box the predicate argument, per the rules described on
  * `predicateFromArg`. */
-function boxPredicate(
+export function boxPredicate(
   ce: IComputeEngine,
   predicate: Expression | string,
   who: 'assume' | 'verify'

@@ -74,6 +74,7 @@ import {
   type FitScanProblem,
   type FitScanRows,
 } from './fit-scan.js';
+import { singularValueDecomposition } from './numerics/linear-algebra.js';
 import { fitSlicePool, isKernelPool, isShippableCode } from './kernel-pool.js';
 import type { StoredKernel, WireFitProblem } from './kernel-protocol.js';
 
@@ -332,6 +333,10 @@ function parseVars(varsExpr: Expression): string[] | null {
  *   signed pair `+∞ | −∞`, not `+∞` alone: a record field holding the
  *   literal `+∞` is typed by its tier, which is that pair.
  * - `iterations`: an integer.
+ * - `FindFit` only: `standardErrors` (one field per parameter, as
+ *   `parameters`), `covariance` (a `p × p` matrix) and `rSquared`, each
+ *   entry a finite float or `NaN` where the value is not defined
+ *   (`fitStatistics`).
  *
  * Record types are closed, so the keys that only some calls write are
  * optional fields: `timedOut` (a boolean) and `phase` (a string), which only
@@ -341,7 +346,8 @@ function parseVars(varsExpr: Expression): string[] | null {
  * One value is outside this type, by decision: a deadline that fires while
  * the parameter starts are evaluated (`parseParamSpecs` evaluates each start
  * and bound) leaves `timeoutRecord` with no parameter names, and the record
- * has `parameters: {}`. Typing each parameter `nan | real` to admit a
+ * has `parameters: {}` (and, for `FindFit`, `standardErrors: {}` and
+ * `covariance: []`). Typing each parameter `nan | real` to admit a
  * report of `NaN` in that case would weaken every read of a parameter, for
  * a case that needs a time limit shorter than the evaluation of a few
  * constants (user decision, 2026-10-22).
@@ -391,6 +397,23 @@ export function fitRecordType(
     iterations: 'integer',
   };
   if (operator === 'FindRoot') elements.stationary = 'boolean';
+  if (operator === 'FindFit') {
+    const realOrNaN: Type = { kind: 'union', types: ['real', 'nan'] };
+    elements.standardErrors =
+      names === undefined
+        ? { kind: 'dictionary', values: realOrNaN }
+        : {
+            kind: 'record',
+            elements: Object.fromEntries(names.map((n) => [n, realOrNaN])),
+          };
+    const p = names?.length ?? -1;
+    elements.covariance = {
+      kind: 'list',
+      elements: realOrNaN,
+      dimensions: [p, p],
+    };
+    elements.rSquared = realOrNaN;
+  }
   elements.timedOut = 'boolean';
   elements.phase = 'string';
   elements.route = 'string';
@@ -1145,13 +1168,16 @@ const TRUE_ = (ce: IComputeEngine) => ce.symbol('True');
  */
 type FitPhase = 'setup' | 'solve';
 
-/** Build the `Dictionary` result record. */
+/** Build the `Dictionary` result record. `statistics` gives the fields of
+ * the `FindFit` record that describe the uncertainty of the fit
+ * (`fitStatistics`); without it, they are `NaN`. */
 function buildRecord(
   ce: IComputeEngine,
   paramNames: string[],
   result: LMResult,
   operator: FitOperator,
-  phase: FitPhase = 'solve'
+  phase: FitPhase = 'solve',
+  statistics?: FitStatistics
 ): Expression {
   const paramEntries = paramNames.map((name, j) =>
     // A fitted value is a float, even when it is an integer
@@ -1184,6 +1210,30 @@ function buildRecord(
         result.stationary ? TRUE_(ce) : FALSE_(ce)
       )
     );
+  if (operator === 'FindFit') {
+    const p = paramNames.length;
+    const stats = statistics ?? undefinedFitStatistics(p);
+    const float = (x: number) => ce.number(ce._inexactNumericValue(x + 0));
+    entries.push(
+      ce.tuple(
+        ce.string('standardErrors'),
+        ce.function(
+          'Dictionary',
+          paramNames.map((name, j) =>
+            ce.tuple(ce.string(name), float(stats.standardErrors[j]))
+          )
+        )
+      ),
+      ce.tuple(
+        ce.string('covariance'),
+        ce.function(
+          'List',
+          stats.covariance.map((row) => ce.function('List', row.map(float)))
+        )
+      ),
+      ce.tuple(ce.string('rSquared'), float(stats.rSquared))
+    );
+  }
   // Present ONLY when the call was cut short by an evaluation deadline
   // (Tycho item 118 + addendum) — the normal-path record is unchanged, so
   // existing consumers see no new key. `phase` says whether anything was
@@ -1195,6 +1245,171 @@ function buildRecord(
     entries.push(ce.tuple(ce.string('phase'), ce.string(phase)));
   }
   return ce.function('Dictionary', entries);
+}
+
+/** The fields of the `FindFit` record that describe the uncertainty of the
+ * fit (`fitStatistics`), in the order of the parameter specs. */
+interface FitStatistics {
+  standardErrors: number[];
+  covariance: number[][];
+  rSquared: number;
+}
+
+/** The statistics of a fit with no value for any of them: every entry is
+ * `NaN`. */
+function undefinedFitStatistics(p: number): FitStatistics {
+  return {
+    standardErrors: new Array(p).fill(NaN),
+    covariance: Array.from({ length: p }, () => new Array(p).fill(NaN)),
+    rSquared: NaN,
+  };
+}
+
+/**
+ * The uncertainty of the fitted parameters of `FindFit` at the returned
+ * point, from the linear approximation of the model there:
+ *
+ * - `covariance`: `s² (JᵀJ)⁻¹`, with `J` the Jacobian of the residuals at
+ *   the returned point over the free parameters, `s² = Σr² / (n − q)`, `n`
+ *   the number of data rows (of every model of a joint fit) and `q` the
+ *   number of free parameters.
+ * - `standardErrors`: the square roots of the diagonal of `covariance`.
+ * - `rSquared`: `1 − Σr² / Σ(y − ȳ)²`, with `ȳ` the mean of the targets of
+ *   every row (one mean over all the rows of a joint fit).
+ *
+ * A parameter held fixed by its bounds (`lo = hi`) is not free: its
+ * standard error and its covariance with every parameter are 0. A free
+ * parameter at one of its bounds is treated as any other: the linear
+ * approximation ignores the bounds.
+ *
+ * An entry is `NaN` when its value is not defined, and never a finite value
+ * that the computation cannot support:
+ *
+ * - `covariance` and `standardErrors` (of the free parameters): no Jacobian
+ *   (`J` undefined: the deadline expired, or the record has no residual),
+ *   `Σr²` not finite, `n ≤ q`, an entry of `J` that is not finite, or `J`
+ *   numerically rank deficient. `J` is rank deficient when, with its
+ *   columns scaled to unit norm, its smallest singular value is at most
+ *   `√ε` times its largest (the condition number of `JᵀJ` reaches `1/ε`),
+ *   or `ε^(1/4)` times when a column of `J` is a finite difference (whose
+ *   relative error is about `√ε`, so that the error of the covariance stays
+ *   about `10⁻⁴` or less). A parameter that the model does not mention
+ *   gives a zero column, so the matrix is rank deficient.
+ * - `rSquared`: `Σr²` not finite, or `Σ(y − ȳ)²` zero or not finite.
+ *
+ * The singular value decomposition of `J` (`singularValueDecomposition`)
+ * gives `(JᵀJ)⁻¹ = V Σ⁻² Vᵀ` without forming `JᵀJ`, which would square the
+ * condition number.
+ */
+function fitStatistics(
+  units: FitUnit[],
+  specs: ParamSpec[],
+  residualNorm: number,
+  jacobian: number[][] | undefined
+): FitStatistics {
+  const p = specs.length;
+  const stats = undefinedFitStatistics(p);
+  const free: number[] = [];
+  specs.forEach((s, j) => {
+    if (s.lo < s.hi) free.push(j);
+    else {
+      stats.standardErrors[j] = 0;
+      for (let i = 0; i < p; i++)
+        stats.covariance[i][j] = stats.covariance[j][i] = 0;
+    }
+  });
+
+  const ys: number[] = [];
+  for (const unit of units) for (const row of unit.rows) ys.push(row.y);
+  const n = ys.length;
+  const rss = residualNorm * residualNorm;
+  // Equal targets have `Σ(y − ȳ)² = 0`, but the rounded mean of equal
+  // values (three times `0.1`) can differ from them, which would give a
+  // small positive sum: they are tested first.
+  if (Number.isFinite(rss) && n > 0 && ys.some((y) => y !== ys[0])) {
+    const mean = ys.reduce((a, b) => a + b, 0) / n;
+    const sst = ys.reduce((a, y) => a + (y - mean) * (y - mean), 0);
+    // `Σr² / Σ(y − ȳ)²` can overflow for targets that are nearly equal:
+    // the value is then not a float, and the field stays `NaN`.
+    const rSquared = sst > 0 && Number.isFinite(sst) ? 1 - rss / sst : NaN;
+    if (Number.isFinite(rSquared)) stats.rSquared = rSquared;
+  }
+
+  const q = free.length;
+  if (
+    q === 0 ||
+    jacobian === undefined ||
+    jacobian.length !== n ||
+    !Number.isFinite(rss) ||
+    n <= q
+  )
+    return stats;
+
+  // The columns of the free parameters, scaled to unit norm. The norm is
+  // scaled by the largest entry, so that the squares do not overflow.
+  const norms = free.map((j) => {
+    let largest = 0;
+    for (const row of jacobian) largest = Math.max(largest, Math.abs(row[j]));
+    if (!(largest > 0) || !Number.isFinite(largest)) return largest;
+    let sum = 0;
+    for (const row of jacobian) sum += (row[j] / largest) ** 2;
+    return largest * Math.sqrt(sum);
+  });
+  if (norms.some((d) => !(d > 0) || !Number.isFinite(d))) return stats;
+  const scaled = jacobian.map((row) => free.map((j, k) => row[j] / norms[k]));
+  const svd = singularValueDecomposition(
+    scaled,
+    scaled.map((row) => row.map(() => 0))
+  );
+  if (svd === undefined) return stats;
+  const { sigma, vRe: v } = svd;
+  const finiteDifference = units.some((u) => free.some((j) => !u.deriv[j]));
+  const tolerance = finiteDifference
+    ? Math.pow(Number.EPSILON, 0.25)
+    : Math.sqrt(Number.EPSILON);
+  if (!(sigma[q - 1] > tolerance * sigma[0])) return stats;
+
+  const s2 = rss / (n - q);
+  const block: number[][] = [];
+  for (let a = 0; a < q; a++) {
+    block.push([]);
+    for (let b = 0; b <= a; b++) {
+      let sum = 0;
+      for (let k = 0; k < q; k++) sum += (v[a][k] * v[b][k]) / sigma[k] ** 2;
+      block[a][b] = (s2 * sum) / (norms[a] * norms[b]);
+    }
+  }
+  if (block.some((row) => row.some((x) => !Number.isFinite(x)))) return stats;
+  for (let a = 0; a < q; a++) {
+    for (let b = 0; b <= a; b++) {
+      stats.covariance[free[a]][free[b]] = block[a][b];
+      stats.covariance[free[b]][free[a]] = block[a][b];
+    }
+    stats.standardErrors[free[a]] = Math.sqrt(block[a][a]);
+  }
+  return stats;
+}
+
+/** The Jacobian of the residuals at `theta`, for `fitStatistics`, or
+ * `undefined` when there is none to compute: the record has no residual
+ * (`residualNorm` is `NaN`), or the solve timed out, so that the deadline
+ * has expired. A deadline that expires during the evaluation gives
+ * `undefined` too; every other throw propagates. */
+function* jacobianAtSteps(
+  cb: FitCallbacks,
+  result: LMResult,
+  rowSteps: boolean
+): Steps<number[][] | undefined> {
+  if (result.timedOut || !Number.isFinite(result.residualNorm))
+    return undefined;
+  try {
+    return rowSteps
+      ? yield* cb.jacobianSteps(result.theta)
+      : cb.jacobian(result.theta);
+  } catch (e) {
+    if (!isTimeoutCancellation(e)) throw e;
+    return undefined;
+  }
 }
 
 /**
@@ -1525,8 +1740,8 @@ function* solveSteps(
     return ce.error('unexpected-argument', 'no residual units');
 
   const theta0 = specs.map((s) => s.start);
-  const { lo, hi, residual, jacobian, residualSteps, jacobianSteps } =
-    makeCallbacks(ce, units, specs, deadlineFrame, signal);
+  const cb = makeCallbacks(ce, units, specs, deadlineFrame, signal);
+  const { lo, hi, residual, jacobian, residualSteps, jacobianSteps } = cb;
   const solverTolerance = solverToleranceOf(ce, operator);
 
   // A deadline expiring during the starting-point evaluation or the solver's
@@ -1565,11 +1780,22 @@ function* solveSteps(
     };
   }
 
+  const statistics =
+    operator === 'FindFit'
+      ? fitStatistics(
+          units,
+          specs,
+          result.residualNorm,
+          yield* jacobianAtSteps(cb, result, rowSteps)
+        )
+      : undefined;
   return buildRecord(
     ce,
     specs.map((s) => s.name),
     result,
-    operator
+    operator,
+    'solve',
+    statistics
   );
 }
 
@@ -2232,8 +2458,11 @@ function solveGlobal(
 ): Expression | undefined {
   const search = prepareGlobalSearch(ce, units, specs, scans, operator);
   if ('done' in search) return search.done;
-  return search.finish(
-    runFitPlanSync(search.plan(), new InlineFitExecutor(search.kernel))
+  return runStepsSync(
+    search.finish(
+      runFitPlanSync(search.plan(), new InlineFitExecutor(search.kernel)),
+      false
+    )
   );
 }
 
@@ -2253,7 +2482,13 @@ interface GlobalSearch {
    * function it evaluates compiled to code a worker can run; `undefined`
    * otherwise (and when the search is not separable). */
   wire: WireFitProblem | undefined;
-  finish: (outcome: GlobalSearchOutcome | 'no-finite-value') => Expression;
+  /** The record from the outcome of the plan, as a step function. With
+   * `rowSteps`, the Jacobian of the statistics yields between rows, as in
+   * `solveSteps`. */
+  finish: (
+    outcome: GlobalSearchOutcome | 'no-finite-value',
+    rowSteps: boolean
+  ) => Steps<Expression>;
 }
 
 /**
@@ -2544,26 +2779,50 @@ function prepareGlobalSearch(
     kernel,
     separable,
     wire,
-    finish: (outcome) =>
-      globalRecord(ce, names, thetaAt, scans, outcome, operator),
+    finish: (outcome, rowSteps) =>
+      globalRecordSteps(
+        ce,
+        names,
+        thetaAt,
+        scans,
+        outcome,
+        operator,
+        operator === 'FindFit'
+          ? function* (r) {
+              return fitStatistics(
+                units,
+                specs,
+                r.residualNorm,
+                yield* jacobianAtSteps(cb, r, rowSteps)
+              );
+            }
+          : undefined
+      ),
   };
 }
 
-/** The record of a global search from the outcome of its plan. */
-function globalRecord(
+/** The record of a global search from the outcome of its plan, as a step
+ * function. `statisticsAt` gives the statistics of a `FindFit` record at
+ * the returned point (`fitStatistics`). */
+function* globalRecordSteps(
   ce: IComputeEngine,
   names: string[],
   thetaAt: (point: number[]) => number[],
   scans: GlobalScan[],
   outcome: GlobalSearchOutcome | 'no-finite-value',
-  operator: FitOperator
-): Expression {
+  operator: FitOperator,
+  statisticsAt?: (result: LMResult) => Steps<FitStatistics>
+): Steps<Expression> {
   if (outcome === 'no-finite-value')
     return ce.error(
       'unexpected-argument',
       `${operator}: the ${operator === 'FindFit' ? 'model' : 'system'} has no finite value in the global range`
     );
   const { best, bestScanned, bestUnscored, iterations, timedOut } = outcome;
+  const record = function* (result: LMResult): Steps<Expression> {
+    const statistics = statisticsAt ? yield* statisticsAt(result) : undefined;
+    return buildRecord(ce, names, result, operator, 'solve', statistics);
+  };
 
   // The best evaluated grid point can beat every finished solver run: in the
   // multi-start a later start is recorded in `bestScanned` before its run,
@@ -2575,52 +2834,37 @@ function globalRecord(
     (best === undefined || Math.sqrt(bestScanned[1]) < best.residualNorm)
   ) {
     const [theta, rss] = bestScanned;
-    return buildRecord(
-      ce,
-      names,
-      {
-        theta,
-        converged: false,
-        stationary: false,
-        residualNorm: Math.sqrt(rss),
-        iterations,
-        ...(timedOut ? { timedOut: true } : {}),
-      },
-      operator
-    );
+    return yield* record({
+      theta,
+      converged: false,
+      stationary: false,
+      residualNorm: Math.sqrt(rss),
+      iterations,
+      ...(timedOut ? { timedOut: true } : {}),
+    });
   }
   if (best === undefined) {
     // Nothing was evaluated on every row before the budget expired: the best
     // point of a scan on a sample of the rows, or else the lower corner of
     // the range, with no residual (`NaN`: it was not computed over every
     // row).
-    return buildRecord(
-      ce,
-      names,
-      {
-        theta: bestUnscored ?? thetaAt(scans.map((s) => s.lo)),
-        converged: false,
-        stationary: false,
-        residualNorm: NaN,
-        iterations,
-        ...(timedOut ? { timedOut: true } : {}),
-      },
-      operator
-    );
+    return yield* record({
+      theta: bestUnscored ?? thetaAt(scans.map((s) => s.lo)),
+      converged: false,
+      stationary: false,
+      residualNorm: NaN,
+      iterations,
+      ...(timedOut ? { timedOut: true } : {}),
+    });
   }
   // A search cut short by the deadline did not examine every candidate, so
   // it never reports convergence, even when the winning run converged.
-  return buildRecord(
-    ce,
-    names,
-    {
-      ...best,
-      converged: best.converged && !timedOut,
-      iterations,
-      ...(timedOut ? { timedOut: true } : {}),
-    },
-    operator
-  );
+  return yield* record({
+    ...best,
+    converged: best.converged && !timedOut,
+    iterations,
+    ...(timedOut ? { timedOut: true } : {}),
+  });
 }
 
 const clamp = (x: number, lo: number, hi: number): number =>
@@ -3080,11 +3324,12 @@ async function solveSetupAsync(
         search.plan(),
         new AsyncInlineFitExecutor(search.kernel, pacer, inContext)
       );
-      return withRoute(
-        ce,
-        answer(inContext(() => search.finish(outcome))),
-        onThisThread(reason)
+      const value = await runStepsAsync(
+        search.finish(outcome, true),
+        pacer,
+        inContext
       );
+      return withRoute(ce, answer(value), onThisThread(reason));
     } catch (e) {
       return withRoute(ce, timeoutOrThrow(e), onThisThread(reason));
     }
@@ -3109,11 +3354,12 @@ async function solveSetupAsync(
         );
   try {
     const outcome = await runFitPlanAsync(search.plan(), executor);
-    return withRoute(
-      ce,
-      answer(inContext(() => search.finish(outcome))),
-      routeTaken()
+    const value = await runStepsAsync(
+      search.finish(outcome, true),
+      pacer,
+      inContext
     );
+    return withRoute(ce, answer(value), routeTaken());
   } catch (e) {
     // The executors catch the deadline in the tasks; this is the net for
     // one that escapes between them, reported as the synchronous route

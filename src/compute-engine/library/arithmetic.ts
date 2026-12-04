@@ -9774,7 +9774,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       description:
         'Natural exponential function: e^x. Applied to a matrix (or any ' +
         'collection), it broadcasts ELEMENTWISE — it is NOT the matrix ' +
-        'exponential e^M (which is not currently implemented).',
+        'exponential e^M, which is `MatrixExp`.',
       wikidata: 'Q168698',
       complexity: 3500,
 

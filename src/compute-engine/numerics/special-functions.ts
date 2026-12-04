@@ -1317,23 +1317,67 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   const one = 1n << B;
   let wFp = toGridBits(z, B);
 
-  // The product is `mant · 2^exp`. `mant` keeps at least `bits + 32`
-  // significant bits; it is shifted down when it has 512 bits more.
+  // Group four factors from a long shift. For x = z+i, the factor
+  // x(x+1)(x+2)(x+3) is quartic, so forward differences at stride four
+  // form a recurrence of additions. Write the quartic as y(y+2) with
+  // y = x(x+3). Its stride-four increment is 8x+28, exact on the grid,
+  // so rounding the initial y down changes every later y by the same
+  // fraction of a grid unit. Using this y to initialize the group and
+  // its first two differences gives a quadratic error in the group index,
+  // while the group itself grows quartically. The last two differences
+  // are exact.
+  const grouped = m >= 16;
+  const groupedEnd = grouped ? m - (m % 4) : 0;
+  let group = 0n;
+  let difference = 0n;
+  let secondDifference = 0n;
+  let thirdDifference = 0n;
+  const fourthDifference = 6144n * one;
+  if (grouped) {
+    const x = wFp;
+    const y = (x * (x + 3n * one)) >> B;
+    const step = 8n * x + 28n * one;
+    group = (y * (y + 2n * one)) >> B;
+    difference = (step * (2n * y + step + 2n * one)) >> B;
+    secondDifference = 192n * y + 1536n * x + 6240n * one;
+    thirdDifference = 1536n * x + 11520n * one;
+  }
+
+  // The product is `mant · 2^exp`. Trim in shorter blocks on the grouped
+  // path so the larger factors multiply a narrower mantissa. Keep the
+  // cancellation check every 256 original factors, including a final
+  // ungrouped factor at a block boundary.
   let mant = one << 32n;
   let exp = -(bits + 32);
   const keep = bits + 32;
-  for (let i = 0; i < m; i++) {
-    if ((i & 0xff) === 0) {
-      checkDeadline(ce._deadlineFrame);
-      const excess = bitLength(mant) - keep;
-      if (excess > 512) {
-        mant >>= BigInt(excess);
-        exp += excess;
+  const blockSize = grouped ? 32 : 256;
+  for (let start = 0; start < m; start += blockSize) {
+    if ((start & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    const excess = bitLength(mant) - keep;
+    if (excess > 512) {
+      mant >>= BigInt(excess);
+      exp += excess;
+    }
+
+    const end = Math.min(start + blockSize, m);
+    const groupsStop = Math.min(end, groupedEnd);
+    let i = start;
+    for (; i < groupsStop; i += 4) {
+      mant = (mant * group) >> B;
+      group += difference;
+      difference += secondDifference;
+      secondDifference += thirdDifference;
+      thirdDifference += fourthDifference;
+    }
+    if (i < end) {
+      let factor = wFp + (BigInt(i) << B);
+      for (; i < end; i++) {
+        mant = (mant * factor) >> B;
+        factor += one;
       }
     }
-    mant = (mant * wFp) >> B;
-    wFp += one;
   }
+  wFp += BigInt(m) << B;
   // ln(mant · 2^exp) = ln(mant / 2^(len−1)) + (exp + len − 1)·ln 2, with
   // mant / 2^(len−1) in [1, 2).
   let logProductFp = 0n;
@@ -1377,6 +1421,16 @@ function stirlingSeriesFixed(
   // each power as a binary float `pwM · 2^(−pwE)` with at least K significant
   // bits. The coefficients and the sum stay on the grid.
   const B = BigInt(bits);
+  // At high precision, shifting to [p, p+1) requires a long series.
+  // Larger arguments can stop earlier. Keep Ramanujan for those and for
+  // long cached prefixes, which it can extend without rebuilding a column.
+  const tangentRationals =
+    series === 'gammaln' &&
+    p >= 4000 &&
+    wFp < (BigInt(p + 1) << B) &&
+    (bernoulliCache.get(ce)?.length ?? 0) <= p / 5
+      ? tangentBernoulliProvider(ce)
+      : undefined;
   const K = bits + 32;
   const K1 = BigInt(K - 1);
   const wBits = bitLength(wFp) - bits; // ⌈log2 w⌉ or one less
@@ -1396,25 +1450,36 @@ function stirlingSeriesFixed(
   }
 
   const tol = (1n << B) / pow10(p + guard);
+  const narrow = series === 'gammaln' && p >= 170;
+  const toleranceBits = narrow ? bitLength(tol) : 0;
+  const widthGuard = narrow ? 2 * Math.ceil(Math.log2(maxTerms)) + 16 : 0;
+  // Leave room for the narrowing error when testing the first omitted term.
+  const stop = narrow ? tol - (tol >> 8n) : tol;
+  let width = K;
+  let ratio = uM;
+  let ratioShift = K1;
   let seriesFp = 0n;
   const order = typeof series === 'number' ? BigInt(series) : 0n;
   let binomial = 1n;
   for (let k = 0; k < maxTerms; k++) {
     if ((k & 0x3f) === 0) {
       checkDeadline(ce._deadlineFrame);
-      const excess = bitLength(pwM) - (K + 1);
-      if (excess > 0) {
-        pwM >>= BigInt(excess);
-        pwE -= excess;
+      if (!narrow) {
+        const excess = bitLength(pwM) - (K + 1);
+        if (excess > 0) {
+          pwM >>= BigInt(excess);
+          pwE -= excess;
+        }
       }
     }
     if (k === table.coeffs.length) {
-      // Extend in growing batches to amortize setting up the Bernoulli
+      // Extend in short batches to amortize setting up the Bernoulli
       // recurrence. At large w the tolerance can stop the series in the
       // first batch, long before the precision-based cap. Higher orders
       // convert the cached Bernoulli rationals to this grid on demand.
-      const batch = order === 0n ? Math.max(16, Math.ceil(k / 8)) : 1;
-      extendStirlingCoefficients(ce, table, Math.min(maxTerms, k + batch));
+      const batch = order === 0n ? 16 : 1;
+      const end = Math.min(maxTerms, k + batch);
+      extendStirlingCoefficients(ce, table, end, tangentRationals);
     }
     // Recover B₂ⱼ/(2j) for digamma and B₂ⱼ for trigamma.
     let power = pwM;
@@ -1426,10 +1491,38 @@ function stirlingSeriesFixed(
         (binomial * (order + m - 2n) * (order + m - 1n)) / ((m - 1n) * m);
       power *= binomial;
     }
-    const term = (table.coeffs[k] * power) >> BigInt(pwE + coeffShift);
-    if (k > 0 && (term < 0n ? -term : term) < tol) break;
+    const c = table.coeffs[k];
+    const termShift = pwE + coeffShift;
+    // The power gains at most one bit per update between normalizations.
+    // Leave room for the entire block, so truncating either coefficient
+    // sign costs less than one unit of the result grid before rounding.
+    const drop = narrow ? Math.max(0, termShift - width - 17) : 0;
+    const coefficient = drop === 0 ? c : c >> BigInt(drop);
+    const term = (coefficient * power) >> BigInt(termShift - drop);
+    if (k > 0 && (term < 0n ? -term : term) < stop) break;
     seriesFp += term;
-    pwM = (pwM * uM) >> K1;
+
+    if (narrow && (k & 0xf) === 0) {
+      // At w ≥ p the true term magnitudes decrease throughout maxTerms.
+      // Their consecutive ratio is below (2j)(2j−1)/(2πw)².
+      // Three spare bits cover the rounding to the result grid and the
+      // power's relative error (less than 1/2 even at minimum width).
+      const termBits = bitLength(term) + 3;
+      width = Math.min(
+        width,
+        widthGuard + Math.max(0, termBits - toleranceBits)
+      );
+      // Fewer than 4·maxTerms power roundings, each with relative error
+      // < 2^(1−width), can each affect at most maxTerms terms. All affected
+      // term magnitudes are below 2^termBits, so widthGuard bounds the
+      // cumulative absolute error well below the stopping margin.
+      const powerDrop = bitLength(pwM) - width;
+      pwM >>= BigInt(powerDrop);
+      pwE -= powerDrop;
+      ratio = uM >> BigInt(K - width);
+      ratioShift = BigInt(width - 1);
+    }
+    pwM = (pwM * ratio) >> ratioShift;
     pwE += uE - (K - 1);
   }
 
@@ -1466,9 +1559,10 @@ function stirlingCoefficientsFixed(
 function extendStirlingCoefficients(
   ce: GammaContext,
   table: StirlingTable,
-  end: number
+  end: number,
+  tangentRationals?: BernoulliProvider
 ): void {
-  const rationals = getBernoulliRationals(ce, end);
+  const rationals = tangentRationals?.(end) ?? getBernoulliRationals(ce, end);
   const B = BigInt(table.bits);
   for (let k = table.coeffs.length; k < end; k++) {
     // Each step divides numbers of up to tens of thousands of bits at a high
@@ -1779,6 +1873,9 @@ function extendBernoulliEven(
   const result = prefix.slice();
   // One common denominator per residue class, including the denominator of A_m.
   const denominators = [6n, 6n, 6n];
+  // Store each numerator on its residue class’s common denominator so the
+  // inner binomial sum needs only one multiplication per earlier term.
+  const scaled: bigint[] = [];
 
   for (let j = 0; j < prefix.length; j++) {
     if ((j & 255) === 0) checkDeadline(deadline);
@@ -1786,6 +1883,12 @@ function extendBernoulliEven(
     const common = denominators[residue];
     const den = prefix[j][1];
     denominators[residue] = (common / gcdBigint(common, den)) * den;
+  }
+
+  for (let j = 0; j < prefix.length; j++) {
+    if ((j & 255) === 0) checkDeadline(deadline);
+    const [num, den] = prefix[j];
+    scaled.push(num * (denominators[(j + 1) % 3] / den));
   }
 
   // Products of six consecutive integers for the binomial updates.
@@ -1810,8 +1913,7 @@ function extendBernoulliEven(
     // Move from C(m+3, k+6) to C(m+3, k) in one exact division.
     for (let k = m - 6; k > 0; k -= 6) {
       binom = (binom * falling[k + 6]) / falling[upper - k];
-      const [num, den] = result[k / 2 - 1];
-      sum -= binom * (commonDen / den) * num;
+      sum -= binom * scaled[k / 2 - 1];
     }
     // The final term in residue class 0 is C(m+3, 0) B_0 = 1.
     if (residue === 0) sum -= commonDen;
@@ -1819,9 +1921,16 @@ function extendBernoulliEven(
     const den = firstBinom * commonDen;
     const divisor = gcdBigint(absBigint(sum), den);
     const reducedDen = den / divisor;
-    result.push([sum / divisor, reducedDen]);
-    denominators[residue] =
-      (commonDen / gcdBigint(commonDen, reducedDen)) * reducedDen;
+    const numerator = sum / divisor;
+    result.push([numerator, reducedDen]);
+    const growth = reducedDen / gcdBigint(commonDen, reducedDen);
+    const nextDen = commonDen * growth;
+    if (growth !== 1n) {
+      // The current index is i - 1; its preceding class member is i - 4.
+      for (let j = i - 4; j >= 0; j -= 3) scaled[j] *= growth;
+      denominators[residue] = nextDen;
+    }
+    scaled.push(numerator * (nextDen / reducedDen));
   }
 
   return result;
@@ -1856,14 +1965,69 @@ export function getBernoulliRationals(
   const existing = bernoulliCache.get(ce);
   if (existing && existing.length >= minTerms) return existing;
 
-  // Leave room for a small precision increase. Building a larger table costs
-  // more per term as the exact numerators grow, so cap the extra work.
-  const buildTerms = minTerms + Math.min(64, Math.ceil(minTerms / 2));
+  const buildTerms = bernoulliBuildTerms(minTerms);
   const table = extendBernoulliEven(existing ?? [], buildTerms, ce._deadline);
   bernoulliCache.set(ce, table);
 
   // Each caller bounds its own series, so the full table can be shared.
   return table;
+}
+
+function bernoulliBuildTerms(minTerms: number): number {
+  // Leave room for a small precision increase. Building a larger table costs
+  // more per term as the exact numerators grow, so cap the extra work.
+  return minTerms + Math.min(32, Math.ceil(minTerms / 2));
+}
+
+type BernoulliProvider = (minTerms: number) => [bigint, bigint][];
+
+function tangentBernoulliProvider(ce: GammaContext): BernoulliProvider {
+  // The coefficient requests of one Stirling series share this recurrence
+  // state. Only completed rational tables survive the evaluation.
+  const column: bigint[] = [];
+  const factors = [0n];
+  return (minTerms) => {
+    const prefix = bernoulliCache.get(ce) ?? [];
+    if (prefix.length >= minTerms) return prefix;
+    const end = bernoulliBuildTerms(minTerms);
+    const rationals = prefix.slice();
+
+    // Brent and Harvey's recurrence by columns. Column k starts at (k-1)!
+    // and ends at the (2k-1)th derivative T_k of tan(x) at zero.
+    // See https://arxiv.org/abs/1108.0286, equations (14) and (24).
+    for (let k = column.length + 1; k <= end; k++) {
+      checkDeadline(ce._deadlineFrame ?? ce._deadline);
+      const index = BigInt(k);
+      factors.push(index);
+      let tangent = k === 1 ? 1n : column[0] * factors[k - 1];
+      column[0] = tangent;
+      for (let row = 2; row < k; row++) {
+        const difference = k - row;
+        tangent =
+          factors[difference] * column[row - 1] +
+          factors[difference + 2] * tangent;
+        column[row - 1] = tangent;
+      }
+      if (k > 1) tangent *= 2n;
+      column[k - 1] = tangent;
+
+      // Reconstruct any earlier columns without converting cached rationals.
+      if (k <= prefix.length) continue;
+      // |B_(2k)| = k T_k / (2^(2k-1) (2^(2k) - 1)).
+      const power = 1n << (2n * index);
+      const numerator = index * tangent;
+      const denominator = (power >> 1n) * (power - 1n);
+      const divisor = gcdBigint(numerator, denominator);
+      const absNumerator = numerator / divisor;
+      rationals.push([
+        k % 2 === 1 ? absNumerator : -absNumerator,
+        denominator / divisor,
+      ]);
+    }
+
+    bernoulliCache.set(ce, rationals);
+    return rationals;
+  };
 }
 
 /**
