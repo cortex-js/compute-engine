@@ -170,6 +170,23 @@ describe('DEDEKIND ETA: RESULTS AND OPERANDS', () => {
     expect(e.evaluate().isSame(e)).toBe(true);
   });
 
+  test('shifts by six rotate η(i) through exact quarter turns', () => {
+    ce.precision = 50;
+    const eta = (shift: number) =>
+      parts(ce.expr(['DedekindEta', ['Complex', shift, 1]]).N());
+    const [a] = eta(0);
+    const zero = BigDecimal.ZERO;
+    for (const [shift, re, im] of [
+      [6, zero, a],
+      [12, a.neg(), zero],
+      [18, zero, a.neg()],
+    ] as const) {
+      const [actualRe, actualIm] = eta(shift);
+      expect(actualRe.eq(re)).toBe(true);
+      expect(actualIm.eq(im)).toBe(true);
+    }
+  });
+
   test('the shift by 24 is exact: η(τ + 24) = η(τ) at 30 digits', () => {
     ce.precision = 30;
     const a = ce

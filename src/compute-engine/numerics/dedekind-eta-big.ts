@@ -1,4 +1,5 @@
 import { BigDecimal } from '../../big-decimal/index.js';
+import { sinCos } from '../../big-decimal/transcendentals.js';
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import { checkDeadlineEvery } from '../../common/interruptible.js';
 
@@ -75,8 +76,15 @@ function sqrtRightHalfPlane(
 
 /** e^{iπ m/12} for an integer 0 ≤ m < 24. */
 function root24(m: number, prec: number): BigComplex {
+  if (m % 6 === 0) {
+    const unit = m < 12 ? BigDecimal.ONE : BigDecimal.NEGATIVE_ONE;
+    return m % 12 === 0
+      ? { re: unit, im: BigDecimal.ZERO }
+      : { re: BigDecimal.ZERO, im: unit };
+  }
   const angle = BigDecimal.pi(prec).mul(m).div(12, prec);
-  return { re: angle.cos(prec), im: angle.sin(prec) };
+  const [sin, cos] = sinCos(angle, prec);
+  return { re: cos, im: sin };
 }
 
 /** η(τ) at `prec` digits, with the digits the reductions cost. */
@@ -119,10 +127,13 @@ function etaAt(
   const terms = Math.ceil(((prec + 2) * Math.LN10) / decay.toNumber());
   if (terms > ETA_BIG_MAX_EXPONENT) return undefined;
   const absQ = decay.neg().exp(prec);
-  const phase = tauRe.mul(twoPi);
+  // At either edge of the fundamental strip, exp(2πi Re τ) is exactly −1.
+  const [phaseSin, phaseCos] = tauRe.abs().eq(BigDecimal.HALF)
+    ? [BigDecimal.ZERO, BigDecimal.NEGATIVE_ONE]
+    : sinCos(tauRe.mul(twoPi), prec);
   const q: BigComplex = {
-    re: absQ.mul(phase.cos(prec)),
-    im: absQ.mul(phase.sin(prec)),
+    re: absQ.mul(phaseCos),
+    im: absQ.mul(phaseSin),
   };
   const powers: BigComplex[] = [{ re: BigDecimal.ONE, im: BigDecimal.ZERO }];
   for (let n = 1; n <= terms; n++) powers.push(mul(powers[n - 1], q, prec));
@@ -142,9 +153,10 @@ function etaAt(
   }
   const angle = tauRe.mul(pi).div(12, prec);
   const magnitude = tauIm.mul(pi).div(12, prec).neg().exp(prec);
+  const [angleSin, angleCos] = sinCos(angle, prec);
   const prefactor: BigComplex = {
-    re: magnitude.mul(angle.cos(prec)),
-    im: magnitude.mul(angle.sin(prec)),
+    re: magnitude.mul(angleCos),
+    im: magnitude.mul(angleSin),
   };
   let value = mul(mul(prefactor, sum, prec), factor, prec);
   value = mul(value, root24(Number(((shifts % 24n) + 24n) % 24n), prec), prec);
