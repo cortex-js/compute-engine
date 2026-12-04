@@ -12,6 +12,14 @@
 
 ### Resolved Issues
 
+- **An operator applied element-wise to a list of more than 100 elements adds
+  its frame to the error of a failed element, as for a short list** (CE-2309).
+  With `L` a list whose second element is `"b"`, the second element of
+  `Sin(L) + 1` has an `ErrorTrace` that names `Sin` and then `Add`. For a list
+  of more than 100 elements, the trace named only `Sin`. The same applies to
+  `2 * f(L)` and `Sin(f(L))` for a function `f` with a `broadcastable<T>`
+  parameter, and to a list that holds an `Error` value.
+
 - **A cell of a `Map` whose function refuses the element is the `Error` value**
   (CE-2307). With `m = Map((n: integer) ↦ n + 1, [1, 2.5, 3])`, `m.at(2)` and
   the second element of `m.each()` were the unevaluated

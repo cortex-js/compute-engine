@@ -729,6 +729,57 @@ describe('BROADCAST ERROR CONTEXT — lazy map of a long list', () => {
     expect(sum.at(101)?.json).toBe(102);
   });
 
+  test.each([
+    ['Add', (l: Json) => ['Add', ['Sin', l], 1], 2],
+    ['Multiply', (l: Json) => ['Multiply', 2, ['Sin', l]], 2],
+    ['Power', (l: Json) => ['Power', ['Sin', l], 2], 1],
+    ['Sqrt', (l: Json) => ['Sqrt', ['Sin', l]], 1],
+    ['Add', (l: Json) => ['Add', ['bump', l], 1], 2],
+    ['Multiply', (l: Json) => ['Multiply', 2, ['bump', l]], 2],
+    ['Sin', (l: Json) => ['Sin', ['bump', l]], 1],
+  ] as [string, (l: Json) => Json, number][])(
+    'an operator applied to a failed cell adds its frame, as for a short list (%s)',
+    (operator, call, index) => {
+      const ce = new ComputeEngine();
+      withFunctions(ce);
+      const at = (n: number, numeric = false) => {
+        const boxed = ce.box(call(source(n, (i) => i + 1)));
+        return (numeric ? boxed.N() : boxed.evaluate()).at(2)!;
+      };
+      const short = at(3);
+      expect(errorFrames(short).at(-1)).toEqual({ operator, index });
+      const long = ce.box(call(source(101, (i) => i + 1))).evaluate();
+      expect(long.operator).toBe('Map');
+      for (const cell of [
+        long.at(2)!,
+        [...long.each()][1],
+        at(101, true),
+        // The `.N()` of an evaluated lazy map makes a new element function.
+        long.N().at(2)!,
+      ])
+        expect(errorFrames(cell)).toEqual(errorFrames(short));
+    }
+  );
+
+  test('an error element of a long list has the frame of the operator', () => {
+    const ce = new ComputeEngine();
+    const list = (n: number): Json =>
+      [
+        'List',
+        ...Array.from({ length: n }, (_, i) =>
+          i === 1 ? ['Error', { str: 'boom' }] : i + 1
+        ),
+      ] as Json;
+    const short = ce
+      .box(['Add', list(3), 1])
+      .evaluate()
+      .at(2)!;
+    const long = ce.box(['Add', list(101), 1]).evaluate();
+    expect(long.operator).toBe('Map');
+    expect(errorFrames(short)).toEqual([{ operator: 'Add', index: 1 }]);
+    expect(long.at(2)?.json).toEqual(short.json);
+  });
+
   test('a map over a source of infinite length names the call, with no broadcast entry', () => {
     const ce = new ComputeEngine();
     withFunctions(ce);

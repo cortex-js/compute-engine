@@ -5560,6 +5560,12 @@ export function lazyBroadcastMap(
     }
   }
   fn ??= ce.function('Function', [body, ...params]);
+  if (callee === undefined) {
+    const positions: number[] = [];
+    for (const [k, x] of ops.entries())
+      if (isBroadcastOperand(x, k)) positions.push(k + 1);
+    LAZY_OPERATOR_BROADCASTS.set(fn, { operator, positions });
+  }
   return ce.function('Map', [fn, ...cols]);
 }
 
@@ -5651,6 +5657,48 @@ export function lazyBroadcastMapIfNeeded(
   if (options?.origin !== undefined && isFunction(lazy, 'Map'))
     LAZY_BROADCAST_ORIGINS.set(lazy.op1, options.origin);
   return lazy;
+}
+
+/**
+ * The record of each element function of a lazy `Map` that is the
+ * element-wise application of an operator (`lazyBroadcastMap()` with no
+ * `callee`): the operator, and for each source of the `Map`, the position
+ * from 1 of its operand in the application. A map with a
+ * `LazyBroadcastOrigin` has the error of its own eager loop instead, and
+ * `lazyOperatorBroadcastFrame()` ignores this record for it.
+ *
+ * The eager loop evaluates the operator on each row: an element that is an
+ * error is the value of the cell, with the frame of the operator and the
+ * position of the operand (`Add(<error>, 1)`). The element function of the
+ * lazy `Map` is a function literal, which gives an error argument back as it
+ * is (`firstErrorArg()` in `function-utils.ts`, `rowError()` in
+ * `library/map-lowering.ts`). The routes of the cell read this record and add
+ * the frame (`lazyOperatorBroadcastFrame()`), so the error of a cell does not
+ * depend on the size of the source. The key is the element function, as for
+ * `LAZY_BROADCAST_ORIGINS`.
+ */
+const LAZY_OPERATOR_BROADCASTS = new WeakMap<
+  Expression,
+  { operator: string; positions: ReadonlyArray<number> }
+>();
+
+/**
+ * The frame of the operator of the lazy `Map` `expr` (`LAZY_OPERATOR_BROADCASTS`)
+ * for an error element of its source `k` (from 0), or `undefined` when `expr`
+ * is not the lazy map of an operator. A `Map` that a user wrote has no
+ * operator to name.
+ */
+export function lazyOperatorBroadcastFrame(
+  expr: Expression,
+  k: number
+): ErrorFrame | undefined {
+  if (!isFunction(expr, 'Map') || LAZY_BROADCAST_ORIGINS.has(expr.op1))
+    return undefined;
+  const record = LAZY_OPERATOR_BROADCASTS.get(expr.op1);
+  const index = record?.positions[k];
+  return index === undefined
+    ? undefined
+    : { operator: record!.operator, index };
 }
 
 /**
@@ -5934,6 +5982,9 @@ export function lazyMapNumericApproximation(
   // element-wise application.
   const origin = lazyBroadcastOrigin(expr);
   if (origin !== undefined) LAZY_BROADCAST_ORIGINS.set(rewrapped.op1, origin);
+  const operatorBroadcast = LAZY_OPERATOR_BROADCASTS.get(expr.op1);
+  if (operatorBroadcast !== undefined)
+    LAZY_OPERATOR_BROADCASTS.set(rewrapped.op1, operatorBroadcast);
   // A rewrap around the literal a symbol holds NOW is valid for this frame
   // only (see the memo note in the JSDoc). So is a rewrap of a `Map` that
   // reads a name bound in a scope other than the global scope: a `Map` in
