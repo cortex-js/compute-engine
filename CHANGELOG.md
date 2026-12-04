@@ -96,6 +96,14 @@
 
 ### Resolved Issues
 
+- **With the integration rules, an antiderivative found by a substitution is
+  checked for more values of its parameters** (CE-2424). The numeric check
+  that accepts such an answer gave the parameters one set of positive values
+  in one order. It now also checks the values in the reverse order and with
+  the sign of every second parameter changed, wherever the integrand is real.
+  `integrate(sqrt(a + a*sech(c + d*x)), x)` stays unevaluated: its former
+  answer was the negative of an antiderivative where `c + d*x < 0` (CE-2426).
+
 - **No regular expression of the library uses a lookbehind assertion** (#683,
   contributed by [nathan-ed](https://github.com/nathan-ed)). Safari supports
   lookbehind assertions only from version 16.4. In a bundle built for Safari 15

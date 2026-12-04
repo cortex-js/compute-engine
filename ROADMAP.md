@@ -634,37 +634,6 @@ or a `Which` with the exceptional case. The count "undefined at an
 exceptional parameter" of `npm run check:integration` measures how many
 answers the record changes.
 
-### CE-2424. The derivative check of the Rubi fallbacks samples parameters in more than one order
-
-**Status:** waits for user (approval); task, S.
-**Witness:** measurement; before the fix of CE-2390
-(`4191a0b92971173263790cfbf781c7f1abbfa774`), the hyperbolic-substitution
-fallback accepted an antiderivative of `Sqrt(a + b Sinh(x))` that is correct
-at `a = 0.41`, `b = 0.94`, the values of its check, and the negative of the
-correct one at `a = 1.7`, `b = 0.6`: the sign depends on whether `a > b`.
-
-`antiderivativeVerifies()` (`src/compute-engine/rubi/driver.ts`) compares a
-central difference of a candidate antiderivative with the integrand. It gives
-each parameter one value: the first parameter it meets gets the seed, and
-each next one 0.53 more. Every parameter is positive, and they always
-increase in the order they occur. Of its nine callers, seven check one such
-assignment, and two (the rational-in-hyperbolic fallbacks) check three seeds,
-0.41, 1.31 and 0.73, each in the same increasing order. An answer whose
-branch depends on the order or the sign of two parameters passes when the
-sampled side is the correct one.
-
-Add a second assignment to every call: the same values in the reverse order
-of the parameters, and a third with a negative value when the integrand has a
-real value there. An answer is accepted only when it passes on each
-assignment where the integrand is finite and real at three or more points.
-The check is fail-closed, so a stricter check turns an answer into an
-unanswered integral, never into a different answer. Measure before and after
-with `npm run check:integration -- --bench H,F --json <file>` and with the
-Rubi test files: report each case that goes from checked to unanswered, with
-the assignment that rejects it. Such a case is a wrong answer for some values
-of its parameters and gets an issue file. Report the added time of the two
-benches too.
-
 ### CE-2416. Laplace and Z transforms of rational functions
 
 **Status:** waits for user (approval); capability, L.

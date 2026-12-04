@@ -1934,7 +1934,13 @@ export class RubiDriver {
       // rejected (fail-closed — the row stays cleanly unsolved).
       const xs = [0.37, -0.53, 0.83, -1.11, 1.29, -0.71];
       for (const seed of [0.41, 1.31, 0.73]) {
-        if (!antiderivativeVerifies(ce, F, integrand, variable, xs, seed))
+        // The other assignments of the parameters are checked once, with
+        // the first seed: they cost two more evaluations of `F` per point.
+        if (
+          !antiderivativeVerifies(ce, F, integrand, variable, xs, seed, {
+            otherAssignments: seed === 0.41,
+          })
+        )
           return null;
       }
       return F;
@@ -2099,7 +2105,13 @@ export class RubiDriver {
       // rejected (fail-closed — the row stays cleanly unsolved).
       const xs = [0.37, -0.53, 0.83, -1.11, 1.29, -0.71];
       for (const seed of [0.41, 1.31, 0.73]) {
-        if (!antiderivativeVerifies(ce, F, integrand, variable, xs, seed))
+        // The other assignments of the parameters are checked once, with
+        // the first seed: they cost two more evaluations of `F` per point.
+        if (
+          !antiderivativeVerifies(ce, F, integrand, variable, xs, seed, {
+            otherAssignments: seed === 0.41,
+          })
+        )
           return null;
       }
       return F;
@@ -2309,21 +2321,39 @@ function hasTrigProductCandidate(e: Expression): boolean {
   return (e.ops ?? []).some(hasTrigProductCandidate);
 }
 
-/** Numeric self-check for the R15 fallback: verify D(F) ≈ integrand by CENTRAL
+/** Numeric self-check of the fallbacks: verify D(F) ≈ integrand by CENTRAL
  * DIFFERENCES at several sample points, with every free parameter fixed to a
  * distinct sample value. Central differences avoid needing a symbolic
  * derivative of SinIntegral/CosIntegral, and cancel the integration constant.
- * Returns false on any non-finite evaluation (a complex-Si antiderivative
- * evaluates non-finite over the real samples → declined) or any mismatch, and
- * requires at least MIN_OK clean agreements. `F` is passed activated by the
- * caller; the integrand is activated here so its trig heads evaluate. */
-function antiderivativeVerifies(
+ * `F` is passed activated by the caller; the integrand is activated here so
+ * its trig heads evaluate.
+ *
+ * The first assignment gives the parameters, in the order they occur,
+ * `paramSeed`, `paramSeed + 0.53`, and so on. On it the check returns false
+ * on any non-finite evaluation (a complex-Si antiderivative evaluates
+ * non-finite over the real samples → declined) or any mismatch, and requires
+ * at least `MIN_OK` agreements.
+ *
+ * An answer whose branch depends on the order or the sign of two parameters
+ * can be right on that assignment alone: an antiderivative of
+ * `√(a + b·sinh x)` was right for `a < b` and the negative of the correct one
+ * for `a > b` (CE-2390). So the check also runs on the same values in the
+ * reverse order, and on the values with the sign of every second parameter
+ * changed, starting with the first. On these two assignments only the points
+ * where the integrand is a finite real number and `F` has a finite value are
+ * compared, and an assignment with fewer than `MIN_OK` such points decides
+ * nothing: the parameters may be outside the real domain of the integrand
+ * there. A mismatch at a compared point rejects the answer. A caller that
+ * checks several seeds turns these two assignments off for all but one
+ * (`otherAssignments: false`). */
+export function antiderivativeVerifies(
   ce: ComputeEngine,
   F: Expression,
   integrand: Expression,
   variable: string,
   xs: number[] = [0.37, 0.83, 1.29, 1.71, 2.13],
-  paramSeed = 0.41
+  paramSeed = 0.41,
+  options: { otherAssignments?: boolean } = {}
 ): boolean {
   const target = activateTrig(ce, integrand);
   const known = new Set([
@@ -2337,16 +2367,18 @@ function antiderivativeVerifies(
     'False',
     'Nothing',
   ]);
-  const sub: Record<string, number> = {};
+  const names: string[] = [];
+  const values: number[] = [];
   let seed = paramSeed;
   const collect = (e: Expression): void => {
     if (
       e.symbol &&
       e.symbol !== variable &&
       !known.has(e.symbol) &&
-      !(e.symbol in sub)
+      !names.includes(e.symbol)
     ) {
-      sub[e.symbol] = seed;
+      names.push(e.symbol);
+      values.push(seed);
       seed += 0.53;
     }
     (e.ops ?? []).forEach(collect);
@@ -2357,26 +2389,66 @@ function antiderivativeVerifies(
   const MIN_OK = 3;
   const finite = (v: unknown): v is number =>
     typeof v === 'number' && Number.isFinite(v);
-  let ok = 0;
-  for (const xv of xs) {
-    try {
-      const fp = F.subs({ ...sub, [variable]: xv + h }).N();
-      const fm = F.subs({ ...sub, [variable]: xv - h }).N();
-      const tv = target.subs({ ...sub, [variable]: xv }).N();
-      if (!(isNumber(fp) && isNumber(fm) && isNumber(tv))) return false;
-      const dr = ((fp.re as number) - (fm.re as number)) / (2 * h);
-      const di = ((fp.im ?? 0) - (fm.im ?? 0)) / (2 * h);
-      const tr = tv.re;
-      const ti = tv.im ?? 0;
-      if (![dr, di, tr, ti].every(finite)) return false;
-      if (Math.abs(dr - tr) > 1e-4 * (1 + Math.abs(tr))) return false;
-      if (Math.abs(di - ti) > 1e-4 * (1 + Math.abs(ti))) return false;
-      ok++;
-    } catch {
-      return false;
+
+  // The number of points of an assignment where the derivative of `F` was
+  // compared with the integrand, and whether one of them disagreed. A point
+  // has no comparison when a value is not finite, and, unless `everyPoint`,
+  // when the integrand is not real; with `everyPoint` such a point is a
+  // failure (`null`).
+  const compare = (
+    assignment: number[],
+    everyPoint: boolean
+  ): { compared: number; mismatch: boolean } | null => {
+    const sub: Record<string, number> = {};
+    names.forEach((name, i) => (sub[name] = assignment[i]));
+    let compared = 0;
+    let mismatch = false;
+    for (const xv of xs) {
+      let values: [number, number, number, number] | null = null;
+      try {
+        const tv = target.subs({ ...sub, [variable]: xv }).N();
+        if (isNumber(tv) && (everyPoint || (tv.im ?? 0) === 0)) {
+          const fp = F.subs({ ...sub, [variable]: xv + h }).N();
+          const fm = F.subs({ ...sub, [variable]: xv - h }).N();
+          if (isNumber(fp) && isNumber(fm))
+            values = [
+              ((fp.re as number) - (fm.re as number)) / (2 * h),
+              ((fp.im ?? 0) - (fm.im ?? 0)) / (2 * h),
+              tv.re,
+              tv.im ?? 0,
+            ];
+        }
+      } catch {
+        values = null;
+      }
+      if (values === null || !values.every(finite)) {
+        if (everyPoint) return null;
+        continue;
+      }
+      const [dr, di, tr, ti] = values;
+      compared++;
+      if (
+        Math.abs(dr - tr) > 1e-4 * (1 + Math.abs(tr)) ||
+        Math.abs(di - ti) > 1e-4 * (1 + Math.abs(ti))
+      ) {
+        mismatch = true;
+        if (everyPoint) break;
+      }
     }
+    return { compared, mismatch };
+  };
+
+  const first = compare(values, true);
+  if (first === null || first.mismatch || first.compared < MIN_OK) return false;
+  if (names.length === 0 || options.otherAssignments === false) return true;
+  const others: number[][] = [];
+  if (names.length > 1) others.push([...values].reverse());
+  others.push(values.map((v, i) => (i % 2 === 0 ? -v : v)));
+  for (const assignment of others) {
+    const r = compare(assignment, false);
+    if (r !== null && r.mismatch && r.compared >= MIN_OK) return false;
   }
-  return ok >= MIN_OK;
+  return true;
 }
 
 /** Domain-aware D-check for the R31 nested-radical fallback. The family's
