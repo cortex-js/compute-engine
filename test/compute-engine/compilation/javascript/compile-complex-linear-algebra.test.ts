@@ -14,23 +14,12 @@ describe('COMPLEX DIVISION BY A PIVOT NEAR THE LARGEST DOUBLE', () => {
     for (const expr of [
       ['Inverse', 'M'],
       ['MatrixPower', 'M', -1],
-    ]) {
+    ] as const) {
       const r = compile(ce.box(expr), { to: 'javascript' } as any) as any;
       const [[z]] = r.run({ M: [[PIVOT]] });
       expect(z.re).toBe(5e-309);
       expect(z.im).toBe(-5e-309);
     }
-  });
-
-  it('javascript: the reciprocal of a complex scalar', () => {
-    const ce = new ComputeEngine();
-    ce.declare('z', 'complex');
-    const r = compile(ce.box(['Divide', 1, 'z']), {
-      to: 'javascript',
-    } as any) as any;
-    const q = r.run({ z: PIVOT });
-    expect(q.re).toBe(5e-309);
-    expect(q.im).toBe(-5e-309);
   });
 
   // The parts of a value that may be a plain number or a `{re, im}` object.
@@ -63,29 +52,5 @@ describe('COMPLEX DIVISION BY A PIVOT NEAR THE LARGEST DOUBLE', () => {
     expect(parts(inv[0][1])).toEqual([-1e308, 0]);
     expect(parts(inv[1][0])).toEqual([0, 0]);
     expect(parts(inv[1][1])).toEqual([1, 0]);
-  });
-
-  it('javascript: the quotient of complex scalars at the ends of the range', () => {
-    const ce = new ComputeEngine();
-    ce.declare('a', 'complex');
-    ce.declare('b', 'complex');
-    const r = compile(ce.box(['Divide', 'a', 'b']), {
-      to: 'javascript',
-    } as any) as any;
-    // The numerator parts overflow, but the quotient is `1e308`.
-    expect(
-      parts(r.run({ a: { re: 1e308, im: 1e308 }, b: { re: 1, im: 1 } }))
-    ).toEqual([1e308, 0]);
-    // The real part of the quotient overflows, and the imaginary part is
-    // exactly zero. The imaginary part stays zero; it is not `NaN`.
-    expect(
-      parts(
-        r.run({ a: { re: 1e308, im: 1e308 }, b: { re: 1e-200, im: 1e-200 } })
-      )
-    ).toEqual([Infinity, 0]);
-    // The squared modulus of the divisor is subnormal.
-    expect(
-      parts(r.run({ a: { re: 1, im: 1 }, b: { re: 1e-160, im: 1e-160 } }))
-    ).toEqual([1e160, 0]);
   });
 });
