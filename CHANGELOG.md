@@ -96,6 +96,13 @@
 
 ### Resolved Issues
 
+- **`Factorial` folds at a half-integer, as `Gamma` does** (#686, contributed by
+  [enumeratio](https://github.com/enumeratio)). `Factorial(1/2)` and
+  `Factorial(-1/2)` stayed as written while `Gamma(3/2)` gave `√π/2`; they now
+  give `√π/2` and `√π`, and `Factorial(-3/2)` gives `-2√π`, the values of
+  `Gamma(x + 1)`. A float operand and `.N()` take the numeric path, and
+  `Factorial(1/3)` stays exact.
+
 - **With the integration rules, an antiderivative found by a substitution is
   checked for more values of its parameters** (CE-2424). The numeric check
   that accepts such an answer gave the parameters one set of positive values
