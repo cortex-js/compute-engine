@@ -73,9 +73,15 @@ describe('CE-1784: solve in a scope with a user function of a library name', () 
   test('a call of the user function keeps its value', () => {
     const ce = new ComputeEngine();
     withUserFunction(ce, 'Divide', ['Function', 1000, 'u', 'v'], () => {
-      // `Divide(x, 2)` is 1000: the equation `1000 = 3` has no root.
+      // `Divide(x, 2)` is 1000: the equation `1000 = 3` has no root. The
+      // `Solve` operator inlines the call and finds this. `expr.solve()`
+      // cannot invert a call of a user function, so it gives no answer
+      // (CE-2160), as for a user function `g`.
       const eq = ce.expr(['Equal', ['Divide', 'x', 2], 3]);
-      expect(jsonOf(eq.solve('x'))).toEqual([]);
+      expect(jsonOf(eq.solve('x'))).toBeNull();
+      expect(
+        ce.box(['Solve', ['Equal', ['Divide', 'x', 2], 3], 'x']).evaluate().json
+      ).toEqual(['List']);
     });
     withUserFunction(ce, 'Sqrt', ['Function', ['Add', 'u', 1], 'u'], () => {
       // `Sqrt(x)` is `x + 1`: the root of `Sqrt(x) = 3` in 0..3 is 2.
@@ -89,6 +95,38 @@ describe('CE-1784: solve in a scope with a user function of a library name', () 
           .evaluate().json
       ).toEqual(['List', 2]);
     });
+  });
+
+  // CE-2160: the rules of the root finder read a head by its name. A call of
+  // a user `Sqrt` is a call of a user function that the root finder cannot
+  // invert: `expr.solve()` gives no answer, and never the empty list, which
+  // states that there is no root.
+  test('expr.solve() of a call of a user Sqrt or Sin gives no answer', () => {
+    const ce = new ComputeEngine();
+    withUserFunction(ce, 'Sqrt', ['Function', ['Add', 'u', 1], 'u'], () => {
+      for (const eq of [
+        ['Equal', ['Sqrt', 'x'], 3],
+        ['Equal', ['Add', ['Sqrt', 'x'], 1], 3],
+        ['Equal', ['Multiply', 2, ['Sqrt', 'x']], 'x'],
+        ['Equal', ['Multiply', 'x', ['Sqrt', 'x']], 0],
+      ])
+        expect(jsonOf(ce.expr(eq as any).solve('x'))).toBeNull();
+      // The `Solve` operator inlines the call: `x + 1 = 3`.
+      expect(
+        ce.box(['Solve', ['Equal', ['Sqrt', 'x'], 3], 'x']).evaluate().json
+      ).toEqual(['List', 2]);
+      // An equation with no call of the user function is solved.
+      expect(
+        numbersOf(ce.expr(['Equal', ['Power', 'x', 2], 4]).solve('x'))
+      ).toEqual([-2, 2]);
+    });
+    withUserFunction(ce, 'Sin', ['Function', ['Subtract', 'u', 1], 'u'], () => {
+      expect(jsonOf(ce.expr(['Equal', ['Sin', 'x'], 0]).solve('x'))).toBeNull();
+    });
+    // Outside the scope, the library square root.
+    expect(jsonOf(ce.expr(['Equal', ['Sqrt', 'x'], 3]).solve('x'))).toEqual([
+      9,
+    ]);
   });
 
   test('a user variable with a library name keeps its binding in Solve', () => {

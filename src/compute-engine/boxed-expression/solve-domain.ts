@@ -54,7 +54,7 @@ import {
   withArbitraryIndexes,
 } from './arbitrary-constants.js';
 import { holdsKindValue } from './residue-class.js';
-import { shadowsLibraryName } from '../library-shadowing.js';
+import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { halfTurnAngle } from './trigonometry.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
 
@@ -2157,12 +2157,20 @@ const INVERTIBLE_HEADS = new Set([
  * finder can give only a part of the roots of such an equation, thus the
  * callers check its list with a numeric scan and an interval proof
  * (`hasNestedPeriodicHead()`, `periodicRootsComplete()`).
+ *
+ * A call of a user function that has the name of one of these heads (a user
+ * function `Sqrt`, `isLibraryOperator()`) is a call that the root finder
+ * cannot invert, as a call of any other user function: the rules of the
+ * root finder read a head by its name, so they treat the call as the
+ * library operator, and the check of their candidates can reject each of
+ * them.
  */
 function hasNonInvertibleHead(node: Expression, unknown: string): boolean {
   if (!isFunction(node) || !node.has(unknown)) return false;
   const op = node.operator;
   if (!INVERTIBLE_HEADS.has(op) && !TRIG_2PI.has(op) && !TRIG_PI.has(op))
     return true;
+  if (!isLibraryOperator(node)) return true;
   if (
     (TRIG_2PI.has(op) || TRIG_PI.has(op)) &&
     node.ops.some(

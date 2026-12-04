@@ -18,6 +18,13 @@
 
 ### Resolved Issues
 
+- **`expr.solve()` no longer states that an equation with a call of a user
+  function named as a library function has no solution** (CE-2160). In a scope
+  that defines a function `Sqrt` as `u ↦ u + 1`, `(Sqrt(x) = 3).solve('x')` gave
+  `[]`, because the root finder read the call as a square root. It now gives
+  `null`, as it does for a call of any other user function. The `Solve`
+  operator, which inlines the call, still gives `[2]`.
+
 - **Under `.N()`, a rounding function or a comparison in a recursive or looping
   user function gives the exact result for a value computed from the argument**
   (CE-2150). With `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
