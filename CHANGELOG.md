@@ -74,6 +74,10 @@
 
 ### Performance
 
+- Real noninteger Riemann zeta uses Euler–Maclaurin up to 2,048 working
+  digits. On an ARM64 Mac, warm `Zeta(1.2)` fell from 525 ms to 72 ms at
+  1,200 requested digits and from 2.26 s to 0.47 s at 2,000 digits.
+
 - **Higher derivatives of polygamma share the binary Stirling series.**
   On an ARM64 Mac, warm 1,000-digit `PolyGamma(2, 1.23456789)` fell from
   7.33 ms to 2.28 ms. At 200 digits, `PolyGamma(10000, 50.125)` fell

@@ -3,7 +3,12 @@ import { Complex } from 'complex.js';
 import { BigDecimal } from '../../../src/big-decimal';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { hurwitzZetaComplexWithError } from '../../../src/compute-engine/numerics/numeric-complex';
-import { bigZeta, hurwitzZeta, zeta } from '../../../src/compute-engine/numerics/special-functions';
+import {
+  bigHurwitzZeta,
+  bigZeta,
+  hurwitzZeta,
+  zeta,
+} from '../../../src/compute-engine/numerics/special-functions';
 
 // Both the evaluator and the JavaScript runtime use Hurwitz ζ(s, 1) for
 // non-real s. The kernel estimates its rounding error and declines values
@@ -488,6 +493,17 @@ describe('real arbitrary-precision Zeta', () => {
     [85, '1.00000000000000000000000002584939414228214268127761770845022'],
   ])('ζ(%d) preserves the tail above one', (s, expected) => {
     expect(evaluate(s).eq(new BigDecimal(expected))).toBe(true);
+  });
+
+  test('Riemann zeta at 1200 digits retains its last digits', () => {
+    const order = new BigDecimal('1.2');
+    const value = bigZeta(context, order, 1200).toString();
+    // First and last digits of mpmath.zeta(mpf('1.2')), rounded to 1200 digits.
+    expect(value.length).toBe(1201);
+    expect(value.slice(0, 24)).toBe('5.5915824411777507765365');
+    expect(value.slice(-48)).toBe('220641633411541609475783646992848596301620198026');
+    const shifted = bigHurwitzZeta(context, order, new BigDecimal('1.25'), 1200);
+    expect(shifted).toBeUndefined();
   });
 
   test('ζ(10⁹) rounds to one', () => {

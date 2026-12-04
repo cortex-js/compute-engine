@@ -3388,11 +3388,8 @@ function zetaCore(
   // Euler–Maclaurin supplies its own guard digits. Giving a Bernoulli
   // correction the cost of one direct term balances the first call (when
   // the coefficients must be built) against calls that reuse the table.
-  if (
-    !s.isInteger() &&
-    requested + SPECIAL_FN_GUARD <= HURWITZ_BIG_MAX_WORKING_DIGITS
-  ) {
-    const em = bigHurwitzZetaEM(ce, s, BigDecimal.ONE, requested, 1);
+  if (!s.isInteger()) {
+    const em = bigHurwitzZetaEM(ce, s, BigDecimal.ONE, requested, 'riemann');
     if (em !== undefined) return em;
   }
 
@@ -3508,6 +3505,10 @@ function zetaPositiveOddInteger(
 /** Past this many working digits, the cancellation left of the strip costs
  * more than it is worth; the kernel declines. */
 const HURWITZ_BIG_MAX_WORKING_DIGITS = 1200;
+
+/** At ζ(1.2), 2048 working digits need 3028 direct terms and 630 Bernoulli
+ * pairs. At 2236 digits the plan exceeds the 4096-term power cache. */
+const RIEMANN_ZETA_MAX_WORKING_DIGITS = 2048;
 
 /** Cap the cost of building exact Bernoulli pairs. Past this count the
  * planner uses more direct terms, and a value that cannot do
@@ -3867,7 +3868,7 @@ function hurwitzZetaBigEM(
  * with the requested number of significant digits (see the section comment
  * for how the passes are sized). Drops a (k+a) = 0 term. Returns
  * `undefined` when reaching the precision would need more than
- * `HURWITZ_BIG_MAX_WORKING_DIGITS` working digits or more than
+ * the working-digit limit for the selected sum or more than
  * `HURWITZ_BIG_MAX_PASSES` passes.
  */
 function bigHurwitzZetaEM(
@@ -3875,7 +3876,7 @@ function bigHurwitzZetaEM(
   s: HurwitzOperand,
   a: HurwitzOperand,
   requested: number,
-  pairWeight = 1 / 8
+  mode: 'hurwitz' | 'riemann' = 'hurwitz'
 ): BigNum | undefined {
   const sInteger = hurwitzOperandIsInteger(s);
   const sRe = hurwitzOperandNumber(s, requested);
@@ -3890,18 +3891,24 @@ function bigHurwitzZetaEM(
   if (sInteger && sRe <= 0 && sRe >= -100)
     return bigHurwitzZetaNegativeInteger(ce, -sRe, a, requested);
 
+  const relative = requested + SPECIAL_FN_GUARD;
+  const maxWorkingDigits =
+    mode === 'riemann'
+      ? RIEMANN_ZETA_MAX_WORKING_DIGITS
+      : HURWITZ_BIG_MAX_WORKING_DIGITS;
+  if (relative > maxWorkingDigits) return undefined;
+
   let lnDist = -Infinity;
   // log₁₀|s − 1|, from the operand and not its double: within 1.1e-16 of 1
   // the double is exactly 1 and the estimate would be infinite.
   let log10DistToOne = Math.log10(Math.abs(sRe - 1));
   if (!sInteger) {
-    const wp = requested + SPECIAL_FN_GUARD;
-    const sBig = hurwitzOperandBig(s, wp);
+    const sBig = hurwitzOperandBig(s, relative);
     // Read the logarithm before converting to double: a nonzero distance
     // such as 1e-330 still contributes to a 350-digit result.
-    const distance = sBig.sub(sBig.round(), wp);
+    const distance = sBig.sub(sBig.round(), relative);
     if (!distance.isZero()) lnDist = bigLog10Abs(distance) * Math.LN10;
-    const toOne = sBig.sub(BigDecimal.ONE, wp).abs();
+    const toOne = sBig.sub(BigDecimal.ONE, relative).abs();
     if (toOne.isZero()) return undefined;
     log10DistToOne = toOne._digitCount() + toOne.exponent - 1;
     // As `bigZeta` does: past 10^-500 of the pole, decline. Such an operand
@@ -3909,7 +3916,6 @@ function bigHurwitzZetaEM(
     if (log10DistToOne < -ZETA_NEAR_INTEGER_MAX_GUARD) return undefined;
   }
 
-  const relative = requested + SPECIAL_FN_GUARD;
   const estimate = hurwitzLog10Estimate(sRe, aRe, log10DistToOne);
   if (!Number.isFinite(estimate)) return undefined;
   let absolute = relative - Math.floor(estimate);
@@ -3921,14 +3927,14 @@ function bigHurwitzZetaEM(
       absolute,
       relative,
       log10DistToOne,
-      pairWeight
+      mode === 'riemann' ? 1 : 1 / 8
     );
     if (plan === undefined) return undefined;
     // Rounding each intermediate (at most 10^plan.largest) to `working`
     // digits leaves an error near 10^(plan.largest − working): keep it 12
     // digits below the absolute target.
     const working = Math.max(relative, absolute + Math.ceil(plan.largest) + 12);
-    if (working > HURWITZ_BIG_MAX_WORKING_DIGITS) return undefined;
+    if (working > maxWorkingDigits) return undefined;
 
     const r = hurwitzZetaBigEM(
       ce,
