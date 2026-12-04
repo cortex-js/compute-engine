@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **`epsil check` reports a type error in the body of a function with a declared
+  signature that reads the value of a call of a function defined later**
+  (CE-2268). With a host function `draw` of result `nothing`,
+  `let g: (real) -> nothing`, then
+  `function g(t: real) -> nothing { if t > 0 { let y = h(t); draw(y + 1) } else { draw(0) } }`,
+  then `function h(t: real) -> nothing { draw(0) }`, gave no diagnostic, and the
+  call `g(1)` stayed unevaluated with no error. `checkEpsil` and `executeEpsil`
+  now give the `static-type-error` "expected `number`, got `nothing` at `y`" at
+  `y + 1`, as without the `let` declaration.
+
 - **In the Epsil editor, a rename of a local variable of a function body or a
   block renames its read in the formula of a `limit` that does not name its
   variable** (CE-2290). In `function f() { let L = [1, 2]; limit(sum(L), 1) }`,
