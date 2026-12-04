@@ -2,6 +2,10 @@
 
 ### Performance
 
+- High-precision `DedekindEta` now generates the powers of the nome needed by
+  Euler’s pentagonal series at the working precision. This cuts both runtime
+  and the size of intermediate values for long sums.
+
 - High-precision `JacobiTheta`, `DedekindEta`, and the incomplete elliptic
   integrals F, E, and Π now compute sine and cosine together when they need
   both for the same angle. For half-integer real parts of the reduced
