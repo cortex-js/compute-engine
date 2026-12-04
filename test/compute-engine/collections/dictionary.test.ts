@@ -706,6 +706,22 @@ describe('Dictionary structural equality (RT-P1-2)', () => {
     const dict = d(['a', 1], ['b', 2]);
     expect(engine.expr(dict.json).isSame(dict)).toBe(true);
   });
+
+  // CE-2298: a machine number with an integer value reads back as an exact
+  // integer, so an inexact `2.0` keeps its `{num}` form.
+  test('.json keeps an inexact value with an integer value inexact', () => {
+    const dict = engine.box({
+      dict: { a: { num: '2.0' }, b: { num: '0.0' }, c: 0.5, d: 3 },
+    });
+    expect(dict.json).toEqual({
+      dict: { a: { num: '2.0' }, b: { num: '0.0' }, c: 0.5, d: 3 },
+    });
+    const back = engine.box(dict.json) as any;
+    expect(back.get('a').isExact).toBe(false);
+    expect(back.get('b').isExact).toBe(false);
+    expect(back.get('c').isExact).toBe(false);
+    expect(back.get('d').isExact).toBe(true);
+  });
 });
 
 // Serialization must never re-enter the public `toMathJson()` boundary from

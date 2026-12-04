@@ -12,6 +12,16 @@
 
 ### Resolved Issues
 
+- **The MathJSON of a dictionary keeps a decimal with an integer value as a
+  decimal** (CE-2298). `{dict: {value: {num: "2.0"}}}` serialized to
+  `{dict: {value: 2}}`, which reads back as the exact integer `2`. It now keeps
+  `{num: "2.0"}`. So the `functions[].clauses` of `executeEpsil()` keep a
+  `let s = 0.0` of a function body as a decimal, and a function defined again
+  from them computes with decimals, as the program's own function does:
+  `w([1, 2, 3]) / 7` gives `0.857…`, not `6/7`. A host that reads the values
+  of the `.json` of a dictionary as JavaScript numbers now also receives
+  `{num: "…"}` for such a value, as in the `.json` of a list.
+
 - **`MaxBy` and `MinBy` give the value of the winning element, not the element
   as written** (CE-2258). With `a` assigned `5`, `MaxBy([a + 1, 2], x ↦ x)` gave
   `a + 1` and now gives `6`. Each element is evaluated once, and the key

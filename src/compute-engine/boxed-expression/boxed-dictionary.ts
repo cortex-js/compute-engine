@@ -805,18 +805,21 @@ function boxedExpressionToDictionaryValue(value: Expression): DictionaryValue {
   // A real number is stored as a JavaScript number only when it reads back
   // as the same number: an exact value that IS an integer (its type is
   // `integer`, not only its rounded machine value) and is a safe integer, or
-  // an inexact number that a machine number holds without loss. An exact
-  // rational is never stored as a JavaScript number: `1/2` would read back as
-  // the float 0.5, and `(10^20 + 1)/10^20` as the integer 1. It keeps its
-  // MathJSON form.
+  // an inexact number that a machine number holds without loss and that
+  // reads back as an inexact number. An exact rational is never stored as a
+  // JavaScript number: `1/2` would read back as the float 0.5, and
+  // `(10^20 + 1)/10^20` as the integer 1. An inexact number with a safe
+  // integer value is not either: `2.0` would read back as the exact integer
+  // 2. Each keeps its MathJSON form (`{num: "2.0"}`).
   if (isNumber(value) && value.type.matches('real')) {
     const re = value.re;
-    if (
-      value.isExact
-        ? value.type.matches('integer') && Number.isSafeInteger(re)
-        : value.engine.number(re).isSame(value)
-    )
-      return re;
+    if (value.isExact) {
+      if (value.type.matches('integer') && Number.isSafeInteger(re)) return re;
+    } else {
+      const readBack = value.engine.number(re);
+      if (isNumber(readBack) && !readBack.isExact && readBack.isSame(value))
+        return re;
+    }
   }
 
   if (isFunction(value, 'List'))
