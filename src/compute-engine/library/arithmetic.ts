@@ -229,6 +229,7 @@ import {
   cellProductOperandIsValue,
   holdsExactNonInteger,
   nKeepingExactCells,
+  storedArithmeticOperand,
 } from '../boxed-expression/arithmetic-mul-div.js';
 import {
   INTEGER_CLAUSE_ROLE,
@@ -521,7 +522,6 @@ import {
   isString,
   isCharacter,
   isSymbol,
-  resolvedValueDefinition,
   isContinuationOperand,
   containsContinuationOperand,
   isAbsentValue,
@@ -20415,8 +20415,7 @@ function hasOutOfRangeCoefficient(x: Expression): boolean {
 function storedTupleLiteral(
   x: Expression & SymbolInterface
 ): Expression | undefined {
-  if (resolvedValueDefinition(x)?._hasValueProvider) return undefined;
-  const stored = x.value;
+  const stored = storedArithmeticOperand(x);
   return stored !== undefined && isFunction(stored) && stored.operator === 'Tuple'
     ? stored
     : undefined;

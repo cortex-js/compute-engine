@@ -3483,6 +3483,9 @@ export interface NumberLiteralInterface {
  */
 export interface SymbolInterface {
   readonly symbol: string;
+  /** The value in the current context, when reading it requires no host provider.
+   * @internal */
+  readonly _valueWithoutProvider: Expression | undefined;
 }
 
 /**

@@ -424,6 +424,8 @@ import {
   div,
   Product,
   isExactRationalLiteral,
+  storedArithmeticOperand,
+  exactPointDivisionOperands,
 } from './arithmetic-mul-div.js';
 import { add } from './arithmetic-add.js';
 import { pow } from './arithmetic-power.js';
@@ -9987,15 +9989,29 @@ export class BoxedFunction
         (exactExponent && index === 1)
           ? exactIntegerOperand(x, options)
           : x.evaluate(operandOptions(options));
-      const tail = holdMap(this, (x, index) =>
+      const keepPointOperands =
+        numericApproximation && isLibraryOperator(this, 'Divide');
+      let pointSource: Expression | undefined;
+      let divisorSource: Expression | undefined;
+      let tail = holdMap(this, (x, index) => {
+        if (keepPointOperands) {
+          if (index === 0) {
+            const source = storedArithmeticOperand(x);
+            if (isFunction(source, 'Tuple')) pointSource = source;
+          } else if (index === 1 && pointSource !== undefined) {
+            divisorSource = storedArithmeticOperand(x);
+          }
+        }
         // A value that the finiteness read of this evaluation computed
         // for the operand (`_isMemoizableLazyCollection()`); such a read
         // happens under a plain `evaluate()` only.
-        (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
-        (exactExponent && index === 1)
+        return (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+          (exactExponent && index === 1)
           ? operandValue(x, index)
-          : (takeEagerSourceValue(this, x) ?? operandValue(x, index))
-      );
+          : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
+      });
+      if (pointSource !== undefined)
+        tail = exactPointDivisionOperands(tail, pointSource, divisorSource);
 
       //
       // 4-err/ An operand has now evaluated to an error — either one held
@@ -11395,16 +11411,37 @@ export class BoxedFunction
       // The conditional-value lift (step 3b-cond) can replace the held
       // operands of a lazy operator by the same operands with their
       // asynchronous-only applications awaited.
+      const keepPointOperands =
+        numericApproximation && isLibraryOperator(this, 'Divide');
+      let pointSource: Expression | undefined;
+      let divisorSource: Expression | undefined;
       let tail = await holdMapAsync(
         this,
-        async (x, index) =>
-          (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
-          (exactExponent && index === 1)
+        async (x, index) => {
+          if (keepPointOperands) {
+            if (index === 0) {
+              const source = this.engine.withEvaluationContext(options, () =>
+                storedArithmeticOperand(x)
+              );
+              if (isFunction(source, 'Tuple')) pointSource = source;
+            } else if (index === 1 && pointSource !== undefined) {
+              divisorSource = this.engine.withEvaluationContext(options, () =>
+                storedArithmeticOperand(x)
+              );
+            }
+          }
+          return (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+            (exactExponent && index === 1)
             ? await exactIntegerOperandAsync(x, options)
             : (readValue(x) ??
-              (await x.evaluateAsync(operandOptions(options)))),
+              (await x.evaluateAsync(operandOptions(options))));
+        },
         options?.signal
       );
+      if (pointSource !== undefined)
+        tail = this.engine.withEvaluationContext(options, () =>
+          exactPointDivisionOperands(tail, pointSource!, divisorSource)
+        );
 
       //
       // 3-err/ Parity with the sync path's step 4-err: an operand that

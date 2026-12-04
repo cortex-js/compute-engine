@@ -2926,6 +2926,107 @@ describe('numeric multiplication keeps the exact cells of an assigned point', ()
   });
 });
 
+describe('CE-2352: numeric division of an assigned point rounds the quotient', () => {
+  test('parsing and boxing preserve the exact coordinates', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'tuple<number, number>');
+    ce.assign('t', ce.box(['Tuple', ['Rational', 2, 7], -2]));
+    const expected = [
+      'Tuple',
+      { num: '0.0952380952380952380952' },
+      { num: '-0.666666666666666666667' },
+    ];
+    for (const quotient of [ce.parse('t/3'), ce.box(['Divide', 't', 3])]) {
+      expect(quotient.N().json).toEqual(expected);
+      expect(
+        (await quotient.evaluateAsync({ numericApproximation: true })).json
+      ).toEqual(expected);
+    }
+  });
+
+  test('a named fractional divisor stays exact', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'tuple<number, number>');
+    ce.assign('t', ce.box(['Tuple', ['Rational', 2, 7], -2]));
+    ce.assign('d', ce.box(['Rational', 2, 3]));
+    const quotient = ce.box(['Divide', 't', 'd']);
+    const expected = ['Tuple', { num: '0.428571428571428571429' }, -3];
+    expect(quotient.N().json).toEqual(expected);
+    expect(
+      (await quotient.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expected);
+  });
+
+  test('a shadowing constant provider is read only by evaluation', () => {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'tuple<number, number>');
+    ce.assign('t', ce.box(['Tuple', ['Rational', 2, 7], -2]));
+    ce.pushScope();
+    const quotient = ce.box(['Divide', 't', 3]);
+    const point = ce.box(['Tuple', 3, 6]);
+    let reads = 0;
+    ce.declare('t', {
+      type: 'tuple',
+      isConstant: true,
+      value: () => {
+        reads++;
+        return point;
+      },
+    });
+    reads = 0;
+    expect(ce._withTransientPrecision(40, () => quotient.N()).json).toEqual([
+      'Tuple',
+      1,
+      2,
+    ]);
+    // Transient precision uncaches provider reads, including the normal
+    // evaluation's four reads. Capturing an exact source adds none.
+    expect(reads).toBe(4);
+  });
+
+  test.each([false, true])('effectful operands run once, async: %s', async (asynchronous) => {
+    const ce = new ComputeEngine();
+    let cellCalls = 0;
+    let divisorCalls = 0;
+    const coordinate = () => {
+      cellCalls++;
+      return ce.number(6);
+    };
+    ce.declare('readCoordinate', {
+      signature: '() -> real',
+      pure: false,
+      ...(asynchronous
+        ? { evaluateAsync: async () => coordinate() }
+        : { evaluate: coordinate }),
+    });
+    ce.declare('t', 'tuple<number, number>');
+    ce.assign('t', ce.box(['Tuple', ['Rational', 2, 7], ['readCoordinate']]));
+    const nextPoint = ce.box(['Tuple', 3, 4]);
+    ce.declare('movePoint', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => {
+        divisorCalls++;
+        ce.assign('t', nextPoint);
+        return ce.number(3);
+      },
+    });
+    const quotient = ce.box(['Divide', 't', ['movePoint']]);
+    cellCalls = 0;
+    const value = asynchronous
+      ? await quotient.evaluateAsync({ numericApproximation: true })
+      : quotient.N();
+    expect(value.json).toEqual([
+      'Tuple',
+      { num: '0.0952380952380952380952' },
+      2,
+    ]);
+    expect(ce.symbol('t').evaluate().json).toEqual(nextPoint.json);
+    expect(cellCalls).toBe(1);
+    expect(divisorCalls).toBe(1);
+  });
+});
+
 describe('a list of numbers plus a point is typed error', () => {
   // A sum of a point and a list of numbers maps over the list, and each
   // element is a `number + point` sum, which is an `incompatible-type` error.

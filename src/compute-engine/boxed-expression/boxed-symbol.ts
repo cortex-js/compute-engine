@@ -275,9 +275,12 @@ const STORED_VALUE_MEMOS = new WeakMap<
  *  there is no binding, the binding is an operator definition, or the value
  *  half holds no value. */
 function valueOfBinding(
-  binding: BoxedDefinition | undefined
+  binding: BoxedDefinition | undefined,
+  skipProvider = false
 ): Expression | undefined {
-  return binding !== undefined && 'value' in binding
+  return binding !== undefined &&
+    'value' in binding &&
+    (!skipProvider || !binding.value._hasValueProvider)
     ? binding.value.value
     : undefined;
 }
@@ -2015,10 +2018,21 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 
   /** Return the value of the symbol, undefined if an operator or not bound */
   get _value(): Expression | undefined {
+    return this._readValue();
+  }
+
+  get _valueWithoutProvider(): Expression | undefined {
+    if (this._isFreeName)
+      return this._resolvedFreeSymbol()?._valueWithoutProvider;
+    return this._readValue(true);
+  }
+
+  private _readValue(skipProvider = false): Expression | undefined {
     if (!this._def || isOperatorDef(this._def)) return undefined;
 
     // If the symbol is a constant, the definition has the value
-    if (this._def.value.isConstant) return this._def.value.value;
+    if (this._def.value.isConstant)
+      return valueOfBinding(this._def, skipProvider);
 
     // Guard (static): a value that mentions this symbol by name (`a := a + 1`)
     // forms a cycle — following it would re-resolve this symbol forever.
@@ -2027,7 +2041,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (this._def.value.isSelfReferential) return undefined;
 
     // Lookup the value by walking the scope chain
-    return this._guardedValueOf(this._contextBinding());
+    return this._guardedValueOf(this._contextBinding(), skipProvider);
   }
 
   /**
@@ -2041,9 +2055,10 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
    * flag `isSelfReferential` does not see them; this O(1) check catches them.
    */
   private _guardedValueOf(
-    binding: BoxedDefinition | undefined
+    binding: BoxedDefinition | undefined,
+    skipProvider = false
   ): Expression | undefined {
-    const result = valueOfBinding(binding);
+    const result = valueOfBinding(binding, skipProvider);
     if (
       result !== undefined &&
       'symbol' in result &&

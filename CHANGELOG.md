@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- Dividing a point held in a variable by a scalar preserves its exact
+  fractional coordinates until division. For `t = (2/7, −2)`, the first
+  coordinate of `t/3` now rounds to `0.0952380952380952380952` at 21 digits
+  (CE-2352).
+
 - Multiplying a point held in a variable by a fraction now gives the same
   rounded coordinates as multiplying the point written out (CE-2260).
 

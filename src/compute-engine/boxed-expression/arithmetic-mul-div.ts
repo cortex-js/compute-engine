@@ -3678,6 +3678,31 @@ export function isExactRationalLiteral(x: Expression): boolean {
   );
 }
 
+/** Read a literal before evaluating its operand, which can change bindings. */
+export function storedArithmeticOperand(x: Expression): Expression | undefined {
+  return isSymbol(x) ? x._valueWithoutProvider : x;
+}
+
+/** Reuse the exact cells and divisor of a numeric point quotient. The
+ * other cells come from the evaluated point, so their effects run once. */
+export function exactPointDivisionOperands(
+  values: ReadonlyArray<Expression>,
+  point: Expression,
+  divisor: Expression | undefined
+): ReadonlyArray<Expression> {
+  if (values.length !== 2 || !isNumber(values[1])) return values;
+  const [num, den] = values;
+  if (!isFunction(num, 'Tuple')) return values;
+  const exactPoint = nKeepingExactCells(point, num);
+  const exactDivisor =
+    divisor && isExactRationalLiteral(divisor) && den.isSame(divisor.N())
+      ? divisor
+      : den;
+  return exactPoint !== undefined || exactDivisor !== den
+    ? [exactPoint ?? num, exactDivisor]
+    : values;
+}
+
 /**
  * `value`, the value under `.N()` of `x`, a factor of a product, with the
  * exact cells of `x` put back when `x` is a `List` or `Tuple` literal: a
