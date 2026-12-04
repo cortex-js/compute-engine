@@ -12,14 +12,17 @@ explain.
 | `compilation/` | Lowering, emitted code and execution on a target |
 | `binding/` | Argument admission, application, declarations and scope |
 | `types/` | Type syntax, inference, subtyping and protocols |
-| `latex-syntax/`, `epsil/` | Syntax and language integration |
+| `latex-syntax/` | LaTeX syntax and engine integration |
 | `collections/`, `calculus/`, `combinatorics/`, `symbolic/`, `assumptions/` | The corresponding domain contracts |
 | `internals/`, `concurrency/` | Engine services, caching, workers and cancellation |
 
 Test the shared type system directly in `test/common/type/`. Supply a small
 type resolver when a case needs named types. Put tests of Compute Engine's
-use of those types in `test/compute-engine/types/` and Epsil type syntax
-and diagnostics in `test/epsil/`.
+use of those types in `test/compute-engine/types/`.
+
+Put Epsil language and integration tests in `test/epsil/`. Keep editor
+services such as completion, hover, go-to-definition, and signature help in
+`test/epsil/editor/`.
 
 Call kernels directly against stored reference values. Use representative
 inputs in boxed and compiled tests to exercise the adapter, including its

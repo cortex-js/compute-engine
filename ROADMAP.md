@@ -1136,7 +1136,7 @@ changes and the cost (spec, section 8).
 order; CE-1664.11 last. Builds on CE-1661 (the `fit` field, the types of
 unannotated names, functions judged by signature) and CE-1663 (members after
 `.`). File: `src/epsil/completion.ts`; tests in
-`test/compute-engine/epsil/completion.test.ts`. **Witness:** plausible;
+`test/epsil/editor/completion.test.ts`. **Witness:** plausible;
 `epsilCompletions` lists all of about 600 names at each position below, where
 the context allows a few.
 
