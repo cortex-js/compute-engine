@@ -13,10 +13,10 @@ import {
  * subtype of the value type `0`, yet `0` plainly inhabits it.
  */
 
-let ce: ComputeEngine;
-beforeEach(() => {
-  ce = new ComputeEngine();
-});
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 // ─── Lattice fix: a finite literal claims the finite base type ──────────────
 
@@ -318,6 +318,7 @@ describe('VALUE MEMBERSHIP — aliases and nominal references', () => {
   });
 
   it('a self-negating alias is refused when it is declared', () => {
+    const ce = new ComputeEngine();
     // `nn = !nn` has no fixed point, so neither function can give it a
     // specified answer. The declaration is refused.
     expect(() => ce.declareType('nn', '!nn', { alias: true })).toThrow(
@@ -342,6 +343,7 @@ describe('VALUE MEMBERSHIP — aliases and nominal references', () => {
   });
 
   it('a concrete tuple is refuted by a nominal tuple type', () => {
+    const ce = new ComputeEngine();
     // A nominal type is not a supertype of its definition, so a plain tuple
     // value is not a `Pt`, as `isSubtype` also answers.
     ce.declareType('Pt', 'tuple<real, real>');

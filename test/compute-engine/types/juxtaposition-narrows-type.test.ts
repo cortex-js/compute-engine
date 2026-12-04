@@ -10,6 +10,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // The type of the first occurrence of `name` in `expr`: the requirements of
 // the uses are read by the occurrences of the same expression.
 function typeOf(expr: Expression, name: string): string | undefined {
@@ -35,7 +40,6 @@ describe('CE-32: A JUXTAPOSED PRODUCT NARROWS ITS VALUELESS SYMBOLS', () => {
     ['2t', ['t'], ['Multiply', 2, 't'], '2t'],
     ['2\\pi r', ['r'], ['Multiply', 2, 'Pi', 'r'], '2\\pi r'],
   ])('parse %s', (latex, symbols, json, out) => {
-    const ce = new ComputeEngine();
     const expr = ce.parse(latex);
     expect(expr.json).toEqual(json);
     expect(expr.latex).toBe(out);
@@ -44,14 +48,12 @@ describe('CE-32: A JUXTAPOSED PRODUCT NARROWS ITS VALUELESS SYMBOLS', () => {
   });
 
   test('the box route with an InvisibleOperator', () => {
-    const ce = new ComputeEngine();
     const expr = ce.box(['InvisibleOperator', 2, 't']);
     expect(expr.json).toEqual(['Multiply', 2, 't']);
     expect(typeOf(expr, 't')).toBe('number');
   });
 
   test('a juxtaposition in parentheses narrows its factors too', () => {
-    const ce = new ComputeEngine();
     const expr = ce.parse('3(b c)');
     expect(expr.json).toEqual(['Multiply', 3, 'b', 'c']);
     expect(typeOf(expr, 'b')).toBe('number');
@@ -59,7 +61,6 @@ describe('CE-32: A JUXTAPOSED PRODUCT NARROWS ITS VALUELESS SYMBOLS', () => {
   });
 
   test('the type of a function literal is the one of the \\cdot spelling', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('t \\mapsto (t, 2t)').type.toString()).toBe(
       ce.parse('t \\mapsto (t, 2\\cdot t)').type.toString()
     );
@@ -69,7 +70,6 @@ describe('CE-32: A JUXTAPOSED PRODUCT NARROWS ITS VALUELESS SYMBOLS', () => {
   });
 
   test('a function application keeps its reading', () => {
-    const ce = new ComputeEngine();
     const fx = ce.parse('f(x)');
     expect(fx.json).toEqual(['f', 'x']);
     expect(typeOf(fx, 'x')).toBe('unknown');

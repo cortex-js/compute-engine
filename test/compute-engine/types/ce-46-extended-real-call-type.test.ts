@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * ROADMAP CE-46: the type of a call of a user function whose argument is an
  * extended real, `real | signed_infinity | nan`.
@@ -19,7 +24,6 @@ const X = 'real | signed_infinity | nan';
 const NARROW = 'nan | real | signed_infinity';
 
 function engine(declare?: string): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('x', X);
   if (declare !== undefined) ce.declare('f', declare);
   ce.assign('f', ce.parse('t \\mapsto t^2+1'));

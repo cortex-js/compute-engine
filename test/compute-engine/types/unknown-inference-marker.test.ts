@@ -12,6 +12,11 @@ import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 import type { MathJsonExpression } from '../../../src/math-json';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // `unknown` is an inference marker: a type still to be inferred, not a
 // content contract (`docs/plans/2026-10-21-unknown-inference-marker.md`,
 // user decisions D1 to D4, 2026-10-21).
@@ -52,7 +57,6 @@ describe('D1: the subtype relation reads unknown as unrestricted', () => {
   });
 
   test('the three spellings of an unrestricted list are one set of values', () => {
-    const ce = new ComputeEngine();
     for (const [a, b] of [
       ['list', 'list<unknown>'],
       ['list<unknown>', 'list'],
@@ -74,7 +78,6 @@ describe('D1: the subtype relation reads unknown as unrestricted', () => {
   });
 
   test('a meet resolves unknown; couldMatch sees overlap with the markers', () => {
-    const ce = new ComputeEngine();
     expect(s(narrow('unknown', 'integer'))).toBe('integer');
     expect(s(narrow('unknown', 'missing'))).toBe('missing');
     expect(s(narrow('missing', 'unknown'))).toBe('missing');
@@ -115,7 +118,6 @@ describe('D4: a value-derived join keeps the unresolved arm', () => {
   });
 
   test('the reducer absorbs a value arm into unknown and keeps a marker arm', () => {
-    const ce = new ComputeEngine();
     expect(s(reduceType(parseType('integer | unknown')))).toBe('unknown');
     expect(s(reduceType(parseType('missing | unknown')))).toBe(
       'missing | unknown'
@@ -129,7 +131,6 @@ describe('D4: a value-derived join keeps the unresolved arm', () => {
   });
 
   test('the type of a collection result holds its value (the ROADMAP defects)', () => {
-    const ce = new ComputeEngine();
     ce.declare('fs', 'list<unknown>');
     // The element of `fs` is unresolved: the join is unresolved too, and a
     // value such as `[Error(…), 2]` is in `list<unknown>` (it was typed
@@ -179,7 +180,6 @@ describe('D4: a value-derived join keeps the unresolved arm', () => {
   });
 
   test('an unresolved callback result is not evidence of an omission', () => {
-    const ce = new ComputeEngine();
     const IDENTITY: MathJsonExpression = ['Function', 'x', 'x'];
     expect(
       ce.box(['Map', IDENTITY, ['List', 1, 'Missing']]).type.toString()
@@ -259,7 +259,6 @@ describe('D2, D3, R7: a declaration with contents left to inference refines from
   });
 
   test('re-assignment re-refines, another arity included', () => {
-    const ce = new ComputeEngine();
     ce.declare('t', 'tuple');
     ce.assign('t', ce.box(['Tuple', 1, 2]));
     expect(ce.box('t').type.toString()).toBe('tuple<integer, integer>');
@@ -373,7 +372,6 @@ describe('D2, D3, R7: a declaration with contents left to inference refines from
   });
 
   test('a declaration serializes as written: the instruction survives a round trip', () => {
-    const ce = new ComputeEngine();
     for (const spelling of ['list', 'list<unknown>', 'list<any>', 'tuple'])
       expect(ce.type(spelling).toString()).toBe(spelling);
     expect(
@@ -424,7 +422,6 @@ describe('D2, D3, R7: a declaration with contents left to inference refines from
   });
 
   test('D5: a diagnostic shows an unbound type variable by its name', () => {
-    const ce = new ComputeEngine();
     ce.declare('idc', '(indexed_collection<T>) -> T where T');
     expect(ce.box(['idc', 5]).toString()).toBe(
       'idc(Error(ErrorCode("incompatible-type", "indexed_collection<T>", "5"), 5))'
@@ -434,7 +431,6 @@ describe('D2, D3, R7: a declaration with contents left to inference refines from
   });
 
   test('a whole-symbol unknown still promotes the assigned literal', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'unknown');
     ce.assign('x', 5);
     expect(ce.box('x').type.toString()).toBe('integer');

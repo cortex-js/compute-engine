@@ -16,6 +16,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 const TWO = 'tuple<number, number> | list<tuple<number, number>>';
 const THREE =
   'tuple<number, number> | list<tuple<number, number>> | indexed_collection<number | tuple<number, number>>';
@@ -272,7 +277,7 @@ describe('a union with a tuple arm beside a list of numbers is typed arm by arm'
     // literal types the tuple arm (Tycho item 241). A tuple argument can
     // have components of any number type, so the components of the tuple
     // arm are `number`: `q = (0.5, 0.5)` gives `(1.5, 2.5)`.
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     const lit = ce2.box(['Function', ['Add', 'q', ['Tuple', 1, 2]], 'q']);
     expect(lit.isValid).toBe(true);
     expect(String(lit.type)).toBe('(q: unknown) -> tuple<number, number>');
@@ -282,7 +287,7 @@ describe('a union with a tuple arm beside a list of numbers is typed arm by arm'
     // The route that types a declared signature from argument types, and
     // the arm-by-arm typing above, ask the handler about a pair boxing
     // never builds. The handler answers what boxing answers.
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('t2', 'tuple<number, number>');
     ce2.declare('k', 'number');
     ce2.declare('L', 'list<number>');
@@ -356,7 +361,7 @@ describe('a point divided by a list of numbers is a list of points', () => {
       '[(1, 2),(0.5, 1),(0.333333333333333333333, 0.666666666666666666667)]',
     ],
   ])('%j evaluates to a list of points', (json, exact, approx) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const e = ce.box(json as any);
     expect(e.evaluate().toString()).toBe(exact);
     expect(e.N().toString()).toBe(approx);
@@ -383,7 +388,7 @@ describe('a point divided by a list of numbers is a list of points', () => {
   });
 
   test('a point list divided by a list keeps its element-wise reading', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce
         .box([
@@ -467,7 +472,7 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
   };
 
   test('a component-wise head over a number-or-point union keeps the point arm', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     declare(ce, TYPES);
     expect(ce.box(['Power', 'u', 2]).type.toString()).toBe(
       'number | tuple<number, number>'
@@ -489,7 +494,7 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
   });
 
   test('a component-wise head over a broadcastable with a point arm keeps it', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     declare(ce, TYPES);
     expect(ce.box(['Power', 'p', 2]).type.toString()).toBe(
       'broadcastable<number | tuple<number, number>>'
@@ -527,7 +532,7 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
   });
 
   test('the sum rule applies to each arm', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     declare(ce, TYPES);
     // A numeric point plus a number is refused at boxing, so that arm
     // contributes nothing: the sum is a number (or a list of numbers).
@@ -557,7 +562,7 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
   });
 
   test('a norm and a comparison read the point as one value, unchanged', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     declare(ce, TYPES);
     expect(ce.box(['Abs', 'p']).type.toString()).toBe(
       'broadcastable<real<0..> | signed_infinity>'
@@ -589,7 +594,7 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
     // points is typed from its declaration, not from the list it holds (a
     // static type does not depend on a value): its squares are a point or
     // a collection of points, and the value is one of them.
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     declare(ce, TYPES);
     ce.assign('r', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
     ce.assign('p', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
@@ -647,7 +652,7 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
     // Each collection branch of a union is its own group: the answers of
     // one branch's element arms are joined under that branch's wrap, never
     // under another branch's (Codex second pass).
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('K', {
       type: 'number | list<tuple<number, number>> | list<number>',
     });
@@ -657,7 +662,7 @@ describe('a tuple arm of a scalar union or of a broadcastable element keeps its 
   });
 
   test('a mixed list of numbers and points is admitted by the joined type', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     declare(ce, TYPES);
     const sq = ce.box(['Power', 'p', 2]);
     ce.assign('p', ce.box(['List', 1, ['Tuple', 3, 4]]));
@@ -691,7 +696,7 @@ describe('a product of two points and a quotient by a point are errors on types 
   });
 
   test('the handlers answer what boxing answers', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('t2', 'tuple<number, number>');
     ce2.declare('T', 'tuple');
     ce2.declare('k', 'number');
@@ -736,7 +741,7 @@ describe('a quotient by a point is an error before any cancellation', () => {
   // `U / U` boxed while `U` had no value evaluated to `1` once `U` held a
   // point, where its type, and the boxed `(1, 2) / (1, 2)`, say error.
   test('U / U boxed before U has a value', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('U', 'list<tuple<number, number>> | tuple<number, number>');
     const q = ce.box(['Divide', 'U', 'U']);
     expect(q.type.toString()).toBe('error');
@@ -751,7 +756,7 @@ describe('a quotient by a point is an error before any cancellation', () => {
   });
 
   test('the div() method', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const p = ce.box(['Tuple', 1, 2]);
     expect(p.div(p).toString()).toBe(
       'Error(ErrorCode("no-division-by-point"))'
@@ -768,7 +773,7 @@ describe('a list literal of points of two tuple types', () => {
     // Before, `[(1/2, 1), (~oo, ~oo)]` was typed with no length, so the
     // value of `[(1, 2), (3, 4)] / [2, 0]` was not a member of the static
     // type of the quotient, `list<tuple<number, number>^2>`.
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const literal = ce.box([
       'List',
       ['Tuple', ['Rational', 1, 2], 1],

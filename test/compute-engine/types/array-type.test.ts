@@ -25,6 +25,11 @@ import type {
   TypeResolver,
 } from '../../../src/common/type/types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // The type `array<T>` of a mutable array (stage 1 of
 // `docs/plans/2026-11-25-mutable-arrays-implementation-plan.md`; spec
@@ -60,7 +65,6 @@ describe('ARRAY TYPE — parse and print', () => {
   });
 
   test('an engine parses a signature with an array parameter', () => {
-    const ce = new ComputeEngine();
     expect(ce.type('(array<integer<0..255>>) -> integer').toString()).toBe(
       '(array<integer<0..255>>) -> integer'
     );
@@ -125,7 +129,6 @@ describe('ARRAY TYPE — subtyping', () => {
   });
 
   test('an `array<integer>` is refused where an `array<number>` is declared', () => {
-    const ce = new ComputeEngine();
     ce.declare('a', 'array<integer>');
     ce.declare('b', 'array<number>');
     ce.declare('f', '(array<number>) -> number');

@@ -5,6 +5,11 @@ import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 import type { Type } from '../../../src/common/type/types';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * Number literals carry a value- or sign-carrying type on type-handler
  * INPUT, and every handler result is widened back to ordinary types before
@@ -111,7 +116,7 @@ describe('LITERAL HANDLER TYPES — the _literalType channel', () => {
   });
 
   it('symbols and function expressions have no literal type — even when they hold a value', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.assign('kk', 5);
     expect(e.box('kk')._literalType).toBeUndefined();
     e.declare('x', 'real');
@@ -144,7 +149,7 @@ describe('LITERAL HANDLER TYPES — the _literalType channel', () => {
 
 describe('LITERAL HANDLER TYPES — results are widened before storage', () => {
   it('a handler that echoes a literal type stores the ordinary tier', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('EchoLit', {
       signature: '(number) -> number',
       type: () => BoxedType.forResult('21'),
@@ -156,7 +161,7 @@ describe('LITERAL HANDLER TYPES — results are widened before storage', () => {
   });
 
   it('a ranged handler result passes through the widener untouched', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('RangedResult', {
       signature: '(number) -> number',
       type: () => BoxedType.forResult('real<0..>'),
@@ -355,7 +360,7 @@ describe('LITERAL HANDLER TYPES — precision edge (kept last: constructing a hi
     // fixed 2026-08-27 with `rationalEqualsDecimal`). The exact-rational
     // comparison is precision-independent, so the sound enclosure appears
     // at every precision.
-    const dp = new ComputeEngine(); // default precision
+    const dp = scopedEngine; // default precision
     const nearOne = dp.parse('1 - 10^{-30}').evaluate();
     expect(nearOne.isSame(1)).toBe(false); // the value IS the exact rational
     expect(nearOne.type.toString()).toBe('rational<0.99..1.1>');

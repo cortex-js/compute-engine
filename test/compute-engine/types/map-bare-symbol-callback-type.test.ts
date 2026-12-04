@@ -4,6 +4,11 @@ import { describe as describeOperand } from '../../../src/compute-engine/boxed-e
 import { typeToString } from '../../../src/common/type/serialize';
 import { parseEpsil, resolveLibraryNames } from '../../../src/epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * The type of `Map` when its callback is a BARE SYMBOL.
  *
@@ -37,7 +42,6 @@ function mapTypes(
 
 describe('Map with a bare symbol callback', () => {
   test('a library function is typed by its own type handler', () => {
-    const ce = new ComputeEngine();
     // `Sin` is declared `(number) -> number`, but its type handler gives
     // `real` for an integer argument. The element type comes from the
     // handler, as for `x ↦ Sin(x)` (user decision 2026-10-25, ROADMAP
@@ -55,7 +59,6 @@ describe('Map with a bare symbol callback', () => {
   });
 
   test('a declared user function uses its declared result type', () => {
-    const ce = new ComputeEngine();
     ce.declare('W', '(number) -> real');
     expect(mapTypes(ce, 'W', 'W')).toEqual([
       'vector<real^2>',
@@ -65,7 +68,6 @@ describe('Map with a bare symbol callback', () => {
   });
 
   test('an assigned lambda uses the result type of its inferred signature', () => {
-    const ce = new ComputeEngine();
     ce.assign('W', ce.parse('x \\mapsto \\sin x'));
     expect(mapTypes(ce, 'W', 'W')).toEqual([
       'vector<2>',
@@ -81,7 +83,6 @@ describe('Map with a bare symbol callback', () => {
   });
 
   test('an undeclared symbol keeps the copied source type', () => {
-    const ce = new ComputeEngine();
     // Nothing is known about `h`: the handler copies the source type, element
     // type included. The descriptor route is read first, so `h` has not been
     // declared by the box route yet.
@@ -101,7 +102,6 @@ describe('Map with a bare symbol callback', () => {
   });
 
   test('evaluate() keeps the exact sines; N() gives floats', () => {
-    const ce = new ComputeEngine();
     for (const expr of [
       ce.parse('\\operatorname{Map}(\\sin, [-1, 2])'),
       ce.box(['Map', 'Sin', ['List', -1, 2]]),
@@ -120,7 +120,6 @@ describe('Map with a bare symbol callback', () => {
   });
 
   test('N() of the zip form applies the callback to one element of each source', () => {
-    const ce = new ComputeEngine();
     const add = ce.box(['Map', 'Add', ['List', 1, 2], ['List', 3, 4]]);
     expect(add.N().toString()).toBe('[4,6]');
     // An exact quotient becomes a float under `N()` only.
@@ -168,7 +167,6 @@ describe('Map callback types follow lexical bindings', () => {
   test.each(['(string) -> real', '(real, real) -> real'])(
     'a global %s contract does not validate a shadowing parameter',
     (globalType) => {
-      const ce = new ComputeEngine();
       ce.declare('h', globalType);
       const fn = ce.box([
         'Function',
@@ -181,7 +179,6 @@ describe('Map callback types follow lexical bindings', () => {
   );
 
   test('a non-callable parameter cannot borrow a global function contract', () => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', 7, 'u']));
     const fn = ce.box([
       'Function',
@@ -195,7 +192,6 @@ describe('Map callback types follow lexical bindings', () => {
   test('a callback parameter does not borrow library missing-cell behavior', () => {
     // A declared type cannot name `missing`: `L` is typed from a value that
     // holds an absent cell.
-    const ce = new ComputeEngine();
     ce.assign('L', ce.box(['List', 1, 'Missing']));
     const fn = ce.box([
       'Function',
@@ -207,7 +203,6 @@ describe('Map callback types follow lexical bindings', () => {
   });
 
   test('a reducer parameter does not borrow the built-in arithmetic result', () => {
-    const ce = new ComputeEngine();
     const fn = ce.box([
       'Function',
       ['Reduce', ['List', 1, 2], 'Add', 0],
@@ -226,7 +221,6 @@ describe('Map callback types follow lexical bindings', () => {
   });
 
   test('a parsed callback parameter does not borrow a global result', () => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', 7, 'u']));
     const source = '(h: (real) -> any) ↦ map(h, [1, 2])';
     const [program, diagnostics] = parseEpsil(source);
@@ -236,7 +230,6 @@ describe('Map callback types follow lexical bindings', () => {
   });
 
   test('a shadowed global returning Nothing cannot add omission to a local contract', () => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', 'Nothing', 'u']));
     const fn = ce.box([
       'Function',
@@ -247,7 +240,6 @@ describe('Map callback types follow lexical bindings', () => {
   });
 
   test('an unshadowed named callback still specializes its result from source elements', () => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', 'u', 'u']));
     expect(ce.box(['Map', 'h', ['List', 1, 2]]).type.toString()).toBe(
       'vector<integer^2>'
@@ -259,7 +251,6 @@ describe('Map over a union source, and the zip form of Add', () => {
   test('a union of vectors is mapped arm by arm', () => {
     // Before, `Map(Sqrt, x)` was typed
     // `collection<complex | indexed_collection<any> | infinity>`.
-    const ce = new ComputeEngine();
     ce.declare('x', 'vector<integer^1> | vector<integer^2>');
     const m = ce.box(['Map', 'Sqrt', 'x']);
     // The `Sqrt` type handler gives `complex` for an integer argument (it
@@ -274,7 +265,6 @@ describe('Map over a union source, and the zip form of Add', () => {
   test('a union source with a callback of unknown result holds each value', () => {
     // The join of the arm results does not drop an arm whose elements are
     // `unknown`: the value of each arm is in the type of the `Map`.
-    const ce = new ComputeEngine();
     ce.declare('u', 'list<integer> | tuple<integer, string>');
     const m = ce.box(['Map', ['Function', ['h', 'x'], 'x'], 'u']);
     expect(m.type.toString()).toBe('list<nothing | unknown>');
@@ -291,7 +281,6 @@ describe('Map over a union source, and the zip form of Add', () => {
   test('the zip Map(Add, xs, ys) is typed by the type handler of Add', () => {
     // `Add` is declared `(value+) -> value`, which says nothing about the
     // result. Before, the zip was typed `list<value>`.
-    const ce = new ComputeEngine();
     ce.declare('xs', 'list<integer>');
     ce.declare('ys', 'list<integer>');
     expect(ce.box(['Map', 'Add', 'xs', 'ys']).type.toString()).toBe(

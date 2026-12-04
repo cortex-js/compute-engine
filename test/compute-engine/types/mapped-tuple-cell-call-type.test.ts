@@ -10,6 +10,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type MathJson = Parameters<ComputeEngine['box']>[0];
 
 const DOUBLE: MathJson = ['Function', ['Multiply', 2, 'a'], 'a'];
@@ -24,7 +29,6 @@ function engine(
   literal: MathJson = DOUBLE,
   declareT = true
 ): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('y', yType);
   if (declareT) ce.declare('T', 'function');
   ce.assign('T', ce.box(literal));
@@ -88,7 +92,6 @@ describe('a call that maps a list whose cells may be tuples', () => {
   });
 
   test('a declared list of `number | tuple<real, real>`', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<number | tuple<real, real>>');
     ce.declare('T', 'function');
     ce.assign('T', ce.box(DOUBLE));
@@ -223,7 +226,6 @@ describe('a call that maps a list whose cells may be tuples', () => {
   // A list at a parameter declared `number` is an `incompatible-type` error
   // at boxing (parameter-binding model, P2).
   test('a function with no value and a scalar signature refuses a list', () => {
-    const ce = new ComputeEngine();
     ce.declare('y', 'string | tuple<real, real>');
     ce.declare('T', '(number) -> number');
     expect(ce.box(['T', PAIR]).type.toString()).toBe('error');

@@ -9,6 +9,11 @@ import {
 import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Arithmetic over a list whose cells can be a list or absent. A declared
 // type cannot name `missing` (`docs/ERROR-MODEL.md`, "`Missing` is a result
@@ -197,7 +202,6 @@ function bindL(ce: ComputeEngine, family: Family): void {
 }
 
 test('a declared type cannot name missing', () => {
-  const ce = new ComputeEngine();
   expect(() => ce.declare('L', 'list<list<integer> | missing>')).toThrow(
     /cannot be declared/
   );
@@ -243,7 +247,6 @@ describe('AN ABSENT CELL OF A LIST HAS AN ARM IN THE RESULT TYPE (parse)', () =>
 
 describe('AN ABSENT ROW OF POINTS STAYS MISSING', () => {
   test.each(['0.5 L', '-L', 'Sin(L)'])('%s', (name) => {
-    const ce = new ComputeEngine();
     ce.assign(
       'L',
       ce.box(['List', ['List', ['Tuple', 1, 2]], 'Missing'] as any)
@@ -261,7 +264,6 @@ describe('AN ABSENT ROW OF POINTS STAYS MISSING', () => {
 //
 describe('AN ABSENT CELL OF A LIST HAS AN ARM IN THE RESULT TYPE (derive)', () => {
   test.each(CASES)('%s', (_, family, op) => {
-    const ce = new ComputeEngine();
     bindL(ce, family);
     const typeOfL = parseType(family.decl ?? ce.box('L').type.toString())!;
     const ctx = typeHandlerContext(ce as any);
@@ -293,7 +295,6 @@ describe('A FUNCTION LITERAL OVER A LIST OF ROWS AND NUMBERS', () => {
     ],
     [['Apply', ['Function', ['Sin', 'x'], 'x'], 'L'], MIXED],
   ])('%j', (expr, type) => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<list<integer> | integer>');
     expect(ce.box(expr as any).type.toString()).toBe(type);
     ce.assign('L', ce.box(['List', ['List', 1, 2], 3] as any));
@@ -331,13 +332,9 @@ type ReviewCase = {
   expr: unknown;
   latex?: string;
   type?: string;
-  setup?: (ce: ComputeEngine) => void;
   // The evaluated value, when it is checked
   evaluated?: string;
 };
-
-const declareRowOrNumber = (ce: ComputeEngine) =>
-  ce.declareType('r', 'list<integer> | integer', { alias: true });
 
 const REVIEW_CASES: ReviewCase[] = [
   {
@@ -404,7 +401,6 @@ const REVIEW_CASES: ReviewCase[] = [
     expr: ['Sin', 'L'],
     latex: '\\sin(L)',
     type: 'list<list<number> | number>',
-    setup: declareRowOrNumber,
   },
   {
     label: 'Mod of a ragged list and a matrix',
@@ -440,14 +436,16 @@ const REVIEW_CASES: ReviewCase[] = [
 ];
 
 describe('RAGGED AND ABSENT CELLS OF OTHER SHAPES', () => {
+  beforeAll(() => {
+    ce.declareType('r', 'list<integer> | integer', { alias: true });
+  });
+
   const routes: [string, ReviewCase][] = [];
   for (const c of REVIEW_CASES) {
     routes.push([`${c.label} (box)`, c]);
     if (c.latex !== undefined) routes.push([`${c.label} (parse)`, c]);
   }
   test.each(routes)('%s', (label, c) => {
-    const ce = new ComputeEngine();
-    c.setup?.(ce);
     if (c.decl !== undefined) ce.declare('L', c.decl);
     else ce.assign('L', ce.box(c.value as any));
     const build = (): Expression =>

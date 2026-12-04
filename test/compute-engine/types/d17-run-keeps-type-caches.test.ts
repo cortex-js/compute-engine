@@ -3,6 +3,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../../src/epsil/parse-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // A run keeps the cached types (decision D17 of
 // `docs/plans/2026-11-11-bound-once-spec.md`, CE-1210): the pop of a scope
 // moves the type version only when it reverts an assumption. See
@@ -156,7 +161,6 @@ describe('D17: a run keeps the cached types', () => {
   });
 
   test('a scoped fact changes proof answers without moving the static type version', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'real');
     const x = ce.box('x');
     const root = ce.box(['Sqrt', 'x']);
@@ -187,7 +191,6 @@ describe('D17: a run keeps the cached types', () => {
     // `f(q)` made the call `any` after the evaluation. The type is the
     // signature's result: a literal whose body adds `x` to a name with no
     // value, a number.
-    const ce = new ComputeEngine();
     ce.assign(
       'f',
       ce.box(['Function', ['Function', ['Add', 'x', 'y'], 'x'], 'y'])
@@ -203,7 +206,6 @@ describe('D17: a run keeps the cached types', () => {
   test('a constant local of a block is typed without its value, inside the run and after it', () => {
     // The value of `h` is the value of one run of the block: a type computed
     // in the run from that value was served after the run.
-    const ce = new ComputeEngine();
     const types: string[] = [];
     ce.declare('TypeOfD17', {
       signature: '(any) -> nothing',

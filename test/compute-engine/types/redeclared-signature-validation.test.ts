@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Several operators have a custom `canonical` handler that validates its own
  * operands. The handler must validate against the signature of the LIVE
@@ -73,43 +78,41 @@ const CASES: Case[] = [
 
 /** Redeclare `name` with the copy pattern: every field of the current
  * definition, with only the signature replaced. */
-function widen(name: string, signature: string): ComputeEngine {
-  const ce = new ComputeEngine();
+function widen(name: string, signature: string): void {
   ce.declare(name, {
     ...ce.lookupDefinition(name)!.operator!,
     signature,
   });
-  return ce;
 }
 
 describe('A redeclared signature is the one the canonical handler validates', () => {
   for (const c of CASES) {
     test(`${c.name}: the stock signature refuses the operand`, () => {
-      const ce = new ComputeEngine();
       expect(ce.box(c.widened as any).isValid).toBe(false);
     });
 
     test(`${c.name}: a widened redeclaration admits the operand`, () => {
-      const ce = widen(c.name, c.signature);
+      widen(c.name, c.signature);
       const expr = ce.box(c.widened as any);
       expect(expr.isValid).toBe(true);
       expect(expr.json).toEqual(c.widened);
     });
 
     test(`${c.name}: the widened redeclaration keeps the stock results`, () => {
-      const stock = new ComputeEngine();
-      const ce = widen(c.name, c.signature);
-      const a = stock.box(c.stock as any);
-      const b = ce.box(c.stock as any);
-      expect(a.isValid).toBe(true);
-      expect(b.json).toEqual(a.json);
-      expect(b.evaluate().json).toEqual(a.evaluate().json);
+      const stock = ce.box(c.stock as any);
+      expect(stock.isValid).toBe(true);
+      const canonical = stock.json;
+      const evaluated = stock.evaluate().json;
+
+      widen(c.name, c.signature);
+      const widened = ce.box(c.stock as any);
+      expect(widened.json).toEqual(canonical);
+      expect(widened.evaluate().json).toEqual(evaluated);
     });
   }
 });
 
 describe('A stock engine is unchanged', () => {
-  const ce = new ComputeEngine();
   test.each([
     [
       ['SetMinus', ['Set', 1, 2, 3], ['Set', 2]],

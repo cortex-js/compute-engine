@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 describe('Range dynamic type narrowing', () => {
   const ce = new ComputeEngine();
 
@@ -159,7 +164,7 @@ describe('the `range` index-span type', () => {
       // `indexed_collection<integer>` declaration passed. A literal `Range`
       // call was rescued by a later finite-collection branch, so only the
       // declared-symbol route exposed it.
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       engine.declare('r', 'range');
       expect(engine.expr(['Multiply', 'r', 2]).type.toString()).not.toBe(
         'error'
@@ -182,7 +187,7 @@ describe('the `range` index-span type', () => {
     });
 
     test('Map over a span with an unknown-typed callback widens', () => {
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       engine.declare('f', 'function');
       // Nothing constrains an unknown-typed lambda's output to an ascending
       // span, so echoing the source type would be a false claim.

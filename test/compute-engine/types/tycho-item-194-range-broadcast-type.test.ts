@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Tycho item 194 — arithmetic that broadcasts a scalar over a `Range` (or any
  * declared collection) must combine the scalar's numeric tier into the
@@ -32,7 +37,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
 
     for (const [latex, declared, evaluated] of cases) {
       test(`${latex} declares ${declared}`, () => {
-        const ce = new ComputeEngine();
         const expr = ce.parse(latex);
         expect(expr.type.toString()).toBe(declared);
         const value = expr.evaluate();
@@ -44,14 +48,12 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
   });
 
   test('a declared `list<integer>` symbol scaled by a float declares real elements', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<integer>');
     expect(ce.box(['Multiply', 0.5, 'L']).type.toString()).toBe('list<real>');
     expect(ce.box(['Add', 0.5, 'L']).type.toString()).toBe('list<real>');
   });
 
   test('a symbolic-length Range scaled by a float declares real elements', () => {
-    const ce = new ComputeEngine();
     ce.declare('N', 'integer');
     expect(ce.box(['Multiply', 0.5, ['Range', 1, 'N']]).type.toString()).toBe(
       'list<real>'
@@ -64,7 +66,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
   // `complex` rather than claiming `imaginary`.
   //
   test('an imaginary scalar over an imaginary list does not claim `imaginary`', () => {
-    const ce = new ComputeEngine();
     const i = ['Complex', 0, 1];
     const prod = ce.box(['Multiply', i, ['List', i, ['Complex', 0, 2]]]);
     expect(prod.type.toString()).toBe('vector<complex^2>');
@@ -111,7 +112,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
     for (const [label, setup] of nested) {
       for (const head of ['Multiply', 'Add'] as const) {
         test(`${head}(2, ${label})`, () => {
-          const ce = new ComputeEngine();
           const expr = ce.box([head, 2, setup(ce)]);
           expect(expr.type.toString()).toBe('list<list<number>>');
           // Not a union of a scalar and a collection.
@@ -124,7 +124,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
     }
 
     test('the scalar tier reaches the INNER cells', () => {
-      const ce = new ComputeEngine();
       ce.declare('Mi', 'list<list<integer>>');
       expect(ce.box(['Multiply', 0.5, 'Mi']).type.toString()).toBe(
         'list<list<real>>'
@@ -135,7 +134,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
     });
 
     test('a DIMENSIONED `list` kind still widens its own (leaf) elements', () => {
-      const ce = new ComputeEngine();
       ce.declare('V', 'vector<3>');
       ce.declare('X', 'matrix<2x2>');
       // `vector<3>`/`matrix<2x2>` already have `number` leaves: nothing to
@@ -161,7 +159,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
   // from the iterated collection's DECLARED element type.
   //
   test('a comprehension over `1/2·(1..4)` iterates its rational elements', () => {
-    const ce = new ComputeEngine();
     const comp = ce.box([
       'Comprehension',
       'x',
@@ -184,7 +181,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
   // the returned list against it, so `f(1)` is an `incompatible-type` error.
   //
   test('a binder whose collection under-declares its element type still iterates', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', {
       signature: '(integer) -> list<integer>',
       evaluate: (_ops, { engine }) =>
@@ -196,7 +192,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
   });
 
   test('a lambda whose body under-declares its result is an error at application', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '(integer) -> list<integer>');
     ce.assign(
       'f',
@@ -220,7 +215,6 @@ describe('Tycho item 194: scalar broadcast over a collection', () => {
  */
 describe('inference marks its own writes inferred', () => {
   test('an `unknown` declaration narrowed by inference still widens on assignment', () => {
-    const ce = new ComputeEngine();
     ce.declare('z', 'unknown');
     const z = ce.symbol('z');
     expect(z._infer(() => ce.type('integer').type)).toBe(true);
@@ -234,7 +228,6 @@ describe('inference marks its own writes inferred', () => {
   });
 
   test('a DECLARED type is still a contract an assignment cannot break', () => {
-    const ce = new ComputeEngine();
     ce.declare('w', 'integer');
     expect(ce.symbol('w').valueDefinition?.inferredType).toBe(false);
     expect(() => ce.assign('w', ce.box(['Rational', 1, 2]))).toThrow();

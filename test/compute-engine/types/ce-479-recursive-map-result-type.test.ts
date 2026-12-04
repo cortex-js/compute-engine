@@ -14,6 +14,11 @@ import type { Expression } from '../../../src/compute-engine';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { expectTypeBetween } from '../../utils';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 const BODY = [
   'Function',
   [
@@ -36,7 +41,6 @@ function materialize(ce: ComputeEngine, v: Expression): Expression {
 }
 
 function engine(route: 'undeclared' | 'parse' | string): ComputeEngine {
-  const ce = new ComputeEngine();
   if (route === 'parse') {
     ce.parse(
       'm(n) := \\operatorname{Map}(x \\mapsto \\operatorname{If}(x < 1, 0, m(x-1)), [n])'
@@ -141,7 +145,6 @@ describe('CE-479: TWO FUNCTIONS THAT CALL EACH OTHER FROM A MAP CALLBACK', () =>
   // (`list<integer | list<unknown>>`), as `docs/TYPE-SYSTEM.md` says of a
   // mutual recursion. The bound and the values are what this test guards.
   test.each(['ab', 'ba'])('declared, assigned in the order %s', (order) => {
-    const ce = new ComputeEngine();
     ce.declare('ha', '(unknown) -> unknown');
     ce.declare('hb', '(unknown) -> unknown');
     for (const c of order)
@@ -159,7 +162,6 @@ describe('CE-479: TWO FUNCTIONS THAT CALL EACH OTHER FROM A MAP CALLBACK', () =>
   // `-> list<number>`. Its result can be wider than `list<integer | list>`,
   // as in the test above.
   test.each(['ab', 'ba'])('undeclared, assigned in the order %s', (order) => {
-    const ce = new ComputeEngine();
     for (const c of order)
       ce.assign(`h${c}`, ce.box(mapCalling(c === 'a' ? 'hb' : 'ha') as any));
     for (const f of ['ha', 'hb']) {
@@ -176,7 +178,6 @@ describe('CE-479: A FUNCTION PASSED BY NAME TO MAP IN ITS OWN BODY', () => {
   // `integer | list<unknown^1>`. The result of the signature is now made
   // of the bare type of each arm of the widened candidate.
   test('the call types and the signature hold the values', () => {
-    const ce = new ComputeEngine();
     ce.assign(
       'p',
       ce.box([

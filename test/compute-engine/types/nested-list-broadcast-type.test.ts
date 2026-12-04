@@ -9,6 +9,11 @@ import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 import { expectTypeBetween } from '../../utils';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Broadcast result types over nested lists. No case has an absent cell,
 // except where it says so.
@@ -112,7 +117,6 @@ describe('UNEVEN ROWS ARE NOT A MATRIX', () => {
       'list<list<list<number>>>',
     ],
   ])('a literal with uneven rows: %s', (_, json, latex, type) => {
-    const ce = new ComputeEngine();
     for (const e of [ce.box(json as any), ce.parse(latex)]) {
       expect(e.type.toString()).toBe(type);
       expect(e.evaluate().type.matches(e.type)).toBe(true);
@@ -170,7 +174,6 @@ describe('ABS OVER A LIST OF INTEGERS', () => {
     ['box', (ce) => ce.box(['Abs', 'L'])],
     ['parse', (ce) => ce.parse('|L|')],
   ])('%s', (_, build) => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<integer>');
     expect(build(ce).type.toString()).toBe('list<integer<0..>>');
     ce.assign('L', ce.box(['List', 1, -2]));
@@ -221,7 +224,6 @@ describe('A LIST OF ROWS OF POINTS PLUS A NUMBER IS AN ERROR', () => {
   });
 
   test('a literal with rows of different lengths', () => {
-    const ce = new ComputeEngine();
     const e = ce.box([
       'Add',
       [
@@ -288,7 +290,6 @@ describe('THE DERIVE ROUTE OVER NESTED LISTS', () => {
       'list<list<missing | tuple<infinity | nan | real, infinity | nan | real>> | missing>',
     ],
   ])('%s', (_, decl, expr, value, type) => {
-    const ce = new ComputeEngine();
     const ctx = typeHandlerContext(ce as any);
     const [operator, ...args] = expr as [string, ...unknown[]];
     const derived = ctx.derive(
@@ -327,7 +328,6 @@ describe('THE DERIVE ROUTE OVER NESTED LISTS', () => {
       'list<list<(missing | tuple<infinity | nan | real, infinity | nan | real>)^1> | missing>',
     ],
   ])('%s divided by a symbol (box)', (decl, value, type) => {
-    const ce = new ComputeEngine();
     declareOrInfer(ce, 'L', decl, value);
     ce.declare('x', 'integer');
     const e = ce.box(['Divide', 'L', 'x']);
@@ -356,7 +356,6 @@ describe('THE DERIVE ROUTE OVER NESTED LISTS', () => {
     ],
     ['list<integer>', ['List', 1, 2], 'list<list<tuple<number, number>>>'],
   ])('rows of points divided by a %s', (decl, value, type) => {
-    const ce = new ComputeEngine();
     ce.declare('Q', 'list<list<tuple<integer, integer>>>');
     ce.declare('M', decl);
     expect(ce.box(['Divide', 'Q', 'M']).type.toString()).toBe(type);
@@ -400,7 +399,6 @@ describe('ROWS OF POINTS BESIDE NUMBERS OF THE SAME RANK', () => {
     for (const decl of ['matrix<integer^(2x2)>', 'list<list<integer>>'])
       CASES.push([op, decl]);
   test.each(CASES)('%s with a %s', (op, decl) => {
-    const ce = new ComputeEngine();
     ce.declare('Q', 'list<list<tuple<integer, integer>>>');
     ce.declare('M', decl);
     const staticType = ce.box([op, 'Q', 'M']).type;
@@ -412,7 +410,6 @@ describe('ROWS OF POINTS BESIDE NUMBERS OF THE SAME RANK', () => {
   });
 
   test('the parse route of a power', () => {
-    const ce = new ComputeEngine();
     ce.declare('Q', 'list<list<tuple<integer, integer>>>');
     ce.declare('M', 'matrix<integer^(2x2)>');
     const e = ce.parse('Q^M');
@@ -472,7 +469,6 @@ describe('POINTS BESIDE NUMBERS OF ANOTHER RANK', () => {
     }
   }
   test.each(CASES)('%s of a %s and a %s', (op, dq, vq, dm, vm, type) => {
-    const ce = new ComputeEngine();
     ce.declare('Q', dq);
     ce.declare('M', dm);
     const staticType = ce.box([op, 'Q', 'M']).type;
@@ -524,7 +520,6 @@ describe('POINTS BESIDE NUMBERS WITH AN ABSENT CELL', () => {
     ]);
   }
   test.each(CASES)('%s of a %s and a %s', (op, dq, vq, dm, vm, type) => {
-    const ce = new ComputeEngine();
     ce.declare('Q', dq);
     declareOrInfer(ce, 'M', dm, vm);
     const staticType = ce.box([op, 'Q', 'M']).type;
@@ -575,7 +570,6 @@ describe('POINTS DIVIDED BY A COLLECTION WITH A CELL THAT MAY BE ZERO', () => {
       ['List', 0],
     ],
   ])('%s divided by a %s', (dq, vq, dm, vm) => {
-    const ce = new ComputeEngine();
     ce.declare('Q', dq);
     ce.declare('M', dm);
     const staticType = ce.box(['Divide', 'Q', 'M']).type;
@@ -587,7 +581,6 @@ describe('POINTS DIVIDED BY A COLLECTION WITH A CELL THAT MAY BE ZERO', () => {
   });
 
   test('cells that are not zero keep rational coordinates', () => {
-    const ce = new ComputeEngine();
     ce.declare('Q', 'list<list<tuple<integer, integer>>>');
     ce.declare('M', 'list<list<integer<1..>>>');
     expect(ce.box(['Divide', 'Q', 'M']).type.toString()).toBe(
@@ -602,7 +595,6 @@ describe('POINTS DIVIDED BY A COLLECTION WITH A CELL THAT MAY BE ZERO', () => {
 //
 describe('A PRODUCT OF ROWS OF POINTS OF DIFFERENT DIMENSIONS', () => {
   test('the diagnostic names the dimensions', () => {
-    const ce = new ComputeEngine();
     const rows = (...points: unknown[][]) => [
       'List',
       ['List', ...points.slice(0, 2)],
@@ -767,7 +759,6 @@ describe('a vector beside a list of lists keeps the integer arm', () => {
     ['Multiply', '[11,16]'],
     ['Add', '[[3,4],[6,7]]'],
   ])('%s', (op, evaluated) => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<list<integer>>');
     const e = ce.box([op, ['List', 2, 3], 'L']);
     expect(e.type.toString()).toBe('list<integer | list<integer>>');
@@ -778,7 +769,6 @@ describe('a vector beside a list of lists keeps the integer arm', () => {
   });
 
   test('a product of two points that may be point lists is an error (CE-48)', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'tuple<number, number> | list<tuple<number, number>>');
     ce.declare('Q', 'tuple<number, number> | list<tuple<number, number>>');
     expect(ce.box(['Multiply', 'P', 'Q']).type.toString()).toBe('error');
@@ -791,7 +781,6 @@ describe('a list of points beside a list of rows of numbers', () => {
   // is boxed, as it is beside a flat list of numbers. Before, the static type
   // was `error`, but the value was a nested list of errors (CE-28.2).
   test('a declared list of rows', () => {
-    const ce = new ComputeEngine();
     ce.declare('Q', 'list<list<tuple<integer, integer>>>');
     ce.declare('M', 'list<list<integer>>');
     const e = ce.box(['Add', 'Q', 'M']);
@@ -802,7 +791,6 @@ describe('a list of points beside a list of rows of numbers', () => {
   });
 
   test('a literal list of rows beside a point', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('(0,1)+[[1,2],[3]]');
     expect(e.toString()).toBe(
       'Error(ErrorCode("incompatible-type", "tuple", "list<number>"))'
@@ -821,7 +809,6 @@ describe('a list with dimensions divided by a scalar call (CE-59)', () => {
     // `k` may be zero: `1/0` is `~oo` and `0/0` is `NaN`.
     [['Divide', 'v', 'k'], 'list<infinity | nan | real^2>'],
   ])('%j', (json, type) => {
-    const ce = new ComputeEngine();
     ce.declare('v', 'vector<integer^2>');
     ce.declare('p', 'tuple<integer, integer>');
     ce.declare('m', 'matrix<integer^(2x2)>');
@@ -853,7 +840,6 @@ describe('CE-2156: an operand of no rank beside a deeper operand', () => {
   const LIST = ['List', 1, 2];
 
   function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.declare('u', 'indexed_collection<number>');
     ce.declare('a', 'indexed_collection<number> | number');
     ce.declare('s', 'number | list<number>');
@@ -929,7 +915,6 @@ describe('CE-2248: a union of a number and a collection beside a broadcastable',
   const LIST = ['List', 1, 2];
 
   function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.declare('a', 'indexed_collection<number> | number');
     ce.declare('s', 'number | list<number>');
     ce.declare('b', 'broadcastable<number>');

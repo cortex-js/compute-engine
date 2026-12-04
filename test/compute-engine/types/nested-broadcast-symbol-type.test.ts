@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * A numeric operator is threadable, so a collection operand is consumed by
  * BROADCAST rather than as a scalar. When the operand is a NESTED collection
@@ -18,7 +23,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('nested broadcast does not re-infer a value-bearing symbol', () => {
   test('Multiply(2, [L, L]) leaves L`s type intact', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.box(['List', 1, 2]));
     const before = ce.symbol('L').type.toString();
     expect(before).toBe('vector<integer^2>');
@@ -30,7 +34,6 @@ describe('nested broadcast does not re-infer a value-bearing symbol', () => {
   });
 
   test('Add(1, [K, K]) leaves K`s type intact', () => {
-    const ce = new ComputeEngine();
     ce.assign('K', ce.box(['List', 1, 2]));
     const before = ce.symbol('K').type.toString();
     expect(before).toBe('vector<integer^2>');
@@ -44,14 +47,12 @@ describe('nested broadcast does not re-infer a value-bearing symbol', () => {
   test('merely BOXING the nested broadcast must not write the type', () => {
     // The clobber happened during canonicalization, not evaluation, so pin
     // the boxing route on its own.
-    const ce = new ComputeEngine();
     ce.assign('L', ce.box(['List', 1, 2]));
     ce.box(['Multiply', 2, ['List', 'L', 'L']]);
     expect(ce.symbol('L').type.toString()).toBe('vector<integer^2>');
   });
 
   test('a second broadcast over the same symbol stays sound', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.box(['List', 1, 2]));
     ce.box(['Multiply', 2, ['List', 'L', 'L']]).evaluate();
 
@@ -66,7 +67,6 @@ describe('nested broadcast does not re-infer a value-bearing symbol', () => {
   test('a scalar element of a broadcast operand is still inferred', () => {
     // Non-vacuity of the exclusion: the element walk must keep inferring the
     // numeric context onto elements that are NOT collections.
-    const ce = new ComputeEngine();
     ce.declare('u', 'unknown');
     ce.declare('v', 'unknown');
     const expr = ce.box(['Multiply', 2, ['List', 'u', 'v']]);
@@ -78,7 +78,6 @@ describe('nested broadcast does not re-infer a value-bearing symbol', () => {
   });
 
   test('a FLAT broadcast over the symbol is unaffected', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.box(['List', 1, 2]));
     expect(ce.box(['Multiply', 2, 'L']).evaluate().toString()).toBe('[2,4]');
     expect(ce.symbol('L').type.toString()).toBe('vector<integer^2>');

@@ -2,6 +2,19 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 import { typeToString } from '../../../src/common/type/serialize';
 
+const ce = new ComputeEngine();
+// Building an object affects cache behavior for the lifetime of the engine.
+const objectEngine = new ComputeEngine();
+
+beforeEach(() => {
+  ce.pushScope();
+  objectEngine.pushScope();
+});
+afterEach(() => {
+  objectEngine.popScope();
+  ce.popScope();
+});
+
 //
 // CE-582. A recursive function declared with the bare `function` type, read
 // for the first time with the assumptions hidden (`ce._withoutFacts()`),
@@ -25,7 +38,6 @@ type Body = unknown;
 const R = ['F', ['Subtract', 'n', 1]];
 
 function engineWith(body: Body, assume = 'x > 0'): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('x', 'real');
   ce.declare('F', 'function');
   if (assume) ce.assume(ce.parse(assume));
@@ -74,7 +86,6 @@ describe('CE-582: the reproduction', () => {
   });
 
   test('an assumption on another symbol is enough to hide facts', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'real');
     ce.declare('y', 'real');
     ce.declare('F', 'function');
@@ -86,7 +97,6 @@ describe('CE-582: the reproduction', () => {
   });
 
   test('two mutually recursive functions declared `function`', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'real');
     ce.declare('F', 'function');
     ce.declare('G', 'function');
@@ -116,7 +126,6 @@ describe('CE-582: the reproduction', () => {
   ])(
     'CE-1515: typing a mutual cycle ends with a direct self-call set to $selfCall',
     ({ selfCall, result }) => {
-      const ce = new ComputeEngine();
       const heads = ['a_2', 'b_2', 'c_2'] as const;
       for (const name of [...heads, 'd_2']) ce.declare(name, 'function');
       const call = (name: string): MathJsonExpression => [
@@ -145,7 +154,6 @@ describe('CE-582: the reproduction', () => {
   );
 
   test('CE-1515: a mutual scalar and vector result survives repeated type reads', () => {
-    const ce = new ComputeEngine();
     for (const name of ['F', 'G']) ce.declare(name, 'function');
     const dec = ['Subtract', 'n', 1];
     ce.assign('F', [
@@ -177,7 +185,6 @@ describe('CE-582: the reproduction', () => {
   // derives its signature. Before CE-1516, the assignment of `d_2` did not
   // finish in 60 s.
   test('CE-1516: a mutual cycle of heads declared (unknown) -> unknown ends', () => {
-    const ce = new ComputeEngine();
     const heads = ['a_2', 'b_2', 'c_2'] as const;
     for (const name of [...heads, 'd_2'])
       ce.declare(name, '(unknown) -> unknown');
@@ -206,7 +213,6 @@ describe('CE-582: the reproduction', () => {
   // `h_0` calls itself and `h_1`, and `h_1` calls `h_0` and itself. Before
   // CE-1516, the assignment of `d` did not finish in 60 s.
   test('CE-1516: two heads declared (unknown) -> unknown that call each other and themselves', () => {
-    const ce = new ComputeEngine();
     for (const name of ['h_0', 'h_1', 'd'])
       ce.declare(name, '(unknown) -> unknown');
     const call = (name: string): MathJsonExpression => [
@@ -229,7 +235,6 @@ describe('CE-582: the reproduction', () => {
   });
 
   test('CE-1515: reading the second head first preserves fractional result elements', () => {
-    const ce = new ComputeEngine();
     const heads = ['a_2', 'b_2', 'c_2'] as const;
     for (const head of heads) ce.declare(head, 'function');
     const call = (head: string): MathJsonExpression => [
@@ -263,7 +268,7 @@ describe('CE-582: the reproduction', () => {
   });
 
   test('an object elsewhere leaves the recursive mixed result precise', () => {
-    const ce = new ComputeEngine();
+    const ce = objectEngine;
     ce._object('Pt', { a: 1 });
     ce.declare('x', 'real');
     ce.declare('F', 'function');
@@ -354,7 +359,7 @@ describe('CE-582: an engine that has built an object', () => {
     const plainType = countedHiddenRead(plain).type;
     if (expected !== undefined) expect(plainType).toBe(expected);
 
-    const ce = new ComputeEngine();
+    const ce = objectEngine;
     (ce as any)._object('Pt', { a: 1 });
     ce.declare('x', 'real');
     ce.declare('F', 'function');
@@ -373,7 +378,7 @@ describe('CE-582: an engine that has built an object', () => {
   });
 
   test('ce.assign(y, F(m))', () => {
-    const ce = new ComputeEngine();
+    const ce = objectEngine;
     (ce as any)._object('Pt', { a: 1 });
     ce.declare('x', 'real');
     ce.declare('F', 'function');

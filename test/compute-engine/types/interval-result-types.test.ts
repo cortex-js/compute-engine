@@ -11,6 +11,11 @@ import {
 import { parseType } from '../../../src/common/type/parse';
 import { reduceType } from '../../../src/common/type/reduce';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * Interval arithmetic for arithmetic RESULT types — the interval-
  * arithmetic half of the ROADMAP entry "Ranged types: interval arithmetic
@@ -22,11 +27,9 @@ import { reduceType } from '../../../src/common/type/reduce';
  * interval fold, which is sound where the join is not.
  */
 
-const ce = new ComputeEngine();
-
 describe('INTERVAL RESULT TYPES — the headline claims', () => {
   it('a sum of symbols declared with bounds carries the interval sum', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('x', 'real<2<..>');
     e.declare('y', 'real<3<..>');
     expect(e.box(['Add', 'x', 'y']).type.toString()).toBe('real<5<..>');
@@ -39,14 +42,14 @@ describe('INTERVAL RESULT TYPES — the headline claims', () => {
     // `assume(x > −1); assume(y > −1)` once typed `x + y` as `real<-1..>`
     // (refuted by x = y = −0.9) — the reason joins strip. The interval
     // fold claims the SOUND bound −2 instead.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('x', 'real<-1<..>');
     e.declare('y', 'real<-1<..>');
     expect(e.box(['Add', 'x', 'y']).type.toString()).toBe('real<-2<..>');
   });
 
   it('|x| tightens with the operand interval; the old scope boundary moves', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('a', 'real<-3..2>');
     expect(e.box(['Abs', 'a']).type.toString()).toBe('real<0..3>');
     // `|x| + |y|` used to be pinned BARE `real` as the interval-arithmetic
@@ -60,7 +63,7 @@ describe('INTERVAL RESULT TYPES — the headline claims', () => {
   });
 
   it('positive-integer powers follow the case table', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('a', 'real<-3..2>');
     // even, crossing zero
     expect(e.box(['Power', 'a', 2]).type.toString()).toBe('real<0..9>');
@@ -91,7 +94,7 @@ describe('INTERVAL RESULT TYPES — the headline claims', () => {
     // lower bound underflows into the subnormal veto (dropped to −∞ by
     // `finalizeInterval`), the clamp restores the `x² ≥ 0` fact — the
     // claim must never be unbounded below.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     // A provably NEGATIVE base reaches the even-exponent clamp arm (a
     // positive base takes the `requirePositive` arm instead, which
     // declines the refinement and keeps its `& !0` claim). The square's
@@ -108,7 +111,7 @@ describe('INTERVAL RESULT TYPES — the headline claims', () => {
   });
 
   it('a literal enclosure feeds the fold', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('u', 'real<0..1>');
     // `1/3` carries `rational<0.33..0.34>`; the sum interval is
     // [0.33, 1.34] (the plan's worked example).
@@ -118,7 +121,7 @@ describe('INTERVAL RESULT TYPES — the headline claims', () => {
   });
 
   it('0 times a bare real symbol types 0; an extended-real one does not', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('z', 'real');
     // The fold answers the singleton RANGE (a handler claim), not the
     // literal value type `0` — a computed result is never literal cargo.
@@ -128,7 +131,7 @@ describe('INTERVAL RESULT TYPES — the headline claims', () => {
   });
 
   it('a NaN-admitting operand aborts the whole claim', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('n', 'number');
     expect(e.box(['Add', 'n', 1]).type.toString()).toBe('number');
     e.declare('r', 'real<0..1>');
@@ -141,7 +144,7 @@ describe('INTERVAL RESULT TYPES — the headline claims', () => {
     // for a different reason than when it was written: the sum of two
     // opposite unbounded half-lines covers every real, so no finite bound
     // survives on either side, and the fold correctly attaches nothing.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('p', 'real<0..>');
     e.declare('q', 'real<..0>');
     const t = e.box(['Add', 'p', 'q']).type.toString();
@@ -273,7 +276,7 @@ describe('INTERVAL RESULT TYPES — kernel adversarial matrix', () => {
       expect(Date.now() - t0).toBeLessThan(100);
     expect(r.lo).toBe(0); // 0.5^10000003 underflows to 0 outward
     expect(r.hi).toBe(Infinity); // 2^10000003 overflows outward
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('x', 'real<2..3>');
     const t1 = Date.now();
     // 2^10000003 overflows outward to +∞ (side dropped); the lower bound
@@ -390,7 +393,7 @@ describe('INTERVAL RESULT TYPES — downstream consumers see through arithmetic'
     // arcsin's real domain is [−1, 1]: the SUM of two eighth-bounded
     // symbols provably lands inside it, which only the computed interval
     // can say.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.declare('x', 'real<0..0.125>');
     e.declare('y', 'real<0..0.125>');
     expect(e.box(['Arcsin', ['Add', 'x', 'y']]).type.toString()).toBe(
@@ -399,7 +402,7 @@ describe('INTERVAL RESULT TYPES — downstream consumers see through arithmetic'
   });
 
   it('signOfType reads the computed bounds', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.assume(e.box(['Greater', 'x', 2]));
     e.assume(e.box(['Greater', 'y', 3]));
     expect(e.box(['Add', 'x', 'y']).isPositive).toBe(true);

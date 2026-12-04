@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Tycho item 78 (2026-07-21): applying a declared-then-assigned function
  * (`ce.declare('g', '(number) -> number')` + `ce.assign('g', x ↦ …)`) to a
@@ -23,7 +28,6 @@ function engineWith(
   declared: string | null,
   fnLatex = 'x \\mapsto 2x+1'
 ): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.assign('X', ce.parse('\\left[1...300\\right]').evaluate());
   if (declared === null) {
     ce.parse('g(x):=2x+1').evaluate();
@@ -88,7 +92,6 @@ describe('declared-signature lazy broadcast (Tycho item 78)', () => {
   });
 
   test('a collection-typed parameter still binds its argument whole', () => {
-    const ce = new ComputeEngine();
     ce.assign('X', ce.parse('\\left[1...300\\right]').evaluate());
     ce.declare('h', '(list<number>) -> number');
     ce.assign('h', ce.parse('L \\mapsto \\operatorname{Length}(L)'));
@@ -96,7 +99,6 @@ describe('declared-signature lazy broadcast (Tycho item 78)', () => {
   });
 
   test('a tuple argument stays atomic (bound whole, never mapped)', () => {
-    const ce = new ComputeEngine();
     ce.declare('g', '(broadcastable<number>) -> number');
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     const v = ce.parse('g((1,2))').evaluate();

@@ -16,6 +16,11 @@ import {
 } from '../../../src/compute-engine';
 import { withStaticTypingView } from '../../../src/compute-engine/static-typing-view';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type Json = Parameters<DocumentSyntax['normalize']>[0];
 
 describe('a Document row reads the count of a filtered row', () => {
@@ -82,7 +87,6 @@ describe('a Document row reads the count of a filtered row', () => {
 
 describe('the type of a formula over a filtered value', () => {
   test('a variable that holds a Filter', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.box(['Map', ['Function', 'k', 'k'], ['Range', 1, 4]]));
     ce.assign(
       'P',
@@ -94,7 +98,6 @@ describe('the type of a formula over a filtered value', () => {
   });
 
   test('a constant that holds a Filter', () => {
-    const ce = new ComputeEngine();
     ce.declare('Q', {
       isConstant: true,
       value: ce.box([
@@ -109,7 +112,6 @@ describe('the type of a formula over a filtered value', () => {
   });
 
   test('a variable that holds a list of function literals keeps its value', () => {
-    const ce = new ComputeEngine();
     ce.assign(
       'fs',
       ce.box([
@@ -127,7 +129,6 @@ describe('the type of a formula over a filtered value', () => {
 describe('a walk in a type computation is not kept', () => {
   // `H` reads the number of its argument: a symbol with no value gives -1.
   const engine = (): ComputeEngine => {
-    const ce = new ComputeEngine();
     ce.declare('H', {
       signature: '(real) -> real',
       pure: true,

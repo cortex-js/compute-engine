@@ -31,10 +31,10 @@ import { descriptorStats } from '../../../src/compute-engine/boxed-expression/op
 import { numberLiteralTierType } from '../../../src/compute-engine/boxed-expression/literal-tier';
 import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
 
-let ce: ComputeEngine;
-beforeEach(() => {
-  ce = new ComputeEngine();
-});
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 /** One literal per representation the number kernel has, with the literal
  * type its NODE reports and the tier a composite must carry for it. */
@@ -241,6 +241,7 @@ describe('interning', () => {
   });
 
   test('a type carrying literal cargo, a range, or a reference is not interned', () => {
+    const ce = new ComputeEngine();
     expect(
       isInternedType(
         internType({

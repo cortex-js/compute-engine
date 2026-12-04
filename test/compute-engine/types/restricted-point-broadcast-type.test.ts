@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * The static type of an application over a RESTRICTED point or list.
  *
@@ -93,7 +98,6 @@ describe('a broadcast over a restricted point keeps the point and the absence', 
   });
 
   test('the unrestricted point is unchanged', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse(String.raw`\sin(${P})`).type.toString()).toBe(
       'tuple<number, number>'
     );
@@ -335,7 +339,6 @@ describe('a list that holds a restricted point or masked points', () => {
   });
 
   test('a MATRIX of restricted points, parse route', () => {
-    const ce = new ComputeEngine();
     ce.declare('t', 'real');
     ce.assign('t', 1);
     const src = String.raw`[[(1,2)\{0<t\}, (3,4)], [(5,6), (7,8)\{t<0\}]]`;
@@ -371,7 +374,6 @@ describe('a list that holds a restricted point or masked points', () => {
   });
 
   test('the parse route agrees with the box route', () => {
-    const ce = new ComputeEngine();
     ce.assign('t', -1);
     const L = String.raw`[${PC}, (2,3)]`;
     // The parsed restriction `If(c, P)` has no `missing` arm, so the cells
@@ -410,7 +412,6 @@ describe('a list that holds a restricted point or masked points', () => {
     // The absent cells are read from the operands that the evaluation has
     // already evaluated, so the condition is not evaluated a second time to
     // decide the marker of a cell. A condition with an effect runs once.
-    const ce = new ComputeEngine();
     let calls = 0;
     ce.declare('TraceCondition', {
       signature: '() -> integer',
@@ -445,7 +446,6 @@ describe('a list that holds a restricted point or masked points', () => {
   });
 
   test('the asynchronous route agrees', async () => {
-    const ce = new ComputeEngine();
     ce.assign('t', -1);
     const e = ce.box(['Multiply', PJ, NUMS]);
     expect((await e.evaluateAsync()).toString()).toBe(
@@ -502,7 +502,6 @@ describe('a list that holds a restricted point or masked points', () => {
     };
 
     test.each(cases)('%s, box route, rank 1', async (op, expected) => {
-      const ce = new ComputeEngine();
       const e = ce.box([op, ROW]);
       expect(e.type.toString()).toBe(TYPES[op][0]);
       const v = e.evaluate();
@@ -515,7 +514,6 @@ describe('a list that holds a restricted point or masked points', () => {
     });
 
     test.each(cases)('%s, box route, rank 2', async (op, expected) => {
-      const ce = new ComputeEngine();
       const e = ce.box([op, MATRIX]);
       expect(e.type.toString()).toBe(TYPES[op][1]);
       const want = `[${expected},${MATRIX_ROW2[op]}]`;
@@ -532,7 +530,6 @@ describe('a list that holds a restricted point or masked points', () => {
     test.each(cases)(
       '%s, parse route, a symbol that holds the list',
       async (op, expected, cmd) => {
-        const ce = new ComputeEngine();
         ce.assign('t', -1);
         ce.assign('L', ce.parse(String.raw`[(1,2)\{0<t\}, (3,4)]`).evaluate());
         ce.assign(
@@ -565,7 +562,6 @@ describe('a list that holds a restricted point or masked points', () => {
     );
 
     test('the parse route with a restricted point in a literal list', () => {
-      const ce = new ComputeEngine();
       ce.assign('t', -1);
       // The parsed restriction `If(c, P)` has no `missing` arm, so the
       // static type of a literal list that holds one has none either.
@@ -601,7 +597,6 @@ describe('a list that holds a restricted point or masked points', () => {
 
     test('a numeric list keeps Missing in the absent cell', () => {
       // `Sin(Missing)` is `Missing`.
-      const ce = new ComputeEngine();
       const e = ce.box(['Sin', ['List', 'Missing', 1]]);
       expect(e.type.toString()).toBe('list<missing | number^2>');
       expect(e.evaluate().toString()).toBe('["Missing",sin(1)]');

@@ -29,6 +29,11 @@ import { typeToString } from '../../../src/common/type/serialize';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { executeEpsil } from '../../../src/epsil';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 function derived(ce: ComputeEngine, op: string, types: string[]): string {
   const t = deriveApplicationType(
     ce,
@@ -105,7 +110,7 @@ describe('THE DERIVED AT REFUSES A BASE THAT CANNOT BE INDEXED', () => {
 
   test('a number base whose type is only inferred is not refused', () => {
     // `x` is inferred `number` from `x + 1`, and it can still hold a list.
-    const e2 = new ComputeEngine();
+    const e2 = scopedEngine;
     e2.box(['Add', 'x', 1]);
     expect(e2.box(['At', 'x', 1]).type.toString()).not.toBe('error');
   });
@@ -468,7 +473,7 @@ describe('AN UNANNOTATED PARAMETER BESIDE AN ANNOTATED ONE', () => {
   });
 
   test('the call, the derived route and a map over the call', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     executeEpsil(ce, src);
     const call = ce.box(['f', 1, ['List', 5, 7]]);
     expect(call.type.toString()).toBe('number');
@@ -489,7 +494,7 @@ describe('A SIGNATURE DECLARED ON THE NAME IS A CONTRACT', () => {
   // `s` has no annotation on the literal, but the signature declared on
   // `g` types it `real`: a list is refused on every route.
   test('the boxed call, the derived route and a map over the call', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('g', {
       signature: '(real) -> integer',
       evaluate: ['Function', 5, 's'],

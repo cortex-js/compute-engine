@@ -6,6 +6,11 @@ import { broadcastCallbackResultType } from '../../../src/compute-engine/boxed-e
 import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Type defects of the collection operators found by the tuple-source fix
 // (ROADMAP.md, "Defects found by the tuple-source fix" and "Collection
@@ -141,7 +146,7 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
   test('a callback result that is a union of a list and an absent value', () => {
     // `Reverse(x)` over cells `list<integer> | missing` is a list or
     // `Missing`: the list is spliced, `Missing` is one element.
-    const e = new ComputeEngine();
+    const e = ce;
     for (const expr of [
       e.box([
         'FlatMap',
@@ -172,7 +177,7 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
   });
 
   test('a source with no absent cell keeps its type', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('i', 'list<integer>');
     e.assign('i', e.box(['List', 1, 2]));
     expect(
@@ -223,7 +228,7 @@ describe('1b. MAP OF A LITERAL WITH AN ANNOTATED PARAMETER OVER ABSENT CELLS', (
     // cell.
     // A store into a declared name accepts a value that holds `Missing`
     // where the declared type accepts a present value.
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('ca', 'collection<integer>');
     e.assign('ca', e.box(['List', 1, 'Missing']));
     e.declare('cb', 'collection<integer>');
@@ -266,7 +271,7 @@ describe('2. A VIEW OVER AN ABSENT SOURCE', () => {
   // A declared type cannot name `missing` (`Missing` is a result only), so a
   // view over a source typed `list<integer> | missing` is no longer written.
   test('an absent source keeps the view as written', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.assign('c', 'Missing');
     const expr = e.box(['Map', ADD_10, 'c']);
     expect(expr.toString()).toBe('Map((x) => x + 10, c)');
@@ -280,7 +285,7 @@ describe('3. ALL-ABSENT TUPLES BELONG TO THE COLLECTION FAMILY', () => {
   test.each([['Map'], ['Scan'], ['Reduce'], ['Any'], ['ArgMax']])(
     '%s',
     (op) => {
-      const engine = new ComputeEngine();
+      const engine = ce;
       engine.assign('m', engine.box(['Tuple', 'Missing', 'Missing']));
       const json: MathJsonExpression =
         op === 'Map'
@@ -309,7 +314,7 @@ describe('6. THE RESULT KIND OVER A STRING HELD BY A SYMBOL OF A WIDER TYPE', ()
     ],
   ];
   test.each(HELD)('%s', (_, assign) => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('c', 'list<integer> | string');
     assign(engine);
     for (const [json, value] of [
@@ -327,7 +332,7 @@ describe('6. THE RESULT KIND OVER A STRING HELD BY A SYMBOL OF A WIDER TYPE', ()
 
   test('a view over the symbol gives a string too', () => {
     // Before, `Dedup(Filter(c, p))` was the list `["a", "b"]`.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('c', 'list<integer> | string');
     engine.assign('c', engine.box("'aab'"));
     for (const expr of [
@@ -346,7 +351,7 @@ describe('6. THE RESULT KIND OVER A STRING HELD BY A SYMBOL OF A WIDER TYPE', ()
   });
 
   test('a view over the symbol holding a list stays a view', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('c', 'list<integer> | string');
     engine.assign('c', engine.box(['List', 1, 1, 2]));
     const expr = engine.box([
@@ -361,7 +366,7 @@ describe('6. THE RESULT KIND OVER A STRING HELD BY A SYMBOL OF A WIDER TYPE', ()
   });
 
   test('Map keeps the symbol', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('c', 'list<integer> | string');
     engine.assign('c', engine.box("'aab'"));
     expect(
@@ -374,7 +379,7 @@ describe('6. THE RESULT KIND OVER A STRING HELD BY A SYMBOL OF A WIDER TYPE', ()
   });
 
   test('the parse route', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('c', 'list<integer> | string');
     engine.assign('c', engine.parse('\\text{aab}'));
     const expr = engine.parse('\\operatorname{Dedup}(c)');
@@ -394,7 +399,7 @@ describe('6. THE RESULT KIND OVER A STRING HELD BY A SYMBOL OF A WIDER TYPE', ()
 describe('7. A DECLARED SOURCE THAT CAN BE ABSENT', () => {
   test('a declared type that names missing is an error', () => {
     // `Missing` is a result only: a symbol cannot be declared absent.
-    const engine = new ComputeEngine();
+    const engine = ce;
     expect(() => engine.declare('n', 'missing | integer')).toThrow(
       /cannot be declared/
     );
@@ -459,7 +464,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
     [['Filter', 'd', SECOND_POSITIVE], '{"a" -> 1}'],
     [['Dedup', 'd'], '{"a" -> 1, "b" -> -1}'],
   ] as [MathJsonExpression, string][])('%j', (json, value) => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('d', 'dictionary<integer>');
     engine.assign('d', engine.box(DICT));
     const expr = engine.box(json);
@@ -475,7 +480,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
     // Filtering can remove fields, so the result is not the record. Its
     // values are `any`: an open record can hold more fields, of any type,
     // absent values included.
-    const engine = new ComputeEngine();
+    const engine = ce;
     const expr = engine.box(['Filter', DICT, SECOND_POSITIVE]);
     expect(expr.type.toString()).toBe('dictionary<any>');
     const v = expr.evaluate({ materialization: true });
@@ -492,7 +497,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
   });
 
   test('the parse route', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('d', 'dictionary<integer>');
     engine.assign('d', engine.box(DICT));
     const expr = engine.parse(
@@ -505,7 +510,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
   });
 
   test('a dictionary arm of a union', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('v', 'tuple<integer, integer> | dictionary<integer>');
     engine.assign('v', engine.box(DICT));
     for (const json of [
@@ -526,7 +531,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
       // `Dictionary` does not hold: the view printed as an
       // `incompatible-type` error. A dictionary has no form for "and more
       // entries", so the view prints as written.
-      const engine = new ComputeEngine();
+      const engine = ce;
       engine.declare('d', 'dictionary<integer>');
       engine.assign(
         'd',
@@ -561,7 +566,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
   test('nested views over a dictionary arm of a union', () => {
     // The kind is read through the sources of the inner views: before, the
     // outer view was listed as a `Set` of entries.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('v', 'tuple<integer, integer> | dictionary<integer>');
     engine.assign('v', engine.box(DICT));
     for (const expr of [
@@ -585,7 +590,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
     // A symbol declared with the bare `record` takes its fields from each
     // assignment, so `r` is typed `record{a: integer}` here, and so is the
     // deduplicated record.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('r', 'record');
     engine.assign('r', engine.box(['Dictionary', ['Tuple', "'a'", 1]]));
     for (const expr of [
@@ -606,7 +611,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
     // reducer keeps the supertype of the two, `collection<unknown>` (user
     // decision 2026-10-23: the reduction is accepted, although it drops the
     // `missing` element arm of the list).
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('v', 'tuple<integer, integer> | dictionary<integer>');
     engine.assign('v', engine.box(DICT));
     for (const expr of [
@@ -753,7 +758,7 @@ describe('11. MAP OF A FUNCTION LITERAL OVER ELEMENTS THAT MAY BE LISTS', () => 
   });
 
   test('a source of known scalar elements keeps the type', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('li', 'list<integer>');
     e.assign('li', e.box(['List', 1, 4]));
     expect(
@@ -767,7 +772,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
   // The callback check did not descend into such a union, and the call was
   // an `incompatible-type` error.
   test.each([['unknown'], ['list']])('a source declared `%s`', (declared) => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('u', declared);
     engine.assign('u', engine.box(['List', ['List', 1, 4], ['List', 9]]));
     expect(
@@ -780,7 +785,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
   });
 
   test('a list literal', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     expect(
       expectTypeHoldsValue(
         engine,
@@ -791,7 +796,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
   });
 
   test('the parse route', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     expect(
       expectTypeHoldsValue(
         engine,
@@ -806,7 +811,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
   test('a union of tuples stays atomic', () => {
     // A tuple is bound whole: a `(x: integer)` callback refuses an element
     // that is a tuple of either arity.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare(
       'pp',
       'list<tuple<integer, integer> | tuple<integer, integer, integer>>'
@@ -846,7 +851,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
   ] as [string, MathJsonExpression, string, string][])(
     'rows of %s',
     (declared, held, doubled, type) => {
-      const engine = new ComputeEngine();
+      const engine = ce;
       engine.declare('pr', declared);
       engine.assign('pr', engine.box(held));
       // An annotated literal is applied to a row whole, and its annotation
@@ -910,7 +915,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
       // The type variable is bound to the leaf type: before, the lifted
       // result named it, and boxing the type threw. The parameter maps
       // because it is declared `broadcastable<T>`.
-      const engine = new ComputeEngine();
+      const engine = ce;
       engine.declare('g', signature);
       engine.assign('g', engine.box(body));
       engine.declare('rows', 'list<list<integer>>');
@@ -930,7 +935,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
     // `where T: number` over rows of strings: `T` cannot be `string`, so the
     // result is not read as `list<list<string>>`. Each call is an error, which
     // is not part of a type (docs/ERROR-MODEL.md §4).
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('g', '(T) -> T where T: number');
     engine.assign('g', engine.box(['Function', ['Multiply', 'x', 2], 'x']));
     engine.declare('srows', 'list<list<string>>');
@@ -966,7 +971,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
   test('rows of different depths are not descended into', () => {
     // The arms `list<integer>` and `list<list<integer>>` reach different
     // depths: the broadcast admission declines, as at HEAD.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('f', '(number) -> number');
     engine.assign('f', engine.box(['Function', ['Multiply', 'x', 2], 'x']));
     engine.declare('mx', 'list<list<integer> | list<list<integer>>>');
@@ -987,7 +992,7 @@ describe('12. MAP OF A BROADCASTABLE OPERATOR OVER RAGGED ROWS', () => {
   });
 
   test('a callback that the leaves cannot reach is still refused', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     expect(
       engine.box(['Map', 'ToUpperCase', ['List', ['List', 1, 4], ['List', 9]]])
         .isValid
@@ -1052,7 +1057,7 @@ describe('THE BROADCAST READING OF A CALLBACK OVER ROWS DECLINES', () => {
     // Rows of `list<any>` can hold lists. The parameter of `f` is a strict
     // `number`: a row is refused, and the `Map` is an `incompatible-type`
     // error at its callback.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('f', '(number) -> number');
     engine.assign('f', engine.box(['Function', ['Multiply', 2, 'x'], 'x']));
     engine.declare('rows', 'list<list<any>>');
@@ -1068,7 +1073,7 @@ describe('THE BROADCAST READING OF A CALLBACK OVER ROWS DECLINES', () => {
   test('an unresolved callback result is not lifted to a row type', () => {
     // An inferred identity callback answers `unknown`; lifted to
     // `list<unknown>`, the type of the `Map` excluded the nested `Missing`.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('rows', 'list<list<any>>');
     engine.assign('rows', engine.box(['List', ['List', 1, 'Missing']]));
     engine.assign('id', engine.box(['Function', 'x', 'x']));
@@ -1090,14 +1095,14 @@ describe('14. ABSENT ELEMENTS AND THE CALLBACK OF A MAP', () => {
     ['dictionary<any>', 'collection<missing | unknown>'],
     ['record', 'collection<missing | unknown>'],
   ])('a callback declared `function` over `%s`', (declared, type) => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('f', 'function');
     engine.declare('xs', declared);
     expect(engine.box(['Map', 'f', 'xs']).type.toString()).toBe(type);
   });
 
   test('a callback declared `function` that answers a string', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('f', 'function');
     engine.declare('xs', 'list<any>');
     engine.assign('f', engine.box(['Function', "'s'", 'x']));
@@ -1114,7 +1119,7 @@ describe('14. ABSENT ELEMENTS AND THE CALLBACK OF A MAP', () => {
   test('an element read from a point never adds `missing`', () => {
     // Only an element that can be an empty collection makes `First` answer
     // `Missing`; a point has its coordinates.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('pts', 'list<tuple<number, number>>');
     engine.assign('pts', engine.box(['List', ['Tuple', 1.5, 2]]));
     for (const op of ['PointX', 'First'])
@@ -1128,7 +1133,7 @@ describe('14. ABSENT ELEMENTS AND THE CALLBACK OF A MAP', () => {
   });
 
   test('FlatMap over a source that holds an absent cell through `any`', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('ys', 'list<any>');
     engine.assign('ys', engine.box(['List', 1, 'Missing']));
     expect(
@@ -1152,7 +1157,7 @@ describe('14. ABSENT ELEMENTS AND THE CALLBACK OF A MAP', () => {
   });
 
   test('Map of an annotated literal over a set with an absent element', () => {
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.assign('s', engine.box(['Set', 1, -2, 'Missing']));
     const expr = engine.box([
       'Map',
@@ -1172,7 +1177,7 @@ describe('14. ABSENT ELEMENTS AND THE CALLBACK OF A MAP', () => {
   test('a source of tensors does not unfold forever', () => {
     // The element type of a `tensor<U>` is `U | tensor<U>`, a new object at
     // each read: a walk through the elements must go toward the cells.
-    const engine = new ComputeEngine();
+    const engine = ce;
     engine.declare('t', 'list<tensor<integer>>');
     const expr = engine.box([
       'Map',

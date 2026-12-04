@@ -15,10 +15,9 @@ import { ComputeEngine } from '../../../src/compute-engine';
 // `[...x.each()]` would read an unresolved operand as an EMPTY collection.
 
 describe('collection facets derived from a declared type', () => {
-  let ce: ComputeEngine;
-  beforeEach(() => {
-    ce = new ComputeEngine();
-  });
+  const ce = new ComputeEngine();
+  beforeEach(() => ce.pushScope());
+  afterEach(() => ce.popScope());
 
   test('a sized list type answers count', () => {
     ce.declare('M', 'vector<2>');
@@ -124,6 +123,7 @@ describe('collection facets derived from a declared type', () => {
   });
 
   test('a self-referential union type terminates', () => {
+    const ce = new ComputeEngine();
     // `resolveTypeForCompilation` guards its own reference chain, but that
     // guard is local to one call and never descends into a union's members.
     // Recursing into arms therefore has to carry its own guard, or an alias
@@ -139,6 +139,7 @@ describe('collection facets derived from a declared type', () => {
   });
 
   test('a DIAMOND through one alias still answers', () => {
+    const ce = new ComputeEngine();
     // The cycle guard is depth-first (marks are removed on the way out), so
     // visiting the same declaration in two sibling arms is not mistaken for a
     // cycle.
@@ -159,6 +160,7 @@ describe('collection facets derived from a declared type', () => {
   });
 
   test('a named type answers as its expansion does', () => {
+    const ce = new ComputeEngine();
     // An alias must not behave differently from the type it stands for: a
     // symbol declared `pair` has to report what one declared
     // `tuple<number, number>` reports, or the same declaration written two

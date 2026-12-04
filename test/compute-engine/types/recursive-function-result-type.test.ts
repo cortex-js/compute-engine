@@ -12,6 +12,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /** `F(n, K) = { n = K - 1: [n], otherwise: join([n], F(n + 1, K)) }` with
  * the given join head and base-clause head. */
 function recursion(join: string, base: string) {
@@ -30,7 +35,6 @@ function recursion(join: string, base: string) {
 }
 
 function declareAndAssign(body: any): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('F', '(unknown, unknown) -> unknown');
   ce.assign('F', ce.box(body));
   return ce;
@@ -77,7 +81,6 @@ describe('a list-building self-recursion is typed list<T> (Tycho row 338)', () =
   });
 
   test('parse route', () => {
-    const ce = new ComputeEngine();
     ce.declare('F', '(unknown, unknown) -> unknown');
     ce.assign(
       'F',
@@ -91,7 +94,6 @@ describe('a list-building self-recursion is typed list<T> (Tycho row 338)', () =
   });
 
   test('a numeric recursion and a non-recursive body are typed as before', () => {
-    const ce = new ComputeEngine();
     ce.declare('fact', '(unknown) -> unknown');
     ce.assign(
       'fact',
@@ -122,7 +124,6 @@ describe('a mutually recursive pair is covered by the hypothesis', () => {
    * hypothesis runs for a function whose body reaches its own name through
    * the functions it calls, so both are typed `list<number>`. */
   function mutual(base: string): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.declare('F', '(unknown, unknown) -> unknown');
     ce.declare('G', '(unknown, unknown) -> unknown');
     ce.assign(
@@ -210,7 +211,6 @@ describe('a list-building self-recursion assigned without a declaration', () => 
   // The inferred signature of the undeclared name takes the hypothesis too
   // (`_refineRecursiveListResult`).
   test('is typed list<number>', () => {
-    const ce = new ComputeEngine();
     ce.assign('F', ce.box(recursion('Join', 'List')));
     expect(ce.box('F').type.toString()).toBe(
       '(n: unknown, K: unknown) -> list<number>'
@@ -220,7 +220,6 @@ describe('a list-building self-recursion assigned without a declaration', () => 
   });
 
   test('a set base clause refutes the hypothesis', () => {
-    const ce = new ComputeEngine();
     ce.assign('F', ce.box(recursion('Join', 'Set')));
     // Bare `set` and `set<any>` denote the same type.
     expect(ce.box('F').type.toString()).toBe('(n: unknown, K: unknown) -> set');
@@ -241,7 +240,6 @@ describe('a call typed from the body of a recursive function', () => {
   ];
 
   test('assigned', () => {
-    const ce = new ComputeEngine();
     ce.assign('m', ce.box(body));
     const call = ce.box(['m', 1, ['List', 0]]);
     expect(call.evaluate().toString()).toBe('[1,2]');
@@ -255,7 +253,6 @@ describe('a call typed from the body of a recursive function', () => {
   // of the base case alone. `m(2, 3)` was typed `integer` (review of
   // 2026-10-27).
   test('declared as a function, then assigned', () => {
-    const ce = new ComputeEngine();
     ce.declare('m', 'function');
     ce.assign('m', ce.box(body));
     for (const call of [
@@ -271,7 +268,6 @@ describe('a call typed from the body of a recursive function', () => {
   });
 
   test('a recursion that is not a branch evaluates as before', () => {
-    const ce = new ComputeEngine();
     ce.assign(
       'fact',
       ce.box([

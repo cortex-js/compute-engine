@@ -1,5 +1,10 @@
 import { ComputeEngine, compile } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * The result type of a coordinate accessor (`PointX`/`PointY`/`PointZ`) over a
  * point-or-point-list UNION operand.
@@ -22,7 +27,6 @@ describe('coordinate accessor over a point-or-point-list union', () => {
   const UNION = 'list<tuple<number, number>> | tuple<number, number>';
 
   test('PointX/PointY yield the precise number | list<number>, not collection<number>', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', UNION);
     expect(ce.box(['PointX', 'P']).type.toString()).toBe(
       'list<number> | number'
@@ -33,7 +37,6 @@ describe('coordinate accessor over a point-or-point-list union', () => {
   });
 
   test('a single point and a point list keep their precise coordinate types', () => {
-    const ce = new ComputeEngine();
     ce.declare('single', 'tuple<number, number>');
     ce.declare('many', 'list<tuple<number, number>>');
     expect(ce.box(['PointX', 'single']).type.toString()).toBe('number');
@@ -41,7 +44,6 @@ describe('coordinate accessor over a point-or-point-list union', () => {
   });
 
   test('a non-numeric point-list coordinate keeps its honest type, not list<number>', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'list<tuple<string, number>> | tuple<number, number>');
     // The x-coordinate of the list arm is a string; it must not be reported as
     // `list<number>`, or a numeric consumer would compile against strings.
@@ -51,7 +53,6 @@ describe('coordinate accessor over a point-or-point-list union', () => {
   });
 
   test('a keyed dictionary/record arm is not treated as a point list', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'P',
       'dictionary<tuple<number, number>> | tuple<number, number>'
@@ -64,7 +65,6 @@ describe('coordinate accessor over a point-or-point-list union', () => {
   });
 
   test('PointZ over an all-3D-point union distributes; over a 2D/3D mix it declines', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'P3',
       'list<tuple<number, number, number>> | tuple<number, number, number>'
@@ -93,7 +93,6 @@ describe('coordinate of a written-out point keeps the type of that component', (
   // lowered on the complex lane against a coordinate emitted as the plain
   // number `1` — `NaN` at run time (corpus witness `neyret/hpr2q4kles`).
   test('PointX/PointY over a literal tuple type as their own component', () => {
-    const ce = new ComputeEngine();
     ce.declare('e', 'number');
     const point = ce.parse('(1, \\sqrt{1-e^2})');
     expect(point.type.toString()).toBe('tuple<integer, number>');
@@ -109,7 +108,6 @@ describe('coordinate of a written-out point keeps the type of that component', (
   });
 
   test('a division by the real coordinate compiles on the real lane and matches the interpreter', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'real');
     ce.declare('A', 'function');
     ce.assign(
@@ -135,7 +133,6 @@ describe('juxtaposition with a union-typed operand', () => {
   // is scaling in both cases — not a silent pair. A union with an arm that
   // is not value-like (`string | number`) still groups as a `Tuple`.
   test('a number beside a `number | list<number>` operand multiplies', () => {
-    const ce = new ComputeEngine();
     ce.declare('M', 'number | list<number>');
     ce.declare('R', 'list<tuple<number, number>> | tuple<number, number>');
     ce.declare('S', 'string | number');
@@ -156,7 +153,6 @@ describe('juxtaposition with a union-typed operand', () => {
 
 describe('coordinate accessor over a bare tuple, a broadcastable point, and two point arities', () => {
   test('a bare tuple is one point: its coordinate is a number, not a list', () => {
-    const ce = new ComputeEngine();
     ce.declare('T', 'tuple');
     expect(ce.box(['PointX', 'T']).type.toString()).toBe('number');
     expect(ce.box(['PointZ', 'T']).type.toString()).toBe('number');
@@ -206,7 +202,6 @@ describe('coordinate accessor over a bare tuple, a broadcastable point, and two 
   });
 
   test('a number-or-point element states nothing definite', () => {
-    const ce = new ComputeEngine();
     ce.declare('Q', 'broadcastable<number | tuple<number, number>>');
     ce.declare('R', 'broadcastable<number | tuple>');
     // The coordinate is defined for the point and not for the number, and a
@@ -224,7 +219,6 @@ describe('coordinate accessor over a bare tuple, a broadcastable point, and two 
   });
 
   test('a 2-D-or-3-D point: the third coordinate is the 3-D arm’s', () => {
-    const ce = new ComputeEngine();
     ce.declare('W', 'tuple<number, number> | tuple<number, number, number>');
     expect(ce.box(['PointX', 'W']).type.toString()).toBe('number');
     // Typed `collection<number>` before, which the number is not.
@@ -241,7 +235,6 @@ describe('coordinate accessor over a bare tuple, a broadcastable point, and two 
     // marker alone, as an `At` read proved out of range is (`At((5), 2)` is
     // typed `nan`): `nan` for an `integer` slot, `missing` for a `string`
     // slot.
-    const ce = new ComputeEngine();
     ce.declare('A', 'tuple<integer>');
     ce.declare('S', 'tuple<integer> | tuple<string>');
     expect(ce.box(['PointY', 'A']).type.toString()).toBe('nan');
@@ -265,7 +258,6 @@ describe('a broadcastable point is read as a point or a list of points', () => {
   const POINT = 'broadcastable<tuple<real, real>>';
 
   test('Dot of a valueless broadcastable point stays symbolic', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', POINT);
     const e = ce.box(['Dot', 'P', ['Tuple', 1, 1]]);
     expect(e.type.toString()).toBe('list<real> | real');
@@ -273,7 +265,6 @@ describe('a broadcastable point is read as a point or a list of points', () => {
   });
 
   test('the coordinate of an empty broadcastable point list is the empty list', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', POINT);
     ce.assign('P', ce.box(['List']));
     expect(ce.box(['PointX', 'P']).evaluate().toString()).toBe('[]');
@@ -284,14 +275,12 @@ describe('a broadcastable point is read as a point or a list of points', () => {
     // collection of points, and takes one point whole, so its type is
     // `broadcastable<R>` (user decision 2026-10-25, ROADMAP CE-448). It was
     // `R | list<R>` (ROADMAP CE-407), which a matrix of points does not fit.
-    const ce = new ComputeEngine();
     ce.declare('P', POINT);
     ce.declare('g', '(broadcastable<tuple<real, real>>) -> real');
     expect(ce.box(['g', 'P']).type.toString()).toBe('broadcastable<real>');
   });
 
   test('PointList refuses a broadcastable point component beside a list', () => {
-    const ce = new ComputeEngine();
     ce.declare('Q', POINT);
     expect(ce.box(['PointList', 'Q', ['List', 1, 2]]).isValid).toBe(false);
     // With no list component, a `PointList` is the tuple of its components.
@@ -373,7 +362,6 @@ describe('a point accessor over a tensor of points maps over the points', () => 
   });
 
   test('a literal tensor of points and a list of lists of points', () => {
-    const ce = new ComputeEngine();
     const literal = ce.box([
       'PointX',
       [
@@ -398,7 +386,6 @@ describe('a point accessor over a tensor of points maps over the points', () => 
   });
 
   test('the third coordinate of a tensor of 2-D points is an error', () => {
-    const ce = new ComputeEngine();
     ce.declare('T', 'tensor<tuple<number, number>>');
     expect(ce.box(['PointZ', 'T']).type.toString()).toBe('error');
   });
@@ -417,7 +404,6 @@ describe('point accessors over higher-rank data, non-numeric coordinates and emp
   // coordinate was read as a list of numbers, and the compiled `PointY` gave
   // the second POINT, `["b", 2]`. The compile is refused.
   test('a point with a coordinate that is not a number refuses the compile', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'broadcastable<tuple<string, number>>');
     ce.assign(
       'P',
@@ -459,7 +445,6 @@ describe('point accessors over higher-rank data, non-numeric coordinates and emp
   // `List` takes the lazy map of the accessor over its elements, as a list
   // of points of rank 1 does, instead of a loop over every element.
   test('a large lazy collection of rows of points stays lazy', () => {
-    const ce = new ComputeEngine();
     const rows = [
       'Map',
       ['Function', ['List', ['Tuple', 'k', 1], ['Tuple', 'k', 2]], 'k'],
@@ -501,7 +486,6 @@ describe('the coordinate type of a list of points, empty rows of a broadcastable
   // (`docs/ERROR-MODEL.md`, "`Missing` is a result only"), so the lists are
   // written, not declared inputs.
   test('absent points', () => {
-    const ce = new ComputeEngine();
     const cases: [unknown, string][] = [
       [
         ['List', 'Missing', ['Tuple', 1, 2], ['Tuple', 3, 4]],
@@ -538,7 +522,6 @@ describe('the coordinate type of a list of points, empty rows of a broadcastable
   // domain, so the absence marker is that of the type of the application,
   // `NaN`, as for `First`.
   test('the coordinate of an empty list of numbers is NaN', () => {
-    const ce = new ComputeEngine();
     ce.declare('N', 'list<number>');
     ce.assign('N', ce.box(['List'] as any));
     const e = ce.box(['PointX', 'N']);

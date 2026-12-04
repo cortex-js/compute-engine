@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // A variable whose value reads other names (a formula) has the static type
 // of that value (decision D16 of `docs/plans/2026-11-11-bound-once-spec.md`):
@@ -14,7 +19,6 @@ function typeVersion(ce: ComputeEngine): number {
 
 describe('A FORMULA FOLLOWS THE TYPES OF THE NAMES IT READS', () => {
   test('a list that changes length', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.parse('[1,2,3]'));
     ce.assign('C', ce.parse('\\mathrm{Map}(k \\mapsto k+1, L)'));
     expect(ce.box('C').type.toString()).toBe('vector<integer^3>');
@@ -34,7 +38,6 @@ describe('A FORMULA FOLLOWS THE TYPES OF THE NAMES IT READS', () => {
   });
 
   test('a formula over a name that is given a type', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', ce.parse('x + 1'));
     expect(ce.box('y').type.toString()).toBe('number');
     ce.assign('x', ce.parse('[1, 2]'));
@@ -43,7 +46,6 @@ describe('A FORMULA FOLLOWS THE TYPES OF THE NAMES IT READS', () => {
   });
 
   test('a cycle of formulas answers the recorded types', () => {
-    const ce = new ComputeEngine();
     ce.assign('a', ce.parse('b + 1'));
     ce.assign('b', ce.parse('a + 1'));
     expect(ce.box('a').type.toString()).toBe('number');
@@ -52,13 +54,11 @@ describe('A FORMULA FOLLOWS THE TYPES OF THE NAMES IT READS', () => {
   });
 
   test('a formula that reads itself', () => {
-    const ce = new ComputeEngine();
     ce.assign('w', ce.parse('w + 1'));
     expect(ce.box('w').type.toString()).toBe('number');
   });
 
   test('a new value of the same type moves no type and no type version', () => {
-    const ce = new ComputeEngine();
     ce.assign('x', ce.parse('[1,2,3]'));
     ce.assign('C', ce.parse('\\mathrm{Map}(k \\mapsto k+1, x)'));
     ce.assign('n', 4);
@@ -82,7 +82,6 @@ describe('A FORMULA FOLLOWS THE TYPES OF THE NAMES IT READS', () => {
 
 describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
   test('formula to literal', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'integer');
     ce.assign('y', ce.parse('x + 1'));
     const e = ce.box(['Add', 'y', 1]);
@@ -93,7 +92,6 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
   });
 
   test('formula to a literal of another shape', () => {
-    const ce = new ComputeEngine();
     ce.assign('x', 1);
     ce.assign('y', ce.parse('x + 1'));
     const e = ce.box(['Sin', 'y']);
@@ -103,7 +101,6 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
   });
 
   test('formula to formula', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'integer');
     ce.assign('y', ce.parse('x + 1'));
     const e = ce.box(['Add', 'y', 1]);
@@ -113,7 +110,6 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
   });
 
   test('literal to formula', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', 3);
     ce.declare('x', 'real');
     const e = ce.box(['Add', 'y', 1]);
@@ -123,7 +119,6 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
   });
 
   test('the values of `withValues()` and their restore', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'integer');
     ce.assign('y', ce.parse('x + 1'));
     const e = ce.box(['Add', 'y', 1]);
@@ -137,7 +132,6 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
 
 describe('AN ALIAS AND A CALL ARE FORMULAS', () => {
   test('an alias follows the type of the name it reads', () => {
-    const ce = new ComputeEngine();
     ce.assign('x', 1);
     ce.assign('y', ce.box('x'));
     expect(ce.box('y').type.toString()).toBe('integer');
@@ -147,7 +141,6 @@ describe('AN ALIAS AND A CALL ARE FORMULAS', () => {
   });
 
   test('an alias of a name with no type, or of a constant', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', ce.box('z'));
     expect(ce.box('y').type.toString()).toBe('unknown');
     ce.declare('k', { type: 'integer', constant: true, value: 3 });
@@ -156,7 +149,6 @@ describe('AN ALIAS AND A CALL ARE FORMULAS', () => {
   });
 
   test('a call of a user function follows the type of its result', () => {
-    const ce = new ComputeEngine();
     ce.assign('f', ce.parse('x \\mapsto x+1'));
     ce.assign('y', ce.box(['f', 1]));
     expect(ce.box('y').type.toString()).toBe('number');
@@ -166,7 +158,6 @@ describe('AN ALIAS AND A CALL ARE FORMULAS', () => {
   });
 
   test('cycles of aliases and a recursive literal end', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', ce.box('y'));
     ce.assign('a', ce.box('b'));
     ce.assign('b', ce.box('a'));

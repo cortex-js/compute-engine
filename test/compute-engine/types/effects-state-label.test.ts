@@ -3,6 +3,11 @@ import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // The `state` effect label — Phase 0b of
 // `docs/TYPE-SYSTEM.md`
@@ -46,7 +51,6 @@ describe('`state` round-trips in the specifier slot', () => {
 
 describe('`state` is an ordinary label to inference and contracts', () => {
   test('a declared `state` contract over a pure body installs (over-declaring weakens, and is allowed)', () => {
-    const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
       'function touch(x: integer) state -> integer { x + 1 }'
@@ -60,13 +64,11 @@ describe('`state` is an ordinary label to inference and contracts', () => {
   });
 
   test('the declared set serializes back — the contract survives a round trip', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'function touch(x: integer) state -> integer { x }');
     expect(ce.symbol('touch').type.toString()).toContain(' state -> ');
   });
 
   test('a caller of a state-declared function infers `state` (latent propagation)', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'function touch(x: integer) state -> integer { x }');
     const r = executeEpsil(ce, 'function twice(x: integer) { touch(touch(x)) }');
     expect(r.diagnostics).toEqual([]);
@@ -75,7 +77,6 @@ describe('`state` is an ordinary label to inference and contracts', () => {
   });
 
   test('…and a `pure` contract on such a caller is rejected at install', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'function touch(x: integer) state -> integer { x }');
     const r = executeEpsil(
       ce,

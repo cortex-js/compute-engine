@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // The live type of the stored value of an inferred symbol is remembered
 // against the bindings that value reads (`_liveValueType`,
 // `boxed-value-definition.ts`), not against the engine-wide `any` axis, which
@@ -8,7 +13,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('live type of a stored value follows its dependencies', () => {
   test('a symbol typed from a value that reads a list is retyped when the list changes', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.expr(['List', 1, 2, 3]));
     ce.assign('C', ce.expr(['Map', ['Function', ['Add', 'k', 1], 'k'], 'L']));
     expect(ce.symbol('C').type.toString()).toBe('vector<integer^3>');
@@ -21,7 +25,6 @@ describe('live type of a stored value follows its dependencies', () => {
   });
 
   test('the value read by a stored function follows a change of its dependency', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.expr(['List', 3, 1, 4, 1, 5]));
     ce.assign('C', ce.expr(['Map', ['Function', ['Add', 'k', 1], 'k'], 'L']));
     ce.assign('X', ce.expr(['Function', ['At', 'C', 'l'], 'l']));

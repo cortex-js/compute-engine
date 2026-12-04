@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * The type of a call of a function whose signature the engine inferred
  * must hold the value of the call.
@@ -31,7 +36,6 @@ describe('CE-503: a numeric use and an index read of one parameter', () => {
   ];
 
   test('the assigned function literal has a sound signature', () => {
-    const ce = new ComputeEngine();
     ce.assign('c', ce.box(['Function', body, 'P', 't'] as any));
     // The index read types `P` as a tuple of at least one number, in either
     // order of the two uses (CE-1270): `(P, t) ↦ t·P/(P[1] − 1)` here and
@@ -49,7 +53,6 @@ describe('CE-503: a numeric use and an index read of one parameter', () => {
   });
 
   test('the function literal itself', () => {
-    const ce = new ComputeEngine();
     const fn = ce.box(['Function', body, 'P', 't'] as any);
     expect(fn.type.toString()).toBe(
       '(P: tuple<number>, t: unknown) -> tuple<number>'
@@ -57,7 +60,6 @@ describe('CE-503: a numeric use and an index read of one parameter', () => {
   });
 
   test('the parse route', () => {
-    const ce = new ComputeEngine();
     ce.parse('d(P, t) := \\frac{t P}{P[1] - 1}').evaluate();
     expect(signature(ce, 'd')).not.toContain('never');
     const call = ce.parse('d([3, 2], 2)');
@@ -72,7 +74,6 @@ describe('CE-503: a numeric use and an index read of one parameter', () => {
     ['Take', ['Take', ['List', 1, 2, 3], 'n']],
   ] as const) {
     test(`a scalar use of ${label} and an index read have no common value`, () => {
-      const ce = new ComputeEngine();
       ce.assign(
         'f',
         ce.box(['Function', ['Add', scalarUse, ['At', 'n', 1]], 'n'] as any)
@@ -89,7 +90,6 @@ describe('CE-503: a numeric use and an index read of one parameter', () => {
   }
 
   test('the other order of the uses is not changed', () => {
-    const ce = new ComputeEngine();
     ce.parse('c_2(P, t) := t\\cdot (P/(P[1] - 1))').evaluate();
     expect(signature(ce, 'c_2')).toBe(
       '(P: tuple<number>, t: unknown) -> tuple<number>'
@@ -102,7 +102,6 @@ describe('CE-503: a numeric use and an index read of one parameter', () => {
 // was inferred: the result of the signature assumed a number.
 describe('CE-490: a string or boolean argument of an inferred signature', () => {
   function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.parse('f(x) := (-x, x)').evaluate();
     ce.parse('g(x) := -x').evaluate();
     ce.parse('h(x) := x + 1').evaluate();
@@ -149,7 +148,6 @@ describe('CE-490: a string or boolean argument of an inferred signature', () => 
   });
 
   test('a symbol that holds a function literal', () => {
-    const ce = new ComputeEngine();
     const literal = ['Function', ['Tuple', ['Negate', 'x'], 'x'], 'x'];
     ce.assign('m', ce.box(literal as any));
     ce.declare('n', 'function');
@@ -162,7 +160,6 @@ describe('CE-490: a string or boolean argument of an inferred signature', () => 
   });
 
   test('an error slot in a nested tuple', () => {
-    const ce = new ComputeEngine();
     ce.parse('g(x) := ((-x, 1), x)').evaluate();
     const call = ce.parse('g("s")');
     expect(call.type.toString()).toBe('error');
@@ -170,7 +167,6 @@ describe('CE-490: a string or boolean argument of an inferred signature', () => 
   });
 
   test('a recursive function', () => {
-    const ce = new ComputeEngine();
     ce.parse('r(x) := \\operatorname{If}(x = 0, 0, r(x - 1) + 1)').evaluate();
     expect(signature(ce, 'r')).toBe('(x: unknown) -> number');
     for (const arg of ["'s'", 'True']) {
@@ -183,7 +179,6 @@ describe('CE-490: a string or boolean argument of an inferred signature', () => 
   });
 
   test('a function literal applied in place', () => {
-    const ce = new ComputeEngine();
     const call = ce.parse('(x \\mapsto (-x, x))("s")');
     expect(call.type.toString()).toBe('error');
     expectSound(call);
@@ -194,7 +189,6 @@ describe('CE-490: a string or boolean argument of an inferred signature', () => 
 // the evaluation gives one error, as the canonical form and the type do.
 describe('CE-491: a list of points bound whole to a point parameter', () => {
   test('a product of the list and one of its points is one error', () => {
-    const ce = new ComputeEngine();
     ce.parse('p(x) := x\\cdot x[1]').evaluate();
     const call = ce.parse('p([(3, 2), (1, 4)])');
     expect(call.type.toString()).toBe('error');
@@ -207,7 +201,6 @@ describe('CE-491: a list of points bound whole to a point parameter', () => {
   });
 
   test('a product boxed before its operands have values', () => {
-    const ce = new ComputeEngine();
     const L = ce.box(['List', ['Tuple', 3, 2], ['Tuple', 1, 4]]);
     const T = ce.box(['Tuple', 3, 2]);
     const product = ce._fn('Multiply', [L, T]);

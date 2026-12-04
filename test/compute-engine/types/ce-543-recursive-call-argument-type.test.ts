@@ -23,6 +23,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type MathJson = Parameters<ComputeEngine['box']>[0];
 
 const OPEN_NUMBER = 'list<list<any> | number | tuple> | number | tuple';
@@ -95,7 +100,6 @@ describe('CE-543: a recursive call as an argument of another function', () => {
   });
 
   test('a call of a Max body over a tuple or the open form is not any', () => {
-    const ce = new ComputeEngine();
     ce.declare('S', 'function');
     ce.assign(
       'S',
@@ -115,7 +119,6 @@ describe('CE-543: a recursive call as an argument of another function', () => {
   test('a Max body that computes on the tuple parameter stays any', () => {
     // `b + 1` over a tuple argument is an error, so the call is not a number
     // (review of 2026-10-27).
-    const ce = new ComputeEngine();
     ce.declare('S', 'function');
     ce.assign(
       'S',
@@ -127,7 +130,6 @@ describe('CE-543: a recursive call as an argument of another function', () => {
   });
 
   test('a Max body over a tuple that may hold a non-number', () => {
-    const ce = new ComputeEngine();
     ce.declare('S', 'function');
     ce.assign('S', ce.box(['Function', ['Max', 'a', 'b'], 'a', 'b']));
     ce.declare('z', 'tuple<string, number>');
@@ -142,7 +144,6 @@ describe('CE-543: a recursive call as an argument of another function', () => {
   });
 
   test('a body that is not Max or Min is an error over a bare tuple', () => {
-    const ce = new ComputeEngine();
     ce.declare('T', 'function');
     ce.assign('T', ce.box(['Function', ['Add', 'a', 1], 'a']));
     ce.declare('y', 'tuple');

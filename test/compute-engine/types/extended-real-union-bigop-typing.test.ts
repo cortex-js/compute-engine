@@ -16,10 +16,14 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 const INF = { num: '+Infinity' };
 
 function engine(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('y', 'real | signed_infinity | nan');
   ce.declare('u', 'real | signed_infinity | list<real>');
   ce.declare('v', 'real | list<real>');
@@ -121,7 +125,6 @@ describe('A RANGED RESULT TYPE GIVES THE SIGN', () => {
     [['Subtract', 1, 't'], 'positive'],
     [['Clamp', 't', -1, 1], 'positive'],
   ])('%j', (expr, sign) => {
-    const ce = new ComputeEngine();
     ce.declare('t', 'real<0.9985..0.9999>');
     const e = ce.box(expr as never);
     expect(e.sgn).toBe(sign);
@@ -129,7 +132,6 @@ describe('A RANGED RESULT TYPE GIVES THE SIGN', () => {
   });
 
   test('a type that admits NaN gives no sign', () => {
-    const ce = new ComputeEngine();
     ce.declare('q', 'real | nan');
     expect(ce.box(['Clamp', 'q', 0, 1] as never).sgn).toBeUndefined();
   });
@@ -151,7 +153,6 @@ describe('ABS, REAL, IMAGINARY AND ARG OF AN OPERAND THAT MAY BE NAN', () => {
     [['Real', 'w'], 'nan | real | signed_infinity'],
     [['Real', 'x'], 'real'],
   ])('%j', (expr, expected) => {
-    const ce = new ComputeEngine();
     ce.declare('q', 'real | nan');
     ce.declare('z', 'complex | nan');
     ce.declare('x', 'real');
@@ -160,7 +161,6 @@ describe('ABS, REAL, IMAGINARY AND ARG OF AN OPERAND THAT MAY BE NAN', () => {
   });
 
   test('every value of a `number` operand is a member of the type', () => {
-    const ce = new ComputeEngine();
     ce.declare('w', 'number');
     const values = [
       ce.NaN,

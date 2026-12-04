@@ -15,6 +15,11 @@ import { widenValueTypes } from '../../../src/common/type/widen-value';
 import { reduceType } from '../../../src/common/type/reduce';
 import type { Type } from '../../../src/common/type/types';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 // The numeric lattice distinguishes finite numbers, infinities and NaN.
 // Singleton value types and inferred assignment types follow that lattice.
 
@@ -190,7 +195,7 @@ describe('Non-finite values through engine entry points', () => {
   });
 
   it('declares a symbol with the new primitive types', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('phase0_inf', 'infinity');
     engine.declare('phase0_nan', 'nan');
     expect(engine.box('phase0_inf').type.toString()).toBe('infinity');
@@ -198,7 +203,7 @@ describe('Non-finite values through engine entry points', () => {
   });
 
   it('declares a symbol with the `~oo` singleton type', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('phase0_cinf', '~oo' as any);
     expect(engine.box('phase0_cinf').type.toString()).toBe('~oo');
   });
@@ -309,7 +314,7 @@ describe('Numeric widening under assignment', () => {
   it('keeps a symbol holding `+oo` reassignable to `-oo`', () => {
     // This is why the rung stops at the `infinity` tier instead of keeping
     // the `+oo` singleton the value carries.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.assign('xD', e.box(Infinity));
     expect(e.box('xD').type.toString()).toBe('infinity');
     e.assign('xD', e.box(-Infinity));
@@ -336,7 +341,7 @@ describe('Numeric widening under assignment', () => {
     // The Epsil static pre-pass widens a destructured leaf from its TYPE
     // alone, with no value expression in hand, so this twin must agree with
     // the value-driven table above.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     const widened = (t: Type) => typeToString(widenAssignedType(e, t));
     expect(widened(e.box(Infinity).type.type)).toBe('infinity');
     expect(widened(e.box(-Infinity).type.type)).toBe('infinity');
@@ -350,7 +355,7 @@ describe('Numeric widening under assignment', () => {
     // `ce.infer()` declares `p` `number` from the arithmetic use, so the
     // assignment takes the `engine-declarations.ts` copy of the table rather
     // than the fresh-declaration one.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.infer([e.box(['Add', 'p', 1])]);
     expect(e.box('p').type.toString()).toBe('number');
     e.assign('p', e.box(Infinity));
@@ -358,7 +363,7 @@ describe('Numeric widening under assignment', () => {
   });
 
   it('applies the same rungs to an equality assumption', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     expect(e.assume(e.parse('x = \\infty'))).toBe('ok');
     expect(e.box('x').isInfinity).toBe(true);
     expect(e.box('x').type.toString()).toBe('unknown');
@@ -371,7 +376,7 @@ describe('Realness assumptions on non-finite symbols', () => {
   // reading: ∞ is not a real number.
 
   it('reports a contradiction for a symbol holding an infinity', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.assign('u', e.box(Infinity));
     expect(e.assume(e.parse('u \\in \\R'))).toBe('contradiction');
     // The rejected assumption records nothing: the type is left alone.
@@ -379,13 +384,13 @@ describe('Realness assumptions on non-finite symbols', () => {
   });
 
   it('reports a contradiction for a symbol holding NaN', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.assign('w', e.box(NaN));
     expect(e.assume(e.parse('w \\in \\R'))).toBe('contradiction');
   });
 
   it('accepts the assumption for a symbol holding a finite value', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.assign('v', e.box(5));
     expect(e.assume(e.parse('v \\in \\R'))).toBe('ok');
     expect(e.box('v').type.toString()).toBe('integer');
@@ -695,7 +700,7 @@ describe('Finiteness constraints', () => {
   it('reports a finite symbol and a finite tier for the consumers of the gate', () => {
     // A private engine: declaring symbols on the file-level `ce` would leak
     // into the other blocks.
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('xReal', 'real');
     engine.declare('zComplex', 'complex');
     // `BoxedSymbol.isFinite` asks `matches('complex')`; before the lattice
@@ -740,7 +745,7 @@ describe('Supported finite type names', () => {
     // bare name spells: `complex` would say PROVABLY non-real, which is what
     // the compiler reads to choose its complex lowering lane. The sound and
     // lane-preserving claim is the top type `number`.
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     expect(engine.parse('x \\times y').type.toString()).toBe('number');
     expect(engine.parse('\\sin(x y)').type.toString()).toBe('number');
     expect(isNonRealNumber('number')).toBe(false);

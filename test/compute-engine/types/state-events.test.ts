@@ -23,6 +23,11 @@ import { containsSignatureArm } from '../../../src/common/type/utils';
 import { withScratchScope } from '../../../src/compute-engine/scratch-scopes';
 import { parseType } from '../../../src/common/type/parse';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function mask(any: boolean, semantic: boolean, world: boolean): AxisMask {
   return { any, semantic, world };
 }
@@ -311,7 +316,6 @@ describe('choke-point pin: no direct axis writes outside the lifecycle', () => {
 
 describe('no-op dispatch guard (design §4, step 5)', () => {
   test('an identity re-write dispatches nothing — no axis, no writeVersion', () => {
-    const ce = new ComputeEngine();
     ce.assign('nv', 7);
     const def = ce.symbol('nv').valueDefinition!;
     const stored = def.value;
@@ -325,7 +329,6 @@ describe('no-op dispatch guard (design §4, step 5)', () => {
   });
 
   test('a distinct-but-equal value still dispatches (identity only)', () => {
-    const ce = new ComputeEngine();
     // Function expressions are always-fresh instances (small-integer
     // literals are INTERNED — `ce.box(7)` twice is the same object, which
     // the guard would legitimately treat as an identity write).
@@ -337,7 +340,6 @@ describe('no-op dispatch guard (design §4, step 5)', () => {
   });
 
   test('same-signature/different-body redefinition still dispatches', () => {
-    const ce = new ComputeEngine();
     ce.assign('nf', ce.parse('x \\mapsto x + 1'));
     const c0 = ce._callableVersion;
     ce.assign('nf', ce.parse('x \\mapsto x + 2')); // same arrow, new body

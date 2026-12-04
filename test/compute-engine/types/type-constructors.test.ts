@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Phase 1 of the nominal-types design
 // (`docs/TYPE-SYSTEM.md`): a type declaration mints
@@ -210,7 +215,6 @@ F((1, 0), [1, 2])`
   });
 
   test('a user function with a point parameter refuses a list at a scalar parameter', () => {
-    const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
       `function k(p: tuple<real, real>, s: real) { s + 1 }
@@ -397,7 +401,6 @@ describe('EQUALITY (D9)', () => {
   });
 
   test('an ordinary opaque operator is still undecided (unchanged)', () => {
-    const ce = new ComputeEngine();
     ce.declare('foo', { signature: '(number, number) -> number' });
     ce.declare('bar', { signature: '(number, number) -> number' });
     expect(
@@ -595,7 +598,6 @@ describe('BOOTSTRAP carve-out (`mint: false`)', () => {
     // declares at construction (`limits`, `distribution`) currently mint
     // constructors into the SYSTEM scope. Nothing in the suite depends on
     // their absence — flagged for ratification.
-    const ce = new ComputeEngine();
     expect(ce.operatorInfo('limits')?.signature?.toString()).toBe(
       '(expression<Limits>) -> limits'
     );

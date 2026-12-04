@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // The index of a `Sum`/`Product` `Element` clause takes the type of the
 // collection's ELEMENTS. A range-shaped clause (`Limits`, a bounds tuple)
@@ -16,7 +21,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('Sum/Product index typed from an Element clause', () => {
   it('binds the index as a function over a set<function> (box route)', () => {
-    const ce = new ComputeEngine();
     ce.declare('G', 'set<function>');
     ce.declare('n', 'integer');
     const sum = ce.box(['Sum', ['chi', 'n'], ['Element', 'chi', 'G']]);
@@ -26,7 +30,6 @@ describe('Sum/Product index typed from an Element clause', () => {
   });
 
   it('leaves the index unknown over a bare set, and the body still applies it', () => {
-    const ce = new ComputeEngine();
     ce.declare('G', 'set');
     ce.declare('n', 'integer');
     const sum = ce.box(['Sum', ['chi', 'n'], ['Element', 'chi', 'G']]);
@@ -35,7 +38,6 @@ describe('Sum/Product index typed from an Element clause', () => {
   });
 
   it('sums over a list of non-integers instead of throwing', () => {
-    const ce = new ComputeEngine();
     const sum = ce.box([
       'Sum',
       ['Multiply', 2, 'x'],
@@ -46,7 +48,6 @@ describe('Sum/Product index typed from an Element clause', () => {
   });
 
   it('multiplies over a list (Product)', () => {
-    const ce = new ComputeEngine();
     const product = ce.box([
       'Product',
       'x',
@@ -57,7 +58,6 @@ describe('Sum/Product index typed from an Element clause', () => {
   });
 
   it('keeps an integer index over a set of integers (parse route)', () => {
-    const ce = new ComputeEngine();
     const sum = ce.parse('\\sum_{k \\in \\{1,2,3\\}} k^2');
     expect(sum.ops![1].op1.type.toString()).toBe('integer');
     expect(sum.evaluate().toString()).toBe('14');
@@ -68,7 +68,6 @@ describe('Sum/Product index typed from an Element clause', () => {
     // `integer<1..3>`, as the `Limits` form does: the parse route and the
     // box route agree. The range is what lets the compiler prove the sign
     // of `k - 0.5` under the radical of a body such as `sqrt(k - 0.5)`.
-    const ce = new ComputeEngine();
     const sum = ce.parse('\\sum_{k=1}^{3} k^2');
     expect(sum.ops![1].op1.type.toString()).toBe('integer<1..3>');
     expect(sum.evaluate().toString()).toBe('14');
@@ -78,7 +77,6 @@ describe('Sum/Product index typed from an Element clause', () => {
   });
 
   it('boxes the Fungrim character-sum entry on the box route', () => {
-    const ce = new ComputeEngine();
     ce.declare('DirichletGroup', '(integer) -> set');
     ce.declare('q', 'integer');
     ce.declare('n', 'integer');

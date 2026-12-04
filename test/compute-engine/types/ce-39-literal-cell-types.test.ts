@@ -20,6 +20,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function check(expr: Expression): { type: string; valueType: string } {
   const value = expr.evaluate();
   expect(value.type.matches(expr.type)).toBe(true);
@@ -28,7 +33,6 @@ function check(expr: Expression): { type: string; valueType: string } {
 
 describe('CE-663: A LITERAL LIST DOES NOT INFER ITS FREE SYMBOLS', () => {
   test('At of a list of free symbols', () => {
-    const ce = new ComputeEngine();
     ce.assign('L', ce.box(['List', 'u', 'v']));
     expect(ce.box('u').type.toString()).toBe('unknown');
     const at = ce.box(['At', 'L', 1]);
@@ -37,14 +41,12 @@ describe('CE-663: A LITERAL LIST DOES NOT INFER ITS FREE SYMBOLS', () => {
   });
 
   test('the parse route does not infer the free symbols either', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('[a, b]').type.toString()).toBe('vector<2>');
     expect(ce.box('a').type.toString()).toBe('unknown');
   });
 
   test('a boxed list does not make a later boolean use an error', () => {
     // GitHub issue #485.
-    const ce = new ComputeEngine();
     ce.infer([ce.box(['List', 'p', 'q'])]);
     expect(ce.box('p').type.toString()).toBe('unknown');
     const and = ce.box(['And', 'p', 'q']);
@@ -53,21 +55,18 @@ describe('CE-663: A LITERAL LIST DOES NOT INFER ITS FREE SYMBOLS', () => {
   });
 
   test('a use that requires a number still infers the symbol', () => {
-    const ce = new ComputeEngine();
     ce.infer([ce.box(['List', 'p', 'q']), ce.box(['Add', 'p', 1])]);
     expect(ce.box('p').type.toString()).toBe('number');
     expect(ce.box('q').type.toString()).toBe('unknown');
   });
 
   test('a symbol with a type keeps it', () => {
-    const ce = new ComputeEngine();
     const list = ce.box(['List', 'A', ['And', 'A', 'B']]);
     expect(list.type.toString()).toBe('list<boolean^2>');
     expect(list.op1.type.toString()).toBe('boolean');
   });
 
   test('a cell that blocks the number reading leaves the symbols unknown', () => {
-    const ce = new ComputeEngine();
     const list = ce.box(['List', 'w', ['f', 'z']]);
     expect(list.type.toString()).toBe('list<unknown>');
     expect(ce.box('w').type.toString()).toBe('unknown');
@@ -76,7 +75,6 @@ describe('CE-663: A LITERAL LIST DOES NOT INFER ITS FREE SYMBOLS', () => {
 
 describe('CE-39.6: ARITHMETIC CELLS OVER FREE SYMBOLS', () => {
   test('cells built with .neg() and .add() are numbers', () => {
-    const ce = new ComputeEngine();
     const n = ce.box('t').neg();
     const s = ce.box('h').add(ce.box('g'));
     expect(n.type.toString()).toBe('unknown');
@@ -91,7 +89,6 @@ describe('CE-39.6: ARITHMETIC CELLS OVER FREE SYMBOLS', () => {
   });
 
   test('AdjugateMatrix of a matrix of free symbols', () => {
-    const ce = new ComputeEngine();
     const m = ce.box(['List', ['List', 'x', 'y'], ['List', 'z', 'w']]);
     expect(m.type.toString()).toBe('matrix<2x2>');
     expect(check(ce.box(['AdjugateMatrix', m]))).toEqual({
@@ -101,7 +98,6 @@ describe('CE-39.6: ARITHMETIC CELLS OVER FREE SYMBOLS', () => {
   });
 
   test('PseudoInverse of a matrix of free symbols', () => {
-    const ce = new ComputeEngine();
     const m = ce.box(['List', ['List', 'x', 'y'], ['List', 'z', 'w']]);
     expect(check(ce.box(['PseudoInverse', m]))).toEqual({
       type: 'matrix',
@@ -112,7 +108,6 @@ describe('CE-39.6: ARITHMETIC CELLS OVER FREE SYMBOLS', () => {
 
 describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
   test('Determinant infers the cells as numbers', () => {
-    const ce = new ComputeEngine();
     ce.infer([
       ce.box(['Determinant', ['List', ['List', 'a', 'b'], ['List', 'c', 'd']]]),
     ]);
@@ -121,7 +116,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
   });
 
   test('a declared symbol keeps its type', () => {
-    const ce = new ComputeEngine();
     ce.declare('a', 'integer');
     ce.infer([
       ce.box(['Determinant', ['List', ['List', 'a', 'b'], ['List', 'c', 'd']]]),
@@ -133,7 +127,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
   test('a vector-or-matrix parameter does not infer the cells', () => {
     // For `matrix | vector`, an element of the literal is a vector or a
     // number, so it gets no single type.
-    const ce = new ComputeEngine();
     ce.box([
       'MatrixMultiply',
       ['List', ['List', 'a', 'b']],
@@ -162,7 +155,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
       // `distribution` arm at `Mean`, `Variance` and `StandardDeviation`).
       // Only the collection arm admits a list, so the cells are numbers. The
       // `nothing` arm of the element type is not written on a symbol.
-      const ce = new ComputeEngine();
       ce.infer([ce.box([op, ['List', 'p', 'q']])]);
       expect(ce.box('p').type.toString()).toBe('number');
       expect(ce.box('q').type.toString()).toBe('number');
@@ -174,7 +166,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
     // Only a valueless symbol is narrowed by the parameter it fills: the
     // meet of `nothing` and `number` is `never`. The element `Nothing` is
     // kept, so it is not a number and the call is an error.
-    const ce = new ComputeEngine();
     ce.assign('p', ce.Nothing);
     const expr = ce.box(['Mean', ['List', 'p', 1]]);
     expect(ce.box('p').type.toString()).toBe('nothing');
@@ -194,7 +185,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
   });
 
   test('an operator that does not require numbers does not infer', () => {
-    const ce = new ComputeEngine();
     ce.box(['Length', ['List', 'p', 'q']]);
     expect(ce.box('p').type.toString()).toBe('unknown');
   });
@@ -202,7 +192,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
   test('a generic signature distributes the bound of its variable', () => {
     // `T: number` is a requirement of the signature, not a reading of the
     // type of the list.
-    const ce = new ComputeEngine();
     ce.declare('G', {
       signature: '(list<T>) -> T where T: number',
       evaluate: () => ce.number(0),
@@ -215,7 +204,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
     // The bound `number` of `T` would require `(number) -> number` of `f`,
     // more than the call does: `(integer) -> number` is valid with
     // `T = integer`.
-    const ce = new ComputeEngine();
     ce.declare('H', {
       signature: '(list<(T) -> number>, T) -> number where T: number',
       evaluate: () => ce.number(0),
@@ -243,7 +231,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
     // Only the first arm takes `([p, q], 1)`: its `list<number>` requires
     // numbers of the cells, and the generic arm, which needs a string, is
     // not joined.
-    const ce = new ComputeEngine();
     ce.declare('F', {
       signature:
         '((list<number>, number) -> number) & ((T, string) -> T where T: any)',
@@ -258,7 +245,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
     (op) => {
       // The type variable of the signature is solved from the type
       // `vector<2>` of the list itself, which is no requirement on `p`.
-      const ce = new ComputeEngine();
       ce.box([op, ['List', 'p', 'q']]);
       expect(ce.box('p').type.toString()).toBe('unknown');
       expect(ce.box(['And', 'p', 'q']).evaluate().json).toEqual([
@@ -272,7 +258,6 @@ describe('CE-663: A MATRIX OPERATOR INFERS THE CELLS OF A LITERAL', () => {
 
 describe('CE-39.4: WHICH SYMBOLS A LITERAL LIST READS AS NUMBERS', () => {
   test('a free symbol of a pushed scope is read as a global one is', () => {
-    const ce = new ComputeEngine();
     ce.pushScope();
     const list = ce.box(['List', ['Negate', 'u2'], 'v2']);
     expect(list.type.toString()).toBe('vector<2>');
@@ -282,7 +267,6 @@ describe('CE-39.4: WHICH SYMBOLS A LITERAL LIST READS AS NUMBERS', () => {
   });
 
   test('a function-literal parameter is not inferred', () => {
-    const ce = new ComputeEngine();
     const f = ce.box(['Function', ['List', 'x'], 'x']);
     expect(f.type.toString()).toBe('(x: unknown) -> list<unknown>');
     // The type of the body reads the parameter as the inference does: not
@@ -292,7 +276,6 @@ describe('CE-39.4: WHICH SYMBOLS A LITERAL LIST READS AS NUMBERS', () => {
   });
 
   test('a pattern wildcard is not inferred', () => {
-    const ce = new ComputeEngine();
     const list = ce.box(['List', '_a', '_d']);
     expect(list.type.toString()).toBe('list<unknown>');
     expect(ce.box('_a').type.toString()).toBe('unknown');

@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * `Element(param, collection)` inside a function literal's body writes the
  * collection's ELEMENT TYPE onto the not-yet-typed parameter's binding — the
@@ -43,7 +48,6 @@ function declareDigits(ce: ComputeEngine): void {
 
 describe('Element membership element-type inference (function parameters)', () => {
   test('box route: the parameter binding records the element type', () => {
-    const ce = new ComputeEngine();
     declareDigits(ce);
     ce.box([
       'Assign',
@@ -60,14 +64,12 @@ describe('Element membership element-type inference (function parameters)', () =
   });
 
   test('parse route: a mapsto literal records the element type too', () => {
-    const ce = new ComputeEngine();
     declareDigits(ce);
     ce.box(['Assign', 'isDigit', ce.parse('c \\mapsto c \\in \\mathrm{digits}')]).evaluate();
     expect(paramBindingType(ce, 'isDigit')).toBe('string');
   });
 
   test('the lambda auto-broadcast is unaffected by the binding evidence', () => {
-    const ce = new ComputeEngine();
     declareDigits(ce);
     ce.box([
       'Assign',
@@ -89,7 +91,6 @@ describe('Element membership element-type inference (function parameters)', () =
   });
 
   test('a GLOBAL symbol is never retyped by membership (Solve domain spec)', () => {
-    const ce = new ComputeEngine();
     // A membership constraint over a value collection at top level is a
     // predicate/constraint, not evidence about the symbol's type.
     ce.box(['Element', 'x', ['Range', 1, 9]]);
@@ -108,7 +109,6 @@ describe('Element membership element-type inference (function parameters)', () =
   });
 
   test('set membership does NOT infer, even on a parameter (assumption territory)', () => {
-    const ce = new ComputeEngine();
     ce.box([
       'Assign',
       'isInt',
@@ -118,7 +118,6 @@ describe('Element membership element-type inference (function parameters)', () =
   });
 
   test('an annotated parameter is not overwritten', () => {
-    const ce = new ComputeEngine();
     declareDigits(ce);
     ce.box([
       'Assign',
@@ -133,7 +132,6 @@ describe('Element membership element-type inference (function parameters)', () =
   });
 
   test('a same-named global is not hijacked by a bare parameter', () => {
-    const ce = new ComputeEngine();
     // A pre-existing inferred-unknown global with the same name as the
     // parameter below.
     ce.box('zz');

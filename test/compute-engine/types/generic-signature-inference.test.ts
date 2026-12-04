@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Operand inference around GENERIC signatures (`(T) -> T where T: …`).
 //
@@ -18,7 +23,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('a canonical-handler head with a generic numeric signature', () => {
   it('narrows a valueless operand to the bound', () => {
-    const ce = new ComputeEngine();
     ce.declare('Twice', {
       signature: '(T) -> T where T: number',
       canonical: (ops, { engine }) => engine._fn('Twice', ops),
@@ -32,7 +36,6 @@ describe('a canonical-handler head with a generic numeric signature', () => {
   });
 
   it('leaves a declared operand alone', () => {
-    const ce = new ComputeEngine();
     ce.declare('Twice', {
       signature: '(T) -> T where T: number',
       canonical: (ops, { engine }) => engine._fn('Twice', ops),
@@ -45,7 +48,6 @@ describe('a canonical-handler head with a generic numeric signature', () => {
 
 describe('a generic head whose bound has a function arm', () => {
   it('forwards a numeric requirement on its result to the operand', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '(T) -> T where T: number | function');
     const call = ce.box(['f', 'u']);
     expect(call.op1.type.toString()).toBe('function | number');
@@ -57,7 +59,6 @@ describe('a generic head whose bound has a function arm', () => {
   });
 
   it('types a sum by the number arm of a declared union operand', () => {
-    const ce = new ComputeEngine();
     ce.declare('w', 'function | number');
     const sum = ce.box(['Add', 'w', 1]);
     expect(sum.type.toString()).toBe('number');
@@ -70,7 +71,6 @@ describe('a generic head whose bound has a function arm', () => {
     // never a string. Before, the string arm passed through: `w + 1` typed
     // `number | string`, and a sum over a string-preserving operator on a
     // bare `indexed_collection` typed `list<string> | string`.
-    const ce = new ComputeEngine();
     ce.declare('w', 'number | string');
     expect(ce.box(['Add', 'w', 1]).type.toString()).toBe('number');
     expect(ce.box(['Subtract', 'w', 1]).type.toString()).toBe('number');
@@ -88,7 +88,6 @@ describe('a generic head whose bound has a function arm', () => {
     // A character operand is refused at evaluation like a string operand,
     // and the type `character` is not a subtype of `string`. Before, the
     // character arm passed through: `w + 1` typed `character | number`.
-    const ce = new ComputeEngine();
     ce.declare('w', 'number | character');
     expect(ce.box(['Add', 'w', 1]).type.toString()).toBe('number');
     expect(ce.box(['Subtract', 'w', 1]).type.toString()).toBe('number');
@@ -96,7 +95,6 @@ describe('a generic head whose bound has a function arm', () => {
   });
 
   it('does not forward a function requirement', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '(T) -> T where T: number | function');
     const apply = ce.box(['Apply', ['f', 'v'], 1]);
     expect(apply.op1.op1.type.toString()).toBe('function | number');

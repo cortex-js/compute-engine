@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * A function declared with a generic signature whose parameters are not
  * `broadcastable<T>` binds each argument whole. When the function has a
@@ -11,7 +16,6 @@ import type { MathJsonExpression } from '../../../src/math-json/types';
  */
 
 function engine(signature: string, body: MathJsonExpression): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('f', signature);
   ce.declare('L', 'list<list<real>>');
   ce.assign('f', ce.box(body));

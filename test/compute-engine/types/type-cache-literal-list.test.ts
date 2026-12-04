@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { descriptorStats } from '../../../src/compute-engine/boxed-expression/operand-descriptor';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * The type cache of a LITERAL LIST TREE — a `List` whose elements are number
  * or string literals or such lists — is keyed on the world version alone,
@@ -12,7 +17,6 @@ import { descriptorStats } from '../../../src/compute-engine/boxed-expression/op
 
 describe('a literal list tree keeps its type across generation bumps', () => {
   test('a value write does not invalidate the entry', () => {
-    const ce = new ComputeEngine();
     const xs = ce.box(['List', 1, 2, 3]);
     const before = xs.type;
     ce.assign('unrelated', ce.number(1));
@@ -22,7 +26,6 @@ describe('a literal list tree keeps its type across generation bumps', () => {
   });
 
   test('a nested literal list is a literal list tree too', () => {
-    const ce = new ComputeEngine();
     const m = ce.box(['List', ['List', 1, 2], ['List', 3, 4]]);
     const before = m.type;
     ce.assign('unrelated', ce.number(1));
@@ -30,7 +33,6 @@ describe('a literal list tree keeps its type across generation bumps', () => {
   });
 
   test('a world-level change recomputes the entry', () => {
-    const ce = new ComputeEngine();
     const xs = ce.box(['List', 1, 2, 3]);
     const before = xs.type;
     // An assumption advances the world version.
@@ -44,7 +46,6 @@ describe('a literal list tree keeps its type across generation bumps', () => {
   });
 
   test('a list holding a symbol keeps the generation key', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', ce.number(2));
     const xs = ce.box(['List', 1, 'y']);
     const before = xs.type.toString();
@@ -54,7 +55,6 @@ describe('a literal list tree keeps its type across generation bumps', () => {
   });
 
   test('a list holding an application keeps the generation key', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', ce.number(2));
     const xs = ce.box(['List', ['Add', 'y', 1]]);
     expect(xs.type.toString()).not.toContain('string');

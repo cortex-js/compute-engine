@@ -2,6 +2,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { parseType } from '../../../src/common/type/parse';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Element-wise `Which`/`If` over list-valued conditions.
  *
@@ -53,7 +58,6 @@ function cells(expr: any): string[] {
 
 describe('elementwise Which — Game-of-Life witness', () => {
   test('hand-checked 4-cell table', () => {
-    const ce = engine();
     ce.assign('S', ce.box(['List', 1, 0, 1, 1]));
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     // n=3 → 1 ; n=2 → the old cell S ; otherwise 0
@@ -65,7 +69,6 @@ describe('elementwise Which — Game-of-Life witness', () => {
   });
 
   test('900-cell board matches an independent JS computation', () => {
-    const ce = engine();
     const N = 900;
     const S: number[] = [];
     const n: number[] = [];
@@ -93,7 +96,6 @@ describe('elementwise Which — route parity', () => {
   const expected = ['1', '0', '0', '1'];
 
   test('box route (raw MathJSON)', () => {
-    const ce = engine();
     ce.assign('S', ce.box(['List', 1, 0, 1, 1]));
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     const r = ce
@@ -103,7 +105,6 @@ describe('elementwise Which — route parity', () => {
   });
 
   test('function route (pre-boxed canonical args)', () => {
-    const ce = engine();
     ce.assign('S', ce.box(['List', 1, 0, 1, 1]));
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     const r = ce
@@ -120,7 +121,6 @@ describe('elementwise Which — route parity', () => {
   });
 
   test('LaTeX parse route (cases environment)', () => {
-    const ce = engine();
     ce.assign('S', ce.box(['List', 1, 0, 1, 1]));
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     const r = ce
@@ -132,7 +132,6 @@ describe('elementwise Which — route parity', () => {
   });
 
   test('If: box, function and parse routes agree', () => {
-    const ce = engine();
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     const boxed = ce.box(['If', ['Equal', 'n', 3], 1, 0]).evaluate();
     const fn = ce
@@ -151,7 +150,6 @@ describe('elementwise Which — route parity', () => {
 
 describe('R1 — selection semantics', () => {
   test('a scalar arm lifts to every selected position', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', ['List', 'True', 'False', 'True'], 7, 'True', 0])
       .evaluate();
@@ -159,7 +157,6 @@ describe('R1 — selection semantics', () => {
   });
 
   test('a list-valued arm is indexed position-wise', () => {
-    const ce = engine();
     const r = ce
       .box([
         'Which',
@@ -173,7 +170,6 @@ describe('R1 — selection semantics', () => {
   });
 
   test('a scalar True condition lifts to every remaining position', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', ['List', 'True', 'False', 'False'], 1, 'True', 5])
       .evaluate();
@@ -181,7 +177,6 @@ describe('R1 — selection semantics', () => {
   });
 
   test('a scalar False condition never selects (it lifts to no position)', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', 'False', 99, ['List', 'True', 'False'], 1, 'True', 0])
       .evaluate();
@@ -189,7 +184,6 @@ describe('R1 — selection semantics', () => {
   });
 
   test('first match wins: an earlier clause shadows a later one', () => {
-    const ce = engine();
     const r = ce
       .box([
         'Which',
@@ -203,7 +197,6 @@ describe('R1 — selection semantics', () => {
   });
 
   test('clause order is respected across three list conditions', () => {
-    const ce = engine();
     const r = ce
       .box([
         'Which',
@@ -225,7 +218,6 @@ describe('R1 — selection semantics', () => {
 
 describe('R2 — arm evaluation', () => {
   test('a selected arm is evaluated exactly once, however many cells select it', () => {
-    const ce = engine();
     const calls = counter(ce);
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     const r = ce
@@ -237,7 +229,6 @@ describe('R2 — arm evaluation', () => {
   });
 
   test('an unselected arm is never evaluated (an arm that errors whole stays silent)', () => {
-    const ce = engine();
     // Evaluated on its own this is an `incompatible-dimensions` error.
     const bad = ['Add', ['List', 1, 2, 3, 4], ['List', 1, 2, 3]];
     expect(ce.box(bad).evaluate().operator).toBe('Error');
@@ -254,7 +245,6 @@ describe('R2 — arm evaluation', () => {
   });
 
   test('an unselected arm with a side effect does not run it', () => {
-    const ce = engine();
     const calls = counter(ce);
     const r = ce
       .box(['Which', ['List', 'False', 'False'], ['Bump'], 'True', 0])
@@ -264,7 +254,6 @@ describe('R2 — arm evaluation', () => {
   });
 
   test('an unreachable clause after a lifted True has its condition skipped', () => {
-    const ce = engine();
     ce.assign('count', ce.number(0));
     const cond = ['Block', ['Assign', 'count', ['Add', 'count', 1]], 'True'];
     const r = ce
@@ -281,7 +270,6 @@ describe('R2 — arm evaluation', () => {
 
 describe('R3 — length policy (strict, lifted regime)', () => {
   test('condition vs condition mismatch is incompatible-dimensions', () => {
-    const ce = engine();
     const r = ce
       .box([
         'Which',
@@ -296,7 +284,6 @@ describe('R3 — length policy (strict, lifted regime)', () => {
   });
 
   test('condition vs selected list-valued arm mismatch is incompatible-dimensions', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', ['List', 'True', 'False'], ['List', 1, 2, 3]])
       .evaluate();
@@ -308,7 +295,6 @@ describe('R3 — length policy (strict, lifted regime)', () => {
     // Selection rule of 2026-11-02: a condition is a boolean or a flat list
     // of booleans. A `Cycle` is an unbounded indexed collection, so the
     // `Which` is a static error (it was a length mismatch at evaluation).
-    const ce = engine();
     const r = ce
       .box([
         'Which',
@@ -323,7 +309,6 @@ describe('R3 — length policy (strict, lifted regime)', () => {
   });
 
   test('the same diagnostic Add produces', () => {
-    const ce = engine();
     const add = ce.box(['Add', ['List', 1, 2], ['List', 1, 2, 3]]).evaluate();
     const which = ce
       .box(['Which', ['List', 'True', 'False'], ['List', 1, 2, 3]])
@@ -332,7 +317,6 @@ describe('R3 — length policy (strict, lifted regime)', () => {
   });
 
   test('an unknown-length condition is not compared — the expression stays inert', () => {
-    const ce = engine();
     ce.declare('m', 'integer');
     const unknown = [
       'Map',
@@ -346,7 +330,6 @@ describe('R3 — length policy (strict, lifted regime)', () => {
   });
 
   test('an unknown-length selected arm leaves the expression inert', () => {
-    const ce = engine();
     ce.declare('m', 'integer');
     // The arm is a list of numbers: an arm of booleans is refused under a
     // list condition (selection rule of 2026-11-02).
@@ -360,14 +343,12 @@ describe('R3 — length policy (strict, lifted regime)', () => {
   });
 
   test('a lone empty condition broadcasts to an empty result', () => {
-    const ce = engine();
     const r = ce.box(['Which', ['List'], 1]).evaluate();
     expect(r.operator).toBe('List');
     expect(r.count).toBe(0);
   });
 
   test('an empty condition against a non-empty one mismatches', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', ['List'], 1, ['List', 'True', 'False'], 2])
       .evaluate();
@@ -382,7 +363,6 @@ describe('R3 — length policy (strict, lifted regime)', () => {
 
 describe('R4 — the no-match cell follows the type of its position', () => {
   test('no default clause: unmatched positions are NaN', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', ['List', 'True', 'False', 'True'], 5])
       .evaluate();
@@ -390,7 +370,6 @@ describe('R4 — the no-match cell follows the type of its position', () => {
   });
 
   test('all-False conditions with no default: every cell is NaN', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', ['List', 'False', 'False', 'False'], 5])
       .evaluate();
@@ -403,14 +382,12 @@ describe('R4 — the no-match cell follows the type of its position', () => {
   // a static error. This reverses the decision of 2026-10-17, which gave
   // `Missing` for a point or a string cell.
   test('a string arm under a list condition is a static error', () => {
-    const ce = engine();
     const e = ce.box(['Which', ['List', 'True', 'False'], { str: 'hot' }]);
     expect(e.isValid).toBe(false);
     expect(e.evaluate().toString()).toMatch(/incompatible-type/);
   });
 
   test('a point arm masks to a NaN point; the scalar forms give Missing', () => {
-    const ce = engine();
     const cond = ['Less', ['List', 1, 5], 3];
     const which = ce.box(['Which', cond, ['Tuple', 1, 2]]).evaluate();
     const when = ce.box(['If', cond, ['Tuple', 1, 2]]).evaluate();
@@ -436,7 +413,6 @@ describe('R4 — the no-match cell follows the type of its position', () => {
   });
 
   test('a number arm masks to NaN in both operators', () => {
-    const ce = engine();
     const cond = ['Less', ['List', 1, 5], 3];
     expect(cells(ce.box(['Which', cond, 7]).evaluate())).toEqual(['7', 'NaN']);
     expect(cells(ce.box(['If', cond, 7]).evaluate())).toEqual(['7', 'NaN']);
@@ -445,7 +421,6 @@ describe('R4 — the no-match cell follows the type of its position', () => {
   test('a number arm beside a point arm is a static error', () => {
     // All the arms of a selection under a list condition have one element
     // kind (selection rule of 2026-11-02).
-    const ce = engine();
     const e = ce.box([
       'Which',
       ['Less', ['List', 1, 5, 9], 3],
@@ -458,7 +433,6 @@ describe('R4 — the no-match cell follows the type of its position', () => {
   });
 
   test('If without an else branch yields NaN, not Nothing (positions preserved)', () => {
-    const ce = engine();
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     const r = ce.box(['If', ['Equal', 'n', 3], 1]).evaluate();
     expect(cells(r)).toEqual(['1', 'NaN', 'NaN', '1']);
@@ -470,7 +444,6 @@ describe('R4′ — a Missing condition', () => {
     // Selection rule of 2026-11-02: a condition is a boolean or a flat list
     // of booleans, so a list condition whose type admits a `Missing` cell is
     // refused. Before, the cell was an error cell at its position.
-    const ce = engine();
     for (const json of [
       ['Which', ['List', 'True', 'Missing', 'False'], 1, 'True', 0],
       ['If', ['List', 'Missing', 'True'], 1, 2],
@@ -483,7 +456,6 @@ describe('R4′ — a Missing condition', () => {
   });
 
   test('a lifted SCALAR Missing condition is False at every position', () => {
-    const ce = engine();
     // A scalar condition lifts to every position (R1). An absent condition
     // is `False` (user decision of 2026-11-02, two-valued comparisons), so
     // its clause selects no position, and a position that no clause selects
@@ -499,7 +471,6 @@ describe('R4′ — a Missing condition', () => {
   });
 
   test('a later clause selects the positions that a scalar Missing row leaves', () => {
-    const ce = engine();
     const r = ce
       .box([
         'Which',
@@ -517,7 +488,6 @@ describe('R4′ — a Missing condition', () => {
 
   test('the all-scalar form: no clause is selected', () => {
     // A scalar `Which` with no selected clause is `Missing`.
-    const ce = engine();
     const r = ce.box(['Which', 'Missing', 1]).evaluate();
     expect(r.symbol).toBe('Missing');
   });
@@ -529,14 +499,12 @@ describe('R4′ — a Missing condition', () => {
 
 describe('activation gate', () => {
   test('a symbolic condition keeps the whole expression inert', () => {
-    const ce = engine();
     ce.declare('x', 'number');
     const r = ce.box(['Which', ['Equal', 'x', 4], 1, 'True', 0]).evaluate();
     expect(r.operator).toBe('Which');
   });
 
   test('a symbolic condition in a LATER clause keeps it inert too', () => {
-    const ce = engine();
     ce.declare('x', 'number');
     const r = ce
       .box([
@@ -553,7 +521,6 @@ describe('activation gate', () => {
   });
 
   test('a collection with a symbolic boolean cell stays inert', () => {
-    const ce = engine();
     ce.declare('x', 'number');
     const r = ce
       .box(['Which', ['List', 'True', ['Equal', 'x', 4]], 1, 'True', 0])
@@ -562,7 +529,6 @@ describe('activation gate', () => {
   });
 
   test('a LATER collection-condition with a symbolic cell stays inert — same length', () => {
-    const ce = engine();
     ce.declare('x', 'number');
     const r = ce
       .box([
@@ -579,7 +545,6 @@ describe('activation gate', () => {
   });
 
   test('a LATER collection-condition with a symbolic cell stays inert — DIFFERENT length', () => {
-    const ce = engine();
     ce.declare('x', 'number');
     // Selection rule of 2026-11-02: the two list conditions have lengths
     // that their types give (2 and 3), so the selection is the static
@@ -600,7 +565,6 @@ describe('activation gate', () => {
   });
 
   test('a PROVABLY INFINITE later condition is refused: it is not a flat list', () => {
-    const ce = engine();
     // Selection rule of 2026-11-02: a `Cycle` is not a flat list of
     // booleans, so the `Which` is a static error (it was a length mismatch).
     const r = ce
@@ -623,7 +587,6 @@ describe('activation gate', () => {
     // the type says so at boxing: the condition is an `incompatible-type`
     // error operand (provably non-boolean condition ruling), propagated as
     // the condition's error — never a host exception, never a selection.
-    const ce = engine();
     const boxed = ce.box(['Which', ['List', 1, 2], 1, 'True', 0]);
     expect(boxed.errors).toHaveLength(1);
     expect(boxed.errors[0].toString()).toContain('incompatible-type');
@@ -631,7 +594,6 @@ describe('activation gate', () => {
   });
 
   test('a Set of booleans (not indexed) does not activate', () => {
-    const ce = engine();
     const r = ce
       .box(['Which', ['Set', 'True', 'False'], 1, 'True', 0])
       .evaluate();
@@ -639,7 +601,6 @@ describe('activation gate', () => {
   });
 
   test('a Solve-shaped symbolic Which round-trips unreduced', () => {
-    const ce = engine();
     ce.declare('x', 'number');
     const w = ce.box([
       'Which',
@@ -658,12 +619,10 @@ describe('activation gate', () => {
 
 describe('scalar behavior is unchanged', () => {
   test('scalar first-match', () => {
-    const ce = engine();
     expect(ce.box(['Which', 'False', 1, 'True', 2]).evaluate().re).toBe(2);
   });
 
   test('scalar no-match is the Undefined symbol, not NaN', () => {
-    const ce = engine();
     const r = ce.box(['Which', 'False', 1]).evaluate();
     expect(r.symbol).toBe('Missing');
   });
@@ -673,7 +632,6 @@ describe('scalar behavior is unchanged', () => {
     // the domain of its arm: `NaN` for a number, the point of `NaN`
     // coordinates for a point, `Missing` otherwise (decisions of 2026-11-02,
     // `docs/plans/2026-11-02-restriction-binding.md`, and 2026-11-03).
-    const ce = engine();
     expect(ce.box(['If', 'False', 1]).evaluate().isNaN).toBe(true);
     expect(
       ce.box(['If', 'False', ['Tuple', 1, 2]]).evaluate().toString()
@@ -684,7 +642,6 @@ describe('scalar behavior is unchanged', () => {
   test('a scalar Missing condition is False', () => {
     // User decision of 2026-11-02, two-valued comparisons. Before, it was
     // the catchable absent-condition error.
-    const ce = engine();
     expect(ce.box(['If', 'Missing', 1, 2]).evaluate().toString()).toBe('2');
     expect(ce.box(['Which', 'Missing', 1, 'True', 2]).evaluate().toString()).toBe(
       '2'
@@ -696,7 +653,6 @@ describe('scalar behavior is unchanged', () => {
     // condition is an `incompatible-type` error operand (ruling 2026-09-02),
     // never a host exception. An undecidable condition of unknown type keeps
     // its inertness (ruling 2026-08-31).
-    const ce = engine();
     const boxed = ce.box(['If', 3, 1, 2]);
     expect(boxed.errors).toHaveLength(1);
     expect(boxed.evaluate().operator).toBe('Error');
@@ -710,7 +666,6 @@ describe('scalar behavior is unchanged', () => {
 
 describe('elementwise If', () => {
   test('list condition, scalar branches', () => {
-    const ce = engine();
     const r = ce
       .box(['If', ['List', 'True', 'False', 'True'], 1, 0])
       .evaluate();
@@ -718,7 +673,6 @@ describe('elementwise If', () => {
   });
 
   test('list condition, list branches are indexed position-wise', () => {
-    const ce = engine();
     const r = ce
       .box([
         'If',
@@ -731,7 +685,6 @@ describe('elementwise If', () => {
   });
 
   test('branch length mismatch is incompatible-dimensions', () => {
-    const ce = engine();
     const r = ce
       .box(['If', ['List', 'True', 'False'], ['List', 1, 2, 3], 0])
       .evaluate();
@@ -740,7 +693,6 @@ describe('elementwise If', () => {
   });
 
   test('the else branch is not evaluated when no position selects it', () => {
-    const ce = engine();
     const calls = counter(ce);
     const r = ce.box(['If', ['List', 'True', 'True'], 0, ['Bump']]).evaluate();
     expect(cells(r)).toEqual(['0', '0']);
@@ -749,7 +701,6 @@ describe('elementwise If', () => {
 
   test('a Missing condition cell is a static error', () => {
     // Selection rule of 2026-11-02 (it was an error cell at its position).
-    const ce = engine();
     const r = ce.box(['If', ['List', 'True', 'Missing'], 1, 0]).evaluate();
     expect(r.operator).toBe('Error');
     expect(r.toString()).toMatch(/incompatible-type/);
@@ -762,7 +713,6 @@ describe('elementwise If', () => {
 
 describe('type handler', () => {
   test('a literal boolean-list condition types list<T^n>', () => {
-    const ce = engine();
     const t = ce.box(['Which', ['List', 'True', 'False'], 1, 'True', 0]).type;
     expect(t.matches(parseType('list<integer^2>'))).toBe(true);
   });
@@ -770,7 +720,6 @@ describe('type handler', () => {
   test('a declared indexed_collection<boolean> condition types list<T>', () => {
     // An ordered collection of booleans is a flat list of booleans: a host
     // types a comparison over a list of points this way (Tycho item 335).
-    const ce = engine();
     ce.declare('b', 'indexed_collection<boolean>');
     const e = ce.box(['Which', 'b', 1, 'True', 0]);
     expect(e.isValid).toBe(true);
@@ -778,7 +727,6 @@ describe('type handler', () => {
   });
 
   test('a derived condition (a broadcast comparison) types list<T^n>', () => {
-    const ce = engine();
     ce.assign('n', ce.box(['List', 3, 2, 1, 3]));
     const e = ce.box(['Which', ['Equal', 'n', 3], 1, 'True', 0]);
     expect(e.type.matches(parseType('list<integer^4>'))).toBe(true);
@@ -791,7 +739,6 @@ describe('type handler', () => {
     // be a condition, and it is refused at boxing as an `incompatible-type`
     // error operand (provably non-boolean condition ruling). The static
     // shape does not flip to a list either way.
-    const ce = engine();
     const e = ce.box(['Which', ['Tuple', 'True', 'False'], 1, 'True', 0]);
     expect(e.errors).toHaveLength(1);
     expect(e.type.matches(parseType('list<integer>'))).toBe(false);
@@ -799,7 +746,6 @@ describe('type handler', () => {
   });
 
   test('a list-valued arm contributes its ELEMENT type, not its list type', () => {
-    const ce = engine();
     const t = ce.box([
       'Which',
       ['List', 'True', 'False'],
@@ -811,13 +757,11 @@ describe('type handler', () => {
   });
 
   test('If with a list condition types a list of the branch types', () => {
-    const ce = engine();
     const t = ce.box(['If', ['List', 'True', 'False'], 1, 0]).type;
     expect(t.matches(parseType('list<integer^2>'))).toBe(true);
   });
 
   test('NO default clause: the element type joins in the NaN marker', () => {
-    const ce = engine();
     // `finite_*` types EXCLUDE NaN (non-finite typing convention), and
     // without a default clause an unmatched position IS NaN — so the declared
     // type must admit it, or a consumer dispatching on `.type.matches()` is
@@ -832,7 +776,6 @@ describe('type handler', () => {
   });
 
   test('WITH a default clause: no-match is unreachable, the exact join stays', () => {
-    const ce = engine();
     const e = ce.box(['Which', ['List', 'True', 'False'], 5, 'True', 0]);
     // Not widened: an over-wide union would break `matches()` dispatch — the
     // exact `integer` join survives.
@@ -846,7 +789,6 @@ describe('type handler', () => {
     // arm under a list condition is refused, with or without a default
     // clause. Before, the types were `list<missing | string>` and
     // `list<string^2>`.
-    const ce = engine();
     for (const json of [
       ['Which', ['List', 'True', 'False'], { str: 'hot' }],
       [
@@ -864,7 +806,6 @@ describe('type handler', () => {
   });
 
   test('If without an else branch widens; with one it does not', () => {
-    const ce = engine();
     const noElse = ce.box(['If', ['List', 'True', 'False'], 1]);
     expect(noElse.type.matches(parseType('list<integer^2>'))).toBe(false);
     expect(noElse.type.matches(parseType('list<number^2>'))).toBe(true);
@@ -875,7 +816,6 @@ describe('type handler', () => {
   });
 
   test('the walk stops at the first literal True: later conditions are unreachable', () => {
-    const ce = engine();
     // `Which(True, 1, …)` evaluates to the scalar `1` — the second condition
     // is never even evaluated, so it must not type the result element-wise.
     const e = ce.box(['Which', 'True', 1, ['List', 'True', 'False'], 2]);
@@ -886,14 +826,12 @@ describe('type handler', () => {
   test('a condition with Missing cells is a static error', () => {
     // Selection rule of 2026-11-02: `["True", "Missing"]` types
     // `list<boolean | missing>`, which is not a flat list of booleans.
-    const ce = engine();
     const e = ce.box(['Which', ['List', 'True', 'Missing'], 1, 'True', 0]);
     expect(e.evaluate().operator).toBe('Error');
     expect(e.type.toString()).toBe('error');
   });
 
   test('a condition typing plain unknown adds the type of a mask of unknown rank', () => {
-    const ce = engine();
     ce.declare('u', 'unknown');
     // At run time `u` can hold a mask of any rank: with `u := [True,
     // False]`, the value is `[1, 0]`, which `integer` does not hold.
@@ -906,7 +844,6 @@ describe('type handler', () => {
   });
 
   test('a TUPLE-valued arm is lifted whole, and types whole', () => {
-    const ce = engine();
     // Runtime lifts a non-broadcastable value WHOLE (the tuple-atomic
     // convention), so the arm type must NOT be unwrapped to its element type.
     const e = ce.box([
@@ -925,7 +862,6 @@ describe('type handler', () => {
   });
 
   test('a scalar condition keeps the existing scalar typing', () => {
-    const ce = engine();
     ce.declare('x', 'number');
     expect(
       ce.box(['Which', ['Equal', 'x', 4], 1, 'True', 0]).type.toString()
@@ -940,7 +876,6 @@ describe('type handler', () => {
     // type of the other branch: `If(n = 0, s, [1, 2])` was typed
     // `vector<integer^2>` while `f(0, 5)` with
     // `f(n, s) = s if n == 0 else f(n - 1, [1, 2])` is `5`.
-    const ce = engine();
     expect(
       ce.box(['If', ['Equal', 'n', 0], 's', ['List', 1, 2]]).type.toString()
     ).toBe('unknown');
@@ -971,7 +906,6 @@ describe('type handler', () => {
     // signature is derived, where the result is the placeholder `unknown`;
     // the other branch is the seed of the fixpoint. A `Return` yields no
     // value in place.
-    const ce = engine();
     ce.assign(
       'f',
       ce.parse('(n) \\mapsto \\operatorname{If}(n = 0, 1, f(n - 1))')
@@ -989,7 +923,6 @@ describe('type handler', () => {
 
 describe('perf smoke', () => {
   test('the 3-clause × 900-element witness evaluates promptly', () => {
-    const ce = engine();
     const N = 900;
     const S: number[] = [];
     const n: number[] = [];
@@ -1073,7 +1006,6 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
     ['a number arm beside a point arm', ['If', C, ['Tuple', 1, 2], 0]],
   ];
   test.each(cases)('%s', (_label, json) => {
-    const ce = engine();
     const e = ce.box(json as any);
     expect(e.isValid).toBe(false);
     expect(e.type.toString()).toBe('error');
@@ -1085,7 +1017,6 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
     // (`1 > 0 where (x+2)^2 + y^2 <= (0..0.2..1.6)^2`); a position that is
     // not selected is `False`: the region is not drawn there (user decision
     // of 2026-11-02, two-valued comparisons; before, it was `Missing`).
-    const ce = engine();
     expect(ce.box(['If', C, 'True', 'False']).evaluate().toString()).toBe(
       '["True","False","True"]'
     );
@@ -1117,7 +1048,6 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
     // and `T` declared `tensor<boolean>` has no number of dimensions: each
     // can be a flat list, so neither is refused by its type. A value that is
     // a nested list is refused when the selection is evaluated.
-    const ce = engine();
     ce.declare('C', 'indexed_collection');
     const e = ce.box(['Which', ['Less', 'C', 2], 1, 'True', 0]);
     expect(e.isValid).toBe(true);
@@ -1130,7 +1060,6 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
   });
 
   test('a list arm of another length is an error', () => {
-    const ce = engine();
     const e = ce.box(['If', ['List', 'True', 'False'], ['List', 1, 2, 3], 0]);
     expect(e.type.toString()).toBe('error');
     expect(e.evaluate().toString()).toBe(
@@ -1139,7 +1068,6 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
   });
 
   test('a scalar condition still takes any arm whole', () => {
-    const ce = engine();
     expect(ce.box(['If', 'True', ROWS, 0]).evaluate().toString()).toBe(
       '[[1],[2],[3]]'
     );
@@ -1181,7 +1109,6 @@ describe('the result type of a selection over a broadcastable arm', () => {
     ],
   ];
   test.each(cases)('%j', (expr, latex, type) => {
-    const ce = engine();
     ce.declare('B', 'broadcastable<number>');
     expect(ce.box(expr as any).type.toString()).toBe(type);
     expect(ce.parse(latex).type.toString()).toBe(type);
@@ -1214,7 +1141,6 @@ describe('the result type of a selection over a broadcastable arm', () => {
     // With `C := [-1, 1]` and `B := [[1, 2], [3, 4]]`, the arm `B` is a list
     // whose elements are lists, which the selection rule of 2026-11-02
     // refuses under a list condition. Before, the value was `[[1, 2], 0]`.
-    const ce = engine();
     ce.declare('B', 'broadcastable<number>');
     ce.declare('C', 'broadcastable<number>');
     const expr = ['If', ['Less', 'C', 0], 'B', 0];
@@ -1408,7 +1334,6 @@ describe('the result type when the shape of a condition is not known', () => {
 
 describe('a condition whose type cannot be read (CE-22)', () => {
   test('If with a condition of unknown type may give a list', () => {
-    const ce = engine();
     const e = ce.box(['If', 'c', 1, 0]);
     expect(e.type.toString()).toBe('integer | list<integer | list<any>>');
     ce.assign('c', ce.box(['List', 'True', 'False']));
@@ -1418,7 +1343,6 @@ describe('a condition whose type cannot be read (CE-22)', () => {
   });
 
   test('Which with two conditions that are scalars or masks may give a list', () => {
-    const ce = engine();
     ce.declare('B1', 'boolean | list<boolean>');
     ce.declare('B2', 'boolean | list<boolean>');
     const e = ce.box(['Which', 'B1', 1, 'B2', 2]);
@@ -1431,7 +1355,6 @@ describe('a condition whose type cannot be read (CE-22)', () => {
     // User decision of 2026-11-02, two-valued comparisons. Before, the
     // comparison was undecided, the selection was `Missing`, and its type
     // had a `missing` arm.
-    const ce = engine();
     ce.assign('L', ce.box(['List', 1, 2]));
     const cond = ['Equal', 'L', ['List', 1, 'Missing']];
     for (const [json, expected] of [
@@ -1450,7 +1373,6 @@ describe('a condition whose type cannot be read (CE-22)', () => {
     // `At(s, 2)` can be absent, so `At(s, 2) = 0` is typed with a `missing`
     // arm. That comparison is not a whole-collection comparison: when it is
     // `Missing`, the `If` is the absent-condition error, not `Missing`.
-    const ce = engine();
     ce.declare('s', 'list<list<integer> | integer>');
     // The element `At(s, 2)` can be a list, which makes the comparison a
     // mask, so the result can be a list.
@@ -1468,7 +1390,6 @@ describe('the selection rule of 2026-11-02: values', () => {
     // Rule 4: a scalar condition selects its arm whole, so the value is the
     // absent value of the whole list, `Missing`. `\sin` gave `[NaN, NaN,
     // NaN]`: it mapped the cells of the held restriction.
-    const ce = engine();
     ce.declare('t', 'real');
     ce.assign('t', -1);
     for (const latex of [
@@ -1489,7 +1410,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('an undecided scalar condition is lifted over the whole result', () => {
-    const ce = engine();
     ce.declare('t', 'real');
     const e = ce.box(['Sin', ['If', ['Less', 0, 't'], ['List', 1, 2]]]);
     const held = e.evaluate();
@@ -1502,7 +1422,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('an unmatched point cell is a point of NaN coordinates', () => {
-    const ce = engine();
     ce.declare('v', 'list<real>');
     const e = ce.box(['If', ['Greater', 'v', 0], ['Tuple', 1, 2]]);
     expect(e.type.toString()).toBe('list<tuple<number, number>>');
@@ -1513,7 +1432,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   // `foo` is declared `broadcastable`, so `foo(L)` maps over `L`: a list
   // whose cells have no value yet.
   test('a selected arm typed as a list with no elements to read stays held', () => {
-    const ce = engine();
     ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const mask = ['Less', 'L', 2];
@@ -1543,7 +1461,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('a held selection gives the same form on the asynchronous route', async () => {
-    const ce = engine();
     ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const mask = ['Less', 'L', 2];
@@ -1567,7 +1484,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('an arm evaluated before a selection is held does not run again', () => {
-    const ce = engine();
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const calls = counter(ce);
     const held = ce
@@ -1579,7 +1495,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('each arm of a held selection keeps its own value', () => {
-    const ce = engine();
     ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 2, 3]));
     counter(ce);
@@ -1599,7 +1514,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('an operator that reads the whole list stays around a held selection', () => {
-    const ce = engine();
     ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     ce.declare('M', 'list<number>');
@@ -1658,7 +1572,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('an operator that maps over a list moves into a held selection', () => {
-    const ce = engine();
     ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     expect(
@@ -1675,7 +1588,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('a held selection is a fixed point and selects when the arm has a value', () => {
-    const ce = engine();
     ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const held = ce
@@ -1687,7 +1599,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('a held If keeps the evaluated condition, so an index does not leak', () => {
-    const ce = engine();
     ce.declare('foo', '(broadcastable<number>) -> unknown');
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     // The bound variable `k` has a value only during the iteration: a held
@@ -1704,7 +1615,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('an arm that is not reached does not hold the selection', () => {
-    const ce = engine();
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     expect(
       ce
@@ -1715,7 +1625,6 @@ describe('the selection rule of 2026-11-02: values', () => {
   });
 
   test('an arm typed as a scalar is copied to each selected position', () => {
-    const ce = engine();
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const mask = ['Less', 'L', 2];
     expect(
@@ -1739,29 +1648,32 @@ describe('the selection rule of 2026-11-02: values', () => {
     // selection. A copy of the list at each position would give about
     // 4 × 400 × 400 cells.
     const size = (n: number): number => {
-      const ce = engine();
-      ce.declare('foo', '(broadcastable<number>) -> unknown');
-      ce.assign(
-        'L',
-        ce.box(['List', ...Array.from({ length: n }, (_, i) => i - 1)])
-      );
-      const inner = ['Which', ['Greater', 'L', 0], ['foo', 'L'], 'True', 1];
-      const value = ce
-        .box([
-          'Which',
-          ['Greater', ['Abs', ['Divide', 1, inner]], 0],
-          ['Add', ['Divide', inner, 2], inner, ['Negate', inner]],
-          'True',
-          0,
-        ] as any)
-        .evaluate();
-      return JSON.stringify(value.json).length;
+      ce.pushScope();
+      try {
+        ce.declare('foo', '(broadcastable<number>) -> unknown');
+        ce.assign(
+          'L',
+          ce.box(['List', ...Array.from({ length: n }, (_, i) => i - 1)])
+        );
+        const inner = ['Which', ['Greater', 'L', 0], ['foo', 'L'], 'True', 1];
+        const value = ce
+          .box([
+            'Which',
+            ['Greater', ['Abs', ['Divide', 1, inner]], 0],
+            ['Add', ['Divide', inner, 2], inner, ['Negate', inner]],
+            'True',
+            0,
+          ] as any)
+          .evaluate();
+        return JSON.stringify(value.json).length;
+      } finally {
+        ce.popScope();
+      }
     };
     expect(size(400)).toBeLessThan(5 * size(100));
   });
 
   test('the scalar no-match value of Which is unchanged', () => {
-    const ce = engine();
     ce.declare('t', 'real');
     ce.assign('t', -1);
     expect(

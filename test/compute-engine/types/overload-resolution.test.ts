@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Overload resolution for intersection-of-signature types.
  * See `docs/TYPE-SYSTEM.md`.
@@ -94,7 +99,6 @@ describe('overload resolution: result join on an undecided operand', () => {
   it('a lazy operator keeps the selected result', () => {
     // A lazy operator's operands arrive unbound, so their types do not
     // decide anything, and the result is read off the selected arm.
-    const ce = new ComputeEngine();
     ce.declare('Rnd', {
       signature: '((string) -> integer) & ((boolean) -> rational)',
       lazy: true,
@@ -107,7 +111,6 @@ describe('overload resolution: result join on an undecided operand', () => {
     // `Slice` has string arms `(value: T, …) -> T where T: string` and list
     // arms `(value: indexed_collection<T>, …) -> list<T> where T`. An
     // unknown operand binds no `T`, so the string arm contributes `string`.
-    const ce = new ComputeEngine();
     ce.declare('u', 'unknown');
     expect(ce.box(['Slice', 'u', 1, 2]).type.toString()).toBe(
       'list<any> | string'
@@ -128,7 +131,6 @@ describe('overload resolution: result join on an undecided operand', () => {
   });
 
   it('a string consumer accepts a slice of an unknown operand', () => {
-    const ce = new ComputeEngine();
     ce.declare('u', 'unknown');
     const expr = ce.box(['Characters', ['Slice', 'u', 1, 2]]);
     expect(expr.isValid).toBe(true);
@@ -156,7 +158,6 @@ describe('overload resolution: result join on an overlapping operand', () => {
   // time the value may or may not be one that arm takes.
 
   it('a collection-typed operand at the string-preserving operators joins', () => {
-    const ce = new ComputeEngine();
     ce.declare('c', 'collection');
     ce.declare('ic', 'indexed_collection');
     for (const s of ['c', 'ic']) {
@@ -169,7 +170,6 @@ describe('overload resolution: result join on an overlapping operand', () => {
   });
 
   it('an operand that decides the arm still selects one arm', () => {
-    const ce = new ComputeEngine();
     ce.declare('li', 'list<integer>');
     ce.declare('st', 'string');
     expect(ce.box(['Slice', 'li', 1, 2]).type.toString()).toBe('list<integer>');
@@ -184,7 +184,6 @@ describe('overload resolution: result join on an overlapping operand', () => {
     // `Reverse` has a `T where T: list` arm. An
     // `indexed_collection<boolean>` operand overlaps `list`, and the arm's
     // result is read as `list<boolean>`, not as the bare `list`.
-    const ce = new ComputeEngine();
     ce.declare('ib', 'indexed_collection<boolean>');
     expect(ce.box(['Reverse', 'ib']).type.toString()).toBe('list<boolean>');
   });
@@ -296,7 +295,6 @@ describe('overload resolution: reachability of validation', () => {
   // `valueType.kind === 'signature'`, so an overload-typed VALUE definition
   // (as opposed to an operator definition) skipped validation entirely.
   it('validates applications of an overload-typed value definition', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', '((integer) -> integer) & ((string) -> string)');
     expect(ce.box(['h', true]).isValid).toBe(false);
     expect(ce.box(['h', 1, 2, 3]).isValid).toBe(false);
@@ -310,7 +308,6 @@ describe('overload resolution: reachability of validation', () => {
   // declaration was ONE plain signature, so the arity guard silently no-opped
   // and every declared 1-argument call would have partial-applied.
   it('arity-checks a function literal against EVERY arm', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '((integer) -> number) & ((string) -> number)');
     expect(() =>
       ce
@@ -320,7 +317,6 @@ describe('overload resolution: reachability of validation', () => {
   });
 
   it('accepts a literal whose arity satisfies every arm', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '((integer) -> number) & ((string) -> number)');
     // One parameter satisfies both arms — the arity guard must not fire.
     // (Whether the BODY satisfies both arms is the separate subtype check.)
@@ -427,7 +423,6 @@ describe('overload resolution: inference (design §4.3)', () => {
 
 describe('overload resolution: write-freedom (design §4.2)', () => {
   it('a rejected arm does not narrow a symbol', () => {
-    const ce = new ComputeEngine();
     ce.declare('G', {
       signature: '((set, number) -> real) & ((collection, string) -> any)',
       evaluate: () => ce.Nothing,
@@ -474,7 +469,6 @@ describe('overload resolution: operand-less consumers (design §5)', () => {
     // `assume.ts` asserted `functionResult(...)!` non-null. An overload set has
     // no single result type, so `isSubtype` dereferenced `undefined` and threw
     // a raw TypeError. Undeterminable is not a proven contradiction.
-    const ce = new ComputeEngine();
     ce.declare('Rnd', {
       signature: '((integer) -> integer) & ((string) -> string)',
       evaluate: () => ce.number(1),
@@ -490,14 +484,12 @@ describe('the bare `function` type has an UNKNOWN result, not `any`', () => {
     // `functionResult` answered `any` — an internal contradiction. `unknown` is
     // also the signal `_infer()` treats as "no information", whereas `any` gets
     // written into a definition as a positive claim.
-    const ce = new ComputeEngine();
     expect(ce.box(['List', ['h', 'x']]).type.toString()).toBe('list<unknown>');
   });
 });
 
 describe('overload resolution: non-overload intersections are untouched', () => {
   it('a mixed intersection is not treated as an overload set', () => {
-    const ce = new ComputeEngine();
     // `((number) -> real) & list<boolean>` is not a callable overload set.
     // Behavior must be exactly as before: no validation, `unknown` result.
     ce.declare('H', {

@@ -30,12 +30,13 @@ import { expectTypeBetween } from '../../utils';
 // `Divide` was the sole outlier.
 
 describe('Tycho item 165: Divide preserves the tuple type of a PointList', () => {
-  let ce: ComputeEngine;
+  const ce = new ComputeEngine();
 
   beforeEach(() => {
-    ce = new ComputeEngine();
+    ce.pushScope();
     for (const v of ['x', 'y', 'n']) ce.declare(v, 'number');
   });
+  afterEach(() => ce.popScope());
 
   const isTupleType = (t: string) => t.startsWith('tuple<');
 

@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * An operand at a parameter that the signature declares as a bare type
  * variable is narrowed at most to the bound of the variable, not to the type
@@ -65,7 +70,7 @@ describe('CE-1769: a parameter at a bare type variable keeps its type', () => {
   test('a user-declared signature keeps an unknown value in its result', () => {
     // CE-1798: the operand `tt` contributes no bound, so `T` is solved to
     // `integer` from the list; `tt` can still hold `0.5`.
-    const ce1798 = new ComputeEngine();
+    const ce1798 = scopedEngine;
     ce1798.declare('ff', '(indexed_collection<T>, T) -> list<T> where T: any');
     ce1798.declare('tt', 'unknown');
     expect(ce1798.expr(['ff', ['List', 1, 2], 'tt']).type.toString()).toBe(
@@ -88,7 +93,7 @@ describe('CE-1769: a parameter at a bare type variable keeps its type', () => {
   });
 
   test('an unknown value reads as the bound of its variable in the result', () => {
-    const ce1798 = new ComputeEngine();
+    const ce1798 = scopedEngine;
     ce1798.declare('hh', '(T, T) -> T where T: any');
     ce1798.declare('hr', '(T, T) -> T where T: real');
     ce1798.declare('kk', '(T) -> list<T> where T: any');
@@ -101,7 +106,7 @@ describe('CE-1769: a parameter at a bare type variable keeps its type', () => {
 
   test('a variable in a parameter of a result function keeps its binding', () => {
     // A wider `T` would claim that the result function takes more values.
-    const ce1798 = new ComputeEngine();
+    const ce1798 = scopedEngine;
     ce1798.declare('cb', '(T, T) -> ((T) -> boolean) where T: any');
     ce1798.declare('tt', 'unknown');
     expect(ce1798.expr(['cb', 1, 'tt']).type.toString()).toBe(

@@ -19,6 +19,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 const ce = new ComputeEngine();
 
 const M = ['List', ['List', 1, 2], ['List', 3, 4]] as const;
@@ -90,7 +95,7 @@ describe('A FOLD OVER ROWS WITH A LITERAL BOXED BEFORE THE CALL (CE-1037)', () =
   );
 
   test('a name of the scope where the literal was boxed keeps its binding', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('offset', 'integer');
     engine.assign('offset', 10);
     const f = engine.box([
@@ -125,7 +130,7 @@ describe('A FOLD OVER ROWS WITH A LITERAL BOXED BEFORE THE CALL (CE-1037)', () =
     // The type of `L` changes when it is assigned again, so the call is
     // boxed again when it is read; by then the inner scope declares
     // another `offset`.
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('offset', 'integer');
     engine.assign('offset', 10);
     engine.declare('L', 'list');
@@ -158,7 +163,7 @@ describe('A FOLD OVER ROWS WITH A LITERAL BOXED BEFORE THE CALL (CE-1037)', () =
   test('an operator that canonicalization removed keeps its binding', () => {
     // `Subtract(row, 1)` is canonical as `Add(row, -1)`: the name `Subtract`
     // is only in the written form.
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     const f = engine.box(['Function', ['Subtract', 'row', 1], 'row']);
     const same = engine.function('Map', [f, engine.box(M as any)]);
     expect(same.op1.type.toString()).toBe(

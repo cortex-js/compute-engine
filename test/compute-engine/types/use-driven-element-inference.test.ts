@@ -3,6 +3,11 @@ import type { Expression } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Use-driven element inference (Phase 3 of `docs/INFERENCE_ROADMAP.md`;
 // design and rulings in that document's §5).
@@ -43,7 +48,6 @@ function occurrenceType(expr: Expression, name: string): string | undefined {
 
 describe('the six programs of the plan (box route)', () => {
   test('xs[1] + 1 refines the element to number, and the read then types number', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Add', ['At', 'xs', 1], 1]);
     expect(occurrenceType(e, 'xs')).toBe('indexed_collection<number>');
     // Dispatch visibility: once committed, the refined element is what later
@@ -56,20 +60,17 @@ describe('the six programs of the plan (box route)', () => {
   });
 
   test('a numeric function argument refines the same way', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Sin', ['At', 's1', 1]]);
     expect(occurrenceType(e, 's1')).toBe('indexed_collection<number>');
   });
 
   test('a non-broadcasting typed parameter writes its own type', () => {
-    const ce = new ComputeEngine();
     ce.declare('k', { type: '(integer) -> integer' });
     const e = ce.box(['k', ['At', 'k1', 1]]);
     expect(occurrenceType(e, 'k1')).toBe('indexed_collection<integer>');
   });
 
   test('First/Second/Third/Last write indexed_collection<r>', () => {
-    const ce = new ComputeEngine();
     const uses = [
       ['f1', ce.box(['Add', ['First', 'f1'], 1])],
       ['f2', ce.box(['Add', ['Second', 'f2'], 1])],
@@ -81,7 +82,6 @@ describe('the six programs of the plan (box route)', () => {
   });
 
   test('a chained access reaches the outer collection through the forwarding', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Add', ['At', ['At', 'm', 1], 2], 1]);
     expect(occurrenceType(e, 'm')).toBe(
       'indexed_collection<indexed_collection<number>>'
@@ -89,7 +89,6 @@ describe('the six programs of the plan (box route)', () => {
   });
 
   test('a lambda parameter carries the refinement on the arrow', () => {
-    const ce = new ComputeEngine();
     const f = ce.box(['Function', ['Add', ['At', 'v', 1], 1], 'v']);
     // The result type is the one of the refined element, `number`. (It read
     // `broadcastable<number>` while the arrow kept the type computed before
@@ -102,13 +101,11 @@ describe('the six programs of the plan (box route)', () => {
 
 describe('route parity', () => {
   test('parse route: y[1] + 1', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('y[1] + 1');
     expect(occurrenceType(e, 'y')).toBe('indexed_collection<number>');
   });
 
   test('Epsil route: a lambda and a named function', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let f = (v) => v[1] + 1');
     expect(typeOf(ce, 'f')).toBe('function');
     expect(ce.symbol('f').value!.type.toString()).toBe('(v: tuple<number>) -> number');
@@ -119,13 +116,11 @@ describe('route parity', () => {
 
 describe('the index kind selects the arm', () => {
   test('a string index writes the dictionary arm only', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Add', ['At', 'd1', { str: 'a' }], 1]);
     expect(occurrenceType(e, 'd1')).toBe('dictionary<number>');
   });
 
   test('a symbolic index of open kind keeps both arms', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Add', ['At', 'i1', 'j'], 1]);
     expect(occurrenceType(e, 'i1')).toBe(
       'dictionary<number> | indexed_collection<number>'
@@ -140,7 +135,6 @@ describe('the index kind selects the arm', () => {
   });
 
   test('a gather index names the elements and writes the indexed arm only', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Add', ['At', 'g1', ['List', 1, 2]], 1]);
     expect(occurrenceType(e, 'g1')).toBe('indexed_collection<number>');
     // The gather itself still reads as a LIST of the refined elements (the
@@ -150,14 +144,12 @@ describe('the index kind selects the arm', () => {
   });
 
   test('a string key is a keyed lookup, never a possible gather', () => {
-    const ce = new ComputeEngine();
     ce.declare('kl', { type: '(list<real>) -> real' });
     const e = ce.box(['kl', ['At', 'd2', { str: 'a' }]]);
     expect(occurrenceType(e, 'd2')).toBe('dictionary<list<real>>');
   });
 
   test('a union base with a record arm reads the field values, not the iteration pair', () => {
-    const ce = new ComputeEngine();
     ce.declare('ru', {
       type: 'record{a: integer} | indexed_collection<integer>',
     });
@@ -169,14 +161,12 @@ describe('the index kind selects the arm', () => {
 
 describe('a collection-typed requirement', () => {
   test('under a provably scalar index the elements ARE collections', () => {
-    const ce = new ComputeEngine();
     ce.declare('kl', { type: '(list<real>) -> real' });
     const e = ce.box(['kl', ['At', 'w1', 1]]);
     expect(occurrenceType(e, 'w1')).toBe('indexed_collection<list<real>>');
   });
 
   test('under an index that could be a gather it is ambiguous and declined', () => {
-    const ce = new ComputeEngine();
     ce.declare('kl', { type: '(list<real>) -> real' });
     const e = ce.box(['kl', ['At', 'w2', 'jj']]);
     expect(occurrenceType(e, 'w2')).toBe(
@@ -187,7 +177,6 @@ describe('a collection-typed requirement', () => {
 
 describe('declined and guarded cases', () => {
   test('a multi-index access writes nothing', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Add', ['At', 'm2', 1, 2], 1]);
     expect(occurrenceType(e, 'm2')).toBe(
       'dictionary<any> | indexed_collection<any>'
@@ -195,7 +184,6 @@ describe('declined and guarded cases', () => {
   });
 
   test('an `any`-typed consumer carries no requirement', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Length', ['At', 'n1', 1]]);
     expect(occurrenceType(e, 'n1')).toBe(
       'dictionary<any> | indexed_collection<any>'
@@ -203,7 +191,6 @@ describe('declined and guarded cases', () => {
   });
 
   test('a symbol with assignment evidence is not rewritten', () => {
-    const ce = new ComputeEngine();
     ce.assign('h1', ce.box(['List', 1, { str: 'x' }]));
     const e = ce.box(['Add', ['At', 'h1', 1], 1]);
     expect(typeOf(ce, 'h1')).toBe('list<integer | string>');
@@ -211,7 +198,6 @@ describe('declined and guarded cases', () => {
   });
 
   test('R3: a declared bare placeholder and a declared contract do not move', () => {
-    const ce = new ComputeEngine();
     ce.declare('p1', { type: 'list' });
     ce.declare('c1', { type: 'list<any>' });
     ce.box(['Add', ['At', 'p1', 1], 1]);
@@ -221,7 +207,6 @@ describe('declined and guarded cases', () => {
   });
 
   test('the write is revisable: a later assignment replaces it', () => {
-    const ce = new ComputeEngine();
     ce.infer([ce.box(['Add', ['At', 'xs', 1], 1])]);
     expect(typeOf(ce, 'xs')).toBe('indexed_collection<number>');
     ce.assign('xs', ce.box(['List', { str: 'a' }, { str: 'b' }]));
@@ -231,7 +216,6 @@ describe('declined and guarded cases', () => {
   });
 
   test('a speculative parse leaves no write', () => {
-    const ce = new ComputeEngine();
     // A single-letter name: in LaTeX `sp` is the product `s·p`.
     ce.parse('w[1] + 1', { speculative: true });
     expect(ce.lookupDefinition('w')).toBeUndefined();
@@ -242,7 +226,6 @@ describe('declined and guarded cases', () => {
 
 describe('R2: a boolean use commits the element like a scalar', () => {
   test('And(b[1], B) writes a boolean element; a later numeric use is an error', () => {
-    const ce = new ComputeEngine();
     const use = ce.box(['And', ['At', 'b1', 1], 'B']);
     expect(occurrenceType(use, 'b1')).toBe('indexed_collection<boolean>');
     ce.infer([use]);
@@ -254,7 +237,6 @@ describe('R2: a boolean use commits the element like a scalar', () => {
   });
 
   test('the same conflict through a two-arm base', () => {
-    const ce = new ComputeEngine();
     const use = ce.box(['And', ['At', 'i2', 'j2'], 'B']);
     expect(occurrenceType(use, 'i2')).toBe(
       'dictionary<boolean> | indexed_collection<boolean>'
@@ -271,7 +253,6 @@ describe('a carrier behind a declared absence arm', () => {
   // `Missing` is a result only (user decision of 2026-11-02): a declared type
   // cannot name `missing`, so no symbol has a carrier behind an absence arm.
   test('the declaration is refused', () => {
-    const ce = new ComputeEngine();
     expect(() => ce.declare('q', { type: 'boolean | missing' })).toThrow(
       /cannot be declared/
     );
@@ -283,7 +264,6 @@ describe('the compiled route reads the refined type', () => {
   // the type: its value is not specified (`docs/COMPILATION-MODEL.md`,
   // "Caveats of compiled code").
   test('a numeric element of a list input, inferred or declared', () => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', ['Add', ['At', 'v', 1], 1], 'v']));
     const compiled = compile(ce.box(['h', 'xs'])) as unknown as
       | { run: (env: unknown) => unknown }
@@ -303,7 +283,6 @@ describe('the compiled route reads the refined type', () => {
   });
 
   test('a closed base is not checked: its cells are fixed at compile time', () => {
-    const ce = new ComputeEngine();
     const r = compile(
       ce.box([
         'At',
@@ -316,7 +295,6 @@ describe('the compiled route reads the refined type', () => {
   });
 
   test('a refined lambda compiles and agrees with the interpreter on a list', () => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', ['Add', ['At', 'v', 1], 1], 'v']));
     // A read at a literal index makes the bare parameter a tuple; the inferred
     // tuple is not enforced at application, so a list argument still works.

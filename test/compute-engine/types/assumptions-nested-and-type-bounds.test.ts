@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // Two families of facts must combine when a symbol is compared with a number
 // or asked for its sign:
 //
@@ -14,7 +19,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('NESTED ASSUMPTIONS', () => {
   test('an inner strict fact is not hidden by an outer weak fact', () => {
-    const ce = new ComputeEngine();
     ce.declare('b', 'integer');
     const b = ce.symbol('b');
     ce.pushScope();
@@ -65,7 +69,6 @@ describe('NESTED ASSUMPTIONS', () => {
   });
 
   test('a ranged type and an inner assumption combine', () => {
-    const ce = new ComputeEngine();
     ce.declare('c', 'integer<0..>');
     const c = ce.symbol('c');
     ce.pushScope();
@@ -79,7 +82,6 @@ describe('NESTED ASSUMPTIONS', () => {
   });
 
   test('a weak assumption does not hide the sign of a ranged type', () => {
-    const ce = new ComputeEngine();
     ce.declare('p', 'integer<1..>');
     ce.assume(ce.parse('p \\ge 0'));
     const p = ce.symbol('p');
@@ -90,7 +92,6 @@ describe('NESTED ASSUMPTIONS', () => {
   });
 
   test('two weak facts in nested scopes give zero', () => {
-    const ce = new ComputeEngine();
     ce.declare('b', 'integer');
     const b = ce.symbol('b');
     ce.pushScope();
@@ -105,10 +106,10 @@ describe('NESTED ASSUMPTIONS', () => {
     ce.popScope();
     expect(b.sgn).toBe('non-negative');
     expect(b.isLessEqual(0)).toBeUndefined();
+    ce.popScope();
   });
 
   test('a contradiction with an outer fact is detected', () => {
-    const ce = new ComputeEngine();
     ce.declare('b', 'integer');
     ce.pushScope();
     ce.assume(ce.parse('b \\ge 0'));
@@ -116,6 +117,8 @@ describe('NESTED ASSUMPTIONS', () => {
     expect(ce.assume(ce.parse('b < 0'))).toBe('contradiction');
     expect(ce.symbol('b').isGreaterEqual(0)).toBe(true);
     expect(ce.symbol('b').isLess(0)).toBe(false);
+    ce.popScope();
+    ce.popScope();
   });
 });
 
@@ -174,7 +177,6 @@ describe('COMPARISONS READ THE TYPE BOUNDS', () => {
   for (const [type, rows] of cases) {
     for (const [k, gt, ge, lt, le] of rows) {
       test(`p: ${type}, compared with ${k}`, () => {
-        const ce = new ComputeEngine();
         ce.declare('p', type);
         const p = ce.symbol('p');
         expect([
@@ -215,7 +217,6 @@ describe('COMPARISONS READ THE TYPE BOUNDS', () => {
   }
 
   test('the comparison methods agree with the sign getters', () => {
-    const ce = new ComputeEngine();
     const types = [
       'integer<0..>',
       'integer<1..>',
@@ -234,7 +235,6 @@ describe('COMPARISONS READ THE TYPE BOUNDS', () => {
   });
 
   test('a decimal type bound is the decimal it spells', () => {
-    const ce = new ComputeEngine();
     ce.declare('t', 'real<0.1..>');
     const t = ce.symbol('t');
     expect(t.isGreaterEqual(ce.parse('\\frac{1}{10}'))).toBe(true);
@@ -243,7 +243,6 @@ describe('COMPARISONS READ THE TYPE BOUNDS', () => {
   });
 
   test('two symbols are ordered by their type bounds', () => {
-    const ce = new ComputeEngine();
     ce.declare('u', 'integer<1..>');
     ce.declare('v', 'integer<..0>');
     expect(ce.symbol('u').isGreater(ce.symbol('v'))).toBe(true);
@@ -251,7 +250,6 @@ describe('COMPARISONS READ THE TYPE BOUNDS', () => {
   });
 
   test('the value of a symbol still gives a strict order', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', { type: 'real<0..>', value: 5 });
     ce.declare('z', { type: 'real<0..>', value: 0 });
     ce.declare('w', { type: 'real<0..>', value: 0 });
@@ -270,7 +268,6 @@ describe('COMPARISONS READ THE TYPE BOUNDS', () => {
     // declares a new `q` of type `integer<0..>`. The assumptions are read
     // by name, so the inner `q` sees both `q < -1` and `q ≥ 0`. No value
     // satisfies both: the inner `q` must not be called negative.
-    const ce = new ComputeEngine();
     expect(ce.assume(ce.parse('q < -1'))).toBe('ok');
     ce.pushScope();
     ce.declare('q', 'integer<0..>');
@@ -283,7 +280,6 @@ describe('COMPARISONS READ THE TYPE BOUNDS', () => {
   });
 
   test('an assumption that contradicts the type bound is refused', () => {
-    const ce = new ComputeEngine();
     ce.declare('q', 'integer<0..>');
     expect(ce.assume(ce.parse('q < -1'))).toBe('contradiction');
     expect(ce.symbol('q').isGreaterEqual(0)).toBe(true);
@@ -329,7 +325,6 @@ describe('A TINY FLOAT VALUE IS ORDERED STRICTLY', () => {
   };
 
   test('a symbol with a tiny float value', () => {
-    const ce = new ComputeEngine();
     ce.assign('x', 1e-12);
     ce.assign('y', -1e-12);
     expect(verdicts(ce, ce.symbol('x'))).toEqual(positive);
@@ -340,20 +335,17 @@ describe('A TINY FLOAT VALUE IS ORDERED STRICTLY', () => {
   });
 
   test('a symbol with a tiny float value and a positive type', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', { type: 'real<0<..>', value: 1e-12 });
     expect(verdicts(ce, ce.symbol('x'))).toEqual(positive);
   });
 
   test('a tiny float literal answers as a symbol with that value', () => {
-    const ce = new ComputeEngine();
     expect(verdicts(ce, ce.number(1e-12))).toEqual(positive);
     expect(verdicts(ce, ce.number(-1e-12))).toEqual(negative);
     expect(ce.box(['Less', 0, 1e-12]).evaluate().symbol).toBe('True');
   });
 
   test('an exact tiny value is ordered exactly', () => {
-    const ce = new ComputeEngine();
     const r = ce.box(['Power', 10, -30]);
     expect(r.isGreater(0)).toBe(true);
     expect(r.isEqual(0)).toBe(false);
@@ -364,7 +356,6 @@ describe('A TINY FLOAT VALUE IS ORDERED STRICTLY', () => {
   });
 
   test('a symbol without a value and a strict type bound', () => {
-    const ce = new ComputeEngine();
     ce.declare('w', 'real<0<..>');
     expect(ce.symbol('w').isGreater(0)).toBe(true);
     expect(ce.symbol('w').isEqual(0)).toBeUndefined();

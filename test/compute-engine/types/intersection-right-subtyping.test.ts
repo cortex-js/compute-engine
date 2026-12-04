@@ -6,6 +6,11 @@ import { reduceType } from '../../../src/common/type/reduce';
 import { typeToString } from '../../../src/common/type/serialize';
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 describe('isSubtype with an intersection on the right', () => {
   test.each(PRIMITIVE_TYPES)(
     'a bare `%s` obeys the conjunction rule',
@@ -32,12 +37,10 @@ describe('isSubtype with an intersection on the right', () => {
   });
 
   test('is exposed through BoxedType.matches()', () => {
-    const ce = new ComputeEngine();
     expect(ce.type('number').matches('number & number')).toBe(true);
   });
 
   test('bare constructors accept the same contents as their any forms', () => {
-    const ce = new ComputeEngine();
     for (const kind of [
       'list',
       'set',
@@ -156,7 +159,6 @@ describe('isSubtype with an intersection on the right', () => {
 
 describe('intersection parameters at the call boundary', () => {
   test('admit literals and declared symbols that satisfy every arm', () => {
-    const ce = new ComputeEngine();
     ce.declare('acceptIntersection', {
       signature: '(number & number) -> number',
       evaluate: ([x]) => x,
@@ -168,7 +170,6 @@ describe('intersection parameters at the call boundary', () => {
   });
 
   test('still rejects an argument that fails one arm', () => {
-    const ce = new ComputeEngine();
     ce.declare('acceptIntersection', {
       signature: '(number & boolean) -> number',
       evaluate: ([x]) => x,
@@ -239,7 +240,6 @@ describe('`any` / `unknown` lattice (inference marker, 2026-10-21)', () => {
     // the other: `indexed_collection` overlaps both the more specific
     // `list<tuple<…>>` and the less specific `collection<number>` (they meet
     // in `indexed_collection<number>`). Disjoint kinds still refute.
-    const ce = new ComputeEngine();
     expect(
       ce.type('indexed_collection').couldMatch('list<tuple<number, number>>')
     ).toBe(true);
@@ -255,7 +255,6 @@ describe('`any` / `unknown` lattice (inference marker, 2026-10-21)', () => {
     // even though it is not a subtype of the values-only bare names; shape
     // and capability gates therefore ask against `collection<any>` /
     // `indexed_collection<any>` (see COLLECTION_SHAPE_TYPE, primitive.ts).
-    const ce = new ComputeEngine();
     expect(ce.type('list<any>').matches('indexed_collection<any>')).toBe(true);
     expect(ce.type('list<nothing>').matches('collection<any>')).toBe(true);
     expect(ce.type('list<integer|missing>').matches('collection<any>')).toBe(

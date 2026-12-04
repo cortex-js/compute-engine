@@ -2,6 +2,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { parseType } from '../../../src/common/type/parse';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // The `is` slot of a `where` clause (`docs/TYPE-SYSTEM.md`), whose surface is
 // `docs/TYPE_SYSTEM_ROADMAP.md` Appendix A, "Protocol Constraints".
@@ -60,7 +65,6 @@ describe('P19: the `is` slot declares', () => {
   test('an UNDECLARED protocol still declares (open world)', () => {
     // Conformance — and the protocol itself — may arrive in a later batch, so
     // the DECLARATION never refuses a name it has not seen.
-    const ce = new ComputeEngine();
     expect(ce.type('(T) -> T where T is NotYetDeclared').toString()).toBe(
       '(T) -> T where T is NotYetDeclared'
     );
@@ -194,7 +198,6 @@ describe('P19: an UNDECIDABLE solution passes (open world, P35)', () => {
   });
 
   test('an unknown protocol can never be satisfied by a settled type', () => {
-    const ce = new ComputeEngine();
     ce.declare('mystery', { signature: '(T) -> T where T is NotDeclared' });
     expect(ce.box(['mystery', { str: 'a' }]).toString()).toContain(
       'protocol-constraint-unsatisfied'
@@ -251,7 +254,6 @@ describe('P19: the flipped pins, as working behavior', () => {
   });
 
   test('the `is`-with-no-protocol-name parse diagnostic STAYS', () => {
-    const ce = new ComputeEngine();
     expect(run(ce, 'function f(x: T) -> T where T is { x }')).toEqual([
       'symbol-expected',
     ]);

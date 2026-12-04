@@ -6,6 +6,11 @@ import { closeImaginaryUnderArithmetic } from '../../../src/common/type/reduce';
 import { typeToString } from '../../../src/common/type/serialize';
 import type { Type } from '../../../src/common/type/types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // A scalar added to (or multiplied with) a list is folded into each cell of
 // the list. When a cell type is a union with a collection arm
@@ -374,7 +379,6 @@ describe('AN IMAGINARY TUPLE COMPONENT TIMES AN IMAGINARY FACTOR', () => {
       'list<tuple<complex, complex>>',
     ],
   ])('%s', (_label, decl, expr, expected) => {
-    const ce = new ComputeEngine();
     if (typeof decl === 'string') {
       ce.declare('p', decl);
       ce.assign(
@@ -515,7 +519,6 @@ describe('A UNION WITH AN IMAGINARY MEMBER IN A SUM OR A PRODUCT', () => {
       'complex | nan',
     ],
   ])('%s', (_label, decls, expr, expected) => {
-    const ce = new ComputeEngine();
     for (const [name, [type]] of Object.entries(decls)) ce.declare(name, type);
     for (const [name, [, value]] of Object.entries(decls))
       ce.assign(name, ce.box(value as any));
@@ -720,7 +723,6 @@ describe('TWO COLLECTIONS WITH IMAGINARY CELLS COMBINED CELL BY CELL', () => {
       'list<integer>',
     ],
   ])('%s', (_label, decls, expr, expected) => {
-    const ce = new ComputeEngine();
     for (const [name, [type]] of Object.entries(decls)) ce.declare(name, type);
     for (const [name, [, value]] of Object.entries(decls))
       ce.assign(name, ce.box(value as any));

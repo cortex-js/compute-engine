@@ -18,7 +18,7 @@ import {
   describeType,
 } from '../../../src/compute-engine/boxed-expression/operand-descriptor';
 
-let ce: ComputeEngine;
+const ce = new ComputeEngine();
 
 /** The members of a number-literal structure view as a plain object. The
  * view computes `tier` and `rational` on demand, with getters of its class,
@@ -33,9 +33,8 @@ function numberStructure(s: unknown): Record<string, unknown> | undefined {
   return out;
 }
 
-beforeEach(() => {
-  ce = new ComputeEngine();
-});
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 describe('describe() on literals', () => {
   test('a finite real literal', () => {

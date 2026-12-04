@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { expectTypeBetween } from '../../utils';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Tycho items 212 and 213 — two ways a list of points lost its point-ness on
  * the way to `PointX`/`PointY`, both found under one dark refraction diagram
@@ -31,7 +36,6 @@ describe('Tycho item 212: zip of two unknown-length point views keeps element tu
   const B = ['Multiply', L, ['Tuple', 0, 1]];
 
   function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.declare('n', 'number');
     return ce;
   }
@@ -129,7 +133,6 @@ describe('Tycho item 212: zip of two unknown-length point views keeps element tu
   });
 
   test('a scalar scaled tuple widens its components by the declared scalar tier', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'number');
     ce.declare('k', 'integer');
     expect(ce.box(['Multiply', 'x', ['Tuple', 1, 0]]).type.toString()).toBe(
@@ -157,7 +160,6 @@ describe('the `.N()` route keeps a point view a view of points (found under item
   test('a literal list scaled by a point floats to a list of points (was a crash)', () => {
     // At the default precision of 21 digits, each element keeps the digits
     // of `N(1/3)`, as the scalar product `N(1/3 · (1, 0))` does.
-    const ce = new ComputeEngine();
     const v = ce
       .box(['Multiply', ['List', 0, ['Rational', 1, 3]], ['Tuple', 1, 0]])
       .N();
@@ -165,7 +167,6 @@ describe('the `.N()` route keeps a point view a view of points (found under item
   });
 
   test('with the length unbound, N() of the view is a lazy view of points', () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'number');
     for (const expr of [A, ['Subtract', A, B], ['Multiply', 2, A]]) {
       const v = ce.box(expr).N();
@@ -175,7 +176,6 @@ describe('the `.N()` route keeps a point view a view of points (found under item
   });
 
   test('with the length bound, N() of the zip is the list of float points the exact route promises', () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'number');
     ce.assign('n', 3);
     expect(ce.box(A).N().toString()).toBe(
@@ -192,7 +192,6 @@ describe('the `.N()` route keeps a point view a view of points (found under item
 
 describe('Tycho item 213: coordinate accessors over a list of SYMBOLIC points stay symbolic', () => {
   function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.declare('P', 'tuple<number, number>');
     return ce;
   }
@@ -221,7 +220,6 @@ describe('Tycho item 213: coordinate accessors over a list of SYMBOLIC points st
     // mismatch), so the marker path is witnessed through a 3-D list whose
     // FIRST element settles the broadcast and a later literal 2-tuple lacks
     // the coordinate.
-    const ce = new ComputeEngine();
     ce.declare('Q', 'tuple<number, number, number>');
     const v = ce.box(['PointZ', ['List', 'Q', ['Tuple', 1, 2]]]).evaluate();
     expect(v.toString()).toBe('[PointZ(Q),NaN]');
@@ -236,7 +234,6 @@ describe('Tycho item 213: coordinate accessors over a list of SYMBOLIC points st
   });
 
   test('a parameter named like an interned constant still derives from its source', () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'number');
     const v = ce
       .box([
@@ -257,7 +254,6 @@ describe('Tycho item 213: coordinate accessors over a list of SYMBOLIC points st
   });
 
   test('a referenced parameter without a source element type declines the derivation', () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'number');
     ce.declare('u', 'indexed_collection');
     const v = ce

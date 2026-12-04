@@ -19,11 +19,15 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 describe('A call with a tuple result over an operand of open depth', () => {
   test('a pair over an element of list<unknown> holds a ragged value (CE-1514)', () => {
     // `a` binds its argument whole. An element of a `list<unknown>` may be a
     // list or not, so the call is typed `any`.
-    const ce = new ComputeEngine();
     ce.assign('P', ce.box(['Function', ['Tuple', 'a', 'a'], 'a']));
     ce.declare('L', 'list<unknown>');
     const call = ce.box(['P', ['At', 'L', 1]]);
@@ -42,7 +46,6 @@ describe('A call with a tuple result over an operand of open depth', () => {
   });
 
   test('a function with a tuple result over an operand typed any holds a ragged value (CE-1290)', () => {
-    const ce = new ComputeEngine();
     ce.declare('g', '(x: T) -> tuple<T, T> where T');
     ce.assign('g', ce.box(['Function', ['Tuple', 'x', 'x'], 'x']));
     // An undeclared function: its signature is read from the literal,
@@ -62,7 +65,6 @@ describe('A call with a tuple result over an operand of open depth', () => {
 
   test('a list of pairs over an element of list<unknown> holds a ragged value', () => {
     // `a` binds its argument whole, and the call is typed `any`, as above.
-    const ce = new ComputeEngine();
     ce.assign('P', ce.box(['Function', ['List', ['Tuple', 'a', 'a']], 'a']));
     ce.declare('L', 'list<unknown>');
     const type = ce.box(['P', ['At', 'L', 1]]).type;
@@ -77,14 +79,12 @@ describe('A call with a tuple result over an operand of open depth', () => {
   test('a pair of numbers over an operand typed any', () => {
     // The body does not read `a`, which binds its argument whole (P1 of the
     // parameter-binding model): the value is `(1, 2)` for every argument.
-    const ce = new ComputeEngine();
     ce.assign('Q', ce.box(['Function', ['Tuple', 1, 2], 'a']));
     ce.declare('b', 'any');
     expect(ce.box(['Q', 'b']).type.toString()).toBe('tuple<integer, integer>');
   });
 
   test('a result that is a list of open cells', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<unknown>');
     ce.declare('k', '(x: unknown) -> list<unknown>');
     expect(ce.box(['k', ['At', 'L', 1]]).type.toString()).toBe(

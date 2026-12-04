@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Three cases of a call of a user function whose parameter is declared as a
  * point (`tuple<real, real>`).
@@ -41,7 +46,6 @@ const P = (a: number, b: number) => ['Tuple', a, b];
 /** `f(p, q) = p.x + p.y + q.x + 2 q.y`, declared with a `broadcastable`
  * point parameter and a point parameter. */
 function engineF(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('f', `(broadcastable<${POINT}>, ${POINT}) -> real`);
   ce.assign(
     'f',
@@ -63,7 +67,6 @@ function engineF(): ComputeEngine {
 
 /** `g(p) = p.x + 10 p.y`, declared `(tuple<real, real>) -> real`. */
 function engineG(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('g', `(broadcastable<${POINT}>) -> real`);
   ce.assign(
     'g',
@@ -138,7 +141,6 @@ describe('CE-468: a valueless list of points keeps the call', () => {
   test('an Epsil function with an annotated point parameter', () => {
     // An Epsil declaration must have a value, so the host declares `M`
     // with no value.
-    const ce = new ComputeEngine();
     ce.declare('M', 'list<tuple<real, real>>');
     const r = executeEpsil(
       ce,
@@ -151,7 +153,6 @@ describe('CE-468: a valueless list of points keeps the call', () => {
 
 describe('CE-468: the held call keeps its binding', () => {
   test('a definition of the same name in the current scope does not take the held call', async () => {
-    const ce = new ComputeEngine();
     ce.declare('M', 'list<tuple<real, real>>');
     executeEpsil(
       ce,
@@ -438,7 +439,6 @@ describe('CE-1088: each component of a point given as the whole argument is chec
   });
 
   test('an annotated parameter of a function literal refuses such a point', () => {
-    const ce = new ComputeEngine();
     const call = ce.box([
       'Apply',
       ['Function', ['At', 'p', 1], ['Typed', 'p', "'tuple<integer, integer>'"]],
@@ -591,7 +591,6 @@ describe('CE-1156: a NaN point is accepted at a union parameter with a point arm
   });
 
   test('a function literal with such an annotation binds the NaN point', () => {
-    const ce = new ComputeEngine();
     const call = ce.box([
       'Apply',
       ['Function', 'p', ['Typed', 'p', "'tuple<real, real> | string'"]],
@@ -610,7 +609,6 @@ describe('CE-1156: a NaN point is accepted at a union parameter with a point arm
   });
 
   test('a point parameter refuses a NaN point of another arity', () => {
-    const ce = new ComputeEngine();
     ce.declare('H', '(tuple<real, real>) -> unknown');
     ce.parse('H(p) := p').evaluate();
     const call = ce.box(['H', ['Tuple', 'NaN', 'NaN', 'NaN']]);

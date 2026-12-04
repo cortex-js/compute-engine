@@ -17,6 +17,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function check(
   ce: ComputeEngine,
   json: any,
@@ -32,7 +37,6 @@ function check(
 
 describe('a pipe whose stage is an operator name', () => {
   test('is typed as the call of that operator', () => {
-    const ce = new ComputeEngine();
     check(ce, ['Pipe', 16, 'Sqrt'], 'real<0<..>');
     check(ce, ['Pipe', 'x', 'Sin'], 'number');
     check(ce, ['Pipe', "'ab'", 'Length'], 'integer');
@@ -40,7 +44,6 @@ describe('a pipe whose stage is an operator name', () => {
   });
 
   test('gets the broadcast lift of the operator', () => {
-    const ce = new ComputeEngine();
     const { value } = check(
       ce,
       ['Pipe', ['List', 1, 4, 9], 'Sqrt'],
@@ -50,12 +53,10 @@ describe('a pipe whose stage is an operator name', () => {
   });
 
   test('a chain reads the type of the inner pipe', () => {
-    const ce = new ComputeEngine();
     check(ce, ['Pipe', ['Pipe', 16, 'Sqrt'], 'Sqrt'], 'real<0<..>');
   });
 
   test('an opaque or undefined stage stays `unknown`', () => {
-    const ce = new ComputeEngine();
     check(ce, ['Pipe', 3, 'Hold'], 'unknown');
     check(ce, ['Pipe', 3, 'notDefinedHere'], 'unknown');
   });
@@ -65,7 +66,6 @@ describe('a pipe whose stage is a user name', () => {
   // The canonical handler binds the name of a user function in the scope of
   // the pipe, so the pipe is typed as the call of that function.
   test('of a user function is typed as the call', () => {
-    const ce = new ComputeEngine();
     ce.assign('f', ce.parse('x \\mapsto x^2'));
     check(ce, ['Pipe', 3, 'f'], 'number');
     expect(ce.box(['f', 3]).type.toString()).toBe('number');
@@ -76,7 +76,6 @@ describe('a pipe whose stage is a user name', () => {
   });
 
   test('of a host function is typed by its signature', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', {
       signature: '(real) -> string',
       evaluate: () => ce.string('s'),
@@ -86,7 +85,6 @@ describe('a pipe whose stage is a user name', () => {
 
   test('of a broadcastable function keeps the lift of a topic typed `unknown`', () => {
     // `source()` is typed `unknown` and gives a list, which `twice` maps.
-    const ce = new ComputeEngine();
     ce.declare('source', {
       signature: '() -> unknown',
       evaluate: () => ce.box(['List', 1, 2]),
@@ -104,7 +102,6 @@ describe('a pipe whose stage is a user name', () => {
   test('of an overload set is typed as the call', () => {
     // The clause `broadcastable<number>` receives the list whole, so the
     // call `m([1, 2])` is typed `unknown`, and the pipe too.
-    const ce = new ComputeEngine();
     const clause = (body: any, param: string, type: string) => [
       'Function',
       body,
@@ -123,7 +120,6 @@ describe('a pipe whose stage is a user name', () => {
 
   test('read in a scope where the name has another binding is not typed', () => {
     // The pipe calls the `f` of the popped scope, which maps over the list.
-    const ce = new ComputeEngine();
     ce.pushScope();
     ce.declare('f', {
       signature: '(broadcastable<real>) -> real',
@@ -136,14 +132,12 @@ describe('a pipe whose stage is a user name', () => {
   });
 
   test('that is not defined is not typed', () => {
-    const ce = new ComputeEngine();
     check(ce, ['Pipe', 3, 'g'], 'unknown');
   });
 
   test('a parameter that has the name of a global is not typed by the global', () => {
     // `G := F ↦ (3 |> F)` with a global `F: (number) -> string`: `G(Sqrt)`
     // calls the parameter, and its value is `√3`, not a string.
-    const ce = new ComputeEngine();
     ce.declare('F', {
       signature: '(number) -> string',
       evaluate: () => ce.string('s'),
@@ -157,7 +151,6 @@ describe('a pipe whose stage is a user name', () => {
 
 describe('the type read is pure', () => {
   test('a re-derivation advances no cache axis', () => {
-    const ce = new ComputeEngine();
     ce.declare('L1', 'list<integer>');
     const pipe = ce.box(['Pipe', 'L1', 'Sort']);
     expect(pipe.type.toString()).toBe('list<integer>');

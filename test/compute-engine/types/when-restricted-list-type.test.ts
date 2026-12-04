@@ -4,6 +4,11 @@ import { typeToString } from '../../../src/common/type/serialize';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // A restriction over a list value, `If(c, L)`, stays ONE held restriction while
 // its condition is undecided, and presents as a collection of restricted
 // cells through its collection handlers (user decision 2026-09-25). Its type
@@ -16,7 +21,6 @@ import { compile } from '../../../src/compute-engine/compilation/compile-express
 // residues of the Tycho 306–315 round, items 2 and 4.)
 
 const engine = () => {
-  const ce = new ComputeEngine();
   ce.declare('c', 'boolean');
   ce.declare('t', 'real');
   return ce;
@@ -486,7 +490,6 @@ describe('a user function applied to a restricted list', () => {
   // its operand. `xs` binds the restriction whole, and `Coalesce` of it
   // stays unevaluated.
   test('an undecided condition is not split into a two-branch If', async () => {
-    const ce = new ComputeEngine();
     ce.assign('f', [
       'Function',
       ['Coalesce', 'xs', ['List', 0]],
@@ -515,7 +518,6 @@ describe('a user function applied to a restricted list', () => {
   // The lifted call is evaluated with the options of the caller, in the
   // synchronous and in the asynchronous route.
   test('a lifted call keeps the evaluate options', async () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'integer');
     ce.assign('n', 3);
     const e = ce.box([
@@ -533,7 +535,6 @@ describe('a user function applied to a restricted list', () => {
   // value is the whole result or `Missing`, never `x + 100`, which needs a
   // draw below 0.5 for `x` and a draw of 0.5 or more for `ys`.
   test('a condition that is a guard and a selection is evaluated once', async () => {
-    const ce = new ComputeEngine();
     ce.assign('g', [
       'Function',
       ['Add', 'x', ['If', ['IsMissing', 'ys'], 100, 0]],
@@ -555,7 +556,6 @@ describe('a user function applied to a restricted list', () => {
   // With the condition undecided, the lifted call is the held restriction
   // over the evaluated call, which presents as a collection.
   test('a lifted call with an undecided condition is held', async () => {
-    const ce = new ComputeEngine();
     ce.declare('t', 'real');
     const e = ce.box(['Sin', R] as never);
     for (const v of [e.evaluate(), await e.evaluateAsync()]) {
@@ -567,7 +567,6 @@ describe('a user function applied to a restricted list', () => {
   // A condition whose type admits a list of booleans can be a mask at run
   // time: the restriction is neither lifted nor selected whole.
   test('a condition typed boolean | list<boolean> is not selected whole', async () => {
-    const ce = new ComputeEngine();
     ce.declare('c', 'boolean | list<boolean>');
     ce.assign('c', ['List', 'True', 'False'] as never);
     ce.assign('g', ['Function', ['Length', 'xs'], 'xs'] as never);
@@ -579,7 +578,6 @@ describe('a user function applied to a restricted list', () => {
   // A declared function with a string parameter is strict: a restricted
   // list there is an `incompatible-type` error, whatever the condition.
   test('a declared function with a string parameter refuses a restricted list', async () => {
-    const ce = new ComputeEngine();
     ce.declare('t', 'real');
     ce.declare('h', '(string) -> string');
     ce.assign('h', ['Function', ['Coalesce', 's', "'none'"], 's'] as never);

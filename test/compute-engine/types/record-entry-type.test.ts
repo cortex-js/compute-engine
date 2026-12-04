@@ -3,6 +3,11 @@ import { collectionElementType } from '../../../src/common/type/utils';
 import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * The entry type of a record. Record types are closed: a value of
  * `record{a: integer, b: string}` has only the keys `a` and `b`, so an entry
@@ -76,7 +81,7 @@ describe('the entry type of a record', () => {
   });
 
   test('a field that holds Missing keeps its key', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('rm', 'record{a: integer, b: string}');
     ce2.assign(
       'rm',
@@ -124,7 +129,7 @@ describe('a dictionary literal keeps the types of its fields', () => {
   });
 
   test('a generic function solves from the fields of the literal', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('entryOf', { signature: '(collection<T>) -> T where T' });
     expect(ce2.box(['entryOf', LITERAL]).type.toString()).toBe(
       'tuple<string, integer>'
@@ -141,14 +146,14 @@ describe('a dictionary literal keeps the types of its fields', () => {
   // A signature parameter cannot name `missing` (`docs/ERROR-MODEL.md`,
   // "`Missing` is a result only").
   test('a record parameter in a union with missing is refused', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     expect(() =>
       ce2.declare('pickM', '(record{a: T} | missing) -> T where T')
     ).toThrow(/cannot be declared/);
   });
 
   test('a bare type variable keeps the field types', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('id', '(T) -> T where T');
     const mixed = [
       'Dictionary',
@@ -164,7 +169,7 @@ describe('a dictionary literal keeps the types of its fields', () => {
   });
 
   test('a type variable bounded by a record type', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('idr', '(T) -> T where T: record{a: integer}');
     const e = ce2.box([
       'idr',
@@ -175,7 +180,7 @@ describe('a dictionary literal keeps the types of its fields', () => {
   });
 
   test('a callback literal is stamped as for a symbol', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     // Record types are closed: the parameter lists both keys of the literal.
     ce2.declare('app', '(record{a: T, b: T}, (T) -> U) -> U where T, U');
     const F = ['Function', ['Add', 'x', 1], 'x'];
@@ -188,7 +193,7 @@ describe('a dictionary literal keeps the types of its fields', () => {
   });
 
   test('a symbol with an inferred type reads the dictionary it holds', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.assign('dd', ce2.box(LITERAL));
     expect(ce2.box(['Values', 'dd']).type.toString()).toBe('list<integer>');
   });
@@ -224,7 +229,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
       'Set("x")',
     ],
   ])('%s', (_name, first, second, fn, fresh) => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.assign('s', ce2.box(first as any));
     const old = ce2.box(['Map', fn, 's'] as any);
     expect(old.evaluate().type.matches(old.type)).toBe(true);
@@ -238,7 +243,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
   });
 
   test('the parse route', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.assign('L', ce2.box(['List', 1, 2]));
     const exprs = [
       '\\operatorname{Map}(x\\mapsto x+1, L)',
@@ -262,7 +267,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
   });
 
   test('a declared symbol keeps its stamp', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('d', 'list<integer>');
     ce2.assign('d', ce2.box(['List', 1, 2]));
     const old = ce2.box(['Map', ['Function', ['Add', 'x', 1], 'x'], 'd']);
@@ -274,7 +279,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
   // The element type of a symbol declared with a bare constructor follows
   // each assignment, so the stamp follows it too.
   test('a symbol declared with a bare constructor', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('d', 'list');
     ce2.assign('d', ce2.box(['List', 1, 2]));
     const fn = ['Function', ['Add', 'x', 1], 'x'];
@@ -292,7 +297,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
   // The type of `s` comes from the value of `L`: an assignment to `L`
   // changes it, and the counter of `s` does not move.
   test('a symbol whose value reads another symbol', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.assign('L', ce2.box(['List', 1, 2]));
     ce2.assign('s', ce2.box(['Reverse', 'L'], { form: 'raw' }) as any);
     const fn = ['Function', ['Add', 'x', 1], 'x'];
@@ -310,7 +315,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
   // The callback is boxed again in the scope where the call was boxed: its
   // `offset` is the local one, not the global one.
   test('the callback keeps its lexical scope', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.assign('L', ce2.box(['List', 1, 2]));
     ce2.assign('offset', 100);
     ce2.pushScope();
@@ -332,7 +337,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
   // The canonical handler of `Fold` gives a `Reduce`: the record is kept on
   // the `Reduce`.
   test('Fold', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.assign('L', ce2.box(['List', 1, 2]));
     const fold = ['Fold', ['Function', ['Add', 'a', 'x'], 'a', 'x'], 0, 'L'];
     const old = ce2.box(fold as any);

@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // CE-2257: the type of a call of a function literal is derived from its body
 // with the parameters typed as the arguments. That derivation is computed
@@ -20,7 +25,6 @@ type Json = MathJsonExpression;
 
 describe('CE-2257: the type of a call of a function literal', () => {
   test('a body with a list literal', () => {
-    const ce = new ComputeEngine();
     const body: Json = [
       'If',
       ['Greater', 'n', 0],
@@ -41,7 +45,6 @@ describe('CE-2257: the type of a call of a function literal', () => {
   });
 
   test('a list of lists keeps its rows', () => {
-    const ce = new ComputeEngine();
     ce.declare('g', {
       value: ce.expr([
         'Function',
@@ -58,7 +61,6 @@ describe('CE-2257: the type of a call of a function literal', () => {
   });
 
   test('a partial application of a literal with a default is a function', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', {
       value: ce.expr([
         'Function',

@@ -10,6 +10,11 @@ import {
   type StateEvent,
 } from '../../../src/compute-engine/engine-configuration-lifecycle';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // Tycho item 336 (2026-09-29): one `ce.assign` of a function body took
 // exponential time in the nesting depth of calls to functions declared with
 // an `-> unknown` result whose bodies apply names that no scope declares
@@ -77,14 +82,13 @@ const W_FULL_TYPE =
 /** The reproduction of Tycho item 336. `W_1` … `W_depth` are declared
  * `(unknown, POINT) -> unknown` and assigned a body that applies the
  * undeclared `b` (and, in the full body, the undeclared `T` in a `Sum`).
- * `E` calls them nested `depth` deep. Returns the engine; the assignment of
- * `E` is the step that hung. */
+ * `E` calls them nested `depth` deep. The assignment of `E` is the step
+ * that hung. */
 function setup(
   depth: number,
   body: 'full' | 'minimal',
   options?: { eBody?: 'product' | 'calls' }
-): ComputeEngine {
-  const ce = new ComputeEngine();
+): void {
   for (let k = 1; k <= depth; k++)
     ce.declare(`W_${k}`, { signature: `(unknown, ${POINT}) -> unknown` });
   ce.declare('E', { signature: `(${POINT}) -> unknown` });
@@ -119,34 +123,31 @@ function setup(
       ],
     ] as any)
   );
-  return ce;
 }
 
 describe('TYCHO ITEM 336: NESTED CALLS OF FUNCTIONS DECLARED -> unknown', () => {
   for (const body of ['full', 'minimal'] as const) {
-    const counts: Record<number, number> = {};
-    for (const depth of [1, 3, 6]) {
-      test(`${body} body, depth ${depth}: same types, few derivations`, () => {
-        const start = Date.now();
-        const { result: ce, count } = withDerivationCount(() =>
-          setup(depth, body)
-        );
-        const elapsed = Date.now() - start;
-        counts[depth] = count;
-        expect(ce.box('E').type.toString()).toBe(E_TYPE);
-        for (let k = 1; k <= depth; k++)
-          expect(ce.box(`W_${k}`).type.toString()).toBe(
-            body === 'full' ? W_FULL_TYPE : W_TYPE
-          );
-        // Measured 2026-09-29: about 20 ms at depth 6. Without the fix the
-        // count limit above throws first. The time depends on the load of the
-        // machine, so the limit is asserted only in a `CE_PERF=1` run. The
-        // type checks above do not depend on time.
-        if (process.env.CE_PERF === '1' && depth === 6)
-          expect(elapsed).toBeLessThan(2000);
-      });
-    }
     test(`${body} body: the derivations grow linearly with the depth`, () => {
+      const counts: Record<number, number> = {};
+      for (const depth of [1, 3, 6]) {
+        ce.pushScope();
+        try {
+          const start = Date.now();
+          const { count } = withDerivationCount(() => setup(depth, body));
+          const elapsed = Date.now() - start;
+          counts[depth] = count;
+          expect(ce.box('E').type.toString()).toBe(E_TYPE);
+          for (let k = 1; k <= depth; k++)
+            expect(ce.box(`W_${k}`).type.toString()).toBe(
+              body === 'full' ? W_FULL_TYPE : W_TYPE
+            );
+          // The timing check runs only with CE_PERF=1.
+          if (process.env.CE_PERF === '1' && depth === 6)
+            expect(elapsed).toBeLessThan(2000);
+        } finally {
+          ce.popScope();
+        }
+      }
       // Each level adds the same number of derivations: from depth 1 to 3
       // (two levels) and from depth 3 to 6 (three levels).
       const perLevelLow = (counts[3] - counts[1]) / 2;
@@ -156,7 +157,7 @@ describe('TYCHO ITEM 336: NESTED CALLS OF FUNCTIONS DECLARED -> unknown', () => 
   }
 
   test('a real change after the registration still changes the types', () => {
-    const ce = setup(3, 'minimal', { eBody: 'calls' });
+    setup(3, 'minimal', { eBody: 'calls' });
     const e = () => ce.box('E').type.toString();
     const w1 = () => ce.box('W_1').type.toString();
     expect(e()).toBe(
@@ -204,7 +205,7 @@ describe('TYCHO ITEM 336: NESTED CALLS OF FUNCTIONS DECLARED -> unknown', () => 
   });
 
   test('the scratch scope of a derivation is released', () => {
-    const ce = setup(3, 'full');
+    setup(3, 'full');
     expect(ce.box('E').type.toString()).toBe(E_TYPE);
     expect((ce as any)._scratchDeclarationScopes.length).toBe(0);
   });
@@ -288,7 +289,6 @@ describe('TYCHO ITEM 336: WRITES TO SCRATCH BINDINGS', () => {
     // bindings has a narrow type, and a later write can widen that binding.
     // The `any` axis must then advance, as for any other binding, or the
     // derivation reads the narrow type it cached.
-    const ce = new ComputeEngine();
     inScratch(ce, newScope(ce), () => {
       ce.declare('t', { type: 'unknown', inferred: true } as any);
       const t = ce.box('t') as any;
@@ -369,7 +369,6 @@ describe('TYCHO ITEM 336: WRITES TO SCRATCH BINDINGS', () => {
   });
 
   test('a fresh declaration advances the definition version only through a rebuild', () => {
-    const ce = new ComputeEngine();
     // Nothing waits on `h`, and no binding of `h` existed: nothing that a
     // memoized signature was derived from has changed.
     let version = ce._definitionVersion;
@@ -393,7 +392,6 @@ describe('TYCHO ITEM 336: WRITES TO SCRATCH BINDINGS', () => {
   });
 
   test('a free name of a derived body leaves no binding in the home scope', () => {
-    const ce = new ComputeEngine();
     const home = ce.context.lexicalScope;
     const body = ['Block', ['Add', 'freeZ', ['PointX', 'ceArg_1']]];
     ce.declare('W', { signature: `(unknown, ${POINT}) -> unknown` });
@@ -432,7 +430,6 @@ describe('TYCHO ITEM 336: WRITES TO SCRATCH BINDINGS', () => {
 // grow polynomially.
 describe('A CHAIN OF FUNCTIONS THAT EACH CALL THE NEXT TWICE', () => {
   function chain(depth: number, last: unknown[]): ComputeEngine {
-    const ce = new ComputeEngine();
     for (let k = 1; k <= depth; k++)
       ce.declare(`W_${k}`, { signature: '(unknown) -> unknown' });
     for (let k = depth; k >= 1; k--) {
@@ -447,10 +444,14 @@ describe('A CHAIN OF FUNCTIONS THAT EACH CALL THE NEXT TWICE', () => {
 
   test('the reads do not double with each level', () => {
     // The limit stops a regression at once instead of running for seconds.
-    const counts = [6, 12].map(
-      (depth) =>
-        withDerivationCount(() => chain(depth, ['b', 'x']), 20_000).count
-    );
+    const counts = [6, 12].map((depth) => {
+      ce.pushScope();
+      try {
+        return withDerivationCount(() => chain(depth, ['b', 'x']), 20_000).count;
+      } finally {
+        ce.popScope();
+      }
+    });
     // Measured 2026-10-01: 850 at depth 6 and 5 666 at depth 12 (89 794 at
     // depth 12 before). A doubling per level would multiply by 64.
     expect(counts[1]).toBeLessThan(counts[0] * 16);
@@ -476,7 +477,6 @@ describe('A CHAIN OF FUNCTIONS THAT EACH CALL THE NEXT TWICE', () => {
     // chain, `G` is reached past the depth guard, which records `any` and
     // stops. The direct call `G(y)` that follows must still walk `G` and
     // record that it draws.
-    const ce = new ComputeEngine();
     const names = ['H_1', 'H_2', 'H_3', 'H_4', 'H_5', 'H_6', 'H_7', 'H_8', 'G'];
     for (const n of names) ce.declare(n, { signature: '(unknown) -> unknown' });
     ce.assign('G', ce.box(['Function', ['Add', ['Random'], 'x'], 'x'] as any));

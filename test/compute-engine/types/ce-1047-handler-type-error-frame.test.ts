@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 //
 // The `evaluate` handler of `Sin`, `Cos`, `Power` and the other numeric
 // operators with a `canonical` handler refuses an operand that cannot be a
@@ -84,7 +89,7 @@ describe('THE FRAME OF A TYPE ERROR MADE BY THE HANDLER OF AN OPERATOR', () => {
   });
 
   test('the body of a called function adds no frame, nor does the call', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.parse('g(x) := \\sin(x)').evaluate();
     const v = ce2.box(['Add', 1, ['g', "'a'"]]).evaluate();
     expect(frames(v.json)).toEqual([frame('Add', 2)]);
@@ -93,7 +98,7 @@ describe('THE FRAME OF A TYPE ERROR MADE BY THE HANDLER OF AN OPERATOR', () => {
   test('the same, with evaluateAsync and a concurrent evaluation', async () => {
     // The asynchronous route reads the context stack of its own evaluation,
     // not the stack of another evaluation that runs at the same time.
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.parse('g(x) := \\sin(x)').evaluate();
     ce2.declare('w', 'any');
     ce2.assign('w', ce2.string('s'));

@@ -5,6 +5,11 @@ import { resolveOverload } from '../../../src/compute-engine/boxed-expression/ov
 import type { FunctionSignature } from '../../../src/common/type/types';
 import type { Expression } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Type variables — the RESOLUTION half (overload instantiation, the call-site
 // solver's embedding, and the declaration-time gates that read a polytype's
@@ -92,7 +97,6 @@ describe('LAZY-IDLE — the solver never touches a lazy operand', () => {
   });
 
   test('the end-to-end lazy operator is unaffected', () => {
-    const ce = fresh();
     ce.declare('lzr', {
       signature: '(list<T>) -> T where T: number',
       lazy: true,
@@ -202,14 +206,12 @@ describe('a generic declaration accepts a BODY, never a ground function value', 
   const D7 = /generic declaration cannot take a function-literal body/;
 
   test('a `Function` literal installs on `ce.assign`', () => {
-    const ce = fresh();
     ce.declare('f', '(T) -> T where T');
     expect(() => ce.assign('f', ce.parse('x \\mapsto x'))).not.toThrow();
     expect(ce.box(['f', 5]).evaluate().toString()).toBe('5');
   });
 
   test('…and on the `Assign` OPERATOR route', () => {
-    const ce = fresh();
     ce.declare('f', '(T) -> T where T');
     const v = ce
       .box(['Assign', 'f', ['Function', ['Add', 'x', 1], 'x']])
@@ -219,7 +221,6 @@ describe('a generic declaration accepts a BODY, never a ground function value', 
   });
 
   test('a GROUND function symbol gets a plain `incompatible-type` instead', () => {
-    const ce = fresh();
     ce.declare('g', '(integer) -> string');
     let caught: any;
     try {
@@ -236,7 +237,6 @@ describe('a generic declaration accepts a BODY, never a ground function value', 
   });
 
   test('a violated declared BOUND on a ground function symbol, likewise', () => {
-    const ce = fresh();
     ce.declare('g', '(integer) -> integer');
     let caught: any;
     try {
@@ -331,7 +331,6 @@ describe('§4.5 parity on the VALUE-definition route', () => {
   });
 
   test('(iii) a D10 lift-echo is NOT wrapped a second time', () => {
-    const ce = fresh();
     ce.declare('vid', '(T) -> T where T'); // value route
     ce.declare('oid', { signature: '(T) -> T where T' }); // operator route
     expect(ce.box(['vid', ['List', 1, 2, 3]]).type.toString()).toBe(
@@ -346,7 +345,6 @@ describe('§4.5 parity on the VALUE-definition route', () => {
   });
 
   test('(iii) a scalar-bounded polytype echoes the actual, as on the operator route', () => {
-    const ce = fresh();
     ce.declare('vnum', '(broadcastable<T>) -> T where T: number');
     ce.declare('onum', {
       signature: '(T) -> T where T: number',
@@ -364,7 +362,6 @@ describe('§4.5 parity on the VALUE-definition route', () => {
   });
 
   test('a migrated broadcastable operator still evaluates elementwise', () => {
-    const ce = fresh();
     // `Chop`: `(T) -> T where T: number`, broadcastable.
     expect(ce.box(['Chop', ['List', 1, 2, 3]]).type.toString()).toBe(
       'vector<integer^3>'
@@ -384,7 +381,6 @@ describe('§4.5 parity on the VALUE-definition route', () => {
   });
 
   test('GROUND value-route rows are unchanged', () => {
-    const ce = fresh();
     // A parameter declared `any` receives a list whole, so the call is typed
     // with the declared result (user decision 2026-10-30, GitHub issue
     // #488). Before, the parameter was read as a scalar parameter, and the

@@ -1,6 +1,11 @@
 import { typeWithFacts } from '../../../src/compute-engine/boxed-expression/constraint-subject';
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // A RANGED declaration carries a sign. `BoxedSymbol.sgn` answers from the
 // held value, else the assumptions, and — since the 2026-08-22 change this
 // file pins — else from the declared type: `integer<1..>` is positive,
@@ -86,7 +91,6 @@ describe('sign of a ranged declaration', () => {
 
 describe('an assumption refines the symbol type to a range (§5.8 A2)', () => {
   test('assume on an explicitly declared symbol narrows by meet', () => {
-    const ce = new ComputeEngine();
     ce.declare('p', 'real');
     ce.assume(ce.parse('p > 0'));
     expect(typeWithFacts(ce.symbol('p')).toString()).toBe('real<0<..>');
@@ -99,7 +103,6 @@ describe('an assumption refines the symbol type to a range (§5.8 A2)', () => {
   });
 
   test('assume on an undeclared symbol declares the range', () => {
-    const ce = new ComputeEngine();
     ce.assume(ce.parse('q \\geq 2'));
     // A strict non-zero bound would be approximated by its closed range
     // (`real<2..>`); the non-strict one here is exact.
@@ -108,7 +111,6 @@ describe('an assumption refines the symbol type to a range (§5.8 A2)', () => {
   });
 
   test('a contradiction with the declaration refuses and leaves the type', () => {
-    const ce = new ComputeEngine();
     ce.declare('r', 'real<..-1>');
     expect(ce.assume(ce.parse('r > 0'))).toBe('contradiction');
     expect(ce.symbol('r').type.toString()).toBe('real<..-1>');
@@ -118,7 +120,6 @@ describe('an assumption refines the symbol type to a range (§5.8 A2)', () => {
     // The measured §5.7 case: the solver's root filter reads `isExtendedReal`,
     // which on `sqrt(a)` derives from the TYPE — an assumption that only
     // set the sign channel was invisible to it.
-    const ce = new ComputeEngine();
     ce.assume(ce.parse('a > 0'));
     ce.assume(ce.parse('x > 0'));
     const roots = (ce.parse('x^2 = a').solve('x') ?? []).map(String).sort();
@@ -129,7 +130,6 @@ describe('an assumption refines the symbol type to a range (§5.8 A2)', () => {
 
 describe('assumption type-refinement — review hardening (2026-08-23)', () => {
   test('forget() rewinds the assumed range out of the type', () => {
-    const ce = new ComputeEngine();
     ce.declare('p', 'real');
     ce.assume(ce.parse('p > 0'));
     expect(typeWithFacts(ce.symbol('p')).toString()).toBe('real<0<..>');
@@ -139,7 +139,6 @@ describe('assumption type-refinement — review hardening (2026-08-23)', () => {
   });
 
   test('no-argument forget() rewinds to the pre-assumption state', () => {
-    const ce = new ComputeEngine();
     ce.assume(ce.parse('q > 4'));
     expect(typeWithFacts(ce.symbol('q')).toString()).toBe('real<4<..>');
     ce.forget(undefined);
@@ -152,7 +151,6 @@ describe('assumption type-refinement — review hardening (2026-08-23)', () => {
     // The value-blindness shield makes the symbol look valueless during
     // dispatch; the symbol is still treated as assigned (checked, never
     // rewritten), so its TYPE keeps coming from its value.
-    const ce = new ComputeEngine();
     ce.assign('w', 5);
     expect(ce.assume(ce.parse('w > 0'))).toBe('ok');
     expect(ce.symbol('w').type.toString()).toBe('integer');
@@ -169,7 +167,6 @@ describe('assumption type-refinement — review hardening (2026-08-23)', () => {
   });
 
   test('chained bounds on one symbol intersect instead of clobbering', () => {
-    const ce = new ComputeEngine();
     ce.parse('x + 1'); // x is inference-pending before the assumption
     expect(ce.assume(ce.parse('0 < x < 10'))).toBe('ok');
     expect(typeWithFacts(ce.symbol('x')).toString()).toBe('real<0<..<10>');
@@ -177,7 +174,6 @@ describe('assumption type-refinement — review hardening (2026-08-23)', () => {
   });
 
   test('a scoped assumption meets the inherited declaration', () => {
-    const ce = new ComputeEngine();
     ce.declare('r', 'real<..-1>');
     ce.declare('n', 'integer');
     ce.pushScope();
@@ -199,7 +195,6 @@ describe('assumption type-refinement — review hardening (2026-08-23)', () => {
     // 2026-08-28; before that the range was declined altogether, because a
     // rounding toward the inside would have excluded admissible values).
     // The sign channel still answers from the stored facts.
-    const ce = new ComputeEngine();
     ce.declare('u', 'real');
     ce.assume(ce.box(['Greater', 'u', ['Rational', 1, 3]]));
     const t = typeWithFacts(ce.symbol('u')).type;

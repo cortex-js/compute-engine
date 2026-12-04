@@ -4,6 +4,11 @@ import { shapedOrPlainListType } from '../../../src/compute-engine/collection-ut
 import { parseType } from '../../../src/common/type/parse';
 import { typeToString } from '../../../src/common/type/serialize';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * Phase A of the tensor-unification design: honest, shape-derived typing of
  * literal `List` nodes (§D3 of
@@ -120,7 +125,7 @@ describe('Phase A — honest List shape typing (§D3 normative table)', () => {
   });
 
   test('[L,L] with L: list<number> → list<list<number>>, no shape', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('L', 'list<number>');
     const boxed = ce2.box(['List', 'L', 'L']);
     expect(boxed.type.toString()).toBe('list<list<number>>');
@@ -219,7 +224,7 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
   });
 
   test('a matrix-TYPED symbol and rank 1 are unchanged', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('MM', 'matrix<integer^(2x2)>');
     expect(ce2.box(['Negate', 'MM']).type.toString()).toBe(
       'matrix<integer^(2x2)>'
@@ -252,7 +257,7 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
     // `L` holds a list or an integer in each element. The `Add` and `Negate`
     // handlers type each arm of the element, and their answer is the
     // result: `[[1, 2], 3] + 0.5` is `[[1.5, 2.5], 3.5]`.
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.declare('L', 'list<list<integer> | integer>');
     const sum = eng.box(['Add', 'L', 0.5]);
     const neg = eng.box(['Negate', 'L']);
@@ -302,7 +307,7 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
     // rank, `tensor<E>`, which is exactly what the GROUND broadcastable
     // answers for the same call (§4.5 parity). Less precise than the retired
     // short-circuit, still sound: both orders pin evaluated ⊆ declared.
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.declare('pg57', {
       signature: '(T, U) -> T where T: number, U: number',
       broadcastable: true,
@@ -331,7 +336,7 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
     // both arms), and a broadcast over arms of different ranks is a numeric
     // array of any rank, `tensor<integer>`. Again the ground reading, and
     // again sound.
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.declare('lu57', 'list<integer> | matrix<integer>');
     eng.declare('echoU57', {
       signature: '(T) -> T where T',
@@ -375,7 +380,7 @@ describe('a scalar-or-list union whose list branch holds lists', () => {
   ] as [string, any][]) {
     for (const [expr, expected] of cases) {
       test(`${JSON.stringify(expr)} with u: ${decl}`, () => {
-        const ce = new ComputeEngine();
+        const ce = scopedEngine;
         ce.declare('u', decl);
         expect(ce.box(expr).type.toString()).toBe(expected);
         ce.assign('u', ce.box(value));
@@ -394,7 +399,7 @@ describe('a shaped list of unknown rank whose cells may be lists', () => {
   // answer was `list<cell>`, the rank-1 reading, which a value of rank 2
   // does not match.
   test('the type holds a value of rank 2', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const t = shapedOrPlainListType(parseType('list<integer>'), null);
     expect(typeToString(t)).toBe('list<list<any>>');
     // A 2 by 2 arrangement of `list<integer>` cells.

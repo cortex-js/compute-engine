@@ -2,6 +2,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { parseType } from '../../../src/common/type/parse';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Transparent generic type aliases — `type alias Pair<T> = tuple<T, T>`
 // (`docs/TYPE-SYSTEM.md`).
@@ -805,7 +810,6 @@ describe('GENERIC TYPE ALIASES — Epsil statement route', () => {
   test('a generic alias declared in a block is a hard error', () => {
     // Types are engine-global (ruled 2026-08-10): the block-local declaration
     // is rejected and declares nothing — same rule as a plain `type`.
-    const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
       'let start = 0\ndo {\n  type alias Inner<T> = tuple<T, T>\n  let q: Inner<integer> = (3, 4)\n  q\n}'
@@ -942,7 +946,6 @@ describe('TYPE ALIASES — an alias with no fixed point is refused', () => {
   });
 
   test('Epsil route: a direct self-negation is refused', () => {
-    const ce = new ComputeEngine();
     const r = executeEpsil(ce, 'type alias a = !a');
     expect(r.value.operator).toBe('Error');
     expect(r.value.toString()).toContain('alias-without-fixed-point');

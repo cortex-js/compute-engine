@@ -6,6 +6,11 @@ import { typeToString } from '../../../src/common/type/serialize';
 import { clauseListing } from '../../../src/compute-engine/multi-clause';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // RULE U — a type variable may occur in a UNION arm.
 //
@@ -158,7 +163,6 @@ describe('RULE U — refutation propagates out of the open arm', () => {
 
 describe('RULE U — a declared BOUND still binds through the arm', () => {
   test('a `string` operand of `(T | boolean) -> … where T: number` fails', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '(T | boolean) -> list<T> where T: number');
     const bad = ce.box(['f', { str: 'abc' }]);
     expect(bad.isValid).toBe(false);
@@ -346,7 +350,6 @@ describe('RULE U — R2: the ground-inputs contract of the overlap check', () =>
     // whether Rule U's union spelling answers the same as a bare variable —
     // both must reach `provablyDisjoint` GROUND, and both must reach the same
     // verdict on the same operand.
-    const ce = new ComputeEngine();
     ce.declare('f', '(T | boolean) -> list<T> where T: number');
     ce.declare('g', '(T) -> list<T> where T: number');
     ce.declare('s', 'string');
@@ -381,7 +384,6 @@ describe('RULE U — R2: the ground-inputs contract of the overlap check', () =>
     // bounds rather than a blanket top: an unbounded `T` ranges over every
     // value type, so nothing about a `string` operand refutes it and the call
     // must stay valid — deferred to run time, exactly as before grounding.
-    const ce = new ComputeEngine();
     ce.declare('u', '(T) -> list<T> where T');
     ce.declare('s', 'string');
     let valid = false;

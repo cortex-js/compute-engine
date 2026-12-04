@@ -4,6 +4,11 @@ import { RSK_ROW_INSERTION } from '../fixtures/rsk-row-insertion';
 import { lookup } from '../../../src/compute-engine/function-utils';
 import { withStaticTypingView } from '../../../src/compute-engine/static-typing-view';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // Function-body types read static bindings, so activation declarations and
 // frame pops must not invalidate them. Sign and value caches still depend on
 // argument values and use the ordinary version. See docs/TYPE-SYSTEM.md,
@@ -14,7 +19,6 @@ const fill = (n: unknown, v: unknown): unknown =>
 
 describe('CE-689: the type cache across calls of a function literal', () => {
   test('a call moves the any version, not the type version', () => {
-    const ce = new ComputeEngine();
     const f = ce.box(['Function', ['Add', 'x', 1], 'x']);
     ce.function('Apply', [f, ce.box(3)]).evaluate();
     const any = ce._anyVersion;
@@ -30,7 +34,6 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     // A static type does not depend on a value: a write that keeps the type
     // of `a` (the symbol `hello` is a value of `integer`'s inferred guess)
     // moves no type version, and a write that retypes `a` reports it.
-    const ce = new ComputeEngine();
     ce.assign('a', 1);
     let typeVersion = ce._typeVersion;
     ce.assign('a', 'hello');
@@ -77,7 +80,6 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     // literal, with no value: the type is the same in every call, and it is
     // the type read outside every call. (ROADMAP CE-689, option (A), user
     // decision 2026-10-30.)
-    const ce = new ComputeEngine();
     ce.declare('ValueType689', {
       signature: '() -> any',
       type: (_ops, { engine }) =>
@@ -195,7 +197,6 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     // different while an application of the literal runs, so a sign, a value
     // or an evaluation computed in it has a key of its own
     // (`_cacheGeneration()`), also when no frame is on the current stack.
-    const ce = new ComputeEngine();
     let release!: () => void;
     let entered!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -248,7 +249,6 @@ describe('CE-689: the type cache across calls of a function literal', () => {
   });
 
   test('the cached sign of a node of the body is not served in the next call (CE-531)', () => {
-    const ce = new ComputeEngine();
     ce.declare('SignOf689', {
       signature: '(any) -> string',
       lazy: true,
@@ -281,13 +281,11 @@ describe('CE-689: the type cache across calls of a function literal', () => {
   ])(
     'the cached value of a node of the body is not served in the next call (CE-334): %s',
     (_label, source, expected) => {
-      const ce = new ComputeEngine();
       expect(executeEpsil(ce, source).value?.toString()).toBe(expected);
     }
   );
 
   test('the issue function gives the same values for several permutations', () => {
-    const ce = new ComputeEngine();
     const fn = ce.box(['Function', RSK_ROW_INSERTION as any, '_raw']);
     const cases: [number[], string][] = [
       [[1, 2, 3], '[[1,2,3]]'],
@@ -330,7 +328,6 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     // inside a call of `outer` or outside it. (Before, `odd` was resolved
     // from the scope of the reader: outside a call it was not found, and the
     // effects were `any`.)
-    const ce = new ComputeEngine();
     ce.declare('ReadLiteralType689', {
       signature: '() -> string',
       evaluate: () => ce.string(literal.type.toString()),
@@ -371,7 +368,6 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     // does not depend on a value: inside the call of the function of the
     // `Map` too, `x / c689` is typed from the declared types, not from the
     // value 5.
-    const ce = new ComputeEngine();
     ce.declare('TypeOf689b', {
       signature: '(any) -> string',
       lazy: true,

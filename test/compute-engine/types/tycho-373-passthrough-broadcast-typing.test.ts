@@ -5,6 +5,11 @@ import { deriveApplicationType } from '../../../src/compute-engine/boxed-express
 import { describeType } from '../../../src/compute-engine/boxed-expression/operand-descriptor';
 import { BoxedType } from '../../../src/common/type/boxed-type';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Tycho ledger row 373: a user-function call whose argument is a LIST was
  * typed from the function's declared result, in which a pass-through
@@ -41,7 +46,6 @@ function expectAtMost(ce: ComputeEngine, latex: string, bound: string): void {
 }
 
 function rotationChain(): ComputeEngine {
-  const ce = new ComputeEngine();
   const def = (s: string) => ce.parse(s).evaluate();
   def(
     'R_{2D}(x,y,\\theta) := (x \\sin\\theta - y \\cos\\theta, x \\cos\\theta + y \\sin\\theta)'
@@ -124,7 +128,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     // The LaTeX point `(-y, z, x)` reads untyped parameters, so it is a
     // `PointList`: lists at its coordinates give a list of points, typed
     // from the body.
-    const ce = new ComputeEngine();
     ce.parse('F_1(x,y,z) := (-y, z, x)').evaluate();
     expect(ce.box('F_1').type.toString()).toBe(
       '(x: unknown, y: unknown, z: unknown) -> tuple<number, unknown, unknown>'
@@ -193,7 +196,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   test('a nested list at a coordinate of a LaTeX point gives one point per row', () => {
     // The `PointList` of `(-y, z, x)` pairs the elements of the list at
     // `x`, here the rows, with the scalars at `y` and `z`.
-    const ce = new ComputeEngine();
     ce.parse('F_1(x,y,z) := (-y, z, x)').evaluate();
     const call = ce.parse('F_1([[1,2],[3,4]], 5, 6)');
     expect(call.type.toString()).toBe(
@@ -236,7 +238,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   test('operands of different ranks bind whole', () => {
     // An untyped parameter binds its argument whole, and the body's
     // arithmetic broadcasts.
-    const ce = new ComputeEngine();
     ce.assign('P', ['Function', 'x', 'x', 'y'] as any);
     ce.assign('S', ['Function', ['Add', 'x', 'y'], 'x', 'y'] as any);
     for (const f of ['P', 'S']) {
@@ -265,7 +266,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     // the literal over the leaves, so the result has the operand's shape: a
     // list is read by its elements, and one list level around the tuple
     // would not hold the rows of tuples of the value.
-    const ce = new ComputeEngine();
     ce.assign('g', [
       'Function',
       [
@@ -294,7 +294,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     // in length too. Binding the parameter to a row gave
     // `list<tuple<vector<integer^1> | vector<integer^2>, …>>`, which does
     // not hold the value.
-    const ce = new ComputeEngine();
     ce.assign('g', [
       'Function',
       [
@@ -458,7 +457,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     // Each element of a `list<tensor<integer>>` is a tensor with its own
     // rank, so the elements of the value can have different depths, and
     // the result is a nested list.
-    const ce = new ComputeEngine();
     ce.assign('g', [
       'Function',
       [
@@ -485,7 +483,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     // fell back to the declared result even with literal arguments
     // (`deriveApplicationType` now reads the literal's own inferred
     // signature for a bare `function` declaration).
-    const ce = new ComputeEngine();
     const fn = (name: string, body: unknown, arity: number) => {
       const params = Array.from({ length: arity }, (_, i) => `ceArg_${i}`);
       ce.declare(name, 'function');
@@ -561,7 +558,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     // A declared `broadcastable<T>` slot maps one rank only, so the value
     // of a rank mismatch is NOT mapped to the deepest rank, and the type
     // must not be either.
-    const ce = new ComputeEngine();
     ce.declare('k', '(broadcastable<value>, broadcastable<value>) -> unknown');
     ce.assign('k', ['Function', 'y', 'x', 'y'] as any);
     const call = ce.box([
@@ -575,7 +571,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   });
 
   test('a call whose head is a function-valued parameter is not typed from a global of that name', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', 'function');
     ce.assign('h', ['Function', ['List', 'x', 'x', 'x'], 'x'] as any);
     ce.declare('k', 'function');
@@ -589,7 +584,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   });
 
   test('one boxed operand in a mapped slot and in a whole-bound slot', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '(broadcastable<number>, list<number>) -> unknown');
     ce.assign('f', ['Function', ['Tuple', 'x', 'y'], 'x', 'y'] as any);
     const L = ce.box(['List', 1, 2]);
@@ -602,7 +596,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   test('the descriptor route types a numeric tuple at an untyped parameter from the body', () => {
     // A numeric tuple binds whole to an untyped parameter, and the body is
     // typed with the parameter typed as the tuple.
-    const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign('f', ['Function', ['Tuple', ['Negate', 'x'], 'x'], 'x'] as any);
     const t = deriveApplicationType(ce as any, 'f', [
@@ -629,7 +622,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   // assignment (an operator definition).
   describe('a tuple built from an open parameter, handed to a scalar parameter', () => {
     function engine(declared: boolean): ComputeEngine {
-      const ce = new ComputeEngine();
       if (declared)
         for (const name of ['f', 'g', 'h', 'k', 'k_1', 'm'])
           ce.declare(name, 'function');
@@ -895,7 +887,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     });
 
     test('a parameter declared as a tuple keeps the declared result', () => {
-      const ce = new ComputeEngine();
       ce.declare('f2', '(tuple<number, number>) -> number');
       ce.assign('f2', [
         'Function',
@@ -913,7 +904,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     test('a pass-through callee types the call from its body', () => {
       // The result of `p` is derived from its body with the parameter typed
       // as the tuple (`callResultType`).
-      const ce = new ComputeEngine();
       ce.assign('p', ['Function', 'x', 'x']);
       ce.assign('q', ['Function', ['p', ['Tuple', 'a', 'a']], 'a']);
       expect(signature(ce, 'q')).toBe(
@@ -932,7 +922,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   // present part of the argument, as for a plain `Missing` argument
   // (`presentPart`, `call-result-type.ts`).
   test('row 374: an index read of a point list is typed from the body', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<tuple<number, number, number>>');
     ce.declare('k', 'integer');
     ce.assign(
@@ -983,7 +972,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   });
 
   test('row 374: a body that passes the argument through reads the NaN point', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<tuple<number, number, number>>');
     ce.declare('k', 'integer');
     ce.assign('f', ce.parse('p \\mapsto p'));
@@ -1013,7 +1001,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   });
 
   test('row 374: two index reads that may be out of range', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<tuple<number, number, number>>');
     ce.declare('k', 'integer');
     ce.declare('j', 'integer');
@@ -1043,7 +1030,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     // nothing): the operator keeps the absent operand at its needle
     // position, so the derivation types the body by the handler, not by the
     // absence marker.
-    const ce = new ComputeEngine();
     ce.assign(
       'V',
       ce.box(['Function', ['Tuple', ['Contains', { str: 'abc' }, 'p'], 1], 'p'])
@@ -1056,7 +1042,6 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
   });
 
   test('row 374: an index out of range of a point list is the NaN point', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<tuple<number, number, number>>');
     ce.declare('k', 'integer');
     ce.assign('L', ce.parse('[(1,2,3),(4,5,6)]'));

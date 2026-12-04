@@ -14,6 +14,11 @@ import {
 import { typeToString } from '../../../src/common/type/serialize';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 const ce = new ComputeEngine();
 ce.declare('n', 'integer');
 ce.declare('r', 'real');
@@ -181,7 +186,7 @@ describe('deriveApplicationType', () => {
     // `g(1)` is `f((1, 1))`, whose value is `(√2, √2)`: the type comes from
     // the body `P·Norm(P)` derived with `P: tuple<integer, integer>`, and
     // must admit real components.
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     e.assign('f', e.parse('P \\mapsto P \\cdot \\operatorname{Norm}(P)'));
     e.assign('g', e.parse('a \\mapsto f((a,a))'));
     e.declare('T', 'tuple<integer, integer>');
@@ -311,7 +316,7 @@ describe('deriveApplicationType', () => {
   });
 
   test('a purity violation in a nested derivation names the nested operator', () => {
-    const e = new ComputeEngine();
+    const e = scopedEngine;
     let n = 0;
     e.declare('LeakInner', {
       signature: '(any) -> unknown',

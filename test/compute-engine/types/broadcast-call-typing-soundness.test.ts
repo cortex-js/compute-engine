@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // The static type of an application must hold its value. Each block below
 // types an application whose value is a point, a list or a nested list, and
 // checks that the type holds the evaluated value.
@@ -11,7 +16,6 @@ describe('a Map over an opaque tuple with an inferred callback', () => {
   // may be a list binds whole, and the call is typed `any` (or `unknown`).
   for (const declared of [false, true])
     test(`g ${declared ? 'declared function' : 'undeclared'}`, () => {
-      const ce = new ComputeEngine();
       if (declared) ce.declare('g', 'function');
       ce.assign('g', ce.parse('x \\mapsto x + 10'));
       ce.declare('t', 'tuple');
@@ -28,7 +32,6 @@ describe('a Map over an opaque tuple with an inferred callback', () => {
 
 test('a Map over a list<any> with an inferred callback', () => {
   // An element of `L` can be a list of any depth, and `g` binds it whole.
-  const ce = new ComputeEngine();
   ce.assign('g', ce.parse('x \\mapsto x + 10'));
   ce.declare('L', 'list<any>');
   const map = ce.box(['Map', 'g', 'L']);
@@ -43,7 +46,6 @@ describe('a function literal over a list<any>', () => {
   test.each([
     [['Function', ['Tuple', 'x', 'x'], 'x'], 'tuple<list<any>, list<any>>'],
   ])('%j', (literal, expected) => {
-    const ce = new ComputeEngine();
     ce.declare('A', 'list<any>');
     ce.assign('A', ce.box(['List', ['List', 1, 2], 3]));
     const call = ce.box([literal, 'A'] as never);
@@ -57,7 +59,6 @@ describe('a function literal over a list<any>', () => {
     // The LaTeX point `(x, x)` reads the untyped parameter, so it is a
     // `PointList`, which pairs the elements of `A`: an element of the
     // result is a pair of lists or a pair of numbers.
-    const ce = new ComputeEngine();
     ce.declare('A', 'list<any>');
     ce.assign('A', ce.box(['List', ['List', 1, 2], 3]));
     ce.assign('h', ce.parse('(x) \\mapsto (x, x)'));
@@ -75,7 +76,6 @@ describe('a point beside an operand whose number type is not stated', () => {
   // sum with a point, and adds no arm (CE-1319). Before, the integer
   // components of the point were kept (ROADMAP CE-373).
   test('a sum with an operand typed unknown', () => {
-    const ce = new ComputeEngine();
     ce.declare('q', 'unknown');
     const sum = ce.box(['Add', ['Tuple', 1, 2], 'q']);
     expect(sum.type.toString()).toBe('tuple<number, number>');
@@ -86,7 +86,6 @@ describe('a point beside an operand whose number type is not stated', () => {
   });
 
   test('a sum of broadcastable operands', () => {
-    const ce = new ComputeEngine();
     ce.declare('p', 'broadcastable<tuple<integer, integer>>');
     ce.declare('u', 'broadcastable<unknown>');
     expect(ce.box(['Add', 'p', 'u']).type.toString()).toBe(
@@ -95,7 +94,6 @@ describe('a point beside an operand whose number type is not stated', () => {
   });
 
   test('a product with an operand typed unknown', () => {
-    const ce = new ComputeEngine();
     ce.declare('q', 'unknown');
     const product = ce.box(['Multiply', ['Tuple', 1, 2], 'q']);
     expect(product.type.toString()).toBe('tuple<number, number>');
@@ -117,7 +115,6 @@ describe('a structural expression boxed from MathJSON', () => {
     [['Add', 'L', 'L'], 'list<integer>'],
     [['Multiply', 'L', 2], 'list<integer>'],
   ])('%j', (expr, expected) => {
-    const ce = new ComputeEngine();
     ce.declare('t', 'tuple<integer, integer>');
     ce.declare('L', 'list<integer>');
     const boxed = ce.box(expr as never, { form: 'structural' });
@@ -132,7 +129,6 @@ describe('a structural expression boxed from MathJSON', () => {
   });
 
   test('an undeclared symbol is not declared', () => {
-    const ce = new ComputeEngine();
     ce.box(['Add', 'zz', 1], { form: 'structural' });
     expect(ce.lookupDefinition('zz')).toBeUndefined();
   });
@@ -150,7 +146,6 @@ describe('a structural expression boxed from MathJSON', () => {
     [['Add', 'ImaginaryUnit', 'Half'], '["Add","ImaginaryUnit","Half"]'],
     [{ sym: 'i' }, '"i"'],
   ])('keeps the written constant name in %j', (expr, expected) => {
-    const ce = new ComputeEngine();
     const boxed = ce.box(expr as never, { form: 'structural' });
     expect(JSON.stringify(boxed.json)).toBe(expected);
   });
@@ -158,7 +153,6 @@ describe('a structural expression boxed from MathJSON', () => {
   test('a name that is not in NFC binds to the definition of its NFC form', () => {
     // `\u212B` (ANGSTROM SIGN) normalizes to `\u00C5`: it is not a name that
     // resolved to another expression.
-    const ce = new ComputeEngine();
     ce.declare('\u00C5', 'integer');
     const boxed = ce.box({ sym: '\u212B' }, { form: 'structural' });
     expect(boxed.type.toString()).toBe('integer');
@@ -170,7 +164,6 @@ describe('a structural expression boxed from MathJSON', () => {
   test.each(['real', 'unknown', undefined])(
     'subs() keeps a constant name in the replacement of x: %s',
     (type) => {
-      const ce = new ComputeEngine();
       if (type !== undefined) ce.declare('x', type);
       const body = ce.box(['Add', 'x', 1], { form: 'structural' });
       const arg = ce.box(['Add', 'X', 'i'], { form: 'structural' });
@@ -186,7 +179,6 @@ describe('a structural expression boxed from MathJSON', () => {
   test.each(['real', 'unknown', undefined])(
     'subs() on the lone structural x keeps a constant name: %s',
     (type) => {
-      const ce = new ComputeEngine();
       if (type !== undefined) ce.declare('x', type);
       const body = ce.box('x', { form: 'structural' });
       const arg = ce.box(['Add', 'X', 'i'], { form: 'structural' });
@@ -199,7 +191,6 @@ describe('a structural expression boxed from MathJSON', () => {
   );
 
   test('every route to a structural x keeps it, the canonical form drops it', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'real');
     const arg = ce.box(['Add', 'X', 'i'], { form: 'structural' });
     const kept = '["Add","X","i"]';
@@ -218,7 +209,6 @@ describe('a structural expression boxed from MathJSON', () => {
   });
 
   test('the sum of an inlined identity over an index named i', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'real');
     const inlined = ce
       .box('x', { form: 'structural' })
@@ -230,7 +220,6 @@ describe('a structural expression boxed from MathJSON', () => {
 
   test('a library symbol boxed structurally is the shared instance', () => {
     // Code compares these by identity (`=== ce.Nothing`).
-    const ce = new ComputeEngine();
     for (const name of [
       'Pi',
       'True',
@@ -244,7 +233,6 @@ describe('a structural expression boxed from MathJSON', () => {
   });
 
   test('a kept constant name is still the constant once canonical', () => {
-    const ce = new ComputeEngine();
     const boxed = ce.box(['Power', 'i', 2], { form: 'structural' });
     expect(boxed.canonical.toString()).toBe('-1');
     expect(boxed.evaluate().toString()).toBe('-1');
@@ -274,7 +262,6 @@ describe('an element-wise head over a union of a point and a vector', () => {
   });
 
   test('the type of Sin', () => {
-    const ce = new ComputeEngine();
     ce.declare('tv', 'tuple<number, number> | vector<number^2>');
     expect(ce.box(['Sin', 'tv']).type.toString()).toBe(
       'tuple<number, number> | vector<2>'
@@ -283,7 +270,6 @@ describe('an element-wise head over a union of a point and a vector', () => {
 
   test('Abs is the norm of a point and maps over a vector', () => {
     // `|(1, 2)|` is `√5`, and `|[1, 2]|` is `[1, 2]`.
-    const ce = new ComputeEngine();
     ce.declare('tv', 'tuple<number, number> | vector<number^2>');
     expect(ce.box(['Abs', 'tv']).type.toString()).toBe(
       'list<real<0..> | signed_infinity^2> | real<0..> | signed_infinity'

@@ -1,5 +1,10 @@
 import { ComputeEngine, isFunction } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /** The type of the first occurrence of the symbol `name` in `expr`. Boxing
  * declares nothing, so a type inferred from a use is read on the
  * occurrence, not through a new boxing of the name. */
@@ -17,13 +22,10 @@ function occurrenceType(expr: any, name: string): string | undefined {
  * feeds) on DECLARED matrix/vector symbols — decision (d) of the
  * matrix-operator typing design: make the declared path airtight.
  *
- * NOTE: declaring `matrix`/`vector` types retypes a symbol for the engine's
- * lifetime, so each test uses a FRESH `new ComputeEngine()` and never touches
- * the shared test engine.
+ * Each case declares its matrix and vector symbols in a fresh scope.
  */
 describe('Matrix-operator typing (declared symbols)', () => {
   function engine() {
-    const ce = new ComputeEngine();
     ce.declare('X', 'matrix');
     ce.declare('Y', 'matrix');
     ce.declare('v', 'vector');
@@ -144,7 +146,6 @@ describe('Matrix-operator typing (declared symbols)', () => {
 
 describe('Matrix-operator typing (undeclared symbols)', () => {
   test('Determinant rejects a boolean matrix', () => {
-    const ce = new ComputeEngine();
     const det = ce.box([
       'Determinant',
       ['List', ['List', 'True', 'False'], ['List', 'False', 'True']],
@@ -156,7 +157,6 @@ describe('Matrix-operator typing (undeclared symbols)', () => {
   });
 
   test('an unspecified sum does not establish a determinant operand shape', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('\\det(A+2B)');
     expect(e.isValid).toBe(false);
     expect(e.type.toString()).toBe('error');
@@ -170,7 +170,6 @@ describe('Matrix-operator typing (undeclared symbols)', () => {
   });
 
   test('does not rewrite an inference made by an earlier expression', () => {
-    const ce = new ComputeEngine();
     // `ce.infer()` commits the inference of the earlier expression.
     ce.infer([ce.parse('A+1')]);
     const e = ce.parse('\\det(A)');
@@ -179,7 +178,6 @@ describe('Matrix-operator typing (undeclared symbols)', () => {
   });
 
   test('fails closed for an ambiguous product of fresh symbols', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('\\det(x y)');
     expect(e.isValid).toBe(false);
   });
@@ -187,7 +185,6 @@ describe('Matrix-operator typing (undeclared symbols)', () => {
 
 describe('Multiply numeric typing (regression — must be unchanged)', () => {
   test('(2)(3) types integer and evaluates to 6', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('(2)(3)');
     expect(e.type.toString()).not.toMatch(/\bnever\b/);
     expect(e.type.matches('integer')).toBe(true);
@@ -195,7 +192,6 @@ describe('Multiply numeric typing (regression — must be unchanged)', () => {
   });
 
   test('2x for a scalar x is unchanged (number)', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('2x').type.toString()).toBe('number');
   });
 });
@@ -206,7 +202,6 @@ describe('Matrix parameter validation', () => {
   test.each([true, false])(
     'a matrix plus a scalar is a valid determinant operand (matrix first: %s)',
     (matrixFirst) => {
-      const ce = new ComputeEngine();
       ce.assign('A', matrixFirst ? ['List', ['List', 1, 2], ['List', 3, 4]] : 1);
       ce.assign('B', matrixFirst ? 1 : ['List', ['List', 2, 0], ['List', 0, 1]]);
       const e = ce.parse('\\det(A+2B)');
@@ -218,7 +213,6 @@ describe('Matrix parameter validation', () => {
   );
 
   test('committed numeric evidence stays numeric after a rejected determinant', () => {
-    const ce = new ComputeEngine();
     // The inference of the earlier
     // expression is in its unit until `ce.infer()` commits it.
     const earlier = ce.box(['Add', 'A', 1]);
@@ -229,7 +223,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('an unspecified product cannot supply the matrix parameter', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Determinant', ['Multiply', 'a', 'A']]);
     expect(e.isValid).toBe(false);
     expect(occurrenceType(e, 'a')).toBe('number');
@@ -237,7 +230,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('scaling a known matrix preserves its matrix shape', () => {
-    const ce = new ComputeEngine();
     ce.declare('A', 'matrix');
     const e = ce.box(['Determinant', ['Multiply', 2, 'A']]);
     expect(e.isValid).toBe(true);
@@ -280,7 +272,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('Dot keeps its own argument types when its scalar result is refused', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Determinant', ['Dot', 'u', 'v']]);
     // Dot returns a scalar, so the outer Determinant(matrix) mismatches; the
     // u/v carry Dot's own parameter typing,
@@ -299,7 +290,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('an existing matrix supplies the shape for a scalar product', () => {
-    const ce = new ComputeEngine();
     ce.declare('M', 'matrix');
     const e = ce.box(['Determinant', ['Multiply', 'A', 'M']]);
     expect(e.isValid).toBe(true);
@@ -307,7 +297,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('a scaled vector is refused without changing scalar evidence', () => {
-    const ce = new ComputeEngine();
     ce.declare('v', 'vector');
     const e = ce.box(['Determinant', ['Multiply', 'A', 'v']]);
     expect(e.isValid).toBe(false);
@@ -317,20 +306,17 @@ describe('Matrix parameter validation', () => {
   test('a folded scalar quotient is refused without declaring its name', () => {
     // The argument folds to `1`, so no occurrence of `A` is left; boxing leaves no
     // definition of `A`.
-    const ce = new ComputeEngine();
     expect(ce.box(['Determinant', ['Divide', 'A', 'A']]).isValid).toBe(false);
     expect(ce.lookupDefinition('A')).toBeUndefined();
   });
 
   test('an opaque standalone call leaves its argument unknown', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Determinant', ['f', 'A']]);
     expect(e.isValid).toBe(true);
     expect(occurrenceType(e, 'A')).toBe('unknown');
   });
 
   test('supplied optional argument preserves a matrix input (CharacteristicPolynomial)', () => {
-    const ce = new ComputeEngine();
     ce.declare('A', 'matrix');
     ce.declare('B', 'matrix');
     const e = ce.box(['CharacteristicPolynomial', ['Add', 'A', 'B'], 'x']);
@@ -339,7 +325,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('union parameter (matrix|vector) admits a known matrix (LinearSolve)', () => {
-    const ce = new ComputeEngine();
     ce.declare('A', 'matrix');
     ce.declare('B', 'matrix');
     ce.declare('M', 'matrix');
@@ -349,7 +334,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('a scalar function does not change the types of matrix summands', () => {
-    const ce = new ComputeEngine();
     ce.declare('A', 'matrix');
     ce.declare('B', 'matrix');
     const e = ce.box([
@@ -369,7 +353,6 @@ describe('Matrix parameter validation', () => {
   // result as a row (`missing | vector`), and a later `Filter` over `xs`
   // refused a scalar predicate.
   test('a symbol narrowed to a collection by Length is not repaired to matrix', () => {
-    const ce = new ComputeEngine();
     const first = ce.box([
       'Function',
       ['Block', ['Length', 'xs'], ['First', 'xs']],
@@ -412,7 +395,6 @@ describe('Matrix parameter validation', () => {
   });
 
   test('an explicit matrix formal is independent of inferred collection evidence', () => {
-    const ce = new ComputeEngine();
     const f = ce.box([
       'Function',
       ['Block', ['Length', 'B'], ['Determinant', ['Multiply', 2, 'A']]],
@@ -425,7 +407,6 @@ describe('Matrix parameter validation', () => {
 
   test('a matrix parameter narrows previous collection evidence', () => {
     // Ordinary inference narrows `collection` to `matrix`.
-    const ce = new ComputeEngine();
     const f = ce.box([
       'Function',
       ['Block', ['Length', 'xs'], ['Determinant', 'xs']],
@@ -438,7 +419,6 @@ describe('Matrix parameter validation', () => {
 
 describe('Rejected matrix operands and definition slot restore', () => {
   test('a rejected matrix operand keeps the types of its occurrences', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('\\det(\\frac{A}{B})');
     expect(e.isValid).toBe(false);
     expect(occurrenceType(e, 'A')).toBe('number');
@@ -451,7 +431,6 @@ describe('Rejected matrix operands and definition slot restore', () => {
     // wiped the value, and every restore allocated a fresh BoxedType
     // (defeating identity-keyed caches). `_restoreTypeSlots` writes the
     // private slots verbatim.
-    const ce = new ComputeEngine();
     ce.assign('w', 5);
     const def: any = (ce.lookupDefinition('w') as any).value;
     const beforeType = def.type;
@@ -464,7 +443,6 @@ describe('Rejected matrix operands and definition slot restore', () => {
   });
 
   test('the slot restore round-trips a self-referential value flag', () => {
-    const ce = new ComputeEngine();
     ce.declare('r', 'number');
     const def: any = (ce.lookupDefinition('r') as any).value;
     expect(def.isSelfReferential).toBe(false);

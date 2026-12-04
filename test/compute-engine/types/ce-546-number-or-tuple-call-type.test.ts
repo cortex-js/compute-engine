@@ -14,6 +14,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type MathJson = Parameters<ComputeEngine['box']>[0];
 
 const DOUBLE: MathJson = ['Function', ['Multiply', 2, 'a'], 'a'];
@@ -26,7 +31,6 @@ function engine(
   literal: MathJson = DOUBLE,
   declareT = true
 ): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('y', yType);
   if (declareT) ce.declare('T', 'function');
   ce.assign('T', ce.box(literal));
@@ -212,7 +216,6 @@ describe('CE-546: a call over a number or a tuple', () => {
   );
 
   test('a function with no value refuses an operand that is not a number', () => {
-    const ce = new ComputeEngine();
     ce.declare('y', 'string | tuple<real, real>');
     ce.declare('T', '(number) -> number');
     expect(ce.box(['T', 'y']).type.toString()).toBe('error');

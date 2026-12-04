@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * A user-declared symbol whose name is a single uppercase letter must be
  * type-checked at call boundaries exactly like any other name.
@@ -15,7 +20,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 const TUPLE3 = 'tuple<number, number, number>';
 
 function declaredNumber(name: string): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('sx', `(${TUPLE3}) -> unknown` as any);
   ce.declare(name, 'number');
   ce.assign(name, 42);
@@ -34,7 +38,6 @@ describe('declared single-uppercase symbols are type-checked', () => {
   }
 
   test('a matching declared type still passes', () => {
-    const ce = new ComputeEngine();
     ce.declare('sx', `(${TUPLE3}) -> unknown` as any);
     ce.declare('V', TUPLE3 as any);
     ce.assign('V', ce.box(['Tuple', 3, 4, 12]));
@@ -70,7 +73,6 @@ describe('declared single-uppercase symbols are type-checked', () => {
 
 describe('the standard-library devolve repair is preserved', () => {
   test('bare `N` in value position still devolves', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('N + 1');
     expect(e.json).toEqual(['Add', 'N', 1]);
     // The occurrence is read as a variable; boxing declares nothing.
@@ -78,7 +80,6 @@ describe('the standard-library devolve repair is preserved', () => {
   });
 
   test('repeated occurrences in one expression (the shadow branch)', () => {
-    const ce = new ComputeEngine();
     expect(ce.parse('N + N').json).toEqual(['Add', 'N', 'N']);
     expect(ce.parse('N, N+1, N+2').json).toEqual([
       'Tuple',
@@ -89,7 +90,6 @@ describe('the standard-library devolve repair is preserved', () => {
   });
 
   test('`D` devolves at a signature-validated call boundary', () => {
-    const ce = new ComputeEngine();
     expect(JSON.stringify(ce.parse('\\frac{S}{D}').json)).not.toContain(
       'Error'
     );
@@ -98,21 +98,18 @@ describe('the standard-library devolve repair is preserved', () => {
 
 describe('undeclared uppercase symbols are unaffected', () => {
   test('a free `A` is still inferred, not rejected', () => {
-    const ce = new ComputeEngine();
     expect(JSON.stringify(ce.box(['Add', 'A', 1]).json)).not.toContain(
       'Error'
     );
   });
 
   test('uppercase booleans keep working', () => {
-    const ce = new ComputeEngine();
     expect(JSON.stringify(ce.box(['And', 'A', 'B']).json)).not.toContain(
       'Error'
     );
   });
 
   test('a user-declared single-uppercase FUNCTION is still not devolved', () => {
-    const ce = new ComputeEngine();
     ce.declare('F', '(real) -> real');
     expect(JSON.stringify(ce.box(['Add', 'F', 1]).json)).toContain('Error');
   });

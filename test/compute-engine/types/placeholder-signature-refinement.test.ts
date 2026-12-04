@@ -3,6 +3,11 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { expectTypeBetween } from '../../utils';
 import type { BoxedType } from '../../../src/common/type/boxed-type';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * A declared `unknown` slot in a function signature is a PLACEHOLDER the
  * definition refines, never a contract (ruled 2026-08-15;
@@ -51,7 +56,6 @@ function freshEngine(): ComputeEngine {
 
 describe('declared (unknown) -> unknown is refined by the definition', () => {
   test('parse route, head-call spelling: defines and evaluates', () => {
-    const ce = freshEngine();
     ce.declare('l_P', { signature: '(unknown) -> unknown' });
     const def = ce
       .parse('l_{P}(P)\\coloneq \\sqrt{P[1]^2+P[2]^2}', { strict: false })
@@ -63,7 +67,6 @@ describe('declared (unknown) -> unknown is refined by the definition', () => {
   });
 
   test('parse route, lambda spelling (plain name): defines and evaluates', () => {
-    const ce = freshEngine();
     ce.declare('g', { signature: '(unknown) -> unknown' });
     ce.parse(`g\\coloneq ${BODY}`, { strict: false }).evaluate();
     expect(
@@ -72,7 +75,6 @@ describe('declared (unknown) -> unknown is refined by the definition', () => {
   });
 
   test('API route, ce.assign: defines, and the stored type is the refined one', () => {
-    const ce = freshEngine();
     ce.declare('g', { signature: '(unknown) -> unknown' });
     ce.assign('g', ce.parse(BODY, { strict: false }));
     expectRefinedSignature(ce.box('g'));
@@ -82,7 +84,6 @@ describe('declared (unknown) -> unknown is refined by the definition', () => {
   });
 
   test('API route, declare-with-value: defines under the refined type', () => {
-    const ce = freshEngine();
     ce.declare('k', {
       type: '(unknown) -> unknown',
       value: ce.parse(BODY, { strict: false }),
@@ -98,7 +99,6 @@ describe('declared (unknown) -> unknown is refined by the definition', () => {
     // installed but the stored `(unknown) -> …` signature made the call site
     // treat the parameter as scalar and broadcast `[3,4]` into two
     // applications. The refined signature must drive the broadcast decision.
-    const ce = freshEngine();
     ce.declare('g', { signature: '(unknown) -> unknown' });
     ce.assign('g', ce.parse(BODY, { strict: false }));
     const r = ce.parse('g([3,4])', { strict: false }).evaluate();
@@ -108,7 +108,6 @@ describe('declared (unknown) -> unknown is refined by the definition', () => {
 
 describe('refinement is per-position', () => {
   test('concrete param is KEPT, unknown result refines', () => {
-    const ce = freshEngine();
     ce.declare('w', { signature: '(tuple<number, number>) -> unknown' });
     ce.assign('w', ce.parse('P \\mapsto P[1]+P[2]', { strict: false }));
     const t = ce.box('w').type.toString();
@@ -120,7 +119,6 @@ describe('refinement is per-position', () => {
   });
 
   test('unknown param with concrete result refines the param', () => {
-    const ce = freshEngine();
     ce.declare('v', { signature: '(unknown) -> number' });
     ce.assign('v', ce.parse(BODY, { strict: false }));
     expect(
@@ -134,7 +132,6 @@ describe('refinement is per-position', () => {
     // reconciled literal carries the sharpened `tuple<…>` result. A
     // single-pass refinement persisted `-> unknown` here and calls typed
     // `unknown` — re-creating the placeholder-stuck call sites.
-    const ce = freshEngine();
     ce.declare('w', { signature: '(tuple<number, number>) -> unknown' });
     ce.assign('w', ce.parse('P \\mapsto P', { strict: false }));
     expect(ce.box('w').type.toString()).toEqual(
@@ -194,7 +191,6 @@ describe('the refined signature follows the body', () => {
   test.each(['string', 'object', 'declare-with-value'] as const)(
     '%s declaration: a head bound AFTER the assignment refines the result',
     (spelling) => {
-      const ce = freshEngine();
       definePhi(ce, spelling, false);
       expect(ce.box('phi').type.toString()).toBe('(unknown) -> number');
       expect(ce.box(['phi', 'x']).type.toString()).toBe('number');
@@ -213,7 +209,6 @@ describe('the refined signature follows the body', () => {
   });
 
   test('before the head is bound, the result is still the wide one', () => {
-    const ce = freshEngine();
     ce.declare('c_1', 'function');
     ce.declare('phi', '(unknown) -> unknown');
     ce.assign('phi', ce.parse(PHI));
@@ -223,7 +218,6 @@ describe('the refined signature follows the body', () => {
   });
 
   test('a re-assignment refines the declaration, not the earlier refinement', () => {
-    const ce = freshEngine();
     ce.declare('f', '(unknown) -> unknown');
     ce.assign('f', ce.parse('(x) \\mapsto x + 1'));
     expect(ce.box('f').type.toString()).toBe('(unknown) -> number');
@@ -242,7 +236,6 @@ describe('the refined signature follows the body', () => {
     // argument maps `f` over its elements: the call
     // `f([[1, 2], [3, 4], [5, 6]])` is typed `list<list<list<number>>>`,
     // which holds its value.
-    const ce = freshEngine();
     ce.declare('f', '(unknown) -> unknown');
     ce.assign('f', ce.parse('(x) \\mapsto 1 + a x'));
     ce.assign('a', ce.parse('[1,2,3]'));
@@ -263,7 +256,6 @@ describe('the refined signature follows the body', () => {
   });
 
   test('a concrete declared slot stays the contract', () => {
-    const ce = freshEngine();
     ce.declare('c', 'function');
     ce.declare('g', '(number) -> unknown');
     ce.assign('g', ce.parse('(x) \\mapsto 1 + c(x)'));
@@ -272,7 +264,6 @@ describe('the refined signature follows the body', () => {
   });
 
   test('a named function assigned under the declaration refines it', () => {
-    const ce = freshEngine();
     ce.declare('sq', '(number) -> number');
     ce.assign('sq', ce.parse('(x) \\mapsto x^2'));
     ce.declare('f', '(unknown) -> unknown');
@@ -282,7 +273,6 @@ describe('the refined signature follows the body', () => {
   });
 
   test('a recursive body types and evaluates on both definition kinds', () => {
-    const ce = freshEngine();
     ce.declare('fact', '(unknown) -> unknown');
     ce.assign(
       'fact',
@@ -306,7 +296,6 @@ describe('the refined signature follows the body', () => {
   });
 
   test('an explicit retype replaces the skeleton of an operator definition', () => {
-    const ce = freshEngine();
     ce.declare('k', {
       signature: '(unknown) -> unknown',
       evaluate: ce.parse('(x) \\mapsto x'),
@@ -319,7 +308,6 @@ describe('the refined signature follows the body', () => {
   test('a lambda-backed operator definition follows its body too', () => {
     // `declare(…, { signature, evaluate })` installs an operator definition
     // that holds the lambda; an assignment keeps that representation.
-    const ce = freshEngine();
     ce.declare('c', 'function');
     ce.declare('k', {
       signature: '(unknown) -> unknown',
@@ -341,7 +329,6 @@ describe('the refined signature follows the body', () => {
 
 describe('`any` stays a contract', () => {
   test('a body that cannot accept every value is refused', () => {
-    const ce = freshEngine();
     ce.declare('h', { signature: '(any) -> any' });
     expect(() => ce.assign('h', ce.parse(BODY, { strict: false }))).toThrow(
       /not compatible/
@@ -349,7 +336,6 @@ describe('`any` stays a contract', () => {
   });
 
   test('parse route surfaces the refusal as an error value, not silence', () => {
-    const ce = freshEngine();
     ce.declare('h', { signature: '(any) -> any' });
     const def = ce.parse(`h\\coloneq ${BODY}`, { strict: false }).evaluate();
     expect(def.toString()).toMatch(/Error|incompatible/);
@@ -365,7 +351,6 @@ describe('lattice invariants preserved', () => {
     // because the element access typed `unknown`, which then "matched"
     // `matrix`). The placeholder ruling is implemented at the declaration
     // boundary instead — the raw relation must stay strict.
-    const ce = freshEngine();
     expect(ce.type('number').matches('unknown')).toBe(true);
     expect(ce.type('unknown').matches('number')).toBe(false);
   });
@@ -374,7 +359,6 @@ describe('lattice invariants preserved', () => {
     // `expression` and `value` are the content contracts that exclude the
     // markers; `unknown` is a type still to be inferred and every type is a
     // subtype of it (user decision D1, 2026-10-21).
-    const ce = freshEngine();
     expect(ce.type('nothing').matches('expression')).toBe(false);
     expect(ce.type('missing').matches('expression')).toBe(false);
     expect(ce.type('nothing').matches('unknown')).toBe(true);

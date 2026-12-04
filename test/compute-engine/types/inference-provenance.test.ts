@@ -6,6 +6,11 @@ import type {
   BoxedValueDefinition,
 } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // Inference provenance (phase 1 of
 // docs/TYPE-SYSTEM.md): every write of
@@ -32,7 +37,6 @@ function historyOf(
 
 describe('INFERENCE PROVENANCE — auto-declared anchor', () => {
   test('a user declaration records no entry (inferredType === false is the marker)', () => {
-    const ce = new ComputeEngine();
     ce.declare('d', 'integer');
     expect(historyOf(ce, 'd')).toEqual([]);
   });
@@ -41,7 +45,6 @@ describe('INFERENCE PROVENANCE — auto-declared anchor', () => {
 describe('INFERENCE PROVENANCE — inferred writes carry the enclosing operator as cause', () => {
   test('a no-op re-inference records nothing', () => {
     // Boxing writes no definition: `ce.infer()` commits the type of a use.
-    const ce = new ComputeEngine();
     ce.declare('x', 'number');
     const use = ce.box(['Multiply', 'x', 'v']);
     ce.infer([use]);
@@ -54,7 +57,6 @@ describe('INFERENCE PROVENANCE — inferred writes carry the enclosing operator 
 
 describe('INFERENCE PROVENANCE — an assumption writes nothing', () => {
   test('an assumption records no provenance entry at all', () => {
-    const ce = new ComputeEngine();
     ce.infer([ce.box(['Add', 'q', 1])]);
     const before = historyOf(ce, 'q');
     ce.assume(ce.parse('q > 0'));
@@ -88,7 +90,6 @@ describe('ASSIGNMENT NARROWING — a refining value narrows a use-inferred type 
   });
 
   test('widening from a wider value still works (direction rules intact)', () => {
-    const ce = new ComputeEngine();
     ce.assign('v', 5);
     expect(ce.box('v').type.toString()).toBe('integer');
     ce.assign('v', 2.5);
@@ -96,7 +97,6 @@ describe('ASSIGNMENT NARROWING — a refining value narrows a use-inferred type 
   });
 
   test('a DECLARED type is never narrowed by an assignment', () => {
-    const ce = new ComputeEngine();
     ce.declare('d', 'number');
     ce.assign('d', 5);
     expect(ce.box('d').type.toString()).toBe('number');
@@ -135,7 +135,6 @@ describe('ASSIGNMENT NARROWING — a refining value narrows a use-inferred type 
   test('an assignment-derived incumbent stays widen-only', () => {
     // No use ever informed `vasg`'s type — only assignments did. Narrowing
     // it would make the type oscillate as the assigned values alternate.
-    const ce = new ComputeEngine();
     ce.assign('vasg', 2.5);
     expect(ce.box('vasg').type.toString()).toBe('real');
     ce.assign('vasg', 5);
@@ -164,7 +163,6 @@ describe('ASSIGNMENT NARROWING — a refining value narrows a use-inferred type 
   });
 
   test('the narrow records a value-derived provenance entry with the value as cause', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'number');
     ce.infer([ce.box(['Multiply', 'x', 'v'])]);
     ce.assign('v', 5);
@@ -179,7 +177,6 @@ describe('ASSIGNMENT NARROWING — a refining value narrows a use-inferred type 
 
 describe('INFERENCE PROVENANCE — the history cap', () => {
   test('the oldest entry survives; the second-oldest is dropped', () => {
-    const ce = new ComputeEngine();
     const target: { _typeProvenance: TypeProvenanceEntry[] | undefined } = {
       _typeProvenance: undefined,
     };
@@ -225,7 +222,6 @@ describe('ASSIGNMENT TO A DECLARED `unknown` — the placeholder takes the value
   test('the type is MARKED inferred, so later evidence still refines it', () => {
     // The marker is what keeps the settled type a guess rather than a
     // contract: without it the next assignment would be held to `integer`.
-    const ce = new ComputeEngine();
     ce.declare('u', 'unknown');
     ce.assign('u', 5);
     const def = ce.lookupDefinition('u')!;
@@ -250,7 +246,6 @@ describe('ASSIGNMENT TO A DECLARED `unknown` — the placeholder takes the value
   });
 
   test('the move is recorded as value-derived', () => {
-    const ce = new ComputeEngine();
     ce.declare('u', 'unknown');
     ce.assign('u', 5);
     expect(historyOf(ce, 'u')).toEqual([['value-derived', 'integer', '5']]);
@@ -260,7 +255,6 @@ describe('ASSIGNMENT TO A DECLARED `unknown` — the placeholder takes the value
     // The whole change turns on `unknown` being a placeholder. `any` is the
     // contract spelling of "anything goes" and must NOT take the value's
     // type; a concrete declared type keeps rejecting values that do not fit.
-    const ce = new ComputeEngine();
     ce.declare('a_c', 'any');
     ce.assign('a_c', 5);
     expect(ce.box('a_c').type.toString()).toBe('any');
@@ -276,7 +270,6 @@ describe('ASSIGNMENT TO A DECLARED `unknown` — the placeholder takes the value
   });
 
   test('a non-numeric value settles the placeholder too', () => {
-    const ce = new ComputeEngine();
     ce.declare('s_u', 'unknown');
     ce.assign('s_u', ce.string('hi'));
     expect(ce.box('s_u').type.toString()).toBe('string');
@@ -285,7 +278,6 @@ describe('ASSIGNMENT TO A DECLARED `unknown` — the placeholder takes the value
 
 describe('INFERENCE PROVENANCE — parameter bindings', () => {
   test('a function-literal parameter records creation and body-use inference', () => {
-    const ce = new ComputeEngine();
     const fn = ce.box(['Function', ['Add', 'n', 1], 'n']);
     // The parameter operand of the canonical literal is bound to the
     // body-scope definition the auto-declare created.

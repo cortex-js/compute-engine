@@ -24,6 +24,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type Case = {
   declared: string | undefined;
   points: boolean;
@@ -190,7 +195,6 @@ describe('TYCHO ITEM 335: CARRIERS THAT ARE NOT ZIPPED, AND NON-LIST MASKS', () 
   // decision 2026-09-29; before, each cell was the whole range,
   // `[Range(1, ∞), Missing]`). A masked number is `NaN`.
   test('an infinite ordered carrier is zipped over the mask length', () => {
-    const ce = new ComputeEngine();
     const e = ce.box([
       'If',
       ['List', 'True', 'False'],
@@ -208,7 +212,6 @@ describe('TYCHO ITEM 335: CARRIERS THAT ARE NOT ZIPPED, AND NON-LIST MASKS', () 
   // error (selection rule of 2026-11-02). Before, a finite one was zipped and
   // each cell of an infinite one was the whole value.
   test('an unordered carrier under a mask is a static error', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['If', ['List', 'True', 'False'], 'Integers']);
     expect(e.type.toString()).toBe('error');
     expect(e.evaluate().operator).toBe('Error');
@@ -222,7 +225,6 @@ describe('TYCHO ITEM 335: CARRIERS THAT ARE NOT ZIPPED, AND NON-LIST MASKS', () 
   // order to pair its cells with the elements of the value, so it is a
   // static error.
   test('a set of booleans is not a condition', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['If', ['Set', 'True', 'False'], ['List', 1, 2]]);
     expect(e.type.toString()).toBe('error');
   });
@@ -232,7 +234,6 @@ describe('TYCHO ITEM 335: CARRIERS THAT ARE NOT ZIPPED, AND NON-LIST MASKS', () 
   // of docs/plans/2026-11-02-compiler-contraction-plan.md, which adds the
   // case.
   test('a condition declared as a set of booleans is not a condition', () => {
-    const ce = new ComputeEngine();
     ce.declare('M', 'set<boolean>');
     const e = ce.box(['If', 'M', ['List', 1, 2]]);
     expect(e.type.toString()).toBe('error');
@@ -267,20 +268,17 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
   }
 
   test('Range(1, ∞), box route', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['If', MASK as any, ['Range', 1, 'PositiveInfinity']]);
     check(ce, e, 'list<number>', '[1,NaN,3]');
   });
 
   test('Range(1, ∞), LaTeX restriction-brace route', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse('[1...\\infty]\\{[1,2,3]>1\\}');
     expect(e.operator).toBe('If');
     check(ce, e, 'list<number>', '[NaN,2,3]');
   });
 
   test('a lazy Map over Range(1, ∞), box route', () => {
-    const ce = new ComputeEngine();
     const e = ce.box([
       'If',
       MASK,
@@ -290,7 +288,6 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
   });
 
   test('a comprehension over Range(1, ∞), LaTeX restriction-brace route', () => {
-    const ce = new ComputeEngine();
     const e = ce.parse(
       '[2k \\operatorname{for} k=[1...\\infty]]\\{[1,2,3]>1\\}'
     );
@@ -303,7 +300,6 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
   // shorter than the mask truncates the result to its length, as a finite
   // carrier always has.
   test('a range with a free bound, box route', () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'integer');
     const e = ce.box(['If', MASK as any, ['Range', 1, 'n']]);
     const v = check(
@@ -320,7 +316,6 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
   });
 
   test('a range with a free bound, LaTeX restriction-brace route', () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'integer');
     const e = ce.parse('[1...n]\\{[1,2,3]>1\\}');
     expect(e.operator).toBe('If');
@@ -331,7 +326,6 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
   });
 
   test('a lazy Map over a range with a free bound is held', () => {
-    const ce = new ComputeEngine();
     ce.declare('n', 'integer');
     const e = ce.box(['If', MASK, ['Map', DOUBLE, ['Range', 1, 'n']]] as any);
     const v = check(
@@ -362,7 +356,6 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
   // whose own type is a tuple is one value (the first test of the next
   // group).
   test('a tuple held by a symbol with an ordered type is zipped', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'indexed_collection<number>');
     ce.assign('P', ce.box(['Tuple', 1, 2]));
     const e = ce.box(['If', ['List', 'True', 'False'], 'P']);
@@ -375,7 +368,6 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
 
 describe('TYCHO ITEM 335: CARRIERS THAT KEEP THEIR BEHAVIOR', () => {
   test('a tuple, a string and an infinite set are not zipped', () => {
-    const ce = new ComputeEngine();
     const probes: [unknown, string][] = [
       [['Tuple', 1, 2], '[(1, 2),(NaN, NaN),(1, 2)]'],
     ];
@@ -397,7 +389,6 @@ describe('TYCHO ITEM 335: CARRIERS THAT KEEP THEIR BEHAVIOR', () => {
   // position that is not selected, and a set has no positions. Before, a
   // string and an infinite set were repeated, and a finite set was zipped.
   test('a string or a set under a mask is a static error', () => {
-    const ce = new ComputeEngine();
     for (const carrier of [{ str: 'ab' }, 'Integers', ['Set', 1, 2]]) {
       const e = ce.box(['If', ['List', 'True', 'False'], carrier] as any);
       expect(e.type.toString()).toBe('error');
@@ -409,7 +400,6 @@ describe('TYCHO ITEM 335: COMPILED RESTRICTION OVER AN ORDERED CARRIER', () => {
   // An infinite carrier does not lower to JavaScript: the compilation falls
   // back to the interpreter, which answers the zipped cells.
   test('an infinite carrier falls back to the interpreter', () => {
-    const ce = new ComputeEngine();
     const e = ce.box([
       'If',
       ['List', 'True', 'False', 'True'],
@@ -468,7 +458,6 @@ describe('TYCHO ITEM 335: A UNION WITH A TUPLE OR A STRING ARM', () => {
   // union does not settle that the value is a string, so the value is
   // refused when the selection is evaluated.
   test('a string held under a string-or-list union is refused', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'string | list<string>');
     const e = ce.box(['If', MASK, 'P'] as any);
     ce.assign('P', ce.box({ str: 'ab' }));
@@ -499,7 +488,6 @@ describe('TYCHO ITEM 335: READING THE ELEMENTS OF AN ORDERED CARRIER', () => {
   // walks. Before, each element was read with `at(i)`, which restarted the
   // walk: about k²/2 predicate calls for a mask of length k.
   test('a lazy Filter over Range(1, ∞) walks its source once', () => {
-    const ce = new ComputeEngine();
     let calls = 0;
     ce.assign('p', (args) => {
       calls += 1;
@@ -524,7 +512,6 @@ describe('TYCHO ITEM 335: READING THE ELEMENTS OF AN ORDERED CARRIER', () => {
   });
 
   test('a large finite range is not materialized', () => {
-    const ce = new ComputeEngine();
     const start = Date.now();
     const v = ce
       .box(['If', ['List', 'True', 'False'], ['Range', 1, 1_000_000_000]])
@@ -539,7 +526,6 @@ describe('TYCHO ITEM 335: READING THE ELEMENTS OF AN ORDERED CARRIER', () => {
 
   // A range with an infinite lower bound has no first element to read.
   test('a range with an infinite lower bound is held', () => {
-    const ce = new ComputeEngine();
     const v = ce
       .box(['If', ['List', 'True', 'False'], ['Range', 'NegativeInfinity', 0]])
       .evaluate();
@@ -551,7 +537,6 @@ describe('TYCHO ITEM 335: READING THE ELEMENTS OF AN ORDERED CARRIER', () => {
   // than the mask and the result is truncated, as for a carrier whose length
   // is known. Before, the carrier was held.
   test('a carrier of unknown length that ends early truncates', () => {
-    const ce = new ComputeEngine();
     const e = ce.box([
       'If',
       ['List', 'True', 'False', 'True'],
@@ -571,7 +556,6 @@ describe('TYCHO ITEM 335: READING THE ELEMENTS OF AN ORDERED CARRIER', () => {
   // until the iteration limit: that stop does not prove that the carrier has
   // no more elements, so the restriction is held.
   test('a walk that stops at the iteration limit is held', () => {
-    const ce = new ComputeEngine();
     const v = ce
       .box([
         'If',
@@ -592,7 +576,6 @@ describe('TYCHO ITEM 335: THE HELD FORM AND THE EVALUATED FORM AGREE', () => {
   // cell is a held restriction. The unevaluated form presents the same cells
   // through its collection handlers.
   test('a tuple held by a symbol declared indexed_collection<number>', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'indexed_collection<number>');
     ce.assign('P', ce.box(['Tuple', 1, 2]));
     const e = ce.box(['If', ['List', 'True', ['Greater', 'y', 0]], 'P']);
@@ -608,7 +591,6 @@ describe('TYCHO ITEM 335: THE HELD FORM AND THE EVALUATED FORM AGREE', () => {
   // the evaluated form keeps the point whole at each position, and the held
   // form does not present as a collection of its coordinates.
   test('a point held under a union with a tuple arm', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'tuple<number, number> | list<number>');
     ce.assign('P', ce.box(['Tuple', 1, 2]));
     const e = ce.box(['If', ['List', 'True', ['Greater', 'y', 0]], 'P']);

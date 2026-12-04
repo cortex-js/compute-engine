@@ -41,6 +41,11 @@ import { isSubtype } from '../../../src/common/type/subtype';
 import { withoutUnreadLocals } from '../../utils';
 import type { Type } from '../../../src/common/type/types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type Json = any;
 
 const F = (body: Json, ...params: Json[]): Json => [
@@ -258,7 +263,6 @@ describe('row 426: routes and values', () => {
   test('the step of Tycho case 12 types as the direct Map and gives its value', () => {
     // `U + q(N)` with the helper `q(v) = Map(r, v)` spliced as an applied
     // literal, and `r` a recursive helper: `r(n) = n·s` for a whole `n ≥ 0`.
-    const ce = new ComputeEngine();
     ce.declare('s', 'real');
     ce.declare('r', 'function');
     ce.assign(
@@ -299,7 +303,6 @@ describe('row 426: routes and values', () => {
     // check of type handlers does not count the version advances of such
     // scratch events, so the canonicalization of `Apply` does not fail and
     // log "modified engine state while deriving a type".
-    const ce = new ComputeEngine();
     ce.declare('s', 'real');
     ce.declare('r', 'function');
     ce.assign(
@@ -488,7 +491,6 @@ describe('row 426 review: names and scopes', () => {
   });
 
   test('the index of a Sum does not type a parameter of the same name', () => {
-    const ce = new ComputeEngine();
     const sum = ['Sum', ['Multiply', 2, 'k'], ['Limits', 'k', 1, 3]];
     // `Reverse(k)` alone types `k` an indexed collection; the `2k` of the
     // `Sum` is the index, and adds nothing to it.
@@ -720,7 +722,6 @@ describe('row 426 third review: a plain value is copied at its assignment', () =
   ];
   for (const [label, make, expected] of stored) {
     test(`${label}: a parameter, sync and async`, async () => {
-      const ce = new ComputeEngine();
       ce.declare('f', 'function');
       ce.assign(
         'f',
@@ -742,7 +743,6 @@ describe('row 426 third review: a plain value is copied at its assignment', () =
       );
     });
     test(`${label}: a block local, sync and async`, async () => {
-      const ce = new ComputeEngine();
       const block: Json = [
         'Block',
         ['Declare', 'b', "'unknown'", 3],
@@ -756,7 +756,6 @@ describe('row 426 third review: a plain value is copied at its assignment', () =
   }
 
   test('a closure keeps the variable', () => {
-    const ce = new ComputeEngine();
     const addTo = (v: string) => F(['Add', 'u', v], 'u');
     // A closure over a block local and over a parameter reads the last
     // value: 1 + 10.
@@ -796,7 +795,6 @@ describe('row 426 third review: a plain value is copied at its assignment', () =
   });
 
   test('a lazy collection stored in a block local reads the value it was given', () => {
-    const ce = new ComputeEngine();
     const block: Json = [
       'Block',
       ['Declare', 'b', "'unknown'", ['List', 1, 2]],
@@ -810,7 +808,6 @@ describe('row 426 third review: a plain value is copied at its assignment', () =
 
 describe('row 426 third review: a fallthrough to Nothing', () => {
   test('the empty Block at the end keeps its nothing arm', () => {
-    const ce = new ComputeEngine();
     const literal = F(
       ['Block', ['If', 'c', ['Return', 1]], ['Block']],
       typed('c', 'boolean')
@@ -909,7 +906,6 @@ describe('row 426 third review: a stored value with an operator that binds names
   ];
   for (const [label, make, inCall, inBlock] of cases) {
     test(label, async () => {
-      const ce = new ComputeEngine();
       ce.declare('f', 'function');
       ce.assign(
         'f',
@@ -940,7 +936,6 @@ describe('row 426 third review: a stored value with an operator that binds names
   }
 
   test('a nested function literal stays a closure', () => {
-    const ce = new ComputeEngine();
     ce.assign('c', ce.True);
     const stored = (v: string): Json => ['If', 'c', F(['Add', 'u', v], 'u'), 0];
     ce.declare('f', 'function');
@@ -992,7 +987,6 @@ describe('row 426 fourth review: every store of a plain value copies it', () => 
   };
 
   test('Declare with a value', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign(
       'f',
@@ -1067,7 +1061,6 @@ describe('row 426 fourth review: every store of a plain value copies it', () => 
   test('the values of a dictionary', () => {
     // A third operand of `Declare` that is a dictionary is its attributes,
     // so the local is declared first and the dictionary is assigned to it.
-    const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign(
       'f',
@@ -1092,7 +1085,6 @@ describe('row 426 fourth review: every store of a plain value copies it', () => 
   });
 
   test('the target of a held assignment stays a name', () => {
-    const ce = new ComputeEngine();
     const v = ce
       .box([
         'Block',
@@ -1110,7 +1102,6 @@ describe('row 426 fifth review: the copy at assignment', () => {
   test('a destructuring assignment is simultaneous', () => {
     // The second leaf reads `x` as it was before the statement, 3, not the
     // 100 that the first leaf writes.
-    const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign(
       'f',
@@ -1136,7 +1127,6 @@ describe('row 426 fifth review: the copy at assignment', () => {
   test('a call whose head is a variable of the run applies the function held at the assignment', () => {
     // `g` is a parameter; `r := Hold(g(1))`, then `g` is given another
     // function. The stored call applies the first one.
-    const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign(
       'f',
@@ -1161,7 +1151,6 @@ describe('row 426 fifth review: the copy at assignment', () => {
     // block declares its own `h` after it. The `b` is the local of the
     // block, replaced by its value, 3, and the call still applies the outer
     // `h`: 6, not 1000.
-    const ce = new ComputeEngine();
     ce.declare('h', 'function');
     ce.assign('h', ce.box(F(['Multiply', 2, 'u'], 'u')));
     const block = ce.box([
@@ -1183,7 +1172,6 @@ describe('row 426 sixth review: the copy at assignment', () => {
     // As in the fifth review's case, with the inner `h` declared with a
     // signature: it is a function-valued variable of the block, and the
     // held call still applies the outer `h`: 6, not 1000.
-    const ce = new ComputeEngine();
     ce.declare('h', 'function');
     ce.assign('h', ce.box(F(['Multiply', 2, 'u'], 'u')));
     const block = ce.box([
@@ -1202,7 +1190,6 @@ describe('row 426 sixth review: the copy at assignment', () => {
   test('a shared dictionary of depth 30 is copied once per node', () => {
     // Each level holds the previous dictionary under two keys: 31 distinct
     // nodes, 2^30 paths. A walk that unfolds it does not finish.
-    const ce = new ComputeEngine();
     // The operands are boxed before the block: `r` and the `x` of the leaf
     // are global names, not locals of the block (`docs/plans/2026-11-11-bound-once-spec.md`, section 11).
     ce.declare('r', 'unknown');

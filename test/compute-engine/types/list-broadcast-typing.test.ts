@@ -4,6 +4,11 @@ import { isSubtype } from '../../../src/common/type/subtype';
 import type { Expression } from '../../../src/compute-engine/global-types';
 import { expectTypeBetween } from '../../utils';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * Honest result typing for list-broadcast numeric operators.
  * See docs/COLLECTIONS-MODEL.md.
@@ -266,7 +271,7 @@ describe('a union with a collection alternative is possibly-a-collection', () =>
   // `isPossiblyCollectionTyped` looked inside unions, `2b` claimed the
   // scalar `number` while its value could be a list.
   test('2b types broadcastable<number> for the union spelling', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('b', 'number | broadcastable<number>');
     expect(ce.box(['Multiply', 2, 'b']).type.toString()).toBe(
       'broadcastable<number>'
@@ -288,7 +293,7 @@ describe('a union with a collection alternative is possibly-a-collection', () =>
   });
 
   test('Abs of a list of integers has no infinite arm (CE-18)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['Abs', ['List', 1, 2]]).type.toString()).toBe(
       'list<integer<0..>^2>'
     );

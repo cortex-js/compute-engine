@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 //
 // Regression tests for the `String` and `Type` core operators (2026-07-10).
 //
@@ -14,25 +19,25 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('String operator joins values, not serialized forms', () => {
   test('string ++ number', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const s = ce.box(['String', { str: 'x = ' }, 3]).evaluate();
     expect(s.string).toBe('x = 3');
   });
 
   test('string ++ string', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.box(['String', { str: 'a' }, { str: 'b' }]).evaluate().string
     ).toBe('ab');
   });
 
   test('empty String() is the empty string', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['String']).evaluate().string).toBe('');
   });
 
   test('non-string operands use their default serialization', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const s = ce
       .box(['String', { str: 'value: ' }, ['Rational', 1, 2]])
       .evaluate();
@@ -40,7 +45,7 @@ describe('String operator joins values, not serialized forms', () => {
   });
 
   test('symbol operands contribute their value', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.assign('x', 42);
     expect(ce.box(['String', { str: 'x is ' }, 'x']).evaluate().string).toBe(
       'x is 42'
@@ -54,7 +59,7 @@ describe('StringJoin joins a collection of strings', () => {
   // now `(collection<string | character>, separator: string?) -> string`, and
   // variadic concatenation is `Join(a, b, …)` or `"\(a)\(b)"` interpolation.
   test('n-ary concatenation is now Join', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.box(['Join', { str: 'foo' }, { str: 'bar' }, { str: '!' }]).evaluate()
         .string
@@ -62,12 +67,12 @@ describe('StringJoin joins a collection of strings', () => {
   });
 
   test('an empty collection joins to the empty string', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['StringJoin', ['List']]).evaluate().string).toBe('');
   });
 
   test('a non-string operand is NOT coerced (it reports the type error)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // Unlike `String`, `StringJoin` does not coerce: the operand `3` is not a
     // string, so the expression never reduces to a string value. Rung 3 of
     // the error-propagation design keeps the non-coercion and changes only
@@ -81,7 +86,7 @@ describe('StringJoin joins a collection of strings', () => {
   });
 
   test('a single list of strings is joined', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce
         .box(['StringJoin', ['List', { str: 'a' }, { str: 'b' }, { str: 'c' }]])
@@ -90,7 +95,7 @@ describe('StringJoin joins a collection of strings', () => {
   });
 
   test('a single lazy collection (Map result) of strings is joined', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce
         .box([
@@ -102,7 +107,7 @@ describe('StringJoin joins a collection of strings', () => {
   });
 
   test('reversing the characters of a string round-trips through StringJoin', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce
         .box(['StringJoin', ['Reverse', ['Characters', { str: 'hello' }]]])
@@ -127,7 +132,7 @@ describe('StringFrom with the default format', () => {
     [['StringFrom', 'Pi'], 'pi'],
     [['StringFrom', ['Add', 'x', 1]], 'x + 1'],
   ])('%j', (expr, text) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(expr as any).evaluate().string).toBe(text);
   });
 });
@@ -138,7 +143,7 @@ describe('StringFrom joins a collection of code points', () => {
   // the handler's collection-join branches (['List',100,101,102] became the
   // list ["d","e","f"] instead of the joined "def").
   test('unicode-scalars over a list joins the code points', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce
         .box([
@@ -151,14 +156,14 @@ describe('StringFrom joins a collection of code points', () => {
   });
 
   test('unicode-scalars over a single integer (scalar path)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.box(['StringFrom', 100, { str: 'unicode-scalars' }]).evaluate().string
     ).toBe('d');
   });
 
   test('utf-8 round-trips through Utf8', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce
         .box(['StringFrom', ['Utf8', { str: 'héllo' }], { str: 'utf-8' }])
@@ -178,17 +183,17 @@ describe('StringFrom with no format decodes numbers as code points', () => {
     ce.box(['StringFrom', value]).evaluate();
 
   test('a single code point above the basic plane', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, 128287).string).toBe('🔟');
   });
 
   test('a list of code points (a regional-indicator pair)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, ['List', 127467, 127479]).string).toBe('🇫🇷');
   });
 
   test('an ASCII code point', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, 65).string).toBe('A');
   });
 
@@ -197,34 +202,34 @@ describe('StringFrom with no format decodes numbers as code points', () => {
   // quotes), which `StringFrom` returned until 2026-09-27; the description
   // promises `StringFrom(True)` is `"True"`.
   test('a string converts to its content', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, { str: 'hi' }).string).toBe('hi');
   });
 
   test('a boolean converts to its name', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, 'True').string).toBe('True');
   });
 
   test('a symbol keeps the printed form', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, 'x').string).toBe('x');
   });
 
   test('an expression keeps the printed form', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, ['Add', 'x', 1]).string).toBe('x + 1');
   });
 
   // A tuple carries the coordinates of a point, so it must not decode.
   test('a tuple of numbers keeps the printed form', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, ['Tuple', 65, 66]).string).toBe('(65, 66)');
   });
 
   // A list with a non-number element is printed, not refused.
   test('a list that holds a symbol keeps the printed form', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, ['List', 'x']).string).toBe('[x]');
   });
 
@@ -232,20 +237,20 @@ describe('StringFrom with no format decodes numbers as code points', () => {
   // nothing. That must not be read as an empty list of code points, or the
   // unresolved expression is lost.
   test('a list whose elements are unavailable keeps the printed form', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('xs', 'list<integer>');
     expect(from(ce, ['Take', 'xs', 2]).string).toContain('Take');
   });
 
   test('an empty list is the empty string', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, ['List']).string).toBe('');
   });
 
   // `NaN`, an infinity, a non-integer, a negative number and a complex
   // number are not code points, so with no format they keep printing.
   test('a number that cannot be a code point keeps the printed form', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, 'NaN').string).toBe('NaN');
     expect(from(ce, 'PositiveInfinity').string).toBe('+oo');
     expect(from(ce, 1.5).string).toBe('1.5');
@@ -255,7 +260,7 @@ describe('StringFrom with no format decodes numbers as code points', () => {
   });
 
   test('an explicit "default" format still prints a number', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.box(['StringFrom', 128287, { str: 'default' }]).evaluate().string
     ).toBe('128287');
@@ -265,7 +270,7 @@ describe('StringFrom with no format decodes numbers as code points', () => {
   // `"unicode-scalars"` format answers for it: `String.fromCodePoint` throws
   // a `RangeError`, which the evaluation reports as an `internal-error`.
   test('a code point above U+10FFFF is the same error as the explicit format', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     for (const expr of [
       ce.box(['StringFrom', 0x110000]).evaluate(),
       ce.box(['StringFrom', 0x110000, { str: 'unicode-scalars' }]).evaluate(),
@@ -280,7 +285,7 @@ describe('StringFrom with no format decodes numbers as code points', () => {
   // same unpaired UTF-16 code unit, and the string constructor replaces it
   // with U+FFFD REPLACEMENT CHARACTER, as it does for any lone surrogate.
   test('a lone surrogate answers the same as the explicit format', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(from(ce, 0xd800).string).toBe(
       ce.box(['StringFrom', 0xd800, { str: 'unicode-scalars' }]).evaluate()
         .string
@@ -297,12 +302,12 @@ describe('Characters splits a string into grapheme clusters', () => {
       .ops!.map((x) => x.string!);
 
   test('basic ASCII', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(chars(ce, 'abc')).toEqual(['a', 'b', 'c']);
   });
 
   test('empty string yields an empty list', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['Characters', { str: '' }]).evaluate().operator).toBe(
       'List'
     );
@@ -310,12 +315,12 @@ describe('Characters splits a string into grapheme clusters', () => {
   });
 
   test('astral (emoji) characters stay whole', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(chars(ce, 'a😀b')).toEqual(['a', '😀', 'b']);
   });
 
   test('a combining-mark sequence is one character', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // 'e' + U+0301 combining acute (NFD) is a single grapheme cluster.
     // Strings are NFC-normalized when boxed (boxed-string.ts), so the
     // cluster comes back as the precomposed U+00E9.
@@ -323,12 +328,12 @@ describe('Characters splits a string into grapheme clusters', () => {
   });
 
   test('a ZWJ emoji sequence is one character', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(chars(ce, 'a👨‍👩‍👧b')).toEqual(['a', '👨‍👩‍👧', 'b']);
   });
 
   test('matches GraphemeClusters (synonym)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const viaSynonym = ce
       .box(['GraphemeClusters', { str: 'a👨‍👩‍👧é' }])
       .evaluate()
@@ -339,7 +344,7 @@ describe('Characters splits a string into grapheme clusters', () => {
   test('a non-string operand is NOT coerced (it reports the type error)', () => {
     // Non-coercion survives rung 3; only the shape of the refusal changes
     // (the validation error bubbles out instead of freezing in place).
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['Characters', 3]).evaluate().operator).toBe('Error');
   });
 });
@@ -352,7 +357,7 @@ describe('StringSplit splits a string into substrings', () => {
       .ops!.map((x) => x.string!);
 
   test('no separator splits on runs of whitespace, dropping empty parts', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(split(ce, { str: '  foo bar  baz ' })).toEqual([
       'foo',
       'bar',
@@ -361,7 +366,7 @@ describe('StringSplit splits a string into substrings', () => {
   });
 
   test('explicit separator uses JS split semantics (empty parts kept)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(split(ce, { str: 'a,b,,c' }, { str: ',' })).toEqual([
       'a',
       'b',
@@ -371,7 +376,7 @@ describe('StringSplit splits a string into substrings', () => {
   });
 
   test('whitespace means the Unicode White_Space code points, not just ASCII', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // NBSP, narrow no-break space, ideographic space, NEL
     expect(split(ce, { str: 'a\u00a0b\u202fc\u3000d\u0085e' })).toEqual([
       'a',
@@ -385,7 +390,7 @@ describe('StringSplit splits a string into substrings', () => {
   test('a non-string operand is NOT coerced (it reports the type error)', () => {
     // Non-coercion survives rung 3; only the shape of the refusal changes
     // (the validation error bubbles out instead of freezing in place).
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['StringSplit', 3]).evaluate().operator).toBe('Error');
     expect(ce.box(['StringSplit', { str: 'a' }, 3]).evaluate().operator).toBe(
       'Error'
@@ -398,7 +403,7 @@ describe('StringSplit splits a string into substrings', () => {
     // means "split into user-perceived characters" (docs/STRING_ROADMAP.md,
     // ruling 2026-08-14). The rainbow flag (flag + VS16 + ZWJ + rainbow) is
     // one grapheme cluster containing two surrogate pairs.
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(split(ce, { str: 'a🏳️‍🌈b' }, { str: '' })).toEqual(['a', '🏳️‍🌈', 'b']);
     expect(split(ce, { str: '' }, { str: '' })).toEqual([]);
   });
@@ -412,14 +417,14 @@ describe('IntegerString preserves the sign', () => {
     ce.box(['IntegerString', ...ops]).evaluate().string!;
 
   test('negative integers keep their sign in base 10 and other bases', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(intString(ce, -42)).toBe('-42');
     expect(intString(ce, 42)).toBe('42');
     expect(intString(ce, -42, 16)).toBe('-2a');
   });
 
   test('DigitsFrom(IntegerString(n)) round-trips a negative integer', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const roundTrip = ce.box(['DigitsFrom', ['IntegerString', -42]]).evaluate();
     expect(roundTrip.re).toBe(-42);
   });
@@ -485,14 +490,14 @@ describe('IntegerString of a symbol stays unevaluated (CE-1295)', () => {
   });
 
   test('a symbol with an integer value is evaluated', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.assign('m', 255);
     ce.assign('c', 16);
     expect(ce.box(['IntegerString', 'm', 'c']).evaluate().string).toBe('ff');
   });
 
   test('a symbol with a value that is not an integer is a type error', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('x', 'real');
     ce.assign('x', 2.5);
     const r = ce.box(['IntegerString', 'x']).evaluate();
@@ -596,20 +601,20 @@ describe('DigitsFrom honours its base argument', () => {
     ce.box(['DigitsFrom', ...ops]).evaluate();
 
   test('an INTEGER base is used', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(digits(ce, { str: '101' }, 2).re).toBe(5);
     expect(digits(ce, { str: '2a' }, 16).re).toBe(42);
     expect(digits(ce, { str: 'z' }, 36).re).toBe(35);
   });
 
   test('a numeric STRING base is used', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(digits(ce, { str: '101' }, { str: '2' }).re).toBe(5);
     expect(digits(ce, { str: '2a' }, { str: '16' }).re).toBe(42);
   });
 
   test('the base-less form and the 0x/0b prefixes are unchanged', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(digits(ce, { str: '101' }).re).toBe(101);
     expect(digits(ce, { str: '-42' }).re).toBe(-42);
     expect(digits(ce, { str: '0xff' }).re).toBe(255);
@@ -617,7 +622,7 @@ describe('DigitsFrom honours its base argument', () => {
   });
 
   test('a base outside 2..36 is an error', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     for (const base of [1, 0, 37, 99]) {
       const e = digits(ce, { str: '101' }, base);
       expect(e.operator).toBe('Error');
@@ -626,7 +631,7 @@ describe('DigitsFrom honours its base argument', () => {
   });
 
   test('DigitsFrom(IntegerString(n, b), b) round-trips', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     for (const base of [2, 8, 16, 36]) {
       for (const n of [0, 5, 42, 1234, -77]) {
         const s = ce.box(['IntegerString', n, base]).evaluate();
@@ -638,7 +643,7 @@ describe('DigitsFrom honours its base argument', () => {
 
 describe('Type operator reports the canonical type without evaluating', () => {
   test('symbol bound to an integer', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.assign('y', 2047);
     expect(ce.box(['StringFrom', ['Type', 'y']]).evaluate().string).toBe(
       'integer'
@@ -646,21 +651,21 @@ describe('Type operator reports the canonical type without evaluating', () => {
   });
 
   test('number literal', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['StringFrom', ['Type', 2047]]).evaluate().string).toBe(
       '2047'
     );
   });
 
   test('string literal', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.box(['StringFrom', ['Type', { str: 'abc' }]]).evaluate().string
     ).toBe('string');
   });
 
   test('function expression with a free variable', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.box(['StringFrom', ['Type', ['Add', 1, 'x']]]).evaluate().string
     ).toBe('number');

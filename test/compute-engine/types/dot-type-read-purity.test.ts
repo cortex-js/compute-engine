@@ -18,9 +18,13 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 describe('a Dot type read builds nothing', () => {
   test('no expression is constructed during a cold read', () => {
-    const ce = new ComputeEngine();
     ce.declare('ar', 'real');
     const dot = ce.box(['Dot', ['Tuple', 'ar', 2], ['Tuple', 3, 4]]);
     const engine = ce as unknown as {
@@ -46,7 +50,6 @@ describe('a Dot type read builds nothing', () => {
   /** Components that are undeclared symbols are the case where a construction
    * could declare or infer during the read. */
   test('first and repeated reads leave the generation untouched', () => {
-    const ce = new ComputeEngine();
     const dot = ce.box(['Dot', ['Tuple', 'uu', 'vv'], ['Tuple', 1, 2]]);
 
     const before = ce._anyVersion;
@@ -61,7 +64,6 @@ describe('a Dot type read builds nothing', () => {
   });
 
   test('an undeclared component symbol keeps its type', () => {
-    const ce = new ComputeEngine();
     const dot = ce.box(['Dot', ['Tuple', 'uu', 'vv'], ['Tuple', 1, 2]]);
     dot.type;
     expect(ce.box('uu').type.toString()).toBe('unknown');
@@ -153,7 +155,6 @@ describe('the inner-product type table', () => {
   });
 
   test('non-numeric components of every other shape', () => {
-    const ce = new ComputeEngine();
     const shapes: unknown[] = [
       ['Dot', ['Tuple', 'True', 2], ['Tuple', 3, 4]],
       ['Dot', ['Tuple', "'a'", 2], ['Tuple', 3, 4]],
@@ -170,7 +171,6 @@ describe('the inner-product type table', () => {
     // written out — never wider than `broadcastable<number>`, which is what
     // the broadcast semantics guarantee. See `dot-point-list.test.ts` for the
     // matching evaluation.
-    const ce = new ComputeEngine();
     ce.declare('LL', 'list<integer>');
     const dot = ce.box(['Dot', ['Tuple', 'LL', 2], ['Tuple', 3, 4]]);
     expect(dot.type.toString()).toBe('list<integer>');
@@ -182,7 +182,6 @@ describe('the inner-product type table', () => {
     // exists because two imaginary parts can cancel to 0, which is real; a
     // single term has nothing to cancel against, so the product's own tier
     // stands — the same single-argument shortcut `addType` takes.
-    const ce = new ComputeEngine();
     ce.declare('w', 'imaginary');
     expect(ce.box(['Dot', ['Tuple', 'w'], ['Tuple', 2]]).type.toString()).toBe(
       'imaginary'
@@ -196,7 +195,6 @@ describe('the inner-product type table', () => {
     // are opposites — recognizing that would re-implement `Add`'s term
     // combining inside a type read, which is the construction this rewrite
     // removes. Strictly wider, accepted under the 2026-08-22 ruling.
-    const ce = new ComputeEngine();
     ce.declare('z', 'complex');
     expect(
       ce.box(['Dot', ['Tuple', 'z', 'z'], ['Tuple', 1, -1]]).type.toString()
@@ -218,7 +216,6 @@ describe('the inner-product type table', () => {
   });
 
   test('components declared `number`', () => {
-    const ce = new ComputeEngine();
     ce.declare('an', 'number');
     ce.declare('bn', 'number');
     const dot = ce.box(['Dot', ['Tuple', 'an', 'bn'], ['Tuple', 'an', 'bn']]);
@@ -233,7 +230,6 @@ describe('the inner-product type table', () => {
     // of the engine uses — a bare `real` symbol of unknown finiteness is read
     // as a finite real, which is already what `Multiply(a, b)` reports for two
     // such symbols. Narrower than before, and ruled correct on 2026-08-22.
-    const ce = new ComputeEngine();
     ce.declare('ar', 'real');
     ce.declare('br', 'real');
     const dot = ce.box(['Dot', ['Tuple', 'ar', 'br'], ['Tuple', 1, 2]]);
@@ -244,7 +240,6 @@ describe('the inner-product type table', () => {
     // The same fold and the same ruling, one tier down: `integer` (which
     // admits ±∞) came from `Multiply(a, 1)` folding to `a`; the ladder reads
     // the symbol as a generic finite integer.
-    const ce = new ComputeEngine();
     ce.declare('ai', 'integer');
     ce.declare('bi', 'integer');
     const dot = ce.box(['Dot', ['Tuple', 'ai', 'bi'], ['Tuple', 1, 2]]);
@@ -255,7 +250,6 @@ describe('the inner-product type table', () => {
     // Unchanged by the rewrite: with symbols on both sides there was no
     // multiplication by a literal to fold, so the constructed form already
     // reported the ladder's answer.
-    const ce = new ComputeEngine();
     ce.declare('sx', 'real');
     const dot = ce.box(['Dot', ['Tuple', 'sx', 'sx'], ['Tuple', 'sx', 'sx']]);
     expect(dot.type.toString()).toBe('real');
@@ -264,7 +258,6 @@ describe('the inner-product type table', () => {
   test('a declared vector symbol has no components to read', () => {
     // `rank1Components` declines (a symbol has a type but no operands), so the
     // handler falls back to the operator's declared `number` result.
-    const ce = new ComputeEngine();
     ce.declare('V1', 'vector<3>');
     ce.declare('V2', 'vector<3>');
     expect(ce.box(['Dot', 'V1', 'V2']).type.toString()).toBe('number');

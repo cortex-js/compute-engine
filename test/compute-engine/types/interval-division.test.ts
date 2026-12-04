@@ -1,8 +1,13 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 describe('inferred ranges for quotients and reciprocal powers', () => {
   it('a quotient of zero-excluding ranges carries the reciprocal interval', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('x', 'real<2<..<3>');
     e.declare('y', 'real<1<..<2>');
     expect(e.box(['Divide', 'x', 'y']).type.toString()).toBe('real<1<..<3>');
@@ -20,7 +25,7 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
     // `~oo` (type `~oo <: infinity`) and `0/0` to `NaN`, neither a `real`.
     // The union is strictly tighter than `number`: a real ÷ real quotient
     // is never a non-real finite complex.
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('z', 'real<-1..1>');
     e.declare('w', 'real<0..1>');
     e.declare('r', 'real');
@@ -38,7 +43,7 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
   });
 
   it('an open endpoint at zero excludes zero; an unbounded divisor gives an open 0', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('p', 'real<0<..>');
     expect(e.box(['Divide', 1, 'p']).type.toString()).toBe('real<0<..>');
     e.declare('q', 'real<3<..>');
@@ -50,7 +55,7 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
   });
 
   it('the integer arms: quotient and negative power keep the rational tier with bounds', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('k', 'integer<1..3>');
     expect(e.box(['Divide', 1, 'k']).type.toString()).toBe(
       'rational<0.3333..1>'
@@ -68,7 +73,7 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
     // `0^-2` evaluates to `~oo`; a base range admitting 0 must not fall
     // back to `rational<0..>` / `real<0..>` (dual-review catch — the same
     // obligation `Divide` meets for a zero-admitting divisor).
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('n', 'integer<-2..2>');
     e.declare('q', 'real<-1..1>');
     e.declare('w', 'real<0..1>');
@@ -88,7 +93,7 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
     // this is the unknown-finiteness residue. The divisor is a finite real
     // that is not zero, so the quotient is never `~oo` or `NaN`: it has the
     // type of the numerator, as `(1/2)·x` does.
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('x', 'real | signed_infinity');
     e.declare('p', 'real<1..2>');
     expect(e.box(['Divide', 'x', 'p']).type.toString()).toBe('real | signed_infinity');
@@ -101,13 +106,13 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
     // bound underflows to a CLOSED 0 in double arithmetic; feeding that
     // to a reciprocal would be unsound, so the gate is on the COMPUTED
     // power and the pre-existing sign arm answers (dual-review catch).
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('t', 'real<1e-300..>');
     expect(e.box(['Power', 't', -2]).type.toString()).toBe('real<0<..>');
   });
 
   it('route parity: a structural Power(x, -1) agrees with Divide(1, x)', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('x', 'real<2<..<3>');
     const viaDivide = e.box(['Divide', 1, 'x']).type.toString();
     const structural = e
@@ -122,7 +127,7 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
   it('a structural n-ary Divide is typed one divisor at a time', () => {
     // `x / y / y` is `(x / y) / y`: with `x` in (2, 3) and `y` in (1, 2),
     // `x / y` is in (1, 3), and the quotient by `y` again is in (0.5, 3).
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('x', 'real<2<..<3>');
     e.declare('y', 'real<1<..<2>');
     const t = e
@@ -134,7 +139,7 @@ describe('inferred ranges for quotients and reciprocal powers', () => {
   });
 
   it('a numerator that attains zero attains the quotient 0', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('a', 'real<0..1>');
     e.declare('y', 'real<1<..<2>');
     expect(e.box(['Divide', 'a', 'y']).type.toString()).toBe('real<0..<1>');
@@ -149,7 +154,7 @@ describe('quotients and powers of empty-range operands', () => {
     // `MatrixPower` typed `matrix`, and the broadcast exemption saw a
     // matrix too. A value-less operand has no shape: the application is
     // `never`, on every route (pre-existing defect, fixed 2026-08-29).
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('m', 'integer<2<..<3>');
     expect(e.box('m').type.toString()).toBe('never');
     for (const n of [2, -2, -1, 3])

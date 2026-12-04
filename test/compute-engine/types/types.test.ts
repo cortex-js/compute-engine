@@ -5,6 +5,11 @@ import { typeToString } from '../../../src/common/type/serialize';
 import { isSubtype, narrow } from '../../../src/common/type/subtype';
 import { engine as ce } from '../../utils';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 describe('NUMERIC TYPES', () => {
   it('should recognize the type of a number', () => {
     const expr = ce.parse('3');
@@ -123,7 +128,7 @@ describe('NUMERIC SUBTYPES', () => {
 // https://github.com/cortex-js/compute-engine/issues/235
 describe('BROADCASTABLE FUNCTIONS WITH UNION TYPES', () => {
   it('should accept number | list arguments for Multiply', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('a', 'number | list');
     ce.declare('b', 'number | list');
     const expr = ce.expr(['Multiply', 'a', 'b']);
@@ -131,7 +136,7 @@ describe('BROADCASTABLE FUNCTIONS WITH UNION TYPES', () => {
   });
 
   it('should accept number | list arguments for Add', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('a', 'number | list');
     ce.declare('b', 'number | list');
     const expr = ce.expr(['Add', 'a', 'b']);
@@ -139,7 +144,7 @@ describe('BROADCASTABLE FUNCTIONS WITH UNION TYPES', () => {
   });
 
   it('should accept any-typed arguments for Multiply', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('a', 'any');
     ce.declare('b', 'any');
     const expr = ce.expr(['Multiply', 'a', 'b']);
@@ -147,7 +152,7 @@ describe('BROADCASTABLE FUNCTIONS WITH UNION TYPES', () => {
   });
 
   it('should accept unknown-typed arguments for Multiply', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('a', 'unknown');
     ce.declare('b', 'unknown');
     const expr = ce.expr(['Multiply', 'a', 'b']);
@@ -155,7 +160,7 @@ describe('BROADCASTABLE FUNCTIONS WITH UNION TYPES', () => {
   });
 
   it('should evaluate Multiply with list-valued symbols', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('a', 'number | list');
     ce.declare('b', 'number | list');
     ce.assign('a', ['List', 1, 2, 3]);
@@ -191,7 +196,7 @@ describe('OPEN EXTENTS IN LIST TYPES', () => {
   });
 
   test('the type of a declared symbol prints the open extent as ?', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('h', 'matrix<integer^(2x?)>');
     expect(ce.symbol('h').type.toString()).toBe('matrix<integer^(2x?)>');
     ce.declare('k', 'matrix<integer^(2x?)>');
@@ -280,7 +285,7 @@ describe('ZERO-LENGTH AXES IN LIST TYPES', () => {
   });
 
   test('the empty list literal is a value of a list type whose first axis is 0', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['List']).type.toString()).toBe('list<never>');
     expect(ce.box(['List']).type.matches('list<integer^0>')).toBe(true);
     expect(ce.box(['List']).type.matches('matrix<integer^(0x2)>')).toBe(true);
@@ -292,13 +297,13 @@ describe('ZERO-LENGTH AXES IN LIST TYPES', () => {
   });
 
   test('the type of a declared symbol keeps the zero axis', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('w', 'matrix<integer^(2x0)>');
     expect(ce.symbol('w').type.toString()).toBe('matrix<integer^(2x0)>');
   });
 
   test('a literal with empty rows is a value of a matrix type with a zero axis', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const rows = ce.box(['List', ['List'], ['List']]);
     // `matrix<never^(2x0)>`: the serializer writes the `matrix` head for a
     // numeric element type only.

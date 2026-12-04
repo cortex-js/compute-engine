@@ -10,6 +10,11 @@ import {
 import { typeToString } from '../../../src/common/type/serialize';
 import type { Expression } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * # Stage 2 effect contracts — the consolidated suite
  *
@@ -87,7 +92,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
   /** An engine with all three callback flavors installed under one name each,
    * plus the pure control and the second HOF `applyAll: g ↦ Map(g, [1,2])`. */
   function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.assign('assignedDraw', ce.box(DRAWING_LAMBDA));
     ce.assign('assignedPure', ce.box(PURE_LAMBDA));
     // An OPAQUE declaration: no body to infer from, the contract is the
@@ -239,7 +243,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     const RANDOM_ARROW = { str: '(real) random -> real' };
 
     it('`(g: (real) random -> real) ↦ Map(g, xs)` carries `random` on its own arrow', () => {
-      const ce = new ComputeEngine();
       const literal = ce.box([
         'Function',
         ['Map', 'g', ['List', 1, 2]],
@@ -251,7 +254,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     it('an `invokes: false` position contributes nothing — `(g) ↦ List(g)` stays pure', () => {
       // The container only STORES the value; the same gate the runtime channel
       // applies to the latent half of a contribution.
-      const ce = new ComputeEngine();
       for (const body of [
         ['List', 'g'],
         ['Tuple', 'g', 1],
@@ -264,7 +266,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     });
 
     it('direct application is unchanged, and an UNANNOTATED parameter stays optimistic', () => {
-      const ce = new ComputeEngine();
       expect(
         outerArrowEffects(
           ce.box([
@@ -291,7 +292,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
       // STORING a literal still contributes ∅ (pinned in
       // `user-function-purity.test.ts`, "Literals are inference boundaries").
       // Only an INVOKING position projects the latent set.
-      const ce = new ComputeEngine();
       const literal = ce.box([
         'Function',
         ['Map', DRAWING_LAMBDA, ['List', 1, 2]],
@@ -301,7 +301,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     });
 
     it('an inline literal in an `invokes: false` position stays pure', () => {
-      const ce = new ComputeEngine();
       for (const body of [
         ['List', DRAWING_LAMBDA],
         ['Tuple', DRAWING_LAMBDA, 1],
@@ -312,7 +311,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     });
 
     it('a RESOLVED named global operand contributes its binding’s arrow', () => {
-      const ce = new ComputeEngine();
       ce.box(['Assign', 'globalDraw1', DRAWING_LAMBDA]).evaluate();
       ce.box([
         'Assign',
@@ -330,7 +328,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     it('an UNRESOLVED name in a callback position contributes `{any}`', () => {
       // The dependency-order ruling, applied to the operand channel: unknown
       // is `{any}`, exactly as for an unresolved HEAD.
-      const ce = new ComputeEngine();
       expect(
         outerArrowEffects(
           ce.box(['Function', ['Map', 'neverDeclared1', ['List', 1, 2]], 'xs'])
@@ -341,7 +338,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     it('…but an ordinary free symbol under a callback-free head does NOT', () => {
       // The gate that keeps the previous rule from collapsing every literal
       // with a free variable to the top: `Add` declares no callback parameter.
-      const ce = new ComputeEngine();
       expect(
         outerArrowEffects(
           ce.box(['Function', ['Add', 'x', 'neverDeclared2'], 'x'])
@@ -360,7 +356,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
       // this an ill-typed program rather than a projection question. `any` is
       // not provably disjoint from `function`, so the operand is still
       // admitted and the gate below is the one under test.
-      const ce = new ComputeEngine();
       ce.declare('numericK1', 'any');
       ce.box(['Assign', 'numericK1', 5]).evaluate();
       expect(
@@ -373,7 +368,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     it('…and a provably non-callable one is rejected before it gets there', () => {
       // The companion to the above: the inferred `integer` binding no
       // longer reaches the projection at all.
-      const ce = new ComputeEngine();
       ce.box(['Assign', 'numericK2', 5]).evaluate();
       expect(
         ce.box(['Map', 'numericK2', ['List', 1, 2]]).errors[0]?.toString()
@@ -387,7 +381,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
       // installed arrow does NOT re-stamp when the captured global is
       // reassigned — that residual staleness is hole 3's other half — while
       // `effectsOf` resolves through the CURRENT binding at every application.
-      const ce = new ComputeEngine();
       ce.box(['Assign', 'globalDraw2', DRAWING_LAMBDA]).evaluate();
       ce.box([
         'Assign',
@@ -413,7 +406,6 @@ describe('1 — inline / assigned / opaque `{random}` callbacks', () => {
     });
 
     it('the projection is label-blind — a `scope` parameter projects the same way', () => {
-      const ce = new ComputeEngine();
       expect(
         outerArrowEffects(
           ce.box([
@@ -452,7 +444,6 @@ describe('2 — a named callback with a pending draw keeps its frame', () => {
   const SHUFFLER = 'n \\mapsto \\mathrm{RandomShuffle}(\\mathrm{Range}(1, n))';
 
   function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
     ce.assign('shuffleTo', ce.parse(SHUFFLER));
     ce.assign('rangeTo', ce.parse('n \\mapsto \\mathrm{Range}(1, n)'));
     return ce;
@@ -526,7 +517,6 @@ describe('3 — an incomplete estimator keeps the frame with no label', () => {
   const body = ['NIntegrate', INTEGRAND, 0, 'n'];
 
   it('the expression is PURE — the noise-floor convention', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['WithRandomSeed', 42, body]);
     expect(eff(e)).toBe(undefined);
     expect(e.isPure).toBe(true);
@@ -535,7 +525,6 @@ describe('3 — an incomplete estimator keeps the frame with no label', () => {
   });
 
   it('the reading mode is a FIELD, not a label', () => {
-    const ce = new ComputeEngine();
     const def = ce.box(body).operatorDefinition!;
     expect(def.readsRandomFrame).toBe(true);
     expect(def.effects).toBe(undefined);
@@ -543,7 +532,6 @@ describe('3 — an incomplete estimator keeps the frame with no label', () => {
   });
 
   it('the survivor keeps the frame on all three routes', () => {
-    const ce = new ComputeEngine();
     const routes = {
       box: ce.box(['WithRandomSeed', 42, body]),
       parse: ce.parse(
@@ -556,7 +544,6 @@ describe('3 — an incomplete estimator keeps the frame with no label', () => {
   });
 
   it('binding `n` later replays the value of binding it from the start', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['WithRandomSeed', 42, body]);
     const fromTheStart = e.subs({ n: 1 }).evaluate();
     const viaSurvivor = e.evaluate().subs({ n: 1 }).evaluate();
@@ -565,7 +552,6 @@ describe('3 — an incomplete estimator keeps the frame with no label', () => {
 
   it('control: a frame-blind pure body releases the frame', () => {
     // Same shape, same purity — only the `readsRandomFrame` field differs.
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['WithRandomSeed', 42, ['Add', 'n', 1]])
@@ -604,7 +590,6 @@ describe('4 — `Hold` is inert; `ReleaseHold` resurfaces', () => {
   }
 
   it('`Hold(Random())` is ∅ and pure, on every route', () => {
-    const ce = new ComputeEngine();
     for (const [route, e] of Object.entries(
       routes(
         ce,
@@ -619,7 +604,6 @@ describe('4 — `Hold` is inert; `ReleaseHold` resurfaces', () => {
   });
 
   it('`ReleaseHold(Hold(Random()))` is `{random}`, on every route', () => {
-    const ce = new ComputeEngine();
     for (const [route, e] of Object.entries(
       routes(
         ce,
@@ -634,7 +618,6 @@ describe('4 — `Hold` is inert; `ReleaseHold` resurfaces', () => {
   });
 
   it('a SYMBOL bound to the held value resolves through the binding', () => {
-    const ce = new ComputeEngine();
     ce.assign('heldDraw', ce.box(['Hold', ['Random']]));
     expect(eff(ce.box(['ReleaseHold', 'heldDraw']))).toEqual(['random']);
     // …and a held PURE content stays pure through the forcing position.
@@ -643,7 +626,6 @@ describe('4 — `Hold` is inert; `ReleaseHold` resurfaces', () => {
   });
 
   it('the inertness is about ACCOUNTING: releasing really does draw', () => {
-    const ce = new ComputeEngine();
     const released = ce.box(['ReleaseHold', ['Hold', ['Random']]]);
     const a = released.evaluate().re;
     const b = released.evaluate().re;
@@ -652,7 +634,6 @@ describe('4 — `Hold` is inert; `ReleaseHold` resurfaces', () => {
   });
 
   it('held content never pins a frame — the Hold exception, now derived', () => {
-    const ce = new ComputeEngine();
     for (const [route, e] of Object.entries({
       box: ce.box(['WithRandomSeed', 3, ['Hold', ['Random']]]),
       parse: ce.parse(
@@ -669,7 +650,6 @@ describe('4 — `Hold` is inert; `ReleaseHold` resurfaces', () => {
   it('a RELEASE inside a frame does owe the frame its draws', () => {
     // The mirror of the previous case: the quote layer is stripped there, so
     // the draw is a real, framed draw and replays.
-    const ce = new ComputeEngine();
     const e = ce.box([
       'WithRandomSeed',
       5,
@@ -1006,7 +986,6 @@ describe('5 — `invokes: false` containers are pure to build', () => {
 // ───────────────────────────────────────────────────────────────────────────
 describe('6 — discharge', () => {
   it('`WithRandomSeed` discharges `random` on its held body, on every route', () => {
-    const ce = new ComputeEngine();
     for (const [route, e] of Object.entries({
       box: ce.box(['WithRandomSeed', 42, ['Random']]),
       parse: ce.parse('\\mathrm{WithRandomSeed}(42, \\mathrm{Random}())'),
@@ -1023,7 +1002,6 @@ describe('6 — discharge', () => {
   it('a framed draw really is referentially transparent', () => {
     // The claim the discharge makes, checked rather than asserted: the same
     // expression evaluates to the same value.
-    const ce = new ComputeEngine();
     const e = ce.box(['WithRandomSeed', 42, ['Random']]);
     expect(e.evaluate().isSame(e.evaluate())).toBe(true);
     // …and an UNFRAMED draw is not.
@@ -1041,7 +1019,6 @@ describe('6 — discharge', () => {
     //
     // Spelling-insensitive: the callback is NAMED here and inline in the
     // five-shape table below.
-    const ce = new ComputeEngine();
     ce.assign('drawEach', ce.box(DRAWING_LAMBDA));
     expect(
       eff(ce.box(['WithRandomSeed', 42, ['Map', 'drawEach', ['List', 1, 2]]]))
@@ -1060,7 +1037,6 @@ describe('6 — discharge', () => {
   });
 
   it('a `{scope}` write PASSES THROUGH — the frame absorbs draws, not writes', () => {
-    const ce = new ComputeEngine();
     ce.declare('ctr6', 'integer');
     for (const [route, e] of Object.entries({
       box: ce.box([
@@ -1082,7 +1058,6 @@ describe('6 — discharge', () => {
   });
 
   it('the definition declares the discharge, and DELIMITS rather than draws', () => {
-    const ce = new ComputeEngine();
     const def = ce.box(['WithRandomSeed', 1, 1]).operatorDefinition!;
     expect(def.discharges).toEqual({ 1: ['random'] });
     expect(def.effects).toBe(undefined);
@@ -1093,7 +1068,6 @@ describe('6 — discharge', () => {
   });
 
   it('discharging from an `{any}` body computes ¬{random}', () => {
-    const ce = new ComputeEngine();
     // A legacy `pure: false` declaration translates to `{any}` — unclassified
     // impurity — never to `{scope}`.
     ce.declare('opaqueAny6', {
@@ -1123,7 +1097,6 @@ describe('6 — discharge', () => {
     // "frame participation requires explicit declaration — `any` (and an
     // unknown operator) never pins a seed frame." Conservatism inverts on this
     // axis: pinning forever is the harm.
-    const ce = new ComputeEngine();
     ce.declare('opaqueSurvivor6', {
       signature: '(number) -> number',
       pure: false,
@@ -1146,7 +1119,6 @@ describe('6 — discharge', () => {
     const DRAWING_VIEW = ['Map', DRAWING_LAMBDA, ['Range', 1, 6]];
 
     it('the five shapes', () => {
-      const ce = new ComputeEngine();
       const table = [
         // an unframed draw
         [['Random'], ['random']],
@@ -1172,7 +1144,6 @@ describe('6 — discharge', () => {
       // `[… for k = …]` builds a `Comprehension` — a lazy view that binds its
       // own variable, so its BODY is the per-element work (no `Function` node)
       // and its CLAUSES are the source.
-      const ce = new ComputeEngine();
       for (const [route, e] of Object.entries({
         parse: ce.parse(
           '\\mathrm{WithRandomSeed}(42, [\\mathrm{Random}() \\text{ for } k = [1..6]])'
@@ -1207,7 +1178,6 @@ describe('6 — discharge', () => {
       // tuple or dictionary" — value position propagates through the literal
       // containers exactly as it does in the pending-draw walk, and through
       // the statement a `Block` returns.
-      const ce = new ComputeEngine();
       for (const [label, body] of Object.entries({
         'List': ['List', DRAWING_VIEW, 1],
         'Tuple': ['Tuple', DRAWING_VIEW, 1],
@@ -1223,7 +1193,6 @@ describe('6 — discharge', () => {
     });
 
     it('a container of only in-frame or pure cells keeps its discharge', () => {
-      const ce = new ComputeEngine();
       for (const [label, body] of Object.entries({
         // Draws made in the frame's own extent — the genuine discharge.
         'framed draws': ['List', ['Random'], ['Random']],
@@ -1242,7 +1211,6 @@ describe('6 — discharge', () => {
     });
 
     it('positive proof only — a view with no draws to escape stays pure', () => {
-      const ce = new ComputeEngine();
       // A lazy view whose ELEMENT work is pure: discharging nothing is fine,
       // and the shape alone must not flip it.
       expect(
@@ -1267,7 +1235,6 @@ describe('6 — discharge', () => {
       // The item-132 distinction, kept: a per-site frame WITHIN the callback
       // materializes its value inside itself, so the arrow stays pure and a
       // `Map` over it stays pure. A frame OUTSIDE a lazy view is the escape.
-      const ce = new ComputeEngine();
       const perSite = ce.box([
         'Function',
         ['WithRandomSeed', 42, ['Random']],
@@ -1308,7 +1275,6 @@ describe('6 — discharge', () => {
 // ───────────────────────────────────────────────────────────────────────────
 describe('7 — overload arms', () => {
   it('the per-application effects are the RESOLVED arm’s', () => {
-    const ce = new ComputeEngine();
     ce.declare('Roll7', {
       signature: '((integer) random -> integer) & ((string) -> string)',
       evaluate: (ops) => ops[0],
@@ -1327,7 +1293,6 @@ describe('7 — overload arms', () => {
   it('INCOMPARABLE effect sets are not compared — declaration order decides', () => {
     // `{random}` and `{scope}` are pairwise incomparable singletons: no subset
     // relation, so the tie falls through to the existing rule (first arm).
-    const ce = new ComputeEngine();
     ce.declare('Tie7', {
       signature: '((number) random -> rational) & ((number) scope -> integer)',
       evaluate: (ops) => ops[0],
@@ -1337,7 +1302,6 @@ describe('7 — overload arms', () => {
   });
 
   it('a SUBSET effect set is more specific among arms equal by argument type', () => {
-    const ce = new ComputeEngine();
     ce.declare('Sub7', {
       signature: '((number) scope -> rational) & ((number) -> integer)',
       evaluate: (ops) => ops[0],
@@ -1364,7 +1328,6 @@ describe('7 — overload arms', () => {
 // ───────────────────────────────────────────────────────────────────────────
 describe('8 — partial-application effect timing', () => {
   it('`scope`: zero writes at partial application, exactly one at saturation', () => {
-    const ce = new ComputeEngine();
     ce.assign('n8', 0);
     const writing = [
       'Function',
@@ -1385,7 +1348,6 @@ describe('8 — partial-application effect timing', () => {
     // Inside one frame the stream is deterministic, so a probe `Random()`
     // placed after the partial application reports how many draws it consumed:
     // `stream[0]` if none.
-    const ce = new ComputeEngine();
     const [first] = [
       ...ce
         .box(['WithRandomSeed', 42, ['List', ['Random'], ['Random']]])
@@ -1431,7 +1393,6 @@ describe('9 — confined vs escaping vs conditional-declare', () => {
     ce.lookupDefinition(name)!['operator'].effects;
 
   it('a `Declare` that DOMINATES the `Assign` is confined → pure, and observably so', () => {
-    const ce = new ComputeEngine();
     ce.box([
       'Assign',
       'confined9',
@@ -1456,7 +1417,6 @@ describe('9 — confined vs escaping vs conditional-declare', () => {
   });
 
   it('a write through to an OUTER binding is escaping → `{scope}`, and observably so', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'counter9', 0]).evaluate();
     // The default-`!scope` ceiling refuses a BARE install of an escaping
     // writer; the stated contract opts in (ruled 2026-08-15). `declare` with
@@ -1487,7 +1447,6 @@ describe('9 — confined vs escaping vs conditional-declare', () => {
     // "The runtime `effectsOf` walk contributes `{scope}` for EVERY writer
     // application, with no binding analysis." Sound by direction: the runtime
     // channel may over-approximate what inference proved, never under-.
-    const ce = new ComputeEngine();
     const bare = ce.box([
       'Block',
       ['Declare', 'k3', { str: 'number' }, 0],
@@ -1515,7 +1474,6 @@ describe('9 — confined vs escaping vs conditional-declare', () => {
 // ───────────────────────────────────────────────────────────────────────────
 describe('10 — forward reference: `{any}` until the head resolves, or a trusted annotation', () => {
   it('`f() := g()` with `g` undefined infers `{any}`', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'fwd10', ['Function', ['undefined10']]]).evaluate();
     const def = ce.lookupDefinition('fwd10')!['operator'];
     expect(def.effects).toBe('any');
@@ -1529,7 +1487,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
     // `{any}` while the head has no definition: the caller is never told
     // the expression is pure. When the head is defined, the effects are
     // those of the head.
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'honest10', ['Function', ['later10']]]).evaluate();
     expect(ce.lookupDefinition('honest10')!['operator'].effects).toBe('any');
     expect(ce.box(['honest10']).isPure).toBe(false);
@@ -1546,7 +1503,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
   });
 
   it('with a pure head, the function is pure once the head is defined', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'pure10', ['Function', ['later10p']]]).evaluate();
     expect(ce.lookupDefinition('pure10')!['operator'].effects).toBe('any');
     ce.box(['Assign', 'later10p', ['Function', ['Add', 1, 1]]]).evaluate();
@@ -1557,7 +1513,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
   it('a RESOLVED head is read from its definition, not treated as unknown', () => {
     // The control that keeps the previous case about dependency ORDER rather
     // than about named heads in general.
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'src10', ['Function', ['Random']]]).evaluate();
     ce.box(['Assign', 'dst10', ['Function', ['src10']]]).evaluate();
     expect(ce.lookupDefinition('dst10')!['operator'].effects).toEqual([
@@ -1567,7 +1522,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
   });
 
   it('an explicit annotation over an unresolved head installs as TRUSTED', () => {
-    const ce = new ComputeEngine();
     ce.declare('trusted10', {
       signature: '() -> number',
       effects: [],
@@ -1591,7 +1545,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
     // `conformanceWideningViolations` checks against, so an author who cannot
     // retract one by rewriting the function without the annotation cannot
     // retire a contract that is holding a conformance back.
-    const ce = new ComputeEngine();
     ce.declare('retract1', {
       signature: '(integer) pure -> integer',
       evaluate: () => ce.number(1),
@@ -1606,7 +1559,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
   it('an update that restates NOTHING leaves the contract alone', () => {
     // The other side: an update touching some unrelated attribute is not a
     // restatement and must not silently drop the author's annotation.
-    const ce = new ComputeEngine();
     ce.declare('retract2', {
       signature: '(integer) pure -> integer',
       evaluate: () => ce.number(1),
@@ -1623,7 +1575,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
     // be retracted by rewriting the function cannot be retired at all, and it
     // goes on refusing whatever it was refusing (see the mutable-objects entry
     // of `ROADMAP.md`).
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'function h(x: integer) pure -> integer { x }');
     expect(String(executeEpsil(ce, 'Type(h)').value)).toBe(
       'TypeFrom("(x: integer) pure -> integer")'
@@ -1659,7 +1610,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
     // The literal is boxed before `g10c` exists, and installed under the
     // contract after `g10c` is defined: the check ran at install, and runs
     // again when `g10c` is redefined to draw.
-    const ce = new ComputeEngine();
     const literal = ce.box(['Function', ['g10c', 'x'], 'x']);
     ce.box([
       'Assign',
@@ -1681,7 +1631,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
   it('the trusted contract is NOT checked again when the head later resolves', () => {
     // The residual trust is the same class as an opaque host declaration
     // stating a wrong type.
-    const ce = new ComputeEngine();
     ce.declare('trusted10b', {
       signature: '() -> number',
       effects: [],
@@ -1699,7 +1648,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
     // `isEven`/`isOdd` written in either order: the first sees an unresolved
     // head, and its annotation carries the contract instead of collapsing to
     // `{any}`.
-    const ce = new ComputeEngine();
     ce.declare('isEven10', {
       signature: '(number) -> boolean',
       effects: [],
@@ -1751,7 +1699,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
 
   describe('the literal carries the declared arrow', () => {
     it('box route: effects AND result come off a full-signature marker', () => {
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', DRAWING_BODY, { str: '(n: unknown) random -> integer' }],
@@ -1768,7 +1715,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
       // The marker signature's argument list is a MIRROR: never read for
       // parameter types. Here it says `n: unknown` while the parameter operand
       // is annotated `integer` — the parameter operand wins.
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', DRAWING_BODY, { str: '(n: unknown) random -> integer' }],
@@ -1778,7 +1724,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('a STATED-pure marker round-trips as ` pure`', () => {
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', 'x', { str: '(x: unknown) pure -> real' }],
@@ -1791,7 +1736,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('a wide result declares effects ONLY; the return stays inferred', () => {
-      const ce = new ComputeEngine();
       ce.declare('w3', 'unknown');
       const f = ce.box([
         'Function',
@@ -1813,7 +1757,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     it('the inferred effects UNION with the declared ones', () => {
       // Over-declaring is allowed and the union equals the declared set; the
       // literal's arrow is a sound over-approximation either way.
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         [
@@ -1834,7 +1777,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
       // returning a function, which is plainly not what the marker author
       // meant. The grouped spelling below is the opt-out for that reading, so
       // the ungrouped one no longer needs effects to be read as a contract.
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', ['Add', 'x', 1], { str: '(integer) -> integer' }],
@@ -1853,7 +1795,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('the GROUPED spelling is the migration path for a returned function', () => {
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', ['Add', 'x', 1], { str: '((integer) -> integer)' }],
@@ -1871,7 +1812,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
       // The E2 pre-pass well-formedness check now covers ground markers: the
       // marker is the contract of record, so a signature the literal cannot
       // implement is an error rather than a silent return-type reading.
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', ['Add', 'x', 1], { str: '(integer, integer) -> integer' }],
@@ -1883,7 +1823,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('a bare return-type ascription is unchanged', () => {
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', ['Add', 'x', 1], { str: 'integer' }],
@@ -1898,7 +1837,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
       // authority: `-> ((real) random -> real)` ascribes an effectful-arrow
       // RETURN type, while the ungrouped spelling declares the literal's own
       // contract. See `isGroupedTypeText` (`common/type/utils.ts`).
-      const ce = new ComputeEngine();
       const f = ce.box([
         'Function',
         ['Typed', 'x', { str: '((real) random -> real)' }],
@@ -1911,7 +1849,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
 
   describe('the marker is a CONTRACT at install', () => {
     it('a violation is an `incompatible-type` error VALUE on the `Assign` route', () => {
-      const ce = new ComputeEngine();
       const r = ce
         .box([
           'Assign',
@@ -1936,7 +1873,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
       // AFTER the old half was deleted, leaving a record with neither — and
       // applying the symbol then crashed in `makeCanonicalFunction`
       // (`def.operator.scoped` on undefined). The swap is now transactional.
-      const ce = new ComputeEngine();
       ce.box([
         'Assign',
         'v3c',
@@ -1951,7 +1887,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('the same violation THROWS through the JS `ce.assign` API', () => {
-      const ce = new ComputeEngine();
       const literal = ce.box([
         'Function',
         ['Typed', DRAWING_BODY, { str: '(n: unknown) pure -> integer' }],
@@ -1968,7 +1903,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('a contract that HOLDS installs, and the definition keeps the declared set', () => {
-      const ce = new ComputeEngine();
       ce.box([
         'Assign',
         'h3',
@@ -1993,7 +1927,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('OVER-declaring installs and the declared set is what is stored', () => {
-      const ce = new ComputeEngine();
       ce.box([
         'Assign',
         'o3',
@@ -2018,7 +1951,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     it('an effects-ONLY marker still installs an explicit signature', () => {
       // Wide result, no annotated parameter: nothing a return-type ascription
       // or an annotated param would catch, yet it IS an annotation.
-      const ce = new ComputeEngine();
       ce.declare('ctr3', 'unknown');
       ce.box([
         'Assign',
@@ -2036,7 +1968,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('a stated-pure marker over a pure body installs as a purity CONTRACT', () => {
-      const ce = new ComputeEngine();
       ce.box([
         'Assign',
         'p3',
@@ -2061,7 +1992,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
       // STATED. Carrying an INFERRED specifier over would flip
       // `effectsDeclared` on the second assign, turning the first assign's
       // inference into a contract that later re-assigns are checked against.
-      const ce = new ComputeEngine();
       const drawing = () =>
         ce.box([
           'Function',
@@ -2095,7 +2025,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('an AUTHOR-STATED contract still survives the re-assign', () => {
-      const ce = new ComputeEngine();
       const stated = () =>
         ce.box([
           'Function',
@@ -2113,7 +2042,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
 
   describe('the `desugarSignatureString` sugar route preserves arrow effects', () => {
     it('a signature-string parameter keeps its effects on the literal', () => {
-      const ce = new ComputeEngine();
       const f = ce.function('Function', [
         ce.box(['Add', 'n', ['Random']]),
         ce.string('(n: integer) random -> integer'),
@@ -2123,7 +2051,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('a wide result under the sugar declares effects only', () => {
-      const ce = new ComputeEngine();
       const f = ce.function('Function', [
         ce.box(['Assign', 's3', 'n']),
         ce.string('(n: integer) scope -> unknown'),
@@ -2134,7 +2061,6 @@ describe('STAGE 3 — full-signature `Typed` markers', () => {
     });
 
     it('an effect-free signature string is unchanged (result-only ascription)', () => {
-      const ce = new ComputeEngine();
       const f = ce.function('Function', [
         ce.box(['Add', 'n', 1]),
         ce.string('(n: integer) -> integer'),
@@ -2223,7 +2149,6 @@ describe('effects memo re-entrancy (recursive definition bodies)', () => {
  */
 describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   it('a bare install of an escaping writer is refused on the Assign route', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'cl_ctr', 0]).evaluate();
     const r = ce
       .box([
@@ -2240,7 +2165,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   });
 
   it('the `ce.assign` API route throws the contract error', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'cl_ctr2', 0]).evaluate();
     let thrown: unknown;
     try {
@@ -2255,7 +2179,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   });
 
   it('the stated `scope` contract opts in, and the write works', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'cl_ctr3', 0]).evaluate();
     ce.declare('cl_bump3', { signature: '() scope -> number' });
     ce.assign(
@@ -2270,7 +2193,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   });
 
   it('a write to an OWN PARAMETER is confined: bare install, pure, call-local', () => {
-    const ce = new ComputeEngine();
     ce.box([
       'Assign',
       'cl_pinc',
@@ -2286,7 +2208,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   });
 
   it('a factory RETURNING a writing closure installs bare (production is pure)', () => {
-    const ce = new ComputeEngine();
     // makeCounter() { let c = 0; () ↦ { c := c + 1; c } } — the inner
     // literal's write goes on the inner ARROW (literals are inference
     // boundaries); the factory's own body only produces it.
@@ -2308,7 +2229,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   });
 
   it('a forward-referenced head stays optimistic: bare install allowed', () => {
-    const ce = new ComputeEngine();
     const r = ce
       .box(['Assign', 'cl_fwd', ['Function', ['cl_laterDefined', 'n'], 'n']])
       .evaluate();
@@ -2316,7 +2236,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   });
 
   it('calling a DECLARED-`scope` function is a proven mutation: the caller needs the contract too', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'cl_ctr4', 0]).evaluate();
     ce.declare('cl_bump4', { signature: '() scope -> number' });
     ce.assign(
@@ -2343,7 +2262,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   // ceiling therefore has a second enforcement point, in `defineFunctionClause`
   // (`src/compute-engine/multi-clause.ts`), on the clause being admitted.
   it('a SECOND bare clause with an escaping write is refused', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'cl_ctr5', 0]).evaluate();
     // Clause 1: pure, installs through the single-clause `ce.assign` shortcut.
     expect(
@@ -2377,7 +2295,6 @@ describe('The default-`!scope` ceiling: escaping writes are opt-in', () => {
   });
 
   it('the clause’s stated `scope` row opts in, and the write works', () => {
-    const ce = new ComputeEngine();
     ce.box(['Assign', 'cl_ctr6', 0]).evaluate();
     expect(
       ce
@@ -2570,7 +2487,6 @@ describe('CE-58: the default-`!scope` ceiling on `ce.declare()` with a value', (
   });
 
   it('a LaTeX value is parsed without its `$` delimiters', () => {
-    const ce = new ComputeEngine();
     ce.declare('dv_x', { value: '$1+2$' });
     ce.declare('dv_y', { value: '$$1+2$$' });
     expect(ce.box('dv_x').evaluate().re).toBe(3);
@@ -2647,7 +2563,6 @@ describe('CE-58: the default-`!scope` ceiling on `ce.declare()` with a value', (
   });
 
   it('a recursive MathJSON function value refers to its own name', () => {
-    const ce = new ComputeEngine();
     ce.declare('dv_fact', {
       value: [
         'Function',
@@ -2675,7 +2590,6 @@ describe('CE-58: the default-`!scope` ceiling on `ce.declare()` with a value', (
   });
 
   it('a factory value does not store a temporary assumption', () => {
-    const ce = new ComputeEngine();
     ce.declare('dv_q', 'real');
     ce.assume(ce.box(['Equal', 'dv_q', 5]));
     ce.declare('dv_v', {
@@ -2747,7 +2661,6 @@ describe('a return-type ascription does not project the returned lambda', () => 
   });
 
   test('the ascription is transparent to the runtime channel too', () => {
-    const ce = new ComputeEngine();
     executeEpsil(
       ce,
       'function make() -> ((number) random -> number) { x => Random() * x }'

@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * Tycho ask 315: the value of an expression must match the static type of
  * the expression.
@@ -31,7 +36,7 @@ const CASES: [string, string][] = [
 ];
 
 function engineWith(source: 'range' | 'rationals', n: number): ComputeEngine {
-  const ce = new ComputeEngine();
+  const ce = scopedEngine;
   if (source === 'range')
     ce.assign('k', ce.parse(`\\left[1...${n}\\right]`).evaluate());
   else
@@ -105,7 +110,7 @@ describe('the type of Map', () => {
   });
 
   test('a Map over an infinite range is a list, as the broadcast over it is', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.assign('r', ce.box(['Range', 1, { num: '+Infinity' }]));
     const expr = ce.parse('r+1');
     expect(expr.type.toString()).toBe('list<integer>');
@@ -172,7 +177,7 @@ describe('the type of Map', () => {
 
 describe('the type of a product of rationals', () => {
   test('is rational, not real', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('x', 'rational');
     ce.declare('y', 'integer');
     expect(ce.parse('2x').type.toString()).toBe('rational');

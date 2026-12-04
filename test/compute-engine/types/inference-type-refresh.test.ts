@@ -2,6 +2,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { parseSource } from '../../../src/cli/check';
 import { staticDiagnostics } from '../../../src/epsil/static-diagnostics';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // AN EXPRESSION BOXED BEFORE A NARROWING READS THE NARROWED TYPE
 //
@@ -13,7 +18,6 @@ import { staticDiagnostics } from '../../../src/epsil/static-diagnostics';
 
 describe('a narrowing reaches the types of expressions boxed before it', () => {
   test('the example of the ROADMAP entry', () => {
-    const ce = new ComputeEngine();
     const l = ce.box(['List', 'x']);
     const s = ce.box(['Add', 'x', 1]);
     expect(l.type.toString()).toBe('vector<1>');
@@ -28,7 +32,6 @@ describe('a narrowing reaches the types of expressions boxed before it', () => {
   });
 
   test('the sign of an expression boxed before a narrowing', () => {
-    const ce = new ComputeEngine();
     const q = ce.box(['Abs', ['Add', 'y', 1]]);
     // Read (and cache) the type and the sign with the wide type of `y`.
     const typeBefore = q.type.toString();
@@ -42,7 +45,6 @@ describe('a narrowing reaches the types of expressions boxed before it', () => {
   });
 
   test('a static check that assigns an outer symbol restores the old types', () => {
-    const ce = new ComputeEngine();
     ce.declare('z', 'unknown');
     const l = ce.box(['List', 'z']);
     expect(l.type.toString()).toBe('vector<1>');

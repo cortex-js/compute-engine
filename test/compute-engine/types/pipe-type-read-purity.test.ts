@@ -20,6 +20,11 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /** `Pipe(L, (_) ↦ _^2)` over a declared list, built through `ce.box` so the
  * operands arrive HELD and unbound, exactly as the lazy `Pipe` contract
  * delivers them to the type handler. */
@@ -76,7 +81,7 @@ describe('the derived type is unchanged', () => {
   });
 
   test('a shorthand stage over a literal list keeps the literal shape', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const withUnderscore = ce.box([
       'Pipe',
       ['List', 1, 2, 3],
@@ -94,7 +99,7 @@ describe('the derived type is unchanged', () => {
   });
 
   test('a placeholder inside a nested Map stage', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const pipe = ce.box([
       'Pipe',
       ['List', 1, 2, 3],
@@ -177,7 +182,7 @@ describe('a pipe stage with an untyped parameter binds the list whole', () => {
     expect(
       ce.box(['Map', ['Function', ['Tuple', 'x', 'x'], 'x'], 'xs']).type.toString()
     ).toBe('list<tuple<integer, integer>>');
-    const local = new ComputeEngine();
+    const local = scopedEngine;
     local.declare('xs', 'list<integer>');
     local.assign('xs', local.box(['List', 1, 2]));
     const call = local.box([

@@ -2,6 +2,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine/global-types';
 import { expectTypeBetween } from '../../utils';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Phase B of the `broadcastable<T>` prototype: `Add`/`Multiply` produce a
  * `broadcastable<T>` result when an operand's collection-ness is not statically
@@ -18,7 +23,6 @@ function hasErrorOperand(expr: Expression): boolean {
 
 describe('broadcastable<T> typing (phase B)', () => {
   test('unknown-return call: inner Multiply and outer Add are broadcastable<number>', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', '(number) -> unknown');
 
     const inner = ce.box(['Multiply', 2, ['h', 'x']]);
@@ -35,7 +39,6 @@ describe('broadcastable<T> typing (phase B)', () => {
   });
 
   test('propagation: Add(broadcastable, scalar) and Multiply(broadcastable, broadcastable)', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', '(number) -> unknown');
     const b = ce.box(['Multiply', 2, ['h', 'x']]);
     expect(b.type.toString()).toBe('list<list<any> | number | tuple> | number | tuple');
@@ -49,7 +52,6 @@ describe('broadcastable<T> typing (phase B)', () => {
   });
 
   test('At over a broadcastable base is a valid canonical element read', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', '(number) -> unknown');
     const at = ce.parse('(2h(x)-1)[1]');
     expect(at.operator).toBe('At');
@@ -62,7 +64,6 @@ describe('broadcastable<T> typing (phase B)', () => {
   });
 
   test('runtime agreement: list-returning `f` broadcasts, scalar `g` stays scalar', () => {
-    const ce = new ComputeEngine();
     // f is list-returning; `2f(3)` is list/tensor-typed via existing lifts, so
     // this is out of the broadcastable prototype's scope — assert evaluation.
     ce.assign('f', ce.parse('x \\mapsto \\lbrack x, x+1 \\rbrack'));
@@ -79,7 +80,6 @@ describe('broadcastable<T> typing (phase B)', () => {
   });
 
   test('non-interference with scalars and statically-visible collections', () => {
-    const ce = new ComputeEngine();
     // Inferred-number symbol: NOT triggered.
     expect(ce.box(['Add', 2, 'x']).type.toString()).toBe('number');
     expect(ce.box(['Multiply', 2, 'x']).type.toString()).toBe('number');
@@ -98,7 +98,6 @@ describe('broadcastable<T> typing (phase B)', () => {
   });
 
   test('subtype interop at the boxed level', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', '(number) -> unknown');
     const b = ce.box(['Multiply', 2, ['h', 'x']]);
     expect(b.type.matches('number')).toBe(false);
@@ -134,7 +133,6 @@ describe('broadcastable<T> typing (phase B)', () => {
     // (`list<number> | number`) rather than claiming the definite
     // `list<number>` it typed before: `g(1)` may well return a scalar, and
     // then so does the product.
-    const ce = new ComputeEngine();
     ce.declare('h', '(number) -> unknown');
     ce.declare('g', '(number) -> number | list<number>');
     const e = ce.box(['Multiply', ['h', 1], ['g', 1]]);
@@ -147,7 +145,6 @@ describe('broadcastable<T> typing (phase B)', () => {
     // never a broadcast collection — so it types `number`, and downstream
     // arithmetic stays scalar (the load-bearing case for compiled plot
     // bodies: no `_SYS.bcast` on the render path).
-    const ce = new ComputeEngine();
     const px = ce.box(['PointX', ['Tuple', 'x', 'y']]);
     expect(px.type.toString()).toBe('number');
     expect(ce.box(['Power', px.json, 2]).type.toString()).toBe('number');
@@ -172,7 +169,6 @@ describe('broadcastable<T> typing (phase B)', () => {
   });
 
   test('invisible operator: juxtaposition with a broadcastable group multiplies', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', '(number) -> unknown');
     const e = ce.parse('2(2h(x)-1)');
     expect(e.operator).toBe('Multiply');
@@ -192,7 +188,6 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
   // `h(x)` in LaTeX with an undeclared `h` parses as multiplication; declare it
   // as an unknown-return call so the operand is possibly-collection typed.
   const mkEngine = () => {
-    const ce = new ComputeEngine();
     ce.declare('h', '(number) -> unknown');
     return ce;
   };
@@ -204,7 +199,6 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
     // later hop stayed scalar, and `At` hard-rejected a provably-list base.
     // The `isFixedShapeCollection` trigger lifts it: each hop types
     // `vector<3>` and `At` over the end state is valid.
-    const ce = new ComputeEngine();
     const L = ['List', 1, 2, 3];
     const probe = ce.box([
       'Subtract',
@@ -232,7 +226,6 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
     // too (unevaluated `10⁴·[…]` intermediates type `vector<3>` but are not
     // value-level collections). A single collection operand still lifts (a
     // collection-vs-scalar comparison broadcasts to a boolean mask).
-    const ce = new ComputeEngine();
     const v1 = ['Multiply', 10000, ['List', 1, 2, 3]];
     const v2 = ['Multiply', 10000, ['List', 4, 5, 6]];
     const eq = ce.box(['Equal', v1, v2]);
@@ -248,7 +241,6 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
     // value ALWAYS broadcasts to a list. Only `Add`/`Multiply`/`Negate`
     // (handlers that genuinely compute collection results, and now type
     // `matrix + scalar` as `matrix` themselves) defer; everyone else lifts.
-    const ce = new ComputeEngine();
     const v1 = ['Multiply', 10000, ['List', 1, 2, 3]];
     const rem = ce.box(['Remainder', v1, 7]);
     // Phase C representation unification: literal lists type honestly
@@ -361,7 +353,6 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
 // §D6.1 shape-aware lift: shape-known operands now yield dimensioned static types.
 describe('broadcastable<T> typing (phase E — application-site typing)', () => {
   test('untyped-param lambda applied to a List is typed from the body', () => {
-    const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     const app = ce.box(['g', ['List', 1, 2, 3]]);
     // The list binds whole; the body `2x` is typed with `x` the list.
@@ -371,7 +362,6 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
   });
 
   test('untyped-param lambda applied to a possibly-collection argument types any', () => {
-    const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     ce.declare('h', '(number) -> unknown');
     const arg = ce.box(['Multiply', 2, ['h', 1]]);
@@ -386,7 +376,6 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
   });
 
   test('numeric-tuple argument of an inferred-signature lambda types a tuple', () => {
-    const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     const app = ce.box(['g', ['Tuple', 1, 2]]);
     // The tuple binds WHOLE to the scalar parameter (atomic, never mapped), then
@@ -401,7 +390,6 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
   });
 
   test('declared collection-typed parameter binds whole: NO list-wrap', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '(list<number>) -> number');
     ce.assign('f', ce.parse('v \\mapsto 5'));
     // paramsAreScalar is false (list<number> param) → scalar result preserved.
@@ -415,7 +403,6 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
   });
 
   test('scalar-to-scalar application typing is unchanged (non-interference)', () => {
-    const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto 2x'));
     // A scalar argument: no broadcast — the type is the body's inferred result
     // (`2x` with `x: unknown` is `number`), NOT the closure narrowing
@@ -434,7 +421,6 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
 
   test('collection-valued return over a list binds the list whole', () => {
     // `f := x ↦ [x, -x]` binds `[1, 2]` whole: the value is `[[1,2],[-1,-2]]`.
-    const ce = new ComputeEngine();
     ce.assign('f', ce.parse('x \\mapsto \\lbrack x, -x \\rbrack'));
     const app = ce.box(['f', ['List', 1, 2]]);
     expect(app.type.toString()).toBe('list<vector<integer^2>>');
@@ -448,7 +434,6 @@ describe('broadcastable<T> typing (phase E — application-site typing)', () => 
   });
 
   test('Tycho 19.2 chain: broadcastable argument flows through an application', () => {
-    const ce = new ComputeEngine();
     ce.assign('m', ce.parse('x \\mapsto 2x - 1'));
     ce.declare('h', '(number) -> unknown');
     const p0 = ce.box(['Multiply', 2, ['h', 1]]);
@@ -484,7 +469,6 @@ describe('post-evaluation lambda broadcast', () => {
   // internally. This aligns evaluation with the `broadcastable<E>` application
   // typing (phase E).
   const makeEngine = () => {
-    const ce = new ComputeEngine();
     // A real list-returning function: `lst(3)` evaluates to `[3, -3]`.
     ce.assign('lst', ce.parse('n \\mapsto \\lbrack n, -n \\rbrack'));
     return ce;
@@ -643,7 +627,6 @@ describe('post-evaluation lambda broadcast', () => {
 // §D6.1 shape-aware lift: shape-known operands now yield dimensioned static types.
 describe('fixed-shape vs generic-collection broadcast typing', () => {
   test('vector<1>-typed operand: broadcastable op types list<…>', () => {
-    const ce = new ComputeEngine();
     // A fixed-shape (dimensioned) operand: the un-evaluated `2v` intermediate
     // is typed `vector<1>`. `Sin` broadcasts over it at evaluation, so the
     // honest type is a definite `list<…>` (arm 1, `isFixedShapeCollection`).
@@ -657,7 +640,6 @@ describe('fixed-shape vs generic-collection broadcast typing', () => {
   });
 
   test('concrete singleton broadcast evaluates to a 1-element List', () => {
-    const ce = new ComputeEngine();
     // A single-element broadcast must NOT unwrap to the bare scalar — the
     // value has to match the `list<…>` broadcast type. The lone element equals
     // the scalar result `Sin(10)`.
@@ -669,7 +651,6 @@ describe('fixed-shape vs generic-collection broadcast typing', () => {
   });
 
   test('generic collection<number>-typed operand does NOT type as a definite list', () => {
-    const ce = new ComputeEngine();
     // A generic `collection<number>` operand may hold a list, which the
     // operator maps over, or a non-indexed `set`, which the evaluator never
     // broadcasts (the broadcast paths are all

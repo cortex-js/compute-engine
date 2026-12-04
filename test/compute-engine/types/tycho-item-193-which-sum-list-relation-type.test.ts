@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * `Equal`/`NotEqual` broadcast element-wise ONLY in the list-vs-scalar case; a
  * comparison of two collections is a single whole-collection boolean. When one
@@ -147,7 +152,6 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
     });
 
     test('scalar vs scalar stays a scalar boolean', () => {
-      const ce = new ComputeEngine();
       ce.declare('a', 'number');
       ce.declare('b', 'number');
       expectAgrees(ce.parse('a=b'), 'boolean');
@@ -158,7 +162,6 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
     });
 
     test('a definite collection vs a definite scalar is a definite mask', () => {
-      const ce = new ComputeEngine();
       ce.declare('L', 'list<number>');
       ce.declare('n', 'number');
       expect(ce.box(['Equal', 'L', 'n']).type.toString()).toBe('list<boolean>');
@@ -173,7 +176,6 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
 
   describe('NotEqual follows Equal', () => {
     test('collection vs top-typed operand', () => {
-      const ce = new ComputeEngine();
       ce.declare('C', 'indexed_collection');
       ce.declare('U', 'indexed_collection');
       const e = ce.box(['NotEqual', 'C', ['At', 'U', 1]]);
@@ -197,7 +199,6 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
     test.each(['Less', 'Greater', 'LessEqual', 'GreaterEqual'])(
       '%s over a collection stays a list mask',
       (operator) => {
-        const ce = new ComputeEngine();
         ce.declare('C', 'indexed_collection');
         ce.declare('U', 'indexed_collection');
         ce.declare('n', 'number');
@@ -213,7 +214,6 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
 
   describe('If with a possibly-broadcast condition', () => {
     test('with an else branch: broadcastable of the arm join', () => {
-      const ce = new ComputeEngine();
       ce.declare('C', 'indexed_collection');
       ce.declare('U', 'indexed_collection');
       const e = ce.box(['If', ['Equal', 'C', ['At', 'U', 1]], 1, 0]);

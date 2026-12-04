@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * User ruling 2026-08-16 (`ROADMAP.md`, "An `unknown`-typed symbol compared
  * to a SCALAR types the relation scalar"): "inference doesn't have to be
@@ -19,7 +24,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
  */
 describe('an inferred type is revised when its value refutes it', () => {
   function chain() {
-    const ce = new ComputeEngine();
     ce.assign('U', ce.box(['List', 10, 20, 30]));
     ce.declare('C', 'unknown');
     ce.assign(
@@ -34,7 +38,6 @@ describe('an inferred type is revised when its value refutes it', () => {
   }
 
   test('the relation over an unknown symbol keeps the scalar presumption (ruled)', () => {
-    const ce = new ComputeEngine();
     ce.assign('U', ce.box(['List', 10, 20, 30]));
     expect(ce.box(['Equal', 'C', ['At', 'U', 1]]).type.toString()).toBe(
       'boolean'
@@ -61,7 +64,6 @@ describe('an inferred type is revised when its value refutes it', () => {
   });
 
   test('a declared type is a contract and is not revised', () => {
-    const ce = new ComputeEngine();
     ce.assign('U', ce.box(['List', 10, 20, 30]));
     ce.declare('C', 'unknown');
     ce.declare('D_0', 'number');
@@ -79,7 +81,6 @@ describe('an inferred type is revised when its value refutes it', () => {
   });
 
   test('an explicit retype through the public setter becomes a contract (not revised)', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', ce.box(['Add', 'x', 1])); // inferred `number`
     expect(ce.lookupDefinition('y')?.value?.inferredType).toBe(true);
     ce.box('y').type = 'number'; // explicit retype = declaration
@@ -90,7 +91,6 @@ describe('an inferred type is revised when its value refutes it', () => {
   });
 
   test('a formula follows the types of the names it reads; a literal never moves', () => {
-    const ce = new ComputeEngine();
     ce.assign('y', ce.box(['Add', 'x', 1]));
     expect(ce.box('y').type.toString()).toBe('number');
     // `y` has the static type of `x + 1`: it follows the TYPE of `x`, which

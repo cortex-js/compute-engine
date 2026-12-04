@@ -19,6 +19,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type MathJson = Parameters<ComputeEngine['box']>[0];
 
 const G: MathJson = [
@@ -138,7 +143,6 @@ describe('CE-544: a recursive literal under a bare function declaration', () => 
 
   // Review of 2026-10-27.
   test('a string argument is still checked as for an inferred signature', () => {
-    const ce = new ComputeEngine();
     ce.declare('r', 'function');
     ce.assign(
       'r',
@@ -154,7 +158,6 @@ describe('CE-544: a recursive literal under a bare function declaration', () => 
   });
 
   test('a generic recursive literal keeps its own signature', () => {
-    const ce = new ComputeEngine();
     ce.declare('g', 'function');
     ce.assign(
       'g',
@@ -178,7 +181,6 @@ describe('CE-544: a recursive literal under a bare function declaration', () => 
   });
 
   test('the effects of the literal are kept', () => {
-    const ce = new ComputeEngine();
     ce.declare('h', 'function');
     ce.assign(
       'h',
@@ -195,7 +197,6 @@ describe('CE-544: a recursive literal under a bare function declaration', () => 
   });
 
   test('a function that is not recursive is unchanged', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign('f', ce.box(['Function', ['List', 'x', 'x'], 'x']));
     expect(ce.box(['f', 2]).type.toString()).toBe('vector<integer^2>');

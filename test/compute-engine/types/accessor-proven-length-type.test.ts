@@ -13,6 +13,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compile';
 import { BoxedSymbol } from '../../../src/compute-engine/boxed-expression/boxed-symbol';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 const POINTS = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
 
 function engine(): ComputeEngine {
@@ -284,14 +289,12 @@ describe('a broadcast over a list literal with an element that may evaluate to N
     [true, ['Power', v, 2], '[1,4]'],
     [true, ['Map', 'Sin', v], '[sin(1),sin(2)]'],
   ])('with c = %s, %j is %s', (c, json, expected) => {
-    const ce = new ComputeEngine();
     ce.declare('c', 'boolean');
     ce.assign('c', c);
     expect(value(ce, json)).toBe(expected);
   });
 
   test('the literal counts and indexes its elements', () => {
-    const ce = new ComputeEngine();
     ce.declare('c', 'boolean');
     ce.assign('c', false);
     const literal = ce.box(v as any);
@@ -306,7 +309,6 @@ describe('a broadcast over a list literal with an element that may evaluate to N
     // the type of every element. A loop of `at(1)` … `at(n)` read n² types.
     // The answer is kept per literal while the engine is not changed. Count
     // the type reads of the elements, which are symbols.
-    const ce = new ComputeEngine();
     const n = 200;
     const literal = ce.function(
       'List',
@@ -333,7 +335,6 @@ describe('a broadcast over a list literal with an element that may evaluate to N
   });
 
   test('the compilation declines: Nothing is not a value', () => {
-    const ce = new ComputeEngine();
     ce.declare('c', 'boolean');
     for (const json of [
       ['Sin', v],
@@ -356,7 +357,6 @@ describe('a broadcast over a list literal with an element that may evaluate to N
 // refines the base (`elementReadType()`, `library/collections.ts`).
 describe('an element read over a base that declares any elements', () => {
   function declared(t?: string): ComputeEngine {
-    const ce = new ComputeEngine();
     if (t !== undefined) ce.declare('P', t);
     ce.declare('i', 'integer');
     ce.declare('j', 'integer');
@@ -507,7 +507,6 @@ describe('compiling tuple coordinates reads the explicit nothing arm', () => {
 
   // The inputs `a` and `b` are typed `any`, which compiled code refuses.
   test('a literal of inputs typed any declines as an untyped input', () => {
-    const ce = new ComputeEngine();
     ce.declare('a', 'any');
     ce.declare('b', 'any');
     ce.declare('i', 'integer');
@@ -523,7 +522,6 @@ describe('compiling tuple coordinates reads the explicit nothing arm', () => {
   test.each(['dictionary<any>', 'record{a: any}'])(
     'D: %s, a keyed read declines',
     (type) => {
-      const ce = new ComputeEngine();
       ce.declare('D', type);
       const result = compile(
         ce.box(['Tuple', ['At', 'D', { str: 'a' }], 1]),

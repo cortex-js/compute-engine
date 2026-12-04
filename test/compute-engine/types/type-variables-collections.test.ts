@@ -4,6 +4,11 @@ import { parseType } from '../../../src/common/type/parse';
 import { collectionElementType } from '../../../src/common/type/utils';
 import { typeToString } from '../../../src/common/type/serialize';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Phase 3b of the type-variables design
  * (`docs/TYPE-SYSTEM.md`): the `collections.ts`
@@ -44,7 +49,6 @@ const sig = (ce: ComputeEngine, op: string) =>
 
 describe('TYPE VARIABLES / collections — declared signatures', () => {
   test('the five converted operators carry `where` signatures', () => {
-    const ce = engine();
     expect(sig(ce, 'KeyValuePair')).toBe(
       '(key: string, value: T) -> tuple<string, T> where T'
     );
@@ -69,7 +73,6 @@ describe('TYPE VARIABLES / collections — declared signatures', () => {
   });
 
   test('the twelve constructor-pattern operators carry `where` signatures', () => {
-    const ce = engine();
     // `Take`/`Drop` gained a leading string-preserving arm with Strings
     // Phase 1: a prefix (or suffix) of a string's characters is a string.
     expect(sig(ce, 'Take')).toBe(
@@ -172,7 +175,6 @@ describe('TYPE VARIABLES / collections — declared signatures', () => {
 
 describe('TYPE VARIABLES / KeyValuePair — `(key: string, value: T) -> tuple<string, T> where T`', () => {
   test('the value position echoes verbatim on every route', () => {
-    const ce = engine();
     const t = (v: any) =>
       ce.function('KeyValuePair', [ce.string('k'), v], { structural: true })
         .type.type;
@@ -197,7 +199,6 @@ describe('TYPE VARIABLES / KeyValuePair — `(key: string, value: T) -> tuple<st
   });
 
   test('`T` is unbounded — a function-typed value is still admitted', () => {
-    const ce = engine();
     ce.declare('kvF', 'function');
     expect(
       ce
@@ -209,14 +210,12 @@ describe('TYPE VARIABLES / KeyValuePair — `(key: string, value: T) -> tuple<st
   });
 
   test('the ground `key` position still rejects a non-string', () => {
-    const ce = engine();
     const e = ce.box(['KeyValuePair', 2, 2]);
     expect(e.type.toString()).toBe('error');
     expect(e.toString()).toContain('incompatible-type');
   });
 
   test('evaluation is unchanged', () => {
-    const ce = engine();
     expect(ce.box(['KeyValuePair', { str: 'k' }, 2]).evaluate().json).toEqual([
       'Tuple',
       "'k'",
@@ -227,7 +226,6 @@ describe('TYPE VARIABLES / KeyValuePair — `(key: string, value: T) -> tuple<st
 
 describe('TYPE VARIABLES / Single, Pair, Triple — per-position echo', () => {
   test('Single echoes its one operand', () => {
-    const ce = engine();
     const t = (v: any) =>
       ce.function('Single', [v], { structural: true }).type.toString();
     expect(t(ce.number(2))).toBe('tuple<integer>');
@@ -245,7 +243,6 @@ describe('TYPE VARIABLES / Single, Pair, Triple — per-position echo', () => {
   });
 
   test('Pair keeps its two positions independent (two variables)', () => {
-    const ce = engine();
     expect(
       ce
         .function('Pair', [ce.number(2), ce.string('a')], { structural: true })
@@ -260,7 +257,6 @@ describe('TYPE VARIABLES / Single, Pair, Triple — per-position echo', () => {
   });
 
   test('Triple keeps its three positions independent (three variables)', () => {
-    const ce = engine();
     expect(
       ce
         .function('Triple', [ce.number(2), ce.string('a'), ce.True], {
@@ -280,7 +276,6 @@ describe('TYPE VARIABLES / Single, Pair, Triple — per-position echo', () => {
     // A `matrix` actual is fine at a bare variable — only the
     // `indexed_collection<T>` CONSTRUCTOR pattern trips the dimensioned-actual
     // sub-rule (pinned at the bottom of this file).
-    const ce = engine();
     ce.declare('tmM', 'matrix<integer^(2x3)>');
     expect(
       ce
@@ -290,13 +285,11 @@ describe('TYPE VARIABLES / Single, Pair, Triple — per-position echo', () => {
   });
 
   test('arity is unchanged', () => {
-    const ce = engine();
     expect(ce.box(['Pair', 2]).isValid).toBe(false);
     expect(ce.box(['Triple', 2, 3]).isValid).toBe(false);
   });
 
   test('evaluation is unchanged', () => {
-    const ce = engine();
     expect(ce.box(['Pair', 2, 3]).evaluate().json).toEqual(['Tuple', 2, 3]);
     expect(ce.box(['Triple', 2, 3, 4]).evaluate().json).toEqual([
       'Tuple',
@@ -314,7 +307,6 @@ describe('TYPE VARIABLES / Single, Pair, Triple — per-position echo', () => {
 
 describe('TYPE VARIABLES / Reverse — `((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T)`', () => {
   test('a list operand is echoed VERBATIM — kind and dimensions', () => {
-    const ce = engine();
     ce.declare('rvM', 'matrix<integer^(2x3)>');
     // Dimensions survive: reversal is closed over lists, shape included, which
     // is what distinguishes it from the plain `list<T>` of `Sort`/`Unique`.
@@ -336,7 +328,6 @@ describe('TYPE VARIABLES / Reverse — `((T) -> T where T: list) & ((indexed_col
   });
 
   test('every other indexed kind results in `list<T>` — never its own type', () => {
-    const ce = engine();
     // A tuple type carries its per-position element types in ORDER, so an
     // echo would claim `tuple<integer, string>` for a value whose first
     // element is the string (this was a live defect, filed 2026-08-14 and
@@ -375,7 +366,6 @@ describe('TYPE VARIABLES / Reverse — `((T) -> T where T: list) & ((indexed_col
   });
 
   test('route parity — function / box / parse agree', () => {
-    const ce = engine();
     expect(
       ce.function('Reverse', [ce.box(['List', 1, 2, 3])]).type.toString()
     ).toBe('vector<integer^3>');
@@ -390,7 +380,6 @@ describe('TYPE VARIABLES / Reverse — `((T) -> T where T: list) & ((indexed_col
   });
 
   test('the echo is idempotent (a reversed reverse keeps the type)', () => {
-    const ce = engine();
     const xs = ce.box(['List', 1, 2, 3]);
     expect(
       ce.function('Reverse', [ce.function('Reverse', [xs])]).type.toString()
@@ -398,7 +387,6 @@ describe('TYPE VARIABLES / Reverse — `((T) -> T where T: list) & ((indexed_col
   });
 
   test('the declared bound still rejects a non-indexed operand', () => {
-    const ce = engine();
     ce.declare('rvS', 'set<integer>');
     const e = ce.function('Reverse', [ce.box('rvS')]);
     expect(e.type.toString()).toBe('error');
@@ -413,14 +401,12 @@ describe('TYPE VARIABLES / Reverse — `((T) -> T where T: list) & ((indexed_col
     // T: string`) wins most-specific-wins, so the result is `string`, not
     // `list<character>`: reversing a string's characters yields a string
     // (`docs/STRING_ROADMAP.md`, "String preservation rule").
-    const ce = engine();
     expect(ce.function('Reverse', [ce.string('hello')]).type.toString()).toBe(
       'string'
     );
   });
 
   test('evaluation is unchanged', () => {
-    const ce = engine();
     // `Reverse` is a LAZY collection: `.json` keeps the unmaterialized form,
     // so the value pin reads through `.toString()`.
     expect(
@@ -482,7 +468,6 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
     ce.function(op, [ce.box(rest[0]), ...rest.slice(1)]).type.toString();
 
   test('length-preserving operations echo a list (shape included) and give list<T> otherwise', () => {
-    const ce = engine();
     kinds(ce);
     for (const op of ['Reverse', 'RotateLeft', 'RotateRight']) {
       expect(t(ce, op, 'pkV')).toBe('vector<integer^3>');
@@ -498,7 +483,6 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
   });
 
   test('length-changing operations give list<T> for EVERY kind (a list result carries no length)', () => {
-    const ce = engine();
     kinds(ce);
     for (const op of ['Rest', 'Most']) {
       // Formerly `(indexed_collection) -> indexed_collection`, which lost the
@@ -511,7 +495,6 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
   });
 
   test('Filter keeps the element type but never the source SHAPE or kind (indexed sources)', () => {
-    const ce = engine();
     kinds(ce);
     const p = ce.box(['Function', ['Greater', '_', 1], '_']);
     // Formerly echoed the source type: `vector<3>` for a filter of a
@@ -536,7 +519,6 @@ describe('TYPE VARIABLES / collections — the per-kind result rule', () => {
   });
 
   test('the value a lazy view materializes to inhabits the claimed type', () => {
-    const ce = engine();
     const cases: [any, string][] = [
       [['Reverse', ['Tuple', 1, { str: 'a' }]], 'list<integer | string>'],
       [['Reverse', ['Range', 1, 4]], 'list<integer>'],
@@ -583,7 +565,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
   });
 
   test('the converted operators still accept a matrix operand', () => {
-    const ce = engine();
     const m = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]] as any;
     // `Take` of a matrix returns its first ROW — the behavior the conversion
     // regressed to `incompatible-type`.
@@ -606,7 +587,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
   test('`Insert`/`ReplaceAt` still widen the element type with the value', () => {
     // The repeated variable reproduces this via the solver's §4.3 join of the
     // two lower bounds (the collection's element and the value).
-    const ce = engine();
     const xs = ['List', 1, 2, 3] as any;
     expect(ce.box(['Insert', xs, 1, { str: 'a' }]).type.toString()).toBe(
       'list<integer | string>'
@@ -621,7 +601,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
     // A tuple/Range/set source still comes out as a `list<…>`: the result
     // always rebuilds as a `List`. (Pinned so a retry does not "fix" these
     // into bounded echoes.)
-    const ce = engine();
     ce.declare('pnT', 'tuple<integer, string>');
     ce.declare('pnS', 'set<integer>');
     expect(ce.function('Sort', [ce.box('pnT')]).type.toString()).toBe(
@@ -643,7 +622,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
     // was live: it was not, because a string was not a `collection` then. It
     // is one now — an indexed collection of its grapheme clusters — so the
     // operand is admitted and `T` binds to `character`.
-    const ce = engine();
     const e = ce.box(['Tally', { str: 'hello' }]);
     expect(e.isValid).toBe(true);
     expect(e.type.toString()).toBe('tuple<list<character>, list<integer>>');
@@ -657,7 +635,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
     // `indexed_collection<unknown>` — an impossible-looking requirement for
     // what is really "any indexed collection". The message shows the bare
     // constructor; the SOLVED bindings that type the call are untouched.
-    const ce = engine();
     for (const op of ['Take', 'Drop']) {
       const e = ce.box([op, 5, 2] as any);
       expect(e.isValid).toBe(false);
@@ -676,7 +653,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
     // "expected `integer`, got `vector<real^2>`" — incoherent for a
     // parameter whose true expected type is `list<integer>`. The bound is
     // substituted INTO the pattern for display, like the §8 callback case.
-    const ce = engine();
     ce.declare('hh57', { signature: '(T, list<T>) -> T where T: integer' });
     const e = ce.box(['hh57', 1, ['List', 1.5, 2.5]]);
     expect(e.isValid).toBe(false);
@@ -691,7 +667,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
     // The callback slots are the PRIMITIVE `function`, not an arrow: an arrow
     // parameter would reject a bare `function`-typed symbol operand
     // (`collection-callback-signatures.test.ts`).
-    const ce = engine();
     ce.declare('cbF', 'function');
     const xs = ['List', 3, 1, 2] as any;
     expect(ce.box(['Sort', xs, 'cbF']).isValid).toBe(true);
@@ -705,7 +680,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
     // `Insert(fs, 1, 2)` on a `list<function>` source, which the ground
     // `(indexed_collection, integer, value) -> list` accepted — a §4.5 parity
     // regression. Unbounded restores it.
-    const ce = engine();
     ce.declare('fs', 'list<function>');
     expect(ce.box(['Insert', 'fs', 1, 2]).isValid).toBe(true);
     expect(ce.box(['Insert', 'fs', 1, 2]).type.toString()).toBe(
@@ -731,7 +705,6 @@ describe('TYPE VARIABLES / collections — the dimensioned-actual rule', () => {
   });
 
   test('the converted operators evaluate unchanged', () => {
-    const ce = engine();
     const xs = ['List', 3, 1, 2] as any;
     expect(ce.box(['Take', xs, 2]).evaluate().toString()).toBe('[3,1]');
     expect(ce.box(['Drop', xs, 1]).evaluate().toString()).toBe('[1,2]');

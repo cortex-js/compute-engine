@@ -8,6 +8,11 @@ import {
 import type { Expression } from '../../../src/compute-engine/global-types';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /** `compile()` to `interval-js`, with the call shape of a target's `compile()`. */
 const INTERVAL_JS = {
   compile: (expr: any, options: Record<string, unknown> = {}) =>
@@ -73,7 +78,7 @@ describe('TypeFrom settles at construction', () => {
   });
 
   test('a COMPUTED operand settles at evaluation to the same value', () => {
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.box(['Assign', 'sTxt', { str: 'integer' }]).evaluate();
     const computed = eng.box(['TypeFrom', 'sTxt']).evaluate();
     const literal = eng.box(['TypeFrom', { str: 'integer' }]).evaluate();
@@ -184,7 +189,7 @@ describe('identity and equality tiers (R8)', () => {
     ).toBe('"False"');
     // ...while an operand that COULD still be a type value stays undecided: a
     // valueless symbol declared `type` has nothing to compare yet.
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.declare('tv', 'type');
     expect(
       eng
@@ -314,7 +319,7 @@ describe('Subtype: `Subtype(t, u)` is true iff t <: u', () => {
   });
 
   test('a computed string operand settles at evaluation', () => {
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.box(['Assign', 'tA', { str: 'integer' }]).evaluate();
     expect(
       eng
@@ -340,7 +345,7 @@ describe('compile fail-closed (plan §3.3)', () => {
     const r1 = target.compile(value);
     expect(r1.success).toBe(false);
     expect(String(r1.error)).toMatch(/could not compile/i);
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     const t2 = INTERVAL_JS;
     const r2 = t2.compile(nonConstantSubtype(eng));
     expect(r2.success).toBe(false);
@@ -373,7 +378,7 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
     // `lazy: true` holds both operands, so a symbol bound to a type value —
     // or to the type TEXT — arrives raw. Without evaluating it the test never
     // resolves its target and stays symbolic forever.
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.box(['Assign', 'tSym', ['TypeFrom', { str: 'integer' }]]).evaluate();
     expect(eng.box(['MatchesType', 3, 'tSym']).evaluate().toString()).toBe(
       '"True"'
@@ -439,7 +444,7 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
   });
 
   test('a valueless symbol is three-way on its declared type', () => {
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     eng.declare('vx', 'integer');
     eng.declare('vs', 'string');
     eng.declare('vr', 'real');
@@ -509,7 +514,7 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
     // An unannotated literal's signature is inference-widened, so a failed
     // `matches` does NOT refute the value — excluded from value forms in the
     // conservative direction (see `isValueForm`).
-    const eng = new ComputeEngine();
+    const eng = scopedEngine;
     const fn = eng.box(['Function', ['Add', 'x', 1], 'x']);
     expect(
       eng

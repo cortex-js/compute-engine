@@ -20,6 +20,11 @@ import {
   intervalOfType,
 } from '../../../src/compute-engine/numerics/interval-arithmetic';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * Open bounds in ranged types — the open-bounds half of ROADMAP "Ranged
  * types: interval arithmetic and open bounds", ruled 2026-08-28
@@ -215,7 +220,6 @@ describe('OPEN BOUNDS — algebra', () => {
         stripNumericRanges(parseType('integer<0..> | integer<..-5>'))
       )
     ).toBe('integer');
-    const ce = new ComputeEngine();
     // A sum of extended reals keeps the signed pair (the `Add` type handler
     // narrows the join's `infinity`; user decision 2026-09-25).
     ce.declare('C', 'list<real | signed_infinity | nan>');
@@ -249,7 +253,7 @@ describe('OPEN BOUNDS — algebra', () => {
 
 describe('OPEN BOUNDS — the assume refinement is the single channel', () => {
   it('a strict machine bound refines to an open range', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.assume(e.box(['Greater', 'x', 2]));
     expect(typeWithFacts(e.box('x')).toString()).toBe('real<2<..>');
     e.assume(e.box(['GreaterEqual', 'w', 2]));
@@ -262,7 +266,7 @@ describe('OPEN BOUNDS — the assume refinement is the single channel', () => {
     // Artanh's real domain is the OPEN (−1, 1). Before open bounds this
     // needed the descriptor `facts.bounds` side channel; the type now
     // says it.
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('v', 'real<0<..<1>');
     expect(e.box(['Artanh', 'v']).type.toString()).toBe('real');
     // A closed bound at the pole is NOT enough.
@@ -274,7 +278,7 @@ describe('OPEN BOUNDS — the assume refinement is the single channel', () => {
     // `1/3` has no machine value: the range takes the projection rounded
     // DOWN for a lower bound, closed — never `>= 0.3333333333333333` on
     // the rounded-up side, which would exclude admissible values.
-    const e = new ComputeEngine();
+    const e = ce;
     e.assume(e.box(['Greater', 'q', ['Rational', 1, 3]]));
     const t = typeWithFacts(e.box('q')).type;
     expect(typeof t).toBe('object');
@@ -285,7 +289,7 @@ describe('OPEN BOUNDS — the assume refinement is the single channel', () => {
   });
 
   it('part-subject assumptions keep the fact-index channel (no type slot)', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('s', 'complex');
     expect(e.assume(e.box(['Greater', ['Real', 's'], 1]))).toBe('ok');
     // The symbol's own type is untouched — a bound on Re(s) says nothing
@@ -296,7 +300,7 @@ describe('OPEN BOUNDS — the assume refinement is the single channel', () => {
 
 describe('OPEN BOUNDS — kernel attainability', () => {
   it('add: strict + anything at an exact sum is strict', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('x', 'real<2<..>');
     e.declare('y', 'real<3<..>');
     expect(e.box(['Add', 'x', 'y']).type.toString()).toBe('real<5<..>');
@@ -317,7 +321,7 @@ describe('OPEN BOUNDS — kernel attainability', () => {
     // [0, 5] closed at 0 times (2, 3): 0 · anything = 0 is attained at
     // x = 0, so the infimum 0 is CLOSED even though the other factor is
     // open everywhere.
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('b', 'real<0..5>');
     e.declare('c', 'real<2<..<3>');
     expect(e.box(['Multiply', 'b', 'c']).type.toString()).toBe('real<0..<15>');
@@ -354,7 +358,7 @@ describe('OPEN BOUNDS — kernel attainability', () => {
   });
 
   it('abs and even power: the interior zero is always closed', () => {
-    const e = new ComputeEngine();
+    const e = ce;
     e.declare('a', 'real<-3<..<2>');
     expect(e.box(['Abs', 'a']).type.toString()).toBe('real<0..<3>');
     expect(e.box(['Power', 'a', 2]).type.toString()).toBe('real<0..<9>');

@@ -5,6 +5,11 @@ import { deriveApplicationType } from '../../../src/compute-engine/boxed-express
 import { describe as describeOperand } from '../../../src/compute-engine/boxed-expression/operand-descriptor';
 import { typeToString } from '../../../src/common/type/serialize';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * Regression tests for the type-system P0 sequence SYM P0-9 … P0-16
  * (FINDINGS-TRACKER WP-2.9). One `describe` per finding.
@@ -12,7 +17,7 @@ import { typeToString } from '../../../src/common/type/serialize';
 
 describe('SYM P0-10 — reduceType passes through numeric/symbol/expression kinds', () => {
   it('Element(x:integer<0..10>, Integers) evaluates (no crash) to True', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('x', 'integer<0..10>');
     // Previously threw "Unknown type kind".
     expect(ce.expr(['Element', 'x', 'Integers']).evaluate().symbol).toBe(
@@ -23,7 +28,7 @@ describe('SYM P0-10 — reduceType passes through numeric/symbol/expression kind
 
 describe('SYM P0-9 — negation subtype is sound both directions', () => {
   it('x: !string does not entail isInteger', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('x', '!string');
     expect(ce.symbol('x').isInteger).toBe(undefined); // not `true`
   });
@@ -75,7 +80,7 @@ describe('SYM P0-16 — assume(x ∈ ℤ) narrows via the meet, not `!isSubtype`
 
 describe('SYM P0-11 — Power/Root do not claim closure over negative exponents', () => {
   it('integer ^ integer is not claimed to be an integer set member', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('r', 'integer');
     ce.declare('s', 'integer');
     // r=2, s=-2 ⇒ 1/4 ∉ ℤ, so this must not be `True`.
@@ -85,7 +90,7 @@ describe('SYM P0-11 — Power/Root do not claim closure over negative exponents'
   });
 
   it('Power(2, -2) has a rational type', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.expr(['Power', 2, -2]).type.matches('rational')).toBe(true);
     expect(ce.expr(['Power', 2, -2]).type.matches('integer')).toBe(false);
   });
@@ -190,7 +195,7 @@ describe('Arithmetic over a float literal claims the tier of its float value', (
   });
 
   it('a symbolic quotient takes a float value once the symbol is assigned', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('p', 'tuple<integer, integer>');
     ce2.assign('p', ce2.box(['Tuple', 1, 2]));
     const v = ce2.box(['Divide', 'p', f('4.0')]).evaluate();
@@ -270,13 +275,13 @@ describe('Arithmetic over a float literal claims the tier of its float value', (
 
 describe('SYM P0-12 — real is not over-claimed for poles / out-of-domain', () => {
   it('Ln(-2) is not typed real', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // A negative-real logarithm is complex; isExtendedReal must not be a definitive true.
     expect(ce.expr(['Ln', -2]).isExtendedReal).not.toBe(true);
   });
 
   it('Csc(0) type admits complex infinity (~oo)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // Csc(0) = ~oo (typed complex); the static type must cover it.
     const t = ce.expr(['Csc', 0]).type;
     expect(t.matches('real')).toBe(false);
@@ -284,12 +289,12 @@ describe('SYM P0-12 — real is not over-claimed for poles / out-of-domain', () 
   });
 
   it('Arcsin(2) (out of domain) is not typed real', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.expr(['Arcsin', 2]).type.matches('real')).toBe(false);
   });
 
   it('Sin of a real symbol is still real (generic-real convention)', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('x', 'real');
     expect(ce.expr(['Sin', 'x']).type.toString()).toBe('real');
   });
@@ -297,7 +302,7 @@ describe('SYM P0-12 — real is not over-claimed for poles / out-of-domain', () 
 
 describe('SYM P0-13 — imaginary ± imaginary is not typed imaginary', () => {
   it('Element(a - b, RealNumbers) is not False for imaginary a, b', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('a', 'imaginary');
     ce.declare('b', 'imaginary');
     // a=i, b=i ⇒ a−b = 0 ∈ ℝ, so this must not be `False`.
@@ -310,20 +315,20 @@ describe('SYM P0-13 — imaginary ± imaginary is not typed imaginary', () => {
 
 describe('SYM P0-15 — Multiply/Divide/Mod finiteness/NaN claims are sound', () => {
   it('0 · ∞ is not typed signed_infinity', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const t = ce.expr(['Multiply', 0, 'PositiveInfinity']).type;
     // 0·∞ = NaN, only representable by `number`.
     expect(t.matches('signed_infinity')).toBe(false);
   });
 
   it('Mod(2, 0) is not typed integer', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // Mod(2,0) = NaN.
     expect(ce.expr(['Mod', 2, 0]).type.matches('integer')).toBe(false);
   });
 
   it('Divide(∞, i) is not typed signed_infinity', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const t = ce.expr(['Divide', 'PositiveInfinity', 'ImaginaryUnit']).type;
     expect(t.matches('signed_infinity')).toBe(false);
   });
@@ -466,7 +471,7 @@ describe('Tycho item 92 — a union is assignable only when EVERY arm is', () =>
   });
 
   it('a matrix-accepting union admits a known matrix right-hand side', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.assign('M', ['List', ['List', 1, 0], ['List', 0, 1]]);
     engine.assign('A', ['List', ['List', 1, 2], ['List', 3, 4]]);
     engine.assign('B', ['List', ['List', 2, 0], ['List', 0, 1]]);
@@ -482,14 +487,14 @@ describe('THE TYPE OF A HELD APPLICATION READS ITS OPERANDS AS HELD', () => {
   // application is typed from its binding before the application is
   // derived (`heldOperandType`, library/held-operand-type.ts).
   test('Simplify of a product with a boolean factor is not typed broadcastable', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('P', 'boolean');
     const e = ce.box(['Simplify', ['Multiply', ['Sin', 'r'], 'P']]);
     expect(e.type.toString()).not.toBe('broadcastable<number>');
   });
 
   test('Simplify of a numeric expression keeps its type', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.box(['Simplify', ['Divide', ['Sin', 'x'], 'x']]).type.toString()
     ).toBe('number');

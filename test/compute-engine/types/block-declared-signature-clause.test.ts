@@ -3,6 +3,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { parseEpsil } from '../../../src/epsil/parse-epsil';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // At the top level of an Epsil program, a `let g: …` statement with no value
 // declares the signature of the function that a `function g` statement of
@@ -208,7 +213,6 @@ describe('A CALL BETWEEN THE DECLARED SIGNATURE AND THE DEFINITION', () => {
 
   test('a program run again on the same engine', () => {
     const src = BETWEEN + 'function g(k) { 2 * k }\na';
-    const ce = new ComputeEngine();
     expect(executeEpsil(ce, src).value.toString()).toBe('"4"');
     expect(executeEpsil(ce, src).value.toString()).toBe('"4"');
   });
@@ -223,7 +227,6 @@ describe('A CALL BETWEEN THE DECLARED SIGNATURE AND THE DEFINITION', () => {
   test('two host statements that share one boxed name operand', () => {
     // `ce.box()` keeps a boxed operand as it is, so both `DefineFunction`
     // statements hold the same name operand: each is a declaration.
-    const ce = new ComputeEngine();
     const name = ce.box('g', { form: 'raw' });
     const value = ce.box([
       'Block',

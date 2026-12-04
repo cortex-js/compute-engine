@@ -5,6 +5,11 @@ import { parseEpsil } from '../../../src/epsil/parse-epsil';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { staticDiagnostics } from '../../../src/epsil/static-diagnostics';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // `DeclareProtocol` / `DeclareConformance` — the engine forms behind the Epsil
 // `protocol` and `type X is P` statements (phase 1 of the protocols design,
@@ -474,7 +479,6 @@ describe('ce.conformsTo (host route, #362)', () => {
   });
 
   test('false: an unknown protocol name, rather than throwing', () => {
-    const ce = new ComputeEngine();
     expect(ce.conformsTo('string', 'Nope')).toBe(false);
   });
 
@@ -501,15 +505,15 @@ describe('ce.conformsTo (host route, #362)', () => {
 }`;
     const SOURCE = `${COMPARABLE}\n${STRING_IS_COMPARABLE}\n${LIST_IS_COMPARABLE}`;
 
-    test('true when the element type itself conforms', () => {
-      const ce = new ComputeEngine();
+    beforeAll(() => {
       executeEpsil(ce, SOURCE);
+    });
+
+    test('true when the element type itself conforms', () => {
       expect(ce.conformsTo('list<string>', 'Comparable')).toBe(true);
     });
 
     test('false when the element type does not conform', () => {
-      const ce = new ComputeEngine();
-      executeEpsil(ce, SOURCE);
       expect(ce.conformsTo('list<integer>', 'Comparable')).toBe(false);
     });
   });

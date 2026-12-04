@@ -7,6 +7,11 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { parseSource } from '../../../src/cli/check';
 import { staticDiagnostics } from '../../../src/epsil/static-diagnostics';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /** Counts the trials of overload arms on `ce`, and those after which the
  * type cache key moved (a write on a definition moves it). */
 function countTrialWrites(ce: ComputeEngine): { count: number; moved: number } {
@@ -42,7 +47,6 @@ function countTrialWrites(ce: ComputeEngine): { count: number; moved: number } {
 
 describe('OVERLOAD TRIALS — write-freedom', () => {
   test('a REJECTED arm’s trial narrowing does not leak onto the operand', () => {
-    const ce = new ComputeEngine();
     // Arm 2's trial narrows y toward list<integer> before failing on the
     // second operand; that narrowing must not be kept, and the final
     // inference is the §4.3 join over the SURVIVING arms only (arm 1).
@@ -57,7 +61,6 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
   });
 
   test('§4.3 — inference into an operand is the JOIN of the surviving arms', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'g',
       '((set<real>, integer) -> real) & ((collection, integer) -> any)'
@@ -71,7 +74,6 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
   });
 
   test('a no-match call keeps no trial write', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'h',
       '((integer, integer) -> integer) & ((string, string) -> string)'
@@ -89,7 +91,6 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
     // The trials of the arms of `take` admit `q[1]`. A trial writes on no
     // definition, so the type cache key, which a write on a definition
     // moves, is the same before and after each trial.
-    const ce = new ComputeEngine();
     const trials = countTrialWrites(ce);
     const { value } = executeEpsil(
       ce,
@@ -109,7 +110,6 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
     // to `integer` while it checks the operand. That requirement goes in
     // the trial environment and is thrown away: the index stays `real`,
     // and the arm `(real) -> real` is selected.
-    const ce = new ComputeEngine();
     ce.declare('f', '((integer) -> integer) & ((real) -> real)');
     ce.declare('xs', 'list<real>');
     const trials = countTrialWrites(ce);
@@ -120,7 +120,6 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
   });
 
   test('an arm refuted at a later operand leaves the index type of the call', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'f',
       '((integer, string) -> integer) & ((real, number) -> number)'
@@ -136,7 +135,6 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
   });
 
   test('an arm refuted after an earlier arm narrowed the operand keeps the call valid', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'f',
       '((real, string) -> integer) & ((imaginary, number) -> number)'
@@ -150,7 +148,6 @@ describe('OVERLOAD TRIALS — write-freedom', () => {
 
 describe('OVERLOAD TRIALS — per-arm blame', () => {
   test('cross-satisfying arms still blame (never reported valid)', () => {
-    const ce = new ComputeEngine();
     // Each arm rejects a different position; every position is admitted by
     // SOME arm. Per-column blame would mark nothing.
     ce.declare(
@@ -162,7 +159,6 @@ describe('OVERLOAD TRIALS — per-arm blame', () => {
   });
 
   test('single-culprit blame stays precise: only the failing operand is marked', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'f',
       '((list<integer>, integer) -> integer) & ((set<real>, integer) -> real)'
@@ -185,7 +181,6 @@ describe('OVERLOAD TRIALS — select once, no fallback', () => {
     // into. Pinned mechanically with a counting stub trial: an
     // unknown-typed operand defeats the provable-pass skip, so every
     // prefilter-surviving arm reaches the stub.
-    const ce = new ComputeEngine();
     const arms = overloadArms(
       ce.type(
         '((integer) -> integer) & ((number) -> number) & ((string) -> string)'
@@ -218,7 +213,6 @@ describe('OVERLOAD TRIALS — select once, no fallback', () => {
     // cannot fail its trial — running it would be pure overhead. The
     // exact-match call shape therefore stays at near-filter cost: the stub
     // must never fire.
-    const ce = new ComputeEngine();
     const arms = overloadArms(
       ce.type(
         '((integer) -> integer) & ((number) -> number) & ((string) -> string)'
@@ -242,7 +236,6 @@ describe('OVERLOAD TRIALS — select once, no fallback', () => {
   });
 
   test('trial and real validation agree on A·v; no trial state leaks onto A', () => {
-    const ce = new ComputeEngine();
     // A·v (A fresh, v declared vector) is a `list<number>`. The `matrix` arm's
     // TRIAL refutes it and the `collection` arm's admits it, and the winner's
     // REAL validation agrees (the trial IS validateArguments), so the call
@@ -267,7 +260,6 @@ describe('OVERLOAD TRIALS — select once, no fallback', () => {
 
 describe('OVERLOAD TRIALS — result typing reads the validated resolution', () => {
   test('.type reports the arm full validation selected, not the prefilter’s pick', () => {
-    const ce = new ComputeEngine();
     // A DECLARED (non-inferred) `number` operand: the integer arm's trial
     // fails (no narrowing of a declared type), so validation selects the
     // number arm. The trial-less prefilter would keep the integer arm (the
@@ -281,7 +273,6 @@ describe('OVERLOAD TRIALS — result typing reads the validated resolution', () 
   });
 
   test('an idempotent rewrite keeps the inner call’s validated resolution', () => {
-    const ce = new ComputeEngine();
     ce.declare('u', 'number');
     ce.declare('f', {
       signature: '((integer) -> integer) & ((number) -> number)',
@@ -296,7 +287,6 @@ describe('OVERLOAD TRIALS — result typing reads the validated resolution', () 
   });
 
   test('an inferred operand narrows to the selected arm and types accordingly', () => {
-    const ce = new ComputeEngine();
     ce.declare('p', '((integer) -> integer) & ((string) -> string)');
     expect(ce.box(['p', 7]).type.toString()).toBe('integer');
     expect(ce.box(['p', { str: 'a' }]).type.toString()).toBe('string');
@@ -305,7 +295,6 @@ describe('OVERLOAD TRIALS — result typing reads the validated resolution', () 
 
 describe('OVERLOAD TRIALS — inside the Epsil static check', () => {
   test('an overload call checked statically resolves and leaves no declaration', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'g',
       '((set<real>, integer) -> real) & ((collection, integer) -> any)'

@@ -4,6 +4,11 @@ import { parseType } from '../../../src/common/type/parse';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * The type of a collection literal that holds an error value.
  *
@@ -74,7 +79,7 @@ describe('A List literal skips an error element in its element join', () => {
   });
 
   test('an element whose type is a union with an error arm is not skipped', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('g', '(integer) -> integer | error');
     // Before: list<error | integer> (unchanged)
     expect(
@@ -103,7 +108,7 @@ describe('A List literal whose elements all failed', () => {
   });
 
   test('a declared bare list keeps reading its elements as any', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('fs', 'list');
     engine.assign('fs', ['List', FAILED, FAILED]);
     expect(engine.box(['First', 'fs']).type.toString()).toBe('any');
@@ -234,7 +239,7 @@ describe('A declared collection refuses a value with a failed element', () => {
   });
 
   test('a symbol that holds the list is read through', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.assign('fs', ['List', 1, ERR]);
     engine.declare('s', 'list<number>');
     expect(() => engine.assign('s', 'fs')).toThrow(/failed element/);
@@ -245,7 +250,7 @@ describe('A declared collection refuses a value with a failed element', () => {
     // (the selection rule of 2026-11-02, `docs/BROADCAST-MODEL.md`), so the
     // whole value is an `incompatible-type` error, not a list with a failed
     // element, and the declared collection refuses it as an error.
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('x', 'list<integer>');
     const value = engine
       .box(['If', ['List', 'True', 'Missing', 'False'], 1, 0])
@@ -255,7 +260,7 @@ describe('A declared collection refuses a value with a failed element', () => {
   });
 
   test('the Assign operator gives an incompatible-type error value', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('s', 'list<number>');
     const result = engine.box(['Assign', 's', ['List', 1, ERR]]).evaluate();
     expect(result.operator).toBe('Error');
@@ -313,7 +318,7 @@ describe('A declared collection refuses a value with a failed element', () => {
     // walk of every path would not finish in hours. The time bound is a hang
     // guard: far above the time of the work and above a stall of a worker in
     // a full run.
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     let t = engine.number(1);
     for (let i = 0; i < 34; i++) t = engine._fn('List', [t, t]);
     engine.declare('s', 'tensor<number>');
@@ -327,7 +332,7 @@ describe('The refusal message of a failed element', () => {
   const ERR = ['Error', "'oops'"];
 
   test('the type is not stated when it matches the declared type', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('s', 'list<number>');
     expect(() => engine.assign('s', ['List', 1, ERR])).toThrow(
       /The value "\[1,Error\("oops"\)\]" is not compatible with the type "list<number>"\n\|   The value holds the failed element/
@@ -338,7 +343,7 @@ describe('The refusal message of a failed element', () => {
   });
 
   test('the type is stated when it does not match either', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('s', 'list<number>');
     expect(() => engine.assign('s', ['List', { str: 'a' }, ERR])).toThrow(
       /of type "list<string\^2>" is not compatible with the type "list<number>"\n\|   The value holds the failed element/
@@ -372,7 +377,7 @@ describe('A parameter binding does not refuse an argument with a failed element'
   const ERR = ['Error', "'oops'"];
 
   test('the box route', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('k', '(list<number>) -> integer');
     engine.assign('k', ['Function', 1, 'xs']);
     expect(engine.box(['k', ['List', 1, ERR]]).evaluate().toString()).toBe(
@@ -381,7 +386,7 @@ describe('A parameter binding does not refuse an argument with a failed element'
   });
 
   test('the parse route', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('k', '(list<number>) -> integer');
     engine.assign('k', ['Function', 1, 'xs']);
     expect(engine.parse('k([1, \\sin("a")])').evaluate().toString()).toBe(
@@ -390,7 +395,7 @@ describe('A parameter binding does not refuse an argument with a failed element'
   });
 
   test('Apply of a function literal with a typed parameter', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     expect(
       engine
         .box([
@@ -412,7 +417,7 @@ describe('A parameter binding does not refuse an argument with a failed element'
   });
 
   test('a declared variable inside the body still refuses it', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('s', 'list<number>');
     expect(
       engine

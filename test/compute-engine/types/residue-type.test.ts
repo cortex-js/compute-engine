@@ -17,6 +17,11 @@ import { deriveApplicationType } from '../../../src/compute-engine/boxed-express
 import { describeType } from '../../../src/compute-engine/boxed-expression/operand-descriptor';
 import { BoxedType } from '../../../src/common/type/boxed-type';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 const RC = (k: number, n: number) => ['ResidueClass', k, n] as const;
 
 /** An engine with a head whose values are residue classes of its own, as
@@ -157,7 +162,7 @@ describe('a head declared to return residue is protected', () => {
 
 describe('a head declared to return value is not protected', () => {
   test('MyMod(2, 4)/MyMod(2, 4) simplifies to 1, as before', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('MyMod', { signature: '(any, any) -> value' });
     expect(
       ce.box(['Divide', ['MyMod', 2, 4], ['MyMod', 2, 4]]).simplify().json
@@ -172,7 +177,7 @@ describe('a symbol declared residue is protected before it has a value', () => {
     ['r + oo', ['Add', 'r', 'PositiveInfinity']],
     ['(r·x)/r', ['Divide', ['Multiply', 'r', 'x'], 'r']],
   ])('%s in a fresh engine', (_, json) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('r', 'residue');
     const e = ce.box(json as any);
     expect(e.isValid).toBe(true);
@@ -188,7 +193,7 @@ describe('a symbol declared residue is protected before it has a value', () => {
   });
 
   test('an integer is refused: it is a representative, not the class', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('r', 'residue');
     expect(() => ce.assign('r', 2)).toThrow();
     ce.assign('r', ce.box(RC(2, 4)));
@@ -196,7 +201,7 @@ describe('a symbol declared residue is protected before it has a value', () => {
   });
 
   test('a symbol typed integer | residue is protected too', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('u', 'integer | residue');
     expect(ce.box(['Divide', 'u', 'u']).simplify().json).toEqual([
       'Divide',
@@ -208,7 +213,7 @@ describe('a symbol declared residue is protected before it has a value', () => {
 
 describe('a function that returns a class', () => {
   test('its inferred signature says so, and its calls are protected', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.assign('g', ce.box(['Function', ['ResidueClass', 'k', 4], 'k']));
     expect(ce.box('g').type.toString()).toBe('(k: unknown) -> residue');
     expect(ce.box(['Divide', ['g', 2], ['g', 2]]).simplify().json).toEqual([
@@ -280,7 +285,7 @@ describe('operators with no residue arithmetic refuse a class', () => {
   });
 
   test('a value-typed operand that holds a class is refused at evaluation', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('w', 'value');
     const e = ce2.box(['Max', 'w', 3]);
     expect(e.isValid).toBe(true);
@@ -360,7 +365,7 @@ describe('compile() declines a residue class', () => {
     // A user function that shadows a library head takes the library's
     // parameter type, `number | residue`: its body may be a number, and the
     // call compiles.
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('y', 'real');
     ce2.box(['DefineFunction', 'Square', ['Function', ['Add', 'x', 100], 'x']]).evaluate();
     const f = compile(ce2.box(['Square', 'y']));
@@ -374,7 +379,7 @@ describe('findings of the review of the implementation (2026-10-23)', () => {
     // `Exp`, `Ln`, `Log` and `Exp2` check their operands with the same
     // function as the arithmetic operators; the admission of a class is an
     // option that only the nine operators with residue arithmetic pass.
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     for (const json of [
       ['Log', 1, RC(2, 4)],
       ['Ln', RC(2, 4)],
@@ -389,7 +394,7 @@ describe('findings of the review of the implementation (2026-10-23)', () => {
   });
 
   test('a union with a non-number arm is not admitted by the class admission', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('t', 'string | residue');
     ce.declare('s', 'list<string | residue>');
     expect(ce.box(['Add', 't', 1]).isValid).toBe(false);
@@ -406,7 +411,7 @@ describe('findings of the review of the implementation (2026-10-23)', () => {
   });
 
   test('the public type setter registers a residue type', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const r = ce.symbol('r');
     (r as any).type = 'residue';
     expect(ce.box(['Divide', 'r', 'r']).simplify().json).toEqual([
@@ -417,7 +422,7 @@ describe('findings of the review of the implementation (2026-10-23)', () => {
   });
 
   test('the callee of an Apply is read before the library definition of Apply', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.assign('f', ce.box(['Function', ['ResidueClass', 'k', 4], 'k']));
     ce.assign('g', ce.box(['Function', ['ResidueClass', 'k', 7], 'k']));
     ce.declare('p', 'boolean');
@@ -426,7 +431,7 @@ describe('findings of the review of the implementation (2026-10-23)', () => {
   });
 
   test('an operand that may be a class is typed with the operator, not with Add', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('u', 'integer | residue');
     expect(ce.box(['Divide', 'u', 2]).type.toString()).toBe('rational | residue');
     expect(ce.box(['Sqrt', 'u']).type.toString()).toBe('complex | residue');
@@ -439,7 +444,7 @@ describe('findings of the review of the implementation (2026-10-23)', () => {
   });
 
   test('a class that scales a point keeps the tuple shape', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['Multiply', RC(2, 4), ['Tuple', 1, 2]]).type.toString()).toBe(
       'tuple<residue, residue>'
     );

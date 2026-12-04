@@ -21,6 +21,11 @@ import { compile } from '../../../src/compile';
 import { parseEpsil } from '../../../src/epsil/parse-epsil';
 import type { Expression } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function box(ce: ComputeEngine, source: string): Expression {
   const [ast, diagnostics] = parseEpsil(source);
   expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
@@ -118,7 +123,6 @@ n`,
   });
 
   test('a nested-block reference binds to the hoisted binding, not a copy', () => {
-    const ce = new ComputeEngine();
     const expr = box(
       ce,
       `let xs = []\nif true { xs = [...xs, 4] }\nLength(xs)`
@@ -145,7 +149,6 @@ n`,
   });
 
   test('a scalar contract remains number after a float assignment', () => {
-    const ce = new ComputeEngine();
     const expr = box(ce, `let x = 1\nx = x + 0.5\nx`);
     expect(expr.evaluate().json).toEqual(1.5);
     expect(expr.ops![2].type.toString()).toBe('number');
@@ -155,7 +158,6 @@ n`,
     // The value is not a closed literal, so nothing is hoisted from it: the
     // binding must not be typed by binding `y` in the enclosing scope before
     // the block's own locals exist.
-    const ce = new ComputeEngine();
     ce.assign('y', 3);
     const expr = box(ce, `let z = y + 1\nz`);
     expect(expr.evaluate().json).toEqual(4);

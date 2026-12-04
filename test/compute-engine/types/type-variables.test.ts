@@ -16,6 +16,11 @@ import { compile } from '../../../src/compute-engine/compilation/compile-express
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { Type } from '../../../src/common/type/types';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 //
 // Type variables (parametric polymorphism), PHASE 1 — the type layer only.
 //
@@ -359,7 +364,7 @@ describe('DECLARATION-TIME VALIDATION (§7.2)', () => {
   });
 
   test('`__proto__` is a legal type-variable name (no prototype pollution)', () => {
-    const engine = fresh();
+    const engine = scopedEngine;
     const SIGNATURE = '(__proto__) -> __proto__ where __proto__';
     expect(() => engine.declare('pid', { signature: SIGNATURE })).not.toThrow();
     expect(engine.lookupDefinition('pid')!.operator!.signature.toString()).toBe(
@@ -906,7 +911,7 @@ describe('SOLVER — the §4.7 worked examples (unit)', () => {
       )
     ).toBe('tuple<string, integer | string>');
     // End to end: the operand pins `T`; it does not fall to the S3 `unknown`.
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('entryOf', { signature: '(collection<T>) -> T where T' });
     const d = ce.box([
       'Dictionary',
@@ -991,7 +996,7 @@ describe('SOLVER — the §4.7 worked examples (unit)', () => {
 
 describe('END TO END — a user-declared generic operator', () => {
   test('§4.7 rows, through `ce.declare` and a call', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('idf', { signature: '(T) -> T where T' });
     expect(ce.box(['idf', 5]).type.toString()).toBe('integer');
 
@@ -1017,7 +1022,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('bounded identity preserves kind AND dimensions', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('rev', {
       signature: '(T) -> T where T: indexed_collection',
     });
@@ -1027,7 +1032,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('a violated declared bound is an `incompatible-type` naming the BOUND (§8)', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('rev', { signature: '(T) -> T where T: indexed_collection' });
     const bad = ce.box(['rev', ['Set', 1, 2]]);
     expect(bad.isValid).toBe(false);
@@ -1038,7 +1043,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('§8 blame — the OFFENDING operand carries the error, not the first one', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('rem2', { signature: '(T, T) -> T where T: number' });
     ce.declare('mtx', 'matrix<integer^(2x2)>');
 
@@ -1073,7 +1078,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('`never` neutrality — the `Concat([], [1])` shape', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('cat', {
       signature: '(list<T>, list<T>) -> list<T> where T',
     });
@@ -1086,7 +1091,7 @@ describe('END TO END — a user-declared generic operator', () => {
     // The nested `unknown` is waived only when no other bound says
     // something, and the `never` of `[]` says nothing: `T` stays `unknown`,
     // in either operand order.
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('cat', {
       signature: '(list<T>, list<T>) -> list<T> where T',
     });
@@ -1103,7 +1108,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('compose — the SAME answer with the operands in either order', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('f1', '(real) -> string');
     ce.declare('f2', '(integer) -> real');
     ce.declare('comp', {
@@ -1121,7 +1126,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('multi-callback meet, and the disjoint-uppers failure with §8 blame', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('pInt', '(integer) -> boolean');
     ce.declare('pReal', '(real) -> boolean');
     ce.declare('pStr', '(string) -> boolean');
@@ -1139,7 +1144,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('§8 lower-vs-upper conflict blames the callback', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('sPred', '(string) -> boolean');
     ce.declare('keep', {
       signature: '(list<T>, (T) -> boolean) -> list<T> where T',
@@ -1151,7 +1156,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('D8 — an absorbed `unknown` operand does not reject the callback', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('u', 'unknown'); // DECLARED unknown ⇒ non-inferable
     ce.declare('pInt', '(integer) -> boolean');
     ce.declare('d8', { signature: '((T) -> boolean, T) -> T where T' });
@@ -1161,7 +1166,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('D10 — a broadcastable echo at a collection operand', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('neg2', {
       signature: '(T) -> T where T: number',
       broadcastable: true,
@@ -1174,7 +1179,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('D10 — the OPERATOR route echoes rank ≥ 2 without re-shaping it', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('pEcho', {
       signature: '(T) -> T where T: number',
       broadcastable: true,
@@ -1231,7 +1236,7 @@ describe('END TO END — a user-declared generic operator', () => {
     // list of pairs of INTEGERS). Element-binding makes one rule cover both:
     // the arm instantiates to the PER-ELEMENT result and the ordinary
     // broadcast wrap re-adds the operand's rank.
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('vEcho', '(T) -> T where T');
     ce.declare('vTuple', '(T) -> tuple<T> where T');
     ce.declare('vList', '(T) -> list<T> where T');
@@ -1250,7 +1255,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('a POLYTYPE actual is admitted against the instantiated expected arrow', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('gid', '(T) -> T where T');
     ce.declare('useIt', {
       signature: '((integer) -> integer, integer) -> integer',
@@ -1259,7 +1264,7 @@ describe('END TO END — a user-declared generic operator', () => {
   });
 
   test('open expected × polytype actual — v1 declines to unify, then admits', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('gp', '(U) -> boolean where U');
     ce.declare('hof', { signature: '((T) -> boolean, T) -> T where T' });
     // The generic callback contributes NO bound; `T` is pinned by argument 2.
@@ -1277,7 +1282,7 @@ describe('GROUND-TYPE INVARIANT — no open type escapes as an expression type',
     expect(typeToString(functionResult(parseType('(T) -> T where T'))!)).toBe(
       'unknown'
     );
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('gid', '(T) -> T where T');
     const mapped = ce.box(['Map', 'gid', ['List', 1, 2, 3]]);
     expect(mapped.isValid).toBe(true);
@@ -1285,7 +1290,7 @@ describe('GROUND-TYPE INVARIANT — no open type escapes as an expression type',
   });
 
   test('a generic call’s result type is always ground', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('g', { signature: '(T, list<U>) -> tuple<T, U> where T, U' });
     for (const call of [
       ['g', 1, ['List', ce.string('a')]],
@@ -1337,7 +1342,7 @@ describe('GROUND-INVARIANT REGRESSION (§4.2 rule 1)', () => {
   test.each(shapes)(
     '%s narrows an inferred symbol to a ground type',
     (sig, call) => {
-      const ce = fresh();
+      const ce = scopedEngine;
       ce.declare('g', { signature: sig });
       ce.box(['Add', 'q', 1]).evaluate(); // `q` is now INFERRED
       expect(() => call(ce)).not.toThrow();
@@ -1518,7 +1523,7 @@ describe('LAZY-IDLE (§4.5 landmine ledger)', () => {
   // this test must fail DELIBERATELY rather than silently activating every
   // dormant generic bound on the highest-traffic operators.
   test('a lazy operator with a generic signature stays idle', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('lz', {
       signature: '(list<T>) -> T where T: number',
       lazy: true,
@@ -1559,7 +1564,7 @@ describe('EFFECTS (§4.6) — substitution never touches the effects slot', () =
     // NOTE: §11 spells this row `(T) random -> U where T`, which its own
     // §4.1 result-reachability rule rejects (`U` occurs only in the result);
     // the reachable spelling is used instead.
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('g', '(T, U) random -> U where T, U');
     const def: any = ce.lookupDefinition('g');
     expect(def.value.effectsDeclared).toBe(true);
@@ -1579,7 +1584,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   const G11 = /generic OVERLOAD SET cannot take a function-literal body/;
 
   test('route 1 — `ce.assign` installs the literal', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('f', '(T) -> T where T');
     expect(() => ce.assign('f', ce.parse('x \\mapsto x'))).not.toThrow();
     expect(ce.box('f').type.toString()).toBe('(T) -> T where T');
@@ -1588,7 +1593,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   });
 
   test('route 1b — declare-with-value installs it too', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     expect(() =>
       ce.declare('h', {
         type: '(T) -> T where T',
@@ -1604,7 +1609,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   });
 
   test('route 2 — the `Assign` OPERATOR installs it, with no error value', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('f', '(T) -> T where T');
     const v = ce
       .box(['Assign', 'f', ['Function', ['Add', 'x', 1], 'x']])
@@ -1614,7 +1619,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   });
 
   test('route 3 — an Epsil annotated declaration', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     // The clause is parenthesized: in an annotation position a bare trailing
     // `where` would run into the `=` of the declaration.
     const { value } = executeEpsil(ce, 'let f: ((T) -> T where T) = x => x');
@@ -1627,7 +1632,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   // function-typed SYMBOL has no body to erase and keeps the honest
   // `Ground <: Poly` rejection.
   test('a function-typed SYMBOL is still an ordinary mismatch', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('g', '(integer) -> string');
     ce.declare('f', '(T) -> T where T');
     let caught: any;
@@ -1642,7 +1647,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   });
 
   test('a NON-callable value is an ordinary mismatch', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('f', '(T) -> T where T');
     let caught: any;
     try {
@@ -1659,7 +1664,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
 
   // G11 (§2.4) — the ONE polytype shape a literal body still cannot implement.
   test('G11 — a generic OVERLOAD SET keeps a dedicated rejection', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('m', '((T) -> T where T) & ((string) -> string)');
     let caught: any;
     try {
@@ -1672,7 +1677,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   });
 
   test('G11 — …and as an error VALUE on the `Assign` operator route', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('m', '((T) -> T where T) & ((string) -> string)');
     const v = ce.box(['Assign', 'm', ['Function', 'x', 'x']]).evaluate();
     expect(v.toString()).toContain('incompatible-type');
@@ -1686,7 +1691,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   // `test/compute-engine/generic-function-literals.test.ts`. The rank-2
   // per-parameter spelling keeps rejecting (G6), with the rule-stating message.
   test('a whole-signature `where` annotation on a literal is ACCEPTED (M1)', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     // signature-string sugar (E1)
     const a = ce.box([
       'Function',
@@ -1706,7 +1711,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   });
 
   test('a `where` PARAMETER annotation (rank-2) is still rejected', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     const b = ce.box([
       'Function',
       1,
@@ -1717,7 +1722,7 @@ describe('THE DECLARATION BOUNDARY — a generic declaration takes a body', () =
   });
 
   test('Epsil — a `where` parameter annotation is rejected, not a parse error', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     const { value, diagnostics } = executeEpsil(
       ce,
       'f(x: ((T) -> T where T)) = 1'
@@ -1804,7 +1809,7 @@ describe('QUERY APIS (D6 + D12) — `matches` and `couldMatch` pinned SEPARATELY
 
 describe('ROUTE PARITY — `ce.function`, `ce.box`, `ce.parse`', () => {
   test('a generic user operator types identically on all three routes', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('firstOf', {
       signature: '(list<T>) -> T where T',
       evaluate: (ops) => ops[0],
@@ -1821,7 +1826,7 @@ describe('ROUTE PARITY — `ce.function`, `ce.box`, `ce.parse`', () => {
 
 describe('COMPILE (§6)', () => {
   test('a generic user function itself DECLINES cleanly (no throw)', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('gg', {
       signature: '(T) -> T where T',
       evaluate: (ops) => ops[0],
@@ -1851,7 +1856,7 @@ function collectionHandlers(withAt = true): unknown {
 
 describe('OVERLOADS × GENERICS (§6, per-arm instantiation)', () => {
   test('the same letter in two arms is two UNRELATED variables', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('pick', {
       signature: '((list<T>) -> T where T) & ((set<T>) -> boolean where T)',
     });
@@ -1867,7 +1872,7 @@ describe('OVERLOADS × GENERICS (§6, per-arm instantiation)', () => {
   });
 
   test('an arm whose declared BOUND is violated is not viable', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('rv', {
       signature:
         '((T) -> T where T: indexed_collection) & ((set<number>) -> number)',
@@ -1880,7 +1885,7 @@ describe('OVERLOADS × GENERICS (§6, per-arm instantiation)', () => {
   });
 
   test('the viable-arm JOIN feeding `joinParamAt` is GROUND', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('g', {
       signature: '((list<T>) -> T where T) & ((set<T>) -> T where T)',
     });
@@ -1895,7 +1900,7 @@ describe('OVERLOADS × GENERICS (§6, per-arm instantiation)', () => {
   });
 
   test('resolution is WRITE-FREE: the stored signature is unchanged', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     ce.declare('wf', {
       signature: '((list<T>) -> T where T) & ((set<T>) -> boolean where T)',
     });
@@ -1941,7 +1946,7 @@ describe('OVERLOADS × GENERICS (§6, per-arm instantiation)', () => {
   });
 
   test('a generic overload set ROUND-TRIPS through declaration', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     const SIGNATURE =
       '((list<T>) -> T where T) & ((tuple<T, U>) -> U where T, U)';
     // The registration-time round-trip guard (`boxed-operator-definition.ts`)
@@ -1956,7 +1961,7 @@ describe('OVERLOADS × GENERICS (§6, per-arm instantiation)', () => {
 
 describe('ARM-AWARE `at`-HANDLER CHECK (§6)', () => {
   test('mixed indexed / non-indexed arms register cleanly', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     expect(() =>
       ce.declare('mix', {
         signature:
@@ -1967,7 +1972,7 @@ describe('ARM-AWARE `at`-HANDLER CHECK (§6)', () => {
   });
 
   test('an `at` handler with NO possibly-indexed arm is an error', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     expect(() =>
       ce.declare('noidx', {
         signature: '(set<number>) -> set<number>',
@@ -1984,7 +1989,7 @@ describe('ARM-AWARE `at`-HANDLER CHECK (§6)', () => {
   });
 
   test('a BOUNDED variable result counts as possibly indexed (D6 bound-reading)', () => {
-    const ce = fresh();
+    const ce = scopedEngine;
     expect(() =>
       ce.declare('rev3', {
         signature: '(T) -> T where T: indexed_collection',
@@ -2038,7 +2043,7 @@ describe('A TYPE VARIABLE WHOSE BOUND RESTRICTS THE VALUES', () => {
     // A broadcastable function maps over a list operand, so `T` denotes one
     // element. Binding `T` to the whole list made the result lift add a
     // second list level that the value does not have.
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('g', {
       signature: '(x: T) -> T where T: real<0..10>',
       broadcastable: true,

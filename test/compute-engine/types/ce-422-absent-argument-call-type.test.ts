@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * The type and the value of a call of a user function whose argument is
  * absent (the symbol `Missing`).
@@ -91,7 +96,6 @@ describe('the type of a call over an absent argument', () => {
   );
 
   test('an argument or a parameter declared with missing is a static error', () => {
-    const ce = new ComputeEngine();
     expect(() => ce.declare('P', 'string | missing')).toThrow();
     expect(() =>
       ce.declare('f', { signature: '(string | missing) -> unknown' })
@@ -99,7 +103,6 @@ describe('the type of a call over an absent argument', () => {
   });
 
   test('an argument that is always absent gives Missing at a numeric parameter', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', { signature: '(real) -> unknown' });
     ce.assign('f', ce.parse(PAIR));
     const expr = ce.box(['f', 'Missing']);
@@ -110,7 +113,6 @@ describe('the type of a call over an absent argument', () => {
   test('one literal assigned to two functions declared differently', () => {
     // The derived type depends on the declared parameter types, so the
     // cache of derived types is keyed on them too.
-    const ce = new ComputeEngine();
     const literal = ce.parse(PAIR);
     ce.declare('g', { signature: '(real) -> unknown' });
     ce.assign('g', literal);
@@ -128,7 +130,6 @@ describe('the type of a call over an absent argument', () => {
     // The literal annotates `n` only: its bare parameter `p` admits any
     // argument (`_validationSignature`), although `signature` reads
     // `unknown` there, so an absent `p` is bound as it is.
-    const ce = new ComputeEngine();
     ce.assign('g', ce.parse('(p, n: \\mathrm{number}) \\mapsto (p, n)'));
     const expr = ce.box(['g', 'Missing', 2]);
     expect(expr.type.toString()).toBe('tuple<missing, integer>');

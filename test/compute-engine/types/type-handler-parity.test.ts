@@ -56,6 +56,11 @@ import type {
   OperandDescriptor,
 } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 describe('Coalesce, Hold and ReleaseHold type derivation (raw-operand route)', () => {
   let ce: ComputeEngine;
   beforeEach(() => {
@@ -475,7 +480,6 @@ describe('Coalesce, Hold and ReleaseHold type derivation (raw-operand route)', (
 
 describe("purity: deriving an application's type moves no cache axis", () => {
   test('repeated reads and forced re-derivations both drift zero', () => {
-    const ce = new ComputeEngine();
     ce.declare('x', 'integer');
     const exprs = [
       ce.box(['Coalesce', 'x', 2.5] as any),
@@ -499,7 +503,6 @@ describe("purity: deriving an application's type moves no cache axis", () => {
 
 describe('user-declared type handlers', () => {
   test('a declared handler sees descriptors', () => {
-    const ce = new ComputeEngine();
     const seen: OperandDescriptor[][] = [];
     ce.declare('EchoT', {
       signature: '(any) -> unknown',
@@ -519,7 +522,6 @@ describe('user-declared type handlers', () => {
   });
 
   test('a handler that writes engine state trips the purity guard', () => {
-    const ce = new ComputeEngine();
     let counter = 0;
     ce.declare('LeakyT', {
       signature: '(any) -> unknown',
@@ -634,7 +636,6 @@ describe('bounded inverse trig heads read ranged types', () => {
 
 describe('descriptor reads that must match the value route', () => {
   test('a Range endpoint that HOLDS a signed infinity is extent, not an element', () => {
-    const ce = new ComputeEngine();
     ce.declare('w', 'number');
     ce.assign('w', ce.box({ num: '+Infinity' }));
     expect(ce.box(['Range', 1, 'w']).type.toString()).toBe(
@@ -643,14 +644,17 @@ describe('descriptor reads that must match the value route', () => {
   });
 
   test('a ring constant is recognized by its binding, not by its name', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['At', 'Integers', 2]).type.toString()).toBe('set<integer>');
     // A scope that shadows `Integers` with an ordinary set keeps the
     // ordinary indexing reading, as the canonical route does.
     ce.pushScope();
-    ce.declare('Integers', 'set<string>');
-    expect(ce.box(['At', 'Integers', 2]).type.toString()).not.toBe(
-      'set<integer>'
-    );
+    try {
+      ce.declare('Integers', 'set<string>');
+      expect(ce.box(['At', 'Integers', 2]).type.toString()).not.toBe(
+        'set<integer>'
+      );
+    } finally {
+      ce.popScope();
+    }
   });
 });

@@ -10,6 +10,11 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 describe('SUM OF A COLLECTION OF POINTS OR ROWS', () => {
   const ce = new ComputeEngine();
   ce.declare('pts', 'list<tuple<real, real>>');
@@ -50,7 +55,7 @@ describe('SUM OF A COLLECTION OF POINTS OR ROWS', () => {
   });
 
   test('the value has the type', () => {
-    const local = new ComputeEngine();
+    const local = scopedEngine;
     local.declare('q', 'list<tuple<real, real>>');
     local.assign('q', local.parse('[(1,2),(3,4)]'));
     const e = local.box(['Sum', 'q']);
@@ -75,7 +80,7 @@ describe('SUM OF TERMS TYPED ANY', () => {
     ['list<any>', ['Sum', ['At', 'P', 'k'], ['Limits', 'k', 1, 3]]],
     ['list<any>', ['Sum', 'P']],
   ])('P: %s, %j holds its value', (t, json) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('P', t);
     ce.assign('P', ce.parse('[(3,4),(1,1),(0,0)]'));
     const expr = ce.box(json as any);
@@ -86,7 +91,7 @@ describe('SUM OF TERMS TYPED ANY', () => {
   });
 
   test('a product of terms typed any is any', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('P', 'list<any>');
     expect(
       ce
@@ -97,7 +102,7 @@ describe('SUM OF TERMS TYPED ANY', () => {
 
   // A symbol whose type was inferred keeps the numeric reading.
   test('P inferred, the sum is a number', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.box(['First', 'P']);
     expect(ce.box(['Sum', 'P']).type.toString()).toBe('number');
   });

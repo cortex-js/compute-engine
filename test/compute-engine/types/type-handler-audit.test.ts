@@ -23,6 +23,11 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { withRandomSeedFrame } from '../../../src/compute-engine/boxed-expression/utils';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 const ce = new ComputeEngine();
 ce.declare('r', 'real');
 ce.declare('k', 'integer');
@@ -82,7 +87,7 @@ describe('TYPE AUDIT: pole reciprocals (Tan/Sec/Csc/Cot/Coth/Csch)', () => {
     // Zero-pole operators need the pole at 0 disproven.
     expect(typeOf(['Csc', 'r'])).toBe('number');
     expect(typeOf(['Coth', 'r'])).toBe('number');
-    const e2 = new ComputeEngine();
+    const e2 = scopedEngine;
     e2.declare('s', 'real<0<..>');
     expect(e2.box(['Csc', 's']).type.toString()).toBe('real');
   });
@@ -243,7 +248,7 @@ describe('TYPE AUDIT: Haversine / InverseHaversine / Hypot / Degrees', () => {
     expect(ce.box(['Degrees', 'NaN']).evaluate().isNaN).toBe(true);
     // The test reads the value, not the type: a symbol declared `complex`
     // that holds a real number converts.
-    const own = new ComputeEngine();
+    const own = scopedEngine;
     own.declare('zc', 'complex');
     own.assign('zc', 2);
     expect(own.box(['Degrees', 'zc']).evaluate().toString()).toBe(

@@ -23,6 +23,11 @@
 import { ComputeEngine, compile } from '../../../src/compute-engine';
 import { isFreeName } from '../../../src/compute-engine/boxed-expression/type-guards';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 const ce = new ComputeEngine();
 ce.declare('a', 'any');
 ce.declare('v', 'value');
@@ -64,7 +69,7 @@ describe('a symbol declared `any` under Multiply, Divide and Power', () => {
   });
 
   test('a point value of the symbol agrees with the type', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('a', 'any');
     expect(ce2.parse('2a').type.toString()).toBe('any');
     ce2.assign('a', ce2.parse('(1, 2, 3)'));
@@ -107,7 +112,7 @@ describe('a symbol declared `any` under a unary numeric function', () => {
     // The symbol may be a collection, so the comparison with a definite
     // list is not decided whole: it is `broadcastable<boolean>`, and with
     // `a = 1` evaluates element-wise.
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('a', 'any');
     const eq = ce2.parse('a = [1, 2]');
     expect(eq.type.toString()).toBe('broadcastable<boolean>');
@@ -121,7 +126,7 @@ describe('a symbol declared `any` under a unary numeric function', () => {
   });
 
   test('a user function over the symbol is `any`', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('a', 'any');
     ce2.parse('g(x) := 2x + 1').evaluate();
     expect(ce2.parse('g(a)').type.toString()).toBe('any');
@@ -132,7 +137,7 @@ describe('a symbol declared `any` under a unary numeric function', () => {
   test('a fold over the symbol stays unevaluated until it has a value', () => {
     // `Sum(a)` folded to `a` before, as if `a` were a scalar; it may be a
     // list, whose sum is a number.
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('a', 'any');
     expect(ce2.parse('\\sum(a)').evaluate().json).toEqual(['Sum', 'a']);
     ce2.assign('a', ce2.box(['List', 1, 2]));
@@ -202,7 +207,7 @@ describe('an application typed `any`', () => {
     // The shape of Tycho's `art/ifnnzttcqg`: a mix `b(E(q), col, t)` whose
     // first argument is a call typed `any`. The product `t \cdot (y - x)` is
     // explicit: `t(y - x)` calls the untyped parameter `t`.
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('E', '(number) -> any');
     ce2.declare('col', 'tuple<number, number, number>');
     ce2.declare('q', 'number');
@@ -256,7 +261,7 @@ describe('compiled code declines arithmetic over the symbol', () => {
   // CE-366), so library arithmetic over it declines, and the interpreter
   // fallback computes the value.
   test('library arithmetic over a symbol declared `any` declines', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('a', 'any');
     expect(
       compile(ce2.box(['Abs', 'a']), { to: 'javascript' }).diagnostic?.code
@@ -273,7 +278,7 @@ describe('compiled code declines arithmetic over the symbol', () => {
   });
 
   test('a selection with the symbol in an arm declines', () => {
-    const ce2 = new ComputeEngine();
+    const ce2 = scopedEngine;
     ce2.declare('a', 'any');
     ce2.declare('d', 'number');
     ce2.declare('z', 'number');

@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * CE-122. With a protocol `Comparator` that declares `compare` and no
  * protocol `Comparable`, `Comparable.compare("a", "b")` is the dot-call
@@ -12,15 +17,12 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 const PROTOCOL = `protocol Comparator { function compare(a: Self, b: Self) -> integer }
 type string is Comparator { function compare(a, b) -> integer { -1 } }`;
 
-function engine(): ComputeEngine {
-  const ce = new ComputeEngine();
+beforeAll(() => {
   executeEpsil(ce, PROTOCOL);
-  return ce;
-}
+});
 
 describe('CE-122: a qualified call on a name that is not a protocol', () => {
   test('the Epsil route gives a protocol-unknown error value', () => {
-    const ce = engine();
     const result = executeEpsil(ce, 'Comparable.compare("a", "b")');
     const value = result.value!;
     expect(value.operator).toBe('Error');
@@ -29,7 +31,6 @@ describe('CE-122: a qualified call on a name that is not a protocol', () => {
   });
 
   test('the raw engine route gives the same error value', () => {
-    const ce = engine();
     const expr = ce.box([
       'MemberCall',
       'Comparable',
@@ -43,7 +44,6 @@ describe('CE-122: a qualified call on a name that is not a protocol', () => {
   });
 
   test('the qualified call on the declared protocol still works', () => {
-    const ce = engine();
     expect(executeEpsil(ce, 'Comparator.compare("a", "b")').value?.json).toBe(
       -1
     );
@@ -66,7 +66,6 @@ describe('CE-122: a qualified call on a name that is not a protocol', () => {
   });
 
   test('a dot-call on a parameter keeps the arity error', () => {
-    const ce = engine();
     const result = executeEpsil(
       ce,
       'function g(a, b, c) { a.compare(b, c) }\ng("p", "q", "r")'

@@ -12,11 +12,15 @@ import { deriveApplicationType } from '../../../src/compute-engine/boxed-express
 import { describeType } from '../../../src/compute-engine/boxed-expression/operand-descriptor';
 import { BoxedType } from '../../../src/common/type/boxed-type';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 const OPEN = 'number | tuple | list<number | tuple | list<any>>';
 const OPEN_NUMBER = 'list<list<any> | number | tuple> | number | tuple';
 
 function engine(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('y', OPEN);
   ce.declare('g', '(number) -> unknown');
   ce.assign('T', ce.parse('a \\mapsto a + 1'));

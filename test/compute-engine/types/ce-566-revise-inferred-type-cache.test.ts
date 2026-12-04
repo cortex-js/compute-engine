@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // CE-566. A symbol whose type was inferred from its assigned value, and whose
 // value is an expression that reads other symbols (`C_0 := Sum(…)` over `C`
 // and `U`), has the static type of that value (decision D16): it follows a
@@ -21,7 +26,6 @@ function valueDef(ce: ComputeEngine, name: string): ValueDef {
 }
 
 function chainEngine(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.assign('L', ce.box(['List', 3, 1, 3, 2]));
   ce.assign('C', ce.box(['Map', ['Function', ['Add', 'k', 1], 'k'], 'L']));
   ce.assign('U', ce.box(['Unique', 'C']));

@@ -28,6 +28,11 @@ import { BigDecimal } from '../../../src/big-decimal';
 import { getExpressionDatatype } from '../../../src/compute-engine/tensor/tensor-fields';
 import { packTensor } from '../../../src/compute-engine/boxed-expression/tensor-view';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 function typeOf(expr: any): string {
   return ce.box(expr).type.toString();
 }
@@ -604,7 +609,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       // NaN is neither a finite real nor a signed infinity, so the predicate
       // is refuted, not left open. The type (`nan`) is what proves it: it
       // shares no value with either disjunct.
-      const eng = new ComputeEngine();
+      const eng = scopedEngine;
       eng.assign('nan_val', eng.box(NaN));
       expect(eng.box('nan_val').isExtendedReal).toBe(false);
       expect(eng.box('nan_val').isInfinity).toBe(false);
@@ -666,7 +671,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     const freshJson = (expr: any): any => new ComputeEngine().box(expr).json;
 
     test('the norm of a tuple is not claimed non-finite', () => {
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       const norm = engine.box(['Abs', ['Tuple', 1, 2]]);
       expect(norm.type.toString()).toBe('real');
       // Undecided, not `false`. Deciding it `true` would mean walking the
@@ -709,7 +714,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('the LaTeX route agrees', () => {
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       expect(engine.parse('\\frac{1}{3\\vert(1,2)\\vert}').N().re).toBeCloseTo(
         Math.sqrt(5) / 15,
         12
@@ -738,7 +743,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       // A SET is the witness rather than a tuple: `Sqrt` maps over a tuple's
       // components, so `Sqrt((1, 2))` is a tuple of numbers and not a
       // non-number operand at all.
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       expect(engine.box(['Sqrt', ['Set', 1, 2]]).isFinite).toBe(undefined);
       expect(engine.box(['Sqrt', ['Set', 1, 2]]).isNumber).toBe(true);
       // Numeric operands are untouched.
@@ -783,7 +788,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       _name,
       expr
     ) => {
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       const x = engine.box(expr);
       expect(x.type.toString()).toBe('error');
       expect(x.toString()).toContain('incompatible-type');
@@ -796,12 +801,12 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       _expr,
       latex
     ) => {
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       expect(engine.parse(latex).toString()).toContain('incompatible-type');
     });
 
     test('a FINITE argument of the same head is untouched', () => {
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       expect(engine.box(['NthPrime', 5]).evaluate().toString()).toBe('11');
       expect(engine.box(['Fibonacci', 10]).evaluate().toString()).toBe('55');
       expect(engine.box(['Repeat', 7, 3]).evaluate().toString()).toBe(
@@ -828,7 +833,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       // typed `number` both overlap `integer`, so they are admitted and the
       // application stays symbolic — which is what the Fungrim rules that
       // apply these heads to a compound (`Totient(2^n)`) depend on.
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       engine.declare('r', 'real');
       for (const expr of [
         ['Totient', 'r'],
@@ -847,7 +852,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       // carrier is finite integers, so a fractional literal is refused too.
       // `Divides(2.5, 3)` used to stay symbolic, which answered neither the
       // question nor the type error.
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       for (const expr of [
         ['Totient', 2.5],
         ['Divides', 2.5, 3],
@@ -862,7 +867,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       // which ADMITS the infinities, so nothing about their admission
       // changed. (`Binomial` now answers `+oo` there rather than staying
       // symbolic; this row is about admission, not about the value.)
-      const engine = new ComputeEngine();
+      const engine = scopedEngine;
       for (const head of ['GCD', 'LCM'])
         expect(
           engine.box([head, { num: '+Infinity' }, 2] as any).type.toString()
@@ -900,7 +905,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     // signed pair and NaN are held exactly by a float64; only `~oo`, whose
     // type keeps its own value node, needs the boxed `expression` field.
     test('a signed ±∞ and NaN are float64; `~oo` is an expression', () => {
-      const eng = new ComputeEngine();
+      const eng = scopedEngine;
       expect(getExpressionDatatype(eng.box(Infinity))).toBe('float64');
       expect(getExpressionDatatype(eng.box(-Infinity))).toBe('float64');
       expect(getExpressionDatatype(eng.box(NaN))).toBe('float64');
@@ -910,7 +915,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('a vector with a ±∞ cell stays in the real field', () => {
-      const eng = new ComputeEngine();
+      const eng = scopedEngine;
       const vec = eng.function('List', [eng.box(1), eng.box(Infinity)]);
       expect(packTensor(eng, vec)?.dtype).toBe('float64');
       // The unsigned infinity has no numeric storage class, so its vector
@@ -927,7 +932,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     // switch, so the first one won and every integer, of every magnitude,
     // was classified `float64`.
     test('a finite integer is classified by its magnitude', () => {
-      const eng = new ComputeEngine();
+      const eng = scopedEngine;
       // The unsigned-byte window is `0..255` inclusive.
       expect(getExpressionDatatype(eng.box(5))).toBe('uint8');
       expect(getExpressionDatatype(eng.box(255))).toBe('uint8');
@@ -942,7 +947,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       // `packTensor` remaps an integer-classified cell: the exact route takes
       // the boxed field (the int kernels do JS-number arithmetic, whose
       // intermediates can exceed 2^53), and the numeric route takes float64.
-      const eng = new ComputeEngine();
+      const eng = scopedEngine;
       const m = eng.box(['List', ['List', 1, 2], ['List', 3, 4]]);
       expect(packTensor(eng, m)?.dtype).toBe('expression');
       expect(packTensor(eng, m, { numeric: true })?.dtype).toBe('float64');
@@ -1112,7 +1117,7 @@ describe('EXTENDED-REAL NARROWING: POLES, INFINITE RANGES, MATRICES', () => {
   });
 
   test('0^−1 is the complex infinity', () => {
-    const c = new ComputeEngine();
+    const c = scopedEngine;
     c.declare('h', 'real');
     c.assign('h', 0);
     expect(c.box(['Power', 'h', -1]).evaluate().toString()).toBe('~oo');
@@ -1150,7 +1155,7 @@ describe('NARROW RETURN TYPES', () => {
   });
 
   test('a declared `unknown` result is the body result under the declared parameter types', () => {
-    const c = new ComputeEngine();
+    const c = scopedEngine;
     c.declare('a', 'real | signed_infinity | nan');
     c.declare('g', '(real | signed_infinity | nan) -> unknown');
     c.assign('g', c.parse('t \\mapsto t + 1'));
@@ -1178,7 +1183,7 @@ describe('NARROW RETURN TYPES', () => {
   });
 
   test('every declaration route reports the same result', () => {
-    const c = new ComputeEngine();
+    const c = scopedEngine;
     const sig = '(real | signed_infinity | nan) -> unknown';
     c.declare('f', sig);
     c.assign('f', c.parse('t \\mapsto t + 1'));
@@ -1193,7 +1198,7 @@ describe('NARROW RETURN TYPES', () => {
   });
 
   test('the result follows a symbol the body reads', () => {
-    const c = new ComputeEngine();
+    const c = scopedEngine;
     c.declare('h', '(real) -> unknown');
     c.assign('h', c.parse('x \\mapsto 1 + a x'));
     c.assign('a', c.box(['List', 1, 2]));
@@ -1217,7 +1222,7 @@ describe('NARROW RETURN TYPES — COMPLEX RESULTS, TUPLE CALLS, POLE SYMBOLS', (
     [['Clamp', 'u', -1, 1], 'nan | real<-1..1>'],
     [['Arccos', ['Clamp', 'u', -1, 1]], 'nan | real'],
   ])('%j types %s', (json, expected) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('y', 'real | signed_infinity');
     ce.declare('u', 'number');
     expect(ce.box(json as never).type.toString()).toBe(expected);
@@ -1226,7 +1231,7 @@ describe('NARROW RETURN TYPES — COMPLEX RESULTS, TUPLE CALLS, POLE SYMBOLS', (
   test('a tuple argument at a parameter declared as a scalar (a number or a boolean) is an error', () => {
     // A parameter declared `real` refuses a tuple, at boxing when the static
     // type of the argument decides (parameter-binding model, P2).
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('h', '(real) -> real');
     ce.assign('h', ce.parse('x \\mapsto 2x'));
     ce.declare('T', 'tuple<real, real>');
@@ -1237,7 +1242,7 @@ describe('NARROW RETURN TYPES — COMPLEX RESULTS, TUPLE CALLS, POLE SYMBOLS', (
   });
 
   test('a Sum index is typed by its range only when nothing else writes it', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // Two clauses with one index name, and a destructuring write.
     expect(
       ce
@@ -1262,7 +1267,7 @@ describe('NARROW RETURN TYPES — COMPLEX RESULTS, TUPLE CALLS, POLE SYMBOLS', (
     // point, and it does not read the value of the variable. A variable
     // that holds a pole evaluates to `~oo`, which that type does not hold
     // (`docs/TYPE-SYSTEM.md`, "A static type does not depend on a value").
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('z', 'real');
     ce.assign('z', ce.parse('\\frac{\\pi}{2}'));
     ce.declare('w', 'real');

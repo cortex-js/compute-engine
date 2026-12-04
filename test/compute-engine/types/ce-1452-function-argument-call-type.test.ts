@@ -9,8 +9,12 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function engine(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('j', {
     type: 'list<integer>',
     value: ce.box(['List', 3, 1, 4, 1, 5]),
@@ -49,7 +53,6 @@ describe('CE-1452', () => {
   });
 
   test('a function passed through keeps its type', () => {
-    const ce = new ComputeEngine();
     ce.assign('id', ce.box(['Function', 'g', 'g'] as any));
     expect(ce.box(['id', 'Sin'] as any).type.toString()).toBe(
       ce.box('Sin').type.toString()

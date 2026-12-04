@@ -5,6 +5,11 @@ import { isSubtype } from '../../../src/common/type/subtype';
 import { expectTypeBetween } from '../../utils';
 import { parseEpsil, resolveLibraryNames } from '../../../src/epsil';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 describe('Map result-type inference preserves the remaining data contract', () => {
   // `xs` is typed from its declaration, not from the list it holds (a
   // static type does not depend on a value): over `any` the kind of the
@@ -15,7 +20,6 @@ describe('Map result-type inference preserves the remaining data contract', () =
   ])(
     '%s retains nested collections and missing data',
     (type, kind) => {
-      const ce = new ComputeEngine();
       ce.declare('xs', type);
       ce.assign('xs', ce.box(['List', ['List', 1, 'Missing'], ['List', 4]]));
       const map = ce.box(['Map', 'Sqrt', 'xs']);
@@ -32,7 +36,6 @@ describe('Map result-type inference preserves the remaining data contract', () =
   );
 
   test('a known callable with an opaque result does not borrow its input type', () => {
-    const ce = new ComputeEngine();
     ce.declare('Opaque', {
       signature: '(integer) -> any',
       evaluate: () => ce.string('result'),
@@ -50,7 +53,6 @@ describe('Map result-type inference preserves the remaining data contract', () =
   test.each(['First', 'PointX'])(
     '%s over strings returns characters rather than echoing string elements',
     (head) => {
-      const ce = new ComputeEngine();
       const map = ce.box(['Map', head, ['List', "'a'", "'b'"]]);
       expectTypeBetween(map, { atMost: 'list<character | missing>' });
       expect([...map.each()].map((x) => x.type.toString())).toEqual([
@@ -70,14 +72,12 @@ describe('compiled Map declines a result type with a `nothing` arm', () => {
       ['Return', ['Block', ['If', 'c', ['Return', 'Nothing']], 7]],
     ].map((body) => [body])
   )('a Nothing on a return path remains refused: %j', (body) => {
-    const ce = new ComputeEngine();
     ce.declare('c', 'boolean');
     const map = ce.box(['Map', ['Function', body, 'u'], ['List', 1, 2]]);
     expect(compile(map).success).toBe(false);
   });
 
   test('a function-valued parameter cannot borrow a global function proof', () => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', 7, 'x']));
     ce.declare('Invoke', '(function) -> any');
     ce.assign(
@@ -138,7 +138,6 @@ describe('compiled Map declines a result type with a `nothing` arm', () => {
   });
 
   test('a numeric callback does not justify a source that can hold Nothing', () => {
-    const ce = new ComputeEngine();
     ce.declare('xs', 'list<any>');
     expect(compile(ce.box(['Map', ['Function', 7, 'u'], 'xs'])).success).toBe(
       false

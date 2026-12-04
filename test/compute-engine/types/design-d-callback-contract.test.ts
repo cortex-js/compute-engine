@@ -19,6 +19,11 @@ import { resolveContextualArm } from '../../../src/compute-engine/boxed-expressi
 import type { FunctionSignature, Type } from '../../../src/common/type/types';
 import { expectTypeBetween } from '../../utils';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * # The converted-callback family — behavioral contract under Design E
  *
@@ -100,7 +105,6 @@ describe('the `callback<…>` constructor is RETIRED (Design E §7)', () => {
     expect(() => parseType('callback<(T) -> boolean>')).toThrow(
       /retired: write the arrow directly/
     );
-    const ce = new ComputeEngine();
     expect(() =>
       ce.declare(
         'f',
@@ -155,7 +159,6 @@ describe('the contextual solve plans PLAIN-ARROW slots (Design E §6b)', () => {
 
 describe('phase 0: `CountIf` converts to the contextual signature', () => {
   it('declares the contextual slot and NO metadata', () => {
-    const ce = new ComputeEngine();
     // Design E phase E1: the slot is an honest, effect-top arrow — the
     // `callback<S>` constructor is retired from converted signatures
     // (`docs/TYPE-SYSTEM.md`).
@@ -171,27 +174,23 @@ describe('phase 0: `CountIf` converts to the contextual signature', () => {
   });
 
   it('admits a NAMED, narrower-than-instantiated callback and counts', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['CountIf', XS, 'IsPrime']);
     expect(e.isValid).toBe(true);
     expect(e.evaluate().toString()).toBe('2');
   });
 
   it('admits a WILDCARD `function`-typed symbol', () => {
-    const ce = new ComputeEngine();
     ce.declare('p', 'function');
     expect(ce.box(['CountIf', XS, 'p']).isValid).toBe(true);
   });
 
   it('admits an UNKNOWN-result literal (`x ↦ g(x)`, `g` undeclared)', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['CountIf', XS, ['Function', ['g', 'x'], 'x']]).isValid).toBe(
       true
     );
   });
 
   it('stamps an inline literal with the source’s element type', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box(['CountIf', 'cs', ['Function', ['Greater', 'n', 1], 'n']]);
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -203,7 +202,6 @@ describe('phase 0: `CountIf` converts to the contextual signature', () => {
   });
 
   it('stamps a COMPOSITE element type', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let points: list<tuple<number, number>> = [(0,0),(1,2)]');
     const e = ce.box([
       'CountIf',
@@ -217,7 +215,6 @@ describe('phase 0: `CountIf` converts to the contextual signature', () => {
   });
 
   it('an unprovable source leaves the parameter bare', () => {
-    const ce = new ComputeEngine();
     ce.declare('us', 'list');
     expect(
       ce
@@ -227,7 +224,6 @@ describe('phase 0: `CountIf` converts to the contextual signature', () => {
   });
 
   it('a NAMED callback is never rebuilt (the sharing pin)', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     executeEpsil(ce, 'let pred = n => n > 1');
     expect(
@@ -245,7 +241,6 @@ describe('phase 0: `CountIf` converts to the contextual signature', () => {
 
 describe('phase 0b: `Filter` converts, on the LAZY path', () => {
   it('declares the contextual slot, keeps its result typing, drops the metadata', () => {
-    const ce = new ComputeEngine();
     // Design E phase E2: honest, effect-top arrow (the constructor is gone).
     expect(ce.type(declaredSignature(ce, 'Filter')).toString()).toBe(
       '(xs: collection<T>, predicate: (T) any -> boolean) -> collection where T'
@@ -304,7 +299,6 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
   });
 
   it('evaluates the stamped predicate', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let points: list<tuple<number, number>> = [(0,0),(1,2)]');
     expect(
       ce
@@ -319,7 +313,6 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
   });
 
   it('the union flagship is unchanged by `Map`’s own conversion', () => {
-    const ce = new ComputeEngine();
     // "banana" is the `incompatible-type` error of `Sqrt`, not `NaN`:
     // the lowered lambda route now keeps an Error result as the cell's
     // value, as the general route has since 2026-09-03.
@@ -338,7 +331,6 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
   });
 
   it('a UNION source declines the stamp (the permanent union ruling)', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let mixed: list<integer|string> = [1,"a",2]');
     expect(
       ce
@@ -351,7 +343,6 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
     // The review's F1 probe (§10). A plain generic arrow would reject this at
     // the call boundary; the callback slot admits it and the errors stay
     // per-element values, which is the published Epsil behavior.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let mixed: list<integer|string> = [1,"a",2]');
     executeEpsil(ce, 'let isbig = (n: integer) => n > 1');
     const e = ce.box(['Filter', 'mixed', 'isbig']);
@@ -372,7 +363,6 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
   // through `callback<S>` is unchanged; what changed is that the operand never
   // reaches it, having been replaced by the declared slot's own diagnostic.
   it('the lazy slot rejects a non-function operand', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['Filter', XS, 5]);
     expect(e.isValid).toBe(false);
     expect(e.errors[0]?.toString()).toBe(
@@ -432,7 +422,6 @@ describe('phase 1: the single-clause single-collection family converts', () => {
   it.each(CONVERTED)(
     '%s declares the contextual signature and NO metadata',
     (op, declared) => {
-      const ce = new ComputeEngine();
       expect(typeToString(declaredSignature(ce, op))).toBe(declared);
       expect(hasCallbackMetadata(ce, op)).toBe(false);
     }
@@ -445,7 +434,6 @@ describe('phase 1: the single-clause single-collection family converts', () => {
       // voided R-D5's premise: the arrow now STATES the (compatibility) contract,
       // so printing it claims no narrowing and there is nothing left to ground.
       // Declaration and display are one string, on all three surfaces.
-      const ce = new ComputeEngine();
       expect(ce.box(op).type.toString()).toBe(declared);
       expect(ce.function('Signature', [ce.symbol(op)]).evaluate().string).toBe(
         declared
@@ -469,7 +457,6 @@ describe('phase 1: the single-clause single-collection family converts', () => {
   it.each(CONVERTED)(
     '%s answers on the box and parse routes',
     (op, declared) => {
-      const ce = new ComputeEngine();
       expect(ce.box(['Signature', op]).evaluate().string).toBe(declared);
       expect(
         ce.parse(`\\mathrm{Signature}(\\mathrm{${op}})`).evaluate().string
@@ -478,7 +465,6 @@ describe('phase 1: the single-clause single-collection family converts', () => {
   );
 
   it('`Signature` of an unknown name is `Nothing`, and declares nothing', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Signature', 'nosuchoperator']).evaluate().symbol).toBe(
       'Nothing'
     );
@@ -500,7 +486,6 @@ describe('phase 1: the single-clause single-collection family converts', () => {
   it.each(STAMPS)(
     '%s stamps an inline literal from the SIGNATURE and evaluates',
     (op, body, canonicalBody, result) => {
-      const ce = new ComputeEngine();
       executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
       const e = ce.box([op, 'cs', ['Function', body, 'n']] as any);
       expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -518,7 +503,6 @@ describe('phase 1: the single-clause single-collection family converts', () => {
     // is a subtype of the slot. `IsPrime: (number) -> boolean` overlaps the
     // solved `(integer) any -> boolean` at every position, so it enters
     // every converted slot and is never rebuilt.
-    const ce = new ComputeEngine();
     const e = ce.box([op, XS, 'IsPrime'] as any);
     expect(e.isValid).toBe(true);
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -562,7 +546,6 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
   });
 
   it('the no-callback form is unchanged', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Any', ['List', 'True', 'False']])
@@ -591,7 +574,6 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
   });
 
   it('a COMPOSITE element type stamps through the optional slot', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let points: list<tuple<number, number>> = [(0,0),(1,2)]');
     const e = ce.box([
       'Any',
@@ -642,7 +624,6 @@ describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
   });
 
   it('an INLINE literal’s result reaches the application type', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box(['FlatMap', 'cs', ['Function', ['List', 'n', 'n'], 'n']]);
     expect(e.ops[1].type.toString()).toBe('(n: integer) -> vector<integer^2>');
@@ -654,7 +635,6 @@ describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
     // R-D2′ ruled BOTH contribute. The named case needs the result-side read to
     // reach past the lazy hold — `FlatMap` holds its callback structurally, so
     // an unbound symbol reports `unknown` until it is canonicalized.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare('tostr', '(integer) -> string');
     expect(ce.box(['FlatMap', 'cs', 'tostr']).type.toString()).toBe(
@@ -670,7 +650,6 @@ describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
   it('a SCALAR callback result is still singleton-lifted (§7 rule 2)', () => {
     // The slot is `(T) any -> U`, not `callback<(T) -> collection<U>>`:
     // `S` describes the stamp, never the operator's tolerance.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box([
       'FlatMap',
@@ -689,7 +668,6 @@ describe('phase 1: `FlatMap` — R-D2′ result inference', () => {
   it('a coarse Program callback retains its own runtime argument checks', () => {
     // The variable contract is function. Its current literal still refuses
     // integer cells when FlatMap invokes its string parameter.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     executeEpsil(ce, 'let wrap = (s: string) => [s]');
     const e = ce.box(['FlatMap', 'cs', 'wrap']);
@@ -823,7 +801,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   it.each(CONVERTED)(
     '%s declares the contextual signature and NO metadata',
     (op, declared) => {
-      const ce = new ComputeEngine();
       expect(typeToString(declaredSignature(ce, op))).toBe(declared);
       expect(hasCallbackMetadata(ce, op)).toBe(false);
     }
@@ -835,7 +812,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
       // Design E §8 (`docs/TYPE-SYSTEM.md`):
       // the R-D5 projection is gone, so the `unknown` accumulator and the `where`
       // clause are printed as declared on all three display surfaces.
-      const ce = new ComputeEngine();
       expect(ce.box(op).type.toString()).toBe(declared);
       expect(ce.function('Signature', [ce.symbol(op)]).evaluate().string).toBe(
         declared
@@ -847,7 +823,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   );
 
   it('`Reduce` stamps the ELEMENT parameter, seeded and seedless alike', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const seedless = ce.box([
       'Reduce',
@@ -888,7 +863,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
     // rejects it at apply time — the two probes below are the same program,
     // once stamped and once hand-annotated the way `(U, T) -> U` with `U`
     // from the initial value would have stamped it.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     expectTypeBetween(ce.box(1), { atMost: 'integer' });
 
@@ -923,7 +897,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   });
 
   it('`Scan` stamps the element, seeded and seedless, and keeps its result typing', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const seeded = ce.box([
       'Scan',
@@ -961,7 +934,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   });
 
   it('`Fold`’s callback-FIRST slot stamps, and the stamp survives the rewrite into `Reduce`', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box([
       'Fold',
@@ -979,7 +951,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   });
 
   it.each(CONVERTED)('%s leaves an unprovable source bare', (op) => {
-    const ce = new ComputeEngine();
     ce.declare('us', 'list');
     const raw = ['Function', ['Add', 'a', 'x'], 'a', 'x'];
     const call: any =
@@ -1006,7 +977,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
       ['Reduce', 'cs', 'Add', 0],
     ],
   ])('%s admits a NAMED callback and never rebuilds it', (call, expected) => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box(call as any);
     expect(e.isValid).toBe(true);
@@ -1014,7 +984,6 @@ describe('phase 2: the folds convert — `Reduce` / `Scan` / `Fold`', () => {
   });
 
   it('the seedless-fold rulings are untouched', () => {
-    const ce = new ComputeEngine();
     const r = (xs: any, f: any) =>
       ce.box(['Reduce', xs, f]).evaluate().toString();
     expect(
@@ -1034,7 +1003,6 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
     '(xs: indexed_collection<T>, count: ((T) any -> boolean) | integer, step: integer?) -> list<list<T>> where T: any';
 
   it('declares the union slot, displays it honestly, and drops the metadata', () => {
-    const ce = new ComputeEngine();
     expect(typeToString(declaredSignature(ce, 'Partition'))).toBe(DECLARED);
     expect(hasCallbackMetadata(ce, 'Partition')).toBe(false);
     // Design E §9 item 4 kept the UNION spelling (compatibility applies to the
@@ -1051,7 +1019,6 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
   });
 
   it('stamps the PREDICATE arm', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3,1]');
     const e = ce.box(['Partition', 'cs', ['Function', ['Less', 'n', 3], 'n']]);
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -1063,7 +1030,6 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
   });
 
   it('leaves every SIZE-arm shape byte-identical', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3,1]');
     executeEpsil(ce, 'let k: integer = 2');
     expect(
@@ -1089,7 +1055,6 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
   });
 
   it('admission is byte-identical: named, wildcard, non-function', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3,1]');
     ce.declare('p', 'function');
     expect(
@@ -1110,7 +1075,6 @@ describe('phase 2: `Partition` — R-D4 resolve-then-stamp at SLOT granularity',
   });
 
   it('a UNION source declines the stamp (the permanent union ruling)', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let mixed: list<integer|string> = [1,"a"]');
     expect(
       ce
@@ -1153,7 +1117,6 @@ describe('phase 3: `Map` — the callback-first signature', () => {
     '(mapping: (T) any -> U, collection<T>+) -> indexed_collection where T, U';
 
   it('declares the two clauses in one signature and drops the metadata', () => {
-    const ce = new ComputeEngine();
     expect(typeToString(declaredSignature(ce, 'Map'))).toBe(DECLARED);
     // The metadata channel no longer exists at all (phase 3 deleted it with
     // its last consumer) — not merely undeclared here.
@@ -1174,7 +1137,6 @@ describe('phase 3: `Map` — the callback-first signature', () => {
     // erasure is the only difference between them. Still no narrowing
     // claim: every slot reads `function`/`collection`, and the tail keeps
     // the multi-collection form admitted.
-    const ce = new ComputeEngine();
     expect(ce.box('Map').type.toString()).toBe(DISPLAY);
     expect(ce.function('Signature', [ce.symbol('Map')]).evaluate().string).toBe(
       DISPLAY
@@ -1185,7 +1147,6 @@ describe('phase 3: `Map` — the callback-first signature', () => {
   });
 
   it('the UNARY clause stamps, byte-identical to the metadata result', () => {
-    const ce = new ComputeEngine();
     executeEpsil(
       ce,
       'let points: list<tuple<number, number>> = [(0,0),(1,2),(3,4)]'
@@ -1202,7 +1163,6 @@ describe('phase 3: `Map` — the callback-first signature', () => {
   });
 
   it('the VARIADIC clause never stamps — evaluation parity throughout', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     executeEpsil(ce, 'let ss: list<string> = ["a","bb","ccc"]');
 
@@ -1287,7 +1247,6 @@ describe('phase 3: `Map` — the callback-first signature', () => {
   });
 
   it('admission is byte-identical: named, wildcard, non-function, union', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare('p', 'function');
     expect(ce.box(['Map', 'IsPrime', 'cs']).evaluate().toString()).toBe(
@@ -1397,7 +1356,6 @@ describe('R-D4: the resolve-then-stamp helpers', () => {
   });
 
   it('ARM granularity, end to end: the stamp runs against the RESOLVED arm', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare(
       'pick',
@@ -1424,7 +1382,6 @@ describe('R-D4: the resolve-then-stamp helpers', () => {
     // choice to the operand's own type, which the stamp runs before reading.
     // The tightened rule requires every other arity-viable arm to be provably
     // unable to accept a `function` at the candidate's contextual slots.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare(
       'amb',
@@ -1458,7 +1415,6 @@ describe('R-D4: the resolve-then-stamp helpers', () => {
     // resolution (one arrow-slot arm, the competitor provably unable to take
     // a function) is the same R-D4 machinery the library uses, and the
     // resolved arm stamps exactly as the standalone signature always did.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare(
       'two',
@@ -1479,7 +1435,6 @@ describe('R-D4: the resolve-then-stamp helpers', () => {
     // The stamp never guesses which arm an operand took: with two
     // slot-declaring arms at the same arity, resolution declines and the
     // literal stays bare.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare(
       'amb',
@@ -1565,13 +1520,11 @@ describe('runtime signature display is the HONEST declared polytype', () => {
     '(xs: collection<T>, predicate: (T) any -> boolean) -> collection where T';
 
   it('a boxed operator NAME reports the signature honestly', () => {
-    const ce = new ComputeEngine();
     expect(ce.box('CountIf').type.toString()).toBe(COUNT_IF_E);
     expect(ce.box('Filter').type.toString()).toBe(FILTER);
   });
 
   it('the `Signature` operator agrees', () => {
-    const ce = new ComputeEngine();
     const sig = (op: string) =>
       ce.function('Signature', [ce.symbol(op)]).evaluate().string;
     expect(sig('CountIf')).toBe(COUNT_IF_E);
@@ -1579,7 +1532,6 @@ describe('runtime signature display is the HONEST declared polytype', () => {
   });
 
   it('the definition JSON and the scope listing agree', () => {
-    const ce = new ComputeEngine();
     const def = ce.lookupDefinition('CountIf') as any;
     expect(def.operator.toJSON().signature).toBe(COUNT_IF_E);
 
@@ -1610,7 +1562,6 @@ describe('runtime signature display is the HONEST declared polytype', () => {
   });
 
   it('an operator with no callback slot is untouched; the comparators converted', () => {
-    const ce = new ComputeEngine();
     expect(ce.box('Add').type.toString()).toBe('(value+) -> value');
     // `Sort`'s comparator slots were ruled INTO the sweep (Design E §9 item 6,
     // `docs/TYPE-SYSTEM.md`) with the
@@ -1627,14 +1578,12 @@ describe('runtime signature display is the HONEST declared polytype', () => {
   it('definition and display COINCIDE for a Design E operator', () => {
     // Under Design E there is no projection seam left for `CountIf`: the
     // declared arrow is the displayed arrow.
-    const ce = new ComputeEngine();
     expect(typeToString(declaredSignature(ce, 'CountIf'))).toBe(COUNT_IF_E);
   });
 
   // `.type` was always the FAITHFUL type — semantics byte-identical to the
   // definition — and under Design E its printed form is faithful too.
   it('the boxed type is FAITHFUL: polymorphic, and it matches its declaration', () => {
-    const ce = new ComputeEngine();
     const t = ce.box('CountIf').type;
     expect(t.toString()).toBe(COUNT_IF_E);
     // Dropping the `where` clause on the `.type` object flipped this, and with it
@@ -1661,7 +1610,6 @@ describe('runtime signature display is the HONEST declared polytype', () => {
 
 describe('contextual stamping: shapes the first pass did not cover', () => {
   it('a multi-parameter `S` stamps from TWO sources', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'zipw',
       '(collection<T>, collection<U>, (T, U) any -> V) -> list<V> where T, U, V'
@@ -1684,7 +1632,6 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
     expect(typeToString(parseType('(integer, string?) any -> boolean'))).toBe(
       '(integer, string?) any -> boolean'
     );
-    const ce = new ComputeEngine();
     ce.declare(
       'optcb',
       '(collection<T>, (T, T?) any -> boolean) -> integer where T'
@@ -1703,7 +1650,6 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
   });
 
   it('TWO callback slots in one arm are both stamped', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'two',
       '(collection<T>, (T) any -> boolean, (T) any -> boolean) -> integer where T'
@@ -1727,7 +1673,6 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
   });
 
   it('a VARIADIC `S` is admitted but declines the stamp (R-D6, retired)', () => {
-    const ce = new ComputeEngine();
     ce.declare('vz', '(collection<T>, (T+) any -> U) -> list<U> where T, U');
     const e = ce.box([
       'vz',
@@ -1747,7 +1692,6 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
   });
 
   it('a PARTIAL solve stamps the solved parameter and leaves the open one bare', () => {
-    const ce = new ComputeEngine();
     ce.declare(
       'part',
       '(collection<T>, (T, U) any -> boolean) -> integer where T, U'
@@ -1768,7 +1712,6 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
   });
 
   it('an OPERATOR NAME at a converted slot is admitted and never rebuilt', () => {
-    const ce = new ComputeEngine();
     const e = ce.box(['CountIf', ['List', 1, 2, 3, 4], 'IsEven']);
     expect(e.isValid).toBe(true);
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -1841,7 +1784,6 @@ describe('effects: an undeclared symbol at a converted slot reads `any`', () => 
   // literal PURE. Every converted operator must agree.
   for (const op of ['FlatMap', 'Map', 'Filter', 'CountIf', 'Scan'] as const) {
     it(`${op} keeps the \`any\` marker`, () => {
-      const ce = new ComputeEngine();
       const t = ce.box([
         'Function',
         op === 'Map' ? [op, 'q', ['List', 1, 2]] : [op, ['List', 1, 2], 'q'],
@@ -1856,7 +1798,6 @@ describe('effects: an undeclared symbol at a converted slot reads `any`', () => 
   it('`FlatMap` still sharpens its result from a DECLARED named callback', () => {
     // R-D2′ precision survives the side-effect-free lookup: a declared name is
     // read from its DEFINITION, not by canonicalizing the held operand.
-    const ce = new ComputeEngine();
     ce.declare('tostr', '(integer) -> string');
     expect(ce.box(['FlatMap', ['List', 1, 2], 'tostr']).type.toString()).toBe(
       'list<string>'
@@ -1875,7 +1816,6 @@ describe('the stamp declines on an ARITY mismatch', () => {
     // element, so a binary literal can never be applied and the slot holds the
     // diagnostic. The stamp still never runs — which is what this test is
     // about — and there is no half-annotated literal to be found anywhere.
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     const e = ce.box([
       'Filter',
@@ -1889,7 +1829,6 @@ describe('the stamp declines on an ARITY mismatch', () => {
   });
 
   it('the matching arity still stamps', () => {
-    const ce = new ComputeEngine();
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     expect(
       ce
@@ -1905,7 +1844,6 @@ describe('the stamp declines on an ARITY mismatch', () => {
 
 describe('a user polytype displays its declared contract', () => {
   it('a user polytype with no callback keeps its declared contract', () => {
-    const ce = new ComputeEngine();
     ce.declare('idf', '(x: T) -> T where T');
     expect(ce.symbol('idf').type.toString()).toBe('(x: T) -> T where T');
   });
@@ -1996,12 +1934,10 @@ describe('`FlatMap` declares its finiteness facet', () => {
   ];
 
   it('a finite source makes the flattened stream finite', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(FM).isFiniteCollection).toBe(true);
   });
 
   it('a finite-guarded consumer now runs over it', () => {
-    const ce = new ComputeEngine();
     expect(
       ce
         .box(['Reduce', FM, ['Function', ['Add', 'a', 'x'], 'a', 'x'], 0])
@@ -2011,7 +1947,6 @@ describe('`FlatMap` declares its finiteness facet', () => {
   });
 
   it('an UNBOUNDED source keeps the stream infinite', () => {
-    const ce = new ComputeEngine();
     expect(
       ce.box([
         'FlatMap',

@@ -15,6 +15,11 @@ import { typeToString } from '../../../src/common/type/serialize';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { Expression } from '../../../src/compute-engine/global-types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function fresh(): ComputeEngine {
   return new ComputeEngine();
 }
@@ -126,19 +131,16 @@ describe('DIMENSION VARIABLES — declaration diagnostics', () => {
     ],
   ];
   test.each(rejected)('%s is rejected with %s', (signature, code) => {
-    const ce = fresh();
     expect(() => declare(ce, 'f', signature)).toThrow(code);
   });
 
   test('an undeclared dimension variable without any clause is an open type', () => {
-    const ce = fresh();
     expect(() => ce.declare('v', 'vector<integer^N>')).toThrow(
       'unresolved-type-variable'
     );
   });
 
   test('a ranged integer bound is accepted', () => {
-    const ce = fresh();
     expect(() =>
       declare(ce, 'f', '(x: vector<number^N>) -> N where N: integer<2..>')
     ).not.toThrow();
@@ -441,7 +443,7 @@ describe('DIMENSION VARIABLES — the Epsil route', () => {
 
   test('the sugared `function f<N>(…)` head', () => {
     const bad = executeEpsil(
-      fresh(),
+      ce,
       'function dot<N>(a: vector<real^N>, b: vector<real^N>) -> real { 1 }\ndot([1,2,3],[4,5])'
     );
     expect(bad.value?.isValid).toBe(false);
@@ -469,7 +471,6 @@ describe('DIMENSION VARIABLES — review follow-ups (2026-09-29)', () => {
   test('a ground dimensioned pattern binds the SCALAR element: `matrix<T>` on a 2x2 matrix', () => {
     // Subtyping reads `matrix<T>` as a rank-2 list OF `T`, so `T` is the
     // scalar element, not the row the one-index reading gives `list<T>`.
-    const ce = fresh();
     declare(ce, 'mt', '(x: matrix<T>) -> T where T');
     expect(ce.box(['mt', ce.parse('[[1,2],[3,4]]')]).type.toString()).toBe(
       'integer'
@@ -511,7 +512,7 @@ describe('DIMENSION VARIABLES — review follow-ups (2026-09-29)', () => {
 
   test('the Epsil route accepts such a name before its clause is in scope', () => {
     const r = executeEpsil(
-      fresh(),
+      ce,
       'function f(a: vector<real^idx>, b: vector<real^idx>) -> real where idx { 1 }\nf([1,2,3],[4,5])'
     );
     expect(r.diagnostics.map((d) => d.message)).toEqual([]);
@@ -596,7 +597,6 @@ describe('DIMENSION VARIABLES — review follow-ups (2026-09-29)', () => {
   });
 
   test('a length outside the declared bound pins nothing, so the right operand is blamed', () => {
-    const ce = fresh();
     declare(ce, 'lb', '(x: vector<T^N>, n: N) -> T where T, N: integer<3..>');
     const e = ce.box(['lb', ce.parse('[1,2]'), 3]);
     expect(e.isValid).toBe(false);
@@ -606,7 +606,6 @@ describe('DIMENSION VARIABLES — review follow-ups (2026-09-29)', () => {
   });
 
   test('`where N: integer` admits the length 0 but no negative length', () => {
-    const ce = fresh();
     declare(ce, 'zi', '(n: N, x: vector<T^N>) -> T where T, N: integer');
     const e = ce.box(['zi', -1, ce.parse('[1,2,3]')]);
     expect(e.isValid).toBe(false);

@@ -15,8 +15,12 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function engine(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('L', 'list<unknown>');
   ce.declare('V', 'list<vector<2>>');
   ce.declare('U', 'list<number | vector<2>>');

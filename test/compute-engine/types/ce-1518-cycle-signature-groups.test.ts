@@ -3,6 +3,11 @@ import type { MathJsonExpression } from '../../../src/math-json/types';
 import { signatureWorkCounts } from '../../../src/compute-engine/boxed-expression/declared-parameter-result';
 import { MAX_GROUP_ROUNDS } from '../../../src/compute-engine/boxed-expression/signature-group';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 //
 // CE-1518. The functions of a cycle of calls, each declared with a
 // signature whose result is derived (`function` or `(unknown) -> unknown`),
@@ -34,7 +39,6 @@ function work<T>(thunk: () => T): {
  * calls `a_2`, each with an integer base case (or `[1]` with `list`), and
  * `d_2` calls the cycle. */
 function cycle(declaration: string, list = false): ComputeEngine {
-  const ce = new ComputeEngine();
   const heads = ['a_2', 'b_2', 'c_2'] as const;
   for (const name of [...heads, 'd_2']) ce.declare(name, declaration);
   const steps: Record<(typeof heads)[number], MathJsonExpression> = list
@@ -135,7 +139,6 @@ describe('CE-1518: a pair of heads', () => {
       ['g', 'f'],
     ] as const)
       test(`assigned ${assigned.join('')}, read ${read.join('')}`, () => {
-        const ce = new ComputeEngine();
         for (const name of ['f', 'g']) ce.declare(name, '(unknown) -> unknown');
         ce.declare('m', 'integer');
         for (const name of assigned) ce.assign(name, body[name]);
@@ -146,7 +149,6 @@ describe('CE-1518: a pair of heads', () => {
 
   test('a head that reaches the other only through it', () => {
     // `G(n − 1)` reads `F` only through `G`. Before, `F(m)` was `unknown`.
-    const ce = new ComputeEngine();
     ce.declare('x', 'real');
     ce.declare('F', 'function');
     ce.declare('G', 'function');
@@ -163,7 +165,6 @@ describe('CE-1518: a pair of heads', () => {
   test('a head whose body calls a function that is not defined', () => {
     // `B` reads `g`, which has no definition, so a call of `B` is a value of
     // any type: it is not left out of the join of `A` as a recursive call.
-    const ce = new ComputeEngine();
     ce.declare('A', 'function');
     ce.declare('B', 'function');
     ce.assign('A', ['Function', ['If', ['Less', 'n', 1], 1, call('B')], 'n']);
@@ -186,7 +187,6 @@ describe('CE-1518: a pair of heads', () => {
   test('a head that only forwards to another waits for it', () => {
     // `B` and `C` are `unknown` in the first round only because they call
     // members whose candidates are still `unknown`: they are not `any`.
-    const ce = new ComputeEngine();
     for (const name of ['B', 'C', 'D']) ce.declare(name, 'function');
     ce.assign('B', ['Function', ['C', 'n'], 'n']);
     ce.assign('C', ['Function', ['D', 'n'], 'n']);
@@ -201,7 +201,6 @@ describe('CE-1518: a pair of heads', () => {
   });
 
   test('a head with a declared result cuts the cycle', () => {
-    const ce = new ComputeEngine();
     ce.declare('f', '(unknown) -> unknown');
     ce.declare('g', '(unknown) -> integer');
     ce.assign('f', ['Function', ['If', ['Equal', 'n', 0], 1, call('g')], 'n']);
@@ -217,7 +216,6 @@ describe('CE-1518: the other functions take no group derivation', () => {
   test.each(['function', '(unknown) -> unknown'])(
     'a function that does not call itself, and one that calls only itself, declared %s',
     (declaration) => {
-      const ce = new ComputeEngine();
       ce.declare('p', declaration);
       ce.declare('r', declaration);
       const { counts } = work(() => {

@@ -35,11 +35,15 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 type MathJson = Parameters<ComputeEngine['box']>[0];
 
 /** An engine with `g(t) = [t, 2t]` declared with `signature`, and `x: any`. */
 function engineWithG(signature: string): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('g', signature);
   ce.assign(
     'g',
@@ -113,7 +117,6 @@ describe('CE-361: the sum of elements that may be lists', () => {
   });
 
   test('elements typed unknown: Sum(L) with L: list<unknown>', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<unknown>');
     expect(
       typeAndValues(ce, ['Sum', 'L'], 'L', [
@@ -123,7 +126,6 @@ describe('CE-361: the sum of elements that may be lists', () => {
   });
 
   test('elements typed unknown: Sum(L) with L: list', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list');
     expect(
       typeAndValues(ce, ['Sum', 'L'], 'L', [
@@ -133,7 +135,6 @@ describe('CE-361: the sum of elements that may be lists', () => {
   });
 
   test('elements typed list<unknown>: a row of unknown cells', () => {
-    const ce = new ComputeEngine();
     ce.declare('M', 'list<list<unknown>>');
     expect(
       typeAndValues(ce, ['Sum', 'M'], 'M', [
@@ -150,7 +151,6 @@ describe('CE-361: the sum of elements that may be lists', () => {
   });
 
   test('the (body, limits) form: a body typed unknown', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<unknown>');
     expect(
       typeAndValues(ce, ['Sum', ['At', 'L', 'k'], ['Limits', 'k', 1, 2]], 'L', [
@@ -207,7 +207,6 @@ describe('CE-361: the sum of elements that may be lists', () => {
   });
 
   test('Product, the (body, limits) form: a body typed unknown', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<unknown>');
     expect(
       typeAndValues(
@@ -222,25 +221,21 @@ describe('CE-361: the sum of elements that may be lists', () => {
 
 describe('CE-361: the readings that do not change', () => {
   test('elements typed number', () => {
-    const ce = new ComputeEngine();
     ce.declare('N', 'list<number>');
     expect(ce.box(['Sum', 'N']).type.toString()).toBe('number');
   });
 
   test('elements typed vector<2>', () => {
-    const ce = new ComputeEngine();
     ce.declare('V', 'list<vector<2>>');
     expect(ce.box(['Sum', 'V']).type.toString()).toBe('integer | vector<2>');
   });
 
   test('elements typed number | vector<2>', () => {
-    const ce = new ComputeEngine();
     ce.declare('NV', 'list<number | vector<2>>');
     expect(ce.box(['Sum', 'NV']).type.toString()).toBe('number | vector<2>');
   });
 
   test('elements typed any', () => {
-    const ce = new ComputeEngine();
     ce.declare('A', 'list<any>');
     expect(ce.box(['Sum', 'A']).type.toString()).toBe('any');
   });
@@ -250,24 +245,20 @@ describe('CE-361: the readings that do not change', () => {
     // error, but the length of `P` is not known, and the product of a list
     // of one matrix is that matrix. So the type is `unknown`, not `number`
     // (`productOfCollectionType()`, `library/arithmetic.ts`).
-    const ce = new ComputeEngine();
     ce.declare('P', 'list<matrix<integer^2x3>>');
     expect(ce.box(['Product', 'P']).type.toString()).toBe('unknown');
   });
 
   test('elements typed string', () => {
-    const ce = new ComputeEngine();
     ce.declare('S', 'list<string>');
     expect(ce.box(['Sum', 'S']).type.toString()).toBe('number');
   });
 
   test('a symbol whose type is inferred', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Sum', 'Q']).type.toString()).toBe('number');
   });
 
   test('a sum over a range of a bound variable', () => {
-    const ce = new ComputeEngine();
     const expr = ce.box(['Sum', ['Power', 'k', 2], ['Limits', 'k', 1, 10]]);
     const value = expr.evaluate();
     expect([expr.type.toString(), value.toString()]).toEqual([

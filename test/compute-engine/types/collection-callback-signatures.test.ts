@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 /**
  * # Callback-parameter signatures on the collection operators
  *
@@ -38,7 +43,7 @@ describe('a named library function is a valid callback operand', () => {
   // subtype of `(unknown) any -> boolean` — `unknown` is not a subtype of
   // `number` — so declaring the predicate slot that way would reject this.
   it('`CountIf(xs, IsPrime)` counts', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce.type('(number) -> boolean').matches('(unknown) any -> boolean')
     ).toBe(false);
@@ -48,7 +53,7 @@ describe('a named library function is a valid callback operand', () => {
   });
 
   it('`Find` / `IndexWhere` accept one too', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(['Find', XS, 'IsPrime']).evaluate().toString()).toBe('2');
     expect(ce.box(['IndexWhere', XS, 'IsPrime']).evaluate().toString()).toBe(
       '2'
@@ -60,7 +65,7 @@ describe('a `function`-typed symbol is a valid callback operand', () => {
   // The bare `function` primitive is not a subtype of ANY signature, so every
   // narrowing rejects this operand — including the maximally permissive one.
   it('a symbol declared `function` passes the slot', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('p', 'function');
     expect(ce.type('function').matches('(never) any -> boolean')).toBe(false);
     expect(ce.box(['CountIf', XS, 'p']).isValid).toBe(true);
@@ -70,7 +75,7 @@ describe('a `function`-typed symbol is a valid callback operand', () => {
   // `sortedIndices` documents this: "a statically-unknown arity (bare
   // `function`) is also treated as a comparator".
   it('`Sort` reads the operand arity, so an unknown arity must reach it', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('cmp', 'function');
     expect(ce.box(['Sort', XS, 'cmp']).isValid).toBe(true);
   });
@@ -78,7 +83,7 @@ describe('a `function`-typed symbol is a valid callback operand', () => {
 
 describe('a callback whose result type is unknown is a valid operand', () => {
   it('`x ↦ g(x)` with an undeclared `g` passes the predicate slot', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const cb = ce.box(['Function', ['g', 'x'], 'x']);
     expect(cb.type.toString()).toBe('(x: unknown) any -> unknown');
     expect(cb.type.matches('(unknown) any -> boolean')).toBe(false);
@@ -119,7 +124,7 @@ describe('a parameterless operand is rejected at every callback slot', () => {
   ];
 
   it.each([...eager, ...lazy])('%s rejects a non-function operand', (op) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box([op, XS, 5]).isValid).toBe(false);
   });
 
@@ -145,7 +150,7 @@ describe('a parameterless operand is rejected at every callback slot', () => {
       'Error(ErrorCode("incompatible-type", "(integer) any -> unknown", "5"), 5)',
   };
   it.each([...eager, ...lazy])('%s reports incompatible-type', (op) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box([op, XS, 5]).errors[0]?.toString()).toBe(
       EAGER_EXPECTED[op] ??
         'Error(ErrorCode("incompatible-type", "function", "5"), 5)'
@@ -171,12 +176,12 @@ describe('`Iterate` declares the `function` primitive, not a signature', () => {
   }
 
   it('the declared callback slot is the `function` primitive', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(declaredCallbackSlot(ce, 'Iterate')).toBe('function');
   });
 
   it('a typed-accumulator callback is admitted', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // The shape no concrete bound could accept: `T` is `integer` here, but a
     // bound must spell the accumulator without knowing `T`.
     const cb = ce.type('(integer, integer) -> integer');
@@ -192,7 +197,7 @@ describe('`Iterate` declares the `function` primitive, not a signature', () => {
   });
 
   it('a `function`-typed symbol is admitted', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('step', 'function');
     // The primitive is not a subtype of ANY signature, so this operand is
     // admitted only because the slot is the primitive too.
@@ -203,7 +208,7 @@ describe('`Iterate` declares the `function` primitive, not a signature', () => {
   });
 
   it('the unary shorthand still works', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const cb = ce.box(['Function', ['Multiply', 2, '_'], '_']);
     expect(cb.type.toString()).toBe('(unknown) -> number');
     expect(cb.type.matches(declaredCallbackSlot(ce, 'Iterate'))).toBe(true);
@@ -220,7 +225,7 @@ describe('`Iterate` declares the `function` primitive, not a signature', () => {
   });
 
   it('the primitive is effect-top: an effectful body is admitted', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const e = ce.box([
       'Take',
       ['Iterate', ['Function', ['Random'], 'i', 'acc'], 0],
@@ -234,7 +239,7 @@ describe('`Iterate` declares the `function` primitive, not a signature', () => {
   // `iterator`/`at` handlers: element k is `f(k, element(k-1))`, the index is
   // 1-based, and `element(0)` is the initial value.
   it('invokes `f(index, acc)` with a 1-based index and `initial` as element 0', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // f(index, acc) = index
     expect(
       ce
@@ -270,7 +275,7 @@ describe('a valueless source leaves every operator inert', () => {
 
   /** `xs` declared with a collection type but never assigned. */
   function engineWithValuelessXs(): ComputeEngine {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('xs', 'list<integer>');
     return ce;
   }
@@ -295,12 +300,12 @@ describe('a valueless source leaves every operator inert', () => {
   });
 
   it.each(OPS)('%s stays inert on an UNDECLARED source', (op) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(opCall(op, 'zz', P)).evaluate().operator).toBe(op);
   });
 
   it.each(OPS)('%s stays inert on an unknown application', (op) => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(ce.box(opCall(op, ['f', 'x'], P)).evaluate().operator).toBe(op);
   });
 
@@ -318,7 +323,7 @@ describe('a valueless source leaves every operator inert', () => {
   // already a collection: an EAGER collection operator has no collection
   // handlers until it is evaluated, but `each()` materializes it.
   it('an eager collection operator is still a valid source', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const isA = ['Function', ['Equal', '_1', { str: 'a' }], '_1'];
     const chars = ['Characters', { str: 'aab' }];
     expect(ce.box(['Filter', chars, isA]).evaluate().toString()).toBe(
@@ -332,7 +337,7 @@ describe('a valueless source leaves every operator inert', () => {
 
   // A genuinely EMPTY collection still gets the definite answers.
   it('an empty collection is not inert', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     expect(
       ce
         .box(['Filter', ['List'], P])
@@ -379,7 +384,7 @@ describe('a malformed predicate is reported by its own operator', () => {
   it.each(['CountIf', 'Find', 'IndexWhere', 'Position'])(
     '%s names itself',
     (op) => {
-      const ce = new ComputeEngine();
+      const ce = scopedEngine;
       expect(() => ce.box([op, XS, BAD]).evaluate()).toThrow(
         `${op} predicate must return`
       );
@@ -406,7 +411,7 @@ describe('isEnumerableCollection separates empty from unwalkable', () => {
   const P = ['Function', ['Greater', '_1', 0], '_1'] as const;
 
   function ce(): ComputeEngine {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.declare('xs', 'list<integer>');
     return engine;
   }
@@ -845,21 +850,21 @@ describe('an application that gives a function is a valid raw callback (CE-129)'
   // `unknown`. `InverseFunction(f)` and `Derivative(f, n)` always give a
   // function, so they are a callback, not the body of a shorthand literal.
   it('`Map(InverseFunction(Sin), xs)` maps the inverse', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const e = ce.box(['Map', ['InverseFunction', 'Sin'], ['List', 1, 0]]);
     expect(e.isValid).toBe(true);
     expect(e.evaluate().toString()).toBe('[1/2 * pi,0]');
   });
 
   it('`Map(Derivative(Sin, 2), xs)` maps the second derivative', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const e = ce.box(['Map', ['Derivative', 'Sin', 2], ['List', 0]]);
     expect(e.isValid).toBe(true);
     expect(e.evaluate().toString()).toBe('[0]');
   });
 
   it('the parse route agrees', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     const e = ce.parse(
       '\\operatorname{Map}(\\operatorname{InverseFunction}(\\sin), [1, 0])'
     );
@@ -873,7 +878,7 @@ describe('an application that gives a function is a valid raw callback (CE-129)'
 // over strings is refused when it is boxed, as the direct call `h("a")` is.
 describe('a bounded type variable of a callback is checked against the elements', () => {
   test('Map refuses a callback whose bound excludes the elements', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('h', '(T) -> T where T: number');
     ce.assign('h', ce.parse('x \\mapsto x'));
     ce.declare('s', 'list<string>');
@@ -885,7 +890,7 @@ describe('a bounded type variable of a callback is checked against the elements'
   });
 
   test('Map admits a callback whose bound contains the elements', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     // A list element reaches `h` whole: `broadcastable` maps it.
     ce.declare('h', '(broadcastable<T>) -> T where T: number');
     ce.assign('h', ce.parse('x \\mapsto x'));
@@ -900,7 +905,7 @@ describe('a bounded type variable of a callback is checked against the elements'
   });
 
   test('an unbounded type variable admits any element', () => {
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('id', '(T) -> T where T');
     ce.assign('id', ce.parse('x \\mapsto x'));
     ce.declare('s', 'list<string>');

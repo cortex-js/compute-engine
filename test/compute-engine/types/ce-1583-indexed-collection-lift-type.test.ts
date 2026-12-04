@@ -17,8 +17,12 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 function engine(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('u', 'indexed_collection<number>');
   ce.declare('s', 'number');
   return ce;
@@ -65,7 +69,6 @@ describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
   });
 
   test('a declared list keeps its list type', () => {
-    const ce = new ComputeEngine();
     ce.declare('v', 'list<number>');
     expect(ce.box(['Divide', 'v', 5]).type.toString()).toBe('list<number>');
   });
@@ -108,7 +111,6 @@ describe('CE-1840: a norm head over an indexed_collection<number> operand', () =
     ['indexed_collection<integer>', ['Tuple', 1, 2]],
     ['indexed_collection<complex>', ['Tuple', 3, ['Complex', 0, 4]]],
   ])('the norm of a point of a %s matches the type', (decl, point) => {
-    const ce = new ComputeEngine();
     ce.declare('u', decl);
     for (const json of [
       ['Abs', 'u'],
@@ -131,7 +133,6 @@ describe('CE-1840: a norm head over an indexed_collection<number> operand', () =
   });
 
   test('a declared list keeps its list type', () => {
-    const ce = new ComputeEngine();
     ce.declare('v', 'list<real>');
     expect(ce.box(['Abs', 'v']).type.toString()).toBe('list<real<0..>>');
   });
@@ -139,7 +140,6 @@ describe('CE-1840: a norm head over an indexed_collection<number> operand', () =
 
 describe('CE-1583: a point divided by NaN', () => {
   test('the literal quotient is the point of NaN coordinates', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Divide', ['Tuple', 1, 2], 'NaN']).json).toEqual([
       'Tuple',
       'NaN',
@@ -148,7 +148,6 @@ describe('CE-1583: a point divided by NaN', () => {
   });
 
   test('div() gives the point of NaN coordinates', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Tuple', 1, 2]).div(ce.NaN).json).toEqual([
       'Tuple',
       'NaN',
@@ -171,7 +170,6 @@ describe('CE-1583: a point divided by NaN', () => {
   });
 
   test('a point with an absent coordinate divided by NaN: both routes agree', () => {
-    const ce = new ComputeEngine();
     const p = ['Tuple', 1, 'Missing'];
     const boxed = ce.box(['Divide', p, 'NaN'] as never).json;
     expect(boxed).toEqual(['Tuple', 'NaN', 'NaN']);
@@ -179,7 +177,6 @@ describe('CE-1583: a point divided by NaN', () => {
   });
 
   test('a symbol typed as a point, with no value, divided by NaN is NaN', () => {
-    const ce = new ComputeEngine();
     ce.declare('q', 'tuple<real, real>');
     const r = ce.box(['Divide', 'q', 'NaN']);
     expect(r.json).toBe('NaN');
@@ -188,14 +185,12 @@ describe('CE-1583: a point divided by NaN', () => {
 
   // The answer at HEAD before CE-1583 is kept: the quotient folds to `NaN`.
   test('a tuple with list coordinates divided by NaN is NaN on both routes', () => {
-    const ce = new ComputeEngine();
     const zipped = ['Tuple', ['List', 1, 2], ['List', 3, 4]];
     expect(ce.box(['Divide', zipped, 'NaN'] as never).json).toBe('NaN');
     expect(ce.box(zipped as never).div(ce.NaN).json).toBe('NaN');
   });
 
   test('NaN divided by a scalar is still NaN', () => {
-    const ce = new ComputeEngine();
     expect(ce.box(['Divide', 'NaN', 2]).json).toBe('NaN');
     expect(ce.box(['Divide', 2, 'NaN']).json).toBe('NaN');
   });

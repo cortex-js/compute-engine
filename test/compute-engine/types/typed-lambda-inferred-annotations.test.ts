@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * A parameter annotation that INFERENCE wrote is not printed.
  *
@@ -21,7 +26,6 @@ const FILTER = `\\operatorname{Filter}\\left(C, ${LAMBDA}\\right)`;
 
 describe('inferred parameter annotations are not printed', () => {
   test('the annotation is available on request', () => {
-    const ce = new ComputeEngine();
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     const e = ce.parse(FILTER);
     expect(e.toMathJson({ inferredAnnotations: true })).toEqual([
@@ -47,7 +51,6 @@ describe('inferred parameter annotations are not printed', () => {
   });
 
   test('the inference itself is unchanged: the parameter is typed and checked', () => {
-    const ce = new ComputeEngine();
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     const e = ce.parse(FILTER);
     const lambda = e.ops![1];
@@ -60,7 +63,6 @@ describe('inferred parameter annotations are not printed', () => {
   });
 
   test('re-boxing the printed form is stable', () => {
-    const ce = new ComputeEngine();
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     const e = ce.parse(FILTER);
     expect(ce.box(e.json).latex).toBe(e.latex);
@@ -68,7 +70,6 @@ describe('inferred parameter annotations are not printed', () => {
   });
 
   test('a written annotation is printed, beside an inferred one that is not', () => {
-    const ce = new ComputeEngine();
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     const written = ce.parse(
       '\\operatorname{Filter}\\left(C, (Z\\colon integer)\\mapsto 0<\\left|Z\\right|\\right)'
@@ -91,7 +92,6 @@ describe('inferred parameter annotations are not printed', () => {
     // `assignFn` re-boxes a recursive definition through a structural MathJSON
     // walk (`jsonWithSourceOffsets`); an inferred annotation carried through
     // that walk would come back as a written one.
-    const ce = new ComputeEngine();
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     ce.parse(
       's(n) := \\operatorname{Filter}\\left(C, Z\\mapsto n<\\left|Z\\right|\\right) + s(n-1)'
@@ -105,7 +105,6 @@ describe('inferred parameter annotations are not printed', () => {
   });
 
   test('the option reaches a callback stored in a dictionary', () => {
-    const ce = new ComputeEngine();
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     const filter = [
       'Filter',
@@ -146,7 +145,6 @@ describe('inferred parameter annotations are not printed', () => {
     // `_1` parameters; those annotations are the engine's, not an author's.
     // (A `broadcastable<number>` parameter maps to the cells, and its lazy
     // `Map` applies the named function, with no annotation: ROADMAP CE-405.)
-    const ce = new ComputeEngine();
     ce.declare('f', '(broadcastable<value>) -> value');
     ce.assign('f', ce.parse('x\\mapsto x+1'));
     const r = ce.box(['f', ['Range', 1, 100000]]).evaluate();
@@ -158,7 +156,6 @@ describe('inferred parameter annotations are not printed', () => {
   });
 
   test('a shared named literal is never rewritten, so nothing changes for it', () => {
-    const ce = new ComputeEngine();
     ce.assign('C', ce.parse('\\left[1,2,3\\right]'));
     ce.assign('f', ce.parse(LAMBDA));
     expect(ce.parse('\\operatorname{Filter}\\left(C, f\\right)').latex).toBe(

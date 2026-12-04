@@ -1,6 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { engine as ce, expectTypeBetween } from '../../utils';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 describe('TYPE INFERENCE THROUGH EXPRESSIONS', () => {
   it('should infer type of integer arithmetic', () => {
     expect(ce.parse('3 + 4').type.toString()).toBe('7');
@@ -58,14 +63,14 @@ describe('TYPE WIDENING THROUGH COMPOSITION', () => {
 
 describe('TYPE INFERENCE FOR TRIG FUNCTIONS', () => {
   it('Sin of real → real', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     const expr = localCe.parse('\\sin(x)');
     expect(expr.type.toString()).toBe('real');
   });
 
   it('Sin of number → number', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('z', { type: 'number' });
     const expr = localCe.parse('\\sin(z)');
     expect(expr.type.toString()).toBe('number');
@@ -76,7 +81,7 @@ describe('TYPE INFERENCE FOR TRIG FUNCTIONS', () => {
   });
 
   it('Arctan returns real', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     expect(localCe.parse('\\arctan(x)').type.toString()).toBe('real');
   });
@@ -87,7 +92,7 @@ describe('TYPE INFERENCE FOR TRIG FUNCTIONS', () => {
   });
 
   it('Arctan2 of number args → number', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('y', { type: 'number' });
     localCe.declare('x', { type: 'number' });
     const expr = localCe.expr(['Arctan2', 'y', 'x']);
@@ -97,7 +102,7 @@ describe('TYPE INFERENCE FOR TRIG FUNCTIONS', () => {
 
 describe('TYPE INFERENCE FOR SPECIAL FUNCTIONS', () => {
   it('Gamma of real → real, or ~oo at a pole', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     const expr = localCe.parse('\\Gamma(x)');
     // `Gamma(-1)` is `~oo`, so a real argument adds the `~oo` arm (stored
@@ -115,7 +120,7 @@ describe('TYPE INFERENCE FOR SPECIAL FUNCTIONS', () => {
     // The declared success type: the fractional part of a finite real lies
     // in [0, 1), and a bare `real` operand is finite, so the `definedWhen`
     // condition is discharged and the claim is sharp.
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     const expr = localCe.expr(['Fract', 'x']);
     expect(expr.type.toString()).toBe('real<0..1>');
@@ -124,7 +129,7 @@ describe('TYPE INFERENCE FOR SPECIAL FUNCTIONS', () => {
   it('Fract of number → real<0..1> | nan', () => {
     // A `number` operand may be NaN (propagated) or infinite (no fractional
     // part: the marker), so the claim carries the `| nan` arm.
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('z', { type: 'number' });
     const expr = localCe.expr(['Fract', 'z']);
     expect(expr.type.matches('real<0..1> | nan')).toBe(true);
@@ -156,14 +161,14 @@ describe('TYPE INFERENCE FOR LOG FUNCTIONS', () => {
   // does not admit the `x = 0` pole; neither disjunct admits NaN. Ruled
   // 2026-07-30, same ruling as the bounded inverse-trig heads.
   it('Ln of unknown-sign real → complex | signed_infinity', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     const expr = localCe.parse('\\ln(x)');
     expect(expr.type.toString()).toBe('complex | signed_infinity');
   });
 
   it('Ln of provably-positive real → real', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('p', { type: 'real<0<..>' });
     const expr = localCe.parse('\\ln(p)');
     expect(expr.type.toString()).toBe('real');
@@ -172,7 +177,7 @@ describe('TYPE INFERENCE FOR LOG FUNCTIONS', () => {
   // A `number`-typed operand may be NaN (`ln(NaN) = NaN`), which `complex`
   // excludes — only the top type is sound.
   it('Ln of number → number', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('z', { type: 'number' });
     const expr = localCe.parse('\\ln(z)');
     expect(expr.type.toString()).toBe('number');
@@ -205,7 +210,7 @@ describe('TYPE INFERENCE FOR ARITHMETIC FUNCTIONS', () => {
   });
 
   it('Arctan of real → real', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     expect(localCe.expr(['Arctan', 'x']).type.toString()).toBe('real');
   });
@@ -215,7 +220,7 @@ describe('TYPE INFERENCE FOR ARITHMETIC FUNCTIONS', () => {
   // `signed_infinity`. The `real` branch also over-claimed for a
   // possibly-negative base with a non-integer exponent.
   it('Power with a symbolic exponent is not signed_infinity', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     // 2^x: a positive base raised to a real exponent is a POSITIVE finite
     // real, and since the ranged-results round the type says so.
@@ -229,7 +234,7 @@ describe('TYPE INFERENCE FOR ARITHMETIC FUNCTIONS', () => {
   });
 
   it('Power of a possibly-negative base with non-integer exponent is number', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('a', { type: 'real' }); // sign unknown → may be negative
     // a^0.3 may be complex, so it must not claim real.
     expect(localCe.expr(['Power', 'a', 0.3]).type.toString()).toBe(
@@ -368,7 +373,7 @@ describe('TYPE INFERENCE FOR REAL × IMAGINARY ARITHMETIC (D10 shim retirement)'
 
   it('x·i with a possibly-zero real x is complex, not imaginary', () => {
     // x may be 0, and 0 is real, not pure imaginary.
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     localCe.declare('x', { type: 'real' });
     expect(
       localCe.box(['Multiply', 'x', 'ImaginaryUnit']).type.toString()
@@ -376,7 +381,7 @@ describe('TYPE INFERENCE FOR REAL × IMAGINARY ARITHMETIC (D10 shim retirement)'
   });
 
   it('3·i·x with an unconstrained x stays number (no unsound narrowing)', () => {
-    const localCe = new ComputeEngine();
+    const localCe = scopedEngine;
     expect(
       localCe.box(['Multiply', 3, 'ImaginaryUnit', 'x']).type.toString()
     ).toBe('number');
@@ -465,7 +470,7 @@ describe('INFERENCE ON OPERATOR-BOUND SYMBOLS (definition corruption guard)', ()
   // matches `function`, the signature was overwritten engine-wide. Every
   // later parse of the token `N` then failed with `unexpected-symbol`.
   it('inferring an incompatible type on an operator symbol leaves its definition intact', () => {
-    const engine = new ComputeEngine();
+    const engine = scopedEngine;
     engine.pushScope();
     engine.assign('L_1', engine.parse('\\left[N,2N\\right]').evaluate());
 

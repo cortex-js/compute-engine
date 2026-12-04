@@ -3,6 +3,11 @@ import { isSubtype } from '../../../src/common/type/subtype';
 import { stripNumericRanges } from '../../../src/common/type/utils';
 import type { Type } from '../../../src/common/type/types';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /**
  * The static type of an element-wise (broadcast) operator applied to an
  * operand declared with an ABSTRACT collection type, `collection<T>`.
@@ -152,7 +157,6 @@ describe('ELEMENT-WISE OPERATOR OVER AN ABSTRACT COLLECTION: STATIC TYPE', () =>
   });
 
   test('set, list and dictionary declarations keep their typing', () => {
-    const ce = new ComputeEngine();
     ce.declare('S', 'set<number>');
     ce.declare('L', 'list<number>');
     expect(ce.box(['Sin', 'S']).type.toString()).toBe('number');
@@ -307,7 +311,6 @@ describe('ABSTRACT COLLECTION: ONLY THE ELEMENT-WISE SLOTS ARE RETYPED', () => {
     // when it does not. Only the first operand is typed as its element when
     // the handler is called again for the cell. A handler operator maps only
     // with the `broadcastable` flag (CE-1966).
-    const ce = new ComputeEngine();
     ce.declare('P', 'collection<number>');
     ce.declare('S', 'collection<number>');
     ce.declare('h', {
@@ -349,7 +352,6 @@ describe('ABSTRACT COLLECTION: AN ELEMENT THAT IS A COLLECTION', () => {
   });
 
   test('holding a list of lists', () => {
-    const ce = new ComputeEngine();
     ce.declare('P', 'collection<list<number>>');
     ce.assign('P', ce.box(NESTED as any));
     const expr = ce.box(['Sin', 'P']);
@@ -370,7 +372,6 @@ describe('ABSTRACT COLLECTION: WITH AN ABSENCE ARM OR SCALAR ARMS', () => {
   test.each([
     ['number | collection<number>', 'broadcastable<number>'],
   ])('Sin(m) with m: %s', (decl, expected) => {
-    const ce = new ComputeEngine();
     ce.declare('m', decl);
     expect(ce.box(['Sin', 'm']).type.toString()).toBe(expected);
   });
@@ -459,7 +460,6 @@ describe('ABSTRACT COLLECTION: A COMPARISON OVER AN ELEMENT-WISE APPLICATION', (
   for (const decl of COMPARISON_DECLS) {
     for (const [name, [expr, expected]] of Object.entries(COMPARISONS)) {
       test(`${name} with P: ${decl} and no value`, () => {
-        const ce = new ComputeEngine();
         ce.declare('P', decl);
         const boxed = ce.box(expr as any);
         expect(boxed.type.toString()).toBe(expected);

@@ -27,18 +27,16 @@ import { ComputeEngine } from '../../../src/compute-engine';
  * expectations below pin that handler.
  */
 
-/** A fresh engine per test: symbol declarations and inferred symbol types are
- * engine-global. */
-function fresh(): ComputeEngine {
-  return new ComputeEngine();
-}
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 const M22 = ['List', ['List', 1, 2], ['List', 3, 4]] as any;
 const M23 = ['List', ['List', 1, 2, 5], ['List', 3, 4, 6]] as any;
 
 describe('the migrated definitions are declaratively generic', () => {
   test('the polytype signature REPLACES the imperative `type:` echo', () => {
-    const ce = fresh();
     const conj = ce.box(['Conjugate', 2]).operatorDefinition as any;
     expect(conj.signature.toString()).toBe('(T) -> T where T: number');
     expect(conj.signature.isPolymorphic).toBe(true);
@@ -56,7 +54,6 @@ describe('the migrated definitions are declaratively generic', () => {
 
 describe('Conjugate — (T) -> T where T: number', () => {
   test('scalar result types echo the operand (kind preserved)', () => {
-    const ce = fresh();
     expect(ce.function('Conjugate', [ce.number(2)]).type.toString()).toBe(
       'integer'
     );
@@ -69,13 +66,11 @@ describe('Conjugate — (T) -> T where T: number', () => {
   });
 
   test('a declared symbol operand echoes its declared type', () => {
-    const ce = fresh();
     ce.declare('w', 'complex');
     expect(ce.box(['Conjugate', 'w']).type.toString()).toBe('complex');
   });
 
   test('an inferable symbol operand narrows to the declared bound', () => {
-    const ce = fresh();
     // §4.2 rule 1: the operand narrows to the instantiated ground parameter.
     const e = ce.box(['Conjugate', 'qq']);
     expect(e.type.toString()).toBe('number');
@@ -86,14 +81,12 @@ describe('Conjugate — (T) -> T where T: number', () => {
   // at the SCALAR BASE but binds the FULL actual, so the result type is the
   // collection — matching the echo handler's behavior under broadcast.
   test('D10 — broadcast over a vector keeps the collection type', () => {
-    const ce = fresh();
     const e = ce.box(['Conjugate', ['List', 1, 2, 3]]);
     expect(e.type.toString()).toBe('vector<integer^3>');
     expect(e.evaluate().toString()).toBe('[1,2,3]');
   });
 
   test('D10 — broadcast evaluates elementwise over complex entries', () => {
-    const ce = fresh();
     expect(
       ce
         .box(['Conjugate', ['List', ['Complex', 1, 2], 3]])
@@ -103,7 +96,6 @@ describe('Conjugate — (T) -> T where T: number', () => {
   });
 
   test('D10 — a matrix operand echoes the operand type, not a re-shaped lift', () => {
-    const ce = fresh();
     const e = ce.box(['Conjugate', M22]);
     expect(e.op1.type.toString()).toBe('matrix<integer^(2x2)>');
     // D10 bound `T` to the FULL actual, so the arm's result IS the operand's
@@ -116,14 +108,12 @@ describe('Conjugate — (T) -> T where T: number', () => {
   });
 
   test('a non-indexed collection operand is unchanged (lift admission)', () => {
-    const ce = fresh();
     const e = ce.box(['Conjugate', ['Set', 1, 2]]);
     expect(e.type.toString()).toBe('set<integer>');
     expect(e.evaluate().toString()).toBe('Conjugate(Set(1, 2))');
   });
 
   test('bound violation — a non-number operand reports the declared bound', () => {
-    const ce = fresh();
     const e = ce.box(['Conjugate', { str: 'ab' }]);
     expect(e.type.toString()).toBe('error');
     // §8: the displayed expected type is the ground bound, never variable
@@ -134,12 +124,10 @@ describe('Conjugate — (T) -> T where T: number', () => {
   });
 
   test('the `sgn` handler is unaffected by the migration', () => {
-    const ce = fresh();
     expect(ce.box(['Conjugate', -3]).sgn).toBe('negative');
   });
 
   test('values are preserved', () => {
-    const ce = fresh();
     expect(ce.box(['Conjugate', 2]).evaluate().toString()).toBe('2');
     expect(
       ce
@@ -156,7 +144,6 @@ describe('Conjugate — (T) -> T where T: number', () => {
   });
 
   test('route parity — ce.function / ce.box / ce.parse agree', () => {
-    const ce = fresh();
     const viaFunction = ce.function('Conjugate', [ce.number(2)]);
     const viaBox = ce.box(['Conjugate', 2]);
     // `^\star` is `ConjugateTranspose`; `\overline{…}` and the operator
@@ -172,7 +159,6 @@ describe('Conjugate — (T) -> T where T: number', () => {
   });
 
   test('route parity — the broadcast row on all three routes', () => {
-    const ce = fresh();
     const list = ce.box(['List', 1, 2, 3]);
     expect(ce.function('Conjugate', [list]).type.toString()).toBe(
       'vector<integer^3>'
@@ -190,7 +176,6 @@ describe('Conjugate — (T) -> T where T: number', () => {
 
 describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', () => {
   test('a square integer matrix has real entries; a non-square one declines', () => {
-    const ce = fresh();
     // The entries of the value are rational, but the type `rational` is not
     // claimed: a cell typed `integer` can be a float such as `2.0`, and the
     // inverse of a matrix with such a cell has float entries.
@@ -202,7 +187,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('the result type equals the type of MatrixPower(m, -1)', () => {
-    const ce = fresh();
     for (const m of [M22, M23])
       expect(ce.box(['Inverse', m]).type.toString()).toBe(
         ce.box(['MatrixPower', m, -1]).type.toString()
@@ -210,7 +194,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('a declared matrix symbol is typed from its element type and shape', () => {
-    const ce = fresh();
     ce.declare('MM', 'matrix<integer^(2x2)>');
     expect(ce.box(['Inverse', 'MM']).type.toString()).toBe('matrix<real^(2x2)>');
     // The reciprocal of a subnormal real cell overflows to an infinity, and
@@ -225,7 +208,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('an operand with no known shape keeps a shape-free matrix type', () => {
-    const ce = fresh();
     ce.declare('P', 'matrix');
     expect(ce.box(['Inverse', 'P']).type.toString()).toBe('matrix');
     ce.declare('Q', 'matrix<integer>');
@@ -233,7 +215,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('m^-1 and m^-2 have the same element type', () => {
-    const ce = fresh();
     ce.declare('MM', 'matrix<integer^(2x2)>');
     const inverse = ce.parse('\\mathrm{MM}^{-1}');
     const square = ce.parse('\\mathrm{MM}^{-2}');
@@ -244,7 +225,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('nested application widens real cells to number', () => {
-    const ce = fresh();
     // The inner inverse has real cells, and the reciprocal of a subnormal
     // real cell overflows to an infinity.
     expect(ce.box(['Inverse', ['Inverse', M22]]).type.toString()).toBe(
@@ -253,7 +233,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('the type of the value is a subtype of the static type', () => {
-    const ce = fresh();
     const cases = [
       M22,
       ['List', ['List', 1.5, 2], ['List', 3, 5]],
@@ -269,7 +248,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('bound violation — a set operand reports the declared bound', () => {
-    const ce = fresh();
     const e = ce.box(['Inverse', ['Set', 1, 2]]);
     expect(e.type.toString()).toBe('error');
     // §8: the declared bound `matrix` is what is displayed as expected.
@@ -279,7 +257,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('bound violation — a scalar operand reports the declared bound', () => {
-    const ce = fresh();
     const e = ce.function('Inverse', [ce.number(4)]);
     expect(e.type.toString()).toBe('error');
     expect(JSON.stringify(e.json)).toBe(
@@ -288,7 +265,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('bound violation — a vector operand reports the declared bound', () => {
-    const ce = fresh();
     const e = ce.box(['Inverse', ['List', 1, 2, 3]]);
     expect(e.type.toString()).toBe('error');
     expect(JSON.stringify(e.json)).toBe(
@@ -297,7 +273,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('values are preserved (exact and numeric paths)', () => {
-    const ce = fresh();
     expect(ce.box(['Inverse', M22]).evaluate().toString()).toBe(
       '[[-2,1],[3/2,-1/2]]'
     );
@@ -311,7 +286,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('route parity — ce.function / ce.box / ce.parse agree', () => {
-    const ce = fresh();
     ce.declare('MM', 'matrix<integer^(2x2)>');
     const viaFunction = ce.function('Inverse', [ce.symbol('MM')]);
     const viaBox = ce.box(['Inverse', 'MM']);
@@ -326,7 +300,6 @@ describe('Inverse — (matrix) -> matrix, typed as a power with exponent -1', ()
   });
 
   test('route parity — a matrix literal on all three routes', () => {
-    const ce = fresh();
     const m = ce.box(M22);
     expect(ce.function('Inverse', [m]).type.toString()).toBe(
       'matrix<real^(2x2)>'

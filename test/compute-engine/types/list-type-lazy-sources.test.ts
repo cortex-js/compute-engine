@@ -14,6 +14,11 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const scopedEngine = new ComputeEngine();
+
+beforeEach(() => scopedEngine.pushScope());
+afterEach(() => scopedEngine.popScope());
+
 const ce = new ComputeEngine();
 ce.declare('n', 'integer');
 
@@ -93,7 +98,7 @@ describe('Range, Linspace, Comprehension and Tabulate are lists', () => {
   test('a generator with rows of unknown length gives no matrix', () => {
     // `vector<integer>` does not fix the length of a row, so the rows of
     // the tabulation can have different lengths: `[[1], [1, 2], [1, 2, 3]]`.
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('f', '(integer) -> vector<integer>');
     ce.assign('f', ce.box(['Function', ['Range', 1, 'i'], 'i']));
     const e = ce.box(['Tabulate', 'f', 3]);
@@ -193,7 +198,7 @@ describe('an aggregate reads finiteness off the structure, not off the list type
     // as for a value-less `M`. (An aggregate of a declared list assumes a
     // finite list, so the value `+oo` is outside that type: an open defect,
     // the same as for a parameter declared `list<integer>`.)
-    const ce = new ComputeEngine();
+    const ce = scopedEngine;
     ce.declare('M', 'list<integer>');
     ce.assign('M', ce.box(['Range', 1, 'PositiveInfinity']));
     expect(ce.box(['Sum', 'M']).type.toString()).toBe('integer');

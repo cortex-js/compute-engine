@@ -27,6 +27,11 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 const BOUNDED_HEADS = [
   'Arcsin',
   'Arccos',
@@ -128,7 +133,6 @@ const SYMBOLIC_CASES: [string, string, string, string][] = [
 
 /** A fresh engine with `u` a bare real, `w ≥ 2` and `0 < v < 1`. */
 function engineWithDeclaredRanges(): ComputeEngine {
-  const ce = new ComputeEngine();
   ce.declare('u', 'real');
   ce.declare('w', 'real<2..>');
   ce.declare('v', 'real<0<..<1>');
@@ -137,7 +141,6 @@ function engineWithDeclaredRanges(): ComputeEngine {
 
 describe('INVERSE TRIG: bounded real domain — result type', () => {
   it('`real` excludes complex (why the old claim was unsound)', () => {
-    const ce = new ComputeEngine();
     expect(ce.type('complex').matches('real')).toBe(false);
     // …and the join direction that makes `complex` the tightest sound
     // type for an argument of unknown magnitude.
@@ -157,13 +160,11 @@ describe('INVERSE TRIG: bounded real domain — result type', () => {
   describe('literal arguments', () => {
     for (const [head, arg, expected] of LITERAL_CASES) {
       it(`${head}(${arg}) is ${expected}`, () => {
-        const ce = new ComputeEngine();
         expect(typeOf(ce, head, arg)).toBe(expected);
       });
     }
 
     it('every literal claim is honored by the VALUE', () => {
-      const ce = new ComputeEngine();
       for (const [head, arg, expected] of LITERAL_CASES) {
         const v = ce.function(head, [ce.number(arg)]).N();
         const finite = Number.isFinite(v.re) && Number.isFinite(v.im ?? 0);
@@ -212,7 +213,6 @@ describe('INVERSE TRIG: bounded real domain — result type', () => {
     });
 
     it('a provably non-zero argument drops the pole arm (Arcsec/Arccsc)', () => {
-      const ce = new ComputeEngine();
       ce.declare('p', 'real<0<..>');
       // Not provably in `|x| ≥ 1` nor in `(0, 1)`, but provably not 0, so the
       // NaN arm is gone: the value is finite, real or complex.

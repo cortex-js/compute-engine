@@ -12,6 +12,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /** The type of the value of `expr` is within the static type of `expr`. */
 function expectValueWithinType(expr: Expression): Expression {
   const value = expr.evaluate();
@@ -21,7 +26,6 @@ function expectValueWithinType(expr: Expression): Expression {
 
 describe('a scalar factor of an inferred or unknown type (CE-481)', () => {
   test('an inferred `number` factor widens the cells of a declared list', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<integer>');
     // A use as a number, committed by `ce.infer()`, infers `u` as `number`.
     ce.infer([ce.parse('u+1')]);
@@ -35,7 +39,6 @@ describe('a scalar factor of an inferred or unknown type (CE-481)', () => {
   });
 
   test('an `unknown` parameter widens the cells of a captured list', () => {
-    const ce = new ComputeEngine();
     ce.assign('a', ce.box(['List', 1, 2, 3]));
     const f = ce.box(['Function', ['Multiply', 'a', 'x'], 'x']);
     expect(f.type.toString()).toBe('(x: unknown) -> vector<3>');
@@ -50,7 +53,6 @@ describe('a scalar factor of an inferred or unknown type (CE-481)', () => {
   });
 
   test('a matrix, a list of points and two lists scaled by an inferred factor', () => {
-    const ce = new ComputeEngine();
     ce.declare('M', 'matrix<integer^(2x2)>');
     ce.declare('P', 'list<tuple<integer, integer>>');
     ce.declare('L', 'list<integer>');
@@ -68,7 +70,6 @@ describe('a scalar factor of an inferred or unknown type (CE-481)', () => {
   });
 
   test('a declared factor keeps its own tier', () => {
-    const ce = new ComputeEngine();
     ce.declare('L', 'list<integer>');
     ce.declare('k', 'integer');
     expect(ce.box(['Multiply', 'L', 'k']).type.toString()).toBe(
@@ -117,7 +118,6 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
   });
 
   test('a binder variable of the body is not captured', () => {
-    const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 2, 's'], 's']));
     const f = ce.box([
       'Function',
@@ -128,7 +128,6 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
   });
 
   test('a captured symbol makes the signature admit the broadcast', () => {
-    const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 2, 's'], 's']));
     ce.assign('f', ce.box(['Function', ['g', 'y'], 't']));
     expect(ce.symbol('f').type.toString()).toBe('(t: unknown) -> any');
@@ -139,7 +138,6 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
   });
 
   test('the parse route gives the same signature', () => {
-    const ce = new ComputeEngine();
     ce.parse('g(s) \\coloneq 2s').evaluate();
     ce.parse('f(t) \\coloneq g(y)').evaluate();
     expect(ce.symbol('f').type.toString()).toBe('(t: unknown) -> any');
@@ -152,7 +150,6 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
     // Only a symbol that the body of a literal reads is read as a possible
     // list: the type of a call outside every literal is read again after
     // the assignment.
-    const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 2, 's'], 's']));
     const call = ce.box(['g', 'y']);
     expect(call.type.toString()).toBe('number');
@@ -164,7 +161,6 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
   test('a parameter of the enclosing literal passed to a user function', () => {
     // A call of the enclosing literal types its body again, with the
     // parameter typed by the argument of the call.
-    const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 2, 's'], 's']));
     ce.assign('f', ce.box(['Function', ['g', 't'], 't']));
     expect(ce.symbol('f').type.toString()).toBe('(t: unknown) -> number');
@@ -173,7 +169,6 @@ describe('a call over a captured symbol of type `unknown` (CE-478)', () => {
   });
 
   test('a symbol that a use typed as a number keeps the scalar result', () => {
-    const ce = new ComputeEngine();
     ce.assign('g', ce.box(['Function', ['Multiply', 2, 's'], 's']));
     ce.declare('y', 'number');
     ce.assign('f', ce.box(['Function', ['g', 'y'], 't']));
