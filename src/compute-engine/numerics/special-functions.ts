@@ -3322,6 +3322,7 @@ function zetaCore(
 
   if (s.isInteger() && s.isPositive()) {
     const sn = s.toNumber();
+    if (sn === 3) return zetaThree(ce, prec);
     if (sn >= prec) {
       // At s ≥ prec (which includes 24 guard digits), 16^s exceeds
       // 10^(prec+4). Fewer than 16 terms each lose less than one scale unit.
@@ -3436,6 +3437,30 @@ function zetaCore(
     ),
     prec
   );
+}
+
+/**
+ * ζ(3) by the Amdeberhan–Zeilberger series
+ * (https://doi.org/10.37236/1318, formula (**)).
+ */
+function zetaThree(ce: ComputeEngine, prec: number): BigNum {
+  // Each factorial factor (k!)¹⁰/(64·((2k+1)!)⁵) is less than 1/1024 of its
+  // predecessor. Its accumulated truncation is < 2 grid units, and zero
+  // is reached before `digits` steps. The polynomial multiplier satisfies
+  // P(k+1) < 7P(k), so the omitted tail at zero is below 3P(k) grid units.
+  // Together the errors are bounded by
+  // (2·digits + 3)P(digits) < 10⁴(prec + 10)³ grid units.
+  const digits = prec + 3 * Math.ceil(Math.log10(prec + 10)) + 5;
+  let factor = pow10(digits) >> 6n;
+  let sum = 0n;
+  for (let k = 0; factor !== 0n; k++) {
+    if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+    const i = BigInt(k);
+    const term = factor * (i * (205n * i + 250n) + 77n);
+    sum += k % 2 === 0 ? term : -term;
+    factor = (factor * (i + 1n) ** 5n) / (4n * i + 6n) ** 5n;
+  }
+  return fromRaw(sum, -digits).toPrecision(prec);
 }
 
 /** CVZ Algorithm 1 for a positive odd integer with bounded exact powers. */

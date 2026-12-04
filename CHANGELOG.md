@@ -74,6 +74,10 @@
 
 ### Performance
 
+- **Numerical evaluation of `Zeta(3)` uses a faster series.** On an ARM64 Mac,
+  boxing and evaluating `Zeta(3)` at 200 digits fell from 108 µs to 37 µs on
+  a warm engine. At 1,000 digits it fell from 1.34 ms to 0.17 ms.
+
 - Real noninteger Riemann zeta uses Euler–Maclaurin up to 2,048 working
   digits. On an ARM64 Mac, warm `Zeta(1.2)` fell from 525 ms to 72 ms at
   1,200 requested digits and from 2.26 s to 0.47 s at 2,000 digits.

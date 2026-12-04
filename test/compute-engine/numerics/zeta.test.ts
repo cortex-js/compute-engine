@@ -451,6 +451,17 @@ describe('real arbitrary-precision Zeta', () => {
     expect(evaluate(s).eq(new BigDecimal(expected))).toBe(true);
   });
 
+  test('ζ(3) rounds to 200 digits', () => {
+    const value = bigZeta(context, new BigDecimal(3), 200);
+    // mpmath 1.3.0 at 300 digits, rounded to 200.
+    const expected =
+      '1.2020569031595942853997381615114499907649862923404988817922715553' +
+      '418382057863130901864558736093352581461991577952607194184919959986' +
+      '732832137763968372079001614539417829493600667191915755222424942439' +
+      '616';
+    expect(value.eq(new BigDecimal(expected))).toBe(true);
+  });
+
   test('ζ(49) agrees across the decimal and integer summations', () => {
     const high = bigZeta(context, new BigDecimal(49), 200);
     expect(high.toPrecision(precision).eq(evaluate(49))).toBe(true);
