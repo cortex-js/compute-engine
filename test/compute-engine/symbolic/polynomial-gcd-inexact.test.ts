@@ -5,7 +5,6 @@ import {
   polynomialDivide,
   polynomialGCD,
 } from '../../../src/compute-engine/boxed-expression/polynomials';
-import { loadIntegrationRules } from '../../../src/integration-rules';
 import { BigDecimal } from '../../../src/big-decimal/big-decimal';
 
 // The Rubi integral ∫ 1/(2+3x⁴)² dx (Rubi test 1.1.3.2 #703) ran into the 30 s
@@ -197,24 +196,6 @@ describe('polynomialGCD reads short float coefficients as exact decimals', () =>
       'x + 2'
     );
   });
-});
-
-describe('∫ 1/(2+3x⁴)² dx with the Rubi rules (1.1.3.2 #703)', () => {
-  const rubi = new ComputeEngine();
-  beforeAll(() => loadIntegrationRules(rubi));
-
-  test('evaluates to a correct antiderivative in well under the guard', () => {
-    const F = rubi.parse('\\int \\frac{1}{(2+3x^4)^2} dx').evaluate();
-    expect(F.has('Integrate')).toBe(false);
-    expect(hasInexactNumber(F)).toBe(false);
-
-    const dF = rubi.box(['D', F, 'x']).evaluate();
-    for (const t of [-1.7, -0.6, 0.35, 0.9, 1.45]) {
-      const expected = 1 / (2 + 3 * t ** 4) ** 2;
-      const actual = dF.subs({ x: t }).N().re;
-      expect(Math.abs(actual - expected)).toBeLessThan(1e-12 * expected);
-    }
-  }, 30_000);
 });
 
 describe('BigDecimal.toNumber of a long significand', () => {

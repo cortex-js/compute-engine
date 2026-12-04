@@ -16,6 +16,34 @@ explain.
 | `collections/`, `calculus/`, `combinatorics/`, `symbolic/`, `assumptions/` | The corresponding domain contracts |
 | `internals/`, `concurrency/` | Engine services, caching, workers and cancellation |
 
+## Calculus and symbolic algebra
+
+- Use `calculus/integration/` for the behavior of `Integrate`, `NIntegrate`,
+  and `ContourIntegrate`, including exact forms, divergence, numerical
+  fallback, and methods specific to integration. Use
+  `calculus/integration/rubi/` for the optional Rubi provider and its rule
+  tooling.
+- Use `calculus/differentiation/` for the behavior of `D`, `Derivative`, and
+  `ND`, including higher orders, numeric fallback, and the derivative of an
+  integral. Checking an antiderivative by differentiating it belongs with
+  integration.
+- Keep limits, series, and shared calculus contracts directly under
+  `calculus/`. Put general rewriting, simplification, pattern matching,
+  and symbolic algebra under `symbolic/`. For example, simplifying the
+  body of an unevaluated `Integrate` or `D` belongs with simplification.
+- Use `numerics/` for direct quadrature kernel tests, `compilation/` for
+  lowering and compiled execution, and the appropriate syntax or binding
+  suite when parsing, serialization, or scope is the contract under test.
+  A case that checks an interaction can stay with the contract it protects.
+
+Add cases to the existing topic file and put the issue ID in the test name
+or a nearby comment. Before adding a case, search the topic for the same
+input and assertion. Keep repeated inputs when they verify distinct
+contracts, such as LaTeX and MathJSON admission or exact evaluation and
+numerical fallback.
+
+## Other suite conventions
+
 Keep shared compiler contracts and cross-target comparisons under
 `compilation/`. Use `compilation/declines/` for admission, decline
 diagnostics and interpreter fallback. Use `compilation/javascript/` for

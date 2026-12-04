@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { Expression } from '../../../src/math-json/types.ts';
+import type { Expression as BoxedExpression } from '../../../src/compute-engine/global-types';
 import { simplify } from '../../utils';
 import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
 
@@ -1747,6 +1748,63 @@ describe('binder bodies are simplified at the fixpoint', () => {
     expect(
       ce.parse('\\prod_{k=1}^{b}\\frac{k+1}{k}').simplify().toString()
     ).toBe('b + 1'));
+});
+
+describe('Simplifying an expression that holds a higher-order derivative (CE-332)', () => {
+  const ce = new ComputeEngine();
+  const points = [0.7, 1.3, 2.3];
+
+  function valueAt(fn: BoxedExpression, x: number): number {
+    return ce.box(['Apply', fn, x]).N().re;
+  }
+
+  // The derivative of `lower` at `x`, by the five-point central difference.
+  // Its error is of order h⁴ (about 1e-11 for h = 1e-3 on these functions),
+  // far below the tolerance of the comparison.
+  function finiteDifference(lower: BoxedExpression, x: number): number {
+    const h = 1e-3;
+    return (
+      (-valueAt(lower, x + 2 * h) +
+        8 * valueAt(lower, x + h) -
+        8 * valueAt(lower, x - h) +
+        valueAt(lower, x - 2 * h)) /
+      (12 * h)
+    );
+  }
+
+  function expectClose(actual: number, expected: number): void {
+    expect(Number.isFinite(actual)).toBe(true);
+    expect(Math.abs(actual - expected)).toBeLessThanOrEqual(
+      1e-6 * Math.max(1, Math.abs(expected))
+    );
+  }
+
+  test('D(D(n/π, n), n) terminates and has the value 0', () => {
+    const expr = ce.box(['D', ['D', ['Divide', 'n', 'Pi'], 'n'], 'n']);
+    const simplified = expr.simplify();
+    expect(simplified.evaluate().is(0)).toBe(true);
+  });
+
+  test('D(D(√(x+√x), x), x) + x terminates and keeps its value', () => {
+    const expr = ce.box([
+      'Add',
+      ['D', ['D', ['Sqrt', ['Add', 'x', ['Sqrt', 'x']]], 'x'], 'x'],
+      'x',
+    ]);
+    const before = expr.evaluate();
+    const after = expr.simplify().evaluate();
+    for (const x of points)
+      expectClose(after.subs({ x }).N().re, before.subs({ x }).N().re);
+    // An independent value: d²/dx² √(x+√x) + x, by a finite difference of
+    // the first derivative.
+    const first = ce.box([
+      'Function',
+      ce.box(['D', ['Sqrt', ['Add', 'x', ['Sqrt', 'x']]], 'x']).evaluate(),
+      'x',
+    ]);
+    for (const x of points)
+      expectClose(after.subs({ x }).N().re, finiteDifference(first, x) + x);
+  });
 });
 
 // The `|·|`-extraction family (`√(x²) → |x|`, `√(x²y) → |x|√y`, …) and power
