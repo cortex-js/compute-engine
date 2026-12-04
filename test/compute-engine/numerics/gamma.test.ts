@@ -6,6 +6,7 @@ import {
   gamma,
   bigDigamma,
   bigGamma,
+  bigPolygamma,
   computeBernoulliEven,
   getBernoulliRationals,
   gammaln,
@@ -167,6 +168,21 @@ describe('Bernoulli number computation', () => {
     const fresh = bigDigamma(new ComputeEngine(), x, 200);
     expect(psi.eq(fresh)).toBe(true);
     expect(bigDigamma(ce, x, 50).eq(fresh.toPrecision(50))).toBe(true);
+    expect(getBernoulliRationals(ce, 1).length).toBeGreaterThan(shortLength);
+  });
+
+  test('higher-order polygamma grows the cached series to the required precision', () => {
+    const ce = new ComputeEngine({ precision: 200 });
+    bigPolygamma(ce, BigDecimal.TWO, new BigDecimal('1.1e47'), 200);
+    const shortLength = getBernoulliRationals(ce, 1).length;
+
+    const value = bigPolygamma(ce, new BigDecimal(200), new BigDecimal(300), 200);
+    // mpmath at 280 digits, rounded to 200.
+    expect(value.toString()).toBe(
+      '-2.0343035127674900862393456808644476159887738129102802395193837868871' +
+        '5316023788735322821144294976141722675130273687298325517733133605152965' +
+        '29424312361424158571742878880679684324867792751398853916769941e-123'
+    );
     expect(getBernoulliRationals(ce, 1).length).toBeGreaterThan(shortLength);
   });
 

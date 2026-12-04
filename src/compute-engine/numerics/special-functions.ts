@@ -2066,7 +2066,6 @@ function polygammaCore(
   }
 
   const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  const bernoulli = getBernoulliRationals(ce, maxTerms);
 
   // Asymptotic expansion (DLMF 5.15.9, extended to general n — obtained by
   // differentiating DLMF 5.11.2 n times):
@@ -2092,21 +2091,19 @@ function polygammaCore(
   // series after one term when |ψ⁽ⁿ⁾| is small (ψ⁽²⁰⁰⁾(300) ≈ −2·10⁻¹²³ was
   // right to 4 digits only).
   const tol = result.abs().mul(new BigDecimal(10).pow(-(p + guard), prec));
-  const nTerms = Math.min(maxTerms, bernoulli.length);
-  for (let k = 0; k < nTerms; k++) {
-    const m = 2 * (k + 1);
+  const n = BigInt(nNum);
+  let binomial = 1n;
+  let bernoulli = getBernoulliRationals(ce, 1);
+  for (let k = 0; k < maxTerms; k++) {
+    if (k === bernoulli.length) bernoulli = getBernoulliRationals(ce, k + 1);
+    const m = BigInt(2 * (k + 1));
     const [bNum, bDen] = bernoulli[k];
-    // Coefficient (2k+n−1)!/(2k)! built as (n−1)!·n(n+1)⋯(n+2k−1)/(2k)!.
-    // (A previous version dropped the (n−1)! factor — wrong for n ≥ 3.)
-    let coeff = factNm1;
-    for (let j = 0; j < m; j++) coeff = coeff.mul(nNum + j);
-    // (2k)! as bigint
-    let factM = 1n;
-    for (let j = 2; j <= m; j++) factM *= BigInt(j);
-    // term = signA * B_{2k} * (2k+n−1)! / ((2k)! * w^{n+2k})
-    const term = new BigDecimal((BigInt(signA) * bNum).toString())
-      .mul(coeff)
-      .div(new BigDecimal((bDen * factM).toString()).mul(wPow), prec);
+    // Advance C(n+m−1, m) from the coefficient at m−2 by exact division.
+    // The remaining factor (n−1)! uses the working-precision factorial above.
+    binomial = (binomial * (n + m - 2n) * (n + m - 1n)) / ((m - 1n) * m);
+    const term = new BigDecimal(BigInt(signA) * bNum * binomial)
+      .mul(factNm1)
+      .div(new BigDecimal(bDen).mul(wPow), prec);
     if (k > 0 && term.abs().lt(tol)) break;
     result = result.add(term, prec);
     wPow = wPow._mulToPrecision(w2, p);

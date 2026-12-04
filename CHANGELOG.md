@@ -43,6 +43,11 @@
 
 ### Performance
 
+- **Higher-order `PolyGamma` is faster at high precision.** On an ARM64 Mac,
+  a 1,000-digit evaluation of `PolyGamma(5, x)` near `x = 1.23457` fell
+  from 177 ms to 19 ms on a fresh engine and from 88 ms to 9 ms on a warm
+  engine.
+
 - **High-precision `GammaLn`, `Digamma` and `Trigamma` build their shared
   coefficients as needed.** On an ARM64 Mac at 5,000 digits, a fresh-engine
   `GammaLn` call near 1 fell from 16.7 s to 3.5 s. Near 1,000,000, where
