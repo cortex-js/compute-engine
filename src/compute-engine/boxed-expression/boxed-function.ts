@@ -2,7 +2,10 @@ import { typeWithFacts } from './constraint-subject.js';
 import { modHookAnswer } from './evaluate-mod.js';
 import { programSourceOrder } from '../statement-position.js';
 import { provedAbsentDomainOf } from './proved-absent-domain.js';
-import { isCapturedValuelessSymbol } from './canonical-utils.js';
+import {
+  isCapturedValuelessSymbol,
+  isScalarBinderVariable,
+} from './canonical-utils.js';
 import {
   UnitEnvironment,
   isUnitReadToken,
@@ -14822,12 +14825,20 @@ class LambdaCallOperandOfExpression implements LambdaCallOperand {
   get participates(): boolean {
     // A captured symbol of type `unknown` is typed by the envelope of
     // `lambdaBroadcastType` for such an operand, not by the value it holds
-    // now (`unknownCapture`).
+    // now (`unknownCapture`). The variable of a scalar binder takes one
+    // scalar value at a time, and the call does not map over it
+    // (`isScalarBinderVariable`).
     return (
-      !isUnknownCapturedSymbol(this.x) && isLambdaBroadcastParticipant(this.x)
+      !isUnknownCapturedSymbol(this.x) &&
+      !isScalarBinderVariable(this.x) &&
+      isLambdaBroadcastParticipant(this.x)
     );
   }
   get possiblyCollectionTyped(): boolean {
+    // The variable of a scalar binder (`x` in `∫₋₁¹ K(x) dx` or in
+    // `D(K(x), x)`) is not a list, also when its type, inferred from its
+    // use at a `broadcastable<T>` parameter, is `broadcastable<unknown>`.
+    if (isScalarBinderVariable(this.x)) return false;
     return isPossiblyCollectionTyped(this.x) || isUnknownCapturedSymbol(this.x);
   }
   get holdsUnindexedCollection(): boolean {
@@ -14871,6 +14882,11 @@ function lambdaCallOperandOfDescriptor(
   const structure = d.structureOf?.();
   const unknownCapture =
     view.typeIsUnknown && isCapturedSymbolStructure(structure);
+  // The variable of a scalar binder takes one scalar value at a time
+  // (`scalarBinder`), as on the expression route
+  // (`LambdaCallOperandOfExpression`).
+  const scalarBinder =
+    structure?.kind === 'symbol' && structure.scalarBinder === true;
   // A descriptor made from a type only (`describeType`) has no structure.
   // When that type is `any` or `value`, the operand can be any value, also
   // a list, which the call maps over. So the operand may be a collection,
@@ -14883,10 +14899,12 @@ function lambdaCallOperandOfDescriptor(
     type: d.type,
     participates:
       !unknownCapture &&
+      !scalarBinder &&
       (isBroadcastCollectionTypeOf(d.type) ||
         isFixedShapeCollectionTypeOf(d.type) ||
         view.finiteBroadcastParticipant),
-    possiblyCollectionTyped: descriptorMayBeOpenCollection(d, view),
+    possiblyCollectionTyped:
+      !scalarBinder && descriptorMayBeOpenCollection(d, view),
     holdsUnindexedCollection: false,
     unknownCapture,
   };

@@ -22,6 +22,7 @@ import {
   functionLiteralParameterNames,
 } from './function-literal.js';
 import { tuplePatternNames } from './tuple-pattern.js';
+import { isAssignedLocal } from './declared-local.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
@@ -141,9 +142,49 @@ export function recordScalarBinderNames(
   }
 }
 
+/**
+ * Record the parameters of the function literal `literal` as variables that
+ * take one scalar value at a time. The integrand of an `Integrate` is such a
+ * literal: its parameters are the integration variables, which the scope of
+ * its body binds, not the scope of the `Integrate`, so
+ * {@link recordScalarBinderNames} does not see them.
+ *
+ * `operand` is the operand that the binder received. When `literal` is that
+ * operand, or is inside it under parentheses (`Delimiter`, `Sequence`), it
+ * is a canonical `Function` that the caller boxed, and nothing is recorded:
+ * the caller can also use the literal outside the binder, where a parameter
+ * can get a list, and a type of its body may have been read already. Only a
+ * literal that the binder built is marked, before the type of a node of its
+ * body is read. A rest parameter takes a list and is not marked; a parameter
+ * with a type annotation (`Typed(x, …)`) is.
+ */
+export function recordScalarBinderParameters(
+  literal: Expression,
+  operand: Expression | undefined
+): void {
+  if (!isFunction(literal, 'Function')) return;
+  const holds = (op: Expression | undefined): boolean =>
+    op === literal ||
+    ((isFunction(op, 'Delimiter') || isFunction(op, 'Sequence')) &&
+      op.ops.some(holds));
+  if (holds(operand)) return;
+  const scope = literal.op1.localScope;
+  if (scope === undefined) return;
+  for (const param of literal.ops.slice(1)) {
+    if (isFunction(param, 'Spread')) continue;
+    const name = functionLiteralParameterName(param);
+    if (name === '') continue;
+    const binding = scope.bindings.get(name);
+    // A parameter that the body assigns (`x := [0, 0]`) can hold another
+    // value than the one the binder gives, a list among them.
+    if (isValueDef(binding) && !isAssignedLocal(binding.value))
+      scalarBinderDefinitions.add(binding.value);
+  }
+}
+
 /** True when `def` is the value definition of a variable that a scalar
- * binder binds (`recordScalarBinderNames`): it takes one scalar value at a
- * time. */
+ * binder binds (`recordScalarBinderNames`, `recordScalarBinderParameters`):
+ * it takes one scalar value at a time. */
 export function isScalarBinderDefinition(def: object | undefined): boolean {
   return def !== undefined && scalarBinderDefinitions.has(def);
 }

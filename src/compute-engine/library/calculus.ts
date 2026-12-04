@@ -69,7 +69,10 @@ import {
   type BroadcastSlotPlan,
 } from '../boxed-expression/boxed-function.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
-import { indefiniteIntegralVariables } from '../boxed-expression/binding-sites.js';
+import {
+  indefiniteIntegralVariables,
+  recordScalarBinderParameters,
+} from '../boxed-expression/binding-sites.js';
 import {
   BOUND_ROLE,
   CLAUSE_ROLE,
@@ -8644,6 +8647,14 @@ volumes
           if (implicit) f = implicit;
         }
 
+        // The parameters of the integrand are the integration variables:
+        // each takes one real number at a time. A call in the body at a
+        // parameter declared `broadcastable<T>` reads this mark and is not
+        // typed as a possible list (`isScalarBinderVariable`): with `K`
+        // declared `(broadcastable<unknown>) -> number`, the `K(x)` of
+        // `∫₋₁¹ K(x) dx` is a `number`.
+        recordScalarBinderParameters(f, ops[0]);
+
         return ce._fn('Integrate', [f, ...limits]);
       },
 
@@ -11067,6 +11078,9 @@ volumes
               liftedBody: true,
             });
             if (!fn) return null;
+            // The variable of the limit takes one number at a time, as the
+            // integration variable of `Integrate` does.
+            recordScalarBinderParameters(fn, f);
             return engine._fn('Limit', [
               fn,
               ops[2].canonical,
@@ -11076,6 +11090,7 @@ volumes
         }
         const fn = canonicalImplicitLimitFunction(engine, f);
         if (!fn || !x) return null;
+        recordScalarBinderParameters(fn, f);
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },

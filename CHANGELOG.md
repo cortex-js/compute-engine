@@ -18,6 +18,14 @@
 
 ### Resolved Issues
 
+- **A call at a `broadcastable<T>` parameter whose argument is the variable of
+  an integral, a derivative or a limit has the result type of the signature**
+  (CE-2191). With `K` declared `(broadcastable<unknown>) -> number`, the `K(x)`
+  of `\int_{-1}^{1} K(x)\,dx`, of `D(K(x), x)` and of `\lim_{x \to 0} K(x)` had
+  the type `list<list<any> | number | tuple> | number | tuple`, as if `x` could
+  hold a list. It now has the type `number`: the variable takes one number at a
+  time.
+
 - **`Solve` finds the root of an equation that calls a user function named as a
   library function** (CE-2162). In a scope that defines a function `Divide` as
   `(u, v) ↦ 1000`, `Solve(y + Divide(y, 2) = 1003, y)` gave `[]`, because the
