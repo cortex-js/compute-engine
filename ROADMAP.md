@@ -609,40 +609,6 @@ MIT), which works on its own expression type. The design note decides the API
 how a move is checked (differentiation and an exact or interval comparison at
 rational points), and how a hint is read from the trace.
 
-### CE-2026. An on-demand check of the integrator on the casbench H cases
-
-**Status:** ready; task, S. Approved 2026-11-29; the exceptional-parameter
-column approved 2026-12-04.
-**Witness:** corpus; casbench bench H (`H_osr/rules.tsv`, 641 cases from the
-OpenSymbolicRules integration rules), which reports wrong CE antiderivatives
-(CE-1984, CE-2014), and bench F, case 485 (CE-2390).
-
-A script, `npm run check:integration`, outside the Jest suite: it reads the H
-inputs from a local clone of https://github.com/casbench/casbench.github.io,
-integrates each case on the current source, checks the result by numeric
-differentiation at real points (the parameter values of casbench's
-`FPARAMS`), and prints the counts of checked, wrong, unanswered and timed-out
-cases, with the wrong ones listed. casbench's own check is a Julia script
-(`lib/integration_check.jl`); this script is a regression signal between its
-runs, not a copy of it. Each wrong answer becomes an issue file.
-
-The script reads the F inputs (`F_integration`, 639 cases) too, behind an
-option: F is a sample of the Rubi test suites, which `scripts/rubi/` scores,
-but F case 485 is wrong on the current source (CE-2390).
-
-A second column, "undefined at an exceptional parameter", counts the cases a
-derivative check at generic points passes and that fail at a special value.
-For each answered case the script sets `x` and every parameter to 1, then sets
-each of them in turn to 0, -1 and 2, and evaluates the integrand and the
-antiderivative exactly (rational arithmetic; a point where an operand is not
-rational is skipped). A point where the integrand has a value and the
-antiderivative divides by zero is listed with the case:
-`Integrate(x^m, x)` gives `x^(m+1)/(m+1)`, undefined at `m = -1`;
-`Integrate((a + b x)^m, x)` divides by `b`. These are not wrong answers and
-get no issue file: the count measures what CE-2394 would change. The model is
-`cas/primitive-definedness.ts` of https://github.com/MathInterchange/certicas
-(MIT, 108 lines).
-
 ### CE-2394. An antiderivative reports the conditions of the rules that gave it
 
 **Status:** waits for user (design); capability, M.
@@ -664,8 +630,75 @@ condition the assumptions already entail is left out; a condition of a rule on
 the form of the integrand, not on a value, is left out); whether the built-in
 antiderivative, which has no rule conditions, reports the divisions it makes;
 and whether `Integrate` gets an option that returns a `ConditionalExpression`
-or a `Which` with the exceptional case. The count of CE-2026's second column
-measures how many answers the record changes.
+or a `Which` with the exceptional case. The count "undefined at an
+exceptional parameter" of `npm run check:integration` measures how many
+answers the record changes.
+
+### CE-2416. Laplace and Z transforms of rational functions
+
+**Status:** waits for user (approval); capability, L.
+**Witness:** corpus; the transform cases of casbench benches D and E (3 and 9
+cases in the scoreboard of https://github.com/MathInterchange/certicas). The
+Compute Engine has no `LaplaceTransform`, `InverseLaplaceTransform`,
+`ZTransform` or `InverseZTransform` operator.
+
+The unilateral transforms, in both directions, for the class that a table and
+partial fractions cover:
+
+- `LaplaceTransform(f, t, s)` for sums of `t^j e^(a t)`, `t^j e^(a t) cos(w t)`
+  and `t^j e^(a t) sin(w t)`: a rational function of `s`.
+- `InverseLaplaceTransform(F, s, t)` for a rational `F` whose denominator
+  splits over the rationals into linear and quadratic factors, by
+  `PartialFraction`. A polynomial part gives derivatives of the Dirac delta at
+  0, which needs a `DiracDelta` operator (the library has `Heaviside` and
+  `KroneckerDelta`, and no delta distribution).
+- `ZTransform(x, n, z)` and `InverseZTransform(X, z, n)` for sums of
+  Kronecker deltas, `n^j a^n` and `n^j r^n cos(n w)`, `n^j r^n sin(n w)`.
+
+A result is checked by transforming it back and comparing the two rational
+functions exactly. The design note decides the conventions (unilateral, lower
+limit 0 from the left for the Laplace transform), whether the result carries
+its region of convergence (`Re(s) > a`, `|z| > R`; CE-2394 defines how a
+result states a condition), and the name and the rules of the delta
+distribution. A model is `cas/rational-laplace.ts` and
+`cas/rational-ztransform.ts` of https://github.com/MathInterchange/certicas
+(MIT).
+
+### CE-2418. An option of `ce.verify()` that turns the search off
+
+**Status:** waits for user (approval); capability, S.
+**Witness:** plausible; a host that calls `ce.verify()` in a loop and reads
+only `value`. An undecided predicate with free variables runs the search of
+`src/compute-engine/engine-verify-search.ts`: up to 64 points, 10 to 70 ms
+measured on trigonometric predicates, where the answer alone takes about
+1 ms.
+
+`ce.verify(query, { evidence: false })` returns `{ value }` and runs no
+search. The default stays the search. The internal function `verify(ce, …)`
+of `engine-assumptions.ts` already gives the answer alone; the option exposes
+it on the public method.
+
+### CE-2420. The search of `ce.verify()` decides membership in a set expression
+
+**Status:** waits for user (approval); capability, S.
+**Witness:** plausible; with `x` declared `real`,
+`ce.assume(Element(x, Interval(0, 1)))` then `ce.verify('x^2 = x')` gives
+`{ value: undefined }` with no counterexample and no example. Every point of
+the search is dropped, because the membership of a point in the interval is
+not decided. The same holds for an assumption of membership in `Set(1, 2, 3)`,
+in `Range(1, 5)` and in `Union(NegativeIntegers, PositiveIntegers)`, and for
+`Element(x, Interval(0, 1))` as the predicate.
+
+`decideExactly()` (`src/compute-engine/engine-verify-search.ts`) decides
+`Element` and `NotElement` of an exact rational only for the 15
+standard-library number sets of `NAMED_SETS`. Add the set expressions whose
+membership of an exact rational is an exact comparison: `Interval` with exact
+rational bounds (open and closed ends), `Range` with integer bounds and step,
+`Set` of exact rational elements, and `Union`, `Intersection` and
+`Complement` of sets that are decided. Every other set stays undecided. The
+engine's own `Element` at the point must give the same answer; a test compares
+the two on each form. `ImaginaryNumbers` stays out: the engine says 0 is not
+a member, which is a convention to settle first.
 
 ## Numeric evaluation and special functions
 
