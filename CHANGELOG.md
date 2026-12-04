@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **In the Epsil editor, a rename of a local variable of a function body or a
+  block renames its read in the formula of a `limit` that does not name its
+  variable** (CE-2290). In `function f() { let L = [1, 2]; limit(sum(L), 1) }`,
+  the `L` of `sum(L)` is the local list, as the engine reads it, and no longer
+  the variable of the limit.
+
 ## 0.210.4 _2026-12-04_
 
 ### Behavior Changes

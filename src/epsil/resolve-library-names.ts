@@ -402,10 +402,12 @@ function implicitVariableOf(
  * - a string, a list (`[1, 2]`) or a function literal: the engine never
  *   chooses the name.
  *
- * In a Program function body, canonicalization precedes executable
+ * A block or a function body is canonicalized before its statements run, and
+ * in a Program, a function body is canonicalized before the executable
  * statements (`boxedEarly`). A constant is already marked constant on its
  * hoisted binding and is never a candidate. A mutable annotated binding may
- * have a type the source analysis does not read, so that case is unknown.
+ * have a type the source analysis does not read, so that case is unknown:
+ * after `let L: any = [1, 2]` in a function body, the engine chooses `L`.
  * After a mutable declaration has run, its literal value is evidence too.
  */
 function canBeImplicitVariable(
