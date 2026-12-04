@@ -106,8 +106,12 @@ Newton iteration on `f(y) = y^3 - fp*scale^2`. Same seeding strategy as sqrt.
 
 ### Exponential
 
-Taylor series with argument reduction (halving until `|r/scale| < 0.5`) followed
-by repeated squaring to reconstruct.
+The fixed-point kernel halves the argument to shorten the Taylor series, then
+recovers the exponential by repeated squaring. Below 224 bits it evaluates
+the terms in order. At higher precision it groups the terms into blocks,
+reuses powers of the reduced argument across blocks, and combines each block
+using a common factorial denominator. This rectangular splitting reduces the
+number of full-width bigint multiplications.
 
 ### Natural logarithm
 
@@ -181,7 +185,7 @@ Built on `exp`:
 
 Still open:
 
-- **Rectangular splitting (Smith's method) for `exp`/trig**: binary splitting
+- **Rectangular splitting (Smith's method) for trig**: binary splitting
   does _not_ help these for irrational arguments (the BS products grow to
   `N·bits` bits). Rectangular splitting evaluates the Taylor series with `O(√N)`
   full-size multiplications instead of `O(N)`, the right high-precision

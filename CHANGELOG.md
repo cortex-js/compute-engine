@@ -2,6 +2,9 @@
 
 ### Performance
 
+- High-precision real exponentials use rectangular splitting to evaluate their
+  Taylor series with fewer full-width multiplications.
+
 - High-precision `DedekindEta` now generates the powers of the nome needed by
   Euler’s pentagonal series at the working precision. This cuts both runtime
   and the size of intermediate values for long sums.

@@ -283,6 +283,70 @@ function bigintDigitsLarge(n: bigint, hex: string): number {
  * Newton iterations, pow paths, gamma via exp) inherits it.
  */
 const EXP_REDUCE_COEF = 0.7;
+// On Node 26, splitting is consistently faster for exp at 50 decimal digits
+// and above. The kernel precision includes the caller's guard bits.
+const EXP_TAYLOR_SPLIT_MIN_BITS = 224;
+
+/** Sum the reduced Taylor series term by term at low precision. */
+function fpexpTaylor(r: bigint, scale: bigint, shift: bigint): bigint {
+  let sum = scale + r;
+  let term = r;
+  for (let n = 2; ; n++) {
+    term = ((term * r) >> shift) / BigInt(n);
+    if (term === 0n) return sum;
+    sum += term;
+  }
+}
+
+function fpexpTaylorSplit(
+  r: bigint,
+  bits: number,
+  rBits: number,
+  scale: bigint
+): bigint {
+  const B = BigInt(bits);
+  const argumentShift = bits - rBits;
+
+  // |r/scale| < 2^-argumentShift. Bound each term by also taking at least
+  // floor(log2(n)) bits from division by n. Once a term is below half an
+  // internal ULP, the remaining tail is below one ULP.
+  let degree = 0;
+  let termBits = bits;
+  for (let n = 1; ; n++) {
+    termBits -= argumentShift + (31 - Math.clz32(n));
+    if (termBits <= -1) break;
+    degree = n;
+  }
+  if (degree < 2) return scale + r;
+
+  const blockSize = Math.ceil(Math.sqrt(degree));
+  const powers = [scale, r];
+  for (let i = 2; i <= blockSize; i++) {
+    powers.push((powers[i - 1] * r) >> B);
+  }
+
+  // For a block starting at k with length m, factor out r^k/k! (with r
+  // expressed as a real here). The block's common denominator is
+  // (k+1)…(k+m). Its coefficient for each power j is the shorter product
+  // (k+j+1)…(k+m). Compute these products backwards so inside each block
+  // the coefficients stay small and only the continuation needs a
+  // full-width multiply.
+  let sum = scale;
+  const lastBlock = Math.floor((degree - 1) / blockSize) * blockSize;
+  for (let k = lastBlock; k >= 0; k -= blockSize) {
+    const length = Math.min(blockSize, degree - k);
+    let numerator =
+      k === lastBlock ? powers[length] : (sum * powers[length]) >> B;
+    let denominator = 1n;
+    for (let j = length - 1; j >= 1; j--) {
+      denominator *= BigInt(k + j + 1);
+      numerator += denominator * powers[j];
+    }
+    denominator *= BigInt(k + 1);
+    sum = scale + numerator / denominator;
+  }
+  return sum;
+}
 
 /**
  * Fixed-point exponential: compute exp(x/2^bits) * 2^bits.
@@ -329,23 +393,15 @@ export function fpexp(x: bigint, bits: number): bigint {
   // separately (a right-shift of a negative bigint would round toward −∞).
   const neg = r < 0n;
   let ra = neg ? -r : r;
-  const kExtra = Math.max(0, bitLength(ra) - bits2 + targetHalvings);
+  const inputBits = bitLength(ra);
+  const kExtra = Math.max(0, inputBits - bits2 + targetHalvings);
   ra >>= BigInt(kExtra);
   r = neg ? -ra : ra;
 
-  // Taylor series: exp(r/scale) = 1 + r/scale + r²/(2!·scale²) + ...
-  // In fixed-point: sum = scale + r + r²/(2·scale) + r³/(6·scale²) + ...
-  // Incremental: term_n = term_{n-1} * r / (n * scale)
-  //   base-2: ((term * r) >> bits2) / n   — shift + small-divisor division
-  let sum = scale; // 1.0
-  let term = r; // r/scale in fixed-point
-  sum += term;
-
-  for (let n = 2; ; n++) {
-    term = ((term * r) >> B) / BigInt(n);
-    if (term === 0n) break;
-    sum += term;
-  }
+  let sum =
+    bits >= EXP_TAYLOR_SPLIT_MIN_BITS
+      ? fpexpTaylorSplit(r, bits2, inputBits - kExtra, scale)
+      : fpexpTaylor(r, scale, B);
 
   // Squaring phase: exp(x/scale) = exp((x/scale)/2^kExtra)^(2^kExtra).
   for (let i = 0; i < kExtra; i++) {
