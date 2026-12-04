@@ -11,7 +11,7 @@ explain.
 | `evaluation/` | Operator results, numeric dispatch, exactness and errors |
 | `compilation/` | Lowering, emitted code and execution on a target |
 | `binding/` | Argument admission, application, declarations and scope |
-| `types/` | Type syntax, inference, subtyping and protocols |
+| `types/` | Compute Engine type declarations, inference, and result typing |
 | `latex-syntax/` | LaTeX syntax and engine integration |
 | `collections/`, `calculus/`, `combinatorics/`, `symbolic/`, `assumptions/` | The corresponding domain contracts |
 | `internals/`, `concurrency/` | Engine services, caching, workers and cancellation |
@@ -80,11 +80,35 @@ and execution, and `gpu/` for shader compilation and validation. Keep a
 target's acceptance and decline cases together when they exercise the
 same contract.
 
-## Other suite conventions
+## Types
 
 Test the shared type system directly in `test/common/type/`. Supply a small
 type resolver when a case needs named types. Put tests of Compute Engine's
 use of those types in `test/compute-engine/types/`.
+
+| Directory under `types/` | Contracts |
+| --- | --- |
+| `declarations/` | Named types, aliases, constructors, type values, annotation validation, and user type resolution |
+| `inference/` | How types are inferred, revised, and cached for symbols and expressions |
+| `calls/` | Inferred signatures, overload resolution, generic instantiation, callbacks, effect contracts, and recursive function results |
+| `collections/` | Element and cell types, dimensions, indexing, broadcasting, and collection result types |
+| `numerics/` | Numeric result types, bounds, exactness, and non-finite values |
+| `protocols/` | Conformance, dispatch, member and property types, and property effects |
+
+A test of the parameter type inferred for a `Map` callback belongs in
+`calls/`. A test of the element type or dimensions of the result belongs in
+`collections/`. Keep suites that cover several typing contracts, such as
+`derive-application-type.test.ts` and `type-handler-parity.test.ts`, directly
+under `types/`.
+
+Put polynomial lattice algorithms in `symbolic/polynomial/`, direct interval
+kernel tests in `numerics/`, and string operator evaluation in `evaluation/`.
+The `Type` operator's inspection of an operand belongs with type values in
+`types/declarations/`. For regressions that share a contract and fixtures,
+add the cases to the existing topic suite and keep the issue ID next to the
+cases it explains.
+
+## Other suite conventions
 
 Put Epsil language and integration tests in `test/epsil/`. Keep editor
 services such as completion, hover, go-to-definition, and signature help in

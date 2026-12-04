@@ -24,7 +24,7 @@ test/compute-engine/symbolic/solve/solve.test.ts
 test/compute-engine/binding/functions.test.ts
 test/compute-engine/evaluation/relational-operators.test.ts
 test/compute-engine/evaluation/error-model.test.ts
-test/compute-engine/types/type-variables.test.ts
+test/compute-engine/types/calls/type-variables.test.ts
 test/common/type/type-variables.test.ts
 test/common/types.test.ts
 test/compute-engine/latex-syntax/parsing.test.ts

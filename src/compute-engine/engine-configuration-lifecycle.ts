@@ -727,7 +727,7 @@ export class EngineConfigurationLifecycle {
     // Typing a product of calls re-derived the callees of each factor
     // recursively: 1.87 million derivations for one sum over 400 terms,
     // which did not finish in 60 s (Tycho item 329, reproduced in
-    // `test/compute-engine/types/tycho-item-329-signature-memo.test.ts`). An
+    // `test/compute-engine/types/calls/tycho-item-329-signature-memo.test.ts`). An
     // inference that is not a true narrowing (`widening`: a `widen` or
     // `replace` write, or the rollback of a narrowing) still advances the
     // version: it can put a WIDER or a different type in place, so a result
@@ -744,7 +744,7 @@ export class EngineConfigurationLifecycle {
     // version, each derivation invalidated the memoized signature of every
     // other declared function, and typing nested calls of such functions
     // derived their signatures again at each level (Tycho item 336,
-    // `test/compute-engine/types/tycho-item-336-nested-signature-derivation.test.ts`).
+    // `test/compute-engine/types/calls/tycho-item-336-nested-signature-derivation.test.ts`).
     // This is sound because a memoized signature is computed from bindings
     // that the scratch scope cannot hold: the memo is stored after the
     // derivation returns, the scratch scope is then discarded, and no later

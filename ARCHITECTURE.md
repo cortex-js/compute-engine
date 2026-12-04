@@ -451,7 +451,7 @@ interpreted instead; the same holds for non-finite VALUE-literal clauses (`oo`,
 
 The shared handler implementations (and per-operator dispatch) live in
 `src/compute-engine/library/type-handlers.ts`; the convention is pinned by
-`test/compute-engine/types/non-finite-typing.test.ts`.
+`test/compute-engine/types/numerics/non-finite-typing.test.ts`.
 
 ### Definitions: the semantics of symbols and operators
 

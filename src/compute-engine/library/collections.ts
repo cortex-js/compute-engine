@@ -20431,7 +20431,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // the constructed call (`_resolvedOverload`), as the default path does;
     // result typing in `resolvedArm` (`boxed-expression/boxed-function.ts`)
     // reads it. The `Slice` type pins in
-    // `test/compute-engine/types/type-variables-collections.test.ts` and
+    // `test/compute-engine/types/calls/type-variables-collections.test.ts` and
     // `test/compute-engine/collections/collections.test.ts` cover that path.
     canonical: (ops, { engine: ce }) => {
       const args = flatten(ops);

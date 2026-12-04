@@ -295,7 +295,7 @@ export function cachedValue<T>(
   // this terminator runs 3. Serving the twin's value whatever its axis was
   // also measured and rejected, for the same reason: that read took 3.3 s
   // instead of 15 ms.
-  // (`test/compute-engine/types/ce-582-recursive-type-facts-hidden.test.ts`)
+  // (`test/compute-engine/types/inference/ce-582-recursive-type-facts-hidden.test.ts`)
   //
   // With an engine, a cell whose previous value is not
   // valid (the same-cell serve above refused it) is answered as an empty

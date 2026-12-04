@@ -1734,7 +1734,7 @@ export type SumTypeVariant = { name: string; payload: string };
  *
  * The sugar adds no semantics: it is a declaration bundler, and what it
  * produces is exactly the manual desugaring pinned by
- * `test/compute-engine/types/sum-types.test.ts`:
+ * `test/compute-engine/types/declarations/sum-types.test.ts`:
  *
  * ```
  * type node = lit(num: number) | plus(op1: node, op2: node)

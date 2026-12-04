@@ -4654,7 +4654,7 @@ function everyArmIsShaped(
  * even when the declaration is a tuple (`type point = tuple<x: number, y:
  * number>`), so it is never equal to the structural tuple with the same
  * components: `point(1, 2) = (1, 2)` is `False` (pinned in
- * `test/compute-engine/types/type-constructors.test.ts`).
+ * `test/compute-engine/types/declarations/type-constructors.test.ts`).
  *
  * `couldMatch(t, 'tuple')` is not this test: it accepts `tuple<integer,
  * missing>` (the bare `tuple` admits every arity and slot type), but it

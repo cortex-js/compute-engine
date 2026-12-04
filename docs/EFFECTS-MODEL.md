@@ -2414,7 +2414,7 @@ Each stage is useful without the next; per-stage pinning tests named.
   (inference-only, per "Scope writes"); the dependency-order split
   (unresolved head → `{any}`; trusted-annotation escape) and the
   `effectsDeclared` provenance bit.
-  Tests: `test/compute-engine/effects-contracts.test.ts` (inline /
+  Tests: `test/compute-engine/types/calls/effects-contracts.test.ts` (inline /
   assigned / opaque `{random}` callbacks, direct and through another HOF;
   named-callback pending-draw case; incomplete-estimator frame retention
   (worked example 6); `Hold` inertness + `Release` resurfacing;
@@ -2443,7 +2443,7 @@ Each stage is useful without the next; per-stage pinning tests named.
   specifier slot only. Tests: `test/epsil/effects.test.ts` (round-trip
   of all three surface positions, execution-route contract checks) and
   the "STAGE 3 — full-signature `Typed` markers" block of
-  `test/compute-engine/effects-contracts.test.ts` (engine encoding:
+  `test/compute-engine/types/calls/effects-contracts.test.ts` (engine encoding:
   box/`ce.function`/`Assign`/`ce.assign` routes, stated-pure
   round-trip, wide-result, violation channel, sugar-string
   preservation, pure-signature-not-decomposed control).
