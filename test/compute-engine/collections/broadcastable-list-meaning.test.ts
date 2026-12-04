@@ -2128,6 +2128,39 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
         typed('broadcastable<list<integer^2>>', value, ['g', 'b'], pair)
       ).toBe('broadcastable<tuple<number, number>>');
   });
+
+  // CE-2313. A library operator that maps over such an operand has the
+  // same type as the call above: a comparison, a predicate or `Sin` over a
+  // ragged list gives a ragged list.
+  it('a library operator over a broadcastable of lists of an open length', () => {
+    const lcyc = (ce: ComputeEngine) =>
+      ce.declareType('lcyc', 'lcyc | list<integer>', { alias: true });
+    for (const d of ['broadcastable<list<integer>>', 'broadcastable<lcyc>']) {
+      for (const expr of [
+        ['Less', 'b', 2],
+        ['Equal', 'b', 2],
+        ['IsEven', 'b'],
+        ['Not', ['Less', 'b', 2]],
+      ])
+        expect(typed(d, RAGGED, expr, lcyc)).toBe(
+          'boolean | list<boolean | list<any>>'
+        );
+      // The operand holds no point, so the type has no `tuple` arm.
+      expect(typed(d, RAGGED, ['Sin', 'b'], lcyc)).toBe(
+        'list<list<any> | number> | number'
+      );
+    }
+    // A per-element result that can hold a list of an open length holds
+    // the value already.
+    expect(typed('broadcastable<list<integer>>', RAGGED, ['Negate', 'b'])).toBe(
+      'broadcastable<list<integer>>'
+    );
+    // The rows of a `broadcastable<list<integer^2>>` have two cells: the
+    // value is a tensor, which `broadcastable<R>` holds.
+    expect(
+      typed('broadcastable<list<integer^2>>', MATRIX, ['Less', 'b', 2])
+    ).toBe('broadcastable<boolean>');
+  });
 });
 
 describe('chains of aliases of plain lists, sets and tuples', () => {

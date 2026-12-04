@@ -166,6 +166,9 @@ import {
   isFixedShapeCollectionTypeOf,
   isNumericScalarOperandView,
   descriptorMayBeOpenCollection,
+  mayHoldRaggedList,
+  mayHoldOpenLengthList,
+  mayBeListElement,
   TUPLE_NORM_HEADS,
 } from './broadcast-lift-type.js';
 import {
@@ -15852,20 +15855,6 @@ function genericLiftLevels(
   return incomplete ? { levels, leafMayBeList: true } : undefined;
 }
 
-/** Whether a value of type `t` can be a list whose rows differ in length:
- * `any`, `value`, or a `broadcastable<T>` whose `T` can hold a list of an
- * open length (`list<integer>`, an alias `lcyc = lcyc | list<integer>`). A
- * `broadcastable<list<integer^2>>` is regular: its rows have two cells. */
-function mayHoldRaggedList(t: Type): boolean {
-  const r = resolveTypeAlias(t);
-  if (r === 'any' || r === 'value') return true;
-  return (
-    typeof r !== 'string' &&
-    r.kind === 'broadcastable' &&
-    mayHoldOpenLengthList(r.elements, undefined)
-  );
-}
-
 /** `mayHoldRaggedList()` for the operand of a call whose result is not a
  * top type, read through the other forms of such an operand: an abstract
  * `collection<T>` whose `T` can hold a list of an open length, a bare
@@ -15897,55 +15886,6 @@ function operandMayHoldRaggedList(t0: Type, seen0?: AliasDescent): boolean {
     t.elements,
     descendIntoConstructor(unfolded.seen)
   );
-}
-
-/** Whether a value of the element type `t` can be a list whose length the
- * type does not fix. Read as `mayBeListElement()`, except that a list of
- * fixed dimensions is read through its cells. */
-function mayHoldOpenLengthList(t0: Type, seen0: AliasDescent): boolean {
-  const unfolded = unfoldAliasOnDescent(t0, seen0);
-  if (unfolded === undefined) return true;
-  const t = unfolded.type;
-  if (typeof t === 'object' && t.kind === 'list') {
-    const dims = t.dimensions;
-    if (dims !== undefined && dims !== null && dims.every((d) => d >= 0))
-      return mayHoldOpenLengthList(t.elements, unfolded.seen);
-    return true;
-  }
-  if (typeof t === 'object' && t.kind === 'union')
-    return t.types.some((m) => mayHoldOpenLengthList(m, unfolded.seen));
-  return mayBeListElement(t, unfolded.seen);
-}
-
-/** Whether a value of the element type `t` may be a list: a top type, a
- * bare collection name, a list or an abstract indexed collection, or a
- * union with such an arm. The alias is unfolded under the descent guard
- * `seen`, and an alias that the guard cuts (it names itself as a union arm)
- * answers `true`: nothing is known about its values. */
-function mayBeListElement(t0: Type, seen0: AliasDescent): boolean {
-  const unfolded = unfoldAliasOnDescent(t0, seen0);
-  if (unfolded === undefined) return true;
-  const t = unfolded.type;
-  const seen = unfolded.seen;
-  if (typeof t === 'string')
-    return (
-      t === 'any' ||
-      t === 'unknown' ||
-      t === 'value' ||
-      t === 'expression' ||
-      t === 'list' ||
-      t === 'collection' ||
-      t === 'indexed_collection'
-    );
-  if (
-    t.kind === 'list' ||
-    t.kind === 'collection' ||
-    t.kind === 'indexed_collection' ||
-    t.kind === 'broadcastable'
-  )
-    return true;
-  if (t.kind === 'union') return t.types.some((m) => mayBeListElement(m, seen));
-  return false;
 }
 
 /**

@@ -18,6 +18,19 @@
 
 ### Resolved Issues
 
+- **The type of an element-wise operator over a variable declared
+  `broadcastable<list<integer>>` holds a list with rows of different lengths**
+  (CE-2313). Such a variable can hold `[[1, 2], [3]]`, and `v < 2` evaluates to
+  `[[True, False], [False]]`, which is not a value of the type
+  `broadcastable<boolean>` that it had. The type is now
+  `boolean | list<boolean | list<any>>`, as for a variable declared `any`. The
+  same change applies to every element-wise operator whose result for one
+  element is not a list: a comparison, a predicate, `Sin`, `Sqrt`, `Abs`, `Mod`,
+  `Round`, `v^2`. For example, `Sin(v)` is now typed
+  `list<list<any> | number> | number`. `-v`, `v + 1` and `2v` keep their types,
+  which hold the value. A variable whose rows have a fixed length
+  (`broadcastable<list<integer^2>>`) keeps `broadcastable<boolean>`.
+
 - **A function declared with a `broadcastable<T>` parameter and a bound on `T`
   maps over a tuple, and with the bound `value` over a list whose type does not
   state its elements** (CE-2311). These calls were an `incompatible-type` error
