@@ -2435,3 +2435,62 @@ describe('identities with an angle operator apply only in radians', () => {
     expect(undecided).not.toContain('fungrim:fbfb81');
   });
 });
+
+// CE-2245. The pattern variable `_z` of `Apply(Derivative(Function(…_z…,
+// _z), 1), _z)` occurs as the parameter of the function literal and as the
+// point. The guard `NotElement(_z, Lattice(1, _tau))` is about the point:
+// the matcher keeps the free occurrence, which the assumptions are about.
+describe('a derivative at a point assumed outside the lattice', () => {
+  const engine = (assumeOutside: boolean): ComputeEngine => {
+    const ce = new ComputeEngine();
+    loadIdentities(ce, { topics: ['weierstrass_elliptic'] });
+    ce.declare('z', 'complex');
+    ce.declare('tau', 'complex');
+    ce.assume(
+      ce.expr(['Greater', ['Imaginary', 'tau'], 0], { canonical: false })
+    );
+    if (assumeOutside)
+      ce.assume(
+        ce.expr(['NotElement', 'z', ['Lattice', 1, 'tau']], {
+          canonical: false,
+        })
+      );
+    return ce;
+  };
+  const derivative = (ce: ComputeEngine, f: string) =>
+    ce.expr([
+      'Apply',
+      ['Derivative', ['Function', ['Block', [f, 'z', 'tau']], 'z'], 1],
+      'z',
+    ]);
+
+  it("ζ'(z) is -℘(z)", () => {
+    const ce = engine(true);
+    expect(derivative(ce, 'WeierstrassZeta').simplify().json).toEqual([
+      'Negate',
+      ['WeierstrassP', 'z', 'tau'],
+    ]);
+  });
+
+  it("σ'(z) is ζ(z)σ(z)", () => {
+    const ce = engine(true);
+    expect(derivative(ce, 'WeierstrassSigma').simplify().json).toEqual([
+      'Multiply',
+      ['WeierstrassZeta', 'z', 'tau'],
+      ['WeierstrassSigma', 'z', 'tau'],
+    ]);
+  });
+
+  it('the rule does not apply when z is not assumed outside the lattice', () => {
+    const ce = engine(false);
+    const expr = derivative(ce, 'WeierstrassZeta');
+    expect(expr.simplify().json).toEqual(expr.json);
+  });
+
+  it('the replacement holds the free z, not the parameter', () => {
+    const ce = engine(true);
+    const result = derivative(ce, 'WeierstrassZeta').simplify();
+    const z = result.subexpressions.find((x) => x.symbol === 'z');
+    expect(z?.isSame(ce.symbol('z'))).toBe(true);
+  });
+});

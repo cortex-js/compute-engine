@@ -18,6 +18,16 @@
 
 ### Resolved Issues
 
+- **With the identities loaded, the derivative of the Weierstrass zeta or sigma
+  function at a point assumed outside the lattice simplifies again** (CE-2245).
+  After `assume(NotElement(z, Lattice(1, tau)))`,
+  `Apply(Derivative(Function(WeierstrassZeta(z, tau), z), 1), z)` simplifies to
+  `-WeierstrassP(z, tau)` and the derivative of `WeierstrassSigma(z, tau)` to
+  `WeierstrassZeta(z, tau) WeierstrassSigma(z, tau)`. A pattern variable that
+  matches both the parameter of a function literal and a symbol of the same name
+  outside it now holds the symbol outside, so the conditions of a rule read the
+  assumptions about it.
+
 - **A call at a `broadcastable<T>` parameter whose argument is the variable of
   an integral, a derivative or a limit has the result type of the signature**
   (CE-2191). With `K` declared `(broadcastable<unknown>) -> number`, the `K(x)`
