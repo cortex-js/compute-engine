@@ -155,3 +155,93 @@ let x = -12
     expect(String(result.value)).toBe('[1,-5,"-"]');
   });
 });
+
+//
+// CE-2264: a member of a conditional conformance block (`type list<T> is P
+// where T is Q { … }`) is checked too. It is canonicalized as written, as a
+// call that dispatches to it canonicalizes it.
+//
+
+const SIZED = `${G}
+protocol Sized { function size(self: Self) -> string }
+type real is Sized { function size(self: real) -> string { "one" } }`;
+
+describe('CE-2264: type errors in the members of a conditional conformance', () => {
+  test('a call with an argument of the wrong type in a member is reported', () => {
+    const source = `${SIZED}
+type list<T> is Sized where T is Sized { function size(self) -> string { g(3) } }
+[1.5, 2.5].size()`;
+    const { diagnostics, value } = executeEpsil(new ComputeEngine(), source);
+    expect(
+      diagnostics.map((d) => ({
+        message: d.message.slice(0, 2),
+        at: source.slice(d.range![0], d.range![1]),
+      }))
+    ).toEqual([
+      {
+        message: ['static-type-error', 'expected `string`, got `3` at `3`'],
+        at: '3',
+      },
+    ]);
+    // The run still gives the error as the value of the call.
+    expect(String(value)).toBe(
+      'Error(ErrorCode("incompatible-type", "string", "3"), 3)'
+    );
+  });
+
+  test('the member is checked when no statement calls it', () => {
+    expect(
+      typeErrors(`${SIZED}
+type list<T> is Sized where T is Sized { function size(self: Self) -> string { g(3) } }`)
+    ).toEqual([{ message: 'expected `string`, got `3` at `3`', at: '3' }]);
+  });
+
+  test('the member gives the diagnostic of the same member with no `where` clause', () => {
+    const conditional = typeErrors(`${SIZED}
+type list<T> is Sized where T is Sized { function size(self) -> string { g(3) } }`);
+    const ground = typeErrors(`${SIZED}
+type list<real> is Sized { function size(self) -> string { g(3) } }`);
+    expect(conditional).toEqual(ground);
+  });
+
+  test('an error in the held stage of a pipe in a member is reported', () => {
+    expect(
+      typeErrors(`${SIZED}
+type list<T> is Sized where T is Sized { function size(self) -> string { [1, 2] |> take("a") } }`)
+    ).toEqual([
+      { message: 'expected `number`, got `string` at `a`', at: '"a"' },
+    ]);
+  });
+
+  test('the same type error in two members is reported at each member', () => {
+    const source = `${SIZED}
+protocol Both {
+  function f(self: Self) -> string
+  function h(self: Self) -> string
+}
+type list<T> is Both where T is Sized {
+  function f(self: Self) -> string { g(3) }
+  function h(self: Self) -> string { g(3) }
+}`;
+    const ranges = executeEpsil(new ComputeEngine(), source).diagnostics.map(
+      (d) => d.range![0]
+    );
+    expect(ranges).toEqual([
+      source.indexOf('g(3)') + 2,
+      source.lastIndexOf('g(3)') + 2,
+    ]);
+  });
+
+  test('correct members give no diagnostic', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `${SIZED}
+protocol Firsty { function head(self: Self) -> any }
+type list<T> is Sized where T is Sized { function size(self: Self) -> string { g("many") } }
+type list<T> is Firsty where T is Sized { function head(self: list<T>) -> T { self[1] } }
+[[1.5, 2.5].size(), [1.5, 2.5].head()]`
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(String(result.value)).toBe('["many",1.5]');
+  });
+});

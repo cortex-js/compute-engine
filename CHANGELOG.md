@@ -18,6 +18,14 @@
 
 ### Resolved Issues
 
+- **The Epsil static check reports a type error in a member of a conditional
+  conformance block** (CE-2264). In
+  `type list<T> is Sized where T is Sized { function size(self) -> string { g(3) } }`,
+  with `function g(x: string)`, the check gave no diagnostic, and the error
+  showed only as the value of a call `[1.5, 2.5].size()`. It now gives
+  ``static-type-error: expected `string`, got `3` at `3` ``, as for a member of
+  a conformance with no `where` clause.
+
 - **With the identities loaded, the derivative of the Weierstrass zeta or sigma
   function at a point assumed outside the lattice simplifies again** (CE-2245).
   After `assume(NotElement(z, Lattice(1, tau)))`,

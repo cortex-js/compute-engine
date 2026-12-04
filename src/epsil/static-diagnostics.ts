@@ -60,7 +60,10 @@ import {
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
 import { diagnosticFlow } from './diagnostic-flow.js';
-import { groundedConformanceLiterals } from '../compute-engine/engine-protocols.js';
+import {
+  conditionalConformanceLiterals,
+  groundedConformanceLiterals,
+} from '../compute-engine/engine-protocols.js';
 import {
   isDictionary,
   isFunction,
@@ -1160,13 +1163,16 @@ function canonicalizationDiagnostics(
         twins: Map<string, ReturnType<ComputeEngine['box']>[]>;
       };
       const members: Member[] = [];
-      // The members as written, in block order.
-      const memberSources: unknown[] = [];
+      // The members as written, in block order: also those that could not
+      // be canonicalized, so that a position here is the position of the
+      // member in the block as written.
+      const { sources: memberSources, members: memberNodes } =
+        conformanceMembers(ce, boxed);
       const memberOf = new Map<MathJsonExpression, Member>();
       // The position in `memberSources` of the member that holds an error,
       // for the errors of a member and of the pipes in it.
       const memberIndexOf = new Map<MathJsonExpression, number>();
-      for (const node of conformanceMembers(ce, boxed)) {
+      for (const node of memberNodes) {
         let member: Member;
         try {
           member = { ...node, json: node.boxed.json, twins: new Map() };
@@ -1176,8 +1182,6 @@ function canonicalizationDiagnostics(
           continue;
         }
         members.push(member);
-        if (!memberSources.includes(member.source))
-          memberSources.push(member.source);
         const index = memberSources.indexOf(member.source);
         const found: MathJsonExpression[] = [];
         collectErrors(member.json, found);
@@ -3785,32 +3789,51 @@ function secondReadOfBody(
  * The function members of the implementation block of the conformance
  * statement `boxed` (`type S is P { function on(self: S) { … } }`), each
  * grounded at `Self` = the target and canonicalized as a call that dispatches
- * to it canonicalizes it. Empty for every other statement, for a conformance
- * statement in error, and for a conditional conformance (`where`), whose
- * `Self` is a pattern with no single ground form (CE-2264).
+ * to it canonicalizes it. Empty for every other statement and for a
+ * conformance statement in error.
+ *
+ * A member of a conditional conformance (`type list<T> is P where T is Q
+ * { … }`) is canonicalized as written, as a call that dispatches to it
+ * canonicalizes it: its `Self` is a head pattern with no single ground form.
  *
  * `source` is the member as written: the copies of one member for the
- * variants of a sum share it.
+ * variants of a sum share it. `sources` lists each member as written once,
+ * in block order, also a member that could not be canonicalized: a position
+ * in it is the position of the member in {@link rawConformanceMembers}.
  */
 function conformanceMembers(
   ce: ComputeEngine,
   boxed: ReturnType<ComputeEngine['box']>
-): { source: unknown; boxed: ReturnType<ComputeEngine['box']> }[] {
-  if (!isFunction(boxed, 'DeclareConformance')) return [];
+): {
+  sources: unknown[];
+  members: { source: unknown; boxed: ReturnType<ComputeEngine['box']> }[];
+} {
+  const none = { sources: [], members: [] };
+  if (!isFunction(boxed, 'DeclareConformance')) return none;
   const [target, , whereOrBlock, block] = boxed.ops;
-  if (whereOrBlock === undefined || block !== undefined) return [];
+  if (whereOrBlock === undefined) return none;
   const targetSource = isString(target)
     ? target.string
     : isSymbol(target)
       ? target.symbol
       : undefined;
-  if (targetSource === undefined) return [];
-  const members: ReturnType<typeof conformanceMembers> = [];
-  for (const { source, grounded } of groundedConformanceLiterals(
-    ce,
-    targetSource,
-    whereOrBlock
-  )) {
+  if (targetSource === undefined) return none;
+  type Boxed = ReturnType<ComputeEngine['box']>;
+  let literals: { source: Boxed; grounded: Boxed }[];
+  if (block === undefined)
+    literals = groundedConformanceLiterals(ce, targetSource, whereOrBlock);
+  else if (isString(whereOrBlock))
+    literals = conditionalConformanceLiterals(
+      ce,
+      targetSource,
+      whereOrBlock.string,
+      block
+    ).map((literal) => ({ source: literal, grounded: literal }));
+  else return none;
+  const sources: unknown[] = [];
+  const members: { source: unknown; boxed: Boxed }[] = [];
+  for (const { source, grounded } of literals) {
+    if (!sources.includes(source)) sources.push(source);
     try {
       members.push({ source, boxed: grounded.canonical });
     } catch (error) {
@@ -3819,7 +3842,7 @@ function conformanceMembers(
       if (error instanceof CancellationError) throw error;
     }
   }
-  return members;
+  return { sources, members };
 }
 
 /**
@@ -3831,7 +3854,9 @@ function rawConformanceMembers(
   statement: MathJsonExpression
 ): MathJsonExpression[] {
   if (operator(statement) !== 'DeclareConformance') return [];
-  const block = [...operands(statement)][2];
+  // A conditional conformance has its `where` clause before its block.
+  const ops = [...operands(statement)];
+  const block = ops[ops.length === 4 ? 3 : 2];
   if (block === undefined || operator(block) !== 'Dictionary') return [];
   const members: MathJsonExpression[] = [];
   for (const entry of operands(block)) {
