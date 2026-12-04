@@ -218,6 +218,8 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
    * mirror of the member documented in `types-definitions.ts`.
    * @internal */
   readonly storedValue: Expression | undefined;
+  /** Whether reading this constant can call its host value provider. @internal */
+  readonly _hasValueProvider: boolean;
   readonly isSelfReferential: boolean;
   eq?: (a: Expression) => boolean | undefined;
   neq?: (a: Expression) => boolean | undefined;

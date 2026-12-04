@@ -507,6 +507,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
   SymbolDefinitions,
+  SymbolInterface,
   Sign,
 } from '../global-types.js';
 import type { NumericValue } from '../numeric-value/types.js';
@@ -520,6 +521,7 @@ import {
   isString,
   isCharacter,
   isSymbol,
+  resolvedValueDefinition,
   isContinuationOperand,
   containsContinuationOperand,
   isAbsentValue,
@@ -1438,17 +1440,18 @@ const MAX_CANCELLATION_EXTRA_DIGITS = 200;
  * cancellation. Otherwise `sum`.
  *
  * `ops` are the operands before their evaluation, `evaluated` their numeric
- * values. The sum is computed again only when the value of every operand is
- * known to any precision (`isKnownToAnyPrecision()`): an exact real number,
- * or a transitively pure expression whose numbers are exact and whose
- * symbols are constants or hold an exact real number. With
+ * values. Each operand must be a finite real literal or have a value known
+ * to any precision (`isKnownToAnyPrecision()`): a transitively pure
+ * expression whose numbers are exact and whose symbols are constants or
+ * hold an exact real number. If the sum contains inexact literals, only
+ * cancellation among the other terms can trigger a retry. The inexact
+ * literals are added to the corrected subtotal at working precision. With
  * `y := 10^30 + 1`, the float of `10^30` rounds the value of `y` to the
  * working precision when the two are added, so `y − 10^30` is `0` at the
- * working precision; computed again, it is `1`. A
- * float operand is known only to its precision, so a higher precision does
- * not give more correct digits. A `Sum` or an `Integrate` is not known to
- * any precision (its bound variable holds no value), so it is not evaluated
- * again.
+ * working precision; computed again, it is `1` (or `2.5` with an addend of
+ * `1.5`). A computed float is known only to its original precision. A
+ * `Sum` or an `Integrate` is not known to any precision (its bound variable
+ * holds no value), so it is not evaluated again.
  *
  * The digits lost are the difference of the decimal magnitudes of the
  * largest term and of the sum (all of them when the sum is 0). The sum is
@@ -1502,6 +1505,43 @@ function cancelledSumAtRaisedPrecision(
   // must not become a float.
   if (evaluated.every((x) => isExactRealLiteral(x) && x.isRational === true))
     return sum;
+  const isInexactLiteral = (x: Expression) =>
+    isNumber(x) && !x.isExact && !x.isComplex && x.isFinite === true;
+  if (ops.some(isInexactLiteral)) {
+    const literals: Expression[] = [];
+    const exactOps: Expression[] = [];
+    const exactTerms: Expression[] = [];
+    for (const [i, op] of ops.entries()) {
+      if (isInexactLiteral(op)) literals.push(op);
+      else {
+        exactOps.push(op);
+        exactTerms.push(evaluated[i]);
+      }
+    }
+    if (exactOps.length < 2) return sum;
+    const subtotal = addNEvaluated(exactTerms, exactTerms.map(() => true));
+    const refined = cancelledSumAtRaisedPrecision(
+      exactOps,
+      exactTerms,
+      subtotal,
+      numericApproximation
+    );
+    if (refined === undefined) return sum;
+    if (refined === subtotal) {
+      // Exact rational terms already have a corrected subtotal. Group
+      // them only if their cancellation would justify a retry.
+      if (
+        !isExactRealLiteral(subtotal) ||
+        !exactTerms.every((x) => isExactRealLiteral(x) && x.isRational === true) ||
+        !exactOps.every(isKnownToAnyPrecision)
+      )
+        return sum;
+      const exactLost = cancelledDigits(exactTerms, subtotal);
+      if (exactLost === undefined || exactLost < CANCELLATION_DIGITS) return sum;
+    }
+    const terms = [...literals, refined];
+    return addNEvaluated(terms, terms.map(() => true));
+  }
   if (!ops.every(isKnownToAnyPrecision)) return sum;
   const working = ce.precision;
   const limit = working + MAX_CANCELLATION_EXTRA_DIGITS;
@@ -13469,9 +13509,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // recorded at its turn (`ReadAgainForms`, CE-2068).
         const again = readOnceForms(ops, numericApproximation);
         const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
+        let tupleSources: (Expression | undefined)[] | undefined;
         const evaluated = ops.map((x, i) => {
           if (!numericApproximation)
             return cellProductOperandIsValue(expression, x) ? x : x.evaluate();
+          const stored = isSymbol(x) ? storedTupleLiteral(x) : undefined;
+          if (stored !== undefined) (tupleSources ??= [])[i] = stored;
           const value = x.evaluate({ numericApproximation: true });
           if (recordReadOnceForm(again, ops, i, value, notNumber))
             again![i] = x.evaluate();
@@ -13483,6 +13526,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             engine,
             expression,
             again,
+            tupleSources,
           });
         // A type error that names the value of an operand records that
         // operand, for the frame of the error (`recordRefusedOperand()`).
@@ -13492,6 +13536,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             engine,
             expression,
             again,
+            tupleSources,
           }),
           ops,
           evaluated
@@ -13515,14 +13560,19 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
       ) => {
         if (ops.some((x) => isContinuationOperand(x))) return undefined;
-        const { values: evaluated, again } = await evaluateOperandsAsync(ops, {
-          numericApproximation,
-          engine,
-          signal,
-          effects,
-          _contextStack,
-          _precisionWindow,
-        });
+        const { values: evaluated, again, tupleSources } =
+          await evaluateOperandsAsync(
+            ops,
+            {
+              numericApproximation,
+              engine,
+              signal,
+              effects,
+              _contextStack,
+              _precisionWindow,
+            },
+            true
+          );
         // The fold runs after the `await`s: it evaluates again (a conditional
         // operand, the exact operands), and a synchronous evaluation after an
         // `await` must run with this evaluation's registry and context stack
@@ -13537,6 +13587,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                   engine,
                   expression,
                   again,
+                  tupleSources,
                 })
               : recordRefusedOperand(
                   mulEvaluatedOperands(ops, evaluated, {
@@ -13544,6 +13595,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                     engine,
                     expression,
                     again,
+                    tupleSources,
                   }),
                   ops,
                   evaluated
@@ -20359,6 +20411,17 @@ function hasOutOfRangeCoefficient(x: Expression): boolean {
   );
 }
 
+/** Keep the literal from the current binding before evaluation can change it. */
+function storedTupleLiteral(
+  x: Expression & SymbolInterface
+): Expression | undefined {
+  if (resolvedValueDefinition(x)?._hasValueProvider) return undefined;
+  const stored = x.value;
+  return stored !== undefined && isFunction(stored) && stored.operator === 'Tuple'
+    ? stored
+    : undefined;
+}
+
 /**
  * The asynchronous evaluation of the operands `ops` of a sum or a product,
  * in order: their `values`, and the forms that may be read again
@@ -20377,10 +20440,12 @@ async function evaluateOperandsAsync(
     | 'effects'
     | '_contextStack'
     | '_precisionWindow'
-  >
+  >,
+  keepTupleSources = false
 ): Promise<{
   values: Expression[];
   again: ReadAgainForms;
+  tupleSources?: (Expression | undefined)[];
 }> {
   const {
     numericApproximation,
@@ -20393,7 +20458,18 @@ async function evaluateOperandsAsync(
   const again = readOnceForms(ops, numericApproximation);
   const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
   const values: Expression[] = [];
+  let tupleSources: (Expression | undefined)[] | undefined;
   for (const [i, x] of ops.entries()) {
+    if (keepTupleSources && numericApproximation && isSymbol(x)) {
+      const stored = runWithEvaluationEffects(
+        engine,
+        effects,
+        () => storedTupleLiteral(x),
+        _contextStack,
+        _precisionWindow
+      );
+      if (stored !== undefined) (tupleSources ??= [])[i] = stored;
+    }
     const value = await x.evaluateAsync(
       numericApproximation
         ? {
@@ -20428,7 +20504,7 @@ async function evaluateOperandsAsync(
         _precisionWindow,
       });
   }
-  return { values, again };
+  return { values, again, tupleSources };
 }
 
 /**
@@ -20838,13 +20914,19 @@ function mulAroundFoldBarriers(
   options: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
-  > & { again?: ReadAgainForms }
+  > & {
+    again?: ReadAgainForms;
+    tupleSources?: ReadonlyArray<Expression | undefined>;
+  }
 ): Expression {
   const ce = options.engine!;
   const kept = evaluated.map((x) => containsContinuationOperand(x));
   const restOps = ops.filter((_, i) => !kept[i]);
   const restValues = evaluated.filter((_, i) => !kept[i]);
   const restAgain = options.again?.filter((_, i) => !kept[i]);
+  const restTupleSources = options.tupleSources
+    ? ops.flatMap((_, i) => (kept[i] ? [] : [options.tupleSources![i]]))
+    : undefined;
   return mulAroundNotationalProducts(evaluated, (rest) => {
     if (rest.length === 1) return rest[0];
     // The usual case: the other factors are the evaluated operands that are
@@ -20857,6 +20939,7 @@ function mulAroundFoldBarriers(
         mulEvaluatedOperands(restOps, restValues, {
           ...options,
           again: restAgain,
+          tupleSources: restTupleSources,
         }) ?? ce._fn('Multiply', rest)
       );
     // An evaluated operand held a notational product in a nested product:
@@ -20882,10 +20965,14 @@ function mulEvaluatedOperands(
     engine,
     expression,
     again,
+    tupleSources,
   }: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
-  > & { again?: ReadAgainForms }
+  > & {
+    again?: ReadAgainForms;
+    tupleSources?: ReadonlyArray<Expression | undefined>;
+  }
 ): Expression | undefined {
   checkFoldDeadline(engine!);
   const rethreaded = threadOperandsThatBecameConditional(
@@ -20958,10 +21045,12 @@ function mulEvaluatedOperands(
       (op, i) =>
         op !== undefined &&
         op.isPure === true &&
+        !(tupleSources?.[i] !== undefined && evaluated[i].operator === 'Tuple') &&
         (isNumber(op) || (isSymbol(op) && isTransitivelyPure(op))) &&
         (isNumber(ops[i]) || isSymbol(ops[i]))
     );
-    // A list or tuple literal keeps its exact cells, and rounds the others:
+    // A list or tuple literal, including a tuple held by a symbol, keeps its
+    // exact cells and rounds the others:
     // the tensor kernel folds each exact cell with the scalar factors before
     // it rounds, as the scalar product does, so `3·[1/3, 2/3]` is `[1, 2]`
     // (CE-1653) and `3·[1/3, 0.5]` is `[1, 1.5]` (CE-1711), where rounding
@@ -20971,7 +21060,7 @@ function mulEvaluatedOperands(
     let keptExactCells = false;
     const factors = ops.map((op, i) => {
       if (raw[i]) return forms[i]!;
-      const kept = nKeepingExactCells(op, evaluated[i]);
+      const kept = nKeepingExactCells(tupleSources?.[i] ?? op, evaluated[i]);
       if (kept === undefined) return evaluated[i];
       keptExactCells = true;
       return kept;

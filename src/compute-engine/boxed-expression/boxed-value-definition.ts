@@ -758,6 +758,11 @@ export class _BoxedValueDefinition
     return this._value ?? undefined;
   }
 
+  /** Whether reading this constant can call its host value provider. */
+  get _hasValueProvider(): boolean {
+    return typeof this._defValue === 'function';
+  }
+
   /** The value STORED on this definition — what `assign()`, a
    * `declare(name, { value })` or a library constant put here — with no
    * assumed value overlaid on it.

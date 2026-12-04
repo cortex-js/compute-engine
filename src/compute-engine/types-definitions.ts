@@ -2530,6 +2530,9 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
    *  @internal */
   readonly storedValue: Expression | undefined;
 
+  /** Whether reading this constant can call its host value provider. @internal */
+  readonly _hasValueProvider: boolean;
+
   /** For a constant, its value computed again from its definition at the
    *  current precision, and not stored: the value of `Pi` at a precision
    *  that `_withTransientPrecision` set, while `storedValue` keeps the

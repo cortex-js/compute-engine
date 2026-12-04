@@ -2835,6 +2835,97 @@ describe('the numeric value of a point symbol scaled by a list (CE-2152)', () =>
   });
 });
 
+describe('numeric multiplication keeps the exact cells of an assigned point', () => {
+  test.each([false, true])('fraction first: %s', async (fractionFirst) => {
+    const ce = new ComputeEngine();
+    const point = ce.box(['Tuple', ['Rational', 2, 7], -2]);
+    const fraction = ce.box(['Rational', 1, 3]);
+    ce.declare('t', 'tuple<number, number>');
+    ce.assign('t', point);
+    const product = (factor: Expression) =>
+      ce._fn(
+        'Multiply',
+        fractionFirst ? [fraction, factor] : [factor, fraction]
+      );
+    const literal = product(point).N().json;
+    expect(literal).toEqual([
+      'Tuple',
+      { num: '0.0952380952380952380952' },
+      { num: '-0.666666666666666666667' },
+    ]);
+    const expr = product(ce.symbol('t'));
+    expect(expr.N().json).toEqual(literal);
+    expect(
+      (await expr.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(literal);
+  });
+
+  test('the point can be a runtime local', async () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box([
+      'Block',
+      ['Declare', 'p', ['Type', { str: 'tuple<number, number>' }]],
+      ['Assign', 'p', ['Tuple', ['Rational', 1, 3], 2]],
+      ['Multiply', 'p', 3],
+    ]);
+    expect(expr.N().json).toEqual(['Tuple', 1, 6]);
+    expect(
+      (await expr.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(['Tuple', 1, 6]);
+  });
+
+  test('a transient scalar product adds no reads of a constant provider', () => {
+    const ce = new ComputeEngine();
+    let reads = 0;
+    ce.declare('Provided', {
+      isConstant: true,
+      holdUntil: 'N',
+      type: 'real',
+      value: () => {
+        reads++;
+        return 3;
+      },
+    });
+    const expr = ce._fn('Multiply', [ce.number(3), ce.symbol('Provided')]);
+    reads = 0;
+    expect(ce._withTransientPrecision(40, () => expr.N()).json).toBe(9);
+    // The existing evaluation machinery reads the constant repeatedly.
+    // Checking whether it stores a point must stay within that budget.
+    expect(reads).toBeLessThanOrEqual(20);
+  });
+
+  test.each([false, true])('a later operand reassigns the point, async: %s', async (asynchronous) => {
+    const ce = new ComputeEngine();
+    const point = ce.box(['Tuple', ['Rational', 2, 7], 2]);
+    const nextPoint = ce.box(['Tuple', 3, 4]);
+    const fraction = ce.box(['Rational', 1, 3]);
+    ce.declare('t', 'tuple<number, number>');
+    ce.assign('t', point);
+    let calls = 0;
+    ce.declare('movePoint', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => {
+        calls++;
+        ce.assign('t', nextPoint);
+        return ce.One;
+      },
+    });
+    const expr = ce._fn('Multiply', [
+      ce.symbol('t'),
+      fraction,
+      ce.box(['movePoint']),
+    ]);
+    const expected = ce._fn('Multiply', [point, fraction]).N().json;
+    const result = asynchronous
+      ? await expr.evaluateAsync({ numericApproximation: true })
+      : expr.N();
+    expect(result.json).toEqual(expected);
+    expect(ce.symbol('t').evaluate().json).toEqual(nextPoint.json);
+    expect(calls).toBe(1);
+  });
+});
+
 describe('a list of numbers plus a point is typed error', () => {
   // A sum of a point and a list of numbers maps over the list, and each
   // element is a `number + point` sum, which is an `incompatible-type` error.

@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- Multiplying a point held in a variable by a fraction now gives the same
+  rounded coordinates as multiplying the point written out (CE-2260).
+
+- Numeric evaluation preserves small differences between large exact terms
+  in sums that also contain a decimal literal. For example,
+  `(10³⁰ + 1) − 10³⁰ + 1.5` now gives `2.5` at 21 digits (CE-2276).
+
 - BigDecimal sine and cosine preserve the sign and significant digits of
   small results for decimal angles very close to their roots (CE-2348).
   For π/2 rounded to 220 digits, `cos(15)` now gives `6.42378241168934e-221`.

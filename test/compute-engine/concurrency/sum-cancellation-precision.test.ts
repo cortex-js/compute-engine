@@ -263,6 +263,78 @@ describe('N of an exact sum that cancels', () => {
     });
   });
 
+  describe('N of a sum with a decimal literal (CE-2276)', () => {
+    const power: MathJsonExpression = ['Power', 10, 30];
+    const n: MathJsonExpression = { num: '1000000000000000000000000000001' };
+    const sum: MathJsonExpression = ['Add', n, ['Negate', power], 1.5];
+
+    test.each([21, 'machine'] as const)('at precision %s', (precision) => {
+      const ce = new ComputeEngine({ precision });
+      expect(ce.box(sum).N().re).toBe(2.5);
+    });
+
+    test('on the asynchronous route', async () => {
+      const ce = new ComputeEngine();
+      const r = await ce.box(sum).evaluateAsync({ numericApproximation: true });
+      expect(r.re).toBe(2.5);
+    });
+
+    test('one exact addend does not change machine float cancellation', () => {
+      const ce = new ComputeEngine({ precision: 'machine' });
+      const value = ce.box(['Add', 0.1, 0.2, ['Rational', -3, 10]]).N();
+      expect(value.re).toBe(0.1 - 0.3 + 0.2);
+    });
+
+    test('unrelated exact addends do not change machine float cancellation', () => {
+      const ce = new ComputeEngine({ precision: 'machine' });
+      const value = ce
+        .box([
+          'Add',
+          10000000000.1,
+          -10000000000.2,
+          ['Rational', 2, 25],
+          ['Power', 10, -2],
+        ])
+        .N();
+      expect(value.re).toBe(0.08 - 10000000000.2 + 10000000000.1 + 0.01);
+    });
+
+    test.each<{ term: MathJsonExpression; retry: boolean }>([
+      { term: 1.25, retry: true },
+      { term: 't', retry: false },
+      { term: ['Multiply', 0.5, 'Pi'], retry: false },
+    ])('raises precision with $term: $retry', ({ term, retry }) => {
+      const ce = new ComputeEngine();
+      ce.assign('t', 1.25);
+      const precisions: number[] = [];
+      ce.declare('f', {
+        signature: '() -> real',
+        evaluate: () => {
+          precisions.push(ce.precision);
+          return ce.box(power).N();
+        },
+      });
+      ce.box(['Add', n, ['Negate', ['f']], 1.5, term]).N();
+      expect(precisions[0]).toBe(21);
+      expect(precisions.some((precision) => precision > 21)).toBe(retry);
+    });
+
+    test('a decimal literal does not cause a side effect to repeat', () => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('f', {
+        signature: '(integer) -> real',
+        pure: false,
+        evaluate: () => {
+          calls += 1;
+          return ce.number(1.25);
+        },
+      });
+      ce.box(['Add', n, ['Negate', power], 1.5, ['f', 1]]).N();
+      expect(calls).toBe(1);
+    });
+  });
+
   test('the precision of the engine is restored', () => {
     const ce = new ComputeEngine();
     ce.parse('e^{40}-235385266837019985').N();
