@@ -1,6 +1,5 @@
 // Rounded reference values captured from decimal.js 10.6.0 (ROUND_HALF_UP).
 export const referencePrecisions = [50, 100, 500] as const;
-export type ReferencePrecision = (typeof referencePrecisions)[number];
 
 export const references = {
   '1/7': {
