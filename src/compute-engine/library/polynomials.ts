@@ -772,7 +772,12 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const { variable } = resolved;
         // The like terms of the result are collected, as `evaluate()` of
         // `Add` does (see `Together`): `Cancel(1/a + 1/a)` is `2/a`.
-        return collectLikeTerms(cancelCommonFactors(target, variable));
+        // The variable keeps no value during the computation: the GCD steps
+        // read the unknowns and evaluate `Expand`, and a value of `x` would
+        // make `x` a number there.
+        return withValueShield(expr.engine, [variable], () =>
+          collectLikeTerms(cancelCommonFactors(target, variable))
+        );
       },
     },
 

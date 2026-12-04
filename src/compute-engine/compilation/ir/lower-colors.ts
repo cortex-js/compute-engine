@@ -176,6 +176,9 @@ export type ColorLowering = {
   oklch(node: Expression, v: V): V;
   /** The colour `v` in OKLCh, marked `mixed`. */
   mixed(node: Expression, v: V): V;
+  /** The colour `v` in its space, marked `mixed` when the space is sRGB or
+   *  OKLCh (CE-2292). */
+  marked(node: Expression, v: V): V;
   /** The colour of a `color` cell of an array (`lower-arrays.ts`) of its
    *  four bytes R, G, B, A: an sRGB colour of the parts `byte /
    *  CHANNEL_MAX`, as the interpreter reads a cell. */
@@ -1119,6 +1122,14 @@ export function colorLowering(cx: Lowering): ColorLowering {
       const x = oklchOf(node, v);
       return type(x).mixed === true ? x : mixedColor(node, x);
     },
+    // Only a colour of sRGB or OKLCh is marked (`verify()`). A colour of
+    // another space is a value that a write replaces before the loop: the
+    // loop that carries it in that space widens the local to OKLCh.
+    marked: (node: Expression, v: V): V =>
+      type(v).mixed === true ||
+      (type(v).space !== 'rgb' && type(v).space !== 'oklch')
+        ? v
+        : mixedColor(node, v),
     cell: (e: Expression, bytes: readonly V[]): V => {
       const m = arithmetic(e);
       return make(

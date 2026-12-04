@@ -182,6 +182,25 @@ describe('POLYNOMIAL OPERATORS never substitute the variable they are asked abou
     expect(ce.box('x').evaluate().json).toBe(5);
   });
 
+  test('Cancel reduces to lowest terms with a valued variable', () => {
+    // CE-2278: the GCD steps of `Cancel` read the value of `x`.
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const square = ['Add', ['Power', 'x', 2], ['Multiply', 2, 'x'], 1];
+    const f = ['Divide', square, ['Add', 'x', 1]];
+    expect(ce.box(['Cancel', f, 'x']).evaluate().toString()).toBe('x + 1');
+    expect(
+      ce
+        .box([
+          'Cancel',
+          ['Divide', ['Subtract', ['Power', 'x', 2], 1], ['Subtract', 'x', 1]],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('x + 1');
+    expect(ce.box('x').evaluate().json).toBe(5);
+  });
+
   test('a bound polynomial keeps a valued variable symbolic', () => {
     const ce = new ComputeEngine();
     ce.assign('p', ce.parse('x^2 - 1'));

@@ -67,9 +67,13 @@ module.exports = {
   //   },
   // Include untested source files in the coverage denominator.
   roots: ['<rootDir>/test', '<rootDir>/src'],
+  // No `/` comes before a glob character (`?`, `+`, `(`, `{`): on Windows,
+  // Jest writes a pattern that holds `<rootDir>` with `\` separators, and a
+  // `\` before such a character stays as an escape, so the usual
+  // `**/?(*.)+(spec|test)` matches no file there.
   testMatch: [
     '<rootDir>/test/**/__tests__/**/*.?([mc])[jt]s?(x)',
-    '<rootDir>/test/**/?(*.)+(spec|test).?([mc])[jt]s?(x)',
+    '<rootDir>/test/**/*.+(spec|test).?([mc])[jt]s?(x)',
   ],
   setupFilesAfterEnv: ['<rootDir>/test/jest-config.ts'],
   // The silent reporter prints only failure details — no per-test lines, but

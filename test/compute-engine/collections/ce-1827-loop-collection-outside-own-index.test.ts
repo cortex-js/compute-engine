@@ -1,6 +1,9 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
-import type { Expression, MathJsonExpression } from '../../../src/compute-engine';
+import type {
+  Expression,
+  MathJsonExpression,
+} from '../../../src/compute-engine';
 import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
 
 // CE-1827: a loop reads the collection of a clause once, before the first
@@ -27,12 +30,14 @@ const SQUARES: MathJsonExpression = [
 
 describe('CE-1827 the collection of a loop clause is outside the scope of its index', () => {
   test('a `for` loop over a range that names the loop variable', () => {
-    expect(epsil('let n = 3\nlet s = 0\nfor n in 1..n { s += n }\n[s, n]')).toEqual(
-      ['List', 6, 3]
-    );
+    expect(
+      epsil('let n = 3\nlet s = 0\nfor n in 1..n { s += n }\n[s, n]')
+    ).toEqual(['List', 6, 3]);
     // The loop in the body reads the `n` of the outer loop.
     expect(
-      epsil('let n = 3\nlet t = 0\nfor n in 1..n { for n in 1..n { t += n } }\nt')
+      epsil(
+        'let n = 3\nlet t = 0\nfor n in 1..n { for n in 1..n { t += n } }\nt'
+      )
     ).toBe(10);
     expect(
       epsil('let n = 3\nlet s = 0\nparallel for n in 1..n { s += n }\ns')
@@ -183,5 +188,64 @@ describe('CE-1827 the collection of a loop clause is outside the scope of its in
       ['Greater', 'n', 0],
     ]);
     expect(forAll.freeVariables).toEqual([]);
+  });
+});
+
+// CE-2256: an assignment in the collection writes the name that the reads of
+// the collection read, the variable around the loop, and not the index of
+// the clause or of a later clause.
+describe('CE-2256 an assignment in the collection of a loop clause', () => {
+  test('a `for` loop whose variable has the name of the written variable', () => {
+    expect(
+      epsil(
+        'let c = 5\nlet s = 0\nfor c in (do { c = 3; [c] }) { s = c }\n[s, c]'
+      )
+    ).toEqual(['List', 3, 3]);
+    expect(
+      epsil(
+        'let c = 5\nlet s = 0\nfor c in (do { c = 3; [c, 7] }) { s += c }\n[s, c]'
+      )
+    ).toEqual(['List', 10, 3]);
+    expect(
+      epsil(
+        'let c = 5\nlet s = 0\nfor c in 1..(do { c = 2; c }) { s += c }\n[s, c]'
+      )
+    ).toEqual(['List', 3, 2]);
+    // The leaf of a destructuring pattern.
+    expect(
+      epsil(
+        'let p = 5\nlet s = 0\nfor (p, q) in (do { p = 1; [(p, 2)] }) { s = p + q }\n[s, p]'
+      )
+    ).toEqual(['List', 3, 1]);
+  });
+
+  test('a local of a function, read by a closure', () => {
+    expect(
+      epsil(
+        'function f() { let c = 5; let g = () => c; for c in (do { c = 3; [c] }) { c = 9 }; [c, g()] }\nf()'
+      )
+    ).toEqual(['List', 3, 3]);
+  });
+
+  test('a comprehension, counted and walked', () => {
+    // A later clause binds the name: the count of the independent clauses
+    // evaluates the collection, and writes the outer variable.
+    expect(
+      epsil(
+        'let c = 5\nlet L = [b for b in (do { c = c + 1; [c] }), c in [1]]\nlet n = length(L)\n[n, c]'
+      )
+    ).toEqual(['List', 1, 6]);
+    // The clause binds the name, after an earlier clause.
+    expect(
+      epsil(
+        'let c = 5\nlet L = [b for a in [1, 2], c in (do { c = c + a; [c] }), b in [c]]\n[length(L), c]'
+      )
+    ).toEqual(['List', 2, 8]);
+    // An earlier clause binds the name: the collection writes that index.
+    expect(
+      epsil(
+        'let c = 5\nlet L = [b for c in [1, 2], b in (do { c = c + 10; [c] })]\n[length(L), c]'
+      )
+    ).toEqual(['List', 2, 5]);
   });
 });

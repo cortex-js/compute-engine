@@ -727,6 +727,84 @@ let paint = (i: integer) => do { px[i] = hsl(210, 0.5, 0.3, 0.5); 0 }`
     }
   });
 
+  test('with the option references, a colour local that a loop sets to a colour variable is a reference (CE-2292)', () => {
+    // The local starts as an sRGB colour, and the loop writes it with the
+    // reference, held in sRGB and marked `mixed`: the local stays in sRGB,
+    // marked `mixed`, and its store reads the parts of the value taken.
+    const ceI = new ComputeEngine();
+    run(ceI, 'let ink = rgb255(200, 0, 0)');
+    const loop = run(
+      ceI,
+      `(k: integer, n: integer, out: array<color>) => do {
+        let c = rgb255(0, 0, 0)
+        for i in 1..n { c = if i > 1 { ink } else { c } }
+        out[k] = c
+        0 }`
+    );
+    const c = compile((loop as unknown as { op1: never }).op1, {
+      inputs: { k: 'integer', n: 'integer', out: 'array<color>' },
+      references: true,
+      fallback: false,
+    } as never) as unknown as {
+      success: boolean;
+      code: string;
+      references?: { name: string }[];
+      readReferences: (f: unknown) => Record<string, unknown>;
+      run: (vars: Record<string, unknown>) => unknown;
+    };
+    expect(c.success).toBe(true);
+    expect((c.references ?? []).map((r) => r.name)).toEqual(['ink']);
+    expect(c.code).not.toMatch(/Math\.cbrt|_SYS\.ir\.pow/);
+    const out = ceI.array(new Uint8Array(8), 'color');
+    const bytes = () => Array.from(asArray(out).cells as ArrayLike<number>);
+    for (const red of [100, 250]) {
+      run(ceI, `ink = rgb255(${red}, 0, 0)`);
+      const values = c.readReferences(loop);
+      c.run({ ...values, k: 1, n: 1, out });
+      c.run({ ...values, k: 2, n: 3, out });
+      // One pass keeps the black; three passes take ink.
+      expect(bytes()).toEqual([0, 0, 0, 255, red, 0, 0, 255]);
+    }
+    // A value of another space: the store converts it as the interpreter.
+    run(ceI, 'ink = oklch(0.7, 0.1, 30, 0.5)');
+    c.run({ ...c.readReferences(loop), k: 2, n: 3, out });
+    expect(bytes().slice(4)).toEqual(colorCellBytes('oklch', 0.7, 0.1, 30, 0.5));
+  });
+
+  test('with the option references, a colour local of another space before the loop (CE-2292)', () => {
+    // The local is an HSL colour first: written with an sRGB colour before
+    // the loop, it is marked `mixed` in sRGB; carried into the loop as an
+    // HSL colour, it is held in OKLCh. An operator whose value depends on
+    // the space of the colour declines on the marked local, and the value
+    // of `ink` is held.
+    const ceI = new ComputeEngine();
+    run(ceI, 'let ink = rgb255(200, 0, 0)');
+    const references = (before: string, store: string): string[] => {
+      const f = run(
+        ceI,
+        `(k: integer, n: integer, h: real, out: array<color>) => do {
+          let c = hsl(h, 1, 0.5)
+          ${before}
+          for i in 1..n { c = if i > 1 { ink } else { c } }
+          out[k] = ${store}
+          0 }`
+      );
+      const c = compile((f as unknown as { op1: never }).op1, {
+        inputs: { k: 'integer', n: 'integer', h: 'real', out: 'array<color>' },
+        references: true,
+        fallback: false,
+      } as never) as unknown as {
+        success: boolean;
+        references?: { name: string }[];
+      };
+      expect(c.success).toBe(true);
+      return (c.references ?? []).map((r) => r.name);
+    };
+    expect(references('c = asRgb(c)', 'c')).toEqual(['ink']);
+    expect(references('', 'asRgb(c)')).toEqual(['ink']);
+    expect(references('c = asRgb(c)', 'asHsv(c)')).toEqual([]);
+  });
+
   test('a store of a colour of two spaces declines', () => {
     run(
       ce,

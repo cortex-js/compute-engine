@@ -28,6 +28,27 @@
   one step of its distribution, after the like terms of the earlier steps are
   combined, would make more than 16384 products of terms.
 
+- **In Epsil, the `argument-name-unknown` diagnostic lists only the parameter
+  names that the program writes** (CE-2282). With `function f(0) { 1 }` and
+  `function f(n) { n }`, the call `f(m: 4)` gave "declared parameter names:
+  `literalParam_1`, `n`", with the generated name of the literal parameter
+  `0`; it now gives "declared parameter names: `n`". A named self-call in a
+  later clause (`function f(n) { n * f(n: n - 1) }` after
+  `function f(0) { 1 }`) now gives one diagnostic,
+  `argument-names-unavailable`, and no `argument-name-unknown` that names
+  `literalParam_1`.
+
+- **`Cancel` reduces a quotient of polynomials to lowest terms when its
+  variable has a value** (CE-2278). With `x := 5`,
+  `Cancel((x^2 + 2x + 1) / (x + 1), x)` stayed `(x^2 + 2x + 1) / (x + 1)`; it
+  is now `x + 1`, as when `x` has no value.
+
+- **In Epsil, an assignment in the collection of a `for` loop or of a
+  comprehension clause changes the variable that the collection reads, also
+  when the loop variable has the same name** (CE-2256). With `let c = 5`,
+  `for c in (do { c = 3; [c] }) { s = c }` left `c` at `5`, and the loop read
+  `5` as its element; `c` is now `3`, and the element is `3`.
+
 - **High-precision `HurwitzZeta(s, a)` and two-argument `Zeta(s, a)` preserve
   shifts close to a positive integer** (CE-2372). At 100 digits, a shift of
   `1 − 10⁻²³` previously gave the value at exactly `1`.
@@ -123,6 +144,22 @@
   `M` took 9 s, and `g_12(L, M)` did not end. Both now end in less than 0.1 s.
   The result does not change: the compilation declines, because the interpreter
   compares the lengths of the lists only where an element selects the branch.
+
+- **A loop that sets an sRGB colour local to a colour variable of the engine
+  compiles with the variable as a reference** (CE-2292). With the option
+  `references`, the local was held in OKLCh, so its store in an `array<color>`
+  declined and the compiled code held the value of the variable: the host had to
+  compile again at each new value. The local is now held in sRGB, as a colour
+  input is, and `ink` is a reference in:
+
+  ```
+  let c = rgb255(0, 0, 0)
+  for i in 1..n { c = if i > 1 { ink } else { c } }
+  out[k] = c
+  ```
+
+  An operator whose value depends on the space of the colour (`asHsv`, the field
+  `hex`) declines on the local, as on a colour input.
 
 ## 0.210.4 _2026-12-04_
 
