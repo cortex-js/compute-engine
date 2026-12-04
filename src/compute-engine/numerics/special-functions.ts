@@ -7771,6 +7771,8 @@ export function carlsonRD(x: number, y: number, z: number): number {
 /** Incomplete elliptic integral of the first kind F(φ|m). */
 export function ellipticF(phi: number, m: number): number {
   if (Number.isNaN(phi) || Number.isNaN(m)) return NaN;
+  // F(φ|0) = φ for every φ, ±∞ included (DLMF 19.6.1)
+  if (m === 0) return phi;
   if (Math.abs(phi) > Math.PI / 2) {
     // F(φ + kπ|m) = F(φ|m) + 2k·K(m)
     const k = Math.round(phi / Math.PI);
@@ -7792,6 +7794,8 @@ export function ellipticF(phi: number, m: number): number {
 /** Incomplete elliptic integral of the second kind E(φ|m). */
 export function ellipticEIncomplete(phi: number, m: number): number {
   if (Number.isNaN(phi) || Number.isNaN(m)) return NaN;
+  // E(φ|0) = φ for every φ, ±∞ included (DLMF 19.6.1)
+  if (m === 0) return phi;
   if (Math.abs(phi) > Math.PI / 2) {
     // E(φ + kπ|m) = E(φ|m) + 2k·E(m)
     const k = Math.round(phi / Math.PI);

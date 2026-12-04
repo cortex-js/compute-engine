@@ -228,6 +228,22 @@ const ELLIPTIC_E_DOMAIN: RealDomain = {
 };
 
 /**
+ * `F(φ|0) = E(φ|0) = φ` (DLMF 19.6.1: the integrands are 1), for every φ
+ * including the infinities and a symbol. A float `0.0` parameter answers only
+ * an infinite amplitude, which the numeric kernels do not reach; a finite
+ * float amplitude takes the kernels.
+ */
+function incompleteAtZeroParameter(
+  phi: Expression,
+  m: Expression,
+  numericApproximation: boolean
+): Expression | undefined {
+  if (!isNumber(m) || m.isComplex || !m.isSame(0)) return undefined;
+  if (!m.isExact && phi.isFinite !== false) return undefined;
+  return numericApproximation ? phi.N() : phi;
+}
+
+/**
  * What a head whose limits at infinity depend on its other parameters does
  * when an operand is infinite (`Hypergeometric2F1`, `Hypergeometric1F1`,
  * `AppellF1`, `PolyLog`, the incomplete elliptic integrals and
@@ -669,6 +685,12 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
           const [phi, m] = ops;
           if (isNumber(phi) && !phi.isComplex && phi.isSame(0))
             return engine.Zero;
+          const atZero = incompleteAtZeroParameter(
+            phi,
+            m,
+            !!numericApproximation
+          );
+          if (atZero !== undefined) return atZero;
           const held = symbolicAtInfinity(ops);
           if (held !== undefined) return held ?? undefined;
           return shouldNumericize(numericApproximation, phi, m)
@@ -746,6 +768,12 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
         // F(0|m) = 0 exactly
         if (isNumber(phi) && !phi.isComplex && phi.isSame(0))
           return engine.Zero;
+        const atZero = incompleteAtZeroParameter(
+          phi,
+          m,
+          !!numericApproximation
+        );
+        if (atZero !== undefined) return atZero;
         const held = symbolicAtInfinity([phi, m]);
         if (held !== undefined) return held ?? undefined;
         return shouldNumericize(numericApproximation, phi, m)
