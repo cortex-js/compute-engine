@@ -6982,13 +6982,13 @@ function evaluateHurwitzZeta(
   // `a.re` of 1e−2000 is 0, which would make it a pole. An exact operand is
   // tested exactly: its big-decimal projection is rounded to the working
   // precision, so (−10³⁰ + 1)/10³⁰ projects to −1 at 21 digits.
-  const aNonposInt =
+  const aInteger =
     isNumber(a) &&
     !a.isComplex &&
     (a.isExact
       ? a.isInteger === true
-      : (a.bignumRe?.isInteger() ?? Number.isInteger(a.re))) &&
-    a.re <= 0;
+      : (a.bignumRe?.isInteger() ?? Number.isInteger(a.re)));
+  const aNonposInt = aInteger && a.re <= 0;
 
   // a a non-positive integer: the (k+a) = 0 term diverges when Re(s) > 0,
   // and is indeterminate on Re(s) = 0 for a non-real s.
@@ -7052,13 +7052,7 @@ function evaluateHurwitzZeta(
   // ζ(100) and the sum round to 1), so only the exact route rewrites, and
   // only for m ≤ HURWITZ_PEEL_LIMIT; a numeric request uses the kernel.
   const complexS = finite(s) && s.isComplex;
-  if (
-    !complexS &&
-    isNumber(a) &&
-    !a.isComplex &&
-    Number.isInteger(a.re) &&
-    a.re >= 1
-  ) {
+  if (!complexS && aInteger && a.re >= 1) {
     const m = a.re;
     if (m === 1)
       return engine.function('Zeta', [s]).evaluate({ numericApproximation });

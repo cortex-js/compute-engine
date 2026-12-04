@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **An integral of a sum whose body ends with the differential inside braces is
+  an `unexpected-differential` error, not a wrong value.**
+  `\int_1^2 \sum_{k=1}^{3} {k\,dx}` gave `9x` and now gives the error; write
+  `\int_1^2 \sum_{k=1}^{3} k\,dx` (value `6`) instead. The same applies to
+  `\int_1^2 \sum_{k=1}^{3} dx`, which gave `9/2 x`, and to a sum in parentheses
+  or in an exponent whose body ends with the differential, when the integral has
+  fewer differentials than integral signs.
+
 ### Resolved Issues
 
 - **In Epsil, the `argument-name-unknown` diagnostic lists only the parameter
@@ -22,6 +32,10 @@
   when the loop variable has the same name** (CE-2256). With `let c = 5`,
   `for c in (do { c = 3; [c] }) { s = c }` left `c` at `5`, and the loop read
   `5` as its element; `c` is now `3`, and the element is `3`.
+
+- **High-precision `HurwitzZeta(s, a)` and two-argument `Zeta(s, a)` preserve
+  shifts close to a positive integer** (CE-2372). At 100 digits, a shift of
+  `1 − 10⁻²³` previously gave the value at exactly `1`.
 
 - **`epsil format` spaces the index of an assignment target as any other
   expression** (CE-2304). `L[2*k] = L[2*k] + 1` gave `L[2*k] = L[2 * k] + 1`,
@@ -69,17 +83,38 @@
   recursive calls of a function whose body draws (`Random()`) still declines
   (CE-2255).
 
-### Behavior Changes
+- `PolyGamma(1024, 1024.125)` now preserves all 1,000 requested digits.
+  The previous asymptotic series stopped after about 763 correct digits.
 
-- **An integral of a sum whose body ends with the differential inside braces is
-  an `unexpected-differential` error, not a wrong value.**
-  `\int_1^2 \sum_{k=1}^{3} {k\,dx}` gave `9x` and now gives the error; write
-  `\int_1^2 \sum_{k=1}^{3} k\,dx` (value `6`) instead. The same applies to
-  `\int_1^2 \sum_{k=1}^{3} dx`, which gave `9/2 x`, and to a sum in parentheses
-  or in an exponent whose body ends with the differential, when the integral has
-  fewer differentials than integral signs.
+- BigDecimal powers with a bounded half-integer exponent and coefficient
+  now use an integer square root and round decimal midpoints to even.
+
+- High-precision Hurwitz zeta retains correction terms when the distance
+  from the order to an integer is too small for a JavaScript number. At
+  350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
 
 ### Performance
+
+- Real noninteger Riemann zeta uses Euler–Maclaurin up to 2,048 working
+  digits. On an ARM64 Mac, warm `Zeta(1.2)` fell from 525 ms to 72 ms at
+  1,200 requested digits and from 2.26 s to 0.47 s at 2,000 digits.
+
+- **Higher derivatives of polygamma share the binary Stirling series.**
+  On an ARM64 Mac, warm 1,000-digit `PolyGamma(2, 1.23456789)` fell from
+  7.33 ms to 2.28 ms. At 200 digits, `PolyGamma(10000, 50.125)` fell
+  from 205 ms to 8.14 ms.
+
+- High-precision real zeta reuses powers of prime factors when summing its
+  Euler–Maclaurin series. Warm 1,000-digit `Zeta(1.2)` fell from 130 ms
+  to 48 ms on an ARM64 Mac.
+
+- **Large positive integer zeta orders use a short direct sum.** On an ARM64
+  Mac, warm 200-digit `Zeta(501)` fell from 2.63 ms to 0.006 ms.
+
+- **High-precision zeta is faster at positive noninteger orders.** On an ARM64
+  Mac, warm evaluations of `Zeta(1.5)` fell from 5.9 ms to 1.05 ms at 200
+  digits and from 297 ms to 31 ms at 1,000 digits across the three zeta
+  and power changes.
 
 - **A call with two lists of a function that reads one of them only in a branch
   of a conditional compiles in a time that grows with the number of the

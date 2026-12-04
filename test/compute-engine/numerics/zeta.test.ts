@@ -3,7 +3,12 @@ import { Complex } from 'complex.js';
 import { BigDecimal } from '../../../src/big-decimal';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { hurwitzZetaComplexWithError } from '../../../src/compute-engine/numerics/numeric-complex';
-import { bigZeta, hurwitzZeta, zeta } from '../../../src/compute-engine/numerics/special-functions';
+import {
+  bigHurwitzZeta,
+  bigZeta,
+  hurwitzZeta,
+  zeta,
+} from '../../../src/compute-engine/numerics/special-functions';
 
 // Both the evaluator and the JavaScript runtime use Hurwitz ζ(s, 1) for
 // non-real s. The kernel estimates its rounding error and declines values
@@ -451,8 +456,54 @@ describe('real arbitrary-precision Zeta', () => {
     expect(high.toPrecision(precision).eq(evaluate(49))).toBe(true);
   });
 
+  // mpmath references rounded to the requested 60 digits.
+  test.each<[number, string]>([
+    [0.5, '-1.46035450880958681288949915251529801246722933101258149054289'],
+    [1.2, '5.59158244117775077653656319342314327762990324180233109947373'],
+    [1.5, '2.61237534868548834334856756792407163057080065240006340757333'],
+  ])('ζ(%d) rounds correctly on either side of the pole', (s, expected) => {
+    expect(evaluate(s).eq(new BigDecimal(expected))).toBe(true);
+  });
+
+  test('a distance below the double range retains the linear term of ζ near zero', () => {
+    const s = new BigDecimal('1e-330');
+    // ζ(0) = −1/2 and ζ′(0) = −ln(2π)/2. At 350 digits, 20 digits of
+    // the slope survive rounding the value before subtracting ζ(0).
+    const slope = bigZeta(context, s, 350).add(BigDecimal.HALF).div(s, 20);
+    expect(slope.toString()).toBe('-0.91893853320467274178');
+  });
+
+  test('Hurwitz ζ(s, 2) agrees with ζ(s) − 1 below the double range', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 350;
+    const s = { num: '1e-330' };
+    const got = ce.box(['HurwitzZeta', s, 2]).N().bignumRe!;
+    const expected = ce.box(['Zeta', s]).N().bignumRe!.sub(1).toPrecision(350);
+    expect(got.eq(expected)).toBe(true);
+  });
+
   test.each([-2, -1_000_000])('ζ(%d) is exactly zero', (s) => {
     expect(evaluate(s).isZero()).toBe(true);
+  });
+
+  // At 60 digits the direct sum starts at order 84 (including the guard).
+  test.each<[number, string]>([
+    [83, '1.00000000000000000000000010339757656912870993284095591745861'],
+    [84, '1.00000000000000000000000005169878828456431320410133216635551'],
+    [85, '1.00000000000000000000000002584939414228214268127761770845022'],
+  ])('ζ(%d) preserves the tail above one', (s, expected) => {
+    expect(evaluate(s).eq(new BigDecimal(expected))).toBe(true);
+  });
+
+  test('Riemann zeta at 1200 digits retains its last digits', () => {
+    const order = new BigDecimal('1.2');
+    const value = bigZeta(context, order, 1200).toString();
+    // First and last digits of mpmath.zeta(mpf('1.2')), rounded to 1200 digits.
+    expect(value.length).toBe(1201);
+    expect(value.slice(0, 24)).toBe('5.5915824411777507765365');
+    expect(value.slice(-48)).toBe('220641633411541609475783646992848596301620198026');
+    const shifted = bigHurwitzZeta(context, order, new BigDecimal('1.25'), 1200);
+    expect(shifted).toBeUndefined();
   });
 
   test('ζ(10⁹) rounds to one', () => {
