@@ -16,6 +16,12 @@
 import type { Expression } from '../../../src/compute-engine';
 import { ComputeEngine, isString } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+// Each case gets a fresh scope for its assignments and inferred bindings.
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 /** The value `v` with every element evaluated, as a list literal. A lazy
  * collection has the type of its expression, so the check reads the
  * elements instead. A string is a collection of characters, but is kept as
@@ -62,7 +68,6 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
     ['F then G, both boxed first', 'FG', true, 'list<number>'],
     ['G then F, both boxed first', 'GF', true, 'list<number>'],
   ])('%s', (_label, order, boxFirst, result) => {
-    const ce = new ComputeEngine();
     const literals: Record<string, Expression> = {};
     const literal = (name: string) =>
       (literals[name] ??= ce.box((name === 'F' ? F('List') : G) as any));
@@ -80,7 +85,6 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
   });
 
   test('the result does not hide the elements a caller joins (G then F)', () => {
-    const ce = new ComputeEngine();
     ce.assign('G', ce.box(G as any));
     ce.assign('F', ce.box(F('List') as any));
     // A result read as `list<unknown>` would make this `list<string>`.
@@ -89,45 +93,41 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
     expect(checkedType(ce, joined)).toBe('list<number | string>');
   });
 
-  test('a function of the cycle that adds strings is in the result', () => {
-    // `G` returns `["a"]` when `n > 2`, so a list of numbers does not hold
-    // the value of a call: the proposal `list<number>` is refuted.
-    const G2 = [
-      'Function',
-      ['If', ['Greater', 'n', 2], ['List', { str: 'a' }], ['F', 'n', 'K']],
-      'n',
-      'K',
-    ];
-    for (const order of ['GF', 'FG']) {
-      const ce = new ComputeEngine();
+  test.each(['GF', 'FG'])(
+    'a function of the cycle that adds strings is in the result (%s)',
+    (order) => {
+      // `G` returns `["a"]` when `n > 2`, so a list of numbers does not hold
+      // the value of a call: the proposal `list<number>` is refuted.
+      const G2 = [
+        'Function',
+        ['If', ['Greater', 'n', 2], ['List', { str: 'a' }], ['F', 'n', 'K']],
+        'n',
+        'K',
+      ];
       const literals = { F: ce.box(F('List') as any), G: ce.box(G2 as any) };
       for (const name of order) ce.assign(name, literals[name as 'F' | 'G']);
       const call = ce.box(['G', 0, 6]);
       expect(call.evaluate().toString()).toBe('[0,1,2,"a"]');
       expect(checkedType(ce, call)).not.toBe('list<number>');
     }
-  });
+  );
 
-  test('a set base clause gives `set` in either order', () => {
-    for (const order of ['FG', 'GF']) {
-      const ce = new ComputeEngine();
-      const literals = {
-        F: ce.box(F('Set') as any),
-        G: ce.box(G as any),
-      };
-      for (const name of order) ce.assign(name, literals[name as 'F' | 'G']);
-      // Both orders give the same type. The recursive operand of `Join` is
-      // typed `any`, which can hold an absent element, so the joined set
-      // states its elements: `set<any>` (`joinResultTypeD`).
-      expect(ce.box('G').type.toString()).toBe(
-        '(n: unknown, K: unknown) any -> set<any>'
-      );
-      expect(ce.box(['G', 0, 4]).evaluate().toString()).toBe('Set(0, 1, 2, 3)');
-    }
+  test.each(['FG', 'GF'])('a set base clause gives `set` (%s)', (order) => {
+    const literals = {
+      F: ce.box(F('Set') as any),
+      G: ce.box(G as any),
+    };
+    for (const name of order) ce.assign(name, literals[name as 'F' | 'G']);
+    // Both orders give the same type. The recursive operand of `Join` is
+    // typed `any`, which can hold an absent element, so the joined set
+    // states its elements: `set<any>` (`joinResultTypeD`).
+    expect(ce.box('G').type.toString()).toBe(
+      '(n: unknown, K: unknown) any -> set<any>'
+    );
+    expect(ce.box(['G', 0, 4]).evaluate().toString()).toBe('Set(0, 1, 2, 3)');
   });
 
   test('a call boxed before its callee is assigned is typed from the callee', () => {
-    const ce = new ComputeEngine();
     const g = ce.box(['Function', ['f', 'n', 'K'], 'n', 'K']);
     ce.assign('f', ce.box(['Function', ['Add', 'n', 'K'], 'n', 'K']));
     // Before the change, the call `f(n, K)` in the body of `g` read the
@@ -142,13 +142,11 @@ describe('CE-38: AN UNDECLARED MUTUALLY RECURSIVE PAIR THAT BUILDS A LIST', () =
 });
 
 describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
-  function engine(): ComputeEngine {
-    const ce = new ComputeEngine();
+  beforeEach(() => {
     // The parameter maps over a row of functions.
     ce.declare('k', '(broadcastable<(integer) -> T>) -> T where T');
     ce.assign('k', ce.box(['Function', ['Apply', 'f', 1], 'f']));
-    return ce;
-  }
+  });
   const inc = ['Function', ['Add', 'x', 1], 'x'];
   const twice = ['Function', ['Multiply', 'x', 2], 'x'];
   const pair = ['Function', ['Delimiter', ['Tuple', 'x', 'x']], 'x'];
@@ -176,7 +174,6 @@ describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
       '[[(1, 1)]]',
     ],
   ])('Map(k, fs) over %s', (_label, fs, type, value) => {
-    const ce = engine();
     ce.assign('fs', ce.box(fs as any));
     const call = ce.box(['Map', 'k', 'fs']);
     expect(materialize(ce, call.evaluate()).toString()).toBe(value);
@@ -184,7 +181,6 @@ describe('CE-30: A POLYMORPHIC CALLBACK OVER ROWS OF FUNCTIONS', () => {
   });
 
   test('k(fs) maps over the matrix and solves T from its functions', () => {
-    const ce = engine();
     ce.assign('fs', ce.box(['List', ['List', inc]] as any));
     const call = ce.box(['k', 'fs']);
     expect(call.evaluate().toString()).toBe('[[2]]');
@@ -270,7 +266,6 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
     ],
   ];
   test.each(cases)('h := x ↦ %s', (_label, body, arg, type, value) => {
-    const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', body, 'x'] as any));
     const call = ce.box(['h', arg] as any);
     expect(call.evaluate().toString()).toBe(value);
@@ -278,7 +273,6 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
   });
 
   test('a scalar second parameter', () => {
-    const ce = new ComputeEngine();
     ce.assign(
       'h',
       ce.box(['Function', ['Multiply', 's', 'x'], 'x', 's'] as any)
@@ -289,7 +283,6 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
   });
 
   test('Apply of a literal written in place', () => {
-    const ce = new ComputeEngine();
     const call = ce.box([
       'Apply',
       ['Function', ['Multiply', 2, 'x'], 'x'],
@@ -309,7 +302,6 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       // The parameter is inferred `tuple<number>` from the index read
       // `P[1]`, and the result was typed `tuple<number>`, which does not
       // hold a pair or a list.
-      const ce = new ComputeEngine();
       ce.assign(
         'c',
         ce.box([
