@@ -1719,78 +1719,57 @@ function absBigint(x: bigint): bigint {
 }
 
 /**
- * Compute even Bernoulli numbers B_2, B_4, ..., B_{2n} as exact rationals.
- * Returns [numerator, denominator] bigint pairs reduced to lowest terms.
+ * Compute B_2, B_4, ..., B_{2n} as reduced exact rationals.
  *
- * Uses the identity: sum_{k=0}^{m-1} C(m,k) * B_k = 0  (for m >= 2)
- * i.e. B_m = -1/(m+1) * sum_{k=0}^{m-1} C(m+1,k) * B_k
- *
- * Since all odd Bernoulli numbers except B_1 = -1/2 are zero, we compute
- * all B_k (k=0,1,2,...,2n) but only return the even ones.
+ * Ramanujan's recurrence uses only earlier indices congruent to m mod 6:
+ * C(m+3, 3) B_m = A_m - sum_{k=m-6,m-12,...} C(m+3, k) B_k,
+ * where A_m is (m+3)/3 for residues 0 and 2, and -(m+3)/6 for residue 4.
+ * See https://flintlib.org/doc/algorithms/number-theory/bernoulli.html.
  */
 export function computeBernoulliEven(
   n: number,
   deadline?: number
 ): [bigint, bigint][] {
-  // Store all Bernoulli numbers B_0..B_{2n} as [num, den] rationals
-  const all: [bigint, bigint][] = [
-    [1n, 1n], // B_0 = 1
-    [-1n, 2n], // B_1 = -1/2
-  ];
-
-  for (let m = 2; m <= 2 * n; m++) {
-    // Each step sums m products of rationals that grow with m (about 15 ms
-    // a step near m = 3700, for `ce.precision = 3000`), so the time limit is
-    // checked at every step: once every 256 steps let it run seconds late.
-    checkDeadline(deadline);
-    // Odd m > 1: B_m = 0
-    if (m % 2 === 1) {
-      all.push([0n, 1n]);
-      continue;
-    }
-
-    // B_m = -1/(m+1) * sum_{k=0}^{m-1} C(m+1,k) * B_k
-    const mp1 = BigInt(m + 1);
-    let sumNum = 0n;
-    let sumDen = 1n;
-    let binom = 1n; // C(m+1, 0) = 1
-
-    for (let k = 0; k < m; k++) {
-      if (k > 0) {
-        // C(m+1, k) = C(m+1, k-1) * (m+1 - k + 1) / k = C(m+1, k-1) * (m+2-k) / k
-        binom = (binom * (mp1 - BigInt(k) + 1n)) / BigInt(k);
-      }
-      const [bkNum, bkDen] = all[k];
-      if (bkNum === 0n) continue; // skip zero Bernoulli numbers
-      // sum += binom * B_k
-      sumNum = sumNum * bkDen + binom * bkNum * sumDen;
-      sumDen = sumDen * bkDen;
-      // Periodically reduce to keep numbers manageable
-      if (k % 8 === 7) {
-        const g = gcdBigint(absBigint(sumNum), sumDen);
-        sumNum /= g;
-        sumDen /= g;
-      }
-    }
-
-    // B_m = -sum / (m+1)
-    let num = -sumNum;
-    let den = mp1 * sumDen;
-    const g = gcdBigint(absBigint(num), absBigint(den));
-    num /= g;
-    den /= g;
-    if (den < 0n) {
-      num = -num;
-      den = -den;
-    }
-    all.push([num, den]);
-  }
-
-  // Return only even-indexed: B_2, B_4, ..., B_{2n}
   const result: [bigint, bigint][] = [];
+  // One common denominator per residue class, including the denominator of A_m.
+  const denominators = [6n, 6n, 6n];
+
+  // Products of six consecutive integers for the binomial updates.
+  const falling = [0n, 0n, 0n, 0n, 0n, 0n];
+
   for (let i = 1; i <= n; i++) {
-    result.push(all[2 * i]);
+    checkDeadline(deadline);
+    const m = 2 * i;
+    const upper = m + 3;
+    const upperBig = BigInt(upper);
+    for (let j = falling.length; j <= upper; j++) {
+      const x = BigInt(j);
+      falling.push(x * (x - 1n) * (x - 2n) * (x - 3n) * (x - 4n) * (x - 5n));
+    }
+    const residue = i % 3;
+    const commonDen = denominators[residue];
+    const constant = residue === 2 ? -1n : 2n;
+    let sum = constant * upperBig * (commonDen / 6n);
+    const firstBinom = (upperBig * (upperBig - 1n) * (upperBig - 2n)) / 6n;
+    let binom = firstBinom;
+
+    // Move from C(m+3, k+6) to C(m+3, k) in one exact division.
+    for (let k = m - 6; k > 0; k -= 6) {
+      binom = (binom * falling[k + 6]) / falling[upper - k];
+      const [num, den] = result[k / 2 - 1];
+      sum -= binom * (commonDen / den) * num;
+    }
+    // The final term in residue class 0 is C(m+3, 0) B_0 = 1.
+    if (residue === 0) sum -= commonDen;
+
+    const den = firstBinom * commonDen;
+    const divisor = gcdBigint(absBigint(sum), den);
+    const reducedDen = den / divisor;
+    result.push([sum / divisor, reducedDen]);
+    denominators[residue] =
+      (commonDen / gcdBigint(commonDen, reducedDen)) * reducedDen;
   }
+
   return result;
 }
 
@@ -1823,26 +1802,8 @@ export function getBernoulliRationals(
   const existing = bernoulliCache.get(ce);
   if (existing && existing.length >= minTerms) return existing;
 
-  // Round the build size up (not just to the immediate `minTerms`) so that
-  // precision oscillation — e.g. alternating `ce.precision` between 50 and
-  // 200 — doesn't force a fresh `computeBernoulliEven` rebuild on every
-  // single call that needs marginally more terms than the last.
-  //
-  // The bonus is capped at a small ABSOLUTE amount (not a flat ×1.5, despite
-  // that being the initial idea): `computeBernoulliEven`'s cost is steeply
-  // superlinear in its term count (measured: 620 terms ≈ 0.56s, 900 ≈ 2.3s,
-  // 953 ≈ 2.9s — worse than quadratic, likely from BigInt operand growth), so
-  // a *proportional* 1.5× bonus is safe at the small term counts typical of
-  // everyday precision (tens to low hundreds) but turns dangerous at the
-  // term counts real high-precision requests already need on their own — a
-  // 1.5× bonus on the ~635 terms that `ce.precision = 1000` requires for
-  // Digamma/Gamma pushes the build to ~950 terms and ~2.9s, blowing the
-  // default 2s per-operation deadline (verified: this exact scenario timed
-  // out `Digamma`/`Trigamma`/`PolyGamma` tests at precision 1000). A capped
-  // absolute bonus keeps the *relative* overhead high where it's cheap
-  // (small term counts) and negligible where it's expensive (large term
-  // counts), so it can never turn an already-affordable request into one
-  // that blows the deadline.
+  // Leave room for a small precision increase. Building a larger table costs
+  // more per term as the exact numerators grow, so cap the extra work.
   const buildTerms = minTerms + Math.min(64, Math.ceil(minTerms / 2));
   const table = computeBernoulliEven(buildTerms, ce._deadline);
   bernoulliCache.set(ce, table);
@@ -3401,10 +3362,8 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
  * more than it is worth; the kernel declines. */
 const HURWITZ_BIG_MAX_WORKING_DIGITS = 1200;
 
-/** At most this many Bernoulli pairs: the exact Bernoulli numbers cost
- * more than quadratically in their count (about 0.6 s for the first 620,
- * 2.3 s for 900; see `getBernoulliRationals`), so past this count the
- * planner uses more direct terms instead, and a value that cannot do
+/** Cap the cost of building exact Bernoulli pairs. Past this count the
+ * planner uses more direct terms, and a value that cannot do
  * without more pairs (s < −1279, where the remainder bound needs
  * s + 2M − 1 > 0) is declined. */
 const HURWITZ_BIG_MAX_PAIRS = 640;

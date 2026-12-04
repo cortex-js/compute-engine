@@ -39,6 +39,9 @@
 
 ### Performance
 
+- High-precision gamma, digamma and related functions build their shared table
+  of exact Bernoulli numbers using Ramanujan’s recurrence.
+
 - BigDecimal `atan` and `asin` reuse powers across blocks of their Taylor
   series. At 5,000 digits this cut the time for `atan(0.4)` from 40 ms to
   7.1 ms on an ARM64 Mac. Arguments to `atan` with magnitude at most one

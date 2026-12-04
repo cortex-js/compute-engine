@@ -155,23 +155,18 @@ describe('arbitrary-precision Gamma', () => {
 // ================================================================
 
 describe('Bernoulli number computation', () => {
-  test('first 5 Bernoulli numbers are exact', () => {
-    const bernoulli = computeBernoulliEven(5);
-    // B_2 = 1/6
-    expect(bernoulli[0][0]).toBe(1n);
-    expect(bernoulli[0][1]).toBe(6n);
-    // B_4 = -1/30
-    expect(bernoulli[1][0]).toBe(-1n);
-    expect(bernoulli[1][1]).toBe(30n);
-    // B_6 = 1/42
-    expect(bernoulli[2][0]).toBe(1n);
-    expect(bernoulli[2][1]).toBe(42n);
-    // B_8 = -1/30
-    expect(bernoulli[3][0]).toBe(-1n);
-    expect(bernoulli[3][1]).toBe(30n);
-    // B_10 = 5/66
-    expect(bernoulli[4][0]).toBe(5n);
-    expect(bernoulli[4][1]).toBe(66n);
+  test('exact values across all three classes of the recurrence', () => {
+    expect(computeBernoulliEven(9)).toEqual([
+      [1n, 6n],
+      [-1n, 30n],
+      [1n, 42n],
+      [-1n, 30n],
+      [5n, 66n],
+      [-691n, 2730n],
+      [7n, 6n],
+      [-3617n, 510n],
+      [43867n, 798n],
+    ]);
   });
 
   test('can compute 200 Bernoulli numbers without error', () => {
