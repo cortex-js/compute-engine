@@ -175,14 +175,14 @@ describe('D17: a run keeps the cached types', () => {
     expect(root.type.toString()).toBe('complex');
     expect(ce.box(['Sqrt', 'x']).type.toString()).toBe('complex');
     expect(x.isPositive).toBe(true);
-    expect(ce.verify(positive)).toBe(true);
-    expect(ce.verify(rootIsReal)).toBe(true);
+    expect(ce.verify(positive).value).toBe(true);
+    expect(ce.verify(rootIsReal).value).toBe(true);
     expect(ce._typeVersion).toBe(before);
     ce.popScope();
     expect(ce._typeVersion).toBe(before);
     expect(root.type.toString()).toBe('complex');
     expect(x.isPositive).toBeUndefined();
-    expect(ce.verify(rootIsReal)).toBeUndefined();
+    expect(ce.verify(rootIsReal).value).toBeUndefined();
   });
 
   test('the evaluation of a call that returns a closure leaves the type of the call', () => {

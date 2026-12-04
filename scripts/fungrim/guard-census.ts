@@ -18,6 +18,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadCorpus, createEngine, type Entry } from './load';
+import { verify } from '../../src/compute-engine/engine-assumptions';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(SCRIPT_DIR, '../../data/fungrim');
@@ -112,7 +113,7 @@ function classifyEntry(
     // MathJSON unbound.
     let verified: boolean | undefined;
     try {
-      verified = ce.verify(ce.expr(e.assumptions as any));
+      verified = verify(ce, ce.expr(e.assumptions as any));
     } catch {
       return 'verify-threw';
     }

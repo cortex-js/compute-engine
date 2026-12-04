@@ -161,13 +161,13 @@ describe('saved expressions keep their static types when facts change', () => {
       const value = ce.box([head, ['Sqrt', 'x']]);
       const membership = ce.box(['Element', value, 'RealNumbers']);
       expect(value.type.toString()).toBe('number');
-      expect(ce.verify(membership)).toBeUndefined();
+      expect(ce.verify(membership).value).toBeUndefined();
 
       expect(ce.assume(ce.box(['Greater', 'x', 0]))).toBe('ok');
       expect(value.type.toString()).toBe('number');
-      expect(ce.verify(membership)).toBe(true);
+      expect(ce.verify(membership).value).toBe(true);
       ce.forget('x');
-      expect(ce.verify(membership)).toBeUndefined();
+      expect(ce.verify(membership).value).toBeUndefined();
     }
   );
 
@@ -181,18 +181,18 @@ describe('saved expressions keep their static types when facts change', () => {
       ce.box(['Element', ['Gamma', [op, 'x']], 'RealNumbers']);
     const outer = gammaIsReal();
     expect(ce.assume(ce.box([relation, 'x', 0]))).toBe('ok');
-    expect(ce.verify(outer)).toBe(true);
+    expect(ce.verify(outer).value).toBe(true);
 
     ce.pushScope();
     try {
       ce.declare('x', 'real');
       const inner = gammaIsReal();
-      expect(ce.verify(inner)).toBeUndefined();
-      expect(ce.verify(outer)).toBe(true);
+      expect(ce.verify(inner).value).toBeUndefined();
+      expect(ce.verify(outer).value).toBe(true);
     } finally {
       ce.popScope();
     }
-    expect(ce.verify(outer)).toBe(true);
+    expect(ce.verify(outer).value).toBe(true);
   });
 
   test('membership, equality and contradiction remain live until forget', () => {
@@ -206,8 +206,8 @@ describe('saved expressions keep their static types when facts change', () => {
     expect(ce.assume(member)).toBe('ok');
     expect(x.type.toString()).toBe('real');
     expect(x.isInteger).toBe(true);
-    expect(ce.verify(member)).toBe(true);
-    expect(ce.verify(sumIsInteger)).toBe(true);
+    expect(ce.verify(member).value).toBe(true);
+    expect(ce.verify(sumIsInteger).value).toBe(true);
     expect(ce.assume(ce.box(['Equal', 'x', 3]))).toBe('ok');
     expect(ce.assume(ce.box(['Equal', 'x', 4]))).toBe('contradiction');
     expect(sum.type.toString()).toBe('real');
@@ -216,7 +216,7 @@ describe('saved expressions keep their static types when facts change', () => {
     expect(x.type.toString()).toBe('real');
     expect(sum.type.toString()).toBe('real');
     expect(x.isInteger).toBeUndefined();
-    expect(ce.verify(sumIsInteger)).toBeUndefined();
+    expect(ce.verify(sumIsInteger).value).toBeUndefined();
     expect(x.evaluate().json).toBe('x');
   });
 });
@@ -364,15 +364,15 @@ describe('CHAINED INEQUALITY ASSUMPTIONS (P1-2)', () => {
     const ce = new ComputeEngine();
     expect(ce.assume(ce.parse('0 < x < 1'))).toBe('ok');
     // Both links of the chain must be established, not just the first pair.
-    expect(ce.verify(ce.expr(['Greater', 'x', 0]))).toBe(true);
-    expect(ce.verify(ce.expr(['Less', 'x', 1]))).toBe(true);
+    expect(ce.verify(ce.expr(['Greater', 'x', 0])).value).toBe(true);
+    expect(ce.verify(ce.expr(['Less', 'x', 1])).value).toBe(true);
   });
 
   test('assume(1 <= y <= 3) establishes both (non-strict) bounds', () => {
     const ce = new ComputeEngine();
     expect(ce.assume(ce.parse('1 \\le y \\le 3'))).toBe('ok');
-    expect(ce.verify(ce.expr(['GreaterEqual', 'y', 1]))).toBe(true);
-    expect(ce.verify(ce.expr(['LessEqual', 'y', 3]))).toBe(true);
+    expect(ce.verify(ce.expr(['GreaterEqual', 'y', 1])).value).toBe(true);
+    expect(ce.verify(ce.expr(['LessEqual', 'y', 3])).value).toBe(true);
   });
 
   test('a self-contradictory chain reports a contradiction', () => {
@@ -396,7 +396,7 @@ describe('MULTI-ROOT EQUALITY ASSUMPTIONS (P1-3)', () => {
     expect(ce.expr('x').evaluate().json).toBe('x');
     expect(ce.expr(['Add', 'x', 1]).evaluate().json).toEqual(['Add', 'x', 1]);
     // The equation is recorded, so verifying it succeeds.
-    expect(ce.verify(ce.parse('x^2 = 4'))).toBe(true);
+    expect(ce.verify(ce.parse('x^2 = 4')).value).toBe(true);
   });
 
   test('a single-root equation still binds the symbol to its value', () => {
@@ -450,7 +450,7 @@ describe('SIGN PATH CONVERGES ON FACT INDEX (Perf P2-3 / SYM P2-7)', () => {
     const ce = new ComputeEngine();
     ce.assume(ce.box(['Element', 'n', ['Range', 1, 10]]));
     // Historically verify said `true` but the symbol sign said `undefined`.
-    expect(ce.verify(ce.box(['Greater', 'n', 0]))).toBe(true);
+    expect(ce.verify(ce.box(['Greater', 'n', 0])).value).toBe(true);
     expect(ce.box('n').isPositive).toBe(true);
   });
 
@@ -502,7 +502,7 @@ describe('BOUNDS REACH eq()/cmp() (SYM P2-8 / CORRECTNESS P2-14)', () => {
   test('assume(x > 0) discharges x ≠ 0 in verify()', () => {
     const ce = new ComputeEngine();
     ce.assume(ce.parse('x > 0'));
-    expect(ce.verify(ce.box(['NotEqual', 'x', 0]))).toBe(true);
+    expect(ce.verify(ce.box(['NotEqual', 'x', 0])).value).toBe(true);
     expect(ce.box('x').isEqual(0)).toBe(false);
   });
 

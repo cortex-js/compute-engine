@@ -1,6 +1,25 @@
 ## [Unreleased]
 
+### Breaking Changes
+
+- **`ce.verify()` returns an object, `{ value, counterexample?, example? }`
+  (`VerifyResult`).** Read `.value` for the former result: `ce.verify('x > 0')`
+  was `true` and is now `{ value: true }`. `value` keeps its meaning and its
+  three-valued `And`/`Or`/`Not`.
+
 ### New Features
+
+- **`ce.verify()` gives a counterexample and an example when it cannot decide
+  a predicate.** When `value` is `undefined`, the engine tries a fixed list of
+  small exact values of the free variables, each a member of the variable's
+  type and satisfying the assumptions about it. `counterexample` is the first
+  point where the predicate is exactly false, and `example` the first where it
+  is exactly true. A point where the predicate can only be decided with
+  floating-point numbers, or where it is not defined, is neither. With `x`
+  declared `real`, `ce.verify('\\sqrt{x^2} = x')` is
+  `{ value: undefined, counterexample: { x: -1 }, example: { x: 0 } }`, and
+  `ce.verify('\\sin^2 x + \\cos^2 x = 1')` has an example and no
+  counterexample.
 
 - **`MatrixExp(A)` is the matrix exponential e^A of a square matrix**
   (CE-2364). `Exp` of a matrix stays element-wise. `evaluate()` gives an exact

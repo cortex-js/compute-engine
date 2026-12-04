@@ -643,67 +643,6 @@ get no issue file: the count measures what CE-2394 would change. The model is
 `cas/primitive-definedness.ts` of https://github.com/MathInterchange/certicas
 (MIT, 108 lines).
 
-### CE-2392. `verify()` returns a counterexample with its answer
-
-**Status:** waits for user (decision); capability, M.
-**Witness:** plausible; a host that grades an answer. With `x` declared
-`real`, `ce.verify()` returns `undefined` for `\sqrt{x^2} = x`, which `x = -1`
-refutes, and for `(x+1)^2 = x^2 + 2x + 2`, which `x = 0` refutes.
-
-`ce.verify(P)` returns `true` when `P` holds for every value of its free
-variables that their types and the assumptions allow, `false` when `Not(P)`
-holds for every such value, and `undefined` otherwise
-(`verifyInner`, `src/compute-engine/engine-assumptions.ts`). `undefined` does
-not tell "nothing is known" from "there is a value where `P` is false", and a
-host that grades needs the second case and the value.
-
-The result becomes an object:
-
-```ts
-type VerifyResult = {
-  /** The answer `verify()` returns today. */
-  value: boolean | undefined;
-  /** Values of the free variables at which the predicate is `False`.
-   * With `value: undefined`, the predicate does not hold in general. */
-  counterexample?: Record<string, Expression>;
-  /** Values of the free variables at which the predicate is `True`. */
-  example?: Record<string, Expression>;
-};
-```
-
-- `\sqrt{x^2} = x`: `{ value: undefined, counterexample: { x: -1 }, example: { x: 1 } }`.
-- `x > 2` with the assumption `x > 1`: `value: undefined`, with a
-  counterexample (`x = 3/2`) and an example (`x = 3`).
-- `value` keeps its meaning, so `Not`, `And` and `Or` keep the Kleene rule. A
-  counterexample never makes `value` `false`: `false` says that no value
-  satisfies the predicate.
-
-The search runs only when the first pass gives `undefined` and the predicate
-has free variables. It takes a fixed list of exact points for each variable
-(0, 1, -1, 2, 1/2, -2, ...; integers only for a variable of type `integer`;
-points inside the range of a ranged type), keeps the points where every
-assumption evaluates to `True`, and evaluates the predicate exactly at each
-one. Only an exact `False` is a counterexample and only an exact `True` is an
-example: a floating-point difference proves nothing. The number of points has
-a fixed bound and the search runs under the engine's time limit. A value where
-the predicate is undefined (`\ln x` at `x = -1`) is neither; it is not
-reported in the first version.
-
-**Question:** how does a host get the counterexample?
-
-- **(a) Change the return type of `ce.verify()` to `VerifyResult`
-  (recommended).** One method. It breaks every caller: about 150 call sites in
-  12 test files, rewritten mechanically to `.value`, and the guide pages
-  `14-guide-assumptions.md` and `08-guide-types.md`. The internal callers use
-  the function `verify(ce, …)`, which keeps `boolean | undefined`. Tycho and
-  MathLive do not call the method.
-- **(b) Keep `ce.verify()` and add `ce.refute(P)`, which returns the
-  counterexample or `undefined`.** Nothing breaks. A host calls two methods
-  for one question, and the first pass runs twice.
-
-CE-2024 (guided integration) uses the same search for the check of a learner's
-move.
-
 ### CE-2394. An antiderivative reports the conditions of the rules that gave it
 
 **Status:** waits for user (design); capability, M.

@@ -94,6 +94,7 @@ import type {
   EvaluateOptions,
   ParameterRecord,
   EpsilStatementRunner,
+  VerifyResult,
 } from './global-types.js';
 
 import type {
@@ -268,10 +269,10 @@ import {
 
 import {
   ask as askImpl,
-  verify as verifyImpl,
   assumeFn as assumeFnImpl,
   forget as forgetImpl,
 } from './engine-assumptions.js';
+import { verifyWithEvidence } from './engine-verify-search.js';
 import { inferFn } from './engine-infer.js';
 
 import {
@@ -5335,9 +5336,19 @@ export class ComputeEngine implements IComputeEngine {
   /**
    * Check whether a predicate is entailed by the current assumptions.
    *
-   * Three-valued (Kleene): returns `true` when the predicate is provable,
-   * `false` when its negation is provable, and `undefined` when neither can be
-   * decided. `And`/`Or`/`Not` are combined three-valued.
+   * Returns a `VerifyResult`. Its `value` is three-valued (Kleene): `true`
+   * when the predicate is provable, `false` when its negation is provable,
+   * and `undefined` when neither can be decided. `And`/`Or`/`Not` are
+   * combined three-valued.
+   *
+   * When `value` is `undefined` and the predicate has free variables, the
+   * engine tries a fixed list of exact values of these variables (members of
+   * their types, and satisfying the assumptions about them). The first point
+   * where the predicate is exactly `False` is the `counterexample`, and the
+   * first point where it is exactly `True` is the `example`. A point where
+   * the predicate can only be decided with floating-point numbers is neither.
+   * A counterexample does not change `value`. The evidence is best effort:
+   * when no counterexample is reported, that proves nothing.
    *
    * The `query` may be an `Expression`, a MathJSON expression, or a
    * **string** parsed as LaTeX (`'x > 0'`, `'$x > 0$'`, or `'\\pi > 0'`); an
@@ -5345,15 +5356,16 @@ export class ComputeEngine implements IComputeEngine {
    *
    * ```js
    *  ce.assume(['Greater', 'x', 0]);
-   *  ce.verify('x > 0');   // -> true
-   *  ce.verify('x < 0');   // -> false
-   *  ce.verify('x > 5');   // -> undefined
+   *  ce.verify('x > 0');   // -> { value: true }
+   *  ce.verify('x < 0');   // -> { value: false }
+   *  ce.verify('x > 5');
+   *  // -> { value: undefined, counterexample: { x: 1 }, example: { x: 10 } }
    * ```
    *
    * @see ask
    */
-  verify(query: Expression | string): boolean | undefined {
-    return verifyImpl(this, query);
+  verify(query: Expression | string): VerifyResult {
+    return verifyWithEvidence(this, query);
   }
 
   /**

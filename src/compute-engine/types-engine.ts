@@ -93,6 +93,7 @@ import type {
   NarrowingSink as KernelNarrowingSink,
   EvalContext as KernelEvalContext,
   EvaluateOptions as KernelEvaluateOptions,
+  VerifyResult as KernelVerifyResult,
 } from './types-kernel-evaluation.js';
 import type { CompilationResult } from './compilation/types.js';
 
@@ -3270,7 +3271,7 @@ export interface IComputeEngine {
 
   ask(pattern: Expression): BoxedSubstitution[];
 
-  verify(query: Expression | string): boolean | undefined;
+  verify(query: Expression | string): KernelVerifyResult<Expression>;
 
   /** @internal */
   _shouldContinueExecution(): boolean;

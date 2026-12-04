@@ -284,18 +284,18 @@ describe('COMPARISON CHAINS IN ASSUMPTIONS', () => {
   test('verify and ask do not accept a chain from its first link only', () => {
     const ce = new ComputeEngine();
     ce.assume(ce.box(['Greater', 'x', -1]));
-    expect(ce.verify(ce.box(['Less', -1, 'x', 5]))).toBeUndefined();
+    expect(ce.verify(ce.box(['Less', -1, 'x', 5])).value).toBeUndefined();
     expect(ce.ask(ce.box(['Less', -1, 'x', 5]))).toEqual([]);
     // Only `x > -1` is known: `5 > x` is not, so there is no bound to report.
     expect(ce.ask(ce.box(['Greater', 5, 'x', '_k']))).toEqual([]);
     ce.assume(ce.box(['Less', 'x', 5]));
-    expect(ce.verify(ce.box(['Less', -1, 'x', 5]))).toBe(true);
+    expect(ce.verify(ce.box(['Less', -1, 'x', 5])).value).toBe(true);
   });
 
   test('verify decides a chain of opaque facts link by link', () => {
     const ce = new ComputeEngine();
     const xy = ['Multiply', 'x', 'y'];
     ce.assume(ce.box(['Less', 0, xy, 5]));
-    expect(ce.verify(ce.box(['Less', 0, xy, 5]))).toBe(true);
+    expect(ce.verify(ce.box(['Less', 0, xy, 5])).value).toBe(true);
   });
 });
