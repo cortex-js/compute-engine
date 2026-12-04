@@ -6469,14 +6469,14 @@ export function renameCapturingBinder(
  * cannot be decided before the node runs: the rewrite then puts the value
  * below the binder as it is.
  *
- * The names that `node` binds are the parameters of a `Function` literal,
- * the names of its scope and the locals of a `Block`. A name of the scope
- * that holds the binding of a parameter of a literal
- * (`isEnclosingParameterEntry`), or of the scope of a `Block` that holds a
- * binding that boxing made for a free symbol (`isPlaceholderEntry`), is not
- * bound by `node`. A held node other than a literal (it is not canonical
- * and has no scope) is not renamed: the walk of the rewrite does not read
- * the names that its syntax binds.
+ * The names that `node` binds are the parameters of a `Function` literal
+ * and the locals of its body, and the names that `valueBinderNames` gives
+ * for another node. The walk below `node` reads the names that a nested
+ * node binds with `valueBinderNames` too, and so does the rewrite: with the
+ * `w` of `w ↦ D(Sum(Apply(u ↦ w(u), x), Limits(y, 1, 2)), x)` applied to
+ * `t ↦ t·y`, the scope of the body of `u ↦ w(u)` holds the binding of the
+ * parameter `w`, which does not shadow the call `w(u)`, and the index `y` is
+ * renamed.
  */
 export function renameBinderCapturingValues(
   node: Expression,
@@ -6485,24 +6485,10 @@ export function renameBinderCapturingValues(
   callValueAt?: (app: Expression) => Expression | undefined
 ): Expression | undefined {
   if (!isFunction(node)) return undefined;
-  const isLiteral = node.operator === 'Function';
-  if (!isLiteral && !node.isCanonical && node.localScope === undefined)
-    return undefined;
-  const isBlock = node.operator === 'Block';
-  const locals = blockLocalNames(isLiteral ? node.ops[0] : node);
-  const bound = [
-    ...boundVariableNames(node).filter((name) => {
-      const entry = node.localScope?.bindings.get(name);
-      return (
-        locals.includes(name) ||
-        !(
-          isEnclosingParameterEntry(entry) ||
-          (isBlock && isPlaceholderEntry(entry))
-        )
-      );
-    }),
-    ...locals.filter((name) => !node.localScope?.bindings.has(name)),
-  ];
+  const bound =
+    node.operator === 'Function'
+      ? [...boundVariableNames(node), ...blockLocalNames(node.ops[0])]
+      : valueBinderNames(node, boundVariableNames(node));
   if (bound.length === 0) return undefined;
   // Every value that the rewrite puts below `node`: the fresh names avoid
   // their names too.
@@ -6536,10 +6522,53 @@ export function renameBinderCapturingValues(
           if (here !== undefined && !here.has(app.operator))
             note(callValueAt(app), here);
           return undefined;
-        }
+        },
+    undefined,
+    valueBinderNames
   );
   if (captured.size === 0) return undefined;
   return renameCapturingBinder(node, [...captured], [...values.keys()], false);
+}
+
+/**
+ * The names that `node`, a node other than a `Function` literal, binds for
+ * a rewrite that puts values below it (`renameBinderCapturingValues`),
+ * where `names` are the names of its scope (`boundVariableNames`): the
+ * hook `bindsNames` of `rewriteWithBinders`.
+ *
+ * A name of the scope that holds the binding of a parameter of a literal
+ * (`isEnclosingParameterEntry`), or of the scope of a `Block` that holds a
+ * binding that boxing made for a free symbol (`isPlaceholderEntry`), is not
+ * bound by `node`: canonicalization puts such a binding in the scope of a
+ * nested `Block` that reads the name, and an occurrence below it denotes
+ * the binding outside. A `Block` binds the locals that its statements make
+ * (`blockLocalNames`). A node that is not canonical (held content) has no
+ * scope, and binds the names that its syntax binds (`heldBoundNames`): the
+ * index of a held `Sum`, in the operands where the index is in scope. A
+ * `Function` literal binds the names of its parameter list (`names`).
+ */
+export function valueBinderNames(
+  node: Expression,
+  names: readonly string[]
+): readonly string[] {
+  if (!isFunction(node) || node.operator === 'Function') return names;
+  const held = !node.isCanonical && node.localScope === undefined;
+  const locals = held ? heldBoundNames(node) : blockLocalNames(node);
+  const isBlock = node.operator === 'Block';
+  const kept = names.filter((name) => {
+    const entry = node.localScope?.bindings.get(name);
+    return (
+      locals.includes(name) ||
+      !(
+        isEnclosingParameterEntry(entry) ||
+        (isBlock && isPlaceholderEntry(entry))
+      )
+    );
+  });
+  const added = locals.filter((name) => !names.includes(name));
+  return kept.length === names.length && added.length === 0
+    ? names
+    : [...kept, ...added];
 }
 
 /**

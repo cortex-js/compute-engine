@@ -18,6 +18,15 @@
 
 ### Resolved Issues
 
+- **A derivative or an integral no longer reads a name of a formula as the
+  index or the parameter of an inner binder** (CE-2266). With `G := sin(x)` and
+  one literal `f = x ↦ G` used twice, the integral of
+  `Apply(f, 2) + NIntegrate(f, 0, 1)` for `x` from 0 to 1 was
+  `sin(2) + 1 - cos(1)` (1.369); it is now `2(1 - cos(1))` (0.919). With
+  `m := w ↦ D(Sum(Apply(u ↦ w(u), x), Limits(y, 1, 2)), x)`, `m(t ↦ t·y)` was
+  `3`; it is now `2y`. The same applies to a call in a `Block` of the summand,
+  to `Integrate` and `Series`, and to the index of a held `Sum`.
+
 - **The Epsil static check reports a type error in a member of a conditional
   conformance block** (CE-2264). In
   `type list<T> is Sized where T is Sized { function size(self) -> string { g(3) } }`,
