@@ -123,6 +123,14 @@ describe('SphericalHarmonicY(l, m, θ, φ)', () => {
     expect(v.im).toBeCloseTo(w.im, 14);
   });
 
+  test('an exact angle that is an expression folds: Y₁⁰(π/3, φ) = √3/(4√π)', () => {
+    const y = evaluate(['SphericalHarmonicY', 1, 0, ['Divide', 'Pi', 3], 'phi']);
+    expect(y.toString()).toBe('sqrt(3) / (4sqrt(pi))');
+    expect(y.N().re).toBeCloseTo(Math.sqrt(3) / (4 * Math.sqrt(Math.PI)), 14);
+    const y11 = evaluate(['SphericalHarmonicY', 1, 1, ['Divide', 'Pi', 2], 'phi']);
+    expect(y11.has('Sin')).toBe(false);
+  });
+
   test('a large order, where sinᵐθ is not a double', () => {
     // sin¹⁰⁸⁰(π/6) = 2⁻¹⁰⁸⁰; the value is 6.67e-12
     const theta = new BigDecimal(Math.PI / 6);
