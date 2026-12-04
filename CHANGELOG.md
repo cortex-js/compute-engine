@@ -2,8 +2,9 @@
 
 ### Performance
 
-- High-precision real exponentials use rectangular splitting to evaluate their
-  Taylor series with fewer full-width multiplications.
+- High-precision real exponentials and trigonometric functions now use
+  rectangular splitting. Sine and cosine reuse the same powers when
+  evaluating their Taylor series, which also speeds up tangent.
 
 - High-precision `DedekindEta` now generates the powers of the nome needed by
   Euler’s pentagonal series at the working precision. This cuts both runtime
@@ -15,6 +16,9 @@
   argument, `DedekindEta` also evaluates its series with a real nome.
 
 ### Resolved Issues
+
+- High-precision sine retains more significant digits for decimal arguments
+  very close to a nonzero multiple of π.
 
 - **High-precision `DedekindEta` preserves exact quarter turns.** For example,
   `DedekindEta(6 + i)` now has an exactly zero real part, and

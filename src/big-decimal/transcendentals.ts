@@ -690,6 +690,9 @@ BigDecimal.prototype.sin = function (
 
   const [fp, bits] = toFixedPoint(this, workingPrec);
   const [sinFp] = fpsincos(fp, bits);
+  // Near a nonzero multiple of π, reduction can cost more than the guard.
+  if (e >= 0 && (sinFp === 0n || cancellationLoss(sinFp, bits) > TRIG_GUARD_SLACK))
+    return sinCos(this, targetPrec)[0];
   return fromFixedPoint(sinFp, bits, targetPrec);
 };
 

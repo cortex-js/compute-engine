@@ -32,6 +32,16 @@ describe('BigDecimal sin', () => {
     expect(diff.lt(new BigDecimal('1e-45'))).toBe(true);
   });
 
+  test('sin retains significant digits just below π', () => {
+    const x = new BigDecimal('3.141592653589793238462643383279502884197');
+    // mpmath at 120 digits, rounded to 50 significant digits.
+    const expected = new BigDecimal(
+      '1.6939937510582097494459230781640628620899862803483e-40'
+    );
+    expect(x.sin(50).eq(expected)).toBe(true);
+    expect(x.neg().sin(50).eq(expected.neg())).toBe(true);
+  });
+
   test('sin(3π/2) ≈ -1', () => {
     const threePiHalf = BigDecimal.PI.mul(new BigDecimal('3')).div(new BigDecimal('2'));
     const diff = threePiHalf.sin().sub(new BigDecimal('-1')).abs();

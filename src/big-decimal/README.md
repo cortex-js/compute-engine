@@ -128,11 +128,14 @@ Computed simultaneously via `fpsincos`:
 2. **Quadrant reduction**: fold to `[0, pi/2]` with sign tracking
 3. **Argument halving**: `k ~ 0.87 * sqrt(p)` halvings (capped at 18) to balance
    Taylor terms vs reconstruction cost
-4. **Taylor series**: interleaved sin/cos terms
+4. **Taylor series**: below 192 working bits, accumulate the sine and cosine
+   terms together. From 192 bits onward, evaluate cosine and sin(t)/t in
+   blocks that share powers of −t², then multiply the latter by t.
 5. **Double-angle reconstruction**: `sin(2t) = 2*sin(t)*cos(t)`,
    `cos(2t) = 2*cos^2(t) - 1`
 
-The adaptive halving gives O(sqrt(p)) total multiplications instead of O(p).
+The block method reduces the number of full-width multiplications for a series
+of N terms to O(√N).
 
 ### Arctangent
 
@@ -184,12 +187,6 @@ Built on `exp`:
 >   `atanh`, `nthRoot`; **directed rounding** `divToward`/`sqrtToward`.
 
 Still open:
-
-- **Rectangular splitting (Smith's method) for trig**: binary splitting
-  does _not_ help these for irrational arguments (the BS products grow to
-  `N·bits` bits). Rectangular splitting evaluates the Taylor series with `O(√N)`
-  full-size multiplications instead of `O(N)`, the right high-precision
-  technique for an irrational argument.
 
 - **Interval-arithmetic (`iv`) mode**: the directed-rounding primitives
   (`divToward`/`sqrtToward`) are in place; a full `[lo, hi]` interval type on
