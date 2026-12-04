@@ -18846,7 +18846,7 @@ exactly that — `Sum(L)` answering `L`, `Union(L, Set(1))` collapsing `L`
 into a single element, `SetMinus` INVERTING a membership answer,
 `Mean(L)` committing `NaN`, `Which` throwing on a `list<boolean>`
 condition. Pinned in
-`test/compute-engine/valueless-collection-typed-operand.test.ts`, which is
+`test/compute-engine/collections/valueless-collection-typed-operand.test.ts`, which is
 the place to add a case if you touch this.
 
 A third predicate covers a distinct case: `isPossiblyCollectionTyped()`

@@ -1,5 +1,5 @@
 {
-  "version": "0.210.3",
+  "version": "0.210.4",
   "scripts": {
     "doc": "bash ./scripts/doc.sh",
     "brb": "node scripts/issues-ui.mjs --open",
