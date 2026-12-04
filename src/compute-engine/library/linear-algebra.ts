@@ -110,6 +110,7 @@ import {
   spectralNorm,
 } from '../numerics/linear-algebra.js';
 import { matrixExponential } from '../numerics/matrix-exponential.js';
+import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
 import { exactOrder } from '../boxed-expression/compare.js';
@@ -5564,14 +5565,15 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // the numeric route has machine precision. The operand count is
         // checked first because `expression.ops[0]` is the provenance of
         // `ops[0]` only when nothing reindexed the operands. Only a pure
-        // operand is evaluated again: a second evaluation of `Random()`, of
+        // operand is evaluated again, through the values of its symbols
+        // (`isTransitivelyPure()`): a second evaluation of `Random()`, of
         // an assignment or of a host function would run it a second time,
         // and could give another matrix.
         if (
           expression !== undefined &&
           isFunction(expression) &&
           expression.nops === 1 &&
-          expression.op1.isPure === true
+          isTransitivelyPure(expression.op1)
         ) {
           const exact = expression.op1.evaluate();
           if (

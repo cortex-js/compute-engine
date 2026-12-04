@@ -1323,7 +1323,10 @@ function fitStatistics(
   for (const unit of units) for (const row of unit.rows) ys.push(row.y);
   const n = ys.length;
   const rss = residualNorm * residualNorm;
-  if (Number.isFinite(rss) && n > 0) {
+  // Equal targets have `Σ(y − ȳ)² = 0`, but the rounded mean of equal
+  // values (three times `0.1`) can differ from them, which would give a
+  // small positive sum: they are tested first.
+  if (Number.isFinite(rss) && n > 0 && ys.some((y) => y !== ys[0])) {
     const mean = ys.reduce((a, b) => a + b, 0) / n;
     const sst = ys.reduce((a, y) => a + (y - mean) * (y - mean), 0);
     // `Σr² / Σ(y − ȳ)²` can overflow for targets that are nearly equal:
@@ -2455,8 +2458,11 @@ function solveGlobal(
 ): Expression | undefined {
   const search = prepareGlobalSearch(ce, units, specs, scans, operator);
   if ('done' in search) return search.done;
-  return search.finish(
-    runFitPlanSync(search.plan(), new InlineFitExecutor(search.kernel))
+  return runStepsSync(
+    search.finish(
+      runFitPlanSync(search.plan(), new InlineFitExecutor(search.kernel)),
+      false
+    )
   );
 }
 
@@ -2476,7 +2482,13 @@ interface GlobalSearch {
    * function it evaluates compiled to code a worker can run; `undefined`
    * otherwise (and when the search is not separable). */
   wire: WireFitProblem | undefined;
-  finish: (outcome: GlobalSearchOutcome | 'no-finite-value') => Expression;
+  /** The record from the outcome of the plan, as a step function. With
+   * `rowSteps`, the Jacobian of the statistics yields between rows, as in
+   * `solveSteps`. */
+  finish: (
+    outcome: GlobalSearchOutcome | 'no-finite-value',
+    rowSteps: boolean
+  ) => Steps<Expression>;
 }
 
 /**
@@ -2767,8 +2779,8 @@ function prepareGlobalSearch(
     kernel,
     separable,
     wire,
-    finish: (outcome) =>
-      globalRecord(
+    finish: (outcome, rowSteps) =>
+      globalRecordSteps(
         ce,
         names,
         thetaAt,
@@ -2776,38 +2788,41 @@ function prepareGlobalSearch(
         outcome,
         operator,
         operator === 'FindFit'
-          ? (r) =>
-              fitStatistics(
+          ? function* (r) {
+              return fitStatistics(
                 units,
                 specs,
                 r.residualNorm,
-                runStepsSync(jacobianAtSteps(cb, r, false))
-              )
+                yield* jacobianAtSteps(cb, r, rowSteps)
+              );
+            }
           : undefined
       ),
   };
 }
 
-/** The record of a global search from the outcome of its plan.
- * `statisticsAt` gives the statistics of a `FindFit` record at the
- * returned point (`fitStatistics`). */
-function globalRecord(
+/** The record of a global search from the outcome of its plan, as a step
+ * function. `statisticsAt` gives the statistics of a `FindFit` record at
+ * the returned point (`fitStatistics`). */
+function* globalRecordSteps(
   ce: IComputeEngine,
   names: string[],
   thetaAt: (point: number[]) => number[],
   scans: GlobalScan[],
   outcome: GlobalSearchOutcome | 'no-finite-value',
   operator: FitOperator,
-  statisticsAt?: (result: LMResult) => FitStatistics
-): Expression {
+  statisticsAt?: (result: LMResult) => Steps<FitStatistics>
+): Steps<Expression> {
   if (outcome === 'no-finite-value')
     return ce.error(
       'unexpected-argument',
       `${operator}: the ${operator === 'FindFit' ? 'model' : 'system'} has no finite value in the global range`
     );
   const { best, bestScanned, bestUnscored, iterations, timedOut } = outcome;
-  const record = (result: LMResult): Expression =>
-    buildRecord(ce, names, result, operator, 'solve', statisticsAt?.(result));
+  const record = function* (result: LMResult): Steps<Expression> {
+    const statistics = statisticsAt ? yield* statisticsAt(result) : undefined;
+    return buildRecord(ce, names, result, operator, 'solve', statistics);
+  };
 
   // The best evaluated grid point can beat every finished solver run: in the
   // multi-start a later start is recorded in `bestScanned` before its run,
@@ -2819,7 +2834,7 @@ function globalRecord(
     (best === undefined || Math.sqrt(bestScanned[1]) < best.residualNorm)
   ) {
     const [theta, rss] = bestScanned;
-    return record({
+    return yield* record({
       theta,
       converged: false,
       stationary: false,
@@ -2833,7 +2848,7 @@ function globalRecord(
     // point of a scan on a sample of the rows, or else the lower corner of
     // the range, with no residual (`NaN`: it was not computed over every
     // row).
-    return record({
+    return yield* record({
       theta: bestUnscored ?? thetaAt(scans.map((s) => s.lo)),
       converged: false,
       stationary: false,
@@ -2844,7 +2859,7 @@ function globalRecord(
   }
   // A search cut short by the deadline did not examine every candidate, so
   // it never reports convergence, even when the winning run converged.
-  return record({
+  return yield* record({
     ...best,
     converged: best.converged && !timedOut,
     iterations,
@@ -3309,11 +3324,12 @@ async function solveSetupAsync(
         search.plan(),
         new AsyncInlineFitExecutor(search.kernel, pacer, inContext)
       );
-      return withRoute(
-        ce,
-        answer(inContext(() => search.finish(outcome))),
-        onThisThread(reason)
+      const value = await runStepsAsync(
+        search.finish(outcome, true),
+        pacer,
+        inContext
       );
+      return withRoute(ce, answer(value), onThisThread(reason));
     } catch (e) {
       return withRoute(ce, timeoutOrThrow(e), onThisThread(reason));
     }
@@ -3338,11 +3354,12 @@ async function solveSetupAsync(
         );
   try {
     const outcome = await runFitPlanAsync(search.plan(), executor);
-    return withRoute(
-      ce,
-      answer(inContext(() => search.finish(outcome))),
-      routeTaken()
+    const value = await runStepsAsync(
+      search.finish(outcome, true),
+      pacer,
+      inContext
     );
+    return withRoute(ce, answer(value), routeTaken());
   } catch (e) {
     // The executors catch the deadline in the tasks; this is the net for
     // one that escapes between them, reported as the synchronous route

@@ -228,7 +228,9 @@ function evaluateSphericalHarmonic(
     );
   const result = ce.function('Multiply', factors);
   if (numericApproximation) return result.N();
-  return isNumber(theta) && isNumber(phi) ? result.evaluate() : result;
+  // A number θ or φ folds its own factors also when the other angle is
+  // symbolic; `evaluate()` keeps an exact number exact.
+  return isNumber(theta) || isNumber(phi) ? result.evaluate() : result;
 }
 
 /**

@@ -159,6 +159,15 @@ describe('MatrixExp — exact routes', () => {
     } as any);
     host.box(['MatrixExp', L([['hostDraw'], 0], [0, 0])]).N();
     expect(calls).toBe(1);
+    // A symbol whose value holds the impure call: `isPure` of the symbol
+    // does not read its value
+    host.declare('M', {
+      type: 'matrix',
+      value: host.box(L([['hostDraw'], 0], [0, 0]), { canonical: true }),
+    } as any);
+    calls = 0;
+    host.box(['MatrixExp', 'M']).N();
+    expect(calls).toBe(1);
   });
 
   test('an exact matrix with no exact route stays unevaluated', () => {

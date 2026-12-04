@@ -1257,4 +1257,47 @@ describe('FindFit standard errors, covariance and rSquared (CE-2370)', () => {
     // The fit is exact, so rSquared is 1.
     expect(rSquared(r)).toBeCloseTo(1, 9);
   });
+
+  test('equal targets whose float mean differs from them: rSquared is NaN', () => {
+    // The float mean of [0.1, 0.1, 0.1] is not 0.1, so Σ(y − ȳ)² computed
+    // from it is not zero.
+    const r = findFit(
+      dataset([
+        [1, 0.1],
+        [2, 0.1],
+        [3, 0.1],
+      ]),
+      ['Add', ['Multiply', 'a', 'x'], 'b'],
+      ['List', 'a', 'b'],
+      ['List', 'x']
+    );
+    expect(converged(r)).toBe(true);
+    expect(param(r, 'b')).toBeCloseTo(0.1, 9);
+    expect(rSquared(r)).toBeNaN();
+  });
+
+  test('a global search gives the same statistics on the sync and async routes', async () => {
+    // The async route computes the statistics Jacobian with row steps
+    const xs = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5];
+    const ys = xs.map((x, i) => 2 * Math.sin(1.7 * x) + 0.05 * ((i % 3) - 1));
+    const fit = ce.function('FindFit', [
+      dataset(xs.map((x, i) => [x, ys[i]])),
+      ce.box(['Multiply', 'a', ['Sin', ['Multiply', 'b', 'x']]]),
+      ce.box(['List', 'a', 'b']),
+      ce.box(['List', 'x']),
+      ce.box({ dict: { global: { dict: { b: [0.5, 3] } } } } as any),
+    ]);
+    const sync = fit.evaluate();
+    const async_ = await fit.evaluateAsync();
+    expect(converged(sync)).toBe(true);
+    for (const name of ['a', 'b']) {
+      expect(Number.isFinite(standardError(sync, name))).toBe(true);
+      expect(standardError(async_, name)).toBeCloseTo(
+        standardError(sync, name),
+        12
+      );
+    }
+    expect(rSquared(sync)).toBeGreaterThan(0.99);
+    expect(rSquared(async_)).toBeCloseTo(rSquared(sync), 12);
+  });
 });

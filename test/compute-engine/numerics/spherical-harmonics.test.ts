@@ -114,6 +114,15 @@ describe('SphericalHarmonicY(l, m, θ, φ)', () => {
     expect(v.im).toBeCloseTo(w.im, 14);
   });
 
+  test('a float angle folds when the other angle is a symbol', () => {
+    const y = evaluate(['SphericalHarmonicY', 1, 1, 0.5, 'phi']);
+    expect(y.has('Sin')).toBe(false);
+    const v = y.subs({ phi: 0.3 }).N();
+    const w = N(['SphericalHarmonicY', 1, 1, 0.5, 0.3]);
+    expect(v.re).toBeCloseTo(w.re, 14);
+    expect(v.im).toBeCloseTo(w.im, 14);
+  });
+
   test('a large order, where sinᵐθ is not a double', () => {
     // sin¹⁰⁸⁰(π/6) = 2⁻¹⁰⁸⁰; the value is 6.67e-12
     const theta = new BigDecimal(Math.PI / 6);
