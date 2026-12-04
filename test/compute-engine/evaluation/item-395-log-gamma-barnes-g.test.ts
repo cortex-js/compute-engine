@@ -736,14 +736,17 @@ describe('BarnesG at a complex z where G is not a double', () => {
     );
   });
 
-  test('Γ at a large argument and a high precision stops at the time limit', () => {
-    // The Bernoulli table for precision 3000 takes about 30 s to build.
+  test('Γ near 1 at a high precision stops at the time limit', () => {
+    // Near 1 the asymptotic series needs many Bernoulli numbers: at precision
+    // 3000 a fresh engine takes several hundred milliseconds, far past the
+    // limit. (At a large argument such as 10^7 the table grows only as far as
+    // needed, and the call is fast.)
     const engine = new ComputeEngine();
     engine.precision = 3000;
     const started = Date.now();
     expect(() =>
-      engine.withTimeLimit({ ms: 200, label: 'test:gamma' }, () =>
-        engine.box(['Factorial', 1e7]).N()
+      engine.withTimeLimit({ ms: 10, label: 'test:gamma' }, () =>
+        engine.box(['Gamma', 1.23]).N()
       )
     ).toThrow(/Timeout|exceeded|time/i);
     // The time depends on the load of the machine, so the limit is asserted
