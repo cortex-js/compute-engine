@@ -1,3 +1,17 @@
+## [Unreleased]
+
+### Performance
+
+- **High-precision zeta is faster at positive noninteger orders.** On an ARM64
+  Mac, warm evaluations of `Zeta(1.5)` fell from 5.9 ms to 3.0 ms at 200
+  digits and from 297 ms to 131 ms at 1,000 digits.
+
+### Bug Fixes
+
+- High-precision Hurwitz zeta retains correction terms when the distance
+  from the order to an integer is too small for a JavaScript number. At
+  350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
+
 ## 0.210.4 _2026-12-04_
 
 ### Behavior Changes

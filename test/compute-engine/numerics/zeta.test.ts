@@ -451,6 +451,32 @@ describe('real arbitrary-precision Zeta', () => {
     expect(high.toPrecision(precision).eq(evaluate(49))).toBe(true);
   });
 
+  // mpmath references rounded to the requested 60 digits.
+  test.each<[number, string]>([
+    [0.5, '-1.46035450880958681288949915251529801246722933101258149054289'],
+    [1.2, '5.59158244117775077653656319342314327762990324180233109947373'],
+    [1.5, '2.61237534868548834334856756792407163057080065240006340757333'],
+  ])('ζ(%d) rounds correctly on either side of the pole', (s, expected) => {
+    expect(evaluate(s).eq(new BigDecimal(expected))).toBe(true);
+  });
+
+  test('a distance below the double range retains the linear term of ζ near zero', () => {
+    const s = new BigDecimal('1e-330');
+    // ζ(0) = −1/2 and ζ′(0) = −ln(2π)/2. At 350 digits, 20 digits of
+    // the slope survive rounding the value before subtracting ζ(0).
+    const slope = bigZeta(context, s, 350).add(BigDecimal.HALF).div(s, 20);
+    expect(slope.toString()).toBe('-0.91893853320467274178');
+  });
+
+  test('Hurwitz ζ(s, 2) agrees with ζ(s) − 1 below the double range', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 350;
+    const s = { num: '1e-330' };
+    const got = ce.box(['HurwitzZeta', s, 2]).N().bignumRe!;
+    const expected = ce.box(['Zeta', s]).N().bignumRe!.sub(1).toPrecision(350);
+    expect(got.eq(expected)).toBe(true);
+  });
+
   test.each([-2, -1_000_000])('ζ(%d) is exactly zero', (s) => {
     expect(evaluate(s).isZero()).toBe(true);
   });

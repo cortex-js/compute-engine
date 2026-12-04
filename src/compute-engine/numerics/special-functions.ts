@@ -3207,10 +3207,9 @@ export function bigBetaRegularized(
 /**
  * Bignum Riemann zeta function ζ(s).
  *
- * The general case uses the Cohen–Villegas–Zagier acceleration of the
- * alternating Dirichlet eta series (error ~(3+√8)^{−n}, so ~1.3 digits of
- * accuracy per term); the kernel runs with working-precision guard digits so
- * the result is accurate to the full requested precision.
+ * Positive nonintegers use Euler–Maclaurin at a = 1 when its error bound
+ * fits the working-precision limit. The fallback accelerates the alternating
+ * Dirichlet eta series with the Cohen–Villegas–Zagier algorithm.
  */
 export function bigZeta(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
   if (!s.isFinite()) return BigDecimal.NAN;
@@ -3221,8 +3220,8 @@ export function bigZeta(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
     return BigDecimal.HALF.neg();
   const extra = zetaNearIntegerGuard(s);
   if (extra === undefined) return BigDecimal.NAN;
-  return withGuardDigits(prec, SPECIAL_FN_GUARD + extra, (prec) =>
-    zetaCore(ce, s, prec)
+  return withGuardDigits(prec, SPECIAL_FN_GUARD + extra, (working) =>
+    zetaCore(ce, s, working, prec)
   );
 }
 
@@ -3257,7 +3256,12 @@ export function zetaNearIntegerGuard(s: BigNum): number | undefined {
   return j > ZETA_NEAR_INTEGER_MAX_GUARD ? undefined : j;
 }
 
-function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
+function zetaCore(
+  ce: ComputeEngine,
+  s: BigNum,
+  prec: number,
+  requested = prec
+): BigNum {
   // Special value: ζ(0) = -1/2
   if (s.isZero()) return BigDecimal.HALF.neg();
 
@@ -3317,6 +3321,17 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
   // (k+1)^s powers are exact ~s-digit bigints, which for huge s (e.g. 1e9)
   // exhaust the BigInt size limit (RangeError) long before any deadline.
   if (s.gt((wp + 10) * 3.33)) return BigDecimal.ONE;
+
+  // Euler–Maclaurin supplies its own guard digits. Giving a Bernoulli
+  // correction the cost of one direct term balances the first call (when
+  // the coefficients must be built) against calls that reuse the table.
+  if (
+    !s.isInteger() &&
+    requested + SPECIAL_FN_GUARD <= HURWITZ_BIG_MAX_WORKING_DIGITS
+  ) {
+    const em = bigHurwitzZetaEM(ce, s, BigDecimal.ONE, requested, 1);
+    if (em !== undefined) return em;
+  }
 
   // General case (Re(s) > 0, s ≠ 1): Cohen–Villegas–Zagier Algorithm 1.
   // Accelerates the Dirichlet eta series η(s) = Σ_{k≥0} (−1)^k/(k+1)^s with
@@ -3539,23 +3554,25 @@ function lnAbsHurwitzTerm(w: number, s: number): number {
  *
  * `digits` is an absolute target and is negative when the result is very
  * large. `relDigits` (the significant digits the caller wants) bounds how
- * many pairs the search may try in that case.
+ * many pairs the search may try in that case. `pairWeight` is the estimated
+ * cost of a Bernoulli correction in units of one direct series term.
  *
  * `log10DistToOne` is log₁₀|s − 1|, from the exact operand (the double of
- * s is 1 within 1.1e-16 of the pole). `sDist` is |s − round(s)|, taken from
+ * s is 1 within 1.1e-16 of the pole). `lnDist` is ln|s − round(s)|, taken from
  * the exact operand. The Pochhammer
  * factor (s + m) closest to zero is read from it, not from `sRe + m`: for
  * s = −2 + 10⁻³⁰, `sRe` rounds to −2 and `sRe + 2 = 0` would end the
  * correction series as if s were the integer −2, whose Pochhammer symbol
- * is zero from that factor on. Only an exact integer s has `sDist = 0`.
+ * is zero from that factor on.
  */
 function hurwitzZetaBigPlan(
   sRe: number,
-  sDist: number,
+  lnDist: number,
   aRe: number,
   digits: number,
   relDigits: number,
-  log10DistToOne: number
+  log10DistToOne: number,
+  pairWeight: number
 ): HurwitzEMPlan | undefined {
   const LN_2PI = Math.log(2 * Math.PI);
   const target = -digits * Math.LN10 - Math.LN10;
@@ -3569,8 +3586,8 @@ function hurwitzZetaBigPlan(
     4 * Math.max(digits, relDigits) + 50 + minPairs
   );
   const sNearest = Math.round(sRe);
-  const absFactor = (m: number): number =>
-    sNearest + m === 0 ? sDist : Math.abs(sRe + m); // |s + m|
+  const lnFactor = (m: number): number =>
+    sNearest + m === 0 ? lnDist : Math.log(Math.abs(sRe + m));
   let best: HurwitzEMPlan | undefined;
   let bestCost = Infinity;
   let firstN = -1;
@@ -3583,7 +3600,7 @@ function hurwitzZetaBigPlan(
     const z = aRe + n;
     const lnZ = Math.log(Math.abs(z));
     const lnZs = lnAbsHurwitzTerm(z, sRe); // ln |z^{-s}|
-    let lnPoch = Math.log(absFactor(0)); // ln |(s)_1|
+    let lnPoch = lnFactor(0); // ln |(s)_1|
     let largest = lnZs + lnZ - log10DistToOne * Math.LN10; // z^{1-s}/(s-1)
     let prev = Infinity;
     let pairs = -1;
@@ -3602,7 +3619,7 @@ function hurwitzZetaBigPlan(
       if (t > prev) break; // past the smallest term: this N can't get there
       largest = Math.max(largest, t);
       prev = t;
-      lnPoch += Math.log(absFactor(2 * j - 1)) + Math.log(absFactor(2 * j));
+      lnPoch += lnFactor(2 * j - 1) + lnFactor(2 * j);
     }
     if (pairs < 0) continue;
     if (firstN < 0) firstN = n;
@@ -3611,7 +3628,7 @@ function hurwitzZetaBigPlan(
       if (w === 0) continue;
       largest = Math.max(largest, lnAbsHurwitzTerm(w, sRe));
     }
-    const cost = n + pairs / 8;
+    const cost = n + pairs * pairWeight;
     if (cost < bestCost) {
       bestCost = cost;
       best = { terms: n, pairs, largest: largest / Math.LN10 };
@@ -3758,7 +3775,8 @@ function bigHurwitzZetaEM(
   ce: ComputeEngine,
   s: HurwitzOperand,
   a: HurwitzOperand,
-  requested: number
+  requested: number,
+  pairWeight = 1 / 8
 ): BigNum | undefined {
   const sInteger = hurwitzOperandIsInteger(s);
   const sRe = hurwitzOperandNumber(s, requested);
@@ -3773,14 +3791,17 @@ function bigHurwitzZetaEM(
   if (sInteger && sRe <= 0 && sRe >= -100)
     return bigHurwitzZetaNegativeInteger(ce, -sRe, a, requested);
 
-  let sDist = 0;
+  let lnDist = -Infinity;
   // log₁₀|s − 1|, from the operand and not its double: within 1.1e-16 of 1
   // the double is exactly 1 and the estimate would be infinite.
   let log10DistToOne = Math.log10(Math.abs(sRe - 1));
   if (!sInteger) {
     const wp = requested + SPECIAL_FN_GUARD;
     const sBig = hurwitzOperandBig(s, wp);
-    sDist = sBig.sub(sBig.round(), wp).abs().toNumber();
+    // Read the logarithm before converting to double: a nonzero distance
+    // such as 1e-330 still contributes to a 350-digit result.
+    const distance = sBig.sub(sBig.round(), wp);
+    if (!distance.isZero()) lnDist = bigLog10Abs(distance) * Math.LN10;
     const toOne = sBig.sub(BigDecimal.ONE, wp).abs();
     if (toOne.isZero()) return undefined;
     log10DistToOne = toOne._digitCount() + toOne.exponent - 1;
@@ -3796,11 +3817,12 @@ function bigHurwitzZetaEM(
   for (let pass = 0; pass < HURWITZ_BIG_MAX_PASSES; pass++) {
     const plan = hurwitzZetaBigPlan(
       sRe,
-      sDist,
+      lnDist,
       aRe,
       absolute,
       relative,
-      log10DistToOne
+      log10DistToOne,
+      pairWeight
     );
     if (plan === undefined) return undefined;
     // Rounding each intermediate (at most 10^plan.largest) to `working`
