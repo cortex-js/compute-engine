@@ -18,6 +18,14 @@
 
 ### Resolved Issues
 
+- **`Solve` finds the root of an equation that calls a user function named as a
+  library function** (CE-2162). In a scope that defines a function `Divide` as
+  `(u, v) ↦ 1000`, `Solve(y + Divide(y, 2) = 1003, y)` gave `[]`, because the
+  root was built as a call of the user `Divide`. It now gives `[3]`. When the
+  call of such a user function is not inlined (a recursive function), `Solve`
+  stays unevaluated and `expr.solve()` gives `null`, also when the call does not
+  hold the unknown.
+
 - **`expr.solve()` no longer states that an equation with a call of a user
   function named as a library function has no solution** (CE-2160). In a scope
   that defines a function `Sqrt` as `u ↦ u + 1`, `(Sqrt(x) = 3).solve('x')` gave

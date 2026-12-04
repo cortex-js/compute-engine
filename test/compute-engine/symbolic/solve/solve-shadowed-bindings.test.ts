@@ -129,6 +129,66 @@ describe('CE-1784: solve in a scope with a user function of a library name', () 
     ]);
   });
 
+  // CE-2162: the `Solve` operator inlines the call of the user function, and
+  // the reduced equation does not name `Divide`: its roots are built with the
+  // library `Divide`. A call that is not inlined (a recursive definition)
+  // gives no answer, and never the empty list.
+  test('an equation that also calls a user Divide', () => {
+    const ce = new ComputeEngine();
+    withUserFunction(ce, 'Divide', ['Function', 1000, 'u', 'v'], () => {
+      // `Divide(y, 2)` is 1000: `y + 1000 = 1003`
+      expect(
+        ce
+          .box([
+            'Solve',
+            ['Equal', ['Add', 'y', ['Divide', 'y', 2]], 1003],
+            'y',
+          ])
+          .evaluate().json
+      ).toEqual(['List', 3]);
+      const eq: any = [
+        'Equal',
+        ['Add', ['Multiply', 2, 'x'], ['Divide', 'x', 2]],
+        1003,
+      ];
+      expect(ce.box(['Solve', eq, 'x']).evaluate().json).toEqual([
+        'List',
+        ['Rational', 3, 2],
+      ]);
+      expect(jsonOf(ce.expr(eq).solve('x'))).toBeNull();
+      expect(
+        ce
+          .box([
+            'Solve',
+            ['Equal', ['Add', 'y', ['Divide', 'y', 2]], 1003],
+            ['Element', 'y', ['Range', 0, 10]],
+          ])
+          .evaluate().json
+      ).toEqual(['List', 3]);
+    });
+    withUserFunction(
+      ce,
+      'Divide',
+      [
+        'Function',
+        ['If', ['Greater', 'u', 1e9], ['Divide', 0, 'v'], 1000],
+        'u',
+        'v',
+      ],
+      () => {
+        // `Divide(1, 2)` is 1000, and the call is not inlined: the root
+        // `3/2` of `2x + 1000 = 1003` would be a call of the user `Divide`.
+        const eq: any = [
+          'Equal',
+          ['Add', ['Multiply', 2, 'x'], ['Divide', 1, 2]],
+          1003,
+        ];
+        expect(jsonOf(ce.expr(eq).solve('x'))).toBeNull();
+        expect(ce.box(['Solve', eq, 'x']).evaluate().operator).toBe('Solve');
+      }
+    );
+  });
+
   test('a user variable with a library name keeps its binding in Solve', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
