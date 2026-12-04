@@ -16,10 +16,10 @@
 import { isCharacter } from '../../../src/compute-engine/boxed-expression/type-guards';
 import { ComputeEngine } from '../../../src/compute-engine';
 
-let ce: ComputeEngine;
-beforeEach(() => {
-  ce = new ComputeEngine();
-});
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 // The D15 test corpus. Each is exactly ONE grapheme cluster.
 /** Precomposed "e with acute", U+00E9. One code point, one cluster. */

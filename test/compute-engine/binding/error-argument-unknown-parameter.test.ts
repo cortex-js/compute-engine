@@ -16,13 +16,15 @@ import { errorFrames } from '../../../src/compute-engine/boxed-expression/error-
 // prefilter (`prefilterAdmits()`, `overload.ts`) lets it through every arm.
 //
 
-let ce: ComputeEngine;
+const ce = new ComputeEngine();
+
 beforeEach(() => {
-  ce = new ComputeEngine();
+  ce.pushScope();
   // `w` holds the error value of `Ln("a")`: its type is `error`, and it is
   // a valid expression.
   ce.assign('w', ce.box(['Ln', "'a'"]).evaluate());
 });
+afterEach(() => ce.popScope());
 
 /** The error code of an `Error` expression, or `undefined`. */
 function errorCode(x: Expression): string | undefined {

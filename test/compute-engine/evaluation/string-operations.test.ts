@@ -19,10 +19,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
-let ce: ComputeEngine;
-beforeEach(() => {
-  ce = new ComputeEngine();
-});
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 /** Precomposed "e with acute", U+00E9: one code point, one cluster. */
 const E_ACUTE_PRECOMPOSED = 'é';
@@ -725,16 +725,14 @@ describe('routes: ce.box, ce.function, Epsil', () => {
     ['NumberFrom("1.5")', '1.5'],
     ['NumberFrom("101", 2)', '5'],
   ])('Epsil: %s evaluates to %s', (source, expected) => {
-    const engine = new ComputeEngine();
-    const { value, diagnostics } = executeEpsil(engine, source);
+    const { value, diagnostics } = executeEpsil(ce, source);
     expect(diagnostics).toEqual([]);
     expect(value.toString()).toBe(expected);
   });
 
   test('Epsil: CaseFold is the caseless equality primitive', () => {
-    const engine = new ComputeEngine();
     const { value, diagnostics } = executeEpsil(
-      engine,
+      ce,
       'CaseFold("ΟΔΟΣ") == CaseFold("οδοσ")'
     );
     expect(diagnostics).toEqual([]);

@@ -444,6 +444,10 @@ const STRAY_LOOP_CONTROL: Record<string, string[][]> = {
 };
 
 describe('EPSIL ROUND-TRIP', () => {
+  const ce = new ComputeEngine();
+  beforeEach(() => ce.pushScope());
+  afterEach(() => ce.popScope());
+
   test.each(CORPUS)('%s', (label, expr) => {
     const src = serializeEpsil(expr);
     expect(typeof src).toBe('string');
@@ -457,9 +461,9 @@ describe('EPSIL ROUND-TRIP', () => {
 
     // The serializer writes a library name with its Epsil spelling
     // (`apply(…)` for `Apply`); the resolution pass reads it back.
-    expect(
-      normalize(resolveLibraryNames(value, src, new ComputeEngine()))
-    ).toEqual(normalize(['Program', expr]));
+    expect(normalize(resolveLibraryNames(value, src, ce))).toEqual(
+      normalize(['Program', expr])
+    );
   });
 });
 

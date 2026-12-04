@@ -5,8 +5,15 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 // Exact results the 2026-09-28 reference-example round found missing or
 // wrong: each was an engine defect a documentation example ran into.
 //
+const ce = new ComputeEngine();
+
 function run(source: string): string {
-  return executeEpsil(new ComputeEngine(), source).value.toString();
+  ce.pushScope();
+  try {
+    return executeEpsil(ce, source).value.toString();
+  } finally {
+    ce.popScope();
+  }
 }
 
 describe('trigonometry', () => {

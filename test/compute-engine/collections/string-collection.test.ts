@@ -17,10 +17,10 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { expectTypeBetween } from '../../utils';
 
-let ce: ComputeEngine;
-beforeEach(() => {
-  ce = new ComputeEngine();
-});
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 /** Precomposed "e with acute", U+00E9: one code point, one cluster. */
 const E_ACUTE_PRECOMPOSED = 'é';
@@ -587,6 +587,7 @@ describe('string-preserving operators', () => {
     // `list<character>`; `evaluateStringPreservingCollection` keys on the
     // declared result type being a string, so the value stayed a lazy view of
     // characters instead of being joined back into a string.
+    const ce = new ComputeEngine();
     ce.declareType('AliasedString', 'string', { alias: true });
     ce.declare('aliasedSrc', { type: 'AliasedString' });
     ce.assign('aliasedSrc', ce.string('banana'));

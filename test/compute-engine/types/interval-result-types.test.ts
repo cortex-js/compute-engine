@@ -348,41 +348,51 @@ describe('INTERVAL RESULT TYPES — randomized soundness', () => {
   const randIn = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 
   it('Add and Multiply results contain sampled values', () => {
+    const e = scopedEngine;
     for (let trial = 0; trial < 300; trial++) {
-      const e = new ComputeEngine();
-      const a1 = Math.round(randIn(-50, 50));
-      const b1 = a1 + Math.round(randIn(0, 50));
-      const a2 = Math.round(randIn(-50, 50));
-      const b2 = a2 + Math.round(randIn(0, 50));
-      e.declare('x', `real<${a1}..${b1}>`);
-      e.declare('y', `real<${a2}..${b2}>`);
-      const op = trial % 2 === 0 ? 'Add' : 'Multiply';
-      const t = e.box([op, 'x', 'y']).type.type;
-      if (typeof t === 'string' || t.kind !== 'numeric') continue;
-      for (let s = 0; s < 20; s++) {
-        const xv = randIn(a1, b1);
-        const yv = randIn(a2, b2);
-        const v = op === 'Add' ? xv + yv : xv * yv;
-        if (t.lower !== undefined) expect(v).toBeGreaterThanOrEqual(t.lower);
-        if (t.upper !== undefined) expect(v).toBeLessThanOrEqual(t.upper);
+      e.pushScope();
+      try {
+        const a1 = Math.round(randIn(-50, 50));
+        const b1 = a1 + Math.round(randIn(0, 50));
+        const a2 = Math.round(randIn(-50, 50));
+        const b2 = a2 + Math.round(randIn(0, 50));
+        e.declare('x', `real<${a1}..${b1}>`);
+        e.declare('y', `real<${a2}..${b2}>`);
+        const op = trial % 2 === 0 ? 'Add' : 'Multiply';
+        const t = e.box([op, 'x', 'y']).type.type;
+        if (typeof t === 'string' || t.kind !== 'numeric') continue;
+        for (let s = 0; s < 20; s++) {
+          const xv = randIn(a1, b1);
+          const yv = randIn(a2, b2);
+          const v = op === 'Add' ? xv + yv : xv * yv;
+          if (t.lower !== undefined) expect(v).toBeGreaterThanOrEqual(t.lower);
+          if (t.upper !== undefined) expect(v).toBeLessThanOrEqual(t.upper);
+        }
+      } finally {
+        e.popScope();
       }
     }
   });
 
   it('powers of sampled values stay inside the claimed range', () => {
+    const e = scopedEngine;
     for (let trial = 0; trial < 200; trial++) {
-      const e = new ComputeEngine();
-      const a = Math.round(randIn(-20, 20));
-      const b = a + Math.round(randIn(0, 20));
-      const n = 1 + Math.floor(Math.random() * 5);
-      e.declare('x', `real<${a}..${b}>`);
-      const t = e.box(['Power', 'x', n]).type.type;
-      if (typeof t === 'string' || t.kind !== 'numeric') continue;
-      for (let s = 0; s < 20; s++) {
-        const xv = randIn(a, b);
-        const v = xv ** n;
-        if (t.lower !== undefined) expect(v).toBeGreaterThanOrEqual(t.lower);
-        if (t.upper !== undefined) expect(v).toBeLessThanOrEqual(t.upper);
+      e.pushScope();
+      try {
+        const a = Math.round(randIn(-20, 20));
+        const b = a + Math.round(randIn(0, 20));
+        const n = 1 + Math.floor(Math.random() * 5);
+        e.declare('x', `real<${a}..${b}>`);
+        const t = e.box(['Power', 'x', n]).type.type;
+        if (typeof t === 'string' || t.kind !== 'numeric') continue;
+        for (let s = 0; s < 20; s++) {
+          const xv = randIn(a, b);
+          const v = xv ** n;
+          if (t.lower !== undefined) expect(v).toBeGreaterThanOrEqual(t.lower);
+          if (t.upper !== undefined) expect(v).toBeLessThanOrEqual(t.upper);
+        }
+      } finally {
+        e.popScope();
       }
     }
   });

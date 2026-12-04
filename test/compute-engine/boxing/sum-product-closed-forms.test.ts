@@ -1,5 +1,10 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 
+const ce = new ComputeEngine();
+
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
+
 // The closed forms that `simplify()` gives for a `Sum` or a `Product` over
 // `Limits(n, a, b)` with a symbolic upper bound `b`.
 //
@@ -49,7 +54,6 @@ describe('an empty range with numeric bounds', () => {
   test.each(CASES)(
     '%s %s from %p evaluates to the empty sum or product',
     (op, body, lower) => {
-      const ce = new ComputeEngine();
       for (const b of [lower - 3, lower - 2, lower - 1]) {
         const v = ce
           .parse(latex(op, body, lower, String(b)))
@@ -65,7 +69,6 @@ describe('the generic closed form for an undeclared upper bound', () => {
   // The closed form fires, and it equals the finite value at every
   // b from a − 1 up.
   test.each(CASES)('%s %s from %p', (op, body, lower) => {
-    const ce = new ComputeEngine();
     const s = ce.parse(latex(op, body, lower, 'b')).simplify();
     expect(s.has(head(op))).toBe(false);
     for (let b = lower - 1; b <= lower + 3; b++) {
@@ -79,7 +82,6 @@ describe('the generic closed form for an undeclared upper bound', () => {
   });
 
   test('below a − 1 the closed form is its continuation, not the empty product', () => {
-    const ce = new ComputeEngine();
     const s = ce.parse('\\prod_{n=1}^{b}(2n-1)').simplify();
     expect(s.toString()).toBe('Factorial2(2b - 1)');
     // At b = −1 the closed form is (−3)!! = −1, while the empty product
@@ -89,7 +91,6 @@ describe('the generic closed form for an undeclared upper bound', () => {
   });
 
   test('the Wallis-like product from 1 is 0', () => {
-    const ce = new ComputeEngine();
     expect(
       ce.parse('\\prod_{n=1}^{b}(1-\\frac{1}{n^2})').simplify().toString()
     ).toBe('0');
@@ -111,7 +112,6 @@ describe('binomial sums', () => {
   test.each(BODIES)(
     '%s has a closed form that agrees with the finite sum for n ≥ 0',
     (body) => {
-      const ce = new ComputeEngine();
       const s = ce.parse(tex(body, 'n')).simplify();
       expect(s.has('Sum')).toBe(false);
       for (let n = 0; n <= 5; n++) {
@@ -127,7 +127,6 @@ describe('binomial sums', () => {
 
   test('the sum of squares C(2n, n) is right for every integer n', () => {
     // C(2n, n) is 0 for a negative n, the value of the empty sum.
-    const ce = new ComputeEngine();
     const s = ce.parse(tex('\\binom{N}{k}^2', 'n')).simplify();
     expect(s.toString()).toBe('Binomial(2n, n)');
     for (let n = -3; n <= 4; n++) {

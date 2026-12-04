@@ -11,18 +11,24 @@ import type { ParseDiagnostic } from '../../../src/compute-engine';
  *
  * Note (ratified acceptable noise): every occurrence of an undeclared symbol
  * fires `undeclared-symbol`, including plain variables like `x` in `x + 1`.
- * Consumers pre-declare their legitimate symbols before parsing. Tests use a
- * fresh engine per `describe` so symbol type-inference from one test never
- * pollutes another.
+ * Consumers pre-declare their legitimate symbols before parsing. The diagnostics
+ * helper parses each input in a fresh lexical scope.
  */
+
+const diagnosticsEngine = new ComputeEngine();
 
 function diags(
   latex: string,
   opts: Record<string, unknown> = {}
 ): ReadonlyArray<ParseDiagnostic> {
-  const ce = new ComputeEngine();
-  const e = ce.parse(latex, { diagnostics: true, ...opts });
-  return e.parseDiagnostics ?? [];
+  const ce = diagnosticsEngine;
+  ce.pushScope();
+  try {
+    const e = ce.parse(latex, { diagnostics: true, ...opts });
+    return e.parseDiagnostics ?? [];
+  } finally {
+    ce.popScope();
+  }
 }
 
 function byCode(

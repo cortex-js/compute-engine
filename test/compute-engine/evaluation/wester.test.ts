@@ -26,11 +26,10 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 
-let ce: ComputeEngine;
+const ce = new ComputeEngine();
 
-beforeEach(() => {
-  ce = new ComputeEngine();
-});
+beforeEach(() => ce.pushScope());
+afterEach(() => ce.popScope());
 
 describe('Numbers', () => {
   test(`Wester 1: 50!`, () => {

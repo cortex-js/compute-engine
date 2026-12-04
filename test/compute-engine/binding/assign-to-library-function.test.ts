@@ -20,6 +20,8 @@ function expectLibraryUnchanged(ce: ComputeEngine): void {
 }
 
 describe('an assignment to a library function is a parse error', () => {
+  const tableEngine = new ComputeEngine();
+
   test.each([
     // An operator notation has no name in the source.
     ['a sum', 'a+b\\coloneq 5', 'Add'],
@@ -97,16 +99,21 @@ describe('an assignment to a library function is a parse error', () => {
     ['an offset index, first of a block', 'N_{n+1}\\coloneq 5; 2', 'N'],
     ['an offset index, last of a block', 'y\\coloneq 1; N_{n+1}\\coloneq 5', 'N'],
   ])('%s', (_name, latex, head) => {
-    const ce = new ComputeEngine();
-    ce.parse('g(x)\\coloneq x+1').evaluate();
-    const expr = ce.parse(latex);
-    const json = JSON.stringify(expr.json);
-    expect(expr.isValid).toBe(false);
-    expect(json).toContain(CODE);
-    expect(json).toContain(`'${head}'`);
-    expect(json).not.toContain('expected-a-symbol');
-    expect(JSON.stringify(expr.evaluate().json)).toContain(CODE);
-    expectLibraryUnchanged(ce);
+    const ce = tableEngine;
+    ce.pushScope();
+    try {
+      ce.parse('g(x)\\coloneq x+1').evaluate();
+      const expr = ce.parse(latex);
+      const json = JSON.stringify(expr.json);
+      expect(expr.isValid).toBe(false);
+      expect(json).toContain(CODE);
+      expect(json).toContain(`'${head}'`);
+      expect(json).not.toContain('expected-a-symbol');
+      expect(JSON.stringify(expr.evaluate().json)).toContain(CODE);
+      expectLibraryUnchanged(ce);
+    } finally {
+      ce.popScope();
+    }
   });
 
   test('the error spans the whole assignment, and is one error', () => {

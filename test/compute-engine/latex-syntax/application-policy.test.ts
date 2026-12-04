@@ -430,6 +430,7 @@ describe('application policy preserves infix range precedence', () => {
   });
 
   test('keeps compound anchors through unchanged and rebuilt range nodes', () => {
+    const ce = new ComputeEngine();
     for (const decision of ['stock', undefined, 'apply', 'multiply'] as const) {
       const call = (head: string, arg: string): MathJsonExpression =>
         decision === 'apply'
@@ -452,17 +453,21 @@ describe('application policy preserves infix range precedence', () => {
       ] as [string, MathJsonExpression][]) {
         for (const form of ['raw', 'structural', 'canonical'] as const) {
           for (const preserveLatex of [false, true]) {
-            const ce = new ComputeEngine();
-            const expr = ce.parse(source, {
-              form,
-              preserveLatex,
-              ...(decision === 'stock'
-                ? {}
-                : { resolveApplication: () => decision }),
-            });
-            if (form === 'raw') expect(expr.json).toEqual(expected);
-            expect(expr.canonical.json).toEqual(ce.box(expected).json);
-            expect(ce.box(expr.json).json).toEqual(expr.canonical.json);
+            ce.pushScope();
+            try {
+              const expr = ce.parse(source, {
+                form,
+                preserveLatex,
+                ...(decision === 'stock'
+                  ? {}
+                  : { resolveApplication: () => decision }),
+              });
+              if (form === 'raw') expect(expr.json).toEqual(expected);
+              expect(expr.canonical.json).toEqual(ce.box(expected).json);
+              expect(ce.box(expr.json).json).toEqual(expr.canonical.json);
+            } finally {
+              ce.popScope();
+            }
           }
         }
       }

@@ -14,16 +14,23 @@ import { multiClauseState } from '../../src/compute-engine/multi-clause';
 // as diagnostics.
 //
 
-/** Run an Epsil program against a fresh engine, injecting the engine's own
+const programEngine = new ComputeEngine();
+
+/** Run an Epsil program in a fresh scope, injecting the engine's own
  * LaTeX parser for `$…$` islands. */
 function run(
   source: string,
   options?: { allowHostPragmas?: boolean }
 ): ReturnType<typeof executeEpsil> {
-  const ce = new ComputeEngine();
+  const ce = programEngine;
   const parseLatex = (latex: string): MathJsonExpression =>
     ce.parse(latex).json;
-  return executeEpsil(ce, source, { parseLatex, ...options });
+  ce.pushScope();
+  try {
+    return executeEpsil(ce, source, { parseLatex, ...options });
+  } finally {
+    ce.popScope();
+  }
 }
 
 describe('EPSIL EXECUTE — programs', () => {
