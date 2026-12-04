@@ -8,6 +8,13 @@
   the `L` of `sum(L)` is the local list, as the engine reads it, and no longer
   the variable of the limit.
 
+- **In Epsil, a local function with no parameter types accepts named
+  arguments.** In `function outer(a) { function pw(x, n) { … }; pw(a, n: 2) }`,
+  the call `pw(a, n: 2)` was the error `argument-names-unavailable`; it now
+  calls `pw` with `n = 2`, and gives `9` for `outer(3)`. A named call can skip a
+  parameter that has a default value, and a positional call with fewer arguments
+  is still a partial application (CE-2280).
+
 ### Behavior Changes
 
 - **An integral of a sum whose body ends with the differential inside braces is

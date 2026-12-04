@@ -116,7 +116,12 @@ import {
   isSubtype,
   provablyDisjoint,
 } from '../../common/type/subtype.js';
-import type { ParameterDefault, Type } from '../../common/type/types.js';
+import type {
+  NamedElement,
+  ParameterDefault,
+  Type,
+} from '../../common/type/types.js';
+import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
 import { isPolymorphicType } from '../../common/type/instantiate.js';
 import {
   functionLiteralDeclaredSignature,
@@ -220,6 +225,7 @@ import {
 import {
   markDeclaredLocal,
   markSingleFunctionLocal,
+  recordSingleFunctionSignature,
 } from '../boxed-expression/declared-local.js';
 import {
   isImportView,
@@ -5377,24 +5383,32 @@ function canonicalSequence(
   // block (`markSingleFunctionLocal()`): one `Declare` with a function
   // literal and no type, and no `Assign` of the block, at any depth, whose
   // target names the local. The test of the target is by spelling, so an
-  // `Assign` of a local of the same name in a nested scope also counts.
+  // `Assign` of a local of the same name in a nested scope also counts. The
+  // names that an `Assign` of the block targets are read once, when needed.
+  let assignedNames: Set<string> | undefined;
+  const isAssignedName = (name: string): boolean => {
+    if (assignedNames === undefined) {
+      const assigned = new Set<string>();
+      const targetNames = (e: Expression): void => {
+        const name = sym(e);
+        if (name !== undefined) assigned.add(name);
+        else if (isFunction(e)) for (const x of e.ops) targetNames(x);
+      };
+      const collect = (e: Expression): void => {
+        if (!isFunction(e)) return;
+        if (e.operator === 'Assign') targetNames(e.op1);
+        for (const x of e.ops) collect(x);
+      };
+      for (const statement of ops) collect(statement);
+      assignedNames = assigned;
+    }
+    return assignedNames.has(name);
+  };
   const singleFunctionLocals = new Set<string>();
   if (!program && functionInitialized.size > 0) {
-    const assigned = new Set<string>();
-    const targetNames = (e: Expression): void => {
-      const name = sym(e);
-      if (name !== undefined) assigned.add(name);
-      else if (isFunction(e)) for (const x of e.ops) targetNames(x);
-    };
-    const collect = (e: Expression): void => {
-      if (!isFunction(e)) return;
-      if (e.operator === 'Assign') targetNames(e.op1);
-      for (const x of e.ops) collect(x);
-    };
-    for (const statement of ops) collect(statement);
     for (const name of functionInitialized)
       if (
-        !assigned.has(name) &&
+        !isAssignedName(name) &&
         declaredNames.filter((n) => n === name).length === 1
       )
         singleFunctionLocals.add(name);
@@ -5511,21 +5525,35 @@ function canonicalSequence(
     // that the statement writes (`writtenSignatureOf()`) and whose value, in
     // a run of the block, is the function value that the statement makes
     // when it runs.
+    //
+    // When the literal writes no type, the type is `function`, so that a
+    // positional call with fewer arguments stays a partial application.
+    // When no `Assign` of the block writes the local, its value is that
+    // literal for the whole block, and a named call of it (`pw(a, n: 2)`) is
+    // matched against the parameter names of the literal
+    // (`markSingleFunctionLocal()`, `literalNamesSignature()`).
     for (const statement of program ? [] : ops) {
-      const name = localFunctionName(ce, typedStatement(statement));
+      const typed = typedStatement(statement);
+      const name = localFunctionName(ce, typed);
       if (name === undefined || scope.bindings.has(name)) continue;
       if (refused.has(statement)) continue;
+      const type = writtenSignatureOf(typed);
       const hoisted = ce._declareSymbolValue(
         name,
-        {
-          type: writtenSignatureOf(typedStatement(statement)),
-          inferred: false,
-        },
+        { type, inferred: false },
         scope
       );
       if (isValueDef(hoisted)) {
         hoisted.value._blockLocal = true;
         markCallableHome(hoisted, scope);
+        const names =
+          type === 'function' && !isAssignedName(name)
+            ? literalNamesSignature(ce, typed)
+            : undefined;
+        if (names !== undefined) {
+          markSingleFunctionLocal(hoisted.value);
+          recordSingleFunctionSignature(hoisted.value, names);
+        }
       }
     }
   }
@@ -5787,6 +5815,40 @@ function writtenSignatureOf(op: Expression): Type {
     ...(required < slots.length ? { optArgs: slots.slice(required) } : {}),
     ...restParameterSignatureTail(params),
     result: result ?? 'unknown',
+  };
+}
+
+/**
+ * The signature that a named call of the local that the function statement
+ * `op` declares is matched against, when its literal writes no type: the
+ * parameter names of the literal, each `unknown`, and the default of each
+ * parameter whose default is a value (`selfCallSignatureOf()`). A wildcard
+ * parameter (`_`, `_1`) has no name, as in an inferred signature. `undefined`
+ * when the literal has a parameter that is not a name or a name with a
+ * default (a rest or a destructuring parameter), or has no named parameter.
+ */
+function literalNamesSignature(
+  ce: ComputeEngine,
+  op: Expression
+): Type | undefined {
+  const signature = selfCallSignatureOf(
+    ce,
+    isFunction(op) ? op.ops[1] : undefined
+  );
+  if (typeof signature !== 'object' || signature.kind !== 'signature')
+    return undefined;
+  const unnamed = (slot: NamedElement): NamedElement =>
+    slot.name !== undefined && /^_\d*$/.test(slot.name)
+      ? { ...slot, name: undefined }
+      : slot;
+  const args = signature.args?.map(unnamed);
+  const optArgs = signature.optArgs?.map(unnamed);
+  if (![...(args ?? []), ...(optArgs ?? [])].some((s) => s.name !== undefined))
+    return undefined;
+  return {
+    ...signature,
+    ...(args !== undefined ? { args } : {}),
+    ...(optArgs !== undefined ? { optArgs } : {}),
   };
 }
 
