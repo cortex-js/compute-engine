@@ -298,6 +298,12 @@
 
 ### Performance
 
+- **High-precision `Gamma` and `LogGamma` build long Bernoulli tables
+  with a tangent-number recurrence.** On an ARM64 Mac the first
+  5,000-digit evaluation of `Gamma(1/3)` on a fresh engine fell from
+  1.80 s to 1.40 s. Later calls reuse the exact Bernoulli numbers. The
+  engine releases the temporary tangent column after each evaluation.
+
 - **High-precision `Gamma` and `LogGamma` multiply four consecutive shift
   factors at a time.** On an ARM64 Mac, a warm 1,000-digit evaluation of
   `Gamma(1/3)` fell from 1.79 ms to 1.45 ms and `Gamma(7.4)` from
