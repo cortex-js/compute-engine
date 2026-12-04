@@ -227,13 +227,10 @@ describe('MatrixExp — errors and compilation', () => {
     );
   });
 
-  test('a compilation declines', () => {
+  test('JavaScript compiles a matrix of declared order', () => {
     const decl = new ComputeEngine();
     decl.declare('m', 'matrix<real^(2x2)>');
-    const r = compile(decl.box(['MatrixExp', 'm']) as any, {
-      to: 'javascript',
-    } as any) as any;
-    expect(r.success).toBe(false);
-    expect(r.unsupported).toEqual(['MatrixExp']);
+    const r = compile(decl.box(['MatrixExp', 'm']), { fallback: false });
+    expect(r.run!({ m: [[0, 2], [0, 0]] })).toEqual([[1, 2], [0, 1]]);
   });
 });

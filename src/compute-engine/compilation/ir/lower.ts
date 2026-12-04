@@ -3756,6 +3756,9 @@ function lowerOnce(
       case 'Diagonal':
       case 'Determinant':
       case 'Inverse':
+      case 'MatrixExp':
+      case 'Fourier':
+      case 'InverseFourier':
       case 'MatrixPower':
       case 'MatrixMultiply':
       case 'RowReduce':

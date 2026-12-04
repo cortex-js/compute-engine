@@ -637,6 +637,16 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[['list'], R, 'minverse']],   list),
   row(undefined,      2,          [[['list', I], R, 'mpower']],  list),
   row(undefined,      2,          [[['list', R], R, 'mrowreduce']], list),
+  // A dimension error is observable even when only the result shape is used.
+  row(undefined,      1,          [[[I], I, 'transform.nonempty']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[[I, I], I, 'transform.order']], { ...list, effect: 'effectful' }),
+  // Transform kernels read the whole collection and preserve its dimensions.
+  row(undefined,      3,          [[['list', I, R], 'complex', 'fft']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['list', I, R], 'complex', 'fft.complex']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['list', I, R], 'complex', 'fft2']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['list', I, R], 'complex', 'fft2.complex']], { ...list, effect: 'may-fail' }),
+  row(undefined,      1,          [[['list'], R, 'mexp']], { ...list, effect: 'may-fail' }),
+  row(undefined,      1,          [[['list'], 'complex', 'mexp.complex']], { ...list, effect: 'may-fail' }),
   // The number of elements of `Range(a, b, step)`: the engine's `rangeCount`
   // (of reals: `Range(1, 3.5)` is `[1, 2, 3]`); 0 for a count that is NaN
   // (a bound with no value), as the JavaScript spelling.

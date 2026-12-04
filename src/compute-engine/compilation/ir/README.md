@@ -2862,6 +2862,15 @@ lengths, declines.
 
 ## Matrices
 
+On JavaScript, `Fourier` and `InverseFourier` preserve vector or matrix
+dimensions and return complex cells. The lowering selects the 1D or 2D FFT
+and the real or complex input representation from the operand's IR type.
+Literal Fourier options use the interpreter's convention parser.
+`MatrixExp` uses the interpreter's Padé kernel and preserves the real or
+complex cell representation. Dynamic dimension checks survive a read of
+just the result shape. Complex arrays constructed in the program can feed
+any of these kernels. The usual restriction on complex array inputs applies.
+
 A matrix is a list of rank 2 of real or integer numbers whose rows have a stated
 length (`matrix<real^2x3>`, `list<list<real^3>>`, a literal, a build): a list of
 lists of a run-time length (an input of type `list<list<real>>`, a build whose

@@ -18,6 +18,7 @@ import type { Expression } from '../../global-types.js';
 import { isSubLane, scalarType, type Length, type V } from './ir.js';
 import { rowOfHead, rowOfOp } from './operators.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
+import { fourierConvention, fourierParameters } from '../../library/fourier-parameters.js';
 import { MAX_MATRIX_POWER_EXPONENT } from '../../numerics/value-scaled-caps.js';
 import type { listLowering } from './lower-lists.js';
 
@@ -36,6 +37,9 @@ export const MATRIX_HEADS: readonly string[] = Object.freeze([
   'Determinant',
   'Inverse',
   'MatrixPower',
+  'MatrixExp',
+  'Fourier',
+  'InverseFourier',
   'MatrixMultiply',
   'RowReduce',
   'Rank',
@@ -65,8 +69,9 @@ export function matrixLowering(
 
   /** The value of the operand `x` of `e`: real or integer numbers, no
    *  tuple and no list of tuples (the interpreter reads a tuple as one
-   *  element of a matrix), of rank at most `rank`. */
-  const numbers = (e: Fn, x: Expression, rank = 2): V => {
+   *  element of a matrix), of rank at most two. Transform kernels also
+   *  accept complex cells. */
+  const numbers = (e: Fn, x: Expression, allowComplex = false): V => {
     // A list of lists of run-time length (the lane `rows`, CE-1736). One
     // whose rows have one length (`rowWidths`: an input or a parameter of a
     // matrix type, a build) is a matrix, read as a list of rank 2 of its
@@ -85,10 +90,14 @@ export function matrixLowering(
     }
     if (cx.tuples.has(v))
       decline(e, `${e.operator} of a tuple or of a list of tuples`);
-    if (!isSubLane(type(v).lane, 'real'))
-      decline(e, `${e.operator} of other than real numbers`);
-    if (type(v).shape.length > rank)
-      decline(e, `${e.operator} of a list of rank ${type(v).shape.length}`);
+    const { lane, shape } = type(v);
+    if (!isSubLane(lane, 'real') && !(allowComplex && lane === 'complex'))
+      decline(
+        e,
+        `${e.operator} of other than ${allowComplex ? 'real or complex' : 'real'} numbers`
+      );
+    if (shape.length > 2)
+      decline(e, `${e.operator} of a list of rank ${shape.length}`);
     return v;
   };
 
@@ -449,6 +458,47 @@ export function matrixLowering(
   /** The operators of `MATRIX_HEADS`. */
   const matrix = (e: Fn): V => {
     const h = e.operator;
+    if (h === 'Fourier' || h === 'InverseFourier' || h === 'MatrixExp') {
+      if (!checks) decline(e, `${h} requires the JavaScript numeric runtime`);
+      if (e.nops < 1) decline(e, `${h} requires an operand`);
+      const m = numbers(e, e.ops[0], true);
+      const { shape, lane } = type(m);
+      const complex = lane === 'complex';
+      if (shape.includes(0)) decline(e, `${h} of an empty collection`);
+      // Keep dimension errors observable even when a consumer reads only
+      // the shape and the transform itself is eliminated.
+      const positive = (n: Length) => {
+        if (typeof n !== 'number')
+          b.op('transform.nonempty', [n.v], scalarType('integer'));
+      };
+      if (h === 'MatrixExp') {
+        if (e.nops !== 1 || shape.length !== 2)
+          decline(e, 'MatrixExp requires a square matrix');
+        const [r, c] = shape;
+        if (typeof r === 'number' && typeof c === 'number' && r !== c)
+          decline(e, 'MatrixExp of a matrix that is not square');
+        if (typeof r !== 'number' || typeof c !== 'number') {
+          const [rows, columns] = shape.map(length);
+          if (!same(rows, columns))
+            b.op('transform.order', [rows, columns], scalarType('integer'));
+          positive(r);
+        }
+        return cx.apply(e, op(complex ? 'mexp.complex' : 'mexp'), [m]);
+      }
+      if (shape.length === 0 || e.nops > 2)
+        decline(e, `${h} requires a vector or matrix and optional parameters`);
+      const params = fourierParameters(e.engine, h, e.ops[1]);
+      if (!('a' in params))
+        decline(e, `${h} requires constant Fourier parameters`);
+      shape.forEach(positive);
+      const { sign, exponent } = fourierConvention(params, h === 'InverseFourier');
+      const transform = shape.length === 1 ? 'fft' : 'fft2';
+      return cx.apply(e, op(complex ? transform + '.complex' : transform), [
+        m,
+        integer(sign),
+        b.constant(exponent, 'real'),
+      ]);
+    }
     const arity =
       h === 'MatrixMultiply' ||
       h === 'Reshape' ||

@@ -33,8 +33,8 @@
   stays unevaluated, and `N` computes it in machine precision by scaling and
   squaring with a Padé approximant, for real and complex matrices; a matrix
   with a float entry gets that value from `evaluate()` too. A matrix that is
-  not square is an `expected-square-matrix` error. A compilation of
-  `MatrixExp` falls back to the interpreter.
+  not square is an `expected-square-matrix` error. The JavaScript target compiles
+  `MatrixExp` for square matrices, including matrices of run-time size.
 
 - **Discrete Fourier transform** (CE-2366). `Fourier(list)` and
   `InverseFourier(list)` (Epsil `fourier`, `inverseFourier`) compute the
@@ -45,7 +45,8 @@
   selects another one, as `FourierParameters` does: `(1, -1)` is the
   convention of `numpy.fft.fft`. The transform is computed in machine
   precision: a list of exact numbers stays unevaluated, and `N` computes it.
-  A compilation of `Fourier` falls back to the interpreter.
+  Both transforms compile to JavaScript for vectors and matrices, including
+  expressions with complex entries and literal Fourier parameters.
 
 - **Associated Legendre functions and spherical harmonics** (CE-2368).
   `LegendreP(n, m, x)` is the associated Legendre function Pₙᵐ(x) of an
