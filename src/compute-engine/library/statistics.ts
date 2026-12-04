@@ -96,6 +96,12 @@ import type {
 import type { Type } from '../../common/type/types.js';
 import { parseType } from '../../common/type/parse.js';
 import {
+  resolveTypeAlias,
+  stripMissingFromType,
+  typeContainsMissing,
+} from '../../common/type/utils.js';
+import { reduceType, typesOverlap } from '../../common/type/reduce.js';
+import {
   EXTENDED_REAL_TYPE,
   SIGNED_INFINITY_TYPE,
 } from '../../common/type/primitive.js';
@@ -743,14 +749,16 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       examples: [
         'Mean([1, 2, 3, 4])  // 5/2',
         'Mean(NormalDistribution(3, 2))  // 3',
+        'Mean([(1, 2), (3, 6)])  // (2, 4)',
       ],
       complexity: 1200,
       broadcastable: false,
-      signature: '((collection<number> | number | distribution)+) -> number',
+      signature:
+        '((collection<number> | number | distribution | collection<tuple>)+) -> number | tuple',
       parameters: [
         {
           description:
-            'The data, as collections or single numbers that form one sample, or a single distribution, whose mean is returned; no data gives `NaN`.',
+            'The data, as collections or single numbers that form one sample, or a single distribution, whose mean is returned; no data gives `NaN`. Lists of points give the point whose coordinates are the means of the coordinates.',
           sample: '[1, 2, 3, 4]',
         },
       ],
@@ -771,19 +779,25 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       nanBehavior: 'handle',
       missingBehavior: 'handle',
       // Data on the extended real line has a mean on it too, or NaN: typed
-      // there instead of `number` (`extendedReductionType`).
+      // there instead of `number` (`extendedReductionType`). Data that are
+      // points have a point as their mean (`meanType`).
       type: (ops, context) =>
-        BoxedType.forResult(
-          extendedReductionType('Mean', ops) ?? 'number',
-          context.engine._typeResolver
-        ),
-      description: 'Arithmetic mean (average) of a collection of numbers.',
+        BoxedType.forResult(meanType(ops), context.engine._typeResolver),
+      description:
+        'Arithmetic mean (average) of a collection of numbers, or of a list of points.',
       keywords: ['average'],
       evaluate: (ops, { engine, numericApproximation, expression }) => {
         if (ops.length === 1 && isDistributionExpression(ops[0])) {
           const r = distributionMean(engine, ops[0]);
           return numericApproximation ? r?.N() : r;
         }
+        const p = pointMean(
+          engine,
+          ops,
+          isFunction(expression) ? expression.ops : undefined,
+          numericApproximation
+        );
+        if (p !== undefined) return p ?? undefined;
         // A `Range` with exact rational bounds and step has a closed-form
         // mean, the mean of its first and last elements: it is not walked.
         const m = rangeClosedFormOfOperand(
@@ -2268,6 +2282,245 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
+
+/**
+ * The coordinate types of the points of `t`, when `t` is a collection (a
+ * list of rank 1 at most, or a set) whose elements are tuples of numbers (or
+ * of symbols with no type yet, `Mean([(a, b), (c, d)])`), such as
+ * `list<tuple<real, real>>`, or a union of such tuples of one dimension
+ * (`[(1, 2), (NaN, 4)]` is a list of `tuple<integer, integer> |
+ * tuple<nan, integer>`); `undefined` for any other type. An absent point or
+ * coordinate (a `missing` arm) is an absent datum of `Mean`, so it is left
+ * out of the types.
+ */
+function pointListCoordinates(t: Type): Type[] | undefined {
+  const list = resolveTypeAlias(stripMissingFromType(t));
+  if (typeof list !== 'object') return undefined;
+  if (list.kind === 'list') {
+    if (list.dimensions === null || (list.dimensions?.length ?? 1) > 1)
+      return undefined;
+  } else if (
+    list.kind !== 'collection' &&
+    list.kind !== 'indexed_collection' &&
+    list.kind !== 'set'
+  )
+    return undefined;
+  const element = resolveTypeAlias(list.elements);
+  const arms =
+    typeof element === 'object' && element.kind === 'union'
+      ? element.types.map((arm) => resolveTypeAlias(arm))
+      : [element];
+  let coordinates: Type[] | undefined;
+  for (const arm of arms) {
+    if (typeof arm !== 'object' || arm.kind !== 'tuple') return undefined;
+    const cs = arm.elements.map((e) => e.type);
+    if (
+      cs.length === 0 ||
+      !cs.every((c) => c === 'unknown' || isSubtype(c, 'number'))
+    )
+      return undefined;
+    if (coordinates === undefined) coordinates = cs;
+    else if (coordinates.length !== cs.length) return undefined;
+    else
+      coordinates = coordinates.map((c, i) =>
+        reduceType({ kind: 'union', types: [c, cs[i]] })
+      );
+  }
+  return coordinates;
+}
+
+/**
+ * The type of `Mean`: the tuple of `pointMeanType()` for collections of
+ * points, else the type of the mean of numbers. An operand whose type may
+ * hold a collection of points without being one (`value`, `list`) adds the
+ * `tuple` arm. A symbol whose type is inferred (a free symbol, `Mean(Q)`, or
+ * a parameter with no declared type, `(xs) ↦ Mean(xs)`) does not: its type
+ * is not known yet, and it is read as numbers, as `Add` and `Sum` read it.
+ * So `f(t) := (t, Mean(t))` is a point list, and `(xs) ↦ Mean(xs)` is typed
+ * `-> number`; a call with a list of points is typed from its argument
+ * (`tuple<…>`).
+ */
+function meanType(ops: ReadonlyArray<OperandDescriptor>): Type {
+  const points = pointMeanType(ops);
+  if (points !== undefined) return points;
+  const numbers = extendedReductionType('Mean', ops) ?? 'number';
+  return ops.some((d) => {
+    const s = d.structureOf?.();
+    return (
+      !(s?.kind === 'symbol' && s.inferred === true) && mayHoldPoints(d.type)
+    );
+  })
+    ? reduceType({ kind: 'union', types: [numbers, 'tuple'] })
+    : numbers;
+}
+
+/**
+ * `t` admits a collection whose elements may be points: an arm of `t` is
+ * `any`, `value`, an abstract collection type, or a collection type whose element
+ * type overlaps `tuple` (`list<real>` does not, `list<any>` does).
+ */
+function mayHoldPoints(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'string')
+    return (
+      r === 'any' ||
+      r === 'value' ||
+      r === 'collection' ||
+      r === 'indexed_collection' ||
+      r === 'list' ||
+      r === 'set'
+    );
+  if (r.kind === 'union') return r.types.some(mayHoldPoints);
+  if (
+    r.kind !== 'collection' &&
+    r.kind !== 'indexed_collection' &&
+    r.kind !== 'list' &&
+    r.kind !== 'set'
+  )
+    return false;
+  const element = resolveTypeAlias(r.elements);
+  return element !== 'unknown' && typesOverlap(element, 'tuple');
+}
+
+/**
+ * The dimension of the points of the operands of types `types`, when each
+ * operand is a collection of points of that dimension or an empty collection
+ * (`Mean([(1, 2), (3, 4)], [])` is `(2, 3)`), and at least one is a
+ * collection of points; else `undefined`.
+ */
+function pointDimension(types: ReadonlyArray<Type>): number | undefined {
+  let k: number | undefined;
+  for (const t of types) {
+    const c = pointListCoordinates(t);
+    if (c === undefined) {
+      if (isEmptyCollectionType(t)) continue;
+      return undefined;
+    }
+    if (k !== undefined && k !== c.length) return undefined;
+    k = c.length;
+  }
+  return k;
+}
+
+/** `t` is the type of an empty collection: its elements have no type. */
+function isEmptyCollectionType(t: Type): boolean {
+  const r = resolveTypeAlias(stripMissingFromType(t));
+  return (
+    typeof r === 'object' &&
+    (r.kind === 'list' ||
+      r.kind === 'set' ||
+      r.kind === 'collection' ||
+      r.kind === 'indexed_collection') &&
+    isEmptyType(r.elements)
+  );
+}
+
+/**
+ * The type of `Mean` of lists of points: the tuple whose element `i` is the
+ * type of the mean of the coordinates `i` (`extendedReductionType`).
+ * `undefined` unless every operand is a list of points of the same
+ * dimension (`pointDimension()`).
+ */
+function pointMeanType(
+  ops: ReadonlyArray<OperandDescriptor>
+): Type | undefined {
+  const k = pointDimension(ops.map((d) => d.type));
+  if (k === undefined) return undefined;
+  const coordinates = ops.map((d) => pointListCoordinates(d.type));
+  return {
+    kind: 'tuple',
+    elements: Array.from({ length: k }, (_, i) => ({
+      type:
+        extendedReductionType(
+          'Mean',
+          ops.map((d, j) => ({
+            // An empty collection holds no point: its own type says so. An
+            // absent point or coordinate is an absent datum of each
+            // coordinate, typed as `Mean([1, Missing, 3])` is.
+            type: coordinates[j]
+              ? {
+                  kind: 'list',
+                  elements: typeContainsMissing(d.type)
+                    ? reduceType({
+                        kind: 'union',
+                        types: [coordinates[j][i], 'missing'],
+                      })
+                    : coordinates[j][i],
+                }
+              : d.type,
+            facts: d.facts,
+            structureOf: () => d.structureOf?.(),
+          }))
+        ) ?? 'number',
+    })),
+  };
+}
+
+/**
+ * `Mean` of lists of points: the point whose coordinate `i` is the `Mean`
+ * of the coordinates `i` of the points, so the rules of `Mean` for an
+ * absent, a complex or an infinite datum apply to each coordinate.
+ * `Mean([(1, 2), (3, 6)])` is `(2, 4)`. An absent point is an absent datum
+ * of each coordinate.
+ *
+ * Returns `undefined` unless every operand is typed as a list of points of
+ * the same dimension, an error for a failed cell or an element `Nothing`
+ * (the error that `collectData()` gives for it), and `null` (the mean stays
+ * inert) for a collection that cannot be walked or an element that is not a
+ * literal point of that dimension.
+ *
+ * The type of an operand is read from `written`, the operands before their
+ * evaluation, when it is a list of points: the value of a list declared
+ * `list<tuple<real, real>>` can be the empty list, whose own type does not
+ * say a dimension, and its mean is then `(NaN, NaN)`, as the type of `Mean`
+ * says.
+ */
+function pointMean(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  written: ReadonlyArray<Expression> | undefined,
+  numericApproximation: boolean | undefined
+): Expression | null | undefined {
+  if (ops.length === 0) return undefined;
+  const types = ops.map((op, i) => {
+    const w = written?.length === ops.length ? written[i].type.type : undefined;
+    return w !== undefined && pointListCoordinates(w) !== undefined
+      ? w
+      : op.type.type;
+  });
+  const k = pointDimension(types);
+  if (k === undefined) return undefined;
+  const columns: Expression[][] = Array.from({ length: k }, () => []);
+  for (const op of ops) {
+    if (op.isFiniteCollection !== true) return null;
+    let walked = 0;
+    for (const v of op.each()) {
+      walked += 1;
+      const failed = failedCellError(v);
+      if (failed !== undefined) return failed;
+      if (isAbsentValue(v)) {
+        for (const column of columns) column.push(v);
+        continue;
+      }
+      // `Nothing` is not a datum: the error is the one that the mean of
+      // numbers gives for it.
+      if (isSymbol(v, 'Nothing')) {
+        const error = collectData(ce, 'Mean', [v]);
+        return error !== null && !Array.isArray(error) ? error : undefined;
+      }
+      if (!isFunction(v, 'Tuple') || v.nops !== k) return null;
+      v.ops.forEach((x, i) => columns[i].push(x));
+    }
+    if (enumerationDeclinedAfterWalk(op, walked)) return null;
+  }
+  return ce.tuple(
+    ...columns.map((column) =>
+      ce
+        .function('Mean', [ce.function('List', column)])
+        .evaluate({ numericApproximation })
+    )
+  );
+}
 
 /**
  * The data an aggregate consumes, flattened ONCE: each operand contributes

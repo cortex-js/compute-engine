@@ -12,6 +12,22 @@
 
 ### Resolved Issues
 
+- **`Mean` of a list of points is the point of the means of the coordinates**
+  (CE-2253). `Mean([(44, 201, 180), (247, 225, 20)])` was the error
+  `incompatible-type`; it now gives `(291/2, 213, 100)`, of type
+  `tuple<nan | rational, nan | rational, nan | rational>`. Each coordinate
+  follows the rules of `Mean` (`NaN`, complex, symbolic and empty data), and
+  several operands form one sample. The signature of `Mean` is now
+  `((collection<number> | collection<tuple> | distribution | number)+) -> number | tuple`,
+  so a function `(xs) ↦ Mean(xs)` now has the parameter type
+  `collection<number> | collection<tuple> | value`. Points mixed with numbers in
+  one list (`Mean([(1, 2), 3])`) are still a static `incompatible-type` error.
+  Points of different dimensions (`Mean([(1, 2), (1, 2, 3)])`), and points and
+  numbers in separate operands (`Mean([(1, 2)], 3)`), have the static type
+  `number | tuple`, and their evaluation is the error `incompatible-type`.
+  Compiled code does not compile the mean of points, and falls back to the
+  interpreter.
+
 - **In Epsil, the `argument-name-unknown` diagnostic lists only the parameter
   names that the program writes** (CE-2282). With `function f(0) { 1 }` and
   `function f(n) { n }`, the call `f(m: 4)` gave "declared parameter names:

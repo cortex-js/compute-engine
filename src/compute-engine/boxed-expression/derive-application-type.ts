@@ -1711,8 +1711,9 @@ function applySiteArmOverTypes(
  * `apply-site.ts`) and the route from types (`deriveApplicationType()`)
  * both call this function, so that the two give the same type. In order:
  *
- * - an operator whose declared result type is not a number type keeps it:
- *   `IsInteger(U)` is `boolean`;
+ * - an operator whose declared result type is not a number type, or a
+ *   number type joined with `tuple` (`number | tuple` at `Mean`), keeps it:
+ *   `IsInteger(U)` is `boolean`, `Trace(U)` is `number | tensor`;
  * - when no kind type among the operands declares `apply` (the reading per
  *   type: any registered head of the type), the operator's own handler
  *   runs, and the call is typed by the operator's ordinary result over the
@@ -1740,7 +1741,7 @@ export function kindApplySiteResultType(
     declared !== undefined &&
     declared !== 'unknown' &&
     declared !== 'any' &&
-    !isSubtype(declared, 'number')
+    !hasNumberArm(declared)
   )
     return declared;
 
@@ -1771,6 +1772,22 @@ export function kindApplySiteResultType(
     isUninhabitedWithoutKinds(stripMissingFromType(operands[i].type), kinds)
   );
   return withCells(ordinary, cell, !certain);
+}
+
+/**
+ * `t` is a number type, or a union of a number type and `tuple` types (the
+ * mean of numbers or of points at `Mean`). Another union with a number arm
+ * (`number | tensor` at `Trace`) keeps its declared result.
+ */
+function hasNumberArm(t: Type): boolean {
+  if (isSubtype(t, 'number')) return true;
+  const r = resolveTypeAlias(t);
+  return (
+    typeof r === 'object' &&
+    r.kind === 'union' &&
+    r.types.some((arm) => isSubtype(arm, 'number')) &&
+    r.types.every((arm) => isSubtype(arm, 'number') || isSubtype(arm, 'tuple'))
+  );
 }
 
 /** `shape` with every cell replaced by `cell`, or joined with `cell` when

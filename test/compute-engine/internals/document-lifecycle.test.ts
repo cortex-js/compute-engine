@@ -2349,7 +2349,7 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
       });
       expect(errors(revision)).toBe('[]');
       expect(type(revision, 'T')).toBe(
-        '(x: collection<number> | value) -> number'
+        '(x: collection<number> | collection<tuple> | value) -> number'
       );
       expect(value(revision, ['T', ['List', 1, 2, 6]])).toBe('3');
       expect(value(revision, ['U', ['List', 1, 2, 6]])).toBe('3');

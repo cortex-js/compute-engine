@@ -67,7 +67,7 @@ describe('Mean', () => {
 
   test('declaration', () => {
     expect(signatureOf(ce, 'Mean')).toBe(
-      '((collection<number> | distribution | number)+) -> number'
+      '((collection<number> | collection<tuple> | distribution | number)+) -> number | tuple'
     );
     expect(policiesOf(ce, 'Mean')).toBe('nan=handle missing=handle');
   });

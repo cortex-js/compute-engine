@@ -175,7 +175,7 @@ describe('EPSIL SIGNATURE HELP: CALLEE', () => {
     );
     // A read that is not in a function body names the library function.
     expect(help(`let h = mean(▮)\n${M}`)?.signatures[0].label).toBe(
-      'mean((collection<number> | distribution | number)+) -> number'
+      'mean((collection<number> | collection<tuple> | distribution | number)+) -> number | tuple'
     );
   });
 

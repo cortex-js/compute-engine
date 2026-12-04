@@ -3394,6 +3394,27 @@ function elementIsBareOrGround(param: Type | undefined): boolean {
 }
 
 /**
+ * `t` is a collection type whose elements are tuples: `collection<tuple>`,
+ * `list<tuple>`.
+ */
+function isPointListType(t: Type): boolean {
+  const list = resolveTypeAlias(t);
+  if (
+    typeof list !== 'object' ||
+    (list.kind !== 'collection' &&
+      list.kind !== 'indexed_collection' &&
+      list.kind !== 'list' &&
+      list.kind !== 'set')
+  )
+    return false;
+  const element = resolveTypeAlias(list.elements);
+  return (
+    element === 'tuple' ||
+    (typeof element === 'object' && element.kind === 'tuple')
+  );
+}
+
+/**
  * PHASE 2 of `docs/INFERENCE_ROADMAP.md` (2026-08-18): distribute a
  * collection parameter's ELEMENT type onto the symbol elements of a
  * List/Tuple LITERAL operand, so `f([a, b])` against `(list<number>) -> …`
@@ -3436,8 +3457,21 @@ function distributeLiteralElementInference(op: Expression, param: Type): void {
     // but a tuple of symbols without a type is not admitted by its type, so
     // this pass does not run on it (see the tuple branch below), and
     // `Mean((w1, w2))` leaves `w1` unknown.
+    //
+    // An arm of points (`collection<tuple>` at `Mean`) is skipped when no
+    // element of the literal is a point (a `Tuple` literal or an element
+    // typed as a tuple): a free symbol is read as a number, as `Add` reads
+    // it, so `Mean([p, q])` infers `p` and `q` as numbers. In
+    // `Mean([(a, b), (c, d)])` two arms admit the literal, and nothing is
+    // distributed.
     const literal = op.operator === 'Tuple' ? 'tuple' : 'list';
-    const arms = resolved.types.filter((arm) => typesOverlap(literal, arm));
+    const showsPoint = op.ops.some(
+      (el) => isFunction(el, 'Tuple') || el.type.matches('tuple')
+    );
+    const arms = resolved.types.filter(
+      (arm) =>
+        typesOverlap(literal, arm) && (showsPoint || !isPointListType(arm))
+    );
     if (arms.length === 1) distributeLiteralElementInference(op, arms[0]);
     return;
   }

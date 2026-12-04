@@ -260,7 +260,11 @@ describe('CE-1270: a collection use after x + x, in both orders', () => {
     ['Take', ['Take', 'x', 2], '(x: indexed_collection<any>)'],
     ['Drop', ['Drop', 'x', 1], '(x: indexed_collection<any>)'],
     ['Sum', ['Sum', 'x'], '(x: collection)'],
-    ['Mean', ['Mean', 'x'], '(x: collection<number> | value)'],
+    [
+      'Mean',
+      ['Mean', 'x'],
+      '(x: collection<number> | collection<tuple> | value)',
+    ],
     ['Max', ['Max', 'x'], '(x: collection<any> | value)'],
     ['Count', ['Count', 'x'], '(x: collection<any>)'],
     ['At', ['At', 'x', 1], '(x: dictionary<any> | indexed_collection<any>)'],
