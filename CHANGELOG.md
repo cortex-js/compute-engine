@@ -284,6 +284,11 @@
 
 ### Performance
 
+- **High-precision `Gamma` and `LogGamma` multiply four consecutive shift
+  factors at a time.** On an ARM64 Mac, a warm 1,000-digit evaluation of
+  `Gamma(1/3)` fell from 1.79 ms to 1.45 ms and `Gamma(7.4)` from
+  1.59 ms to 1.22 ms.
+
 - **High-precision Gamma builds its Bernoulli table faster on first use.**
   On an ARM64 Mac, the first 1,000-digit evaluation on a fresh engine fell
   from 20.95 ms to 9.38 ms for `Gamma(1/3)` and from 10.63 ms to 8.04 ms

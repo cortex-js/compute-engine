@@ -1317,24 +1317,40 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   const one = 1n << B;
   let wFp = toGridBits(z, B);
 
-  // Pair the factors in a long product. For f(x) = x(x+1), advancing x
-  // by two adds 4x+6 to f(x) and increases that difference by eight.
-  // The differences are exact on the grid: every pair carries only the
-  // first pair’s truncation error, less than one grid unit.
-  const paired = m >= 16;
-  const pairedEnd = paired ? m - (m % 2) : 0;
-  let pair = paired ? (wFp * (wFp + one)) >> B : 0n;
-  let difference = paired ? 4n * wFp + 6n * one : 0n;
-  const increment = 8n * one;
+  // Group four factors from a long shift. For x = z+i, the factor
+  // x(x+1)(x+2)(x+3) is quartic, so forward differences at stride four
+  // form a recurrence of additions. Write the quartic as y(y+2) with
+  // y = x(x+3). Its stride-four increment is 8x+28, exact on the grid,
+  // so rounding the initial y down changes every later y by the same
+  // fraction of a grid unit. Using this y to initialize the group and
+  // its first two differences gives a quadratic error in the group index,
+  // while the group itself grows quartically. The last two differences
+  // are exact.
+  const grouped = m >= 16;
+  const groupedEnd = grouped ? m - (m % 4) : 0;
+  let group = 0n;
+  let difference = 0n;
+  let secondDifference = 0n;
+  let thirdDifference = 0n;
+  const fourthDifference = 6144n * one;
+  if (grouped) {
+    const x = wFp;
+    const y = (x * (x + 3n * one)) >> B;
+    const step = 8n * x + 28n * one;
+    group = (y * (y + 2n * one)) >> B;
+    difference = (step * (2n * y + step + 2n * one)) >> B;
+    secondDifference = 192n * y + 1536n * x + 6240n * one;
+    thirdDifference = 1536n * x + 11520n * one;
+  }
 
-  // The product is `mant · 2^exp`. Trim in shorter blocks on the paired
+  // The product is `mant · 2^exp`. Trim in shorter blocks on the grouped
   // path so the larger factors multiply a narrower mantissa. Keep the
   // cancellation check every 256 original factors, including a final
-  // unpaired factor at a block boundary.
+  // ungrouped factor at a block boundary.
   let mant = one << 32n;
   let exp = -(bits + 32);
   const keep = bits + 32;
-  const blockSize = paired ? 32 : 256;
+  const blockSize = grouped ? 32 : 256;
   for (let start = 0; start < m; start += blockSize) {
     if ((start & 0xff) === 0) checkDeadline(ce._deadlineFrame);
     const excess = bitLength(mant) - keep;
@@ -1344,12 +1360,14 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
     }
 
     const end = Math.min(start + blockSize, m);
-    const pairsStop = Math.min(end, pairedEnd);
+    const groupsStop = Math.min(end, groupedEnd);
     let i = start;
-    for (; i < pairsStop; i += 2) {
-      mant = (mant * pair) >> B;
-      pair += difference;
-      difference += increment;
+    for (; i < groupsStop; i += 4) {
+      mant = (mant * group) >> B;
+      group += difference;
+      difference += secondDifference;
+      secondDifference += thirdDifference;
+      thirdDifference += fourthDifference;
     }
     if (i < end) {
       let factor = wFp + (BigInt(i) << B);

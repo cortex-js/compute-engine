@@ -140,8 +140,8 @@ describe('arbitrary-precision Gamma', () => {
     }
   );
 
-  // With 24 guard digits these inputs shift by 15, 16, 17 and 257.
-  // The last has a lone factor at a deadline-check boundary. References
+  // With 24 guard digits these inputs shift by 15, 16, 17, 66, 67 and 257.
+  // They cover all quartic tails and a deadline-check boundary. References
   // are mpmath Gamma at 100 extra digits, rounded to the requested precision.
   test.each<[string, number, string]>([
     [
@@ -155,6 +155,14 @@ describe('arbitrary-precision Gamma', () => {
     [
       '57.125', 50,
       '1.177431115688106447121284222964202696843615775157e+75',
+    ],
+    [
+      '8.125', 50,
+      '6490.8642321473465798559976465536495223880716076868',
+    ],
+    [
+      '7.125', 50,
+      '910.99848872243460769908738898998589787902759406131',
     ],
     [
       '7.125', 240,
