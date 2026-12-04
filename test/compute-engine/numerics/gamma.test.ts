@@ -4,6 +4,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { gamma as gammaComplex } from '../../../src/compute-engine/numerics/numeric-complex';
 import {
   gamma,
+  bigDigamma,
   bigGamma,
   computeBernoulliEven,
   getBernoulliRationals,
@@ -156,6 +157,19 @@ describe('arbitrary-precision Gamma', () => {
 // ================================================================
 
 describe('Bernoulli number computation', () => {
+  test('a shorter Stirling series builds fewer Bernoulli numbers at the same precision', () => {
+    const ce = new ComputeEngine({ precision: 200 });
+    bigDigamma(ce, new BigDecimal('1.1e15'), 200);
+    const shortLength = getBernoulliRationals(ce, 1).length;
+
+    const x = new BigDecimal('1.25');
+    const psi = bigDigamma(ce, x, 200);
+    const fresh = bigDigamma(new ComputeEngine(), x, 200);
+    expect(psi.eq(fresh)).toBe(true);
+    expect(bigDigamma(ce, x, 50).eq(fresh.toPrecision(50))).toBe(true);
+    expect(getBernoulliRationals(ce, 1).length).toBeGreaterThan(shortLength);
+  });
+
   test('exact values across all three classes of the recurrence', () => {
     expect(computeBernoulliEven(9)).toEqual([
       [1n, 6n],

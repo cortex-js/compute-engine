@@ -1313,16 +1313,11 @@ at 200 and 5 times at 50, where the engine's own cost of a call dominates.
 - **CE-350.1** r-step / rectangular splitting in `fpexp`. The kernel gets about
   3× faster, but it is less than 10 % of `exp(.N())` time, so users see little
   change. Lowest priority.
-- **CE-350.2** Base-2 kernels for the other special functions. `zeta` is 1.4 to
-  6 times slower than mpmath (6 times at 50 digits, 1.4 times at 1000), and
-  `digamma` 2 to 5 times at 50 and 200 digits (it is faster than mpmath at
-  1000). `digamma`/`trigamma`/`polygamma` and `zeta` still run on base-10
-  `BigDecimal` and pay for the rounding of each step. The method of
-  `gammalnCore` applies: the shift product as a binary mantissa and exponent,
-  the series powers as binary floats (they fall below an absolute grid while the
-  Bernoulli coefficients grow past 10^p), the coefficients converted once per
-  grid width. The remaining factor of about 1.5 is V8 `BigInt` against GMP and
-  needs a different bigint backend (for example WASM GMP).
+- **CE-350.2** Base-2 kernels for the other special functions. Real log-gamma,
+  digamma and trigamma now share a binary Stirling series. Higher-order
+  polygamma and zeta still round their series in decimal. In the original
+  comparison, zeta took 6 times as long as mpmath at 50 digits and 1.4 times
+  as long at 1,000 digits.
 
 ### CE-1916. Lower the cost of the soundness layers of the interval runtime
 

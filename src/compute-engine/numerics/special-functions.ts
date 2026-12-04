@@ -1350,29 +1350,23 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
 }
 
 /** Stirling correction for positive w ≥ p, with w and the result scaled by 2^bits.
- * Digamma subtracts the returned sum; log-Gamma adds it. */
+ * Digamma subtracts the returned sum. Trigamma adds it after scaling by 1/w. */
 function stirlingSeriesFixed(
   ce: GammaContext,
   wFp: bigint,
   bits: number,
   p: number,
   guard: number,
-  series: 'gammaln' | 'digamma'
+  series: 'gammaln' | 'digamma' | 'trigamma'
 ): bigint {
-  // The series converges (tol break) in ≈0.4·p terms at this shift; bound the
-  // Bernoulli table generously above that rather than at the old π·w (which,
-  // with the larger shift, would needlessly compute ~8× more Bernoulli numbers).
+  // At w ≈ p the series needs about 0.4·p terms. Keep a larger safety cap
+  // and stop when the next term falls below the tolerance.
   const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  // The coefficients are on a grid of `coeffBits ≥ bits`: a term is shifted
-  // down by the difference as well.
-  const { coeffs, bits: coeffBits } = stirlingCoefficientsFixed(
-    ce,
-    maxTerms,
-    bits
-  );
-  const coeffShift = coeffBits - bits;
+  // A wider cached coefficient grid needs a corresponding shift in each term.
+  const table = stirlingCoefficientsFixed(ce, bits);
+  const coeffShift = table.bits - bits;
 
-  // Both series advance by multiplying their powers by u = 1/w². A power
+  // Each series advances by multiplying its powers by u = 1/w². A power
   // falls below the grid while its coefficient grows past 10^p, so keep
   // each power as a binary float `pwM · 2^(−pwE)` with at least K significant
   // bits. The coefficients and the sum stay on the grid.
@@ -1389,17 +1383,15 @@ function stirlingSeriesFixed(
   const uShift = bitLength(square) - K;
   const uM = square >> BigInt(uShift);
   const uE = 2 * pwE - uShift;
-  // Digamma starts at w⁻² and uses B₂ⱼ/(2j) instead of B₂ⱼ/(2j(2j−1)).
-  const derivative = series === 'digamma';
-  if (derivative) {
+  // Digamma and the factored trigamma correction both start at w⁻².
+  if (series !== 'gammaln') {
     pwM = uM;
     pwE = uE;
   }
 
   const tol = (1n << B) / pow10(p + guard);
   let seriesFp = 0n;
-  const nTerms = Math.min(maxTerms, coeffs.length);
-  for (let k = 0; k < nTerms; k++) {
+  for (let k = 0; k < maxTerms; k++) {
     if ((k & 0x3f) === 0) {
       checkDeadline(ce._deadlineFrame);
       const excess = bitLength(pwM) - (K + 1);
@@ -1408,8 +1400,18 @@ function stirlingSeriesFixed(
         pwE -= excess;
       }
     }
-    const power = derivative ? pwM * BigInt(2 * k + 1) : pwM;
-    const term = (coeffs[k] * power) >> BigInt(pwE + coeffShift);
+    if (k === table.coeffs.length) {
+      // Extend in growing batches to amortize setting up the Bernoulli
+      // recurrence. At large w the tolerance can stop the series in the
+      // first batch, long before the precision-based cap.
+      const batch = Math.max(16, Math.ceil(k / 8));
+      extendStirlingCoefficients(ce, table, Math.min(maxTerms, k + batch));
+    }
+    // Recover B₂ⱼ/(2j) for digamma and B₂ⱼ for trigamma.
+    let power = pwM;
+    if (series !== 'gammaln') power *= BigInt(2 * k + 1);
+    if (series === 'trigamma') power *= BigInt(2 * k + 2);
+    const term = (table.coeffs[k] * power) >> BigInt(pwE + coeffShift);
     if (k > 0 && (term < 0n ? -term : term) < tol) break;
     seriesFp += term;
     pwM = (pwM * uM) >> K1;
@@ -1427,35 +1429,33 @@ function toGridBits(x: BigNum, B: bigint): bigint {
 
 /**
  * The coefficients `B_{2k} / (2k(2k−1)) · 2^b` of the Stirling series of
- * ln Γ, also used by digamma after multiplying by 2k−1. The table has
- * at least `minTerms` coefficients (k = 1, 2, …) on a grid of `b` bits
- * with `b ≥ bits` (returned as `bits`). The table of the widest grid asked
- * for is kept per engine: a narrower request shifts its products down, so
- * calls at alternating precisions do not rebuild it.
+ * ln Γ. Digamma and trigamma reuse these by cancelling factors of the
+ * denominator. Each engine keeps the widest grid it has used.
  */
-const stirlingCoefficientCache = new WeakMap<
-  GammaContext,
-  { bits: number; coeffs: bigint[] }
->();
+type StirlingTable = { bits: number; coeffs: bigint[] };
+const stirlingCoefficientCache = new WeakMap<GammaContext, StirlingTable>();
 
 function stirlingCoefficientsFixed(
   ce: GammaContext,
-  minTerms: number,
   bits: number
-): { bits: number; coeffs: bigint[] } {
+): StirlingTable {
   let entry = stirlingCoefficientCache.get(ce);
   if (entry === undefined || entry.bits < bits) {
     // A multiple of 256 bits: a small rise of the precision keeps the table.
     entry = { bits: Math.ceil(bits / 256) * 256, coeffs: [] };
     stirlingCoefficientCache.set(ce, entry);
   }
-  const coeffs = entry.coeffs;
-  if (coeffs.length >= minTerms) return entry;
-  const rationals = getBernoulliRationals(ce, minTerms);
-  const B = BigInt(entry.bits);
-  // The shared Bernoulli table can be much longer than this call needs.
-  const end = Math.min(rationals.length, minTerms);
-  for (let k = coeffs.length; k < end; k++) {
+  return entry;
+}
+
+function extendStirlingCoefficients(
+  ce: GammaContext,
+  table: StirlingTable,
+  end: number
+): void {
+  const rationals = getBernoulliRationals(ce, end);
+  const B = BigInt(table.bits);
+  for (let k = table.coeffs.length; k < end; k++) {
     // Each step divides numbers of up to tens of thousands of bits at a high
     // precision. A throw leaves a valid prefix of the table.
     if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
@@ -1464,9 +1464,8 @@ function stirlingCoefficientsFixed(
     // `den` is positive (`computeBernoulliEven`); round to nearest.
     const d = den * twoK * (twoK - 1n);
     const n = num << B;
-    coeffs.push((n + (n < 0n ? -d : d) / 2n) / d);
+    table.coeffs.push((n + (n < 0n ? -d : d) / 2n) / d);
   }
-  return entry;
 }
 
 /**
@@ -1848,15 +1847,7 @@ export function getBernoulliRationals(
   const table = extendBernoulliEven(existing ?? [], buildTerms, ce._deadline);
   bernoulliCache.set(ce, table);
 
-  // Return the full cached table (length ≥ minTerms), NOT a `minTerms` slice.
-  // Every caller already clamps its own consumption — the four asymptotic
-  // series (gammaln/digamma/trigamma/polygamma) iterate to
-  // `Math.min(maxTerms, table.length)` and break at the tolerance well before
-  // that, and `zetaCore` indexes a single fixed element `table[k-1]` — so no
-  // caller ever over-sums past its requested `minTerms`. The asymptotic-series
-  // divergence trap (extra terms make the sum worse) is therefore handled at
-  // the caller's clamp, and the per-call `slice` copy is pure overhead. (The
-  // clamp, not the table length, is what enforces the asymptotic cutoff.)
+  // Each caller bounds its own series, so the full table can be shared.
   return table;
 }
 
@@ -1991,29 +1982,17 @@ function trigammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
     w = w.add(BigDecimal.ONE, prec);
   }
 
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  const bernoulli = getBernoulliRationals(ce, maxTerms);
-
-  // Asymptotic: ψ₁(w) ~ 1/w + 1/(2w²) + Σ B_{2k}/w^{2k+1}. Round the running
-  // power each step (un-rounded `mul` grows the significand; see `gammalnCore`).
-  result = result.add(BigDecimal.ONE.div(w, prec), prec);
-  result = result.add(BigDecimal.ONE.div(w.mul(w).mul(2), prec), prec);
-  let w2kp1 = w.mul(w)._mulToPrecision(w, p); // w^3
-  const w2 = w._mulToPrecision(w, p);
-  const tol = new BigDecimal(10).pow(-(p + guard), prec);
-  const nTerms = Math.min(maxTerms, bernoulli.length);
-  for (let k = 0; k < nTerms; k++) {
-    const [bNum, bDen] = bernoulli[k];
-    const term = new BigDecimal(bNum.toString()).div(
-      new BigDecimal(bDen.toString()).mul(w2kp1),
-      prec
-    );
-    if (k > 0 && term.abs().lt(tol)) break;
-    result = result.add(term, prec);
-    w2kp1 = w2kp1._mulToPrecision(w2, p);
+  // Factoring out 1/w makes the remainder bound relative to ψ₁(w).
+  // After the first two terms, the remainder is at most 1/(6w³).
+  const inverse = BigDecimal.ONE.div(w, prec);
+  let factor = BigDecimal.ONE.add(inverse.mul(BigDecimal.HALF), prec);
+  if (w.exponent + w._digitCount() - 1 < Math.ceil((p + guard) / 2)) {
+    const bits = Math.ceil((p + guard) * Math.log2(10)) + 64;
+    const wFp = toGridBits(w, BigInt(bits));
+    const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'trigamma');
+    factor = factor.add(fromFixedPoint(seriesFp, bits, prec), prec);
   }
-
-  return result;
+  return result.add(inverse._mulToPrecision(factor, prec), prec);
 }
 
 /**

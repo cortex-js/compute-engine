@@ -62,6 +62,17 @@ describe('special-function precision dispatch', () => {
     );
   });
 
+  test('trigamma preserves relative precision when its result is tiny', () => {
+    const engine = new ComputeEngine({ precision: 200 });
+    const psi = engine.expr(['Trigamma', { num: '1.1e47' }]).N();
+    // mpmath at 400 digits, rounded to 200.
+    expect(psi.bignumRe?.toString()).toBe(
+      '9.0909090909090909090909090909090909090909090909504132231404958677685950' +
+      '413223140495867768595042574505384422739794640621086902078637615827698472' +
+      '32657150012521913348359629351364888554971199597229035109e-48'
+    );
+  });
+
   test('high-precision B(0.5, 0.5) = π', () => {
     // bigGamma uses Lanczos-7 which limits precision to ~15 digits
     // so just check that result is close to π

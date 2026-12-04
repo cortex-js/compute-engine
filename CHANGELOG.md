@@ -2,6 +2,10 @@
 
 ### Behavior Changes
 
+- **High-precision `Trigamma` preserves relative accuracy for large positive
+  arguments.** At 200 digits, `Trigamma(1.1e47)` now rounds correctly through
+  the last digit. It previously lost about ten digits.
+
 - BigDecimal `asin` preserves the requested precision for decimal inputs
   very close to `1` or `−1`, including `1 − 10⁻⁸⁵` at 50 digits (CE-2358).
 
@@ -38,6 +42,11 @@
   For π/2 rounded to 220 digits, `cos(15)` now gives `6.42378241168934e-221`.
 
 ### Performance
+
+- **High-precision `GammaLn`, `Digamma` and `Trigamma` build their shared
+  coefficients as needed.** On an ARM64 Mac at 5,000 digits, a fresh-engine
+  `GammaLn` call near 1 fell from 16.7 s to 3.5 s. Near 1,000,000, where
+  fewer terms are needed, it fell from 16.6 s to 0.12 s.
 
 - High-precision real `Digamma` reuses the binary Stirling series and cached
   coefficients used by `GammaLn`. It also sums the reciprocals used to shift
