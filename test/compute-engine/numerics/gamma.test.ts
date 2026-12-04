@@ -8,6 +8,7 @@ import {
   computeBernoulliEven,
   gammaln,
 } from '../../../src/compute-engine/numerics/special-functions';
+import { expectRelativeAccuracy } from '../../big-decimal/precision-test-helpers';
 
 describe('real Gamma kernel accuracy and range', () => {
   test('machine Γ(n) is bit-exact at integer arguments (= (n-1)!)', () => {
@@ -119,200 +120,34 @@ describe('machine log Gamma accuracy', () => {
 
 });
 
-// ---------- Helpers ----------
-
-/**
- * Extract the significant digit string from a numeric string.
- * Strips sign, decimal point, leading zeros. Preserves trailing zeros.
- */
-function sigDigits(s: string): string {
-  if (s.startsWith('-') || s.startsWith('+')) s = s.slice(1);
-  const eIdx = s.search(/[eE]/);
-  if (eIdx !== -1) s = s.slice(0, eIdx);
-  s = s.replace('.', '');
-  s = s.replace(/^0+/, '');
-  return s;
-}
-
-/**
- * Count matching significant digits between two numeric strings.
- * Returns the number of leading digits that agree.
- */
-function matchingDigits(a: string, b: string): number {
-  const da = sigDigits(a);
-  const db = sigDigits(b);
-  const len = Math.min(da.length, db.length);
-  for (let i = 0; i < len; i++) {
-    if (da[i] !== db[i]) return i;
-  }
-  return len;
-}
-
-/**
- * Compute factorial as a BigDecimal string.
- */
-function factorial(n: number): string {
-  let result = 1n;
-  for (let i = 2; i <= n; i++) result *= BigInt(i);
-  return result.toString();
-}
-
-// ================================================================
-// Gamma — compare against known exact values
-// ================================================================
-
-describe('Precision: Gamma (vs exact values)', () => {
-  let savedPrecision: number;
-
-  beforeEach(() => {
-    savedPrecision = BigDecimal.precision;
-  });
-
-  afterEach(() => {
-    BigDecimal.precision = savedPrecision;
-  });
-
-  function gammaReport(
-    label: string,
-    z: string,
-    refFn: (prec: number) => string
-  ): string {
-    const lines: string[] = [label];
-    for (const prec of [50, 100]) {
-      BigDecimal.precision = prec;
-      const ce = new ComputeEngine();
-      ce.precision = prec;
-      const result: BigDecimal = bigGamma(ce, new BigDecimal(z), ce.precision);
-      const resultStr = result.toString();
-      const ref = refFn(prec);
-      const digits = matchingDigits(resultStr, ref);
-      lines.push(
-        `  prec=${prec}: ${digits} matching digits — got ${resultStr.slice(
-          0,
-          50
-        )}${resultStr.length > 50 ? '...' : ''}`
-      );
+describe('arbitrary-precision Gamma', () => {
+  // Gamma(n) = (n - 1)! for positive integers.
+  test.each([50, 100, 500])(
+    'has exact integer values at %i digits',
+    (precision) => {
+      const ce = new ComputeEngine({ precision });
+      let factorial = 1n;
+      for (let n = 1; n <= 20; n++) {
+        const actual = bigGamma(ce, new BigDecimal(n), precision);
+        expect(actual.toBigInt()).toBe(factorial);
+        expect(actual.isInteger()).toBe(true);
+        factorial *= BigInt(n);
+      }
     }
-    return lines.join('\n');
-  }
+  );
 
-  // Gamma(n) = (n-1)! for positive integers
-
-  test('Gamma(1) = 1', () => {
-    expect(gammaReport('Gamma(1) = 0! = 1', '1', () => '1'))
-      .toMatchInlineSnapshot(`
-      "Gamma(1) = 0! = 1
-        prec=50: 1 matching digits — got 1
-        prec=100: 1 matching digits — got 1"
-    `);
-  });
-
-  test('Gamma(2) = 1', () => {
-    expect(gammaReport('Gamma(2) = 1! = 1', '2', () => '1'))
-      .toMatchInlineSnapshot(`
-      "Gamma(2) = 1! = 1
-        prec=50: 1 matching digits — got 1
-        prec=100: 1 matching digits — got 1"
-    `);
-  });
-
-  test('Gamma(3) = 2', () => {
-    expect(gammaReport('Gamma(3) = 2! = 2', '3', () => '2'))
-      .toMatchInlineSnapshot(`
-      "Gamma(3) = 2! = 2
-        prec=50: 1 matching digits — got 2
-        prec=100: 1 matching digits — got 2"
-    `);
-  });
-
-  test('Gamma(5) = 24', () => {
-    expect(gammaReport('Gamma(5) = 4! = 24', '5', () => '24'))
-      .toMatchInlineSnapshot(`
-      "Gamma(5) = 4! = 24
-        prec=50: 2 matching digits — got 24
-        prec=100: 2 matching digits — got 24"
-    `);
-  });
-
-  test('Gamma(10) = 362880', () => {
-    expect(gammaReport('Gamma(10) = 9! = 362880', '10', () => '362880'))
-      .toMatchInlineSnapshot(`
-      "Gamma(10) = 9! = 362880
-        prec=50: 6 matching digits — got 362880
-        prec=100: 6 matching digits — got 362880"
-    `);
-  });
-
-  test('Gamma(15) = 14!', () => {
-    expect(gammaReport('Gamma(15) = 14!', '15', () => factorial(14)))
-      .toMatchInlineSnapshot(`
-      "Gamma(15) = 14!
-        prec=50: 11 matching digits — got 87178291200
-        prec=100: 11 matching digits — got 87178291200"
-    `);
-  });
-
-  test('Gamma(20) = 19!', () => {
-    expect(gammaReport('Gamma(20) = 19!', '20', () => factorial(19)))
-      .toMatchInlineSnapshot(`
-      "Gamma(20) = 19!
-        prec=50: 18 matching digits — got 121645100408832000
-        prec=100: 18 matching digits — got 121645100408832000"
-    `);
-  });
-
-  // Gamma(1/2) = sqrt(pi)
-  test('Gamma(1/2) = sqrt(pi)', () => {
-    expect(
-      gammaReport('Gamma(1/2) = sqrt(pi)', '0.5', (prec) => {
-        BigDecimal.precision = prec + 50;
-        const ref = BigDecimal.PI.sqrt().toString();
-        BigDecimal.precision = prec;
-        return ref;
-      })
-    ).toMatchInlineSnapshot(`
-      "Gamma(1/2) = sqrt(pi)
-        prec=50: 49 matching digits — got 1.772453850905516027298167483341145182797549456122...
-        prec=100: 100 matching digits — got 1.772453850905516027298167483341145182797549456122..."
-    `);
-  });
-
-  // Gamma(3/2) = sqrt(pi)/2
-  test('Gamma(3/2) = sqrt(pi)/2', () => {
-    expect(
-      gammaReport('Gamma(3/2) = sqrt(pi)/2', '1.5', (prec) => {
-        BigDecimal.precision = prec + 50;
-        const ref = BigDecimal.PI.sqrt().div(BigDecimal.TWO).toString();
-        BigDecimal.precision = prec;
-        return ref;
-      })
-    ).toMatchInlineSnapshot(`
-      "Gamma(3/2) = sqrt(pi)/2
-        prec=50: 50 matching digits — got 0.886226925452758013649083741670572591398774728061...
-        prec=100: 100 matching digits — got 0.886226925452758013649083741670572591398774728061..."
-    `);
-  });
-
-  test('Gamma precision scales with BigDecimal.precision', () => {
-    // Integer Gamma is exact, and the half-integer approximation should
-    // retain well over machine precision.
-    const prec = 500;
-    BigDecimal.precision = prec;
-    const ce = new ComputeEngine();
-    ce.precision = prec;
-
-    // Integer: Gamma(10) = 9! = 362880 (exact)
-    const g10: BigDecimal = bigGamma(ce, new BigDecimal('10'), ce.precision);
-    expect(g10.toString()).toBe('362880');
-
-    // Half-integer: Gamma(1/2) = sqrt(pi)
-    BigDecimal.precision = prec + 50;
-    const sqrtPiRef = BigDecimal.PI.sqrt().toString();
-    BigDecimal.precision = prec;
-    const g05: BigDecimal = bigGamma(ce, new BigDecimal('0.5'), ce.precision);
-    const digits05 = matchingDigits(g05.toString(), sqrtPiRef);
-    expect(digits05).toBeGreaterThan(100);
-  });
+  test.each([50, 100, 500])(
+    'matches the half-integer identities at %i digits',
+    (precision) => {
+      const ce = new ComputeEngine({ precision });
+      const work = precision + 50;
+      const rootPi = BigDecimal.pi(work).sqrt(work);
+      const half = bigGamma(ce, BigDecimal.HALF, precision);
+      const threeHalves = bigGamma(ce, new BigDecimal('1.5'), precision);
+      expectRelativeAccuracy(half, rootPi, precision - 1);
+      expectRelativeAccuracy(threeHalves, rootPi.div(2, work), precision - 1);
+    }
+  );
 });
 
 // ================================================================
