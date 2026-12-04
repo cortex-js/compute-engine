@@ -6,102 +6,119 @@
   arguments.** At 200 digits, `Trigamma(1.1e47)` now rounds correctly through
   the last digit. It previously lost about ten digits.
 
-- BigDecimal `asin` preserves the requested precision for decimal inputs
-  very close to `1` or `−1`, including `1 − 10⁻⁸⁵` at 50 digits (CE-2358).
+- BigDecimal `asin` preserves the requested precision for decimal inputs very
+  close to `1` or `−1`, including `1 − 10⁻⁸⁵` at 50 digits (CE-2358).
 
-- Numeric scaling preserves fractional coordinates inside nested points.
-  For example, `3 · ((1/3, 2/3), (1, 1))` now gives `((1, 2), (3, 3))`
-  (CE-2360).
+- Numeric scaling preserves fractional coordinates inside nested points. For
+  example, `3 · ((1/3, 2/3), (1, 1))` now gives `((1, 2), (3, 3))` (CE-2360).
 
-- Numeric point scaling preserves fractional coordinates read from variables
-  or selected by a conditional. With `a = 1/3`, `3 · (a, 2/3)` now gives
-  `(1, 2)`, including when the point is passed to a scaling function
-  (CE-2356).
+- Numeric point scaling preserves fractional coordinates read from variables or
+  selected by a conditional. With `a = 1/3`, `3 · (a, 2/3)` now gives `(1, 2)`,
+  including when the point is passed to a scaling function (CE-2356).
 
-- Scaling a point with literal fractional coordinates in a function now
-  combines them with the scalar before rounding. Applying `p ↦ 3p` to `(1/3, 2/3)`
-  now gives `(1, 2)` under numeric evaluation (CE-2350).
+- Scaling a point with literal fractional coordinates in a function now combines
+  them with the scalar before rounding. Applying `p ↦ 3p` to `(1/3, 2/3)` now
+  gives `(1, 2)` under numeric evaluation (CE-2350).
 
-- With `d = 2/3`, numeric evaluation of `(2/7)/d` now rounds the exact
-  quotient `3/7` to `0.428571428571428571429` at 21 digits (CE-2354).
+- With `d = 2/3`, numeric evaluation of `(2/7)/d` now rounds the exact quotient
+  `3/7` to `0.428571428571428571429` at 21 digits (CE-2354).
 
-- Dividing a point held in a variable by a scalar preserves its exact
-  fractional coordinates until division. For `t = (2/7, −2)`, the first
-  coordinate of `t/3` now rounds to `0.0952380952380952380952` at 21 digits
-  (CE-2352).
+- Dividing a point held in a variable by a scalar preserves its exact fractional
+  coordinates until division. For `t = (2/7, −2)`, the first coordinate of `t/3`
+  now rounds to `0.0952380952380952380952` at 21 digits (CE-2352).
 
 - Multiplying a point held in a variable by a fraction now gives the same
   rounded coordinates as multiplying the point written out (CE-2260).
 
-- Numeric evaluation preserves small differences between large exact terms
-  in sums that also contain a decimal literal. For example,
+- Numeric evaluation preserves small differences between large exact terms in
+  sums that also contain a decimal literal. For example,
   `(10³⁰ + 1) − 10³⁰ + 1.5` now gives `2.5` at 21 digits (CE-2276).
 
-- BigDecimal sine and cosine preserve the sign and significant digits of
-  small results for decimal angles very close to their roots (CE-2348).
-  For π/2 rounded to 220 digits, `cos(15)` now gives `6.42378241168934e-221`.
+- BigDecimal sine and cosine preserve the sign and significant digits of small
+  results for decimal angles very close to their roots (CE-2348). For π/2
+  rounded to 220 digits, `cos(15)` now gives `6.42378241168934e-221`.
 
 ### Performance
 
-- **High-precision zeta is faster at small positive odd integers.** On an
-  ARM64 Mac, the warm 200-digit benchmark for `Zeta(3)` fell from 1.31 ms
-  to 0.11 ms. The series now uses exact integer weights and skips the π lookup.
+- **High-precision zeta is faster at small positive odd integers.** On an ARM64
+  Mac, the warm 200-digit benchmark for `Zeta(3)` fell from 1.31 ms to 0.11 ms.
+  The series now uses exact integer weights and skips the π lookup.
 
-- **Higher-order `PolyGamma` is faster at high precision.** On an ARM64 Mac,
-  a 1,000-digit evaluation of `PolyGamma(5, x)` near `x = 1.23457` fell
-  from 177 ms to 19 ms on a fresh engine and from 88 ms to 9 ms on a warm
-  engine.
+- **Higher-order `PolyGamma` is faster at high precision.** On an ARM64 Mac, a
+  1,000-digit evaluation of `PolyGamma(5, x)` near `x = 1.23457` fell from 177
+  ms to 19 ms on a fresh engine and from 88 ms to 9 ms on a warm engine.
 
 - **High-precision `GammaLn`, `Digamma` and `Trigamma` build their shared
   coefficients as needed.** On an ARM64 Mac at 5,000 digits, a fresh-engine
-  `GammaLn` call near 1 fell from 16.7 s to 3.5 s. Near 1,000,000, where
-  fewer terms are needed, it fell from 16.6 s to 0.12 s.
+  `GammaLn` call near 1 fell from 16.7 s to 3.5 s. Near 1,000,000, where fewer
+  terms are needed, it fell from 16.6 s to 0.12 s.
 
 - High-precision real `Digamma` reuses the binary Stirling series and cached
   coefficients used by `GammaLn`. It also sums the reciprocals used to shift
-  small arguments in fixed-point arithmetic. On an ARM64 Mac, these changes
-  and the faster Bernoulli table reduced a 1,000-digit `Digamma(1.2345678)`
-  call on a fresh engine from 545 ms to 67 ms. Subsequent calls at nearby
-  inputs fell from 8.7 ms to 2.0 ms.
+  small arguments in fixed-point arithmetic. On an ARM64 Mac, these changes and
+  the faster Bernoulli table reduced a 1,000-digit `Digamma(1.2345678)` call on
+  a fresh engine from 545 ms to 67 ms. Subsequent calls at nearby inputs fell
+  from 8.7 ms to 2.0 ms.
 
 - High-precision gamma, digamma and related functions build their shared table
   of exact Bernoulli numbers using Ramanujan’s recurrence. Raising engine
   precision reuses the entries already computed.
 
 - BigDecimal `atan` and `asin` reuse powers across blocks of their Taylor
-  series. At 5,000 digits this cut the time for `atan(0.4)` from 40 ms to
-  7.1 ms on an ARM64 Mac. Arguments to `atan` with magnitude at most one
-  also skip the fixed-point π calculation.
+  series. At 5,000 digits this cut the time for `atan(0.4)` from 40 ms to 7.1 ms
+  on an ARM64 Mac. Arguments to `atan` with magnitude at most one also skip the
+  fixed-point π calculation.
 
-- BigDecimal `atan` and `asin` use a shorter Taylor series at high
-  precision. Small reduced arguments skip the extra square roots.
+- BigDecimal `atan` and `asin` use a shorter Taylor series at high precision.
+  Small reduced arguments skip the extra square roots.
 
 - High-precision real exponentials and trigonometric functions now use
-  rectangular splitting. Sine and cosine reuse the same powers when
-  evaluating their Taylor series, which also speeds up tangent.
+  rectangular splitting. Sine and cosine reuse the same powers when evaluating
+  their Taylor series, which also speeds up tangent.
 
 - High-precision `DedekindEta` now generates the powers of the nome needed by
-  Euler’s pentagonal series at the working precision. This cuts both runtime
-  and the size of intermediate values for long sums.
+  Euler’s pentagonal series at the working precision. This cuts both runtime and
+  the size of intermediate values for long sums.
 
-- High-precision `Digamma` at negative arguments, `JacobiTheta`,
-  `DedekindEta`, and the incomplete elliptic
-  integrals F, E, and Π now compute sine and cosine together when they need
-  both for the same angle. For half-integer real parts of the reduced
-  argument, `DedekindEta` also evaluates its series with a real nome.
+- High-precision `Digamma` at negative arguments, `JacobiTheta`, `DedekindEta`,
+  and the incomplete elliptic integrals F, E, and Π now compute sine and cosine
+  together when they need both for the same angle. For half-integer real parts
+  of the reduced argument, `DedekindEta` also evaluates its series with a real
+  nome.
+
+### Benchmarks
+
+Median time per call at 200-digit precision, in microseconds (lower is better),
+compared with 0.128.10, the last release measured:
+
+| Expression         | CE 0.210.4 | CE 0.128.10 | SymPy | math.js |
+| ------------------ | ---------: | ----------: | ----: | ------: |
+| $\pi^2$            |         10 |         7.9 |   107 |      55 |
+| $\sin 1$           |         14 |          17 |   149 |     136 |
+| $\cos 1$           |         14 |          16 |   142 |     218 |
+| $\ln 2$            |         10 |          13 |   401 |   4,115 |
+| $e^{\pi}$          |         15 |          12 |   128 |   4,199 |
+| $\zeta(3)$         |         86 |       1,099 |   196 |       — |
+| $\Gamma(\tfrac13)$ |        131 |         592 |   209 |       — |
+| $\psi(\tfrac13)$   |        150 |         499 | 3,189 |       — |
+
+`ζ(3)` is 13× faster than in 0.128.10, `Γ(1/3)` 4.5× and `ψ(1/3)` 3.3×. The
+current build and 0.128.10 solve the same symbolic cases (antiderivatives,
+simplification, limits, definite integrals, equation solving). Mathematica was
+not available for this run, so there is no comparison with it.
 
 ### Resolved Issues
 
-- BigDecimal tangent preserves small nonzero results on both sides of a
-  multiple of π (CE-2346).
+- BigDecimal tangent preserves small nonzero results on both sides of a multiple
+  of π (CE-2346).
 
 - **High-precision `DedekindEta` preserves exact quarter turns.** For example,
   `DedekindEta(6 + i)` now has an exactly zero real part, and
   `DedekindEta(12 + i)` has an exactly zero imaginary part.
 
 - **User-defined functions again reject a list of ranges at a `matrix`
-  parameter** (CE-2272). In 0.210.3, passing `[1..2, 3..4]` could succeed.
-  Pass the rows as lists, such as `[[1, 2], [3, 4]]`.
+  parameter** (CE-2272). In 0.210.3, passing `[1..2, 3..4]` could succeed. Pass
+  the rows as lists, such as `[[1, 2], [3, 4]]`.
 
 ## 0.210.3 _2026-12-03_
 
@@ -109,8 +126,8 @@
 
 - A block local initialized with a character now infers `character | string`.
   The same rule applies to collection elements, so a local initialized with
-  `Characters(s)` infers `list<character | string>`. The compiler recognizes
-  the inferred union as text.
+  `Characters(s)` infers `list<character | string>`. The compiler recognizes the
+  inferred union as text.
 
 - A parameter with no declared type, piped into a call of a protocol member that
   no library function shares the name of, is placed by the value that it
