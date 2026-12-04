@@ -6,6 +6,7 @@ import {
   gamma,
   bigGamma,
   computeBernoulliEven,
+  getBernoulliRationals,
   gammaln,
 } from '../../../src/compute-engine/numerics/special-functions';
 import { expectRelativeAccuracy } from '../../big-decimal/precision-test-helpers';
@@ -167,6 +168,22 @@ describe('Bernoulli number computation', () => {
       [-3617n, 510n],
       [43867n, 798n],
     ]);
+  });
+
+  test('an interrupted extension preserves the cached prefix and can be retried', () => {
+    const ce = { _deadline: Infinity, _deadlineFrame: undefined };
+    const prefix = getBernoulliRationals(ce, 12);
+    const prefixLength = prefix.length;
+
+    ce._deadline = 0;
+    expect(() => getBernoulliRationals(ce, 30)).toThrow();
+    expect(getBernoulliRationals(ce, 12)).toBe(prefix);
+
+    ce._deadline = Infinity;
+    const grown = getBernoulliRationals(ce, 30);
+    expect(prefix).toHaveLength(prefixLength);
+    expect(grown).toEqual(computeBernoulliEven(grown.length));
+    expect(getBernoulliRationals(ce, 12)).toBe(grown);
   });
 
   test('can compute 200 Bernoulli numbers without error', () => {

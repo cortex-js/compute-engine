@@ -1730,14 +1730,30 @@ export function computeBernoulliEven(
   n: number,
   deadline?: number
 ): [bigint, bigint][] {
-  const result: [bigint, bigint][] = [];
+  return extendBernoulliEven([], n, deadline);
+}
+
+function extendBernoulliEven(
+  prefix: [bigint, bigint][],
+  n: number,
+  deadline?: number
+): [bigint, bigint][] {
+  const result = prefix.slice();
   // One common denominator per residue class, including the denominator of A_m.
   const denominators = [6n, 6n, 6n];
+
+  for (let j = 0; j < prefix.length; j++) {
+    if ((j & 255) === 0) checkDeadline(deadline);
+    const residue = (j + 1) % 3;
+    const common = denominators[residue];
+    const den = prefix[j][1];
+    denominators[residue] = (common / gcdBigint(common, den)) * den;
+  }
 
   // Products of six consecutive integers for the binomial updates.
   const falling = [0n, 0n, 0n, 0n, 0n, 0n];
 
-  for (let i = 1; i <= n; i++) {
+  for (let i = prefix.length + 1; i <= n; i++) {
     checkDeadline(deadline);
     const m = 2 * i;
     const upper = m + 3;
@@ -1788,7 +1804,7 @@ export function computeBernoulliEven(
  * 20 → 300 followed by `Gamma(1.23456789)` produced digits that diverged from
  * a fresh precision-300 engine starting at digit ~170 of a 300-digit result —
  * a genuine correctness bug, not just a performance one. A `WeakMap` keyed on
- * the engine instance is read/checked/rebuilt inline on every call, so it
+ * the engine instance is extended when a caller needs more terms, so it
  * can never go stale; the entry is reclaimed automatically when the engine is
  * garbage-collected (mirrors `factIndexCache` in
  * `boxed-expression/constraint-subject.ts`).
@@ -1805,7 +1821,7 @@ export function getBernoulliRationals(
   // Leave room for a small precision increase. Building a larger table costs
   // more per term as the exact numerators grow, so cap the extra work.
   const buildTerms = minTerms + Math.min(64, Math.ceil(minTerms / 2));
-  const table = computeBernoulliEven(buildTerms, ce._deadline);
+  const table = extendBernoulliEven(existing ?? [], buildTerms, ce._deadline);
   bernoulliCache.set(ce, table);
 
   // Return the full cached table (length ≥ minTerms), NOT a `minTerms` slice.

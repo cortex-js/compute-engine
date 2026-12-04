@@ -40,7 +40,8 @@
 ### Performance
 
 - High-precision gamma, digamma and related functions build their shared table
-  of exact Bernoulli numbers using Ramanujan’s recurrence.
+  of exact Bernoulli numbers using Ramanujan’s recurrence. Raising engine
+  precision reuses the entries already computed.
 
 - BigDecimal `atan` and `asin` reuse powers across blocks of their Taylor
   series. At 5,000 digits this cut the time for `atan(0.4)` from 40 ms to
