@@ -10,10 +10,14 @@
   Mac, warm 200-digit `Zeta(501)` fell from 2.63 ms to 0.006 ms.
 
 - **High-precision zeta is faster at positive noninteger orders.** On an ARM64
-  Mac, warm evaluations of `Zeta(1.5)` fell from 5.9 ms to 3.0 ms at 200
-  digits and from 297 ms to 131 ms at 1,000 digits.
+  Mac, warm evaluations of `Zeta(1.5)` fell from 5.9 ms to 1.05 ms at 200
+  digits and from 297 ms to 31 ms at 1,000 digits across the three zeta
+  and power changes.
 
 ### Bug Fixes
+
+- BigDecimal powers with a bounded half-integer exponent and coefficient
+  now use an integer square root and round decimal midpoints to even.
 
 - High-precision Hurwitz zeta retains correction terms when the distance
   from the order to an integer is too small for a JavaScript number. At

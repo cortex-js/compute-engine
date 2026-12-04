@@ -1022,7 +1022,8 @@ export class BigDecimal {
    * - Integer exponent: exact result via repeated squaring
    * - Zero exponent: 1 (for any non-NaN base)
    * - Negative integer exponent: pow(abs(n)).inv() (uses precision)
-   * - Non-integer exponent on positive base: exp(n * ln(this))
+   * - Non-integer exponent on positive base: square root and integer powers
+   *   for small half-integers, otherwise exp(n * ln(this))
    * - Non-integer exponent on negative base: NaN (real-valued result doesn't exist)
    *
    * Special cases:
@@ -1126,8 +1127,6 @@ export class BigDecimal {
       return result.toPrecision(prec);
     }
 
-    // Non-integer exponent path: use exp(n * ln(base))
-
     // Handle infinity base with non-integer exponent
     if (!this.isFinite()) {
       // +Inf ^ positive non-integer → +Inf
@@ -1147,6 +1146,48 @@ export class BigDecimal {
     // Negative base with non-integer exponent → NaN (not real-valued)
     if (this.significand < 0n) return BigDecimal.NAN;
 
+    const baseDigits = this._digitCount();
+    const decExpBase = this.exponent + baseDigits - 1;
+    if (n.exponent === -1 && n.significand % 5n === 0n) {
+      // Normalization removes trailing zeros, so n = odd / 2 exactly.
+      const odd = Number(n.significand / 5n);
+      const magnitude = Math.abs(odd);
+      // Bound the exact integer power and leave saturation near the exponent
+      // limits to exp().
+      if (
+        baseDigits * magnitude <= Math.max(1024, 4 * prec) &&
+        Math.abs(this.exponent * magnitude) < 8e15 &&
+        (Math.abs(decExpBase) + 1) * magnitude < 8e15
+      ) {
+        const coefficient = this.significand ** BigInt(magnitude);
+        const exponent = this.exponent * odd;
+        const digits = bigintDigits(coefficient);
+        const reciprocal = odd < 0;
+        // For coefficient > 1, the reciprocal's leading digit lies one
+        // decade below the negation of the coefficient's leading decade.
+        const decade = reciprocal
+          ? exponent - (coefficient === 1n ? 0 : digits)
+          : exponent + digits - 1;
+        const resultExponent = Math.floor(decade / 2) + 1 - prec;
+        const scale = exponent - 2 * resultExponent;
+        let numerator = reciprocal ? 1n : coefficient;
+        let denominator = reciprocal ? coefficient : 1n;
+        if (scale >= 0) numerator *= pow10(scale);
+        else denominator *= pow10(-scale);
+
+        // The scaled result is sqrt(numerator / denominator). Compare its
+        // exact square to the square of the midpoint above the integer root.
+        const lower = bigintSqrt(numerator / denominator);
+        const midpointTwice = 2n * lower + 1n;
+        const midpointSquared = denominator * midpointTwice * midpointTwice;
+        const squareTimesFour = 4n * numerator;
+        const roundUp =
+          squareTimesFour > midpointSquared ||
+          (squareTimesFour === midpointSquared && (lower & 1n) !== 0n);
+        return fromRaw(roundUp ? lower + 1n : lower, resultExponent);
+      }
+    }
+
     // Positive base, non-integer exponent: exp(n · ln(this)).
     //
     // ln() is computed to `precision` *relative* digits, so its absolute
@@ -1156,7 +1197,6 @@ export class BigDecimal {
     // extra digits, capped at 20: beyond |n·ln(this)| ≈ 10^17 the result's
     // decimal exponent exceeds the representable bound and exp() saturates
     // to 0/Infinity anyway.
-    const decExpBase = this.exponent + this._digitCount() - 1;
     const decExpN = n.exponent + n._digitCount() - 1;
     const argMag = decExpN + Math.log10(Math.abs(decExpBase) * 2.303 + 3) + 1;
     const extra = Math.min(20, Math.max(2, Math.ceil(argMag) + 2));

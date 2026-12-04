@@ -805,10 +805,72 @@ describe('pow()', () => {
   });
 
   test('non-integer exponent with a tiny base does not underflow', () => {
-    // (1e-200)^0.5 = 1e-100 — exercises ln/exp range reduction end-to-end.
+    // (1e-200)^0.5 = 1e-100 — exercises square-root range reduction.
     expect(new BigDecimal('1e-200').pow(new BigDecimal('0.5')).toString()).toBe(
       '1e-100'
     );
+  });
+
+  test.each([
+    [
+      '12.5',
+      '-1.5',
+      60,
+      '0.0226274169979695207808270195873551692571147500060311691708269',
+    ],
+    [
+      '0.00731',
+      '7.5',
+      40,
+      '9.536309271059108715956833088230351691472e-17',
+    ],
+    [
+      '1.000000000000000001',
+      '-127.5',
+      50,
+      '0.99999999999999987250000000000000819187499999999965',
+    ],
+    [
+      '2',
+      '0.5000000000000000001',
+      40,
+      '1.414213562373095048899714538556552797744',
+    ],
+  ])(
+    'power %s^%s at %i digits matches an independent reference',
+    (base, n, prec, expected) => {
+      // Values rounded from mpmath evaluated at 95 digits.
+      const result = new BigDecimal(base).pow(new BigDecimal(n), prec);
+      expect(result.toString()).toBe(expected);
+    }
+  );
+
+  test.each([
+    ['1.525224999999997530000000000001e20', 0.5, 3, '12300000000'],
+    ['1.525225e20', 0.5, 3, '12400000000'],
+    ['1.55002500000000024900000000000001', 0.5, 3, '1.25'],
+    ['0.639999999998400000000001e20', -0.5, 2, '1.3e-10'],
+    ['0.64e20', -0.5, 2, '1.2e-10'],
+    ['0.640000000001600000000001e20', -0.5, 2, '1.2e-10'],
+    ['0.25', 1.5, 2, '0.12'],
+    ['0.250000000000000001000000000000000001', 1.5, 2, '0.13'],
+    ['0.16', -1.5, 4, '15.62'],
+  ])(
+    'power %s^%s at %i digits rounds on the correct side of the midpoint',
+    (base, n, prec, expected) => {
+      expect(new BigDecimal(base).pow(n, prec).toString()).toBe(expected);
+    }
+  );
+
+  test('half-integer powers retain finite values at large decimal exponents', () => {
+    expect(new BigDecimal('1e1000').pow(-1.5).toString()).toBe('1e-1500');
+    expect(new BigDecimal('1e-1000').pow(-1.5).toString()).toBe('1e+1500');
+  });
+
+  test('half-integer powers saturate outside the decimal exponent range', () => {
+    const base = new BigDecimal('1e7000000000000000');
+    expect(base.pow(1.5).eq(BigDecimal.POSITIVE_INFINITY)).toBe(true);
+    expect(base.pow(-1.5).isZero()).toBe(true);
   });
 
   test('NaN base → NaN', () => {
