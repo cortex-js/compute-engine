@@ -335,7 +335,7 @@ const describeCoverage = process.env.EXPLAIN_LABEL_COVERAGE
 
 describeCoverage('explain: label coverage', () => {
   test('>= 90% of fired steps resolve to a registered label', () => {
-    const src = readFileSync(join(__dirname, 'simplify.test.ts'), 'utf-8');
+    const src = readFileSync(join(__dirname, 'simplify', 'simplify.test.ts'), 'utf-8');
 
     // Extract the first string argument of every `checkSimplify('...')` call.
     const inputs: string[] = [];

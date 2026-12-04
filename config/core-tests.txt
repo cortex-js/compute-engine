@@ -9,17 +9,18 @@
 
 test/compute-engine/evaluation/arithmetic.test.ts
 test/compute-engine/boxing/exactness-regressions.test.ts
-test/compute-engine/symbolic/simplify.test.ts
+test/compute-engine/symbolic/simplify/simplify.test.ts
 test/compute-engine/collections/collections.test.ts
 test/compute-engine/collections/linear-algebra.test.ts
 test/compute-engine/calculus/calculus.test.ts
+test/compute-engine/calculus/limits/limits.test.ts
 test/compute-engine/calculus/differentiation/basic-derivatives.test.ts
 test/compute-engine/calculus/integration/definite-integrals.test.ts
 test/compute-engine/calculus/integration/improper-integrals.test.ts
 test/compute-engine/calculus/integration/indefinite-integrals.test.ts
 test/compute-engine/calculus/integration/multiple-integrals.test.ts
 test/compute-engine/calculus/integration/numerical-results.test.ts
-test/compute-engine/symbolic/solve.test.ts
+test/compute-engine/symbolic/solve/solve.test.ts
 test/compute-engine/binding/functions.test.ts
 test/compute-engine/evaluation/relational-operators.test.ts
 test/compute-engine/evaluation/error-model.test.ts

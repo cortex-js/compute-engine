@@ -27,10 +27,22 @@ explain.
   `ND`, including higher orders, numeric fallback, and the derivative of an
   integral. Checking an antiderivative by differentiating it belongs with
   integration.
-- Keep limits, series, and shared calculus contracts directly under
-  `calculus/`. Put general rewriting, simplification, pattern matching,
-  and symbolic algebra under `symbolic/`. For example, simplifying the
-  body of an unevaluated `Integrate` or `D` belongs with simplification.
+- Use `calculus/limits/` for `Limit` and `NLimit`, including one-sided
+  behavior, limits at infinity, and symbolic points. Keep series and
+  shared calculus contracts directly under `calculus/`, including bounds
+  and index syntax shared by `Sum`, `Product`, and `Integrate`.
+- Use `symbolic/solve/` for equation solving, solution families, domain
+  constraints, and solver-specific rules. Solving a polynomial system
+  belongs here. Tests of the Gröbner basis algorithm itself belong in
+  `symbolic/polynomial/`, alongside factoring, polynomial arithmetic,
+  and number fields.
+- Use `symbolic/rules/` for shared matching, replacement, rule indexing
+  and dispatch, and the Fungrim identity provider. Use
+  `symbolic/simplify/` for simplifier results, exactness, and
+  simplifier-specific rules. For example, simplifying the body of an
+  unevaluated `Integrate` or `D` belongs with simplification.
+- Keep suites for standalone transforms such as `Expand` and
+  cross-operation tests such as `explain()` directly under `symbolic/`.
 - Use `numerics/` for direct quadrature kernel tests, `compilation/` for
   lowering and compiled execution, and the appropriate syntax or binding
   suite when parsing, serialization, or scope is the contract under test.

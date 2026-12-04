@@ -895,7 +895,7 @@ export function loadIdentities(
   //       shell entry from that table. Otherwise this loop skips the name,
   //       `report.declared` no longer equals the table, and the test
   //       "declares shell heads in the current scope"
-  //       (`test/compute-engine/symbolic/fungrim-loader.test.ts`) fails.
+  //       (`test/compute-engine/symbolic/rules/fungrim-loader.test.ts`) fails.
   for (const name of Object.keys(data.declarations).sort()) {
     if (!referenced.has(name)) continue;
     if (ce.lookupDefinition(name) !== undefined) continue; // never widen
