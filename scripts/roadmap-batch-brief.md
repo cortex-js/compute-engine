@@ -47,7 +47,10 @@ replaces every match or none without an error.
 
 Give each Jest test file by its path, never by a glob, because a glob that
 matches no file leaves Jest with no file argument, and Jest then runs the whole
-suite without the box lock.
+suite without the box lock. Do not pass `--testMatch`, because Jest takes each
+argument after it as one more pattern, so `--testMatch '**/*.test.ts' <path>`
+runs every test file. When Jest finds no test for a path that exists, stop and
+report it.
 
 The main tree is `{{REPO}}`.{{MACHINE}}
 
