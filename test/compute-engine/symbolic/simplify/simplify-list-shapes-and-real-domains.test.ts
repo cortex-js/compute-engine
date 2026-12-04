@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { compile, ComputeEngine } from '../../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../../src/math-json';
 import * as interruptible from '../../../../src/common/interruptible';
@@ -283,6 +284,7 @@ describe('simplify() under a time limit', () => {
     // file and outside jest's mock. The error is a cancellation, which the
     // rule that runs the loop lets through.
     const check = interruptible.checkDeadline;
+    const testFile = basename(__filename);
     const spy = jest
       .spyOn(interruptible, 'checkDeadline')
       .mockImplementation((...args) => {
@@ -291,7 +293,7 @@ describe('simplify() under a time limit', () => {
           .slice(1)
           .find(
             (line) =>
-              !line.includes('simplify-tycho-audit') &&
+              !line.includes(testFile) &&
               !line.includes('jest-mock')
           );
         if (caller?.includes('simplify-trig'))

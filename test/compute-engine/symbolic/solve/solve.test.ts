@@ -3473,7 +3473,7 @@ describe('SOLVE: A LIST IS AN ANSWER ONLY WHEN EACH REMOVAL IS DECIDED', () => {
     // `solve()`, `explain('solve')`). A list from which a candidate was
     // removed without a decision is not an answer.
     const { partialRootListReason } = jest.requireActual(
-      '../../../src/compute-engine/boxed-expression/solve-domain'
+      '../../../../src/compute-engine/boxed-expression/solve-domain'
     );
     const eq = ce.parse('(x-1)(x-a)=0');
     expect(
