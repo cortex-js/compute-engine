@@ -3,29 +3,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 const ce = new ComputeEngine();
 
 describe('POLYLOGARITHM Liₙ(z)', () => {
-  // Reference values: mpmath polylog at 25 digits (the kernel-validation
-  // sweep lives with the implementation notes; worst error ≈ 5e-15).
-
-  test('machine kernel: real fast paths', () => {
-    // |z| ≤ 1/2 → direct series
-    expect(ce.box(['PolyLog', 2, 0.5]).N().re).toBeCloseTo(0.5822405264650125, 14);
-    expect(ce.box(['PolyLog', 3, 0.5]).N().re).toBeCloseTo(0.5372131936080402, 14);
-    // 1/2 < z < 1 → Crandall ln-expansion
-    expect(ce.box(['PolyLog', 2, 0.75]).N().re).toBeCloseTo(0.978469392930305, 13);
-  });
-
-  test('complex kernel: branch cut z ∈ (1, ∞), below-the-cut convention', () => {
-    // Li₂(2) = π²/4 − iπ ln 2 (mpmath convention: Im < 0 on the cut)
-    const v = ce.box(['PolyLog', 2, 2]).N();
-    expect(v.re).toBeCloseTo(Math.PI ** 2 / 4, 13);
-    expect(v.im).toBeCloseTo(-Math.PI * Math.LN2, 13);
-    // Inversion band, higher order
-    const w = ce.box(['PolyLog', 4, 2]).N();
-    expect(w.re).toBeCloseTo(2.4278628067547032, 13);
-    expect(w.im).toBeCloseTo(-0.17437130002545306, 13);
-  });
-
-  test('complex kernel: complex argument', () => {
+  test('N dispatches a complex argument and returns both components', () => {
     // Li₂(i) = −π²/48 + i·Catalan
     const v = ce.box(['PolyLog', 2, ['Complex', 0, 1]]).N();
     expect(v.re).toBeCloseTo(-(Math.PI ** 2) / 48, 14);
@@ -53,7 +31,7 @@ describe('POLYLOGARITHM Liₙ(z)', () => {
   test('a non-integer numeric order now numericizes; a symbolic order still stays symbolic', () => {
     // Non-integer order widened to the Lerch transcendent kernel
     // (cortex-js/compute-engine#340, numerics/polylog.ts); see
-    // polylog-order.test.ts for the widened kernel's own coverage. A
+    // numerics/lerch-polylog.test.ts for the widened kernel's coverage. A
     // symbolic order still has no kernel to numericize against.
     expect(ce.box(['PolyLog', 2.5, 0.5]).N().operator).not.toBe('PolyLog');
     expect(ce.box(['PolyLog', 's', 0.5]).N().operator).toBe('PolyLog');

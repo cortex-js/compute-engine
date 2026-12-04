@@ -16,11 +16,10 @@
  * regions that no method of theirs covers (the `nan` field of a case).
  * Without the browser the value tests are skipped.
  *
- * The standard run takes every 7th point of each grid of more than 100
- * points, about 1,000 points in all; the nightly run (CE_NIGHTLY=1) takes
- * every point, about 6,300. Each batch uses one shader program to read both
- * components. Both tiers include the named points near zeros, poles and
- * branch cuts.
+ * Complex-order PolyLog uses one shader and stored finite reference values
+ * in both tiers. The full complex-order grids run in the nightly tier
+ * (CE_NIGHTLY=1). The standard run takes every seventh point of the other
+ * grids larger than 100 points. The nightly run takes every point.
  */
 
 import { existsSync } from 'node:fs';
@@ -28,6 +27,8 @@ import { Complex } from 'complex.js';
 import { compile } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
+import { GLSL_COMPLEX_SPECIAL_HELPERS } from '../../../../src/compute-engine/compilation/ir/glsl-complex-special-helpers';
+import { gpuPolyLogModel } from '../../gpu-lerch-f32-model';
 
 type Json = unknown;
 type Cx = { re: number; im: number };
@@ -115,6 +116,19 @@ describe('CE-1600: the complex special functions compile on GLSL', () => {
     expect(glsl(['PolyGamma', 'n', 'x']).code).toMatch(/^_gpu_ir_polygamma\(/);
     expect(glsl(['Gamma', 'x']).code).toMatch(/^_gpu_ir_gamma\(/);
     expect(glsl(['Zeta', 'x']).code).toMatch(/^_gpu_ir_zeta\(/);
+  });
+
+  test('the f32 model of PolyLog gives a pole at z = 1 for real s < 1', () => {
+    for (const s of [0.5, -4.038, -2, 0, -1])
+      expect(gpuPolyLogModel(s, 1)).toBe(Infinity);
+  });
+
+  test('LerchPhi tests z = 1 before the route by PolyLog', () => {
+    const body = GLSL_COMPLEX_SPECIAL_HELPERS._gpu_ir_clerch_phi;
+    const hurwitz = body.indexOf('_gpu_ir_churwitz_zeta(s, a)');
+    const polylog = body.indexOf('_gpu_ir_cpolylog(s, z)');
+    expect(hurwitz).toBeGreaterThan(0);
+    expect(polylog).toBeGreaterThan(hurwitz);
   });
 });
 
@@ -246,6 +260,7 @@ type ValueCase = {
   label: string;
   json: Json;
   points: number[][];
+  nightlyOnly?: boolean;
   /** The interpreter's value at the point (re, im) of `z`. */
   value: (re: number, im: number) => Cx;
   /** The largest error allowed at the point, for the value `v`. */
@@ -325,6 +340,7 @@ const VALUE_CASES: ValueCase[] = [
       label: `PolyLog(${sr} + ${si}i, z)`,
       json: ['PolyLog', ['Complex', sr, si], 'z'],
       points: si === 0 ? grid(steps(-6, 6, 0.75), steps(-6, 6, 0.75)) : grid(steps(-4, 4, 1), steps(-4, 4, 1)),
+      nightlyOnly: si !== 0,
       value: (re, im) => ce.function('PolyLog', [complexOf(sr, si), complexOf(re, im)]).N(),
       tolerance: (_re, _im, v) => 3e-5 * size(v),
       // The inversion formula for a Re s > 1 that is not an integer.
@@ -337,6 +353,7 @@ const VALUE_CASES: ValueCase[] = [
     label: 'PolyLog(4 + 10i, z)',
     json: ['PolyLog', ['Complex', 4, 10], 'z'],
     points: [...grid(steps(-6, 6, 2), steps(-6, 6, 2)), [-6, -2.25], [-5.25, -1.5]],
+    nightlyOnly: true,
     value: (re, im) => ce.function('PolyLog', [complexOf(4, 10), complexOf(re, im)]).N(),
     tolerance: (_re, _im, v) => 3e-5 * size(v),
     nan: () => true,
@@ -368,7 +385,8 @@ const VALUE_CASES: ValueCase[] = [
 function complexShader(
   code: string,
   preamble: string,
-  output: 'real' | 'selected' = 'real'
+  output: 'real' | 'selected' = 'real',
+  withOrder = false
 ) {
   return [
     '#version 300 es',
@@ -377,9 +395,10 @@ function complexShader(
     'uniform float u_re;',
     'uniform float u_im;',
     ...(output === 'selected' ? ['uniform int u_component;'] : []),
+    ...(withOrder ? ['uniform float u_sr;', 'uniform float u_si;'] : []),
     'out vec4 fragColor;',
     preamble,
-    `vec2 userFn(vec2 z) { return ${code}; }`,
+    `vec2 userFn(vec2 z) { ${withOrder ? 'vec2 order = vec2(u_sr, u_si); ' : ''}return ${code}; }`,
     `void main() { fragColor = vec4(userFn(vec2(u_re, u_im))${output === 'selected' ? '[u_component]' : '.x'}, 0.0, 0.0, 0.0); }`,
   ].join('\n');
 }
@@ -393,7 +412,41 @@ function complexShader(
     }, 60_000);
     afterAll(async () => driver?.stop());
 
-    test.each(VALUE_CASES.map((c) => [c.label, c] as const))(
+    test('complex-order PolyLog agrees with stored finite values', async () => {
+      const r = glsl(['PolyLog', 'w', 'z'], { vars: { w: 'order' } });
+      const source = complexShader(r.code, r.preamble ?? '', 'selected', true);
+      // mpmath 1.4.1, 50 digits. All input components are exact float32s.
+      // The first two points cover the series and logarithmic expansion.
+      const cases = [
+        // [order real, order imaginary, z real, z imaginary, expected real, expected imaginary]
+        [0.5, 3, 0.25, 0.125, 0.26544143274831404, 0.05976185450120696],
+        [0.5, 3, -2, 1, -2.89423249493009, -1.2799656736381057],
+        [4, 10, 0.25, 0.125, 0.25444913656231846, 0.12640036557150643],
+      ] as const;
+      const values = await driver.evaluate(
+        cases.flatMap(([u_sr, u_si, u_re, u_im]) =>
+          (['re', 'im'] as const).map((component, u_component) => ({
+            name: `PolyLog(${u_sr} + ${u_si}i, ${u_re} + ${u_im}i) ${component}`,
+            source,
+            uniforms: { u_sr, u_si, u_re, u_im },
+            ints: { u_component },
+          }))
+        )
+      );
+      cases.forEach(([, , , , re, im], i) => {
+        const [x, y] = values.slice(2 * i, 2 * i + 2);
+        if (!x.ok) throw new Error(`${x.name}: ${x.log}`);
+        if (!y.ok) throw new Error(`${y.name}: ${y.log}`);
+        const error = Math.hypot(x.value - re, y.value - im);
+        expect(error).toBeLessThanOrEqual(3e-5 * Math.hypot(re, im));
+      });
+    }, 120_000);
+
+    test.each(
+      VALUE_CASES.filter((c) => NIGHTLY || !c.nightlyOnly).map(
+        (c) => [c.label, c] as const
+      )
+    )(
       '%s gives the interpreter value',
       async (_, c) => {
         const r = glsl(c.json);
