@@ -318,6 +318,9 @@
 - **High-precision real `Trigamma` evaluates faster for small arguments.**
   On an ARM64 Mac, a warm evaluation of `Trigamma(7.4)` fell from 232 µs
   to 79 µs at 200 digits and from 3.78 ms to 2.05 ms at 1,000 digits.
+  For the recurring decimal in `Trigamma(1/3)`, a further improvement
+  reduced a warm evaluation from 230 µs to 174 µs at 200 digits and
+  from 9.94 ms to 8.25 ms at 1,000 digits.
 
 - **High-precision `Gamma` and `LogGamma` build long Bernoulli tables
   with a tangent-number recurrence.** On an ARM64 Mac the first
