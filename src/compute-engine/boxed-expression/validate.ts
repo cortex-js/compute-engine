@@ -14,6 +14,7 @@ import {
 } from '../collection-utils.js';
 
 import {
+  BARE_SET_STRUCTURAL_TYPE,
   COLLECTION_SHAPE_TYPE,
   INDEXED_COLLECTION_SHAPE_TYPE,
 } from '../../common/type/primitive.js';
@@ -140,6 +141,7 @@ import { constructorFunctionType } from './definition-guards.js';
 import { isWildcard } from './pattern-utils.js';
 import { isTensorValue } from './tensor-view.js';
 import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
+import { isSetRefusingEvaluate } from './numeric-canonical-registry.js';
 import {
   isSymbol,
   isFunction,
@@ -341,6 +343,70 @@ export function numericOperandTypeRefused(
   if (typeCouldBeNumericCollection(t) || typeCouldBeNumericTuple(t))
     return false;
   return provablyDisjoint(t, 'number');
+}
+
+/**
+ * True when an application of the operator `def` to operands of the types
+ * `operandTypes` always evaluates to an `incompatible-type` error because an
+ * operand is a set. The type of such an application is `error`, as its
+ * value is: `2·{1, 2}` was typed `number`, and `2 + {1, 2}` was typed
+ * `integer | set<integer>`.
+ *
+ * Canonicalization admits a set at a numeric parameter, because a set is a
+ * collection (`typeCouldBeNumericCollection`), but the evaluation does not
+ * map an operator over a set: a set has no positions to pair with the cells
+ * of a list. So the evaluation refuses it:
+ *
+ * - a broadcastable operator that is not lazy and is not a user function
+ *   refuses an operand that is a set at a parameter whose declared type is a
+ *   number type (`unindexedCollectionOperandError`, `boxed-function.ts`, with
+ *   the same parameter test). `Abs` of a set is its number of elements, and
+ *   is not refused;
+ * - the `evaluate` handlers of the library `Add` and `Multiply`, which are
+ *   lazy, refuse a set operand themselves (`nonNumericOperandError`),
+ *   although the parameter of `Add` is `value`. A definition that keeps one
+ *   of these handlers is refused, and one that replaces it is not
+ *   (`isSetRefusingEvaluate`).
+ *
+ * An operand is a set when its type is a subtype of `set` and is not
+ * `never`. A type that may be a set or something else (`set<integer> |
+ * integer`) is not refused. An operand typed `never` makes the application
+ * `never`, so this answer is then `false`.
+ *
+ * The test reads the type of the operand, not its value. A symbol declared
+ * `set<integer>` that has no value is a set here: `Floor(S)` is typed
+ * `error`, because every value that `S` can get makes it an error, although
+ * its evaluation stays `floor(S)` until `S` has a value.
+ */
+export function setOperandRefused(
+  engine: ComputeEngine,
+  operator: string,
+  def: BoxedOperatorDefinition,
+  operandTypes: ReadonlyArray<Type>
+): boolean {
+  if (def.broadcastable !== true || def.isUserFunctionDefinition) return false;
+  if (operandTypes.some((t) => t === 'never')) return false;
+  const isSet = (t: Type) => isSubtype(t, BARE_SET_STRUCTURAL_TYPE);
+  if (!operandTypes.some(isSet)) return false;
+  if (def.lazy === true) return isSetRefusingEvaluate(def.evaluate);
+  if (operator === 'Abs' && operandTypes.length === 1) return false;
+  const sig = def.signature.type;
+  if (typeof sig === 'string' || sig.kind !== 'signature') return false;
+  const args = sig.args ?? [];
+  const optArgs = sig.optArgs ?? [];
+  const kinds = kindTypeNames(engine);
+  return operandTypes.some((t, i) => {
+    if (!isSet(t)) return false;
+    const param =
+      i < args.length
+        ? args[i].type
+        : i < args.length + optArgs.length
+          ? optArgs[i - args.length].type
+          : sig.variadicArg?.type;
+    return (
+      param !== undefined && isSubtype(withoutKindArms(param, kinds), 'number')
+    );
+  });
 }
 
 /**

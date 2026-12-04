@@ -104,7 +104,10 @@ import {
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
 import { withSourceOffsetsOf } from '../boxed-expression/negate.js';
 import { numericCanonicalHandler } from '../boxed-expression/canonical-numeric.js';
-import { recordNumericCanonicalDefinitions } from '../boxed-expression/numeric-canonical-registry.js';
+import {
+  recordNumericCanonicalDefinitions,
+  registerSetRefusingEvaluate,
+} from '../boxed-expression/numeric-canonical-registry.js';
 import { rangeCount } from '../numerics/range-count.js';
 
 import {
@@ -18004,6 +18007,18 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 // (`numeric-canonical-registry.ts`).
 for (const table of ARITHMETIC_LIBRARY)
   recordNumericCanonicalDefinitions(table);
+
+// The `evaluate` handlers of `Add` and `Multiply` give the
+// `incompatible-type` error for an operand that is a set, so a call that
+// keeps one of them is typed `error` for such an operand (`setOperandRefused`
+// in `validate.ts`).
+for (const table of ARITHMETIC_LIBRARY) {
+  for (const name of ['Add', 'Multiply']) {
+    const def = (table as Record<string, { evaluate?: unknown }>)[name];
+    if (typeof def?.evaluate === 'function')
+      registerSetRefusingEvaluate(def.evaluate);
+  }
+}
 
 /**
  * The numeric value of the infinite sum `Σ body` over `limits` from its

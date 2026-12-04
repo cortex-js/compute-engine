@@ -594,6 +594,7 @@ import {
   isCollectionSourceOperator,
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
+  setOperandRefused,
 } from './validate.js';
 import {
   admissionOf,
@@ -16938,6 +16939,19 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     if (
       runsLibraryCanonicalForm(expr.engine, expr.operator, def) &&
       addsPointToNumberCollection(expr.operator, () =>
+        expr.ops.map((x) => x.type.type)
+      )
+    )
+      return 'error';
+    // An operand that is a set, at a numeric parameter of a library
+    // operator that maps over its operands, makes the evaluation an
+    // `incompatible-type` error: `2·{1, 2}` is typed `error`, as its value
+    // is (`setOperandRefused`).
+    if (
+      setOperandRefused(
+        expr.engine,
+        expr.operator,
+        def,
         expr.ops.map((x) => x.type.type)
       )
     )

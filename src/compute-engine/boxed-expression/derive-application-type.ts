@@ -82,6 +82,7 @@ import {
   absentPredicateAnswer,
   collectionCellsProvablyNonNumeric,
   numericOperandTypeRefused,
+  setOperandRefused,
 } from './validate.js';
 import {
   functionLiteralParameterName,
@@ -958,6 +959,18 @@ export function deriveApplicationType(
     runsLibraryCanonicalForm(engine, operator, def) &&
     addsPointToNumberCollection(
       operator,
+      operands.map((d) => d.type)
+    )
+  )
+    return 'error';
+  // An operand that is a set, at a numeric parameter of a library operator
+  // that maps over its operands, is typed `error`, as at the call site
+  // (`type()` in `boxed-function.ts`, `setOperandRefused`).
+  if (
+    setOperandRefused(
+      engine,
+      operator,
+      def,
       operands.map((d) => d.type)
     )
   )

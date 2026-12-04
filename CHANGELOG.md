@@ -18,6 +18,17 @@
 
 ### Resolved Issues
 
+- **An arithmetic operation with an operand that is a set has the type
+  `error`, as its value has** (CE-2327). `2·{1, 2}` had the type `number`, and
+  `2 + {1, 2}` had the type `integer | set<integer>`, but the value of each is
+  an `incompatible-type` error, because an operator does not map over a set.
+  Now both have the type `error`. The same applies to `Sin`, `Sqrt`, `Power`
+  and the other operators that map over their operands, at a parameter that
+  takes a number: with `S` declared as `set<number>`, `Sin(S)` has the type
+  `error`. A call of a function whose body does such an operation has the type
+  `error` too. `Abs` of a set is the number of elements of the set, and is not
+  changed.
+
 - **`\rule[raise]{width}{height}` parses as spacing, as `\hspace`** (CE-2325).
   In the raw form, `y=x\rule{0pt}{3ex}` was
   `Equal(y, InvisibleOperator(x, Error("unexpected-command", "\rule"), 0, p, t, 3, e, x))`:

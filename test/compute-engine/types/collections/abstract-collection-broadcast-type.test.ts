@@ -159,7 +159,9 @@ describe('ELEMENT-WISE OPERATOR OVER AN ABSTRACT COLLECTION: STATIC TYPE', () =>
   test('set, list and dictionary declarations keep their typing', () => {
     ce.declare('S', 'set<number>');
     ce.declare('L', 'list<number>');
-    expect(ce.box(['Sin', 'S']).type.toString()).toBe('number');
+    // A set at the numeric parameter of `Sin` is an `incompatible-type`
+    // error: the evaluation does not map over a set (CE-2327).
+    expect(ce.box(['Sin', 'S']).type.toString()).toBe('error');
     expect(ce.box(['Sin', 'L']).type.toString()).toBe('list<number>');
   });
 });

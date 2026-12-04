@@ -209,9 +209,10 @@ describe('Interval target — collection values across a user-function boundary'
   test('a scalar-parameter helper over a set argument fails closed', () => {
     const ce = engine();
     ce.declare('S', 'set<number>');
-    // A set is not an indexed collection: the shape of the call is not
-    // settled, so the call declines.
-    declines(ce, 'f(S)', 'outside-profile');
+    // A set is not an indexed collection: the body `x^2` does not map over
+    // it, so the call is typed `error` (CE-2327), and the compilation
+    // declines.
+    declines(ce, 'f(S)', 'static-type-error');
   });
 
   test('a Map-bodied helper of unknown width (a comprehension over 1..n)', () => {
