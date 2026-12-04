@@ -182,9 +182,71 @@ export function exactRealValueOf(
     }
   }
   if (!isTransitivelyPure(original)) return undefined;
-  if (readsRecordedParameter(original)) return undefined;
-  const value = original.evaluate();
+  const operand = readsRecordedParameter(original)
+    ? withRecordedArguments(original)
+    : original;
+  if (operand === undefined) return undefined;
+  const value = operand.evaluate();
   return isExactRealLiteral(value) ? value : undefined;
+}
+
+/**
+ * `expr` with each parameter that `readsRecordedParameter()` counts
+ * replaced by the argument its activation records, for an exact evaluation
+ * of `expr` near a jump; `undefined` when `expr` can iterate.
+ *
+ * Such a parameter is bound to the float of the argument, so an exact
+ * evaluation of `expr` reads that float. With the recorded argument in its
+ * place, the evaluation gives the exact value of `expr`: with
+ * `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
+ * `r((25! − 1)/(2·24!)).N()` was 25, the floor of twice the float `12.5`,
+ * where the value is 24.
+ *
+ * The cost is one exact evaluation of `expr`, made only near a jump. So
+ * `expr` must not iterate on the exact argument, where an exact rational
+ * can double in size at each step: each application in it is a library
+ * operator that is not scoped (no `Sum`, no loop, no function literal, no
+ * user function), and no symbol in it names a function, which `Iterate`,
+ * `Fold` or `Map` would apply again and again (`Iterate(Square, x, 20)`),
+ * or holds a value that is not a number, which could name one
+ * (`sq := Square`, `Apply(At(L, 1), x)`). Each other symbol reads its
+ * value in the current scope, as in `expr`. A recorded argument has no free
+ * symbol (`exactArgumentSources` in `function-utils.ts`), so it reads the
+ * same in the body as in the caller.
+ */
+function withRecordedArguments(expr: Expression): Expression | undefined {
+  const ce = expr.engine;
+  const scope = ce.context.lexicalScope;
+  // With no prototype, a parameter named `constructor` is not already a key.
+  const substitution: Record<string, Expression> = Object.create(null);
+  const pending: Expression[] = [expr];
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (isSymbol(node)) {
+      if (Object.hasOwn(substitution, node.symbol)) continue;
+      const def = ce.lookupDefinition(node.symbol);
+      if (def === undefined) continue;
+      if ('operator' in def) return undefined;
+      if (!('value' in def)) continue;
+      const source = exactArgumentSourceOf(def.value, scope);
+      if (
+        source !== undefined &&
+        !boundValueIsExactSource(def.value.value, source)
+      ) {
+        substitution[node.symbol] = source;
+        continue;
+      }
+      const value = def.value.value;
+      if (value !== undefined && !isNumber(value)) return undefined;
+      continue;
+    }
+    if (!isFunction(node)) continue;
+    const def = node.operatorDefinition;
+    if (def === undefined || def.isUserFunctionDefinition || node.isScoped)
+      return undefined;
+    pending.push(...node.ops);
+  }
+  return expr.subs(substitution);
 }
 
 /**
@@ -217,10 +279,10 @@ export function readsRecordedParameter(expr: Expression): boolean {
 
 /**
  * True when a jump evaluated with no numeric request must still read the
- * exact argument behind its operand: `written`, the operand as written, is
- * a parameter whose activation records the argument the caller wrote
- * (`exact-argument-source.ts`), and `value`, the operand evaluated, is the
- * float it is bound to.
+ * exact argument behind its operand: `written`, the operand as written,
+ * reads a parameter whose activation records the argument the caller wrote
+ * (`exact-argument-source.ts`), and `value`, the operand evaluated, is a
+ * float.
  *
  * An activation records the written arguments only under `.N()`, and only
  * the last statement of a body is evaluated with the numeric request
@@ -232,14 +294,15 @@ export function readsRecordedParameter(expr: Expression): boolean {
  * as it does under the request, and keeps the result form of an exact
  * evaluation.
  *
- * Only a bare parameter is read: an operand that computes from it
- * (`Floor(2x)`) has no exact value (`readsRecordedParameter()`).
+ * An operand that computes from the parameter (`Floor(2x)`) is read the
+ * same way: its exact value is computed with the recorded argument in place
+ * of the parameter (`withRecordedArguments()`), only near the jump.
  */
 export function readsApproximatedParameter(
   written: Expression | undefined,
   value: Expression
 ): boolean {
-  if (written === undefined || !isSymbol(written)) return false;
+  if (written === undefined || isNumber(written)) return false;
   if (!isNumber(value) || value.isExact) return false;
   return readsRecordedParameter(written);
 }

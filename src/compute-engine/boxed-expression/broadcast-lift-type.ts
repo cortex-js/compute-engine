@@ -3699,16 +3699,35 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // operator maps such a list at its leaves, and `broadcastable<E>`
     // (`E | tensor<E>`) does not hold the value: with `L := [[[1], [2, 3]]]`,
     // `2·L[1]` is `[[2], [4, 6]]`. The answer is then `E | list<E |
-    // list<any>>`, which holds a list of any depth and shape.
+    // list<any>>`, which holds a list of any depth and shape. A trigger
+    // typed `broadcastable<T>` whose `T` can hold a list of an open length
+    // (`list<integer>`) can hold a ragged list too (`[[1, 2], [3]]`), and
+    // gets the same answer when the per-element result cannot hold such a
+    // list (`v < 2` is `[[True, False], [False]]`, which `broadcastable<
+    // boolean>` does not hold). A per-element result that can hold it
+    // (`list<integer>` for `-v`) keeps `broadcastable<E>`, which holds the
+    // value. Such a trigger holds a point only when `T` has a tuple arm, so
+    // only then does the answer get the `tuple` arm of a top-typed trigger
+    // (`sin(v)` is `number | list<number | list<any>>`).
+    const triggerViews = views.filter(
+      (v, i) => mappable(i) && isPossiblyCollectionTypedView(v)
+    );
+    const openTop = triggerViews.some((v) => hasOpenTopType(v));
+    const ragged = openTop
+      ? []
+      : triggerViews.filter((v) => mayHoldRaggedList(v.type));
     if (
-      views.some(
-        (v, i) =>
-          mappable(i) && isPossiblyCollectionTypedView(v) && hasOpenTopType(v)
-      )
+      openTop ||
+      (ragged.length > 0 && !mayHoldOpenLengthList(elements, undefined))
     )
       return openTriggerBroadcastType(
         elements,
-        input.armwiseTupleArms === true
+        input.armwiseTupleArms === true &&
+          (openTop ||
+            ragged.some((v) => {
+              const t = broadcastableElementsOf(v.type);
+              return t !== undefined && hasTupleArm(t);
+            }))
       );
     return broadcastableOf(elements);
   }
@@ -4076,6 +4095,69 @@ export function openTriggerBroadcastType(
     kind: 'list',
     elements: widen(cell, { kind: 'list', elements: 'any' }),
   });
+}
+
+/** Whether a value of type `t` can be a list whose rows differ in length:
+ * `any`, `value`, or a `broadcastable<T>` whose `T` can hold a list of an
+ * open length (`list<integer>`, an alias `lcyc = lcyc | list<integer>`). A
+ * `broadcastable<list<integer^2>>` is regular: its rows have two cells. */
+export function mayHoldRaggedList(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (r === 'any' || r === 'value') return true;
+  return (
+    typeof r !== 'string' &&
+    r.kind === 'broadcastable' &&
+    mayHoldOpenLengthList(r.elements, undefined)
+  );
+}
+
+/** Whether a value of the element type `t` can be a list whose length the
+ * type does not fix. Read as `mayBeListElement()`, except that a list of
+ * fixed dimensions is read through its cells. */
+export function mayHoldOpenLengthList(t0: Type, seen0: AliasDescent): boolean {
+  const unfolded = unfoldAliasOnDescent(t0, seen0);
+  if (unfolded === undefined) return true;
+  const t = unfolded.type;
+  if (typeof t === 'object' && t.kind === 'list') {
+    const dims = t.dimensions;
+    if (dims !== undefined && dims !== null && dims.every((d) => d >= 0))
+      return mayHoldOpenLengthList(t.elements, unfolded.seen);
+    return true;
+  }
+  if (typeof t === 'object' && t.kind === 'union')
+    return t.types.some((m) => mayHoldOpenLengthList(m, unfolded.seen));
+  return mayBeListElement(t, unfolded.seen);
+}
+
+/** Whether a value of the element type `t` may be a list: a top type, a
+ * bare collection name, a list or an abstract indexed collection, or a
+ * union with such an arm. The alias is unfolded under the descent guard
+ * `seen`, and an alias that the guard cuts (it names itself as a union arm)
+ * answers `true`: nothing is known about its values. */
+export function mayBeListElement(t0: Type, seen0: AliasDescent): boolean {
+  const unfolded = unfoldAliasOnDescent(t0, seen0);
+  if (unfolded === undefined) return true;
+  const t = unfolded.type;
+  const seen = unfolded.seen;
+  if (typeof t === 'string')
+    return (
+      t === 'any' ||
+      t === 'unknown' ||
+      t === 'value' ||
+      t === 'expression' ||
+      t === 'list' ||
+      t === 'collection' ||
+      t === 'indexed_collection'
+    );
+  if (
+    t.kind === 'list' ||
+    t.kind === 'collection' ||
+    t.kind === 'indexed_collection' ||
+    t.kind === 'broadcastable'
+  )
+    return true;
+  if (t.kind === 'union') return t.types.some((m) => mayBeListElement(m, seen));
+  return false;
 }
 
 /**

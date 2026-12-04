@@ -54,7 +54,11 @@ import {
   withArbitraryIndexes,
 } from './arbitrary-constants.js';
 import { holdsKindValue } from './residue-class.js';
-import { shadowsLibraryName } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  shadowsLibraryName,
+  shadowsLibraryOperator,
+} from '../library-shadowing.js';
 import { halfTurnAngle } from './trigonometry.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
 
@@ -669,7 +673,7 @@ function evaluateSolveOperands(
   // whose operator is `Simplify`. Full evaluation would be unsound here
   // (relational collapse, unknown-value substitution) — see
   // `reduceTransformerHead`.
-  let specs = parseSolveSpecs(ops.slice(1));
+  const specs = parseSolveSpecs(ops.slice(1));
   if (specs === undefined) return undefined; // invalid spec → stay inert
 
   // A user function called in the equation reads a symbol with the name of
@@ -704,7 +708,37 @@ function evaluateSolveOperands(
   // also covers the doubly-contradictory case where the unknown both carries a
   // value AND is reintroduced by another bound symbol's value (`s := (9-w²)/4`,
   // `w := 9`): resolving `s` re-introduces `w`, which is still valueless here.
-  let ceq = reduceWithUnknownsShielded(ce, eq, specs);
+  const reduced = reduceWithUnknownsShielded(ce, eq, specs);
+
+  // The reduction inlines the calls of user functions: in a scope with a
+  // user function `Divide := (u, v) ↦ 1000`, `y + Divide(y, 2) = 1003` is
+  // `y + 1000 = 1003`. The names that keep their user binding
+  // (`evaluateSolve()`) are those of the operands as written, and the
+  // solver builds its roots by name (`Divide(3, 1)`): it built calls of the
+  // user `Divide`, its check rejected each root, and the answer `[]` stated
+  // that there is no solution. The reduced equation is solved where each
+  // shadowed library name that it and the specs do not name reads the
+  // library definition again. An equation that holds the topic `_` is
+  // solved in the current scope, as in `evaluateSolve()`.
+  if (reduced.has('_')) return solveReducedOperands(ce, ops, reduced, specs);
+  return withLibraryBindings(ce, [reduced, ...ops.slice(1)], [], () =>
+    solveReducedOperands(ce, ops, reduced, specs)
+  );
+}
+
+/**
+ * The value of `Solve(ops)` for the reduced equation `reduced`
+ * (`evaluateSolveOperands()`), with the specs `parsedSpecs` of the operands, or
+ * `undefined` when there is no answer.
+ */
+function solveReducedOperands(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  reduced: Expression,
+  parsedSpecs: SolveSpec[]
+): Expression | undefined {
+  let ceq = reduced;
+  let specs = parsedSpecs;
 
   // The canonical form of the held operand can contain an error, for example
   // a `Map` whose operands have the wrong types. Such an operand is not an
@@ -2157,12 +2191,20 @@ const INVERTIBLE_HEADS = new Set([
  * finder can give only a part of the roots of such an equation, thus the
  * callers check its list with a numeric scan and an interval proof
  * (`hasNestedPeriodicHead()`, `periodicRootsComplete()`).
+ *
+ * A call of a user function that has the name of one of these heads (a user
+ * function `Sqrt`, `isLibraryOperator()`) is a call that the root finder
+ * cannot invert, as a call of any other user function: the rules of the
+ * root finder read a head by its name, so they treat the call as the
+ * library operator, and the check of their candidates can reject each of
+ * them.
  */
 function hasNonInvertibleHead(node: Expression, unknown: string): boolean {
   if (!isFunction(node) || !node.has(unknown)) return false;
   const op = node.operator;
   if (!INVERTIBLE_HEADS.has(op) && !TRIG_2PI.has(op) && !TRIG_PI.has(op))
     return true;
+  if (!isLibraryOperator(node)) return true;
   if (
     (TRIG_2PI.has(op) || TRIG_PI.has(op)) &&
     node.ops.some(
@@ -2176,6 +2218,32 @@ function hasNonInvertibleHead(node: Expression, unknown: string): boolean {
   if (op === 'Power' && node.op1.has(unknown) && node.op2.has(unknown))
     return true;
   return node.ops.some((child) => hasNonInvertibleHead(child, unknown));
+}
+
+/**
+ * True when `node` holds a call of a user definition that has the name of
+ * a head that the root finder builds its roots with (`INVERTIBLE_HEADS`,
+ * `TRIG_2PI`, `TRIG_PI`) (`shadowsLibraryOperator()`): a call of a user
+ * function `Divide` that the `Solve` operator did not inline (a recursive
+ * definition), or any such call in an equation of `expr.solve()`, which
+ * inlines no call. The root finder builds its roots by name (`Divide(3, 2)`
+ * for `2x = 3`), and a name of the equation keeps its user binding while
+ * the solver runs (`withLibraryBindings()`): the roots are calls of the
+ * user function, and the check of the candidates can reject each of them.
+ * With a user `Divide` whose value is `1000`, `2x + Divide(1, 2) = 1003`
+ * gave `[]`, which states that there is no root. A user call of another
+ * library name (a user operator `ArbitraryInteger`) is a constant term of
+ * the equation, as a call of any other user function.
+ */
+function holdsShadowingCall(node: Expression): boolean {
+  if (!isFunction(node)) return false;
+  const op = node.operator;
+  if (
+    (INVERTIBLE_HEADS.has(op) || TRIG_2PI.has(op) || TRIG_PI.has(op)) &&
+    shadowsLibraryOperator(node)
+  )
+    return true;
+  return node.ops.some((child) => holdsShadowingCall(child));
 }
 
 /**
@@ -2402,6 +2470,10 @@ export function withoutPeriodicDuplicates(
  *   `(x - 1)(x - a) = 0` gives `1` and removes `a`, which can be real. An
  *   empty list with this flag is not an answer either (`emptyRootsAnswer()`).
  *
+ * The answer is also `'non-invertible'` when the equation holds a call of a
+ * user definition that has the name of a library operator
+ * (`holdsShadowingCall()`), also with a user root template.
+ *
  * Every route that returns the roots of the root finder as an answer uses
  * this test (`Solve`, `expr.solve()`, `expr.explain('solve')`).
  */
@@ -2418,6 +2490,7 @@ export function partialRootListReason(
 ): 'factor' | 'non-invertible' | 'undecided' | undefined {
   if (stats.partial) return 'factor';
   if (stats.undecided && roots.length > 0) return 'undecided';
+  if (holdsShadowingCall(eq)) return 'non-invertible';
   if (stats.userRule && roots.length > 0) return undefined;
   if (!isFunction(eq, 'Equal') && !eq.type.matches('number')) return undefined;
   if (equationHasNonInvertibleHead(eq, unknown)) return 'non-invertible';

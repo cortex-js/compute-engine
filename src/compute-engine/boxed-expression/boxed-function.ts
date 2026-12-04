@@ -2,7 +2,10 @@ import { typeWithFacts } from './constraint-subject.js';
 import { modHookAnswer } from './evaluate-mod.js';
 import { programSourceOrder } from '../statement-position.js';
 import { provedAbsentDomainOf } from './proved-absent-domain.js';
-import { isCapturedValuelessSymbol } from './canonical-utils.js';
+import {
+  isCapturedValuelessSymbol,
+  isScalarBinderVariable,
+} from './canonical-utils.js';
 import {
   UnitEnvironment,
   isUnitReadToken,
@@ -163,6 +166,9 @@ import {
   isFixedShapeCollectionTypeOf,
   isNumericScalarOperandView,
   descriptorMayBeOpenCollection,
+  mayHoldRaggedList,
+  mayHoldOpenLengthList,
+  mayBeListElement,
   TUPLE_NORM_HEADS,
 } from './broadcast-lift-type.js';
 import {
@@ -304,6 +310,8 @@ import {
   binderBoundAt,
   bindsStatementTargets,
   implicitFormulaVariables,
+  implicitFormulaParameters,
+  writeImplicitVariables,
   flatBoundIndexAt,
   integralPointVariables,
   rawClauseOrdering,
@@ -594,6 +602,8 @@ import {
   isCollectionSourceOperator,
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
+  setOperandRefused,
+  liftedOperandCannotFit,
 } from './validate.js';
 import {
   admissionOf,
@@ -3894,6 +3904,30 @@ export class BoxedFunction
               !structuralForm && options!.canonical === false
             );
           });
+
+    // A non-canonical `Limit`, `NLimit`, `ND`, `NIntegrate` or `Integrate`
+    // that writes no variable chooses its variables from the candidates of
+    // its formula in sorted order (`implicitFormulaParameters()`,
+    // `binding-sites.ts`). A replacement can bring in a candidate that sorts
+    // before them: `Limit(y·z, 1)` with `z` replaced by `a` would choose `a`
+    // in `y·a`. The node then writes its variables first
+    // (`writeImplicitVariables()`), and the substitution is done into that
+    // node: `Limit(Function(y·a, y), 1)`, whose value is `a`. The variable of
+    // an indefinite limit, which the node does not bind, is written in its
+    // limit, so that its replacement is applied at a point, as for
+    // `Integrate(f, Limits(y, Nothing, Nothing))`.
+    // The node is rebuilt with the function it was written with, as below
+    // (`withCallableBinding()`).
+    if (!this.isCanonical && ops[0] !== undefined && ops[0] !== this._ops[0]) {
+      const written = withCallableBinding(this, () => {
+        const node = writtenImplicitVariables(this, ops, structuralForm);
+        return node?.subs(
+          sub,
+          structuralForm ? { canonical: undefined } : options
+        );
+      });
+      if (written !== undefined) return written;
+    }
 
     const form = structuralForm
       ? 'structural'
@@ -14821,12 +14855,20 @@ class LambdaCallOperandOfExpression implements LambdaCallOperand {
   get participates(): boolean {
     // A captured symbol of type `unknown` is typed by the envelope of
     // `lambdaBroadcastType` for such an operand, not by the value it holds
-    // now (`unknownCapture`).
+    // now (`unknownCapture`). The variable of a scalar binder takes one
+    // scalar value at a time, and the call does not map over it
+    // (`isScalarBinderVariable`).
     return (
-      !isUnknownCapturedSymbol(this.x) && isLambdaBroadcastParticipant(this.x)
+      !isUnknownCapturedSymbol(this.x) &&
+      !isScalarBinderVariable(this.x) &&
+      isLambdaBroadcastParticipant(this.x)
     );
   }
   get possiblyCollectionTyped(): boolean {
+    // The variable of a scalar binder (`x` in `∫₋₁¹ K(x) dx` or in
+    // `D(K(x), x)`) is not a list, also when its type, inferred from its
+    // use at a `broadcastable<T>` parameter, is `broadcastable<unknown>`.
+    if (isScalarBinderVariable(this.x)) return false;
     return isPossiblyCollectionTyped(this.x) || isUnknownCapturedSymbol(this.x);
   }
   get holdsUnindexedCollection(): boolean {
@@ -14870,6 +14912,11 @@ function lambdaCallOperandOfDescriptor(
   const structure = d.structureOf?.();
   const unknownCapture =
     view.typeIsUnknown && isCapturedSymbolStructure(structure);
+  // The variable of a scalar binder takes one scalar value at a time
+  // (`scalarBinder`), as on the expression route
+  // (`LambdaCallOperandOfExpression`).
+  const scalarBinder =
+    structure?.kind === 'symbol' && structure.scalarBinder === true;
   // A descriptor made from a type only (`describeType`) has no structure.
   // When that type is `any` or `value`, the operand can be any value, also
   // a list, which the call maps over. So the operand may be a collection,
@@ -14882,10 +14929,12 @@ function lambdaCallOperandOfDescriptor(
     type: d.type,
     participates:
       !unknownCapture &&
+      !scalarBinder &&
       (isBroadcastCollectionTypeOf(d.type) ||
         isFixedShapeCollectionTypeOf(d.type) ||
         view.finiteBroadcastParticipant),
-    possiblyCollectionTyped: descriptorMayBeOpenCollection(d, view),
+    possiblyCollectionTyped:
+      !scalarBinder && descriptorMayBeOpenCollection(d, view),
     holdsUnindexedCollection: false,
     unknownCapture,
   };
@@ -15806,20 +15855,6 @@ function genericLiftLevels(
   return incomplete ? { levels, leafMayBeList: true } : undefined;
 }
 
-/** Whether a value of type `t` can be a list whose rows differ in length:
- * `any`, `value`, or a `broadcastable<T>` whose `T` can hold a list of an
- * open length (`list<integer>`, an alias `lcyc = lcyc | list<integer>`). A
- * `broadcastable<list<integer^2>>` is regular: its rows have two cells. */
-function mayHoldRaggedList(t: Type): boolean {
-  const r = resolveTypeAlias(t);
-  if (r === 'any' || r === 'value') return true;
-  return (
-    typeof r !== 'string' &&
-    r.kind === 'broadcastable' &&
-    mayHoldOpenLengthList(r.elements, undefined)
-  );
-}
-
 /** `mayHoldRaggedList()` for the operand of a call whose result is not a
  * top type, read through the other forms of such an operand: an abstract
  * `collection<T>` whose `T` can hold a list of an open length, a bare
@@ -15851,55 +15886,6 @@ function operandMayHoldRaggedList(t0: Type, seen0?: AliasDescent): boolean {
     t.elements,
     descendIntoConstructor(unfolded.seen)
   );
-}
-
-/** Whether a value of the element type `t` can be a list whose length the
- * type does not fix. Read as `mayBeListElement()`, except that a list of
- * fixed dimensions is read through its cells. */
-function mayHoldOpenLengthList(t0: Type, seen0: AliasDescent): boolean {
-  const unfolded = unfoldAliasOnDescent(t0, seen0);
-  if (unfolded === undefined) return true;
-  const t = unfolded.type;
-  if (typeof t === 'object' && t.kind === 'list') {
-    const dims = t.dimensions;
-    if (dims !== undefined && dims !== null && dims.every((d) => d >= 0))
-      return mayHoldOpenLengthList(t.elements, unfolded.seen);
-    return true;
-  }
-  if (typeof t === 'object' && t.kind === 'union')
-    return t.types.some((m) => mayHoldOpenLengthList(m, unfolded.seen));
-  return mayBeListElement(t, unfolded.seen);
-}
-
-/** Whether a value of the element type `t` may be a list: a top type, a
- * bare collection name, a list or an abstract indexed collection, or a
- * union with such an arm. The alias is unfolded under the descent guard
- * `seen`, and an alias that the guard cuts (it names itself as a union arm)
- * answers `true`: nothing is known about its values. */
-function mayBeListElement(t0: Type, seen0: AliasDescent): boolean {
-  const unfolded = unfoldAliasOnDescent(t0, seen0);
-  if (unfolded === undefined) return true;
-  const t = unfolded.type;
-  const seen = unfolded.seen;
-  if (typeof t === 'string')
-    return (
-      t === 'any' ||
-      t === 'unknown' ||
-      t === 'value' ||
-      t === 'expression' ||
-      t === 'list' ||
-      t === 'collection' ||
-      t === 'indexed_collection'
-    );
-  if (
-    t.kind === 'list' ||
-    t.kind === 'collection' ||
-    t.kind === 'indexed_collection' ||
-    t.kind === 'broadcastable'
-  )
-    return true;
-  if (t.kind === 'union') return t.types.some((m) => mayBeListElement(m, seen));
-  return false;
 }
 
 /**
@@ -16938,6 +16924,19 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     if (
       runsLibraryCanonicalForm(expr.engine, expr.operator, def) &&
       addsPointToNumberCollection(expr.operator, () =>
+        expr.ops.map((x) => x.type.type)
+      )
+    )
+      return 'error';
+    // An operand that is a set, at a numeric parameter of a library
+    // operator that maps over its operands, makes the evaluation an
+    // `incompatible-type` error: `2·{1, 2}` is typed `error`, as its value
+    // is (`setOperandRefused`).
+    if (
+      setOperandRefused(
+        expr.engine,
+        expr.operator,
+        def,
         expr.ops.map((x) => x.type.type)
       )
     )
@@ -21806,7 +21805,9 @@ function declaredElementError(
     // An element whose value or type does not refuse `t` is not an error
     // (`elementVerdict`): it is a scalar beside the collections of the next
     // level, where the body is applied to it, as in a direct call with a
-    // symbolic scalar beside a mapped argument.
+    // symbolic scalar beside a mapped argument. An element that can be a
+    // tuple is decided without its slot: at the next level it would be a
+    // scalar, and the tuple would not be mapped.
     if (elementVerdict(el, t) !== 'refute') continue;
     return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
@@ -21823,9 +21824,47 @@ function declaredElementError(
  *
  * A point type is decided before, component by component (`fitsPointSlot`):
  * an element that it does not accept is refused here.
+ *
+ * With the slot `slot`, when it maps a tuple component by component
+ * (`slotMapsTuples`), an element with no concrete value whose type can hold
+ * a tuple of components that `t` does not provably refuse
+ * (`mayBeTupleOf`) is `undecidable`, even when its type is outside `t`: its
+ * value can be such a tuple, which the call maps. With
+ * `T := (a: broadcastable<number>) ↦ 2a` and `q` declared
+ * `tuple<real, real>` with no value, `T(q)` stays, and with `q := (1, 2)` it
+ * is `(2, 4)`. For `q` declared `tuple<string, string>`, the verdict stays
+ * `refute`, as the direct call `T(q)` is an error.
  */
-function elementVerdict(el: Expression, t: Type): Admission {
-  return isPointParameterType(t) ? 'refute' : evidenceAdmissionOf(el, t);
+function elementVerdict(
+  el: Expression,
+  t: Type,
+  slot?: ReturnType<BroadcastSlotPlan['at']>
+): Admission {
+  if (isPointParameterType(t)) return 'refute';
+  const verdict = evidenceAdmissionOf(el, t);
+  if (
+    verdict === 'refute' &&
+    slot !== undefined &&
+    slotMapsTuples(slot) &&
+    !isFunction(el, 'Tuple') &&
+    concreteValueOf(el) === undefined &&
+    mayBeTupleOf(el, t)
+  )
+    return 'undecidable';
+  return verdict;
+}
+
+/** Whether the element `el`, with no value, can be a tuple that the direct
+ * call on a slot declared `broadcastable<t>` does not refuse: its type can
+ * hold a tuple, and the argument check of the direct call admits it
+ * (`liftedOperandCannotFit()` in `validate.ts`). With
+ * `T := (a: broadcastable<number>) ↦ 2a`, `T(q)` stays for `q` declared
+ * `tuple<real, string>`, and is an error for `tuple<string, string>` and for
+ * the empty `tuple<>`. */
+function mayBeTupleOf(el: Expression, t: Type): boolean {
+  return (
+    !cannotHoldATuple(el.type.type) && !liftedOperandCannotFit(el, t, false)
+  );
 }
 
 /**
@@ -21981,18 +22020,31 @@ export function declaredBroadcastElement(
       if (el.isNaN === true) continue;
     }
     if (acceptsNaNPointElement(el, t)) continue;
-    if (fitsPointSlot(el, t)) continue;
+    if (fitsPointSlot(el, t)) {
+      // A point literal binds. An element with no concrete value whose type
+      // is not a point of `t` (`y` declared `number | tuple<real, real>`) is
+      // decided by the call of the function on it, as the direct call
+      // `P(y)` stays: the body is not applied to it. Without a call by name,
+      // it binds.
+      if (
+        !isFunction(el, 'Tuple') &&
+        call !== undefined &&
+        namedElementCall(plan, mask, row)
+      )
+        undecided = true;
+      continue;
+    }
     // The declared type of the element does not show that it fits `t`: its
     // value decides when it has a concrete one. With `y` declared
     // `number | tuple<real, real>` and `y := 4`, `y` fits `number`.
-    const verdict = elementVerdict(el, t);
+    const verdict = elementVerdict(el, t, plan.at(i));
     if (verdict === 'admit') continue;
     // With no concrete value, an element that `t` does not provably refuse
     // is decided by the call of the function on it (`namedElementCall`).
     if (
       verdict === 'undecidable' &&
       call !== undefined &&
-      namedElementCall(plan, mask)
+      namedElementCall(plan, mask, row)
     ) {
       undecided = true;
       continue;
@@ -22017,19 +22069,30 @@ export function declaredBroadcastElement(
  * declared `number | tuple<real, real>` with no value, `T([y, y])` is
  * `[T(y), T(y)]`, as `T(y)` stays `T(y)`.
  *
- * Only in a call whose every mapped slot maps to the cells
- * (`slotMapsOneRank` is false): the lazy map of such a call has the same
- * element function (`lazyElementFunction`), so the size of the source does
- * not change the value. At a slot that maps one rank, the call by name
- * would map an element that is a list again, where the element binds whole:
- * such an element is an `incompatible-type` error. So is such an element of
- * a function literal applied in place, which has no name to call.
+ * In a call whose every mapped slot maps to the cells (`slotMapsOneRank` is
+ * false), the lazy map has the same element function
+ * (`lazyElementFunction`), so the size of the source does not change the
+ * value. In a call that maps a slot one rank, every element of the row
+ * binds whole, and the call by name would map again an element whose value
+ * is a list or a tuple. So the cell is the call by name only when the type
+ * of every mapped element of the row can hold neither a list nor a tuple:
+ * the call then binds each element whole, whatever its value. With
+ * `G := (a: broadcastable<number | list<number>>) ↦ 2a` and `w` declared
+ * `number | string` with no value, `G([w, w])` is `[G(w), G(w)]`. Any other
+ * such row is an `incompatible-type` error. So is such an element of a
+ * function literal applied in place, which has no name to call.
  */
 function namedElementCall(
   plan: BroadcastSlotPlan,
-  mask: ReadonlyArray<boolean>
+  mask: ReadonlyArray<boolean>,
+  row: ReadonlyArray<Expression>
 ): boolean {
-  return !mask.some((m, j) => m && slotMapsOneRank(plan, j));
+  if (!mask.some((m, j) => m && slotMapsOneRank(plan, j))) return true;
+  return row.every((el, j) => {
+    if (!mask[j]) return true;
+    const t = el.type;
+    return !t.isUnknown && cannotHoldAList(t.type) && cannotHoldATuple(t.type);
+  });
 }
 
 /** The function literal a declared-`broadcastable<T>` map applies per element,
@@ -25191,6 +25254,34 @@ function withProvedAbsentDomains(
     result[i] = domain;
   });
   return result;
+}
+
+/**
+ * The non-canonical node `node` with the variables that it chooses from its
+ * formula written (`writeImplicitVariables()`, `binding-sites.ts`), when the
+ * node rebuilt from the substituted operands `ops` would choose other
+ * variables (`implicitFormulaParameters()`), or `undefined`. `Limit(y·z, 1)`
+ * with `z` replaced by `a` gives `Limit(Function(y·z, y), 1)`, into which
+ * `subs()` then substitutes. The node is raw, or structural for a structural
+ * `node`.
+ */
+function writtenImplicitVariables(
+  node: Expression,
+  ops: ReadonlyArray<Expression>,
+  structural: boolean
+): Expression | undefined {
+  const params = implicitFormulaParameters(node);
+  if (params === undefined || !isFunction(node)) return undefined;
+  const rebuilt = implicitFormulaParameters(
+    node.engine.function(node.operator, [...ops], { form: 'raw' })
+  );
+  if (
+    rebuilt !== undefined &&
+    rebuilt.length === params.length &&
+    rebuilt.every((p, i) => p === params[i])
+  )
+    return undefined;
+  return writeImplicitVariables(node, structural ? 'structural' : 'raw');
 }
 
 /**

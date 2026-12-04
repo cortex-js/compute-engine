@@ -58,9 +58,9 @@
   the polar angle and φ the azimuth, in radians in every angular unit:
   `sphericalHarmonicY(1, 0, 0.5, 0)` is
   0.428789, and `sphericalHarmonicY(2, 1, theta, phi)` is
-  `-3sin(theta) * cos(theta) * e^(i * phi) * sqrt(5 / (24pi))`. Both compile
-  to JavaScript and GLSL for real arguments; `SphericalHarmonicY` gives a
-  complex value, so `abs(sphericalHarmonicY(2, 1, theta, phi))^2` plots the
+  `(-sqrt(30) * sin(theta) * cos(theta) * e^(i * phi)) / (4sqrt(pi))`. Both
+  compile to JavaScript and GLSL for real arguments; `SphericalHarmonicY` gives
+  a complex value, so `abs(sphericalHarmonicY(2, 1, theta, phi))^2` plots the
   angular density of a hydrogen orbital.
 
 - **`FindFit` reports the uncertainty of the fitted parameters** (CE-2370).
@@ -103,6 +103,148 @@
   the sign of every second parameter changed, wherever the integrand is real.
   `integrate(sqrt(a + a*sech(c + d*x)), x)` stays unevaluated: its former
   answer was the negative of an antiderivative where `c + d*x < 0` (CE-2426).
+
+- **The type of an element-wise operator over a variable declared
+  `broadcastable<list<integer>>` holds a list with rows of different lengths**
+  (CE-2313). Such a variable can hold `[[1, 2], [3]]`, and `v < 2` evaluates to
+  `[[True, False], [False]]`, which is not a value of the type
+  `broadcastable<boolean>` that it had. The type is now
+  `boolean | list<boolean | list<any>>`, as for a variable declared `any`. The
+  same change applies to every element-wise operator whose result for one
+  element is not a list: a comparison, a predicate, `Sin`, `Sqrt`, `Abs`, `Mod`,
+  `Round`, `v^2`. For example, `Sin(v)` is now typed
+  `list<list<any> | number> | number`. `-v`, `v + 1` and `2v` keep their types,
+  which hold the value. A variable whose rows have a fixed length
+  (`broadcastable<list<integer^2>>`) keeps `broadcastable<boolean>`.
+
+- **A function declared with a `broadcastable<T>` parameter and a bound on `T`
+  maps over a tuple, and with the bound `value` over a list whose type does not
+  state its elements** (CE-2311). These calls were an `incompatible-type` error
+  for the argument, while the same function declared with the bound in place of
+  `T` mapped over it. The two declarations now give the same value:
+
+  ```
+  g: (x: broadcastable<T>) -> tuple<T, T> where T: number
+  p: tuple<integer, integer> := (1, 2)    g(p)   // now ((1, 1), (2, 2))
+  h: (x: broadcastable<T>) -> tuple<T, T> where T: value
+  b: list<any> := [1, 2]                  h(b)   // now [(1, 1), (2, 2)]
+  ```
+
+  The same holds for a list of tuples and for an argument declared `any`.
+
+- **A function with a `broadcastable<T>` parameter, applied to a list of symbols
+  with no value, keeps a call for each symbol in three more cases** (CE-2301).
+  The cell was an `incompatible-type` error, while the call on the symbol alone
+  stays unevaluated:
+
+  ```
+  P := (p: broadcastable<tuple<real, real>>) ↦ PointX(p)
+  y: number | tuple<real, real>    P([y, y])  // now [P(y), P(y)]
+  G := (a: broadcastable<number | list<number>>) ↦ 2a
+  w: number | string               G([w, w])  // now [G(w), G(w)]
+  T := (a: broadcastable<number>) ↦ 2a
+  q: tuple<real, real>             T([q, q])  // now [T(q), T(q)]
+  ```
+
+  When the symbol gets a value, each call gives the value of the function for
+  it: with `q := (1, 2)`, `T([q, q])` is `[(2, 4), (2, 4)]`. At a parameter
+  whose type can hold a list, such as `G`'s, an element whose type can hold a
+  list or a tuple is still an error.
+
+- **In a function, a block, an `If` or a `D` inside the held operand of a nested
+  call of a hold function reads the function's locals** (CE-2294). A local or a
+  parameter of the function in such a node stayed a name in the result:
+
+  ```
+  hold mySum(body, bind i, n) = Sum(body, (i, 1, n))
+  function f(p) { mySum(mySum(do { p * j }, j, 2), k, 2) }
+  f(2)  // was 6p, now 12
+  ```
+
+  The same applies to `Which`, a comparison, `And`, `Or`, and to `D`, `Series`
+  and an indefinite integral whose variable is written:
+  `hold id(e) = e; function f(p) { id(id(D(p * x^2, x))) }; f(5)` gave
+  `id(id(D(5x², x)))` and now gives `10x`. A name that a statement of the block
+  declares or assigns, and the variable of the `D`, stay names. Below a `let` or
+  an assignment, a `Limit`, or a `D` whose variable is not written, the name
+  stays a name, as before.
+
+- **`subs()` no longer changes the variable of a non-canonical limit, numeric
+  derivative or integral that writes no variable** (CE-2274). The raw
+  `Limit(y·z, 1)` with `z` replaced by `a` gave `Limit(y·a, 1)`, which takes the
+  limit in `a` (value `y`); it is now `Limit(Function(y·a, y), 1)`, with value
+  `a`, as for the canonical form. The same applies to `NLimit`, `ND`,
+  `NIntegrate`, and to `Integrate` with limits that name no variable:
+  `Integrate(y·z, Limits(Nothing, 0, 1))` with `z` replaced by `a` gave `y/2`;
+  it is now `Integrate(Function(y·a, y), Limits(Nothing, 0, 1))`, with value
+  `a/2`.
+
+- **A derivative or an integral no longer reads a name of a formula as the
+  index or the parameter of an inner binder** (CE-2266). With `G := sin(x)` and
+  one literal `f = x ↦ G` used twice, the integral of
+  `Apply(f, 2) + NIntegrate(f, 0, 1)` for `x` from 0 to 1 was
+  `sin(2) + 1 - cos(1)` (1.369); it is now `2(1 - cos(1))` (0.919). With
+  `m := w ↦ D(Sum(Apply(u ↦ w(u), x), Limits(y, 1, 2)), x)`, `m(t ↦ t·y)` was
+  `3`; it is now `2y`. The same applies to a call in a `Block` of the summand,
+  to `Integrate` and `Series`, and to the index of a held `Sum`.
+
+- **The Epsil static check reports a type error in a member of a conditional
+  conformance block** (CE-2264). In
+  `type list<T> is Sized where T is Sized { function size(self) -> string { g(3) } }`,
+  with `function g(x: string)`, the check gave no diagnostic, and the error
+  showed only as the value of a call `[1.5, 2.5].size()`. It now gives
+  ``static-type-error: expected `string`, got `3` at `3` ``, as for a member of
+  a conformance with no `where` clause.
+
+- **With the identities loaded, the derivative of the Weierstrass zeta or sigma
+  function at a point assumed outside the lattice simplifies again** (CE-2245).
+  After `assume(NotElement(z, Lattice(1, tau)))`,
+  `Apply(Derivative(Function(WeierstrassZeta(z, tau), z), 1), z)` simplifies to
+  `-WeierstrassP(z, tau)` and the derivative of `WeierstrassSigma(z, tau)` to
+  `WeierstrassZeta(z, tau) WeierstrassSigma(z, tau)`. A pattern variable that
+  matches both the parameter of a function literal and a symbol of the same name
+  outside it now holds the symbol outside, so the conditions of a rule read the
+  assumptions about it.
+
+- **A call at a `broadcastable<T>` parameter whose argument is the variable of
+  an integral, a derivative or a limit has the result type of the signature**
+  (CE-2191). With `K` declared `(broadcastable<unknown>) -> number`, the `K(x)`
+  of `\int_{-1}^{1} K(x)\,dx`, of `D(K(x), x)` and of `\lim_{x \to 0} K(x)` had
+  the type `list<list<any> | number | tuple> | number | tuple`, as if `x` could
+  hold a list. It now has the type `number`: the variable takes one number at a
+  time.
+
+- **`Solve` finds the root of an equation that calls a user function named as a
+  library function** (CE-2162). In a scope that defines a function `Divide` as
+  `(u, v) ↦ 1000`, `Solve(y + Divide(y, 2) = 1003, y)` gave `[]`, because the
+  root was built as a call of the user `Divide`. It now gives `[3]`. When the
+  call of such a user function is not inlined (a recursive function), `Solve`
+  stays unevaluated and `expr.solve()` gives `null`, also when the call does not
+  hold the unknown.
+
+- **`expr.solve()` no longer states that an equation with a call of a user
+  function named as a library function has no solution** (CE-2160). In a scope
+  that defines a function `Sqrt` as `u ↦ u + 1`, `(Sqrt(x) = 3).solve('x')` gave
+  `[]`, because the root finder read the call as a square root. It now gives
+  `null`, as it does for a call of any other user function. The `Solve`
+  operator, which inlines the call, still gives `[2]`.
+
+- **Under `.N()`, a rounding function or a comparison in a recursive or looping
+  user function gives the exact result for a value computed from the argument**
+  (CE-2150). With `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
+  `r((25! − 1)/(2·24!)).N()` gave `25`, the floor of twice the approximated
+  argument; it now gives `24`, as `evaluate()` does.
+
+- **An arithmetic operation with an operand that is a set has the type
+  `error`, as its value has** (CE-2327). `2·{1, 2}` had the type `number`, and
+  `2 + {1, 2}` had the type `integer | set<integer>`, but the value of each is
+  an `incompatible-type` error, because an operator does not map over a set.
+  Now both have the type `error`. The same applies to `Sin`, `Sqrt`, `Power`
+  and the other operators that map over their operands, at a parameter that
+  takes a number: with `S` declared as `set<number>`, `Sin(S)` has the type
+  `error`. A call of a function whose body does such an operation has the type
+  `error` too. `Abs` of a set is the number of elements of the set, and is not
+  changed.
 
 - **No regular expression of the library uses a lookbehind assertion** (#683,
   contributed by [nathan-ed](https://github.com/nathan-ed)). Safari supports
@@ -321,6 +463,24 @@
   For the recurring decimal in `Trigamma(1/3)`, a further improvement
   reduced a warm evaluation from 230 µs to 174 µs at 200 digits and
   from 9.94 ms to 8.25 ms at 1,000 digits.
+
+- **`isSame()` compares a node that an expression holds at many places once,
+  not once for each path to it.** A loop that reads its variable twice in each
+  pass, run on whole-number inputs, makes an exact value with 2^n paths, and
+  the time of a call doubled about every pass. With this Epsil function,
+  `f(5, 24)` under `.N()` fell from 7.4 s to 0.4 s on a Windows PC, and
+  `f(5, 80)` takes 7 s:
+
+  ```
+  function f(x: real, n: integer) -> real {
+    let r = x
+    for k in 1..n {
+      let c = sqrt(1 + 1/r)
+      r = max(sqrt(r + c), 1.01)
+    }
+    r
+  }
+  ```
 
 - **High-precision `Gamma` and `LogGamma` build long Bernoulli tables
   with a tangent-number recurrence.** On an ARM64 Mac the first

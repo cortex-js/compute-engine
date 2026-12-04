@@ -446,12 +446,12 @@ Spherical harmonic Yₗᵐ(θ, φ) = √((2l+1)/(4π) · (l−m)!/(l+m)!) Pₗ�
 
 ```epsil
 sphericalHarmonicY(1, 0, theta, phi)
-// ➔ cos(theta) * sqrt(3 / (4pi))
+// ➔ (sqrt(3) * cos(theta)) / (2sqrt(pi))
 ```
 
 ```epsil
 sphericalHarmonicY(2, 1, theta, phi)
-// ➔ -3sin(theta) * cos(theta) * e^(i * phi) * sqrt(5 / (24pi))
+// ➔ (-sqrt(30) * sin(theta) * cos(theta) * e^(i * phi)) / (4sqrt(pi))
 ```
 
 ```epsil

@@ -2024,6 +2024,120 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
     expect(errorCode(x.evaluate().ops![0])).toBe('incompatible-type');
   });
 
+  // CE-2301. An element with no value whose type straddles the parameter
+  // type stays as the call on it, as the direct call does, at a point
+  // parameter, at a parameter that maps one rank, and at a parameter that
+  // maps a tuple.
+  test('a symbol with no value at a point parameter stays', async () => {
+    const ce = engine();
+    define(
+      ce,
+      'P',
+      fn(['PointX', 'p'], typed('p', 'broadcastable<tuple<real, real>>'))
+    );
+    ce.declare('y', 'number | tuple<real, real>');
+    const x = ce.box(['P', ['List', 'y', 'y']] as never);
+    const held = ['List', ['P', 'y'], ['P', 'y']];
+    expect(value(ce, ['P', 'y']).json).toEqual(['P', 'y']);
+    expect(x.evaluate().json).toEqual(held);
+    expect((await x.evaluateAsync()).json).toEqual(held);
+    expect(value(ce, ['P', ['List', 'y', ['Tuple', 3, 4]]]).json).toEqual([
+      'List',
+      ['P', 'y'],
+      3,
+    ]);
+    ce.assign('y', ce.box(['Tuple', 1, 2]));
+    expect(x.evaluate().json).toEqual(['List', 1, 1]);
+  });
+
+  test('a symbol with no value at a parameter that maps one rank stays', async () => {
+    const ce = engine();
+    define(
+      ce,
+      'G',
+      fn(
+        ['Multiply', 2, 'a'],
+        typed('a', 'broadcastable<number | list<number>>')
+      )
+    );
+    ce.declare('w', 'number | string');
+    const x = ce.box(['G', ['List', 'w', 'w']] as never);
+    const held = ['List', ['G', 'w'], ['G', 'w']];
+    expect(value(ce, ['G', 'w']).json).toEqual(['G', 'w']);
+    expect(x.evaluate().json).toEqual(held);
+    expect((await x.evaluateAsync()).json).toEqual(held);
+    ce.assign('w', 4);
+    expect(x.evaluate().json).toEqual(['List', 8, 8]);
+    // The call by name would map again a value that is a list, where the
+    // element binds whole: an element whose type can hold a list is still
+    // an error.
+    ce.declare('v', 'list<number> | string');
+    const v = value(ce, ['G', ['List', 'v', 1]]);
+    expect(errorCode(v.ops![0])).toBe('incompatible-type');
+    expect(v.ops![1].json).toBe(2);
+  });
+
+  test('a symbol with no value declared as a point at a number parameter stays', async () => {
+    const ce = engine();
+    define(ce, 'T', T);
+    ce.declare('q', 'tuple<real, real>');
+    const x = ce.box(['T', ['List', 'q', 'q']] as never);
+    const held = ['List', ['T', 'q'], ['T', 'q']];
+    expect(value(ce, ['T', 'q']).json).toEqual(['T', 'q']);
+    expect(x.evaluate().json).toEqual(held);
+    expect((await x.evaluateAsync()).json).toEqual(held);
+    // The lazy map of a long list has the same cells.
+    const long = value(ce, ['T', ['List', ...Array(300).fill('q')]]);
+    expect(value(ce, ['At', long.json, 1]).json).toEqual(['T', 'q']);
+    ce.assign('q', ce.box(['Tuple', 1, 2]));
+    expect(x.evaluate().json).toEqual([
+      'List',
+      ['Tuple', 2, 4],
+      ['Tuple', 2, 4],
+    ]);
+  });
+
+  test('a point whose components the parameter refuses is still an error', () => {
+    // The direct call `T(s)` is an error too. It stays when one component
+    // is not refused.
+    const ce = engine();
+    define(ce, 'T', T);
+    for (const type of ['tuple<string, string>', 'tuple<>']) {
+      ce.declare(`s${type.length}`, type);
+      const v = value(ce, ['T', ['List', `s${type.length}`, 1]]);
+      expect(errorCode(v.ops![0])).toBe('incompatible-type');
+      expect(v.ops![1].json).toBe(2);
+    }
+    for (const type of [
+      'tuple<real, string>',
+      'tuple<tuple<real, real>, string>',
+    ]) {
+      ce.declare(`m${type.length}`, type);
+      expect(value(ce, ['T', ['List', `m${type.length}`, 1]]).json).toEqual([
+        'List',
+        ['T', `m${type.length}`],
+        2,
+      ]);
+    }
+  });
+
+  test('a point with no value beside a list of the next level is still an error', () => {
+    // At the next level the point would be a scalar, and not be mapped.
+    const ce = engine();
+    define(
+      ce,
+      'F',
+      fn(
+        ['Add', 'a', 'b'],
+        typed('a', 'broadcastable<number>'),
+        typed('b', 'broadcastable<number>')
+      )
+    );
+    ce.declare('q', 'tuple<real, real>');
+    const v = value(ce, ['F', ['List', 'q'], ['List', ['List', 1, 2]]]);
+    expect(errorCode(v.ops![0])).toBe('incompatible-type');
+  });
+
   // Two mapped parameters. A row with a second list maps again, and `y` is
   // then a scalar beside that list: the body is applied to it, as in the
   // direct call `F(y, [1, 2])`.

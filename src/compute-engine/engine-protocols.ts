@@ -3977,22 +3977,15 @@ function groundedImplementationBlock(
  * member for the variants of a sum share, and the grounded literal.
  *
  * Empty for a target that is not a known type (the statement reports it).
- * A conditional conformance is not handled here: the caller passes no block
- * for it, see {@link groundedImplementationBlock}.
+ * A conditional conformance is not handled here: its literals are not
+ * grounded, see {@link conditionalConformanceLiterals}.
  */
 export function groundedConformanceLiterals(
   ce: IComputeEngine,
   targetSource: string,
   block: Expression
 ): { source: Expression; grounded: Expression }[] {
-  if (!isFunction(block, 'Dictionary')) return [];
-  const literals = block.ops
-    .map((entry) =>
-      isFunction(entry, 'KeyValuePair') && entry.nops === 2
-        ? entry.ops[1]
-        : undefined
-    )
-    .filter((value): value is Expression => isFunction(value, 'Function'));
+  const literals = implementationBlockLiterals(block);
   if (literals.length === 0) return [];
   const result: { source: Expression; grounded: Expression }[] = [];
   for (const variant of desugarableSumVariants(ce, targetSource) ?? [
@@ -4017,6 +4010,41 @@ export function groundedConformanceLiterals(
       });
   }
   return result;
+}
+
+/**
+ * The function literals of the implementation block `block` of the
+ * conditional conformance statement for the head `targetSource` and the
+ * `where` clause `whereText`, as written: a call dispatches to the stored
+ * literal, which {@link groundedImplementationBlock} leaves as written. Its
+ * canonical form is the same for every receiver: an annotation that names
+ * `Self` or a clause variable does not resolve there.
+ *
+ * Empty when the head or the clause does not parse (the statement reports
+ * it).
+ */
+export function conditionalConformanceLiterals(
+  ce: IComputeEngine,
+  targetSource: string,
+  whereText: string,
+  block: Expression
+): Expression[] {
+  if (parseConditionalTarget(ce, targetSource, whereText).problem !== undefined)
+    return [];
+  return implementationBlockLiterals(block);
+}
+
+/** The function literals among the values of the implementation block
+ * `block`, in block order. */
+function implementationBlockLiterals(block: Expression): Expression[] {
+  if (!isFunction(block, 'Dictionary')) return [];
+  return block.ops
+    .map((entry) =>
+      isFunction(entry, 'KeyValuePair') && entry.nops === 2
+        ? entry.ops[1]
+        : undefined
+    )
+    .filter((value): value is Expression => isFunction(value, 'Function'));
 }
 
 /**

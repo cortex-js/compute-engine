@@ -735,17 +735,23 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       expect(freshJson(['Divide', 1, ['Multiply', 3, ['Ln', 0]]])).toEqual(0);
     });
 
-    test('Sqrt of a non-number is undecided, not non-finite', () => {
-      // `Sqrt(Set(1, 2))` is admitted with type `number` rather than
-      // rejected, so the same propagation applies. It folds nothing today —
-      // the product type also requires every factor to be provably real —
-      // so this pins the claim itself rather than a downstream value.
+    test('Sqrt of a set is an error, and a quotient by it does not fold', () => {
+      // `Sqrt(Set(1, 2))` is admitted at boxing, but its value is an
+      // `incompatible-type` error, and it is typed `error` (CE-2327), as an
+      // operand refused at boxing is. A quotient by it is the same error,
+      // never the `1/±∞ = 0` fold.
       // A SET is the witness rather than a tuple: `Sqrt` maps over a tuple's
       // components, so `Sqrt((1, 2))` is a tuple of numbers and not a
       // non-number operand at all.
       const engine = scopedEngine;
-      expect(engine.box(['Sqrt', ['Set', 1, 2]]).isFinite).toBe(undefined);
-      expect(engine.box(['Sqrt', ['Set', 1, 2]]).isNumber).toBe(true);
+      expect(engine.box(['Sqrt', ['Set', 1, 2]]).type.toString()).toBe('error');
+      expect(engine.box(['Sqrt', ['Set', 1, 2]]).isNumber).toBe(false);
+      expect(
+        engine
+          .box(['Divide', 1, ['Multiply', 3, ['Sqrt', ['Set', 1, 2]]]])
+          .evaluate()
+          .toString()
+      ).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
       // Numeric operands are untouched.
       expect(engine.box(['Sqrt', 5]).isFinite).toBe(true);
       expect(engine.box(['Abs', -5]).isFinite).toBe(true);

@@ -791,6 +791,81 @@ describe('hold: a caller local in a nested held call', () => {
       value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
     ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
   });
+
+  // CE-2294: below a block, an `If`, a relation, a logical operator, and a
+  // `D`, a `Series` or an indefinite integral whose variable is written, a
+  // caller local is read too.
+  test('a caller local below a block, an `If` or a `D`', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        H + 'function f(p) { mySum(mySum(do { p * j }, j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(p) { mySum(mySum(If(p > 1, p * j, 0), j, 2), k, 2) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(do { p * 3 })) }; f(2)')
+    ).toBe(6);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(p > 1 && p < 3)) }; f(2)')
+    ).toBe('True');
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(D(p * x^2, x))) }; f(5)')
+    ).toEqual(['Multiply', 10, 'x']);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Integrate(p * x, x))) }; f(2)'
+      )
+    ).toEqual(['Power', 'x', 2]);
+    // The variable of a higher-order `D`, with a caller local of the same
+    // name, stays a name. In a spelling of the order other than `Set(x, n)`
+    // the `D` is not read, as before.
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3, Set(x, 2)))) }; f(5)')
+    ).toEqual(['Multiply', 6, 'x']);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(D(x^3, [x, 2]))) }; f(5)')
+    ).toEqual(['Multiply', 6, 'x']);
+  });
+
+  test('a name that a block declares is not replaced', () => {
+    const { value } = fresh();
+    // A local of the block, with a caller local of the same name, read in
+    // the block and in a nested block.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { let q = 2; q * do { q } })) }; f(10)'
+      )
+    ).toBe(4);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(p * do { let p = 7; p })) }; f(2)'
+      )
+    ).toBe(14);
+    // A local of a nested block does not shadow a read of the enclosing
+    // block.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { p * do { let p = 7; p } })) }; f(2)'
+      )
+    ).toBe(14);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(If(p > 1, do { let p = 7; p }, 0))) }; f(2)'
+      )
+    ).toBe(7);
+    // A local function of the block.
+    expect(
+      value(
+        'hold id(e) = e; function f(g) { id(id(do { function g(x) { x + 1 }; g(2) })) }; f(100)'
+      )
+    ).toBe(3);
+  });
 });
 
 // CE-1260: a binder of the body of a hold function that is not a `bind`

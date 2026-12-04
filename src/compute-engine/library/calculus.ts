@@ -70,7 +70,10 @@ import {
   type BroadcastSlotPlan,
 } from '../boxed-expression/boxed-function.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
-import { indefiniteIntegralVariables } from '../boxed-expression/binding-sites.js';
+import {
+  indefiniteIntegralVariables,
+  recordScalarBinderParameters,
+} from '../boxed-expression/binding-sites.js';
 import {
   BOUND_ROLE,
   CLAUSE_ROLE,
@@ -125,6 +128,7 @@ import {
   exactArgumentSources,
   isApplicableDef,
   renameBinderCapturingValues,
+  valueBinderNames,
 } from '../function-utils.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
 import { rationalize } from '../numerics/rationals.js';
@@ -559,12 +563,15 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
  * `Integrate(x · NIntegrate(x ↦ G, 0, 1), Limits(x, 0, 1))` the `x` of `G`
  * is the parameter of the inner literal.
  *
- * A literal keeps its names at each of its occurrences when one of them is
- * the first operand of a calculus operator (`addFormulaLiterals`): the walk
- * rewrites a node once for each set of shadowed names, so a rename that
- * depended on the occurrence would depend on the order of the walk. A node
- * that is such an operand and also the literal of a call (the same node,
- * not a copy) is then not renamed in the call.
+ * A literal that is the first operand of a calculus operator keeps its
+ * names (`addFormulaLiterals`). The walk rewrites a node once for each set
+ * of shadowed names, so a rename cannot depend on the occurrence of the
+ * node. A literal that is such an operand and also another operand (the
+ * same node, not a copy: `Apply(f, 2) + NIntegrate(f, 0, 1)`) is copied at
+ * each operand of a calculus operator before the walk
+ * (`unshareFormulaLiterals`): the copy keeps its names, and the literal of
+ * the call is renamed. The literals are read before the walk, because the
+ * hook `visitApplication` of the walk can evaluate a call.
  */
 function withFormulaValues(
   ce: ComputeEngine,
@@ -585,13 +592,21 @@ function withFormulaValues(
     if (!values.has(s)) values.set(s, formulaValueOf(ce, s, variables, read));
     return values.get(s);
   };
-  // The literals of the calculus operators of `expr` and of the renamed
-  // binders (`trees`), read when the first literal is to be renamed.
-  const trees = [expr];
-  const seen = new Set<Expression>();
-  let literals: Set<Expression> | undefined;
+  // The literals of the calculus operators of `root` and of the renamed
+  // binders.
+  let literals = new Set<Expression>();
+  let seen = new Set<Expression>();
+  const others = new Set<Expression>();
+  addFormulaLiterals(expr, literals, seen, others);
+  let root = expr;
+  if ([...literals].some((literal) => others.has(literal))) {
+    root = unshareFormulaLiterals(expr);
+    literals = new Set();
+    seen = new Set();
+    addFormulaLiterals(root, literals, seen);
+  }
   return rewriteWithBinders(
-    expr,
+    root,
     (s, shadowed) => (shadowed?.has(s.symbol) ? s : (valueAt(s) ?? s)),
     undefined,
     false,
@@ -599,7 +614,10 @@ function withFormulaValues(
     visitApplication,
     (node, shadowed) => {
       const isLiteral = isFunction(node, 'Function');
-      if (isFormulaOperator(node) || (isLiteral && node === expr))
+      if (
+        isFormulaOperator(node) ||
+        (isLiteral && (node === root || literals.has(node)))
+      )
         return undefined;
       const renamed = renameBinderCapturingValues(
         node,
@@ -608,34 +626,65 @@ function withFormulaValues(
         callValueAt
       );
       if (renamed === undefined) return undefined;
-      if (isLiteral) {
-        if (literals === undefined) {
-          literals = new Set();
-          for (const tree of trees) addFormulaLiterals(tree, literals, seen);
-        }
-        if (literals.has(node)) return undefined;
-      }
       // The rename copies the nodes below the binder.
-      if (literals === undefined) trees.push(renamed);
-      else addFormulaLiterals(renamed, literals, seen);
+      addFormulaLiterals(renamed, literals, seen);
       return renamed;
+    },
+    valueBinderNames
+  );
+}
+
+/**
+ * `expr` with each `Function` literal that is the first operand of a
+ * calculus operator (`isFormulaOperator`) replaced there by a copy, a node
+ * of its own with the same operands. An occurrence of the literal in
+ * another operand keeps the literal.
+ */
+function unshareFormulaLiterals(expr: Expression): Expression {
+  const ce = expr.engine;
+  return rewriteWithBinders(
+    expr,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app, ops) => {
+      if (!isFormulaOperator(app) || !isFunction(ops[0], 'Function'))
+        return undefined;
+      const literal = ops[0];
+      const copy = ce._fn('Function', [...literal.ops], {
+        canonical: literal.isCanonical,
+      });
+      // The copy keeps the definition of the call, also where the current
+      // scope binds its name to another function.
+      return withCallableBinding(app, () =>
+        ce._fn(app.operator, [copy, ...ops.slice(1)], {
+          canonical: app.isCanonical,
+          scope: app.localScope,
+        })
+      );
     }
   );
 }
 
 /** Adds to `literals` each `Function` literal that is the first operand of
- * a calculus operator of `expr` (`isFormulaOperator`). `seen` holds the
- * nodes that an earlier call read. */
+ * a calculus operator of `expr` (`isFormulaOperator`), and to `others`,
+ * when given, each `Function` literal that is another operand of a node of
+ * `expr`. `seen` holds the nodes that an earlier call read. */
 function addFormulaLiterals(
   expr: Expression,
   literals: Set<Expression>,
-  seen: Set<Expression>
+  seen: Set<Expression>,
+  others?: Set<Expression>
 ): void {
   if (seen.has(expr)) return;
   if (isDictionary(expr)) {
     seen.add(expr);
-    for (const key of expr.keys)
-      addFormulaLiterals(expr.get(key)!, literals, seen);
+    for (const key of expr.keys) {
+      const value = expr.get(key)!;
+      if (isFunction(value, 'Function')) others?.add(value);
+      addFormulaLiterals(value, literals, seen, others);
+    }
     return;
   }
   // A store-backed list and written-out data hold no operator.
@@ -646,9 +695,14 @@ function addFormulaLiterals(
   )
     return;
   seen.add(expr);
-  if (isFormulaOperator(expr) && isFunction(expr.op1, 'Function'))
-    literals.add(expr.op1);
-  for (const op of expr.ops) addFormulaLiterals(op, literals, seen);
+  const formula = isFormulaOperator(expr);
+  expr.ops.forEach((op, i) => {
+    if (isFunction(op, 'Function')) {
+      if (formula && i === 0) literals.add(op);
+      else others?.add(op);
+    }
+    addFormulaLiterals(op, literals, seen, others);
+  });
 }
 
 /** True when `node` is a call of a calculus operator of the library
@@ -8657,6 +8711,14 @@ volumes
           if (implicit) f = implicit;
         }
 
+        // The parameters of the integrand are the integration variables:
+        // each takes one real number at a time. A call in the body at a
+        // parameter declared `broadcastable<T>` reads this mark and is not
+        // typed as a possible list (`isScalarBinderVariable`): with `K`
+        // declared `(broadcastable<unknown>) -> number`, the `K(x)` of
+        // `∫₋₁¹ K(x) dx` is a `number`.
+        recordScalarBinderParameters(f, ops[0]);
+
         return ce._fn('Integrate', [f, ...limits]);
       },
 
@@ -11080,6 +11142,9 @@ volumes
               liftedBody: true,
             });
             if (!fn) return null;
+            // The variable of the limit takes one number at a time, as the
+            // integration variable of `Integrate` does.
+            recordScalarBinderParameters(fn, f);
             return engine._fn('Limit', [
               fn,
               ops[2].canonical,
@@ -11089,6 +11154,7 @@ volumes
         }
         const fn = canonicalImplicitLimitFunction(engine, f);
         if (!fn || !x) return null;
+        recordScalarBinderParameters(fn, f);
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },

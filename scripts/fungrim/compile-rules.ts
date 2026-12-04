@@ -1108,9 +1108,11 @@ function selfTestScoped(
       if (result === null) return { ok: false, detail: 'rule did not fire' };
       // Structural identity, with two fallbacks. Syntactic: `isSame`
       // compares symbol BINDING identity, and rule substitution can
-      // transplant a binder-bound occurrence outside its binder (the
-      // derivative-of-lambda rules capture the lambda's own `_z`), so the
-      // fired result and the expectation can be name-identical yet carry
+      // transplant a binder-bound occurrence outside its binder (a pattern
+      // variable that occurs only under a binder captures the bound
+      // occurrence; `captureWildcard()` keeps a free one when the pattern
+      // variable also occurs outside), so the fired result and the
+      // expectation can be name-identical yet carry
       // different bindings — both sides are built from the same seed
       // symbols, so name equality is the honest shape check here.
       // Provable-equality: canonical form is not perfectly confluent (e.g.
