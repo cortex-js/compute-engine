@@ -1201,12 +1201,8 @@ class Formatter {
       const p = at[0];
       const op = elems[p] as TokNode;
       const lhs = elems.slice(0, p);
-      const verbatimLhs = isAssignment(op);
       const head: Doc = [
-        this.expr(
-          lhs,
-          verbatimLhs ? { ...ctx, verbatim: true, noBreak: true } : child
-        ),
+        isAssignment(op) ? this.target(lhs, ctx) : this.expr(lhs, child),
         ' ',
         this.tok(op),
       ];
@@ -1280,6 +1276,29 @@ class Formatter {
     });
     if (split.kind !== 'breakable') return [...parts, ...rest];
     return group([...parts, indent(rest, ctx.chainIndent)]);
+  }
+
+  /** The target of an assignment, with the space of the source, except in
+   * an index (`L[2*k] = …`), which is laid out as any expression:
+   * `L[2 * k] = …`, and a chain of operators too long for the line breaks
+   * as on the right side. A target with a type annotation
+   * (`let x: list<real> = …`) keeps the space of the source. */
+  private target(elems: Elem[], ctx: Context): Doc {
+    const verbatim: Context = { ...ctx, verbatim: true, noBreak: true };
+    if (elems.some((e) => isOperator(e, ':') || isBlock(e)))
+      return this.expr(elems, verbatim);
+    const index: Context = { ...ctx, verbatim: false, noBreak: true };
+    const docs: Doc[] = [];
+    elems.forEach((e, i) => {
+      if (i > 0) docs.push(this.space(elems[i - 1], e, verbatim));
+      const isIndex =
+        i > 0 &&
+        e.kind === 'group' &&
+        e.open.tok.type === 'OPEN_BRACKET' &&
+        !e.open.tok.precededByWhitespace;
+      docs.push(this.elem(e, isIndex ? index : verbatim));
+    });
+    return docs;
   }
 
   /** Elements written side by side: a name and its call, a keyword and its

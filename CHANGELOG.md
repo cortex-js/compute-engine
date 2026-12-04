@@ -2,6 +2,11 @@
 
 ### Resolved Issues
 
+- **`epsil format` spaces the index of an assignment target as any other
+  expression** (CE-2304). `L[2*k] = L[2*k] + 1` gave `L[2*k] = L[2 * k] + 1`,
+  with the source spacing kept on the left side only; it now gives
+  `L[2 * k] = L[2 * k] + 1`.
+
 - **`epsil check` reports a type error in the body of a function with a declared
   signature that reads the value of a call of a function defined later**
   (CE-2268). With a host function `draw` of result `nothing`,

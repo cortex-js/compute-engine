@@ -32,6 +32,20 @@ describe('formatEpsil: the style', () => {
     expect(format('let y = x ^ 2 + 1 .. 3')).toBe('let y = x^2 + 1..3\n');
   });
 
+  test('the index of an assignment target is spaced as any expression', () => {
+    expect(format('let L = [0, 0]\nL[2*1] = L[2*1] + 2*1')).toBe(
+      'let L = [0, 0]\nL[2 * 1] = L[2 * 1] + 2 * 1\n'
+    );
+    expect(
+      format(
+        'C[b*(n + 1) + bin + 1] = C[b*(n + 1) + bin + 1] + 1\na.b[i+1] = 2\nM[i+1][j*2] += 1\nM[i+1, j*2] := 1'
+      )
+    ).toBe(
+      'C[b * (n + 1) + bin + 1] = C[b * (n + 1) + bin + 1] + 1\na.b[i + 1] = 2\nM[i + 1][j * 2] += 1\nM[i + 1, j * 2] := 1\n'
+    );
+    expect(format('let x: list<real> = [1]')).toBe('let x: list<real> = [1]\n');
+  });
+
   test('`^` against an operator keeps its spaces: `^-` would be one token', () => {
     expect(format('[[1, 2], [3, 4]] ^ -1')).toBe('[[1, 2], [3, 4]] ^ -1\n');
   });
