@@ -2,6 +2,11 @@
 
 ### Performance
 
+- **Higher derivatives of polygamma share the binary Stirling series.**
+  On an ARM64 Mac, warm 1,000-digit `PolyGamma(2, 1.23456789)` fell from
+  7.33 ms to 2.28 ms. At 200 digits, `PolyGamma(10000, 50.125)` fell
+  from 205 ms to 8.14 ms.
+
 - High-precision real zeta reuses powers of prime factors when summing its
   Euler–Maclaurin series. Warm 1,000-digit `Zeta(1.2)` fell from 130 ms
   to 48 ms on an ARM64 Mac.
@@ -15,6 +20,9 @@
   and power changes.
 
 ### Bug Fixes
+
+- `PolyGamma(1024, 1024.125)` now preserves all 1,000 requested digits.
+  The previous asymptotic series stopped after about 763 correct digits.
 
 - BigDecimal powers with a bounded half-integer exponent and coefficient
   now use an integer square root and round decimal midpoints to even.

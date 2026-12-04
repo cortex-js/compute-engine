@@ -153,6 +153,68 @@ describe('arbitrary-precision Gamma', () => {
   );
 });
 
+describe('higher-order polygamma', () => {
+  test.each([
+    [
+      'order comparable to the working precision',
+      200,
+      224,
+      '224.125',
+      '-1.22203333204793830470330019233920444534037421649521083611774997366' +
+        '31353226737278995592952567326559518593630952076794558003026503673100' +
+        '69178936947495647146218814977327561540374433787404135486887825702518' +
+        '74e-98',
+    ],
+    [
+      'an argument too large for the fixed-point grid',
+      50,
+      2,
+      '1.123e10000',
+      '-7.92940293974684588174564219837938862717453963868882564e-20001',
+    ],
+    [
+      'cancelling terms at a negative half-integer',
+      100,
+      1000,
+      '-1.5',
+      '-1.84797265872726381747480143350667305444841029311644411093166563941' +
+        '54847218570239922659835734245369088652e+2169',
+    ],
+    [
+      'an integral-bound cutoff at the maximum order',
+      200,
+      10000,
+      '50.125',
+      '-1.62316942237231559776543727462690564622284604270124672027935301083' +
+        '51536934678009417263129845123953435915308709110767813056522570078933' +
+        '51225965136042183154872207319466124221341987737834478096401303290767' +
+        '85e+18657',
+    ],
+  ] as const)(
+    'preserves relative accuracy for %s',
+    (_, precision, order, x, expected) => {
+      const ce = new ComputeEngine({ precision });
+      const value = bigPolygamma(
+        ce,
+        new BigDecimal(order),
+        new BigDecimal(x),
+        precision
+      );
+      // References computed with mpmath 1.3.0 at 65 extra digits.
+      expectRelativeAccuracy(value, new BigDecimal(expected), precision - 1);
+    }
+  );
+
+  test('checks the evaluation budget while shifting a large negative argument', () => {
+    const ce = new ComputeEngine({ precision: 50 });
+    expect(() =>
+      ce.withStepBudget({ steps: 2 }, () =>
+        bigPolygamma(ce, BigDecimal.TWO, new BigDecimal('-10000.25'), 50)
+      )
+    ).toThrow('Step budget exhausted');
+  });
+});
+
 // ================================================================
 // Bernoulli number computation
 // ================================================================

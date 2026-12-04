@@ -1314,8 +1314,8 @@ at 200 and 5 times at 50, where the engine's own cost of a call dominates.
   3× faster, but it is less than 10 % of `exp(.N())` time, so users see little
   change. Lowest priority.
 - **CE-350.2** Base-2 kernels for the other special functions. Real log-gamma,
-  digamma and trigamma now share a binary Stirling series. Higher-order
-  polygamma still rounds its series in decimal. Zeta at small positive odd
+  digamma, trigamma and higher-order polygamma now share a binary Stirling
+  series. Zeta at small positive odd
   integers sums integer weights. Real noninteger zeta uses the Hurwitz
   Euler–Maclaurin kernel within its precision limit. In the original
   comparison, zeta took 6 times as long as mpmath at 50 digits and 1.4 times

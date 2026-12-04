@@ -1350,18 +1350,24 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
 }
 
 /** Stirling correction for positive w ≥ p, with w and the result scaled by 2^bits.
- * Digamma subtracts the returned sum. Trigamma adds it after scaling by 1/w. */
+ * Digamma subtracts the returned sum. Trigamma adds it after scaling by 1/w.
+ * A numeric series selects the polygamma derivative order, with the leading
+ * signed (n−1)!/wⁿ already factored out and w ≥ p + order. */
 function stirlingSeriesFixed(
   ce: GammaContext,
   wFp: bigint,
   bits: number,
   p: number,
   guard: number,
-  series: 'gammaln' | 'digamma' | 'trigamma'
+  series: 'gammaln' | 'digamma' | 'trigamma' | number
 ): bigint {
   // At w ≈ p the series needs about 0.4·p terms. Keep a larger safety cap
   // and stop when the next term falls below the tolerance.
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
+  // The higher derivatives can need more terms than digamma/trigamma.
+  const maxTerms = Math.max(
+    20,
+    Math.ceil((typeof series === 'number' ? 0.8 : 0.6) * p) + 20
+  );
   // A wider cached coefficient grid needs a corresponding shift in each term.
   const table = stirlingCoefficientsFixed(ce, bits);
   const coeffShift = table.bits - bits;
@@ -1391,6 +1397,8 @@ function stirlingSeriesFixed(
 
   const tol = (1n << B) / pow10(p + guard);
   let seriesFp = 0n;
+  const order = typeof series === 'number' ? BigInt(series) : 0n;
+  let binomial = 1n;
   for (let k = 0; k < maxTerms; k++) {
     if ((k & 0x3f) === 0) {
       checkDeadline(ce._deadlineFrame);
@@ -1403,14 +1411,21 @@ function stirlingSeriesFixed(
     if (k === table.coeffs.length) {
       // Extend in growing batches to amortize setting up the Bernoulli
       // recurrence. At large w the tolerance can stop the series in the
-      // first batch, long before the precision-based cap.
-      const batch = Math.max(16, Math.ceil(k / 8));
+      // first batch, long before the precision-based cap. Higher orders
+      // convert the cached Bernoulli rationals to this grid on demand.
+      const batch = order === 0n ? Math.max(16, Math.ceil(k / 8)) : 1;
       extendStirlingCoefficients(ce, table, Math.min(maxTerms, k + batch));
     }
     // Recover B₂ⱼ/(2j) for digamma and B₂ⱼ for trigamma.
     let power = pwM;
     if (series !== 'gammaln') power *= BigInt(2 * k + 1);
-    if (series === 'trigamma') power *= BigInt(2 * k + 2);
+    if (series === 'trigamma' || order !== 0n) power *= BigInt(2 * k + 2);
+    if (order !== 0n) {
+      const m = BigInt(2 * (k + 1));
+      binomial =
+        (binomial * (order + m - 2n) * (order + m - 1n)) / ((m - 1n) * m);
+      power *= binomial;
+    }
     const term = (table.coeffs[k] * power) >> BigInt(pwE + coeffShift);
     if (k > 0 && (term < 0n ? -term : term) < tol) break;
     seriesFp += term;
@@ -2028,85 +2043,120 @@ function polygammaCore(
   const p = prec;
   const guard = 10;
 
-  // Bignum factorial helper. Rounded at each step: the exact m! has about
-  // 35 000 digits for m = 10⁴, and arithmetic on it dominated the cost of a
-  // high order.
-  const bigFactorial = (m: number): BigNum => {
-    let r: BigNum = BigDecimal.ONE;
-    for (let i = 2; i <= m; i++) r = r.mul(i).toPrecision(p + guard);
-    return r;
-  };
+  // The ratio of consecutive asymptotic terms is about
+  // ((n + 2k)/(2πw))². Both the working precision and order contribute
+  // to the shift so the high-order series reaches the tolerance.
+  const shift = Math.ceil(p) + nNum;
 
-  // Shift to w ≈ p so the asymptotic series converges in ≈0.4·p terms rather
-  // than running its full ≈π·w (see `gammalnCore`). The ratio of two
-  // consecutive terms of the series is about ((n + 2k)/(2πw))², so w must
-  // also be at least n: for n = 1000 at w = 150 the terms grow from the
-  // start, and the result was wrong by a factor 10⁶.
-  const shift = Math.max(7, Math.ceil(p), nNum);
-
-  // Poles at z = 0, −1, −2, …
   let w = z;
-  let result = new BigDecimal(0);
+  let result = BigDecimal.ZERO;
   if (w.isNegative() && w.isInteger()) return BigDecimal.NAN;
 
-  // Recurrence (from ψ(z+1) = ψ(z) + 1/z differentiated n times, DLMF 5.15.5):
-  //   ψ⁽ⁿ⁾(z) = ψ⁽ⁿ⁾(z+1) + (−1)^{n+1} n!/z^{n+1}
-  // The single shift loop also lifts negative non-integer z past the poles.
-  const sign = nNum % 2 === 0 ? -1 : 1; // (−1)^{n+1}
-  const bigFactN = bigFactorial(nNum);
-  while (w.lt(shift)) {
-    result = result.add(
-      new BigDecimal(sign).mul(bigFactN).div(w.pow(nNum + 1, prec), prec),
-      prec
-    );
+  // Form (n−1)! once; round it before using it in powers and divisions.
+  let factorial = 1n;
+  for (let i = 2; i < nNum; i++) {
+    if ((i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    factorial *= BigInt(i);
+  }
+  const signedFactNm1 = new BigDecimal(
+    nNum % 2 === 0 ? -factorial : factorial
+  ).toPrecision(prec);
+  const signedFactN = signedFactNm1._mulToPrecision(nNum, prec);
+  const order = nNum + 1;
+
+  // ψ⁽ⁿ⁾(z) = ψ⁽ⁿ⁾(z+1) + (−1)^{n+1} n!/z^{n+1}.
+  // Sum negative-argument shifts in order so equal and opposite terms
+  // can cancel before adding the much smaller terms farther from a pole.
+  // For positive arguments, only an initial denominator below one needs
+  // to keep its own scale.
+  const decimalShift = w.isNegative() ? shift : 1;
+  let decimalSteps = 0;
+  while (w.lt(decimalShift)) {
+    if ((decimalSteps++ & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+    result = result.add(signedFactN.div(w.pow(order, prec), prec), prec);
+    // Adding one exactly also preserves the distance from the next pole.
     w = w.add(BigDecimal.ONE, prec);
   }
 
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-
-  // Asymptotic expansion (DLMF 5.15.9, extended to general n — obtained by
-  // differentiating DLMF 5.11.2 n times):
-  //   ψ⁽ⁿ⁾(w) ~ (−1)^{n−1} [ (n−1)!/wⁿ + n!/(2w^{n+1})
-  //             + Σ_{k≥1} B₂ₖ·(2k+n−1)!/((2k)!·w^{2k+n}) ]
-  const signA = nNum % 2 === 0 ? -1 : 1; // (−1)^{n−1}
-  // (n−1)!, also used by the Bernoulli-term coefficients below
-  const factNm1 = bigFactorial(nNum - 1);
-  result = result.add(
-    new BigDecimal(signA).mul(factNm1).div(w.pow(nNum, prec), prec),
-    prec
-  );
-  result = result.add(
-    new BigDecimal(signA).mul(bigFactN).div(w.pow(nNum + 1, prec).mul(2), prec),
-    prec
-  );
-
-  // Higher-order terms using Bernoulli numbers. Round the running power each
-  // step (un-rounded `mul` grows the significand; see `gammalnCore`).
-  let wPow = w.pow(nNum + 2, prec).toPrecision(p);
-  const w2 = w._mulToPrecision(w, p);
-  // The tolerance is relative to the result: an absolute one stopped the
-  // series after one term when |ψ⁽ⁿ⁾| is small (ψ⁽²⁰⁰⁾(300) ≈ −2·10⁻¹²³ was
-  // right to 4 digits only).
-  const tol = result.abs().mul(new BigDecimal(10).pow(-(p + guard), prec));
-  const n = BigInt(nNum);
-  let binomial = 1n;
-  let bernoulli = getBernoulliRationals(ce, 1);
-  for (let k = 0; k < maxTerms; k++) {
-    if (k === bernoulli.length) bernoulli = getBernoulliRationals(ce, k + 1);
-    const m = BigInt(2 * (k + 1));
-    const [bNum, bDen] = bernoulli[k];
-    // Advance C(n+m−1, m) from the coefficient at m−2 by exact division.
-    // The remaining factor (n−1)! uses the working-precision factorial above.
-    binomial = (binomial * (n + m - 2n) * (n + m - 1n)) / ((m - 1n) * m);
-    const term = new BigDecimal(BigInt(signA) * bNum * binomial)
-      .mul(factNm1)
-      .div(new BigDecimal(bDen).mul(wPow), prec);
-    if (k > 0 && term.abs().lt(tol)) break;
-    result = result.add(term, prec);
-    wPow = wPow._mulToPrecision(w2, p);
+  const bits = Math.ceil((p + guard) * Math.log2(10)) + 64;
+  const B = BigInt(bits);
+  if (w.lt(shift)) {
+    const steps = shift - w.floor().toNumber();
+    const [sum, complete] = polygammaShift(ce, w, steps, order, bits);
+    result = result.addBounded(
+      signedFactN
+        .div(w.pow(order, prec), prec)
+        ._mulToPrecision(fromFixedPoint(sum, bits, prec), prec),
+      prec
+    );
+    if (!complete) return result;
+    w = w.add(steps, prec);
   }
 
-  return result;
+  // Factor out the leading (signed) (n−1)!/wⁿ. The series on the binary
+  // grid then adds B₂ₖ·C(n+2k−1, 2k)/w²ᵏ without loss of relative scale.
+  const leading = signedFactNm1.div(w.pow(nNum, prec), prec);
+  let correction = new BigDecimal(nNum).div(w.mul(2), prec);
+  // The first omitted term has magnitude n(n+1)/(12w²). For large w,
+  // avoid forming a fixed-point integer whose width depends on |w|.
+  if (w.exponent + w._digitCount() - 1 < Math.ceil((p + guard) / 2) + 4) {
+    const series = stirlingSeriesFixed(ce, toGridBits(w, B), bits, p, guard, nNum);
+    correction = correction.add(fromFixedPoint(series, bits, prec), prec);
+  }
+  return result.addBounded(
+    leading._mulToPrecision(BigDecimal.ONE.add(correction, prec), prec),
+    prec
+  );
+}
+
+/** Sum ((w/(w+i))^order) for 0 ≤ i < steps on the 2^bits grid. */
+function polygammaShift(
+  ce: GammaContext,
+  w: BigNum,
+  steps: number,
+  order: number,
+  bits: number
+): [sum: bigint, complete: boolean] {
+  const B = BigInt(bits);
+  const one = 1n << B;
+  // For a short decimal point and a small order, form the denominator
+  // powers exactly. The divisions are cheaper than computing the powers
+  // of the ratios on the full-width grid.
+  if ((w._digitCount() + Math.ceil(Math.log10(steps + 1))) * order <= bits / 4) {
+    const increment = pow10(Math.max(0, -w.exponent));
+    let denominator = w.significand * pow10(Math.max(0, w.exponent));
+    const power = BigInt(order);
+    const numerator = (denominator ** power) << B;
+    let sum = one;
+    for (let i = 1; i < steps; i++) {
+      if ((i & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+      denominator += increment;
+      sum += numerator / (denominator ** power);
+    }
+    return [sum, true];
+  }
+
+  let denominator = toGridBits(w, B);
+  const numerator = denominator << B;
+  let sum = one;
+  for (let i = 1; i < steps; i++) {
+    if ((i & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+    denominator += one;
+    let base = numerator / denominator;
+    let term = one;
+    let exponent = order;
+    while (exponent > 0) {
+      if (exponent & 1) term = (term * base) >> B;
+      exponent >>= 1;
+      if (exponent > 0) base = (base * base) >> B;
+    }
+    // The integral bound on the remaining sum is the first omitted power
+    // times 1 + (w+i)/(order−1). Its size and the order-amplified grid
+    // truncation are covered by the 64 spare bits.
+    if (term === 0n) return [sum, false];
+    sum += term;
+  }
+  return [sum, true];
 }
 
 /**
