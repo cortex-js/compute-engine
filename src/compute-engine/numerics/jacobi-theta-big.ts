@@ -1,4 +1,5 @@
 import { BigDecimal } from '../../big-decimal/index.js';
+import { sinCos } from '../../big-decimal/transcendentals.js';
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import { checkDeadlineEvery } from '../../common/interruptible.js';
 import type { BigComplex } from './dedekind-eta-big.js';
@@ -81,8 +82,8 @@ function cosSinPi(
     const [c, s] = QUARTER_TURNS[twice.toNumber()];
     return [new BigDecimal(c), new BigDecimal(s)];
   }
-  const angle = pi.mul(t);
-  return [angle.cos(prec), angle.sin(prec)];
+  const [sin, cos] = sinCos(pi.mul(t), prec);
+  return [cos, sin];
 }
 
 /**

@@ -613,6 +613,54 @@ BigDecimal.prototype.log = function (
   return x.log(2, prec);
 };
 
+/**
+ * Compute sine and cosine with one fixed-point conversion and reduction per
+ * pass. Each component is rounded to `targetPrec` significant digits.
+ * @internal
+ */
+export function sinCos(
+  x: BigDecimal,
+  targetPrec: number
+): [sin: BigDecimal, cos: BigDecimal] {
+  if (!x.isFinite()) return [BigDecimal.NAN, BigDecimal.NAN];
+  if (x.isZero()) return [BigDecimal.ZERO, BigDecimal.ONE];
+
+  const e = decimalExponent(x);
+  // For tiny x, both corrections (relative for sin) are of order x².
+  if (e < 0 && -2 * e >= targetPrec + 4)
+    return [x.toPrecision(targetPrec), BigDecimal.ONE];
+
+  let extra = Math.max(0, -e);
+  for (let pass = 0; ; pass++) {
+    const workingPrec = targetPrec + 15 + extra;
+    if (e + workingPrec + 30 > MAX_PI_DIGITS)
+      return [BigDecimal.NAN, BigDecimal.NAN];
+
+    const [fp, bits] = toFixedPoint(x, workingPrec);
+    const [sinFp, cosFp] = fpsincos(fp, bits);
+    if (pass < 3) {
+      // A component near a zero needs more absolute precision to retain its
+      // significant digits. If it underflowed, its size is still unknown.
+      if (sinFp === 0n || cosFp === 0n) {
+        extra += targetPrec + 30;
+        continue;
+      }
+      const loss = Math.max(
+        cancellationLoss(sinFp, bits),
+        cancellationLoss(cosFp, bits)
+      );
+      if (loss > extra + TRIG_GUARD_SLACK) {
+        extra = loss + 5;
+        continue;
+      }
+    }
+    return [
+      fromFixedPoint(sinFp, bits, targetPrec),
+      fromFixedPoint(cosFp, bits, targetPrec),
+    ];
+  }
+}
+
 // ---------- sin ----------
 
 BigDecimal.prototype.sin = function (
