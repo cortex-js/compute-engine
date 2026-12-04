@@ -3569,12 +3569,25 @@ function exactArgumentSource(
  * True when the approximated argument `arg` is the written argument
  * `source` itself. Two number literals must also be both exact or both
  * inexact: `isSame()` is true for an exact rational and the float of the
- * same value.
+ * same value. Coordinates of a numeric tuple are compared the same way.
  */
 function isSameWritten(source: Expression, arg: Expression): boolean {
   if (isNumber(source) && isNumber(arg) && source.isExact !== arg.isExact)
     return false;
-  return source.isSame(arg);
+  if (!source.isSame(arg)) return false;
+  if (
+    !isFunction(source, 'Tuple') ||
+    !isFunction(arg, 'Tuple') ||
+    !isLibraryOperator(source, 'Tuple') ||
+    !isLibraryOperator(arg, 'Tuple')
+  )
+    return true;
+  const written = source.ops;
+  const approximated = arg.ops;
+  if (!written.every(isNumber) || !approximated.every(isNumber)) return true;
+  return written.every(
+    (coordinate, i) => coordinate.isExact === approximated[i].isExact
+  );
 }
 
 /**
@@ -3647,7 +3660,11 @@ function exactBoundArguments(
     return args;
   const candidate = (i: number): Expression | undefined => {
     const source = sources[i];
-    if (source === undefined || isSameWritten(source, args[i]))
+    if (
+      source === undefined ||
+      isLibraryOperator(source, 'Tuple') ||
+      isSameWritten(source, args[i])
+    )
       return undefined;
     // A source is evaluated again here, after the caller evaluated every
     // argument. It reads a variable only when no argument can have assigned

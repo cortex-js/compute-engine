@@ -89,10 +89,7 @@ describe('CE-445: an inferred callback parameter type under the numeric routes',
         expect(r).toMatch(/incompatible-type", "integer", "string"/);
     });
 
-    // Expected failure: on two routes the last digit of the second element
-    // is 6, not 7 (`0.166666666666666666666`). Tracked in
-    // docs/plans/2026-11-11-bound-once-evidence/step1-state.md.
-    test.failing('a rational source gets float arguments under N', () => {
+    test('a rational source rounds the quotient after division under N', () => {
       expect(
         allRoutes(
           inClosure([

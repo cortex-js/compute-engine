@@ -3683,9 +3683,48 @@ export function storedArithmeticOperand(x: Expression): Expression | undefined {
   return isSymbol(x) ? x._valueWithoutProvider : x;
 }
 
+/** Capture a literal or the factors of a canonical scalar product when an
+ * operand of a quotient is about to be evaluated. A stored literal can be
+ * captured without evaluating a provider or an application. */
+function exactQuotientOperand(
+  source: Expression | undefined
+): Expression | Expression[] | undefined {
+  if (source === undefined) return undefined;
+  if (isExactRationalLiteral(source)) return source;
+  if (!isFunction(source, 'Multiply') || !isLibraryOperator(source, 'Multiply'))
+    return undefined;
+  const factors: Expression[] = [];
+  for (const factor of source.ops) {
+    const value = storedArithmeticOperand(factor);
+    if (value === undefined || !isExactRationalLiteral(value)) return undefined;
+    factors.push(value);
+  }
+  return factors.length > 0 ? factors : undefined;
+}
+
+/** Feed exact rational operands to scalar division so only the result is
+ * rounded. A mixed or non-scalar quotient takes its numeric operands. */
+function exactScalarDivisionOperands(
+  values: ReadonlyArray<Expression>,
+  sources: ReadonlyArray<ReturnType<typeof exactQuotientOperand>>
+): ReadonlyArray<Expression> {
+  const [numerator, denominator] = sources;
+  if (
+    values.length !== 2 ||
+    numerator === undefined ||
+    denominator === undefined ||
+    !values.every((v) => isNumber(v) && !v.isComplex && v.isFinite === true)
+  )
+    return values;
+  return [
+    Array.isArray(numerator) ? mulFactoredArray(numerator, true) : numerator,
+    Array.isArray(denominator) ? mulFactoredArray(denominator, true) : denominator,
+  ];
+}
+
 /** Reuse the exact cells and divisor of a numeric point quotient. The
  * other cells come from the evaluated point, so their effects run once. */
-export function exactPointDivisionOperands(
+function exactPointDivisionOperands(
   values: ReadonlyArray<Expression>,
   point: Expression,
   divisor: Expression | undefined
@@ -3701,6 +3740,31 @@ export function exactPointDivisionOperands(
   return exactPoint !== undefined || exactDivisor !== den
     ? [exactPoint ?? num, exactDivisor]
     : values;
+}
+
+/** Collect the exact sources of `Divide` operands in their evaluation order. */
+export function divisionOperandSources() {
+  let point: Expression | undefined;
+  let divisor: Expression | undefined;
+  const scalars: ReturnType<typeof exactQuotientOperand>[] = [];
+  return {
+    capture(x: Expression, index: number): void {
+      if (index === 0) {
+        const source = storedArithmeticOperand(x);
+        if (isFunction(source, 'Tuple')) point = source;
+        else scalars[0] = exactQuotientOperand(source);
+      } else if (index === 1) {
+        if (point !== undefined) divisor = storedArithmeticOperand(x);
+        else if (scalars[0] !== undefined)
+          scalars[1] = exactQuotientOperand(storedArithmeticOperand(x));
+      }
+    },
+    operands(values: ReadonlyArray<Expression>): ReadonlyArray<Expression> {
+      return point === undefined
+        ? exactScalarDivisionOperands(values, scalars)
+        : exactPointDivisionOperands(values, point, divisor);
+    },
+  };
 }
 
 /**

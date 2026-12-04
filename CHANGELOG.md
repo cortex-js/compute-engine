@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- Scaling a point with literal fractional coordinates in a function now
+  combines them with the scalar before rounding. Applying `p ↦ 3p` to `(1/3, 2/3)`
+  now gives `(1, 2)` under numeric evaluation (CE-2350).
+
+- With `d = 2/3`, numeric evaluation of `(2/7)/d` now rounds the exact
+  quotient `3/7` to `0.428571428571428571429` at 21 digits (CE-2354).
+
 - Dividing a point held in a variable by a scalar preserves its exact
   fractional coordinates until division. For `t = (2/7, −2)`, the first
   coordinate of `t/3` now rounds to `0.0952380952380952380952` at 21 digits
@@ -19,6 +26,9 @@
   For π/2 rounded to 220 digits, `cos(15)` now gives `6.42378241168934e-221`.
 
 ### Performance
+
+- BigDecimal `atan` and `asin` use a shorter Taylor series at high
+  precision. Small reduced arguments skip the extra square roots.
 
 - High-precision real exponentials and trigonometric functions now use
   rectangular splitting. Sine and cosine reuse the same powers when

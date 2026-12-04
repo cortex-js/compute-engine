@@ -966,7 +966,7 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
  * Algorithm:
  * 1. Handle sign: atan(-x) = -atan(x)
  * 2. If |x| > scale (i.e., |x/scale| > 1): atan(x) = π/2 - atan(scale²/x)
- * 3. Halving: if |x| > 0.4*scale, use atan(x) = 2·atan(x / (1 + sqrt(scale² + x²)))
+ * 3. Halve until the reduced magnitude meets the precision-dependent cutoff.
  * 4. Taylor series: atan(r) = r - r³/3 + r⁵/5 - ...
  *
  * @param x  Fixed-point input (represents x/2^bits)
@@ -991,9 +991,9 @@ export function fpatan(x: bigint, bits: number): bigint {
     return halfPi - fpatan(reciprocal, bits);
   }
 
-  // Halving: if x > 0.4 * scale, use atan(x) = 2*atan(x / (1 + sqrt(1 + x²)))
-  // In fixed-point: threshold = 4*scale/10
-  const threshold = (4n * scale) / 10n;
+  // More halvings pay for their square roots and divisions at high precision
+  // by shortening the Taylor series.
+  const threshold = bits >= 1700 ? (3n * scale) / 40n : (4n * scale) / 10n;
   let halvings = 0;
   let r = x;
 
