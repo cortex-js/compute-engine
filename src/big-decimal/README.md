@@ -140,11 +140,16 @@ of N terms to O(√N).
 ### Arctangent
 
 1. Sign reduction and reciprocal identity (`atan(x) = pi/2 - atan(1/x)` for
-   `|x| > 1`)
+   `|x| > 1`). The fixed-point kernel fetches pi only for this identity.
 2. Repeated halving via `atan(x) = 2*atan(x / (1 + sqrt(1 + x^2)))` until
    `|x| <= 0.4` below 1700 working bits, or `|x| <= 0.075` at higher
    precision. The lower cutoff shortens the Taylor series.
-3. Taylor series: `atan(t) = t - t^3/3 + t^5/5 - ...`
+3. Taylor series: `atan(t) = t - t^3/3 + t^5/5 - ...`. At 512 working
+   bits and an estimated series length of at least 24 terms, evaluate
+   `atan(t)/t` as a polynomial in `t²`. Rectangular splitting shares
+   powers within blocks and applies Horner's rule between blocks. This
+   uses O(√N) full-width multiplications for N terms. Smaller series or
+   lower working precisions accumulate terms directly.
 
 ### Arcsine / Arccosine
 

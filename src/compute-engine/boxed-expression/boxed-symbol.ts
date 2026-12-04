@@ -84,6 +84,10 @@ import {
 } from '../collection-utils.js';
 
 import { mul, div } from './arithmetic-mul-div.js';
+import {
+  cacheNumericTuple,
+  readCachedNumericTuple,
+} from './numeric-tuple-source.js';
 
 import { replace } from './rules.js';
 import { simplifyValueBlind } from './simplify.js';
@@ -3242,7 +3246,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       // element memo does on a hit.
       mergeObjectDeps(entry.objectDeps);
       if (CACHE_STATS) recordCache('storedValue', 'hit');
-      return entry.result;
+      return readCachedNumericTuple(entry.result);
     }
     if (CACHE_STATS)
       recordCache(
@@ -3307,7 +3311,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       factsHidden: ce._factsHidden(),
       deps,
       objectDeps,
-      result,
+      result: route === 0 ? result : cacheNumericTuple(result),
     };
     const slot = memos ?? [undefined, undefined, undefined];
     slot[route] = fresh;

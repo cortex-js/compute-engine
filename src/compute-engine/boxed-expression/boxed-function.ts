@@ -425,7 +425,12 @@ import {
   Product,
   isExactRationalLiteral,
   divisionOperandSources,
+  tupleCoordinateSource,
 } from './arithmetic-mul-div.js';
+import {
+  recordNumericTupleSources,
+  type NumericTupleCoordinate,
+} from './numeric-tuple-source.js';
 import { add } from './arithmetic-add.js';
 import { pow } from './arithmetic-power.js';
 import {
@@ -9992,15 +9997,21 @@ export class BoxedFunction
         numericApproximation && isLibraryOperator(this, 'Divide')
           ? divisionOperandSources()
           : undefined;
+      const tupleSources: (NumericTupleCoordinate | undefined)[] | undefined =
+        numericApproximation && isLibraryOperator(this, 'Tuple') ? [] : undefined;
       let tail = holdMap(this, (x, index) => {
         divisionSources?.capture(x, index);
+        const exact = tupleSources && tupleCoordinateSource(x);
         // A value that the finiteness read of this evaluation computed
         // for the operand (`_isMemoizableLazyCollection()`); such a read
         // happens under a plain `evaluate()` only.
-        return (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+        const value = (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
           (exactExponent && index === 1)
           ? operandValue(x, index)
           : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
+        if (exact !== undefined && isNumber(value) && value.isSame(exact.N()))
+          tupleSources![index] = { exact, value };
+        return value;
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
 
@@ -10778,6 +10789,13 @@ export class BoxedFunction
         handlerMaterializedElements(def, this._operator, result)
       );
       if (materializedResult !== result) return materializedResult;
+      if (tupleSources && tupleSources.length > 0)
+        recordNumericTupleSources(
+          result,
+          tupleSources,
+          tail,
+          evalResult === undefined
+        );
 
       // 6c/ Pole-aware numeric evaluation: at a known pole, N() yields
       // ComplexInfinity rather than NaN/garbage (analytic-property store).
@@ -11406,6 +11424,8 @@ export class BoxedFunction
         numericApproximation && isLibraryOperator(this, 'Divide')
           ? divisionOperandSources()
           : undefined;
+      const tupleSources: (NumericTupleCoordinate | undefined)[] | undefined =
+        numericApproximation && isLibraryOperator(this, 'Tuple') ? [] : undefined;
       let tail = await holdMapAsync(
         this,
         async (x, index) => {
@@ -11413,11 +11433,22 @@ export class BoxedFunction
             this.engine.withEvaluationContext(options, () =>
               divisionSources.capture(x, index)
             );
-          return (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+          const exact =
+            tupleSources &&
+            this.engine.withEvaluationContext(options, () =>
+              tupleCoordinateSource(x)
+            );
+          const value = (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
             (exactExponent && index === 1)
             ? await exactIntegerOperandAsync(x, options)
             : (readValue(x) ??
               (await x.evaluateAsync(operandOptions(options))));
+          if (exact !== undefined && isNumber(value))
+            this.engine.withEvaluationContext(options, () => {
+              if (value.isSame(exact.N()))
+                tupleSources![index] = { exact, value };
+            });
+          return value;
         },
         options?.signal
       );
@@ -12363,6 +12394,15 @@ export class BoxedFunction
         if (materializedResult !== result) return materializedResult;
       }
 
+      if (tupleSources && tupleSources.length > 0)
+        inContext(() =>
+          recordNumericTupleSources(
+            result,
+            tupleSources,
+            tail,
+            value === undefined
+          )
+        );
       // 5c/ Pole-aware numeric evaluation (see the sync path).
       if (numericApproximation)
         return inContext(() =>

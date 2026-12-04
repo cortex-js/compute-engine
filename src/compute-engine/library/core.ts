@@ -204,6 +204,7 @@ import {
   parseTypeParameterClause,
 } from '../../common/type/parse.js';
 import { canonicalMultiply } from '../boxed-expression/arithmetic-mul-div.js';
+import { withoutExactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
 import { heldOperandType } from './held-operand-type.js';
 import {
   canonicalSolve,
@@ -13721,7 +13722,9 @@ function inexactResult(
       if (result !== op) changed = true;
       return result;
     });
-    return changed ? ce.function(value.operator, ops) : value;
+    return changed
+      ? ce.function(value.operator, ops)
+      : withoutExactNumericTuple(value);
   }
   if (value.isLazyCollection && value.isIndexedCollection)
     return lazyInexactElements(
@@ -15685,8 +15688,10 @@ async function evaluateNAsync(
       _contextStack,
       _precisionWindow: window,
     });
-  if (request.kind === 'plain')
-    return inexactResult(ce, await numericAt(raw, enclosing));
+  if (request.kind === 'plain') {
+    const value = await numericAt(raw, enclosing);
+    return slice(() => inexactResult(ce, value));
+  }
   if (request.kind === 'goal')
     return evaluateToGoalAsync(
       raw,

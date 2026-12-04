@@ -961,6 +961,42 @@ export function fpsincos(x: bigint, bits: number): [bigint, bigint] {
 // ================================================================
 
 /**
+ * Evaluate atan(t)/t in blocks of powers of t², using Horner's rule
+ * between blocks. The power table and Horner steps reduce the number
+ * of full-width multiplications to O(√terms).
+ */
+function atanRectangular(
+  r: bigint,
+  B: bigint,
+  scale: bigint,
+  terms: number
+): bigint {
+  const blockSize = Math.ceil(Math.sqrt(terms));
+  const z = (r * r) >> B;
+  const powers = [scale, z];
+  for (let j = 2; j <= blockSize; j++)
+    powers.push((powers[j - 1] * z) >> B);
+  const blockPower = powers[blockSize];
+
+  let sum = 0n;
+  for (
+    let start = Math.floor((terms - 1) / blockSize) * blockSize;
+    start >= 0;
+    start -= blockSize
+  ) {
+    sum = (sum * blockPower) >> B;
+    const count = Math.min(blockSize, terms - start);
+    for (let j = 0; j < count; j++) {
+      const k = start + j;
+      const term = powers[j] / BigInt(2 * k + 1);
+      if (k % 2 === 0) sum += term;
+      else sum -= term;
+    }
+  }
+  return (r * sum) >> B;
+}
+
+/**
  * Compute atan(x/2^bits) * 2^bits as a base-2 fixed-point bigint.
  *
  * Algorithm:
@@ -981,14 +1017,12 @@ export function fpatan(x: bigint, bits: number): bigint {
 
   const B = BigInt(bits);
   const scale = 1n << B;
-  const pi = fppi(bits);
-  const halfPi = pi / 2n;
 
   // If x/scale > 1, use atan(x/scale) = π/2 - atan(scale/x)
   // In fixed-point: atan(x) = halfPi - atan(scale² / x); scale² = scale << bits.
   if (x > scale) {
     const reciprocal = (scale << B) / x; // scale²/x represents scale/x in fp
-    return halfPi - fpatan(reciprocal, bits);
+    return (fppi(bits) >> 1n) - fpatan(reciprocal, bits);
   }
 
   // More halvings pay for their square roots and divisions at high precision
@@ -1005,6 +1039,16 @@ export function fpatan(x: bigint, bits: number): bigint {
     const sqrtVal = fpsqrt(val, bits); // sqrt(1 + t²) * scale
     r = (r << B) / (scale + sqrtVal);
     halvings++;
+  }
+
+  // Direct accumulation has less overhead at low precision or for short series.
+  if (bits >= 512 && r !== 0n) {
+    // If t < 2^-argumentBits, the first omitted term in atan(t)/t
+    // has magnitude below one unit on the working grid.
+    const argumentBits = bits - bitLength(r);
+    const terms = Math.ceil(bits / (2 * argumentBits));
+    if (terms >= 24)
+      return atanRectangular(r, B, scale, terms) << BigInt(halvings);
   }
 
   // Taylor series: atan(t) = t - t³/3 + t⁵/5 - t⁷/7 + ...

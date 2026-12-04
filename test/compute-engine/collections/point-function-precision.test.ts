@@ -39,7 +39,125 @@ describe('numeric calls with fractional point arguments', () => {
     ).toEqual(expected);
   });
 
-  test('a splice can move an approximation into the written fraction slot', async () => {
+  test('a bound coordinate stays exact through direct scaling and a call', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    ce.assign('a', ['Rational', 1, 3]);
+    const withVariable = ['Tuple', 'a', ['Rational', 2, 3]];
+    for (const call of [
+      ce.box(['Multiply', 3, withVariable]),
+      ce.box(['Apply', scale, withVariable]),
+    ]) {
+      expect(call.N().json).toEqual(['Tuple', 1, 2]);
+      expect(
+        (await call.evaluateAsync({ numericApproximation: true })).json
+      ).toEqual(['Tuple', 1, 2]);
+    }
+  });
+
+  test('scaling uses the selected point without evaluating the other arm', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    const skipped = jest.fn(() => ce.tuple(0, 0));
+    ce.declare('UnselectedPoint', {
+      pure: false,
+      signature: '() -> tuple<integer, integer>',
+      evaluate: skipped,
+    });
+    const call = ce.box([
+      'Apply',
+      scale,
+      ['If', 'True', point, ['UnselectedPoint']],
+    ]);
+    expect(call.N().json).toEqual(['Tuple', 1, 2]);
+    expect(
+      (await call.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(['Tuple', 1, 2]);
+    expect(skipped).not.toHaveBeenCalled();
+  });
+
+  test('a cached point keeps its source and a previously returned value stays rounded', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    ce.assign('a', ['Rational', 1, 3]);
+    const withVariable = ['Tuple', 'a', ['Rational', 2, 3]];
+    ce.assign('storedPoint', withVariable);
+    ce.assign('makePoint', ['Function', withVariable, 'x']);
+    const rounded = ce.box(['makePoint', 0]).N();
+    ce.box('storedPoint').N();
+    for (const source of ['storedPoint', ['makePoint', 0]]) {
+      const call = ce.box(['Multiply', 3, source]);
+      expect(call.N().json).toEqual(['Tuple', 1, 2]);
+      expect(call.N().json).toEqual(['Tuple', 1, 2]);
+      expect(
+        (await call.evaluateAsync({ numericApproximation: true })).json
+      ).toEqual(['Tuple', 1, 2]);
+    }
+    ce.assign('roundedPoint', rounded);
+    const expected = [
+      'Tuple',
+      { num: '0.999999999999999999999' },
+      { num: '2.000000000000000000001' },
+    ];
+    for (const source of ['roundedPoint', ['N', withVariable]]) {
+      const call = ce.box(['Multiply', 3, source]);
+      expect(call.N().json).toEqual(expected);
+      expect(
+        (await call.evaluateAsync({ numericApproximation: true })).json
+      ).toEqual(expected);
+    }
+  });
+
+  test('a later coordinate can change a binding without changing an earlier coordinate', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    ce.assign('a', ['Rational', 1, 3]);
+    ce.declare('ChangeCoordinate', {
+      pure: false,
+      signature: '() -> integer',
+      evaluate: () => {
+        ce.assign('a', ['Rational', 2, 3]);
+        return ce.One;
+      },
+    });
+    const call = ce.box([
+      'Apply',
+      scale,
+      ['Tuple', 'a', ['ChangeCoordinate'], 'a'],
+    ]);
+    expect(call.N().json).toEqual(['Tuple', 1, 3, 2]);
+    ce.assign('a', ['Rational', 1, 3]);
+    expect(
+      (await call.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(['Tuple', 1, 3, 2]);
+  });
+
+  test('overlapping numeric requests retain their own point coordinates', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    const request = { numericApproximation: true };
+    ce.declare('YieldCoordinate', {
+      pure: false,
+      signature: '(integer) -> integer',
+      evaluateAsync: async ([x]) => x,
+    });
+    const calls = [
+      ce.box([
+        'Apply',
+        scale,
+        ['Tuple', ['Rational', 1, 3], ['YieldCoordinate', 1]],
+      ]),
+      ce.box([
+        'Apply',
+        scale,
+        ['Tuple', ['Rational', 2, 3], ['YieldCoordinate', 2]],
+      ]),
+    ];
+    const values = await Promise.all(
+      calls.map((call) => call.evaluateAsync(request))
+    );
+    expect(values.map((value) => value.json)).toEqual([
+      ['Tuple', 1, 3],
+      ['Tuple', 2, 6],
+    ]);
+  });
+
+  test('sequence splices keep exact and approximated coordinates in their resulting slots', async () => {
     const ce = new ComputeEngine();
     ce.declare('noCoordinates', {
       pure: false,
@@ -57,17 +175,41 @@ describe('numeric calls with fractional point arguments', () => {
       scale,
       ['Tuple', ['noCoordinates'], ['Rational', 1, 3], ['twoCoordinates']],
     ]);
-    const expected = [
-      'Tuple',
-      { num: '0.999999999999999999999' },
-      { num: '0.999999999999999999999' },
-      6,
-    ];
+    const expected = ['Tuple', 1, { num: '0.999999999999999999999' }, 6];
     expect(call.N().json).toEqual(expected);
     expect(
       (await call.evaluateAsync({ numericApproximation: true })).json
     ).toEqual(expected);
   });
+
+  test.each([false, true])(
+    'a singleton sequence preserves the fractional cell and runs once (nested %s)',
+    async (nested) => {
+      const ce = new ComputeEngine({ precision: 21 });
+      const read = jest.fn(() => {
+        const single = ce._fn('Sequence', [ce.number(2)]);
+        return nested
+          ? ce._fn('Sequence', [ce._fn('Sequence', []), single])
+          : single;
+      });
+      ce.declare('SingleCoordinate', {
+        pure: false,
+        signature: '() -> any',
+        evaluate: read,
+      });
+      const call = ce.box([
+        'Multiply',
+        3,
+        ['Tuple', ['Rational', 1, 3], ['SingleCoordinate']],
+      ]);
+      expect(call.N().json).toEqual(['Tuple', 1, 6]);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(
+        (await call.evaluateAsync({ numericApproximation: true })).json
+      ).toEqual(['Tuple', 1, 6]);
+      expect(read).toHaveBeenCalledTimes(2);
+    }
+  );
 
   test('a scalar operator named Tuple is still evaluated exactly near a jump', async () => {
     const ce = new ComputeEngine();
@@ -125,7 +267,7 @@ describe('numeric calls with fractional point arguments', () => {
         'scalePoint',
         ['Tuple', ['Rational', 1, 3], ['ReadCoordinate', 'coordinate']],
       ]);
-      const expected = ['Tuple', { num: '0.999999999999999999999' }, 6];
+      const expected = ['Tuple', 1, 6];
       expect(call.N().json).toEqual(expected);
       expect(requests).toEqual([true]);
       expect(

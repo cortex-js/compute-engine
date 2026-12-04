@@ -3844,6 +3844,12 @@ function isKeptExactCell(x: Expression): boolean {
   return isExactGaussianRationalLiteral(x) && x.isInteger !== true;
 }
 
+/** Capture a coordinate before a later coordinate can change its binding. */
+export function tupleCoordinateSource(x: Expression): Expression | undefined {
+  const source = storedArithmeticOperand(x);
+  return source !== undefined && isKeptExactCell(source) ? source : undefined;
+}
+
 function isListOrTuple(x: Expression): boolean {
   return isFunction(x) && (x.operator === 'List' || x.operator === 'Tuple');
 }

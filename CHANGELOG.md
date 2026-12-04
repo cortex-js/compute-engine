@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- Numeric point scaling preserves fractional coordinates read from variables
+  or selected by a conditional. With `a = 1/3`, `3 · (a, 2/3)` now gives
+  `(1, 2)`, including when the point is passed to a scaling function
+  (CE-2356).
+
 - Scaling a point with literal fractional coordinates in a function now
   combines them with the scalar before rounding. Applying `p ↦ 3p` to `(1/3, 2/3)`
   now gives `(1, 2)` under numeric evaluation (CE-2350).
@@ -26,6 +31,11 @@
   For π/2 rounded to 220 digits, `cos(15)` now gives `6.42378241168934e-221`.
 
 ### Performance
+
+- BigDecimal `atan` and `asin` reuse powers across blocks of their Taylor
+  series. At 5,000 digits this cut the time for `atan(0.4)` from 40 ms to
+  7.1 ms on an ARM64 Mac. Arguments to `atan` with magnitude at most one
+  also skip the fixed-point π calculation.
 
 - BigDecimal `atan` and `asin` use a shorter Taylor series at high
   precision. Small reduced arguments skip the extra square roots.

@@ -277,6 +277,10 @@ import {
 } from '../common/type/utils.js';
 import { kindTypeNames } from './boxed-expression/value-kinds.js';
 import { declaredTypeMayHoldMatrix } from './boxed-expression/matrix-operand.js';
+import {
+  cacheNumericTuple,
+  readCachedNumericTuple,
+} from './boxed-expression/numeric-tuple-source.js';
 import { _BoxedValueDefinition } from './boxed-expression/boxed-value-definition.js';
 import { recordTypeProvenance } from './boxed-expression/type-provenance.js';
 import { sharedEvaluationStarts } from './boxed-expression/shared-evaluation-memo.js';
@@ -9991,10 +9995,12 @@ function makeLambda(
       memoKey === undefined
         ? undefined
         : validApplicationMemo(ce, fnExpr)?.results.get(memoKey);
-    if (hit !== undefined)
+    if (hit !== undefined) {
+      const value = readCachedNumericTuple(hit);
       return options.awaitStatements
-        ? (Promise.resolve(hit) as unknown as Expression)
-        : hit;
+        ? (Promise.resolve(value) as unknown as Expression)
+        : value;
+    }
     // A body that evaluates a host operator that does not state
     // `pure: true`, or the handler of one that states it but changed state,
     // is not memoized (`host-handler-changes.ts`), nor a body that read a
@@ -10037,7 +10043,10 @@ function makeLambda(
       (nextCallFrameSerial === firstFrameSerial ||
         !holdsFrameSince(result, firstFrameSerial))
     )
-      applicationMemoForStore(ce, fnExpr)?.results.set(memoKey, result);
+      applicationMemoForStore(ce, fnExpr)?.results.set(
+        memoKey,
+        cacheNumericTuple(result)
+      );
     // The lambda is typed synchronous: a `Promise` comes back only for the
     // caller that set `awaitStatements`.
     if (options.awaitStatements)
@@ -10571,7 +10580,7 @@ function makeLambda(
         : `${numeric ? 'N' : 'E'}${precisionKey}${memoArgs}`;
     if (memoKey !== undefined) {
       const hit = validApplicationMemo(ce, fnExpr)?.results.get(memoKey);
-      if (hit !== undefined) return hit;
+      if (hit !== undefined) return readCachedNumericTuple(hit);
     }
     // The result is not memoized when the store guard refuses it
     // (`store-guard.ts`). For example, a read of a sequence term that is
@@ -10905,7 +10914,10 @@ function makeLambda(
             if (exactEntry !== undefined)
               memo.results.set(`E${precisionKey}${memoArgs}`, exactEntry);
             if (resultEntry !== undefined)
-              memo.results.set(memoKey, resultEntry);
+              memo.results.set(
+                memoKey,
+                numeric ? cacheNumericTuple(resultEntry) : resultEntry
+              );
           }
         }
       }

@@ -229,8 +229,8 @@ import {
   cellProductOperandIsValue,
   holdsExactNonInteger,
   nKeepingExactCells,
-  storedArithmeticOperand,
 } from '../boxed-expression/arithmetic-mul-div.js';
+import { exactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
 import {
   INTEGER_CLAUSE_ROLE,
   RAW_ROLE,
@@ -508,7 +508,6 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
   SymbolDefinitions,
-  SymbolInterface,
   Sign,
 } from '../global-types.js';
 import type { NumericValue } from '../numeric-value/types.js';
@@ -13509,12 +13508,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // recorded at its turn (`ReadAgainForms`, CE-2068).
         const again = readOnceForms(ops, numericApproximation);
         const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
-        let tupleSources: (Expression | undefined)[] | undefined;
         const evaluated = ops.map((x, i) => {
           if (!numericApproximation)
             return cellProductOperandIsValue(expression, x) ? x : x.evaluate();
-          const stored = isSymbol(x) ? storedTupleLiteral(x) : undefined;
-          if (stored !== undefined) (tupleSources ??= [])[i] = stored;
           const value = x.evaluate({ numericApproximation: true });
           if (recordReadOnceForm(again, ops, i, value, notNumber))
             again![i] = x.evaluate();
@@ -13526,7 +13522,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             engine,
             expression,
             again,
-            tupleSources,
           });
         // A type error that names the value of an operand records that
         // operand, for the frame of the error (`recordRefusedOperand()`).
@@ -13536,7 +13531,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             engine,
             expression,
             again,
-            tupleSources,
           }),
           ops,
           evaluated
@@ -13560,19 +13554,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
       ) => {
         if (ops.some((x) => isContinuationOperand(x))) return undefined;
-        const { values: evaluated, again, tupleSources } =
-          await evaluateOperandsAsync(
-            ops,
-            {
-              numericApproximation,
-              engine,
-              signal,
-              effects,
-              _contextStack,
-              _precisionWindow,
-            },
-            true
-          );
+        const { values: evaluated, again } = await evaluateOperandsAsync(ops, {
+          numericApproximation,
+          engine,
+          signal,
+          effects,
+          _contextStack,
+          _precisionWindow,
+        });
         // The fold runs after the `await`s: it evaluates again (a conditional
         // operand, the exact operands), and a synchronous evaluation after an
         // `await` must run with this evaluation's registry and context stack
@@ -13587,7 +13576,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                   engine,
                   expression,
                   again,
-                  tupleSources,
                 })
               : recordRefusedOperand(
                   mulEvaluatedOperands(ops, evaluated, {
@@ -13595,7 +13583,6 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                     engine,
                     expression,
                     again,
-                    tupleSources,
                   }),
                   ops,
                   evaluated
@@ -20411,16 +20398,6 @@ function hasOutOfRangeCoefficient(x: Expression): boolean {
   );
 }
 
-/** Keep the literal from the current binding before evaluation can change it. */
-function storedTupleLiteral(
-  x: Expression & SymbolInterface
-): Expression | undefined {
-  const stored = storedArithmeticOperand(x);
-  return stored !== undefined && isFunction(stored) && stored.operator === 'Tuple'
-    ? stored
-    : undefined;
-}
-
 /**
  * The asynchronous evaluation of the operands `ops` of a sum or a product,
  * in order: their `values`, and the forms that may be read again
@@ -20439,12 +20416,10 @@ async function evaluateOperandsAsync(
     | 'effects'
     | '_contextStack'
     | '_precisionWindow'
-  >,
-  keepTupleSources = false
+  >
 ): Promise<{
   values: Expression[];
   again: ReadAgainForms;
-  tupleSources?: (Expression | undefined)[];
 }> {
   const {
     numericApproximation,
@@ -20457,18 +20432,7 @@ async function evaluateOperandsAsync(
   const again = readOnceForms(ops, numericApproximation);
   const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
   const values: Expression[] = [];
-  let tupleSources: (Expression | undefined)[] | undefined;
   for (const [i, x] of ops.entries()) {
-    if (keepTupleSources && numericApproximation && isSymbol(x)) {
-      const stored = runWithEvaluationEffects(
-        engine,
-        effects,
-        () => storedTupleLiteral(x),
-        _contextStack,
-        _precisionWindow
-      );
-      if (stored !== undefined) (tupleSources ??= [])[i] = stored;
-    }
     const value = await x.evaluateAsync(
       numericApproximation
         ? {
@@ -20503,7 +20467,7 @@ async function evaluateOperandsAsync(
         _precisionWindow,
       });
   }
-  return { values, again, tupleSources };
+  return { values, again };
 }
 
 /**
@@ -20915,7 +20879,6 @@ function mulAroundFoldBarriers(
     'numericApproximation' | 'engine' | 'expression'
   > & {
     again?: ReadAgainForms;
-    tupleSources?: ReadonlyArray<Expression | undefined>;
   }
 ): Expression {
   const ce = options.engine!;
@@ -20923,9 +20886,6 @@ function mulAroundFoldBarriers(
   const restOps = ops.filter((_, i) => !kept[i]);
   const restValues = evaluated.filter((_, i) => !kept[i]);
   const restAgain = options.again?.filter((_, i) => !kept[i]);
-  const restTupleSources = options.tupleSources
-    ? ops.flatMap((_, i) => (kept[i] ? [] : [options.tupleSources![i]]))
-    : undefined;
   return mulAroundNotationalProducts(evaluated, (rest) => {
     if (rest.length === 1) return rest[0];
     // The usual case: the other factors are the evaluated operands that are
@@ -20938,7 +20898,6 @@ function mulAroundFoldBarriers(
         mulEvaluatedOperands(restOps, restValues, {
           ...options,
           again: restAgain,
-          tupleSources: restTupleSources,
         }) ?? ce._fn('Multiply', rest)
       );
     // An evaluated operand held a notational product in a nested product:
@@ -20964,13 +20923,11 @@ function mulEvaluatedOperands(
     engine,
     expression,
     again,
-    tupleSources,
   }: Pick<
     EvaluateHandlerOptions,
     'numericApproximation' | 'engine' | 'expression'
   > & {
     again?: ReadAgainForms;
-    tupleSources?: ReadonlyArray<Expression | undefined>;
   }
 ): Expression | undefined {
   checkFoldDeadline(engine!);
@@ -21044,7 +21001,7 @@ function mulEvaluatedOperands(
       (op, i) =>
         op !== undefined &&
         op.isPure === true &&
-        !(tupleSources?.[i] !== undefined && evaluated[i].operator === 'Tuple') &&
+        exactNumericTuple(evaluated[i]) === undefined &&
         (isNumber(op) || (isSymbol(op) && isTransitivelyPure(op))) &&
         (isNumber(ops[i]) || isSymbol(ops[i]))
     );
@@ -21059,7 +21016,11 @@ function mulEvaluatedOperands(
     let keptExactCells = false;
     const factors = ops.map((op, i) => {
       if (raw[i]) return forms[i]!;
-      const kept = nKeepingExactCells(tupleSources?.[i] ?? op, evaluated[i]);
+      const kept =
+        exactNumericTuple(evaluated[i]) ??
+        (isFunction(op, 'List')
+          ? nKeepingExactCells(op, evaluated[i])
+          : undefined);
       if (kept === undefined) return evaluated[i];
       keptExactCells = true;
       return kept;
