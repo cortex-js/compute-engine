@@ -3720,6 +3720,17 @@ function hurwitzEmCoeff(
     : hurwitzEmCoeffCache[j].toPrecision(digits);
 }
 
+/** Smallest prime factor of each composite up to `terms`; zero otherwise. */
+function zetaCompositeFactors(terms: number): Uint16Array {
+  const factors = new Uint16Array(terms + 1);
+  for (let p = 2; p * p <= terms; p++) {
+    if (factors[p] !== 0) continue;
+    for (let k = p * p; k <= terms; k += p)
+      if (factors[k] === 0) factors[k] = p;
+  }
+  return factors;
+}
+
 /**
  * Euler-Maclaurin sum for a `plan`, at the precision `workDigits`. Every
  * intermediate is rounded to `workDigits`: `add` and `mul` are exact and
@@ -3736,6 +3747,19 @@ function hurwitzZetaBigEM(
 ): BigNum {
   const rnd = (x: BigNum): BigNum => x.toPrecision(workDigits);
   const negS = s.neg();
+  // For ζ(s,1), (pq)^(−s) = p^(−s)q^(−s). Cache only the powers
+  // that can be proper factors. The limit bounds the cache to 2048 powers
+  // and each product to at most 12 prime factors, including repetitions.
+  const powerCache =
+    plan.terms >= 8 &&
+    plan.terms <= 4096 &&
+    a.eq(1) &&
+    !s.isInteger()
+      ? {
+          powers: new Array<BigNum>(Math.floor(plan.terms / 2) + 1),
+          factors: zetaCompositeFactors(plan.terms),
+        }
+      : undefined;
   let sum = BigDecimal.ZERO;
   // Every sum is rounded to the working digits with `addRounded`, which
   // drops a term below the last working digit without the exact addition:
@@ -3744,6 +3768,18 @@ function hurwitzZetaBigEM(
   // has the sum of the first term (1e−200000)^(−2.5) = 1e500000 and 1.
   for (let k = 0; k < plan.terms; k++) {
     if ((k & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    if (powerCache) {
+      const { powers, factors } = powerCache;
+      const n = k + 1;
+      const factor = factors[n];
+      const term =
+        factor === 0
+          ? rnd(new BigDecimal(n).pow(negS, workDigits))
+          : rnd(powers[factor].mul(powers[n / factor]));
+      if (n < powers.length) powers[n] = term;
+      sum = addRounded(sum, term, workDigits);
+      continue;
+    }
     const w = addRounded(a, new BigDecimal(k), workDigits);
     if (w.isZero()) continue; // Wolfram's HurwitzZeta drops the (k+a) = 0 term
     sum = addRounded(sum, rnd(w.pow(negS, workDigits)), workDigits);

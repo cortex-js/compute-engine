@@ -2,6 +2,10 @@
 
 ### Performance
 
+- High-precision real zeta reuses powers of prime factors when summing its
+  Euler–Maclaurin series. Warm 1,000-digit `Zeta(1.2)` fell from 130 ms
+  to 48 ms on an ARM64 Mac.
+
 - **Large positive integer zeta orders use a short direct sum.** On an ARM64
   Mac, warm 200-digit `Zeta(501)` fell from 2.63 ms to 0.006 ms.
 
