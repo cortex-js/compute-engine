@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Performance
+
+- High-precision `JacobiTheta`, `DedekindEta`, and the incomplete elliptic
+  integrals F, E, and Π now compute sine and cosine together when they need
+  both for the same angle. For half-integer real parts of the reduced
+  argument, `DedekindEta` also evaluates its series with a real nome.
+
 ### Resolved Issues
 
 - **High-precision `DedekindEta` preserves exact quarter turns.** For example,

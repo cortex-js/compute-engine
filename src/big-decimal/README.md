@@ -40,25 +40,45 @@ Special values use sentinel exponents:
 
 ## Precision Model
 
-`BigDecimal.precision` (default 50) controls the number of significant digits
-for **inexact** operations: `div`, `mod`, `pow` (integer exponent, which
-truncates intermediates to prevent exponential significand growth), and all
-transcendental functions.
+An operation that takes an optional final `prec` argument uses it for that
+call. Omit it to use `BigDecimal.precision`, which defaults to 50 significant
+decimal digits. Precision belongs to the operation. The same value can be used
+in calculations at different precisions, and rounding an intermediate discards
+digits that a later call at higher precision cannot recover.
 
-**Exact** operations (`add`, `sub`, `mul`, `neg`, `abs`) preserve all digits.
-One limit applies to `add` and `sub`: the exact sum of two values whose digits
-are more than a million digits apart (`maxAlignedGap()`) needs a significand of
-the size of the gap. That costs more than 30 ms, and past about 3·10⁸ digits a
-bigint cannot hold it (`1 + 10^(−10¹⁵)` threw "Maximum BigInt size exceeded").
-Past that gap, the sum is the bounded sum of `addBounded`: it rounds as the
-exact sum does at every precision up to at least 10,000 digits and 4 times the
-working precision, but its digits below that are not the exact digits. So
-`(1 + 10^(−1000002)) − 1` at 50 digits is `1e-10000`, not `1e-1000002`. The
-engine computes such a sum with exact rationals, not with `add`, so its value is
-correct.
+```ts
+const one = new BigDecimal(1);
+one.div(7, 6).toString();  // "0.142857"
+one.div(7, 12).toString(); // "0.142857142857"
+```
 
-Transcendental functions internally add 10-20 guard digits to the working
-precision and round the final result to the target precision.
+| Operation | How precision affects the result |
+| --- | --- |
+| `mul`, `neg`, `abs`, `mod` | Preserve the exact finite result where defined. The remainder uses integer arithmetic. |
+| `add`, `sub` | Preserve all digits up to the exponent-gap limit described below. |
+| `mulBounded` | Retains up to `2 * prec + 20` significant digits to limit growth over repeated products. |
+| `div`, `pow`, transcendental functions | Use the requested significant-digit precision. Intermediate calculations can carry additional guard digits, for example when evaluating a cosine near zero. |
+| `divToward`, `sqrtToward` | Return the floor or ceiling at the requested significant-digit precision, according to the direction argument. |
+| `toPrecision(n)` | Rounds a value to at most `n` significant digits, with ties rounded to even. |
+
+**Constants.** `BigDecimal.eulerGamma(prec)` returns γ at the requested
+precision. `BigDecimal.pi(prec)` returns π with four extra significant digits
+for intermediate calculations. Use `toPrecision(prec)` for a final result.
+
+```ts
+BigDecimal.pi(6).toString();                // "3.141592654"
+BigDecimal.pi(6).toPrecision(6).toString(); // "3.14159"
+```
+
+**Widely separated operands.** If the smaller operand lies more than
+`maxAlignedGap(prec)` digits below the last digit of the larger one, exact
+addition would allocate a significand as wide as the gap. Beyond that limit
+(at least one million digits), `add` and `sub` use the bounded sum. They keep the sign of
+the smaller operand and place a single digit `1` at
+`max(10_000, 4 * prec + 100)` places below the larger operand’s last digit.
+Later cancellation can expose the approximation. At 50 digits,
+`(1 + 10^(−1000002)) − 1` gives `1e-10000` with BigDecimal operations.
+The engine uses exact rationals for this exact-arithmetic case.
 
 ## Algorithms
 
