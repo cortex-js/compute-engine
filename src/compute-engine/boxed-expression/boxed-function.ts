@@ -10789,7 +10789,7 @@ export class BoxedFunction
         handlerMaterializedElements(def, this._operator, result)
       );
       if (materializedResult !== result) return materializedResult;
-      if (tupleSources && tupleSources.length > 0)
+      if (tupleSources)
         recordNumericTupleSources(
           result,
           tupleSources,
@@ -12394,7 +12394,7 @@ export class BoxedFunction
         if (materializedResult !== result) return materializedResult;
       }
 
-      if (tupleSources && tupleSources.length > 0)
+      if (tupleSources)
         inContext(() =>
           recordNumericTupleSources(
             result,

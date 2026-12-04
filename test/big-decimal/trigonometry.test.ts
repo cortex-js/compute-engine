@@ -318,16 +318,24 @@ describe('BigDecimal asin', () => {
     expect(new BigDecimal('0').asin().isZero()).toBe(true);
   });
 
-  test('asin(1) ≈ π/2', () => {
-    const piHalf = BigDecimal.PI.div(new BigDecimal('2'));
-    const diff = new BigDecimal('1').asin().sub(piHalf).abs();
-    expect(diff.lt(new BigDecimal('1e-45'))).toBe(true);
-  });
-
-  test('asin(-1) ≈ -π/2', () => {
-    const negPiHalf = BigDecimal.PI.div(new BigDecimal('2')).neg();
-    const diff = new BigDecimal('-1').asin().sub(negPiHalf).abs();
-    expect(diff.lt(new BigDecimal('1e-45'))).toBe(true);
+  // mpmath 1.4.1 at 220 decimal digits, rounded to 50 significant digits.
+  test.each([
+    ['1', '1.5707963267948966192313216916397514420985846996876'],
+    [
+      '0.' + '9'.repeat(85),
+      '1.570796326794896619231321691639751442098584252474',
+    ],
+    [
+      '0.' + '9'.repeat(97),
+      '1.5707963267948966192313216916397514420985846996871',
+    ],
+    [
+      '0.' + '9'.repeat(130),
+      '1.5707963267948966192313216916397514420985846996876',
+    ],
+  ])('CE-2358: asin keeps 50 digits near both endpoints (%s)', (x, expected) => {
+    expect(new BigDecimal(x).asin(50).toString()).toBe(expected);
+    expect(new BigDecimal('-' + x).asin(50).toString()).toBe('-' + expected);
   });
 
   test('asin(0.5) ≈ π/6', () => {

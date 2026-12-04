@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- BigDecimal `asin` preserves the requested precision for decimal inputs
+  very close to `1` or `−1`, including `1 − 10⁻⁸⁵` at 50 digits (CE-2358).
+
+- Numeric scaling preserves fractional coordinates inside nested points.
+  For example, `3 · ((1/3, 2/3), (1, 1))` now gives `((1, 2), (3, 3))`
+  (CE-2360).
+
 - Numeric point scaling preserves fractional coordinates read from variables
   or selected by a conditional. With `a = 1/3`, `3 · (a, 2/3)` now gives
   `(1, 2)`, including when the point is passed to a scaling function

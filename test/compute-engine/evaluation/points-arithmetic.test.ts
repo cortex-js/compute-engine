@@ -2926,6 +2926,169 @@ describe('numeric multiplication keeps the exact cells of an assigned point', ()
   });
 });
 
+describe('CE-2360: numeric scaling of nested points', () => {
+  test('numeric scaling reads coordinates supplied by a host handler', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    const makePoint = jest.fn(() => ce.tuple(ce.Pi, ce.One));
+    const makeScalar = jest.fn(() => ce.Pi);
+    const makeComputedPoint = jest.fn(() =>
+      ce.tuple(ce.box(['MakeScalar']), ce.One)
+    );
+    ce.declare('MakePoint', {
+      signature: '() -> tuple<real, real>',
+      pure: false,
+      evaluate: makePoint,
+    });
+    ce.declare('MakeScalar', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: makeScalar,
+    });
+    ce.declare('MakeComputedPoint', {
+      signature: '() -> tuple<real, real>',
+      pure: false,
+      evaluate: makeComputedPoint,
+    });
+    const point = ce.box(['Multiply', 2, ['MakePoint']]);
+    const computedPoint = ce.box(['Multiply', 2, ['MakeComputedPoint']]);
+    const nested = ce.box([
+      'Multiply',
+      3,
+      ['Tuple', ['Tuple', ['Rational', 1, 3], ['MakeScalar']], 1],
+    ]);
+    const expectedPoint = [
+      'Tuple',
+      { num: expect.stringMatching(/^6\.2831853071795864769/) },
+      2,
+    ];
+    const expectedNested = [
+      'Tuple',
+      ['Tuple', 1, { num: expect.stringMatching(/^9\.4247779607693797153/) }],
+      3,
+    ];
+    expect(point.N().json).toEqual(expectedPoint);
+    expect(computedPoint.N().json).toEqual(expectedPoint);
+    expect(nested.N().json).toEqual(expectedNested);
+    expect(
+      (await point.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expectedPoint);
+    expect(
+      (await computedPoint.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expectedPoint);
+    expect(
+      (await nested.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expectedNested);
+    expect(makePoint).toHaveBeenCalledTimes(2);
+    expect(makeComputedPoint).toHaveBeenCalledTimes(2);
+    expect(makeScalar).toHaveBeenCalledTimes(4);
+  });
+
+  test('fractional coordinates stay exact through multiple tuple levels', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    const expr = ce.box([
+      'Multiply',
+      3,
+      [
+        'Tuple',
+        ['Tuple', ['Tuple', ['Rational', 1, 3], ['Rational', 2, 3]], 1],
+        ['Tuple', 1, 1],
+      ],
+    ]);
+    const expected = ['Tuple', ['Tuple', ['Tuple', 1, 2], 3], ['Tuple', 3, 3]];
+    expect(expr.N().json).toEqual(expected);
+    expect(
+      (await expr.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expected);
+  });
+
+  test('an outer explicit N rounds all nested coordinates before scaling', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    const expr = ce.box([
+      'Multiply',
+      3,
+      [
+        'N',
+        ['Tuple', ['Tuple', ['Rational', 1, 3], 2], ['Tuple', 1, 1]],
+      ],
+    ]);
+    const expected = [
+      'Tuple',
+      ['Tuple', { num: '0.999999999999999999999' }, { num: '6.0' }],
+      ['Tuple', { num: '3.0' }, { num: '3.0' }],
+    ];
+    expect(expr.N().json).toEqual(expected);
+    expect(
+      (await expr.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expected);
+  });
+
+  test('a rounded child stays rounded when a sibling retains exact coordinates', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    const expr = ce.box([
+      'Multiply',
+      3,
+      [
+        'Tuple',
+        ['N', ['Tuple', ['Rational', 1, 3], 2]],
+        ['Tuple', ['Rational', 1, 3], 2],
+      ],
+    ]);
+    const expected = [
+      'Tuple',
+      ['Tuple', { num: '0.999999999999999999999' }, { num: '6.0' }],
+      ['Tuple', 1, 6],
+    ];
+    expect(expr.N().json).toEqual(expected);
+    expect(
+      (await expr.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expected);
+  });
+
+  test('a memoized nested point retains its exact companion on a later read', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    ce.declare('p', 'tuple<tuple<number, number>, number>');
+    ce.assign('p', ce.box(['Tuple', ['Tuple', ['Rational', 1, 3], 2], 1]));
+    const rounded = ce.symbol('p').N();
+    expect(rounded.json).toEqual([
+      'Tuple',
+      ['Tuple', { num: '0.333333333333333333333' }, 2],
+      1,
+    ]);
+    const expr = ce.box(['Multiply', 3, 'p']);
+    const expected = ['Tuple', ['Tuple', 1, 6], 3];
+    expect(expr.N().json).toEqual(expected);
+    expect(
+      (await expr.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expected);
+  });
+
+  test('a sequence can splice an evaluated point into the outer tuple', async () => {
+    const ce = new ComputeEngine({ precision: 21 });
+    let calls = 0;
+    ce.declare('SplicePoint', {
+      signature: '() -> any',
+      pure: false,
+      evaluate: (_ops, options) => {
+        calls++;
+        const point = ce.box(['Tuple', ['Rational', 1, 3], 2]);
+        return ce._fn('Sequence', [
+          ce._fn('Sequence', []),
+          point.evaluate(options),
+          ce.One,
+        ]);
+      },
+    });
+    const expr = ce.box(['Multiply', 3, ['Tuple', ['SplicePoint']]]);
+    const expected = ['Tuple', ['Tuple', 1, 6], 3];
+    expect(expr.N().json).toEqual(expected);
+    expect(calls).toBe(1);
+    expect(
+      (await expr.evaluateAsync({ numericApproximation: true })).json
+    ).toEqual(expected);
+    expect(calls).toBe(2);
+  });
+});
+
 describe('CE-2352: numeric division of an assigned point rounds the quotient', () => {
   test('parsing and boxing preserve the exact coordinates', async () => {
     const ce = new ComputeEngine();

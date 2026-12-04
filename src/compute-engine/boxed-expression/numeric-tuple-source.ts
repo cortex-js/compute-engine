@@ -15,15 +15,16 @@ interface NumericTupleSource {
 
 const NUMERIC_TUPLE_SOURCES = new WeakMap<Expression, NumericTupleSource>();
 const CACHED_TUPLE_SOURCES = new WeakMap<Expression, Expression>();
+const EXACT_TUPLE_COMPANIONS = new WeakSet<Expression>();
 
 export interface NumericTupleCoordinate {
   exact: Expression;
   value: Expression;
 }
 
-/** Keep the source of each exact coordinate of the evaluated tuple. A
- * Sequence splice can move a source to another slot even when the arity and
- * the coordinate values are the same. The tuple itself stays numeric. */
+/** Keep the exact coordinates and nested tuples of the evaluated tuple.
+ * Track slots through Sequence splices, which can move a source even when
+ * the arity and coordinate values stay the same. */
 export function recordNumericTupleSources(
   result: Expression,
   coordinates: ReadonlyArray<NumericTupleCoordinate | undefined>,
@@ -34,33 +35,40 @@ export function recordNumericTupleSources(
   const tuple = result as Expression & CopyableTuple;
   let position = 0;
   let ops: Expression[] | undefined;
-  for (let i = 0; i < evaluated.length; i++) {
-    const slots = splicesSequences ? flattenedTupleSlots(evaluated[i]) : 1;
-    if (slots === undefined) return;
-    const coordinate = coordinates[i];
-    if (coordinate !== undefined && tuple.ops[position] === coordinate.value) {
-      ops ??= [...tuple.ops];
-      ops[position] = coordinate.exact;
+  const record = (
+    value: Expression,
+    coordinate?: NumericTupleCoordinate
+  ): boolean => {
+    if (splicesSequences) {
+      // Canonicalizing a noncanonical operand can change its slot count.
+      if (!value.isCanonical) return false;
+      if (value.operator === 'Sequence')
+        return (value as Expression & CopyableTuple).ops.every((operand) =>
+          record(operand)
+        );
     }
-    position += slots;
+    if (tuple.ops[position] === value) {
+      const exact =
+        coordinate?.value === value ? coordinate.exact : exactNumericTuple(value);
+      if (exact !== undefined) {
+        ops ??= [...tuple.ops];
+        ops[position] = exact;
+      }
+    }
+    position++;
+    return true;
+  };
+  for (let i = 0; i < evaluated.length; i++)
+    if (!record(evaluated[i], coordinates[i])) return;
+  if (ops !== undefined && position === tuple.nops) {
+    const exact = tuple._withSameBinding(ops);
+    EXACT_TUPLE_COMPANIONS.add(exact);
+    recordNumericTupleSource(result, exact);
   }
-  if (ops !== undefined && position === tuple.nops)
-    recordNumericTupleSource(result, tuple._withSameBinding(ops));
 }
 
-/** Tuple's canonical handler recursively splices Sequence operands. Each
- * other operand occupies one slot. A noncanonical operand can change its
- * contribution when canonicalized, so leave it to the handler. */
-function flattenedTupleSlots(value: Expression): number | undefined {
-  if (!value.isCanonical) return undefined;
-  if (value.operator !== 'Sequence') return 1;
-  let slots = 0;
-  for (const operand of (value as Expression & CopyableTuple).ops) {
-    const count = flattenedTupleSlots(operand);
-    if (count === undefined) return undefined;
-    slots += count;
-  }
-  return slots;
+export function isExactTupleCompanion(tuple: Expression): boolean {
+  return EXACT_TUPLE_COMPANIONS.has(tuple);
 }
 
 function recordNumericTupleSource(result: Expression, exact: Expression): void {

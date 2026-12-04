@@ -795,7 +795,10 @@ BigDecimal.prototype.asin = function (
 
   // asin(1) = π/2, asin(-1) = -π/2
   if (absThis.eq(one)) {
-    const piHalf = BigDecimal.pi(targetPrec).div(BigDecimal.TWO, targetPrec);
+    const piHalf = BigDecimal.pi(targetPrec + 10).div(
+      BigDecimal.TWO,
+      targetPrec
+    );
     return this.significand > 0n ? piHalf : piHalf.neg();
   }
 
@@ -818,6 +821,16 @@ BigDecimal.prototype.asin = function (
 
   // 1 - x² in fixed-point
   const oneMinusX2 = scale - x2;
+
+  // Stay on the fixed-point path while 1 − x² loses at most 16 bits.
+  // Closer to either endpoint, use acos(|x|), whose half-angle formula
+  // takes the square root of the decimal gap before converting to fixed point.
+  if (oneMinusX2 < (scale >> 16n)) {
+    const work = targetPrec + 10;
+    const piHalf = BigDecimal.pi(work).div(BigDecimal.TWO, work);
+    const result = piHalf.sub(absThis.acos(work), work).toPrecision(targetPrec);
+    return this.significand > 0n ? result : result.neg();
+  }
 
   // sqrt(1 - x²) in fixed-point
   const sqrtVal = fpsqrt(oneMinusX2, bits);

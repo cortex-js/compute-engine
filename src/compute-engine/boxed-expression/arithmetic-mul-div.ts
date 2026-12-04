@@ -132,6 +132,10 @@ import { addArray } from './arithmetic-add.js';
 import { holdsKindValue } from './residue-class.js';
 import { kindArithmetic } from './kind-dispatch.js';
 import { isMergeable } from './effects-of.js';
+import {
+  exactNumericTuple,
+  isExactTupleCompanion,
+} from './numeric-tuple-source.js';
 import { staticFact, staticallyTrue } from './static-fact.js';
 import {
   isConstantThatMayBeZero,
@@ -4541,7 +4545,10 @@ function mulTuples(
   // in `addTuples`: scaled into the components it gave `(NaN, NaN)`.
   if (scalars.some((x) => isAbsentScalarTerm(x))) return ce.Missing;
 
-  const tuple = tuples[0];
+  const exactTuple = numericApproximation
+    ? exactNumericTuple(tuples[0])
+    : undefined;
+  const tuple = exactTuple ?? tuples[0];
 
   // No accessible components (symbolic tuple, e.g. `2·z`): stay symbolic.
   // A unit scalar factor is dropped first, so the cell a list broadcast
@@ -4605,7 +4612,7 @@ function mulTuples(
     if (radical !== undefined && isExactGaussianRationalLiteral(c))
       return mulN(mul(radical.exact, c), ...radical.rest);
     const cv = numericApproximation
-      ? exactScalar && isExactRationalLiteral(c)
+      ? (exactScalar && isExactRationalLiteral(c)) || isExactTupleCompanion(c)
         ? c
         : c.N()
       : c.evaluate();

@@ -153,9 +153,11 @@ of N terms to O(√N).
 
 ### Arcsine / Arccosine
 
-Reduced to `atan` via `asin(x) = atan(x / sqrt(1 - x^2))` and
-`acos(x) = pi/2 - asin(x)`, computed entirely in fixed-point to avoid
-intermediate precision loss.
+Away from the endpoints, `asin(x) = atan(x / sqrt(1 - x^2))` is computed in
+fixed point. Near either endpoint, the magnitude is `pi/2 - acos(|x|)`.
+For `x >= 0`, arccosine uses `acos(x) = 2 * asin(sqrt((1 - x)/2))`, taking
+the square root of the decimal gap before converting to fixed point. For
+negative arguments it uses `acos(x) = pi - acos(|x|)`.
 
 ### Hyperbolic functions
 
