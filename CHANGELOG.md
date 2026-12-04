@@ -2,6 +2,11 @@
 
 ### Resolved Issues
 
+- **`Cancel` reduces a quotient of polynomials to lowest terms when its
+  variable has a value** (CE-2278). With `x := 5`,
+  `Cancel((x^2 + 2x + 1) / (x + 1), x)` stayed `(x^2 + 2x + 1) / (x + 1)`; it
+  is now `x + 1`, as when `x` has no value.
+
 - **In Epsil, an assignment in the collection of a `for` loop or of a
   comprehension clause changes the variable that the collection reads, also
   when the loop variable has the same name** (CE-2256). With `let c = 5`,
