@@ -77,3 +77,50 @@ describe('ArgMax and ArgMin over elements that are not pure', () => {
     expect(json(await expr.evaluateAsync())).toBe('2');
   });
 });
+
+/**
+ * `MaxBy` and `MinBy` give the value of the winning element, and their key
+ * function receives that value: each element is computed once (CE-2258).
+ */
+describe('MaxBy and MinBy give the value of the element', () => {
+  const ID = ['Function', 'x', 'x'];
+
+  test('an element that reads a variable gives its value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 5);
+    const list = ['List', ['Add', 'a', 1], 2];
+    expect(json(ce.box(['MaxBy', list, ID] as never).evaluate())).toBe('6');
+    expect(json(ce.box(['MinBy', list, ID] as never).evaluate())).toBe('2');
+    const parsed = ce.parse('\\operatorname{MaxBy}([a+1, 2], x \\mapsto x)');
+    expect(json(parsed.evaluate())).toBe('6');
+  });
+
+  test.each(SOURCES)('MaxBy over %s computes each element once', (_, src) => {
+    const { ce, calls } = engine();
+    expect(json(ce.box(['MaxBy', src, ID] as never).evaluate())).toBe('3');
+    expect(calls()).toBe(3);
+  });
+
+  test.each(SOURCES)('MinBy over %s computes each element once', (_, src) => {
+    const { ce, calls } = engine();
+    expect(json(ce.box(['MinBy', src, ID] as never).evaluate())).toBe('1');
+    expect(calls()).toBe(3);
+  });
+
+  test('a key that reads its parameter twice sees one value', () => {
+    const { ce, calls } = engine();
+    const key = ['Function', ['Multiply', 'x', 'x'], 'x'];
+    const list = ['List', ['Tick'], ['Tick'], ['Tick']];
+    expect(json(ce.box(['MaxBy', list, key] as never).evaluate())).toBe('3');
+    expect(json(ce.box(['ArgMax', list, key] as never).evaluate())).toBe('3');
+    expect(calls()).toBe(6);
+  });
+
+  test('evaluateAsync gives the value of the element', async () => {
+    const { ce, calls } = engine();
+    const list = ['List', ['Tick'], ['Tick'], ['Tick']];
+    const expr = ce.box(['MaxBy', list, ID] as never);
+    expect(json(await expr.evaluateAsync())).toBe('3');
+    expect(calls()).toBe(3);
+  });
+});

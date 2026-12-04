@@ -12,6 +12,14 @@
 
 ### Resolved Issues
 
+- **`MaxBy` and `MinBy` give the value of the winning element, not the element
+  as written** (CE-2258). With `a` assigned `5`, `MaxBy([a + 1, 2], x ↦ x)` gave
+  `a + 1` and now gives `6`. Each element is evaluated once, and the key
+  function receives its value: with an operator that is not pure, such as a
+  counter, the result is the value that won the comparison, and a later
+  evaluation of the result does not compute the element again. `ArgMax` and
+  `ArgMin` with a key function also evaluate each element once.
+
 - **`Mean` of a list of points is the point of the means of the coordinates**
   (CE-2253). `Mean([(44, 201, 180), (247, 225, 20)])` was the error
   `incompatible-type`; it now gives `(291/2, 213, 100)`, of type

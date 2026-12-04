@@ -29861,11 +29861,12 @@ function* positionWalk(
 }
 
 /** Shared driver for `MaxBy`/`MinBy`/`ArgMax`/`ArgMin`. Enumerates a finite
- * collection, computing the unary key `f(x)` (or the element itself when `f`
- * is absent) once per element, and tracks the extremum. First occurrence wins
- * ties. Yields per element for interruptibility. Returns the winning element
- * (or its 1-based index when `want === 'index'`), or `undefined` (inert) on an
- * empty collection or an undetermined key comparison. */
+ * collection, evaluating each element once and computing the unary key `f(x)`
+ * of that value (or the value itself when `f` is absent), and tracks the
+ * extremum. First occurrence wins ties. Yields per element for
+ * interruptibility. Returns the value of the winning element (or its 1-based
+ * index when `want === 'index'`), or `undefined` (inert) on an empty
+ * collection or an undetermined key comparison. */
 function extremumWalk(
   xs: Expression,
   fn: Expression | undefined,
@@ -29989,20 +29990,20 @@ function* extremumBy(
   let index = 0;
   for (const item of xs.each()) {
     index += 1;
-    // With no key function the key is the value of the element, computed
-    // once: the operator is `lazy`, so an element of its operand can be
-    // unevaluated (`ArgMax([Tick(), Tick()])`), and each comparison of the
-    // element as written would compute it again, with a new value for an
-    // operator that is not pure.
-    const key = f
-      ? yield* applyCallback(f, [item], route)
-      : yield* elementValue(item, route);
+    // The element is evaluated once. The operator is `lazy`, so an element
+    // of its operand can be unevaluated (`MaxBy([a + 1, 2], x ↦ x)`,
+    // `ArgMax([Tick(), Tick()])`). The key function receives that value, and
+    // the result is that value: the element as written would be computed
+    // again by each comparison and by each later read of the result, with a
+    // new value for an operator that is not pure.
+    const value = yield* elementValue(item, route);
+    const key = f ? yield* applyCallback(f, [value], route) : value;
     if (key === undefined) return undefined;
     // A failed cell, or a key computed from one, cannot be compared: the
     // comparison demands its value, so the answer is its error, as for `Max`.
     const failed = failedCellError(key);
     if (failed !== undefined) return failed;
-    const winner = want === 'index' ? ce.number(index) : item;
+    const winner = want === 'index' ? ce.number(index) : value;
     if (bestKey === undefined) {
       bestKey = key;
       best = winner;
