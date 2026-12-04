@@ -547,8 +547,12 @@ function checkThreadableOperand(
  * The test of a finite collection comes last, after the tests of the types,
  * which decide most calls. For a lazy view it can evaluate a source: the
  * count of `Range(1, Length(P))` evaluates `P`, with each of its elements.
+ *
+ * A declared `broadcastable<T>` map decides an element with no value that
+ * can be a tuple by this test too (`mayBeTupleOf()` in
+ * `boxed-function.ts`), so the cell agrees with the direct call.
  */
-function liftedOperandCannotFit(
+export function liftedOperandCannotFit(
   op: Expression,
   param: Type,
   calleeHasNoBody: boolean

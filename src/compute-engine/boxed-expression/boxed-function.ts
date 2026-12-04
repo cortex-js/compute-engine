@@ -600,6 +600,7 @@ import {
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
   setOperandRefused,
+  liftedOperandCannotFit,
 } from './validate.js';
 import {
   admissionOf,
@@ -21864,7 +21865,9 @@ function declaredElementError(
     // An element whose value or type does not refuse `t` is not an error
     // (`elementVerdict`): it is a scalar beside the collections of the next
     // level, where the body is applied to it, as in a direct call with a
-    // symbolic scalar beside a mapped argument.
+    // symbolic scalar beside a mapped argument. An element that can be a
+    // tuple is decided without its slot: at the next level it would be a
+    // scalar, and the tuple would not be mapped.
     if (elementVerdict(el, t) !== 'refute') continue;
     return declaredSlotTypeError(ce, operator, plan, i, t, mask, el);
   }
@@ -21881,9 +21884,47 @@ function declaredElementError(
  *
  * A point type is decided before, component by component (`fitsPointSlot`):
  * an element that it does not accept is refused here.
+ *
+ * With the slot `slot`, when it maps a tuple component by component
+ * (`slotMapsTuples`), an element with no concrete value whose type can hold
+ * a tuple of components that `t` does not provably refuse
+ * (`mayBeTupleOf`) is `undecidable`, even when its type is outside `t`: its
+ * value can be such a tuple, which the call maps. With
+ * `T := (a: broadcastable<number>) ↦ 2a` and `q` declared
+ * `tuple<real, real>` with no value, `T(q)` stays, and with `q := (1, 2)` it
+ * is `(2, 4)`. For `q` declared `tuple<string, string>`, the verdict stays
+ * `refute`, as the direct call `T(q)` is an error.
  */
-function elementVerdict(el: Expression, t: Type): Admission {
-  return isPointParameterType(t) ? 'refute' : evidenceAdmissionOf(el, t);
+function elementVerdict(
+  el: Expression,
+  t: Type,
+  slot?: ReturnType<BroadcastSlotPlan['at']>
+): Admission {
+  if (isPointParameterType(t)) return 'refute';
+  const verdict = evidenceAdmissionOf(el, t);
+  if (
+    verdict === 'refute' &&
+    slot !== undefined &&
+    slotMapsTuples(slot) &&
+    !isFunction(el, 'Tuple') &&
+    concreteValueOf(el) === undefined &&
+    mayBeTupleOf(el, t)
+  )
+    return 'undecidable';
+  return verdict;
+}
+
+/** Whether the element `el`, with no value, can be a tuple that the direct
+ * call on a slot declared `broadcastable<t>` does not refuse: its type can
+ * hold a tuple, and the argument check of the direct call admits it
+ * (`liftedOperandCannotFit()` in `validate.ts`). With
+ * `T := (a: broadcastable<number>) ↦ 2a`, `T(q)` stays for `q` declared
+ * `tuple<real, string>`, and is an error for `tuple<string, string>` and for
+ * the empty `tuple<>`. */
+function mayBeTupleOf(el: Expression, t: Type): boolean {
+  return (
+    !cannotHoldATuple(el.type.type) && !liftedOperandCannotFit(el, t, false)
+  );
 }
 
 /**
@@ -22039,18 +22080,31 @@ export function declaredBroadcastElement(
       if (el.isNaN === true) continue;
     }
     if (acceptsNaNPointElement(el, t)) continue;
-    if (fitsPointSlot(el, t)) continue;
+    if (fitsPointSlot(el, t)) {
+      // A point literal binds. An element with no concrete value whose type
+      // is not a point of `t` (`y` declared `number | tuple<real, real>`) is
+      // decided by the call of the function on it, as the direct call
+      // `P(y)` stays: the body is not applied to it. Without a call by name,
+      // it binds.
+      if (
+        !isFunction(el, 'Tuple') &&
+        call !== undefined &&
+        namedElementCall(plan, mask, row)
+      )
+        undecided = true;
+      continue;
+    }
     // The declared type of the element does not show that it fits `t`: its
     // value decides when it has a concrete one. With `y` declared
     // `number | tuple<real, real>` and `y := 4`, `y` fits `number`.
-    const verdict = elementVerdict(el, t);
+    const verdict = elementVerdict(el, t, plan.at(i));
     if (verdict === 'admit') continue;
     // With no concrete value, an element that `t` does not provably refuse
     // is decided by the call of the function on it (`namedElementCall`).
     if (
       verdict === 'undecidable' &&
       call !== undefined &&
-      namedElementCall(plan, mask)
+      namedElementCall(plan, mask, row)
     ) {
       undecided = true;
       continue;
@@ -22075,19 +22129,30 @@ export function declaredBroadcastElement(
  * declared `number | tuple<real, real>` with no value, `T([y, y])` is
  * `[T(y), T(y)]`, as `T(y)` stays `T(y)`.
  *
- * Only in a call whose every mapped slot maps to the cells
- * (`slotMapsOneRank` is false): the lazy map of such a call has the same
- * element function (`lazyElementFunction`), so the size of the source does
- * not change the value. At a slot that maps one rank, the call by name
- * would map an element that is a list again, where the element binds whole:
- * such an element is an `incompatible-type` error. So is such an element of
- * a function literal applied in place, which has no name to call.
+ * In a call whose every mapped slot maps to the cells (`slotMapsOneRank` is
+ * false), the lazy map has the same element function
+ * (`lazyElementFunction`), so the size of the source does not change the
+ * value. In a call that maps a slot one rank, every element of the row
+ * binds whole, and the call by name would map again an element whose value
+ * is a list or a tuple. So the cell is the call by name only when the type
+ * of every mapped element of the row can hold neither a list nor a tuple:
+ * the call then binds each element whole, whatever its value. With
+ * `G := (a: broadcastable<number | list<number>>) ↦ 2a` and `w` declared
+ * `number | string` with no value, `G([w, w])` is `[G(w), G(w)]`. Any other
+ * such row is an `incompatible-type` error. So is such an element of a
+ * function literal applied in place, which has no name to call.
  */
 function namedElementCall(
   plan: BroadcastSlotPlan,
-  mask: ReadonlyArray<boolean>
+  mask: ReadonlyArray<boolean>,
+  row: ReadonlyArray<Expression>
 ): boolean {
-  return !mask.some((m, j) => m && slotMapsOneRank(plan, j));
+  if (!mask.some((m, j) => m && slotMapsOneRank(plan, j))) return true;
+  return row.every((el, j) => {
+    if (!mask[j]) return true;
+    const t = el.type;
+    return !t.isUnknown && cannotHoldAList(t.type) && cannotHoldATuple(t.type);
+  });
 }
 
 /** The function literal a declared-`broadcastable<T>` map applies per element,

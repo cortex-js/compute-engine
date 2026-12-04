@@ -18,6 +18,25 @@
 
 ### Resolved Issues
 
+- **A function with a `broadcastable<T>` parameter, applied to a list of symbols
+  with no value, keeps a call for each symbol in three more cases** (CE-2301).
+  The cell was an `incompatible-type` error, while the call on the symbol alone
+  stays unevaluated:
+
+  ```
+  P := (p: broadcastable<tuple<real, real>>) ↦ PointX(p)
+  y: number | tuple<real, real>    P([y, y])  // now [P(y), P(y)]
+  G := (a: broadcastable<number | list<number>>) ↦ 2a
+  w: number | string               G([w, w])  // now [G(w), G(w)]
+  T := (a: broadcastable<number>) ↦ 2a
+  q: tuple<real, real>             T([q, q])  // now [T(q), T(q)]
+  ```
+
+  When the symbol gets a value, each call gives the value of the function for
+  it: with `q := (1, 2)`, `T([q, q])` is `[(2, 4), (2, 4)]`. At a parameter
+  whose type can hold a list, such as `G`'s, an element whose type can hold a
+  list or a tuple is still an error.
+
 - **In a function, a block, an `If` or a `D` inside the held operand of a nested
   call of a hold function reads the function's locals** (CE-2294). A local or a
   parameter of the function in such a node stayed a name in the result:
