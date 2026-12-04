@@ -1,6 +1,7 @@
 import { Complex } from 'complex.js';
 import { BigDecimal } from '../../../src/big-decimal';
 import { ComputeEngine } from '../../../src/compute-engine';
+import { bernoulliRational } from '../../../src/compute-engine/numerics/bernoulli';
 import { gamma as gammaComplex } from '../../../src/compute-engine/numerics/numeric-complex';
 import {
   gamma,
@@ -312,8 +313,15 @@ describe('Bernoulli number computation', () => {
     const prefix = getBernoulliRationals(ce, 12);
     const prefixLength = prefix.length;
 
-    ce._deadline = 0;
-    expect(() => getBernoulliRationals(ce, 30)).toThrow();
+    // Let several recurrence rows finish before interrupting the extension.
+    let tick = 0;
+    ce._deadline = 10;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => ++tick);
+    try {
+      expect(() => getBernoulliRationals(ce, 30)).toThrow('Timeout exceeded');
+    } finally {
+      clock.mockRestore();
+    }
     expect(getBernoulliRationals(ce, 12)).toBe(prefix);
 
     ce._deadline = Infinity;
@@ -323,12 +331,10 @@ describe('Bernoulli number computation', () => {
     expect(getBernoulliRationals(ce, 12)).toBe(grown);
   });
 
-  test('can compute 200 Bernoulli numbers without error', () => {
-    const bernoulli = computeBernoulliEven(200);
-    expect(bernoulli.length).toBe(200);
-    // All denominators should be positive
-    for (const [_num, den] of bernoulli) {
-      expect(den > 0n).toBe(true);
-    }
+  test('all 200 reduced pairs agree with the defining Bernoulli recurrence', () => {
+    const table = computeBernoulliEven(200);
+    expect(table).toHaveLength(200);
+    for (let i = 0; i < table.length; i++)
+      expect(table[i]).toEqual(bernoulliRational(2 * (i + 1)));
   });
 });

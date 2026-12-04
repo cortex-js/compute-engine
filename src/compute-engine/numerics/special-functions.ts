@@ -1445,11 +1445,11 @@ function stirlingSeriesFixed(
       }
     }
     if (k === table.coeffs.length) {
-      // Extend in growing batches to amortize setting up the Bernoulli
+      // Extend in short batches to amortize setting up the Bernoulli
       // recurrence. At large w the tolerance can stop the series in the
       // first batch, long before the precision-based cap. Higher orders
       // convert the cached Bernoulli rationals to this grid on demand.
-      const batch = order === 0n ? Math.max(16, Math.ceil(k / 8)) : 1;
+      const batch = order === 0n ? 16 : 1;
       extendStirlingCoefficients(ce, table, Math.min(maxTerms, k + batch));
     }
     // Recover B₂ⱼ/(2j) for digamma and B₂ⱼ for trigamma.
@@ -1843,6 +1843,9 @@ function extendBernoulliEven(
   const result = prefix.slice();
   // One common denominator per residue class, including the denominator of A_m.
   const denominators = [6n, 6n, 6n];
+  // Store each numerator on its residue class’s common denominator so the
+  // inner binomial sum needs only one multiplication per earlier term.
+  const scaled: bigint[] = [];
 
   for (let j = 0; j < prefix.length; j++) {
     if ((j & 255) === 0) checkDeadline(deadline);
@@ -1850,6 +1853,12 @@ function extendBernoulliEven(
     const common = denominators[residue];
     const den = prefix[j][1];
     denominators[residue] = (common / gcdBigint(common, den)) * den;
+  }
+
+  for (let j = 0; j < prefix.length; j++) {
+    if ((j & 255) === 0) checkDeadline(deadline);
+    const [num, den] = prefix[j];
+    scaled.push(num * (denominators[(j + 1) % 3] / den));
   }
 
   // Products of six consecutive integers for the binomial updates.
@@ -1874,8 +1883,7 @@ function extendBernoulliEven(
     // Move from C(m+3, k+6) to C(m+3, k) in one exact division.
     for (let k = m - 6; k > 0; k -= 6) {
       binom = (binom * falling[k + 6]) / falling[upper - k];
-      const [num, den] = result[k / 2 - 1];
-      sum -= binom * (commonDen / den) * num;
+      sum -= binom * scaled[k / 2 - 1];
     }
     // The final term in residue class 0 is C(m+3, 0) B_0 = 1.
     if (residue === 0) sum -= commonDen;
@@ -1883,9 +1891,16 @@ function extendBernoulliEven(
     const den = firstBinom * commonDen;
     const divisor = gcdBigint(absBigint(sum), den);
     const reducedDen = den / divisor;
-    result.push([sum / divisor, reducedDen]);
-    denominators[residue] =
-      (commonDen / gcdBigint(commonDen, reducedDen)) * reducedDen;
+    const numerator = sum / divisor;
+    result.push([numerator, reducedDen]);
+    const growth = reducedDen / gcdBigint(commonDen, reducedDen);
+    const nextDen = commonDen * growth;
+    if (growth !== 1n) {
+      // The current index is i - 1; its preceding class member is i - 4.
+      for (let j = i - 4; j >= 0; j -= 3) scaled[j] *= growth;
+      denominators[residue] = nextDen;
+    }
+    scaled.push(numerator * (nextDen / reducedDen));
   }
 
   return result;
@@ -1922,7 +1937,7 @@ export function getBernoulliRationals(
 
   // Leave room for a small precision increase. Building a larger table costs
   // more per term as the exact numerators grow, so cap the extra work.
-  const buildTerms = minTerms + Math.min(64, Math.ceil(minTerms / 2));
+  const buildTerms = minTerms + Math.min(32, Math.ceil(minTerms / 2));
   const table = extendBernoulliEven(existing ?? [], buildTerms, ce._deadline);
   bernoulliCache.set(ce, table);
 

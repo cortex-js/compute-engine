@@ -178,6 +178,11 @@
 
 ### Performance
 
+- **High-precision Gamma builds its Bernoulli table faster on first use.**
+  On an ARM64 Mac, the first 1,000-digit evaluation on a fresh engine fell
+  from 20.95 ms to 9.38 ms for `Gamma(1/3)` and from 10.63 ms to 8.04 ms
+  for `Gamma(1250.25)`.
+
 - **High-precision `Gamma` and `LogGamma` use narrower multiplications for
   the smaller terms in their Stirling series.** On an ARM64 Mac, a warm
   1,000-digit evaluation of `Gamma(1/3)` fell from 2.50 ms to 1.65 ms,
