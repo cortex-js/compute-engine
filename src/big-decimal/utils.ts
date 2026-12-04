@@ -811,8 +811,7 @@ function sincosRectangular(
   const blockSize = Math.ceil(Math.sqrt(terms));
   const z = -((r * r) >> B);
   const powers = [scale, z];
-  for (let j = 2; j <= blockSize; j++)
-    powers.push((powers[j - 1] * z) >> B);
+  for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
   const blockPower = powers[blockSize];
 
   let cos = 0n;
@@ -974,8 +973,7 @@ function atanRectangular(
   const blockSize = Math.ceil(Math.sqrt(terms));
   const z = (r * r) >> B;
   const powers = [scale, z];
-  for (let j = 2; j <= blockSize; j++)
-    powers.push((powers[j - 1] * z) >> B);
+  for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
   const blockPower = powers[blockSize];
 
   let sum = 0n;

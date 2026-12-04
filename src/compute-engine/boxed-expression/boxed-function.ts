@@ -9998,17 +9998,20 @@ export class BoxedFunction
           ? divisionOperandSources()
           : undefined;
       const tupleSources: (NumericTupleCoordinate | undefined)[] | undefined =
-        numericApproximation && isLibraryOperator(this, 'Tuple') ? [] : undefined;
+        numericApproximation && isLibraryOperator(this, 'Tuple')
+          ? []
+          : undefined;
       let tail = holdMap(this, (x, index) => {
         divisionSources?.capture(x, index);
         const exact = tupleSources && tupleCoordinateSource(x);
         // A value that the finiteness read of this evaluation computed
         // for the operand (`_isMemoizableLazyCollection()`); such a read
         // happens under a plain `evaluate()` only.
-        const value = (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+        const value =
+          (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
           (exactExponent && index === 1)
-          ? operandValue(x, index)
-          : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
+            ? operandValue(x, index)
+            : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
         if (exact !== undefined && isNumber(value) && value.isSame(exact.N()))
           tupleSources![index] = { exact, value };
         return value;
@@ -11425,7 +11428,9 @@ export class BoxedFunction
           ? divisionOperandSources()
           : undefined;
       const tupleSources: (NumericTupleCoordinate | undefined)[] | undefined =
-        numericApproximation && isLibraryOperator(this, 'Tuple') ? [] : undefined;
+        numericApproximation && isLibraryOperator(this, 'Tuple')
+          ? []
+          : undefined;
       let tail = await holdMapAsync(
         this,
         async (x, index) => {
@@ -11438,11 +11443,12 @@ export class BoxedFunction
             this.engine.withEvaluationContext(options, () =>
               tupleCoordinateSource(x)
             );
-          const value = (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+          const value =
+            (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
             (exactExponent && index === 1)
-            ? await exactIntegerOperandAsync(x, options)
-            : (readValue(x) ??
-              (await x.evaluateAsync(operandOptions(options))));
+              ? await exactIntegerOperandAsync(x, options)
+              : (readValue(x) ??
+                (await x.evaluateAsync(operandOptions(options))));
           if (exact !== undefined && isNumber(value))
             this.engine.withEvaluationContext(options, () => {
               if (value.isSame(exact.N()))

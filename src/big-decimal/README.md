@@ -40,10 +40,10 @@ Special values use sentinel exponents:
 
 ## Precision Model
 
-An operation that takes an optional final `prec` argument uses it for that
-call. Omit it to use `BigDecimal.precision`, which defaults to 50 significant
-decimal digits. Precision belongs to the operation. The same value can be used
-in calculations at different precisions, and rounding an intermediate discards
+An operation that takes an optional final `prec` argument uses it for that call.
+Omit it to use `BigDecimal.precision`, which defaults to 50 significant decimal
+digits. Precision belongs to the operation. The same value can be used in
+calculations at different precisions, and rounding an intermediate discards
 digits that a later call at higher precision cannot recover.
 
 ```ts
@@ -52,14 +52,14 @@ one.div(7, 6).toString();  // "0.142857"
 one.div(7, 12).toString(); // "0.142857142857"
 ```
 
-| Operation | How precision affects the result |
-| --- | --- |
-| `mul`, `neg`, `abs`, `mod` | Preserve the exact finite result where defined. The remainder uses integer arithmetic. |
-| `add`, `sub` | Preserve all digits up to the exponent-gap limit described below. |
-| `mulBounded` | Retains up to `2 * prec + 20` significant digits to limit growth over repeated products. |
+| Operation                              | How precision affects the result                                                                                                                            |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mul`, `neg`, `abs`, `mod`             | Preserve the exact finite result where defined. The remainder uses integer arithmetic.                                                                      |
+| `add`, `sub`                           | Preserve all digits up to the exponent-gap limit described below.                                                                                           |
+| `mulBounded`                           | Retains up to `2 * prec + 20` significant digits to limit growth over repeated products.                                                                    |
 | `div`, `pow`, transcendental functions | Use the requested significant-digit precision. Intermediate calculations can carry additional guard digits, for example when evaluating a cosine near zero. |
-| `divToward`, `sqrtToward` | Return the floor or ceiling at the requested significant-digit precision, according to the direction argument. |
-| `toPrecision(n)` | Rounds a value to at most `n` significant digits, with ties rounded to even. |
+| `divToward`, `sqrtToward`              | Return the floor or ceiling at the requested significant-digit precision, according to the direction argument.                                              |
+| `toPrecision(n)`                       | Rounds a value to at most `n` significant digits, with ties rounded to even.                                                                                |
 
 **Constants.** `BigDecimal.eulerGamma(prec)` returns γ at the requested
 precision. `BigDecimal.pi(prec)` returns π with four extra significant digits
@@ -72,13 +72,13 @@ BigDecimal.pi(6).toPrecision(6).toString(); // "3.14159"
 
 **Widely separated operands.** If the smaller operand lies more than
 `maxAlignedGap(prec)` digits below the last digit of the larger one, exact
-addition would allocate a significand as wide as the gap. Beyond that limit
-(at least one million digits), `add` and `sub` use the bounded sum. They keep the sign of
-the smaller operand and place a single digit `1` at
+addition would allocate a significand as wide as the gap. Beyond that limit (at
+least one million digits), `add` and `sub` use the bounded sum. They keep the
+sign of the smaller operand and place a single digit `1` at
 `max(10_000, 4 * prec + 100)` places below the larger operand’s last digit.
 Later cancellation can expose the approximation. At 50 digits,
-`(1 + 10^(−1000002)) − 1` gives `1e-10000` with BigDecimal operations.
-The engine uses exact rationals for this exact-arithmetic case.
+`(1 + 10^(−1000002)) − 1` gives `1e-10000` with BigDecimal operations. The
+engine uses exact rationals for this exact-arithmetic case.
 
 ## Algorithms
 
@@ -107,11 +107,11 @@ Newton iteration on `f(y) = y^3 - fp*scale^2`. Same seeding strategy as sqrt.
 ### Exponential
 
 The fixed-point kernel halves the argument to shorten the Taylor series, then
-recovers the exponential by repeated squaring. Below 224 bits it evaluates
-the terms in order. At higher precision it groups the terms into blocks,
-reuses powers of the reduced argument across blocks, and combines each block
-using a common factorial denominator. This rectangular splitting reduces the
-number of full-width bigint multiplications.
+recovers the exponential by repeated squaring. Below 224 bits it evaluates the
+terms in order. At higher precision it groups the terms into blocks, reuses
+powers of the reduced argument across blocks, and combines each block using a
+common factorial denominator. This rectangular splitting reduces the number of
+full-width bigint multiplications.
 
 ### Natural logarithm
 
@@ -129,8 +129,8 @@ Computed simultaneously via `fpsincos`:
 3. **Argument halving**: `k ~ 0.87 * sqrt(p)` halvings (capped at 18) to balance
    Taylor terms vs reconstruction cost
 4. **Taylor series**: below 192 working bits, accumulate the sine and cosine
-   terms together. From 192 bits onward, evaluate cosine and sin(t)/t in
-   blocks that share powers of −t², then multiply the latter by t.
+   terms together. From 192 bits onward, evaluate cosine and sin(t)/t in blocks
+   that share powers of −t², then multiply the latter by t.
 5. **Double-angle reconstruction**: `sin(2t) = 2*sin(t)*cos(t)`,
    `cos(2t) = 2*cos^2(t) - 1`
 
@@ -142,22 +142,22 @@ of N terms to O(√N).
 1. Sign reduction and reciprocal identity (`atan(x) = pi/2 - atan(1/x)` for
    `|x| > 1`). The fixed-point kernel fetches pi only for this identity.
 2. Repeated halving via `atan(x) = 2*atan(x / (1 + sqrt(1 + x^2)))` until
-   `|x| <= 0.4` below 1700 working bits, or `|x| <= 0.075` at higher
-   precision. The lower cutoff shortens the Taylor series.
-3. Taylor series: `atan(t) = t - t^3/3 + t^5/5 - ...`. At 512 working
-   bits and an estimated series length of at least 24 terms, evaluate
-   `atan(t)/t` as a polynomial in `t²`. Rectangular splitting shares
-   powers within blocks and applies Horner's rule between blocks. This
-   uses O(√N) full-width multiplications for N terms. Smaller series or
-   lower working precisions accumulate terms directly.
+   `|x| <= 0.4` below 1700 working bits, or `|x| <= 0.075` at higher precision.
+   The lower cutoff shortens the Taylor series.
+3. Taylor series: `atan(t) = t - t^3/3 + t^5/5 - ...`. At 512 working bits and
+   an estimated series length of at least 24 terms, evaluate `atan(t)/t` as a
+   polynomial in `t²`. Rectangular splitting shares powers within blocks and
+   applies Horner's rule between blocks. This uses O(√N) full-width
+   multiplications for N terms. Smaller series or lower working precisions
+   accumulate terms directly.
 
 ### Arcsine / Arccosine
 
 Away from the endpoints, `asin(x) = atan(x / sqrt(1 - x^2))` is computed in
-fixed point. Near either endpoint, the magnitude is `pi/2 - acos(|x|)`.
-For `x >= 0`, arccosine uses `acos(x) = 2 * asin(sqrt((1 - x)/2))`, taking
-the square root of the decimal gap before converting to fixed point. For
-negative arguments it uses `acos(x) = pi - acos(|x|)`.
+fixed point. Near either endpoint, the magnitude is `pi/2 - acos(|x|)`. For
+`x >= 0`, arccosine uses `acos(x) = 2 * asin(sqrt((1 - x)/2))`, taking the
+square root of the decimal gap before converting to fixed point. For negative
+arguments it uses `acos(x) = pi - acos(|x|)`.
 
 ### Hyperbolic functions
 

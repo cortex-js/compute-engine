@@ -1910,8 +1910,7 @@ function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
     const point = w.toPrecision(digits);
     const fractionalDigits = Math.max(0, -point.exponent);
     const increment = pow10(fractionalDigits);
-    let denominator =
-      point.significand * pow10(Math.max(0, point.exponent));
+    let denominator = point.significand * pow10(Math.max(0, point.exponent));
     const numerator = pow10(digits + fractionalDigits);
     for (let k = 0; k < steps; k++) {
       if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
@@ -1922,9 +1921,7 @@ function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
     w = w.add(steps, prec);
   }
 
-  result = result
-    .add(w.ln(prec), prec)
-    .sub(BigDecimal.HALF.div(w, prec), prec);
+  result = result.add(w.ln(prec), prec).sub(BigDecimal.HALF.div(w, prec), prec);
 
   // The omitted correction has magnitude at most 1/(12w²).
   if (w.exponent + w._digitCount() - 1 >= Math.ceil((p + guard) / 2))

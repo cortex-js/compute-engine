@@ -3722,7 +3722,9 @@ function exactScalarDivisionOperands(
     return values;
   return [
     Array.isArray(numerator) ? mulFactoredArray(numerator, true) : numerator,
-    Array.isArray(denominator) ? mulFactoredArray(denominator, true) : denominator,
+    Array.isArray(denominator)
+      ? mulFactoredArray(denominator, true)
+      : denominator,
   ];
 }
 

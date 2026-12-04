@@ -825,7 +825,7 @@ BigDecimal.prototype.asin = function (
   // Stay on the fixed-point path while 1 − x² loses at most 16 bits.
   // Closer to either endpoint, use acos(|x|), whose half-angle formula
   // takes the square root of the decimal gap before converting to fixed point.
-  if (oneMinusX2 < (scale >> 16n)) {
+  if (oneMinusX2 < scale >> 16n) {
     const work = targetPrec + 10;
     const piHalf = BigDecimal.pi(work).div(BigDecimal.TWO, work);
     const result = piHalf.sub(absThis.acos(work), work).toPrecision(targetPrec);

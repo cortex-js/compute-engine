@@ -49,7 +49,9 @@ export function recordNumericTupleSources(
     }
     if (tuple.ops[position] === value) {
       const exact =
-        coordinate?.value === value ? coordinate.exact : exactNumericTuple(value);
+        coordinate?.value === value
+          ? coordinate.exact
+          : exactNumericTuple(value);
       if (exact !== undefined) {
         ops ??= [...tuple.ops];
         ops[position] = exact;

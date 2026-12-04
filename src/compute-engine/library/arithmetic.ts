@@ -1518,7 +1518,10 @@ function cancelledSumAtRaisedPrecision(
       }
     }
     if (exactOps.length < 2) return sum;
-    const subtotal = addNEvaluated(exactTerms, exactTerms.map(() => true));
+    const subtotal = addNEvaluated(
+      exactTerms,
+      exactTerms.map(() => true)
+    );
     const refined = cancelledSumAtRaisedPrecision(
       exactOps,
       exactTerms,
@@ -1531,15 +1534,21 @@ function cancelledSumAtRaisedPrecision(
       // them only if their cancellation would justify a retry.
       if (
         !isExactRealLiteral(subtotal) ||
-        !exactTerms.every((x) => isExactRealLiteral(x) && x.isRational === true) ||
+        !exactTerms.every(
+          (x) => isExactRealLiteral(x) && x.isRational === true
+        ) ||
         !exactOps.every(isKnownToAnyPrecision)
       )
         return sum;
       const exactLost = cancelledDigits(exactTerms, subtotal);
-      if (exactLost === undefined || exactLost < CANCELLATION_DIGITS) return sum;
+      if (exactLost === undefined || exactLost < CANCELLATION_DIGITS)
+        return sum;
     }
     const terms = [...literals, refined];
-    return addNEvaluated(terms, terms.map(() => true));
+    return addNEvaluated(
+      terms,
+      terms.map(() => true)
+    );
   }
   if (!ops.every(isKnownToAnyPrecision)) return sum;
   const working = ce.precision;
