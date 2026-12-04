@@ -69,6 +69,22 @@
   The result does not change: the compilation declines, because the interpreter
   compares the lengths of the lists only where an element selects the branch.
 
+- **A loop that sets an sRGB colour local to a colour variable of the engine
+  compiles with the variable as a reference** (CE-2292). With the option
+  `references`, the local was held in OKLCh, so its store in an `array<color>`
+  declined and the compiled code held the value of the variable: the host had to
+  compile again at each new value. The local is now held in sRGB, as a colour
+  input is, and `ink` is a reference in:
+
+  ```
+  let c = rgb255(0, 0, 0)
+  for i in 1..n { c = if i > 1 { ink } else { c } }
+  out[k] = c
+  ```
+
+  An operator whose value depends on the space of the colour (`asHsv`, the field
+  `hex`) declines on the local, as on a colour input.
+
 ## 0.210.4 _2026-12-04_
 
 ### Behavior Changes

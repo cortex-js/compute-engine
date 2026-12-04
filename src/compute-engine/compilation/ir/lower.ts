@@ -652,6 +652,9 @@ function lowerWide(
   // the retries, each a whole lowering) the program declines.
   const MAX_WIDENED = 16;
   const wide = new Set<Expression>();
+  // The colour locals held in their space, marked `mixed` (CE-2292); a
+  // declaration in `wide` too is held in OKLCh.
+  const marked = new Set<Expression>();
   let track = false;
   const assumption: EffectAssumption = {
     optimistic: true,
@@ -664,7 +667,16 @@ function lowerWide(
   for (;;) {
     try {
       assumption.assumed = false;
-      return lowerOnce(root, rows, options, wide, strings, track, assumption);
+      return lowerOnce(
+        root,
+        rows,
+        options,
+        wide,
+        marked,
+        strings,
+        track,
+        assumption
+      );
     } catch (error) {
       if (error instanceof NeedsListed && !track) {
         track = true;
@@ -679,17 +691,22 @@ function lowerWide(
         assumption.optimistic = false;
         // The second lowering widens only the declarations that it needs.
         wide.clear();
+        marked.clear();
         continue;
       }
       if (error instanceof Decline && !(error instanceof WidenList) && first)
         throw first;
       if (!(error instanceof WidenList)) throw error;
-      if (wide.has(error.declaration) || wide.size >= MAX_WIDENED)
+      if (
+        wide.has(error.declaration) ||
+        (error.marked && marked.has(error.declaration)) ||
+        wide.size + marked.size >= MAX_WIDENED
+      )
         throw (
           first ??
           new Decline(error.node, error.cause, error.head, error.reason)
         );
-      wide.add(error.declaration);
+      (error.marked ? marked : wide).add(error.declaration);
     }
   }
 }
@@ -732,12 +749,14 @@ function literalNumber(
 }
 
 /** `lower()` with the list locals of the declarations `wide` on the real
- *  lane, and the string constants of `strings`. */
+ *  lane, the colour locals of `marked` marked `mixed` in their space, and
+ *  the string constants of `strings`. */
 function lowerOnce(
   root: Expression,
   rows: readonly OperatorRow[],
   options: LowerOptions,
   wide: ReadonlySet<Expression>,
+  marked: ReadonlySet<Expression>,
   strings: StringConstants,
   trackListed = false,
   assumption?: EffectAssumption
@@ -7534,13 +7553,21 @@ function lowerOnce(
               : 'real';
         // A colour: a loop that writes the local with a colour of another
         // space lowers the program again with the local in OKLCh, a colour
-        // that can be of either space (`IRType.mixed`, `wide`).
+        // that can be of either space (`IRType.mixed`, `wide`). A loop that
+        // writes it with a `mixed` colour of its space (a colour input or a
+        // reference, held in sRGB) lowers it again with the local marked
+        // `mixed` in its space (`marked`, CE-2292).
         const colorLocal =
           lane === 'color' &&
           type(v).lane === 'color' &&
           type(v).shape.length === 0;
-        result =
-          colorLocal && wide.has(s) ? colors.mixed(s, v) : local(s, v, lane);
+        result = !colorLocal
+          ? local(s, v, lane)
+          : wide.has(s)
+            ? colors.mixed(s, v)
+            : marked.has(s)
+              ? colors.marked(s, v)
+              : local(s, v, lane);
         const unwritten = !e.ops.some((y) => facts(y).writes.has(n));
         // A list of lists of run-time length that the program makes or an
         // input (not one of `Chunk` or `Partition`): its elements are of the
@@ -7552,7 +7579,13 @@ function lowerOnce(
           role: isSymbol(constant, 'True') ? 'constant' : 'local',
           exact: unwritten && x !== undefined ? literalNumber(x) : undefined,
           ...(colorLocal
-            ? { color: { declaration: s, wide: wide.has(s) } }
+            ? {
+                color: {
+                  declaration: s,
+                  wide: wide.has(s),
+                  marked: marked.has(s),
+                },
+              }
             : {}),
           ...(elements !== undefined
             ? {
@@ -7991,20 +8024,29 @@ function lowerOnce(
         return carried.flatMap(carry);
       });
       // A colour local that a pass writes with a colour of another space:
-      // the local in OKLCh (`wide`).
+      // the local in OKLCh (`wide`). One that a pass writes with a `mixed`
+      // colour of its space: the local marked `mixed` in its space
+      // (`marked`, CE-2292), so that a store in an `array<color>` reads
+      // its sRGB parts.
       carried.forEach((x, i) => {
         if (x.lane !== 'color' || x.whole !== undefined) return;
         const [p, y] = [type(params[slot[i]]), type(body.yields[slot[i]])];
-        if (p.space === y.space && (p.mixed === true || y.mixed !== true))
-          return;
+        const sameSpace = p.space === y.space;
+        if (sameSpace && (p.mixed === true || y.mixed !== true)) return;
         try {
           decline(
             e,
-            'a colour local that a loop writes with a colour of another space'
+            sameSpace
+              ? 'a colour local that a loop writes with a colour that can be of several spaces'
+              : 'a colour local that a loop writes with a colour of another space'
           );
         } catch (d) {
           if (x.color === undefined || x.color.wide) throw d;
-          throw new WidenList(d as Decline, x.color.declaration);
+          throw new WidenList(
+            d as Decline,
+            x.color.declaration,
+            sameSpace && !x.color.marked
+          );
         }
       });
       // The type of a carried list names the length carried before it.
@@ -8952,7 +8994,7 @@ function lowerOnce(
         `a write of ${isSymbol(name) ? name.symbol : 'a local'}, a local that holds the rows of a Chunk or a Partition`
       );
     // A colour local: a colour of any space, in OKLCh when the local is
-    // (`wide`).
+    // (`wide`), marked `mixed` when the local is (`marked`).
     if (binding.color !== undefined) {
       const x = scalar(e.ops[1]);
       if (type(x).lane !== 'color' || type(x).shape.length > 0)
@@ -8961,7 +9003,11 @@ function lowerOnce(
           `a value of type ${typeToString(type(x))} written to a local that holds a colour`,
           LANE_MISMATCH
         );
-      binding.v = binding.color.wide ? colors.mixed(e, x) : x;
+      binding.v = binding.color.wide
+        ? colors.mixed(e, x)
+        : binding.color.marked
+          ? colors.marked(e, x)
+          : x;
       stageWrite(name, binding);
       return binding.v;
     }
