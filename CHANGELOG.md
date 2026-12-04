@@ -39,6 +39,9 @@
 
 ### Performance
 
+- High-precision real `Digamma` reuses the binary Stirling series and cached
+  coefficients used by `GammaLn`.
+
 - High-precision gamma, digamma and related functions build their shared table
   of exact Bernoulli numbers using Ramanujan’s recurrence. Raising engine
   precision reuses the entries already computed.

@@ -38,6 +38,17 @@ describe('special-function precision dispatch', () => {
     );
   });
 
+  // mpmath at 150 digits, rounded to 50. The first two inputs straddle
+  // the cutoff where the entire Stirling correction fits in the guard.
+  test.each([
+    ['9.9e41', '96.698523569896417287572092239184749013160747009683'],
+    ['1e42', '96.708573905749918728755641096743296719246262022408'],
+    ['1e1000000', '2302585.0929940456840179914546843642076011014886288'],
+  ])('large positive ψ(%s) at 50 digits', (x, expected) => {
+    expect(bigCe.expr(['Digamma', { num: x }]).N().bignumRe?.toString())
+      .toBe(expected);
+  });
+
   test('high-precision ψ₁(1) = π²/6', () => {
     // π²/6 to 50+ digits
     expectBignum(

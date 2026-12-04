@@ -1344,6 +1344,20 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
       fpln(normalized, bits) + BigInt(exp + len - 1) * lnTwoFixed(bits);
   }
 
+  const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'gammaln');
+  return leading.add(fromFixedPoint(seriesFp - logProductFp, bits, prec), prec);
+}
+
+/** Stirling correction for positive w ≥ p, with w and the result scaled by 2^bits.
+ * Digamma subtracts the returned sum; log-Gamma adds it. */
+function stirlingSeriesFixed(
+  ce: GammaContext,
+  wFp: bigint,
+  bits: number,
+  p: number,
+  guard: number,
+  series: 'gammaln' | 'digamma'
+): bigint {
   // The series converges (tol break) in ≈0.4·p terms at this shift; bound the
   // Bernoulli table generously above that rather than at the old π·w (which,
   // with the larger shift, would needlessly compute ~8× more Bernoulli numbers).
@@ -1357,11 +1371,11 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   );
   const coeffShift = coeffBits - bits;
 
-  // Σ B_{2k}/(2k(2k−1)) · w^{−(2k−1)}, forward, multiplying by u = 1/w² at
-  // each step. The power w^{−(2k−1)} falls below the grid long before the
-  // series ends while the coefficient grows past 10^p, so the power is a
-  // binary float `pwM · 2^(−pwE)` of `K` significant bits, not a value on
-  // the grid. The coefficients and the sum are on the grid.
+  // Both series advance by multiplying their powers by u = 1/w². A power
+  // falls below the grid while its coefficient grows past 10^p, so keep
+  // each power as a binary float `pwM · 2^(−pwE)` with at least K significant
+  // bits. The coefficients and the sum stay on the grid.
+  const B = BigInt(bits);
   const K = bits + 32;
   const K1 = BigInt(K - 1);
   const wBits = bitLength(wFp) - bits; // ⌈log2 w⌉ or one less
@@ -1374,7 +1388,14 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   const uShift = bitLength(square) - K;
   const uM = square >> BigInt(uShift);
   const uE = 2 * pwE - uShift;
-  const tol = one / pow10(p + guard);
+  // Digamma starts at w⁻² and uses B₂ⱼ/(2j) instead of B₂ⱼ/(2j(2j−1)).
+  const derivative = series === 'digamma';
+  if (derivative) {
+    pwM = uM;
+    pwE = uE;
+  }
+
+  const tol = (1n << B) / pow10(p + guard);
   let seriesFp = 0n;
   const nTerms = Math.min(maxTerms, coeffs.length);
   for (let k = 0; k < nTerms; k++) {
@@ -1386,14 +1407,15 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
         pwE -= excess;
       }
     }
-    const term = (coeffs[k] * pwM) >> BigInt(pwE + coeffShift);
+    const power = derivative ? pwM * BigInt(2 * k + 1) : pwM;
+    const term = (coeffs[k] * power) >> BigInt(pwE + coeffShift);
     if (k > 0 && (term < 0n ? -term : term) < tol) break;
     seriesFp += term;
     pwM = (pwM * uM) >> K1;
     pwE += uE - (K - 1);
   }
 
-  return leading.add(fromFixedPoint(seriesFp - logProductFp, bits, prec), prec);
+  return seriesFp;
 }
 
 /** `x · 2^bits` truncated to an integer (`x` finite). */
@@ -1404,7 +1426,8 @@ function toGridBits(x: BigNum, B: bigint): bigint {
 
 /**
  * The coefficients `B_{2k} / (2k(2k−1)) · 2^b` of the Stirling series of
- * ln Γ, for k = 1, 2, …, `minTerms` of them or more, on a grid of `b` bits
+ * ln Γ, also used by digamma after multiplying by 2k−1. The table has
+ * at least `minTerms` coefficients (k = 1, 2, …) on a grid of `b` bits
  * with `b ≥ bits` (returned as `bits`). The table of the widest grid asked
  * for is kept per engine: a narrower request shifts its products down, so
  * calls at alternating precisions do not rebuild it.
@@ -1883,33 +1906,18 @@ function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
     w = w.add(BigDecimal.ONE, prec);
   }
 
-  const maxTerms = Math.max(20, Math.ceil(0.6 * p) + 20);
-  const bernoulli = getBernoulliRationals(ce, maxTerms);
-
-  // Asymptotic expansion: ψ(w) ~ ln(w) - 1/(2w) - Σ B_{2k}/(2k·w^{2k}).
-  // Round the running power w^{2k} each step: `mul` keeps the full product, so an
-  // un-rounded accumulator grows ~p digits per step and the loop becomes
-  // quadratic (see `gammalnCore`).
   result = result
     .add(w.ln(prec), prec)
-    .sub(BigDecimal.ONE.div(w.mul(2), prec), prec);
-  let w2k = w._mulToPrecision(w, p); // w^2
-  const w2 = w2k;
-  const tol = new BigDecimal(10).pow(-(p + guard), prec);
-  const nTerms = Math.min(maxTerms, bernoulli.length);
-  for (let k = 0; k < nTerms; k++) {
-    const [bNum, bDen] = bernoulli[k];
-    const twoK = BigInt(2 * (k + 1));
-    const term = new BigDecimal(bNum.toString()).div(
-      new BigDecimal((bDen * twoK).toString()).mul(w2k),
-      prec
-    );
-    if (k > 0 && term.abs().lt(tol)) break;
-    result = result.sub(term, prec);
-    w2k = w2k._mulToPrecision(w2, p);
-  }
+    .sub(BigDecimal.HALF.div(w, prec), prec);
 
-  return result;
+  // The omitted correction has magnitude at most 1/(12w²).
+  if (w.exponent + w._digitCount() - 1 >= Math.ceil((p + guard) / 2))
+    return result;
+
+  const bits = Math.ceil((p + guard) * Math.log2(10)) + 64;
+  const wFp = toGridBits(w, BigInt(bits));
+  const seriesFp = stirlingSeriesFixed(ce, wFp, bits, p, guard, 'digamma');
+  return result.sub(fromFixedPoint(seriesFp, bits, prec), prec);
 }
 
 /**
