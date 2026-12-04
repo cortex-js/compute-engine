@@ -42,12 +42,12 @@ echo "Checking CLI and type-level assertions..."
 "$TSC" --target es2022 --module es2022 --moduleResolution bundler --types node,jest \
   --skipLibCheck --allowImportingTsExtensions true --noEmit --ignoreConfig \
   ./src/cli/epsil.ts \
-  ./test/compute-engine/compilation/compile-free-function-typing.test.ts \
+  ./test/compute-engine/compilation/calls/compile-free-function-typing.test.ts \
   ./test/compute-engine/collections/user-collection-handlers.test.ts \
   ./test/compute-engine/binding/declare-definition-input.test.ts \
   ./test/compute-engine/evaluation/bigint-count.test.ts \
   ./test/compute-engine/compilation/javascript/ce-581-runner-list-argument-type.test.ts \
-  ./test/compute-engine/compilation/ce-631-633-boolean-results-and-inputs.test.ts \
+  ./test/compute-engine/compilation/values/ce-631-633-boolean-results-and-inputs.test.ts \
   ./test/compute-engine/compilation/javascript/ce-1276-stored-profile-type.test.ts \
   ./test/compute-engine/collections/array-host.test.ts
 

@@ -42,15 +42,33 @@ input and assertion. Keep repeated inputs when they verify distinct
 contracts, such as LaTeX and MathJSON admission or exact evaluation and
 numerical fallback.
 
-## Other suite conventions
+## Compilation
 
-Keep shared compiler contracts and cross-target comparisons under
-`compilation/`. Use `compilation/declines/` for admission, decline
-diagnostics and interpreter fallback. Use `compilation/javascript/` for
-JavaScript code generation and runtime behavior, including bigint mode,
-`compilation/interval-js/` for interval compilation and execution, and
-`compilation/gpu/` for shader compilation and validation. Keep a target's
-acceptance and decline cases together when they exercise the same contract.
+Put shared compiler tests in the topic folder for the contract they protect.
+Keep compiler entry points, end-to-end cases, and suites that span several
+topics directly under `compilation/`.
+
+| Directory under `compilation/` | Contracts |
+| --- | --- |
+| `binding/` | Scope, free inputs, references, and definition identity |
+| `calls/` | Parameters, defaults, callbacks, dispatch, and specialization |
+| `collections/` | Collection shapes, indexing, broadcasting, and reductions |
+| `control-flow/` | Branches, loops, destructuring, and execution budgets |
+| `values/` | Records, strings, colors, absence, and other value kinds |
+| `numerics/` | Arithmetic, special functions, and calculus lowering |
+| `optimization/` | Folding, sharing, hoisting, and bounds on compiler work |
+
+Tests for how `Map` binds its callback belong in `calls/`. Tests for how it
+chooses the result length belong in `collections/`.
+
+Use `declines/` for shared admission, decline diagnostics, and interpreter
+fallback. Use `javascript/` for JavaScript code generation and runtime
+behavior, including bigint mode, `interval-js/` for interval compilation
+and execution, and `gpu/` for shader compilation and validation. Keep a
+target's acceptance and decline cases together when they exercise the
+same contract.
+
+## Other suite conventions
 
 Test the shared type system directly in `test/common/type/`. Supply a small
 type resolver when a case needs named types. Put tests of Compute Engine's

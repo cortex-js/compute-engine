@@ -1204,9 +1204,10 @@ less per line than the rest of `src/` (2026-10-29 to 11-29).
   `ComputeEngine`, against stored reference values (from mpmath, or the
   interpreter once). A separate Jest project, run when a file it imports
   changed and in the nightly tier. Start with the Zeta family:
-  `test/compute-engine/compilation/complex-special-functions.test.ts` shares
-  a shader for both components. A 2026-12-03 profile of its two complex-order
-  `PolyLog` cases measured 40 ms for live references and 35 s for WebGL.
+  `test/compute-engine/compilation/numerics/complex-special-functions.test.ts`
+  shares a shader for both components. A 2026-12-03 profile of its two
+  complex-order `PolyLog` cases measured 40 ms for live references and 35 s for
+  WebGL.
 - **CE-2042.2** An inventory of the test files: for each, its topic, the
   operators and kernels it reaches, its time in the last full run, and the
   assertions it shares with other files. It lists the candidate merges and
