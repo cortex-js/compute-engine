@@ -8,6 +8,7 @@ import {
   bigDigamma,
   bigGamma,
   bigPolygamma,
+  bigTrigamma,
   computeBernoulliEven,
   getBernoulliRationals,
   gammaln,
@@ -51,6 +52,29 @@ describe('real Gamma kernel accuracy and range', () => {
       const actual = gamma(z);
       expect(Math.abs(actual / expected - 1)).toBeLessThan(5e-15);
     }
+  });
+});
+
+describe('real bignum trigamma recurrence', () => {
+  const precision = 50;
+  const ce = new ComputeEngine({ precision });
+
+  test('preserves the leading reciprocal square for a tiny argument', () => {
+    const value = bigTrigamma(ce, new BigDecimal('2.5e-2000000'), precision);
+    expect(value.toString()).toBe('1.6e+3999999');
+  });
+
+  // mpmath at 160 digits, rounded to 50.
+  const fraction =
+    '3123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789';
+  test.each([
+    [`0.${fraction}`, '11.369759515419541739464421573817860625879405383556'],
+    [`12.${fraction}`, '0.084606756372235252469287431212073301864734123075306'],
+    ['73.5', '0.013698415935907818020022078115674925660692962968182'],
+    [`73.${'9'.repeat(100)}`, '0.01360523231738567365335942280455787646835424561747'],
+  ])('matches the reference for ψ₁(%s)', (x, expected) => {
+    const value = bigTrigamma(ce, new BigDecimal(x), precision);
+    expect(value.toString()).toBe(expected);
   });
 });
 

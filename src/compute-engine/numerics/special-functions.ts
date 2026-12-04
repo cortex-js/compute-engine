@@ -2151,11 +2151,33 @@ function trigammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   const shift = Math.max(7, Math.ceil(p));
 
   // Recurrence: ψ₁(z+1) = ψ₁(z) - 1/z²
-  let result = new BigDecimal(0);
+  let result = BigDecimal.ZERO;
   let w = z;
-  while (w.lt(shift)) {
-    result = result.add(BigDecimal.ONE.div(w.mul(w), prec), prec);
-    w = w.add(BigDecimal.ONE, prec);
+  if (w.lt(shift)) {
+    // For w < 1 the reciprocal square can be arbitrarily large.
+    if (w.lt(1)) {
+      result = BigDecimal.ONE.div(w.mul(w), prec);
+      w = w.add(BigDecimal.ONE, prec);
+    }
+
+    // For w ≥ 1, rounding w to d significant digits changes each reciprocal
+    // square by at most 10^(1-d), and truncation costs less than 10^(-d).
+    // There are at most shift terms, and ψ₁(z) ≥ 1/z > 1/shift here.
+    const digits = prec + 2 * Math.ceil(Math.log10(shift)) + 5;
+    const point = w.toPrecision(digits);
+    const steps = shift - point.floor().toNumber();
+    const fractionalDigits = Math.max(0, -point.exponent);
+    const increment = pow10(fractionalDigits);
+    let denominator = point.significand * pow10(Math.max(0, point.exponent));
+    const numerator = pow10(digits + 2 * fractionalDigits);
+    let sum = 0n;
+    for (let k = 0; k < steps; k++) {
+      if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+      sum += numerator / (denominator * denominator);
+      denominator += increment;
+    }
+    result = result.add(fromRaw(sum, -digits), prec);
+    w = point.add(steps, prec);
   }
 
   // Factoring out 1/w makes the remainder bound relative to ψ₁(w).
