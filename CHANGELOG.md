@@ -55,7 +55,8 @@
   Euler’s pentagonal series at the working precision. This cuts both runtime
   and the size of intermediate values for long sums.
 
-- High-precision `JacobiTheta`, `DedekindEta`, and the incomplete elliptic
+- High-precision `Digamma` at negative arguments, `JacobiTheta`,
+  `DedekindEta`, and the incomplete elliptic
   integrals F, E, and Π now compute sine and cosine together when they need
   both for the same angle. For half-integer real parts of the reduced
   argument, `DedekindEta` also evaluates its series with a real nome.

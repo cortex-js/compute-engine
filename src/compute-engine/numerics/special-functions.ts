@@ -2,7 +2,7 @@ import { Complex } from 'complex.js';
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import type { BigNum } from './types.js';
 import { BigDecimal } from '../../big-decimal/index.js';
-import { fromFixedPoint } from '../../big-decimal/transcendentals.js';
+import { fromFixedPoint, sinCos } from '../../big-decimal/transcendentals.js';
 import { bitLength, fpln, lnTwoFixed, pow10 } from '../../big-decimal/utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { bigStieltjesGamma, STIELTJES_MAX_ORDER } from './stieltjes.js';
@@ -1881,7 +1881,8 @@ function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
     // digits).
     const pi = BigDecimal.pi(prec);
     const piF = pi.mul(z.sub(z.round(), prec));
-    const cotPiZ = piF.cos(prec).div(piF.sin(prec), prec);
+    const [sinPiF, cosPiF] = sinCos(piF, prec);
+    const cotPiZ = cosPiF.div(sinPiF, prec);
     return digammaCore(ce, BigDecimal.ONE.sub(z, prec), prec).sub(
       pi.mul(cotPiZ),
       prec
