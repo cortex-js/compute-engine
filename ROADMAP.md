@@ -1371,5 +1371,5 @@ one). A gain needs a change of design, for example one of:
 
 Every change keeps the enclosure of each result equal, endpoint for endpoint, to
 that of the current runtime; the interval contract tests
-(`test/compute-engine/compilation/ir-interval-contract.test.ts`) and a comparison over
-random operands check it.
+(`test/compute-engine/compilation/interval-js/ir-interval-contract.test.ts`)
+and a comparison over random operands check it.

@@ -2640,9 +2640,9 @@ reads a host value for a symbol of a kind type through a check that is a
 function of the host that compiled it, and stored code cannot carry a
 function.
 
-`compilation/javascript-runtime.ts` holds the helpers and imports no engine code
-(`test/compute-engine/js-runtime.test.ts` bundles the entry point and checks
-it). `run.SYS` is built from the same factory.
+`compilation/javascript-runtime.ts` holds the helpers and imports no engine
+code (`test/compute-engine/compilation/javascript/js-runtime.test.ts` bundles
+the entry point and checks it). `run.SYS` is built from the same factory.
 
 ## Target boundaries
 

@@ -16,6 +16,14 @@ explain.
 | `collections/`, `calculus/`, `combinatorics/`, `symbolic/`, `assumptions/` | The corresponding domain contracts |
 | `internals/`, `concurrency/` | Engine services, caching, workers and cancellation |
 
+Keep shared compiler contracts and cross-target comparisons under
+`compilation/`. Use `compilation/declines/` for admission, decline
+diagnostics and interpreter fallback. Use `compilation/javascript/` for
+JavaScript code generation and runtime behavior, including bigint mode,
+`compilation/interval-js/` for interval compilation and execution, and
+`compilation/gpu/` for shader compilation and validation. Keep a target's
+acceptance and decline cases together when they exercise the same contract.
+
 Test the shared type system directly in `test/common/type/`. Supply a small
 type resolver when a case needs named types. Put tests of Compute Engine's
 use of those types in `test/compute-engine/types/`.
