@@ -1238,34 +1238,31 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       ['Delimiter', ['Integrate', sumOfKDK, ['Tuple', 'x', 0, 1]]],
       ['Tuple', 'y', 0, 1],
     ]);
-    // In an exponent, and in the argument of a function in parentheses
+    // In an exponent, and in the argument of a function in parentheses, of
+    // an integral with no differential of its own, the `d x` at the end of
+    // the body of the sum is an error (CE-2262)
+    const kTimesError = [
+      'Sum',
+      ['InvisibleOperator', 'k', ['Error', "'unexpected-differential'"]],
+      ['Tuple', 'k', 1, 3],
+    ];
     expect(raw('\\int_0^1 y^{\\sum_{k=1}^{3} k d x}')).toEqual([
       'Integrate',
-      [
-        'Power',
-        'y',
-        ['Sum', ['InvisibleOperator', 'k', 'd', 'x'], ['Tuple', 'k', 1, 3]],
-      ],
+      ['Power', 'y', kTimesError],
       ['Tuple', 'Nothing', 0, 1],
     ]);
     expect(raw('\\int_0^1 f(\\sum_{k=1}^{3} k d x)')).toEqual([
       'Integrate',
-      [
-        'InvisibleOperator',
-        'f',
-        [
-          'Delimiter',
-          ['Sum', ['InvisibleOperator', 'k', 'd', 'x'], ['Tuple', 'k', 1, 3]],
-        ],
-      ],
+      ['InvisibleOperator', 'f', ['Delimiter', kTimesError]],
       ['Tuple', 'Nothing', 0, 1],
     ]);
   });
 
-  test('a sum with no body before the differential keeps it', () => {
+  // CE-2262
+  test('a sum with no body before the differential keeps it, as an error', () => {
     expect(raw('\\int_0^1 \\sum_{k=1}^{3} dx')).toEqual([
       'Integrate',
-      ['Sum', ['InvisibleOperator', 'd', 'x'], ['Tuple', 'k', 1, 3]],
+      ['Sum', ['Error', "'unexpected-differential'"], ['Tuple', 'k', 1, 3]],
       ['Tuple', 'Nothing', 0, 1],
     ]);
   });
@@ -1383,6 +1380,60 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       ],
       ['Tuple', 'Nothing', 0, 1],
     ]);
+  });
+
+  // CE-2262
+  test('a differential at the end of the body of the big operator is an error', () => {
+    const ERROR = ['Error', "'unexpected-differential'"];
+    expect(raw('\\int_1^2 \\sum_{k=1}^{3} {k\\,dx}')).toEqual([
+      'Integrate',
+      [
+        'Sum',
+        ['InvisibleOperator', 'k', ['HorizontalSpacing', 3], ERROR],
+        ['Tuple', 'k', 1, 3],
+      ],
+      ['Tuple', 'Nothing', 1, 2],
+    ]);
+    expect(raw('\\int_1^2 \\left(\\sum_{k=1}^{3} k x\\,dx\\right)')).toEqual([
+      'Integrate',
+      [
+        'Delimiter',
+        [
+          'Sum',
+          ['InvisibleOperator', 'k', 'x', ['HorizontalSpacing', 3], ERROR],
+          ['Tuple', 'k', 1, 3],
+        ],
+      ],
+      ['Tuple', 'Nothing', 1, 2],
+    ]);
+    expect(raw('\\int_1^2 \\prod_{k=1}^{2} {-k\\,dx\\,dy}')).toEqual([
+      'Integrate',
+      [
+        'Product',
+        ['InvisibleOperator', ['Negate', 'k'], ['HorizontalSpacing', 3], ERROR],
+        ['Tuple', 'k', 1, 2],
+      ],
+      ['Tuple', 'Nothing', 1, 2],
+    ]);
+    for (const latex of [
+      '\\int_1^2 \\sum_{k=1}^{3} {k\\,dx}',
+      '\\int_1^2 \\sum_{k=1}^{3} dx',
+      '\\int_1^2 (\\sum_{k=1}^{3} k x\\,dx)',
+    ])
+      expect(value(latex)).toContain('unexpected-differential');
+    // A differential after the body is the differential of the integral
+    expect(value('\\int_1^2 \\sum_{k=1}^{3} k\\,dx')).toBe('6');
+    expect(value('\\int_1^2 \\sum_{k=1}^{3} {k}\\,dx')).toBe('6');
+    // A contour integral with its differential keeps `d k` as a product
+    expect(
+      JSON.stringify(raw('\\int_1^2 (\\oint_C \\sum_{k=1}^{3} d k\\,dx)'))
+    ).toContain(
+      JSON.stringify([
+        'Sum',
+        ['InvisibleOperator', 'd', 'k'],
+        ['Tuple', 'k', 1, 3],
+      ])
+    );
   });
 });
 

@@ -8,6 +8,16 @@
   the `L` of `sum(L)` is the local list, as the engine reads it, and no longer
   the variable of the limit.
 
+### Behavior Changes
+
+- **An integral of a sum whose body ends with the differential inside braces is
+  an `unexpected-differential` error, not a wrong value.**
+  `\int_1^2 \sum_{k=1}^{3} {k\,dx}` gave `9x` and now gives the error; write
+  `\int_1^2 \sum_{k=1}^{3} k\,dx` (value `6`) instead. The same applies to
+  `\int_1^2 \sum_{k=1}^{3} dx`, which gave `9/2 x`, and to a sum in parentheses
+  or in an exponent whose body ends with the differential, when the integral has
+  fewer differentials than integral signs.
+
 ## 0.210.4 _2026-12-04_
 
 ### Behavior Changes
