@@ -10,11 +10,23 @@
   or in an exponent whose body ends with the differential, when the integral has
   fewer differentials than integral signs.
 
+- **`Expand` expands a power of a sum of up to 8192 terms** (was 4096), so
+  `(x+y+z+w)^{32}` (6545 terms) is expanded. A power whose term count times its
+  exponent is more than 4096² is left as it is, because the coefficients of a
+  binomial grow with the exponent: `(x+1)^{4095}` is expanded, `(x+1)^{4096}`
+  stays a power, as before.
+
 ### Resolved Issues
 
 - **Half-integer powers of long decimal inputs now round correctly near a
   midpoint.** For a 100-digit input `x` whose 7.5th power lies just above
   1.245, `x.pow(7.5, 3)` now returns 1.25 (previously 1.24).
+
+- **Expanding the product of two large sums no longer runs out of memory**
+  (CE-2378). The product of two sums of 969 terms each ran for minutes and
+  then stopped the process. A product of sums is now kept as a product when
+  one step of its distribution, after the like terms of the earlier steps are
+  combined, would make more than 16384 products of terms.
 
 - **High-precision `HurwitzZeta(s, a)` and two-argument `Zeta(s, a)` preserve
   shifts close to a positive integer** (CE-2372). At 100 digits, a shift of
