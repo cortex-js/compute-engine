@@ -26,3 +26,38 @@ test('evaluate() holds an exact argument and computes an inexact one', () => {
 test('the real pole is boxed as complex infinity', () => {
   expect(ce.expr(['Zeta', 1]).N().json).toBe('ComplexInfinity');
 });
+
+describe('Hurwitz shifts near a positive integer (CE-2372)', () => {
+  const engine = new ComputeEngine({ precision: 100 });
+  const denominator = 10n ** 23n;
+
+  // mpmath ζ(1.2, a), rounded to 100 significant digits.
+  test.each([
+    [
+      '0.99999999999999999999999',
+      '5.591582441177750776536581079942221360352002283314291324297888981208872516439429036203496644229327576',
+    ],
+    [
+      '1.00000000000000000000001',
+      '5.591582441177750776536545306904065194907804200598399044589466812240396589802552294846711787745977452',
+    ],
+  ])('preserves the decimal and exact rational shift %s', (a, expected) => {
+    const rational = engine.number([BigInt(a.replace('.', '')), denominator]);
+    for (const shift of [engine.number(a), rational]) {
+      for (const op of ['HurwitzZeta', 'Zeta']) {
+        const value = engine.expr([op, { num: '1.2' }, shift]).N();
+        expect(value.bignumRe?.toString()).toBe(expected);
+      }
+    }
+  });
+
+  test('only an integral shift triggers the exact positive-integer identities', () => {
+    const shift = engine.number([2n * denominator - 1n, denominator]);
+    const symbolic = engine.expr(['HurwitzZeta', 's', shift]).evaluate();
+    expect(symbolic.operator).toBe('HurwitzZeta');
+    expect(engine.expr(['HurwitzZeta', 's', 1]).evaluate().json).toEqual([
+      'Zeta',
+      's',
+    ]);
+  });
+});

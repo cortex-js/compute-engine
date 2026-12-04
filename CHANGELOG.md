@@ -12,6 +12,10 @@
 
 ### Resolved Issues
 
+- **High-precision `HurwitzZeta(s, a)` and two-argument `Zeta(s, a)` preserve
+  shifts close to a positive integer** (CE-2372). At 100 digits, a shift of
+  `1 − 10⁻²³` previously gave the value at exactly `1`.
+
 - **`epsil format` spaces the index of an assignment target as any other
   expression** (CE-2304). `L[2*k] = L[2*k] + 1` gave `L[2*k] = L[2 * k] + 1`,
   with the source spacing kept on the left side only; it now gives
