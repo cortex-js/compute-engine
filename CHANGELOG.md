@@ -55,6 +55,13 @@
 
 ### Resolved Issues
 
+- **No regex lookbehind assertions**, which Safari supports only from 16.4.
+  On iOS 15, parsing a range type with a hexadecimal bound
+  (`integer<0xA<..0x10>`), the units of a siunitx command
+  (`\qty{3}{m.s^{-1}}`) or the code spans of an Epsil description threw
+  "Invalid group specifier name" once bundled. A test now rejects any
+  lookbehind in `src`.
+
 - BigDecimal tangent preserves small nonzero results on both sides of a
   multiple of π (CE-2346).
 
