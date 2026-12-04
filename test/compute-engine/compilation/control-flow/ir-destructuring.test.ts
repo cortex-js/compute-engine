@@ -332,6 +332,58 @@ describe('The declines', () => {
 });
 
 describe('GLSL', () => {
+  const loop = (body: unknown): unknown => [
+    'Loop',
+    body,
+    ['Element', 'k', ['Range', 1, 3]],
+  ];
+  const cases = [
+    {
+      name: 'a tuple declaration as the last statement in the loop body',
+      json: [
+        'Block',
+        ['Declare', 's', 'integer', 0],
+        loop([
+          'Block',
+          ['Assign', 's', ['Add', 's', 'k']],
+          ['Declare', ['Tuple', 'a', 'b'], 'unknown', ['Tuple', 'k', 2]],
+        ]),
+        's',
+      ],
+      expected: 6,
+    },
+    {
+      name: 'a three-position tuple declaration read by the next statement',
+      json: [
+        'Block',
+        ['Declare', 's', 'integer', 0],
+        loop([
+          'Block',
+          [
+            'Declare',
+            ['Tuple', 'a', 'b', 'c'],
+            'unknown',
+            ['Tuple', 'k', 2, 3],
+          ],
+          ['Assign', 's', ['Add', 's', 'a', 'b', 'c']],
+        ]),
+        's',
+      ],
+      // Each turn adds k + 5 for k = 1, 2, 3.
+      expected: 21,
+    },
+  ];
+
+  test.each(cases)('$name compiles', ({ json, expected }) => {
+    const { compiled, declined, interpreted } = program(json, {}, {}, 'glsl');
+    expect(declined).toBeUndefined();
+    expect(compiled).toMatchObject({
+      success: true,
+      code: expect.stringContaining('for (int'),
+    });
+    expect(interpreted).toBe(expected);
+  });
+
   test('a declaration of a point input reads it at each index', () => {
     const r = program(
       [
