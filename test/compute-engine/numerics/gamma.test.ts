@@ -139,6 +139,38 @@ describe('arbitrary-precision Gamma', () => {
     }
   );
 
+  // With 24 guard digits these inputs shift by 15, 16, 17 and 257.
+  // The last has a lone factor at a deadline-check boundary. References
+  // are mpmath Gamma at 100 extra digits, rounded to the requested precision.
+  test.each<[string, number, string]>([
+    [
+      '59.125', 50,
+      '3.9095312381140790710235703718907483451992589109334e+78',
+    ],
+    [
+      '58.125', 50,
+      '6.7260752483683080791803361236830079057191551155843e+76',
+    ],
+    [
+      '57.125', 50,
+      '1.177431115688106447121284222964202696843615775157e+75',
+    ],
+    [
+      '7.125', 240,
+      '910.998488722434607699087388989985897879027594061308515213511464' +
+        '9123146412806669767272298389418348423723963324553470884640228248' +
+        '1778750196881787239530290464219738730815143118293057106911327528' +
+        '2856216120105275616956228072415516403176187846519',
+    ],
+  ])(
+    'rounds Γ(%s) at %i digits across shift-product boundaries',
+    (z, p, expected) => {
+      const context = { _deadline: Infinity, _deadlineFrame: undefined };
+      const result = bigGamma(context, new BigDecimal(z), p);
+      expect(result.eq(new BigDecimal(expected))).toBe(true);
+    }
+  );
+
   test.each([50, 100, 500])(
     'matches the half-integer identities at %i digits',
     (precision) => {

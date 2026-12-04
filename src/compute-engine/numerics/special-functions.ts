@@ -1317,23 +1317,49 @@ function gammalnCore(ce: GammaContext, z: BigNum, prec: number): BigNum {
   const one = 1n << B;
   let wFp = toGridBits(z, B);
 
-  // The product is `mant · 2^exp`. `mant` keeps at least `bits + 32`
-  // significant bits; it is shifted down when it has 512 bits more.
+  // Pair the factors in a long product. For f(x) = x(x+1), advancing x
+  // by two adds 4x+6 to f(x) and increases that difference by eight.
+  // The differences are exact on the grid: every pair carries only the
+  // first pair’s truncation error, less than one grid unit.
+  const paired = m >= 16;
+  const pairedEnd = paired ? m - (m % 2) : 0;
+  let pair = paired ? (wFp * (wFp + one)) >> B : 0n;
+  let difference = paired ? 4n * wFp + 6n * one : 0n;
+  const increment = 8n * one;
+
+  // The product is `mant · 2^exp`. Trim in shorter blocks on the paired
+  // path so the larger factors multiply a narrower mantissa. Keep the
+  // cancellation check every 256 original factors, including a final
+  // unpaired factor at a block boundary.
   let mant = one << 32n;
   let exp = -(bits + 32);
   const keep = bits + 32;
-  for (let i = 0; i < m; i++) {
-    if ((i & 0xff) === 0) {
-      checkDeadline(ce._deadlineFrame);
-      const excess = bitLength(mant) - keep;
-      if (excess > 512) {
-        mant >>= BigInt(excess);
-        exp += excess;
+  const blockSize = paired ? 32 : 256;
+  for (let start = 0; start < m; start += blockSize) {
+    if ((start & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    const excess = bitLength(mant) - keep;
+    if (excess > 512) {
+      mant >>= BigInt(excess);
+      exp += excess;
+    }
+
+    const end = Math.min(start + blockSize, m);
+    const pairsStop = Math.min(end, pairedEnd);
+    let i = start;
+    for (; i < pairsStop; i += 2) {
+      mant = (mant * pair) >> B;
+      pair += difference;
+      difference += increment;
+    }
+    if (i < end) {
+      let factor = wFp + (BigInt(i) << B);
+      for (; i < end; i++) {
+        mant = (mant * factor) >> B;
+        factor += one;
       }
     }
-    mant = (mant * wFp) >> B;
-    wFp += one;
   }
+  wFp += BigInt(m) << B;
   // ln(mant · 2^exp) = ln(mant / 2^(len−1)) + (exp + len − 1)·ln 2, with
   // mant / 2^(len−1) in [1, 2).
   let logProductFp = 0n;

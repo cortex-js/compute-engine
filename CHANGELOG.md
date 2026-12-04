@@ -111,6 +111,10 @@
 
 ### Performance
 
+- **High-precision `Gamma` and `LogGamma` evaluate long shift products in
+  pairs.** On an ARM64 Mac, boxing and evaluating `Gamma(1/3)` at 1,000
+  digits fell from 3.47 ms to 2.52 ms on a warm engine.
+
 - **Numerical evaluation of `Zeta(3)` uses a faster series.** On an ARM64 Mac,
   boxing and evaluating `Zeta(3)` at 200 digits fell from 108 µs to 37 µs on
   a warm engine. At 1,000 digits it fell from 1.34 ms to 0.17 ms.
