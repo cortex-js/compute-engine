@@ -40,7 +40,11 @@
 ### Performance
 
 - High-precision real `Digamma` reuses the binary Stirling series and cached
-  coefficients used by `GammaLn`.
+  coefficients used by `GammaLn`. It also sums the reciprocals used to shift
+  small arguments in fixed-point arithmetic. On an ARM64 Mac, these changes
+  and the faster Bernoulli table reduced a 1,000-digit `Digamma(1.2345678)`
+  call on a fresh engine from 545 ms to 67 ms. Subsequent calls at nearby
+  inputs fell from 8.7 ms to 2.0 ms.
 
 - High-precision gamma, digamma and related functions build their shared table
   of exact Bernoulli numbers using Ramanujan’s recurrence. Raising engine

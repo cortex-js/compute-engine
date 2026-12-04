@@ -2,6 +2,7 @@ import { Complex } from 'complex.js';
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import type { BigNum } from './types.js';
 import { BigDecimal } from '../../big-decimal/index.js';
+import { fromRaw } from '../../big-decimal/big-decimal.js';
 import { fromFixedPoint, sinCos } from '../../big-decimal/transcendentals.js';
 import { bitLength, fpln, lnTwoFixed, pow10 } from '../../big-decimal/utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
@@ -1898,12 +1899,36 @@ function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   // shift converges the series in ≈0.4·p terms; see the note in `gammalnCore`.
   const shift = Math.max(7, Math.ceil(p));
 
-  // Recurrence: ψ(z+1) = ψ(z) + 1/z — shift z up until z > shift
-  let result = new BigDecimal(0);
+  // Recurrence: ψ(z + 1) = ψ(z) + 1/z. Shift z up until w ≥ shift.
+  let result = BigDecimal.ZERO;
   let w = z;
-  while (w.lt(shift)) {
-    result = result.sub(BigDecimal.ONE.div(w, prec), prec);
-    w = w.add(BigDecimal.ONE, prec);
+  if (w.lt(shift)) {
+    // Preserve the magnitude of the first reciprocal for a tiny argument.
+    if (w.lt(1)) {
+      result = BigDecimal.ONE.div(w, prec).neg();
+      w = w.add(BigDecimal.ONE, prec);
+    }
+
+    const steps = shift - w.floor().toNumber();
+    // Once w ≥ 1, each reciprocal is at most one. The point rounding
+    // changes each reciprocal by at most 10^(1 - digits); the integer
+    // division discards less than 10^(-digits) per term. Their sum is
+    // therefore accurate to within 2 × 10^(-prec - 4) in absolute error.
+    const digits = prec + Math.ceil(Math.log10(steps)) + 5;
+    let sum = 0n;
+    const point = w.toPrecision(digits);
+    const fractionalDigits = Math.max(0, -point.exponent);
+    const increment = pow10(fractionalDigits);
+    let denominator =
+      point.significand * pow10(Math.max(0, point.exponent));
+    const numerator = pow10(digits + fractionalDigits);
+    for (let k = 0; k < steps; k++) {
+      if ((k & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
+      sum += numerator / denominator;
+      denominator += increment;
+    }
+    result = result.sub(fromRaw(sum, -digits), prec);
+    w = w.add(steps, prec);
   }
 
   result = result

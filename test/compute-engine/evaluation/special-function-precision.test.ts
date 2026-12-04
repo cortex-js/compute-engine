@@ -38,6 +38,11 @@ describe('special-function precision dispatch', () => {
     );
   });
 
+  test('digamma preserves the leading reciprocal for a tiny argument', () => {
+    const psi = bigCe.expr(['Digamma', { num: '1e-2000000' }]).N();
+    expect(psi.bignumRe?.toString()).toBe('-1e+2000000');
+  });
+
   // mpmath at 150 digits, rounded to 50. The first two inputs straddle
   // the cutoff where the entire Stirling correction fits in the guard.
   test.each([
