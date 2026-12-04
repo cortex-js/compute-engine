@@ -12,6 +12,16 @@
 
 ### Resolved Issues
 
+- **`formatEpsil()` and `fixEpsil()` take the `typeNames` option of
+  `parseEpsil()`** (CE-2302). A program whose annotation names a type that the
+  host declares, such as `let t: Timer | nothing = nothing`, was not formatted:
+  the result was `ok: false` with `type-annotation-error` (Unknown type
+  "Timer"). With `{ typeNames: ["Timer"] }` it is formatted and fixed, as
+  `parseEpsil()` with the same option parses it. With `typeNames` and
+  `loops: true`, `fixEpsil()` keeps a loop as written when an annotation names
+  a type of `typeNames`, because the check of that rewrite knows only the types
+  of `ce`.
+
 - **The MathJSON of a dictionary keeps a decimal with an integer value as a
   decimal** (CE-2298). `{dict: {value: {num: "2.0"}}}` serialized to
   `{dict: {value: 2}}`, which reads back as the exact integer `2`. It now keeps

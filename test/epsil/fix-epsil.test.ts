@@ -417,3 +417,33 @@ describe('epsil fix', () => {
     );
   });
 });
+
+describe('fixEpsil: the type names of the host', () => {
+  const declaration = 'let t: Timer | nothing = nothing\n';
+
+  test('an annotation that names a type of the host is fixed with typeNames', () => {
+    const result = fixEpsil(`${declaration}Length([t])`, {
+      ce,
+      typeNames: ['Timer'],
+    });
+    expect(result.ok && result.text).toBe(`${declaration}length([t])\n`);
+  });
+
+  test('without typeNames, the type is unknown and the program is not fixed', () => {
+    const result = fixEpsil(`${declaration}t`, { ce });
+    expect(!result.ok && result.diagnostics[0].message[0]).toBe(
+      'type-annotation-error'
+    );
+  });
+
+  test('a loop is kept as written: its check does not know the host types', () => {
+    const loop =
+      'let out = []\nfor x in [1, 2] { out = append(out, x + 1) }\nout\n';
+    const result = fixEpsil(`${declaration}${loop}`, {
+      ce,
+      typeNames: ['Timer'],
+      loops: true,
+    });
+    expect(result.ok && result.text).toBe(`${declaration}${loop}`);
+  });
+});

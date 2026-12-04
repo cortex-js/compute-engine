@@ -50,6 +50,11 @@ export type FormatEpsilOptions = {
    * parsed to check the result. By default an island is kept as its text,
    * which is enough to compare the two parses. */
   parseLatex?: (latex: string) => MathJsonExpression;
+  /** The type names that the host declares, which an annotation may name
+   * (`let t: Timer = …`), as the option of the same name of `parseEpsil`.
+   * Without them, an annotation that names such a type is the error
+   * `type-annotation-error`, and the program is not formatted. */
+  typeNames?: readonly string[];
 };
 
 /** The result of {@link formatEpsil}. */
@@ -92,11 +97,12 @@ export function formatEpsil(
   const parseLatex =
     options?.parseLatex ??
     ((latex: string): MathJsonExpression => ({ str: latex }));
+  const parseOptions = { parseLatex, typeNames: options?.typeNames };
 
   let ast: MathJsonExpression;
   let diagnostics: ParsingDiagnostic[];
   try {
-    [ast, diagnostics] = parseEpsil(source, undefined, { parseLatex });
+    [ast, diagnostics] = parseEpsil(source, undefined, parseOptions);
   } catch (error) {
     // A `#error` directive throws.
     return {
@@ -124,7 +130,7 @@ export function formatEpsil(
   try {
     formatter = new Formatter(source, tokens, asymmetricOperators(diagnostics));
     text = formatter.format(margin);
-    [ast2, diagnostics2] = parseEpsil(text, undefined, { parseLatex });
+    [ast2, diagnostics2] = parseEpsil(text, undefined, parseOptions);
   } catch (error) {
     return formatFailed(
       `the formatter threw: ${error instanceof Error ? error.message : String(error)}`

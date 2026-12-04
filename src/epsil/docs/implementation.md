@@ -1184,6 +1184,10 @@ The options:
 - `parseLatex`: the LaTeX parser used for the `$…$` islands when the program
   is parsed to check the result. By default an island is kept as its text,
   which is enough to compare the two parses.
+- `typeNames`: the type names that the host declares, which an annotation may
+  name, as the option of the same name of `parseEpsil()`. Without them, an
+  annotation that names such a type (`let t: Timer = …`) is the error
+  `type-annotation-error`, and the program is not formatted.
 
 ```js
 formatEpsil("let   total=1+2", { cursor: 11 });
@@ -1211,7 +1215,8 @@ rewritten. The result otherwise has the shape of the result of `formatEpsil()`,
 `{ ok: false, diagnostics }`. The statements between `// epsil-format: off`
 and `// epsil-format: on` are left as written.
 
-The options are `margin` and `parseLatex`, as for `formatEpsil()`, and `ce`:
+The options are `margin`, `parseLatex` and `typeNames`, as for
+`formatEpsil()`, and `ce`:
 the engine whose library resolves the names of the program, as when it runs.
 Without `ce`, a call is not rewritten to a lowercase library name:
 `Length(xs)` stays, and `length(xs)` needs the engine to tell that it is the
@@ -1224,7 +1229,9 @@ default) also writes a loop that builds a list or counts as a comprehension or
 the length of a comprehension, as `epsil fix --loops` does. The two forms parse to different
 MathJSON, so the rule checks conditions instead (the body and the collection
 call only library functions without effect, the variable is written nowhere else) and the
-program must have no new static error. `epsilIdioms()` lists these rewrites
+program must have no new static error. That check knows the types of `ce`, not
+those of `typeNames`: a program whose annotations name a type of `typeNames`
+keeps its loops as written. `epsilIdioms()` lists these rewrites
 when `ce` is given.
 
 `epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would

@@ -835,3 +835,21 @@ describe('epsil format', () => {
     expect(stderr()).toContain('symbol expected');
   });
 });
+
+describe('formatEpsil: the type names of the host', () => {
+  const source = 'let t: Timer | nothing = nothing\nt';
+
+  test('an annotation that names a type of the host formats with typeNames', () => {
+    const result = formatEpsil(source, { typeNames: ['Timer'] });
+    expect(result.ok && result.text).toBe(
+      'let t: Timer | nothing = nothing\nt\n'
+    );
+  });
+
+  test('without typeNames, the type is unknown and the program is not formatted', () => {
+    const result = formatEpsil(source);
+    expect(!result.ok && result.diagnostics[0].message[0]).toBe(
+      'type-annotation-error'
+    );
+  });
+});
