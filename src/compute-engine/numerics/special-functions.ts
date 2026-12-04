@@ -1421,6 +1421,16 @@ function stirlingSeriesFixed(
   // each power as a binary float `pwM · 2^(−pwE)` with at least K significant
   // bits. The coefficients and the sum stay on the grid.
   const B = BigInt(bits);
+  // At high precision, shifting to [p, p+1) requires a long series.
+  // Larger arguments can stop earlier. Keep Ramanujan for those and for
+  // long cached prefixes, which it can extend without rebuilding a column.
+  const tangentRationals =
+    series === 'gammaln' &&
+    p >= 4000 &&
+    wFp < (BigInt(p + 1) << B) &&
+    (bernoulliCache.get(ce)?.length ?? 0) <= p / 10
+      ? tangentBernoulliProvider(ce)
+      : undefined;
   const K = bits + 32;
   const K1 = BigInt(K - 1);
   const wBits = bitLength(wFp) - bits; // ⌈log2 w⌉ or one less
@@ -1468,7 +1478,8 @@ function stirlingSeriesFixed(
       // first batch, long before the precision-based cap. Higher orders
       // convert the cached Bernoulli rationals to this grid on demand.
       const batch = order === 0n ? 16 : 1;
-      extendStirlingCoefficients(ce, table, Math.min(maxTerms, k + batch));
+      const end = Math.min(maxTerms, k + batch);
+      extendStirlingCoefficients(ce, table, end, tangentRationals);
     }
     // Recover B₂ⱼ/(2j) for digamma and B₂ⱼ for trigamma.
     let power = pwM;
@@ -1548,9 +1559,10 @@ function stirlingCoefficientsFixed(
 function extendStirlingCoefficients(
   ce: GammaContext,
   table: StirlingTable,
-  end: number
+  end: number,
+  tangentRationals?: BernoulliProvider
 ): void {
-  const rationals = getBernoulliRationals(ce, end);
+  const rationals = tangentRationals?.(end) ?? getBernoulliRationals(ce, end);
   const B = BigInt(table.bits);
   for (let k = table.coeffs.length; k < end; k++) {
     // Each step divides numbers of up to tens of thousands of bits at a high
@@ -1953,14 +1965,69 @@ export function getBernoulliRationals(
   const existing = bernoulliCache.get(ce);
   if (existing && existing.length >= minTerms) return existing;
 
-  // Leave room for a small precision increase. Building a larger table costs
-  // more per term as the exact numerators grow, so cap the extra work.
-  const buildTerms = minTerms + Math.min(32, Math.ceil(minTerms / 2));
+  const buildTerms = bernoulliBuildTerms(minTerms);
   const table = extendBernoulliEven(existing ?? [], buildTerms, ce._deadline);
   bernoulliCache.set(ce, table);
 
   // Each caller bounds its own series, so the full table can be shared.
   return table;
+}
+
+function bernoulliBuildTerms(minTerms: number): number {
+  // Leave room for a small precision increase. Building a larger table costs
+  // more per term as the exact numerators grow, so cap the extra work.
+  return minTerms + Math.min(32, Math.ceil(minTerms / 2));
+}
+
+type BernoulliProvider = (minTerms: number) => [bigint, bigint][];
+
+function tangentBernoulliProvider(ce: GammaContext): BernoulliProvider {
+  // The coefficient requests of one Stirling series share this recurrence
+  // state. Only completed rational tables survive the evaluation.
+  const column: bigint[] = [];
+  const factors = [0n];
+  return (minTerms) => {
+    const prefix = bernoulliCache.get(ce) ?? [];
+    if (prefix.length >= minTerms) return prefix;
+    const end = bernoulliBuildTerms(minTerms);
+    const rationals = prefix.slice();
+
+    // Brent and Harvey's recurrence by columns. Column k starts at (k-1)!
+    // and ends at the (2k-1)th derivative T_k of tan(x) at zero.
+    // See https://arxiv.org/abs/1108.0286, equations (14) and (24).
+    for (let k = column.length + 1; k <= end; k++) {
+      checkDeadline(ce._deadlineFrame ?? ce._deadline);
+      const index = BigInt(k);
+      factors.push(index);
+      let tangent = k === 1 ? 1n : column[0] * factors[k - 1];
+      column[0] = tangent;
+      for (let row = 2; row < k; row++) {
+        const difference = k - row;
+        tangent =
+          factors[difference] * column[row - 1] +
+          factors[difference + 2] * tangent;
+        column[row - 1] = tangent;
+      }
+      if (k > 1) tangent *= 2n;
+      column[k - 1] = tangent;
+
+      // Reconstruct any earlier columns without converting cached rationals.
+      if (k <= prefix.length) continue;
+      // |B_(2k)| = k T_k / (2^(2k-1) (2^(2k) - 1)).
+      const power = 1n << (2n * index);
+      const numerator = index * tangent;
+      const denominator = (power >> 1n) * (power - 1n);
+      const divisor = gcdBigint(numerator, denominator);
+      const absNumerator = numerator / divisor;
+      rationals.push([
+        k % 2 === 1 ? absNumerator : -absNumerator,
+        denominator / divisor,
+      ]);
+    }
+
+    bernoulliCache.set(ce, rationals);
+    return rationals;
+  };
 }
 
 /**

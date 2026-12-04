@@ -261,6 +261,33 @@ describe('higher-order polygamma', () => {
 // ================================================================
 
 describe('Bernoulli number computation', () => {
+  test('large Gamma builds extend a cached Bernoulli prefix and round the last digits', () => {
+    const context = { _deadline: Infinity, _deadlineFrame: undefined };
+    const prefix = getBernoulliRationals(context, 100);
+    const x = new BigDecimal('1.25');
+    // Interrupt after the tangent recurrence has reconstructed the old
+    // column and started extending it. Only completed batches are cached.
+    context._deadline = prefix.length + 10;
+    let tick = 0;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => ++tick);
+    try {
+      expect(() => bigGamma(context, x, 5000)).toThrow('Timeout exceeded');
+    } finally {
+      clock.mockRestore();
+    }
+    expect(getBernoulliRationals(context, 1)).toBe(prefix);
+    context._deadline = Infinity;
+    const result = bigGamma(context, x, 5000).toString();
+    // mpmath at 5100 digits, rounded to 5000 significant digits.
+    expect(result).toHaveLength(5002);
+    expect(result.slice(-48)).toBe(
+      '606242099929163970586913101027020797790053114742'
+    );
+    const grown = getBernoulliRationals(context, 1);
+    expect(grown.length).toBeGreaterThan(prefix.length);
+    expect(grown[prefix.length - 1]).toBe(prefix[prefix.length - 1]);
+  });
+
   test('Gamma rounds correctly when later Stirling terms reuse a wider coefficient table', () => {
     const context = { _deadline: Infinity, _deadlineFrame: undefined };
     const x = new BigDecimal('1.25');
