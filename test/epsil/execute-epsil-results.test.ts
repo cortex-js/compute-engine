@@ -233,6 +233,30 @@ describe('EXECUTE EPSIL RESULTS — functions', () => {
     expect(other.box(['f', 4]).evaluate().toString()).toBe('5');
     expect(other.box(['f', 4, 3]).evaluate().toString()).toBe('12');
   });
+
+  // CE-2298: a decimal with an integer value (`0.0`) in a `let` of the body
+  // kept its decimal form in the clause, so the function defined again
+  // computes with decimals, as the program's own function does.
+  test('a decimal with an integer value stays a decimal in the clauses', () => {
+    const source = [
+      'function w(L: list<real>) {',
+      '  let s = 0.0',
+      '  for x in L { s = s + x }',
+      '  s',
+      '}',
+    ].join('\n');
+    for (const mode of ['interpret', 'compile'] as const) {
+      const r = executeEpsil(new ComputeEngine(), source, { mode });
+      expect(JSON.stringify(r.functions[0].clauses[0])).toContain(
+        '["Declare","s",{"dict":{"value":{"num":"0.0"}}}]'
+      );
+      const other = new ComputeEngine();
+      for (const clause of r.functions[0].clauses) other.box(clause).evaluate();
+      const value = other.parse('w([1, 2, 3]) / 7').evaluate();
+      expect(value.isExact).toBe(false);
+      expect(value.re).toBeCloseTo(6 / 7, 12);
+    }
+  });
 });
 
 describe('EXECUTE EPSIL RESULTS — statements', () => {

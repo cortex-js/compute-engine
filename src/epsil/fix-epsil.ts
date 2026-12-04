@@ -32,6 +32,11 @@ export type FixEpsilOptions = {
    * parsed to check a rewrite. By default an island is kept as its text,
    * which is enough to compare the two parses. */
   parseLatex?: (latex: string) => MathJsonExpression;
+  /** The type names that the host declares, which an annotation may name
+   * (`let t: Timer = …`), as the option of the same name of `parseEpsil`.
+   * Without them, an annotation that names such a type is the error
+   * `type-annotation-error`, and the program is not fixed. */
+  typeNames?: readonly string[];
   /** The engine whose library resolves the names of the program, as when
    * it runs: `length(xs)` is `Length(xs)` unless the program or the engine
    * defines `length`. Without it, a call is not rewritten to a lowercase
@@ -178,6 +183,7 @@ export function fixEpsil(
   const formatted = formatEpsil(text, {
     margin: options?.margin,
     parseLatex: options?.parseLatex,
+    typeNames: options?.typeNames,
   });
   if (!formatted.ok) return formatted;
   // The warnings of the formatter, with offsets in the source: a rewrite
@@ -818,6 +824,12 @@ function tryLoopRewrite(
     );
   }
   const before = staticErrors(ce, text);
+  // The check reads the type names of `ce`, not those of the `typeNames`
+  // option: an annotation that names a host type is an error there, and
+  // the check skips each statement that reads a name it binds, so it could
+  // miss a new error. The loop is kept as written.
+  if (before.some((m) => m.startsWith('["type-annotation-error"')))
+    return undefined;
   for (const replacement of new Set(writes)) {
     const next = text.slice(0, c.start) + replacement + text.slice(c.end);
     const parsed = parse(next);
@@ -1334,7 +1346,10 @@ function parser(options?: FixEpsilOptions): Parser {
     let ast: MathJsonExpression;
     let diagnostics: ParsingDiagnostic[];
     try {
-      [ast, diagnostics] = parseEpsil(text, undefined, { parseLatex });
+      [ast, diagnostics] = parseEpsil(text, undefined, {
+        parseLatex,
+        typeNames: options?.typeNames,
+      });
     } catch (error) {
       // A `#error` directive throws.
       return {

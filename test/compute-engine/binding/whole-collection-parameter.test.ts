@@ -30,19 +30,22 @@ import type { MathJsonExpression } from '../../../src/math-json';
 const LIST = '[1, 2, 3]';
 const NESTED = '[[1], [2, 3]]';
 const SCALAR = '5';
+const POINT_LIST = '[(1, 2), (3, 6)]';
 
 // [row, Epsil body over `xs`, expected type of `h`, arguments]
 const EPSIL_CASES: [string, string, string, string[]][] = [
   [
     'Mean',
     'mean(xs)',
-    '(xs: collection<number> | value) -> number',
-    [LIST, NESTED, SCALAR],
+    // The data parameter of `Mean` also takes a collection of points
+    // (CE-2253), so the slot has the arm `collection<tuple>`.
+    '(xs: collection<number> | collection<tuple> | value) -> number',
+    [LIST, NESTED, SCALAR, POINT_LIST],
   ],
   [
     'Mean in a local initializer',
     'let m = mean(xs); m',
-    '(xs: collection<number> | value) -> number',
+    '(xs: collection<number> | collection<tuple> | value) -> number',
     [LIST, NESTED, SCALAR],
   ],
   [
@@ -130,14 +133,13 @@ const EPSIL_CASES: [string, string, string, string[]][] = [
     // The sum of a scalar and the parameter is element-wise over a
     // parameter that may hold a list (since 2026-09-29). The result was the
     // bare `any` while the slot was `collection<any> | value` (user decision
-    // 2026-10-17, Tycho ledger row 379). Since the data parameter of `Mean`
-    // is `collection<number>` (ROADMAP CE-13), the elements of the
-    // collection arm are numbers, and the sum is typed by them and by the
-    // `value` arm. A point argument does not reach the result: `mean` of a
-    // point is a number, and a number plus a point is an `incompatible-type`
-    // error, as it was before.
-    '(xs: collection<number> | value) -> broadcastable<expression<BetaDistribution> | expression<BinomialDistribution> | expression<ChiSquareDistribution> | expression<ExponentialDistribution> | expression<FRatioDistribution> | expression<GammaDistribution> | expression<GeometricDistribution> | expression<HypergeometricDistribution> | expression<NegativeBinomialDistribution> | expression<NormalDistribution> | expression<PoissonDistribution> | expression<StudentTDistribution> | expression<UniformDistribution> | number>',
-    [LIST, NESTED, SCALAR],
+    // 2026-10-17, Tycho ledger row 379). The data parameter of `Mean` takes a
+    // collection of numbers (ROADMAP CE-13) or of points (CE-2253), so the
+    // elements of the collection arms are numbers or points, and with the
+    // `value` arm the sum is typed `broadcastable<value>`. A list of points
+    // gives the sum of the mean point and each point.
+    '(xs: collection<number> | collection<tuple> | value) -> broadcastable<expression<BetaDistribution> | expression<BinomialDistribution> | expression<ChiSquareDistribution> | expression<ExponentialDistribution> | expression<FRatioDistribution> | expression<GammaDistribution> | expression<GeometricDistribution> | expression<HypergeometricDistribution> | expression<NegativeBinomialDistribution> | expression<NormalDistribution> | expression<PoissonDistribution> | expression<StudentTDistribution> | expression<UniformDistribution> | value>',
+    [LIST, NESTED, SCALAR, POINT_LIST],
   ],
 ];
 
@@ -231,7 +233,7 @@ describe('Whole-collection parameter: Epsil route', () => {
 
 // [row, body over `xs`, expected parameter type of the function literal]
 const BOX_CASES: [string, MathJsonExpression, string][] = [
-  ['Mean', ['Mean', 'xs'], 'collection<number> | value'],
+  ['Mean', ['Mean', 'xs'], 'collection<number> | collection<tuple> | value'],
   ['Median', ['Median', 'xs'], 'collection<number> | value'],
   ['Variance', ['Variance', 'xs'], 'collection<number> | value'],
   [
@@ -244,7 +246,11 @@ const BOX_CASES: [string, MathJsonExpression, string][] = [
   ['Flatten', ['Flatten', 'xs'], 'collection<any> | value'],
   ['SetFrom', ['SetFrom', 'xs'], 'collection<any> | value'],
   ['TupleFrom', ['TupleFrom', 'xs'], 'collection<any> | value'],
-  ['mixed use', ['Add', ['Mean', 'xs'], 'xs'], 'collection<number> | value'],
+  [
+    'mixed use',
+    ['Add', ['Mean', 'xs'], 'xs'],
+    'collection<number> | collection<tuple> | value',
+  ],
 ];
 
 function substitute(
@@ -291,7 +297,8 @@ describe('Whole-collection parameter: box route', () => {
   }
 
   test('the lifted slot accepts every argument the unlifted slot accepted', () => {
-    // The slot is `collection<number> | value`, not the type the
+    // The slot is `collection<number> | collection<tuple> | value`, not the
+    // type the
     // body's uses infer for the parameter: a point, a complex number and a
     // string reach the body, and the call gives what `Mean` gives on that
     // argument. `Mean` refuses the string by its signature (ROADMAP CE-13).
@@ -309,7 +316,7 @@ describe('Whole-collection parameter: box route', () => {
     expect(results).toEqual([
       '3/2',
       '(1 + 2i)',
-      'Error(ErrorCode("incompatible-type", "collection<number> | distribution | number", "string"), "ab")',
+      'Error(ErrorCode("incompatible-type", "collection<number> | collection<tuple> | distribution | number", "string"), "ab")',
     ]);
   });
 
@@ -772,7 +779,7 @@ describe('Limitations of the rule, as they behave today', () => {
       const ce = new ComputeEngine();
       expect(epsilValue(ce, `${source}\nk([1, 2, 3])`)).toBe('2');
       expect(ce.symbol('k').type.toString()).toBe(
-        '(xs: collection<number> | value) -> number'
+        '(xs: collection<number> | collection<tuple> | value) -> number'
       );
     }
     // The box route, `k` assigned before `h`.
@@ -1072,7 +1079,7 @@ describe('Limitations of the rule, as they behave today', () => {
     // clause's `number`; it was the broadcast guess `broadcastable<unknown>`
     // that a bare `function` callee gives over a collection argument.
     expect(ce.symbol('r').type.toString()).toBe(
-      '(xs: collection<number> | value, n: unknown) -> any'
+      '(xs: collection<number> | collection<tuple> | value, n: unknown) -> any'
     );
   });
 });

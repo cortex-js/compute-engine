@@ -26,12 +26,21 @@ function flat(points: list<tuple<real, real>>) { listFrom(flatten(map(p => [N(p[
 `;
 
 /** The JSON `x` with each number as a JavaScript number: the interpreter
- *  writes a machine number of an `N()` as `{num: "1.0"}`, where the code
- *  passes the number `1`. */
+ *  writes a machine number of an `N()` as `{num: "1.0"}`, in a list and in
+ *  the value of a dictionary (CE-2298), where the code passes the number
+ *  `1`. */
 function numbers(x: unknown): unknown {
   if (Array.isArray(x)) return x.map(numbers);
   if (x !== null && typeof x === 'object' && 'num' in x)
     return Number((x as { num: string }).num);
+  if (x !== null && typeof x === 'object' && 'dict' in x)
+    return {
+      dict: Object.fromEntries(
+        Object.entries((x as { dict: Record<string, unknown> }).dict).map(
+          ([k, v]) => [k, numbers(v)]
+        )
+      ),
+    };
   return x;
 }
 

@@ -1,0 +1,185 @@
+/**
+ * `Mean` of a collection of points is the point whose coordinate `i` is the
+ * mean of the coordinates `i` of the points (CE-2253). The rules of `Mean`
+ * for a `NaN`, a complex, a symbolic or an empty datum apply to each
+ * coordinate. A collection whose points do not all have the same dimension,
+ * or that mixes points and numbers, is an `incompatible-type` error.
+ */
+
+import { ComputeEngine } from '../../../src/compute-engine';
+import { compile } from '../../../src/compile';
+import type { MathJsonExpression } from '../../../src/math-json';
+
+const ce = new ComputeEngine();
+
+function mean(...ops: MathJsonExpression[]): {
+  type: string;
+  value: string;
+  N: string;
+} {
+  const e = ce.box(['Mean', ...ops]);
+  return {
+    type: e.type.toString(),
+    value: e.evaluate().toString(),
+    N: e.N().toString(),
+  };
+}
+
+const pts = (...ps: MathJsonExpression[][]): MathJsonExpression => [
+  'List',
+  ...ps.map((p) => ['Tuple', ...p] as MathJsonExpression),
+];
+
+describe('Mean of points', () => {
+  test('the witness of the issue: two points of dimension 3', () => {
+    expect(mean(pts([44, 201, 180], [247, 225, 20]))).toEqual({
+      type: 'tuple<nan | rational, nan | rational, nan | rational>',
+      value: '(291/2, 213, 100)',
+      N: '(145.5, 213, 100)',
+    });
+  });
+
+  test('a list of numbers keeps its mean', () => {
+    expect(mean(['List', 1, 2, 6]).value).toBe('3');
+    expect(mean(['List', 1, 2, 6]).type).toBe('nan | rational');
+  });
+
+  test('several operands form one sample', () => {
+    expect(mean(pts([1, 2], [3, 6]), pts([5, 7])).value).toBe('(3, 5)');
+    // An empty operand holds no point.
+    expect(mean(pts([1, 2], [3, 4]), ['List'])).toMatchObject({
+      type: 'tuple<nan | rational, nan | rational>',
+      value: '(2, 3)',
+    });
+    expect(mean(['List'], ['List']).value).toBe('NaN');
+  });
+
+  test('each coordinate follows the rules of `Mean`', () => {
+    expect(mean(pts([1.5, 2], ['NaN', 6])).value).toBe('(NaN, 4)');
+    expect(mean(pts([1, 2], [['Complex', 1, 1], 6])).value).toBe(
+      '((1 + 1/2i), 4)'
+    );
+    expect(mean(pts([1, 2], ['x', 6])).value).toBe('(Mean([1,x]), 4)');
+    expect(mean(pts(['a', 'b'], ['c', 'd']))).toMatchObject({
+      type: 'tuple<number, number>',
+      value: '(Mean([a,c]), Mean([b,d]))',
+    });
+    expect(mean(pts(['Pi', 2], [3, 6])).N).toBe('(3.07079632679489661923, 4)');
+  });
+
+  test('an absent point, and `Nothing`', () => {
+    const absent = mean(['List', ['Tuple', 1, 2], 'Missing', ['Tuple', 3, 4]]);
+    expect(absent.type).toBe('tuple<number, number>');
+    expect(absent.value).toBe(
+      ce
+        .box([
+          'Tuple',
+          ['Mean', ['List', 1, 'Missing', 3]],
+          ['Mean', ['List', 2, 'Missing', 4]],
+        ])
+        .evaluate()
+        .toString()
+    );
+    expect(
+      mean(['List', ['Tuple', 1, 2], 'Nothing', ['Tuple', 3, 4]]).value
+    ).toMatch(/^Error\(ErrorCode\("incompatible-type", "number", "nothing"/);
+  });
+
+  test('a set of points', () => {
+    expect(mean(['Set', ['Tuple', 1, 2], ['Tuple', 3, 4]]).value).toBe(
+      '(2, 3)'
+    );
+  });
+
+  test('points of two dimensions, or points and numbers, are an error', () => {
+    expect(mean(pts([1, 2], [3, 6, 1])).value).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
+    expect(mean(['List', ['Tuple', 1, 2], 3]).value).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
+  });
+
+  test('a symbol declared as a list of points', () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'list<tuple<real, real>>');
+    expect(ce.box(['Mean', 'L']).type.toString()).toBe(
+      'tuple<nan | real, nan | real>'
+    );
+    expect(ce.box(['Mean', 'L']).evaluate().toString()).toBe('Mean(L)');
+    ce.assign('L', ce.box(pts([1, 2], [3, 4])));
+    expect(ce.box(['Mean', 'L']).evaluate().toString()).toBe('(2, 3)');
+    // The empty list has no point: each coordinate is the mean of no datum.
+    ce.assign('L', ce.box(['List']));
+    expect(ce.box(['Mean', 'L']).evaluate().toString()).toBe('(NaN, NaN)');
+  });
+
+  test('the type of `Mean` has a tuple arm only when an operand may hold points', () => {
+    const typeOf = (t: string) => {
+      const ce = new ComputeEngine();
+      ce.declare('V', t);
+      return ce.box(['Mean', 'V']).type.toString();
+    };
+    expect(typeOf('list<real>')).toBe('nan | real');
+    expect(typeOf('collection<number>')).toBe('number');
+    expect(typeOf('list')).toBe('number | tuple');
+    expect(typeOf('value')).toBe('number | tuple');
+    expect(typeOf('any')).toBe('number | tuple');
+    // A free symbol is read as numbers, as `Add` reads it.
+    const ce = new ComputeEngine();
+    expect(ce.box(['Mean', 'Q']).type.toString()).toBe('number');
+    expect(ce.box(['Sin', ['Mean', 'Q']]).type.toString()).toBe('number');
+    // The elements of a list of free symbols are inferred as numbers.
+    const e = ce.box(['Mean', ['List', 'p', 'q']]);
+    expect(e.ops![0].ops![0].type.toString()).toBe('number');
+    expect(e.type.toString()).toBe('number');
+  });
+
+  test('the mean of a blend over a list of points (art/ifnnzttcqg)', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'b',
+      ce.box([
+        'Function',
+        ['Add', 'c1', ['Multiply', 't', ['Subtract', 'c2', 'c1']]],
+        'c1',
+        'c2',
+        't',
+      ])
+    );
+    ce.assign('P', ce.box(['Tuple', 1, 2, 3]));
+    ce.assign(
+      'L',
+      ce.box(pts([44, 201, 180], [247, 225, 20], [255, 67, 123], [26, 39, 232]))
+    );
+    ce.assign('T', ce.box(['List', 0.1, 0.2, 0.5, 0.9]));
+    const m = ce.box(['Mean', ['b', 'P', 'L', 'T']]);
+    expect(m.type.toString()).toBe('tuple<nan | real, nan | real, nan | real>');
+    expect(m.evaluate().toString()).toBe('(51.75, 34.575, 74.8)');
+  });
+
+  test('a user function that passes its parameter to `Mean`', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', ['Mean', 'xs'], 'xs']));
+    // An untyped parameter is read as numbers in the signature of `h`, as
+    // at `Sum`; a call is typed from its argument.
+    expect(ce.box('h').type.toString()).toBe(
+      '(xs: collection<number> | collection<tuple> | value) -> number'
+    );
+    const call = ce.box(['h', pts([1, 2], [3, 4])]);
+    expect(call.type.toString()).toBe('tuple<nan | rational, nan | rational>');
+    expect(call.evaluate().toString()).toBe('(2, 3)');
+  });
+
+  test('compiled code declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('M', 'list<tuple<real, real>>');
+    for (const expr of [pts([1, 2], [3, 6]), 'M'] as MathJsonExpression[]) {
+      for (const to of ['javascript', 'glsl', 'interval-js'] as const) {
+        expect(() =>
+          compile(ce.box(['Mean', expr]), { to, fallback: false })
+        ).toThrow();
+      }
+    }
+  });
+});

@@ -87,7 +87,7 @@ describe('a local copied from an untyped parameter (Tycho row 339)', () => {
       'function r(xs, n) { if n <= 0 { mean(xs) } else { r(xs, n - 1) } }\nr([1, 2, 3], 2)'
     );
     expect(signatureOf(expr, 'r')).toBe(
-      '(xs: collection<number> | value, n: unknown) -> any'
+      '(xs: collection<number> | collection<tuple> | value, n: unknown) -> any'
     );
     expect(expr.evaluate().toString()).toBe('2');
   });

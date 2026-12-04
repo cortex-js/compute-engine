@@ -1563,7 +1563,8 @@ a shape settled in the same program, gives the shape of the parameter
 (CE-1909). Another union declines: one with a scalar member (`real | list`),
 and one with a collection of a settled element type, as the document
 preparation can write for a parameter that `Mean` reads:
-`Apply((v: collection<number> | value) ↦ Mean(v), p)` declines with `p`
+`Apply((v: collection<number> | collection<tuple> | value) ↦ Mean(v), p)`
+declines with `p`
 declared `list<real>`. The engine infers that type for an untyped `v` too,
 and the untyped literal compiles: only a declaration is read as a union.
 

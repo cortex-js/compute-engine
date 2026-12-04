@@ -105,6 +105,92 @@
   `integrate(l[1], x)`. The element is read, not evaluated, so a variable of
   the operator keeps no value.
 
+- **`\rule[raise]{width}{height}` parses as spacing, as `\hspace`** (CE-2325).
+  In the raw form, `y=x\rule{0pt}{3ex}` was
+  `Equal(y, InvisibleOperator(x, Error("unexpected-command", "\rule"), 0, p, t, 3, e, x))`:
+  the command was an error and its lengths became numbers and symbols of the
+  formula. Now it is `Equal(y, InvisibleOperator(x, HorizontalSpacing(0)))`, and
+  the canonical form is `Equal(y, x)`. The raise and the lengths are read as
+  text, so a length such as `\linewidth` does not stop the parse, and the
+  command serializes to nothing.
+
+- **An operator applied element-wise to a list of more than 100 elements adds
+  its frame to the error of a failed element, as for a short list** (CE-2309).
+  With `L` a list whose second element is `"b"`, the second element of
+  `Sin(L) + 1` has an `ErrorTrace` that names `Sin` and then `Add`. For a list
+  of more than 100 elements, the trace named only `Sin`. The same applies to
+  `2 * f(L)` and `Sin(f(L))` for a function `f` with a `broadcastable<T>`
+  parameter, and to a list that holds an `Error` value.
+
+- **A cell of a `Map` whose function refuses the element is the `Error` value**
+  (CE-2307). With `m = Map((n: integer) ↦ n + 1, [1, 2.5, 3])`, `m.at(2)` and
+  the second element of `m.each()` were the unevaluated
+  `Apply((n) => n + 1, Error(…))`. Now they are the
+  `Error(ErrorCode("incompatible-type", "integer", "2.5"), 2.5)` that the
+  printed form of `m` already showed. The `ErrorTrace` of the cell names `Map`
+  and the position of the list (`["ErrorFrame", "'Map'", 2]`), as `Apply` of the
+  same function to `2.5` names `Apply` and the position of `2.5`. `At(m, 2)`
+  gives the same error, with the frame `Map` in place of `At`.
+
+- **`formatEpsil()` breaks after `=` when the first operand of a long chain does
+  not fit on the line of `=`** (CE-2306). In a deep body,
+  `let neighborSum = neighborTemperature(H, c - 1, r, …) + neighborTemperature(…) + …`
+  had the arguments of its first call on six lines, and each other call on one
+  line. Now the line breaks after `=`, and each operand is on a line of its own,
+  one level in:
+
+  ```epsil
+  let neighborSum =
+    neighborTemperature(H, c - 1, r, center, boundary, obstacle)
+    + neighborTemperature(H, c + 1, r, center, boundary, obstacle)
+  ```
+
+  When the first operand fits after `=`, it stays there, as before.
+
+- **`formatEpsil()` and `fixEpsil()` take the `typeNames` option of
+  `parseEpsil()`** (CE-2302). A program whose annotation names a type that the
+  host declares, such as `let t: Timer | nothing = nothing`, was not formatted:
+  the result was `ok: false` with `type-annotation-error` (Unknown type
+  "Timer"). With `{ typeNames: ["Timer"] }` it is formatted and fixed, as
+  `parseEpsil()` with the same option parses it. With `typeNames` and
+  `loops: true`, `fixEpsil()` keeps a loop as written when an annotation names
+  a type of `typeNames`, because the check of that rewrite knows only the types
+  of `ce`.
+
+- **The MathJSON of a dictionary keeps a decimal with an integer value as a
+  decimal** (CE-2298). `{dict: {value: {num: "2.0"}}}` serialized to
+  `{dict: {value: 2}}`, which reads back as the exact integer `2`. It now keeps
+  `{num: "2.0"}`. So the `functions[].clauses` of `executeEpsil()` keep a
+  `let s = 0.0` of a function body as a decimal, and a function defined again
+  from them computes with decimals, as the program's own function does:
+  `w([1, 2, 3]) / 7` gives `0.857…`, not `6/7`. A host that reads the values
+  of the `.json` of a dictionary as JavaScript numbers now also receives
+  `{num: "…"}` for such a value, as in the `.json` of a list.
+
+- **`MaxBy` and `MinBy` give the value of the winning element, not the element
+  as written** (CE-2258). With `a` assigned `5`, `MaxBy([a + 1, 2], x ↦ x)` gave
+  `a + 1` and now gives `6`. Each element is evaluated once, and the key
+  function receives its value: with an operator that is not pure, such as a
+  counter, the result is the value that won the comparison, and a later
+  evaluation of the result does not compute the element again. `ArgMax` and
+  `ArgMin` with a key function also evaluate each element once.
+
+- **`Mean` of a list of points is the point of the means of the coordinates**
+  (CE-2253). `Mean([(44, 201, 180), (247, 225, 20)])` was the error
+  `incompatible-type`; it now gives `(291/2, 213, 100)`, of type
+  `tuple<nan | rational, nan | rational, nan | rational>`. Each coordinate
+  follows the rules of `Mean` (`NaN`, complex, symbolic and empty data), and
+  several operands form one sample. The signature of `Mean` is now
+  `((collection<number> | collection<tuple> | distribution | number)+) -> number | tuple`,
+  so a function `(xs) ↦ Mean(xs)` now has the parameter type
+  `collection<number> | collection<tuple> | value`. Points mixed with numbers in
+  one list (`Mean([(1, 2), 3])`) are still a static `incompatible-type` error.
+  Points of different dimensions (`Mean([(1, 2), (1, 2, 3)])`), and points and
+  numbers in separate operands (`Mean([(1, 2)], 3)`), have the static type
+  `number | tuple`, and their evaluation is the error `incompatible-type`.
+  Compiled code does not compile the mean of points, and falls back to the
+  interpreter.
+
 - **Half-integer powers of long decimal inputs now round correctly near a
   midpoint.** For a 100-digit input `x` whose 7.5th power lies just above
   1.245, `x.pow(7.5, 3)` now returns 1.25 (previously 1.24).
