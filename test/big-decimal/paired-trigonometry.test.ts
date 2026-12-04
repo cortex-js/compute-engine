@@ -4,6 +4,27 @@ import { sinCos } from '../../src/big-decimal/transcendentals';
 describe('paired BigDecimal sine and cosine', () => {
   const precision = 50;
 
+  test('resolves both sides of sine and cosine roots at 15 digits (CE-2348)', () => {
+    const pi = BigDecimal.pi(230);
+    const nearPi = pi.toPrecision(220);
+    const nearHalfPi = pi.div(2, 220);
+    const step = new BigDecimal('1e-219');
+    // Independent mpmath references at 500 digits for the exact decimal inputs.
+    const cases = [
+      [nearPi, '1.28475648233787e-220', '-1'],
+      [nearPi.add(step, 220), '-8.71524351766213e-220', '-1'],
+      [nearHalfPi, '1', '6.42378241168934e-221'],
+      [nearHalfPi.add(step, 220), '1', '-9.35762175883107e-220'],
+    ] as const;
+    for (const [angle, expectedSin, expectedCos] of cases) {
+      const [sin, cos] = sinCos(angle, 15);
+      expect(sin.toString()).toBe(expectedSin);
+      expect(cos.toString()).toBe(expectedCos);
+      expect(angle.sin(15).toString()).toBe(expectedSin);
+      expect(angle.cos(15).toString()).toBe(expectedCos);
+    }
+  });
+
   test('returns exact values at zero and preserves a tiny sine', () => {
     const [sinZero, cosZero] = sinCos(BigDecimal.ZERO, precision);
     expect(sinZero.isZero()).toBe(true);

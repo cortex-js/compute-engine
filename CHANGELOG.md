@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- BigDecimal sine and cosine preserve the sign and significant digits of
+  small results for decimal angles very close to their roots (CE-2348).
+  For π/2 rounded to 220 digits, `cos(15)` now gives `6.42378241168934e-221`.
+
 ### Performance
 
 - High-precision real exponentials and trigonometric functions now use
@@ -19,9 +25,6 @@
 
 - BigDecimal tangent preserves small nonzero results on both sides of a
   multiple of π (CE-2346).
-
-- High-precision sine retains more significant digits for decimal arguments
-  very close to a nonzero multiple of π.
 
 - **High-precision `DedekindEta` preserves exact quarter turns.** For example,
   `DedekindEta(6 + i)` now has an exactly zero real part, and

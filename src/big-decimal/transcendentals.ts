@@ -614,6 +614,48 @@ BigDecimal.prototype.log = function (
 };
 
 /**
+ * Resolve the requested components on a shared fixed-point grid. Tangent
+ * needs both because its relative error is governed by the smaller component.
+ * Return undefined if the π-digit budget cannot resolve the result.
+ */
+function fixedPointSinCos(
+  x: BigDecimal,
+  e: number,
+  targetPrec: number,
+  components: 'sin' | 'cos' | 'both'
+): [sin: bigint, cos: bigint, bits: number] | undefined {
+  // Small arguments lose −e digits in sine when converted to fixed-point.
+  // The initial compensation suffices for scalar sine when |x| < 1.
+  const smallArg = components === 'cos' ? 0 : Math.max(0, -e);
+  const checkSin = components === 'both' || (components === 'sin' && e >= 0);
+  const checkCos = components !== 'sin';
+  const basePrec = targetPrec + 15 + smallArg;
+  // Reduction of a large argument needs about e extra digits of π.
+  const maxExtra = MAX_PI_DIGITS - e - 30 - basePrec;
+  let extra = 0;
+  while (extra <= maxExtra) {
+    const [fp, bits] = toFixedPoint(x, basePrec + extra);
+    const [sinFp, cosFp] = fpsincos(fp, bits);
+
+    // A finite nonzero decimal cannot be a root of either function.
+    // If a requested component is zero on the grid, its size is unknown.
+    let nextExtra = extra + targetPrec + 30;
+    if ((!checkSin || sinFp !== 0n) && (!checkCos || cosFp !== 0n)) {
+      const loss = Math.max(
+        checkSin ? cancellationLoss(sinFp, bits) : 0,
+        checkCos ? cancellationLoss(cosFp, bits) : 0
+      );
+      if (loss <= smallArg + extra + TRIG_GUARD_SLACK)
+        return [sinFp, cosFp, bits];
+      nextExtra = loss - smallArg + 5;
+    }
+    if (extra === maxExtra) break;
+    extra = Math.min(maxExtra, Math.max(2 * extra, nextExtra));
+  }
+  return undefined;
+}
+
+/**
  * Compute sine and cosine with one fixed-point conversion and reduction per
  * pass. Each component is rounded to `targetPrec` significant digits.
  * @internal
@@ -630,35 +672,13 @@ export function sinCos(
   if (e < 0 && -2 * e >= targetPrec + 4)
     return [x.toPrecision(targetPrec), BigDecimal.ONE];
 
-  let extra = Math.max(0, -e);
-  for (let pass = 0; ; pass++) {
-    const workingPrec = targetPrec + 15 + extra;
-    if (e + workingPrec + 30 > MAX_PI_DIGITS)
-      return [BigDecimal.NAN, BigDecimal.NAN];
-
-    const [fp, bits] = toFixedPoint(x, workingPrec);
-    const [sinFp, cosFp] = fpsincos(fp, bits);
-    if (pass < 3) {
-      // A component near a zero needs more absolute precision to retain its
-      // significant digits. If it underflowed, its size is still unknown.
-      if (sinFp === 0n || cosFp === 0n) {
-        extra += targetPrec + 30;
-        continue;
-      }
-      const loss = Math.max(
-        cancellationLoss(sinFp, bits),
-        cancellationLoss(cosFp, bits)
-      );
-      if (loss > extra + TRIG_GUARD_SLACK) {
-        extra = loss + 5;
-        continue;
-      }
-    }
-    return [
-      fromFixedPoint(sinFp, bits, targetPrec),
-      fromFixedPoint(cosFp, bits, targetPrec),
-    ];
-  }
+  const result = fixedPointSinCos(x, e, targetPrec, 'both');
+  if (!result) return [BigDecimal.NAN, BigDecimal.NAN];
+  const [sinFp, cosFp, bits] = result;
+  return [
+    fromFixedPoint(sinFp, bits, targetPrec),
+    fromFixedPoint(cosFp, bits, targetPrec),
+  ];
 }
 
 // ---------- sin ----------
@@ -679,20 +699,9 @@ BigDecimal.prototype.sin = function (
   // an exact (and wrong) 0.
   if (e < 0 && -2 * e >= targetPrec + 4) return this.toPrecision(targetPrec);
 
-  // Small (but not tiny) arguments lose −e leading digits crossing the
-  // absolute-precision bridge: compensate in the working precision.
-  const workingPrec = targetPrec + 15 + (e < 0 ? -e : 0);
-
-  // Huge arguments are reduced mod 2π inside fpsincos at extended precision,
-  // which needs ~e extra digits of π. π is computed on demand (Chudnovsky)
-  // beyond the stored table, so this only caps truly absurd magnitudes.
-  if (e + workingPrec + 30 > MAX_PI_DIGITS) return BigDecimal.NAN;
-
-  const [fp, bits] = toFixedPoint(this, workingPrec);
-  const [sinFp] = fpsincos(fp, bits);
-  // Near a nonzero multiple of π, reduction can cost more than the guard.
-  if (e >= 0 && (sinFp === 0n || cancellationLoss(sinFp, bits) > TRIG_GUARD_SLACK))
-    return sinCos(this, targetPrec)[0];
+  const result = fixedPointSinCos(this, e, targetPrec, 'sin');
+  if (!result) return BigDecimal.NAN;
+  const [sinFp, , bits] = result;
   return fromFixedPoint(sinFp, bits, targetPrec);
 };
 
@@ -706,35 +715,15 @@ BigDecimal.prototype.cos = function (
   if (!this.isFinite()) return BigDecimal.NAN; // cos(±Inf) = NaN
   if (this.isZero()) return BigDecimal.ONE;
 
-  // π-digit budget for the mod-2π reduction of huge arguments (see sin).
-  // (Tiny arguments are fine here: the result is O(1), and a fixed-point
-  // input that truncates to 0 yields cos = 1, the correctly rounded value.)
-  const e = decimalExponent(this);
-
-  // Adaptive guard: near a zero of cos (x ≈ (k+½)π) the result is tiny while
-  // the fixed-point grid carries only absolute precision, so the relative
-  // precision is workingPrec − (−log10|cos|). A fixed 15-digit guard lost the
-  // rest of the digits (cos of a 40-digit-π/2 argument @ 50 had ~22 correct);
-  // instead size the guard to the measured cancellation. (NU-P1-6)
-  let extra = 0;
-  for (let pass = 0; ; pass++) {
-    const workingPrec = targetPrec + 15 + extra;
-    if (e + workingPrec + 30 > MAX_PI_DIGITS) return BigDecimal.NAN;
-    const [fp, bits] = toFixedPoint(this, workingPrec);
-    const [, cosFp] = fpsincos(fp, bits);
-    if (cosFp === 0n) {
-      // cos underflowed the grid: the argument is a zero to within the current
-      // working precision. Grow the guard and retry (bounded); if it stays 0,
-      // the value is below what target precision can distinguish from 0.
-      if (pass >= 3) return BigDecimal.ZERO;
-      extra += targetPrec + 30;
-      continue;
-    }
-    const loss = cancellationLoss(cosFp, bits);
-    if (loss <= extra + TRIG_GUARD_SLACK || pass >= 3)
-      return fromFixedPoint(cosFp, bits, targetPrec);
-    extra = loss + 5;
-  }
+  const result = fixedPointSinCos(
+    this,
+    decimalExponent(this),
+    targetPrec,
+    'cos'
+  );
+  if (!result) return BigDecimal.NAN;
+  const [, cosFp, bits] = result;
+  return fromFixedPoint(cosFp, bits, targetPrec);
 };
 
 // ---------- tan ----------
@@ -752,39 +741,11 @@ BigDecimal.prototype.tan = function (
   // tan(x) = x·(1 + x²/3 + …): tiny x rounds to x (see sin).
   if (e < 0 && -2 * e >= targetPrec + 4) return this.toPrecision(targetPrec);
 
-  // Compensate small arguments; cap huge ones by the π-digit budget (see sin).
-  const smallArg = e < 0 ? -e : 0;
-
-  // Adaptive guard: tan cancels both near its zeros (x ≈ kπ, sin → 0) and near
-  // its poles (x ≈ (k+½)π, cos → 0). In either case the relative error is
-  // governed by the smaller of |sin|, |cos|, losing −log10(that) digits. A
-  // fixed 15-digit guard lost the rest (tan of a 40-digit-π/2 argument @ 50 had
-  // ~20 correct); size the guard to the measured cancellation instead. (NU-P1-6)
-  const basePrec = targetPrec + 15 + smallArg;
-  const maxExtra = MAX_PI_DIGITS - e - 30 - basePrec;
-  let extra = 0;
-  while (extra <= maxExtra) {
-    const [fp, bits] = toFixedPoint(this, basePrec + extra);
-    const [sinFp, cosFp] = fpsincos(fp, bits);
-
-    // A nonzero decimal is neither a root nor a pole of tangent. A zero on
-    // the binary grid means we need a finer grid to measure cancellation.
-    let nextExtra = extra + targetPrec + 30;
-    if (sinFp !== 0n && cosFp !== 0n) {
-      const loss = Math.max(
-        cancellationLoss(sinFp, bits),
-        cancellationLoss(cosFp, bits)
-      );
-      if (loss <= smallArg + extra + TRIG_GUARD_SLACK) {
-        const tanFp = (sinFp << BigInt(bits)) / cosFp;
-        return fromFixedPoint(tanFp, bits, targetPrec);
-      }
-      nextExtra = loss - smallArg + 5;
-    }
-    if (extra === maxExtra) break;
-    extra = Math.min(maxExtra, Math.max(2 * extra, nextExtra));
-  }
-  return BigDecimal.NAN;
+  const result = fixedPointSinCos(this, e, targetPrec, 'both');
+  if (!result) return BigDecimal.NAN;
+  const [sinFp, cosFp, bits] = result;
+  const tanFp = (sinFp << BigInt(bits)) / cosFp;
+  return fromFixedPoint(tanFp, bits, targetPrec);
 };
 
 // ---------- atan ----------
