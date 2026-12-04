@@ -289,9 +289,60 @@ function reduceTrigPeriodicity(
   return ce.expr([fn, newArg]);
 }
 
+/** The value at `c·π`, `c` a symbolic integer. */
+const INTEGER_TURN_VALUE: ReadonlyMap<
+  string,
+  (ce: ComputeEngine, c: Expression) => Expression
+> = new Map([
+  ['Sin', (ce) => ce.Zero],
+  ['Tan', (ce) => ce.Zero],
+  ['Cos', (ce, c) => ce._fn('Power', [ce.NegativeOne, c])],
+  ['Sec', (ce, c) => ce._fn('Power', [ce.NegativeOne, c])],
+  ['Cot', (ce) => ce.ComplexInfinity],
+  ['Csc', (ce) => ce.ComplexInfinity],
+]);
+
+/**
+ * For `x = i·b·π·c`, with `b` a nonzero integer literal and `c` a provable
+ * symbolic integer, `b` and `c`; otherwise null. Numeric `c` is left to
+ * the numeric evaluation of the exponential.
+ */
+function integerTurnExponent(
+  x: Expression,
+  ce: ComputeEngine
+): { b: number; c: Expression } | null {
+  if (!isFunction(x, 'Multiply')) return null;
+  const piIndex = x.ops.findIndex((op) => sym(op) === 'Pi');
+  const bIndex = x.ops.findIndex(
+    (op) =>
+      isNumber(op) && op.re === 0 && op.im !== 0 && Number.isInteger(op.im)
+  );
+  if (piIndex < 0 || bIndex < 0) return null;
+  const b = x.ops[bIndex] as { im: number };
+  const others = x.ops.filter((_, idx) => idx !== piIndex && idx !== bIndex);
+  if (others.length === 0) return null;
+  const c = others.length === 1 ? others[0] : ce._fn('Multiply', others);
+  if (c.isInteger !== true || isNumber(c)) return null;
+  return { b: b.im, c };
+}
+
 export function simplifyTrig(x: Expression): RuleStep | undefined {
   const op = x.operator;
   const ce = x.engine;
+
+  // e^(i·b·π·c) for an integer literal b and a symbolic integer c is
+  // (-1)^(b·c), which is 1 for an even b and (-1)^c for an odd one:
+  // e^(2πim) = 1 and e^(πim) = (-1)^m.
+  if (op === 'Power' && isFunction(x) && sym(x.op1) === 'ExponentialE') {
+    const turn = integerTurnExponent(x.op2, ce);
+    if (turn) {
+      return {
+        value:
+          turn.b % 2 === 0 ? ce.One : ce._fn('Power', [ce.NegativeOne, turn.c]),
+        because: 'e^(i·b·π·c) -> (-1)^(b·c)',
+      };
+    }
+  }
 
   // Handle basic trig functions
   if (TRIG_FUNCS.has(op)) {
@@ -472,14 +523,12 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
     // Integer multiples of π: Sin(c·π) -> 0, Cos(c·π) -> (-1)^c for a
     // provable (symbolic) integer c. This is the reduction the +π/2 cofunction
     // shift above feeds into: Sin(πk + π/2) -> Cos(πk) -> (-1)^k.
-    if (op === 'Sin' || op === 'Cos') {
+    // The poles of Cot and Csc at c·π are the table's, as at c = 0.
+    if (INTEGER_TURN_VALUE.has(op)) {
       const c = integerPiCoefficient(arg, ce);
       if (c) {
-        if (op === 'Sin') return { value: ce.Zero, because: 'Sin(c·π) -> 0' };
-        return {
-          value: ce._fn('Power', [ce.NegativeOne, c]),
-          because: 'Cos(c·π) -> (-1)^c',
-        };
+        const value = INTEGER_TURN_VALUE.get(op)!(ce, c);
+        return { value, because: `${op}(c·π) -> ${value.toString()}` };
       }
     }
 
