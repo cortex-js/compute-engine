@@ -95,6 +95,14 @@
 
 ### Resolved Issues
 
+- **No regular expression of the library uses a lookbehind assertion** (#683,
+  contributed by [nathan-ed](https://github.com/nathan-ed)). Safari supports
+  lookbehind assertions only from version 16.4. In a bundle built for Safari 15
+  (iOS 15), a range type with a hexadecimal bound (`integer<0xA<..0x10>`), the
+  units of a siunitx command (`\qty{3}{m.s^{-1}}`) and the code spans of an
+  Epsil description threw "Invalid group specifier name". The three
+  expressions give the same results as before.
+
 - **With the integration rules, the integral of `sqrt(a + b*x)/sqrt(1 + x^2)`
   has the right sign for every `a` and `b`** (CE-2390). For symbolic `a` and
   `b` the result was the negative of an antiderivative when `a > b`: at
