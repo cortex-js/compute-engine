@@ -1428,7 +1428,7 @@ function stirlingSeriesFixed(
     series === 'gammaln' &&
     p >= 4000 &&
     wFp < (BigInt(p + 1) << B) &&
-    (bernoulliCache.get(ce)?.length ?? 0) <= p / 10
+    (bernoulliCache.get(ce)?.length ?? 0) <= p / 5
       ? tangentBernoulliProvider(ce)
       : undefined;
   const K = bits + 32;

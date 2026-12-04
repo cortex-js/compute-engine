@@ -310,7 +310,9 @@
   with a tangent-number recurrence.** On an ARM64 Mac the first
   5,000-digit evaluation of `Gamma(1/3)` on a fresh engine fell from
   1.80 s to 1.40 s. Later calls reuse the exact Bernoulli numbers. The
-  engine releases the temporary tangent column after each evaluation.
+  engine releases the temporary tangent column after each evaluation. On the
+  same machine, raising precision from 2,000 to 5,000 digits now takes
+  1.42 s for the next evaluation of `Gamma(1/3)`, down from 1.78 s.
 
 - **High-precision `Gamma` and `LogGamma` multiply four consecutive shift
   factors at a time.** On an ARM64 Mac, a warm 1,000-digit evaluation of

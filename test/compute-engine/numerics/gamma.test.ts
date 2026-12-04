@@ -263,7 +263,7 @@ describe('higher-order polygamma', () => {
 describe('Bernoulli number computation', () => {
   test('large Gamma builds extend a cached Bernoulli prefix and round the last digits', () => {
     const context = { _deadline: Infinity, _deadlineFrame: undefined };
-    const prefix = getBernoulliRationals(context, 100);
+    const prefix = getBernoulliRationals(context, 736);
     const x = new BigDecimal('1.25');
     // Interrupt after the tangent recurrence has reconstructed the old
     // column and started extending it. Only completed batches are cached.
