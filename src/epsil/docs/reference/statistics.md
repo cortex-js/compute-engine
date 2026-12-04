@@ -435,11 +435,11 @@ linearRegression([1, 2, 3], [2, 4, 7], x)
 
 ### mean
 
-MathJSON `Mean` · `((collection<number> | distribution | number)+) -> number`
+MathJSON `Mean` · `((collection<number> | collection<tuple> | distribution | number)+) -> number | tuple`
 
-- arguments 1, … — The data, as collections or single numbers that form one sample, or a single distribution, whose mean is returned; no data gives `NaN`. Sample: `[1, 2, 3, 4]`.
+- arguments 1, … — The data, as collections or single numbers that form one sample, or a single distribution, whose mean is returned; no data gives `NaN`. Lists of points give the point whose coordinates are the means of the coordinates. Sample: `[1, 2, 3, 4]`.
 
-Arithmetic mean (average) of a collection of numbers.
+Arithmetic mean (average) of a collection of numbers, or of a list of points.
 
 ```epsil
 mean([1, 2, 3, 4])
@@ -449,6 +449,11 @@ mean([1, 2, 3, 4])
 ```epsil
 mean(normalDistribution(3, 2))
 // ➔ 3
+```
+
+```epsil
+mean([(1, 2), (3, 6)])
+// ➔ (2, 4)
 ```
 
 ### median

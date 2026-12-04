@@ -58,9 +58,9 @@
   the polar angle and φ the azimuth, in radians in every angular unit:
   `sphericalHarmonicY(1, 0, 0.5, 0)` is
   0.428789, and `sphericalHarmonicY(2, 1, theta, phi)` is
-  `-3sin(theta) * cos(theta) * e^(i * phi) * sqrt(5 / (24pi))`. Both compile
-  to JavaScript and GLSL for real arguments; `SphericalHarmonicY` gives a
-  complex value, so `abs(sphericalHarmonicY(2, 1, theta, phi))^2` plots the
+  `(-sqrt(30) * sin(theta) * cos(theta) * e^(i * phi)) / (4sqrt(pi))`. Both
+  compile to JavaScript and GLSL for real arguments; `SphericalHarmonicY` gives
+  a complex value, so `abs(sphericalHarmonicY(2, 1, theta, phi))^2` plots the
   angular density of a hydrogen orbital.
 
 - **`FindFit` reports the uncertainty of the fitted parameters** (CE-2370).

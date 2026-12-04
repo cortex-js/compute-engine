@@ -52,7 +52,7 @@ const PINNED: [rule: string, program: unknown][] = [
 ];
 
 describe('IR slice: GLSL text', () => {
-  test('every IR operation has a spelling in both printers (GLSL declines a draw, a Range, a run-time index of a list of booleans, of points or of lists, a real function with no GLSL form, an integer row of reals, the Fibonacci number of an integer, a complex function with no GLSL form, a colour map, a sort, an ordering, a median and the other statistics of a list, the run-time test of a real count of a rotation, the length of a list that is not built, the rounding of a real count, the samples of a Linspace, the operations of a list local written in place, the matrix kernels, the rows of Chunk and Partition, and the records other than a pixel)', () => {
+  test('every IR operation has a spelling in both printers (GLSL declines a draw, a Range, a run-time index of a list of booleans, of points or of lists, a real function with no GLSL form, an integer row of reals, the Fibonacci number of an integer, a complex function with no GLSL form, a colour map, a sort, an ordering, a median and the other statistics of a list, the run-time test of a real count of a rotation, the length of a list that is not built, the rounding of a real count, the samples of a Linspace, the operations of a list local written in place, the matrix kernels, the Fourier transforms, the rows of Chunk and Partition, and the records other than a pixel)', () => {
     // prettier-ignore
     const jsOnly = new Set(['draw', 'shuffle', 'rangecount', 'colormap', 'atu', 'atp', 'atrow',
       'sort', 'sort.int', 'ordering', 'median',
@@ -70,6 +70,10 @@ describe('IR slice: GLSL text', () => {
       'count.round', 'linspace.count', 'linspace',
       'copy', 'copy.int', 'copy.bool', 'wix', 'get', 'set', 'set.bool', 'getat', 'getatu',
       'mdet', 'minverse', 'mpower', 'mrowreduce',
+      // The matrix exponential and the discrete Fourier transforms, and the
+      // run-time checks of their dimensions.
+      'mexp', 'mexp.complex', 'fft', 'fft.complex', 'fft2', 'fft2.complex',
+      'transform.nonempty', 'transform.order',
       // The rows lane and the checks of its counts (CE-1549).
       'rows.chunk', 'rows.partition', 'rows.pair', 'rows.chunks', 'rows.size',
       // The element of an input or a parameter of the rows lane (CE-1607).
