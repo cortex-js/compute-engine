@@ -1315,7 +1315,8 @@ at 200 and 5 times at 50, where the engine's own cost of a call dominates.
   change. Lowest priority.
 - **CE-350.2** Base-2 kernels for the other special functions. Real log-gamma,
   digamma and trigamma now share a binary Stirling series. Higher-order
-  polygamma and zeta still round their series in decimal. In the original
+  polygamma and general real zeta still round their series in decimal.
+  Zeta at small positive odd integers now sums integer weights. In the original
   comparison, zeta took 6 times as long as mpmath at 50 digits and 1.4 times
   as long at 1,000 digits.
 

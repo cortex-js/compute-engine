@@ -43,6 +43,10 @@
 
 ### Performance
 
+- **High-precision zeta is faster at small positive odd integers.** On an
+  ARM64 Mac, the warm 200-digit benchmark for `Zeta(3)` fell from 1.31 ms
+  to 0.11 ms. The series now uses exact integer weights and skips the π lookup.
+
 - **Higher-order `PolyGamma` is faster at high precision.** On an ARM64 Mac,
   a 1,000-digit evaluation of `PolyGamma(5, x)` near `x = 1.23457` fell
   from 177 ms to 19 ms on a fresh engine and from 88 ms to 9 ms on a warm

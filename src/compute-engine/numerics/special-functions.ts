@@ -3261,8 +3261,6 @@ export function zetaNearIntegerGuard(s: BigNum): number | undefined {
 }
 
 function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
-  const pi = BigDecimal.pi(prec);
-
   // Special value: ζ(0) = -1/2
   if (s.isZero()) return BigDecimal.HALF.neg();
 
@@ -3281,7 +3279,7 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
         new BigDecimal(bDen.toString()),
         prec
       );
-      const twoPi = pi.mul(2);
+      const twoPi = BigDecimal.pi(prec).mul(2);
       let factVal: BigNum = BigDecimal.ONE;
       let steps = 0;
       for (let i = 2; i <= sn; i++) {
@@ -3306,6 +3304,7 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
   // Functional equation for s < 0:
   // ζ(s) = 2^s π^{s-1} sin(πs/2) Γ(1-s) ζ(1-s)
   if (s.isNegative()) {
+    const pi = BigDecimal.pi(prec);
     return new BigDecimal(2)
       .pow(s, prec)
       .mul(pi.pow(s.sub(1, prec), prec))
@@ -3331,6 +3330,17 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
   // (The earlier binomial-partial-sum form converged only as 2^{−n}, so the
   // 1.3·p term budget delivered only ~0.4·p correct digits.)
   const n = Math.max(22, Math.ceil(1.32 * wp) + 3);
+  if (s.isInteger()) {
+    const order = s.toNumber();
+    // Limit log2(k^order) to 4·wp so the exact divisors stay comparable
+    // in size to the weights. Larger orders use precision-limited powers.
+    if (
+      order >= 3 &&
+      order % 2 === 1 &&
+      order * Math.ceil(Math.log2(n)) <= 4 * wp
+    )
+      return zetaPositiveOddInteger(ce, order, n, wp);
+  }
   const alpha = new BigDecimal(3).add(new BigDecimal(8).sqrt(prec), prec); // 3 + √8
   const alphaN = alpha.pow(n, prec);
   const d = alphaN.add(BigDecimal.ONE.div(alphaN, prec), prec).div(2, prec); // ½((3+√8)ⁿ+(3−√8)ⁿ)
@@ -3352,6 +3362,43 @@ function zetaCore(ce: ComputeEngine, s: BigNum, prec: number): BigNum {
       new BigDecimal(2).pow(BigDecimal.ONE.sub(s, prec), prec),
       prec
     ),
+    prec
+  );
+}
+
+/** CVZ Algorithm 1 for a positive odd integer with bounded exact powers. */
+function zetaPositiveOddInteger(
+  ce: ComputeEngine,
+  order: number,
+  n: number,
+  prec: number
+): BigNum {
+  const degree = BigInt(n);
+  const power = BigInt(order);
+  // The positive integer Chebyshev summands t_k equal
+  // n·(n+k−1)!·4^k/((n−k)!·(2k)!). Start at t_n = 2^(2n−1)
+  // and walk backward so each weight is the running tail t_k + … + t_n.
+  let coefficient = 1n << (2n * degree - 1n);
+  let weight = 0n;
+  let sum = 0n;
+  // d = 1 + t_1 + … + t_n ≥ (3+√8)^n / 2 > 10^prec since n ≥ 1.32·prec+3.
+  // Each term division loses less than one integer unit. Scaling by 100·n
+  // bounds the resulting error in eta by 1/(100·d).
+  const scale = degree * 100n;
+  for (let k = n; k >= 1; k--) {
+    if (k === n || (k & 0xff) === 0) checkDeadline(ce._deadlineFrame);
+    const i = BigInt(k);
+    weight += coefficient;
+    const term = (scale * weight) / i ** power;
+    sum += k % 2 === 1 ? term : -term;
+    coefficient =
+      (coefficient * (2n * i - 1n) * (2n * i)) /
+      (4n * (degree + i - 1n) * (degree - i + 1n));
+  }
+  // Divide by the eta normalization and by 1 − 2^(1−order) together.
+  const twoPower = 1n << (power - 1n);
+  return new BigDecimal(sum * twoPower).div(
+    new BigDecimal(scale * (weight + 1n) * (twoPower - 1n)),
     prec
   );
 }

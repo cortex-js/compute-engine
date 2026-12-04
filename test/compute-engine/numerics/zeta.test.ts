@@ -436,6 +436,21 @@ describe('real arbitrary-precision Zeta', () => {
     ).toBe(true);
   });
 
+  // At 60 digits, 47 is the largest odd order using the integer recurrence.
+  // mpmath references rounded to 60 significant digits.
+  test.each<[number, string]>([
+    [5, '1.03692775514336992633136548645703416805708091950191281197419'],
+    [47, '1.00000000000000710542739521085271287735447995680002274204359'],
+    [49, '1.00000000000000177635684357912032747334901440027957015550858'],
+  ])('ζ(%d) rounds to the requested precision', (s, expected) => {
+    expect(evaluate(s).eq(new BigDecimal(expected))).toBe(true);
+  });
+
+  test('ζ(49) agrees across the decimal and integer summations', () => {
+    const high = bigZeta(context, new BigDecimal(49), 200);
+    expect(high.toPrecision(precision).eq(evaluate(49))).toBe(true);
+  });
+
   test.each([-2, -1_000_000])('ζ(%d) is exactly zero', (s) => {
     expect(evaluate(s).isZero()).toBe(true);
   });
