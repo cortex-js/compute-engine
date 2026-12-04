@@ -62,6 +62,9 @@ type Case = {
   inputs?: Record<string, string>;
   /** The inputs, as MathJSON for the interpreter and as values. */
   at?: Record<string, [Json, unknown]>;
+  /** A flat list of numbers, compared to this number of digits: the
+   *  precision of the target. */
+  digits?: number;
 };
 
 const compileTo = (c: Case) =>
@@ -88,7 +91,13 @@ function check(c: Case): Value {
       .evaluate()
       .N()
   );
-  expect(got).toEqual(want);
+  if (c.digits === undefined) expect(got).toEqual(want);
+  else {
+    expect((got as number[]).length).toBe((want as number[]).length);
+    (want as number[]).forEach((w, i) =>
+      expect((got as number[])[i]).toBeCloseTo(w, c.digits)
+    );
+  }
   return got;
 }
 
@@ -106,7 +115,11 @@ const r = {
   sigs: { r: '(real) -> real' },
   fns: {
     r: fn(
-      which(['LessEqual', 'k', 0], 0, ['Add', 's', ['r', ['Subtract', 'k', 1]]]),
+      which(['LessEqual', 'k', 0], 0, [
+        'Add',
+        's',
+        ['r', ['Subtract', 'k', 1]],
+      ]),
       'k'
     ),
   },
@@ -201,7 +214,12 @@ describe('CE-1472: a Comprehension of the calls of a recursive function', () => 
       ...P,
       json: ['Comprehension', ['P', 'i', 'Q'], range('i', 0, 3)],
       inputs: { Q: 'tuple<real, real>' },
-      at: { Q: [['Tuple', 3, 4], [3, 4]] },
+      at: {
+        Q: [
+          ['Tuple', 3, 4],
+          [3, 4],
+        ],
+      },
     });
   });
 
@@ -211,11 +229,11 @@ describe('CE-1472: a Comprehension of the calls of a recursive function', () => 
       sigs: { d: '(real) -> real' },
       fns: {
         d: fn(
-          which(['LessEqual', 'k', 0], ['Random'], [
-            'Add',
+          which(
+            ['LessEqual', 'k', 0],
             ['Random'],
-            ['d', ['Subtract', 'k', 1]],
-          ]),
+            ['Add', ['Random'], ['d', ['Subtract', 'k', 1]]]
+          ),
           'k'
         ),
       },
@@ -230,5 +248,121 @@ describe('CE-1472: a Comprehension of the calls of a recursive function', () => 
         })
       )
     ).toMatch(effect);
+  });
+});
+
+/** `M(n) = If(n = 1, [1, 0], [body for i = [1...2^(n−1)], j = [0...1]])`,
+ *  whose body reads `M(n − 1)`. */
+const mountain = (
+  body: Json | ((m: (k: Json) => Json) => Json),
+  name = 'M'
+) => {
+  const m = (k: Json) => ['At', [name, ['Subtract', 'n', 1]], k];
+  return {
+    sigs: { [name]: '(integer) -> list<number>' },
+    fns: {
+      [name]: fn(
+        [
+          'If',
+          ['Equal', 'n', 1],
+          ['List', 1, 0],
+          [
+            'Comprehension',
+            typeof body === 'function' ? body(m) : body,
+            ['Element', 'i', ['Range', 1, ['Power', 2, ['Subtract', 'n', 1]]]],
+            range('j', 0, 1),
+          ],
+        ],
+        'n'
+      ),
+    },
+  };
+};
+
+describe('CE-2255: a recursive function whose body builds a list of its recursive calls', () => {
+  // neyret/hchhnxqqqc, the fractal mountain profile: the midpoint of two
+  // neighbours, moved by `h·(b − a)/2·H(2^n + i)`.
+  const next = ['Min', ['Add', 'i', 1], ['Power', 2, ['Subtract', 'n', 1]]];
+  const witness = mountain((m: (k: Json) => Json) => [
+    'If',
+    ['Equal', 'j', 0],
+    m('i'),
+    [
+      'Add',
+      ['Divide', ['Add', m('i'), m(next)], 2],
+      [
+        'Multiply',
+        'h',
+        ['Divide', ['Subtract', m(next), m('i')], 2],
+        ['Sin', ['Add', ['Power', 2, 'n'], 'i']],
+      ],
+    ],
+  ]);
+
+  test('the witness', () => {
+    const v = check({
+      ...witness,
+      decl: { h: 'real' },
+      inputs: { h: 'real' },
+      at: { h: [0.5, 0.5] },
+      json: ['M', 5],
+      digits: 12,
+    }) as number[];
+    expect(v.length).toBe(32);
+  });
+
+  test('one clause', () => {
+    const m = (k: Json) => ['At', ['M', ['Subtract', 'n', 1]], k];
+    check({
+      sigs: { M: '(integer) -> list<number>' },
+      fns: {
+        M: fn(
+          [
+            'If',
+            ['Equal', 'n', 1],
+            ['List', 1, 0],
+            [
+              'Comprehension',
+              ['Multiply', 2, m(['Min', 'i', ['Subtract', 'n', 1]])],
+              ['Element', 'i', ['Range', 1, 'n']],
+            ],
+          ],
+          'n'
+        ),
+      },
+      json: ['M', 4],
+    });
+  });
+
+  test('a recursive function that draws declines', () => {
+    const r = mountain([
+      'Add',
+      ['Random'],
+      ['At', ['M', ['Subtract', 'n', 1]], 'i'],
+    ]);
+    expect(failure(() => compileTo({ ...r, json: ['M', 3] }))).toMatch(
+      /several clauses with an effect/
+    );
+  });
+
+  test('a recursive function that draws outside the list compiles as before', () => {
+    // The draw makes the function effectful; the lowering with the
+    // recursive call taken as effectful gives the program.
+    const k1 = ['Subtract', 'k', 1];
+    const c = {
+      sigs: { d: '(real) -> real' },
+      fns: {
+        d: fn(
+          which(['LessEqual', 'k', 0], 0, [
+            'Add',
+            ['d', k1],
+            ['Floor', ['Random']],
+          ]),
+          'k'
+        ),
+      },
+      json: ['d', 3],
+    };
+    expect(check(c)).toBe(0);
   });
 });

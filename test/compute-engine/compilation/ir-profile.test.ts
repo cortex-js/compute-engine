@@ -3352,6 +3352,59 @@ describe('cse merges two calls of a user function with no effect', () => {
   });
 });
 
+describe('a call with two lists of a chain of functions that each call the previous five times', () => {
+  /** `g_0 := (a, b) ↦ If(a > 0, b, 0)` reads `b` only in a branch; `h_0`
+   *  reads it outside a branch too. Each `g_j` (`h_j`) adds five calls of
+   *  `g_{j-1}` (`h_{j-1}`). The analysis of the parameters read only in a
+   *  branch (`branchOnlyParameters()`) analyses each function once: when it
+   *  analysed each call, `g_9(L, M)` took 9 s to compile and `g_12(L, M)`
+   *  did not end. */
+  const e = new ComputeEngine();
+  e.declare('L', 'list<real>');
+  e.declare('M', 'list<real>');
+  const chain = (name: string, body: Json) => {
+    e.assign(`${name}_0`, box(['Function', body, 'a', 'b'], e));
+    for (let j = 1; j <= 12; j++) {
+      const c = [`${name}_${j - 1}`, 'a', 'b'];
+      e.assign(
+        `${name}_${j}`,
+        box(['Function', ['Add', c, c, c, c, c], 'a', 'b'], e)
+      );
+    }
+  };
+  chain('g', ['If', ['Greater', 'a', 0], 'b', 0]);
+  chain('h', ['Add', ['If', ['Greater', 'a', 0], 'b', 0], 'b']);
+
+  test('a parameter read only in a branch declines, and the analysis ends', () => {
+    // A hang guard: the compilation takes about 0.05 s; the analysis of each
+    // call took hours.
+    const start = Date.now();
+    expect(() =>
+      compile(box(['g_12', 'L', 'M'], e), { ...IR, fallback: false })
+    ).toThrow(/whose lengths are not settled equal/);
+    expect(Date.now() - start).toBeLessThan(30_000);
+  });
+
+  test('a parameter read outside a branch compiles', () => {
+    const r = compile(box(['h_12', 'L', 'M'], e), { ...IR, fallback: false });
+    // 5^12 * [3 + 3, 0 + 4]
+    expect(
+      (r.run as (x: object) => unknown)({ L: [1, -2], M: [3, 4] })
+    ).toEqual([1464843750, 976562500]);
+    // A shorter chain against the interpreter.
+    const small = compile(box(['h_2', 'L', 'M'], e), {
+      ...IR,
+      fallback: false,
+    });
+    expect(
+      (small.run as (x: object) => unknown)({ L: [1, -2], M: [3, 4] })
+    ).toEqual([150, 100]);
+    expect(
+      box(['h_2', ['List', 1, -2], ['List', 3, 4]], e).evaluate().json
+    ).toEqual(['List', 150, 100]);
+  });
+});
+
 describe('invariants: an instruction of a loop body that reads nothing of the body is computed before the loop', () => {
   const e = new ComputeEngine();
   e.precision = 'machine';

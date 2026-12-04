@@ -29,6 +29,12 @@ export function isDeclaredLocal(def: object): boolean {
  * literal (`valueCalleeSignature()`). The value of the map is `undefined`
  * until the `Declare` is canonical. A restore point puts an entry back with
  * its definition.
+ *
+ * A function statement of a block whose literal writes no type, and that no
+ * `Assign` of the block writes, is such a local too: its type is `function`,
+ * and the signature is recorded when the block declares it, from the
+ * parameter names of the literal, so that a named call in the body of the
+ * literal also finds them.
  */
 const SINGLE_FUNCTION_LOCALS = new WeakMap<object, Type | undefined>();
 registerDefinitionSideTable(SINGLE_FUNCTION_LOCALS);

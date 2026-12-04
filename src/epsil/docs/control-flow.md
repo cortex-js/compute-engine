@@ -196,7 +196,25 @@ g()
 ```
 
 The type of a local function is its declared type, or `function` when it has
-none, and a call of it is typed from that type.
+none, and a call of it is typed from that type. A call of a local function
+can name its arguments, also when it has no declared type:
+
+```epsil
+function outer(a) {
+  function pw(x, n) { if n == 0 { 1 } else { x * pw(x, n - 1) } }
+  pw(a, n: 2)
+}
+outer(3)
+// ➔ 9
+```
+
+For a local function with no declared type, a named call is the error
+`argument-names-unavailable` when the block assigns to the name anywhere,
+also in a nested block or function (an assignment can give the name another
+function), and when the function has a rest parameter. A named call can skip
+a parameter whose default is a value (`k = 1`), but not one whose default
+names a constant (`k = pi`): a local of the body can hide the constant, so
+give that argument.
 
 ### Effect specifiers
 

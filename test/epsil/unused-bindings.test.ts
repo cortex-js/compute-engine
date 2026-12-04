@@ -87,7 +87,10 @@ describe('CE-2186: unused-variable', () => {
     const ce = new ComputeEngine();
     ce.declare('f', 'function');
     expect(
-      checkEpsil(ce, 'do {\n  let f = x => x + 1\n  $f(2)$\n}').diagnostics.filter(
+      checkEpsil(
+        ce,
+        'do {\n  let f = x => x + 1\n  $f(2)$\n}'
+      ).diagnostics.filter(
         (d) => Array.isArray(d.message) && d.message[0] === 'unused-variable'
       )
     ).toEqual([]);
@@ -99,15 +102,22 @@ describe('CE-2186: unused-variable', () => {
     expect(
       warnings('function f() { let L = [1, 2]; limit(sum(L), 1) }\nf()')
     ).toEqual([]);
+    // The initializer is not a literal, so the walk gives the `L` of the
+    // formula to the variable of `limit`, and the local has no read.
+    expect(
+      warnings(
+        'function g() { [1, 2] }\nfunction f() { let L = g(); limit(sum(L), 1) }\nf()'
+      )
+    ).toEqual([]);
     expect(
       warnings('do {\n  let k = 1\n  if true { let k = 2; print(k) }\n  0\n}')
     ).toEqual([]);
   });
 
   test('a local read before its declaration gets only the error', () => {
-    expect(
-      warnings('function g(k) { let u = t; let t = k; u }\ng(1)')
-    ).toEqual([]);
+    expect(warnings('function g(k) { let u = t; let t = k; u }\ng(1)')).toEqual(
+      []
+    );
   });
 
   test('a parameter, a loop variable and a function get no warning', () => {
@@ -150,22 +160,21 @@ describe('CE-2186: overwritten-before-read', () => {
     // The warning is on `s = s + n`, not on `let s = 0`, which `s + n` reads.
     const ce = new ComputeEngine();
     const [diagnostic] = checkEpsil(ce, source).diagnostics.filter(
-      (d) => Array.isArray(d.message) && d.message[0] === 'overwritten-before-read'
+      (d) =>
+        Array.isArray(d.message) && d.message[0] === 'overwritten-before-read'
     );
     expect(diagnostic.range[0]).toBe(source.indexOf('s = s'));
   });
 
   test('a declaration with no value, then two assignments', () => {
-    const source =
-      'function f() {\n  let s: integer\n  s = 2\n  s = 3\n  s\n}';
+    const source = 'function f() {\n  let s: integer\n  s = 2\n  s = 3\n  s\n}';
     const [diagnostic, ...others] = checkEpsil(
       new ComputeEngine(),
       source
     ).diagnostics.filter(
-        (d) =>
-          Array.isArray(d.message) &&
-          d.message[0] === 'overwritten-before-read'
-      );
+      (d) =>
+        Array.isArray(d.message) && d.message[0] === 'overwritten-before-read'
+    );
     expect(others).toEqual([]);
     expect(diagnostic.range[0]).toBe(source.indexOf('s = 2'));
   });
@@ -210,9 +219,9 @@ describe('CE-2186: overwritten-before-read', () => {
 
   test('a local named `value` gets the warnings', () => {
     // The parser makes a `value` key for each declaration with a value.
-    expect(warnings('do {\n  let value = 0\n  value = 2\n  value\n}')).toEqual(
-      [{ code: 'overwritten-before-read', name: 'value', text: 'value' }]
-    );
+    expect(warnings('do {\n  let value = 0\n  value = 2\n  value\n}')).toEqual([
+      { code: 'overwritten-before-read', name: 'value', text: 'value' },
+    ]);
   });
 
   test('a `continue` or a `break` between the two writes', () => {

@@ -8638,11 +8638,32 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             ...attrs,
           ]);
           // Under the knot, a call of the function in the body was typed
-          // `unknown`, so the body can hold an error that this read did not
-          // find. The Epsil static check reads the body of such a statement
-          // again when every statement of the program is installed.
-          if (knotName !== undefined && clauseInstalled)
-            noteBodyReadBeforeInstall(statement);
+          // `unknown`, and with or without the knot, so was a call of a
+          // function that a later statement defines. The body can then hold
+          // an error that this read did not find. The Epsil static check
+          // reads the body of such a statement again when every statement of
+          // the program is installed, with the declared parameter types
+          // ascribed as above.
+          if (clauseInstalled) {
+            const literal = args[1];
+            noteBodyReadBeforeInstall(
+              statement,
+              declaredForParams === undefined
+                ? { selfCallUntyped: true }
+                : {
+                    selfCallUntyped: false,
+                    readAgain: () => {
+                      const ascribed = ascribeDeclaredParameterTypes(
+                        ce,
+                        literal,
+                        declaredForParams,
+                        { includeScalar: true }
+                      );
+                      return ascribed === literal ? undefined : ascribed;
+                    },
+                  }
+            );
+          }
           return statement;
         } finally {
           releaseKnot();

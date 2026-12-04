@@ -335,3 +335,60 @@ g(3)`,
     expect(run(src)).toEqual({ errors: [], value });
   });
 });
+
+describe('CE-2268: the static check reads the body of a function with a declared signature that calls a function defined later', () => {
+  const STATIC_BODY_ERROR = {
+    message: ['static-type-error', BODY_ERROR, 'y + 1', 'incompatible-type'],
+    at: 'y',
+  };
+
+  test.each([
+    [
+      'with typed parameters',
+      `let g: (real) -> nothing
+function g(t: real) -> nothing { if t > 0 { let y = nr(t)
+  figureDraw(y + 1) } else { figureDraw(0) } }
+function nr(t: real) -> nothing { figureDraw(0) }
+g(1)`,
+    ],
+    [
+      'with a parameter that has no type',
+      `let g: (real) -> nothing
+function g(t) { if t > 0 { let y = nr(t)
+  figureDraw(y + 1) } else { figureDraw(0) } }
+function nr(t: real) -> nothing { figureDraw(0) }
+g(1)`,
+    ],
+  ])('an error in the body is reported %s', (_, src) => {
+    expect(check(src)).toEqual([STATIC_BODY_ERROR]);
+    // The run reports the error of the static check.
+    expect(run(src).errors).toEqual([expect.stringContaining(BODY_ERROR)]);
+  });
+
+  test.each([
+    [
+      // The second read types `n` with the declared `integer`, as the first
+      // read does: with no type, `n - 1` is not an integer and `h` refuses it.
+      'a parameter with no type that the declared signature types',
+      `let g: (integer) -> integer
+function g(n) { h(n - 1) }
+function h(n: integer) -> integer { n }
+g(4)`,
+      '3',
+    ],
+    [
+      // The call `f("s")` reaches the second clause of `f`, of result `real`.
+      'a call that reaches a clause defined later',
+      `let g: (real) -> string
+function g(x: real) -> string { if x > 0 { let y = f("s")
+  String(y + 1) } else { "n" } }
+function f(x: real) -> string { "a" }
+function f(x: string) -> real { 5 }
+g(1)`,
+      '"6"',
+    ],
+  ])('%s gives no error', (_, src, value) => {
+    expect(check(src)).toEqual([]);
+    expect(run(src)).toEqual({ errors: [], value });
+  });
+});

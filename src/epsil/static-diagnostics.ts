@@ -3687,11 +3687,17 @@ function dotCallParts(
  * `nothing`. The run refuses that definition: it installs the literal again
  * when the statement runs, and then reads the body against the signature of
  * the name. A call of a function that a later statement defines has no
- * result type either when the body is read, and the run reads the body again
- * when the later statement defines the function (CE-2217).
+ * result type either when the body is read, also in a function with a
+ * declared signature, and the run reads the body again when the later
+ * statement defines the function (CE-2217, CE-2268). A declared signature
+ * types a call of the function itself, so that call alone gives no second
+ * read.
  *
  * The second read boxes the literal as written, in the scope of the check,
- * when every statement of the program is boxed. Each name of the body then
+ * when every statement of the program is boxed. When a declared signature
+ * types a parameter that the literal leaves bare, the engine boxes the
+ * literal instead, with that type ascribed as in the first read, in the scope
+ * where the literal was defined (`BodyReadBeforeInstall.readAgain`). Each name of the body then
  * has the type that it has at the end of the program, and a call of the
  * function has the type that the same call has in a later statement. So a
  * call that only a clause of a later statement accepts has the result of
@@ -3708,7 +3714,8 @@ function secondReadOfBody(
   boxed: ReturnType<ComputeEngine['box']>,
   definedLater: (name: string) => boolean
 ): ReturnType<ComputeEngine['box']> | undefined {
-  if (!bodyReadBeforeInstall(boxed)) return undefined;
+  const read = bodyReadBeforeInstall(boxed);
+  if (read === undefined) return undefined;
   if (operator(statement) !== 'DefineFunction') return undefined;
   const name = declarationName(operand(statement, 1));
   const literal = operand(statement, 2);
@@ -3718,12 +3725,14 @@ function secondReadOfBody(
     operator(literal) !== 'Function' ||
     !containsOperatorWhere(
       literal,
-      (head) => head === name || definedLater(head)
+      (head) => (read.selfCallUntyped && head === name) || definedLater(head)
     )
   )
     return undefined;
   try {
-    return ce.expr(literal);
+    const ascribed = read.readAgain?.() as
+      ReturnType<ComputeEngine['box']> | undefined;
+    return ascribed ?? ce.expr(literal);
   } catch (error) {
     // The run reports a literal that cannot be boxed a second time.
     if (error instanceof CancellationError) throw error;

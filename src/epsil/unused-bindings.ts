@@ -27,7 +27,8 @@ import type { BindingGroup, Occurrence } from './occurrences.js';
  * - a name that its scope also uses for another binding: before its
  *   declaration (`let u = t; let t = 1`, the error
  *   `read-before-declaration`), as the variable of a binder call
- *   (`limit(sum(L), 1)`, which the engine can read as the local), or in a
+ *   (`limit(sum(L), 1)` after `let L = g()`, which the engine can read as
+ *   the local), or in a
  *   nested block that shadows it;
  * - a name that a LaTeX island of its scope spells (`$s^2$`, `$s$`): the
  *   symbols of an island have no source offsets of their own, so the walk

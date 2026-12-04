@@ -1,5 +1,73 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **An integral of a sum whose body ends with the differential inside braces is
+  an `unexpected-differential` error, not a wrong value.**
+  `\int_1^2 \sum_{k=1}^{3} {k\,dx}` gave `9x` and now gives the error; write
+  `\int_1^2 \sum_{k=1}^{3} k\,dx` (value `6`) instead. The same applies to
+  `\int_1^2 \sum_{k=1}^{3} dx`, which gave `9/2 x`, and to a sum in parentheses
+  or in an exponent whose body ends with the differential, when the integral has
+  fewer differentials than integral signs.
+
+### Resolved Issues
+
+- **`epsil format` spaces the index of an assignment target as any other
+  expression** (CE-2304). `L[2*k] = L[2*k] + 1` gave `L[2*k] = L[2 * k] + 1`,
+  with the source spacing kept on the left side only; it now gives
+  `L[2 * k] = L[2 * k] + 1`.
+
+- **`epsil check` reports a type error in the body of a function with a declared
+  signature that reads the value of a call of a function defined later**
+  (CE-2268). With a host function `draw` of result `nothing`,
+  `let g: (real) -> nothing`, then
+  `function g(t: real) -> nothing { if t > 0 { let y = h(t); draw(y + 1) } else { draw(0) } }`,
+  then `function h(t: real) -> nothing { draw(0) }`, gave no diagnostic, and the
+  call `g(1)` stayed unevaluated with no error. `checkEpsil` and `executeEpsil`
+  now give the `static-type-error` "expected `number`, got `nothing` at `y`" at
+  `y + 1`, as without the `let` declaration.
+
+- **In the Epsil editor, a rename of a local variable of a function body or a
+  block renames its read in the formula of a `limit` that does not name its
+  variable** (CE-2290). In `function f() { let L = [1, 2]; limit(sum(L), 1) }`,
+  the `L` of `sum(L)` is the local list, as the engine reads it, and no longer
+  the variable of the limit.
+
+- **In Epsil, a local function with no parameter types accepts named
+  arguments.** In `function outer(a) { function pw(x, n) { … }; pw(a, n: 2) }`,
+  the call `pw(a, n: 2)` was the error `argument-names-unavailable`; it now
+  calls `pw` with `n = 2`, and gives `9` for `outer(3)`. A named call can skip a
+  parameter that has a default value, and a positional call with fewer arguments
+  is still a partial application (CE-2280).
+
+- **A function with a record parameter keeps a call with a symbol that has no
+  value yet** (CE-2270). With `r` declared `record{x: unknown}`, the call of
+  `(x: record{x: integer}) ↦ 7` with `r` was an `incompatible-type` error. It
+  now stays unevaluated, and a later evaluation checks the value: after
+  `r := {x: 2}` the call gives `7`. A field declared `unknown` stands for a real
+  number, as a tuple component declared `unknown` does, so the same call at
+  `record{x: real}` gives `7` at once. A record with a key that the parameter
+  does not have, or a field of another declared type (`record{x: string}` or
+  `record{x: real}` at `record{x: integer}`), is still an error.
+
+- **`compile()` compiles a recursive function whose body builds a list of its
+  recursive calls.** With `M` declared `(integer) -> list<number>` and
+  `M(n) := If(n = 1, [1], [2·M(n − 1)[1] + i for i = 1..n])`, `compile(M(4))`
+  declined with "a Comprehension with an effect"; it now compiles, and gives
+  `[15, 16, 17, 18]`, as the interpreter does. A `Comprehension` of the
+  recursive calls of a function whose body draws (`Random()`) still declines
+  (CE-2255).
+
+- `PolyGamma(1024, 1024.125)` now preserves all 1,000 requested digits.
+  The previous asymptotic series stopped after about 763 correct digits.
+
+- BigDecimal powers with a bounded half-integer exponent and coefficient
+  now use an integer square root and round decimal midpoints to even.
+
+- High-precision Hurwitz zeta retains correction terms when the distance
+  from the order to an integer is too small for a JavaScript number. At
+  350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
+
 ### Performance
 
 - **Higher derivatives of polygamma share the binary Stirling series.**
@@ -19,17 +87,14 @@
   digits and from 297 ms to 31 ms at 1,000 digits across the three zeta
   and power changes.
 
-### Bug Fixes
-
-- `PolyGamma(1024, 1024.125)` now preserves all 1,000 requested digits.
-  The previous asymptotic series stopped after about 763 correct digits.
-
-- BigDecimal powers with a bounded half-integer exponent and coefficient
-  now use an integer square root and round decimal midpoints to even.
-
-- High-precision Hurwitz zeta retains correction terms when the distance
-  from the order to an integer is too small for a JavaScript number. At
-  350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
+- **A call with two lists of a function that reads one of them only in a branch
+  of a conditional compiles in a time that grows with the number of the
+  functions that it calls, not with the number of the calls** (CE-2317). With
+  `g_0 := (a, b) ↦ If(a > 0, b, 0)` and each `g_j` a function whose body calls
+  `g_{j-1}(a, b)` five times, `compile()` of `g_9(L, M)` for two lists `L` and
+  `M` took 9 s, and `g_12(L, M)` did not end. Both now end in less than 0.1 s.
+  The result does not change: the compilation declines, because the interpreter
+  compares the lengths of the lists only where an element selects the branch.
 
 ## 0.210.4 _2026-12-04_
 
