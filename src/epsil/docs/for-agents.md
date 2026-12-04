@@ -90,6 +90,12 @@ g(x) + f(2)
   have the shorthand `d.key`. Tuples index like lists (`p[1]` is the first
   component); a matrix (list of lists)
   indexes as `m[2, 1]` or `m[2][1]`.
+- **Objects**: every value above is immutable. A type declared
+  `object{…}` (`type Account = object{owner: string, balance: real}`, then
+  `let a = Account(owner: "Ada", balance: 10)`) has fields that are
+  assigned in place (`a.balance = a.balance + 5`, not `+=`); every name that
+  holds the object sees the change, and `==` is identity. A field of a
+  record cannot be assigned (`immutable-value-assignment`).
 - **Spread**: in a call argument list, `...t` splices a **tuple**'s elements
   in as positional arguments (`f(...p)`, `max(...t)`, `g(1, ...p, ...q)`).
   Tuples only — spreading a list is an `incompatible-type` error — and `...`

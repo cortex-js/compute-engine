@@ -981,6 +981,45 @@ A record type is a `dictionary<V>` when every field type, optional fields
 too, is a `V`: a function that takes a `dictionary<integer>` takes
 `{a -> 1, b -> 2}`.
 
+## Objects
+
+An **object** is a value whose fields can be changed in place. Declare an
+object type with `object{…}`, which lists the fields as a record type does,
+and make a value with the constructor that the declaration defines. An
+assignment to a field stores into the object: every name that holds the
+object sees the change, also a function that received it as an argument.
+Two objects are equal only when they are the same object, not when their
+fields are equal.
+
+```epsil-live
+type Account = object{owner: string, balance: real}
+function deposit(acc: Account, amount: real) { acc.balance = acc.balance + amount }
+let a = Account(owner: "Ada", balance: 10)
+let b = a
+deposit(a, 5)
+(a.balance, b.balance, a == b, a == Account(owner: "Ada", balance: 15))
+// ➔ (15, 15, true, false)
+```
+
+Use a record when the value does not change, and an object when a program
+changes it in place. An assignment to a field of a record is the error
+`immutable-value-assignment`: with `p = {x -> 1}`, `p.x = 2` is refused.
+
+The rules of an object type:
+
+- An object type is nominal: two object types with the same fields are
+  different types, and a record is not an object.
+- A field of an object cannot be optional.
+- A field is not a target of `+=` (`add-to-target`): write
+  `a.balance = a.balance + 1`. A cell of an [array](/epsil/evaluation/#arrays)
+  that a field holds is one: `s.pixels[i] += 1`.
+- A field that holds a list holds an immutable list: `s.px[2] = 9` is
+  `immutable-value-assignment`. Store a new list in the field, or make the
+  field an `array<T>`.
+- A protocol with a `readwrite` property, or with a function member whose
+  effects include `state`, can be conformed to only by an object type (see
+  [Protocols](/epsil/protocols/#the-mutability-gate)).
+
 ## Absence values
 
 Epsil distinguishes three related kinds of absence:
