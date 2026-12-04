@@ -1450,7 +1450,13 @@ function stirlingSeriesFixed(
   }
 
   const tol = (1n << B) / pow10(p + guard);
-  const narrow = series === 'gammaln' && p >= 170;
+  const narrow = (series === 'gammaln' || series === 'trigamma') && p >= 170;
+  // Trigamma multiplies the power by (2j−1)(2j). Reserve enough bits for
+  // that factor even in the last term, including on a wider cached grid.
+  const multiplierBits =
+    narrow && series === 'trigamma'
+      ? bitLength(BigInt(2 * maxTerms - 1) * BigInt(2 * maxTerms))
+      : 0;
   const toleranceBits = narrow ? bitLength(tol) : 0;
   const widthGuard = narrow ? 2 * Math.ceil(Math.log2(maxTerms)) + 16 : 0;
   // Leave room for the narrowing error when testing the first omitted term.
@@ -1494,9 +1500,12 @@ function stirlingSeriesFixed(
     const c = table.coeffs[k];
     const termShift = pwE + coeffShift;
     // The power gains at most one bit per update between normalizations.
-    // Leave room for the entire block, so truncating either coefficient
-    // sign costs less than one unit of the result grid before rounding.
-    const drop = narrow ? Math.max(0, termShift - width - 17) : 0;
+    // Leave room for the entire block and the derivative multiplier, so
+    // truncating either coefficient sign costs less than one grid unit
+    // before rounding. Use termShift so this also holds on a wider cache.
+    const drop = narrow
+      ? Math.max(0, termShift - width - 17 - multiplierBits)
+      : 0;
     const coefficient = drop === 0 ? c : c >> BigInt(drop);
     const term = (coefficient * power) >> BigInt(termShift - drop);
     if (k > 0 && (term < 0n ? -term : term) < stop) break;
@@ -1504,7 +1513,9 @@ function stirlingSeriesFixed(
 
     if (narrow && (k & 0xf) === 0) {
       // At w ≥ p the true term magnitudes decrease throughout maxTerms.
-      // Their consecutive ratio is below (2j)(2j−1)/(2πw)².
+      // Their consecutive ratios are below (2j)(2j−1)/(2πw)² for log Gamma
+      // and (2j+2)(2j+1)/(2πw)² for trigamma.
+      // The largest numerator is at most (2N)² for N = maxTerms.
       // Three spare bits cover the rounding to the result grid and the
       // power's relative error (less than 1/2 even at minimum width).
       const termBits = bitLength(term) + 3;

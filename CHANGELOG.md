@@ -457,6 +457,10 @@
 
 ### Performance
 
+- **Real `Trigamma` uses narrower products as its high-precision series terms
+  decrease.** On an ARM64 Mac, warm 1,000-digit evaluations of `Trigamma(7.4)`
+  fell from 1.67 ms to 0.82 ms and `Trigamma(1040.25)` from 1.21 ms to 0.37 ms.
+
 - **High-precision real `Trigamma` evaluates faster for small arguments.**
   On an ARM64 Mac, a warm evaluation of `Trigamma(7.4)` fell from 232 µs
   to 79 µs at 200 digits and from 3.78 ms to 2.05 ms at 1,000 digits.

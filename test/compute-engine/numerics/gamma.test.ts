@@ -325,6 +325,20 @@ describe('Bernoulli number computation', () => {
     expect(bigGamma(context, x, 146).toString()).toBe(expected);
   });
 
+  test('trigamma rounds correctly with fresh and wider Stirling coefficient tables', () => {
+    // mpmath at 250 digits, rounded to 146, where narrowing first applies.
+    const expected =
+      '0.0136984159359078180200220781156749256606929629681817617345266071284277' +
+      '704107341706121198375619471419286071600838391267241118464457754380792359' +
+      '71882';
+    const point = new BigDecimal('73.5');
+    expect(bigTrigamma(new ComputeEngine(), point, 146).toString()).toBe(expected);
+
+    const ce = new ComputeEngine();
+    bigGamma(ce, new BigDecimal('1.25'), 500);
+    expect(bigTrigamma(ce, point, 146).toString()).toBe(expected);
+  });
+
   test('a shorter Stirling series builds fewer Bernoulli numbers at the same precision', () => {
     const ce = new ComputeEngine({ precision: 200 });
     bigDigamma(ce, new BigDecimal('1.1e15'), 200);
