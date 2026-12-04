@@ -5,9 +5,13 @@
  * inputs that its body reads (`capture()`) as its only names. The
  * parameter and result types come from the binding's signature; the
  * effects of the functions are their least fixed point
- * (`functionEffects()`), computed when a function is lowered: a call of a
- * function still being lowered is effectful until then, so an effect is
- * never below the final one.
+ * (`functionEffects()`), computed when a function is lowered. A call of a
+ * function still being lowered (a recursive call) has the effect that
+ * `assumption` gives: `may-fail` in the first lowering, `effectful` in the
+ * second. `checkAssumed()` declines a program whose final effect of such a
+ * function is `effectful`, and `lowerWide()` (`lower.ts`) then lowers it
+ * again with `effectful`, so a decision never rests on an effect below the
+ * final one (CE-2255).
  */
 
 import type {
@@ -1011,6 +1015,17 @@ type UserFunction = {
   value?: V;
 };
 
+/** The effect of a call of a function being lowered, shared by the
+ *  lowerings of one `lowerWide()`: `may-fail` when `optimistic`, else
+ *  `effectful`. `assumed`: a lowering gave a call `may-fail` this way;
+ *  `refuted`: the final effect of such a function is `effectful`
+ *  (`checkAssumed()`). */
+export type EffectAssumption = {
+  optimistic: boolean;
+  assumed: boolean;
+  refuted: boolean;
+};
+
 export function functionLowering(
   cx: Lowering,
   lists: ReturnType<typeof listLowering>,
@@ -1023,7 +1038,13 @@ export function functionLowering(
   },
   /** The target holds records and text (JavaScript, not the interval or
    *  the `bigint` mode). */
-  javascript = false
+  javascript = false,
+  /** The effect of a call of a function being lowered (`effect()`). */
+  assumption: EffectAssumption = {
+    optimistic: false,
+    assumed: false,
+    refuted: false,
+  }
 ) {
   const { b, type } = cx;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
@@ -1432,6 +1453,9 @@ export function functionLowering(
    *  lane of it hides in `pending` (`laneKey()`). */
   const lowering = new Set<UserFunction>();
   let settled = new Map<string, Effect>();
+  // The functions whose call took `may-fail` while they were lowered
+  // (`effect()`).
+  const assumed = new Set<string>();
   // The lowerings of a function begun (`cx.attempt()`).
   let begun = 0;
   // The depth of the calls of `mapOver()` (CE-1776).
@@ -3095,9 +3119,34 @@ export function functionLowering(
         `a call of ${e.operator} whose binding is not the function ${e.operator} being compiled`
       );
     },
-    /** The effect of the IR function `name`: effectful while it is not
-     *  lowered (a function being lowered). */
-    effect: (name: string): Effect => settled.get(name) ?? 'effectful',
+    /** The effect of the IR function `name`. Of a function being lowered:
+     *  `may-fail` when the assumption is optimistic (the floor of a
+     *  function on a cycle of calls, `functionEffects()`), which
+     *  `checkAssumed()` checks, else `effectful`. */
+    effect: (name: string): Effect => {
+      let open = false;
+      for (const f of lowering) if (f.ir.name === name) open = true;
+      if (!open) return settled.get(name) ?? 'effectful';
+      if (!assumption.optimistic) return 'effectful';
+      assumption.assumed = true;
+      assumed.add(name);
+      return 'may-fail';
+    },
+    /** Decline when the final effect of a function that a call took as
+     *  `may-fail` while it was lowered (`effect()`) is `effectful`, or is
+     *  not known: the lowering relied on an effect below the final one. */
+    checkAssumed: (root: Expression, functions: readonly IRFunction[]) => {
+      if (assumed.size === 0) return;
+      const effects = functionEffects(cx.rows, functions);
+      for (const name of assumed)
+        if ((effects.get(name) ?? 'effectful') === 'effectful') {
+          assumption.refuted = true;
+          decline(
+            root,
+            `a call of the function ${name} while it is lowered, taken as changing no state, where the function has an effect`
+          );
+        }
+    },
     /** The count of the lowerings of a function begun. */
     begun: () => begun,
     /** The user function of `binding`, called by `e`, declares the result

@@ -2204,8 +2204,15 @@ are computed eagerly, as those of any `may-fail` body: an element that the
 interpreter does not read is computed too
 (`At(Comprehension(r(i), Element(i, Range(0, 300))), 2)` computes `r(300)`, past
 the interpreter's recursion limit), and one past the JavaScript stack throws a
-`RangeError`. A call of a function in a `Comprehension` of its own body
-declines: the effect of that call is not known there. Two clauses or more,
+`RangeError`. A call of a function in a `Comprehension` of its own body is taken
+as `may-fail`, the least effect of a function on a cycle of calls (CE-2255):
+`M(n) := If(n = 1, [1], [2·M(n − 1)[1] + i for i = 1..n])` compiles. When the
+program is lowered, a function whose call was taken so and whose final effect is
+`effectful` (its body draws) declines the program, and `lowerWide()` lowers it
+again with each such call `effectful`, where the `Comprehension` declines; a
+decline of the first lowering for another cause also gives the second lowering,
+so no program that compiled with `effectful` declines. The cost: a program that
+emits a recursive call and declines is lowered twice. Two clauses or more,
 `Element(i, L)` each, are the interpreter's flat list over the Cartesian
 product, the last index the fastest
 (`Comprehension(10k + j, Element(k, Range(1, 2)), Element(j, Range(1, 3)))` is

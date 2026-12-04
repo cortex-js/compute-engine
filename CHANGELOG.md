@@ -35,6 +35,14 @@
   does not have, or a field of another declared type (`record{x: string}` or
   `record{x: real}` at `record{x: integer}`), is still an error.
 
+- **`compile()` compiles a recursive function whose body builds a list of its
+  recursive calls.** With `M` declared `(integer) -> list<number>` and
+  `M(n) := If(n = 1, [1], [2·M(n − 1)[1] + i for i = 1..n])`, `compile(M(4))`
+  declined with "a Comprehension with an effect"; it now compiles, and gives
+  `[15, 16, 17, 18]`, as the interpreter does. A `Comprehension` of the
+  recursive calls of a function whose body draws (`Random()`) still declines
+  (CE-2255).
+
 ### Behavior Changes
 
 - **An integral of a sum whose body ends with the differential inside braces is

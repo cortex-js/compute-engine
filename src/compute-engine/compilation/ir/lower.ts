@@ -221,6 +221,7 @@ import {
   COLOR_INPUT,
   functionLowering,
   inputType,
+  type EffectAssumption,
   isFreeMatrix,
   rowsElementLane,
   tupleAxis,
@@ -635,8 +636,12 @@ export function lower(
 }
 
 /** `lowerOnce()`, again with one more list local on the real lane at each
- *  `WidenList`, and with the `Listed` of the values tracked after a
- *  `NeedsListed`. */
+ *  `WidenList`, with the `Listed` of the values tracked after a
+ *  `NeedsListed`, and with a call of a function being lowered taken as
+ *  `effectful` after another decline of a lowering that took such a call
+ *  as `may-fail` (`EffectAssumption`, CE-2255): the first assumption lets a
+ *  recursive call be an element of a list (`Comprehension`), and the
+ *  second is that of a function whose final effect is `effectful`. */
 function lowerWide(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -648,17 +653,42 @@ function lowerWide(
   const MAX_WIDENED = 16;
   const wide = new Set<Expression>();
   let track = false;
+  const assumption: EffectAssumption = {
+    optimistic: true,
+    assumed: false,
+    refuted: false,
+  };
+  // The decline of the first assumption, unless the final effect refuted
+  // it: the cause that the program reports when the second declines too.
+  let first: Decline | undefined;
   for (;;) {
     try {
-      return lowerOnce(root, rows, options, wide, strings, track);
+      assumption.assumed = false;
+      return lowerOnce(root, rows, options, wide, strings, track, assumption);
     } catch (error) {
       if (error instanceof NeedsListed && !track) {
         track = true;
         continue;
       }
+      if (
+        error instanceof Decline &&
+        !(error instanceof WidenList) &&
+        assumption.assumed
+      ) {
+        if (!assumption.refuted) first = error;
+        assumption.optimistic = false;
+        // The second lowering widens only the declarations that it needs.
+        wide.clear();
+        continue;
+      }
+      if (error instanceof Decline && !(error instanceof WidenList) && first)
+        throw first;
       if (!(error instanceof WidenList)) throw error;
       if (wide.has(error.declaration) || wide.size >= MAX_WIDENED)
-        throw new Decline(error.node, error.cause, error.head, error.reason);
+        throw (
+          first ??
+          new Decline(error.node, error.cause, error.head, error.reason)
+        );
       wide.add(error.declaration);
     }
   }
@@ -709,7 +739,8 @@ function lowerOnce(
   options: LowerOptions,
   wide: ReadonlySet<Expression>,
   strings: StringConstants,
-  trackListed = false
+  trackListed = false,
+  assumption?: EffectAssumption
 ): Program {
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
@@ -9926,7 +9957,7 @@ function lowerOnce(
     javascript,
     options.glsl === true && cx.wide !== 'complex'
   );
-  const fns = functionLowering(cx, lists, records, javascript);
+  const fns = functionLowering(cx, lists, records, javascript, assumption);
   const matches = matchLowering(cx, records);
   const protocols = protocolLowering(cx);
   // The program reads or makes an enclosure (`Program.valueKinds`).
@@ -9962,6 +9993,7 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
+    fns.checkAssumed(root, p.functions);
     const parallelKind =
       parallel?.operator === 'ParallelLoop'
         ? 'parallel for'
