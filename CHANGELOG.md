@@ -18,6 +18,12 @@
 
 ### Resolved Issues
 
+- **Under `.N()`, a rounding function or a comparison in a recursive or looping
+  user function gives the exact result for a value computed from the argument**
+  (CE-2150). With `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
+  `r((25! − 1)/(2·24!)).N()` gave `25`, the floor of twice the approximated
+  argument; it now gives `24`, as `evaluate()` does.
+
 - **An arithmetic operation with an operand that is a set has the type
   `error`, as its value has** (CE-2327). `2·{1, 2}` had the type `number`, and
   `2 + {1, 2}` had the type `integer | set<integer>`, but the value of each is

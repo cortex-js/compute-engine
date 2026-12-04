@@ -355,7 +355,7 @@ describe('a jump in a body that iterates under .N()', () => {
       ])
     );
     // The value of `x − 10` is read from its float, 15, where the value is
-    // 14 (CE-2150), never from the argument the caller wrote (24).
+    // 14 (CE-2385), never from the argument the caller wrote (24).
     expect(['14', '15']).toContain(ce.box(['p', Q]).N().toString());
   });
 
@@ -419,10 +419,94 @@ describe('a jump in a body that iterates under .N()', () => {
     expect(v.toString()).toBe('24');
   });
 
+  // CE-2150. An operand computed from the parameter is evaluated again
+  // near the jump with the recorded argument in place of the parameter
+  // (`withRecordedArguments` in `boxed-expression/constraint-subject.ts`).
+  describe('an operand computed from the parameter', () => {
+    // `(25! − 1)/(2·24!)`: twice it is `Q`, whose float is 25.
+    const half = ['Divide', Q, 2];
+    const twice = ['Multiply', 2, 'x'];
+
+    test('a rounding function, Mod and a comparison', () => {
+      const ce = new ComputeEngine();
+      ce.box(['Assign', 'r', recursive('r', ['Floor', twice])]).evaluate();
+      ce.box(['Assign', 'm', recursive('m', ['Mod', twice, 1])]).evaluate();
+      ce.box(['Assign', 'c', recursive('c', ['Less', twice, 25])]).evaluate();
+      ce.box(['Assign', 'f', recursive('f', ['Fract', twice])]).evaluate();
+      expect(ce.box(['r', half]).N().toString()).toBe('24');
+      expect(ce.box(['r', half]).evaluate().toString()).toBe('24');
+      expect(ce.box(['m', half]).N().toString()).toBe('1');
+      expect(ce.box(['c', half]).N().toString()).toBe('"True"');
+      expect(ce.box(['f', half]).N().toString()).toBe('1');
+      // A float argument is read as it is.
+      expect(
+        ce
+          .box(['r', { num: '12.5' }])
+          .N()
+          .toString()
+      ).toBe('25');
+    });
+
+    test('an operand that also reads a local and a global', () => {
+      const ce = new ComputeEngine();
+      ce.declare('k', 'integer');
+      ce.assign('k', 1);
+      ce.assign(
+        'g',
+        ce.box([
+          'Function',
+          [
+            'Block',
+            ['Declare', 'j', "'integer'", 2],
+            [
+              'If',
+              ['Less', 'x', 30],
+              ['Return', ['Floor', ['Add', ['Multiply', 'j', 'x'], 'k']]],
+            ],
+            ['g', ['Subtract', 'x', 1]],
+          ],
+          'x',
+        ])
+      );
+      expect(ce.box(['g', half]).N().toString()).toBe('25');
+    });
+
+    test('a parameter named as a property of Object.prototype', () => {
+      const ce = new ComputeEngine();
+      const p = 'constructor';
+      ce.box([
+        'Assign',
+        'r',
+        [
+          'Function',
+          [
+            'Block',
+            ['If', ['Less', p, 30], ['Return', ['Floor', ['Multiply', 2, p]]]],
+            ['r', ['Subtract', p, 1]],
+          ],
+          p,
+        ],
+      ]).evaluate();
+      expect(ce.box(['r', half]).N().toString()).toBe('24');
+    });
+  });
+
   test('the asynchronous route', async () => {
     const ce = new ComputeEngine();
     ce.box(['Assign', 'r', recursive('r', ['Floor', 'x'])]).evaluate();
     ce.box(['Assign', 'c', recursive('c', ['Less', 'x', 25])]).evaluate();
+    ce.box([
+      'Assign',
+      'q',
+      recursive('q', ['Floor', ['Multiply', 2, 'x']]),
+    ]).evaluate();
+    expect(
+      (
+        await ce
+          .box(['q', ['Divide', Q, 2]])
+          .evaluateAsync({ numericApproximation: true })
+      ).toString()
+    ).toBe('24');
     const n = { numericApproximation: true } as const;
     expect((await ce.box(['r', Q]).evaluateAsync(n)).toString()).toBe('24');
     expect((await ce.box(['c', Q]).evaluateAsync(n)).toString()).toBe('"True"');

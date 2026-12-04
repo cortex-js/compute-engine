@@ -1691,7 +1691,7 @@ function originalOperand(
 }
 
 /** True when an operand of `expression`, whose evaluated operands are
- * `values`, is a parameter bound to the float of its argument
+ * `values`, reads a parameter bound to the float of its argument
  * (`readsApproximatedParameter()`). */
 function readsApproximatedParameters(
   expression: Expression | undefined,

@@ -3644,10 +3644,10 @@ function isCheapWrittenArgument(source: Expression): boolean {
  * recursion can double in size at each step (`z := 4z(1 − z)` eighteen
  * times took 52 s, where the float took 14 ms). A jump in a statement of
  * such a body that runs exactly re-reads the written argument when its
- * operand is the parameter itself (`readsApproximatedParameter`,
- * `boxed-expression/constraint-subject.ts`); a jump whose operand is
- * computed from the parameter, or is a local that holds it, reads the
- * float.
+ * operand reads the parameter (`readsApproximatedParameter`,
+ * `boxed-expression/constraint-subject.ts`); a jump whose operand is a local
+ * that holds the parameter, or a parameter that the body assigned or that
+ * a recursive call computed from its own parameter, reads the float.
  */
 function exactBoundArguments(
   ce: ComputeEngine,
@@ -11013,7 +11013,7 @@ function makeLambda(
  * one of them gives an exactly computed value, which the application then
  * numericizes. A jump in one of them reads the exact value of an argument
  * when the parameter is bound to it (`exactBoundArguments`), or when its
- * operand is the parameter itself and the activation records the argument
+ * operand reads the parameter and the activation records the argument
  * (`readsApproximatedParameter`, `boxed-expression/constraint-subject.ts`).
  *
  * A self-recursive body runs exactly, and only its value is numericized.
