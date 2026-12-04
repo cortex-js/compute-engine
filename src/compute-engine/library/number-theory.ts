@@ -7,6 +7,7 @@ import type {
   SymbolDefinitions,
 } from '../global-types.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
+import { dividesByFactor } from '../boxed-expression/integer-facts.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import type { Type } from '../../common/type/types.js';
 import { nonNegativeSign } from '../boxed-expression/sgn.js';
@@ -748,7 +749,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (aOp.isInteger !== true || bOp.isInteger !== true) return undefined;
         const a = toBigint(aOp);
         const b = toBigint(bOp);
-        if (a === null || b === null) return undefined;
+        if (a === null || b === null) return dividesByFactor(aOp, bOp, ce);
         // 0 divides only 0; every non-zero integer divides 0.
         if (a === 0n) return b === 0n ? ce.True : ce.False;
         return b % a === 0n ? ce.True : ce.False;

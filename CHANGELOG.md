@@ -96,6 +96,17 @@
 
 ### Resolved Issues
 
+- **A declared integer leaves `Floor` and `Ceil`, a factor divides a product,
+  and a real operand is its own real part** (#694, contributed by
+  [enumeratio](https://github.com/enumeratio)). With `a`, `b` integers and `y`
+  real, `Floor(a)` stayed as written and now gives `a`, `Floor(y + 1)` and
+  `Ceil(y + 2)` keep the integer inside and now give `floor(y) + 1` and
+  `ceil(y) + 2`, and `Divides(a, a·b)` stays and now gives `True`. Under
+  `assume(x > 0)`, or for `x` declared `real`, `Re(x)` was `Real(x)` under
+  `simplify()` while `Abs(x)` gave `x`; `Re(x)` is now `x` and `Im(x)` is `0`,
+  on `evaluate()` and `simplify()`. `Round` keeps its integer inside: its ties
+  go to the even integer.
+
 - **With the integration rules, an antiderivative found by a substitution is
   checked for more values of its parameters** (CE-2424). The numeric check
   that accepts such an answer gave the parameters one set of positive values

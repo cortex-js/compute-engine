@@ -15,6 +15,7 @@ import {
   isFunction,
   isNumber,
   isSymbol,
+  isRealOperand,
 } from '../boxed-expression/type-guards.js';
 import { shouldNumericize } from '../boxed-expression/apply.js';
 import { exactOrder } from '../boxed-expression/compare.js';
@@ -553,6 +554,9 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
         return re > 0 ? 'positive' : 'negative';
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
+        // A real operand (a symbol declared `real`, or assumed `x > 0`) is
+        // its own real part.
+        if (!isNumber(ops[0]) && isRealOperand(ops[0])) return ops[0];
         if (!isNumber(ops[0]))
           return complexParts(ops[0])?.[0].evaluate({
             numericApproximation,
@@ -607,7 +611,9 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
         return im > 0 ? 'positive' : 'negative';
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
-        // See `Real`: the imaginary part of a constant sum (`1 + √2·i`).
+        // See `Real`: a real operand has imaginary part 0, and the
+        // imaginary part of a constant sum (`1 + √2·i`).
+        if (!isNumber(ops[0]) && isRealOperand(ops[0])) return ce.Zero;
         if (!isNumber(ops[0]))
           return complexParts(ops[0])?.[1].evaluate({
             numericApproximation,
