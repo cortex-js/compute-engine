@@ -21,7 +21,11 @@ import {
   MathJsonSymbol,
 } from '../../../math-json/types.js';
 import { joinLatex } from '../tokenizer.js';
-import { contentCommand, decoration } from '../decoration-handlers.js';
+import {
+  contentCommand,
+  decoration,
+  spacingCommand,
+} from '../decoration-handlers.js';
 import {
   derivativeOperandCondition,
   parseDerivativeOperand,
@@ -826,6 +830,20 @@ export const DEFINITIONS_OTHERS: LatexDictionary = [
       parser.parseStringGroup(); // consume the braced dimension argument
       return ['HorizontalSpacing', 0];
     },
+  },
+  {
+    // `\rule[raise]{width}{height}` draws a filled rectangle, or a strut
+    // when the width is zero. It is typesetting, as `\hspace`: each argument
+    // is a TeX length (`0.4pt`, `\linewidth`), read as text and dropped.
+    // `skipVisualSpace()` skips the command the same way while this handler
+    // is its active entry.
+    latexTrigger: ['\\rule'],
+    parse: spacingCommand((parser: Parser): MathJsonExpression => {
+      parser.parseStringGroup(true); // the optional raise
+      parser.parseStringGroup(); // the width
+      parser.parseStringGroup(); // the height
+      return ['HorizontalSpacing', 0];
+    }),
   },
   {
     latexTrigger: ['\\hskip'],

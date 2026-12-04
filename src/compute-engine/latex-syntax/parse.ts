@@ -81,6 +81,7 @@ import { isFunctionArgumentStopSuspended } from './dictionary/definitions-trigon
 import {
   CONTENT_PARSE_HANDLERS,
   DECORATION_PARSE_HANDLERS,
+  SPACING_PARSE_HANDLERS,
 } from './decoration-handlers.js';
 import { ApplicationPolicy } from './application-policy.js';
 import { continuationRanges } from './range-provenance.js';
@@ -2459,12 +2460,22 @@ export class _Parser implements Parser {
    * command another meaning (`\strut` as a symbol, or as an operator) makes
    * this false. */
   private atDecorationCommand(): boolean {
+    return this.atDefaultCommandIn(DECORATION_PARSE_HANDLERS);
+  }
+
+  /** True when every active dictionary entry for the command at the index
+   * is a default spacing handler (`\rule`). A custom dictionary that gives
+   * the command another meaning makes this false. */
+  private atSpacingCommand(): boolean {
+    return this.atDefaultCommandIn(SPACING_PARSE_HANDLERS);
+  }
+
+  /** True when the command at the index has no operator entry, and every
+   * active expression entry for it has a parse handler in `handlers`. */
+  private atDefaultCommandIn(handlers: ReadonlySet<unknown>): boolean {
     if (this.peekDefinitions('operator').length > 0) return false;
     const defs = this.peekDefinitions('expression');
-    return (
-      defs.length > 0 &&
-      defs.every(([def]) => DECORATION_PARSE_HANDLERS.has(def.parse))
-    );
+    return defs.length > 0 && defs.every(([def]) => handlers.has(def.parse));
   }
 
   /** True when every active dictionary entry for the command at the index
@@ -2553,6 +2564,16 @@ export class _Parser implements Parser {
     if (this.match('\\hspace')) {
       this.match('*');
       this.parseStringGroup(); // consumes {content}
+      this.skipVisualSpace();
+    }
+
+    // \rule[raise]{width}{height}: a filled rectangle, or a strut. A custom
+    // dictionary that gives `\rule` another meaning is respected.
+    if (this.peek === '\\rule' && this.atSpacingCommand()) {
+      this.nextToken();
+      this.parseStringGroup(true);
+      this.parseStringGroup();
+      this.parseStringGroup();
       this.skipVisualSpace();
     }
 

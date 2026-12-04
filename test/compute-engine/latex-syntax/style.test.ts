@@ -1,6 +1,7 @@
 import { check, engine, latex } from '../../utils';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { serialize } from '../../../src/compute-engine/latex-syntax/latex-syntax';
+import { LatexSyntax, LATEX_DICTIONARY } from '../../../src/latex-syntax';
 
 describe('STYLE - MATH MODE', () => {
   // When `\textcolor` spans a math expression, its content is wrapped in an
@@ -591,6 +592,50 @@ describe('SPACING COMMANDS', () => {
 
   test('\\hskip alone parses to Nothing', () => {
     expect(engine.parse('\\hskip5pt').json).toEqual('Nothing');
+  });
+
+  // `\rule[raise]{width}{height}` is typesetting, as `\hspace`: its lengths
+  // are not symbols or numbers of the formula (CE-2325).
+  test.each([
+    ['y=x\\rule{0pt}{3ex}', ['Equal', 'y', 'x']],
+    ['y=x\\rule{2em}{0.3em}', ['Equal', 'y', 'x']],
+    ['y=x\\rule[-0.2em]{1em}{0.4pt}', ['Equal', 'y', 'x']],
+    ['y = x \\rule [ 1pt ] {1em} {2pt}', ['Equal', 'y', 'x']],
+    ['y=x\\rule{\\linewidth}{0.4pt}', ['Equal', 'y', 'x']],
+    ['y=x\\rule{0.5\\linewidth}{0.4pt}', ['Equal', 'y', 'x']],
+    ['x\\rule{0pt}{2ex}y', ['Multiply', 'x', 'y']],
+    ['\\frac{a\\rule{0pt}{3ex}}{b}', ['Divide', 'a', 'b']],
+    ['\\rule{0pt}{2ex}-b', ['Negate', 'b']],
+    ['a\\rule{0pt}{2ex}_2', 'a_2'],
+    ['x^-\\rule{0pt}{2ex}y', ['Multiply', 'y', ['Superminus', 'x']]],
+    ['\\rule{1em}{1em}', 'Nothing'],
+  ])('%s', (input, expected) => {
+    expect(engine.parse(input).json).toEqual(expected);
+  });
+
+  test('\\rule in the raw form is a spacing node', () => {
+    expect(engine.parse('y=x\\rule{0pt}{3ex}', { form: 'raw' }).json).toEqual([
+      'Equal',
+      'y',
+      ['InvisibleOperator', 'x', ['HorizontalSpacing', 0]],
+    ]);
+  });
+
+  // A missing argument consumes nothing: the tokens after it stay operands.
+  test.each([
+    ['x\\rule y', ['Multiply', 'x', 'y']],
+    ['x\\rule{0pt}y', ['Multiply', 'x', 'y']],
+    ['x\\rule[1pt]{0pt}y', ['Multiply', 'x', 'y']],
+  ])('%s', (input, expected) => {
+    expect(engine.parse(input).json).toEqual(expected);
+  });
+
+  test('\\rule redefined by a custom dictionary is not skipped', () => {
+    const syntax = new LatexSyntax({ dictionary: [...LATEX_DICTIONARY] });
+    syntax.addEntries([{ latexTrigger: ['\\rule'], parse: 'R' }]);
+    expect(JSON.stringify(syntax.parse('x\\rule^2'))).toBe(
+      '["InvisibleOperator","x",["Power","R",2]]'
+    );
   });
 });
 

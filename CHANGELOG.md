@@ -12,6 +12,15 @@
 
 ### Resolved Issues
 
+- **`\rule[raise]{width}{height}` parses as spacing, as `\hspace`** (CE-2325).
+  In the raw form, `y=x\rule{0pt}{3ex}` was
+  `Equal(y, InvisibleOperator(x, Error("unexpected-command", "\rule"), 0, p, t, 3, e, x))`:
+  the command was an error and its lengths became numbers and symbols of the
+  formula. Now it is `Equal(y, InvisibleOperator(x, HorizontalSpacing(0)))`, and
+  the canonical form is `Equal(y, x)`. The raise and the lengths are read as
+  text, so a length such as `\linewidth` does not stop the parse, and the
+  command serializes to nothing.
+
 - **An operator applied element-wise to a list of more than 100 elements adds
   its frame to the error of a failed element, as for a short list** (CE-2309).
   With `L` a list whose second element is `"b"`, the second element of

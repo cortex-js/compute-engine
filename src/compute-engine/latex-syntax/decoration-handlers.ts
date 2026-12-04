@@ -21,6 +21,20 @@ export function decoration<T>(handler: T): T {
 }
 
 /**
+ * The parse handlers of the default spacing commands that the parser skips
+ * as visual space only when their active dictionary entry is one of these
+ * handlers (`\rule`), so a custom dictionary that gives the command another
+ * meaning is respected.
+ */
+export const SPACING_PARSE_HANDLERS = new Set<unknown>();
+
+/** Record `handler` as a spacing handler and return it. */
+export function spacingCommand<T>(handler: T): T {
+  SPACING_PARSE_HANDLERS.add(handler);
+  return handler;
+}
+
+/**
  * The parse handlers of the default commands that return the math of their
  * argument unchanged in value: `\smash{…}`, `\placeholder{…}`, and the
  * style, size and color switches, which return their body. An
