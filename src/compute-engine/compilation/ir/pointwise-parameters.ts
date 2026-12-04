@@ -208,26 +208,47 @@ export function branchOnlyParameters(
   literal: Expression,
   sig?: Type
 ): readonly boolean[] {
-  return branchOnlyOf(literal, sig, new Set());
+  return branchOnlyOf(literal, sig, { running: new Set(), ended: new Map() });
 }
+
+/** The state of one analysis (`branchOnlyParameters()`). */
+type BranchAnalysis = {
+  /** The literals whose analysis has started and not ended: a call of one
+   * of them is a cycle of calls. */
+  running: Set<Expression>;
+  /** The results of the analyses that ended, for each literal: one for
+   * each signature. A callee is then analysed once, not once for each of
+   * its calls and parameters: a chain of n functions that each call the
+   * previous one five times has 5^n calls. A kept result can be read while
+   * other literals run than those that ran when it was computed (`running`
+   * differs). That is correct because the search is monotone: a cycle of
+   * calls gives `true` for each parameter, and a `true` from a callee can
+   * only make a parameter of the caller `true`. A kept result is thus `false` only where an analysis of
+   * the literal alone gives `false`, and `true` only adds a decline, which
+   * is always correct. A new rule of the search must keep this property. */
+  ended: Map<Expression, { sig: Type | undefined; at: readonly boolean[] }[]>;
+};
 
 function branchOnlyOf(
   literal: Expression,
   sig: Type | undefined,
-  running: Set<Expression>
+  state: BranchAnalysis
 ): readonly boolean[] {
   if (!isFunction(literal, 'Function')) return [];
   const params = literal.ops.slice(1);
   // A cycle of calls: not known to be compared.
-  if (running.has(literal)) return params.map(() => true);
+  if (state.running.has(literal)) return params.map(() => true);
+  const ended = state.ended.get(literal)?.find((r) => r.sig === sig);
+  if (ended !== undefined) return ended.at;
   const sigArgs =
     typeof sig === 'object' && sig.kind === 'signature'
       ? [...(sig.args ?? []), ...(sig.optArgs ?? [])]
       : undefined;
   const plan = broadcastableParamSlots(sig ?? literal.type.type);
-  running.add(literal);
+  state.running.add(literal);
+  let result: boolean[];
   try {
-    return params.map((p, i) => {
+    result = params.map((p, i) => {
       if (plan?.at(i)?.declared === true) return false;
       if (isRestParameter(p) || isDestructuringParameter(p)) return true;
       if (functionLiteralParameterType(p) !== undefined) return true;
@@ -235,11 +256,15 @@ function branchOnlyOf(
       if (declared !== undefined && !isUnknownParameterType(declared))
         return true;
       const name = functionLiteralParameterName(p);
-      return !name || !readOutsideBranch(literal.ops[0], name, running);
+      return !name || !readOutsideBranch(literal.ops[0], name, state);
     });
   } finally {
-    running.delete(literal);
+    state.running.delete(literal);
   }
+  const results = state.ended.get(literal);
+  if (results === undefined) state.ended.set(literal, [{ sig, at: result }]);
+  else results.push({ sig, at: result });
+  return result;
 }
 
 /** Whether `e` reads the symbol `name` outside every branch of a
@@ -247,7 +272,7 @@ function branchOnlyOf(
 function readOutsideBranch(
   e: Expression,
   name: string,
-  running: Set<Expression>,
+  state: BranchAnalysis,
   seen: Set<Expression> = new Set()
 ): boolean {
   if (isSymbol(e)) return e.symbol === name;
@@ -256,17 +281,17 @@ function readOutsideBranch(
   if (seen.has(e)) return false;
   seen.add(e);
   if (e.operator === 'If' || e.operator === 'Which')
-    return e.nops > 0 && readOutsideBranch(e.ops[0], name, running, seen);
+    return e.nops > 0 && readOutsideBranch(e.ops[0], name, state, seen);
   const callee = calleeLiteral(e);
   if (callee !== undefined) {
     const declared =
       e.operatorDefinition?.signature?.type ?? e.valueDefinition?.type?.type;
-    const inner = branchOnlyOf(callee, declared, running);
+    const inner = branchOnlyOf(callee, declared, state);
     return e.ops.some(
-      (x, i) => inner[i] === false && readOutsideBranch(x, name, running, seen)
+      (x, i) => inner[i] === false && readOutsideBranch(x, name, state, seen)
     );
   }
-  return e.ops.some((x) => readOutsideBranch(x, name, running, seen));
+  return e.ops.some((x) => readOutsideBranch(x, name, state, seen));
 }
 
 /** Whether the symbol `name` occurs in `e`. */

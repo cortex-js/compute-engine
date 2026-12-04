@@ -25,6 +25,17 @@
   or in an exponent whose body ends with the differential, when the integral has
   fewer differentials than integral signs.
 
+### Performance
+
+- **A call with two lists of a function that reads one of them only in a branch
+  of a conditional compiles in a time that grows with the number of the
+  functions that it calls, not with the number of the calls** (CE-2317). With
+  `g_0 := (a, b) ↦ If(a > 0, b, 0)` and each `g_j` a function whose body calls
+  `g_{j-1}(a, b)` five times, `compile()` of `g_9(L, M)` for two lists `L` and
+  `M` took 9 s, and `g_12(L, M)` did not end. Both now end in less than 0.1 s.
+  The result does not change: the compilation declines, because the interpreter
+  compares the lengths of the lists only where an element selects the branch.
+
 ## 0.210.4 _2026-12-04_
 
 ### Behavior Changes
