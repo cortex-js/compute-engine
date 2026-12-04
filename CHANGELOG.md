@@ -178,6 +178,11 @@
 
 ### Performance
 
+- **High-precision `Gamma` and `LogGamma` use narrower multiplications for
+  the smaller terms in their Stirling series.** On an ARM64 Mac, a warm
+  1,000-digit evaluation of `Gamma(1/3)` fell from 2.50 ms to 1.65 ms,
+  and `Gamma(1250.25)` fell from 1.33 ms to 0.61 ms.
+
 - **High-precision `Gamma` and `LogGamma` evaluate long shift products in
   pairs.** On an ARM64 Mac, boxing and evaluating `Gamma(1/3)` at 1,000
   digits fell from 3.47 ms to 2.52 ms on a warm engine.

@@ -252,6 +252,19 @@ describe('higher-order polygamma', () => {
 // ================================================================
 
 describe('Bernoulli number computation', () => {
+  test('Gamma rounds correctly when later Stirling terms reuse a wider coefficient table', () => {
+    const context = { _deadline: Infinity, _deadlineFrame: undefined };
+    const x = new BigDecimal('1.25');
+    bigGamma(context, x, 500);
+    // 146 requested digits plus the 24 guard digits starts the narrower
+    // products. Reference: mpmath Gamma at 280 digits, rounded to 146.
+    const expected =
+      '0.906402477055477077982671288966918000748791920720016366858344499' +
+      '89247981088468228040459003418084607509036793784810517999147288102' +
+      '350563999435661472';
+    expect(bigGamma(context, x, 146).toString()).toBe(expected);
+  });
+
   test('a shorter Stirling series builds fewer Bernoulli numbers at the same precision', () => {
     const ce = new ComputeEngine({ precision: 200 });
     bigDigamma(ce, new BigDecimal('1.1e15'), 200);

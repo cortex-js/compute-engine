@@ -1422,16 +1422,26 @@ function stirlingSeriesFixed(
   }
 
   const tol = (1n << B) / pow10(p + guard);
+  const narrow = series === 'gammaln' && p >= 170;
+  const toleranceBits = narrow ? bitLength(tol) : 0;
+  const widthGuard = narrow ? 2 * Math.ceil(Math.log2(maxTerms)) + 16 : 0;
+  // Leave room for the narrowing error when testing the first omitted term.
+  const stop = narrow ? tol - (tol >> 8n) : tol;
+  let width = K;
+  let ratio = uM;
+  let ratioShift = K1;
   let seriesFp = 0n;
   const order = typeof series === 'number' ? BigInt(series) : 0n;
   let binomial = 1n;
   for (let k = 0; k < maxTerms; k++) {
     if ((k & 0x3f) === 0) {
       checkDeadline(ce._deadlineFrame);
-      const excess = bitLength(pwM) - (K + 1);
-      if (excess > 0) {
-        pwM >>= BigInt(excess);
-        pwE -= excess;
+      if (!narrow) {
+        const excess = bitLength(pwM) - (K + 1);
+        if (excess > 0) {
+          pwM >>= BigInt(excess);
+          pwE -= excess;
+        }
       }
     }
     if (k === table.coeffs.length) {
@@ -1452,10 +1462,38 @@ function stirlingSeriesFixed(
         (binomial * (order + m - 2n) * (order + m - 1n)) / ((m - 1n) * m);
       power *= binomial;
     }
-    const term = (table.coeffs[k] * power) >> BigInt(pwE + coeffShift);
-    if (k > 0 && (term < 0n ? -term : term) < tol) break;
+    const c = table.coeffs[k];
+    const termShift = pwE + coeffShift;
+    // The power gains at most one bit per update between normalizations.
+    // Leave room for the entire block, so truncating either coefficient
+    // sign costs less than one unit of the result grid before rounding.
+    const drop = narrow ? Math.max(0, termShift - width - 17) : 0;
+    const coefficient = drop === 0 ? c : c >> BigInt(drop);
+    const term = (coefficient * power) >> BigInt(termShift - drop);
+    if (k > 0 && (term < 0n ? -term : term) < stop) break;
     seriesFp += term;
-    pwM = (pwM * uM) >> K1;
+
+    if (narrow && (k & 0xf) === 0) {
+      // At w ≥ p the true term magnitudes decrease throughout maxTerms.
+      // Their consecutive ratio is below (2j)(2j−1)/(2πw)².
+      // Three spare bits cover the rounding to the result grid and the
+      // power's relative error (less than 1/2 even at minimum width).
+      const termBits = bitLength(term) + 3;
+      width = Math.min(
+        width,
+        widthGuard + Math.max(0, termBits - toleranceBits)
+      );
+      // Fewer than 4·maxTerms power roundings, each with relative error
+      // < 2^(1−width), can each affect at most maxTerms terms. All affected
+      // term magnitudes are below 2^termBits, so widthGuard bounds the
+      // cumulative absolute error well below the stopping margin.
+      const powerDrop = bitLength(pwM) - width;
+      pwM >>= BigInt(powerDrop);
+      pwE -= powerDrop;
+      ratio = uM >> BigInt(K - width);
+      ratioShift = BigInt(width - 1);
+    }
+    pwM = (pwM * ratio) >> ratioShift;
     pwE += uE - (K - 1);
   }
 
