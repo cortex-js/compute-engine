@@ -2659,8 +2659,11 @@ answer and the fix landed. An entry with no FIXED date is still open.
   the literal's own application (`makeLambda` in `function-utils.ts`) still
   returns it, and each route that calls a literal replaces it with the
   error (`_refusedArgumentError` for a named call,
-  `refusedLiteralArgumentError` for `Apply` and for the cells of a mapped
-  list). An argument whose type certainly does not match (a string or a
+  `refusedLiteralArgumentError` for `Apply`, for the cells of a mapped
+  list and for the cells of a `Map`). The frame of a `Map` cell is `Map` and
+  the position of the source of the refused element: the second cell of
+  `Map((n: integer) ↦ n + 1, [1, 2.5, 3])` is the error with the frame
+  `{Map, 2}`. An argument whose type certainly does not match (a string or a
   boolean at a `real` parameter) is refused when the call is boxed, on all
   three routes, so the call is invalid and typed `error` before it is
   evaluated. Pinned by `test/compute-engine/typed-function-literals.test.ts`.

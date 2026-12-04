@@ -197,6 +197,7 @@ import {
   withBroadcastFrame,
   withErrorFrames,
 } from '../boxed-expression/error-value.js';
+import { refusedLiteralArgumentError } from '../boxed-expression/boxed-function.js';
 import { isWildcard } from '../boxed-expression/pattern-utils.js';
 import {
   isIndexReadTuple,
@@ -27954,7 +27955,7 @@ function mapAtCell(
     );
     if (compiled !== undefined) return compiled;
     return (
-      applicable(expr.op1)?.(items as Expression[]) ??
+      mapCellValue(applicable(expr.op1), items as Expression[]) ??
       failedArgumentError(items as Expression[])
     );
   }
@@ -27976,7 +27977,31 @@ function mapAtCell(
   // Each at() access is its own micro-drain (see the zip form above).
   const compiled = mapAutoCompileRunner(expr, { drainStart: true })?.([raw]);
   if (compiled !== undefined) return compiled;
-  return applicable(expr.op1)?.([raw]) ?? failedArgumentError([raw]);
+  return (
+    mapCellValue(applicable(expr.op1), [raw]) ?? failedArgumentError([raw])
+  );
+}
+
+/**
+ * The value of the mapping function `f` of a `Map` applied to the row
+ * `items`, or `undefined` when `f` is `undefined` or gives no value.
+ *
+ * When a parameter that the author annotated on a function literal refuses
+ * an element (`(n: integer) ↦ n + 1` and `2.5`), the application gives the
+ * inert `Apply` of the literal, with the error in place of the element
+ * (`makeLambda`, `function-utils.ts`). That form is an internal step: the cell
+ * is the error, as for `Apply` of the same literal. Its frame is `Map` and the
+ * position of the source of the element, as `Apply(f, x)` gives the frame
+ * `Apply` and the position of `x`: the cell of `Map(f, [1, 2.5, 3])` at 2 has
+ * the frame `{Map, 2}`.
+ */
+function mapCellValue(
+  f: ((items: ReadonlyArray<Expression>) => Expression | undefined) | undefined,
+  items: ReadonlyArray<Expression>
+): Expression | undefined {
+  const v = f?.(items);
+  if (v === undefined) return undefined;
+  return refusedLiteralArgumentError(v, items, 'Map', 1) ?? v;
 }
 
 /**
@@ -28264,7 +28289,7 @@ function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
         // (`Nothing` here would silently shorten the result), or the
         // error of a failed argument (`failedArgumentError()`).
         const v =
-          f(items) ??
+          mapCellValue(f, items) ??
           failedArgumentError(items) ??
           absenceMarker(expr.engine, expr);
         return { value: v, done: false };
@@ -28290,7 +28315,7 @@ function mapIteratorImpl(expr: Expression, row?: MapRow): Iterator<Expression> {
         if (compiled !== undefined) return { value: compiled, done: false };
         // See above: a failed mapping is the marker, not an erasure.
         const v =
-          f(items) ??
+          mapCellValue(f, items) ??
           failedArgumentError(items) ??
           absenceMarker(expr.engine, expr);
         return { value: v, done: false };

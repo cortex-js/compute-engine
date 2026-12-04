@@ -12,6 +12,16 @@
 
 ### Resolved Issues
 
+- **A cell of a `Map` whose function refuses the element is the `Error` value**
+  (CE-2307). With `m = Map((n: integer) ↦ n + 1, [1, 2.5, 3])`, `m.at(2)` and
+  the second element of `m.each()` were the unevaluated
+  `Apply((n) => n + 1, Error(…))`. Now they are the
+  `Error(ErrorCode("incompatible-type", "integer", "2.5"), 2.5)` that the
+  printed form of `m` already showed. The `ErrorTrace` of the cell names `Map`
+  and the position of the list (`["ErrorFrame", "'Map'", 2]`), as `Apply` of the
+  same function to `2.5` names `Apply` and the position of `2.5`. `At(m, 2)`
+  gives the same error, with the frame `Map` in place of `At`.
+
 - **`formatEpsil()` breaks after `=` when the first operand of a long chain does
   not fit on the line of `=`** (CE-2306). In a deep body,
   `let neighborSum = neighborTemperature(H, c - 1, r, …) + neighborTemperature(…) + …`
