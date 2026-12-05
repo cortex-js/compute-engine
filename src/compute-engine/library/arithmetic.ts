@@ -294,7 +294,7 @@ import {
   isBareCutOnDescent,
   topTypeBesideAbsence,
   openDepthScalarArms,
-  blockLocalTypeMayHoldList,
+  localStructureMayHoldList,
   unfoldAliasOnDescent,
   widen,
   widenAll,
@@ -4160,15 +4160,10 @@ function isPossiblyCollectionTypedOperand(d: OperandDescriptor): boolean {
       (resolved.kind !== 'union' && resolved.kind !== 'broadcastable'))
   )
     return false;
-  // A `Block` local typed by a top type may hold a list, as the expression
-  // predicate reads it (`isTopTypedBlockLocal`, `collection-utils.ts`).
-  const structure = d.structureOf?.();
-  if (
-    structure?.kind === 'symbol' &&
-    structure.local === true &&
-    blockLocalTypeMayHoldList(d.type)
-  )
-    return true;
+  // A `Block` local typed by a top type, and a parameter that the body of
+  // its literal assigns, may hold a list, as the expression predicate reads
+  // them (`isTopTypedBlockLocal`, `collection-utils.ts`).
+  if (localStructureMayHoldList(d.structureOf?.(), d.type)) return true;
   // An application typed by a top type beside absence markers only
   // (`missing | unknown`, an index into a `list<unknown>`) is read as that
   // top type (`topTypeBesideAbsence`), as the expression predicate reads it.

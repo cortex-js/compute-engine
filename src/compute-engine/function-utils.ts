@@ -95,6 +95,7 @@ import {
 } from './boxed-expression/lazy-view-context.js';
 import {
   isAssignedLocal,
+  markAssignedParameter,
   markLocalBinding,
 } from './boxed-expression/declared-local.js';
 import {
@@ -1811,6 +1812,10 @@ export function canonicalFunctionLiteralArguments(
       value._setType(() => ce.type('unknown'));
       value._fixedInitializationType = true;
       value.inferredType = false;
+      // The value of the parameter after the assignment can be a list, so
+      // an operator that maps over lists reads it as a possible collection
+      // (`isTopTypedBlockLocal`, `collection-utils.ts`).
+      markAssignedParameter(value);
       closing.requirements.delete(value);
       ce._noteStateEvent({
         kind: 'inference',

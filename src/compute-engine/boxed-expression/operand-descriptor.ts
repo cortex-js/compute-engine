@@ -45,6 +45,7 @@ import {
 } from './function-literal.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { declaredBinderNamesOf } from './binding-sites.js';
+import { isAssignedParameter } from './declared-local.js';
 import {
   isCapturedValuelessSymbol,
   isFreeSymbol,
@@ -467,6 +468,7 @@ function structureOfExpression(
       // for a free name.
       if (hasInferredType(op)) node.inferred = true;
       if (def._blockLocal === true) node.local = true;
+      else if (isAssignedParameter(def)) node.assignedParameter = true;
       if (isFreeSymbol(op)) node.free = true;
       else if (isScalarBinderVariable(op)) node.scalarBinder = true;
       const systemBinding =

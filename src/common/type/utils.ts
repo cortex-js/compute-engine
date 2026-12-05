@@ -1501,6 +1501,23 @@ export function blockLocalTypeMayHoldList(t: Readonly<Type>): boolean {
 }
 
 /**
+ * The descriptor twin of `isTopTypedBlockLocal` (`collection-utils.ts`):
+ * whether the structure node of an operand of type `t` is a local that can
+ * hold a list that its type does not show. This is a `Block` local
+ * (`local`) whose type `blockLocalTypeMayHoldList()` accepts, or a parameter
+ * that the body of its function literal assigns (`assignedParameter`), of
+ * type `unknown`.
+ */
+export function localStructureMayHoldList(
+  node: { kind: string; local?: boolean; assignedParameter?: true } | undefined,
+  t: Readonly<Type>
+): boolean {
+  if (node?.kind !== 'symbol') return false;
+  if (node.local === true) return blockLocalTypeMayHoldList(t);
+  return node.assignedParameter === true && resolveTypeAlias(t) === 'unknown';
+}
+
+/**
  * True if `t` carries a `missing` arm at any nesting level (a scalar `missing`,
  * a `T | missing` union, or a `missing` cell nested inside a list/set/
  * collection/tuple/record/dictionary). Used to gate the missing-value strip

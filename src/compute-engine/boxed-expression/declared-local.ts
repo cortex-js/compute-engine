@@ -132,3 +132,20 @@ export function markAssignedLocal(target: object): void {
 export function isAssignedLocal(target: object): boolean {
   return ASSIGNED_LOCALS.has(target);
 }
+
+/** The parameters that `markAssignedParameter()` recorded. */
+const ASSIGNED_PARAMETERS = new WeakSet<object>();
+registerDefinitionSideTable(ASSIGNED_PARAMETERS);
+
+/** Record that `def` is a parameter of a function literal that the body of
+ * the literal assigns, and that has no type annotation. Its type is
+ * `unknown` for good, and its value after the assignment can be a list. */
+export function markAssignedParameter(def: object): void {
+  beforeDefinitionWrite(def);
+  ASSIGNED_PARAMETERS.add(def);
+}
+
+/** Whether `markAssignedParameter()` recorded `def`. */
+export function isAssignedParameter(def: object): boolean {
+  return ASSIGNED_PARAMETERS.has(def);
+}

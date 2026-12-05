@@ -395,7 +395,9 @@ type OperandFactsMirror = {
 type OperandStructureMirror =
   /** `local`: the symbol is a block-local binding a `Block` hoisted for a
    * `let` or a block-introducing assignment, still waiting for the statement
-   * that gives it a value. Present only when true. `free`: the symbol is free (no
+   * that gives it a value. Present only when true. `assignedParameter`: the
+   * symbol is a parameter of a function literal, with no type annotation,
+   * that the body of the literal assigns. Present only when true. `free`: the symbol is free (no
    * value, not a constant, not a wildcard, not a function-literal
    * parameter, a block local or a binder variable). Present only when true.
    * The list-literal type handler reads an unknown symbol as a number cell
@@ -408,6 +410,7 @@ type OperandStructureMirror =
       system?: boolean;
       inferred?: boolean;
       local?: boolean;
+      assignedParameter?: true;
       free?: true;
       captured?: true;
       scalarBinder?: true;

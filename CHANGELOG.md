@@ -110,6 +110,15 @@
 
 ### Resolved Issues
 
+- **A function that assigns a list to its own parameter is no longer typed as
+  returning a number** (CE-2389). With `K: (broadcastable<unknown>) -> number`,
+  the function `x ↦ Block(x := [0, 0], K(x))` was typed
+  `(x: unknown) -> number`, but its call gives the list `[1.5, 1.5]`. Its
+  result type is now `list<list<any> | number | tuple> | number | tuple`,
+  which admits a list. The same applies to `x + 1`, `2x` and `Sin(x)` after
+  such an assignment. A parameter that the body assigns has the type `unknown`,
+  so an operator that maps over lists reads it as a value that can be a list.
+
 - **Under `.N()`, a rounding function or a comparison in a user function gives
   the exact result for a local copy of the argument, an argument that the body
   changed, and the argument of a deeper recursive call** (CE-2385). With

@@ -237,7 +237,7 @@ import {
   typeContainsMissing,
   typeCouldHoldMissing,
   topTypeBesideAbsence,
-  blockLocalTypeMayHoldList,
+  localStructureMayHoldList,
   widen,
   widenAll,
   widenElementTypes,
@@ -8342,15 +8342,10 @@ function isTextAtomD(d: OperandDescriptor): boolean {
  * typed by a top type beside absence markers only (`missing | unknown`) is
  * read as that top type (`topTypeBesideAbsence`). */
 function isPossiblyCollectionTypedD(d: OperandDescriptor): boolean {
-  // A `Block` local typed by a top type may hold a list, as the expression
-  // predicate reads it (`isTopTypedBlockLocal`, `collection-utils.ts`).
-  const structure = d.structureOf?.();
-  if (
-    structure?.kind === 'symbol' &&
-    structure.local === true &&
-    blockLocalTypeMayHoldList(d.type)
-  )
-    return true;
+  // A `Block` local typed by a top type, and a parameter that the body of
+  // its literal assigns, may hold a list, as the expression predicate reads
+  // them (`isTopTypedBlockLocal`, `collection-utils.ts`).
+  if (localStructureMayHoldList(d.structureOf?.(), d.type)) return true;
   const resolved = resolveTypeAlias(d.type);
   const t =
     (isApplicationOperand(d) ? topTypeBesideAbsence(resolved) : undefined) ??
