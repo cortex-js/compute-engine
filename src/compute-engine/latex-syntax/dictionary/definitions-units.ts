@@ -52,6 +52,28 @@ import { normalizeAngle, formatDMS } from '../serialize-dms.js';
 // ---------------------------------------------------------------------------
 
 /**
+ * The spacing commands that separate two units of a product inside
+ * `\mathrm{...}`: `\mathrm{m\,s^{-2}}`. A plain space is not one of them: in
+ * math mode, TeX does not show it (`\mathrm{m s}` shows `ms`), and in
+ * `\text{...}` it separates the words of a unit phrase (`miles per hour`).
+ */
+const UNIT_SPACING_COMMANDS = new Set([
+  '\\,',
+  '\\:',
+  '\\;',
+  '\\>',
+  '\\thinspace',
+  '\\medspace',
+  '\\thickspace',
+]);
+
+/**
+ * The character that `readBracedText()` writes for a spacing command of
+ * `UNIT_SPACING_COMMANDS`: the thin space U+2009.
+ */
+const PRODUCT_SPACE = String.fromCharCode(0x2009);
+
+/**
  * Read the content of a `{...}` group as raw text, reconstructing the
  * string character by character from individual tokens.
  *
@@ -118,6 +140,16 @@ function readBracedText(parser: Parser, siunitx = false): string | null {
     // (`$` → USD) can match in `\text{$}`.
     if (token === '<$>') {
       text += '$';
+      parser.nextToken();
+      continue;
+    }
+
+    // A spacing command between two units is a product: `m\,s^{-2}` is
+    // `m·s⁻²`. It is written as `PRODUCT_SPACE`, which `resolveUnitText()`
+    // makes a `*`: it is not a `*` here, because a space next to an operator
+    // (`m\,/\,s`) or at an end is not a product.
+    if (UNIT_SPACING_COMMANDS.has(token)) {
+      text += PRODUCT_SPACE;
       parser.nextToken();
       continue;
     }
@@ -303,6 +335,34 @@ function normalizeUnitText(text: string): string {
 }
 
 /**
+ * The unit text `text` with its spaces removed, where a run of spaces with a
+ * `PRODUCT_SPACE` in it is `*`, the product of the unit DSL, between two
+ * units: `m\,s` is `m*s`. Next to an operator or a parenthesis of the DSL,
+ * or at an end, such a run is removed: `m\,/\,s` is `m/s`.
+ */
+function markProducts(text: string): string {
+  let result = '';
+  let product = false;
+  for (const c of text) {
+    if (c === PRODUCT_SPACE) {
+      product = true;
+      continue;
+    }
+    if (/\s/.test(c)) continue;
+    if (
+      product &&
+      result !== '' &&
+      !'/*^('.includes(result.at(-1)!) &&
+      !'/*^)'.includes(c)
+    )
+      result += '*';
+    product = false;
+    result += c;
+  }
+  return result;
+}
+
+/**
  * Check whether a raw text string from `\mathrm{...}` or `\text{...}`
  * represents a known unit (simple or compound).
  *
@@ -325,8 +385,10 @@ export function resolveUnitText(text: string): MathJsonExpression | null {
 
   // Normalize English unit words (singular/plural, `per` → `/`) to canonical
   // symbols, then drop the internal spaces that separated the words:
-  // `miles per hour` → `mi / h` → `mi/h`.
-  const normalized = normalizeUnitText(trimmed).replace(/\s+/g, '');
+  // `miles per hour` → `mi / h` → `mi/h`. A run of spaces with a spacing
+  // command in it is a product between two units (`m\,s` → `m*s`), see
+  // `markProducts()`.
+  const normalized = markProducts(normalizeUnitText(trimmed));
 
   // Simple unit check: is the whole string a known unit?
   if (getUnitDimension(normalized) !== null) return unitSymbols(normalized);
@@ -433,10 +495,34 @@ function readExponentSuffix(parser: Parser): string | null {
 
 const parseUnitExpression: ExpressionParseHandler = (
   parser: Parser
-): MathJsonExpression | null => {
+): MathJsonExpression | null => parseUnit(parser, false);
+
+/**
+ * The parse handler of `\mathrm`. Besides `\mathrm{...}`, it reads
+ * `\mathrm N`, where TeX applies `\mathrm` to the one letter after it, as
+ * in `\frac{\mathrm N}{\mathrm m}`: the letter is a unit when it names one.
+ */
+const parseMathrmUnitExpression: ExpressionParseHandler = (
+  parser: Parser
+): MathJsonExpression | null => parseUnit(parser, true);
+
+/**
+ * The unit that follows a `\mathrm` or a `\text` trigger, as
+ * `['__unit__', unit]`, or `null` with the parser index restored. With
+ * `letter`, the argument can also be one letter with no braces.
+ */
+function parseUnit(parser: Parser, letter: boolean): MathJsonExpression | null {
   const saved = parser.index;
 
-  const text = readBracedText(parser);
+  let text = readBracedText(parser);
+  if (text === null && letter) {
+    parser.index = saved;
+    parser.skipSpace();
+    if (/^[A-Za-z]$/.test(parser.peek)) {
+      text = parser.peek;
+      parser.nextToken();
+    }
+  }
   if (text === null) {
     parser.index = saved;
     return null;
@@ -475,7 +561,7 @@ const parseUnitExpression: ExpressionParseHandler = (
   // distinguish explicit unit annotations (from \mathrm/\text) from
   // bare variable symbols that happen to share a unit name.
   return ['__unit__', unit];
-};
+}
 
 /**
  * The parse handler of `\text{...}`. A `\text{...}` that names a unit, with
@@ -796,8 +882,9 @@ function parseSiunitxUnit(parser: Parser): MathJsonExpression | null {
  * as in the abbreviation `in.` of the alias table `UNIT_ALIASES`.
  *
  * The other siunitx product separator, `~`, is already a `.` in the text
- * (see `readBracedText()`). A space is not a separator: `m s` is `ms`, the
- * millisecond, as LaTeX prints it.
+ * (see `readBracedText()`), and a spacing command (`\,`) is a product as in
+ * `\mathrm{...}`: `m\,s^{-1}` is `m*s^-1`. A space is not a separator:
+ * `m s` is `ms`, the millisecond, as LaTeX prints it.
  */
 function siunitxProductsToDsl(text: string): string {
   // The unit before the `.` is matched and put back, rather than checked by a
@@ -851,7 +938,7 @@ export const DEFINITIONS_UNITS: LatexDictionary = [
   {
     latexTrigger: '\\mathrm',
     kind: 'expression',
-    parse: parseUnitExpression,
+    parse: parseMathrmUnitExpression,
   },
   {
     latexTrigger: '\\text',

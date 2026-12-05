@@ -542,52 +542,69 @@ function canonicalJuxtaposition(
   //
   {
     const significant = ops.filter((x) => x.operator !== 'HorizontalSpacing');
-    if (significant.length === 2) {
-      const [a, b] = significant;
-      // A magnitude is a bare number or a measurement `a ± b`.  A parenthesised
-      // measurement — `(5.1\pm0.2)\,\mathrm{cm}` — arrives wrapped in a
-      // single-argument `Delimiter`, so look through it.  A parenthesised sum
-      // — `(1+\pi)\,\mathrm{m}` — is a magnitude too. A negative number,
-      // `-3\,\mathrm{m}`, arrives as `Negate(3)` because the parser reads the
-      // minus sign as a prefix operator: it is the magnitude `-3`.
-      const unwrap = (x: typeof a) =>
-        isFunction(x, 'Delimiter') && x.nops === 1 ? x.op1 : x;
-      // A numeric constant expression (`\pi`, `10^{-30}`, `\frac{\pi}{180}`,
-      // `\sqrt{2}`) is a magnitude too: `\pi\,\mathrm{rad}` is the
-      // quantity `π rad`.
-      const isMagnitude = (x: typeof a) => {
-        const u = unwrap(x);
-        if (isNumber(u) || isFunction(u, 'Measurement')) return true;
-        if (isFunction(u, 'Negate') && isNumber(u.op1)) return true;
-        if (isNumericConstant(ce, u)) return true;
-        return u !== x && (isFunction(u, 'Add') || isFunction(u, 'Subtract'));
-      };
-      // The canonical handler of `Quantity` boxes the unit resolve-only (a
-      // unit name is not a variable, so a name with no definition is not
-      // declared in the current scope) and gives it its canonical form, the
-      // same tree as the unit of a quantity built by quantity arithmetic.
-      // The unit side is tested first: it is a test of the operator only,
-      // and `isMagnitude()` can read definitions (`isNumericConstant()`).
-      if (isFunction(b, '__unit__') && isMagnitude(a))
-        return ce.function('Quantity', [unwrap(a), b.op1]);
-      if (isFunction(a, '__unit__') && isMagnitude(b))
-        return ce.function('Quantity', [unwrap(b), a.op1]);
+    // A magnitude is a bare number or a measurement `a ± b`.  A parenthesised
+    // measurement — `(5.1\pm0.2)\,\mathrm{cm}` — arrives wrapped in a
+    // single-argument `Delimiter`, so look through it.  A parenthesised sum
+    // — `(1+\pi)\,\mathrm{m}` — is a magnitude too. A negative number,
+    // `-3\,\mathrm{m}`, arrives as `Negate(3)` because the parser reads the
+    // minus sign as a prefix operator: it is the magnitude `-3`.
+    const unwrap = (x: Expression) =>
+      isFunction(x, 'Delimiter') && x.nops === 1 ? x.op1 : x;
+    // A numeric constant expression (`\pi`, `10^{-30}`, `\frac{\pi}{180}`,
+    // `\sqrt{2}`) is a magnitude too: `\pi\,\mathrm{rad}` is the
+    // quantity `π rad`.
+    const isMagnitude = (x: Expression) => {
+      const u = unwrap(x);
+      if (isNumber(u) || isFunction(u, 'Measurement')) return true;
+      if (isFunction(u, 'Negate') && isNumber(u.op1)) return true;
+      if (isNumericConstant(ce, u)) return true;
+      return u !== x && (isFunction(u, 'Add') || isFunction(u, 'Subtract'));
+    };
+    // The canonical handler of `Quantity` boxes the unit resolve-only (a
+    // unit name is not a variable, so a name with no definition is not
+    // declared in the current scope) and gives it its canonical form, the
+    // same tree as the unit of a quantity built by quantity arithmetic.
+    // The unit side is tested first: it is a test of the operators only,
+    // and `isMagnitude()` can read definitions (`isNumericConstant()`).
+    //
+    // The unit is the trailing run of unit terms (`taggedUnit()`), as a
+    // product: `9.8\,\mathrm{m}\,\mathrm{s}^{-2}` is the quantity
+    // `9.8 m/s²`, and `15.9\,\frac{\mathrm{N}}{\mathrm{m}}` the quantity
+    // `15.9 N/m`.
+    let start = significant.length;
+    const units: Expression[] = [];
+    while (start > 0) {
+      const u = taggedUnit(ce, significant[start - 1]);
+      if (u === null) break;
+      units.unshift(u);
+      start -= 1;
     }
-    // A product of numeric constants juxtaposed with a unit is a quantity
-    // whose magnitude is that product: `2\pi\,\mathrm{rad}` is the
-    // quantity `2π rad`. A product with a factor that is not a constant
-    // (`2x\,\mathrm{m}`) is not a quantity.
-    if (significant.length > 2) {
-      const unit = significant[significant.length - 1];
-      const factors = significant.slice(0, -1);
+    if (units.length > 0 && start > 0) {
+      const unit =
+        units.length === 1
+          ? units[0]
+          : ce.function('Multiply', units, { form: 'raw' });
+      const factors = significant.slice(0, start);
+      if (factors.length === 1 && isMagnitude(factors[0]))
+        return ce.function('Quantity', [unwrap(factors[0]), unit]);
+      // A product of numeric constants juxtaposed with a unit is a quantity
+      // whose magnitude is that product: `2\pi\,\mathrm{rad}` is the
+      // quantity `2π rad`. A product with a factor that is not a constant
+      // (`2x\,\mathrm{m}`) is not a quantity.
       if (
-        isFunction(unit, '__unit__') &&
+        factors.length > 1 &&
         factors.every((x) => isNumber(x) || isNumericConstant(ce, x))
       )
         return ce.function('Quantity', [
           ce.function('Multiply', factors),
-          unit.op1,
+          unit,
         ]);
+    }
+    // A unit before its magnitude: `\mathrm{m}\,5`.
+    if (significant.length === 2) {
+      const [a, b] = significant;
+      if (isFunction(a, '__unit__') && isMagnitude(b))
+        return ce.function('Quantity', [unwrap(b), a.op1]);
     }
   }
 
@@ -955,6 +972,40 @@ const NUMERIC_CONSTANT_OPERATORS = new Set([
   'Root',
   'Rational',
 ]);
+
+/**
+ * The unit of a unit term of a juxtaposition, not canonical, or `null` when
+ * `x` is not a unit term. A unit term is a unit tagged by the parser,
+ * `['__unit__', u]` (`\mathrm{m}`, `\text{m}`), or a quotient or a product
+ * whose operands are all unit terms: `\frac{\mathrm{N}}{\mathrm{m}}` is the
+ * unit `N/m`, and `\frac{\mathrm{kg}\,\mathrm{m}}{\mathrm{s}^2}` the unit
+ * `kg·m/s²`. A quotient with an operand that is not a unit term
+ * (`\frac{\mathrm{m}}{2}`, `\frac{x}{\mathrm{s}}`) is not a unit term.
+ */
+function taggedUnit(ce: ComputeEngine, x: Expression): Expression | null {
+  if (!isFunction(x)) return null;
+  if (x.operator === '__unit__') return x.nops >= 1 ? x.op1 : null;
+  if (x.operator === 'Divide' && x.nops === 2) {
+    const num = taggedUnit(ce, x.op1);
+    const den = num === null ? null : taggedUnit(ce, x.op2);
+    if (num === null || den === null) return null;
+    return ce.function('Divide', [num, den], { form: 'raw' });
+  }
+  if (x.operator === 'Multiply' || x.operator === 'InvisibleOperator') {
+    const units: Expression[] = [];
+    for (const op of x.ops) {
+      if (op.operator === 'HorizontalSpacing') continue;
+      const u = taggedUnit(ce, op);
+      if (u === null) return null;
+      units.push(u);
+    }
+    if (units.length === 0) return null;
+    return units.length === 1
+      ? units[0]
+      : ce.function('Multiply', units, { form: 'raw' });
+  }
+  return null;
+}
 
 /**
  * True when the non-canonical expression `x` is a real numeric constant

@@ -58,6 +58,21 @@
 
 ### Behavior Changes
 
+- **A number followed by a unit in three more LaTeX forms is a quantity.**
+  `9.8\,\mathrm{m\,s^{-2}}` (a spacing command between two units in one
+  `\mathrm{…}`), `9.8\,\mathrm{m}\,\mathrm{s}^{-2}` (a run of units) and
+  `15.9\,\frac{\mathrm N}{\mathrm m}` (a fraction of units) now give
+  `["Quantity", 9.8, ["Divide", "m", ["Power", "s", 2]]]` and
+  `["Quantity", 15.9, ["Divide", "N", "m"]]`. Before, the first gave an
+  `invalid-symbol` error, the third an `unexpected-command` error, and the
+  second the product `["Multiply", 9.8, "m", ["Power", "s", -2]]` of a number
+  and two symbols: a number followed by several units, such as
+  `2\,\mathrm{N}\,\mathrm{m}`, is now a quantity and no longer a product.
+  `\mathrm N`, with no braces, is now the unit `N`, and a spacing command is a
+  product also in the unit argument of `\qty` and `\unit`
+  (`\qty{9.8}{m\,s^{-2}}`). A plain space in `\mathrm{…}` is still not a
+  product: TeX does not show it, so `\mathrm{m s}` is the millisecond `ms`.
+
 - **`simplify()` cancels the common factor of a quotient in several unknowns,
   and puts a small sum of polynomial quotients over one denominator when the
   result is smaller** (CE-2422). `((x^2 - y^2)/(x + y)).simplify()` was
