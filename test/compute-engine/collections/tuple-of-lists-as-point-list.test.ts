@@ -126,6 +126,29 @@ describe('A tuple with a list coordinate is a list of points — interpreter', (
     expect(ce.box(['Tuple', 'x']).latex).toBe('(x,)');
   });
 
+  test("tupleStyle: 'parentheses' spells every Tuple as a parenthesized list", () => {
+    // A display option: the LaTeX parses back as a `PointList`.
+    const opts = { tupleStyle: 'parentheses' } as const;
+    const lists = ce.box(['Tuple', ['List', 1, 2], ['List', 3, 4]]);
+    expect(lists.toLatex(opts)).toBe(
+      '(\\bigl\\lbrack1, 2\\bigr\\rbrack,\\bigl\\lbrack3, 4\\bigr\\rbrack)'
+    );
+    expect(ce.parse(lists.toLatex(opts)).operator).toBe('PointList');
+    expect(ce.box(['Tuple', 'A', 'B']).toLatex(opts)).toBe('(A,B)');
+    expect(ce.box(['Tuple', ['List', 1]]).toLatex(opts)).toBe(
+      '(\\bigl\\lbrack1\\bigr\\rbrack,)'
+    );
+    expect(ce.box(['Tuple', 1, 2]).toLatex(opts)).toBe('(1,2)');
+    // The default keeps the spelling that parses back as a `Tuple`.
+    expect(lists.toLatex({ tupleStyle: 'auto' })).toBe(lists.latex);
+    // The engine-wide option applies to `.latex`.
+    const e = new ComputeEngine();
+    e.latexOptions = { ...e.latexOptions, ...opts };
+    expect(e.box(['Tuple', 1, ['List', 2, 3]]).latex).toBe(
+      '(1,\\bigl\\lbrack2, 3\\bigr\\rbrack)'
+    );
+  });
+
   test('a Tuple parsed in an explicit scope keeps the long spelling outside it', () => {
     // `A` is declared `list<real>` only in `scope`. The serializer reads the
     // type of `A` from the parsed expression, not from the current scope,

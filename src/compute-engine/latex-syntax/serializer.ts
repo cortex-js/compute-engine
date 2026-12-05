@@ -207,6 +207,7 @@ export class Serializer {
     this.options = {
       dmsFormat: false,
       angleNormalization: 'none',
+      tupleStyle: 'auto',
       readsAsPointList: undefined,
       readsBackAsPointList: undefined,
       readsAsCardinality: undefined,

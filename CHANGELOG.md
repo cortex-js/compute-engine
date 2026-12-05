@@ -1,3 +1,17 @@
+## [Unreleased]
+
+### New Features
+
+- **The serialization option `tupleStyle: 'parentheses'` spells every tuple
+  as a parenthesized list.** By default, a tuple with a list operand is
+  spelled `\operatorname{Tuple}(…)`, because the parenthesized list parses
+  back as a list of points (`PointList`). Use the new option for a display
+  that is not parsed back: `ce.expr(['Tuple', ['List', 1, 2], ['List', 3, 4]])`
+  gives `\operatorname{Tuple}(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)`
+  with `toLatex()`, and
+  `(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)` with
+  `toLatex({ tupleStyle: 'parentheses' })`.
+
 ## 0.211.0 _2026-12-04_
 
 ### Breaking Changes

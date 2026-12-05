@@ -1995,6 +1995,36 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
   angleNormalization?: 'none' | '0...360' | '-180...180';
 
   /**
+   * How to spell a `Tuple`.
+   *
+   * - `'auto'` (default): the parenthesized list `(a, b)`, except when that
+   *   list would parse back as a list of points (`PointList`), that is when
+   *   an operand is a list of numbers, or a symbol or a function parameter
+   *   whose value can be one. Such a tuple is spelled
+   *   `\operatorname{Tuple}(…)`, so that the LaTeX parses back as the same
+   *   `Tuple`.
+   * - `'parentheses'`: always the parenthesized list. Use it for a display
+   *   that is not parsed back: the LaTeX of a tuple with a list operand can
+   *   then parse back as a `PointList`, not as a `Tuple`.
+   *
+   * A tuple with one element that is spelled as a parenthesized list has a
+   * trailing comma, `(x,)`.
+   *
+   * @default 'auto'
+   *
+   * @example
+   * ```typescript
+   * const ce = new ComputeEngine();
+   * const t = ce.expr(['Tuple', ['List', 1, 2], ['List', 3, 4]]);
+   * t.toLatex();
+   * // "\operatorname{Tuple}(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)"
+   * t.toLatex({ tupleStyle: 'parentheses' });
+   * // "(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)"
+   * ```
+   */
+  tupleStyle?: 'auto' | 'parentheses';
+
+  /**
    * Whether a `Tuple` with these operands must be spelled
    * `\operatorname{Tuple}(…)`, because the parenthesized list `(a, b, …)`
    * could parse back as a list of points (`PointList`). The parser decides

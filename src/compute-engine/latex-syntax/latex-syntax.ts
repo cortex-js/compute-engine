@@ -193,6 +193,7 @@ function defaultSerializeOptions(
     dotNotation: false,
     dmsFormat: false,
     angleNormalization: 'none' as const,
+    tupleStyle: 'auto' as const,
 
     // Style callbacks -- use same defaults as the engine
     applyFunctionStyle: getApplyFunctionStyle,

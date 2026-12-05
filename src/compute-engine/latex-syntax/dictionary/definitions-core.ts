@@ -1856,6 +1856,9 @@ const LIST_LITERAL_OPERATORS = new Set(['List', 'Range', 'Linspace']);
  * `latexSerializeOptions()`). Without it (the
  * `LatexSyntax` class used alone, with no types), a tuple with a list literal
  * operand gets the `\operatorname{Tuple}` spelling.
+ *
+ * The option `tupleStyle: 'parentheses'` always uses the parenthesized list,
+ * for a display that is not parsed back.
  */
 function serializeTuple(
   serializer: Serializer,
@@ -1863,9 +1866,12 @@ function serializeTuple(
 ): string {
   const body = serializeOps(',')(serializer, expr);
   const ops = operands(expr);
+  // With `tupleStyle: 'parentheses'`, the caller accepts that the LaTeX can
+  // parse back as a `PointList`.
   const readsAsPointList =
-    serializer.options.readsAsPointList?.(ops) ??
-    ops.some((x) => LIST_LITERAL_OPERATORS.has(operator(x)));
+    serializer.options.tupleStyle !== 'parentheses' &&
+    (serializer.options.readsAsPointList?.(ops) ??
+      ops.some((x) => LIST_LITERAL_OPERATORS.has(operator(x))));
   if (readsAsPointList) return joinLatex(['\\operatorname{Tuple}(', body, ')']);
   // Do not pass an empty segment to `joinLatex`: it reads the empty string as
   // text that starts with a letter, and puts a space after a body that ends in
