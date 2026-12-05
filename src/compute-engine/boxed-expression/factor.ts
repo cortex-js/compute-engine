@@ -179,9 +179,9 @@ export function together(op: Expression): Expression {
  *
  * Used by the `Together` operator, by the Rubi utilities, and by the simplify
  * rule "put quotients over one denominator", which takes the result only for
- * a small sum of polynomial quotients and only when it costs less. The
- * same-denominator simplify rule calls `together()` directly and keeps the
- * unreduced result.
+ * a small sum of polynomial quotients, only when a common factor cancels and
+ * only when it costs less. The same-denominator simplify rule calls
+ * `together()` directly and keeps the unreduced result.
  *
  * IMPORTANT: does not call `.simplify()` — `cancelCommonFactors` is itself
  * reachable from simplification rules.

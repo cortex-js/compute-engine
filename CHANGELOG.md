@@ -125,11 +125,12 @@
   product: TeX does not show it, so `\mathrm{m s}` is the millisecond `ms`.
 
 - **`simplify()` cancels the common factor of a quotient in several unknowns,
-  and puts a small sum of polynomial quotients over one denominator when the
-  result is smaller** (CE-2422). `((x^2 - y^2)/(x + y)).simplify()` was
-  unchanged and is now `x - y`; `simplify()` of
-  `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is now `-2b`. A sum whose
-  quotient is not smaller stays a sum: `1/(x + 1) + 1/(x + 2)`.
+  and puts a small sum of polynomial quotients over one denominator when a
+  common factor cancels and the result is smaller** (CE-2422, CE-2451).
+  `((x^2 - y^2)/(x + y)).simplify()` was unchanged and is now `x - y`;
+  `simplify()` of `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is now `-2b`. A
+  sum whose quotient is not smaller, or in which no common factor cancels, stays
+  a sum: `1/(x + 1) + 1/(x + 2)`, `1/x + 1/y`.
 
 ### Resolved Issues
 
