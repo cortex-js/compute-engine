@@ -1875,6 +1875,23 @@ describe('algebraicHyperbolicSubstitutions (R29 hyperbolic substitution)', () =>
     }
   });
 
+  test('the u=Cosh candidate has signArg only for an integrand even in v', () => {
+    const signArgs = (latex: string) =>
+      algebraicHyperbolicSubstitutions(
+        engine,
+        engine.parse(latex).canonical,
+        'x'
+      )
+        .filter((c) => c.back.operator === 'Cosh')
+        .map((c) => c.signArg?.toString());
+    expect(signArgs('\\sqrt{a+a\\operatorname{sech}(c+dx)}')).toEqual([
+      'd * x + c',
+    ]);
+    expect(signArgs('\\frac{\\csch(x)}{(a+b\\sinh(x)^2)^{3/2}}')).toEqual([
+      undefined,
+    ]);
+  });
+
   test('declines when x occurs outside a hyperbolic head or the argument is nonlinear', () => {
     // bare `x` factor (poly × hyperbolic) — the change of variable is invalid
     expect(

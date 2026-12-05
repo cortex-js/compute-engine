@@ -2043,10 +2043,24 @@ export class RubiDriver {
     const ce = this.ce;
     try {
       const cands = algebraicHyperbolicSubstitutions(ce, integrand, variable);
-      for (const { g, back } of cands) {
+      for (const { g, back, signArg } of cands) {
         const G = this.intRec(recanonicalize(ce, g), variable, depth + 1);
         if (G === null || G.has('Integrate')) continue;
-        const F = this.cleanExpansionResult(G.subs({ [variable]: back }));
+        // An integrand even in `v` under `u = Cosh[v]`: `G(Cosh[v])` is even
+        // too, so take `Sign[v]·(G(Cosh[v]) − G(1))`, an antiderivative on
+        // both sides of `v = 0` (see `algebraicHyperbolicSubstitutions`).
+        let back1 = G.subs({ [variable]: back });
+        if (signArg !== undefined) {
+          const G1 = valueAtOne(ce, G, variable);
+          if (G1 === null) continue;
+          // `Multiply` and `Add`, not `.mul()`, which would distribute the
+          // sign over the terms of `G`.
+          back1 = ce.function('Multiply', [
+            ce.function('Sign', [signArg]),
+            G1.is(0) ? back1 : ce.function('Add', [back1, G1.neg()]),
+          ]);
+        }
+        const F = this.cleanExpansionResult(back1);
         if (F.has('Integrate')) continue;
         // Mixed-sign sample points: a `u=Cosh` substitution loses the sign of
         // Sinh = √(u²−1) for v<0, so the D-check MUST probe v<0 (negative x with
@@ -2321,6 +2335,80 @@ function hasTrigProductCandidate(e: Expression): boolean {
   return (e.ops ?? []).some(hasTrigProductCandidate);
 }
 
+/** The symbols that the numeric checks do not treat as free parameters. */
+const KNOWN_SYMBOLS = new Set([
+  'Pi',
+  'ExponentialE',
+  'ImaginaryUnit',
+  'GoldenRatio',
+  'EulerGamma',
+  'CatalanConstant',
+  'True',
+  'False',
+  'Nothing',
+]);
+
+/** The symbols of `exprs` other than `variable` and `KNOWN_SYMBOLS`, in the
+ * order they first occur. */
+function freeParameters(exprs: Expression[], variable: string): string[] {
+  const names: string[] = [];
+  const collect = (e: Expression): void => {
+    if (
+      e.symbol &&
+      e.symbol !== variable &&
+      !KNOWN_SYMBOLS.has(e.symbol) &&
+      !names.includes(e.symbol)
+    )
+      names.push(e.symbol);
+    (e.ops ?? []).forEach(collect);
+  };
+  exprs.forEach(collect);
+  return names;
+}
+
+/** The value at `variable = 1` of the antiderivative `G` of the R29 `u =
+ * Cosh[v]` substitution, which `algebraicHyperbolicSub` subtracts to make
+ * `Sign[v]·(G(Cosh[v]) − G(1))` continuous at `v = 0`. It is `G` with 1 for
+ * `variable` when that has a finite value for each sample assignment of the
+ * parameters. A form such as `√(u−1)·√(u+1)/√(u²−1)` gives `0/0` at `u = 1`;
+ * the value is then 0 when `G(1 + 10⁻¹²)` is near 0 for each assignment,
+ * as for `arsinh(√(u−1))`. Otherwise null: the caller declines. */
+function valueAtOne(
+  ce: ComputeEngine,
+  G: Expression,
+  variable: string
+): Expression | null {
+  const names = freeParameters([G], variable);
+  const assignments = [0.41, 1.31, 0.73].map((seed) => {
+    const sub: Record<string, number> = {};
+    names.forEach((name, i) => (sub[name] = seed + 0.53 * i));
+    return sub;
+  });
+  const finiteAt = (
+    e: Expression,
+    sub: Record<string, number>
+  ): number | null => {
+    const v = e.subs(sub).N();
+    if (!isNumber(v)) return null;
+    const re = v.re;
+    const im = v.im ?? 0;
+    if (typeof re !== 'number' || !Number.isFinite(re) || !Number.isFinite(im))
+      return null;
+    return Math.hypot(re, im);
+  };
+  const exact = G.subs({ [variable]: 1 });
+  if (assignments.every((sub) => finiteAt(exact, sub) !== null)) return exact;
+  const near = G.subs({ [variable]: 1 + 1e-12 });
+  if (
+    assignments.every((sub) => {
+      const m = finiteAt(near, sub);
+      return m !== null && m < 1e-4;
+    })
+  )
+    return ce.Zero;
+  return null;
+}
+
 /** Numeric self-check of the fallbacks: verify D(F) ≈ integrand by CENTRAL
  * DIFFERENCES at several sample points, with every free parameter fixed to a
  * distinct sample value. Central differences avoid needing a symbolic
@@ -2356,35 +2444,8 @@ export function antiderivativeVerifies(
   options: { otherAssignments?: boolean } = {}
 ): boolean {
   const target = activateTrig(ce, integrand);
-  const known = new Set([
-    'Pi',
-    'ExponentialE',
-    'ImaginaryUnit',
-    'GoldenRatio',
-    'EulerGamma',
-    'CatalanConstant',
-    'True',
-    'False',
-    'Nothing',
-  ]);
-  const names: string[] = [];
-  const values: number[] = [];
-  let seed = paramSeed;
-  const collect = (e: Expression): void => {
-    if (
-      e.symbol &&
-      e.symbol !== variable &&
-      !known.has(e.symbol) &&
-      !names.includes(e.symbol)
-    ) {
-      names.push(e.symbol);
-      values.push(seed);
-      seed += 0.53;
-    }
-    (e.ops ?? []).forEach(collect);
-  };
-  collect(F);
-  collect(target);
+  const names = freeParameters([F, target], variable);
+  const values = names.map((_, i) => paramSeed + 0.53 * i);
   const h = 1e-4;
   const MIN_OK = 3;
   const finite = (v: unknown): v is number =>

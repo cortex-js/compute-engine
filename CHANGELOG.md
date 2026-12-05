@@ -100,6 +100,15 @@
 
 ### Resolved Issues
 
+- **With the integration rules of `loadIntegrationRules()`, an integral of a
+  square root of `a + a sech(c + d x)` or `a + b cosh(c + d x)` has an answer**
+  (CE-2426). `∫√(a + a sech(c + d x)) dx` and `∫√(a + b cosh(x)) dx` stayed
+  unevaluated. The substitution `u = cosh(v)` gave an answer that is even in
+  `v = c + d x`, which is the negative of an antiderivative where `v < 0`, and
+  the check of the answer rejected it. The answer is now multiplied by
+  `sign(v)`, after its value at `v = 0` is subtracted, and is correct on both
+  sides of `v = 0`.
+
 - **In Epsil, a declaration typed `real` accepts a remainder by a non-zero
   constant of a variable that has no type annotation** (CE-2412). With
   `let d = 3`, the declaration `let a: real = Mod(d, 29.53)` (and the same with

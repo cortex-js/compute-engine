@@ -364,6 +364,34 @@ describe('loadIntegrationRules (Rubi driver) — reduction and substitution fami
     // #11-shape: √(a+b·Csch²) — a bare hyperbolic radical.
     test('∫√(a+b·Csch(x)²) dx (#11)', () =>
       verify('(a+b\\csch(x)^2)^{1/2}'));
+
+    // CE-2426: an integrand even in v under u=Cosh[v]. G(Cosh[v]) is even, so
+    // the answer is Sign[v]·(G(Cosh[v]) − G(1)); the samples are on both sides
+    // of v = c + d·x = 0 (x = −0.279), and F has no jump there.
+    test('∫√(a+a·Sech(c+d·x)) dx on both sides of c+d·x = 0 (CE-2426)', () => {
+      if (process.env.RUBI_NO_R29 !== undefined) return;
+      const params = { a: 0.94, c: 0.41, d: 1.47 };
+      const latex = '\\sqrt{a+a\\operatorname{sech}(c+dx)}';
+      verify(latex, params, [-1.11, -0.53, 0.37, 0.83]);
+      const F = ce.parse(`\\int ${latex} \\, dx`).evaluate();
+      const x0 = -params.c / params.d;
+      const at = (x: number) => F.subs({ ...params, x }).N().re as number;
+      expect(Math.abs(at(x0 + 1e-6) - at(x0 - 1e-6))).toBeLessThan(1e-4);
+    });
+
+    test('∫√(a+b·Cosh(x)) dx on both sides of x = 0 (CE-2426)', () => {
+      if (process.env.RUBI_NO_R29 !== undefined) return;
+      const latex = '\\sqrt{a+b\\cosh(x)}';
+      const F = ce.parse(`\\int ${latex} \\, dx`).evaluate();
+      for (const params of [
+        { a: 2, b: 1 },
+        { a: 3, b: -1 },
+      ]) {
+        verify(latex, params, [-1.1, -0.3, 0.3, 1.1]);
+        const at = (x: number) => F.subs({ ...params, x }).N().re as number;
+        expect(Math.abs(at(1e-6) - at(-1e-6))).toBeLessThan(1e-4);
+      }
+    });
   });
 
   // R30: rational-in-hyperbolic cyclotomic-factored substitution (RUBI.md §5,
