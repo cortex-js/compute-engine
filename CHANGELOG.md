@@ -58,6 +58,16 @@
 
 ### Behavior Changes
 
+- **A list that holds a character is refused at a parameter whose element type
+  is `string`** (CE-2331), as a character is refused at a parameter of type
+  `string`. With `function first(xs: list<string>) -> string { xs[1] }`,
+  `first(["x", "ab"[1]])` is now an `incompatible-type` error; in 0.211.0 it
+  gave `"x"`, while `first(characters("ab"))` was already an error. Since
+  0.210.3, a local whose first value is a list of characters has the type
+  `list<character | string>`, so a callback that `map` applies to the chunks
+  of that local accepts chunks of characters and strings without this
+  exception. Convert the characters first: `map(c => String(c), xs)`.
+
 - **A recursive function that passes a name with no value on to its recursive
   call gives a value when that value holds no such name.** With
   `function h(n, s) { if n == 0 { 1 } else { h(n - 1, s) } }`, `h(1, p)` now

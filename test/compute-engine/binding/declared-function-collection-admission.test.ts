@@ -587,13 +587,65 @@ function g(ys) { f(ys) }
   });
 });
 
-// A local whose first value is a list of characters is typed `list<string>`
-// (`widenLocalType()`), and a callback that `map` applies to the chunks of
-// that local has its parameter typed `list<string>` from it. A chunk that
-// holds strings and characters (`test/epsil/corpus/exercism/atbash-cipher.epsil`)
-// is admitted: the element check admits a character at `string`. A chunk of
-// characters only is refused by its type, before the element check.
+// A local whose first value is a list of characters is typed
+// `list<character | string>` (`widenLocalType()`), and a callback that `map`
+// applies to the chunks of that local has its parameter typed from it. A
+// chunk that holds strings and characters
+// (`test/epsil/corpus/exercism/atbash-cipher.epsil`) fits that type. A
+// character is refused at an element type `string` (CE-2331).
 describe('a list parameter typed from a local of characters admits the characters', () => {
+  test('the local has the type list<character | string>', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `let kept = characters("ab")
+type(kept)`
+    );
+    expect(result.value!.toString()).toBe(
+      'TypeFrom("list<character | string>")'
+    );
+  });
+
+  test('a chunk of characters of the local is joined', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `encode(s) = do {
+  let kept = characters(s)
+  stringJoin(map(g => stringJoin(g, ""), chunk(kept, 2)), " ")
+}
+encode("abcdefg")`
+    );
+    expect(result.value!.toString()).toBe('"abcd efg"');
+  });
+
+  test('a local of characters is refused at a list<string> parameter', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `function first(xs: list<string>) -> string { xs[1] }
+let kept = characters("ab")
+first(kept)`
+    );
+    expect(result.value!.toString()).toMatch(/incompatible-type/);
+  });
+
+  test('a list with a character is refused at a list<string> parameter', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `function first(xs: list<string>) -> string { xs[1] }
+first(["x", "ab"[1]])`
+    );
+    expect(result.value!.toString()).toMatch(/incompatible-type/);
+  });
+
+  test('the characters converted to strings are accepted', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `function first(xs: list<string>) -> string { xs[1] }
+let kept = characters("ab")
+first(map(c => String(c), kept))`
+    );
+    expect(result.value!.toString()).toBe('"a"');
+  });
+
   test('a chunk of strings and characters is joined', () => {
     const result = executeEpsil(
       new ComputeEngine(),

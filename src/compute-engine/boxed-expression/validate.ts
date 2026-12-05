@@ -3081,15 +3081,12 @@ function pointWithAbsentRefused(
  * (`pointWithAbsentRefused()`). An element that is an error is not refused:
  * it is its own diagnosis.
  *
- * A character is not refused at an element type that holds `string`. A
- * local whose first value is a character, or a list of characters, takes
- * the type `string` or `list<string>` (`widenLocalType()`), so the type of
- * the local `kept` in `let kept = characters(s)` is `list<string>`, and the
- * parameter of a callback that `map` applies to the chunks of `kept` is
- * typed `list<string>` from it. A chunk that holds strings and characters
- * (`test/epsil/corpus/exercism/atbash-cipher.epsil`) overlaps that type;
- * refused by its characters, the call would give no value where the program
- * has one.
+ * A character is refused at an element type `string`, as at a parameter of
+ * type `string`: `character` and `string` are disjoint. A local whose first
+ * value is a list of characters has the type `list<character | string>`
+ * (`widenLocalType()`), so a callback typed from that local accepts a chunk
+ * that holds characters and strings
+ * (`test/epsil/corpus/exercism/atbash-cipher.epsil`).
  */
 function listElementRefused(el: Expression, element: Type): boolean {
   if (
@@ -3097,8 +3094,6 @@ function listElementRefused(el: Expression, element: Type): boolean {
     isAbsentSymbol(el) ||
     acceptsAbsentOrNaNValueAt(el, element)
   )
-    return false;
-  if (isSubtype(el.type.type, 'character') && isSubtype('string', element))
     return false;
   if (isFunction(el, 'List')) return listRefusal(el, element) !== undefined;
   if (isFunction(el, 'Tuple') && el.ops.some(isAbsentSymbol))
