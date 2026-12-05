@@ -89,6 +89,9 @@ import {
   equal,
   notEqual,
   clamp,
+  greater,
+  greaterEqual,
+  negDiv,
 } from '../../../src/compute-engine/interval';
 
 // Helper to check interval results
@@ -940,6 +943,48 @@ describe('INTERVAL RESULT UNION', () => {
     const b = { kind: 'entire' };
 
     expect(unionResults(a, b).kind).toBe('entire');
+  });
+});
+
+// The arithmetic, `abs`, `square`, `pow` and the relations read each operand
+// without building an array (CE-2338); an operand with no enclosure still
+// gives the first such operand's result, and a relation `'maybe'`.
+describe('OPERANDS WITH NO ENCLOSURE', () => {
+  const x = { lo: 1, hi: 2 };
+  const empty = { kind: 'empty' } as const;
+  const entire = { kind: 'entire' } as const;
+  const pole = { kind: 'singular', at: 0 } as const;
+  test('the binary kernels answer the first operand with no enclosure', () => {
+    for (const op of [add, sub, mul, div, negDiv]) {
+      expect(op(empty, x)).toEqual(empty);
+      expect(op(x, entire)).toEqual(entire);
+      expect(op(pole, x)).toBe(pole);
+      expect(op(entire, empty)).toEqual(entire);
+      expect(op(empty, entire)).toEqual(empty);
+    }
+  });
+  test('the unary kernels answer their operand', () => {
+    for (const op of [negate, abs, square, (v) => pow(v, 3)]) {
+      expect(op(empty)).toEqual(empty);
+      expect(op(entire)).toEqual(entire);
+      expect(op(pole)).toBe(pole);
+    }
+  });
+  test('a relation is maybe, and false for an empty operand', () => {
+    for (const op of [less, lessEqual, greater, greaterEqual, equal]) {
+      expect(op(entire, x)).toBe('maybe');
+      expect(op(x, pole)).toBe('maybe');
+      expect(op(empty, x)).toBe('false');
+    }
+  });
+  test('a jump operand gives its enclosure to the kernel', () => {
+    const step = { kind: 'singular', at: 1, value: { lo: 0, hi: 1 } } as const;
+    expect(add(step, x)).toMatchObject({
+      kind: 'singular',
+      at: 1,
+      value: { lo: 1, hi: 3 },
+    });
+    expect(less(step, { lo: 2, hi: 3 })).toBe('true');
   });
 });
 

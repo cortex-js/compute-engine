@@ -352,6 +352,15 @@
   7.9 µs; at 200 digits, about 20.2 µs and now 13.4 µs (one machine). The
   value is the same, correctly rounded.
 
+- **Code compiled with `to: 'interval-js'` runs faster when it is mostly
+  arithmetic, `Abs`, powers and comparisons.** This applies to sums,
+  differences, products, quotients, absolute values, squares, integer powers
+  and comparisons. For example, for a sum of 44 piecewise polynomial terms
+  such as
+  `x · c · Which(1 < |x|, 0, True, 3(1 − |x|)² − 2(1 − |x|)³)`, 10,000
+  intervals took about 179 ms and now take about 148 ms (one machine). The
+  enclosures are the same.
+
 ## 0.211.0 _2026-12-04_
 
 ### Breaking Changes
