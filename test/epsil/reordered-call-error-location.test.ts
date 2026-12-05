@@ -733,3 +733,69 @@ describe('a commutative function passes an error through', () => {
     );
   });
 });
+
+//
+// CE-2393: a static type error in one of two calls of a function whose other
+// call has an argument that is not a literal. The locator cannot tell the two
+// calls apart. The engine records the source range of the argument at fault
+// on the error, and the written call that has an argument at that range is
+// the call of the error: the diagnostic underlines that argument and quotes
+// that call, not the whole statement.
+//
+
+/** The `static-type-error` diagnostics of `source`: the message, the call
+ * that the message quotes and the source text of the range. */
+function typeErrors(
+  source: string
+): { message: string; call: string; at: string }[] {
+  const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+  return diagnostics
+    .filter((d) => d.message[0] === 'static-type-error')
+    .map((d) => ({
+      message: String(d.message[1]),
+      call: String(d.message[2]),
+      at: source.slice(d.range[0], d.range[1]),
+    }));
+}
+
+describe('CE-2393: a static type error in one of two calls of a function', () => {
+  const G = 'function g(x: string) -> string { x }';
+  const error = 'expected `string`, got `3` at `3`';
+
+  test('the second call has the argument of the wrong type', () => {
+    expect(
+      typeErrors(`${G}
+function f(a: string) -> string { g(a); g(3) }`)
+    ).toEqual([{ message: error, call: 'g(3)', at: '3' }]);
+  });
+
+  test('the first call has the argument of the wrong type', () => {
+    expect(
+      typeErrors(`${G}
+function f(a: string) -> string { g(3); g(a) }`)
+    ).toEqual([{ message: error, call: 'g(3)', at: '3' }]);
+  });
+
+  test('the second argument of a call of two arguments', () => {
+    expect(
+      typeErrors(`function h(x: string, y: string) -> string { x }
+function f(a: string) -> string { h(a, a); h(a, 3) }`)
+    ).toEqual([{ message: error, call: 'h(a, 3)', at: '3' }]);
+  });
+
+  test('a named argument is underlined with its name', () => {
+    expect(
+      typeErrors(`${G}
+function f(a: string) -> string { g(x: a); g(x: 3) }`)
+    ).toEqual([{ message: error, call: 'g(x: 3)', at: 'x: 3' }]);
+  });
+
+  test('a member of a conformance block', () => {
+    expect(
+      typeErrors(`${G}
+protocol P { function size(self: Self) -> string }
+type S = tuple<real>
+type S is P { function size(self: S) -> string { let s = "a"; g(s); g(3) } }`)
+    ).toEqual([{ message: error, call: 'g(3)', at: '3' }]);
+  });
+});

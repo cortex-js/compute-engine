@@ -36,6 +36,14 @@
 
 ### Resolved Issues
 
+- **In Epsil, a type error in one of two calls of a function underlines the
+  argument at fault, not the whole statement** (CE-2393). In
+  `function f(a: string) -> string { g(a); g(3) }`, with
+  `function g(x: string) -> string { x }`, the error
+  ``expected `string`, got `3` at `3` `` now underlines the `3` and quotes
+  `g(3)`, as for a body with one call of `g`. Before, it underlined the whole definition
+  of `f`. The same is true in a member of a conformance block.
+
 - **In the Epsil editor, a rename of a list renames its read in the formula of
   a `limit` in a function written above the `let` of the list** (CE-2375). In
   `function g() { limit(sum(L), 1) }` followed by `let L = [1, 2]`, the `L` of

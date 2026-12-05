@@ -1234,11 +1234,13 @@ function canonicalizationDiagnostics(
           else boxedErrorsByJson.set(key, nodes);
         }
       }
-      const firstTwin = (error: MathJsonExpression) => {
+      const twinsOf = (error: MathJsonExpression) => {
         const key = JSON.stringify(error);
-        return (memberOf.get(error)?.twins.get(key) ??
-          boxedErrorsByJson.get(key))?.[0];
+        return (
+          memberOf.get(error)?.twins.get(key) ?? boxedErrorsByJson.get(key)
+        );
       };
+      const firstTwin = (error: MathJsonExpression) => twinsOf(error)?.[0];
       const occurrences = new Map<string, number>();
 
       // The errors inside the held stage of a pipe (`xs |> Filter("a")`). The
@@ -1398,7 +1400,7 @@ function canonicalizationDiagnostics(
               scope,
               faultedArgumentRange(firstTwin(error))
             );
-        const located = locateError(
+        const byFrame = locateError(
           frame === undefined ? [] : [frame],
           scope,
           [scopeStart, scopeEnd],
@@ -1415,11 +1417,29 @@ function canonicalizationDiagnostics(
           // the error names tells which one made it.
           offendingValue(error)
         );
-        // When the locator falls back to the whole statement (two calls match
-        // the frame: two equal errors in one function body), the source range
+        // When the locator falls back to the whole statement, two written
+        // calls match the frame: `g(a); g(3)`, where `a` is not a literal and
+        // can have any value. The engine recorded the source range of the
+        // argument at fault on the error, and the written call of the frame
+        // that has an argument at that range is the call of the error. This
+        // is done only for an error with one boxed twin: two equal errors
+        // (`[y + 1, y + 2]` with `y` of type `nothing`) give one diagnostic,
+        // and the range of one of them would hide the other.
+        const fellBack =
+          byFrame.range[0] === scopeStart && byFrame.range[1] === scopeEnd;
+        const atSite =
+          fellBack && frame !== undefined && twinsOf(error)?.length === 1
+            ? writtenCallAtSite(
+                scope,
+                frame.name,
+                faultedArgumentRange(firstTwin(error))
+              )
+            : undefined;
+        const located = atSite === undefined ? byFrame : atSite;
+        // Otherwise (two equal errors in one function body), the source range
         // that the engine recorded on the error names the site.
         const recorded =
-          located.range[0] === scopeStart && located.range[1] === scopeEnd
+          fellBack && atSite === undefined
             ? sourceOffsetsOfBoxed(firstTwin(error))
             : undefined;
         const [from, to] = siteRange ?? recorded ?? located.range;
@@ -4246,6 +4266,43 @@ function writtenFrame(
       return o !== undefined && o[0] <= site[0] && site[1] <= o[1];
     }) ?? frame
   );
+}
+
+/**
+ * The written call of `name` in `scope` that has an argument with the source
+ * range `site`, and the range of that argument: with `site` the range of the
+ * `3` of `g(a); g(3)`, the call `g(3)` and the range of `3`. A named argument
+ * (`g(x: 3)`) is the whole carrier `x: 3`, as the locator gives it for one
+ * call. `undefined` when `site` is `undefined`, or when not exactly one
+ * written call has such an argument.
+ */
+function writtenCallAtSite(
+  scope: MathJsonExpression,
+  name: string,
+  site: [number, number] | undefined
+): { range: [number, number]; call: MathJsonExpression } | undefined {
+  if (site === undefined) return undefined;
+  const found: { range: [number, number]; call: MathJsonExpression }[] = [];
+  const at = (node: MathJsonExpression | null): boolean => {
+    const o = sourceRangeOf(node);
+    return o !== undefined && o[0] === site[0] && o[1] === site[1];
+  };
+  const visit = (node: MathJsonExpression): void => {
+    const head = operator(node);
+    if (head === '') return;
+    if (head === name)
+      for (const op of operands(node)) {
+        const range = sourceRangeOf(op);
+        if (
+          range !== undefined &&
+          (at(op) || (operator(op) === 'NamedArgument' && at(operand(op, 2))))
+        )
+          found.push({ range, call: node });
+      }
+    for (const op of operands(node)) visit(op);
+  };
+  visit(scope);
+  return found.length === 1 ? found[0] : undefined;
 }
 
 /** The key (`operandKey`) of an operand of a canonical call. An argument at
