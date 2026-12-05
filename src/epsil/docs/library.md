@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 756 functions and constants of the standard library, by category.
+The 757 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -24,7 +24,7 @@ To search the library by concept rather than by name, use
 
 - [Core](#core) — 120 definitions · [full reference](/epsil/reference/core/)
 - [Control structures](#control-structures) — 16 definitions · [full reference](/epsil/reference/control-structures/)
-- [Logic](#logic) — 27 definitions · [full reference](/epsil/reference/logic/)
+- [Logic](#logic) — 28 definitions · [full reference](/epsil/reference/logic/)
 - [Collections](#collections) — 127 definitions · [full reference](/epsil/reference/collections/)
 - [Colors](#colors) — 23 definitions · [full reference](/epsil/reference/colors/)
 - [Regular expressions](#regular-expressions) — 4 definitions · [full reference](/epsil/reference/regexp/)
@@ -208,6 +208,7 @@ The [Logic reference](/epsil/reference/logic/) has the full description and the 
 | `implies` | `Implies` | `(antecedent: broadcastable<boolean>, consequent: broadcastable<boolean>) -> boolean` | Logical implication: false only when the antecedent is true and the consequent is false. |
 | `isSatisfiable` | `IsSatisfiable` | `(boolean) -> boolean` | Return `True` when some assignment of truth values to the variables of a boolean expression makes it true, `False` otherwise. |
 | `isTautology` | `IsTautology` | `(boolean) -> boolean` | Return `True` when a boolean expression is true for every assignment of truth values to its variables, `False` otherwise. |
+| `isTrue` | `IsTrue` | `(any) -> boolean` | Return True if the argument evaluates to True, and False otherwise. |
 | `kroneckerDelta` | `KroneckerDelta` | `(value+) -> integer` | Return 1 if the arguments are equal, 0 otherwise. |
 | `minimalCNF` | `MinimalCNF` | `(boolean) -> boolean` | Return a minimal conjunctive normal form (CNF) of a boolean expression: an AND of ORs of its prime implicates with the fewest clauses (for a large expression, the search for the fewest can stop at a budget and give a few more). |
 | `minimalDNF` | `MinimalDNF` | `(boolean) -> boolean` | Return a minimal disjunctive normal form (DNF) of a boolean expression: an OR of ANDs of its prime implicants with the fewest terms (for a large expression, the search for the fewest can stop at a budget and give a few more). |
@@ -325,7 +326,7 @@ The [Collections reference](/epsil/reference/collections/) has the full descript
 | `realNumbers` | `RealNumbers` | constant `set<real>` | The set of all finite real numbers. |
 | `reduce` | `Reduce` | `(xs: collection<T>, reducer: (unknown, T) any -> unknown, initial: value?) -> value where T` | Reduce (fold) a collection to a single value by repeatedly applying a binary function, with an optional initial value. |
 | `repeat` | `Repeat` | `(value: any, count: integer?) -> list` | Produce a sequence by repeating a single value. |
-| `replaceAt` | `ReplaceAt` | `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>)` | Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`. |
+| `replaceAt` | `ReplaceAt` | `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)` | Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`. |
 | `residueClass` | `ResidueClass` | `(k: any, n: any) -> residue` | An element of ℤ/nℤ: the class of the integer `k` modulo `n`. |
 | `rest` | `Rest` | `((T) -> T where T: string) & ((indexed_collection<T>) -> list<T> where T: any)` | Return the collection without the first element. |
 | `reverse` | `Reverse` | `((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)` | Reverse the order of the elements of an indexed collection. |
@@ -415,7 +416,7 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | — | `Greater` | `(any, any*) -> boolean` | Greater-than comparison (strictly greater than). |
 | — | `GreaterEqual` | `(any, any*) -> boolean` | Greater-than-or-equal comparison (greater than or equal to). |
 | `identicallyEqual` | `IdenticallyEqual` | `(any, any) -> boolean` | Identity comparison (`\equiv`). |
-| `isSame` | `IsSame` | `(any, any) -> boolean` | Compare two expressions for structural equality |
+| `isSame` | `IsSame` | `(any, any) -> boolean` | Compare two expressions for structural equality The operands are compared as written: they are not evaluated, so `isSame(1 + 1, 2)` is False. |
 | — | `Less` | `(any, any*) -> boolean` | Less-than comparison (strictly less than). |
 | — | `LessEqual` | `(any, any*) -> boolean` | Less-than-or-equal comparison (less than or equal to). |
 | — | `NotApprox` | `(any, any*) -> boolean` | Negated approximate-equality relation (not approximately equal). |
