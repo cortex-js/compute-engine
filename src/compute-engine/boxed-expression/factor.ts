@@ -25,6 +25,7 @@ import { beginStoreGuard } from './store-guard.js';
 import { holdsKindValue, residueFoldOrKeep } from './residue-class.js';
 import { factorRationalExpression } from '../polynomial/boxed-factor.js';
 import { isMergeable } from './effects-of.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 function hasNonTrivialRadical(value: unknown): boolean {
   return (
@@ -47,9 +48,51 @@ export function together(op: Expression): Expression {
   if (isFunction(op)) {
     if (isRelationalOperator(h)) return ce.function(h, op.ops.map(together));
 
+    // An operator that the host declared with its own definition is another
+    // operation (`isLibraryOperator()`): it is kept, with its operands.
+    if (!isLibraryOperator(op)) return op;
+
     if (h === 'Divide') return op.ops[0].div(op.ops[1]);
 
     if (h === 'Negate') return together(op.ops[0]).neg();
+
+    if (h === 'Multiply') {
+      // A factor that is a sum of fractions is put over one denominator, and
+      // the product is the quotient of the product of the numerators by the
+      // product of the denominators: `x·(1/x + 1/(x + 1))` is
+      // `x·(2x + 1)/(x·(x + 1))`. A product with a collection factor is
+      // kept: its value is element-wise, not one quotient.
+      if (op.ops.some(hasCollectionShape)) return op;
+      const factors = op.ops.map(together);
+      if (factors.every((t, i) => t === op.ops[i])) return op;
+      const num: Expression[] = [];
+      const den: Expression[] = [];
+      for (const t of factors) {
+        if (isFunction(t, 'Divide')) {
+          num.push(t.op1);
+          den.push(t.op2);
+          continue;
+        }
+        // A denominator is not always a `Divide`: `x^(-2)` is one. Only a
+        // power with a negative integer exponent is split: a root of a
+        // quotient is not the quotient of the roots (`sqrt(x/y)` is not
+        // `sqrt(x)/sqrt(y)` for `y < 0`).
+        if (
+          isFunction(t, 'Power') &&
+          t.op2.isInteger === true &&
+          t.op2.isNegative === true
+        ) {
+          den.push(t.op1.pow(t.op2.neg()));
+          continue;
+        }
+        num.push(t);
+      }
+      // A factor whose fractions cancel (`x/(x + y) + y/(x + y)` is `1`)
+      // leaves no denominator: the product of the new factors is the result.
+      // `mul()` combines like factors: `x·(x·y)` is `x²·y`.
+      if (den.length === 0) return mul(...factors);
+      return ce.function('Divide', [mul(...num), mul(...den)]);
+    }
 
     if (h === 'Add') {
       // Fold the terms over a common denominator:
@@ -134,10 +177,11 @@ export function together(op: Expression): Expression {
  * yields the LCD (product / gcd **is** the LCD), so no separate LCD pass is
  * needed.
  *
- * Used by the `Together` **operator** only. The same-denominator simplify rule
- * calls `together()` directly and deliberately keeps the unreduced result: it
- * runs inside the simplify fixpoint, where output stability and cost matter
- * more than presentation.
+ * Used by the `Together` operator, by the Rubi utilities, and by the simplify
+ * rule "put quotients over one denominator", which takes the result only for
+ * a small sum of polynomial quotients and only when it costs less. The
+ * same-denominator simplify rule calls `together()` directly and keeps the
+ * unreduced result.
  *
  * IMPORTANT: does not call `.simplify()` — `cancelCommonFactors` is itself
  * reachable from simplification rules.

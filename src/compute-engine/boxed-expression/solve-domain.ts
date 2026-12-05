@@ -4918,9 +4918,9 @@ function nonRealWhereRestrictedIs(
  * root of `body` is a root of `N`. When the result is not a fraction, it is
  * returned whole: it is `body` with the rewrites above.
  *
- * `together()` leaves a product of fractions as a product
- * (`sin(x)/cos(x)·cos(x)` for `tan(x)·cos(x)`). Such a product is written
- * as one fraction, and a factor that is in the numerator and in the
+ * `together()` writes a product of fractions as one fraction whose
+ * numerator and denominator are products (`(sin(x)·cos(x))/cos(x)` for
+ * `tan(x)·cos(x)`). A factor that is in the numerator and in the
  * denominator is removed from both: the numerator of `tan(x)·cos(x)` is
  * `sin(x)`. This removes only zeros of `N` at points where a denominator of
  * `body` is 0, where `body` is not defined, thus each real root of `body`

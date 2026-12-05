@@ -953,3 +953,116 @@ describe('cancelCommonFactors: nonconstant-but-incomplete univariate GCD', () =>
     expect(cancelCommonFactors(expr, 'x').toString()).toBe('1 / (x + 1)');
   });
 });
+
+// CE-2422: a product with a factor that is a sum of fractions is put over one
+// denominator. The expected value is compared after `Together` too, which
+// writes it as one canonical quotient.
+describe('Together of a product with a sum of fractions', () => {
+  const togetherOp = (latex: string) =>
+    ce.function('Together', [parse(latex)]).evaluate();
+
+  test.each([
+    [
+      '2\\left(\\frac{1}{a+b}-\\frac{1}{a-b}\\right)',
+      '\\frac{-4b}{(a+b)(a-b)}',
+    ],
+    ['x\\cdot\\left(\\frac{1}{x}+\\frac{1}{x+1}\\right)', '\\frac{2x+1}{x+1}'],
+    ['(a^2-b^2)\\left(\\frac{1}{a+b}-\\frac{1}{a-b}\\right)', '-2b'],
+    ['2\\left(\\frac{x}{x+y}+\\frac{y}{x+y}\\right)', '2'],
+    [
+      '\\frac{1}{x}\\left(\\frac{1}{x}+\\frac{1}{y}\\right)',
+      '\\frac{x+y}{x^2y}',
+    ],
+  ])('Together(%s)', (input, expected) => {
+    expect(togetherOp(input).isSame(togetherOp(expected))).toBe(true);
+  });
+
+  // The numerator that `together()` builds for these sums holds a product of
+  // sums inside a sum: `cancelCommonFactors()` expands it at every level
+  // before the GCD. The second sum is in an antiderivative of
+  // `sqrt(a + b x)/sqrt(1 + x^2)` (CE-2390).
+  test('Together of a sum of four quotients over (a + b) and (a − b)', () => {
+    const result = togetherOp(
+      '\\frac{-a^3+ba^2}{a-b}+\\frac{a^3-ba^2}{a+b}+\\frac{-b^3+ab^2}{a+b}+\\frac{b^3-ab^2}{a-b}'
+    );
+    const [num, den] = result.numeratorDenominator;
+    const expand = (x: Expression) => ce.function('Expand', [x]).evaluate();
+    expect(den.isSame(parse('a+b'))).toBe(true);
+    expect(expand(num).isSame(expand(parse('-2b(a^2+b^2)')))).toBe(true);
+  });
+
+  test('Together of a sum of four quotients over (a + ib) and (a − ib)', () => {
+    const result = togetherOp(
+      '\\frac{-a^3+\\imaginaryI ba^2}{a-\\imaginaryI b}+\\frac{a^3-\\imaginaryI ba^2}{a+\\imaginaryI b}+\\frac{-\\imaginaryI b^3+ab^2}{a+\\imaginaryI b}+\\frac{\\imaginaryI b^3-ab^2}{a-\\imaginaryI b}'
+    );
+    expect(result.isSame(togetherOp('-2b^2-2\\imaginaryI ab'))).toBe(true);
+  });
+
+  test('a factor that is a negative power is a denominator', () => {
+    const e = ce.function('Together', [
+      ce.expr(['Multiply', ['Power', 'x', -2], ['Add', 1, ['Divide', 1, 'x']]]),
+    ]);
+    expect(e.evaluate().isSame(togetherOp('\\frac{x+1}{x^3}'))).toBe(true);
+  });
+
+  test('a Multiply declared with its own evaluate handler is kept', () => {
+    const engine = new ComputeEngine();
+    engine.declare('Multiply', {
+      signature: '(number, number) -> number',
+      evaluate: (_ops, { engine }) => engine.number(42),
+    });
+    const product = engine.expr([
+      'Multiply',
+      2,
+      ['Add', ['Divide', 1, 'x'], ['Divide', 1, 'y']],
+    ]);
+    const result = engine.function('Together', [product]).evaluate();
+    expect(result.operator).not.toBe('Divide');
+  });
+
+  test('a root of a quotient is not split', () => {
+    // `sqrt(x/y)` is not `sqrt(x)/sqrt(y)` for `y < 0`.
+    const e = ce.function('Together', [
+      ce.expr([
+        'Multiply',
+        ['Sqrt', ['Divide', 'x', 'y']],
+        ['Add', 1, ['Divide', 1, 'z']],
+      ]),
+    ]);
+    const value = e
+      .evaluate()
+      .subs({ x: ce.number(1), y: ce.number(-1), z: ce.number(1) })
+      .N();
+    expect(value.re).toBeCloseTo(0, 12);
+    expect(value.im).toBeCloseTo(2, 12);
+  });
+
+  test('an Add declared with its own evaluate handler is kept', () => {
+    const engine = new ComputeEngine();
+    engine.declare('Add', {
+      signature: '(number, number) -> number',
+      evaluate: (_ops, { engine }) => engine.number(42),
+    });
+    const sum = engine.expr(['Add', ['Divide', 1, 'x'], ['Divide', 1, 'y']]);
+    const product = engine.expr(['Multiply', 2, sum]);
+    const result = engine.function('Together', [product]).evaluate();
+    expect(result.has('Add')).toBe(true);
+  });
+
+  test('a product with no sum of fractions is kept', () => {
+    const e = parse('x\\cdot(y+1)');
+    expect(togetherOp('x\\cdot(y+1)').isSame(e)).toBe(true);
+  });
+
+  test('a product with a list factor is kept', () => {
+    const e = ce.expr([
+      'Together',
+      [
+        'Multiply',
+        ['List', 1, 2],
+        ['Add', ['Divide', 1, 'x'], ['Divide', 1, 'y']],
+      ],
+    ]);
+    expect(e.evaluate().operator).not.toBe('Divide');
+  });
+});

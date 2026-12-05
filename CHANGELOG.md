@@ -34,7 +34,25 @@
   `isSame(1 + 1, 2)` is `False`, because `1 + 1` and `2` are not written the
   same. To compare the values, write `isTrue(1 + 1 == 2)`.
 
+### Behavior Changes
+
+- **`simplify()` cancels the common factor of a quotient in several unknowns,
+  and puts a small sum of polynomial quotients over one denominator when the
+  result is smaller** (CE-2422). `((x^2 - y^2)/(x + y)).simplify()` was
+  unchanged and is now `x - y`; `simplify()` of
+  `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is now `-2b`. A sum whose
+  quotient is not smaller stays a sum: `1/(x + 1) + 1/(x + 2)`.
+
 ### Resolved Issues
+
+- **`Together` puts a product with a sum of fractions over one denominator**
+  (CE-2422). `Together(x(1/x + 1/(x + 1)))` stayed as it was; it is now
+  `(2x + 1)/(x + 1)`, and `Together((a^2 - b^2)(1/(a + b) - 1/(a - b)))` is
+  `-2b`. `Together` also reduces a sum with a repeated denominator: `Together` of
+  `(ba^2 - a^3)/(a - b) + (a^3 - ba^2)/(a + b) + (ab^2 - b^3)/(a + b) + (b^3 - ab^2)/(a - b)`
+  kept the denominator `(a + b)^2 (a - b)^2`; it is now
+  `-2(b^3 + ba^2)/(a + b)`. With the Rubi rules loaded, the
+  antiderivative of `sqrt(a + bx)/sqrt(1 + x^2)` has 375 nodes, not 1,065.
 
 - **In Epsil, a type error in one of two calls of a function underlines the
   argument at fault, not the whole statement** (CE-2393). In

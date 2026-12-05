@@ -3390,3 +3390,30 @@ describe('A subexpression is simplified once', () => {
     expect(d.re).toBeCloseTo(Math.sin(0.5), 12);
   });
 });
+
+// CE-2422: a quotient in several unknowns loses its common factor, and a small
+// sum of polynomial quotients is put over one denominator when that is smaller.
+describe('Quotients in several unknowns', () => {
+  test.each([
+    ['\\frac{x^2-y^2}{x+y}', 'x-y'],
+    ['(a^2-b^2)\\left(\\frac{1}{a+b}-\\frac{1}{a-b}\\right)', '-2b'],
+    [
+      '(a^2+b^2)\\left(\\frac{1}{a+\\imaginaryI b}-\\frac{1}{a-\\imaginaryI b}\\right)',
+      '-2\\imaginaryI b',
+    ],
+    ['\\frac{a^2-b^2}{a+b}-\\frac{a^2-b^2}{a-b}', '-2b'],
+  ])('simplify(%s)', (input, expected) => {
+    expect(ce.parse(input).simplify().isSame(ce.parse(expected))).toBe(true);
+  });
+
+  test('a sum of quotients that is not smaller over one denominator is kept', () => {
+    expect(ce.parse('\\frac{1}{x+1}+\\frac{1}{x+2}').simplify().operator).toBe(
+      'Add'
+    );
+  });
+
+  test('a sum of quotients of a high degree is kept', () => {
+    const e = ce.parse('\\frac{1}{x^{500000}+1}+\\frac{1}{x^{500000}+2}');
+    expect(e.simplify().isSame(e)).toBe(true);
+  });
+});

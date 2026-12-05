@@ -3,7 +3,7 @@ import { BigDecimal } from '../../big-decimal/index.js';
 import type { Expression } from '../global-types.js';
 import { asExactSmallInteger } from './numerics.js';
 import { add } from './arithmetic-add.js';
-import { expand } from './expand.js';
+import { expand, expandAll } from './expand.js';
 import { multivariateGCD } from './multivariate-gcd.js';
 import { totalDegree } from './polynomial-degree.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
@@ -842,8 +842,19 @@ export function cancelCommonFactors(
 ): Expression {
   if (!isFunction(expr, 'Divide')) return expr;
 
-  const numerator = expr.op1;
-  const denominator = expr.op2;
+  // `getPolynomialCoefficients()` expands one level (`expand()`), so an
+  // operand that holds a product of sums inside a sum, as `together()` builds
+  // it (`(a − b)·((a + b)·(…) + …) + …`), has no coefficients, and
+  // `polynomialGCD()` read it as the zero polynomial. Such an operand is
+  // expanded at every level. When nothing cancels, `expr` is returned as it
+  // is.
+  const expanded = (x: Expression): Expression =>
+    polynomialDegree(x, variable) >= 0 &&
+    getPolynomialCoefficients(x, variable) === null
+      ? expandAll(x)
+      : x;
+  const numerator = expanded(expr.op1);
+  const denominator = expanded(expr.op2);
 
   // A quotient by the number 0 has no common factor to cancel. It is kept by
   // `canonicalDivide` when the numerator may be zero (`x/0` is `0/0` at
