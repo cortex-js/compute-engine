@@ -624,6 +624,7 @@ import {
   isFunctionLiteralParameter,
   isRestParameter,
   isScalarType,
+  optionalParameterTarget,
   capturedTypesWidened,
   resultOutsideCallType,
 } from './function-literal.js';
@@ -22401,6 +22402,11 @@ export function declaredBroadcastElement(
   /** The call that is mapped, when it is a call by name. */
   call?: BoxedFunction
 ): Expression {
+  // In a call of a function literal that maps a slot one rank, an element at
+  // such a slot that `T` does not provably refuse is decided by the
+  // application of the literal (`literalDecidesElement`), as on the lazy
+  // `Map` of the same call.
+  const literalDecides = literalDecidesElement(literal, plan, mask);
   let undecided = false;
   for (let i = 0; i < row.length; i++) {
     if (!mask[i]) continue;
@@ -22431,6 +22437,7 @@ export function declaredBroadcastElement(
       // it binds.
       if (
         !isFunction(el, 'Tuple') &&
+        !literalDecides &&
         call !== undefined &&
         namedElementCall(plan, mask, row)
       )
@@ -22442,6 +22449,11 @@ export function declaredBroadcastElement(
     // `number | tuple<real, real>` and `y := 4`, `y` fits `number`.
     const verdict = elementVerdict(el, t, plan.at(i));
     if (verdict === 'admit') continue;
+    // At a slot that maps to the cells, the application of the literal would
+    // apply the body (`apply()` with `mapElement`), and lose the check of the
+    // slot: the call by name below keeps it.
+    if (verdict === 'undecidable' && literalDecides && slotMapsOneRank(plan, i))
+      continue;
     // With no concrete value, an element that `t` does not provably refuse
     // is decided by the call of the function on it (`namedElementCall`).
     if (
@@ -22484,6 +22496,9 @@ export function declaredBroadcastElement(
  * `number | string` with no value, `G([w, w])` is `[G(w), G(w)]`. Any other
  * such row is an `incompatible-type` error. So is such an element of a
  * function literal applied in place, which has no name to call.
+ *
+ * In a call of a function literal that maps a slot one rank, the cell is
+ * the application of the literal instead (`literalDecidesElement`).
  */
 function namedElementCall(
   plan: BroadcastSlotPlan,
@@ -22495,6 +22510,63 @@ function namedElementCall(
     if (!mask[j]) return true;
     const t = el.type;
     return !t.isUnknown && cannotHoldAList(t.type) && cannotHoldATuple(t.type);
+  });
+}
+
+/**
+ * Whether, in the map of the function literal `literal` over the slots
+ * `mask`, an element with no concrete value that the element type of its
+ * slot does not provably refuse is decided by the application of the
+ * literal to the row (`ApplyWhole`): when a mapped slot maps one rank
+ * (`slotMapsOneRank`), and the literal annotates each such parameter
+ * `broadcastable<T>` with a `T` that can hold a list. The application waits
+ * as an `ApplyWhole` while the type of an argument at such a parameter does
+ * not decide its annotation, and applies the body at any other parameter
+ * (`apply()` with `mapElement`, `function-utils.ts`). A later evaluation
+ * binds the value whole.
+ *
+ * The lazy `Map` of the same call applies the literal with `ApplyWhole`
+ * too (`lazyElementFunction`), so the cell does not depend on the size of
+ * the source. With `G := (a: broadcastable<number | list<number>>) ↦ 2a`
+ * and `v` declared `list<number> | string` with no value, each cell of
+ * `G([v, v])`, and of `G` of a list of 300 `v`, is
+ * `ApplyWhole(⟨literal⟩, v)`. After `v := [1, 2]`, it is `[2, 4]`.
+ *
+ * Not for the name of an operator with a handler plan (`literal` is a
+ * symbol): its element application does not apply a literal.
+ */
+function literalDecidesElement(
+  literal: Expression,
+  plan: BroadcastSlotPlan,
+  mask: ReadonlyArray<boolean>
+): boolean {
+  if (!isFunction(literal, 'Function')) return false;
+  const oneRank = mask.flatMap((m, j) =>
+    m && slotMapsOneRank(plan, j) ? [j] : []
+  );
+  if (oneRank.length === 0) return false;
+  // The application of the literal checks only its own annotations: a
+  // signature declared on the name of the function, with a literal that does
+  // not annotate the parameter (`G: (broadcastable<number | list<number>>)
+  // -> number` assigned `a ↦ 7`), would apply the body to the element.
+  const params = literal.ops.slice(1);
+  return oneRank.every((j) => {
+    const p = params[j];
+    if (p === undefined || isRestParameter(p)) return false;
+    if (isInferredTypedParameter(optionalParameterTarget(p))) return false;
+    const t = declaredParamType(p);
+    // The annotation checks at least what the plan declares: a literal
+    // `(a: broadcastable<number | string | list<number>>) ↦ 7` under a name
+    // declared `(broadcastable<number | list<number>>) -> number` would
+    // admit a string.
+    const declared = plan.at(j).elements;
+    return (
+      typeof t === 'object' &&
+      t.kind === 'broadcastable' &&
+      !cannotHoldAList(t.elements) &&
+      declared !== undefined &&
+      isSubtype(t.elements, declared)
+    );
   });
 }
 

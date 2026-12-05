@@ -2102,31 +2102,155 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
     expect(x.evaluate().json).toEqual(['List', 1, 1]);
   });
 
-  test('a symbol with no value at a parameter that maps one rank stays', async () => {
-    const ce = engine();
-    define(
-      ce,
-      'G',
-      fn(
-        ['Multiply', 2, 'a'],
-        typed('a', 'broadcastable<number | list<number>>')
-      )
+  // The cell is the application of the literal, which waits as an
+  // `ApplyWhole` while the type of the element does not decide the
+  // parameter. The lazy map of a long list has the same cells (CE-2403).
+  describe('a symbol with no value at a parameter that maps one rank stays', () => {
+    const G = fn(
+      ['Multiply', 2, 'a'],
+      typed('a', 'broadcastable<number | list<number>>')
     );
-    ce.declare('w', 'number | string');
-    const x = ce.box(['G', ['List', 'w', 'w']] as never);
-    const held = ['List', ['G', 'w'], ['G', 'w']];
-    expect(value(ce, ['G', 'w']).json).toEqual(['G', 'w']);
-    expect(x.evaluate().json).toEqual(held);
-    expect((await x.evaluateAsync()).json).toEqual(held);
-    ce.assign('w', 4);
-    expect(x.evaluate().json).toEqual(['List', 8, 8]);
-    // The call by name would map again a value that is a list, where the
-    // element binds whole: an element whose type can hold a list is still
-    // an error.
-    ce.declare('v', 'list<number> | string');
-    const v = value(ce, ['G', ['List', 'v', 1]]);
-    expect(errorCode(v.ops![0])).toBe('incompatible-type');
-    expect(v.ops![1].json).toBe(2);
+    const held = (s: string): Json => [
+      'ApplyWhole',
+      engine().box(G as never).json,
+      s,
+    ];
+    const long = (s: string): Json => ['List', ...Array(300).fill(s)];
+
+    test('an element whose type cannot hold a list', async () => {
+      const ce = engine();
+      define(ce, 'G', G);
+      ce.declare('w', 'number | string');
+      const x = ce.box(['G', ['List', 'w', 'w']] as never);
+      const cells = ['List', held('w'), held('w')];
+      expect(value(ce, ['G', 'w']).json).toEqual(['G', 'w']);
+      expect(x.evaluate().json).toEqual(cells);
+      expect((await x.evaluateAsync()).json).toEqual(cells);
+      const lazy = value(ce, ['G', long('w')]);
+      expect(value(ce, ['At', lazy.json, 1]).json).toEqual(held('w'));
+      ce.assign('w', 4);
+      expect(x.evaluate().json).toEqual(['List', 8, 8]);
+      expect(value(ce, ['At', lazy.json, 1]).json).toBe(8);
+    });
+
+    test('an element whose type can hold a list', async () => {
+      // The call by name `G(v)` would map again a value that is a list,
+      // where the element binds whole.
+      const ce = engine();
+      define(ce, 'G', G);
+      ce.declare('v', 'list<number> | string');
+      const x = ce.box(['G', ['List', 'v', 1]] as never);
+      const cells = ['List', held('v'), 2];
+      expect(x.evaluate().json).toEqual(cells);
+      expect((await x.evaluateAsync()).json).toEqual(cells);
+      const lazy = value(ce, ['G', long('v')]);
+      expect(value(ce, ['At', lazy.json, 1]).json).toEqual(held('v'));
+      ce.assign('v', ce.box(['List', 1, 2]));
+      expect(x.evaluate().json).toEqual(['List', ['List', 2, 4], 2]);
+      expect(value(ce, ['At', lazy.json, 1]).json).toEqual(['List', 2, 4]);
+      ce.assign('v', ce.box({ str: 'ab' } as never));
+      expect(errorCode(x.evaluate().ops![0])).toBe('incompatible-type');
+    });
+
+    test('a body that does not read its parameter keeps the check', () => {
+      const ce = engine();
+      define(
+        ce,
+        'G7',
+        fn(7, typed('a', 'broadcastable<number | list<number>>'))
+      );
+      ce.declare('w', 'number | string');
+      const eager = value(ce, ['G7', ['List', 'w', 'w']]);
+      const lazy = value(ce, ['G7', long('w')]);
+      ce.assign('w', ce.box({ str: 'ab' } as never));
+      expect(errorCode(eager.evaluate().ops![0])).toBe('incompatible-type');
+      expect(errorCode(value(ce, ['At', lazy.json, 1]))).toBe(
+        'incompatible-type'
+      );
+    });
+
+    test('a numeric approximation keeps the cell that waits', () => {
+      const ce = engine();
+      define(ce, 'G', G);
+      ce.declare('w', 'number | string');
+      expect(ce.box(['G', ['List', 'w', 'w']] as never).N().json).toEqual([
+        'List',
+        held('w'),
+        held('w'),
+      ]);
+      const lazy = value(ce, ['G', long('w')]);
+      expect(ce.box(['At', lazy.json, 1] as never).N().json).toEqual(
+        held('w')
+      );
+    });
+
+    test('an element at a slot that maps to the cells beside it', () => {
+      // The call by name keeps the check of `b` on the eager route; the
+      // lazy route waits for `w`. Both give the same value when `w` and `m`
+      // get one. A row whose element at the one-rank slot has a value is
+      // CE-2485.
+      const ce = engine();
+      const H = fn(
+        ['Add', 'a', 'b'],
+        typed('a', 'broadcastable<number | list<number>>'),
+        typed('b', 'broadcastable<integer>')
+      );
+      define(ce, 'H', H);
+      ce.declare('w', 'number | string');
+      ce.declare('m', 'number');
+      const eager = value(ce, ['H', ['List', 'w', 'w'], ['List', 'm', 'm']]);
+      expect(eager.json).toEqual([
+        'List',
+        ['H', 'w', 'm'],
+        ['H', 'w', 'm'],
+      ]);
+      const lazy = value(ce, ['H', long('w'), long('m')]);
+      expect(value(ce, ['At', lazy.json, 1]).json).toEqual([
+        'ApplyWhole',
+        engine().box(H as never).json,
+        'w',
+        'm',
+      ]);
+      ce.assign('w', 2);
+      ce.assign('m', 1.5);
+      expect(errorCode(eager.evaluate().ops![0])).toBe('incompatible-type');
+      expect(errorCode(value(ce, ['At', lazy.json, 1]))).toBe(
+        'incompatible-type'
+      );
+      ce.assign('m', 3);
+      expect(eager.evaluate().json).toEqual(['List', 5, 5]);
+      expect(value(ce, ['At', lazy.json, 1]).json).toBe(5);
+    });
+
+    test('a signature declared on the name keeps the call by name', () => {
+      // The literal does not annotate its parameter, so its application
+      // would not check the element. The lazy map of a long list still
+      // applies the literal (CE-2485).
+      const ce = engine();
+      ce.declare('G', '(broadcastable<number | list<number>>) -> number');
+      define(ce, 'G', fn(7, 'a'));
+      ce.declare('w', 'number | string');
+      expect(value(ce, ['G', ['List', 'w', 'w']]).json).toEqual([
+        'List',
+        ['G', 'w'],
+        ['G', 'w'],
+      ]);
+    });
+
+    test('a literal that admits more than the declared signature keeps the call by name', () => {
+      const ce = engine();
+      ce.declare('G', '(broadcastable<number | list<number>>) -> number');
+      define(
+        ce,
+        'G',
+        fn(7, typed('a', 'broadcastable<number | string | list<number>>'))
+      );
+      ce.declare('w', 'number | string');
+      const x = ce.box(['G', ['List', 'w', 'w']] as never);
+      expect(x.evaluate().json).toEqual(['List', ['G', 'w'], ['G', 'w']]);
+      ce.assign('w', ce.box({ str: 'ab' } as never));
+      expect(errorCode(x.evaluate().ops![0])).toBe('incompatible-type');
+    });
   });
 
   test('a symbol with no value declared as a point at a number parameter stays', async () => {

@@ -8056,6 +8056,20 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (whole !== undefined)
           return whole.evaluate(awaitedOperandOptions(options));
         const result = apply(ops[0], ops.slice(1), { mapElement: true });
+        // An argument that the literal refuses is the value, as for `Apply`
+        // (`applyAfterApplication`): a cell that waited
+        // (`ApplyOptions.mapElement`) is evaluated again after its symbol
+        // gets a value.
+        const refused = refusedLiteralArgumentError(
+          result,
+          ops.slice(1),
+          'ApplyWhole',
+          1
+        );
+        if (refused !== undefined) return refused;
+        // A cell that waits is an `ApplyWhole` again: its `N()` would
+        // evaluate this handler again, with no end.
+        if (isFunction(result, 'ApplyWhole')) return result;
         return numericApproximation ? result.N() : result;
       },
       evaluateAsync: async (ops, options) => {
@@ -8067,8 +8081,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           awaitStatements: true,
           mapElement: true,
         });
-        return options.engine.withEvaluationContext(options, () =>
-          options.numericApproximation ? result.N() : result
+        return options.engine.withEvaluationContext(
+          options,
+          () =>
+            refusedLiteralArgumentError(
+              result,
+              ops.slice(1),
+              'ApplyWhole',
+              1
+            ) ??
+            (options.numericApproximation && !isFunction(result, 'ApplyWhole')
+              ? result.N()
+              : result)
         );
       },
     },

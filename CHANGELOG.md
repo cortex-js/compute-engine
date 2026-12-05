@@ -122,6 +122,22 @@
 
 ### Resolved Issues
 
+- **A function whose parameter maps one level of a list gives the same cell
+  for a symbol with no value, whatever the length of the list** (CE-2403).
+  With `G := (a: broadcastable<number | list<number>>) ↦ 2a`, a short list
+  gave a call or an error for each symbol, and a long list, which is mapped
+  lazily, gave `2w`, the body applied to the symbol. Each cell is now the
+  application of the function to the symbol, which waits for its value:
+
+  ```
+  w: number | string        G([w, w])  // now [ApplyWhole((a) => 2a, w), …], was [G(w), G(w)]
+  v: list<number> | string  G([v, v])  // now [ApplyWhole((a) => 2a, v), …], was an error
+  ```
+
+  When the symbol gets a value, the cell binds it whole: with `v := [1, 2]`,
+  the cell is `[2, 4]`, and with `v := "ab"` it is an `incompatible-type`
+  error.
+
 - **In Epsil, a set-builder in the argument of a hold function keeps its
   variable when the calling function has a parameter with the same name**
   (CE-2401). With `hold id(e) = e`,

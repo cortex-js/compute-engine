@@ -265,6 +265,7 @@ import {
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
 import {
+  cannotHoldAList,
   isArrayType,
   isObjectType,
   isSubtype,
@@ -380,6 +381,11 @@ export function _setDeclaredArgumentUndecided(fn: ArgumentUndecidedFn): void {
  * waits for a later evaluation to check the value. A route that calls the
  * literal by name replaces such a node with the call by that name
  * (`apply()`, `applyFunctionLiteral`, `boxed-expression/boxed-function.ts`).
+ *
+ * The set also holds the `ApplyWhole` node that the element of a map waits
+ * as (`ApplyOptions.mapElement`). `isUndecidedLiteralApplication` does not
+ * match it: the element of a map is not replaced by a call by name, which
+ * would map a list value again.
  */
 const UNDECIDED_APPLICATIONS = new WeakSet<Expression>();
 
@@ -3473,9 +3479,11 @@ export type ApplyOptions = Partial<EvaluateOptions> & {
   holdArguments?: boolean;
   /**
    * The application is one element of the map of a `broadcastable<T>`
-   * parameter (`ApplyWhole`). An argument with no value does not
-   * make it wait (`docs/ERROR-MODEL.md`, "A symbolic argument whose type does
-   * not decide"): a length error of the mapped arguments needs the map to run.
+   * parameter (`ApplyWhole`). An argument with no value whose type does not
+   * decide its parameter makes it wait, as an `ApplyWhole`, only at a
+   * parameter that maps one rank (`oneRankParamIndexes`); at any other
+   * parameter the body is applied (`docs/ERROR-MODEL.md`, "A symbolic
+   * argument whose type does not decide").
    */
   mapElement?: boolean;
   /**
@@ -4167,6 +4175,25 @@ export function apply(
       ? (declined ?? result)
       : result;
   return declined ?? fn.engine.function('Apply', [fn, ...args]);
+}
+
+/**
+ * The positions of the parameters of the signature `sig` that map one rank:
+ * declared `broadcastable<T>` where `T` can hold a list
+ * (`slotMapsOneRank` in `boxed-expression/boxed-function.ts`). An element
+ * of such a map binds whole, so an element with no value whose type does
+ * not decide `T` makes the application wait (`ApplyOptions.mapElement`).
+ */
+function oneRankParamIndexes(sig: Type): number[] {
+  if (typeof sig === 'string' || sig.kind !== 'signature') return [];
+  const slots = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  return slots.flatMap(({ type }, i) =>
+    typeof type === 'object' &&
+    type.kind === 'broadcastable' &&
+    !cannotHoldAList(type.elements)
+      ? [i]
+      : []
+  );
 }
 
 /** The function that calls a function literal (`makeLambda()`), kept between
@@ -11285,17 +11312,38 @@ function makeLambda(
     // again. Held arguments are expressions and not values, so they are not
     // checked here. (`docs/ERROR-MODEL.md`, "A symbolic argument whose type
     // does not decide".)
+    //
+    // The element of a map (`mapElement`) waits only for an argument at a
+    // parameter that maps one rank (`broadcastable<T>` where `T` can hold a
+    // list, `oneRankParamIndexes`), as `ApplyWhole`, which binds its
+    // arguments whole when it is evaluated again: `Apply` would map a list
+    // value at that parameter. Both routes of such a map (the eager loop and
+    // the lazy `Map`) apply the literal with `ApplyWhole`, so they give the
+    // same cell. At any other parameter, the element of a map applies the
+    // body: with `h(k: broadcastable<integer>) = 2k` and `m` with no value,
+    // `h([m, 1])` is `[2m, 2]`.
+    const undecidedSignature = (): Type => {
+      const sig = parameterSignature();
+      if (options?.mapElement !== true)
+        return relaxParamSlots(sig, unannotatedParamIndexes);
+      const oneRank = oneRankParamIndexes(sig);
+      return relaxParamSlots(
+        sig,
+        params.flatMap((_, i) =>
+          oneRank.includes(i) && !unannotatedParamIndexes.includes(i) ? [] : [i]
+        )
+      );
+    };
     if (
       ce.strict &&
       hasAuthorAnnotation &&
       options?.holdArguments !== true &&
-      options?.mapElement !== true &&
-      _declaredArgumentUndecided?.(
-        relaxParamSlots(parameterSignature(), unannotatedParamIndexes),
-        evaluatedArgs
-      )
+      _declaredArgumentUndecided?.(undecidedSignature(), evaluatedArgs)
     ) {
-      const undecided = ce._fn('Apply', [fnExpr, ...uncollapsedArgs]);
+      const undecided = ce._fn(
+        options?.mapElement === true ? 'ApplyWhole' : 'Apply',
+        [fnExpr, ...uncollapsedArgs]
+      );
       UNDECIDED_APPLICATIONS.add(undecided);
       return undecided;
     }
