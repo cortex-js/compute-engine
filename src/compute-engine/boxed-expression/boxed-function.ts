@@ -15106,11 +15106,12 @@ function lambdaBroadcastType(
   // that the broadcast does not map (a `set`, a scalar), and the call passes
   // their value whole to the literal at each element of the mapped operands.
   wholeAt?: ReadonlyArray<boolean>,
-  // For a generic signature: its result solved again with some operands
-  // read as one arm of their type (`armResultSolver`). An operand whose
-  // type has an arm that the call maps and an arm that it binds whole is
-  // then typed arm by arm (`operandArmsCallType`). `undefined` for a
-  // signature that is not generic, which is not typed arm by arm.
+  // The result of the signature with some operands read as one arm of their
+  // type (`armResultSolver`): solved again for a generic signature, the
+  // signature result for another. An operand whose type has an arm that the
+  // call maps and an arm that it binds whole is then typed arm by arm
+  // (`operandArmsCallType`). `undefined` for a call that is not typed arm by
+  // arm, such as the call of one combination of arms.
   armResult?: (armTypes: ReadonlyArray<Type | undefined>) => Type
 ): Type | undefined {
   // An operand at a slot declared `broadcastable<P>`, with `P` a point
@@ -15140,6 +15141,45 @@ function lambdaBroadcastType(
       return present === undefined
         ? undefined
         : withMissingAtDepths(present, absence.depths, 0, absence.whole);
+    }
+    // An operand at a slot whose element type cannot hold a list, with an
+    // arm that the slot refuses (a set, a string): the call over a value of
+    // that arm is an `incompatible-type` error, so the call is typed with
+    // the other arms (`withoutRefusedArms`), and the result of a generic
+    // signature is solved again for them. Typed with the whole union, which
+    // is not a scalar-or-list union, the scalar arm and the rank of the list
+    // arm were lost: with `f: (x: broadcastable<T>) -> tuple<T, T> where
+    // T: number` and `u: integer | list<integer> | set<integer>`, `f(u)`
+    // was typed `list<tuple<integer, integer>>`, and `f(5)` is `(5, 5)`.
+    const kept = ops.map((x, i) => {
+      const slot = slots.at(i);
+      return slot.mappable &&
+        slot.elements !== undefined &&
+        !slotMapsOneRank(slots, i)
+        ? withoutRefusedArms(x.type, slot.elements)
+        : undefined;
+    });
+    if (kept.some((t) => t !== undefined)) {
+      const keptOps = ops.map((x, i) => {
+        const t = kept[i];
+        return t === undefined
+          ? x
+          : lambdaCallOperandOfDescriptor(describeType(t));
+      });
+      return lambdaBroadcastType(
+        keptOps,
+        armResult?.(kept) ?? perElementResult,
+        slots,
+        inferredResult,
+        generic,
+        derive,
+        literal,
+        undefined,
+        undefined,
+        armResult === undefined
+          ? undefined
+          : (arms) => armResult(arms.map((t, i) => t ?? kept[i]))
+      );
     }
   }
   const typeAt = (i: number): Type => operandTypes?.[i] ?? ops[i].type;
@@ -15312,7 +15352,11 @@ function lambdaBroadcastType(
   // for a set, one pair, is not. Each combination is typed with the operand
   // facts of its arms (`armOperand`) and with the result of the signature
   // solved for these arms. A generic literal is not derived from its body,
-  // so the combination gets no `derive`.
+  // so the combination gets no `derive`. A signature that is not generic
+  // has one result for every arm (`armResultSolver`), and its combinations
+  // are not derived from the body either: with
+  // `f: (x: broadcastable<value>) -> tuple<value, value>`, the same `u` gives
+  // `list<tuple<value, value>> | tuple<value, value>`.
   if (operandTypes === undefined && armResult !== undefined) {
     const byArms = operandArmsCallType(
       ops.map((x, i) =>
@@ -16066,7 +16110,12 @@ function liftedResultWithinBounds(
  * an operand that is read as it is (`actuals()[i]`). The result is solved
  * under `ctx` and read within the declared bounds, as the result of the
  * call over the whole operands is (`liftedResultWithinBounds`).
- * `undefined` for a signature that is not generic.
+ *
+ * For a signature that is not generic, the function gives `result`, the
+ * result of the signature, for every arm. A declared result describes the
+ * value that the call binds whole, and a result inferred from the body was
+ * inferred with the parameter typed as its element type. `undefined` when
+ * there is no signature.
  *
  * With `(x: broadcastable<T>) -> tuple<T, T>` and an operand of type
  * `list<integer> | set<integer>`, the arm `list<integer>` binds `T` to
@@ -16077,9 +16126,11 @@ function liftedResultWithinBounds(
 function armResultSolver(
   sig: Type | undefined,
   actuals: () => ReadonlyArray<SolveActual>,
-  ctx: ArmInferenceContext
+  ctx: ArmInferenceContext,
+  result: Type
 ): ((armTypes: ReadonlyArray<Type | undefined>) => Type) | undefined {
-  if (sig === undefined || !isPolymorphicType(sig)) return undefined;
+  if (sig === undefined) return undefined;
+  if (!isPolymorphicType(sig)) return () => result;
   return (armTypes) => {
     const whole = actuals();
     const read = armTypes.map((t, i) =>
@@ -16253,7 +16304,12 @@ function lambdaCallTypeOverDescriptors(
       lambdaLiteralOf(def),
       undefined,
       undefined,
-      armResultSolver(sig, () => actuals, { threadable: true, resolver })
+      armResultSolver(
+        sig,
+        () => actuals,
+        { threadable: true, resolver },
+        lambdaResult
+      )
     );
   }
 
@@ -16349,7 +16405,7 @@ function lambdaCallTypeOverDescriptors(
     heldValue,
     undefined,
     undefined,
-    armResultSolver(sig, () => actuals, solveContext)
+    armResultSolver(sig, () => actuals, solveContext, liftedResult)
   );
 }
 
@@ -16415,6 +16471,13 @@ const MAX_OPERAND_ARM_COMBINATIONS = 8;
  * the same `f` and `c: collection<integer>`, `f(c)` is `[(1, 1), (2, 2)]`
  * for `c := [1, 2]` and `(Set(1, 2), Set(1, 2))` for `c := Set(1, 2)`.
  *
+ * An arm of an abstract indexed collection type (`indexed_collection<E>`)
+ * is a mapped arm, and its values that the call binds whole, a tuple and,
+ * when a string is a value of the type, a string, give one more arm that binds
+ * whole (`wholeReadingOfIndexedCollection`). With the same `f` and
+ * `v: indexed_collection<integer>`, `f(v)` is `((1, 2), (1, 2))` for
+ * `v := (1, 2)`.
+ *
  * The rule applies when `t0`, read through its transparent aliases, has at
  * least one arm that the call maps (`isMappedActual`, or an abstract
  * collection) and at least one arm that it passes whole. It does not apply
@@ -16431,6 +16494,8 @@ function operandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
   for (const arm of arms) {
     if (isMappedActual(arm)) {
       mappedArms.push(arm);
+      const whole = wholeReadingOfIndexedCollection(arm);
+      if (whole !== undefined) wholeArms.push(whole);
       continue;
     }
     wholeArms.push(arm);
@@ -16458,11 +16523,6 @@ function operandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
  * `u: broadcastable<integer> | set<integer>`, `u := 5` is a value of the
  * `broadcastable<integer>` arm, and the call does not map it. Such an
  * operand is not typed arm by arm.
- *
- * An `indexed_collection<E>` arm is read as mapped, as it is when the
- * operand has no other arm. A tuple is a value of that type too, and the
- * call binds it whole, so the type of the call does not hold that value
- * (issue CE-2319).
  */
 function definiteOperandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
   const arms = operandArms(t0);
@@ -16692,6 +16752,56 @@ function unfoldedUnionArms(t0: Type): ReadonlyArray<Type> | undefined {
   visit(t0, undefined);
   if (cyclic || arms.length < 2) return undefined;
   return arms;
+}
+
+/**
+ * The type `t0` of an operand at a `broadcastable<E>` slot whose `E` cannot
+ * hold a list, without the arms that the slot refuses: a set, a dictionary,
+ * a record or a string that is not an `E`. The call over a value of such an
+ * arm is an `incompatible-type` error, which a type need not hold. With
+ * `E = number`, `integer | list<integer> | set<integer>` gives
+ * `integer | list<integer>`. `undefined` when `t0` is not a union, when it
+ * has no such arm, or when every arm is such an arm.
+ */
+function withoutRefusedArms(t0: Type, elements: Type): Type | undefined {
+  const arms = unfoldedUnionArms(t0);
+  if (arms === undefined) return undefined;
+  const refused = (arm: Type): boolean => {
+    const isRefusedKind =
+      arm === 'set' ||
+      arm === 'dictionary' ||
+      arm === 'record' ||
+      (typeof arm === 'object' &&
+        (arm.kind === 'set' ||
+          arm.kind === 'dictionary' ||
+          arm.kind === 'record')) ||
+      isSubtype(arm, 'string');
+    return isRefusedKind && provablyDisjoint(arm, elements);
+  };
+  const rest = arms.filter((arm) => !refused(arm));
+  if (rest.length === arms.length || rest.length === 0) return undefined;
+  return rest.length === 1 ? rest[0] : { kind: 'union', types: rest };
+}
+
+/**
+ * The type of the values of an abstract indexed collection type `t0` that
+ * a call binds whole at a `broadcastable<T>` parameter whose `T` can hold a
+ * list: a tuple, and a string when a string is a value of `t0` (a bare
+ * `indexed_collection`, `indexed_collection<character>`,
+ * `indexed_collection<any>`). A list or a range of `t0` is mapped. The type is
+ * not `t0` itself, because the type solver maps an `indexed_collection<E>`
+ * actual to its elements (`isMappedActual`). `undefined` for another type.
+ */
+function wholeReadingOfIndexedCollection(t0: Type): Type | undefined {
+  const t = resolveTypeAlias(t0);
+  if (
+    t !== 'indexed_collection' &&
+    !(typeof t === 'object' && t.kind === 'indexed_collection')
+  )
+    return undefined;
+  return isSubtype('string', t)
+    ? { kind: 'union', types: ['tuple', 'string'] }
+    : 'tuple';
 }
 
 /** The indexed counterpart of an abstract collection type: `indexed_collection<E>`
@@ -17800,7 +17910,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         armResultSolver(
           resolvedOf(),
           () => expr.ops.map((x) => actualOfOperand(x)),
-          { threadable: true }
+          { threadable: true },
+          lambdaResult
         )
       );
       // Through `applyContractB` directly, NOT `maybeAbsorb`: the
@@ -18029,7 +18140,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         armResultSolver(
           sig,
           () => expr.ops.map((x) => actualOfOperand(x)),
-          solveContext
+          solveContext,
+          liftedResult
         )
       );
       if (lifted !== undefined) return lifted;

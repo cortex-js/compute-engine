@@ -100,6 +100,28 @@
 
 ### Resolved Issues
 
+- **The type of a call of a function with a `broadcastable<T>` parameter
+  holds its value when the argument can be a list or a value that the call
+  does not map** (CE-2319). Three cases were typed as the list map only:
+  - A signature that is not generic. With
+    `f: (x: broadcastable<value>) -> tuple<value, value>` and
+    `u: list<integer> | set<integer>`, `f(u)` was typed
+    `list<tuple<value, value>>`, but the value for `u := Set(1, 2)` is one
+    pair. The type is now `list<tuple<value, value>> | tuple<value, value>`.
+  - A `T` that cannot hold a list, with a set or a string arm, which the
+    parameter refuses. With
+    `f: (x: broadcastable<T>) -> tuple<T, T> where T: number` and
+    `u: integer | list<integer> | set<integer>`, `f(u)` was typed
+    `list<tuple<integer, integer>>`, but the value for `u := 5` is `(5, 5)`.
+    The type is now
+    `list<tuple<integer, integer>> | tuple<integer, integer>`, and with
+    `u: list<list<integer>> | set<integer>` it is
+    `list<list<tuple<integer, integer>>>`.
+  - An argument of type `indexed_collection<E>`, which can hold a tuple that
+    the call binds whole. With `f: (x: broadcastable<T>) -> tuple<T, T>`,
+    `f(u)` is now `list<tuple<integer, integer>> | tuple<tuple, tuple>` for
+    `u: indexed_collection<integer>`.
+
 - **The type of a call of a function with a parameter declared
   `broadcastable<number>` holds its value when the argument can hold a tuple
   that its type does not state** (CE-2315): a union with a tuple arm, an

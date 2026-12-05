@@ -55,7 +55,11 @@ describe('type-variable binding over bare collection operands', () => {
     expect(ce.box(['f', 'pl']).type.toString()).toBe('list<list<integer>>');
     ce.declare('bl', 'list');
     expect(ce.box(['f', 'bl']).type.toString()).toBe('list<list<any>>');
+    // A bare indexed collection can also hold a tuple or a string, which the
+    // call binds whole (CE-2319).
     ce.declare('bic', 'indexed_collection');
-    expect(ce.box(['f', 'bic']).type.toString()).toBe('list<list<any>>');
+    expect(ce.box(['f', 'bic']).type.toString()).toBe(
+      'list<list<any>> | list<string | tuple>'
+    );
   });
 });
