@@ -2940,7 +2940,7 @@ export class Parser {
       if (!isForward) {
         this.errorAtToken(
           nameToken,
-          `Unknown type "${name}"`,
+          `Unknown type \`${name}\``,
           'Syntax error. The type was not recognized.'
         );
       }

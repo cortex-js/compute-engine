@@ -788,7 +788,7 @@ export function collectionElementType(type: Readonly<Type>): Type | undefined {
 
   // The tuple type is built directly: parsing `tuple<string, …>` from the
   // string form of the value type fails for a type variable
-  // (`dictionary<T>` gave `Unknown type "T"`).
+  // (`dictionary<T>` gave ``Unknown type `T` ``).
   if (type.kind === 'dictionary')
     return {
       kind: 'tuple',

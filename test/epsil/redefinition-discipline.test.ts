@@ -70,7 +70,7 @@ describe('SAME-SCOPE RE-DECLARATION — `let`/`const` (ruled 2026-09-05)', () =>
     const [d] = diagnostics;
     expect(d.message).toEqual([
       'static-type-error',
-      'variable redeclaration: a',
+      expect.stringContaining('`a`'),
       'let a = 2',
       'variable-redeclaration',
     ]);
@@ -203,7 +203,7 @@ describe('SAME-SCOPE RE-DECLARATION — `let`/`const` (ruled 2026-09-05)', () =>
     expect(diagnostics.map((d) => d.message)).toEqual([
       [
         'static-type-error',
-        'variable redeclaration: a',
+        expect.stringContaining('`a`'),
         'let (a, b) = (2, 3)',
         'variable-redeclaration',
       ],

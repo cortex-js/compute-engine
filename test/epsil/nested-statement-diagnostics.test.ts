@@ -161,7 +161,9 @@ describe('EPSIL NESTED STATEMENT DIAGNOSTICS', () => {
     const r = run(
       'function p(a, b) { a + b }\nlet xs = []\nfor i in [1] { xs = [p(1, 2, i)] }\nxs'
     );
-    expect(r.codes).toEqual(['static-type-error', 'runtime-error']);
+    // The static check reports the call, and the run does not report it a
+    // second time.
+    expect(r.codes).toEqual(['static-type-error']);
     expect(r.diagnostics[0].message[3]).toBe('unexpected-argument');
     expect(r.diagnostics[0].notes?.length ?? 0).toBeGreaterThan(0);
   });

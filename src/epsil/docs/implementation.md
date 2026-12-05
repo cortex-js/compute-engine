@@ -1421,7 +1421,7 @@ const c = 6.28
 A **named literal function-type annotation binds the initializer's
 parameters** (the "lambda lift" — see
 [Declarations](/epsil/declarations/#function-type-annotations-bind-their-parameter-names)):
-before lowering, the parser wraps a non-lambda initializer in a `Function`
+before lowering, the parser wraps an initializer that is not a function literal in a `Function`
 whose parameters come from the annotation, so the declared value is exactly
 what the explicit `=>` spelling produces:
 
@@ -1659,7 +1659,7 @@ gives `{"str": "oo"}`, and `f(-oo) = …` gives `{"str": "-oo"}`. The `Infinity`
 spelling is normalized to `oo` on the way in — `f(Infinity) = …` also lowers to
 `{"str": "oo"}` — so the two spellings produce the same clause.
 
-### Anonymous functions
+### Function literals
 
 ```epsil
 x => x + 1
@@ -1689,7 +1689,7 @@ f = x => x + 1
 ["Assign", "f", ["Function", ["Add", "x", 1], "x"]]
 ```
 
-A zero-parameter lambda is a `Function` with only a body:
+A zero-parameter function literal is a `Function` with only a body:
 
 ```epsil
 () => 42
@@ -2002,9 +2002,9 @@ for x in a in b { x }
 
 `break` and `continue` lower to the engine's `Break()` / `Continue()`
 primitives, and serialize back in that call form. The rule that a `break` may
-not cross a function or lambda boundary is not a style choice: the engine's
+not cross a function or function literal boundary is not a style choice: the engine's
 `Block` short-circuits on `Break`/`Continue` structurally, so a `Break`
-returned out of a lambda body would otherwise transfer control to whatever loop
+returned out of a function literal body would otherwise transfer control to whatever loop
 happened to be running. The engine's `Break(v)` — which makes the loop evaluate
 to `v` — has no Epsil spelling yet.
 

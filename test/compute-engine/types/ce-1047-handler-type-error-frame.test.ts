@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { declareHidden } from '../../utils';
 
 const scopedEngine = new ComputeEngine();
 
@@ -113,7 +114,7 @@ describe('THE FRAME OF A TYPE ERROR MADE BY THE HANDLER OF AN OPERATOR', () => {
 
 describe('THE EPSIL LOCATION OF THE ERROR', () => {
   function underlines(src: string): string[] {
-    const result = executeEpsil(new ComputeEngine(), src);
+    const result = executeEpsil(declareHidden(new ComputeEngine()), src);
     const at = src.indexOf('let v');
     return result.diagnostics
       .filter(
@@ -132,7 +133,7 @@ describe('THE EPSIL LOCATION OF THE ERROR', () => {
     ['let v = 2^w + 1', 'w'],
     ['let v = Max(Sin(w), 1)', 'w'],
   ])('%s underlines %s', (stmt, expected) => {
-    expect(underlines(`let w: any = "s"\n${stmt}\n0`)).toEqual([expected]);
+    expect(underlines(`let w: any = hidden("s")\n${stmt}\n0`)).toEqual([expected]);
   });
 
   test('an error in the body of a called function underlines the call', () => {

@@ -153,7 +153,7 @@ describe('EPSIL TYPE ANNOTATIONS — recovery', () => {
   test('…and so does one in a bare annotation', () => {
     const source = 'x: notatype = 5\nlet a = 0\na + 1';
     expect(diagnosticsOf(source)).toEqual([
-      ['type-annotation-error', 'Unknown type "notatype"'],
+      ['type-annotation-error', 'Unknown type `notatype`'],
     ]);
     expect(recovered(source)).toBe('let a = 0\na + 1');
   });
@@ -162,7 +162,7 @@ describe('EPSIL TYPE ANNOTATIONS — recovery', () => {
     // The bad parameter survives UNTYPED; `y`'s annotation and the body parse.
     const source = 'function f(x: nosuch, y: integer) { y }';
     expect(diagnosticsOf(source)).toEqual([
-      ['type-annotation-error', 'Unknown type "nosuch"'],
+      ['type-annotation-error', 'Unknown type `nosuch`'],
     ]);
     expect(recovered(source)).toBe('function f(x, y: integer) {y}');
   });
@@ -170,7 +170,7 @@ describe('EPSIL TYPE ANNOTATIONS — recovery', () => {
   test('…including when the malformed annotation is the LAST parameter', () => {
     const source = 'function f(y: integer, x: nosuch) { y }';
     expect(diagnosticsOf(source)).toEqual([
-      ['type-annotation-error', 'Unknown type "nosuch"'],
+      ['type-annotation-error', 'Unknown type `nosuch`'],
     ]);
     expect(recovered(source)).toBe('function f(y: integer, x) {y}');
   });
@@ -189,7 +189,7 @@ describe('EPSIL TYPE ANNOTATIONS — recovery', () => {
   test('a malformed annotation in a mapsto parameter list', () => {
     const source = 'let g = (x: nosuch, y: integer) => y';
     expect(diagnosticsOf(source)).toEqual([
-      ['type-annotation-error', 'Unknown type "nosuch"'],
+      ['type-annotation-error', 'Unknown type `nosuch`'],
     ]);
     // The list stays a two-parameter lambda (the bad parameter untyped).
     expect(recovered(source)).toBe('let g = (x, y: integer) => y');
@@ -202,7 +202,7 @@ describe('EPSIL TYPE ANNOTATIONS — recovery', () => {
     // `unexpected-symbol }`.
     const source = 'let x: record{id: nosuch} = 1\nlet a = 0\na + 1';
     expect(diagnosticsOf(source)).toEqual([
-      ['type-annotation-error', 'Unknown type "nosuch"'],
+      ['type-annotation-error', 'Unknown type `nosuch`'],
     ]);
     expect(recovered(source)).toBe('let a = 0\na + 1');
   });

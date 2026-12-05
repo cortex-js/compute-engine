@@ -61,7 +61,7 @@ function scaled(x: number, factor: number = 2) -> number { x * factor }
 ```
 
 `scaled(3)` is `6` and `scaled(3, 5)` is `15`. The same spelling works in
-every form of definition, and in an anonymous function:
+every form of definition, and in a function literal:
 
 ```epsil
 scaled(x, factor = 2) = x * factor
@@ -147,7 +147,7 @@ body:
 - **Anonymous** (`x => …`) when the function is an argument to another
   function and a name would add nothing: `map(x => x^2, xs)`.
 
-An anonymous function can have a multi-statement body too, by making that body
+A function literal can have a multi-statement body too, by making that body
 a [`do` block](#do-block-expressions) — but at that point a named `function` is
 usually clearer.
 
@@ -388,7 +388,7 @@ g()   // ➔ 4
 
 `hold` is a contextual keyword, like `type`: it claims a statement only as
 the prefix of a function definition, and stays a legal identifier everywhere
-else (`let hold = 5`, `hold(2)`). Anonymous functions have no hold form.
+else (`let hold = 5`, `hold(2)`). Function literals have no hold form.
 
 ### Bound-variable parameters: `bind`
 
@@ -474,9 +474,9 @@ twice(x) = 2x
 about(twice)
 ```
 
-### Anonymous functions
+### Function literals
 
-An anonymous function uses the ASCII mapsto arrow `=>` (`⇒` in fancy-symbol
+A function literal uses the ASCII mapsto arrow `=>` (`⇒` in fancy-symbol
 output, and `↦` is accepted as input too);
 `->` itself is taken by `KeyValuePair` and by function types in annotations,
 so the two arrows never collide. The same `=>` separates a `match` case from
@@ -498,7 +498,7 @@ assignment:
 let f = x => x + 1
 ```
 
-A lambda can take **no** parameters — an empty parameter list `()` before the
+A function literal can take **no** parameters — an empty parameter list `()` before the
 arrow:
 
 ```epsil
@@ -508,7 +508,7 @@ arrow:
 The last parameter can be a **rest parameter**, written `...name`. It has no
 position of its own: it binds one name to a tuple of every argument after the
 parameters before it, and that tuple is empty when the call supplies none. So a
-lambda with a rest parameter accepts any number of arguments:
+function literal with a rest parameter accepts any number of arguments:
 
 ```epsil
 (a, ...rest) => (a, rest)
@@ -550,7 +550,7 @@ Writing `->` where a function was meant — `(x, y) -> x + y`,
 fixit. The editor reads it as the intended function, and the program does
 not run until the arrow is fixed. And
 when a declaration's annotation is a function type with named parameters, the
-lambda can be omitted entirely — `const f : (x: number) -> number = x^2 + 1`
+function literal can be omitted entirely — `const f : (x: number) -> number = x^2 + 1`
 binds `x` from the annotation. See
 [Function-type annotations](/epsil/declarations/#function-type-annotations-bind-their-parameter-names).
 
@@ -854,13 +854,13 @@ If the guard is undecidable for a symbolic subject, the case falls through to
 the next one — consistent with `match`'s totality, a guard never leaves the
 whole expression inert.
 
-The case arrow `=>` is the same arrow that builds an anonymous function, so a
+The case arrow `=>` is the same arrow that builds a function literal, so a
 guard ends at the first `=>` written at the case's own level: in
-`n if valid => n` the guard is `valid` and the body is `n`, never the lambda
-`valid => n`. A lambda genuinely wanted in a pattern or a guard is
+`n if valid => n` the guard is `valid` and the body is `n`, never the function literal
+`valid => n`. A function literal genuinely wanted in a pattern or a guard is
 parenthesized — `n if (f => f)(n) => n` — which costs nothing, since a bare
-lambda as a guard is a function value and therefore always true. A case BODY
-has no such restriction: `0 => x => x + 1` is a case whose result is a lambda.
+function literal as a guard is a function value and therefore always true. A case BODY
+has no such restriction: `0 => x => x + 1` is a case whose result is a function.
 
 ### Destructuring
 
@@ -1438,7 +1438,7 @@ The implicit argument only fills a hole. A call that is already complete is
 never rewritten: `xs |> f(y)` applies the *value* of `f(y)` to `xs`, exactly
 as if the pipe were not there.
 
-A one-parameter **lambda** stage over a collection is applied to each
+A one-parameter **function literal** stage over a collection is applied to each
 element (an implicit `map`), so the pipeline above can shed its `map`
 entirely — `[1, 2, 3] |> n => n^2` and `[1, 2, 3] |> _^2` also produce
 `[1, 4, 9]`. See [the pipe operator](/epsil/operators/#pipe) for the exact
@@ -1514,7 +1514,7 @@ if a { if b { 1 } }
 
 To use a statement block **in expression position** — where a bare `{ … }`
 would be the collection grammar — prefix it with `do`. `do { … }` opens a
-statement block usable anywhere an expression can appear: a lambda body, an
+statement block usable anywhere an expression can appear: a function literal body, an
 assignment right-hand side, a function argument. Its value is its last
 statement, and it pushes its own lexical scope, exactly like a keyword-led
 block:
@@ -1523,8 +1523,8 @@ block:
 let y = do { let t = 3; t + 1 }
 ```
 
-Because a lambda body is an ordinary expression, `x => do { … }` gives a
-lambda the same multi-statement body a named `function` has — so a closure
+Because a function literal body is an ordinary expression, `x => do { … }` gives a
+function literal the same multi-statement body a named `function` has — so a closure
 whose body runs several statements is written with `do`:
 
 ```epsil
@@ -1572,8 +1572,8 @@ A program with this diagnostic does not run. In MathJSON, a `Break` or a
 `Block` is the error `control-outside-loop`: it does not end a loop of the
 caller, and the next statements of the block run.
 
-The loop context **resets at every function and lambda boundary**. A `break`
-written inside a function or lambda defined in a loop body does not target
+The loop context **resets at every function and function literal boundary**. A `break`
+written inside a function or function literal defined in a loop body does not target
 that loop — it is outside a loop, and diagnosed:
 
 <!-- epsil-test: expect-diagnostics -->

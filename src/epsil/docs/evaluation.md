@@ -653,8 +653,10 @@ value produced by an earlier statement would otherwise vanish silently. Each
 a `runtime-error` diagnostic — for example an assignment to an element past
 the end of a list (`xs[5] = 9` when `xs` has three elements), or reassigning
 a library constant such as
-`Pi`. A same-program `const` write rejected during preparation is already
-reported by the static check and is not reported a second time at runtime.
+`Pi`. An error that the static check already reported is not reported a
+second time at runtime: a diagnostic of the check with the same error code and
+the same range stands for both. So `let s = "x"; print(s * 2)` gives one
+diagnostic, on `s`.
 
 The same applies inside a block: a statement of a loop body, a function body
 or an `if` branch whose value is discarded and holds an error is reported, once

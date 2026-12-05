@@ -83,9 +83,8 @@ function run(source: string, engine = ce): string {
 function codes(source: string, engine = ce): string[] {
   return executeEpsil(engine, source).diagnostics.map((d) => {
     const parts = Array.isArray(d.message) ? d.message : [d.message];
-    return parts[0] === 'runtime-error'
-      ? String(parts[parts.length - 1])
-      : String(parts[0]);
+    // The engine code of a `runtime-error` is the fourth element.
+    return parts[0] === 'runtime-error' ? String(parts[3]) : String(parts[0]);
   });
 }
 
@@ -680,13 +679,14 @@ describe('a later batch re-runs a conformance with a block', () => {
   test('two blocks for the same ancestor in one batch are a duplicate', () => {
     const engine = new ComputeEngine();
     declareHierarchy(engine);
+    // The static check reports the collision, and the run does not report
+    // it a second time.
     expect(
-      codes(
-        `${MONEY}\ntype Money is PartialOrder { ${COMPARE} }\n${floorRingBlock(COMPARE, ADD, MUL, FLOOR)}\n1`,
-        engine
-      )
-      // The static pre-pass sees the collision too (`static-type-error`).
-    ).toContain('protocol-implementation-duplicate');
+      executeEpsil(
+        engine,
+        `${MONEY}\ntype Money is PartialOrder { ${COMPARE} }\n${floorRingBlock(COMPARE, ADD, MUL, FLOOR)}\n1`
+      ).diagnostics.map((d) => d.code)
+    ).toEqual(['protocol-implementation-duplicate']);
   });
 });
 

@@ -194,12 +194,12 @@ describe('A1 — what is sugar and what is not', () => {
     // erroring code. A body half of which already names types is not the
     // sugar, so `blob` stays a typo, not a variant.
     const [, d] = outcome('type X = integer | blob');
-    expect(d).toEqual(['type-annotation-error,Unknown type "blob"']);
+    expect(d).toEqual(['type-annotation-error,Unknown type `blob`']);
   });
 
   test('a SINGLE bare arm is not a union, so a typo stays a typo', () => {
     const [, d] = outcome('type X = blob');
-    expect(d).toEqual(['type-annotation-error,Unknown type "blob"']);
+    expect(d).toEqual(['type-annotation-error,Unknown type `blob`']);
   });
 
   test('`type alias` is never the sugar', () => {
@@ -301,7 +301,7 @@ describe('A3 — the sum names itself in a payload, with no marker', () => {
     const [, d] = outcome(
       'type early = wrap(v: later) | none\ntype later = tuple<integer>'
     );
-    expect(d).toEqual(['type-annotation-error,Unknown type "later"']);
+    expect(d).toEqual(['type-annotation-error,Unknown type `later`']);
   });
 });
 

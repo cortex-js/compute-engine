@@ -487,7 +487,7 @@ export function verifyVariance(
       code: 'generic-alias-unused-parameter',
       message: `The type parameter${unused.length === 1 ? '' : 's'} \`${unused
         .map((p) => p.name)
-        .join('`, `')}\` of "${typeName}" ${
+        .join('`, `')}\` of \`${typeName}\` ${
         unused.length === 1 ? 'is' : 'are'
       } never used in its definition`,
       analysis,

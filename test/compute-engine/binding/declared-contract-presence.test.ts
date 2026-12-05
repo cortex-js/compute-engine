@@ -278,7 +278,7 @@ describe('the Epsil routes', () => {
       'let zs: list<real> = [4.5]\nlet i: integer = 1\nlet r: real = zs[i]\nlet s: string = r\ns'
     );
     expect(u.diagnostics.join('\n')).toMatch(
-      /static-type-error The value "r" of type "real" is not compatible with the declared type "string"/
+      /static-type-error The value `r` of type `real` is not compatible with the declared type `string`/
     );
   });
 });

@@ -138,7 +138,9 @@ describe('THE DECLARED SIGNATURE IS KEPT', () => {
   test('the paired signature applies before executable statements', () => {
     const src = 'let a = String(g(1.5))\nlet g: (integer) -> integer\nfunction g(k) { 2 * k }\na';
     const result = epsil(src);
-    expect(result.diagnostics).toHaveLength(2);
+    // One diagnostic: the run does not report the error of the static check
+    // a second time.
+    expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics.every((d) => d.includes('incompatible-type'))).toBe(true);
     expect(JSON.stringify(result.value)).toContain('incompatible-type');
     expect(blockErrors(src)).toContain('variable-redeclaration');
@@ -548,10 +550,11 @@ describe('PROGRAM CANONICAL ORDER AND VALUE DECLARATIONS', () => {
       'let c = "s"\nlet a = String(g())\nfunction g() { c^2 }\n[a, g()]'
     );
     expect((value as unknown[])[0]).toBe('g()');
-    expect(diagnostics).toHaveLength(2);
+    // One diagnostic: the run does not report the error of the static check
+    // a second time.
+    expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0]).toContain('static-type-error');
-    expect(diagnostics[1]).toContain('in DefineFunction argument 2');
-    expect(diagnostics[1]).toContain('incompatible-type');
+    expect(diagnostics[0]).toContain('incompatible-type');
   });
 
   test('a body that uses a variable that an earlier program declared', () => {

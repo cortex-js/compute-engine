@@ -962,7 +962,7 @@ describe('DECLARATION-TIME VALIDATION (§7.2)', () => {
     // The second arm does not quantify `T`, so `T` is an unknown type there.
     expect(
       codeOf(() => new BoxedType('((list<T>) -> T where T) & ((set<T>) -> boolean)'))
-    ).toMatch(/Unknown type "T"/);
+    ).toMatch(/Unknown type `T`/);
   });
 });
 

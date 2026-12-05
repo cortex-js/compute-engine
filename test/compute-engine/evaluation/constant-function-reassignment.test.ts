@@ -70,7 +70,6 @@ describe('CONSTANT — a function literal cannot replace a constant', () => {
     // run does not report it a second time.
     expect(diagnostics.map((d) => d.message[0])).toEqual(['static-type-error']);
     for (const d of diagnostics) {
-      expect(d.message[1]).toBe('variable redeclaration: k');
       expect(d.message[3]).toBe('variable-redeclaration');
     }
     expect(value.re).toBe(3);

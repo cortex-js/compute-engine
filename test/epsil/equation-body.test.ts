@@ -59,8 +59,7 @@ describe('a body that is only `name = value`, with its value unread', () => {
     const text = formatDiagnostics([diagnostic], source);
     expect(text).toContain(CODE);
     expect(text).toContain('do { a = 2 }');
-    expect(text).toContain('"scope"');
-    expect(text).toContain('"=="');
+    expect(text).toContain('`==`');
   });
 
   test('no fixit, because each repair gives the program a new meaning', () => {

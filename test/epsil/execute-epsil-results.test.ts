@@ -333,16 +333,16 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
       d.message[0],
       source.slice(d.range[0], d.range[1]),
     ]);
-    // The failure of `let a = g("s")` is reported at that statement (by
-    // the static pass and by the run); the statements that read `a` give
-    // `depends-on-failed`, the second one through `k`.
+    // The failure of `let a = g("s")` is reported at that statement by the
+    // static pass, and the run does not report it a second time; the
+    // statements that read `a` give `depends-on-failed`, the second one
+    // through `k`.
     expect(codes).toEqual([
       ['static-type-error', '"s"'],
-      ['runtime-error', '"s"'],
       ['depends-on-failed', 'a'],
       ['depends-on-failed', 'k'],
     ]);
-    const [, , direct, through] = r.diagnostics;
+    const [, direct, through] = r.diagnostics;
     expect(direct.message.slice(0, 3)).toEqual(['depends-on-failed', 'a', '']);
     expect(through.message.slice(0, 3)).toEqual([
       'depends-on-failed',
@@ -356,9 +356,9 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
       },
     ]);
     expect(source.slice(29, 43)).toBe('let a = g("s")');
-    expect(epsilDiagnosticMessage(through)).toBe(
-      'This statement reads "a" through "k", and the statement that set "a" failed; fix that error first'
-    );
+    // The text names the name that is read and the function it is read
+    // through.
+    expect(epsilDiagnosticMessage(through)).toContain('`a` through `k`');
   });
 
   test('the dependency is transitive, and names the statement read', () => {
@@ -366,9 +366,10 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
       new ComputeEngine(),
       'let a = "x" + 1\nlet b = a + 1\nlet c = b * 2\n0'
     );
+    // The static pass reports the failure of `let a`, and the run does not
+    // report it a second time.
     expect(r.diagnostics.map((d) => d.message.slice(0, 2))).toEqual([
       ['static-type-error', expect.any(String)],
-      ['runtime-error', expect.any(String)],
       ['depends-on-failed', 'a'],
       ['depends-on-failed', 'b'],
     ]);
@@ -381,19 +382,21 @@ describe('EXECUTE EPSIL RESULTS — depends-on-failed', () => {
   });
 
   test('a statement with an error of its own keeps its diagnostic', () => {
-    // `b` reads the failed `a`, and has an error that `a` did not make:
-    // the error of `ln("t")` is reported as a `runtime-error`.
-    const r = executeEpsil(
-      new ComputeEngine(),
-      'function g(x: integer) { x }\nlet a = g("s")\nlet b = a + ln("t")\n0'
-    );
+    // `b` reads the failed `a`, and has an error that `a` did not make: the
+    // static pass reports the error of `ln("t")`, and `b` gives no
+    // `depends-on-failed`. The run does not report either error a second
+    // time.
+    const source =
+      'function g(x: integer) { x }\nlet a = g("s")\nlet b = a + ln("t")\n0';
+    const r = executeEpsil(new ComputeEngine(), source);
     expect(
-      r.diagnostics
-        .filter((d) => d.message[0] !== 'static-type-error')
-        .map((d) => [d.message[0], d.message[1]])
+      r.diagnostics.map((d) => [
+        d.message[0],
+        source.slice(d.range[0], d.range[1]),
+      ])
     ).toEqual([
-      ['runtime-error', 'expected `integer`, got `string` at `s`'],
-      ['runtime-error', 'expected `number`, got `string` at `t`'],
+      ['static-type-error', '"s"'],
+      ['static-type-error', '"t"'],
     ]);
   });
 

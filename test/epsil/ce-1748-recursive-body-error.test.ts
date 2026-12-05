@@ -167,7 +167,14 @@ function check(source: string): { message: unknown; at: string }[] {
 
 describe('CE-1933: the static check reads the body of a function that calls itself', () => {
   const STATIC_BODY_ERROR = {
-    message: ['static-type-error', BODY_ERROR, 'y + 1', 'incompatible-type'],
+    message: [
+      'static-type-error',
+      BODY_ERROR,
+      'y + 1',
+      'incompatible-type',
+      // The range is `y`: the text does not name it a second time.
+      'expected `number`, got `nothing`',
+    ],
     at: 'y',
   };
 
@@ -208,6 +215,7 @@ function g(t: real) -> nothing { if t > 0 { let y = nr(t)
           'expected `real`, got `string` at `s`',
           'f("s")',
           'incompatible-type',
+          'expected `real`, got `string`',
         ],
         at: '"s"',
       },
@@ -272,7 +280,14 @@ function fact(n) { if n <= 1 { 1 } else { n * fact(n - 1) } }`,
 
 describe('CE-2217: the static check reads the body of a function that calls a function defined later', () => {
   const STATIC_BODY_ERROR = {
-    message: ['static-type-error', BODY_ERROR, 'y + 1', 'incompatible-type'],
+    message: [
+      'static-type-error',
+      BODY_ERROR,
+      'y + 1',
+      'incompatible-type',
+      // The range is `y`: the text does not name it a second time.
+      'expected `number`, got `nothing`',
+    ],
     at: 'y',
   };
 
@@ -338,7 +353,14 @@ g(3)`,
 
 describe('CE-2268: the static check reads the body of a function with a declared signature that calls a function defined later', () => {
   const STATIC_BODY_ERROR = {
-    message: ['static-type-error', BODY_ERROR, 'y + 1', 'incompatible-type'],
+    message: [
+      'static-type-error',
+      BODY_ERROR,
+      'y + 1',
+      'incompatible-type',
+      // The range is `y`: the text does not name it a second time.
+      'expected `number`, got `nothing`',
+    ],
     at: 'y',
   };
 

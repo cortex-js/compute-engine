@@ -1,3 +1,63 @@
+## [Unreleased]
+
+### Improvements
+
+- **In Epsil, a sum of strings names `join`.** `"hello" + "world"` gave the
+  diagnostic ``Type error: expected `number`, got `string` at `hello` in
+  `"hello" + "world"` ``. It now gives ``Use `join` to concatenate strings``,
+  with the code `add-of-strings`, the range of the sum and the fixit
+  `join("hello", "world")`. For `s += "b"` on a string, the fixit is
+  `s = join(s, "b")`. A sum with an operand that is not a string
+  (`"n = " + n`) keeps its type error.
+
+### Behavior Changes
+
+The text of an Epsil diagnostic (`epsilDiagnosticMessage()`) changed. The
+codes, the arguments and the ranges of the diagnostics did not, except where
+stated. A host that compares the text must read the code instead.
+
+- **The text of a type error or a runtime error no longer quotes the source
+  that the range of the diagnostic names.** For `let x = 5; x + "a"`, the
+  text was ``Type error: expected `number`, got `string` at `a` in
+  `x + "a"` `` and is now ``Expected `number`, got `string` ``; the range is
+  `"a"`. The text names an operand only when the range is wider than the
+  operand: `let t = 1; t()` gives ``Expected a function, got `number` at
+  `t` ``, with the range `t()`. The `message` of the diagnostic keeps the
+  description with the operand and the call in error (`message[1]`,
+  `message[2]`); when the range is the operand, it has the shorter
+  description as `message[4]`.
+- **The text of an error has no label.** It started with `Type error:`,
+  `Static error:` or `Runtime error:`; it now starts with the description,
+  with a capital. A message that the program wrote (`Error("n is negative")`)
+  is unchanged. The code of the diagnostic (`static-type-error`,
+  `runtime-error`) tells an error of the static check from an error of the
+  run. The `epsil` command line prints the error of the last statement in the
+  same way.
+- **The run no longer reports an error that the static check reported.** A
+  `runtime-error` diagnostic with the engine code and the range of a
+  diagnostic of the check is left out: `let s = "x"; print(s * 2); 1` gave
+  two diagnostics on `s` and now gives one. The same holds for a sum of
+  strings and for `xs.push(3)`.
+- **Code in the text of a diagnostic is between backticks.** Names, types and
+  fragments of source were between double quotes in most sentences
+  (`Unknown function "foo"`) and between backticks in the others. The
+  messages of the type parser, which `ce.type()` throws, changed in the same
+  way: `Unknown type "T"` is now
+  ``Unknown type `T` ``.
+- **Many sentences are reworded.** A sentence says what is wrong and then
+  what to write; the reason is in the explanation of the code
+  (`epsil doc <code>`). For `let x = 1; let x = 2`, the text was
+  `Static error: variable redeclaration: x` and is now `` `x` is already
+  declared in this scope. Choose another name. To change the value of a
+  variable, write `x = …` ``. The sentences no longer say "host", "conformance" or "lambda".
+- **Every diagnostic code has a sentence.** 41 codes had none and were shown
+  as the code with spaces: `match irrefutable case: x` is now ``The pattern
+  `x` matches every value, so the cases after it never run. Move this case to
+  the end, or write `== x` to compare with the value of `x` ``.
+- **The Epsil guides and the explanations of the codes say "function
+  literal"** for a function written with `=>`, where they said "lambda" or
+  "anonymous function".
+
 ## 0.212.0 _2026-12-05_
 
 ### New Features

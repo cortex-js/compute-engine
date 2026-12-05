@@ -352,7 +352,13 @@ export function formatRuntimeError(
   // The breadcrumb chain is deliberately NOT rendered: the caret already
   // points at the innermost source-mapped frame, more clearly. The chain
   // stays available in the machine-readable diagnostic data.
-  const message = `Runtime error: ${describeError(error.json)}`;
+  // The text of a `runtime-error` diagnostic with this description, so that
+  // the error of the last statement reads as the error of an earlier one.
+  const message = epsilDiagnosticMessage({
+    severity: 'error',
+    message: ['runtime-error', describeError(error.json), ''],
+    range: [0, 0],
+  });
 
   const code = errorCode(error.json);
   const docCode = [code, 'runtime-error'].find(
@@ -399,7 +405,7 @@ const WRAP_COLUMN = 80;
  * that "`foo` is defined here" points at the definition the way the primary
  * block points at the call:
  *
- *     error: Runtime error: a required argument is missing
+ *     error: A required argument is missing
  *      --> example.epsil:3:1
  *       |
  *     3 | foo("hello")

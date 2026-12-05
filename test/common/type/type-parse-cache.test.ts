@@ -88,7 +88,7 @@ describe('PARSE CACHE FOR STRINGS THAT NAME A DECLARED TYPE', () => {
     parseType('(i453_d) -> integer', resolver);
     delete records.i453_d;
     expect(() => parseType('(i453_d) -> integer', resolver)).toThrow(
-      /Unknown type "i453_d"/
+      /Unknown type `i453_d`/
     );
   });
 

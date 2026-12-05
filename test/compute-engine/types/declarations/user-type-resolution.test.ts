@@ -7,7 +7,7 @@ afterEach(() => scopedEngine.popScope());
 
 //
 // User-declared type names must survive every hop that goes through a type
-// STRING. `parseType()` without a resolver throws `Unknown type "point"` on a
+// STRING. `parseType()` without a resolver throws ``Unknown type `point` `` on a
 // user name, so any site that parses a type string on behalf of the engine has
 // to reach for `ce._typeResolver` (or, better, skip the string entirely and
 // build the `Type` node structurally).

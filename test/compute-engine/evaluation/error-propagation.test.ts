@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 import type { MathJsonExpression } from '../../../src/math-json/types';
+import { declareHidden } from '../../utils';
 import {
   errorFrames,
   errorWhere,
@@ -264,10 +265,12 @@ describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
   });
 
   test('the Epsil runtime-error diagnostic renders the frame chain', () => {
-    const ce = new ComputeEngine();
+    // The static check does not see the value of `hidden(…)`, so the run
+    // reports the error.
+    const ce = declareHidden(new ComputeEngine());
     const { diagnostics } = executeEpsil(
       ce,
-      'let y = Sin("a" + 1)\n1 + 1',
+      'let w: any = hidden("a")\nlet y = Sin(w + 1)\n1 + 1',
       {}
     );
     const runtime = diagnostics

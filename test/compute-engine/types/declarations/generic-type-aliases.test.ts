@@ -788,12 +788,12 @@ describe('GENERIC TYPE ALIASES — Epsil statement route', () => {
     );
     expect(r.diagnostics.map((d) => d.message)).toEqual([
       ['type-declaration-not-top-level', 'Inner'],
-      ['type-annotation-error', 'Unknown type "Inner"'],
+      ['type-annotation-error', 'Unknown type `Inner`'],
     ]);
     expect(() => ce.type('Inner<integer>')).toThrow();
     const r2 = executeEpsil(ce, 'let z: Inner<integer> = (3, 4)\nz');
     expect(r2.diagnostics.map((d) => d.message)).toEqual([
-      ['type-annotation-error', 'Unknown type "Inner"'],
+      ['type-annotation-error', 'Unknown type `Inner`'],
     ]);
   });
 

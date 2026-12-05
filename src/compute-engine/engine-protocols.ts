@@ -483,7 +483,7 @@ export function declareProtocolImpl(
   if (!isValidTypeName(name))
     throw Error(`The protocol name "${name}" is invalid`);
   if (isReservedProtocolName(name))
-    throw Error(`The protocol name "${name}" is reserved`);
+    throw Error(`The protocol name \`${name}\` is reserved`);
   // Protocols and types share a namespace, so a protocol may not shadow either
   // a built-in or a declared type. `declareType()` enforces the reverse case.
   if (isValidPrimitiveType(name) || isDeclaredTypeName(ce, name))

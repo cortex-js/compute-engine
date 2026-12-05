@@ -146,13 +146,13 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
   test('the message of a missing expression or keyword', () => {
     expect(parseEpsil('[1,')[1].map(epsilDiagnosticMessage)).toEqual([
       'Expected an expression',
-      'Expected closing bracket "]"',
+      'Expected closing bracket `]`',
     ]);
     expect(parseEpsil('for x')[1].map(epsilDiagnosticMessage)).toEqual([
-      'Expected "in"',
+      'Expected `in`',
     ]);
     expect(parseEpsil('for x y')[1].map(epsilDiagnosticMessage)).toEqual([
-      'Unexpected symbol "y"',
+      'Unexpected symbol `y`',
     ]);
   });
 

@@ -69,13 +69,13 @@ function cell(): Scope {
 }
 
 /** The diagnostics of `source`, each with its engine code (or its parser
- * code), the text that its range covers and its message. */
+ * code) and the text that its range covers. The wording of a message is
+ * tested where it is the subject. */
 function located(source: string, diagnostics: readonly ParsingDiagnostic[]) {
   return diagnostics.map((d) => ({
     code:
       d.code ?? (Array.isArray(d.message) ? d.message[0] : String(d.message)),
     at: source.slice(d.range[0], d.range[1]),
-    message: epsilDiagnosticMessage(d),
   }));
 }
 
@@ -198,8 +198,6 @@ describe('a whole-source import', () => {
       {
         code: 'unresolved-import',
         at: '"nope" as n',
-        message:
-          'Static error: the source "nope" has no value to import in `import "nope" as n`',
       },
     ]);
   });
@@ -207,14 +205,10 @@ describe('a whole-source import', () => {
   test('`from "…" import default as …` keeps the message that names the name', () => {
     const source = 'from "nope" import default as n\nn';
     expect(
-      located(
-        source,
-        checkEpsil(ce, source, { resolveImport: logoResolver([]) })
-          .diagnostics
-      ).map((d) => d.message)
-    ).toEqual([
-      'Static error: `default` cannot be imported from "nope" in `from "nope" import default as n`',
-    ]);
+      checkEpsil(ce, source, {
+        resolveImport: logoResolver([]),
+      }).diagnostics.map(epsilDiagnosticMessage)
+    ).toEqual(['`default` cannot be imported from `nope`']);
   });
 
   test('hover and completion ask the resolver with `whole`', () => {
@@ -273,8 +267,6 @@ describe('the rules at the level of the source', () => {
       {
         code: 'read-only-import',
         at: 'threshold = 3',
-        message:
-          'Static error: `threshold` is imported, so it is read only: declare a new name for the new value, or change `threshold` in the program that exports it in `threshold := 3`',
       },
     ]);
     expect(runIn(cellA, 'threshold').value.json).toEqual(5);
@@ -330,10 +322,6 @@ describe('the rules at the level of the source', () => {
         {
           code: 'import-conflict',
           at,
-          message:
-            'Static error: `threshold` is imported, and the program imports or declares it a second time: give the import another name, `import threshold as other` in `' +
-            source.split('\n')[0] +
-            '`',
         },
       ]);
     }
@@ -350,8 +338,6 @@ describe('the rules at the level of the source', () => {
       {
         code: 'invalid-export',
         at: 'n',
-        message:
-          'Static error: `n` cannot be exported: an export names a `const` or a function declared at the top level of the program, or an imported name in `export n`',
       },
     ]);
   });
@@ -481,8 +467,6 @@ describe('checkEpsil', () => {
       {
         code: 'unresolved-import',
         at: 'scale',
-        message:
-          'Static error: no host supplies the name `scale` to this program in `import scale, threshold as t`',
       },
     ]);
   });
@@ -498,8 +482,6 @@ describe('checkEpsil', () => {
       {
         code: 'unresolved-import',
         at: 'area',
-        message:
-          'Static error: `area` cannot be imported from "./shapes.epsil" in `from "./shapes.epsil" import area`',
       },
     ]);
   });
@@ -510,8 +492,6 @@ describe('checkEpsil', () => {
       {
         code: 'unsupported-specifier',
         at: '"./shapes.epsil"',
-        message:
-          'Static error: nothing can be imported from "./shapes.epsil": no host supplies this source, and a file cannot be imported yet in `from "./shapes.epsil" import area`',
       },
     ]);
   });
@@ -775,7 +755,7 @@ describe('messages and explanations', () => {
     expect(diagnostic).toBeDefined();
     const text = epsilDiagnosticMessage(diagnostic!);
     expect(text.startsWith(code.replaceAll('-', ' '))).toBe(false);
-    expect(text).toMatch(/^[A-Z"]/);
+    expect(text).toMatch(/^[A-Z`]/);
   });
 
   test('each code has an explanation', () => {
@@ -806,9 +786,11 @@ describe('messages and explanations', () => {
       {
         code: 'runtime-error',
         at: 'f()',
-        message:
-          'Runtime error: `threshold` is imported, so it is read only: declare a new name for the new value, or change `threshold` in the program that exports it',
       },
     ]);
+    // A sentence that names the import, not the code in words.
+    const text = epsilDiagnosticMessage(result.diagnostics[1]);
+    expect(text).toContain('`threshold` is imported');
+    expect(text).not.toContain('read only import');
   });
 });

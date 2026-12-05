@@ -353,7 +353,7 @@ describe('M2 SUGARED GENERICS — grammar diagnostics (§3.1/§3.2)', () => {
     // The clause declares only `T`, so the `U` its bound names resolves to
     // nothing at all.
     expect(parseDiagnostics('function f<T: list<U>>(x: T) -> T { x }')).toEqual(
-      [['type-annotation-error', 'Unknown type "U"']]
+      [['type-annotation-error', 'Unknown type `U`']]
     );
   });
 
@@ -361,7 +361,7 @@ describe('M2 SUGARED GENERICS — grammar diagnostics (§3.1/§3.2)', () => {
     // All the clause's names are seeded before ANY bound is parsed (the rule
     // shared with the type layer's clause reader and the trailing `where`
     // clause), so `U` resolves and the assembled signature reports the real
-    // problem — a bound must be ground — instead of `Unknown type "U"`.
+    // problem — a bound must be ground — instead of ``Unknown type `U` ``.
     const diags = parseDiagnostics(
       'function f<T: list<U>, U>(x: T, y: U) -> T { x }'
     );
@@ -408,7 +408,7 @@ describe('M2 SUGARED GENERICS — grammar diagnostics (§3.1/§3.2)', () => {
   test('G7 — the clause scopes over the HEAD only; a body-local `T` errors', () => {
     expect(
       parseDiagnostics('function f<T>(x: T) -> T { let y: T = x; y }')
-    ).toEqual([['type-annotation-error', 'Unknown type "T"']]);
+    ).toEqual([['type-annotation-error', 'Unknown type `T`']]);
   });
 
   test('G7 — a clause name shadows a user type for the head span only', () => {
@@ -491,7 +491,7 @@ describe('M2 SUGARED GENERICS — serialization (§3.3)', () => {
 
   test('a signature naming a USER-DECLARED type still decomposes', () => {
     // The marker is re-parsed to decompose it; a resolver-less parse throws
-    // `Unknown type "Tx"` and the definition would silently lose its sugared
+    // ``Unknown type `Tx` `` and the definition would silently lose its sugared
     // form. The serializer only needs names to round-trip TEXTUALLY, so the
     // re-parse uses a permissive resolver.
     const source = 'type Tx = integer\nfunction f<T>(x: T, y: Tx) -> T { x }';
@@ -718,7 +718,7 @@ describe('WHERE-CLAUSE BINDER — binding, bounds and generic behavior', () => {
     // G7: the clause scopes over the HEAD only.
     expect(
       parseDiagnostics('function f(x: T) -> T where T { let y: T = x\ny }')
-    ).toEqual([['type-annotation-error', 'Unknown type "T"']]);
+    ).toEqual([['type-annotation-error', 'Unknown type `T`']]);
   });
 
   test('the type grammar’s own validations come back for free', () => {
@@ -822,7 +822,7 @@ describe('WHERE-CLAUSE BINDER — clause-failure recovery', () => {
     // Nothing is seeded (the pre-scan finds no name), so the annotation is an
     // ordinary unknown type and the head never completes.
     expect(parseDiagnostics('function f(x: T) -> T where { x }')).toEqual([
-      ['type-annotation-error', 'Unknown type "T"'],
+      ['type-annotation-error', 'Unknown type `T`'],
       ['opening-bracket-expected', '{'],
     ]);
   });
@@ -914,7 +914,7 @@ describe('WHERE-CLAUSE BINDER — a clause in a comma-delimited annotation', () 
     expect(
       parseDiagnostics('function f(x: T) /* where T */ -> T { x }')
     ).toEqual([
-      ['type-annotation-error', 'Unknown type "T"'],
+      ['type-annotation-error', 'Unknown type `T`'],
       ['opening-bracket-expected', '{'],
     ]);
   });

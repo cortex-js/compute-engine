@@ -1121,7 +1121,7 @@ export function declareType(
   if (isReservedTypeName(name))
     throw new TypeVariableError(
       'reserved-type-name',
-      `The type name "${name}" is reserved`
+      `The type name \`${name}\` is reserved`
     );
 
   if (!isValidTypeName(name)) throw Error(`The type name "${name}" is invalid`);
@@ -1150,7 +1150,7 @@ export function declareType(
     if (marked !== undefined)
       throw new TypeVariableError(
         'unsupported-variable-position',
-        `The type parameter \`${marked.name}\` of the ALIAS "${name}" cannot declare a variance: an alias is transparent, so its applications are expanded rather than related`
+        `The type parameter \`${marked.name}\` of the ALIAS \`${name}\` cannot declare a variance: an alias is transparent, so its applications are expanded rather than related`
       );
   }
 
@@ -1782,7 +1782,7 @@ export function declareSumType(
   if (isReservedTypeName(name))
     throw new TypeVariableError(
       'reserved-type-name',
-      `The type name "${name}" is reserved`
+      `The type name \`${name}\` is reserved`
     );
   if (!isValidTypeName(name)) throw Error(`The type name "${name}" is invalid`);
   if (variants.length === 0)
@@ -1802,7 +1802,7 @@ export function declareSumType(
   if (marked !== undefined)
     throw new TypeVariableError(
       'unsupported-variable-position',
-      `The type parameter \`${marked.name}\` of the sum type "${name}" cannot declare a variance: the sum is a transparent union of its variants, so its applications are expanded rather than related`
+      `The type parameter \`${marked.name}\` of the sum type \`${name}\` cannot declare a variance: the sum is a transparent union of its variants, so its applications are expanded rather than related`
     );
 
   const registry = ce._typeRegistry;
@@ -1858,7 +1858,7 @@ export function declareSumType(
     if (isReservedTypeName(v.name))
       throw new TypeVariableError(
         'reserved-type-name',
-        `The variant name "${v.name}" is reserved`
+        `The variant name \`${v.name}\` is reserved`
       );
     if (v.name === name)
       throw Error(

@@ -58,7 +58,7 @@ let x = 5                 // mutable declaration
 const tau = 6.28          // immutable; reassigning yields an Error value
 x = x + 3                 // assignment: a bare `=` assigns only as a STATEMENT
 f(x) = x^2                // function definition, math style
-let square = x => x^2    // anonymous function ("=>" is the lambda arrow)
+let square = x => x^2    // function literal ("=>" is its arrow)
 cube : (x: number) -> number = x^3   // a named function-type annotation binds x
 function g(n) {           // function definition, block style
   let t = n + 1           // blocks are lexically scoped
@@ -137,7 +137,7 @@ actually happens → write instead:**
 | `cond ? a : b` | Parse diagnostic | `a if cond else b`, or `if cond { a } else { b }` — both are expressions |
 | `elif` | Parse diagnostic | `else if` |
 | `return` | Reserved word, **not implemented** | A block's value is its last expression |
-| `break` / `continue` | Work as expected inside a `while`/`for` body; the loop context resets at every function and lambda boundary | *(nothing to change)* |
+| `break` / `continue` | Work as expected inside a `while`/`for` body; the loop context resets at every function and function literal boundary | *(nothing to change)* |
 | `print(x)` | Inert unknown call; nothing prints | The program's value is its **last statement** |
 | `len(xs)` | Inert + did-you-mean | `length(xs)` |
 | `s[0]` / `len(s)` on a string | Works — a string is a collection of its characters (grapheme clusters), 1-based | `s[1]`, `length(s)` |
@@ -177,12 +177,12 @@ functions, and a hand-written loop for one of them is longer and slower.
    broadcasts, evaluate it on a short list.
 3. **A pipeline**: `map(f, xs)` and `filter(xs, pred)` (note the argument
    order of each), `count`, `fold`, `reduce`, chained with `|>`. A pipe stage
-   that is a one-parameter lambda takes the whole list or range, and its body
+   that is a one-parameter function literal takes the whole list or range, and its body
    maps where its operators broadcast, so it needs no `map`:
-   `xs |> x => x^2` and `xs |> _^2` are `xs^2`. A lambda whose parameter is
+   `xs |> x => x^2` and `xs |> _^2` are `xs^2`. A function literal whose parameter is
    declared `broadcastable<number>` is applied to each element. In an
    operator-written stage (`_^2`, `_ + 1`) `_` is the parameter of that
-   lambda; in a call stage (`take(_, 10)`, `length(_)`) `_` is the whole piped
+   function literal; in a call stage (`take(_, 10)`, `length(_)`) `_` is the whole piped
    value.
 4. **A loop**, for an effect (a `print`, a write to an array) or for a state
    whose next value depends on the previous one and whose number of turns is

@@ -138,12 +138,12 @@ describe('EPSIL PROTOCOL DECLARATIONS', () => {
       )
     ).toStrictEqual([
       ['protocol-declaration-not-top-level', 'Bogus'],
-      ['type-annotation-error', 'Unknown type "Bogus"'],
+      ['type-annotation-error', 'Unknown type `Bogus`'],
     ]);
     // …the same for the other failure return, a declaration with no body.
     expect(diagnosticsOf('protocol Bogus\nlet y: Bogus = 1')).toStrictEqual([
       ['opening-bracket-expected', '{'],
-      ['type-annotation-error', 'Unknown type "Bogus"'],
+      ['type-annotation-error', 'Unknown type `Bogus`'],
     ]);
     // A SUCCESSFUL declaration still draws the protocol diagnostic.
     expect(
@@ -397,7 +397,7 @@ describe('EPSIL CONFORMANCE DECLARATIONS', () => {
       diagnosticsOf('type Foo = tuple<integer> is 1\nlet x: Foo = 1')
     ).toStrictEqual([
       ['protocol-name-expected'],
-      ['type-annotation-error', 'Unknown type "Foo"'],
+      ['type-annotation-error', 'Unknown type `Foo`'],
     ]);
   });
 
@@ -1052,7 +1052,7 @@ describe('EPSIL PROTOCOL `Self` INFERENCE', () => {
     // grammar rejects — reported on the source as written.
     expect(
       diagnosticsOf('protocol P {\n  function f(self, other) -> string\n}')[0]
-    ).toStrictEqual(['type-annotation-error', 'Unknown type "self"']);
+    ).toStrictEqual(['type-annotation-error', 'Unknown type `self`']);
   });
 
   test('a member with NO parameters is left to `protocol-self-required`', () => {
@@ -1603,7 +1603,7 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
         ce,
         'function g(x: Bogus) -> boolean { true }'
       ).diagnostics.map((d) => d.message)
-    ).toEqual([['type-annotation-error', 'Unknown type "Bogus"']]);
+    ).toEqual([['type-annotation-error', 'Unknown type `Bogus`']]);
   });
 });
 
