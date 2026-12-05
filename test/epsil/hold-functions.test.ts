@@ -978,6 +978,57 @@ describe('hold: a caller local in a nested held call', () => {
       )
     ).not.toBe(2);
   });
+
+  // CE-2401: the variable of a set-builder, with a caller local of the same
+  // name, is the variable; the domain of its membership reads the caller
+  // local.
+  test('the variable of a set-builder is not replaced', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    expect(
+      value(
+        H +
+          'function f(k) { id(Set(k, Condition(Element(k, [1, 2])))) }; f(100)'
+      )
+    ).toEqual(['Set', 1, 2]);
+    expect(
+      value(H + 'function f(k) { id(Set(2 * k, Element(k, [1, 2]))) }; f(100)')
+    ).toEqual(['Set', 2, 4]);
+    expect(
+      value(
+        H +
+          'function f(k) { id(Set(Element(k, [1, 2, 3]), Condition(k > 1))) }; f(100)'
+      )
+    ).toEqual(['Set', 2, 3]);
+    expect(
+      value(H + 'function f(k) { id(Set(k, Condition(k > 0))) }; f(5)')
+    ).toEqual(['Set', 'k', ['Condition', ['Greater', 'k', 0]]]);
+    expect(
+      value(
+        H + 'function f(k) { id(Set(2 * k, Element(k, Range(1, k)))) }; f(3)'
+      )
+    ).toEqual(['Set', 2, 4, 6]);
+    expect(
+      value(
+        H +
+          'function f(k) { id(Set(Element(k, Range(1, k)), Condition(k > 1))) }; f(3)'
+      )
+    ).toEqual(['Set', 2, 3]);
+    // In a literal set, `k` is a read.
+    expect(value(H + 'function f(k) { id(Set(k, 1)) }; f(5)')).toEqual([
+      'Set',
+      1,
+      5,
+    ]);
+  });
+
+  test('a user function named `Set` binds nothing', () => {
+    expect(
+      fresh().value(
+        'hold id(e) = e; function Set(a, b) { [a, b] }; function f(k) { id(Set(k, Element(k, [1, 2]))) }; f(100)'
+      )
+    ).toEqual(['List', 100, 'False']);
+  });
 });
 
 // CE-1260: a binder of the body of a hold function that is not a `bind`

@@ -8668,7 +8668,8 @@ function callerLocalStore(
  * declaration) is left as the symbol.
  *
  * Symbols shadowed by a binder inside the argument (`Sum(x^2, x, 1, n)`'s
- * `x`) are never touched — `rewriteWithBinders` reports them — and a symbol
+ * `x`, the variable `k` of the set-builder `Set(k, Element(k, S))`) are
+ * never touched — `rewriteWithBinders` reports them — and a symbol
  * whose binding is reachable from `captured` stays symbolic: that is the
  * ordinary case (`hold f(e) = e; f(a + 1)` keeps `a + 1`), and it is why this
  * is a substitution of FRAME-LOCALS only, not an evaluation. The recursion
@@ -8909,7 +8910,8 @@ function inlineFrameLocals(
           return held === undefined || held.length === 0
             ? names
             : [...names, ...held];
-        }
+        },
+    true
   );
 }
 

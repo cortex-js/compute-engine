@@ -122,6 +122,15 @@
 
 ### Resolved Issues
 
+- **In Epsil, a set-builder in the argument of a hold function keeps its
+  variable when the calling function has a parameter with the same name**
+  (CE-2401). With `hold id(e) = e`,
+  `function f(k) { id(Set(k, Condition(Element(k, [1, 2])))) }; f(100)` gave
+  `Set(100, Condition(Element(k, [1, 2])))`; it now gives `Set(1, 2)`, as the
+  same function without `id` does. The domain of the membership still reads
+  the parameter: `function f(k) { id(Set(2 * k, Element(k, Range(1, k)))) }; f(3)`
+  gives `Set(2, 4, 6)`.
+
 - **`subs()` of the variable of an indefinite integral whose limit names no
   variable gives the antiderivative at that value** (CE-2397). With
   `e = ce.box(['Integrate', ['Multiply', 'y', 'z'], ['Limits', 'Nothing', 'Nothing', 'Nothing']])`,
