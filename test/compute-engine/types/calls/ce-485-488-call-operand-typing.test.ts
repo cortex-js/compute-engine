@@ -46,11 +46,14 @@ describe('AN OPERAND TYPED any AT A DECLARED SCALAR PARAMETER (CE-485)', () => {
   ce.declare('L', 'list<any>');
 
   test('the box route and the descriptor route give the same type', () => {
-    expect(ce.box(['k', 'w']).type.toString()).toBe('any');
-    expect(derived(ce, 'k', ['any'])).toBe('any');
+    // An operand of a wide type can be a number, a tuple, which the call
+    // maps over component by component, or a list of any depth (CE-2315).
+    const open = 'list<list<any> | real | tuple> | real | tuple';
+    expect(ce.box(['k', 'w']).type.toString()).toBe(open);
+    expect(derived(ce, 'k', ['any'])).toBe(open);
     ce.declare('v', 'value');
-    expect(ce.box(['k', 'v']).type.toString()).toBe('value');
-    expect(derived(ce, 'k', ['value'])).toBe('value');
+    expect(ce.box(['k', 'v']).type.toString()).toBe(open);
+    expect(derived(ce, 'k', ['value'])).toBe(open);
   });
 
   test('a scalar operand keeps the declared result', () => {

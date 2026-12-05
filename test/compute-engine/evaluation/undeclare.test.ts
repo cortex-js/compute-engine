@@ -494,9 +494,9 @@ describe('undeclare: a constant', () => {
 });
 
 describe('undeclare: assumptions', () => {
-  // Assumptions are found by the name of the symbol, as for a declaration
-  // in a scope under the one that made the assumption: `undeclare()`
-  // removes the binding, and `forget()` removes the assumptions.
+  // An assumption applies to the name, and so to a new declaration of it in
+  // the same scope: `undeclare()` removes the binding, and `forget()`
+  // removes the assumptions.
   test('an assumption about the name stays until forget()', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
@@ -509,6 +509,87 @@ describe('undeclare: assumptions', () => {
 
     ce.forget('x');
     expect(json(ce.parse('x > 0').evaluate())).toBe('["Less",0,"x"]');
+  });
+
+  test('an assumed value removed by forget() does not come back', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.assume(ce.expr(['Equal', 'x', 1]));
+    ce.undeclare('x');
+    ce.forget('x');
+    ce.declare('x', 'real');
+    expect(json(ce.expr('x').evaluate())).toBe('"x"');
+  });
+
+  test('the value of the new declaration is not replaced by an assumed value', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.assume(ce.expr(['Equal', 'x', 1]));
+    ce.undeclare('x');
+    ce.declare('x', { type: 'real', value: 2 });
+    expect(json(ce.expr('x').evaluate())).toBe('2');
+  });
+
+  test('an assumed value goes to the new declaration with its equality', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.assume(ce.expr(['Equal', 'x', 1]));
+    ce.undeclare('x');
+    ce.declare('x', 'real');
+    expect(json(ce.expr('x').evaluate())).toBe('1');
+  });
+
+  test('an assumed value whose equality was forgotten does not come back', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.declare('y', 'real');
+    ce.assume(ce.expr(['Equal', 'x', 'y']));
+    ce.assume(ce.expr(['Greater', 'x', 0]));
+    ce.undeclare('x');
+    ce.forget('y');
+    ce.declare('x', 'real');
+    expect(json(ce.expr('x').evaluate())).toBe('"x"');
+    expect(ce.expr('x').isPositive).toBe(true);
+  });
+
+  test('another equality that stays does not bring back a forgotten value', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.declare('y', 'real');
+    ce.declare('z', 'real');
+    ce.assume(ce.expr(['Equal', 'x', 'y']));
+    ce.assume(ce.expr(['Equal', ['Add', 'x', 'z'], 0]));
+    ce.undeclare('x');
+    ce.forget('y');
+    ce.declare('x', 'real');
+    expect(json(ce.expr('x').evaluate())).toBe('"x"');
+  });
+
+  test('an equality refused after undeclare() leaves the assumed value', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.assume(ce.expr(['Equal', 'x', 1]));
+    ce.undeclare('x');
+    expect(ce.assume(ce.expr(['Equal', 'x', 2]))).toBe('contradiction');
+    ce.declare('x', 'real');
+    expect(json(ce.expr('x').evaluate())).toBe('1');
+  });
+
+  test('an assumption refused after undeclare() leaves the assumptions of the name', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.assume(ce.parse('x > 0'));
+    ce.undeclare('x');
+    expect(ce.assume(ce.parse('x < 0'))).toBe('contradiction');
+    ce.declare('x', 'real');
+    expect(ce.expr('x').isPositive).toBe(true);
   });
 });
 

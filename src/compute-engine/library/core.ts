@@ -98,6 +98,8 @@ import {
   captureAtCreation,
   callFrameReceivedCollection,
   exactArgumentSources,
+  exactSourceOfComputed,
+  recordsWrittenArguments,
   inlineCallParameters,
   isPayloadMarkerOfApplication,
   literalArgumentsWithDefaults,
@@ -110,6 +112,7 @@ import {
   activationRecordOf,
   scopeActivationTemplate,
 } from '../boxed-expression/ambient-chain.js';
+import { setExactValueSource } from '../boxed-expression/exact-argument-source.js';
 import {
   isDeclaredLocal,
   markAssignedLocal,
@@ -347,6 +350,9 @@ import {
   evaluateProtocolPropertyOperator,
   isProtocolDispatcher,
   pipedMemberCall,
+  pipedMemberRequirements,
+  pipedMemberTopicRule,
+  pipedValueConforms,
   ProtocolDeclarationError,
   protocolMemberResultType,
   protocolNamedPropertyRefusal,
@@ -403,7 +409,7 @@ import {
   typeCouldBeCollection,
   withApproximatedInferredParams,
 } from '../collection-utils.js';
-import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
+import { literalApplication } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
 import {
   annotateBroadcastErrors,
@@ -1175,6 +1181,60 @@ function pipeStageWithImplicitTopic(
   if (module !== undefined)
     return ce._fn('Apply', [module, ...args], { canonical: false });
   return ce._fn(name, args, { canonical: false });
+}
+
+/**
+ * Whether the evaluate handler of `Pipe` evaluates the piped value `topic`
+ * before it examines `stage` (`pipeStep`), and which value it places then
+ * (`pipedMemberTopicRule`): the stage is a call of a protocol member by its
+ * bare name that takes the piped value as an implicit argument, and the
+ * placement of the piped value depends on its value. The value is then
+ * placed as a piped value of a decided type is: with
+ * `function same(x) { x }`, `same(s) |> map(f)` is `s.map(f)` when `s`
+ * conforms, and `s[1] |> map(f)` is `s[1].map(f)` when `s[1]` conforms.
+ * `pipeTopicValue` gives the value to place.
+ *
+ * The stage takes the piped value when the library twin or the member
+ * takes one more argument: before the value is read, the stage is checked
+ * against the signatures of the twin, so a member that takes more arguments
+ * than its twin (`floor(self, n)` and `Floor(x)`) is checked against its
+ * requirements too.
+ *
+ * A symbol is not evaluated here: `pipeStageWithImplicitTopic` reads its
+ * value, which has no effect, and the call receives the symbol.
+ */
+function pipeTopicRule(
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression
+): 'value' | 'conforming' | undefined {
+  if (isSymbol(topic) || !isFunction(stage)) return undefined;
+  const rule = pipedMemberTopicRule(ce, stage.operator, topic);
+  if (rule === undefined) return undefined;
+  if (pipeStageWithImplicitTopic(ce, stage, topic) !== undefined) return rule;
+  if (freeAnonymousSlots(stage).size > 0) return undefined;
+  // Each requirement alone: two protocols can declare the member with
+  // different arities, and the value selects the requirement that applies.
+  return pipedMemberRequirements(ce, stage.operator).some((requirement) =>
+    implicitTopicArityFits([requirement], stage.nops)
+  )
+    ? rule
+    : undefined;
+}
+
+/** The piped value that the evaluate handler of `Pipe` places, given the
+ * value `value` of the piped value `topic` under `rule` (`pipeTopicRule`). */
+function pipeTopicValue(
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression,
+  rule: 'value' | 'conforming',
+  value: Expression
+): Expression {
+  if (rule === 'value') return value;
+  return isFunction(stage) && pipedValueConforms(ce, stage.operator, value)
+    ? value
+    : topic;
 }
 
 /** The name of the library function that `Module(x)` names, or `undefined`
@@ -2101,10 +2161,10 @@ function applyApplicationOptions(
   // `boxed-function.ts`), so that a jump in the body reads the exact value of
   // its operand: `Apply(x ↦ Floor(x), (25! − 1)/24!).N()` was 25, for 24.
   const exactSources =
-    numericApproximation &&
     expression !== undefined &&
     isFunction(expression) &&
-    expression.nops === ops.length
+    expression.nops === ops.length &&
+    recordsWrittenArguments(engine, numericApproximation)
       ? exactArgumentSources(engine, expression.ops.slice(1))
       : undefined;
   // The breadcrumb of a surplus argument names this `Apply`, whose first
@@ -6069,7 +6129,16 @@ function broadcastLiteralApplicationType(
     tupleAt,
     args.map((a) => a.type),
     functionResult(sig) ?? 'unknown',
-    (i) => i < count && maps(i)
+    (i) => i < count && maps(i),
+    // A parameter whose element type can hold a list maps one rank only.
+    (i) => {
+      const p = params[i]?.type;
+      return (
+        typeof p === 'object' &&
+        p.kind === 'broadcastable' &&
+        !cannotHoldAList(p.elements)
+      );
+    }
   );
   if (tupleType !== undefined) return tupleType;
   let mapped = false;
@@ -7829,12 +7898,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // An argument that certainly does not match a parameter the literal
         // annotates is its `incompatible-type` error, as for a call of a
         // named function assigned the same literal
-        // (`validatedLiteralApplicationOperands`).
-        return ce._fn('Apply', [
-          args[0],
-          ...(validatedLiteralApplicationOperands(ce, args[0], callArgs) ??
-            callArgs),
-        ]);
+        // (`literalApplication`).
+        return literalApplication(ce, args[0], callArgs);
       },
       // The two handlers run the same steps, in the same order
       // (`applyBeforeApplication`, `applyApplicationOptions`,
@@ -7991,6 +8056,20 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (whole !== undefined)
           return whole.evaluate(awaitedOperandOptions(options));
         const result = apply(ops[0], ops.slice(1), { mapElement: true });
+        // An argument that the literal refuses is the value, as for `Apply`
+        // (`applyAfterApplication`): a cell that waited
+        // (`ApplyOptions.mapElement`) is evaluated again after its symbol
+        // gets a value.
+        const refused = refusedLiteralArgumentError(
+          result,
+          ops.slice(1),
+          'ApplyWhole',
+          1
+        );
+        if (refused !== undefined) return refused;
+        // A cell that waits is an `ApplyWhole` again: its `N()` would
+        // evaluate this handler again, with no end.
+        if (isFunction(result, 'ApplyWhole')) return result;
         return numericApproximation ? result.N() : result;
       },
       evaluateAsync: async (ops, options) => {
@@ -8002,8 +8081,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           awaitStatements: true,
           mapElement: true,
         });
-        return options.engine.withEvaluationContext(options, () =>
-          options.numericApproximation ? result.N() : result
+        return options.engine.withEvaluationContext(
+          options,
+          () =>
+            refusedLiteralArgumentError(
+              result,
+              ops.slice(1),
+              'ApplyWhole',
+              1
+            ) ??
+            (options.numericApproximation && !isFunction(result, 'ApplyWhole')
+              ? result.N()
+              : result)
         );
       },
     },
@@ -8115,6 +8204,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // topic — a bare function `F`, or `x^2 - 1` — is passed as-is, letting
         // `f` decide whether to evaluate it.
         if (isFunction(x, 'Pipe')) x = x.evaluate({ numericApproximation });
+        else {
+          // A piped value whose placement in a call of a protocol member
+          // depends on its value is evaluated (`pipeTopicRule`). It is
+          // evaluated exactly, so that under `N()` the call that receives it
+          // still receives an exact value, as it receives the written
+          // expression.
+          const rule = pipeTopicRule(ce, x, rawStage);
+          if (rule !== undefined)
+            x = pipeTopicValue(ce, x, rawStage, rule, x.evaluate());
+        }
 
         let step = pipeStep(ce, x, rawStage, numericApproximation);
         if (step.kind === 'evaluateStage')
@@ -8147,6 +8246,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (isFunction(x, 'Pipe')) {
           const inner = x;
           x = await inner.evaluateAsync(awaitedOperandOptions(options));
+        } else {
+          const piped = x;
+          const rule = inContext(() => pipeTopicRule(ce, piped, rawStage));
+          if (rule !== undefined) {
+            // Evaluated exactly, as in `evaluate`.
+            const value = await piped.evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation: false })
+            );
+            x = inContext(() =>
+              pipeTopicValue(ce, piped, rawStage, rule, value)
+            );
+          }
         }
         const topic = x;
         let step = inContext(() =>
@@ -16243,6 +16354,8 @@ function* assignSteps(
     const failed = elementRebindingFailure(ce, symbolName, val);
     if (failed !== undefined) return failed;
   }
+  // Read before the write: `x := x − 10` computes from the entry of `x`.
+  const exactSource = assignedExactSource(ce, symbolName, op2, val);
   // A violated definition-annotation contract (an explicit effect
   // annotation the body's inferred effects do not fit) is not installed
   // and surfaces as an `incompatible-type` error VALUE — the same shape
@@ -16277,6 +16390,14 @@ function* assignSteps(
       }
       ce._setSymbolValue(symbolName, val);
     } else ce.assign(symbolName, val);
+    // Recorded only when the activation holds the written value, as for
+    // `Declare`: the entry stands for the value it is bound to.
+    if (exactSource !== undefined && exactSource.def.value === val)
+      setExactValueSource(
+        exactSource.def,
+        ce.context.lexicalScope,
+        exactSource.source
+      );
   } catch (e) {
     if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
     if (isTypeCompatibilityError(e)) return typeCompatibilityErrorValue(ce, e);
@@ -16286,6 +16407,38 @@ function* assignSteps(
     throw e;
   }
   return val;
+}
+
+/**
+ * The exact expression behind the float `val` that an assignment writes to
+ * the parameter or local `name` of a running user function, with the
+ * definition of `name`, or `undefined`.
+ *
+ * A jump near its point re-reads the exact source that the activation
+ * records for a parameter or a local (`exact-argument-source.ts`). An
+ * assignment replaces the value, and the entry of the old value no longer
+ * stands for it. When the written expression `value` computes from
+ * recorded entries (`exactSourceOfComputed`), its exact source is recorded
+ * for the new value: with `x := x − 10` in the body, `Floor(x)` near the
+ * jump reads the argument minus 10, not the float of it. Read before the
+ * write, which changes the entry of `x`.
+ */
+function assignedExactSource(
+  ce: ComputeEngine,
+  name: string,
+  value: Expression,
+  val: Expression
+): { def: BoxedValueDefinition; source: Expression } | undefined {
+  if (!isNumber(val) || val.isExact) return undefined;
+  const def = ce.lookupDefinition(name);
+  if (
+    def === undefined ||
+    !isValueDef(def) ||
+    activationRecordOf(def.value, ce.context.lexicalScope) === undefined
+  )
+    return undefined;
+  const source = exactSourceOfComputed(ce, value);
+  return source === undefined ? undefined : { def: def.value, source };
 }
 
 /**
@@ -16648,12 +16801,21 @@ function* declareValueSteps(
   // narrowed character IS the declared value, so it replaces the
   // evaluation of the operand rather than being applied after it.
   let value: Expression | undefined;
+  // Read while the binding of a previous run is hidden, as the value is.
+  let valueExactSource: Expression | undefined;
   try {
     // A lazy collection that reads a variable is stored as the list
     // of its elements (`assignedValue`).
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
       (hasValue ? assignedValue(ce, yield valueSource!) : undefined);
+    if (
+      value !== undefined &&
+      isNumber(value) &&
+      !value.isExact &&
+      isSymbol(ops[0])
+    )
+      valueExactSource = exactSourceOfComputed(ce, valueSource!);
   } finally {
     for (const [symbolName, def] of hiddenStatementBindings) {
       currentScopeBindings.set(symbolName, def);
@@ -17165,6 +17327,14 @@ function* declareValueSteps(
     if (isTypeCompatibilityError(e))
       return typeCompatibilityErrorValue(ce, e, ops[0]);
     throw e;
+  }
+  // The exact source of a float initial value computed from recorded
+  // entries, for a local of a running user function, as `Assign` records
+  // it (`assignedExactSource`): `y := x` stands for the argument of `x`.
+  if (valueExactSource !== undefined) {
+    const def = ce.lookupDefinition(symbolName);
+    if (def !== undefined && isValueDef(def) && def.value.value === value)
+      setExactValueSource(def.value, ce.context.lexicalScope, valueExactSource);
   }
   didDeclare?.();
   return hasValue ? value : ce.Nothing;

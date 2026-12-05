@@ -13,6 +13,7 @@ import {
   containsZero,
   isNegative,
   unwrapOrPropagate,
+  propagated,
   unionResults,
   liftJump,
   jump,
@@ -123,9 +124,8 @@ function _sqrt(x: Interval): IntervalResult {
  * Need to handle sign change at 0 since x^2 is not monotonic.
  */
 function squareRaw(x: Interval | IntervalResult): IntervalResult {
-  const unwrapped = unwrapOrPropagate(x);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [xVal] = unwrapped;
+  const xVal = unwrap(x);
+  if (xVal === undefined) return propagated(x);
   if (isNaNInterval(xVal)) return ok(NAN_INTERVAL);
   if (xVal.lo >= 0) {
     // Entirely non-negative: monotonically increasing
@@ -254,9 +254,8 @@ function negativeIntegerPower(x: Interval, n: number): IntervalResult {
  * - Fractional: requires non-negative base for real result
  */
 function powRaw(base: Interval | IntervalResult, exp: number): IntervalResult {
-  const unwrapped = unwrapOrPropagate(base);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [baseVal] = unwrapped;
+  const baseVal = unwrap(base);
+  if (baseVal === undefined) return propagated(base);
   // An absent operand (a NaN bound, the compile target's absence marker)
   // stays absent: every comparison with NaN is false, so without this guard
   // the sign tests below fall through to an arm that answers a present
@@ -923,9 +922,8 @@ function log2Raw(x: Interval | IntervalResult): IntervalResult {
  * Absolute value of an interval.
  */
 function absRaw(x: Interval | IntervalResult): IntervalResult {
-  const unwrapped = unwrapOrPropagate(x);
-  if (!Array.isArray(unwrapped)) return unwrapped;
-  const [xVal] = unwrapped;
+  const xVal = unwrap(x);
+  if (xVal === undefined) return propagated(x);
   if (isNaNInterval(xVal)) return ok(NAN_INTERVAL);
   if (xVal.lo >= 0) {
     return ok(xVal);

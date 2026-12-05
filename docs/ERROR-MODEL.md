@@ -376,9 +376,9 @@ value and reports its error; a failed RHS does not overwrite a numeric slot.
 - A use of a local in a function literal is not checked: it runs when the
   function is called.
 - The type of a local is its declared type, or else the type of its first
-  value, widened for the test: a number to `number`, a string or a character
-  to `string`, a boolean to `boolean`, and the elements of a list, a set or a
-  tuple the same way. A value whose type is `unknown` or `any`, or is absent,
+  value, widened for the test: a number to `number`, a string to `string`, a
+  character to `character | string`, a boolean to `boolean`, and the
+  elements of a list, a set or a tuple the same way. A value whose type is `unknown` or `any`, or is absent,
   is accepted. The static type of the local is the join of the types of its
   values, which is a subtype of the widened type. A local whose first value
   has the type `unknown` (an untyped parameter) has the type `unknown`, and

@@ -55,7 +55,7 @@ import {
   isBareCutOnDescent,
   topTypeBesideAbsence,
   openDepthScalarArms,
-  blockLocalTypeMayHoldList,
+  localStructureMayHoldList,
   unfoldAliasOnDescent,
   type AliasDescent,
 } from '../../common/type/utils.js';
@@ -127,7 +127,8 @@ export interface BroadcastOperandView {
    * MAY be a collection, as a top-typed application may
    * (`isPossiblyCollectionTyped`, `collection-utils.ts`). */
   readonly declaredTopSymbol: boolean;
-  /** A `Block` local typed by a top type: it MAY be a collection
+  /** A `Block` local typed by a top type, or a parameter of type `unknown`
+   * that the body of its function literal assigns: it MAY be a collection
    * (`isTopTypedBlockLocal`, `collection-utils.ts`). */
   readonly topTypedBlockLocal: boolean;
   /** The value-level capability: the operand IS a collection. */
@@ -177,10 +178,7 @@ export function viewOfDescriptor(d: OperandDescriptor): BroadcastOperandView {
       structure?.kind === 'symbol' &&
       structure.inferred !== true &&
       (resolved === 'any' || resolved === 'value'),
-    topTypedBlockLocal:
-      structure?.kind === 'symbol' &&
-      structure.local === true &&
-      blockLocalTypeMayHoldList(t),
+    topTypedBlockLocal: localStructureMayHoldList(structure, t),
     isCollection: d.facts.collection === true,
     // A getter, as on the expression route: the `finiteCollection` fact of
     // a descriptor over an expression reads its count, which can evaluate
@@ -342,7 +340,8 @@ export function isLinearAlgebraCollectionTypeOf(t: Type): boolean {
 
 /** `isPossiblyCollectionTyped` on a view: a `broadcastable<T>`-typed operand
  * (or a union with such a branch), a top-typed APPLICATION, or a symbol
- * declared `any` or `value`, or a `Block` local typed by a top type. An
+ * declared `any` or `value`, or a `Block` local typed by a top type, or a
+ * parameter of type `unknown` that the body of its literal assigns. An
  * application typed by a top type beside absence markers only
  * (`missing | unknown`, an index into a `list<unknown>`) is read as that
  * top type (`topTypeBesideAbsence`). */
@@ -4020,7 +4019,8 @@ function hasDeclaredTopType(v: BroadcastOperandView): boolean {
  * Whether the operand of a broadcast has a type that says nothing about its
  * value: `unknown`, `any` or `value` (for an application, also such a type
  * beside absence markers, `topTypeBesideAbsence`), a `Block` local typed by
- * a top type, the open form (`openDepthScalarArms`), or a
+ * a top type, a parameter of type `unknown` that the body of its literal
+ * assigns, the open form (`openDepthScalarArms`), or a
  * `broadcastable<E>` whose cells `E` are a top type
  * (`broadcastable<unknown>`, which is `unknown | list<unknown>`). The value
  * of such an operand can be a ragged list.

@@ -427,10 +427,12 @@ describe('alias lift: a generic call reads the leaves of an abstract collection'
   const ragged = ['List', ['List', 1, 2], ['List', 3]];
   const matrix = ['List', ['List', 1, 2], ['List', 3, 4]];
 
+  // An indexed collection can also be a tuple, which the call maps over
+  // component by component (CE-2315).
   test('an indexed collection of an alias of lists', () => {
     for (const value of [ragged, matrix])
       expect(typed('indexed_collection<lcyc>', value)).toBe(
-        'list<list<tuple<integer, integer>>>'
+        'list<list<tuple<integer, integer>>> | tuple'
       );
   });
 

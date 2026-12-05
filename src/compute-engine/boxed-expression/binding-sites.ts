@@ -1627,6 +1627,10 @@ function implicitIntegralNames(
  * declares it in its own scope: the value of an indefinite integral is a
  * function of it (`∫ a·x dx = a·x²/2`), as the value of `D(f, x)` is. So the
  * free-variable walk reports it free and `subs()` replaces it.
+ *
+ * An indefinite limit that names no variable
+ * (`Limits(Nothing, Nothing, Nothing)`) has the variable that the
+ * evaluation integrates in (`implicitIndefiniteVariables()`).
  */
 export function indefiniteIntegralVariables(
   expr: Expression
@@ -1642,12 +1646,67 @@ export function indefiniteIntegralVariables(
     else if (
       isFunction(op, 'Limits') &&
       isSymbol(op.op1) &&
+      !absent(op.op1) &&
       absent(op.ops[1]) &&
       absent(op.ops[2])
     )
       name = op.op1.symbol;
     if (name !== undefined) (result ??= new Set()).add(name);
   });
+  for (const name of implicitIndefiniteVariables(expr))
+    (result ??= new Set()).add(name);
+  return result;
+}
+
+/**
+ * The variables of the indefinite limits of the `Integrate` node `expr`
+ * that name no variable (`Limits(Nothing, Nothing, Nothing)`), in any form.
+ * Such a limit has the variable that the evaluation integrates in: the
+ * limits that name no variable take, in order, the parameters of the
+ * function literal of the integrand that no named limit uses
+ * (`implicitIntegralNames()`, the rule of `implicitIntegrationVariable()`
+ * in `integration-variables.ts`). In
+ * `Integrate(Function(y·z, y), Limits(Nothing, Nothing, Nothing))`, the
+ * variable is `y`, so `subs({y: b})` gives the antiderivative at `b`, as
+ * for `Integrate(y·z, y)`.
+ *
+ * A non-canonical integrand that is neither a literal nor a symbol
+ * (`Integrate(y·z, Limits(Nothing, Nothing, Nothing))` in the raw form)
+ * gives no variable here: `subs()` writes the variable of its canonical
+ * form in each limit first (`writeImplicitVariables()`).
+ *
+ * There is no variable either, so that no name is read wrongly, when a
+ * clause has a spelling that `implicitIntegralNames()` does not read (a flat
+ * `x, 0, 1`, whose `x` is a named variable), when a parameter of the literal
+ * is not a name (a destructuring pattern, for which the evaluation chooses
+ * no variable), and for a user definition of `Integrate`, which binds
+ * nothing.
+ */
+function implicitIndefiniteVariables(expr: Expression): string[] {
+  if (!isFunction(expr, 'Integrate') || !isLibraryOperator(expr, 'Integrate'))
+    return [];
+  const f = expr.ops[0];
+  if (
+    isFunction(f, 'Function') &&
+    f.ops.slice(1).some((p) => functionLiteralParameterName(p) === '')
+  )
+    return [];
+  const implicit = implicitIntegralNames(expr, () => []);
+  if (
+    implicit === undefined ||
+    implicit.fromFormula ||
+    implicit.limits.some((l) => l === undefined)
+  )
+    return [];
+  const result: string[] = [];
+  let position = 0;
+  for (const l of implicit.limits) {
+    if (l === undefined || !isAbsent(l.index)) continue;
+    const name = implicit.names[position];
+    position += 1;
+    if (name === undefined) break;
+    if (isAbsent(l.lower) && isAbsent(l.upper)) result.push(name);
+  }
   return result;
 }
 
@@ -1723,6 +1782,7 @@ function heldIndefiniteIntegralVariables(
       i += span - 1;
     }
   }
+  for (const name of implicitIndefiniteVariables(expr)) add(name);
   return result;
 }
 

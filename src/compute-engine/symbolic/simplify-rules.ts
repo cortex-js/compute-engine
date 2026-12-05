@@ -94,6 +94,37 @@ function polynomialSize(expr: Expression): number {
   return size;
 }
 
+/**
+ * The total degree of the polynomial `expr`, in the form `polynomialSize()`
+ * accepts, without expanding it: the degree of a product is the sum of the
+ * degrees of its factors. `Infinity` for any other expression.
+ */
+function polynomialTotalDegree(expr: Expression): number {
+  if (isNumber(expr)) return 0;
+  if (isSymbol(expr)) return expr.isConstant ? 0 : 1;
+  if (!isFunction(expr)) return Infinity;
+  const op = expr.operator;
+  if (op === 'Power') {
+    const n = expr.op2.re;
+    if (!expr.op2.isInteger || !(n > 0)) return Infinity;
+    return n * polynomialTotalDegree(expr.op1);
+  }
+  if (op === 'Negate') return polynomialTotalDegree(expr.op1);
+  if (op === 'Multiply')
+    return expr.ops.reduce((d, x) => d + polynomialTotalDegree(x), 0);
+  if (op === 'Add' || op === 'Subtract')
+    return Math.max(...expr.ops.map(polynomialTotalDegree));
+  return Infinity;
+}
+
+/** The total degree of the denominator of `expr`, `Infinity` when it has
+ * none that is a polynomial. */
+function denominatorDegree(expr: Expression): number {
+  const [, d] = expr.numeratorDenominator;
+  if (isSymbol(d, 'Nothing')) return Infinity;
+  return polynomialTotalDegree(d);
+}
+
 // Odd special functions of one argument: f(-x) = -f(x)
 const ODD_SPECIAL_FUNCTIONS = new Set([
   'SinIntegral',
@@ -444,10 +475,13 @@ export const SIMPLIFY_RULES: Rule[] = [
   },
 
   // Put a sum of quotients over one denominator and cancel the common
-  // factors, when the result costs less: `(a² − b²)/(a + b) − (a² − b²)/(a − b)`
-  // is `−2b`. The rule above takes only one denominator; this one takes
-  // several, and keeps the sum when the quotient is not smaller, so it does
-  // not undo the partial-fraction rule, which also requires a smaller cost.
+  // factors, when a common factor cancels and the result costs less:
+  // `(a² − b²)/(a + b) − (a² − b²)/(a − b)` is `−2b`. The rule above takes
+  // only one denominator; this one takes several, and keeps the sum when the
+  // quotient is not smaller, so it does not undo the partial-fraction rule,
+  // which also requires a smaller cost. A sum in which nothing cancels stays
+  // a sum, whatever the cost: `1/x + 1/y` is not `(x + y)/(xy)`, as
+  // `2/x + 3/y` is not `(3x + 2y)/(xy)`.
   // The operands of an `Add` are not simplified before this rule
   // (`simplifyOperands()`), so a term such as `(a² − b²)/(a + b)` is not yet
   // reduced here.
@@ -473,7 +507,24 @@ export const SIMPLIFY_RULES: Rule[] = [
     const result = togetherReduced(x);
     if (result.isSame(x)) return undefined;
 
+    // A common factor cancels when the denominator of the result, which
+    // divides the least common multiple of the denominators of the terms, has
+    // a lower degree than that multiple. The rule compares it with the
+    // highest degree of a denominator, which is at most the degree of the
+    // multiple: it never combines a sum in which no factor cancels, and it
+    // keeps a sum in which a factor cancels but the result is not of a lower
+    // degree than each denominator (`1/(x(x + 1)) + 1/(x(x − 1))` is
+    // `2/(x² − 1)`). The denominator of the sum of the reciprocals is not a
+    // bound: `togetherReduced()` does not always reduce it to lowest terms.
     const ce = x.engine;
+    let lcmDegree = 0;
+    for (const op of ops) {
+      const [, d] = op.numeratorDenominator;
+      if (isSymbol(d, 'Nothing')) return undefined;
+      lcmDegree = Math.max(lcmDegree, polynomialTotalDegree(d));
+    }
+    if (!(denominatorDegree(result) < lcmDegree)) return undefined;
+
     if (ce.costFunction(result) >= ce.costFunction(x)) return undefined;
 
     return { value: result, because: 'put quotients over one denominator' };

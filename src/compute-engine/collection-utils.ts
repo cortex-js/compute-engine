@@ -1,5 +1,6 @@
 import { factsOf } from '../common/type/facts.js';
 import { isLibraryOperator } from './library-shadowing.js';
+import { isAssignedParameter } from './boxed-expression/declared-local.js';
 import {
   widenAll,
   broadcastCellType,
@@ -3963,15 +3964,24 @@ export type PossiblyCollectionTypedOptions = {
 /**
  * Is `expr` a `Block` local whose type is a top type, so that it may hold a
  * list (`blockLocalTypeMayHoldList`)? A `Block` creates such a binding for a
- * `let` or for an assignment that introduces a local (`_blockLocal`). A
- * global with an assigned value, a free variable and a parameter are not
- * locals, and are read by the rules of `isPossiblyCollectionTyped`.
+ * `let` or for an assignment that introduces a local (`_blockLocal`).
+ *
+ * A parameter of a function literal that the body assigns, with no type
+ * annotation, is read as such a local too (`isAssignedParameter`): its type
+ * is `unknown` for good (the canonical `Function`, `function-utils.ts`), and
+ * the assignment can give it a list (`x ↦ Block(Assign(x, [0, 0]), K(x))`).
+ *
+ * A global with an assigned value, a free variable and any other parameter
+ * are not locals, and are read by the rules of `isPossiblyCollectionTyped`.
  */
 export function isTopTypedBlockLocal(expr: Expression): boolean {
+  if (!isSymbol(expr)) return false;
+  const def = expr.valueDefinition;
+  if (def === undefined) return false;
+  if (def._blockLocal === true)
+    return blockLocalTypeMayHoldList(expr.type.type);
   return (
-    isSymbol(expr) &&
-    expr.valueDefinition?._blockLocal === true &&
-    blockLocalTypeMayHoldList(expr.type.type)
+    isAssignedParameter(def) && resolveTypeAlias(expr.type.type) === 'unknown'
   );
 }
 

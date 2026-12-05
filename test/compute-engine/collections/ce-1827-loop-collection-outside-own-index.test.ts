@@ -249,3 +249,35 @@ describe('CE-2256 an assignment in the collection of a loop clause', () => {
     ).toEqual(['List', 2, 5]);
   });
 });
+
+// CE-2377: a read of one element at a positive index does not read the count
+// of the comprehension, so a collection that writes a variable is evaluated
+// only by the walk that gives the element.
+describe('CE-2377 a read of one element of a comprehension with an impure collection', () => {
+  const L = 'let c = 5\nlet L = [b for a in [1], b in (do { c = c + 1; [c] })]';
+
+  test('a positive index evaluates the collection once', () => {
+    expect(epsil(`${L}\nlet n = L[1]\n[n, c]`)).toEqual(['List', 6, 6]);
+    // Each read is a new walk.
+    expect(epsil(`${L}\nlet n = L[1]\nlet m = L[1]\n[n, m, c]`)).toEqual([
+      'List',
+      6,
+      7,
+      7,
+    ]);
+    // The collection is evaluated once for each element of the first clause.
+    expect(
+      epsil(
+        'let c = 5\nlet L = [b for a in [1, 2], b in (do { c = c + 1; [c] })]\nlet n = L[2]\n[n, c]'
+      )
+    ).toEqual(['List', 7, 7]);
+  });
+
+  test('a gather of positive indices evaluates the collection once', () => {
+    expect(epsil(`${L}\nlet n = L[[1]]\n[n, c]`)).toEqual([
+      'List',
+      ['List', 6],
+      6,
+    ]);
+  });
+});

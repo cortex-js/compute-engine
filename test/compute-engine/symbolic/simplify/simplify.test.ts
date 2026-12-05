@@ -3412,6 +3412,27 @@ describe('Quotients in several unknowns', () => {
     );
   });
 
+  // CE-2451: the sum is put over one denominator only when a common factor
+  // cancels, not when the quotient only costs less.
+  test.each([
+    '\\frac{1}{x}+\\frac{1}{y}',
+    '\\frac{1}{x}-\\frac{1}{y}',
+    '\\frac{2}{x}+\\frac{3}{y}',
+    '\\frac{1}{xy}+\\frac{1}{y}',
+    '\\frac{x}{(x+1)y}+\\frac{1}{(x+1)z}',
+    '\\frac{x}{(a+b)y}+\\frac{y}{(a+b)z}',
+  ])('a sum of quotients with no common factor is kept: %s', (input) => {
+    expect(ce.parse(input).simplify().operator).toBe('Add');
+  });
+
+  test.each([
+    ['\\frac{y}{xy}+\\frac{1}{x}', '\\frac{2}{x}'],
+    ['\\frac{x}{x-y}+\\frac{y}{y-x}', '1'],
+    ['\\frac{x}{1-x}+\\frac{1}{x-1}', '-1'],
+  ])('a common factor cancels over one denominator: %s', (input, expected) => {
+    expect(ce.parse(input).simplify().isSame(ce.parse(expected))).toBe(true);
+  });
+
   test('a sum of quotients of a high degree is kept', () => {
     const e = ce.parse('\\frac{1}{x^{500000}+1}+\\frac{1}{x^{500000}+2}');
     expect(e.simplify().isSame(e)).toBe(true);

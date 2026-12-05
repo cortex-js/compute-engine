@@ -82,20 +82,16 @@ describe('a user function with a jump body under .N()', () => {
   // only in a `CE_PERF=1` run (CODING-STYLEGUIDE.md): in a full suite on the
   // shared machine this test once took 44 s (2026-10-30) and 155 ms when run
   // alone. The value check above does not depend on time.
-  test(
-    'an argument far from a jump is not evaluated exactly',
-    () => {
-      const ce = new ComputeEngine();
-      ce.assign('f', ce.box(['Function', ['Floor', 'x'], 'x']));
-      const sum = ['Sum', ['Divide', 1, 'k'], ['Tuple', 'k', 1, 10000]];
-      const start = Date.now();
-      const viaFunction = ce.box(['f', sum]).N().toString();
-      const elapsed = Date.now() - start;
-      expect(viaFunction).toBe(ce.box(['Floor', sum]).N().toString());
-      if (process.env.CE_PERF === '1') expect(elapsed).toBeLessThan(15_000);
-    },
-    20_000
-  );
+  test('an argument far from a jump is not evaluated exactly', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.box(['Function', ['Floor', 'x'], 'x']));
+    const sum = ['Sum', ['Divide', 1, 'k'], ['Tuple', 'k', 1, 10000]];
+    const start = Date.now();
+    const viaFunction = ce.box(['f', sum]).N().toString();
+    const elapsed = Date.now() - start;
+    expect(viaFunction).toBe(ce.box(['Floor', sum]).N().toString());
+    if (process.env.CE_PERF === '1') expect(elapsed).toBeLessThan(15_000);
+  }, 20_000);
 
   test('a body with no jump is unchanged', () => {
     const ce = new ComputeEngine();
@@ -332,6 +328,17 @@ describe('a jump in a body that iterates under .N()', () => {
     // `32 − 1/31!` returns at depth 3, from `30 − 1/31!`.
     const d = ['Divide', ['Subtract', ['Factorial', 32], 1], ['Factorial', 31]];
     expect(ce.box(['r', d]).N().toString()).toBe('29');
+    // The condition `x < 30` of the `If` re-reads the argument too: at
+    // `30 − 1/31!`, whose float is 30, the call returns at depth 1.
+    const e = [
+      'Divide',
+      ['Subtract', ['Multiply', 30, ['Factorial', 31]], 1],
+      ['Factorial', 31],
+    ];
+    expect(ce.box(['r', e]).N().toString()).toBe('29');
+    ce.box(['Assign', 'c', recursive('c', 'x')]).evaluate();
+    // The value is the float of the argument, not of `29 − 1/31!`.
+    expect(ce.box(['c', e]).N().toString()).toBe('30');
   });
 
   // The recorded argument stands for the parameter only while the parameter
@@ -354,9 +361,172 @@ describe('a jump in a body that iterates under .N()', () => {
         'x',
       ])
     );
-    // The value of `x − 10` is read from its float, 15, where the value is
-    // 14 (CE-2385), never from the argument the caller wrote (24).
-    expect(['14', '15']).toContain(ce.box(['p', Q]).N().toString());
+    // The assignment records `Q − 10` for the new value of `x` (CE-2385):
+    // its float is 15, and the argument the caller wrote gives 24.
+    expect(ce.box(['p', Q]).N().toString()).toBe('14');
+    expect(ce.box(['p', Q]).evaluate().toString()).toBe('14');
+  });
+
+  // CE-2385. A value computed from a recorded argument records its own
+  // exact source (`exactSourceOfComputed` in `function-utils.ts`).
+  describe('a value computed from the parameter', () => {
+    const half = ['Divide', Q, 2];
+
+    test('the argument of a recursive call', () => {
+      const ce = new ComputeEngine();
+      ce.box([
+        'Assign',
+        'r',
+        recursive('r', ['Floor', ['Multiply', 2, 'x']]),
+      ]).evaluate();
+      // `Q/2 + 18` returns at depth 2, from `Q/2 + 17`: twice it is
+      // `Q + 34`, whose float is 59.
+      const arg = ['Add', half, 18];
+      expect(ce.box(['r', arg]).N().toString()).toBe('58');
+      expect(ce.box(['r', arg]).evaluate().toString()).toBe('58');
+      // A float argument of the same value is read as it is, also in the
+      // same evaluation as a call whose `29.5` stands for `Q/2 + 17`.
+      expect(
+        ce
+          .box(['Add', ['r', arg], ['r', { num: '30.5' }]])
+          .N()
+          .toString()
+      ).toBe('117');
+      expect(
+        ce
+          .box(['r', { num: '30.5' }])
+          .N()
+          .toString()
+      ).toBe('59');
+    });
+
+    test('a local that holds the parameter', () => {
+      const ce = new ComputeEngine();
+      ce.assign(
+        'g',
+        ce.box([
+          'Function',
+          [
+            'Block',
+            ['Declare', 'y', "'real'", 'x'],
+            ['If', ['Less', 'x', 30], ['Return', ['Floor', 'y']]],
+            ['g', ['Subtract', 'x', 1]],
+          ],
+          'x',
+        ])
+      );
+      expect(ce.box(['g', Q]).N().toString()).toBe('24');
+      ce.assign(
+        'h',
+        ce.box([
+          'Function',
+          [
+            'Block',
+            ['Declare', 'y', "'real'", 0],
+            ['Assign', 'y', ['Multiply', 2, 'x']],
+            ['If', ['Less', 'x', 30], ['Return', ['Floor', 'y']]],
+            ['h', ['Subtract', 'x', 1]],
+          ],
+          'x',
+        ])
+      );
+      expect(ce.box(['h', half]).N().toString()).toBe('24');
+    });
+
+    // A source that reads a variable is read again inside the callee, where
+    // the name can be a parameter of the callee: the source holds the
+    // values of the variables, not their names.
+    test('an argument that reads a parameter of the same name as the callee', () => {
+      const ce = new ComputeEngine();
+      ce.assign(
+        'h',
+        ce.box([
+          'Function',
+          ['Block', ['If', ['Greater', 'x', 1], ['Return', ['Floor', 'x']]], 0],
+          'x',
+        ])
+      );
+      ce.assign('k', ce.box(['Function', ['h', ['Add', 'x', 1]], 'x']));
+      // `Q + 1` is 25 − 1/24!; read in `h`, `x + 1` was `Q + 2`, 26.
+      expect(ce.box(['k', Q]).N().toString()).toBe('25');
+      expect(ce.box(['k', Q]).evaluate().toString()).toBe('25');
+    });
+
+    // An argument that reads only global variables is recorded as it is,
+    // also when its exact value is large or it applies a `Sum`.
+    test('an argument that reads a global variable', () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      ce.assign('n', 100);
+      ce.assign('f', ce.box(['Function', ['Floor', 'x'], 'x']));
+      // `1 − 2⁻¹⁰⁰`, whose float is 1.
+      const s = ['Sum', ['Power', 2, ['Negate', 'k']], ['Tuple', 'k', 1, 'n']];
+      expect(ce.box(['f', s]).N().toString()).toBe('0');
+      expect(ce.box(['Apply', 'f', s]).N().toString()).toBe('0');
+      ce.assign('n', 500);
+      const t = ['Subtract', 'n', ['Divide', 1, ['Factorial', 'n']]];
+      expect(ce.box(['f', t]).N().toString()).toBe('499');
+      expect(ce.box(['Apply', 'f', t]).N().toString()).toBe('499');
+    });
+
+    // The application memo keys on the recorded sources too: a tree
+    // recursion over an argument with a source reads its repeated calls
+    // from the memo. With no memo, `k = 24` took 11 s.
+    test('a tree recursion over an argument with a source', () => {
+      const ce = new ComputeEngine();
+      ce.assign(
+        'g',
+        ce.box([
+          'Function',
+          [
+            'If',
+            ['Less', 'x', 1],
+            ['Floor', ['Multiply', 10, 'x']],
+            ['Add', ['g', ['Subtract', 'x', 1]], ['g', ['Subtract', 'x', 2]]],
+          ],
+          'x',
+        ])
+      );
+      const arg = ['Add', 24, ['Rational', 1, 3]];
+      const start = Date.now();
+      const v = ce.box(['g', arg]).N().toString();
+      const elapsed = Date.now() - start;
+      expect(v).toBe(ce.box(['g', arg]).evaluate().toString());
+      if (process.env.CE_PERF === '1') expect(elapsed).toBeLessThan(2_000);
+    });
+
+    // An exact rational that goes through a recursion can double in size at
+    // each step: a source of more than 32 nodes is not recorded, and the
+    // jump reads the float.
+    test('a long chain of a step that reads the parameter twice', () => {
+      const ce = new ComputeEngine();
+      ce.assign(
+        'g',
+        ce.box([
+          'Function',
+          [
+            'Block',
+            [
+              'If',
+              ['Equal', 'n', 0],
+              ['Return', ['Floor', ['Multiply', 10, 'z']]],
+            ],
+            [
+              'g',
+              ['Multiply', 4, 'z', ['Subtract', 1, 'z']],
+              ['Subtract', 'n', 1],
+            ],
+          ],
+          'z',
+          'n',
+        ])
+      );
+      const start = Date.now();
+      const v = ce.box(['g', ['Rational', 1, 3], 40]).N();
+      expect(v.isInteger).toBe(true);
+      if (process.env.CE_PERF === '1')
+        expect(Date.now() - start).toBeLessThan(5_000);
+    });
   });
 
   test('Mod and Fract', () => {
@@ -580,7 +750,12 @@ describe('an argument that assigns a variable that another argument reads', () =
     ce.declare('a', 'real');
     ce.assign('a', ce.box(['Rational', 1, 3]));
     const call = [f, 'a', ['Block', ['Assign', 'a', 5], 1]];
-    expect(ce.box(call as any).N().toString()).toBe('0');
+    expect(
+      ce
+        .box(call as any)
+        .N()
+        .toString()
+    ).toBe('0');
   });
 
   // With every argument pure, an argument that reads a variable is still

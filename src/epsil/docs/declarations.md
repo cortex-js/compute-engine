@@ -235,10 +235,13 @@ locals. A binding has a fixed type contract and a separate initialization state:
 A mutable variable can be assigned again after its declaration, also in a
 branch, a loop body or a nested block. Assignment preserves the binding's
 type. An explicit annotation is its contract; otherwise the initializer's
-type is widened: a number gives `number`, a string or character gives
-`string`, a boolean gives `boolean`, and the elements of a list, set or
-tuple widen the same way. Mutable lists lose fixed lengths; tuples keep their
-arity. A dictionary, and a record whose values widen to one type, give a
+type is widened: a number gives `number`, a string gives `string`, a
+character gives `character | string`, a boolean gives `boolean`, and the
+elements of a list, set or tuple widen the same way: `let kept =
+characters("ab")` declares `kept` as `list<character | string>`. A character
+is not a string, so `kept` is refused at a parameter typed `list<string>`;
+pass `map(c => String(c), kept)` there. Mutable lists lose fixed lengths;
+tuples keep their arity. A dictionary, and a record whose values widen to one type, give a
 dictionary of that type and lose their keys: `let d = {"a" -> 1}` declares `d`
 as `dictionary<number>`, so `d["b"] = 2` is valid. A record with values of
 several types (`{ok -> true, x -> 1}`) keeps its fields, and so does a record

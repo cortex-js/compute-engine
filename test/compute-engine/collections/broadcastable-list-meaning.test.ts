@@ -205,8 +205,10 @@ describe('a declared (broadcastable<number>) -> broadcastable<number> function',
   });
 
   it('maps over a symbol typed indexed_collection<number> that holds a list', () => {
+    // An indexed collection can also be a tuple, which the call maps over
+    // component by component (CE-2315).
     const e = ce.box(['f', 'xs']);
-    expect(e.type.toString()).toBe('list<number>');
+    expect(e.type.toString()).toBe('list<number> | tuple');
     expect(e.evaluate().toString()).toBe('[3,5,7]');
   });
 
@@ -1855,14 +1857,15 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     // application checks the cell against the bound of `T`, so `T` is the
     // part of `any` inside the bound, `number`: the call has the type that
     // the declaration `(x: broadcastable<number>) -> tuple<number, number>`
-    // gives it (CE-2187).
+    // gives it (CE-2187). A tuple in the operand maps over its components,
+    // so a cell can be a tuple of results (CE-2315).
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('any', value, ['g', 'b'], generic)).toBe(
-        'list<list<any> | tuple<number, number>> | tuple<number, number>'
+        'list<list<any> | tuple> | tuple'
       );
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('list<any>', value, ['g', 'b'], generic)).toBe(
-        'list<list<any> | tuple<number, number>>'
+        'list<list<list<any> | tuple> | tuple>'
       );
     for (const value of [MATRIX, ['List', 1, 2]])
       expect(
@@ -1874,7 +1877,7 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     for (const value of [MATRIX, RAGGED])
       expect(
         typed('indexed_collection<list<integer>>', value, ['g', 'b'], generic)
-      ).toBe('list<list<tuple<integer, integer>>>');
+      ).toBe('list<list<tuple<integer, integer>>> | tuple');
   });
 
   // CE-2187. The declaration with the bound in place of `T` is the
@@ -1893,35 +1896,36 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
     );
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('list<any>', value, ['Apply', 'g', 'b'], generic)).toBe(
-        'list<list<any> | tuple<number, number>>'
+        'list<list<list<any> | tuple> | tuple>'
       );
-    // An abstract collection can hold a list, which the call maps over.
+    // An abstract collection can hold a list, which the call maps over, or
+    // a tuple, which it maps over component by component (CE-2315).
     for (const value of [MATRIX, RAGGED, ['List', 1, 2]])
       expect(typed('collection<any>', value, ['g', 'b'], generic)).toBe(
-        'list<list<any> | tuple<number, number>> | tuple<number, number>'
+        'list<list<list<any> | tuple> | tuple> | tuple'
       );
     // A collection of lists of an open length, or a symbol declared
     // `collection` that holds one, can hold rows of different lengths.
     for (const value of [MATRIX, RAGGED])
       expect(
         typed('collection<list<integer>>', value, ['g', 'b'], generic)
-      ).toBe(
-        'list<list<any> | tuple<integer, integer>> | tuple<integer, integer>'
-      );
+      ).toBe('list<list<tuple<integer, integer>>> | tuple');
     expect(typed('collection', RAGGED, ['g', 'b'], generic)).toBe(
-      'list<list<any> | tuple<integer, integer>> | tuple<integer, integer>'
+      'list<list<tuple<integer, integer>^1> | list<tuple<integer, integer>^2>> | tuple'
     );
     expect(
       typed('collection<integer>', ['List', 1, 2], ['g', 'b'], generic)
-    ).toBe('broadcastable<tuple<integer, integer>>');
-    // A number result over a `collection<any>` is `any`, which holds the
-    // tuple that the call gives for a tuple value.
+    ).toBe('list<tuple<integer, integer>> | tuple');
+    // A number result over a `collection<any>` holds the tuple that the
+    // call gives for a tuple value.
     const identity = (ce: ComputeEngine) => {
       ce.declare('g', '(x: broadcastable<T>) -> T where T: number');
       ce.assign('g', ce.box(['Function', 'x', 'x'] as any));
     };
     for (const value of [RAGGED, ['Tuple', 1, 2]])
-      expect(typed('collection<any>', value, ['g', 'b'], identity)).toBe('any');
+      expect(typed('collection<any>', value, ['g', 'b'], identity)).toBe(
+        'list<list<list<any> | number | tuple> | number | tuple> | tuple'
+      );
     // The cells that are numbers give the type; a set is not mapped over.
     expect(
       typed('list<integer> | set<integer>', ['List', 1, 2], ['g', 'b'], generic)
@@ -2102,18 +2106,21 @@ describe('a broadcast over an operand of unknown rank holds the value', () => {
         expect(typed(d, value, ['g', 'b'], pair)).toBe(
           'list<list<any> | tuple<number, number>> | tuple<number, number>'
         );
-    // The same for a union with such an arm, for a collection of lists of
-    // an open length, and for a symbol declared `collection` that holds a
-    // list with rows of different lengths.
-    for (const [d, value] of [
-      ['integer | broadcastable<list<integer>>', RAGGED],
-      ['integer | broadcastable<list<integer>>', 3],
-      ['collection<list<integer>>', RAGGED],
-      ['collection', RAGGED],
-    ] as const)
-      expect(typed(d, value, ['g', 'b'], pair)).toBe(
-        'list<list<any> | tuple<number, number>> | tuple<number, number>'
-      );
+    // The same for a union with such an arm.
+    for (const value of [RAGGED, 3])
+      expect(
+        typed('integer | broadcastable<list<integer>>', value, ['g', 'b'], pair)
+      ).toBe('list<list<any> | tuple<number, number>> | tuple<number, number>');
+    // A collection of lists of an open length, and a symbol declared
+    // `collection` that holds a list with rows of different lengths, can
+    // also be a tuple, which the call maps over component by component
+    // (CE-2315).
+    expect(typed('collection<list<integer>>', RAGGED, ['g', 'b'], pair)).toBe(
+      'list<list<tuple<number, number>>> | tuple'
+    );
+    expect(typed('collection', RAGGED, ['g', 'b'], pair)).toBe(
+      'list<list<tuple<number, number>^1> | list<tuple<number, number>^2>> | tuple'
+    );
     const d = 'broadcastable<list<integer>>';
     expect(
       typed(d, RAGGED, ['g', 'b'], declared('number', ['Multiply', 2, 'x']))

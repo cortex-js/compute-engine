@@ -562,6 +562,7 @@ import {
   callableApplication,
   capturedValueMismatchNow,
   exactArgumentSources,
+  recordsWrittenArguments,
   freeNamesForSubs,
   heldBlockUndecidedLocals,
   isApplicableDef,
@@ -600,6 +601,7 @@ import {
   settledAbsentableValue,
   collectionSourceSlot,
   isCollectionSourceOperator,
+  viewSourceSlot,
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
   setOperandRefused,
@@ -622,6 +624,7 @@ import {
   isFunctionLiteralParameter,
   isRestParameter,
   isScalarType,
+  optionalParameterTarget,
   capturedTypesWidened,
   resultOutsideCallType,
 } from './function-literal.js';
@@ -1286,20 +1289,31 @@ export class BoxedFunction
 
   /** The operands of this call before validation replaced one of them with
    * an `incompatible-type` error. The construction site (`box.ts`) sets it
-   * only when the callee is a function that a later assignment can replace:
-   * a user function (`h := (u: real) ↦ 7`) or a name declared `function`
-   * that holds a function literal. The error states what the callee was
-   * when the call was boxed, so the evaluation and the type of the call
-   * box these operands again against the function the name holds now
+   * when the callee is a function that a later assignment can replace (a
+   * user function, `h := (u: real) ↦ 7`, or a name declared `function` that
+   * holds a function literal), and when a refused operand reads the value
+   * of a symbol that a later assignment can change (`refusesAssignedValue()`
+   * in `box.ts`: with `d: (integer) -> integer` and `n := 1.5`, `d(n)`). The
+   * error states what the callee and those values were when the call was
+   * boxed, so the evaluation boxes these operands again against the
+   * function the name holds now, with the values the symbols hold now
    * (`_recheckedCall()`).
    * @internal */
   _refusedOps: ReadonlyArray<Expression> | undefined = undefined;
 
+  /** True when `_refusedOps` is set only because a refused operand reads
+   * the value of a symbol: the callee cannot be replaced. The evaluation
+   * checks the call again, but the type does not: a type does not depend on
+   * the value of a symbol, so the type of the call is the type of the call
+   * as it was boxed (`_recheckedTree(forType)`).
+   * @internal */
+  _refusedOnValue = false;
+
   /** The call boxed again from `_refusedOps` against the function its name
    * holds now, when the answer is not this call: a later assignment
-   * replaced the callee, and the new callee accepts the operand that the
-   * old one refused, or refuses it with a different error. `undefined`
-   * otherwise.
+   * replaced the callee, or changed the value of a symbol that a refused
+   * operand reads, and the call now accepts the operand that it refused,
+   * or refuses it with a different error. `undefined` otherwise.
    * @internal */
   _recheckedCall(): Expression | undefined {
     const ops = this._refusedOps;
@@ -1638,14 +1652,21 @@ export class BoxedFunction
    * against the function that the name holds now (`_recheckedCall()`).
    * Returns this node itself when no such call changed: the callee was not
    * replaced, or it refuses the operand with the same error.
+   *
+   * With `forType`, a call refused only on the value of a symbol
+   * (`_refusedOnValue`) is not checked again: the type of a call does not
+   * depend on the value of a symbol.
    * @internal */
-  _recheckedTree(): Expression {
-    if (this._refusedOps !== undefined) return this._recheckedCall() ?? this;
+  _recheckedTree(forType = false): Expression {
+    if (this._refusedOps !== undefined) {
+      if (forType && this._refusedOnValue) return this;
+      return this._recheckedCall() ?? this;
+    }
     if (this.isValid || !this._holdsRefusedCall()) return this;
     let changed = false;
     const ops = this._ops.map((x) => {
       if (!(x instanceof BoxedFunction)) return x;
-      const y = x._recheckedTree();
+      const y = x._recheckedTree(forType);
       if (y !== x) changed = true;
       return y;
     });
@@ -15106,11 +15127,12 @@ function lambdaBroadcastType(
   // that the broadcast does not map (a `set`, a scalar), and the call passes
   // their value whole to the literal at each element of the mapped operands.
   wholeAt?: ReadonlyArray<boolean>,
-  // For a generic signature: its result solved again with some operands
-  // read as one arm of their type (`armResultSolver`). An operand whose
-  // type has an arm that the call maps and an arm that it binds whole is
-  // then typed arm by arm (`operandArmsCallType`). `undefined` for a
-  // signature that is not generic, which is not typed arm by arm.
+  // The result of the signature with some operands read as one arm of their
+  // type (`armResultSolver`): solved again for a generic signature, the
+  // signature result for another. An operand whose type has an arm that the
+  // call maps and an arm that it binds whole is then typed arm by arm
+  // (`operandArmsCallType`). `undefined` for a call that is not typed arm by
+  // arm, such as the call of one combination of arms.
   armResult?: (armTypes: ReadonlyArray<Type | undefined>) => Type
 ): Type | undefined {
   // An operand at a slot declared `broadcastable<P>`, with `P` a point
@@ -15140,6 +15162,45 @@ function lambdaBroadcastType(
       return present === undefined
         ? undefined
         : withMissingAtDepths(present, absence.depths, 0, absence.whole);
+    }
+    // An operand at a slot whose element type cannot hold a list, with an
+    // arm that the slot refuses (a set, a string): the call over a value of
+    // that arm is an `incompatible-type` error, so the call is typed with
+    // the other arms (`withoutRefusedArms`), and the result of a generic
+    // signature is solved again for them. Typed with the whole union, which
+    // is not a scalar-or-list union, the scalar arm and the rank of the list
+    // arm were lost: with `f: (x: broadcastable<T>) -> tuple<T, T> where
+    // T: number` and `u: integer | list<integer> | set<integer>`, `f(u)`
+    // was typed `list<tuple<integer, integer>>`, and `f(5)` is `(5, 5)`.
+    const kept = ops.map((x, i) => {
+      const slot = slots.at(i);
+      return slot.mappable &&
+        slot.elements !== undefined &&
+        !slotMapsOneRank(slots, i)
+        ? withoutRefusedArms(x.type, slot.elements)
+        : undefined;
+    });
+    if (kept.some((t) => t !== undefined)) {
+      const keptOps = ops.map((x, i) => {
+        const t = kept[i];
+        return t === undefined
+          ? x
+          : lambdaCallOperandOfDescriptor(describeType(t));
+      });
+      return lambdaBroadcastType(
+        keptOps,
+        armResult?.(kept) ?? perElementResult,
+        slots,
+        inferredResult,
+        generic,
+        derive,
+        literal,
+        undefined,
+        undefined,
+        armResult === undefined
+          ? undefined
+          : (arms) => armResult(arms.map((t, i) => t ?? kept[i]))
+      );
     }
   }
   const typeAt = (i: number): Type => operandTypes?.[i] ?? ops[i].type;
@@ -15312,7 +15373,11 @@ function lambdaBroadcastType(
   // for a set, one pair, is not. Each combination is typed with the operand
   // facts of its arms (`armOperand`) and with the result of the signature
   // solved for these arms. A generic literal is not derived from its body,
-  // so the combination gets no `derive`.
+  // so the combination gets no `derive`. A signature that is not generic
+  // has one result for every arm (`armResultSolver`), and its combinations
+  // are not derived from the body either: with
+  // `f: (x: broadcastable<value>) -> tuple<value, value>`, the same `u` gives
+  // `list<tuple<value, value>> | tuple<value, value>`.
   if (operandTypes === undefined && armResult !== undefined) {
     const byArms = operandArmsCallType(
       ops.map((x, i) =>
@@ -16066,7 +16131,12 @@ function liftedResultWithinBounds(
  * an operand that is read as it is (`actuals()[i]`). The result is solved
  * under `ctx` and read within the declared bounds, as the result of the
  * call over the whole operands is (`liftedResultWithinBounds`).
- * `undefined` for a signature that is not generic.
+ *
+ * For a signature that is not generic, the function gives `result`, the
+ * result of the signature, for every arm. A declared result describes the
+ * value that the call binds whole, and a result inferred from the body was
+ * inferred with the parameter typed as its element type. `undefined` when
+ * there is no signature.
  *
  * With `(x: broadcastable<T>) -> tuple<T, T>` and an operand of type
  * `list<integer> | set<integer>`, the arm `list<integer>` binds `T` to
@@ -16077,9 +16147,11 @@ function liftedResultWithinBounds(
 function armResultSolver(
   sig: Type | undefined,
   actuals: () => ReadonlyArray<SolveActual>,
-  ctx: ArmInferenceContext
+  ctx: ArmInferenceContext,
+  result: Type
 ): ((armTypes: ReadonlyArray<Type | undefined>) => Type) | undefined {
-  if (sig === undefined || !isPolymorphicType(sig)) return undefined;
+  if (sig === undefined) return undefined;
+  if (!isPolymorphicType(sig)) return () => result;
   return (armTypes) => {
     const whole = actuals();
     const read = armTypes.map((t, i) =>
@@ -16228,7 +16300,8 @@ function lambdaCallTypeOverDescriptors(
         isScalarParam,
         operands.map((d) => d.type),
         instantiated ?? sigResult,
-        (i) => declaredSlots.at(i).mappable === true
+        (i) => declaredSlots.at(i).mappable === true,
+        (i) => slotMapsOneRank(declaredSlots, i)
       );
     if (tupleType) return tupleType;
     if (hasNumericTupleOperand) return undefined;
@@ -16252,7 +16325,12 @@ function lambdaCallTypeOverDescriptors(
       lambdaLiteralOf(def),
       undefined,
       undefined,
-      armResultSolver(sig, () => actuals, { threadable: true, resolver })
+      armResultSolver(
+        sig,
+        () => actuals,
+        { threadable: true, resolver },
+        lambdaResult
+      )
     );
   }
 
@@ -16327,7 +16405,8 @@ function lambdaCallTypeOverDescriptors(
       isScalarParam,
       operands.map((d) => d.type),
       sigResult,
-      (i) => valueSlots.at(i).mappable === true
+      (i) => valueSlots.at(i).mappable === true,
+      (i) => slotMapsOneRank(valueSlots, i)
     );
   if (tupleType) return tupleType;
   if (!threadable || hasNumericTupleOperand) return undefined;
@@ -16347,7 +16426,7 @@ function lambdaCallTypeOverDescriptors(
     heldValue,
     undefined,
     undefined,
-    armResultSolver(sig, () => actuals, solveContext)
+    armResultSolver(sig, () => actuals, solveContext, liftedResult)
   );
 }
 
@@ -16413,6 +16492,13 @@ const MAX_OPERAND_ARM_COMBINATIONS = 8;
  * the same `f` and `c: collection<integer>`, `f(c)` is `[(1, 1), (2, 2)]`
  * for `c := [1, 2]` and `(Set(1, 2), Set(1, 2))` for `c := Set(1, 2)`.
  *
+ * An arm of an abstract indexed collection type (`indexed_collection<E>`)
+ * is a mapped arm, and its values that the call binds whole, a tuple and,
+ * when a string is a value of the type, a string, give one more arm that binds
+ * whole (`wholeReadingOfIndexedCollection`). With the same `f` and
+ * `v: indexed_collection<integer>`, `f(v)` is `((1, 2), (1, 2))` for
+ * `v := (1, 2)`.
+ *
  * The rule applies when `t0`, read through its transparent aliases, has at
  * least one arm that the call maps (`isMappedActual`, or an abstract
  * collection) and at least one arm that it passes whole. It does not apply
@@ -16429,6 +16515,8 @@ function operandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
   for (const arm of arms) {
     if (isMappedActual(arm)) {
       mappedArms.push(arm);
+      const whole = wholeReadingOfIndexedCollection(arm);
+      if (whole !== undefined) wholeArms.push(whole);
       continue;
     }
     wholeArms.push(arm);
@@ -16456,11 +16544,6 @@ function operandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
  * `u: broadcastable<integer> | set<integer>`, `u := 5` is a value of the
  * `broadcastable<integer>` arm, and the call does not map it. Such an
  * operand is not typed arm by arm.
- *
- * An `indexed_collection<E>` arm is read as mapped, as it is when the
- * operand has no other arm. A tuple is a value of that type too, and the
- * call binds it whole, so the type of the call does not hold that value
- * (issue CE-2319).
  */
 function definiteOperandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
   const arms = operandArms(t0);
@@ -16692,6 +16775,56 @@ function unfoldedUnionArms(t0: Type): ReadonlyArray<Type> | undefined {
   return arms;
 }
 
+/**
+ * The type `t0` of an operand at a `broadcastable<E>` slot whose `E` cannot
+ * hold a list, without the arms that the slot refuses: a set, a dictionary,
+ * a record or a string that is not an `E`. The call over a value of such an
+ * arm is an `incompatible-type` error, which a type need not hold. With
+ * `E = number`, `integer | list<integer> | set<integer>` gives
+ * `integer | list<integer>`. `undefined` when `t0` is not a union, when it
+ * has no such arm, or when every arm is such an arm.
+ */
+function withoutRefusedArms(t0: Type, elements: Type): Type | undefined {
+  const arms = unfoldedUnionArms(t0);
+  if (arms === undefined) return undefined;
+  const refused = (arm: Type): boolean => {
+    const isRefusedKind =
+      arm === 'set' ||
+      arm === 'dictionary' ||
+      arm === 'record' ||
+      (typeof arm === 'object' &&
+        (arm.kind === 'set' ||
+          arm.kind === 'dictionary' ||
+          arm.kind === 'record')) ||
+      isSubtype(arm, 'string');
+    return isRefusedKind && provablyDisjoint(arm, elements);
+  };
+  const rest = arms.filter((arm) => !refused(arm));
+  if (rest.length === arms.length || rest.length === 0) return undefined;
+  return rest.length === 1 ? rest[0] : { kind: 'union', types: rest };
+}
+
+/**
+ * The type of the values of an abstract indexed collection type `t0` that
+ * a call binds whole at a `broadcastable<T>` parameter whose `T` can hold a
+ * list: a tuple, and a string when a string is a value of `t0` (a bare
+ * `indexed_collection`, `indexed_collection<character>`,
+ * `indexed_collection<any>`). A list or a range of `t0` is mapped. The type is
+ * not `t0` itself, because the type solver maps an `indexed_collection<E>`
+ * actual to its elements (`isMappedActual`). `undefined` for another type.
+ */
+function wholeReadingOfIndexedCollection(t0: Type): Type | undefined {
+  const t = resolveTypeAlias(t0);
+  if (
+    t !== 'indexed_collection' &&
+    !(typeof t === 'object' && t.kind === 'indexed_collection')
+  )
+    return undefined;
+  return isSubtype('string', t)
+    ? { kind: 'union', types: ['tuple', 'string'] }
+    : 'tuple';
+}
+
 /** The indexed counterpart of an abstract collection type: `indexed_collection<E>`
  * for `collection<E>`, and `indexed_collection` for a bare `collection`.
  * `undefined` for another type. A value of the counterpart is a value of
@@ -16811,7 +16944,7 @@ function type(expr: BoxedFunction): Type | BoxedType {
   // value has, at the top of the expression or in an operand at any depth
   // (`_recheckedTree()`).
   if (!expr.isValid) {
-    const rechecked = expr._recheckedTree();
+    const rechecked = expr._recheckedTree(true);
     if (rechecked !== expr) return rechecked.type;
     // A `List` or `Set` literal that holds a failed cell is still a
     // collection: an error in an element is a failure of that cell, not of
@@ -17574,7 +17707,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           handlerTupleSlots,
           expr.ops.map((x) => x.type.type),
           broadcastResultCell(sigResult),
-          (i) => declaredSlots?.at(i).declared === true
+          (i) => declaredSlots?.at(i).declared === true,
+          (i) => slotMapsOneRank(declaredSlots, i)
         );
       if (handlerTuple && handlerTuple !== 'any')
         return maybeAbsorb(handlerTuple);
@@ -17740,7 +17874,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           isScalarParam,
           expr.ops.map((x) => x.type.type),
           broadcastResultCell(sigResult),
-          (i) => lambdaSlots.at(i).mappable === true
+          (i) => lambdaSlots.at(i).mappable === true,
+          (i) => slotMapsOneRank(lambdaSlots, i)
         );
       if (tupleType) return applyContractB(tupleType);
     }
@@ -17796,7 +17931,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         armResultSolver(
           resolvedOf(),
           () => expr.ops.map((x) => actualOfOperand(x)),
-          { threadable: true }
+          { threadable: true },
+          lambdaResult
         )
       );
       // Through `applyContractB` directly, NOT `maybeAbsorb`: the
@@ -17983,7 +18119,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         isScalarParam,
         expr.ops.map((x) => x.type.type),
         broadcastResultCell(sigResult),
-        (i) => valueSlots.at(i).mappable === true
+        (i) => valueSlots.at(i).mappable === true,
+        (i) => slotMapsOneRank(valueSlots, i)
       );
     if (tupleType) return tupleType;
     if (threadable) {
@@ -18024,7 +18161,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         armResultSolver(
           sig,
           () => expr.ops.map((x) => actualOfOperand(x)),
-          solveContext
+          solveContext,
+          liftedResult
         )
       );
       if (lifted !== undefined) return lifted;
@@ -19451,8 +19589,11 @@ function applyFunctionLiteralWith(
     // `f := x ↦ Floor(x)` was 25 where `Floor((25! − 1)/24!).N()` is 24.
     // The arguments themselves stay the approximations: nothing is
     // evaluated twice, and the exact evaluation is paid only by a re-read.
+    // A recursive call in a body that runs exactly records them too
+    // (`recordsWrittenArguments`).
     const exactSources =
-      options?.numericApproximation === true && ops.length === expr.ops.length
+      ops.length === expr.ops.length &&
+      recordsWrittenArguments(expr.engine, options?.numericApproximation)
         ? exactArgumentSources(expr.engine, expr.ops)
         : undefined;
     return apply(
@@ -19888,12 +20029,26 @@ export function refusedLiteralArgumentError(
  * list is bound whole in each cell, and the call is the tuple of the cells:
  * `(u: real, w: list<real>) ↦ u + Length(w)` applied to `(1, 2)` and a list
  * is `tuple<real, real>`.
+ *
+ * An argument type that can hold a tuple that it does not state as one (a
+ * union with a tuple arm, an abstract collection, `any`, `hidesTuple`) is
+ * typed cell by cell, with the tuple of the results for each such tuple
+ * (`hiddenTupleCallType`): with `g: (x: broadcastable<number>) ->
+ * tuple<number, number>`, `g(b)` for `b: list<real | tuple<real, real>>` is
+ * `list<tuple<number, number> | tuple<tuple<number, number>, tuple<number,
+ * number>>>`. An argument of a wide type (`any`, `value`, `expression`)
+ * gives `R | tuple | list<R | tuple | list<any>>` with `R` = `cellResult`.
+ * The answer is `any` when another argument at a position that maps is not
+ * a scalar.
  */
 export function declaredScalarTupleType(
   isScalarParam: (i: number) => boolean,
   argTypes: ReadonlyArray<Type>,
   cellResult: Type,
-  listsMap: boolean | ((i: number) => boolean) = true
+  listsMap: boolean | ((i: number) => boolean) = true,
+  // The positions whose parameter maps one rank only: its element type can
+  // hold a list (`broadcastable<number | list<number>>`, `slotMapsOneRank`).
+  mapsOneRankAt: (i: number) => boolean = () => false
 ): Type | undefined {
   const mapsListAt = (i: number) =>
     typeof listsMap === 'function' ? listsMap(i) : listsMap;
@@ -19933,6 +20088,27 @@ export function declaredScalarTupleType(
       ? cellResult
       : undefined;
   };
+  // An argument whose type can hold a tuple that it does not state
+  // (`hidesTuple`) is typed cell by cell (`hiddenTupleCallType`). Beside
+  // another argument that is not a scalar, or at a parameter that maps one
+  // rank only (a list element binds whole there, and the walk below maps
+  // every rank), the shape of the call depends on more than these types say.
+  const hidden = argTypes.flatMap((t, i) =>
+    isScalarParam(i) && hidesTuple(t) ? [i] : []
+  );
+  if (hidden.length > 0) {
+    const [i] = hidden;
+    const scalar = (t: Type) =>
+      isSubtype(t, 'number') || isSubtype(t, 'boolean');
+    if (
+      mapsOneRankAt(i) ||
+      argTypes.some(
+        (t, j) => j !== i && (isScalarParam(j) || mapsListAt(j)) && !scalar(t)
+      )
+    )
+      return 'any';
+    return hiddenTupleCallType(argTypes[i], cellResult) ?? 'any';
+  }
   const shapes = argTypes.filter((t, i) => isScalarParam(i) && hasTuple(t));
   if (shapes.length === 0) return undefined;
   const result = mapped(shapes[0]);
@@ -19950,6 +20126,201 @@ export function declaredScalarTupleType(
   );
   if (lists.length === 0) return result;
   return tuplesBesideListsType(shapes, lists, result) ?? 'any';
+}
+
+/**
+ * `t` with a transparent alias unfolded under the descent guard
+ * (`unfoldAliasOnDescent`), as a pair of the type and the descent for the
+ * recursive calls. A nominal reference stays folded: a nominal type is not
+ * its definition. `undefined` when the guard cuts an alias that names
+ * itself (`lcyc | list<integer>`), which adds no value there.
+ */
+function unfoldTypeReference(
+  t: Type,
+  seen: AliasDescent
+): [Type, AliasDescent] | undefined {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  return unfolded === undefined ? undefined : [unfolded.type, unfolded.seen];
+}
+
+/** Can `t` be or hold a tuple, at any depth of lists? */
+function mayContainTuple(t: Type, seen: AliasDescent = undefined): boolean {
+  const unfolded = unfoldTypeReference(t, seen);
+  if (unfolded === undefined) return false;
+  const [r, inner] = unfolded;
+  if (typeof r === 'string') return r === 'tuple';
+  switch (r.kind) {
+    case 'tuple':
+      return true;
+    case 'list':
+    case 'broadcastable':
+      return mayContainTuple(r.elements, inner);
+    case 'union':
+      return r.types.some((a) => mayContainTuple(a, inner));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Can a value of type `t`, at a parameter that maps tuples component by
+ * component, hold a tuple that `t` does not state as one: a union with a
+ * tuple arm (`real | tuple<real, real>`), an abstract collection
+ * (`collection<integer>` holds `(1, 2)`), a wide type (`any`, `value`,
+ * `expression`), the bare `tuple`, or a list or a tuple of these.
+ */
+function hidesTuple(t: Type, seen: AliasDescent = undefined): boolean {
+  const unfolded = unfoldTypeReference(t, seen);
+  if (unfolded === undefined) return false;
+  const [r, inner] = unfolded;
+  if (typeof r === 'string')
+    return (
+      r === 'any' ||
+      r === 'value' ||
+      r === 'expression' ||
+      r === 'tuple' ||
+      r === 'list' ||
+      r === 'collection' ||
+      r === 'indexed_collection'
+    );
+  switch (r.kind) {
+    case 'tuple':
+      return r.elements.some((e) => hidesTuple(e.type, inner));
+    case 'list':
+      return hidesTuple(r.elements, inner);
+    case 'broadcastable':
+      return (
+        mayContainTuple(r.elements, inner) || hidesTuple(r.elements, inner)
+      );
+    case 'union':
+      return r.types.some(
+        (a) => mayContainTuple(a, inner) || hidesTuple(a, inner)
+      );
+    case 'collection':
+    case 'indexed_collection':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The type of a call over an argument of type `t` at a parameter that maps
+ * tuples component by component (`hidesTuple`), when `cell` is the type of
+ * the call for one scalar: a list maps cell by cell and keeps its
+ * dimensions, a tuple gives the tuple of the results of its components, a
+ * union gives the union of the results of its arms, and an abstract
+ * collection gives a list of the results or a tuple. A wide type gives
+ * `R | tuple | list<R | tuple | list<any>>` for the result `R` of one scalar
+ * (`cell`), the form of a call over an operand of type `unknown`
+ * (`isOpenPointForm`), also for a component of a tuple, where the call maps
+ * a list too. `undefined` (the caller then answers `any`) when a cell is
+ * neither a number nor a boolean, when a tuple has a component that its type
+ * states as a collection, or at an alias that names itself. `inTuple` is
+ * true for a component of a tuple.
+ */
+function hiddenTupleCallType(
+  t: Type,
+  cell: Type,
+  inTuple = false,
+  seen: AliasDescent = undefined
+): Type | undefined {
+  const unfolded = unfoldTypeReference(t, seen);
+  if (unfolded === undefined) return undefined;
+  const [r, inner] = unfolded;
+  if (typeof r === 'string') {
+    if (r === 'tuple') return 'tuple';
+    if (
+      r === 'any' ||
+      r === 'value' ||
+      r === 'expression' ||
+      r === 'list' ||
+      r === 'collection' ||
+      r === 'indexed_collection'
+    ) {
+      const element = reduceType({
+        kind: 'union',
+        types: [cell, 'tuple', { kind: 'list', elements: 'any' }],
+      });
+      const list: Type = { kind: 'list', elements: element };
+      return r === 'list'
+        ? list
+        : reduceType({ kind: 'union', types: [cell, 'tuple', list] });
+    }
+    return r === 'unknown' || isSubtype(r, 'number') || isSubtype(r, 'boolean')
+      ? cell
+      : undefined;
+  }
+  switch (r.kind) {
+    case 'tuple': {
+      const elements: { type: Type }[] = [];
+      for (const e of r.elements) {
+        const m = hiddenTupleCallType(e.type, cell, true, inner);
+        if (m === undefined) return undefined;
+        elements.push({ type: m });
+      }
+      return { kind: 'tuple', elements };
+    }
+    case 'list': {
+      if (inTuple) return undefined;
+      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      return m === undefined ? undefined : { ...r, elements: m };
+    }
+    case 'broadcastable': {
+      if (inTuple) return undefined;
+      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      if (m === undefined) return undefined;
+      // `broadcastable<m>` holds tensors of `m` of any rank only while `m`
+      // holds no list. A result that can be a list, over a tensor of any
+      // rank, is a list of any depth.
+      return cannotHoldAList(m)
+        ? { kind: 'broadcastable', elements: m }
+        : reduceType({
+            kind: 'union',
+            types: [
+              m,
+              {
+                kind: 'list',
+                elements: reduceType({
+                  kind: 'union',
+                  types: [m, { kind: 'list', elements: 'any' }],
+                }),
+              },
+            ],
+          });
+    }
+    case 'collection':
+    case 'indexed_collection': {
+      if (inTuple) return undefined;
+      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      return m === undefined
+        ? undefined
+        : reduceType({
+            kind: 'union',
+            types: [{ kind: 'list', elements: m }, 'tuple'],
+          });
+    }
+    case 'union': {
+      const types: Type[] = [];
+      for (const a of r.types) {
+        // An arm that names an alias being unfolded adds no value.
+        if (
+          typeof a === 'object' &&
+          a.kind === 'reference' &&
+          inner?.has(declarationOf(a)) === true
+        )
+          continue;
+        const m = hiddenTupleCallType(a, cell, inTuple, inner);
+        if (m === undefined) return undefined;
+        types.push(m);
+      }
+      return types.length === 0
+        ? undefined
+        : reduceType({ kind: 'union', types });
+    }
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -22031,6 +22402,11 @@ export function declaredBroadcastElement(
   /** The call that is mapped, when it is a call by name. */
   call?: BoxedFunction
 ): Expression {
+  // In a call of a function literal that maps a slot one rank, an element at
+  // such a slot that `T` does not provably refuse is decided by the
+  // application of the literal (`literalDecidesElement`), as on the lazy
+  // `Map` of the same call.
+  const literalDecides = literalDecidesElement(literal, plan, mask);
   let undecided = false;
   for (let i = 0; i < row.length; i++) {
     if (!mask[i]) continue;
@@ -22061,6 +22437,7 @@ export function declaredBroadcastElement(
       // it binds.
       if (
         !isFunction(el, 'Tuple') &&
+        !literalDecides &&
         call !== undefined &&
         namedElementCall(plan, mask, row)
       )
@@ -22072,6 +22449,11 @@ export function declaredBroadcastElement(
     // `number | tuple<real, real>` and `y := 4`, `y` fits `number`.
     const verdict = elementVerdict(el, t, plan.at(i));
     if (verdict === 'admit') continue;
+    // At a slot that maps to the cells, the application of the literal would
+    // apply the body (`apply()` with `mapElement`), and lose the check of the
+    // slot: the call by name below keeps it.
+    if (verdict === 'undecidable' && literalDecides && slotMapsOneRank(plan, i))
+      continue;
     // With no concrete value, an element that `t` does not provably refuse
     // is decided by the call of the function on it (`namedElementCall`).
     if (
@@ -22114,6 +22496,9 @@ export function declaredBroadcastElement(
  * `number | string` with no value, `G([w, w])` is `[G(w), G(w)]`. Any other
  * such row is an `incompatible-type` error. So is such an element of a
  * function literal applied in place, which has no name to call.
+ *
+ * In a call of a function literal that maps a slot one rank, the cell is
+ * the application of the literal instead (`literalDecidesElement`).
  */
 function namedElementCall(
   plan: BroadcastSlotPlan,
@@ -22125,6 +22510,63 @@ function namedElementCall(
     if (!mask[j]) return true;
     const t = el.type;
     return !t.isUnknown && cannotHoldAList(t.type) && cannotHoldATuple(t.type);
+  });
+}
+
+/**
+ * Whether, in the map of the function literal `literal` over the slots
+ * `mask`, an element with no concrete value that the element type of its
+ * slot does not provably refuse is decided by the application of the
+ * literal to the row (`ApplyWhole`): when a mapped slot maps one rank
+ * (`slotMapsOneRank`), and the literal annotates each such parameter
+ * `broadcastable<T>` with a `T` that can hold a list. The application waits
+ * as an `ApplyWhole` while the type of an argument at such a parameter does
+ * not decide its annotation, and applies the body at any other parameter
+ * (`apply()` with `mapElement`, `function-utils.ts`). A later evaluation
+ * binds the value whole.
+ *
+ * The lazy `Map` of the same call applies the literal with `ApplyWhole`
+ * too (`lazyElementFunction`), so the cell does not depend on the size of
+ * the source. With `G := (a: broadcastable<number | list<number>>) ↦ 2a`
+ * and `v` declared `list<number> | string` with no value, each cell of
+ * `G([v, v])`, and of `G` of a list of 300 `v`, is
+ * `ApplyWhole(⟨literal⟩, v)`. After `v := [1, 2]`, it is `[2, 4]`.
+ *
+ * Not for the name of an operator with a handler plan (`literal` is a
+ * symbol): its element application does not apply a literal.
+ */
+function literalDecidesElement(
+  literal: Expression,
+  plan: BroadcastSlotPlan,
+  mask: ReadonlyArray<boolean>
+): boolean {
+  if (!isFunction(literal, 'Function')) return false;
+  const oneRank = mask.flatMap((m, j) =>
+    m && slotMapsOneRank(plan, j) ? [j] : []
+  );
+  if (oneRank.length === 0) return false;
+  // The application of the literal checks only its own annotations: a
+  // signature declared on the name of the function, with a literal that does
+  // not annotate the parameter (`G: (broadcastable<number | list<number>>)
+  // -> number` assigned `a ↦ 7`), would apply the body to the element.
+  const params = literal.ops.slice(1);
+  return oneRank.every((j) => {
+    const p = params[j];
+    if (p === undefined || isRestParameter(p)) return false;
+    if (isInferredTypedParameter(optionalParameterTarget(p))) return false;
+    const t = declaredParamType(p);
+    // The annotation checks at least what the plan declares: a literal
+    // `(a: broadcastable<number | string | list<number>>) ↦ 7` under a name
+    // declared `(broadcastable<number | list<number>>) -> number` would
+    // admit a string.
+    const declared = plan.at(j).elements;
+    return (
+      typeof t === 'object' &&
+      t.kind === 'broadcastable' &&
+      !cannotHoldAList(t.elements) &&
+      declared !== undefined &&
+      isSubtype(t.elements, declared)
+    );
   });
 }
 
@@ -23229,16 +23671,29 @@ function isSelectedCollectionSource(x: Expression): boolean {
  * finiteness, its count, its walk) evaluated the source again, so
  * `Sum(Map(f, Sort(Block(x := x + 1, [x, x]))))` ran the assignment four
  * times and summed values of `x` from different runs. (CE-1428)
+ *
+ * A view whose finiteness is decided (`Take(s, 1)`, bounded by its literal)
+ * is selected only for a source that is not typed as a collection
+ * (`untypedOnly`), at any depth. The walk of the view evaluates a source
+ * typed as a collection (`g(3)`), but it cannot read the elements of a
+ * source typed as a number whose value is a list: with `u` and `v`
+ * parameters with no declared type, `u + v` is typed `number`, and
+ * `Sum(Take(u + v, 1))` stayed unevaluated. (CE-2333)
  */
-export function isViewOverHeldEagerSource(x: Expression, depth = 0): boolean {
+export function isViewOverHeldEagerSource(
+  x: Expression,
+  depth = 0,
+  untypedOnly = false
+): boolean {
   if (depth > 8 || !isFunction(x) || x.isLazyCollection !== true) return false;
   // The scan covers every depth, so the nested calls do not repeat it.
   if (depth === 0 && hasImpureHeldEagerSource(x, 0)) return true;
-  if (x.isFiniteCollection !== undefined) return false;
+  const narrow = untypedOnly || x.isFiniteCollection !== undefined;
   return x.ops.some(
     (op, index) =>
-      isHeldSourceOfView(x, op, index) ||
-      isViewOverHeldEagerSource(op, depth + 1)
+      (isHeldSourceOfView(x, op, index) &&
+        !(narrow && isTypedAsCollection(op))) ||
+      isViewOverHeldEagerSource(op, depth + 1, narrow)
   );
 }
 
@@ -23256,10 +23711,12 @@ export function isViewOverHeldEagerSource(x: Expression, depth = 0): boolean {
  * unevaluated. Evaluated once, the source has its value, and a value that is
  * not a collection is an `incompatible-type` error
  * (`settleHeldEagerSources()`). An operand at another slot (the initial
- * value of `Scan`) is not a source. A view whose operator is not one of
- * `COLLECTION_SOURCE_OPERATORS` (`Rest`, `Take`, `Reverse`) still needs a
- * source typed as a collection: `Sum(Rest(u + v))` stays unevaluated
- * (CE-2333).
+ * value of `Scan`) is not a source. For any other lazy view (`Rest`, `Take`,
+ * `Reverse`, `Join`, `Sort`, ...), the slot must be a collection slot in
+ * each arm of its signature (`viewSourceSlot()`):
+ * `Sum(Rest(u + v))` reads the value of the view, `Rest([4, 6])`, and a
+ * value of `u + v` that is not a collection is the `incompatible-type` error
+ * of the view. (CE-2333)
  */
 function isHeldSourceOfView(
   view: Expression & FunctionInterface,
@@ -23269,11 +23726,14 @@ function isHeldSourceOfView(
   if (!isHeldEagerSource(op)) return false;
   if (isTypedAsCollection(op)) return true;
   const def = view.operatorDefinition;
-  return (
-    def !== undefined &&
-    isCollectionSourceOperator(view.operator) &&
-    collectionSourceSlot(def.signature.type, index) !== undefined
-  );
+  if (def === undefined) return false;
+  // Any other lazy view (`Rest`, `Take`, `Reverse`, `Join`, `Sort`, ...):
+  // its operand is a source when every arm of its signature, which can be
+  // overloaded (one arm for a string, one for an indexed collection), reads
+  // it as a collection (`viewSourceSlot()`).
+  if (!isCollectionSourceOperator(view.operator))
+    return viewSourceSlot(def.signature.type, index);
+  return collectionSourceSlot(def.signature.type, index) !== undefined;
 }
 
 /**
@@ -25667,6 +26127,12 @@ function pointEntries(
       const v = firstSymbol(op);
       if (isSymbol(v) && indefinite.has(v.symbol)) candidates.push(v);
     }
+    // An indefinite limit that names no variable (`Limits(Nothing, Nothing,
+    // Nothing)`) takes a parameter of the literal of the integrand
+    // (`indefiniteIntegralVariables()`): no clause holds its name.
+    for (const name of indefinite)
+      if (!candidates.some((v) => isSymbol(v, name)))
+        candidates.push(expr.engine.symbol(name, { canonical: false }));
   } else return undefined;
 
   const variables: Expression[] = [];

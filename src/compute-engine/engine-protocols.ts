@@ -35,6 +35,7 @@ import {
 import { reduceType, typesOverlap } from '../common/type/reduce.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
+  conditionalTargetBindings,
   conditionalTargetInstance,
   widestConditionalTarget,
 } from '../common/type/conditional-conformance.js';
@@ -3723,7 +3724,10 @@ function selfSubstitutingResolver(
   target: Type,
   targetKey: string,
   params?: readonly TypeParameter[],
-  options?: { opaqueVariables?: boolean }
+  options?: {
+    opaqueVariables?: boolean;
+    bindings?: Readonly<Record<string, Type>>;
+  }
 ): TypeResolver {
   const self: TypeReference = {
     kind: 'reference',
@@ -3731,6 +3735,11 @@ function selfSubstitutingResolver(
     alias: true,
     def: target,
   };
+  // `bindings` reads each variable as its solved value at one receiver
+  // instead, under the spelling of that value, so that an annotation
+  // serializes with the value in place of the variable, as `Self` does. A
+  // spelling that is not a single name is parenthesized, so that it keeps its
+  // grouping inside a larger type (`T | nothing` at `T` = `integer | string`).
   // Read each conditional-conformance variable as its bound (`any` when
   // unbounded), which is the widest instantiation and also what
   // `target` is here. An implementation's annotations may spell `list<T>`, and
@@ -3743,13 +3752,26 @@ function selfSubstitutingResolver(
   // match up to the clause binding rather than at the widest instantiation.
   // Covariant positions need that behavior; see {@link clauseVariablePattern}.
   const variables: Record<string, TypeReference> = Object.create(null);
-  for (const p of params ?? [])
-    variables[p.name] = {
-      kind: 'reference',
-      name: p.name,
-      alias: options?.opaqueVariables !== true,
-      def: p.bound ?? 'any',
-    };
+  for (const p of params ?? []) {
+    const solved = options?.bindings?.[p.name];
+    const spelling = solved === undefined ? '' : typeToString(solved);
+    variables[p.name] =
+      solved !== undefined
+        ? {
+            kind: 'reference',
+            name: /^[\p{L}_][\p{L}\p{N}_]*$/u.test(spelling)
+              ? spelling
+              : `(${spelling})`,
+            alias: true,
+            def: solved,
+          }
+        : {
+            kind: 'reference',
+            name: p.name,
+            alias: options?.opaqueVariables !== true,
+            def: p.bound ?? 'any',
+          };
+  }
   const lookupName = (name: string): TypeReference | undefined =>
     name === SELF_TYPE_NAME
       ? self
@@ -3962,6 +3984,130 @@ function groundedImplementationBlock(
   }
   return changed ? out : impl;
 }
+
+/**
+ * The implementation `impl` of the edge `edge` as a call with a receiver of
+ * type `receiver` runs it.
+ *
+ * For a conditional edge (`type list<T> is P where T is Q { … }`), the
+ * annotation of each declaration and the type of each type test in the body
+ * of a function literal (`let a: T = self[1]`, `let s: Self = self`,
+ * `x is T`) reads each clause variable as
+ * its solved value at the receiver and `Self` as the instantiated head, as a
+ * ground conformance reads `Self` as its target. The block that the edge
+ * stores is not grounded ({@link groundedImplementationBlock}), and no scope
+ * declares the clause variables, so such an annotation does not otherwise
+ * parse when the body runs.
+ *
+ * Only these texts change: the parameter annotations and the return
+ * marker of the literal stay as written, as the implementation check reads
+ * them against the head pattern. A text that the instance does not change is
+ * kept as the author wrote it. A host callback, the implementation of an edge
+ * that is not conditional and a receiver that the edge does not admit give
+ * `impl`.
+ */
+function implementationAtReceiver(
+  ce: IComputeEngine,
+  edge: ConformanceRecord,
+  impl: Expression | JSImplementation,
+  receiver: Type
+): Expression | JSImplementation {
+  if (edge.where === undefined || !isExpressionImplementation(impl))
+    return impl;
+  // Most literals have no such annotation: skip the solve of the clause.
+  let hasSlot = literalHasBodyTypeText.get(impl);
+  if (hasSlot === undefined) {
+    const walk = (node: Expression): boolean =>
+      isFunction(node) &&
+      (bodyTypeTextSlot(node) !== undefined || node.ops.some(walk));
+    hasSlot = walk(impl);
+    literalHasBodyTypeText.set(impl, hasSlot);
+  }
+  if (!hasSlot) return impl;
+  const bindings = conditionalTargetBindings(
+    edge.target,
+    edge.where,
+    receiver,
+    conformsToOracle(ce)
+  );
+  if (bindings === null) return impl;
+  const instance = substituteTypeVariables(edge.target, bindings);
+  const instanceKey = typeToString(instance);
+  const memoKey = `${edge.targetKey}@${instanceKey}`;
+  let perInstance = declarationsAtInstanceMemo.get(impl);
+  if (perInstance === undefined) {
+    perInstance = new Map();
+    declarationsAtInstanceMemo.set(impl, perInstance);
+  }
+  const hit = perInstance.get(memoKey);
+  if (hit !== undefined && hit.typeVersion === ce._typeVersion)
+    return hit.literal;
+
+  const resolver = selfSubstitutingResolver(
+    ce._typeResolver,
+    instance,
+    instanceKey,
+    edge.where,
+    { bindings }
+  );
+  const spell = (text: string, r: TypeResolver): string | undefined => {
+    try {
+      return typeToString(parseType(text, r));
+    } catch {
+      return undefined;
+    }
+  };
+  const rewrite = (node: Expression): Expression => {
+    if (!isFunction(node)) return node;
+    const slot = bodyTypeTextSlot(node);
+    const ops = node.ops.map((op, i) =>
+      i === slot ? op : rewrite(op)
+    ) as Expression[];
+    if (slot !== undefined) {
+      const text = typeTextOf(node.ops[slot]);
+      const g = text === undefined ? undefined : spell(text, resolver);
+      // A clause variable shadows a type of the same name in the engine.
+      if (g !== undefined && g !== spell(text!, ce._typeResolver))
+        ops[slot] = ce.string(isGroupedTypeText(text!) ? `(${g})` : g);
+    }
+    if (ops.every((op, i) => op === node.ops[i])) return node;
+    return ce._fn(node.operator, ops, { canonical: false });
+  };
+  const result = rewrite(impl);
+  perInstance.set(memoKey, { typeVersion: ce._typeVersion, literal: result });
+  return result;
+}
+
+/** The operand of `node` that holds the type text of a declaration
+ * (`["Declare", name, T, …]`, slot 1) or of a type test (`x is T` lowers to
+ * `["TypeFrom", T]`, slot 0), or `undefined`. Read by
+ * {@link implementationAtReceiver}. */
+function bodyTypeTextSlot(node: Expression): number | undefined {
+  // The second operand of a `Declare` holds the attributes of an unannotated
+  // local instead, with its initializer: it is not claimed then.
+  if (
+    isFunction(node, 'Declare') &&
+    node.nops >= 2 &&
+    typeTextOf(node.ops[1]) !== undefined
+  )
+    return 1;
+  if (isFunction(node, 'TypeFrom') && node.nops === 1) return 0;
+  return undefined;
+}
+
+/** Whether a stored literal has a node that {@link bodyTypeTextSlot}
+ * reads, keyed on the literal. */
+const literalHasBodyTypeText = new WeakMap<Expression, boolean>();
+
+/** {@link implementationAtReceiver}'s results, keyed on the stored literal,
+ * then on the edge's target and the instance. An entry holds the type
+ * version (`ce._typeVersion`) it was made at, and is made again at another
+ * version: parsing expands a generic alias (`Wrap<T>`) into its definition,
+ * so the rewritten text does not follow a later change of the alias. */
+const declarationsAtInstanceMemo = new WeakMap<
+  Expression,
+  Map<string, { typeVersion: number; literal: Expression }>
+>();
 
 /**
  * The function literals of the implementation block `block` of the
@@ -5839,6 +5985,65 @@ export function pipedMemberCall(
 }
 
 /**
+ * Whether `Pipe` evaluates the piped value `topic` before it places it in a
+ * call of `member` by its bare name ({@link pipedMemberCall}), and which
+ * value it places then. The placement depends on the value when `member` is
+ * bound to the dispatcher of a member that has a library twin, and the type
+ * of `topic` is not decided: a value that conforms is the receiver of the
+ * member, any other value takes the parameter of the twin. With
+ * `function same(x) { x }`, `same(s) |> map(f)` is `s.map(f)` when `s`
+ * conforms and `map(f, s)` when it is a list.
+ *
+ * - `'value'`: the value is placed in every case. The twin evaluates its
+ *   arguments ({@link isEagerTwin}), as the member does, or `topic` has
+ *   effects, which must occur once.
+ * - `'conforming'`: the twin is lazy (`Map`, `Solve`), and `topic` is pure.
+ *   The value is placed only when it conforms
+ *   ({@link pipedValueConforms}); the twin receives `topic` as it is
+ *   written, and evaluates it a second time when it evaluates it.
+ * - `undefined`: the placement does not depend on the value (no
+ *   dispatcher, no twin, a decided type). The type of `topic` places it.
+ */
+export function pipedMemberTopicRule(
+  ce: IComputeEngine,
+  member: string,
+  topic: Expression
+): 'value' | 'conforming' | undefined {
+  const marks = operatorOf(ce.lookupDefinition(member)) as
+    DispatcherMarker | undefined;
+  if (marks?.[DISPATCHER] !== true) return undefined;
+  const type = receiverType([topic]);
+  if (type === undefined || type === 'error' || isDecidedReceiverType(type))
+    return undefined;
+  const twin = libraryTwinOf(ce, member);
+  if (twin === undefined) return undefined;
+  return !isEagerTwin(ce, twin) && topic.isPure ? 'conforming' : 'value';
+}
+
+/** The requirements of `member` in every protocol that declares it: the
+ * signatures that a call of the member can take when the receiver conforms
+ * ({@link pipedMemberTopicRule}). */
+export function pipedMemberRequirements(
+  ce: ProtocolReadView,
+  member: string
+): FunctionSignature[] {
+  return protocolsWithMember(ce, member)
+    .map((record) => requirementShape(ce, record, member))
+    .filter((shape): shape is FunctionSignature => shape !== null);
+}
+
+/** Whether the value `value`, piped into a call of `member`, is the
+ * receiver of the member: its type conforms to a protocol that declares
+ * `member` ({@link pipedMemberTopicRule}). */
+export function pipedValueConforms(
+  ce: ProtocolReadView,
+  member: string,
+  value: Expression
+): boolean {
+  return conformsForMember(ce, member, receiverType([value]));
+}
+
+/**
  * P1's static check, shared by the bare dispatcher and the qualified
  * `ProtocolMember` form: exact arity (when the candidate requirements agree on
  * one), then EVERY argument against the requirement's parameter type with
@@ -6319,9 +6524,15 @@ function dispatchMember(
   );
   if (mismatch !== null) return mismatch;
 
+  const impl = implementationAtReceiver(
+    ce,
+    selected.edge,
+    selected.impl,
+    runtime
+  );
   const result = invokeImplementation(
     ce,
-    selected.impl,
+    impl,
     ops,
     options,
     exactSources ?? writtenExactSources(ce, ops, options.expression)
@@ -6330,8 +6541,8 @@ function dispatchMember(
   // implementation, the call keeps its name over the evaluated arguments, as
   // a call of a function does, and a later evaluation dispatches again and
   // checks the value: `U("a", 1).move(q)` stays for `q` with no value.
-  return isExpressionImplementation(selected.impl) &&
-    isUndecidedLiteralApplication(result, selected.impl)
+  return isExpressionImplementation(impl) &&
+    isUndecidedLiteralApplication(result, impl)
     ? undefined
     : result;
 }
@@ -7047,7 +7258,12 @@ export function evaluateProtocolProperty(
     if (refusal !== null) return refusal;
     return base._field(getter._fieldBacked);
   }
-  return invokeImplementation(ce, getter, [base], options);
+  return invokeImplementation(
+    ce,
+    implementationAtReceiver(ce, resolved.edge, getter, receiver),
+    [base],
+    options
+  );
 }
 
 /**
@@ -7547,7 +7763,7 @@ export function evaluateProtocolPropertyOperator(
 
   const result = invokeImplementation(
     ce,
-    winner.impl,
+    implementationAtReceiver(ce, winner.edge, winner.impl, receiver),
     [base, parts.value],
     options
   );
@@ -7805,7 +8021,12 @@ export function protocolPropertyStore(
     );
     if (refusal !== null) return refusal;
   }
-  const result = invokeImplementation(ce, setter, [receiver, rhs], options);
+  const result = invokeImplementation(
+    ce,
+    implementationAtReceiver(ce, resolved.edge, setter, type),
+    [receiver, rhs],
+    options
+  );
   // A handler that FAILED still has something to say; one that DECLINED
   // (`undefined` — an expression implementation that could not be applied)
   // performed no store.

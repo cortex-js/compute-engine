@@ -37,11 +37,16 @@ import {
   declaredBinders,
   mapOwnIndexClause,
   ownIndexClauseAt,
+  setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
 import { isInvalidNonCollection } from './error-value.js';
 import { copyContextStack } from './evaluation-epoch.js';
-import { isQualifiedName, shadowedLibraryNames } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  isQualifiedName,
+  shadowedLibraryNames,
+} from '../library-shadowing.js';
 import { staticBindingIn, staticParentOf } from '../static-typing-view.js';
 import {
   beforeDefinitionWrite,
@@ -990,7 +995,19 @@ export function rewriteWithBinders(
   // the walk into every operand: a local of a `Block` that a statement
   // makes, which the scope of the block does not always hold
   // (`bindingKeyedSubs`).
-  bindsNames?: (node: Expression, names: readonly string[]) => readonly string[]
+  bindsNames?: (
+    node: Expression,
+    names: readonly string[]
+  ) => readonly string[],
+  // When true, the variables of a set-builder (`setBuilderVariables()`,
+  // `binding-sites.ts`) shadow the walk into both operands of the `Set`,
+  // except the domains of its memberships, which read the enclosing scope:
+  // in `Set(2k, Element(k, Range(1, k)))`, the `k` of the body is the
+  // variable, and the `k` of the upper bound is the enclosing `k`. A `Set`
+  // has no scope, so its canonical variable has the binding of the
+  // enclosing `k`, and the walks that re-point the occurrences of a binding
+  // (`rebindParameters`) must still reach it: those walks leave this false.
+  setBuilders = false
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
 
@@ -1034,7 +1051,8 @@ export function rewriteWithBinders(
       memo,
       visitApplication,
       visitBinder,
-      bindsNames
+      bindsNames,
+      setBuilders
     );
   } else if (isDictionary(expr)) {
     // A dictionary is not a function node (`nops` 0): descend into its values
@@ -1054,7 +1072,8 @@ export function rewriteWithBinders(
         memo,
         visitApplication,
         visitBinder,
-        bindsNames
+        bindsNames,
+        setBuilders
       );
       if (next !== value) changed = true;
       return next;
@@ -1114,35 +1133,45 @@ export function rewriteWithBinders(
       return new Set(shadowed ? [...shadowed, ...here] : here);
     };
 
+    const rewrite = (
+      o: Expression,
+      s: ReadonlySet<string> | undefined
+    ): Expression =>
+      rewriteWithBinders(
+        o,
+        visit,
+        s,
+        false,
+        memo,
+        visitApplication,
+        visitBinder,
+        bindsNames,
+        setBuilders
+      );
+    // A call of a user function named `Set` binds nothing.
+    const builder =
+      setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
+        ? setBuilderVariables(expr)
+        : undefined;
     const ops = expr.ops;
     const next = ops.map((op, i) => {
+      if (builder !== undefined) {
+        const outer = shadowedIn(i);
+        return rewriteOutsidePaths(
+          op,
+          builder.domains.filter((p) => p[0] === i).map((p) => p.slice(1)),
+          new Set([...(outer ?? []), ...builder.names]),
+          outer,
+          rewrite
+        );
+      }
       // The bounds of a `Limits` clause and the collection of an `Element`
       // clause are outside the scope of the clause's own index
       // (`ownIndexClause()`, `binding-sites.ts`).
       const own = ownIndexClauseAt(expr, i, binders);
       if (own !== undefined)
-        return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), (o, s) =>
-          rewriteWithBinders(
-            o,
-            visit,
-            s,
-            false,
-            memo,
-            visitApplication,
-            visitBinder,
-            bindsNames
-          )
-        );
-      return rewriteWithBinders(
-        op,
-        visit,
-        shadowedIn(i),
-        false,
-        memo,
-        visitApplication,
-        visitBinder,
-        bindsNames
-      );
+        return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), rewrite);
+      return rewrite(op, shadowedIn(i));
     });
     const replaced = visitApplication?.(expr, next, shadowed);
     if (replaced !== undefined) result = replaced;
@@ -1222,6 +1251,42 @@ export function rewriteWithBinders(
     byShadowing.set(memoKey, result);
   }
   return result;
+}
+
+/**
+ * `rewrite` applied to `x` with the shadowed names `inner`, except at the
+ * nodes that `paths` names (relative to `x`), which take `outer`: the
+ * domains of the memberships of a set-builder, which read the enclosing
+ * scope. A node on a path is rebuilt in its own form, as
+ * `mapOwnIndexClause()` rebuilds a clause: a canonical node is not
+ * canonicalized again outside the scope of the `Set`.
+ */
+function rewriteOutsidePaths(
+  x: Expression,
+  paths: readonly (readonly number[])[],
+  inner: ReadonlySet<string>,
+  outer: ReadonlySet<string> | undefined,
+  rewrite: (o: Expression, s: ReadonlySet<string> | undefined) => Expression
+): Expression {
+  if (paths.some((p) => p.length === 0)) return rewrite(x, outer);
+  if (paths.length === 0 || !isFunction(x)) return rewrite(x, inner);
+  const ops = x.ops;
+  const next = ops.map((o, j) =>
+    rewriteOutsidePaths(
+      o,
+      paths.filter((p) => p[0] === j).map((p) => p.slice(1)),
+      inner,
+      outer,
+      rewrite
+    )
+  );
+  if (next.every((o, j) => o === ops[j])) return x;
+  const ce = x.engine;
+  return x.isCanonical
+    ? ce._fn(x.operator, next)
+    : ce.function(x.operator, next, {
+        form: x.isStructural ? 'structural' : 'raw',
+      });
 }
 
 /**

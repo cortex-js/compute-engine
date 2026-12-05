@@ -22,6 +22,11 @@
  * The reducer prints `vector<2> | list<vector<2> | list<any>>` as
  * `list<list<any> | number>`, and `vector<2> | tensor<number>` as `tensor`.
  *
+ * An operand of type `any` can also be or hold a tuple, which the call maps
+ * over component by component, so the call over it is typed
+ * `R | tuple | list<R | tuple | list<any>>`, as over an operand of type
+ * `unknown` (CE-545, CE-2315).
+ *
  * Each test reads the static type BEFORE `x` is assigned: an assigned value
  * narrows the type, and the check would then prove nothing.
  */
@@ -77,7 +82,7 @@ describe('CE-371: an operand of a top type', () => {
         [NUMBER, VECTOR, RAGGED, MATRIX, EMPTY]
       )
     ).toEqual({
-      type: 'list<list<any> | number>',
+      type: 'list<list<any> | tuple> | tuple | vector<2>',
       values: [
         ['[3,6]', true],
         ['[[1,2],[2,4],[3,6]]', true],
@@ -92,7 +97,9 @@ describe('CE-371: an operand of a top type', () => {
     // A result type describes the successful values: the marker of a read
     // that may find nothing is implicit, so the type has no `missing` arm and
     // the absent value of the empty list is not in it (`docs/ERROR-MODEL.md`,
-    // "`Missing` is a result only").
+    // "`Missing` is a result only"). The call can be a tuple, whose element
+    // the type does not state, so the index is typed `any`, which holds
+    // every value (CE-2315).
     expect(
       typeAndValues(
         engine('any'),
@@ -100,13 +107,13 @@ describe('CE-371: an operand of a top type', () => {
         [NUMBER, VECTOR, RAGGED, MATRIX, EMPTY]
       )
     ).toEqual({
-      type: 'list<any> | number',
+      type: 'any',
       values: [
         ['3', true],
         ['[1,2]', true],
         ['[[1,2],[2,4]]', true],
         ['[[1,2],[2,4]]', true],
-        ['"Missing"', false],
+        ['"Missing"', true],
       ],
     });
   });
@@ -119,7 +126,7 @@ describe('CE-371: an operand of a top type', () => {
         [VECTOR, RAGGED, MATRIX, EMPTY]
       )
     ).toEqual({
-      type: 'list<list<any>>',
+      type: 'list<list<list<any> | tuple> | tuple | vector<2>>',
       values: [
         ['[[1,2],[2,4],[3,6]]', true],
         ['[[[1,2],[2,4]],[[3,6]]]', true],
@@ -139,7 +146,7 @@ describe('CE-371: an operand of a top type', () => {
         [NUMBER, RAGGED, MATRIX]
       )
     ).toEqual({
-      type: 'boolean | list<boolean | list<any>>',
+      type: 'boolean | list<boolean | list<any> | tuple> | tuple',
       values: [
         ['"True"', true],
         ['[["True","True"],["True"]]', true],

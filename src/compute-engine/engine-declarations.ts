@@ -100,8 +100,11 @@ import {
   TypeCompatibilityError,
 } from './boxed-expression/type-compatibility-error.js';
 import {
+  moveFactsToDefinition,
+  noteUndeclaredValue,
   provenTypeNode,
   refutingFact,
+  takeUndeclaredValue,
 } from './boxed-expression/constraint-subject.js';
 import { osaDistance } from '../common/fuzzy-string-match.js';
 
@@ -635,14 +638,23 @@ export function declareSymbolValue(
   // of another frame that holds it too does not dispose it
   // (`countDeclaredHolder`, `engine-scope.ts`).
   // The definition that it replaces is uncounted (`uncountRemovedHolder`).
+  // The assumptions about the name in this scope are about the new
+  // definition: the definition that it replaces, or that `undeclare()`
+  // removed from the scope, gives its assertions to it.
   if (isValueDef(boxedDef)) {
     countDeclaredHolder(ce, scope, boxedDef.value);
     if (
       replaced !== undefined &&
       isValueDef(replaced) &&
       replaced.value !== boxedDef.value
-    )
+    ) {
       uncountRemovedHolder(ce, scope, replaced.value);
+      moveFactsToDefinition(ce, scope, replaced.value, boxedDef.value);
+    } else if (fresh) {
+      const removed = takeUndeclaredValue(scope, name);
+      if (removed !== undefined)
+        moveFactsToDefinition(ce, scope, removed, boxedDef.value);
+    }
   }
 
   noteScopeDeclaration(scope);
@@ -3211,7 +3223,10 @@ function removeBinding(ce: IComputeEngine, scope: Scope, name: string): void {
   scope.bindings.delete(name);
   // A live frame that counted the removed definition stops counting it
   // (`uncountRemovedHolder`, `engine-scope.ts`).
-  if (isValueDef(binding)) uncountRemovedHolder(ce, scope, binding.value);
+  if (isValueDef(binding)) {
+    uncountRemovedHolder(ce, scope, binding.value);
+    noteUndeclaredValue(ce, scope, name, binding.value);
+  }
 
   // The base cases and the recurrence assigned to the name before its
   // sequence definition is complete (`F_0 := 10` without `F_n := …`) are

@@ -283,6 +283,23 @@ export function conditionalTargetInstance(
   subject: Type,
   conformsTo: ConformanceOracle
 ): Type | null {
+  const bindings = conditionalTargetBindings(head, params, subject, conformsTo);
+  return bindings === null ? null : substituteTypeVariables(head, bindings);
+}
+
+/**
+ * The solved value of each clause variable of the conditional target
+ * `head … where params` at a receiver of type `subject` (`T` is `string` for
+ * `list<T>` at a `list<string>` receiver), or `null` when the target does not
+ * apply to the receiver. The admission test is the one of
+ * {@link conditionalTargetInstance}.
+ */
+export function conditionalTargetBindings(
+  head: Type,
+  params: readonly TypeParameter[],
+  subject: Type,
+  conformsTo: ConformanceOracle
+): Record<string, Type> | null {
   const variables = new Set(params.map((p) => p.name));
   const bindings: Record<string, Type> = Object.create(null);
   if (!matchHead(head, subject, variables, bindings)) return null;
@@ -299,7 +316,7 @@ export function conditionalTargetInstance(
       if (!conformsTo(solved, protocol)) return null;
   }
 
-  return substituteTypeVariables(head, bindings);
+  return bindings;
 }
 
 /**

@@ -41,14 +41,16 @@ const DEPENDENT = [
 ];
 
 describe('A COMPREHENSION OVER A DOMAIN THAT IS AN ERROR VALUE', () => {
+  // The first index whose read reaches the failed clause.
   test.each([
-    ['one clause', ONE],
-    ['two clauses', TWO],
-    ['a dependent clause', DEPENDENT],
-  ])('%s: a walk of the comprehension is the error', (_name, c) => {
+    ['one clause', ONE, 1],
+    ['two clauses', TWO, 1],
+    ['a dependent clause', DEPENDENT, 2],
+  ])('%s: a walk of the comprehension is the error', (_name, c, i) => {
     for (const op of ['Length', 'Count', 'Sum', 'Max'])
       expect(isBoom(ce.box([op, c] as never).evaluate())).toBe(true);
-    expect(isBoom(ce.box(['At', c, 1] as never).evaluate())).toBe(true);
+    expect(isBoom(ce.box(['At', c, i] as never).evaluate())).toBe(true);
+    expect(isBoom(ce.box(['At', c, -1] as never).evaluate())).toBe(true);
     expect(isBoom(ce.box(c as never).evaluate({ materialization: true }))).toBe(
       true
     );
@@ -75,6 +77,8 @@ describe('A COMPREHENSION OVER A DOMAIN THAT IS AN ERROR VALUE', () => {
       6,
     ]);
     expect(ce.box(['First', DEPENDENT] as never).evaluate().json).toEqual(6);
+    // A read at a positive index walks to that index only (CE-2377).
+    expect(ce.box(['At', DEPENDENT, 1] as never).evaluate().json).toEqual(6);
   });
 
   test('a loop over the domain stops, and the error is its value', async () => {

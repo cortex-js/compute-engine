@@ -5,7 +5,7 @@
  */
 
 import type { Interval, IntervalResult, BoolInterval } from './types.js';
-import { unionResults, unwrapOrPropagate, liftJump } from './util.js';
+import { unionResults, unwrap, unwrapOrPropagate, liftJump } from './util.js';
 
 /**
  * Normalize a value that may be a plain Interval or an IntervalResult.
@@ -183,9 +183,9 @@ export function less(
   b: Interval | IntervalResult
 ): BoolInterval {
   if (hasEmptyOperand(a, b)) return 'false';
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return 'maybe';
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return 'maybe';
   if (aVal.hi < bVal.lo) return holds(a, b);
   if (aVal.lo >= bVal.hi) return 'false';
   return 'maybe';
@@ -200,9 +200,9 @@ export function lessEqual(
   b: Interval | IntervalResult
 ): BoolInterval {
   if (hasEmptyOperand(a, b)) return 'false';
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return 'maybe';
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return 'maybe';
   if (aVal.hi <= bVal.lo) return holds(a, b);
   if (aVal.lo > bVal.hi) return 'false';
   return 'maybe';
@@ -217,9 +217,9 @@ export function greater(
   b: Interval | IntervalResult
 ): BoolInterval {
   if (hasEmptyOperand(a, b)) return 'false';
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return 'maybe';
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return 'maybe';
   if (aVal.lo > bVal.hi) return holds(a, b);
   if (aVal.hi <= bVal.lo) return 'false';
   return 'maybe';
@@ -234,9 +234,9 @@ export function greaterEqual(
   b: Interval | IntervalResult
 ): BoolInterval {
   if (hasEmptyOperand(a, b)) return 'false';
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return 'maybe';
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return 'maybe';
   if (aVal.lo >= bVal.hi) return holds(a, b);
   if (aVal.hi < bVal.lo) return 'false';
   return 'maybe';
@@ -256,9 +256,9 @@ export function equal(
   b: Interval | IntervalResult
 ): BoolInterval {
   if (hasEmptyOperand(a, b)) return 'false';
-  const unwrapped = unwrapOrPropagate(a, b);
-  if (!Array.isArray(unwrapped)) return 'maybe';
-  const [aVal, bVal] = unwrapped;
+  const aVal = unwrap(a);
+  const bVal = unwrap(b);
+  if (aVal === undefined || bVal === undefined) return 'maybe';
   // Equal only if both are point intervals with same value
   if (aVal.lo === aVal.hi && bVal.lo === bVal.hi && aVal.lo === bVal.lo)
     return holds(a, b);
@@ -373,7 +373,8 @@ export function atLeast(
   v: Interval | IntervalResult,
   c: Interval | IntervalResult
 ): Interval | IntervalResult {
-  const [x, b] = [clampable(v), clampable(c, true)];
+  const x = clampable(v);
+  const b = clampable(c, true);
   if (x === undefined || b === undefined) return v;
   if (!(x.lo < b.lo && b.lo <= x.hi)) return v;
   const value = { lo: b.lo, hi: x.hi };
@@ -387,7 +388,8 @@ export function atMost(
   v: Interval | IntervalResult,
   c: Interval | IntervalResult
 ): Interval | IntervalResult {
-  const [x, b] = [clampable(v), clampable(c, true)];
+  const x = clampable(v);
+  const b = clampable(c, true);
   if (x === undefined || b === undefined) return v;
   if (!(b.hi < x.hi && x.lo <= b.hi)) return v;
   const value = { lo: x.lo, hi: b.hi };

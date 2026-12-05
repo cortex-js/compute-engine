@@ -556,6 +556,12 @@ export type OperandStructure =
        * generic value, its type is simply not known yet: the handlers that
        * ask whether an operand may hold a list read it. */
       local?: boolean;
+      /** Present (`true`) when the symbol is a parameter of a function
+       * literal, with no type annotation, that the body of the literal
+       * assigns. Its type is `unknown`, and the assignment can give it a
+       * list: the handlers that ask whether an operand may hold a list read
+       * it as they read `local`. */
+      assignedParameter?: true;
       /** Present (`true`) when the symbol is free: it has no value, it is
        * not a constant and not a pattern wildcard (a name
        * that starts with `_`), and a scope of the current context other

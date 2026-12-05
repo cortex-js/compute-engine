@@ -44,8 +44,10 @@ import {
   ownIndexClause,
   ownIndexClauseAt,
   type OwnIndexClause,
+  implicitFormulaParameters,
   pointVariableNames,
   someOwnIndexClause,
+  writeImplicitVariables,
 } from './boxed-expression/binding-sites.js';
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
 import type {
@@ -95,6 +97,7 @@ import {
 } from './boxed-expression/lazy-view-context.js';
 import {
   isAssignedLocal,
+  markAssignedParameter,
   markLocalBinding,
 } from './boxed-expression/declared-local.js';
 import {
@@ -131,6 +134,7 @@ import {
   callFrameBodyOf,
   chainContains,
   activationOnLinks,
+  activationRecordOf,
   functionValueTemplateOf,
   registerCallFrame,
   registerFunctionValueScope,
@@ -180,12 +184,16 @@ import {
   type ProvisionalDependent,
 } from './boxed-expression/provisional-application.js';
 import { isLibraryOperator, isShadowOf } from './library-shadowing.js';
-import { isScratchBinding } from './scratch-scopes.js';
+import { isScratchBinding, withScratchScope } from './scratch-scopes.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
-import { isExactRealLiteral } from './boxed-expression/constraint-subject.js';
+import {
+  boundValueIsExactSource,
+  isExactRealLiteral,
+} from './boxed-expression/constraint-subject.js';
 import { JUMP_FUNCTIONS } from './jump-functions.js';
 import {
   exactArgumentSourceOf,
+  hasExactSourceEntries,
   setExactArgumentSource,
 } from './boxed-expression/exact-argument-source.js';
 import {
@@ -257,6 +265,7 @@ import {
 } from './boxed-expression/type-compatibility-error.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
 import {
+  cannotHoldAList,
   isArrayType,
   isObjectType,
   isSubtype,
@@ -301,6 +310,7 @@ type ValidateArgumentsFn = (
   stripMissing?: undefined,
   internals?: {
     listElementCheck?: boolean;
+    lazyListElementCheck?: boolean;
     literalApplication?: boolean;
     mapElement?: boolean;
   }
@@ -309,8 +319,27 @@ type ValidateArgumentsFn = (
 /** The options of `validateArguments` for the evaluated arguments of a
  * function literal: a list with an element that the element type of its
  * parameter refuses is refused, as when the call is boxed
- * (`listElementRefuted()`, `boxed-expression/validate.ts`). */
-const LITERAL_ARGUMENT_CHECKS = { listElementCheck: true } as const;
+ * (`listElementRefuted()`, `boxed-expression/validate.ts`), and so is a
+ * short view of such a list, such as `Reverse([2, 1.5])` at `list<integer>`
+ * (`ValidateArgumentsInternals.lazyListElementCheck`). */
+const LITERAL_ARGUMENT_CHECKS = {
+  listElementCheck: true,
+  lazyListElementCheck: true,
+} as const;
+
+/** The checks `checks`, for the arguments of an application with the
+ * options `options`. A function that holds its arguments
+ * (`ApplyOptions.holdArguments`) receives an argument that is not
+ * evaluated: a view there is not read, because the read would evaluate its
+ * source. */
+function argumentChecks<T extends object>(
+  checks: T,
+  options: ApplyOptions | undefined
+): T & { lazyListElementCheck?: boolean } {
+  return options?.holdArguments === true
+    ? { ...checks, lazyListElementCheck: false }
+    : checks;
+}
 
 /** The options of `validateArguments` for the evaluated arguments of the
  * application of a function literal to all its arguments: a free name at a
@@ -319,11 +348,11 @@ const LITERAL_ARGUMENT_CHECKS = { listElementCheck: true } as const;
  * symbol there gets no type (`ValidateArgumentsInternals.literalApplication`
  * and `mapElement`, `boxed-expression/validate.ts`). */
 const LITERAL_APPLICATION_CHECKS = {
-  listElementCheck: true,
+  ...LITERAL_ARGUMENT_CHECKS,
   literalApplication: true,
 } as const;
 const MAP_ELEMENT_CHECKS = {
-  listElementCheck: true,
+  ...LITERAL_ARGUMENT_CHECKS,
   literalApplication: true,
   mapElement: true,
 } as const;
@@ -352,6 +381,11 @@ export function _setDeclaredArgumentUndecided(fn: ArgumentUndecidedFn): void {
  * waits for a later evaluation to check the value. A route that calls the
  * literal by name replaces such a node with the call by that name
  * (`apply()`, `applyFunctionLiteral`, `boxed-expression/boxed-function.ts`).
+ *
+ * The set also holds the `ApplyWhole` node that the element of a map waits
+ * as (`ApplyOptions.mapElement`). `isUndecidedLiteralApplication` does not
+ * match it: the element of a map is not replaced by a call by name, which
+ * would map a list value again.
  */
 const UNDECIDED_APPLICATIONS = new WeakSet<Expression>();
 
@@ -1786,6 +1820,10 @@ export function canonicalFunctionLiteralArguments(
       value._setType(() => ce.type('unknown'));
       value._fixedInitializationType = true;
       value.inferredType = false;
+      // The value of the parameter after the assignment can be a list, so
+      // an operator that maps over lists reads it as a possible collection
+      // (`isTopTypedBlockLocal`, `collection-utils.ts`).
+      markAssignedParameter(value);
       closing.requirements.delete(value);
       ce._noteStateEvent({
         kind: 'inference',
@@ -3441,9 +3479,11 @@ export type ApplyOptions = Partial<EvaluateOptions> & {
   holdArguments?: boolean;
   /**
    * The application is one element of the map of a `broadcastable<T>`
-   * parameter (`ApplyWhole`). An argument with no value does not
-   * make it wait (`docs/ERROR-MODEL.md`, "A symbolic argument whose type does
-   * not decide"): a length error of the mapped arguments needs the map to run.
+   * parameter (`ApplyWhole`). An argument with no value whose type does not
+   * decide its parameter makes it wait, as an `ApplyWhole`, only at a
+   * parameter that maps one rank (`oneRankParamIndexes`); at any other
+   * parameter the body is applied (`docs/ERROR-MODEL.md`, "A symbolic
+   * argument whose type does not decide").
    */
   mapElement?: boolean;
   /**
@@ -3512,8 +3552,14 @@ export type ApplyOptions = Partial<EvaluateOptions> & {
  *   f(x) + 1`), its exact value when it holds one (a global `y`), the
  *   expression it holds when that expression has the properties of the
  *   next rule, or the symbol itself for a constant such as `Pi`;
- * - an expression with no free symbol (`(25! − 1)/24!`, `Sum(1/k, k, 1,
- *   n)` with a literal `n`) is itself when it is transitively pure;
+ * - an expression with no free symbol that reads no variable
+ *   (`(25! − 1)/24!`, `Sum(1/k, k, 1, n)` with a literal `n`) is itself
+ *   when it is transitively pure;
+ * - a pure expression that reads a variable (`x − 1` in a recursive call)
+ *   is itself with the source of each symbol in its place: the recorded
+ *   argument of a parameter, the exact value of a variable
+ *   (`exactSourceOfComputed`); with the symbol in place, the re-read in
+ *   the callee would read a parameter of the callee of the same name;
  * - anything else is not recorded: the body then reads the float.
  * Nothing is evaluated here: the cost of an exact evaluation is paid only
  * by a re-read near a jump.
@@ -3542,6 +3588,22 @@ export function exactArgumentSources(
     readsVariable(ce, source)
       ? undefined
       : source
+  );
+}
+
+/**
+ * True when a call records its written arguments (`exactArgumentSources`):
+ * under `.N()`, or when an activation of the current scopes records an
+ * entry (`hasExactSourceEntries`), so that the recursive call of a body
+ * that runs exactly passes on an entry computed from the caller's.
+ */
+export function recordsWrittenArguments(
+  ce: ComputeEngine,
+  numericApproximation: boolean | undefined
+): boolean {
+  return (
+    numericApproximation === true ||
+    hasExactSourceEntries(ce.context.lexicalScope)
   );
 }
 
@@ -3585,8 +3647,175 @@ function exactArgumentSource(
     // pure, and it means the same from inside the function.
     return def.value.isConstant ? op : undefined;
   }
-  if (!isFunction(op) || containsFreeSymbol(op)) return undefined;
-  return pure ? op : undefined;
+  if (!isFunction(op) || !pure || containsFreeSymbol(op)) return undefined;
+  // A source is read again from inside the callee, where the name of a
+  // parameter or a local of the caller can be a parameter of the callee:
+  // with `k := x ↦ h(x + 1)`, the source `x + 1` read in `h` added 1 to
+  // the `x` of `h`. So an operand that reads such a name records the
+  // values of its variables in their place. An operand that reads only
+  // global variables is recorded as it is.
+  return readsActivationVariable(ce, op)
+    ? exactSourceOfComputed(ce, op, false)
+    : op;
+}
+
+/**
+ * True when `expr` reads a parameter or a local of a running user
+ * function: a symbol whose value definition an activation on the current
+ * scopes holds (`activationRecordOf`).
+ */
+function readsActivationVariable(ce: ComputeEngine, expr: Expression): boolean {
+  const scope = ce.context.lexicalScope;
+  return expr.symbols.some((s) => {
+    const def = ce.lookupDefinition(s);
+    return (
+      def !== undefined &&
+      'value' in def &&
+      activationRecordOf(def.value, scope) !== undefined
+    );
+  });
+}
+
+/**
+ * The bounds of an expression that `exactSourceOfComputed()` records: its
+ * number of nodes, and an estimate of the number of digits of its exact
+ * value (`exactSizeWithin`). Each level of a recursion or each assignment
+ * that computes from a recorded entry nests the entry once more, and an
+ * exact rational that goes through a step that reads the parameter twice
+ * (`4z(1 − z)`, which the substitution folds to one rational) doubles its
+ * digits at each level: eighteen levels took 44 s. The bounds keep both
+ * the recording and the exact re-read near a jump to a few operations on
+ * numbers of at most about 1000 digits (`100!` has 158). A longer chain
+ * records nothing, and the jump reads the float, as it did with no entry.
+ */
+const MAX_COMPUTED_SOURCE_NODES = 32;
+const MAX_COMPUTED_SOURCE_DIGITS = 1000;
+
+/**
+ * The exact expression behind the value of `expr` in the current scope,
+ * when `expr` computes from a parameter or a local whose activation
+ * records an exact source (`exact-argument-source.ts`), or `undefined`.
+ *
+ * A body that can iterate keeps the float of its argument, and a jump
+ * re-reads the recorded argument near the jump (`exactRealValueOf`,
+ * `boxed-expression/constraint-subject.ts`). A value computed from the
+ * parameter had no entry: the argument `x − 1` of a recursive call, the
+ * local `y := x`, the parameter after `x := x − 10`. So the jump read the
+ * float: with `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
+ * `r((25! − 1)/(2·24!) + 18).N()` was 59, where the value is 58. The entry
+ * of such a value is `expr` with each recorded source in place of its
+ * symbol: `(25! − 1)/(2·24!) + 18 − 1`.
+ *
+ * `expr` is a symbol or applies library operators that are not scoped
+ * (`isCheapWrittenArgument`), and it is transitively pure, as a recorded
+ * argument is. Each symbol in it is a constant or has an exact source: the
+ * entry of its activation, or its value when that is an exact real number.
+ * So the result reads no variable, and means the same in another frame and
+ * after the variables change. With `requireEntry`, `undefined` when no
+ * symbol has an entry that differs from its bound value
+ * (`boundValueIsExactSource`): the value of `expr` is then exact already,
+ * or there is no exact value to read, and an assignment pays nothing more.
+ * `undefined` too when the result is outside the bounds of
+ * `MAX_COMPUTED_SOURCE_NODES` and `MAX_COMPUTED_SOURCE_DIGITS`.
+ */
+export function exactSourceOfComputed(
+  ce: ComputeEngine,
+  expr: Expression,
+  requireEntry = true
+): Expression | undefined {
+  if (isFunction(expr) ? !isCheapWrittenArgument(expr) : !isSymbol(expr))
+    return undefined;
+  const scope = ce.context.lexicalScope;
+  // With no prototype, a parameter named `constructor` is not already a key.
+  const substitution: Record<string, Expression> = Object.create(null);
+  let readsEntry = false;
+  for (const name of expr.symbols) {
+    const def = ce.lookupDefinition(name);
+    if (def === undefined || !('value' in def)) return undefined;
+    const entry = exactArgumentSourceOf(def.value, scope);
+    if (entry !== undefined) {
+      // An entry that reads a variable (`a + 10⁻³⁰` for a global `a`) is
+      // not passed on: the body can assign the variable before the new
+      // entry is read again, and `Floor(y)` for `y := x + 1` would then
+      // read the new value of `a`.
+      if (readsVariable(ce, entry)) return undefined;
+      substitution[name] = entry;
+      if (!boundValueIsExactSource(def.value.value, entry)) readsEntry = true;
+      continue;
+    }
+    // The rules of a symbol argument (`exactArgumentSource`). A held
+    // expression that reads a variable is not substituted, as an entry
+    // that reads one is not.
+    const value = def.value.value;
+    if (
+      value !== undefined &&
+      (isExactRealLiteral(value) ||
+        (isFunction(value) &&
+          !containsFreeSymbol(value) &&
+          !readsVariable(ce, value) &&
+          isTransitivelyPure(value)))
+    )
+      substitution[name] = value;
+    else if (!def.value.isConstant) return undefined;
+  }
+  if ((requireEntry && !readsEntry) || !isTransitivelyPure(expr))
+    return undefined;
+  // Each substituted source is within the bounds, so the substitution
+  // folds numbers of a bounded size only.
+  const source = expr.subs(substitution);
+  return exactSizeWithin(source) ? source : undefined;
+}
+
+/**
+ * True when `expr` has at most `MAX_COMPUTED_SOURCE_NODES` nodes and the
+ * estimated number of digits of its exact value is at most
+ * `MAX_COMPUTED_SOURCE_DIGITS`. The estimate of a number literal is the
+ * length of its text; of a power `b^n` with a literal `n`, the estimate of
+ * `b` times `max(1, |n|)`; of `n!` or `Γ(n)` with a literal `n`,
+ * `n·log₁₀ n + 1`; of `Binomial(n, k)` with a literal `n`, `0.31·n + 1`;
+ * of a scoped node (a `Sum`), unbounded; of any other node, the sum of
+ * the estimates of its operands (an upper
+ * bound for a sum and a product). A power whose exponent is not a literal,
+ * and one of these functions of an operand that is not a literal, can grow
+ * faster than its operands: the source is not recorded.
+ */
+function exactSizeWithin(expr: Expression): boolean {
+  let nodes = 0;
+  const literal = (x: Expression | undefined): number | undefined =>
+    x !== undefined && isNumber(x) && Number.isFinite(x.re)
+      ? Math.abs(x.re)
+      : undefined;
+  const digits = (node: Expression): number => {
+    nodes += 1;
+    if (nodes > MAX_COMPUTED_SOURCE_NODES) return Infinity;
+    if (isNumber(node)) return node.toString().length;
+    if (!isFunction(node)) return 1;
+    // A `Sum` or a `Product` (from a recorded argument) can have many more
+    // digits than its operands: `Product(k, k, 1, 500)` is `500!`.
+    if (node.isScoped) return Infinity;
+    const op = node.operator;
+    if (op === 'Power') {
+      const n = literal(node.op2);
+      if (node.nops !== 2 || n === undefined) return Infinity;
+      nodes += 1;
+      return digits(node.op1) * Math.max(1, n);
+    }
+    if (op === 'Factorial' || op === 'Factorial2' || op === 'Gamma') {
+      const n = literal(node.op1);
+      return n === undefined ? Infinity : n * Math.log10(Math.max(n, 1)) + 1;
+    }
+    if (op === 'Binomial') {
+      const n = literal(node.op1);
+      return n === undefined ? Infinity : 0.31 * n + 1;
+    }
+    let total = 0;
+    for (const op of node.ops) {
+      total += digits(op);
+      if (total > MAX_COMPUTED_SOURCE_DIGITS) return Infinity;
+    }
+    return total;
+  };
+  return digits(expr) <= MAX_COMPUTED_SOURCE_DIGITS;
 }
 
 /**
@@ -3665,9 +3894,10 @@ function isCheapWrittenArgument(source: Expression): boolean {
  * times took 52 s, where the float took 14 ms). A jump in a statement of
  * such a body that runs exactly re-reads the written argument when its
  * operand reads the parameter (`readsApproximatedParameter`,
- * `boxed-expression/constraint-subject.ts`); a jump whose operand is a local
- * that holds the parameter, or a parameter that the body assigned or that
- * a recursive call computed from its own parameter, reads the float.
+ * `boxed-expression/constraint-subject.ts`). A local that holds a value
+ * computed from the parameter, a parameter that the body assigned, and the
+ * parameter of a recursive call whose argument computes from the parameter
+ * have an entry of their own (`exactSourceOfComputed`).
  */
 function exactBoundArguments(
   ce: ComputeEngine,
@@ -3945,6 +4175,25 @@ export function apply(
       ? (declined ?? result)
       : result;
   return declined ?? fn.engine.function('Apply', [fn, ...args]);
+}
+
+/**
+ * The positions of the parameters of the signature `sig` that map one rank:
+ * declared `broadcastable<T>` where `T` can hold a list
+ * (`slotMapsOneRank` in `boxed-expression/boxed-function.ts`). An element
+ * of such a map binds whole, so an element with no value whose type does
+ * not decide `T` makes the application wait (`ApplyOptions.mapElement`).
+ */
+function oneRankParamIndexes(sig: Type): number[] {
+  if (typeof sig === 'string' || sig.kind !== 'signature') return [];
+  const slots = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  return slots.flatMap(({ type }, i) =>
+    typeof type === 'object' &&
+    type.kind === 'broadcastable' &&
+    !cannotHoldAList(type.elements)
+      ? [i]
+      : []
+  );
 }
 
 /** The function that calls a function literal (`makeLambda()`), kept between
@@ -8446,7 +8695,8 @@ function callerLocalStore(
  * declaration) is left as the symbol.
  *
  * Symbols shadowed by a binder inside the argument (`Sum(x^2, x, 1, n)`'s
- * `x`) are never touched — `rewriteWithBinders` reports them — and a symbol
+ * `x`, the variable `k` of the set-builder `Set(k, Element(k, S))`) are
+ * never touched — `rewriteWithBinders` reports them — and a symbol
  * whose binding is reachable from `captured` stays symbolic: that is the
  * ordinary case (`hold f(e) = e; f(a + 1)` keeps `a + 1`), and it is why this
  * is a substitution of FRAME-LOCALS only, not an evaluation. The recursion
@@ -8521,11 +8771,15 @@ function inlineFrameLocals(
   // The nodes of held operands whose operands are reads, and the nodes that
   // replace them, each with the names that it shadows. `symbolOperands`
   // holds the canonical calls of a hold function whose held operand is a
-  // bare symbol (`id(p)` in `id(id(p))`).
+  // bare symbol (`id(p)` in `id(id(p))`). `skipped` holds the operands of a
+  // read node that are not reads (the target of a store), and `written` the
+  // node that a calculus node that writes no variable is read as.
   const symbolOperands: HeldSymbolOperands = new Map();
   const clauses: HeldClauses = new Map();
+  const skipped = new Map<Expression, ReadonlySet<number>>();
+  const written = new Map<Expression, Expression>();
   const reads = byName
-    ? heldReadNodes(ce, expr, symbolOperands, clauses)
+    ? heldReadNodes(ce, expr, symbolOperands, clauses, skipped, written)
     : undefined;
   const replaced = new WeakMap<Expression, readonly string[]>();
   const readShadow = (node: Expression): readonly string[] | undefined =>
@@ -8597,22 +8851,43 @@ function inlineFrameLocals(
     // hold function, the index of a clause of a `Sum`, a local of a
     // `Block`) are not. A clause of a binder (`clauses`) is not visited as
     // a node (`rewriteWithBinders` walks its operands one by one), so its
-    // operands that are symbols are replaced here.
+    // operands that are symbols are replaced here. An operand that is not a
+    // read (`skipped`) is kept. A node with a `written` form is replaced by
+    // that form, which the walk then rewrites in its place.
     reads === undefined || reads.size === 0
       ? undefined
       : (node, shadowed) => {
           if (!isFunction(node)) return undefined;
+          const rewritten = written.get(node);
+          if (rewritten !== undefined) return rewritten;
           const shadow = reads.get(node);
           if (shadow === undefined) return undefined;
           const bound = new Set(shadow);
           const read = (name: string) =>
             bound.has(name) ? undefined : readByName(name, shadowed);
-          const readSymbol = (op: Expression) =>
-            isSymbol(op) && !op.isCanonical ? read(op.symbol) : undefined;
+          const kept = skipped.get(node);
           let ops: Expression[] | undefined;
           let binders: DeclaredBinders | undefined;
+          // A symbol operand reads a name of the node outside the scope of
+          // that name: the point and the direction of `Limit(f, x, a)`
+          // (`DeclaredBinders.scopeEnd`).
+          const readSymbol = (op: Expression, i: number) => {
+            if (!isSymbol(op) || op.isCanonical) return undefined;
+            if (!bound.has(op.symbol)) return readByName(op.symbol, shadowed);
+            binders ??= declaredBinders(node, 'pre');
+            return binders?.scopeEnd !== undefined &&
+              i >= binders.scopeEnd &&
+              binders.visibleFrom.has(op.symbol) &&
+              !binderBoundAt(binders, op.symbol, i)
+              ? readByName(op.symbol, shadowed)
+              : undefined;
+          };
           node.ops.forEach((op, i) => {
-            let v = readSymbol(op);
+            if (kept?.has(i) === true) {
+              ops?.push(op);
+              return;
+            }
+            let v = readSymbol(op, i);
             if (v === undefined && isFunction(op) && clauses.has(op)) {
               // The names of the node in scope in the clause: an index of a
               // later clause of a `Loop` or a `Comprehension` is not. The
@@ -8662,7 +8937,8 @@ function inlineFrameLocals(
           return held === undefined || held.length === 0
             ? names
             : [...names, ...held];
-        }
+        },
+    true
   );
 }
 
@@ -8855,23 +9131,208 @@ function heldStatementTargets(e: Expression): string[] {
   return [...names];
 }
 
+/** The operand index set `{0}`. */
+const FIRST_OPERAND: ReadonlySet<number> = new Set([0]);
+
+/** The empty operand index set. */
+const NO_OPERAND: ReadonlySet<number> = new Set();
+
+/**
+ * The operands of the node `e` of a held operand that are not reads, when
+ * `e` is a store, a declaration or an entry of a dictionary; `undefined`
+ * for every other node. The other operands of such a node are reads.
+ *
+ * - `Assign(target, value)` and `AddTo(target, value)`: the target.
+ * - `Declare(name, …)`: each operand other than its attributes (a
+ *   `Dictionary`): the name, and the type, which is not a value.
+ * - `KeyValuePair(key, value)`: the key, which is a name in the attributes
+ *   of a `Declare` (`{value: p}`).
+ * - `Dictionary(entry, …)`, when each entry is a `KeyValuePair`: none. A
+ *   dictionary with an entry in another spelling (`Tuple(k, 1)`, whose key
+ *   is not a read) is not a read node.
+ *
+ * Such a node shadows the names that it and the statements in it store into
+ * (`heldStatementTargets()`): `q` in `q = q + p` stays a name, as it does
+ * below a node that is not a read node.
+ */
+function heldNotReadOperands(e: Expression): ReadonlySet<number> | undefined {
+  if (!isFunction(e) || e.isCanonical) return undefined;
+  if (
+    e.operator === 'Assign' ||
+    e.operator === 'AddTo' ||
+    e.operator === 'KeyValuePair'
+  )
+    return e.nops === 2 && isLibraryOperator(e) ? FIRST_OPERAND : undefined;
+  if (e.operator === 'Dictionary')
+    return e.ops.every((x) => isFunction(x, 'KeyValuePair')) &&
+      isLibraryOperator(e)
+      ? NO_OPERAND
+      : undefined;
+  if (e.operator !== 'Declare' || e.nops === 0 || !isLibraryOperator(e))
+    return undefined;
+  const result = new Set<number>();
+  e.ops.forEach((x, i) => {
+    if (!isFunction(x, 'Dictionary')) result.add(i);
+  });
+  return result;
+}
+
+/** The operators whose formula can be a `Function` literal that binds its
+ * variable (`isHeldLimitReadNode()`). */
+const HELD_LIMIT_OPERATORS = new Set(['Limit', 'NLimit', 'ND', 'NIntegrate']);
+
+/**
+ * Whether the node `e` of a held operand is a `Limit`, `NLimit`, `ND` or
+ * `NIntegrate` whose operands are reads other than the variable it binds:
+ * its formula is a `Function` literal, which binds its own parameters
+ * (`Limit(Function(p·x, x), 1)`), or `e` is a `Limit` that writes its
+ * variable as a symbol after its formula (`Limit(p·x, x, 1)`), which
+ * `heldBoundNames()` gives. These operators have no `operands` handler, so
+ * `heldBinderRoles()` does not see what they bind. A `Limit` that writes its
+ * variable in a `To(x, a)` operand is not such a node.
+ */
+function isHeldLimitReadNode(e: Expression): boolean {
+  if (
+    !isFunction(e) ||
+    e.isCanonical ||
+    !HELD_LIMIT_OPERATORS.has(e.operator) ||
+    !isLibraryOperator(e)
+  )
+    return false;
+  if (isFunction(e.op1, 'Function')) return true;
+  return (
+    e.operator === 'Limit' &&
+    isSymbol(e.ops[1]) &&
+    declaredBinders(e, 'pre')?.scopeEnd !== undefined
+  );
+}
+
+/**
+ * The node `e` of a held operand, a calculus node that writes no variable,
+ * rebuilt with the variables that it chooses from its formula written, or
+ * `undefined`:
+ *
+ * - `D(f)` and `Series(f)` become `D(f, v)` and `Series(f, v)`.
+ * - The implicit form of `Limit`, `NLimit`, `ND`, `NIntegrate`, and an
+ *   `Integrate` whose limits name no variable, are written by
+ *   `writeImplicitVariables()`.
+ *
+ * The variables are those that the canonical form of `e` chooses in the
+ * current scope, the scope of the caller (`heldCanonicalVariables()`), as
+ * for the argument of a call that is not nested. The candidates of the
+ * formula as written can differ: the canonical form of `x/x·p·y^2` is
+ * `p·y^2`, whose `D` is in `y`, not in `x`. A node whose written variables
+ * are not those of its canonical form is not written.
+ *
+ * The written node has the value of `e`, and the variable that it binds is
+ * known (`heldBinderRoles()`, `isHeldLimitReadNode()`). So a caller local
+ * in its formula can be replaced by its value without changing the
+ * variable: in `D(p·x^3)`, the variable is `x`, and a caller local `p` is a
+ * candidate too.
+ */
+function heldWithImplicitVariables(
+  ce: ComputeEngine,
+  e: Expression
+): Expression | undefined {
+  if (!isFunction(e) || e.isCanonical) return undefined;
+  if (e.operator === 'D' || e.operator === 'Series') {
+    const f = e.op1;
+    if (
+      e.nops !== 1 ||
+      !isFunction(f) ||
+      isFunction(f, 'Function') ||
+      !isLibraryOperator(e)
+    )
+      return undefined;
+    const names = heldCanonicalVariables(ce, e);
+    if (names?.length !== 1) return undefined;
+    return ce.function(
+      e.operator,
+      [f, ce.symbol(names[0], { canonical: false })],
+      { form: 'raw' }
+    );
+  }
+  if (e.operator !== 'Integrate' && !HELD_LIMIT_OPERATORS.has(e.operator))
+    return undefined;
+  const written = writeImplicitVariables(e, 'raw');
+  if (written === undefined) return undefined;
+  const names = implicitFormulaParameters(e);
+  const canonical = heldCanonicalVariables(ce, e);
+  return names !== undefined &&
+    canonical !== undefined &&
+    names.length === canonical.length &&
+    names.every((name, i) => name === canonical[i])
+    ? written
+    : undefined;
+}
+
+/**
+ * The variables that the canonical form of the calculus node `e`, which is
+ * not canonical, chooses in the current scope: the variables of a `D` and
+ * of a `Series`, and the parameters of the function literal of the formula
+ * of the other operators. `undefined` when one of them is not a symbol, or
+ * when there is none.
+ *
+ * `e` is boxed again in a scratch scope under the current scope
+ * (`withScratchScope()`): a caller local resolves to its binding, as for the
+ * argument of a call that is not nested, and the names that the boxing
+ * declares are dropped with the scope.
+ */
+function heldCanonicalVariables(
+  ce: ComputeEngine,
+  e: Expression & FunctionInterface
+): string[] | undefined {
+  let canonical: Expression;
+  try {
+    const scratch: Scope = {
+      parent: ce.context.lexicalScope,
+      bindings: new Map(),
+    };
+    canonical = withScratchScope(ce, scratch, () =>
+      ce._inScope(scratch, () => ce.expr(e.json))
+    );
+  } catch {
+    return undefined;
+  }
+  if (!isFunction(canonical, e.operator)) return undefined;
+  let variables: ReadonlyArray<Expression>;
+  if (e.operator === 'D') variables = canonical.ops.slice(1);
+  else if (e.operator === 'Series')
+    variables = canonical.ops[1] === undefined ? [] : [canonical.ops[1]];
+  else if (isFunction(canonical.op1, 'Function'))
+    variables = canonical.op1.ops.slice(1);
+  else return undefined;
+  const names: string[] = [];
+  for (const v of variables) {
+    if (!isSymbol(v)) return undefined;
+    names.push(v.symbol);
+  }
+  return names.length === 0 ? undefined : names;
+}
+
 /**
  * The nodes of the held operands in `expr` (not canonical) whose operands
  * are reads, for `inlineFrameLocals`. A held operand is an operand of a
  * call of a hold function other than a `bind` argument. Below it, a node
  * whose operands are reads is a call of a hold function (its `bind`
- * arguments excluded), of an operator that is not lazy other than
- * `KeyValuePair`, of an operator of `HELD_READ_OPERATORS`, of a binder
- * (`heldBinderRoles()`), of a lazy operator whose operands have the roles of
- * reads (`heldLazyReadRoles()`: `If`, `Block`, …), or of a local that holds
- * a function. Any other node (`Assign`, `Declare`, `Module`, `Dictionary`,
- * `Limit`, …) can hold names that are not reads, and nothing below it is a
- * read node.
+ * arguments excluded), of an operator that is not lazy, of an operator of
+ * `HELD_READ_OPERATORS`, of a binder (`heldBinderRoles()`), of a lazy
+ * operator whose operands have the roles of reads (`heldLazyReadRoles()`:
+ * `If`, `Block`, …), of a `Limit` whose variable is known
+ * (`isHeldLimitReadNode()`), or of a local that holds a function. A store,
+ * a declaration and an entry of a dictionary (`Assign`, `Declare`,
+ * `KeyValuePair`, …) are read nodes too, but an operand of theirs that is
+ * not a read (`heldNotReadOperands()`: a target, a key) goes in `skipped`,
+ * and nothing below it is a read node. A calculus node that writes no
+ * variable (`D(p·x^3)`, `Limit(p·x, 1)`) maps in `written` to the node with
+ * its variable written (`heldWithImplicitVariables()`), which is read in its
+ * place. Any other node (`Module`, a `Limit` with a `To` operand, …) can
+ * hold names that are not reads, and nothing below it is a read node.
  *
  * Each read node maps to the names that it shadows in its operands: the
  * names that it binds (`heldBoundNames()`), the variable that the value of
  * a binder is a function of (`pointVariableNames()`), and the names that a
- * statement of a node with a `statement` operand can declare
+ * statement of a node with a `statement` operand, or a store, can declare
  * (`heldStatementTargets()`).
  *
  * A canonical call of a hold function is not a read node: its held operands
@@ -8882,7 +9343,9 @@ function heldReadNodes(
   ce: ComputeEngine,
   expr: Expression,
   symbolOperands: HeldSymbolOperands,
-  clauses: HeldClauses
+  clauses: HeldClauses,
+  skipped: Map<Expression, ReadonlySet<number>>,
+  written: Map<Expression, Expression>
 ): Map<Expression, readonly string[]> {
   const reads = new Map<Expression, readonly string[]>();
   const others = new Set<Expression>();
@@ -8911,24 +9374,57 @@ function heldReadNodes(
     others.add(e);
     for (const op of e.ops) notRead(op);
   };
-  const held = (e: Expression): void => {
+  // Whether a symbol of `e` is one of the names `enclosing`.
+  const mentions = (e: Expression, enclosing: ReadonlySet<string>) =>
+    enclosing.size > 0 && e.symbols.some((name) => enclosing.has(name));
+  // `enclosing` holds the names that the nodes around `e` bind or declare:
+  // the names that a read node shadows, and the names of the scope of a
+  // canonical node.
+  const held = (e: Expression, enclosing: ReadonlySet<string>): void => {
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
-    if (e.isCanonical) return canonical(e);
-    if (seenHeld.has(e)) return;
+    if (e.isCanonical) return canonical(e, enclosing);
+    if (seenHeld.has(e)) {
+      // A written node reached again below a node that binds one of its
+      // names is not read (see below).
+      if (written.has(e) && mentions(e, enclosing)) notRead(e);
+      return;
+    }
     seenHeld.add(e);
     const def = ce.lookupDefinition(e.operator);
     const op =
       def !== undefined && 'operator' in def ? def.operator : undefined;
     const hold = holdCall(op);
     const other = hold === undefined && !HELD_READ_OPERATORS.has(e.operator);
+    // A calculus node that writes no variable is read as the node with its
+    // variable written: the variable of `Integrate(p·x^2, Limits(Nothing,
+    // 0, 1))` is `p`, which a read of its integrand would replace. The
+    // variable is chosen in the scope of the caller
+    // (`heldWithImplicitVariables()`), which does not hold the names that a
+    // node around `e` binds: a node that mentions one of them is not
+    // written. In `do { let x = 2; D(x·y) }`, the local `x` is a candidate
+    // where a constant `x` of the caller is not.
+    const rewritten =
+      other && !mentions(e, enclosing)
+        ? heldWithImplicitVariables(ce, e)
+        : undefined;
+    if (rewritten !== undefined) {
+      written.set(e, rewritten);
+      return held(rewritten, enclosing);
+    }
     const roles = other ? heldBinderRoles(e, op) : undefined;
     const lazyRoles =
       other && roles === undefined ? heldLazyReadRoles(e, op) : undefined;
+    const notReads =
+      other && roles === undefined && lazyRoles === undefined
+        ? heldNotReadOperands(e)
+        : undefined;
     if (
       other &&
       roles === undefined &&
       lazyRoles === undefined &&
+      notReads === undefined &&
+      !isHeldLimitReadNode(e) &&
       (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
       (def === undefined || !('value' in def))
     )
@@ -8936,11 +9432,18 @@ function heldReadNodes(
     const shadow = new Set(heldBoundNames(e));
     if (roles !== undefined)
       for (const name of pointVariableNames(e) ?? []) shadow.add(name);
-    if (lazyRoles?.includes('statement') === true)
+    if (lazyRoles?.includes('statement') === true || notReads !== undefined)
       for (const name of heldStatementTargets(e)) shadow.add(name);
     reads.set(e, [...shadow]);
+    const inner =
+      shadow.size === 0 ? enclosing : new Set([...enclosing, ...shadow]);
+    if (notReads !== undefined) {
+      skipped.set(e, notReads);
+      e.ops.forEach((x, i) => (notReads.has(i) ? notRead(x) : held(x, inner)));
+      return;
+    }
     if (hold !== undefined) {
-      for (const x of heldOperands(e.ops, hold)) held(x);
+      for (const x of heldOperands(e.ops, hold)) held(x, inner);
       return;
     }
     const isClause = (x: Expression, i: number) =>
@@ -8952,7 +9455,7 @@ function heldReadNodes(
       ? declaredBinders(e, 'pre')
       : undefined;
     e.ops.forEach((x, i) => {
-      if (!isFunction(x) || !isClause(x, i)) return held(x);
+      if (!isFunction(x) || !isClause(x, i)) return held(x, inner);
       // A clause shared by two binders reads no own index.
       clauses.set(
         x,
@@ -8960,17 +9463,22 @@ function heldReadNodes(
           ? undefined
           : ownIndexClause(e.operator, x, i, binders.boundAt)
       );
-      for (const y of x.ops) held(y);
+      for (const y of x.ops) held(y, inner);
     });
   };
-  const canonical = (e: Expression): void => {
+  const canonical = (e: Expression, enclosing: ReadonlySet<string>): void => {
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
     if (seenCanonical.has(e)) return;
     seenCanonical.add(e);
+    const declared = e.localScope?.bindings;
+    const inner =
+      declared === undefined || declared.size === 0
+        ? enclosing
+        : new Set([...enclosing, ...declared.keys()]);
     const hold = holdCall(e.operatorDefinition);
     if (hold === undefined) {
-      for (const x of e.ops) canonical(x);
+      for (const x of e.ops) canonical(x, inner);
       return;
     }
     const roles = hold.operandRoles(e.ops);
@@ -8980,15 +9488,25 @@ function heldReadNodes(
       if (roles?.[i] === 'bound') {
         if (isSymbol(x)) bound.add(x.symbol);
       } else if (isSymbol(x) && !x.isCanonical) indices.push(i);
-      else held(x);
+      else held(x, bound.size === 0 ? inner : new Set([...inner, ...bound]));
     });
     if (indices.length > 0) symbolOperands.set(e, { indices, bound });
   };
-  canonical(expr);
+  canonical(expr, new Set());
   for (const e of others) {
     reads.delete(e);
     clauses.delete(e);
+    skipped.delete(e);
+    const rewritten = written.get(e);
+    if (rewritten !== undefined) {
+      reads.delete(rewritten);
+      written.delete(e);
+    }
   }
+  // A written node that is not a read node is not read in place of its
+  // node: the replacement would change nothing in it.
+  for (const [e, rewritten] of written)
+    if (!reads.has(rewritten)) written.delete(e);
   return reads;
 }
 
@@ -10565,7 +11083,7 @@ function makeLambda(
             undefined,
             undefined,
             undefined,
-            LITERAL_ARGUMENT_CHECKS
+            argumentChecks(LITERAL_ARGUMENT_CHECKS, options)
           );
           if (validated !== null) {
             // Any invalid operand: mismatch — return the inert application.
@@ -10766,9 +11284,12 @@ function makeLambda(
         undefined,
         undefined,
         undefined,
-        options?.mapElement === true
-          ? MAP_ELEMENT_CHECKS
-          : LITERAL_APPLICATION_CHECKS
+        argumentChecks(
+          options?.mapElement === true
+            ? MAP_ELEMENT_CHECKS
+            : LITERAL_APPLICATION_CHECKS,
+          options
+        )
       );
       if (validated !== null) {
         // Any invalid operand: mismatch — return the inert application.
@@ -10791,17 +11312,38 @@ function makeLambda(
     // again. Held arguments are expressions and not values, so they are not
     // checked here. (`docs/ERROR-MODEL.md`, "A symbolic argument whose type
     // does not decide".)
+    //
+    // The element of a map (`mapElement`) waits only for an argument at a
+    // parameter that maps one rank (`broadcastable<T>` where `T` can hold a
+    // list, `oneRankParamIndexes`), as `ApplyWhole`, which binds its
+    // arguments whole when it is evaluated again: `Apply` would map a list
+    // value at that parameter. Both routes of such a map (the eager loop and
+    // the lazy `Map`) apply the literal with `ApplyWhole`, so they give the
+    // same cell. At any other parameter, the element of a map applies the
+    // body: with `h(k: broadcastable<integer>) = 2k` and `m` with no value,
+    // `h([m, 1])` is `[2m, 2]`.
+    const undecidedSignature = (): Type => {
+      const sig = parameterSignature();
+      if (options?.mapElement !== true)
+        return relaxParamSlots(sig, unannotatedParamIndexes);
+      const oneRank = oneRankParamIndexes(sig);
+      return relaxParamSlots(
+        sig,
+        params.flatMap((_, i) =>
+          oneRank.includes(i) && !unannotatedParamIndexes.includes(i) ? [] : [i]
+        )
+      );
+    };
     if (
       ce.strict &&
       hasAuthorAnnotation &&
       options?.holdArguments !== true &&
-      options?.mapElement !== true &&
-      _declaredArgumentUndecided?.(
-        relaxParamSlots(parameterSignature(), unannotatedParamIndexes),
-        evaluatedArgs
-      )
+      _declaredArgumentUndecided?.(undecidedSignature(), evaluatedArgs)
     ) {
-      const undecided = ce._fn('Apply', [fnExpr, ...uncollapsedArgs]);
+      const undecided = ce._fn(
+        options?.mapElement === true ? 'ApplyWhole' : 'Apply',
+        [fnExpr, ...uncollapsedArgs]
+      );
       UNDECIDED_APPLICATIONS.add(undecided);
       return undecided;
     }
@@ -10837,11 +11379,37 @@ function makeLambda(
     // not used.
     const asyncOnly =
       options?.awaitStatements === true && hasAsyncOnlyApplication(body, true);
-    const memoArgs = applicationMemoArgs(
+    // A recorded written argument that is not its approximation
+    // (`exactArgumentSources`) can change the value of the body near a
+    // jump, so the key spells it too (`S`): a call `r(29.5)` that a float
+    // wrote does not read the value of a call whose `29.5` stood for
+    // `(25! − 1)/(2·24!) + 17`, and a tree recursion over such an argument
+    // still reads its repeated calls from the memo. A source that reads a
+    // variable (`a/2` for a global `a`) has another value after an
+    // assignment to `a`, and the same text: no memo then.
+    const writtenSources = options?.exactSources;
+    const baseMemoArgs = applicationMemoArgs(
       evaluatedArgs,
       iterationStatements,
       asyncOnly
     );
+    const differing =
+      baseMemoArgs === undefined || writtenSources === undefined
+        ? []
+        : writtenSources.filter(
+            (s, i): s is Expression =>
+              s !== undefined &&
+              evaluatedArgs[i] !== undefined &&
+              !isSameWritten(s, evaluatedArgs[i])
+          );
+    const memoArgs =
+      differing.length === 0
+        ? baseMemoArgs
+        : differing.some((s) => readsVariable(ce, s))
+          ? undefined
+          : `${baseMemoArgs}S${writtenSources!
+              .map((s) => (s === undefined ? '' : JSON.stringify(s.json)))
+              .join('|')}`;
     const numeric = options?.numericApproximation === true;
     const memoKey =
       memoArgs === undefined
