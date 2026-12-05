@@ -5839,6 +5839,65 @@ export function pipedMemberCall(
 }
 
 /**
+ * Whether `Pipe` evaluates the piped value `topic` before it places it in a
+ * call of `member` by its bare name ({@link pipedMemberCall}), and which
+ * value it places then. The placement depends on the value when `member` is
+ * bound to the dispatcher of a member that has a library twin, and the type
+ * of `topic` is not decided: a value that conforms is the receiver of the
+ * member, any other value takes the parameter of the twin. With
+ * `function same(x) { x }`, `same(s) |> map(f)` is `s.map(f)` when `s`
+ * conforms and `map(f, s)` when it is a list.
+ *
+ * - `'value'`: the value is placed in every case. The twin evaluates its
+ *   arguments ({@link isEagerTwin}), as the member does, or `topic` has
+ *   effects, which must occur once.
+ * - `'conforming'`: the twin is lazy (`Map`, `Solve`), and `topic` is pure.
+ *   The value is placed only when it conforms
+ *   ({@link pipedValueConforms}); the twin receives `topic` as it is
+ *   written, and evaluates it a second time when it evaluates it.
+ * - `undefined`: the placement does not depend on the value (no
+ *   dispatcher, no twin, a decided type). The type of `topic` places it.
+ */
+export function pipedMemberTopicRule(
+  ce: IComputeEngine,
+  member: string,
+  topic: Expression
+): 'value' | 'conforming' | undefined {
+  const marks = operatorOf(ce.lookupDefinition(member)) as
+    DispatcherMarker | undefined;
+  if (marks?.[DISPATCHER] !== true) return undefined;
+  const type = receiverType([topic]);
+  if (type === undefined || type === 'error' || isDecidedReceiverType(type))
+    return undefined;
+  const twin = libraryTwinOf(ce, member);
+  if (twin === undefined) return undefined;
+  return !isEagerTwin(ce, twin) && topic.isPure ? 'conforming' : 'value';
+}
+
+/** The requirements of `member` in every protocol that declares it: the
+ * signatures that a call of the member can take when the receiver conforms
+ * ({@link pipedMemberTopicRule}). */
+export function pipedMemberRequirements(
+  ce: ProtocolReadView,
+  member: string
+): FunctionSignature[] {
+  return protocolsWithMember(ce, member)
+    .map((record) => requirementShape(ce, record, member))
+    .filter((shape): shape is FunctionSignature => shape !== null);
+}
+
+/** Whether the value `value`, piped into a call of `member`, is the
+ * receiver of the member: its type conforms to a protocol that declares
+ * `member` ({@link pipedMemberTopicRule}). */
+export function pipedValueConforms(
+  ce: ProtocolReadView,
+  member: string,
+  value: Expression
+): boolean {
+  return conformsForMember(ce, member, receiverType([value]));
+}
+
+/**
  * P1's static check, shared by the bare dispatcher and the qualified
  * `ProtocolMember` form: exact arity (when the candidate requirements agree on
  * one), then EVERY argument against the requirement's parameter type with

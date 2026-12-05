@@ -361,8 +361,9 @@ parameter with no declared type is placed by the value it receives: in
 `function f(s) { s |> map(k => k) }`, the call `f(Stack(1, []))` calls the
 member `map` of `Stack`, and `f([1, 2])` calls the library function.
 Another piped expression whose type is not known, such as `s[1]` or
-`g(s)`, is placed as the library function places it: write `s[1].map(f)`,
-or declare the type.
+`g(s)`, is placed by its value: in
+`function f(s) { s[1] |> map(k => k) }`, the call `f([Stack(1, [])])` calls
+the member, and `f([[1, 2]])` calls the library function.
 
 Two situations take the bare name away. A definition of your own of the
 same name (a `function`, a `let`, a parameter) that is lexically visible

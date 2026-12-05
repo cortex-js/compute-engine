@@ -110,6 +110,15 @@
 
 ### Resolved Issues
 
+- **An element of a list, or the result of a call, piped into a protocol member
+  named as a library function reaches the member** (CE-2335). With a type
+  `Stack` that has a member `map`, `function f(s) { s[1] |> map(k => k) }`
+  gave an `incompatible-type` error for `f([Stack(1, [])])`, and
+  `same(s) |> map(k => k)` stayed unevaluated, where `s[1].map(k => k)` calls
+  the member. The pipe now places such an expression by its value: a `Stack`
+  is the receiver of the member, and a list goes to the library function
+  `map`. An expression with an effect is evaluated once.
+
 - **A function that adds up the rest, the first elements or the reverse of a
   sum of its list parameters gives the value** (CE-2333). With parameters `u`
   and `v` with no declared type,

@@ -1,5 +1,8 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+import {
+  executeEpsil,
+  executeEpsilAsync,
+} from '../../../../src/epsil/execute-epsil';
 
 // A value piped into a call of a function member of a protocol by its bare
 // name (`g |> tint(2)`). The function that a protocol installs under the name
@@ -197,6 +200,78 @@ describe('A VALUE OF UNKNOWN TYPE PIPED INTO A MEMBER', () => {
     expect(value(GRID, 'function r(g) { g |> tint(Grid(1, [])) }\nr(2)')).toBe(
       '3'
     );
+  });
+
+  test('an element or a call is placed by its value (CE-2335)', () => {
+    // The type of `s[1]` and of `same(s)` is not decided, and they are not
+    // names: the pipe evaluates them once and places the value.
+    const same = 'function same(x) { x }\n';
+    const element = 'function f(s) { s[1] |> map(k => 2 * k) }\n';
+    expect(value(STACK, element + 'f([Stack(1, [])])')).toBe('101');
+    expect(value(STACK, element + 'f([[1, 2]])')).toBe('[2,4]');
+    const call = same + 'function f(s) { same(s) |> map(k => 2 * k) }\n';
+    expect(value(STACK, call + 'f(Stack(1, []))')).toBe('101');
+    expect(value(STACK, call + 'f([1, 2])')).toBe('[2,4]');
+    // `take` evaluates its arguments, as the member does.
+    const take = same + 'function f(s) { same(s) |> take(2) }\n';
+    expect(value(STACK, take + 'f(Stack(1, []))')).toBe('3');
+    expect(value(STACK, take + 'f([5, 6, 7])')).toBe('[5,6]');
+  });
+
+  test('an element reaches a member that takes more arguments than its library function (CE-2335)', () => {
+    // `floor(2)` is a complete call of the library function `floor`, which
+    // takes one argument, and an incomplete call of the member.
+    const box = `protocol Rounds {
+  function floor(self: Self, n: integer) -> integer
+}
+type Box = tuple<w: integer> is Rounds {
+  function floor(self: Box, n: integer) -> integer { self.w + n }
+}
+`;
+    expect(value(box, 'function f(s) { s[1] |> floor(2) }\nf([Box(1)])')).toBe(
+      '3'
+    );
+    expect(
+      value(
+        box,
+        'function same(x) { x }\nfunction f(s) { same(s) |> floor(2) }\nf(Box(1))'
+      )
+    ).toBe('3');
+    // Another protocol declares the member with one parameter: the value
+    // selects the requirement of `Box`.
+    const two =
+      box +
+      `protocol Floors {
+  function floor(self: Self) -> integer
+}
+type Cell = tuple<v: integer> is Floors {
+  function floor(self: Cell) -> integer { self.v }
+}
+`;
+    expect(value(two, 'function f(s) { s[1] |> floor(2) }\nf([Box(1)])')).toBe(
+      '3'
+    );
+  });
+
+  test('a piped call with an effect is evaluated once (CE-2335)', () => {
+    const bump = 'let n = 0\nfunction bump(s) scope { n = n + 1; s }\n';
+    const map = bump + 'function f(s) scope { bump(s) |> map(k => 2 * k) }\n';
+    expect(value(STACK, map + '[f(Stack(1, [])), n]')).toBe('[101,1]');
+    expect(value(STACK, map + '[f([1, 2]), n]')).toBe('[[2,4],1]');
+    const take = bump + 'function f(s) scope { bump(s) |> take(2) }\n';
+    expect(value(STACK, take + '[f(Stack(1, [])), n]')).toBe('[3,1]');
+    expect(value(STACK, take + '[f([5, 6, 7]), n]')).toBe('[[5,6],1]');
+  });
+
+  test('an element is placed by its value under evaluateAsync (CE-2335)', async () => {
+    const ce = new ComputeEngine();
+    const result = await executeEpsilAsync(
+      ce,
+      STACK +
+        'function f(s) { s[1] |> map(k => k) }\n[f([Stack(1, [])]), f([[1, 2]])]'
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(String(result.value)).toBe('[101,[1,2]]');
   });
 
   test('a later stage of a chain is given the value of the stage before it', () => {

@@ -347,6 +347,9 @@ import {
   evaluateProtocolPropertyOperator,
   isProtocolDispatcher,
   pipedMemberCall,
+  pipedMemberRequirements,
+  pipedMemberTopicRule,
+  pipedValueConforms,
   ProtocolDeclarationError,
   protocolMemberResultType,
   protocolNamedPropertyRefusal,
@@ -1175,6 +1178,60 @@ function pipeStageWithImplicitTopic(
   if (module !== undefined)
     return ce._fn('Apply', [module, ...args], { canonical: false });
   return ce._fn(name, args, { canonical: false });
+}
+
+/**
+ * Whether the evaluate handler of `Pipe` evaluates the piped value `topic`
+ * before it examines `stage` (`pipeStep`), and which value it places then
+ * (`pipedMemberTopicRule`): the stage is a call of a protocol member by its
+ * bare name that takes the piped value as an implicit argument, and the
+ * placement of the piped value depends on its value. The value is then
+ * placed as a piped value of a decided type is: with
+ * `function same(x) { x }`, `same(s) |> map(f)` is `s.map(f)` when `s`
+ * conforms, and `s[1] |> map(f)` is `s[1].map(f)` when `s[1]` conforms.
+ * `pipeTopicValue` gives the value to place.
+ *
+ * The stage takes the piped value when the library twin or the member
+ * takes one more argument: before the value is read, the stage is checked
+ * against the signatures of the twin, so a member that takes more arguments
+ * than its twin (`floor(self, n)` and `Floor(x)`) is checked against its
+ * requirements too.
+ *
+ * A symbol is not evaluated here: `pipeStageWithImplicitTopic` reads its
+ * value, which has no effect, and the call receives the symbol.
+ */
+function pipeTopicRule(
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression
+): 'value' | 'conforming' | undefined {
+  if (isSymbol(topic) || !isFunction(stage)) return undefined;
+  const rule = pipedMemberTopicRule(ce, stage.operator, topic);
+  if (rule === undefined) return undefined;
+  if (pipeStageWithImplicitTopic(ce, stage, topic) !== undefined) return rule;
+  if (freeAnonymousSlots(stage).size > 0) return undefined;
+  // Each requirement alone: two protocols can declare the member with
+  // different arities, and the value selects the requirement that applies.
+  return pipedMemberRequirements(ce, stage.operator).some((requirement) =>
+    implicitTopicArityFits([requirement], stage.nops)
+  )
+    ? rule
+    : undefined;
+}
+
+/** The piped value that the evaluate handler of `Pipe` places, given the
+ * value `value` of the piped value `topic` under `rule` (`pipeTopicRule`). */
+function pipeTopicValue(
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression,
+  rule: 'value' | 'conforming',
+  value: Expression
+): Expression {
+  if (rule === 'value') return value;
+  return isFunction(stage) && pipedValueConforms(ce, stage.operator, value)
+    ? value
+    : topic;
 }
 
 /** The name of the library function that `Module(x)` names, or `undefined`
@@ -8120,6 +8177,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // topic — a bare function `F`, or `x^2 - 1` — is passed as-is, letting
         // `f` decide whether to evaluate it.
         if (isFunction(x, 'Pipe')) x = x.evaluate({ numericApproximation });
+        else {
+          // A piped value whose placement in a call of a protocol member
+          // depends on its value is evaluated (`pipeTopicRule`). It is
+          // evaluated exactly, so that under `N()` the call that receives it
+          // still receives an exact value, as it receives the written
+          // expression.
+          const rule = pipeTopicRule(ce, x, rawStage);
+          if (rule !== undefined)
+            x = pipeTopicValue(ce, x, rawStage, rule, x.evaluate());
+        }
 
         let step = pipeStep(ce, x, rawStage, numericApproximation);
         if (step.kind === 'evaluateStage')
@@ -8152,6 +8219,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (isFunction(x, 'Pipe')) {
           const inner = x;
           x = await inner.evaluateAsync(awaitedOperandOptions(options));
+        } else {
+          const piped = x;
+          const rule = inContext(() => pipeTopicRule(ce, piped, rawStage));
+          if (rule !== undefined) {
+            // Evaluated exactly, as in `evaluate`.
+            const value = await piped.evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation: false })
+            );
+            x = inContext(() =>
+              pipeTopicValue(ce, piped, rawStage, rule, value)
+            );
+          }
         }
         const topic = x;
         let step = inContext(() =>
