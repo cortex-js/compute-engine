@@ -1183,6 +1183,22 @@ export type StaticShape = {
   readonly elementType: Type | undefined;
 };
 
+/**
+ * The result of `Expression.checkIdentity()`. `at` gives a number to each
+ * free variable, at which the two expressions have finite values that
+ * differ. It is not given when the two expressions are different for every
+ * value of their free variables (`2` and `3`).
+ *
+ * @category Relational Operator
+ */
+export type IdentityCheck =
+  | { readonly result: 'identical' }
+  | {
+      readonly result: 'different';
+      readonly at?: Readonly<Record<string, Expression>>;
+    }
+  | { readonly result: 'undecided' };
+
 export interface Expression {
   /** @internal */
   readonly _kind: string;
@@ -3102,6 +3118,40 @@ export interface Expression {
    * @category Relational Operator
    */
   isIdenticallyEqual(other: number | Expression): boolean | undefined;
+
+  /**
+   * Identity of this expression and `other`, as `isIdenticallyEqual()`
+   * decides it, with a third outcome for two expressions that differ at a
+   * point. Use it to check an answer, when a wrong answer must be told from
+   * one that the engine could not decide.
+   *
+   * - `{ result: 'identical' }` when `isIdenticallyEqual()` is `true`.
+   * - `{ result: 'different' }` when `isIdenticallyEqual()` is `false`.
+   * - `{ result: 'different', at }` when the two expressions have finite
+   *   values that differ at the point `at`, which gives a number to each
+   *   free variable. `isIdenticallyEqual()` is `undefined` for such a pair,
+   *   since an assumption could make the two equal.
+   * - `{ result: 'undecided' }` otherwise.
+   *
+   * The point is found by evaluating both expressions at sample points. A
+   * point is used only when the value of each variable is in the type of
+   * that variable (with `n: integer`, `n` gets integer values). When an
+   * assumption names a free variable (`ce.assume(ce.parse('x > 0'))`), no
+   * point is used and the result is `'undecided'`, as for an expression
+   * with a function that draws random values.
+   *
+   * **Examples**
+   *
+   * ```js
+   * ce.parse('(a+b)^2').checkIdentity(ce.parse('a^2+2ab+b^2'));
+   * // ➔ { result: 'identical' }
+   * ce.parse('x+1').checkIdentity(ce.parse('x+2'));
+   * // ➔ { result: 'different', at: { x: 0 } }
+   * ```
+   *
+   * @category Relational Operator
+   */
+  checkIdentity(other: number | Expression): IdentityCheck;
 
   /**
    * Is `true` if the expression is a collection.

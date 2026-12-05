@@ -2,6 +2,18 @@
 
 ### New Features
 
+- **The method `expr.checkIdentity(other)` tells two expressions that differ
+  at a point from two that the engine could not decide.** For both,
+  `isIdenticallyEqual()` gives `undefined`, since an assumption could make the
+  two equal. `checkIdentity()` gives `{ result: 'identical' }`,
+  `{ result: 'undecided' }`, or `{ result: 'different', at }`, where `at` is a
+  point of the free variables at which the two expressions have finite values
+  that differ: `ce.parse('x+1').checkIdentity(ce.parse('x+2'))` gives
+  `{ result: 'different', at: { x: 0 } }`. A point is in the type of each
+  variable (with `n: integer`, `(-1)^{2n}` against `1` is `'undecided'`), and
+  an assumption on a free variable gives `'undecided'`. Use it to check the
+  answer of a reader.
+
 - **The serialization option `tupleStyle: 'parentheses'` spells every tuple
   as a parenthesized list.** By default, a tuple with a list operand is
   spelled `\operatorname{Tuple}(…)`, because the parenthesized list parses

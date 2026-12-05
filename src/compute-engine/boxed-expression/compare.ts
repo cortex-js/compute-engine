@@ -1,4 +1,5 @@
 import { cacheOff } from '../../common/cache-switches.js';
+import { CancellationError } from '../../common/interruptible.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { NumericValue } from '../numeric-value/types.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
@@ -6,6 +7,7 @@ import type {
   BoxedBaseDefinition,
   BoxedValueDefinition,
   Expression,
+  IdentityCheck,
   IntervalBounds,
   Scope,
 } from '../global-types.js';
@@ -13,6 +15,7 @@ import { getInequalityBoundsFromAssumptions } from './inequality-bounds.js';
 import { beginStoreGuard } from './store-guard.js';
 import {
   compareBounds,
+  contextAssumptions,
   exactCompareNumbers,
   exactRealValueOf,
   factsAreAbout,
@@ -35,10 +38,14 @@ import {
   isFreeCallHead,
   freeBinding,
 } from './type-guards.js';
-import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  isShadowedSymbol,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import { isTensorValue } from './tensor-view.js';
-import { stochasticEqual } from './stochastic-equal.js';
+import { sampledDifference, stochasticEqual } from './stochastic-equal.js';
 import {
   isComparableKindValue,
   isKindValuePair,
@@ -970,6 +977,118 @@ export function eqIdentical(
   inputB: number | Expression
 ): boolean | undefined {
   return eqImpl(a, inputB, true);
+}
+
+/**
+ * `eqIdentical()` with a third outcome, for a host that must tell a wrong
+ * answer from one that the engine could not decide: two expressions that
+ * have finite values that differ at a point of their free variables are
+ * `'different'`, with that point. See `Expression.checkIdentity()`.
+ *
+ * `eqIdentical()` answers `undefined` for such a pair, since an assumption
+ * could make them equal. So a point is a witness only when it is in the
+ * type of each variable, and when no assumption names one of the variables
+ * (the simple, sound version: an assumption is not tested at the point).
+ */
+export function checkIdentity(
+  a: Expression,
+  inputB: number | Expression
+): IdentityCheck {
+  const verdict = eqIdentical(a, inputB);
+  if (verdict === true) return { result: 'identical' };
+  if (verdict === false) return { result: 'different' };
+  if (typeof inputB === 'number') inputB = a.engine.number(inputB);
+  if (!a.isCanonical) a = a.canonical;
+  const b = inputB.isCanonical ? inputB : inputB.canonical;
+  // Two draws of a random function are not one value at a point
+  if (!isMergeable(a) || !isMergeable(b)) return { result: 'undecided' };
+  const unknowns = new Set([...a.unknowns, ...b.unknowns]);
+  if (unknowns.size === 0) return { result: 'undecided' };
+  for (const [fact] of contextAssumptions(a.engine))
+    if (fact.unknowns.some((u) => unknowns.has(u)))
+      return { result: 'undecided' };
+  const point = sampledDifference(a, b);
+  if (point === undefined) return { result: 'undecided' };
+  // The values at the point are floats, and at machine precision the
+  // rounding error of a sum that cancels large terms (`(x+y)^4` against
+  // its expansion at `x ≈ -y`) can exceed any margin. So the point is
+  // confirmed again with its exact value (each float is a rational number):
+  // a polynomial then has an exact value, and two exact constants are
+  // compared at a raised precision. A float literal of machine precision
+  // in an operand (`1e16`, given by a host as a JavaScript number) is read
+  // as its exact value too, or `evaluate()` computes in floats.
+  const ce = a.engine;
+  const exact = Object.fromEntries(
+    Object.entries(point).map(([k, v]) => [k, exactNumber(ce, v)])
+  );
+  // A real float literal (a decimal of the reader, `0.6`) is read as the
+  // decimal it spells, `significand · 10^exponent`. A float of machine
+  // precision has no big decimal (`bignumRe`): its decimal is the shortest
+  // one that gives the float (`String(re)`), so that `0.1` is `1/10` at
+  // each precision, and `6 · 0.1^2` is `0.06`, as the reader means.
+  const exactLiteral = (node: Expression): Expression => {
+    if (!isNumber(node) || node.isExact || node.im !== 0) return node;
+    if (!Number.isFinite(node.re)) return node;
+    const nv = node.numericValue;
+    const big =
+      (typeof nv === 'number' ? undefined : nv.bignumRe) ??
+      new BigDecimal(String(node.re));
+    // A power of 10 of more digits than a float has (`1e-100000000` is a
+    // big decimal) is not built: the literal stays a float, and the point
+    // is not confirmed (`hasFloat`)
+    if (!big.isFinite() || Math.abs(big.exponent) > 1000) return node;
+    return big.exponent >= 0
+      ? ce.number([big.significand * 10n ** BigInt(big.exponent), 1n])
+      : ce.number([big.significand, 10n ** BigInt(-big.exponent)]);
+  };
+  const exactValue = (x: Expression) =>
+    x.map(exactLiteral).subs(exact).evaluate();
+  // A value that is still a float (a complex literal, a symbol whose value
+  // is a float, a head that gives a float) carries the rounding error that
+  // the exact values remove, and `eq()` compares two floats with no
+  // tolerance: such a point is not confirmed.
+  // A constant of the library (`Pi`) has a float value too, but `eq()`
+  // compares an exact constant by enclosures at a raised precision.
+  const hasFloat = (x: Expression): boolean => {
+    if (isNumber(x)) return !x.isExact;
+    if (isSymbol(x)) {
+      const value = x.value;
+      if (value === undefined || !isNumber(value) || value.isExact)
+        return false;
+      const library = ce.contextStack[0]?.lexicalScope.bindings.get(x.symbol);
+      return library === undefined || shadowsLibraryName(ce, x.symbol);
+    }
+    return isFunction(x) && x.ops.some(hasFloat);
+  };
+  try {
+    const va = exactValue(a);
+    const vb = exactValue(b);
+    if (hasFloat(va) || hasFloat(vb) || eq(va, vb) !== false)
+      return { result: 'undecided' };
+  } catch (e) {
+    // A deadline expiry must unwind. Any other error leaves it undecided.
+    if (e instanceof CancellationError) throw e;
+    return { result: 'undecided' };
+  }
+  return {
+    result: 'different',
+    at: Object.fromEntries(
+      Object.entries(point).map(([k, v]) => [k, ce.number(v)])
+    ),
+  };
+}
+
+/** The exact rational value of the finite float `v`, as a number literal. */
+function exactNumber(ce: Expression['engine'], v: number): Expression {
+  if (!Number.isFinite(v)) throw new Error(`exactNumber: ${v} is not finite`);
+  // Each doubling of a float is exact, and a float is an integer after at
+  // most 1074 doublings
+  let den = 1n;
+  while (!Number.isInteger(v)) {
+    v *= 2;
+    den *= 2n;
+  }
+  return ce.number([BigInt(v), den]);
 }
 
 /**
