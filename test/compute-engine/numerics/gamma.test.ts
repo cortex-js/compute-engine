@@ -53,6 +53,66 @@ describe('Digamma near its positive zero', () => {
   });
 });
 
+describe('Digamma near its negative zeros (CE-2430)', () => {
+  test.each([
+    [
+      '-0.50408300826445540925826930453330249895538518236857984517726958450959383371347886',
+      '4.1352332661232897642434999628805456238240762655987e-80',
+    ],
+    [
+      '-0.50408300826445540925826930453330249895538518236857984517726958450959383371347887',
+      '-4.8045652926688447330663918262236255460666807660422e-80',
+    ],
+  ])('resolves cancellation at %s', (argument, expected) => {
+    // mpmath at 250 digits, rounded to 50.
+    const ce = new ComputeEngine({ precision: 50 });
+    expect(bigDigamma(ce, new BigDecimal(argument), 50).toString()).toBe(
+      expected
+    );
+    expect(ce.expr(['Digamma', { num: argument }]).N().bignumRe?.toString()).toBe(
+      expected
+    );
+  });
+
+  test.each([
+    [
+      -5040830082648n,
+      10000000000007n,
+      '7.3908569258691700672850957641829228530758981892992e-14',
+    ],
+    [
+      -99999999999999999999999999999999999987597867525331098795207605567584720737747627n,
+      1000000000000000000000000000000000000000000017n,
+      '-7.9826363044071488366936777714447073293882856410129e-44',
+    ],
+  ])('rereads the rational %s/%s at sufficient precision', (n, d, expected) => {
+    // mpmath at 290 digits, rounded to 50.
+    const ce = new ComputeEngine({ precision: 50 });
+    const argument = ce.number([n, d]);
+    expect(ce.function('Digamma', [argument]).N().bignumRe?.toString()).toBe(
+      expected
+    );
+    expect(
+      ce.function('PolyGamma', [ce.Zero, argument]).N().bignumRe?.toString()
+    ).toBe(expected);
+  });
+
+  test.each([
+    ['-1.25', '3.7141391202135278303731132371828193068299249606669'],
+    [
+      '-0.999999999999999999999999999999999999999999999',
+      '-9.9999999999999999999999999999999999999999999957722e+44',
+    ],
+  ])('uses one pass away from a zero at %s', (argument, expected) => {
+    const ce = new ComputeEngine({ precision: 50 });
+    const readAgain = jest.fn(() => undefined);
+    expect(
+      bigDigamma(ce, new BigDecimal(argument), 50, readAgain).toString()
+    ).toBe(expected);
+    expect(readAgain).not.toHaveBeenCalled();
+  });
+});
+
 describe('real Gamma kernel accuracy and range', () => {
   test('machine Γ(n) is bit-exact at integer arguments (= (n-1)!)', () => {
     // Regression: the Lanczos factor Γ(1) ≈ 1 - 3e-16 used to poison the

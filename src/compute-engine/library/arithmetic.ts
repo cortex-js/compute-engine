@@ -10640,8 +10640,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           x,
           digamma,
           (x) =>
-            bigDigamma(engine, x, engine.precision, (digits) =>
-              exactOperandReader(options, ops, 0)?.(digits)
+            bigDigamma(
+              engine,
+              x,
+              engine.precision,
+              exactOperandReader(options, ops, 0)
             ),
           bigReal ? undefined : (x) => polygammaComplex(0, x)
         );
@@ -10815,9 +10818,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           (n, x) => polygamma(n, x),
           (n, x, prec) =>
             n.isZero()
-              ? bigDigamma(engine, x, prec, (digits) =>
-                  exactOperandReader(options, ops, 1)?.(digits)
-                )
+              ? bigDigamma(engine, x, prec, exactOperandReader(options, ops, 1))
               : bigPolygamma(engine, n, x, prec),
           (n, x) => polygammaComplex(n.re, x)
         );

@@ -96,6 +96,11 @@
 
 ### Resolved Issues
 
+- **Real `Digamma` preserves significant digits near negative zeros** (CE-2430).
+  At 50 digits, a decimal close to the first negative zero previously gave
+  `3.58…e-74` and now gives `4.1352332661…e-80`. Exact rational arguments
+  are reread when the reflection formula needs more digits.
+
 - **Real `Digamma` preserves the sign and significant digits near its positive
   zero** (CE-2362). A decimal input just below the zero previously returned
   `+1.2117288e-74` at 50 digits. It now gives `−9.6769576714…e-78`.

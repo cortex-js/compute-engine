@@ -2045,7 +2045,7 @@ function tangentBernoulliProvider(ce: GammaContext): BernoulliProvider {
   };
 }
 
-/** Maximum extra digits for cancellation near the positive zero of digamma. */
+/** Maximum extra digits for cancellation near a real zero of digamma. */
 const DIGAMMA_MAX_GUARD = SPECIAL_FN_GUARD + 500;
 
 /**
@@ -2053,7 +2053,7 @@ const DIGAMMA_MAX_GUARD = SPECIAL_FN_GUARD + 500;
  * Same algorithm as machine `digamma`: reflection for negative z,
  * recurrence to shift z > 7, then asymptotic expansion with Bernoulli numbers.
  *
- * The positive zero can require extra working digits. An exact expression
+ * Near a zero, cancellation can require extra working digits. An exact expression
  * can supply a fresh approximation through `readAgain`; a decimal input
  * retains its original digits. An unresolved cancellation returns NaN.
  */
@@ -2064,6 +2064,7 @@ export function bigDigamma(
   readAgain?: (digits: number) => BigNum | undefined
 ): BigNum {
   if (!z.isFinite()) return BigDecimal.NAN;
+  if (z.isNegative()) return digammaNegative(ce, z, prec, readAgain);
   let guard = SPECIAL_FN_GUARD;
   let result = digammaCore(ce, z, prec + guard);
   if (
@@ -2104,24 +2105,76 @@ export function bigDigamma(
   }
 }
 
-function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
-  // Reflection formula for negative values: ψ(1-z) = ψ(z) + π·cot(πz)
-  if (z.isNegative()) {
-    if (z.isInteger()) return BigDecimal.NAN; // poles at non-positive integers
-    // cot(π·z) = cot(π·f), with f = z − round(z): the period of cot is π.
-    // The sine of the product π·z lost about −log10|f| digits near a
-    // negative integer (ψ(−1.(45 nines)) at 50 digits had 33 correct
-    // digits).
-    const pi = BigDecimal.pi(prec);
-    const piF = pi.mul(z.sub(z.round(), prec));
-    const [sinPiF, cosPiF] = sinCos(piF, prec);
-    const cotPiZ = cosPiF.div(sinPiF, prec);
-    return digammaCore(ce, BigDecimal.ONE.sub(z, prec), prec).sub(
-      pi.mul(cotPiZ),
-      prec
+function digammaNegative(
+  ce: ComputeEngine,
+  z: BigNum,
+  prec: number,
+  readAgain: ((digits: number) => BigNum | undefined) | undefined
+): BigNum {
+  if (z.isInteger()) return BigDecimal.NAN; // pole
+  let guard = SPECIAL_FN_GUARD;
+  let operand = z;
+  for (;;) {
+    const working = prec + guard;
+    // ψ(z) = ψ(1−z) − π·cot(πf), with f = z − round(z). Reducing
+    // modulo 1 before multiplying by π preserves f near a pole.
+    const f = operand.sub(operand.round(), working);
+    const pi = BigDecimal.pi(working);
+    const [sinPiF, cosPiF] = sinCos(pi.mul(f), working);
+    const reflected = pi.mul(cosPiF.div(sinPiF, working));
+    const positive = digammaCore(
+      ce,
+      BigDecimal.ONE.sub(operand, working),
+      working
     );
-  }
+    const result = positive.sub(reflected, working);
+    if (!result.isFinite()) return result;
 
+    // The decimal orders bound the digits lost in the subtraction.
+    const lost = result.isZero()
+      ? working
+      : Math.max(decimalOrder(positive), decimalOrder(reflected)) -
+        decimalOrder(result) +
+        1;
+    // A relative error in z grows by order |z/f| in the cotangent term.
+    // The initial approximation already has extra digits for a nearby pole,
+    // but only ten guard digits for the integer part and cancellation.
+    const operandGuard =
+      readAgain === undefined
+        ? 0
+        : Math.max(0, decimalOrder(operand) - decimalOrder(f) + 2);
+    const operandFits =
+      readAgain === undefined ||
+      (guard === SPECIAL_FN_GUARD
+        ? lost + Math.max(0, decimalOrder(z)) <= 6
+        : lost + operandGuard <= guard - 8);
+    if (lost <= guard - 8 && operandFits) return result.toPrecision(prec);
+    if (guard === DIGAMMA_MAX_GUARD) return BigDecimal.NAN;
+    guard = Math.min(
+      DIGAMMA_MAX_GUARD,
+      Math.max(guard * 2, lost + operandGuard + SPECIAL_FN_GUARD)
+    );
+
+    checkDeadline(ce._deadlineFrame ?? ce._deadline);
+    if (readAgain !== undefined) {
+      const reread = readAgain(prec + guard);
+      if (
+        reread === undefined ||
+        !reread.isFinite() ||
+        reread.isInteger() ||
+        !reread.ceil().eq(z.ceil())
+      )
+        return BigDecimal.NAN;
+      operand = reread;
+    }
+  }
+}
+
+function decimalOrder(x: BigNum): number {
+  return x.isZero() ? -Infinity : x.exponent + x._digitCount() - 1;
+}
+
+function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
   if (z.isZero()) return BigDecimal.NAN; // pole
 
   const p = prec;
