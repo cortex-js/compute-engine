@@ -107,10 +107,18 @@ describe('StringJoin — narrowed to (collection, separator?)', () => {
     expect(r.string).toBeUndefined();
   });
 
-  test('a non-text element is refused, never coerced', () => {
+  test('a non-text element leaves the expression unevaluated, never coerced', () => {
+    // The type `list<string | integer>` of the list shares the arm `string`
+    // with the element type of the parameter, so the call is admitted when
+    // it is boxed (CE-2408), and the handler refuses the element `3`.
     const r = evalBox(['StringJoin', ['List', str('a'), 3]]);
-    expect(r.operator).toBe('Error');
+    expect(r.operator).toBe('StringJoin');
     expect(r.string).toBeUndefined();
+  });
+
+  test('a collection whose elements are all non-text is refused', () => {
+    const r = evalBox(['StringJoin', ['List', 1, 3]]);
+    expect(r.operator).toBe('Error');
   });
 
   test('`StringJoin(Characters(s)) == s`, clusters included', () => {
