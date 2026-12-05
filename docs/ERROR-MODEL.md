@@ -2660,13 +2660,22 @@ answer and the fix landed. An entry with no FIXED date is still open.
   returns it, and each route that calls a literal replaces it with the
   error (`_refusedArgumentError` for a named call,
   `refusedLiteralArgumentError` for `Apply`, for the cells of a mapped
-  list and for the cells of a `Map`). The frame of a `Map` cell is `Map` and
+  list, for the cells of a `Map` and for the callbacks of `FlatMap`, `Scan`,
+  `ChunkBy`, `GroupBy` and `Iterate`). The frame of a `Map` cell is `Map` and
   the position of the source of the refused element: the second cell of
   `Map((n: integer) ↦ n + 1, [1, 2.5, 3])` is the error with the frame
-  `{Map, 2}`. An argument whose type certainly does not match (a string or a
-  boolean at a `real` parameter) is refused when the call is boxed, on all
-  three routes, so the call is invalid and typed `error` before it is
-  evaluated. Pinned by `test/compute-engine/typed-function-literals.test.ts`.
+  `{Map, 2}`. The other collection operators also name the operand that
+  supplied the argument: the source for an element (`{FlatMap, 1}`), the
+  initial value of `Iterate` (`{Iterate, 2}`) and of `Scan` (`{Scan, 3}`),
+  and the function for a later accumulator of `Iterate` (`{Iterate, 1}`).
+  The error takes the place of the inner result of `FlatMap` and of the
+  element of `Scan` and `Iterate`; in `ChunkBy` it is an element between two
+  runs (`[[1], Error(…), [3]]`), and it is the value of `GroupBy`, whose
+  dictionary has no position for it. An argument whose type certainly does
+  not match (a string or a boolean at a `real` parameter) is refused when
+  the call is boxed, on all three routes, so the call is invalid and typed
+  `error` before it is evaluated. Pinned by
+  `test/compute-engine/typed-function-literals.test.ts`.
   On the two named routes, an assignment can later replace the function
   (`h := (u: real) ↦ 7`, or `f` declared `function` and then assigned), so
   that refusal states only what the name held when the call was boxed. The

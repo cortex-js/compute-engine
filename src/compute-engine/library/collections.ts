@@ -4099,6 +4099,32 @@ function iterateArgs(
 }
 
 /**
+ * Element `n` of the `Iterate` `expr` with the function `f`, from element
+ * `n - 1`, `acc`: `f` applied to `iterateArgs`. The error of an argument
+ * that a function literal refuses (`callbackValue`) has the frame `Iterate`
+ * and the position of the operand that supplied it: 2 for the initial value
+ * (the previous element of element 1), and 1 (the function) for an element
+ * that the function computed and for the index, which no operand supplies.
+ * `Iterate((k: integer) ↦ k/2, 3)` is `[3/2, Error(…), …]`, with the frame
+ * `{Iterate, 1}`; `Iterate((k: integer) ↦ k, 2.5)` starts with the error
+ * with the frame `{Iterate, 2}`.
+ */
+function iterateStep(
+  expr: Expression,
+  f: (xs: ReadonlyArray<Expression>) => Expression | undefined,
+  n: number,
+  acc: Expression
+): Expression {
+  if (!isFunction(expr)) return acc;
+  const args = iterateArgs(expr.engine, expr.op1, n, acc);
+  return (
+    callbackValue(f(args), args, 'Iterate', (k) =>
+      k === args.length && n === 1 && expr.nops >= 2 ? 2 : 1
+    ) ?? absenceMarker(expr.engine, expr)
+  );
+}
+
+/**
  * A source operand for `Map`, with an *eager* collection resolved to its
  * evaluated form.
  *
@@ -16851,35 +16877,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           return { next: () => ({ value: undefined, done: true }) };
         const f = applicable(expr.op2);
         if (!f) return { next: () => ({ value: undefined, done: true }) };
-        const hasInitial = expr.ops.length >= 3;
-        const initial = expr.ops[2];
         const source = expr.op1.each();
         let acc: Expression | undefined = undefined;
-        let started = false;
         return {
           next: () => {
             const { value, done } = source.next();
             if (done) return { value: undefined, done: true };
-            // Each cumulative element is a settled accumulator, as in
-            // `Reduce` (`settledAccumulator`).
-            if (!started) {
-              started = true;
-              acc = settledAccumulator(
-                expr.engine,
-                hasInitial
-                  ? (f([initial, value]) ??
-                      absenceMarker(expr.engine, expr.op1))
-                  : value,
-                false
-              );
-            } else {
-              acc = settledAccumulator(
-                expr.engine,
-                f([acc!, value]) ?? absenceMarker(expr.engine, expr.op1),
-                false
-              );
-            }
-            return { value: acc!, done: false };
+            acc = scanStep(expr, f, acc, value);
+            return { value: acc, done: false };
           },
         };
       },
@@ -16891,26 +16896,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (!isFunction(expr)) return undefined;
         const f = applicable(expr.op2);
         if (!f) return undefined;
-        const hasInitial = expr.ops.length >= 3;
-        const initial = expr.ops[2];
         let i = 0;
         let acc: Expression | undefined = undefined;
         for (const item of expr.op1.each()) {
           i += 1;
-          if (i === 1)
-            acc = settledAccumulator(
-              expr.engine,
-              hasInitial
-                ? (f([initial, item]) ?? absenceMarker(expr.engine, expr.op1))
-                : item,
-              false
-            );
-          else
-            acc = settledAccumulator(
-              expr.engine,
-              f([acc!, item]) ?? absenceMarker(expr.engine, expr.op1),
-              false
-            );
+          acc = scanStep(expr, f, acc, item);
           if (i === index) return acc;
         }
         return undefined;
@@ -17689,7 +17679,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               }
               const { value, done } = source.next();
               if (done) return { value: undefined, done: true };
-              const mapped = f([value]) ?? absenceMarker(expr.engine, expr);
+              const mapped =
+                callbackValue(f([value]), [value], 'FlatMap', () => 1) ??
+                absenceMarker(expr.engine, expr);
               // An inner result that cannot be walked now is spliced as
               // before (it yields nothing, or a symbol is one element), but
               // the walk is then not a complete listing of the collection.
@@ -23445,6 +23437,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // boundary can be detected before the run is emitted.
         let pending: Expression | undefined = undefined;
         let pendingKey: Expression | undefined = undefined;
+        // The error of the element read after the last run, when the key
+        // function refused it (`chunkKey`): the next element of the result.
+        let pendingError: Expression | undefined = undefined;
         let done = false;
         // A run is read whole before it is given, so a run of the whole
         // source (a key that never changes) is a pull that reads every
@@ -23460,6 +23455,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         let tooLong = false;
         return {
           next: () => {
+            if (pendingError !== undefined) {
+              const error = pendingError;
+              pendingError = undefined;
+              return { value: error, done: false };
+            }
             if (tooLong || (done && pending === undefined))
               return { value: undefined, done: true };
             // Seed the run with the pending element, or read the first one.
@@ -23476,8 +23476,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 done = true;
                 return { value: undefined, done: true };
               }
+              const firstKey = chunkKey(ce, f([first.value]), first.value);
+              if (firstKey.refused)
+                return { value: firstKey.value, done: false };
               run = [first.value];
-              key = f([first.value]) ?? ce.Nothing;
+              key = firstKey.value;
             }
             // Extend the run while the key (compared with `.isSame()`, matching
             // the eager path) stays constant; hold the first differing element.
@@ -23487,7 +23490,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 done = true;
                 break;
               }
-              const k = f([value]) ?? ce.Nothing;
+              const next = chunkKey(ce, f([value]), value);
+              if (next.refused) {
+                pendingError = next.value;
+                break;
+              }
+              const k = next.value;
               if (key.isSame(k)) {
                 if (run.length >= runLimit) {
                   tooLong = true;
@@ -23832,9 +23840,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return {
           next: () => {
             n += 1;
-            acc =
-              f(iterateArgs(expr.engine, expr.op1, n, acc)) ??
-              absenceMarker(expr.engine, expr);
+            acc = iterateStep(expr, f, n, acc);
             return { value: acc, done: false };
           },
         };
@@ -23851,11 +23857,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // value and every `at`-served route (`Take`, indexing,
         // materialization) was shifted one element against `each()`.
         let acc = expr.op2 ?? expr.engine.Nothing;
-        for (let i = 1; i <= index; i++) {
-          acc =
-            f(iterateArgs(expr.engine, expr.op1, i, acc)) ??
-            absenceMarker(expr.engine, expr);
-        }
+        for (let i = 1; i <= index; i++) acc = iterateStep(expr, f, i, acc);
         return acc;
       },
     },
@@ -25695,7 +25697,13 @@ function* flatMapListingWalk(
       if (missedElements) return undefined;
       mark = incompleteWalkCount();
     }
-    const mapped = applied ?? absenceMarker(engine, expr);
+    const mapped =
+      callbackValue(
+        applied as Expression | undefined,
+        [value],
+        'FlatMap',
+        () => 1
+      ) ?? absenceMarker(engine, expr);
     // An inner result that cannot be walked now (`Join([x], v)` with a
     // valueless `v`, or a symbol of a list type with no value) has elements
     // that are not known: the view stays lazy. Before, the splice read it as
@@ -28130,6 +28138,53 @@ function mapCellValue(
 }
 
 /**
+ * The value `v` of a callback of the collection operator `operator` applied
+ * to `args`, with the inert application of a function literal that refused
+ * an argument replaced by its error, as `mapCellValue` does for `Map`. The
+ * frame is `operator` and `position(k)`, the position of the operand of
+ * `operator` that supplied argument `k`:
+ * `FlatMap([1, 2.5], (k: integer) ↦ [k])` gives, in place of the inner
+ * result of `2.5`, the error with the frame `{FlatMap, 1}`.
+ */
+function callbackValue(
+  v: Expression | undefined,
+  args: ReadonlyArray<Expression>,
+  operator: string,
+  position: (k: number) => number
+): Expression | undefined {
+  if (v === undefined) return undefined;
+  return refusedLiteralArgumentError(v, args, operator, position) ?? v;
+}
+
+/**
+ * One step of the `Scan` `expr` with the reducer `f`: the cumulative element
+ * of `item`, from the previous cumulative element `acc` (`undefined` before
+ * the first element). The first one is `item`, or `f(initial, item)` when
+ * `expr` has an initial value. Each cumulative element is a settled
+ * accumulator, as in `Reduce` (`settledAccumulator`). The error of an
+ * argument that a function literal refuses (`callbackValue`) has the frame
+ * `Scan` and the position of the operand that supplied it: 3 for the initial
+ * value, 1 (the source) for an element and for an earlier cumulative element.
+ */
+function scanStep(
+  expr: Expression,
+  f: (xs: ReadonlyArray<Expression>) => Expression | undefined,
+  acc: Expression | undefined,
+  item: Expression
+): Expression {
+  if (!isFunction(expr)) return item;
+  const ce = expr.engine;
+  let value: Expression | undefined;
+  if (acc !== undefined) {
+    value = callbackValue(f([acc, item]), [acc, item], 'Scan', () => 1);
+  } else if (expr.nops >= 3) {
+    const args = [expr.op3, item];
+    value = callbackValue(f(args), args, 'Scan', (k) => (k === 1 ? 3 : 1));
+  } else value = item;
+  return settledAccumulator(ce, value ?? absenceMarker(ce, expr.op1), false);
+}
+
+/**
  * The value of a `Map` cell whose mapping function gave no value because an
  * argument is a failed cell that the application does not accept: a `Tuple`
  * with a failed coordinate freezes the application (`docs/ERROR-MODEL.md`
@@ -29290,7 +29345,20 @@ function* groupByWalk(
   const walk = eagerElementWalk(xs);
   if (walk === undefined) return undefined;
   for (const item of walk) {
-    const keyExpr = (yield* applyCallback(f, [item], route)) ?? ce.Nothing;
+    const applied = yield* applyCallback(f, [item], route);
+    // An element whose key a function literal refused (`callbackValue`) is in
+    // no group, and a dictionary has no position to hold its error: the
+    // error, with the frame `{GroupBy, 1}`, is the value of the call.
+    if (applied !== undefined) {
+      const refused = refusedLiteralArgumentError(
+        applied,
+        [item],
+        'GroupBy',
+        0
+      );
+      if (refused !== undefined) return refused;
+    }
+    const keyExpr = applied ?? ce.Nothing;
 
     // A key that is an inert application of an operator that was only
     // auto-declared by this very use (no operator definition, inferred
@@ -29573,7 +29641,9 @@ function* chunkByWalk(
   const f = applicable(fn);
   if (!f) return undefined;
 
-  const runs: Expression[][] = [];
+  // A run, or the error of an element whose key a function literal refused
+  // (`chunkKey`).
+  const runs: (Expression[] | Expression)[] = [];
   let currentKey: Expression | undefined = undefined;
   let current: Expression[] = [];
   // The runs hold every element: the source is walked with the bound of
@@ -29581,7 +29651,14 @@ function* chunkByWalk(
   const walk = eagerElementWalk(xs);
   if (walk === undefined) return undefined;
   for (const item of walk) {
-    const key = (yield* applyCallback(f, [item], route)) ?? ce.Nothing;
+    const key = chunkKey(ce, yield* applyCallback(f, [item], route), item);
+    if (key.refused) {
+      if (current.length > 0) runs.push(current);
+      runs.push(key.value);
+      current = [];
+      currentKey = undefined;
+      continue;
+    }
     // Compare run keys with `.isSame()` — exact structural/symbolic
     // equality, the engine's internal-comparison convention. `.isEqual()`
     // is deliberately avoided: it can be undetermined and can equate
@@ -29589,13 +29666,13 @@ function* chunkByWalk(
     // boundaries unstable.
     if (current.length === 0) {
       current = [item];
-      currentKey = key;
-    } else if (currentKey!.isSame(key)) {
+      currentKey = key.value;
+    } else if (currentKey!.isSame(key.value)) {
       current.push(item);
     } else {
       runs.push(current);
       current = [item];
-      currentKey = key;
+      currentKey = key.value;
     }
   }
   if (!walk.complete) return undefined;
@@ -29609,8 +29686,29 @@ function* chunkByWalk(
   // (`docs/STRING_ROADMAP.md`, design constraint 3).
   return ce.function(
     'List',
-    runs.map((r) => innerRun(ce, xs, r))
+    runs.map((r) => (Array.isArray(r) ? innerRun(ce, xs, r) : r))
   );
+}
+
+/**
+ * The key `key` of the element `item` of a `ChunkBy`, or the error of the
+ * element when the key function is a function literal that refused it
+ * (`callbackValue`), with the frame `{ChunkBy, 1}`. Such an element has no
+ * key, so it is in no run: the error takes its place in the result, between
+ * the run before it and the run after it, as `Filter` puts the error in place
+ * of an element its predicate refused. `ChunkBy([1, 2.5, 3],
+ * (k: integer) ↦ 2k)` is `[[1], Error(…), [3]]`.
+ */
+function chunkKey(
+  ce: ComputeEngine,
+  key: Expression | undefined,
+  item: Expression
+): { value: Expression; refused: boolean } {
+  if (key === undefined) return { value: ce.Nothing, refused: false };
+  const refused = refusedLiteralArgumentError(key, [item], 'ChunkBy', 0);
+  return refused !== undefined
+    ? { value: refused, refused: true }
+    : { value: key, refused: false };
 }
 
 /**

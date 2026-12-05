@@ -67,6 +67,25 @@
 
 ### Resolved Issues
 
+- **`FlatMap`, `Scan`, `ChunkBy`, `GroupBy` and `Iterate` give the `Error` value
+  when their function refuses an argument** (CE-2387), as `Map` does since
+  0.211.0. With a function such as `(k: integer) ↦ [k]` and the list
+  `[1, 2.5, 3]`, the result held the unevaluated `Apply((k) => [k], Error(…))`
+  in place of the error, and `ChunkBy` and `GroupBy` used that form as the key
+  of `2.5` and gave no error. Now:
+  - `FlatMap` has the error in place of the inner result of `2.5`:
+    `[1, Error(…), 3]`.
+  - Each element of `Scan` and of `Iterate` that `at()` and `each()` read is the
+    error that the printed form already showed.
+  - `ChunkBy([1, 2.5, 3], (k: integer) ↦ 2k)` is `[[1], Error(…), [3]]`: the
+    element has no key, so the error takes its place between two runs.
+  - `GroupBy` with the same function is the error, because a dictionary has no
+    position for it.
+
+  The `ErrorTrace` of the error names the operator and the position of the
+  operand that supplied the argument, for example
+  `["ErrorFrame", "'FlatMap'", 1]`.
+
 - **`PolyGamma` of an even order keeps all its digits very close to a negative
   half-integer** (CE-2374). Near such a point, the terms of the recurrence
   nearly cancel in pairs, and more digits cancelled than the fixed guard

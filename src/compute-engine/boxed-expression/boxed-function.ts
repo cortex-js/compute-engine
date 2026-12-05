@@ -19837,8 +19837,10 @@ export function isDeclaredScalarType(t: Type | undefined): boolean {
  * the argument `args[k - 1]` given to the literal was valid. The error is
  * the value of the call, with the breadcrumb frame `operator` and the
  * position `k + offset` of the argument in that call, as a call of a named
- * function gives it (`_refusedArgumentError`). `undefined` for any other
- * result.
+ * function gives it (`_refusedArgumentError`). When `offset` is a function,
+ * the position is `offset(k)`: a collection operator that calls a literal
+ * gives the position of the operand that supplied argument `k`. `undefined`
+ * for any other result.
  *
  * An argument that was already invalid (a list with a failed cell) is not
  * changed: such an application stays as it is written.
@@ -19847,7 +19849,7 @@ export function refusedLiteralArgumentError(
   result: Expression,
   args: ReadonlyArray<Expression>,
   operator: string,
-  offset: number
+  offset: number | ((k: number) => number)
 ): Expression | undefined {
   if (!isFunction(result, 'Apply') || result.isValid) return undefined;
   if (!isFunction(result.op1, 'Function')) return undefined;
@@ -19856,7 +19858,8 @@ export function refusedLiteralArgumentError(
     if (!isFunction(ops[k], 'Error')) continue;
     const arg = args[k - 1];
     if (arg === undefined || !arg.isValid) continue;
-    return errorValue(ops[k], { operator, index: k + offset });
+    const index = typeof offset === 'number' ? k + offset : offset(k);
+    return errorValue(ops[k], { operator, index });
   }
   return undefined;
 }
