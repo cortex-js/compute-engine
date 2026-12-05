@@ -344,6 +344,30 @@ describe('higher-order polygamma', () => {
         '54847218570239922659835734245369088652e+2169',
     ],
     [
+      'cancelling terms very close to a negative half-integer',
+      100,
+      100,
+      '-1.5000000000000000000000000000001',
+      '-9.55904666838322451090024932654942566392110425341098502394245709887' +
+        '5351633830941251333355968739034799e+159',
+    ],
+    [
+      'cancelling terms that lose more digits than the working precision',
+      60,
+      100,
+      '-2.49999999999999999999999999999999999999999999999999999999999999' +
+        '999999999999999999',
+      '9.55904656387964284397272316002648298367157451505728235731814e+110',
+    ],
+    [
+      'a distance to a half-integer that the guard digits round away',
+      100,
+      1000,
+      `-1.5${'0'.repeat(198)}1`,
+      '-3.45274059205839811100271983614255222889215893264704154165579835644' +
+        '8478609706446759263900488142801773e+2672',
+    ],
+    [
       'an integral-bound cutoff at the maximum order',
       200,
       10000,
@@ -367,6 +391,14 @@ describe('higher-order polygamma', () => {
       expectRelativeAccuracy(value, new BigDecimal(expected), precision - 1);
     }
   );
+
+  test('declines a cancellation that needs more than the maximum guard digits', () => {
+    // Two evaluations would agree on ψ₁₀₀₀(−1.5), as each rounds away the
+    // distance 10⁻⁵⁴¹; the value is about −3.45e+2330.
+    const ce = new ComputeEngine({ precision: 50 });
+    const x = new BigDecimal(`-1.5${'0'.repeat(540)}1`);
+    expect(bigPolygamma(ce, new BigDecimal(1000), x, 50).isNaN()).toBe(true);
+  });
 
   test('checks the evaluation budget while shifting a large negative argument', () => {
     const ce = new ComputeEngine({ precision: 50 });

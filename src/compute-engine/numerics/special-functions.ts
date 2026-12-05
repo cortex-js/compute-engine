@@ -2332,6 +2332,16 @@ function trigammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
  * expression symbolic): the cost grows with the order, and without a limit
  * an order of 10⁵ runs for minutes. The complex kernel `polygammaComplex`
  * uses the same limit.
+ *
+ * For an even order and a negative argument, terms of opposite sign cancel
+ * (near a negative half-integer, the terms at ±(k + ½) nearly cancel in
+ * pairs). The number of digits lost is the decimal order of the largest
+ * term minus that of the result, at most. When it uses more than the guard
+ * digits, the evaluation runs again with more guard digits, and the value is
+ * accepted when the loss fits the new guard digits or, at an exact
+ * half-integer, when the two values agree past the requested precision.
+ * When neither holds at
+ * `POLYGAMMA_MAX_GUARD` guard digits, the answer is NaN.
  */
 export function bigPolygamma(
   ce: ComputeEngine,
@@ -2345,17 +2355,58 @@ export function bigPolygamma(
   if (nNum === 0) return bigDigamma(ce, z, prec); // already guarded
   if (nNum === 1) return bigTrigamma(ce, z, prec); // already guarded
   if (!z.isFinite() || z.isZero()) return BigDecimal.NAN;
-  return withGuardDigits(prec, SPECIAL_FN_GUARD, (prec) =>
-    polygammaCore(ce, nNum, z, prec)
-  );
+  // `mul()` is exact. Only at an exact half-integer do the terms at ±(k + ½)
+  // cancel exactly. Near one, two evaluations can agree because each rounds
+  // away the distance to the half-integer (−1.5 − 10⁻²⁰⁰ at a precision of
+  // 100), so agreement is not accepted there.
+  const halfInteger = z.mul(2).isInteger();
+  let guard = SPECIAL_FN_GUARD;
+  let previous: BigNum | undefined;
+  for (;;) {
+    const working = prec + guard;
+    const [result, largest] = polygammaCore(ce, nNum, z, working);
+    if (!result.isFinite()) return result;
+    const lost = result.isZero() ? working : largest - decimalOrder(result) + 1;
+    if (lost <= guard - 8) return result.toPrecision(prec);
+    // At an exact half-integer, the estimate is too high: two evaluations
+    // with different guard digits that agree past the requested precision
+    // are accepted.
+    if (
+      halfInteger &&
+      previous !== undefined &&
+      !result.isZero() &&
+      decimalOrder(previous.sub(result, working)) <
+        decimalOrder(result) - prec - 1
+    )
+      return result.toPrecision(prec);
+    if (guard === POLYGAMMA_MAX_GUARD) return BigDecimal.NAN;
+    // At an exact half-integer, the first increase is small: it is enough to
+    // confirm the exact cancellation. Every other increase covers the
+    // estimated loss.
+    guard = Math.min(
+      POLYGAMMA_MAX_GUARD,
+      halfInteger && previous === undefined
+        ? guard * 2
+        : Math.max(guard * 2, lost + SPECIAL_FN_GUARD)
+    );
+    previous = result;
+    checkDeadline(ce._deadlineFrame ?? ce._deadline);
+  }
 }
 
+/** Maximum guard digits for cancellation in `bigPolygamma`. */
+const POLYGAMMA_MAX_GUARD = SPECIAL_FN_GUARD + 500;
+
+/**
+ * The value of ψₙ(z) at `prec` digits, and the decimal order of the largest
+ * term added to it, which bounds the digits lost to cancellation.
+ */
 function polygammaCore(
   ce: ComputeEngine,
   nNum: number,
   z: BigNum,
   prec: number
-): BigNum {
+): [value: BigNum, largest: number] {
   const p = prec;
   const guard = 10;
 
@@ -2366,7 +2417,8 @@ function polygammaCore(
 
   let w = z;
   let result = BigDecimal.ZERO;
-  if (w.isNegative() && w.isInteger()) return BigDecimal.NAN;
+  let largest = -Infinity;
+  if (w.isNegative() && w.isInteger()) return [BigDecimal.NAN, largest];
 
   // Form (n−1)! once; round it before using it in powers and divisions.
   let factorial = 1n;
@@ -2389,7 +2441,9 @@ function polygammaCore(
   let decimalSteps = 0;
   while (w.lt(decimalShift)) {
     if ((decimalSteps++ & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
-    result = result.add(signedFactN.div(w.pow(order, prec), prec), prec);
+    const term = signedFactN.div(w.pow(order, prec), prec);
+    largest = Math.max(largest, decimalOrder(term));
+    result = result.add(term, prec);
     // Adding one exactly also preserves the distance from the next pole.
     w = w.add(BigDecimal.ONE, prec);
   }
@@ -2399,13 +2453,12 @@ function polygammaCore(
   if (w.lt(shift)) {
     const steps = shift - w.floor().toNumber();
     const [sum, complete] = polygammaShift(ce, w, steps, order, bits);
-    result = result.addBounded(
-      signedFactN
-        .div(w.pow(order, prec), prec)
-        ._mulToPrecision(fromFixedPoint(sum, bits, prec), prec),
-      prec
-    );
-    if (!complete) return result;
+    const shifted = signedFactN
+      .div(w.pow(order, prec), prec)
+      ._mulToPrecision(fromFixedPoint(sum, bits, prec), prec);
+    largest = Math.max(largest, decimalOrder(shifted));
+    result = result.addBounded(shifted, prec);
+    if (!complete) return [result, largest];
     w = w.add(steps, prec);
   }
 
@@ -2426,10 +2479,12 @@ function polygammaCore(
     );
     correction = correction.add(fromFixedPoint(series, bits, prec), prec);
   }
-  return result.addBounded(
-    leading._mulToPrecision(BigDecimal.ONE.add(correction, prec), prec),
+  const tail = leading._mulToPrecision(
+    BigDecimal.ONE.add(correction, prec),
     prec
   );
+  largest = Math.max(largest, decimalOrder(tail));
+  return [result.addBounded(tail, prec), largest];
 }
 
 /** Sum ((w/(w+i))^order) for 0 ≤ i < steps on the 2^bits grid. */

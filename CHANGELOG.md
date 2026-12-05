@@ -67,6 +67,14 @@
 
 ### Resolved Issues
 
+- **`PolyGamma` of an even order keeps all its digits very close to a negative
+  half-integer** (CE-2374). Near such a point, the terms of the recurrence
+  nearly cancel in pairs, and more digits cancelled than the fixed guard
+  digits held: at a precision of 100,
+  `PolyGamma(100, -1.5000000000000000000000000000001)` had four wrong last
+  digits. The evaluation now measures the digits lost to cancellation and runs
+  again with more guard digits when needed.
+
 - **In Epsil, a local function with parameter types can be partially applied,
   and a named call of it can skip a parameter that has a default** (CE-2371).
   In `do { function g(x: real, y: real) { x + y }; let h = g(1); h(2) }`, the
