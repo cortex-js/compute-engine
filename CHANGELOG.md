@@ -2,6 +2,17 @@
 
 ### New Features
 
+- **`IsExpanded`, `IsCollected`, `IsFactored` and `IsLowestTerms` test the
+  written form of an expression**, for example the form of an answer to
+  "expand", "factorise" or "reduce the fraction". Wrap the expression in
+  `Hold` to read it as written, from a parse with `form: "raw"`:
+  `["IsLowestTerms", ["Hold", ["Divide", 2, 4]]]` is `False`, and
+  `IsExpanded(Hold((a + b)^2))` is `False` while
+  `IsExpanded(Hold(a^2 + 2a*b + b^2))` is `True`. `IsFactored` accepts
+  `(x - 1)(x + 1)` and `2(3x + 2)`, and refuses `x^2 - 1`, `6x + 4` and
+  `(x + 1)(x + 1)`. An operand that is not held is read in its canonical
+  form, which already reduces `2/4` to `1/2`.
+
 - **The method `expr.checkIdentity(other)` tells two expressions that differ
   at a point from two that the engine could not decide.** For both,
   `isIdenticallyEqual()` gives `undefined`, since an assumption could make the

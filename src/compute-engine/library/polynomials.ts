@@ -50,6 +50,13 @@ import {
   type MonomialOrder,
 } from '../polynomial/groebner.js';
 import { isPrimeBigint } from '../numerics/primes.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import {
+  isCollected,
+  isExpanded,
+  isFactored,
+  isLowestTerms,
+} from '../boxed-expression/written-form.js';
 import { CancellationError } from '../../common/interruptible.js';
 
 /**
@@ -990,4 +997,74 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
     },
   },
+  {
+    IsCollected: writtenFormPredicate(isCollected, {
+      description:
+        'True if the expression, as written, has no like terms to collect: no two terms of a sum with the same monomial part (`2x + 3x`, `ab + ba`), no term that repeats a factor (`x·x`) or has two number factors (`2·3x`), and no term `0`, factor `1` or exponent `1`.',
+      examples: ['IsCollected(Hold(2x + 3x))', 'IsCollected(Hold(5x + y))'],
+    }),
+    IsExpanded: writtenFormPredicate(isExpanded, {
+      description:
+        'True if the expression, as written, is a collected sum in which no product has a sum as a factor and no sum is raised to an integer power other than -1: `a^2 + 2ab + b^2`, not `(a + b)^2` or `2(x + 1)`.',
+      examples: [
+        'IsExpanded(Hold((a + b)^2))',
+        'IsExpanded(Hold(a^2 + 2a*b + b^2))',
+      ],
+    }),
+    IsFactored: writtenFormPredicate(isFactored, {
+      description:
+        'True if the expression, as written, is a product of factors irreducible over the rationals, with no integer content left in a factor and like factors written as one power: `(x - 1)(x + 1)` and `2(3x + 2)`, not `x^2 - 1`, `6x + 4` or `(x + 1)(x + 1)`.',
+      examples: [
+        'IsFactored(Hold((x - 1)(x + 1)))',
+        'IsFactored(Hold(x^2 - 1))',
+      ],
+    }),
+    IsLowestTerms: writtenFormPredicate(isLowestTerms, {
+      description:
+        'True if no fraction in the expression, as written, has a numerator and a denominator whose integer coefficients have a common factor: `2/4` and `2x/4` are not in lowest terms. A common factor that is not a number is not looked for.',
+      examples: ['IsLowestTerms(Hold(2/4))', 'IsLowestTerms(Hold(x/2))'],
+    }),
+  },
 ];
+
+/**
+ * The definition of a predicate on the written form of an expression. The
+ * operand of `Hold` is read as written: `IsLowestTerms(Hold(2/4))` is
+ * `False`. Any other operand is read in its canonical form, which already
+ * reduces `2/4` to `1/2`. In both cases the symbols are not replaced by
+ * their values.
+ */
+function writtenFormPredicate(
+  test: (expr: Expression) => boolean,
+  doc: { description: string; examples: string[] }
+): SymbolDefinitions[string] {
+  return {
+    description: [
+      doc.description,
+      'Wrap the expression in `Hold` to read it as written: any other operand is read in its canonical form, which already reduces `2/4` to `1/2`.',
+    ],
+    examples: doc.examples,
+    parameters: [
+      {
+        description: 'The expression to test, usually in a `Hold`.',
+        sample: 'Hold(2/4)',
+      },
+    ],
+    lazy: true,
+    signature: '(any) -> boolean',
+    evaluate: ([x], { engine }) => {
+      if (!x) return undefined;
+      const written =
+        isFunction(x) && isLibraryOperator(x, 'Hold') && x.nops === 1
+          ? x.ops[0]
+          : x.canonical;
+      if (!written.canonical.isValid) return undefined;
+      // A symbol with a value is still a variable of the written form: with
+      // `x := 2`, `x^2 - 1` is not factored.
+      const result = withValueShield(engine, written.symbols, () =>
+        test(written)
+      );
+      return result ? engine.True : engine.False;
+    },
+  };
+}
