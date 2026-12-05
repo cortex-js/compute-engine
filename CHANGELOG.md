@@ -133,6 +133,18 @@
 
 ### Resolved Issues
 
+- **A symbol declared again in a nested scope does not take the assumptions
+  of the symbol of the same name in the enclosing scope** (CE-2235). After
+  `ce.assume(x > 0)`, `ce.pushScope()` and `ce.declare('x', 'real')`, the
+  inner `x` was positive: `\sqrt{x^2}` simplified to `x`, `x > 0` evaluated
+  to `True`, and `ce.assume(x < 0)` was refused as a contradiction. Now the
+  inner `x` has no sign, `\sqrt{x^2}` simplifies to `|x|`, and
+  `ce.assume(x < 0)` gives `'ok'`. The assumptions of the inner `x` are not
+  merged with those of the outer `x`, and the outer assumptions apply again
+  after `ce.popScope()`. A declaration that replaces a symbol in the same
+  scope (`ce.assume(x > 0)`, then `ce.declare('x', 'real')`) keeps its
+  assumptions, as does a new declaration after `ce.undeclare()`.
+
 - **A function whose parameter maps one level of a list gives the same cell
   for a symbol with no value, whatever the length of the list** (CE-2403).
   With `G := (a: broadcastable<number | list<number>>) ↦ 2a`, a short list

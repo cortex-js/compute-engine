@@ -8,6 +8,7 @@ import type {
   IComputeEngine as ComputeEngine,
   IntervalBounds,
   NumberLiteralInterface,
+  Scope,
   Sign,
 } from '../global-types.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
@@ -27,6 +28,7 @@ import { nextDown, nextUp } from '../numerics/numeric.js';
 import { isFunction, isSymbol, isNumber } from './type-guards.js';
 import { restrictionParts } from './conditional-value.js';
 import { ExpressionMap } from './expression-map.js';
+import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { exactArgumentSourceOf } from './exact-argument-source.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
@@ -620,10 +622,288 @@ const EMPTY_ASSUMPTIONS: AssumptionStore = Object.freeze(
  * — a scope push, the scope dump — are exempt and read
  * `ce.context.assumptions` by identity, since a scope pushed inside such a
  * bracket must still carry the real facts.
+ *
+ * The store holds only the assertions about the definitions that the names
+ * resolve to in the lexical scope of the context (`liveAssumptions()`).
+ * The facts about the type of a definition are read from all the
+ * assertions (`assertionStore()`), because they are keyed by definition.
  */
 export function contextAssumptions(ce: ComputeEngine): AssumptionStore {
+  const store = assertionStore(ce);
+  if (store.size === 0) return store;
+  return liveAssumptions(ce, store);
+}
+
+/**
+ * All the assertions of the current context, also those about a definition
+ * that the name of its subject does not resolve to in the lexical scope of
+ * the context. Empty while facts are suppressed, as `contextAssumptions()`.
+ * Only a reader that selects the assertions by definition uses it.
+ */
+function assertionStore(ce: ComputeEngine): AssumptionStore {
   if (ce._factSuppressionDepth > 0) return EMPTY_ASSUMPTIONS;
   return ce.context?.assumptions ?? EMPTY_ASSUMPTIONS;
+}
+
+type LiveAssumptionsCacheEntry = {
+  /** `ce._anyVersion` at build time. */
+  generation: number;
+  /** The `version` of the store at build time. */
+  version: number;
+  /** The lexical scope of the context at build time. */
+  scope: Scope;
+  /** The number of declarations made in the chain of `scope` at build time
+   * (`scopeChainDeclarationCount()`): a declaration changes the definition
+   * that a name resolves to, and the declaration of a parameter or in a
+   * scratch scope does not advance `ce._anyVersion`. */
+  declarations: number;
+  live: AssumptionStore;
+};
+
+/** Keyed by the store of a context, as `factIndexCache`. */
+const liveAssumptionsCache = new WeakMap<
+  AssumptionStore,
+  LiveAssumptionsCacheEntry
+>();
+
+/**
+ * The assertions of `store` whose subjects are each the definition that the
+ * name of the subject resolves to in the lexical scope of the current
+ * context: `store` itself when every assertion is one, otherwise a copy
+ * without the other assertions.
+ *
+ * A fact expression is written with names, and the readers of the store
+ * match it by name. A pushed context copies the store of the enclosing one,
+ * so after `assume(x > 0)`, `pushScope()` and `declare('x', 'real')`, the
+ * assertion about the outer `x` is in the store of the inner context, and
+ * read by name it would make the inner `x` positive. In that scope the name
+ * `x` does not reach the outer definition, so its assertion is left out.
+ */
+function liveAssumptions(
+  ce: ComputeEngine,
+  store: AssumptionStore
+): AssumptionStore {
+  const scope = ce.context.lexicalScope;
+  const declarations = scopeChainDeclarationCount(scope);
+  const cached = liveAssumptionsCache.get(store);
+  if (
+    cached !== undefined &&
+    cached.generation === ce._anyVersion &&
+    cached.version === store.version &&
+    cached.scope === scope &&
+    cached.declarations === declarations
+  )
+    return cached.live;
+
+  const resolved = new Map<string, BoxedValueDefinition | undefined>();
+  const isLive = (record: FactRecord): boolean =>
+    record.subjects.every((s) => {
+      if (!resolved.has(s.symbol)) {
+        const def = ce.lookupDefinition(s.symbol);
+        resolved.set(
+          s.symbol,
+          def !== undefined && 'value' in def ? def.value : undefined
+        );
+      }
+      return resolved.get(s.symbol) === s.def;
+    });
+
+  let allLive = true;
+  for (const [, records] of store)
+    if (!records.every(isLive)) {
+      allLive = false;
+      break;
+    }
+  let live = store;
+  if (!allLive) {
+    const entries: [Expression, ReadonlyArray<FactRecord>][] = [];
+    for (const [fact, records] of store) {
+      const kept = records.filter(isLive);
+      if (kept.length > 0) entries.push([fact, kept]);
+    }
+    live = new ExpressionMap<ReadonlyArray<FactRecord>>(entries);
+  }
+  liveAssumptionsCache.set(store, {
+    generation: ce._anyVersion,
+    version: store.version,
+    scope,
+    declarations,
+    live,
+  });
+  return live;
+}
+
+/**
+ * Record against `to` the assertions and the assumed value that name `from`,
+ * when a declaration in `scope` replaces the binding `from` with `to`
+ * (`assume(x > 0)`, then `declare('x', 'real')`).
+ *
+ * The readers of the store read only the assertions about the definitions
+ * that the names resolve to (`liveAssumptions()`). Without this move, the
+ * replacement would lose the facts of the name. Only the contexts whose
+ * chain of scopes holds `scope` see the binding, so only their stores
+ * change. A record is frozen and its list is shared between the stores of
+ * the contexts, so each changed list is replaced by a new list of new
+ * records, built once for each list.
+ */
+export function moveFactsToDefinition(
+  ce: ComputeEngine,
+  scope: Scope,
+  from: BoxedValueDefinition,
+  to: BoxedValueDefinition,
+  restore = false
+): void {
+  const moved = new Map<ReadonlyArray<FactRecord>, ReadonlyArray<FactRecord>>();
+  const names = (r: FactRecord) => r.subjects.some((s) => s.def === from);
+  const move = (
+    records: ReadonlyArray<FactRecord>
+  ): ReadonlyArray<FactRecord> => {
+    let result = moved.get(records);
+    if (result !== undefined) return result;
+    result = records.some(names)
+      ? records.map((r) =>
+          names(r)
+            ? Object.freeze({
+                ...r,
+                subjects: Object.freeze(
+                  r.subjects.map((s) =>
+                    s.def === from ? Object.freeze({ ...s, def: to }) : s
+                  )
+                ),
+              })
+            : r
+        )
+      : records;
+    moved.set(records, result);
+    return result;
+  };
+
+  for (const context of ce._evalContextStack) {
+    // The root scope has no `parent` property, though its type says `null`.
+    let chain: Scope | null | undefined = context.lexicalScope;
+    while (chain && chain !== scope) chain = chain.parent;
+    if (!chain) continue;
+
+    const changes: [Expression, ReadonlyArray<FactRecord>][] = [];
+    for (const [fact, records] of context.assumptions) {
+      const next = move(records);
+      if (next !== records) changes.push([fact, next]);
+    }
+    for (const [fact, records] of changes)
+      context.assumptions.set(fact, records);
+
+    // The assumed value goes with the equality that gives it, when that
+    // equality is still in force (`forget()` removes the assertions of a
+    // name, and can leave the value of a definition that `undeclare()`
+    // removed), and never in place of a value that the new declaration
+    // gives. With `restore`, the move undoes an earlier move, and the value
+    // goes back as it is.
+    const values = context.assumedValues;
+    if (
+      values.has(from) &&
+      !values.has(to) &&
+      (restore ||
+        (to.storedValue === undefined &&
+          givesValue(changes, to, values.get(from)!)))
+    ) {
+      values.set(to, values.get(from)!);
+      values.delete(from);
+    }
+  }
+}
+
+/** Whether one of `facts` is an equality in force between the symbol of
+ * `def` and `value` (`x = 1`), the equality that gives `def` the assumed
+ * value `value`. */
+function givesValue(
+  facts: ReadonlyArray<[Expression, ReadonlyArray<FactRecord>]>,
+  def: BoxedValueDefinition,
+  value: Expression
+): boolean {
+  return facts.some(([fact, records]) => {
+    if (!isFunction(fact, 'Equal') || fact.nops !== 2) return false;
+    return records.some(
+      (r) =>
+        r.truth === true &&
+        r.subjects.some(
+          (s) =>
+            s.def === def &&
+            s.part === 'self' &&
+            ((isSymbol(fact.op1) &&
+              fact.op1.symbol === s.symbol &&
+              fact.op2.isSame(value)) ||
+              (isSymbol(fact.op2) &&
+                fact.op2.symbol === s.symbol &&
+                fact.op1.isSame(value)))
+        )
+    );
+  });
+}
+
+/**
+ * For each scope, the value definitions that `undeclare()` removed from it
+ * while an assertion of the current context named them, by name, until a
+ * later declaration of the name in the scope.
+ *
+ * An assumption about the name applies to a new declaration of it in the
+ * same scope (`IComputeEngine.undeclare()`). The assertion names the removed
+ * definition, so the new declaration takes over its assertions
+ * (`moveFactsToDefinition()`, in `declareSymbolValue()`).
+ */
+const undeclaredValues = new WeakMap<
+  Scope,
+  Map<string, BoxedValueDefinition>
+>();
+
+/** Note that `undeclare()` removed `def`, the definition of `name`, from
+ * `scope`, when an assertion of the current context names it. */
+export function noteUndeclaredValue(
+  ce: ComputeEngine,
+  scope: Scope,
+  name: string,
+  def: BoxedValueDefinition
+): void {
+  let named = false;
+  for (const [, records] of ce.context.assumptions) {
+    named = records.some((r) => r.subjects.some((s) => s.def === def));
+    if (named) break;
+  }
+  if (!named) return;
+  let names = undeclaredValues.get(scope);
+  if (names === undefined) {
+    names = new Map();
+    undeclaredValues.set(scope, names);
+  }
+  names.set(name, def);
+}
+
+/** The value definition that `undeclare()` removed last from `scope` under
+ * `name`, if no declaration of the name in the scope followed. With `take`,
+ * the entry is removed. */
+export function takeUndeclaredValue(
+  scope: Scope,
+  name: string,
+  take = true
+): BoxedValueDefinition | undefined {
+  const names = undeclaredValues.get(scope);
+  const def = names?.get(name);
+  if (take && def !== undefined) names!.delete(name);
+  return def;
+}
+
+/** Put back an entry that {@link takeUndeclaredValue} removed: the
+ * declaration that took it was undone. */
+export function restoreUndeclaredValue(
+  scope: Scope,
+  name: string,
+  def: BoxedValueDefinition
+): void {
+  let names = undeclaredValues.get(scope);
+  if (names === undefined) {
+    names = new Map();
+    undeclaredValues.set(scope, names);
+  }
+  names.set(name, def);
 }
 
 /** The values `assume(x = …)` put in force, keyed by definition. */
@@ -914,12 +1194,16 @@ export function typeWithFacts(expr: Expression): BoxedType {
  * the occurrence calls this function before a read by name, and reads
  * nothing when the answer is `false`.
  *
- * `false` only for such a variable, when no assertion under its name was
- * recorded against its definition. An occurrence that reads a definition
- * found by its name in a chain of scopes keeps the facts of its name: a
- * declaration that replaces a definition made by `assume()`
- * (`assume(x > 0)`, then `declare('x', 'real')`) makes a new definition, and
- * the assertion still names the first one.
+ * An occurrence that reads by name a definition that its name does not
+ * reach in the current context is another variable too: a symbol boxed in
+ * a scope, read in a nested scope that declares its name again.
+ *
+ * `false` when no assertion under its name was recorded against the
+ * definition that the occurrence reads: for a symbol found by its name in a
+ * chain of scopes, the definition its name resolves to
+ * (`_readDefinition()`); otherwise its own definition. The store holds only
+ * the assertions about the definitions that the names resolve to in the
+ * current context (`liveAssumptions()`).
  */
 export function factsAreAbout(expr: Expression): boolean {
   if (!isSymbol(expr)) return true;
@@ -930,8 +1214,13 @@ export function factsAreAbout(expr: Expression): boolean {
   const symbol = expr as Expression & {
     _readDefinition?(): BoxedDefinition | undefined;
   };
-  if (symbol._readDefinition?.() !== undefined) return true;
-  const def = expr.valueDefinition;
+  const binding = symbol._readDefinition?.();
+  const def =
+    binding === undefined
+      ? expr.valueDefinition
+      : 'value' in binding
+        ? binding.value
+        : undefined;
   return def === undefined || defs.has(def);
 }
 
@@ -1010,7 +1299,7 @@ export function provenTypeNode(
   ce: ComputeEngine,
   def: BoxedValueDefinition
 ): Type | undefined {
-  if (contextAssumptions(ce).size === 0) return undefined;
+  if (!hasAssumptions(ce)) return undefined;
   const contributions = typeFor(getFactIndex(ce), def);
   if (contributions.length === 0) return undefined;
   return reduceType({ kind: 'intersection', types: contributions });
@@ -1033,7 +1322,9 @@ export function refutingFact(
   def: BoxedValueDefinition,
   value: Expression
 ): Expression | undefined {
-  const assumptions = contextAssumptions(ce);
+  // The assertions are selected by definition, so all of them are read
+  // (`assertionStore()`).
+  const assumptions = assertionStore(ce);
   if (assumptions.size === 0) return undefined;
 
   for (const [fact, records] of assumptions.entries()) {
@@ -1087,6 +1378,9 @@ type FactIndexCacheEntry = {
    * storage of a normalized fact can replace one key's records.
    */
   version: number;
+  /** The assertions in force that the indexes keyed by name were built
+   * from (`liveAssumptions()`). */
+  live: AssumptionStore;
   index: FactIndex;
 };
 
@@ -1495,7 +1789,8 @@ function collectTypeContributions(
 }
 
 function buildFactIndex(
-  assumptions: Iterable<[Expression, ReadonlyArray<FactRecord>]>
+  all: Iterable<[Expression, ReadonlyArray<FactRecord>]>,
+  live: Iterable<[Expression, ReadonlyArray<FactRecord>]>
 ): FactIndex {
   const bySubject = new Map<string, SubjectFacts>();
   const membership = new Map<string, MembershipFacts>();
@@ -1533,21 +1828,30 @@ function buildFactIndex(
     return facts;
   };
 
-  for (const [assumption, records] of assumptions) {
-    const op = assumption.operator;
-    if (!op || !isFunction(assumption)) continue;
-
-    // Type contributions are collected PER ASSERTION, because each assertion
-    // names the definition it is about (the identity rule of §2.2); every
-    // other index below is keyed by subject NAME and reads the key's
-    // assertions as a whole.
-    for (const record of records) {
+  // Type contributions are collected PER ASSERTION, because each assertion
+  // names the definition it is about (the identity rule of §2.2). So they
+  // are collected from all the assertions: a symbol boxed in an enclosing
+  // scope keeps the facts about its definition in a scope that declares its
+  // name again.
+  for (const [assumption, records] of all) {
+    if (!isFunction(assumption)) continue;
+    for (const record of records)
       collectTypeContributions(
         assumption,
         record,
         typeByDefinition,
         exclusionsByDefinition
       );
+  }
+
+  // Every other index below is keyed by subject NAME and reads the key's
+  // assertions as a whole, so it reads only the assertions about the
+  // definitions that the names resolve to (`liveAssumptions()`).
+  for (const [assumption, records] of live) {
+    const op = assumption.operator;
+    if (!op || !isFunction(assumption)) continue;
+
+    for (const record of records) {
       for (const subject of record.subjects) {
         const defs = definitionsByName.get(subject.symbol);
         if (defs === undefined)
@@ -1642,14 +1946,18 @@ function buildFactIndex(
 export function getFactIndex(ce: ComputeEngine): FactIndex {
   // The accessor hands back an empty store while facts are suppressed, so
   // that case exits here and needs no place in the cache key.
-  const assumptions = contextAssumptions(ce);
+  const assumptions = assertionStore(ce);
   if (assumptions.size === 0) return EMPTY_FACT_INDEX;
+  // A new store whenever the assertions in force change, so its identity
+  // is a part of the cache key.
+  const live = liveAssumptions(ce, assumptions);
 
   const cached = factIndexCache.get(assumptions);
   if (
     cached &&
     cached.generation === ce._anyVersion &&
-    cached.version === assumptions.version
+    cached.version === assumptions.version &&
+    cached.live === live
   )
     return cached.index;
 
@@ -1683,7 +1991,7 @@ export function getFactIndex(ce: ComputeEngine): FactIndex {
   let index: FactIndex;
   try {
     index = withoutStaticTypingView(() =>
-      ce._withoutFacts(() => buildFactIndex(assumptions))
+      ce._withoutFacts(() => buildFactIndex(assumptions, live))
     );
   } finally {
     _shieldedDefinitions = shielded;
@@ -1691,6 +1999,7 @@ export function getFactIndex(ce: ComputeEngine): FactIndex {
   factIndexCache.set(assumptions, {
     generation: ce._anyVersion,
     version: assumptions.version,
+    live,
     index,
   });
   return index;
@@ -1707,7 +2016,9 @@ export function getFactIndex(ce: ComputeEngine): FactIndex {
  * one size read before any subject or index work.
  */
 export function hasAssumptions(ce: ComputeEngine): boolean {
-  return contextAssumptions(ce).size !== 0;
+  // The whole store: a gate, and a symbol boxed in an enclosing scope reads
+  // the type facts of an assertion that is not in force by name.
+  return assertionStore(ce).size !== 0;
 }
 
 /**

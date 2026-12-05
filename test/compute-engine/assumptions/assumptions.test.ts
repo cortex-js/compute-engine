@@ -1105,5 +1105,98 @@ describe('AN ASSUMPTION DOES NOT APPLY TO A BOUND VARIABLE OF THE SAME NAME', ()
     ce.declare('x', 'real');
     expect(ce.expr('x').isPositive).toBe(true);
     expect(ce.expr(['Sqrt', ['Power', 'x', 2]]).simplify().json).toEqual('x');
+    // The assertion is recorded against the new definition, so the facts
+    // also give its type.
+    expect(typeWithFacts(ce.expr('x')).toString()).toBe('real<0<..>');
+  });
+});
+
+// CE-2235. A symbol declared in a nested scope is another variable than the
+// symbol of the same name in the enclosing scope: the assumptions about
+// one say nothing about the other.
+describe('AN ASSUMPTION DOES NOT APPLY TO A SYMBOL OF THE SAME NAME IN A NESTED SCOPE', () => {
+  test('the inner symbol does not take the facts of the outer symbol', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Greater', 'x', 0]));
+    ce.pushScope();
+    ce.declare('x', 'real');
+    expect(ce.expr('x').isPositive).toBeUndefined();
+    expect(typeWithFacts(ce.expr('x')).toString()).toBe('real');
+    expect(ce.expr(['Sqrt', ['Power', 'x', 2]]).simplify().json).toEqual([
+      'Abs',
+      'x',
+    ]);
+    expect(ce.expr(['Greater', 'x', 0]).evaluate().json).toEqual([
+      'Less',
+      0,
+      'x',
+    ]);
+    expect(ce.verify(ce.expr(['Greater', 'x', 0])).value).toBeUndefined();
+    expect(
+      ce.expr(['Solve', ['Equal', ['Power', 'x', 2], 4], 'x']).evaluate().json
+    ).toEqual(['List', 2, -2]);
+    ce.popScope();
+    expect(ce.expr('x').isPositive).toBe(true);
+  });
+
+  test('the inner symbol takes its own assumptions only', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Greater', 'x', 5]));
+    ce.pushScope();
+    ce.declare('x', 'real');
+    expect(ce.assume(ce.expr(['Less', 'x', 0]))).toBe('ok');
+    expect(ce.expr('x').isNegative).toBe(true);
+    expect(ce.expr(['Greater', 'x', 0]).evaluate().json).toEqual('False');
+    ce.popScope();
+    expect(ce.expr('x').isPositive).toBe(true);
+    expect(ce.expr(['Greater', 'x', 3]).evaluate().json).toEqual('True');
+  });
+
+  test('the bounds of the two symbols are not merged', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Greater', 'x', 5]));
+    ce.pushScope();
+    ce.declare('x', 'real');
+    ce.assume(ce.expr(['Greater', 'x', 0]));
+    expect(ce.expr(['Greater', 'x', 3]).evaluate().json).toEqual([
+      'Less',
+      3,
+      'x',
+    ]);
+    expect(ce.expr(['Greater', 'x', -1]).evaluate().json).toEqual('True');
+    expect(
+      ce.expr(['Solve', ['Equal', ['Power', 'x', 2], 4], 'x']).evaluate().json
+    ).toEqual(['List', 2]);
+  });
+
+  test('a membership of the outer symbol does not apply to the inner one', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Element', 'n', 'Integers']));
+    ce.pushScope();
+    ce.declare('n', 'real');
+    expect(ce.expr(['Element', 'n', 'Integers']).evaluate().json).toEqual([
+      'Element',
+      'n',
+      'Integers',
+    ]);
+    ce.popScope();
+    expect(ce.expr(['Element', 'n', 'Integers']).evaluate().json).toEqual(
+      'True'
+    );
+  });
+
+  test('a nested scope that declares no symbol keeps the facts', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.expr(['Greater', 'k', 0]));
+    ce.pushScope();
+    expect(ce.expr('k').isPositive).toBe(true);
+    ce.assume(ce.expr(['Less', 'k', 10]));
+    expect(ce.expr(['Less', 'k', 20]).evaluate().json).toEqual('True');
+    ce.popScope();
+    expect(ce.expr(['Less', 'k', 20]).evaluate().json).toEqual([
+      'Less',
+      'k',
+      20,
+    ]);
   });
 });

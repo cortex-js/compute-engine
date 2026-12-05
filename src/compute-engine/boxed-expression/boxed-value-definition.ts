@@ -63,7 +63,7 @@ import {
 import {
   type FactIndex,
   contextAssumedValues,
-  contextAssumptions,
+  hasAssumptions,
   exclusionsFor,
   getFactIndex,
   isDeclaredTypeOnly,
@@ -1742,7 +1742,7 @@ export class _BoxedValueDefinition
    * supply a narrower base for an individual occurrence. */
   _typeWithFacts(declared: BoxedType, memoize: boolean): BoxedType {
     const ce = this._engine;
-    if (contextAssumptions(ce).size === 0) return declared;
+    if (!hasAssumptions(ce)) return declared;
     // A constant is never a fact's subject (`soleSelfSubject` filters it out),
     // so there is nothing to merge — and answering before the `storedValue`
     // probe below matters: reading that value FORCES a constant's lazy value,

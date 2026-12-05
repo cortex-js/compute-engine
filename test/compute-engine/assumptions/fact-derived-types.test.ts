@@ -245,12 +245,9 @@ describe('the identity rule — a fact is about a DEFINITION', () => {
     // inner definition.
     expect(typeWithFacts(outer).toString()).toBe('real<3<..>');
     expect(ce.rebind(outer).type.toString()).toBe('string');
-    // @fixme The SIGN channel is still keyed by NAME, so it answers from the
-    // enclosing scope's fact about a value the shadowing `x` is not. Folding
-    // it onto the definition is the next round
-    // (`docs/plans/2026-08-29-assumptions-as-facts-type.md` §6 Q1); this pin
-    // records the divergence rather than endorsing it.
-    expect(ce.box('x').isPositive).toBe(true);
+    // The sign channel reads the facts by name, but only the assertions
+    // about the definition that the name resolves to (CE-2235).
+    expect(ce.box('x').isPositive).toBeUndefined();
     ce.popScope();
 
     expect(typeWithFacts(ce.box('x')).toString()).toBe('real<3<..>');

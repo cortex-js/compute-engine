@@ -46,8 +46,11 @@ import {
   hasAssumptions,
   contextAssumptions,
   membershipType,
+  moveFactsToDefinition,
   provenTypeNode,
   refutingFact,
+  restoreUndeclaredValue,
+  takeUndeclaredValue,
   withShieldedValues,
 } from './boxed-expression/constraint-subject.js';
 
@@ -310,10 +313,17 @@ function stageAssumedValue(
  */
 function declareProvisional(ce: ComputeEngine, symbol: string): void {
   if (ce.lookupDefinition(symbol) !== undefined) return;
-  ce.declare(symbol, { type: 'unknown', inferred: true });
   const scope = ce.context.lexicalScope;
+  // A definition that `undeclare()` removed gives its assertions to this
+  // one (`declareSymbolValue()`). The rollback gives them back.
+  const removed = takeUndeclaredValue(scope, symbol, false);
+  ce.declare(symbol, { type: 'unknown', inferred: true });
   _transaction?.undo.push(() => {
     const binding = scope.bindings.get(symbol);
+    if (removed !== undefined && binding !== undefined && isValueDef(binding)) {
+      moveFactsToDefinition(ce, scope, binding.value, removed, true);
+      restoreUndeclaredValue(scope, symbol, removed);
+    }
     if (binding !== undefined && isValueDef(binding)) binding.value.dispose();
     scope.bindings.delete(symbol);
   });
