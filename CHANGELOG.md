@@ -12,6 +12,15 @@
   `(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)` with
   `toLatex({ tupleStyle: 'parentheses' })`.
 
+### Resolved Issues
+
+- **In the Epsil editor, a rename of a list renames its read in the formula of
+  a `limit` in a function written above the `let` of the list** (CE-2375). In
+  `function g() { limit(sum(L), 1) }` followed by `let L = [1, 2]`, the `L` of
+  `sum(L)` is the list, as the engine reads it, and no longer the variable of
+  the limit. In `function g() { limit(a + h, 1) }` followed by `let a = 5`, the
+  variable of the limit is `a`, as the engine chooses it.
+
 ## 0.211.0 _2026-12-04_
 
 ### Breaking Changes

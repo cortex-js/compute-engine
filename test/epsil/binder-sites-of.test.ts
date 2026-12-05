@@ -222,6 +222,14 @@ describe('binderSitesOf from the Epsil entry', () => {
       'a',
       'h + 1',
     ],
+    // A function body written above the `let` sees its declaration
+    // (CE-2375).
+    ['function g() { limit(a + h, 1) }\nlet a = 5\ng()', 'a', 'h + 1'],
+    [
+      'function g() { limit(total(L)*t, 1) }\nlet L = [1, 2]\ng()',
+      't',
+      'total([1,2])',
+    ],
   ])('in %j the limit binds %s', (source, name, value) => {
     expect(limitSitesOf(source)).toEqual([{ name, operands: [0] }]);
     expect(valueOf(source)).toBe(value);
@@ -246,6 +254,13 @@ describe('binderSitesOf from the Epsil entry', () => {
       'function f() {\n if true {\n let L = [1, 2]\n limit(total(L), 1) } else { 0 } }\nf()',
       'total([1,2])',
     ],
+    // A function body written above the `let` sees its declaration
+    // (CE-2375).
+    ['function g() { limit(sum(L), 1) }\nlet L = [1, 2]\ng()', '3'],
+    [
+      'function f() {\n function g() { limit(sum(L), 1) }\n let L = [1, 2]\n g() }\nf()',
+      '3',
+    ],
     // A `const` is not a candidate.
     ['const h = 5\nlimit(sin(h)/h, 0)', '1/5 * sin(5)'],
     ['const h = 5\nfunction g() { limit(sin(h)/h, 0) }\ng()', '1/5 * sin(5)'],
@@ -268,6 +283,26 @@ describe('binderSitesOf from the Epsil entry', () => {
       .map((group) => group.occurrences.map((occurrence) => occurrence.start));
     expect(starts).toEqual([[19, 41]]);
     expect(groups.some((group) => group.kind === 'parameter')).toBe(false);
+  });
+
+  test.each([
+    // CE-2375: the body of `g` is walked before the `let`.
+    ['function g() { limit(sum(L), 1) }\nlet L = [1, 2]\ng()', [25, 38]],
+    // A rename resolves a read above the `let`.
+    ['let r = limit(sum(L), 1)\nlet L = [1, 2]\nr', [18, 29]],
+  ])('a rename of a list declared below %j renames its read', (source, at) => {
+    const [ast] = parseEpsil(source);
+    const groups = documentBindings(ast, source, {
+      binderSites: (node, isBound, declarationOf) =>
+        binderSitesOf(ce, node, source, undefined, isBound, declarationOf),
+      lexicalTargets: true,
+    });
+    const starts = groups
+      .filter((group) => group.name === 'L')
+      .map((group) => group.occurrences.map((occurrence) => occurrence.start));
+    expect(starts).toEqual([at]);
+    expect(groups.some((group) => group.kind === 'parameter')).toBe(false);
+    expect(valueOf(source)).toBe('3');
   });
 
   test('a rename of a `let` does not change the variable of a limit', () => {

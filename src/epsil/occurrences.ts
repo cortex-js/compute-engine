@@ -899,22 +899,7 @@ export function documentBindings(
           scope,
           statementSpan?.[1] ?? scope.span[0]
         );
-        const target = writtenSymbol(ops[0] ?? null);
-        const group =
-          target !== undefined ? scope.bindings.get(target.name) : undefined;
-        if (group !== undefined)
-          programDeclarations.set(group, {
-            constant:
-              symbol(attributeOf(node, 'constant') ?? 'Nothing') === 'True',
-            // The annotation is a direct string operand (see above).
-            annotated: ops.slice(1).some((op) => stringValue(op) !== null),
-            value: initializerOf(node) ?? undefined,
-            // The engine canonicalizes a block, and so a function body, as a
-            // whole before its statements run. At the top level of a
-            // `Program`, a function body is canonicalized before the
-            // executable statements.
-            boxedEarly: scope !== root || operator(ast) === 'Program',
-          });
+        recordDeclaration(node, scope);
         for (let i = 1; i < ops.length; i++)
           signatureParameterNames(ops[i], initializerOf(node));
         return;
@@ -1409,7 +1394,32 @@ export function documentBindings(
         );
         if (rules === undefined) forwardDeclarations.add(group);
       }
+      // A function body written above the statement is walked before it,
+      // and reads the declaration in `binderSites`.
+      recordDeclaration(statement, scope);
     }
+  }
+
+  /** Record the declaration that the `let` or `const` statement `node` of
+   * `scope` makes, when it declares one name alone (`ProgramDeclaration`). */
+  function recordDeclaration(node: MathJsonExpression, scope: Scope): void {
+    const target = writtenSymbol(operand(node, 1));
+    const group =
+      target !== undefined ? scope.bindings.get(target.name) : undefined;
+    if (group === undefined) return;
+    programDeclarations.set(group, {
+      constant: symbol(attributeOf(node, 'constant') ?? 'Nothing') === 'True',
+      // A direct string operand is the type annotation: the parser puts the
+      // initializer inside the trailing attributes dictionary.
+      annotated: [...operands(node)]
+        .slice(1)
+        .some((op) => stringValue(op) !== null),
+      value: initializerOf(node) ?? undefined,
+      // The engine canonicalizes a block, and so a function body, as a
+      // whole before its statements run. At the top level of a `Program`, a
+      // function body is canonicalized before the executable statements.
+      boxedEarly: scope !== root || operator(ast) === 'Program',
+    });
   }
 
   /** Under `engineRules`, the target of a write that is not a name or a
