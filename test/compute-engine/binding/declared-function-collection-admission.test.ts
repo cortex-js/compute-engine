@@ -109,8 +109,9 @@ describe('a declared function with no body refuses a held list that cannot fit',
 
   test('a list with one element that can fit is refused', () => {
     expect(ce.box(['k', 1, ['List', str('a'), 2]]).isValid).toBe(false);
-    expect(ce.box(['k', 1, ['List', ['List', 1], ['List', str('a')]]]).isValid)
-      .toBe(false);
+    expect(
+      ce.box(['k', 1, ['List', ['List', 1], ['List', str('a')]]]).isValid
+    ).toBe(false);
   });
 
   test('a list of elements with no declared type is refused', () => {
@@ -256,6 +257,74 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
       ['ErrorTrace', ['ErrorFrame', "'h'", 1]],
     ]);
     expect(ce.box(['h', 'fits']).evaluate().json).toBe(4);
+  });
+
+  // CE-2321: the type of `Reverse([2, 1.5])` is `vector<real^2>`, which
+  // overlaps `list<integer>`, so the call is admitted when it is boxed. When
+  // it is evaluated, the elements of the view decide.
+  test('a lazy view of such a list is refused when the call is evaluated', () => {
+    const ce = engine(INTEGERS);
+    const refused = (arg: unknown) =>
+      ce
+        .box(['h', arg] as never)
+        .evaluate()
+        .toString();
+    expect(refused(['Reverse', ['List', 2, 1.5]])).toBe(
+      'Error(ErrorCode("incompatible-type", "list<integer>", "vector<real^2>"), Reverse([2,1.5]))'
+    );
+    expect(refused(['Take', ['List', 1.5, 2], 1])).toContain(
+      'incompatible-type'
+    );
+    expect(refused(['Range', 0.5, 2])).toContain('incompatible-type');
+    ce.assign('held', ['List', 2, 1.5]);
+    expect(refused(['Reverse', 'held'])).toContain('incompatible-type');
+    // A view whose elements fit is bound.
+    expect(ce.box(['h', ['Reverse', ['List', 2, 1]]]).evaluate().json).toBe(1);
+    expect(ce.box(['h', ['Take', ['List', 3, 1.5], 1]]).evaluate().json).toBe(
+      3
+    );
+    expect(ce.box(['h', ['Range', 1, 3]]).evaluate().json).toBe(1);
+    // A view of more than 100 elements is not read: the element 0.5 is not
+    // seen.
+    expect(
+      ce.box(['h', ['Reverse', ['Range', 0.5, 200]]]).evaluate().json
+    ).toBe(199.5);
+    // A view that computes its elements is not read: the check would compute
+    // the elements that the body does not read.
+    expect(
+      ce
+        .box([
+          'h',
+          ['Map', ['Function', ['Divide', 'y', 2], 'y'], ['List', 1, 2]],
+        ])
+        .evaluate().json
+    ).toEqual(['Rational', 1, 2]);
+  });
+
+  test('the view held by a hold function is not read', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `hold f(xs: list<integer>) = 7
+f(reverse([1.5, 2]))`
+    );
+    expect(r.value!.json).toBe(7);
+  });
+
+  test('the Epsil call of a function on a reversed list is refused', () => {
+    const ce = new ComputeEngine();
+    const r = executeEpsil(
+      ce,
+      `function f(xs: list<integer>) -> integer { xs[1] }
+f(reverse([2, 1.5]))`
+    );
+    expect(r.value!.toString()).toContain('incompatible-type');
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        `function f(xs: list<integer>) -> integer { xs[1] }
+f(reverse([2, 1]))`
+      ).value!.json
+    ).toBe(1);
   });
 
   test('a call boxed while the symbol holds such a list reads its new value', () => {
@@ -426,10 +495,7 @@ describe('a list parameter refuses a list that holds an element it cannot hold',
     const ce = engine(REALS);
     ce.assign('L', ['List', 1, 2]);
     expect(
-      ce
-        .box(['h', ['List', ['At', 'L', 1], ['At', 'L', 5]]])
-        .evaluate()
-        .json
+      ce.box(['h', ['List', ['At', 'L', 1], ['At', 'L', 5]]]).evaluate().json
     ).toBe(1);
     expect(valid('(list<number>) -> unknown', ['List', 1.5, 'NaN'])).toBe(true);
     expect(valid(INTEGERS, ['List', 1, 'Missing'])).toBe(true);
@@ -545,7 +611,11 @@ encode("abca")`
     const ce = new ComputeEngine();
     const call = ce.box([
       'Apply',
-      ['Function', ['Block', ['At', 'x', 1]], ['Typed', 'x', "'list<integer>'"]],
+      [
+        'Function',
+        ['Block', ['At', 'x', 1]],
+        ['Typed', 'x', "'list<integer>'"],
+      ],
       ['List', 1, { str: 'a' }],
     ]);
     expect(call.evaluate().toString()).toMatch(/incompatible-type/);

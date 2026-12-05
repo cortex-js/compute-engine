@@ -3,6 +3,7 @@ import {
   broadcastCellTypeOf,
   couldBeUnkeyedCollectionOperand,
   isFiniteIndexedCollection,
+  MAX_SIZE_EAGER_COLLECTION,
   isTupleShapedType,
   isTupleWithListCoordinate,
   typeCouldBeCollection,
@@ -4730,6 +4731,17 @@ export interface ValidateArgumentsInternals {
    * and a trial of an overload arm receives the answer of the call it is a
    * trial for. */
   listElementCheck?: boolean;
+  /** Whether the check of `listElementCheck` also reads the elements of an
+   * argument that is a `Range`, or a `Reverse`, `Take` or `Drop` view of a
+   * `List` or of such a view, of at most `MAX_SIZE_EAGER_COLLECTION`
+   * elements (`readsElementsWithoutComputing`). Only the application of a
+   * function literal to its evaluated arguments sets it (`makeLambda()`,
+   * `function-utils.ts`), where the source of the view is then a value; not
+   * for a function that holds its arguments, whose argument is not
+   * evaluated, so that a read would evaluate it. When a call is boxed, the
+   * source of a view is not evaluated yet, so the view is not read. A trial
+   * of an overload arm receives the answer of the call it is a trial for. */
+  lazyListElementCheck?: boolean;
   /** The arguments are those of the application of a function literal to
    * all its arguments (`makeLambda()`, `function-utils.ts`), after the
    * application mapped any list argument (`applyLiteralMaps`). A free name
@@ -4752,6 +4764,58 @@ function checksListElements(
   internals: ValidateArgumentsInternals | undefined
 ): boolean {
   return internals?.listElementCheck ?? internals?.userFunction === true;
+}
+
+/**
+ * Whether the argument `op` is a list that the parameter type `param` of a
+ * user function refuses by an element (`listElementRefuted`), when the call
+ * checks the elements of a list (`checksListElements`).
+ *
+ * With `lazyListElementCheck`, a view whose elements are read without a
+ * computation (`readsElementsWithoutComputing`) and that has at most
+ * `MAX_SIZE_EAGER_COLLECTION` elements is read as the `List` of its
+ * elements. Its type alone does not refuse it: with
+ * `h: (list<integer>) -> integer` and the body `x ↦ x[1]`,
+ * `h(Reverse([2, 1.5]))` has an argument typed `vector<real^2>`, which
+ * overlaps `list<integer>`, and the call gave `1.5` with no error, while
+ * `h([1.5, 2])` is an `incompatible-type` error. A longer view, and a view
+ * that computes its elements (`Map`, `Filter`, a comprehension), are not
+ * read, and are admitted as before: reading them would compute each
+ * element, also the elements that the body does not read.
+ */
+function argumentListElementRefuted(
+  op: Expression,
+  param: Type,
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  if (!checksListElements(internals)) return false;
+  if (listElementRefuted(op, param)) return true;
+  if (
+    internals?.lazyListElementCheck !== true ||
+    !readsElementsWithoutComputing(op) ||
+    !op.isLazyCollection ||
+    !isFiniteIndexedCollection(op)
+  )
+    return false;
+  const count = op.count === undefined ? undefined : Number(op.count);
+  if (count === undefined || count > MAX_SIZE_EAGER_COLLECTION) return false;
+  const elements = Array.from(op.each());
+  if (elements.length !== count) return false;
+  return listElementRefuted(op.engine._fn('List', elements), param);
+}
+
+/** Whether `op` is a view whose elements are read with no computation: a
+ * `Range`, or a `Reverse`, `Take` or `Drop` of a `List` or of such a view. */
+function readsElementsWithoutComputing(op: Expression): boolean {
+  if (isFunction(op, 'Range')) return true;
+  if (
+    !isFunction(op, 'Reverse') &&
+    !isFunction(op, 'Take') &&
+    !isFunction(op, 'Drop')
+  )
+    return false;
+  const source = op.op1;
+  return isFunction(source, 'List') || readsElementsWithoutComputing(source);
 }
 
 /** See `ValidateArgumentsInternals.provisionalCollectionOperands`. */
@@ -5086,6 +5150,7 @@ export function validateArguments(
             // would select that arm, and final validation would then
             // refuse the call instead of selecting an arm `(list<real>)`.
             listElementCheck: checksListElements(internals),
+            lazyListElementCheck: internals?.lazyListElementCheck,
           }
         );
         // `null` = valid, operands unchanged. In trial mode no repair
@@ -5752,7 +5817,7 @@ export function validateArguments(
       // A list with an element that the parameter of a user function
       // refuses is refused before any provisional admission — see
       // `listElementRefuted`.
-      if (checksListElements(internals) && listElementRefuted(op, param)) {
+      if (argumentListElementRefuted(op, param, internals)) {
         result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
         isValid = false;
         continue;
@@ -6052,7 +6117,7 @@ export function validateArguments(
       if (
         refusesAbsentArgument(ce, op, param, internals, i) ||
         // A list with a refused element — see the required-param gate.
-        (checksListElements(internals) && listElementRefuted(op, param))
+        argumentListElementRefuted(op, param, internals)
       ) {
         result.push(
           ce.typeError(
@@ -6327,7 +6392,7 @@ export function validateArguments(
           continue;
         }
         // A list with a refused element — see the required-param gate.
-        if (checksListElements(internals) && listElementRefuted(op, varParam)) {
+        if (argumentListElementRefuted(op, varParam, internals)) {
           result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
           isValid = false;
           continue;

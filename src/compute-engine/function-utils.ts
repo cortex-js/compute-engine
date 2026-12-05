@@ -301,6 +301,7 @@ type ValidateArgumentsFn = (
   stripMissing?: undefined,
   internals?: {
     listElementCheck?: boolean;
+    lazyListElementCheck?: boolean;
     literalApplication?: boolean;
     mapElement?: boolean;
   }
@@ -309,8 +310,27 @@ type ValidateArgumentsFn = (
 /** The options of `validateArguments` for the evaluated arguments of a
  * function literal: a list with an element that the element type of its
  * parameter refuses is refused, as when the call is boxed
- * (`listElementRefuted()`, `boxed-expression/validate.ts`). */
-const LITERAL_ARGUMENT_CHECKS = { listElementCheck: true } as const;
+ * (`listElementRefuted()`, `boxed-expression/validate.ts`), and so is a
+ * short view of such a list, such as `Reverse([2, 1.5])` at `list<integer>`
+ * (`ValidateArgumentsInternals.lazyListElementCheck`). */
+const LITERAL_ARGUMENT_CHECKS = {
+  listElementCheck: true,
+  lazyListElementCheck: true,
+} as const;
+
+/** The checks `checks`, for the arguments of an application with the
+ * options `options`. A function that holds its arguments
+ * (`ApplyOptions.holdArguments`) receives an argument that is not
+ * evaluated: a view there is not read, because the read would evaluate its
+ * source. */
+function argumentChecks<T extends object>(
+  checks: T,
+  options: ApplyOptions | undefined
+): T & { lazyListElementCheck?: boolean } {
+  return options?.holdArguments === true
+    ? { ...checks, lazyListElementCheck: false }
+    : checks;
+}
 
 /** The options of `validateArguments` for the evaluated arguments of the
  * application of a function literal to all its arguments: a free name at a
@@ -319,11 +339,11 @@ const LITERAL_ARGUMENT_CHECKS = { listElementCheck: true } as const;
  * symbol there gets no type (`ValidateArgumentsInternals.literalApplication`
  * and `mapElement`, `boxed-expression/validate.ts`). */
 const LITERAL_APPLICATION_CHECKS = {
-  listElementCheck: true,
+  ...LITERAL_ARGUMENT_CHECKS,
   literalApplication: true,
 } as const;
 const MAP_ELEMENT_CHECKS = {
-  listElementCheck: true,
+  ...LITERAL_ARGUMENT_CHECKS,
   literalApplication: true,
   mapElement: true,
 } as const;
@@ -10565,7 +10585,7 @@ function makeLambda(
             undefined,
             undefined,
             undefined,
-            LITERAL_ARGUMENT_CHECKS
+            argumentChecks(LITERAL_ARGUMENT_CHECKS, options)
           );
           if (validated !== null) {
             // Any invalid operand: mismatch — return the inert application.
@@ -10766,9 +10786,12 @@ function makeLambda(
         undefined,
         undefined,
         undefined,
-        options?.mapElement === true
-          ? MAP_ELEMENT_CHECKS
-          : LITERAL_APPLICATION_CHECKS
+        argumentChecks(
+          options?.mapElement === true
+            ? MAP_ELEMENT_CHECKS
+            : LITERAL_APPLICATION_CHECKS,
+          options
+        )
       );
       if (validated !== null) {
         // Any invalid operand: mismatch — return the inert application.

@@ -100,6 +100,22 @@
 
 ### Resolved Issues
 
+- **A function with a list parameter refuses a reversed or truncated list that
+  holds an element of another type** (CE-2321). With `h` declared
+  `(list<integer>) -> integer` and `h := x ↦ x[1]`, `h([1.5, 2])` is an
+  `incompatible-type` error, but `h(Reverse([2, 1.5]))` ran the body and gave
+  `1.5`: the argument evaluates to a lazy view, whose elements were not checked.
+  When the call is evaluated, the elements of a view of at most 100 elements (a
+  `Range`, or a `Reverse`, `Take` or `Drop` of a list) are now checked as the
+  elements of a list are. A longer view, and a view that computes its elements
+  (`Map`, `Filter`), are not checked.
+
+  ```
+  h(Reverse([2, 1.5]))   // was 1.5, now Error(incompatible-type, "list<integer>", "vector<real^2>")
+  h(Take([1.5, 2], 1))   // was 1.5, now Error(incompatible-type, "list<integer>", "list<real>")
+  h(Reverse([2, 1]))     // 1, as before
+  ```
+
 - **The type of a call of a function with a `broadcastable<T>` parameter
   holds its value when the argument can be a list or a value that the call
   does not map** (CE-2319). Three cases were typed as the list map only:
