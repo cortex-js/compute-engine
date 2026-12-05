@@ -81,6 +81,7 @@ export type DiagnosticCode =
   | 'parallel-comprehension-write' // %0 = variable name — the body of a parallel comprehension changes a variable declared outside it (also with `+=`)
   | 'destructuring-bare-equal' // `(a, b) = (b, a)` — a parenthesized left side is not a binding target, so this COMPARES two tuples and discards the result. Write `(a, b) := (b, a)` to destructure, or `==` if the comparison was meant
   | 'control-outside-loop' // %0 = `break`, `continue`, `Break()` or `Continue()` — used outside a `while`/`for` body. The context resets at every function/lambda boundary, so a `break` inside a lambda defined in a loop is also outside
+  | 'undecided-predicate' // (warning) %0 = `filter`, `count` or `countIf`, %1 = the first element whose test is undecided, %2 = the value of the test for it (`z^2 + y != 0`), %3 = the number of the other such elements in the statement — the predicate gave a boolean that is neither true nor false (a relation with a name that has no value). `filter` does not keep such an element when its result is listed, and the count stays unevaluated. Write `isTrue(…)` around the test to decide it. Reported at the top-level statement, once for each operator, when the statement runs
   | 'parameter-shadows-constant' // %0 = name — a function parameter named after a multi-character engine constant (`f(Pi) = …`): the body's `Pi` is the argument, not π
   | 'zero-index' // literal index 0 — indexing is 1-based
   | 'floor-division-comment' // `//` after code on the same line looks like floor division; it starts a comment

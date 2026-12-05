@@ -56,6 +56,7 @@ import {
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
 import { parseEpsil } from './parse-epsil.js';
+import { serializeEpsil } from './serialize-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { resolveLibraryNames } from './resolve-library-names.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
@@ -779,6 +780,7 @@ function* executeEpsilRun(
   // restores it too when the run ends with an exception. Restored rather
   // than cleared, so a nested run leaves the outer run's hook in place.
   const enclosingStatementHook = ce._epsilStatementResultHook;
+  const enclosingUndecidedHook = ce._epsilUndecidedPredicateHook;
   // The deadline frame of the run. The statement loop removes it from the
   // engine when a statement ends with an expired time or step budget (see
   // the `catch` of the statement loop); it is put back when the run ends.
@@ -808,6 +810,7 @@ function* executeEpsilRun(
     ce._epsilBatchId = enclosingBatch;
     ce._epsilLibraryName = enclosingLibraryName;
     ce._epsilStatementResultHook = enclosingStatementHook;
+    ce._epsilUndecidedPredicateHook = enclosingUndecidedHook;
     ce.importResolver = enclosingResolver;
   }
 }
@@ -1544,6 +1547,11 @@ function* executeEpsilSteps(
         clauses[index] = { name: boxedStmt.op1.symbol, clause: json };
     }
   };
+  // The undecided predicates of the current top-level statement, reported
+  // as warnings at its end (`undecidedPredicateReporter`).
+  const undecided = undecidedPredicateReporter();
+  const enclosingUndecidedHook = ce._epsilUndecidedPredicateHook;
+  ce._epsilUndecidedPredicateHook = undecided.note;
   ce._epsilStatementResultHook = (boxedStmt, result, i, error) => {
     if (i === undefined) {
       reportNested(boxedStmt, result);
@@ -1557,6 +1565,9 @@ function* executeEpsilSteps(
       reportStatement(boxedStmt, result, i, error);
     } finally {
       ce._deadlineFrame = frame;
+      // After the report: the listing of the final value
+      // (`listedFinalValue()`) is where a `Filter` leaves an element out.
+      undecided.flush(diagnostics, statementRange(statements[i], source));
       // The time of the statement runs from the end of the report of the
       // statement before it.
       const now = globalThis.performance.now();
@@ -1607,6 +1618,7 @@ function* executeEpsilSteps(
       }
     } finally {
       ce._epsilStatementResultHook = enclosingStatementHook;
+      ce._epsilUndecidedPredicateHook = enclosingUndecidedHook;
     }
   }
 
@@ -2993,6 +3005,85 @@ function isSameStatement(boxed: Expression, raw: MathJsonExpression): boolean {
   let written = isFunction(boxed) ? boxed.op1 : undefined;
   if (head === 'Assign' && isFunction(written, 'At')) written = written.op1;
   return isSymbol(written) && written.symbol === target;
+}
+
+/** The longest text of an element or a test in an `undecided-predicate`
+ * warning; a longer text is cut and ends with `…`. */
+const UNDECIDED_SNIPPET_LENGTH = 80;
+
+/**
+ * The reporter of the undecided predicates of a run: the hook `note` that
+ * `executeEpsil` installs on the engine (`_epsilUndecidedPredicateHook`),
+ * and `flush`, which the run calls at the end of each top-level statement.
+ *
+ * The predicate of `filter`, `count` or `countIf` that gives a boolean that
+ * is neither `True` nor `False` for an element (`t => t != 0` for the
+ * element `y` with no value) does not decide whether the element is
+ * selected. A `filter` that the run lists leaves the element out, and a
+ * count stays unevaluated; neither says why. So `flush` adds one
+ * `undecided-predicate` warning for each operator that met such an element
+ * in the statement. It names the first element and its test, and the
+ * number of the other elements: a walk of a collection can run more than
+ * once (its count, then its elements), so one element is counted once.
+ * Elements are told apart by their full MathJSON, not by the text of the
+ * warning, which is shortened. The warning goes to the range of the
+ * top-level statement. A later statement that reads the same unevaluated
+ * count again (a name that holds it) gives the warning again: the count
+ * stays unevaluated there too.
+ */
+function undecidedPredicateReporter(): {
+  note: (operator: string, element: Expression, verdict: Expression) => void;
+  flush: (diagnostics: ParsingDiagnostic[], range: [number, number]) => void;
+} {
+  const seen = new Map<
+    string,
+    { key: string; element: string; verdict: string; others: Set<string> }
+  >();
+  const snippet = (x: Expression): string => {
+    let text: string;
+    try {
+      text = serializeEpsil(x.json).replaceAll(/\s+/g, ' ').trim();
+    } catch {
+      text = x.toString();
+    }
+    return text.length > UNDECIDED_SNIPPET_LENGTH
+      ? `${text.slice(0, UNDECIDED_SNIPPET_LENGTH - 1)}…`
+      : text;
+  };
+  return {
+    note: (operator, element, verdict) => {
+      let key: string;
+      try {
+        key = JSON.stringify(element.json);
+      } catch {
+        key = element.toString();
+      }
+      const first = seen.get(operator);
+      if (first === undefined)
+        seen.set(operator, {
+          key,
+          element: snippet(element),
+          verdict: snippet(verdict),
+          others: new Set(),
+        });
+      else if (first.key !== key) first.others.add(key);
+    },
+    flush: (diagnostics, range) => {
+      for (const [operator, { element, verdict, others }] of seen)
+        diagnostics.push({
+          severity: 'warning',
+          message: [
+            'undecided-predicate',
+            epsilNameOf(operator) ?? operator,
+            element,
+            verdict,
+            String(others.size),
+          ],
+          range,
+        });
+      seen.clear();
+    },
+  };
 }
 
 /**

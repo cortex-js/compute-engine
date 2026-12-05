@@ -1,0 +1,211 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
+import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
+
+//
+// CE-2064: the predicate of `filter`, `count` or `countIf` that is neither
+// true nor false for an element (`t => t != 0` for the element `y` with no
+// value) gives an `undecided-predicate` warning that names the element and
+// the test. The result does not change: a listed `filter` leaves the
+// element out, and a count stays unevaluated. `isTrue(p)` decides such a
+// test: `True` when `p` is `True`, `False` otherwise.
+//
+
+type Run = { value: string; warnings: unknown[]; ranges: unknown[] };
+
+function run(source: string): Run {
+  const r = executeEpsil(new ComputeEngine(), source);
+  return summary(r);
+}
+
+function summary(r: ReturnType<typeof executeEpsil>): Run {
+  const warnings = r.diagnostics.filter(
+    (d) => Array.isArray(d.message) && d.message[0] === 'undecided-predicate'
+  );
+  return {
+    value: r.value.toString(),
+    warnings: warnings.map((d) => d.message),
+    ranges: warnings.map((d) => d.range),
+  };
+}
+
+const PAIRS = '[(x^3, z^2 + y), (x, 0), (1, 2)]';
+
+describe('CE-2064: undecided predicate warning', () => {
+  test('filter: the element is not kept, and the warning names it', () => {
+    const r = run(`filter(${PAIRS}, t => t[2] != 0)`);
+    expect(r.value).toBe('[(1, 2)]');
+    expect(r.warnings).toEqual([
+      [
+        'undecided-predicate',
+        'filter',
+        '(x ^ 3, z ^ 2 + y)',
+        'z ^ 2 + y != 0',
+        '0',
+      ],
+    ]);
+  });
+
+  test('filter with a negated equality', () => {
+    const r = run(`filter(${PAIRS}, t => !(t[2] == 0))`);
+    expect(r.value).toBe('[(1, 2)]');
+    expect(r.warnings).toEqual([
+      [
+        'undecided-predicate',
+        'filter',
+        '(x ^ 3, z ^ 2 + y)',
+        '!(z ^ 2 + y == 0)',
+        '0',
+      ],
+    ]);
+  });
+
+  test('count and countIf stay unevaluated, with a warning', () => {
+    const c = run('count([y, 0, 3], t => t != 0)');
+    expect(c.value).toBe('Count([y,0,3], (t) => t != 0)');
+    expect(c.warnings).toEqual([
+      ['undecided-predicate', 'count', 'y', 'y != 0', '0'],
+    ]);
+    const ci = run('countIf([y, 0, 3], t => t != 0)');
+    expect(ci.value).toBe('CountIf([y,0,3], (t) => t != 0)');
+    expect(ci.warnings).toEqual([
+      ['undecided-predicate', 'countIf', 'y', 'y != 0', '0'],
+    ]);
+  });
+
+  test('one warning for each operator, with the number of other elements', () => {
+    const r = run('filter([y, w, y, 0, 3], t => t > 0)');
+    expect(r.value).toBe('[3]');
+    expect(r.warnings).toEqual([
+      ['undecided-predicate', 'filter', 'y', '0 < y', '1'],
+    ]);
+  });
+
+  test('the warning is at each statement where the test runs', () => {
+    const r = run(
+      'let b = countIf([y, 0], t => t > 0)\nlet a = filter([y, 0, 3], t => t > 0)\n[a, b]'
+    );
+    expect(r.value).toBe('[[3],CountIf([y,0], (t) => 0 < t)]');
+    // The `countIf` at its `let` and again where `b` is read (it stays
+    // unevaluated there too), the `filter` where it is listed.
+    expect(r.warnings).toEqual([
+      ['undecided-predicate', 'countIf', 'y', '0 < y', '0'],
+      ['undecided-predicate', 'countIf', 'y', '0 < y', '0'],
+      ['undecided-predicate', 'filter', 'y', '0 < y', '0'],
+    ]);
+    expect(r.ranges).toEqual([
+      [0, 35],
+      [74, 80],
+      [74, 80],
+    ]);
+  });
+
+  test('two calls with the same element in two statements each warn', () => {
+    const r = run(
+      'let n1 = countIf([y, 1], t => t > 0)\nlet n2 = countIf([y, 2], t => t > 0)'
+    );
+    expect(r.warnings).toEqual([
+      ['undecided-predicate', 'countIf', 'y', '0 < y', '0'],
+      ['undecided-predicate', 'countIf', 'y', '0 < y', '0'],
+    ]);
+  });
+
+  test('elements are told apart by their full value', () => {
+    const long = 'a'.repeat(90);
+    const r = run(`filter([${long} + y, ${long} + z, 3], t => t > 0)`);
+    expect(r.value).toBe('[3]');
+    expect((r.warnings[0] as string[])[4]).toBe('1');
+  });
+
+  test('a predicate that decides gives no warning', () => {
+    expect(run('filter([1, 2, 3], t => t > 1)')).toEqual({
+      value: '[2,3]',
+      warnings: [],
+      ranges: [],
+    });
+    expect(run('filter([y, 0], t => isSame(t, 0))').warnings).toEqual([]);
+  });
+
+  test('the asynchronous route gives the same warning', async () => {
+    const r = summary(
+      await executeEpsilAsync(new ComputeEngine(), 'filter([y, 3], t => t > 0)')
+    );
+    expect(r.value).toBe('[3]');
+    expect(r.warnings).toEqual([
+      ['undecided-predicate', 'filter', 'y', '0 < y', '0'],
+    ]);
+  });
+
+  test('a plain evaluation is unchanged and has no hook', () => {
+    const ce = new ComputeEngine();
+    expect(ce._epsilUndecidedPredicateHook).toBeUndefined();
+    const e = ce.box([
+      'Filter',
+      ['List', 'y', 0, 3],
+      ['Function', ['Greater', 't', 0], 't'],
+    ]);
+    expect(e.evaluate().operator).toBe('Filter');
+    executeEpsil(ce, 'filter([y, 3], t => t > 0)');
+    expect(ce._epsilUndecidedPredicateHook).toBeUndefined();
+  });
+
+  test('the message', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'filter([y, w, 3], t => t > 0)'
+    );
+    expect(epsilDiagnosticMessage(r.diagnostics[0])).toBe(
+      'The test of "filter" is neither true nor false for the element y (and for 1 other element): it gives 0 < y, so the element is not kept (or the result stays unevaluated). Write "isTrue(…)" around the test to decide it: "isTrue(p)" is false when p is not true'
+    );
+  });
+});
+
+describe('CE-2064: isTrue', () => {
+  test('filter by "not known to be zero" and by "known not to be zero"', () => {
+    const notZero = run(
+      `let all = ${PAIRS}\nfilter(all, t => !isTrue(t[2] == 0))`
+    );
+    expect(notZero).toEqual({
+      value: '[(x^3, z^2 + y),(1, 2)]',
+      warnings: [],
+      ranges: [],
+    });
+    expect(run(`filter(${PAIRS}, t => isTrue(t[2] != 0))`).value).toBe(
+      '[(1, 2)]'
+    );
+    expect(run('count([y, 0, 3], t => !isTrue(t == 0))').value).toBe('2');
+  });
+
+  test.each([
+    ['IsTrue(True)', 'True'],
+    ['IsTrue(False)', 'False'],
+    ['IsTrue(1 + 1 == 2)', 'True'],
+    ['IsTrue(x == 0)', 'False'],
+    ['IsTrue(x != 0)', 'False'],
+    ['IsTrue(5)', 'False'],
+    ['IsTrue(Missing)', 'False'],
+    ['IsTrue([True])', 'False'],
+  ])('%s is %s', (src, expected) => {
+    const ce = new ComputeEngine();
+    const r = executeEpsil(ce, src);
+    expect(r.value.symbol).toBe(expected);
+    expect(r.diagnostics).toEqual([]);
+  });
+
+  test('MathJSON', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['IsTrue', ['Equal', 'x', 0]]).evaluate().symbol).toBe(
+      'False'
+    );
+    expect(ce.box(['IsTrue', ['Less', 1, 2]]).evaluate().symbol).toBe('True');
+    expect(ce.box(['IsTrue', ['Equal', 'x', 0]]).type.toString()).toBe(
+      'boolean'
+    );
+  });
+
+  test('isSame compares its operands as written', () => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, 'isSame(1 + 1, 2)').value.symbol).toBe('False');
+    expect(executeEpsil(ce, 'isTrue(1 + 1 == 2)').value.symbol).toBe('True');
+  });
+});

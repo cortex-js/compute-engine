@@ -12,6 +12,28 @@
   `(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)` with
   `toLatex({ tupleStyle: 'parentheses' })`.
 
+- **`IsTrue(p)` (Epsil `isTrue`) is `True` when `p` evaluates to `True`, and
+  `False` otherwise** (Mathematica's `TrueQ`). A test that is neither true nor
+  false gives `False`: with `y` and `z` that have no value,
+  `filter([(x, z^2 + y), (x, 0)], t => !isTrue(t[2] == 0))` keeps
+  `(x, z^2 + y)`, which is not known to be 0, and
+  `filter(…, t => isTrue(t[2] != 0))` keeps only the pairs whose second
+  element is known not to be 0.
+
+### Improvements
+
+- **An Epsil program warns when the test of `filter`, `count` or `countIf` is
+  neither true nor false for an element.** `filter([y, 0, 3], t => t > 0)` is
+  `[3]`, as before, and now gives the warning `undecided-predicate`: the test
+  gives `0 < y` for the element `y`, so the element is not kept. The warning
+  names the first such element and its test, and proposes `isTrue(…)`. A
+  `count` or a `countIf` that stays unevaluated for this reason gives the same
+  warning.
+
+- **The description of `IsSame` says that its operands are not evaluated.**
+  `isSame(1 + 1, 2)` is `False`, because `1 + 1` and `2` are not written the
+  same. To compare the values, write `isTrue(1 + 1 == 2)`.
+
 ### Resolved Issues
 
 - **In the Epsil editor, a rename of a list renames its read in the formula of

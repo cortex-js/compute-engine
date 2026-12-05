@@ -108,6 +108,17 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The body of a parallel comprehension cannot change "${args[0]}", which is declared outside it; use a "parallel for" loop with "+=" to add to a variable`;
     case 'parameter-shadows-constant':
       return `The parameter "${args[0]}" shadows the constant of the same name: inside the body, "${args[0]}" is the argument, not the constant. Rename the parameter, or use the constant's value directly`;
+    case 'undecided-predicate': {
+      const others =
+        args[3] === undefined || args[3] === '0'
+          ? ''
+          : ` (and for ${args[3]} other element${args[3] === '1' ? '' : 's'})`;
+      const effect =
+        args[0] === 'filter'
+          ? 'is not kept (or the result stays unevaluated)'
+          : 'is not counted, and the count stays unevaluated';
+      return `The test of "${args[0]}" is neither true nor false for the element ${args[1]}${others}: it gives ${args[2]}, so the element ${effect}. Write "isTrue(…)" around the test to decide it: "isTrue(p)" is false when p is not true`;
+    }
     case 'zero-index':
       return `Indexing is 1-based: xs[1] is the first element (index 0 yields NaN)`;
     case 'pattern-binding-expected':

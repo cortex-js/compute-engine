@@ -766,6 +766,11 @@ export class ComputeEngine implements IComputeEngine {
       ) => void)
     | undefined = undefined;
 
+  /** See `IComputeEngine._epsilUndecidedPredicateHook`. @internal */
+  _epsilUndecidedPredicateHook:
+    | ((operator: string, element: Expression, verdict: Expression) => void)
+    | undefined = undefined;
+
   /** See `IComputeEngine._epsilStatementRunner`. @internal */
   _epsilStatementRunner: EpsilStatementRunner | undefined = undefined;
 

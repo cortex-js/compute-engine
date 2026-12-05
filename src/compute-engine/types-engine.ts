@@ -1191,6 +1191,19 @@ export interface IComputeEngine {
       ) => void)
     | undefined;
 
+  /** Called when the predicate of `Filter`, `Count(xs, p)` or `CountIf`
+   * gives a boolean that is neither `True` nor `False` for an element (an
+   * undecided verdict, `x ↦ x ≠ 0` for the element `y` with no value),
+   * with the name of the operator, the element and the predicate result.
+   * Set by `executeEpsil` for the duration of a run, which reports each such
+   * call as a warning: the element is not kept by a `Filter` that is listed,
+   * and the count stays unevaluated. A field of the engine, for the reason
+   * given at `_epsilStatementResultHook`. `undefined` outside such a run.
+   * @internal */
+  _epsilUndecidedPredicateHook:
+    | ((operator: string, element: Expression, verdict: Expression) => void)
+    | undefined;
+
   /** The runner of the top-level statements of a run of `executeEpsil()`
    * or `executeEpsilAsync()` in the `compile` mode, set for the duration of
    * the evaluation of its `Program`. `evaluateStatements` and

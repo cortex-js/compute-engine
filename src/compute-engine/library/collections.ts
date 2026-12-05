@@ -2357,6 +2357,24 @@ function isUndecidedVerdict(applied: Expression): boolean {
 }
 
 /**
+ * Tell the run of an Epsil program (`_epsilUndecidedPredicateHook`) that the
+ * predicate of `operator` gave the undecided verdict `verdict` for `element`
+ * ({@link isUndecidedVerdict}), so that the program gets a warning: a
+ * `Filter` that is listed leaves the element out, and a count stays
+ * unevaluated, and neither says why. A verdict that is undecided only
+ * because it holds an operator with only an `evaluateAsync` handler is not
+ * reported: `evaluateAsync()` can decide it, and `IsTrue` would not.
+ */
+function reportUndecidedVerdict(
+  operator: string,
+  element: Expression,
+  verdict: Expression
+): void {
+  if (verdict.unknowns.length === 0) return;
+  element.engine._epsilUndecidedPredicateHook?.(operator, element, verdict);
+}
+
+/**
  * A function operand written in the wrapper-free shorthand form
  * (`["Greater", "_", 5]` instead of `["Function", ["Greater", "_", 5]]`),
  * converted to a canonical function literal — or `undefined` when the operand
@@ -15304,7 +15322,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               if (verdict !== 'False') {
                 const err = predicateErrorValue(applied);
                 if (err) return err;
-                if (isUndecidedVerdict(applied)) return undefined;
+                if (isUndecidedVerdict(applied)) {
+                  reportUndecidedVerdict('Count', value, applied);
+                  return undefined;
+                }
                 throw predicateResultError('Filter', filtered.op2);
               }
               if (++sinceSelected > limit) return undefined;
@@ -16375,6 +16396,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 // the cap, as a rejection does.
                 if (!isUndecidedVerdict(pred))
                   throw predicateResultError('Filter', expr.op2);
+                reportUndecidedVerdict('Filter', value, pred);
                 noteIncompleteWalk();
               }
               // REJECTED — the only pull that counts toward the cap.
@@ -29831,8 +29853,10 @@ function* countIfWalk(
       if (err) return err;
       // An undecided verdict leaves the count unknown
       // (`isUndecidedVerdict`).
-      if (applied !== undefined && isUndecidedVerdict(applied))
+      if (applied !== undefined && isUndecidedVerdict(applied)) {
+        reportUndecidedVerdict('CountIf', item, applied);
         return undefined;
+      }
       throw predicateResultError('CountIf', fn);
     }
   }
