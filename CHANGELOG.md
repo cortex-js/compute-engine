@@ -43,6 +43,21 @@
   the limit. In `function g() { limit(a + h, 1) }` followed by `let a = 5`, the
   variable of the limit is `a`, as the engine chooses it.
 
+### Performance
+
+- **A compiled definite integral of a user function, or of an integrand
+  with `If`, `Which`, `ElementMax`, `ElementMin` or a `Sum` to a symbolic
+  bound, compiles faster.** The search for a closed form of
+  such an integral now stops after a short budget, and the integral then
+  compiles to numeric quadrature. For example, with
+  `K(x) = If(|x| ≤ 1, ½cos(3.14x) + ½)` and
+  `s(x) = (½cos(3.14(x − t)) + ½)·K(x)`, `compile()` of
+  `s(x) / ∫₋₁¹ s(x) dx` took about 1 s and now takes about 60 ms, with the
+  same code. A closed form that the short search finds is still compiled
+  (`∫₀^π f(x) dx` with `f(x) = x sin x` gives `π`); one that needs a longer
+  search (`f(x) = arctan x`) compiles to quadrature, with the same value
+  within the precision of the target. `evaluate()` is not changed.
+
 ## 0.211.0 _2026-12-04_
 
 ### Breaking Changes

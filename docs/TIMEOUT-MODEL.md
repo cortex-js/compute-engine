@@ -205,7 +205,9 @@ the step as an opaque unit — deterministic, not a measure of cost):
 
 The Rubi integration driver (300,000 steps per integral, 30 s guard) and the
 compiler's closed-form attempt of `Integrate` (300,000 steps per attempt,
-600,000 per compilation, 30 s guard) use step budgets.
+20 when the integrand calls a user function or holds `If`, `Which`,
+`ElementMax`, `ElementMin` or a `Sum` with a symbolic bound; 600,000 per
+compilation; 30 s guard) use step budgets.
 
 ## 8. Migration result
 

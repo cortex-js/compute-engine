@@ -73,15 +73,13 @@ const run = (e: unknown, options: object) =>
 function searches(ce: ComputeEngine, f: () => void): number {
   let count = 0;
   const original = ce._withBudget.bind(ce);
-  const spy = jest
-    .spyOn(ce, '_withBudget')
-    .mockImplementation(((
-      budget: Parameters<ComputeEngine['_withBudget']>[0],
-      body: () => unknown
-    ) => {
-      if (budget.label === 'compile:antiderivative') count += 1;
-      return original(budget, body);
-    }) as never);
+  const spy = jest.spyOn(ce, '_withBudget').mockImplementation(((
+    budget: Parameters<ComputeEngine['_withBudget']>[0],
+    body: () => unknown
+  ) => {
+    if (budget.label === 'compile:antiderivative') count += 1;
+    return original(budget, body);
+  }) as never);
   try {
     f();
   } finally {
@@ -107,8 +105,23 @@ describe('A SEARCH THAT ENDED WITHOUT A CLOSED FORM', () => {
   });
 
   test('is not recorded when a deadline of the caller cut it short', () => {
+    // The product of the two cosines of the witness, written without its
+    // user functions: its search has the full step budget (CE-1944), and it
+    // runs for longer than the caller's deadline.
     const ce = new ComputeEngine();
-    const e = witness(ce);
+    witness(ce);
+    const e = ce.box([
+      'Integrate',
+      fn(
+        [
+          'Multiply',
+          ['Cos', ['Multiply', 3.14, 'x']],
+          ['Cos', ['Multiply', 3.14, ['Add', ['Negate', 't'], 'x']]],
+        ],
+        'x'
+      ),
+      ['Limits', 'x', -1, 1],
+    ] as never);
     expect(
       searches(ce, () => {
         try {
