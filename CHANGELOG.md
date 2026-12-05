@@ -110,6 +110,15 @@
 
 ### Resolved Issues
 
+- **A function that adds up the rest, the first elements or the reverse of a
+  sum of its list parameters gives the value** (CE-2333). With parameters `u`
+  and `v` with no declared type,
+  `((u, v) ↦ Sum(Rest(u + v)))([1, 2], [3, 4])` returned
+  `Sum(Rest([1, 2] + [3, 4]))` unevaluated. It now gives `6`. The same applies
+  to `Take`, `Drop`, `Most` and `Reverse` in place of `Rest`, to `Reduce` and
+  `Product` in place of `Sum`, and to a `Map` over such a view:
+  `Max(Map(x ↦ 2x, Take(u + v, 1)))` gives `8`.
+
 - **A function call refused for the value of a variable is checked again after
   the variable gets a new value** (CE-2323). With `d` declared
   `(integer) -> integer`, `d := k ↦ 2k` and `n := 1.5`, the expression `d(n)` is

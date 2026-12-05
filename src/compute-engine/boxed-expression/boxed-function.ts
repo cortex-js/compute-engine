@@ -600,6 +600,7 @@ import {
   settledAbsentableValue,
   collectionSourceSlot,
   isCollectionSourceOperator,
+  viewSourceSlot,
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
   setOperandRefused,
@@ -23594,16 +23595,29 @@ function isSelectedCollectionSource(x: Expression): boolean {
  * finiteness, its count, its walk) evaluated the source again, so
  * `Sum(Map(f, Sort(Block(x := x + 1, [x, x]))))` ran the assignment four
  * times and summed values of `x` from different runs. (CE-1428)
+ *
+ * A view whose finiteness is decided (`Take(s, 1)`, bounded by its literal)
+ * is selected only for a source that is not typed as a collection
+ * (`untypedOnly`), at any depth. The walk of the view evaluates a source
+ * typed as a collection (`g(3)`), but it cannot read the elements of a
+ * source typed as a number whose value is a list: with `u` and `v`
+ * parameters with no declared type, `u + v` is typed `number`, and
+ * `Sum(Take(u + v, 1))` stayed unevaluated. (CE-2333)
  */
-export function isViewOverHeldEagerSource(x: Expression, depth = 0): boolean {
+export function isViewOverHeldEagerSource(
+  x: Expression,
+  depth = 0,
+  untypedOnly = false
+): boolean {
   if (depth > 8 || !isFunction(x) || x.isLazyCollection !== true) return false;
   // The scan covers every depth, so the nested calls do not repeat it.
   if (depth === 0 && hasImpureHeldEagerSource(x, 0)) return true;
-  if (x.isFiniteCollection !== undefined) return false;
+  const narrow = untypedOnly || x.isFiniteCollection !== undefined;
   return x.ops.some(
     (op, index) =>
-      isHeldSourceOfView(x, op, index) ||
-      isViewOverHeldEagerSource(op, depth + 1)
+      (isHeldSourceOfView(x, op, index) &&
+        !(narrow && isTypedAsCollection(op))) ||
+      isViewOverHeldEagerSource(op, depth + 1, narrow)
   );
 }
 
@@ -23621,10 +23635,12 @@ export function isViewOverHeldEagerSource(x: Expression, depth = 0): boolean {
  * unevaluated. Evaluated once, the source has its value, and a value that is
  * not a collection is an `incompatible-type` error
  * (`settleHeldEagerSources()`). An operand at another slot (the initial
- * value of `Scan`) is not a source. A view whose operator is not one of
- * `COLLECTION_SOURCE_OPERATORS` (`Rest`, `Take`, `Reverse`) still needs a
- * source typed as a collection: `Sum(Rest(u + v))` stays unevaluated
- * (CE-2333).
+ * value of `Scan`) is not a source. For any other lazy view (`Rest`, `Take`,
+ * `Reverse`, `Join`, `Sort`, ...), the slot must be a collection slot in
+ * each arm of its signature (`viewSourceSlot()`):
+ * `Sum(Rest(u + v))` reads the value of the view, `Rest([4, 6])`, and a
+ * value of `u + v` that is not a collection is the `incompatible-type` error
+ * of the view. (CE-2333)
  */
 function isHeldSourceOfView(
   view: Expression & FunctionInterface,
@@ -23634,11 +23650,14 @@ function isHeldSourceOfView(
   if (!isHeldEagerSource(op)) return false;
   if (isTypedAsCollection(op)) return true;
   const def = view.operatorDefinition;
-  return (
-    def !== undefined &&
-    isCollectionSourceOperator(view.operator) &&
-    collectionSourceSlot(def.signature.type, index) !== undefined
-  );
+  if (def === undefined) return false;
+  // Any other lazy view (`Rest`, `Take`, `Reverse`, `Join`, `Sort`, ...):
+  // its operand is a source when every arm of its signature, which can be
+  // overloaded (one arm for a string, one for an indexed collection), reads
+  // it as a collection (`viewSourceSlot()`).
+  if (!isCollectionSourceOperator(view.operator))
+    return viewSourceSlot(def.signature.type, index);
+  return collectionSourceSlot(def.signature.type, index) !== undefined;
 }
 
 /**

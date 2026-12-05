@@ -834,6 +834,24 @@ export function collectionSourceSlot(
 }
 
 /**
+ * Whether operand `i` of a lazy view with the signature `signature` is a
+ * source of the view: the slot is a collection slot
+ * (`collectionSourceSlot()`) in the signature, or in each arm of an
+ * overloaded signature. The positional views `Rest`, `Take` and `Reverse`
+ * have one arm for a string and one for an indexed collection, and a string
+ * is a collection of characters in the type lattice. An arm that does not
+ * read the operand as a collection makes the slot not a source.
+ */
+export function viewSourceSlot(signature: Type, i: number): boolean {
+  if (typeof signature !== 'string' && signature.kind === 'intersection')
+    return (
+      signature.types.length > 0 &&
+      signature.types.every((arm) => collectionSourceSlot(arm, i) !== undefined)
+    );
+  return collectionSourceSlot(signature, i) !== undefined;
+}
+
+/**
  * True when `expr` is a parameter of a function literal being boxed whose
  * type so far is a number type that only uses of operators that map over a
  * collection gave it (`x + x`). A use that requires a collection
