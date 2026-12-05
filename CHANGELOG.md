@@ -67,6 +67,19 @@
 
 ### Resolved Issues
 
+- **In Epsil, a local function with parameter types can be partially applied,
+  and a named call of it can skip a parameter that has a default** (CE-2371).
+  In `do { function g(x: real, y: real) { x + y }; let h = g(1); h(2) }`, the
+  call `g(1)` was the error `missing`; it is now the function of `y`, and the
+  block gives `3`. In
+  `function outer(a) { function f(x: real, k = 1, y = 2) { x + k + y }; f(a, y: 5) }`,
+  the call `f(a, y: 5)` was the error `argument-optional-skipped`; it now uses
+  `k = 1`, and `outer(3)` gives `9`. A function with a parameter that has a
+  default, or with a rest parameter, is not partially applied: a positional
+  call must supply each parameter that has no default. A named call can skip a
+  parameter whose default is a value (`k = 1`), but not a parameter whose
+  default names a constant (`k = pi`), nor a parameter after it.
+
 - **`D`, `Expand`, `Solve`, `Integrate` and `Limit` reduce a determinant in
   their operand to its closed form** (CE-2410). With
   `m = [[2 - x, 1], [1, 2 - x]]`, `D(det(m), x)` stayed

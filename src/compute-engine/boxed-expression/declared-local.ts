@@ -64,6 +64,31 @@ export function singleFunctionSignature(def: object): Type | undefined {
 }
 
 /**
+ * The block locals that a function statement declares with the signature
+ * that its literal writes (`writtenSignatureOf()`, `control-structures.ts`).
+ * The value of such a local is a function value, which a positional call
+ * with fewer arguments than its parameters curries. So the call is checked
+ * against the parameters that it supplies, as the call of a local function
+ * that writes no type, not against the whole signature, as the call of a
+ * local whose signature a `let` declares. A restore point puts an entry back
+ * with its definition.
+ */
+const FUNCTION_STATEMENT_LOCALS = new WeakSet<object>();
+registerDefinitionSideTable(FUNCTION_STATEMENT_LOCALS);
+
+/** Record that a function statement declares the block local `def` with the
+ * signature that its literal writes (see `FUNCTION_STATEMENT_LOCALS`). */
+export function markFunctionStatementLocal(def: object): void {
+  beforeDefinitionWrite(def);
+  FUNCTION_STATEMENT_LOCALS.add(def);
+}
+
+/** Whether `markFunctionStatementLocal()` recorded `def`. */
+export function isFunctionStatementLocal(def: object): boolean {
+  return FUNCTION_STATEMENT_LOCALS.has(def);
+}
+
+/**
  * The value definitions with which the engine binds a local: a function
  * argument, a captured index of a closure, or the value of a `Declare`
  * statement that is not subject to the default-`!scope` ceiling.

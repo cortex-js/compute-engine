@@ -2,7 +2,9 @@ import { initializationType } from '../boxed-expression/proved-absent-domain.js'
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
+  boxParameterDefault,
   literalConstantDeclarationDefault,
+  uncanonicalParameterDefault,
   withEarlierConstantDeclarations,
 } from '../boxed-expression/parameter-defaults.js';
 import {
@@ -125,15 +127,19 @@ import type {
   Type,
 } from '../../common/type/types.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
-import { isPolymorphicType } from '../../common/type/instantiate.js';
+import {
+  hasFreeTypeVariables,
+  isPolymorphicType,
+} from '../../common/type/instantiate.js';
 import {
   functionLiteralDeclaredSignature,
   functionLiteralParameterName,
   functionLiteralParameterType,
   functionLiteralReturnType,
   isDestructuringParameter,
-  restParameterIndex,
+  optionalParameterDefault,
   requiredParameterCount,
+  restParameterIndex,
   restParameterSignatureTail,
 } from '../boxed-expression/function-literal.js';
 import { isGenericTarget } from '../multi-clause.js';
@@ -228,6 +234,7 @@ import {
 } from './utils.js';
 import {
   markDeclaredLocal,
+  markFunctionStatementLocal,
   markSingleFunctionLocal,
   recordSingleFunctionSignature,
 } from '../boxed-expression/declared-local.js';
@@ -5540,6 +5547,9 @@ function canonicalSequence(
     //
     // When the literal writes no type, the type is `function`, so that a
     // positional call with fewer arguments stays a partial application.
+    // When it writes a type, such a call is a partial application too: it
+    // is checked against the parameters that it supplies
+    // (`markFunctionStatementLocal()`).
     // When no `Assign` of the block writes the local, its value is that
     // literal for the whole block, and a named call of it (`pw(a, n: 2)`) is
     // matched against the parameter names of the literal
@@ -5549,7 +5559,7 @@ function canonicalSequence(
       const name = localFunctionName(ce, typed);
       if (name === undefined || scope.bindings.has(name)) continue;
       if (refused.has(statement)) continue;
-      const type = writtenSignatureOf(typed);
+      const type = writtenSignatureOf(ce, typed);
       const hoisted = ce._declareSymbolValue(
         name,
         { type, inferred: false },
@@ -5558,6 +5568,7 @@ function canonicalSequence(
       if (isValueDef(hoisted)) {
         hoisted.value._blockLocal = true;
         markCallableHome(hoisted, scope);
+        if (type !== 'function') markFunctionStatementLocal(hoisted.value);
         const names =
           type === 'function' && !isAssignedName(name)
             ? literalNamesSignature(ce, typed)
@@ -5802,7 +5813,7 @@ function localFunctionName(
  * from the body. A literal that writes no type, or that has a destructuring
  * parameter, which a signature does not state, gives `function`.
  */
-function writtenSignatureOf(op: Expression): Type {
+function writtenSignatureOf(ce: ComputeEngine, op: Expression): Type {
   const literal = isFunction(op) ? op.ops[1] : undefined;
   if (literal === undefined || !isFunction(literal, 'Function'))
     return 'function';
@@ -5821,10 +5832,44 @@ function writtenSignatureOf(op: Expression): Type {
     type: types[i] ?? ('unknown' as Type),
   }));
   const required = requiredParameterCount(fixed);
+  const optArgs: NamedElement[] = slots.slice(required);
+  // A parameter with a default has that default in its slot, so that a
+  // named call that skips it receives the default. The parameters are not
+  // canonical yet, so the default is read as written
+  // (`uncanonicalParameterDefault()`). Only the defaults before the first
+  // one that cannot be given here get a slot default, because a default
+  // cannot follow an optional slot without one:
+  // - a symbol default, which is checked against the constants of the
+  //   block, and these are not declared yet when the block declares its
+  //   functions;
+  // - a default that is not a value, or that does not fit the type of its
+  //   parameter: the canonical form of the literal reports it;
+  // - the default of a parameter whose type has a type variable.
+  // A signature with a rest parameter holds no default. A named call that
+  // skips a parameter without a slot default is `argument-optional-skipped`.
+  const withDefaults: NamedElement[] = [];
+  if (rest < 0) {
+    for (const [i, slot] of optArgs.entries()) {
+      const op = optionalParameterDefault(fixed[required + i]);
+      const d = op === undefined ? undefined : uncanonicalParameterDefault(op);
+      if (
+        d === undefined ||
+        d.kind === 'symbol' ||
+        hasFreeTypeVariables(slot.type) ||
+        !boxParameterDefault(ce, d).type.matches(slot.type)
+      )
+        break;
+      withDefaults.push({ ...slot, default: d });
+    }
+  }
   return {
     kind: 'signature',
     ...(required > 0 ? { args: slots.slice(0, required) } : {}),
-    ...(required < slots.length ? { optArgs: slots.slice(required) } : {}),
+    ...(optArgs.length > 0
+      ? {
+          optArgs: [...withDefaults, ...optArgs.slice(withDefaults.length)],
+        }
+      : {}),
     ...restParameterSignatureTail(params),
     result: result ?? 'unknown',
   };

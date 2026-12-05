@@ -216,6 +216,25 @@ a parameter whose default is a value (`k = 1`), but not one whose default
 names a constant (`k = pi`): a local of the body can hide the constant, so
 give that argument.
 
+A local function with declared parameter types can be partially applied: a
+positional call with fewer arguments than its parameters gives the function
+of the other parameters. This does not apply when a parameter has a default
+or when the function has a rest parameter. A named call of such a function
+can skip a parameter whose default is a value (`k = 1`), but not a parameter
+whose default names a constant (`k = pi`), nor a parameter after it, and not
+when the function has a rest parameter:
+
+```epsil
+function outer(a) {
+  function g(x: real, y: real) { x * y }
+  function f(x: real, k = 1, y = 2) { x + k + y }
+  let h = g(a)
+  [h(4), f(a, y: 5)]
+}
+outer(3)
+// ➔ [12,9]
+```
+
 ### Effect specifiers
 
 A definition can state the effects that calling it may perform. The specifier

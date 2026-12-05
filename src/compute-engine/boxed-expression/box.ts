@@ -211,6 +211,8 @@ import {
   isProvisionalCaptureOpen,
   noteProvisionalCall,
 } from './provisional-application.js';
+import { curriedSignature } from './call-result-type.js';
+import { isFunctionStatementLocal } from './declared-local.js';
 import {
   freeNameHomeScope,
   unitEnvironmentOfOperands,
@@ -4610,9 +4612,20 @@ function makeCanonicalFunctionCore(
         ? undefined
         : (wildcardLiteral ??
           (isFunction(heldLiteral, 'Function') ? heldLiteral : undefined));
-      const checkedType = pinned
-        ? pinnedValidationSignature(valueType, boxedOps.length, pinnedLiteral)
-        : placeholderSlotsAs(valueType, def.value._signatureSkeleton, 'any');
+      // A positional call with fewer arguments of a local that a function
+      // statement declares with the signature of its literal is a partial
+      // application, as the call of a local function that writes no type:
+      // only the arguments that it supplies are checked
+      // (`isFunctionStatementLocal()`).
+      const partial =
+        !pinned &&
+        boxedOps.length > 0 &&
+        isFunctionStatementLocal(def.value) &&
+        curriedSignature(valueType, boxedOps) !== undefined;
+      const checkedType =
+        pinned || partial
+          ? pinnedValidationSignature(valueType, boxedOps.length, pinnedLiteral)
+          : placeholderSlotsAs(valueType, def.value._signatureSkeleton, 'any');
       const enforcesAnnotations =
         pinnedLiteral !== undefined &&
         isFunction(pinnedLiteral, 'Function') &&

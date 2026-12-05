@@ -356,3 +356,159 @@ describe('A FUNCTION STATEMENT OF A PROGRAM THAT RUNS IN A CHILD SCOPE', () => {
     });
   });
 });
+
+// CE-2371: a function statement in a block whose literal writes a type
+// declares a local whose type is that signature (`writtenSignatureOf()`). A
+// positional call with fewer arguments was checked against the whole
+// signature, so it gave `missing` instead of a partial application, and the
+// optional slots of the signature had no default, so a named call that
+// skipped one was `argument-optional-skipped`.
+
+function runTyped(source: string) {
+  const ce = new ComputeEngine();
+  const r = executeEpsil(ce, source);
+  return {
+    codes: r.diagnostics.map((d) => d.code),
+    value: r.value?.toString(),
+  };
+}
+
+function checkTyped(source: string) {
+  return checkEpsil(new ComputeEngine(), source).diagnostics.map((d) => d.code);
+}
+
+describe('CE-2371: partial application of a local function with types', () => {
+  const witness =
+    'do { function g(x: real, y: real) { x + y }; let h = g(1); h(2) }';
+
+  test('the witness runs', () => {
+    expect(runTyped(witness)).toEqual({ codes: [], value: '3' });
+  });
+
+  test('the witness checks with no diagnostic', () => {
+    expect(checkTyped(witness)).toEqual([]);
+  });
+
+  test('a call of the partial application', () => {
+    expect(
+      runTyped('do { function g(x: real, y: real) -> real { x + y }; g(1)(2) }')
+    ).toEqual({ codes: [], value: '3' });
+  });
+
+  test('two of three arguments', () => {
+    expect(
+      runTyped(
+        'do { function g(x: real, y: real, z: real) { x + y * z }; let h = g(1, 2); h(3) }'
+      )
+    ).toEqual({ codes: [], value: '7' });
+  });
+
+  test('in the body of a function', () => {
+    expect(
+      runTyped(`function outer(a) { function g(x: real, y: real) { x * y }; let h = g(a); h(4) }
+outer(3)`)
+    ).toEqual({ codes: [], value: '12' });
+  });
+
+  test('as the callback of map', () => {
+    expect(
+      runTyped(
+        'do { function g(x: real, y: real) { x + y }; map(g(10), [1, 2]) }'
+      )
+    ).toEqual({ codes: [], value: '[11,12]' });
+  });
+
+  test('a supplied argument is still checked', () => {
+    expect(
+      runTyped('do { function g(x: real, y: real) { x + y }; g("a") }').codes
+    ).toEqual(['incompatible-type']);
+  });
+
+  test('a call with no argument is still missing', () => {
+    expect(
+      runTyped('do { function g(x: real, y: real) { x + y }; g() }').codes
+    ).toEqual(['missing']);
+  });
+
+  test('a function with a parameter with a default is not curried', () => {
+    expect(
+      runTyped('do { function g(x: real, y: real, k = 1) { x + y + k }; g(1) }')
+        .codes
+    ).toEqual(['missing']);
+  });
+});
+
+describe('CE-2371: a named call of a local function with types skips a default', () => {
+  const witness = `function outer(a) { function f(x: real, k = 1, y = 2) { x + k + y }; f(a, y: 5) }
+outer(3)`;
+
+  test('the witness runs', () => {
+    expect(runTyped(witness)).toEqual({ codes: [], value: '9' });
+  });
+
+  test('the witness checks with no diagnostic', () => {
+    expect(checkTyped(witness)).toEqual([]);
+  });
+
+  test('every name, in another order', () => {
+    expect(
+      runTyped(
+        'do { function g(x: real, k = 1, y = 2) { x + k + y }; g(1, y: 5, k: 3) }'
+      )
+    ).toEqual({ codes: [], value: '9' });
+  });
+
+  test('an empty dictionary default before a number default', () => {
+    expect(
+      runTyped('do { function f(x: real, opts = {}, k = 1) { x + k }; f(2) }')
+    ).toEqual({ codes: [], value: '3' });
+    expect(
+      runTyped(
+        'do { function f(x: real, opts = {}, k = 1) { x + k }; f(2, k: 3) }'
+      )
+    ).toEqual({ codes: [], value: '5' });
+  });
+
+  test('a negative number default', () => {
+    expect(
+      runTyped(
+        'do { function f(x: real, k = -1, y = 2) { x + k + y }; f(1, y: 5) }'
+      )
+    ).toEqual({ codes: [], value: '5' });
+  });
+
+  test('a default that names a constant of the block', () => {
+    expect(
+      runTyped(`function g() { const W = 5; function f(k: real = W) { k + 1 }; f() }
+g()`)
+    ).toEqual({ codes: [], value: '6' });
+  });
+
+  test('a named call cannot skip a default that names a constant', () => {
+    expect(
+      runTyped(`function outer(a) { function f(x: real, k = pi, y = 2) { x + k + y }; f(a, y: 5) }
+outer(3)`).codes
+    ).toContain('argument-optional-skipped');
+  });
+
+  test('a named call skips a value default before a constant default', () => {
+    expect(
+      runTyped(
+        'do { function f(x: real, k = 1, y = pi) { x + k + y }; f(2, y: 5) }'
+      )
+    ).toEqual({ codes: [], value: '8' });
+  });
+
+  test('a default that does not fit its type is still reported', () => {
+    expect(
+      runTyped('do { function f(k: real = "a") { k }; f() }').codes
+    ).toContain('incompatible-type');
+  });
+
+  test('a named self-call that skips a default', () => {
+    expect(
+      runTyped(`function outer(a) { function f(x: real, k = 1, y = 2) { if x > 10 { x } else { f(x + k + y, y: 5) } }; f(a) }
+outer(1)`)
+    ).toEqual({ codes: [], value: '16' });
+  });
+});
