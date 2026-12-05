@@ -110,6 +110,16 @@
 
 ### Resolved Issues
 
+- **`subs()` of the variable of an indefinite integral whose limit names no
+  variable gives the antiderivative at that value** (CE-2397). With
+  `e = ce.box(['Integrate', ['Multiply', 'y', 'z'], ['Limits', 'Nothing', 'Nothing', 'Nothing']])`,
+  `e.subs({ y: 'b' }).evaluate()` gave `b·y·z`: the integrand was changed and
+  then integrated in `y`. It now gives `z·b²/2`, as `Integrate(y·z, y)` does.
+  In the structural and raw forms of an integrand that is a function literal,
+  `Integrate(Function(y·z, y), Limits(Nothing, Nothing, Nothing))`, the
+  variable is now free too: `freeVariables` lists `y`, and `subs()` gives the
+  antiderivative at the value.
+
 - **In Epsil, a local of a member of a conditional conformance can have the
   type of a clause variable or `Self`** (CE-2391). With
   `type list<T> is Sized where T is Sized { function size(self) -> string { let a: T = self[1]; a.size() } }`,

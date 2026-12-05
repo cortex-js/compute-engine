@@ -26055,6 +26055,12 @@ function pointEntries(
       const v = firstSymbol(op);
       if (isSymbol(v) && indefinite.has(v.symbol)) candidates.push(v);
     }
+    // An indefinite limit that names no variable (`Limits(Nothing, Nothing,
+    // Nothing)`) takes a parameter of the literal of the integrand
+    // (`indefiniteIntegralVariables()`): no clause holds its name.
+    for (const name of indefinite)
+      if (!candidates.some((v) => isSymbol(v, name)))
+        candidates.push(expr.engine.symbol(name, { canonical: false }));
   } else return undefined;
 
   const variables: Expression[] = [];
