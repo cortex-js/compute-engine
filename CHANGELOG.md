@@ -110,6 +110,17 @@
 
 ### Resolved Issues
 
+- **Under `.N()`, a rounding function or a comparison in a user function gives
+  the exact result for a local copy of the argument, an argument that the body
+  changed, and the argument of a deeper recursive call** (CE-2385). With
+  `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
+  `r((25! − 1)/(2·24!) + 18).N()` gave `59`; it now gives `58`, as `evaluate()`
+  does. With `p := x ↦ Block(x := x − 10, If(x < 30, Return(Floor(x))), p(x))`,
+  `p((25! − 1)/24!).N()` gave `15`; it now gives `14`. With
+  `k := x ↦ h(x + 1)` and `h := x ↦ Block(If(x > 1, Return(Floor(x))), 0)`,
+  `k((25! − 1)/24!).N()` gave `26`; it now gives `25`. The condition of an `If`
+  in such a body reads the exact argument too.
+
 - **A read of one element of a list comprehension at a positive index
   evaluates its collections once** (CE-2377). In Epsil, with `let c = 5`, the
   program `let L = [b for a in [1], b in (do { c = c + 1; [c] })]`,

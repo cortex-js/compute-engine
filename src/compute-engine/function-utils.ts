@@ -131,6 +131,7 @@ import {
   callFrameBodyOf,
   chainContains,
   activationOnLinks,
+  activationRecordOf,
   functionValueTemplateOf,
   registerCallFrame,
   registerFunctionValueScope,
@@ -182,10 +183,14 @@ import {
 import { isLibraryOperator, isShadowOf } from './library-shadowing.js';
 import { isScratchBinding } from './scratch-scopes.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
-import { isExactRealLiteral } from './boxed-expression/constraint-subject.js';
+import {
+  boundValueIsExactSource,
+  isExactRealLiteral,
+} from './boxed-expression/constraint-subject.js';
 import { JUMP_FUNCTIONS } from './jump-functions.js';
 import {
   exactArgumentSourceOf,
+  hasExactSourceEntries,
   setExactArgumentSource,
 } from './boxed-expression/exact-argument-source.js';
 import {
@@ -3532,8 +3537,14 @@ export type ApplyOptions = Partial<EvaluateOptions> & {
  *   f(x) + 1`), its exact value when it holds one (a global `y`), the
  *   expression it holds when that expression has the properties of the
  *   next rule, or the symbol itself for a constant such as `Pi`;
- * - an expression with no free symbol (`(25! − 1)/24!`, `Sum(1/k, k, 1,
- *   n)` with a literal `n`) is itself when it is transitively pure;
+ * - an expression with no free symbol that reads no variable
+ *   (`(25! − 1)/24!`, `Sum(1/k, k, 1, n)` with a literal `n`) is itself
+ *   when it is transitively pure;
+ * - a pure expression that reads a variable (`x − 1` in a recursive call)
+ *   is itself with the source of each symbol in its place: the recorded
+ *   argument of a parameter, the exact value of a variable
+ *   (`exactSourceOfComputed`); with the symbol in place, the re-read in
+ *   the callee would read a parameter of the callee of the same name;
  * - anything else is not recorded: the body then reads the float.
  * Nothing is evaluated here: the cost of an exact evaluation is paid only
  * by a re-read near a jump.
@@ -3562,6 +3573,22 @@ export function exactArgumentSources(
     readsVariable(ce, source)
       ? undefined
       : source
+  );
+}
+
+/**
+ * True when a call records its written arguments (`exactArgumentSources`):
+ * under `.N()`, or when an activation of the current scopes records an
+ * entry (`hasExactSourceEntries`), so that the recursive call of a body
+ * that runs exactly passes on an entry computed from the caller's.
+ */
+export function recordsWrittenArguments(
+  ce: ComputeEngine,
+  numericApproximation: boolean | undefined
+): boolean {
+  return (
+    numericApproximation === true ||
+    hasExactSourceEntries(ce.context.lexicalScope)
   );
 }
 
@@ -3605,8 +3632,175 @@ function exactArgumentSource(
     // pure, and it means the same from inside the function.
     return def.value.isConstant ? op : undefined;
   }
-  if (!isFunction(op) || containsFreeSymbol(op)) return undefined;
-  return pure ? op : undefined;
+  if (!isFunction(op) || !pure || containsFreeSymbol(op)) return undefined;
+  // A source is read again from inside the callee, where the name of a
+  // parameter or a local of the caller can be a parameter of the callee:
+  // with `k := x ↦ h(x + 1)`, the source `x + 1` read in `h` added 1 to
+  // the `x` of `h`. So an operand that reads such a name records the
+  // values of its variables in their place. An operand that reads only
+  // global variables is recorded as it is.
+  return readsActivationVariable(ce, op)
+    ? exactSourceOfComputed(ce, op, false)
+    : op;
+}
+
+/**
+ * True when `expr` reads a parameter or a local of a running user
+ * function: a symbol whose value definition an activation on the current
+ * scopes holds (`activationRecordOf`).
+ */
+function readsActivationVariable(ce: ComputeEngine, expr: Expression): boolean {
+  const scope = ce.context.lexicalScope;
+  return expr.symbols.some((s) => {
+    const def = ce.lookupDefinition(s);
+    return (
+      def !== undefined &&
+      'value' in def &&
+      activationRecordOf(def.value, scope) !== undefined
+    );
+  });
+}
+
+/**
+ * The bounds of an expression that `exactSourceOfComputed()` records: its
+ * number of nodes, and an estimate of the number of digits of its exact
+ * value (`exactSizeWithin`). Each level of a recursion or each assignment
+ * that computes from a recorded entry nests the entry once more, and an
+ * exact rational that goes through a step that reads the parameter twice
+ * (`4z(1 − z)`, which the substitution folds to one rational) doubles its
+ * digits at each level: eighteen levels took 44 s. The bounds keep both
+ * the recording and the exact re-read near a jump to a few operations on
+ * numbers of at most about 1000 digits (`100!` has 158). A longer chain
+ * records nothing, and the jump reads the float, as it did with no entry.
+ */
+const MAX_COMPUTED_SOURCE_NODES = 32;
+const MAX_COMPUTED_SOURCE_DIGITS = 1000;
+
+/**
+ * The exact expression behind the value of `expr` in the current scope,
+ * when `expr` computes from a parameter or a local whose activation
+ * records an exact source (`exact-argument-source.ts`), or `undefined`.
+ *
+ * A body that can iterate keeps the float of its argument, and a jump
+ * re-reads the recorded argument near the jump (`exactRealValueOf`,
+ * `boxed-expression/constraint-subject.ts`). A value computed from the
+ * parameter had no entry: the argument `x − 1` of a recursive call, the
+ * local `y := x`, the parameter after `x := x − 10`. So the jump read the
+ * float: with `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
+ * `r((25! − 1)/(2·24!) + 18).N()` was 59, where the value is 58. The entry
+ * of such a value is `expr` with each recorded source in place of its
+ * symbol: `(25! − 1)/(2·24!) + 18 − 1`.
+ *
+ * `expr` is a symbol or applies library operators that are not scoped
+ * (`isCheapWrittenArgument`), and it is transitively pure, as a recorded
+ * argument is. Each symbol in it is a constant or has an exact source: the
+ * entry of its activation, or its value when that is an exact real number.
+ * So the result reads no variable, and means the same in another frame and
+ * after the variables change. With `requireEntry`, `undefined` when no
+ * symbol has an entry that differs from its bound value
+ * (`boundValueIsExactSource`): the value of `expr` is then exact already,
+ * or there is no exact value to read, and an assignment pays nothing more.
+ * `undefined` too when the result is outside the bounds of
+ * `MAX_COMPUTED_SOURCE_NODES` and `MAX_COMPUTED_SOURCE_DIGITS`.
+ */
+export function exactSourceOfComputed(
+  ce: ComputeEngine,
+  expr: Expression,
+  requireEntry = true
+): Expression | undefined {
+  if (isFunction(expr) ? !isCheapWrittenArgument(expr) : !isSymbol(expr))
+    return undefined;
+  const scope = ce.context.lexicalScope;
+  // With no prototype, a parameter named `constructor` is not already a key.
+  const substitution: Record<string, Expression> = Object.create(null);
+  let readsEntry = false;
+  for (const name of expr.symbols) {
+    const def = ce.lookupDefinition(name);
+    if (def === undefined || !('value' in def)) return undefined;
+    const entry = exactArgumentSourceOf(def.value, scope);
+    if (entry !== undefined) {
+      // An entry that reads a variable (`a + 10⁻³⁰` for a global `a`) is
+      // not passed on: the body can assign the variable before the new
+      // entry is read again, and `Floor(y)` for `y := x + 1` would then
+      // read the new value of `a`.
+      if (readsVariable(ce, entry)) return undefined;
+      substitution[name] = entry;
+      if (!boundValueIsExactSource(def.value.value, entry)) readsEntry = true;
+      continue;
+    }
+    // The rules of a symbol argument (`exactArgumentSource`). A held
+    // expression that reads a variable is not substituted, as an entry
+    // that reads one is not.
+    const value = def.value.value;
+    if (
+      value !== undefined &&
+      (isExactRealLiteral(value) ||
+        (isFunction(value) &&
+          !containsFreeSymbol(value) &&
+          !readsVariable(ce, value) &&
+          isTransitivelyPure(value)))
+    )
+      substitution[name] = value;
+    else if (!def.value.isConstant) return undefined;
+  }
+  if ((requireEntry && !readsEntry) || !isTransitivelyPure(expr))
+    return undefined;
+  // Each substituted source is within the bounds, so the substitution
+  // folds numbers of a bounded size only.
+  const source = expr.subs(substitution);
+  return exactSizeWithin(source) ? source : undefined;
+}
+
+/**
+ * True when `expr` has at most `MAX_COMPUTED_SOURCE_NODES` nodes and the
+ * estimated number of digits of its exact value is at most
+ * `MAX_COMPUTED_SOURCE_DIGITS`. The estimate of a number literal is the
+ * length of its text; of a power `b^n` with a literal `n`, the estimate of
+ * `b` times `max(1, |n|)`; of `n!` or `Γ(n)` with a literal `n`,
+ * `n·log₁₀ n + 1`; of `Binomial(n, k)` with a literal `n`, `0.31·n + 1`;
+ * of a scoped node (a `Sum`), unbounded; of any other node, the sum of
+ * the estimates of its operands (an upper
+ * bound for a sum and a product). A power whose exponent is not a literal,
+ * and one of these functions of an operand that is not a literal, can grow
+ * faster than its operands: the source is not recorded.
+ */
+function exactSizeWithin(expr: Expression): boolean {
+  let nodes = 0;
+  const literal = (x: Expression | undefined): number | undefined =>
+    x !== undefined && isNumber(x) && Number.isFinite(x.re)
+      ? Math.abs(x.re)
+      : undefined;
+  const digits = (node: Expression): number => {
+    nodes += 1;
+    if (nodes > MAX_COMPUTED_SOURCE_NODES) return Infinity;
+    if (isNumber(node)) return node.toString().length;
+    if (!isFunction(node)) return 1;
+    // A `Sum` or a `Product` (from a recorded argument) can have many more
+    // digits than its operands: `Product(k, k, 1, 500)` is `500!`.
+    if (node.isScoped) return Infinity;
+    const op = node.operator;
+    if (op === 'Power') {
+      const n = literal(node.op2);
+      if (node.nops !== 2 || n === undefined) return Infinity;
+      nodes += 1;
+      return digits(node.op1) * Math.max(1, n);
+    }
+    if (op === 'Factorial' || op === 'Factorial2' || op === 'Gamma') {
+      const n = literal(node.op1);
+      return n === undefined ? Infinity : n * Math.log10(Math.max(n, 1)) + 1;
+    }
+    if (op === 'Binomial') {
+      const n = literal(node.op1);
+      return n === undefined ? Infinity : 0.31 * n + 1;
+    }
+    let total = 0;
+    for (const op of node.ops) {
+      total += digits(op);
+      if (total > MAX_COMPUTED_SOURCE_DIGITS) return Infinity;
+    }
+    return total;
+  };
+  return digits(expr) <= MAX_COMPUTED_SOURCE_DIGITS;
 }
 
 /**
@@ -3685,9 +3879,10 @@ function isCheapWrittenArgument(source: Expression): boolean {
  * times took 52 s, where the float took 14 ms). A jump in a statement of
  * such a body that runs exactly re-reads the written argument when its
  * operand reads the parameter (`readsApproximatedParameter`,
- * `boxed-expression/constraint-subject.ts`); a jump whose operand is a local
- * that holds the parameter, or a parameter that the body assigned or that
- * a recursive call computed from its own parameter, reads the float.
+ * `boxed-expression/constraint-subject.ts`). A local that holds a value
+ * computed from the parameter, a parameter that the body assigned, and the
+ * parameter of a recursive call whose argument computes from the parameter
+ * have an entry of their own (`exactSourceOfComputed`).
  */
 function exactBoundArguments(
   ce: ComputeEngine,
@@ -10860,11 +11055,37 @@ function makeLambda(
     // not used.
     const asyncOnly =
       options?.awaitStatements === true && hasAsyncOnlyApplication(body, true);
-    const memoArgs = applicationMemoArgs(
+    // A recorded written argument that is not its approximation
+    // (`exactArgumentSources`) can change the value of the body near a
+    // jump, so the key spells it too (`S`): a call `r(29.5)` that a float
+    // wrote does not read the value of a call whose `29.5` stood for
+    // `(25! − 1)/(2·24!) + 17`, and a tree recursion over such an argument
+    // still reads its repeated calls from the memo. A source that reads a
+    // variable (`a/2` for a global `a`) has another value after an
+    // assignment to `a`, and the same text: no memo then.
+    const writtenSources = options?.exactSources;
+    const baseMemoArgs = applicationMemoArgs(
       evaluatedArgs,
       iterationStatements,
       asyncOnly
     );
+    const differing =
+      baseMemoArgs === undefined || writtenSources === undefined
+        ? []
+        : writtenSources.filter(
+            (s, i): s is Expression =>
+              s !== undefined &&
+              evaluatedArgs[i] !== undefined &&
+              !isSameWritten(s, evaluatedArgs[i])
+          );
+    const memoArgs =
+      differing.length === 0
+        ? baseMemoArgs
+        : differing.some((s) => readsVariable(ce, s))
+          ? undefined
+          : `${baseMemoArgs}S${writtenSources!
+              .map((s) => (s === undefined ? '' : JSON.stringify(s.json)))
+              .join('|')}`;
     const numeric = options?.numericApproximation === true;
     const memoKey =
       memoArgs === undefined

@@ -222,6 +222,7 @@ import {
   getMatchPlan,
 } from '../boxed-expression/match-dispatch.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
   evaluateChainForCondition,
   isNearTiePair,
@@ -2436,10 +2437,17 @@ function evaluateCondition(
     //   as `g(n) := If(n < 1, 0, If(g(n − 1) > 5, 1, 2))`, a second
     //   evaluation of `g(n − 1)` at each level can make the cost
     //   exponential.
+    // In an exact evaluation, an operand that reads a parameter bound to
+    // the float of its argument is given as written in the same way
+    // (`readsApproximatedParameter`): a statement of a recursive body runs
+    // exactly under `.N()`, and the relation then re-reads the recorded
+    // argument near the tie, as `Floor(x)` in the same body does. With
+    // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
     let relationOps = ops;
     if (
-      numericApproximation &&
       ops.length === c.nops &&
+      (numericApproximation ||
+        c.ops.some((x, i) => readsApproximatedParameter(x, ops[i]))) &&
       c.ops.every((x) => isTransitivelyPure(x))
     ) {
       relationOps = ops.map((v, i) =>

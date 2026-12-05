@@ -79,6 +79,7 @@ import {
   applicable,
   capturedValueMismatchNow,
   exactArgumentSources,
+  recordsWrittenArguments,
   isUndecidedLiteralApplication,
   declarationTypedFunctionLiteral,
   withCallerCapturedCheck,
@@ -2980,10 +2981,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         xs: ReadonlyArray<Expression>,
         options: { numericApproximation?: boolean; expression?: Expression }
       ) =>
-        options.numericApproximation === true &&
         options.expression !== undefined &&
         isFunction(options.expression) &&
-        options.expression.nops === xs.length
+        options.expression.nops === xs.length &&
+        recordsWrittenArguments(this.engine, options.numericApproximation)
           ? exactArgumentSources(this.engine, options.expression.ops)
           : undefined;
       // The signature that the engine derived from the literal when the

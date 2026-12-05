@@ -562,6 +562,7 @@ import {
   callableApplication,
   capturedValueMismatchNow,
   exactArgumentSources,
+  recordsWrittenArguments,
   freeNamesForSubs,
   heldBlockUndecidedLocals,
   isApplicableDef,
@@ -19587,8 +19588,11 @@ function applyFunctionLiteralWith(
     // `f := x ↦ Floor(x)` was 25 where `Floor((25! − 1)/24!).N()` is 24.
     // The arguments themselves stay the approximations: nothing is
     // evaluated twice, and the exact evaluation is paid only by a re-read.
+    // A recursive call in a body that runs exactly records them too
+    // (`recordsWrittenArguments`).
     const exactSources =
-      options?.numericApproximation === true && ops.length === expr.ops.length
+      ops.length === expr.ops.length &&
+      recordsWrittenArguments(expr.engine, options?.numericApproximation)
         ? exactArgumentSources(expr.engine, expr.ops)
         : undefined;
     return apply(

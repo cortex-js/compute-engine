@@ -318,7 +318,7 @@ export function readsApproximatedParameter(
  * `re` is `n` rounded, and rounding is monotone, so `|re| < 2^53`
  * (`Number.isSafeInteger`) holds only when `|n| < 2^53`, where `re` is `n`.
  */
-function boundValueIsExactSource(
+export function boundValueIsExactSource(
   bound: Expression | undefined,
   source: Expression
 ): boolean {

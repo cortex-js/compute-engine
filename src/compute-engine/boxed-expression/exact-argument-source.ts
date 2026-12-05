@@ -29,7 +29,10 @@ import { activationValuesOf } from './ambient-chain.js';
  * `x := x − 10` in the body, the argument is not the value of `x`, and
  * `Floor(x)` reads the value `x` holds. An assignment stores a new value
  * object in the activation (`BoxedValueDefinition.value`), so the test is
- * one comparison of identity.
+ * one comparison of identity. An assignment that computes the new value
+ * from recorded entries records the computed expression in its turn
+ * (`setExactValueSource`), and so does a recursive call whose argument
+ * computes from them (`exactArgumentSources`).
  */
 const EXACT_ARGUMENT_SOURCES = new WeakMap<
   Scope,
@@ -49,6 +52,45 @@ export function setExactArgumentSource(
   if (sources === undefined)
     EXACT_ARGUMENT_SOURCES.set(frame, (sources = new Map()));
   sources.set(def, { source, bound: values.get(def) });
+}
+
+/**
+ * Record `source` as the exact expression behind the value that the
+ * parameter or local `def` holds now, in the first activation on the
+ * scopes from `from` that holds `def`; nothing when no activation holds
+ * it (a global). The entry stands for `def` while `def` holds that value.
+ * An assignment in the body records the value it wrote, computed from
+ * recorded arguments (`exactSourceOfComputed` in `function-utils.ts`):
+ * after `x := x − 10`, the entry of `x` is the argument minus 10.
+ */
+export function setExactValueSource(
+  def: object,
+  from: Scope | null | undefined,
+  source: Expression
+): void {
+  for (let s = from; s != null; s = s.parent) {
+    const values = activationValuesOf(s);
+    if (values?.has(def)) {
+      setExactArgumentSource(s, def, source);
+      return;
+    }
+  }
+}
+
+/**
+ * True when an activation on the scopes from `from` records an entry.
+ *
+ * A call records its written arguments under `.N()`. A call with no
+ * numeric request records them too when the caller has entries: a body
+ * that can iterate runs exactly, and the argument `x − 1` of its recursive
+ * call is an entry computed from the caller's (`exactSourceOfComputed` in
+ * `function-utils.ts`). A call frame's parent is the scope of the
+ * definition, so the walk is short.
+ */
+export function hasExactSourceEntries(from: Scope | null | undefined): boolean {
+  for (let s = from; s != null; s = s.parent)
+    if (EXACT_ARGUMENT_SOURCES.has(s)) return true;
+  return false;
 }
 
 /** The written argument behind the parameter `def` in the call frame that

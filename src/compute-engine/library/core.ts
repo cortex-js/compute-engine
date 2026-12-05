@@ -98,6 +98,8 @@ import {
   captureAtCreation,
   callFrameReceivedCollection,
   exactArgumentSources,
+  exactSourceOfComputed,
+  recordsWrittenArguments,
   inlineCallParameters,
   isPayloadMarkerOfApplication,
   literalArgumentsWithDefaults,
@@ -110,6 +112,7 @@ import {
   activationRecordOf,
   scopeActivationTemplate,
 } from '../boxed-expression/ambient-chain.js';
+import { setExactValueSource } from '../boxed-expression/exact-argument-source.js';
 import {
   isDeclaredLocal,
   markAssignedLocal,
@@ -2158,10 +2161,10 @@ function applyApplicationOptions(
   // `boxed-function.ts`), so that a jump in the body reads the exact value of
   // its operand: `Apply(x ↦ Floor(x), (25! − 1)/24!).N()` was 25, for 24.
   const exactSources =
-    numericApproximation &&
     expression !== undefined &&
     isFunction(expression) &&
-    expression.nops === ops.length
+    expression.nops === ops.length &&
+    recordsWrittenArguments(engine, numericApproximation)
       ? exactArgumentSources(engine, expression.ops.slice(1))
       : undefined;
   // The breadcrumb of a surplus argument names this `Apply`, whose first
@@ -16327,6 +16330,8 @@ function* assignSteps(
     const failed = elementRebindingFailure(ce, symbolName, val);
     if (failed !== undefined) return failed;
   }
+  // Read before the write: `x := x − 10` computes from the entry of `x`.
+  const exactSource = assignedExactSource(ce, symbolName, op2, val);
   // A violated definition-annotation contract (an explicit effect
   // annotation the body's inferred effects do not fit) is not installed
   // and surfaces as an `incompatible-type` error VALUE — the same shape
@@ -16361,6 +16366,14 @@ function* assignSteps(
       }
       ce._setSymbolValue(symbolName, val);
     } else ce.assign(symbolName, val);
+    // Recorded only when the activation holds the written value, as for
+    // `Declare`: the entry stands for the value it is bound to.
+    if (exactSource !== undefined && exactSource.def.value === val)
+      setExactValueSource(
+        exactSource.def,
+        ce.context.lexicalScope,
+        exactSource.source
+      );
   } catch (e) {
     if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
     if (isTypeCompatibilityError(e)) return typeCompatibilityErrorValue(ce, e);
@@ -16370,6 +16383,38 @@ function* assignSteps(
     throw e;
   }
   return val;
+}
+
+/**
+ * The exact expression behind the float `val` that an assignment writes to
+ * the parameter or local `name` of a running user function, with the
+ * definition of `name`, or `undefined`.
+ *
+ * A jump near its point re-reads the exact source that the activation
+ * records for a parameter or a local (`exact-argument-source.ts`). An
+ * assignment replaces the value, and the entry of the old value no longer
+ * stands for it. When the written expression `value` computes from
+ * recorded entries (`exactSourceOfComputed`), its exact source is recorded
+ * for the new value: with `x := x − 10` in the body, `Floor(x)` near the
+ * jump reads the argument minus 10, not the float of it. Read before the
+ * write, which changes the entry of `x`.
+ */
+function assignedExactSource(
+  ce: ComputeEngine,
+  name: string,
+  value: Expression,
+  val: Expression
+): { def: BoxedValueDefinition; source: Expression } | undefined {
+  if (!isNumber(val) || val.isExact) return undefined;
+  const def = ce.lookupDefinition(name);
+  if (
+    def === undefined ||
+    !isValueDef(def) ||
+    activationRecordOf(def.value, ce.context.lexicalScope) === undefined
+  )
+    return undefined;
+  const source = exactSourceOfComputed(ce, value);
+  return source === undefined ? undefined : { def: def.value, source };
 }
 
 /**
@@ -16732,12 +16777,21 @@ function* declareValueSteps(
   // narrowed character IS the declared value, so it replaces the
   // evaluation of the operand rather than being applied after it.
   let value: Expression | undefined;
+  // Read while the binding of a previous run is hidden, as the value is.
+  let valueExactSource: Expression | undefined;
   try {
     // A lazy collection that reads a variable is stored as the list
     // of its elements (`assignedValue`).
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
       (hasValue ? assignedValue(ce, yield valueSource!) : undefined);
+    if (
+      value !== undefined &&
+      isNumber(value) &&
+      !value.isExact &&
+      isSymbol(ops[0])
+    )
+      valueExactSource = exactSourceOfComputed(ce, valueSource!);
   } finally {
     for (const [symbolName, def] of hiddenStatementBindings) {
       currentScopeBindings.set(symbolName, def);
@@ -17249,6 +17303,14 @@ function* declareValueSteps(
     if (isTypeCompatibilityError(e))
       return typeCompatibilityErrorValue(ce, e, ops[0]);
     throw e;
+  }
+  // The exact source of a float initial value computed from recorded
+  // entries, for a local of a running user function, as `Assign` records
+  // it (`assignedExactSource`): `y := x` stands for the argument of `x`.
+  if (valueExactSource !== undefined) {
+    const def = ce.lookupDefinition(symbolName);
+    if (def !== undefined && isValueDef(def) && def.value.value === value)
+      setExactValueSource(def.value, ce.context.lexicalScope, valueExactSource);
   }
   didDeclare?.();
   return hasValue ? value : ce.Nothing;
