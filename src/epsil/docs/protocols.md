@@ -578,6 +578,25 @@ unless `string` is made `Summable` too. The conformance is recursive for
 free — `list<list<integer>>` conforms because `list<integer>` does, as the
 second call shows.
 
+In the body of a member, the type of a local or of a type test (`x is T`)
+can name a clause variable or `Self`. Each call reads them at its receiver: for a `list<list<integer>>`,
+`T` is `list<integer>` and `Self` is `list<list<integer>>`.
+
+```epsil
+protocol Describe { function describe(self: Self) -> string }
+type integer is Describe { function describe(self) -> string { "integer" } }
+
+type list<T> is Describe where T is Describe {
+  function describe(self: list<T>) -> string {
+    let first: T = self[1]
+    describe(first)
+  }
+}
+
+describe([[1, 2], [3]])
+// ➔ "integer"
+```
+
 ### No effect specifiers on a conditional member
 
 A member of a **conditional** conformance may not carry an

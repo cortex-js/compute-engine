@@ -110,6 +110,16 @@
 
 ### Resolved Issues
 
+- **In Epsil, a local of a member of a conditional conformance can have the
+  type of a clause variable or `Self`** (CE-2391). With
+  `type list<T> is Sized where T is Sized { function size(self) -> string { let a: T = self[1]; a.size() } }`,
+  each call of `size` gave the error `invalid-type-declaration` (`Unknown type
+  "T"`). In the body, each clause variable is now the type that it has at the
+  receiver, and `Self` is the head with these types: for `[1.5, 2.5].size()`,
+  `T` is `real`, `Self` is `list<real>`, and `a` holds `1.5`. This applies to
+  the annotation of a local (`let a: T`, `let s: Self`) and to a type test
+  (`x is T`), not to a parameter of the member.
+
 - **A function that assigns a list to its own parameter is no longer typed as
   returning a number** (CE-2389). With `K: (broadcastable<unknown>) -> number`,
   the function `x ↦ Block(x := [0, 0], K(x))` was typed
