@@ -100,6 +100,13 @@
 
 ### Resolved Issues
 
+- **In Epsil, `quantity(121, min)` is 121 minutes** (CE-2428). A unit name that
+  is also the name of a library function (`min`, `lb`, `arcsec`) became the
+  function (`Min`, `Lb`, `Arcsec`), so the quantity had an unknown unit and
+  `unitConvert(quantity(42.195, km) / quantity(121, min), "km/h")` was an
+  error. In the unit operand of `quantity`, `unitConvert`, `isCompatibleUnit`
+  and `unitDimension`, such a name is now the unit.
+
 - **With the integration rules of `loadIntegrationRules()`, an integral of a
   square root of `a + a sech(c + d x)` or `a + b cosh(c + d x)` has an answer**
   (CE-2426). `∫√(a + a sech(c + d x)) dx` and `∫√(a + b cosh(x)) dx` stayed

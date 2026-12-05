@@ -28,12 +28,12 @@ unitConvert(quantity(36, "km/h"), "m/s")
 // ➔ 10 m/s
 ```
 
-Write a unit as a string when its name is also the name of a function, such
-as `min` (minute) or `lb` (pound): a bare `min` is the function `min`, not
-the unit.
+In a unit operand, a name is the unit also when it is the name of a
+function, such as `min` (minute) or `lb` (pound). In another place, a bare
+`min` is the function `min`.
 
 ```epsil
-unitConvert(quantity(2, h), "min")
+unitConvert(quantity(2, h), min)
 // ➔ 120 min
 ```
 

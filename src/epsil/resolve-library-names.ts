@@ -20,6 +20,8 @@ import {
   ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
 } from '../compute-engine/boxed-expression/function-literal.js';
+import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
+import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
 
 import { canonicalLibraryName } from './library-names.js';
 import {
@@ -790,8 +792,64 @@ export function definedOutsideProgram(
 }
 
 /**
+ * The operands that the unit functions read as a unit: by position, and by
+ * the name of the parameter for a named argument (`quantity(2, unit: min)`).
+ * A unit symbol there keeps its name, also when it is a library spelling
+ * (`min`, `lb`, `arcsec`).
+ */
+type UnitOperands = {
+  readonly positions: readonly number[];
+  readonly name?: string;
+};
+const UNIT_OPERANDS: ReadonlyMap<string, UnitOperands> = new Map([
+  ['Quantity', { positions: [2], name: 'unit' }],
+  ['UnitConvert', { positions: [2], name: 'unit' }],
+  ['IsCompatibleUnit', { positions: [1, 2] }],
+  ['UnitDimension', { positions: [1] }],
+]);
+
+/**
+ * The operators of a compound unit (`km/min`, `m/s^2`, `sqrt(Hz)`), as the
+ * unit decoder of `library/units.ts` reads them.
+ */
+const UNIT_ALGEBRA: ReadonlySet<string> = new Set([
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Root',
+]);
+
+/** The library name of a qualified callee `Module(name)`, if `node` is one. */
+function qualifiedCallee(node: unknown): string | undefined {
+  if (node === null || typeof node !== 'object' || !('fn' in node))
+    return undefined;
+  const fn = node.fn as unknown[];
+  if (fn[0] !== 'Module' || fn.length !== 2) return undefined;
+  const name = fn[1];
+  return name !== null && typeof name === 'object' && 'sym' in name
+    ? (name.sym as string)
+    : undefined;
+}
+
+/** The name and the value of a named argument `name: value`, if `node` is one. */
+function namedArgument(
+  node: unknown
+): { name: string; value: MathJsonExpression } | undefined {
+  if (node === null || typeof node !== 'object' || !('fn' in node))
+    return undefined;
+  const fn = node.fn as unknown[];
+  if (fn[0] !== 'NamedArgument' || fn.length !== 3) return undefined;
+  const name = fn[1];
+  return name !== null && typeof name === 'object' && 'str' in name
+    ? { name: name.str as string, value: fn[2] as MathJsonExpression }
+    : undefined;
+}
+
+/**
  * Rewrite, in place, every free occurrence of a standard-library spelling
- * in `ast` to the library name it stands for. `source` is the text `ast`
+ * in `ast` to the library name it stands for, except a unit symbol in the
+ * unit operand of a unit function (`UNIT_OPERANDS`). `source` is the text `ast`
  * was parsed from (the occurrence spans index into it), `ce` the engine the
  * program will run on (its bindings shadow the library). Returns `ast`.
  */
@@ -816,8 +874,26 @@ export function resolveLibraryNames(
   // start offset.
   const targets = new Map<string, string>();
   const keyOf = (start: number, name: string): string => `${start}:${name}`;
+  // The call heads that name a unit function of the library: a free
+  // occurrence of its MathJSON name, or a rewritten spelling (below). A
+  // program binding of the name (`let Quantity = …`) is not free, and an
+  // engine binding (a previous cell's `let`, a host declaration) shadows it.
+  // A spelling (`quantity`) whose MathJSON name has a program binding
+  // anywhere is not a unit head: the call can reach that binding.
+  const unitHeads = new Set<string>();
+  const boundInProgram = new Set(
+    groups.filter((g) => g.kind !== 'free').map((g) => g.name)
+  );
+  const unitFunction = (name: string): boolean =>
+    UNIT_OPERANDS.has(name) && !shadowsLibraryName(ce, name);
   for (const group of groups) {
     if (group.kind !== 'free') continue;
+    if (unitFunction(group.name)) {
+      const memberFrom = members.get(group.name)?.from;
+      for (const occurrence of group.occurrences)
+        if (memberFrom === undefined || occurrence.start < memberFrom)
+          unitHeads.add(keyOf(occurrence.start, group.name));
+    }
     const canonical = canonicalLibraryName(group.name);
     if (canonical === undefined) continue;
     // An engine binding of the written name — a previous cell's `let`, a
@@ -836,6 +912,8 @@ export function resolveLibraryNames(
       // occurrence shadows the spelling.
       if (memberFrom !== undefined && occurrence.start >= memberFrom) continue;
       targets.set(keyOf(occurrence.start, group.name), canonical);
+      if (unitFunction(canonical) && !boundInProgram.has(canonical))
+        unitHeads.add(keyOf(occurrence.start, group.name));
     }
   }
   if (targets.size === 0) return ast;
@@ -843,7 +921,10 @@ export function resolveLibraryNames(
   const offsetsOf = (node: object): [number, number] | undefined =>
     (node as { sourceOffsets?: [number, number] }).sourceOffsets;
 
-  const rewrite = (node: MathJsonExpression | null): void => {
+  // `inUnit` is true in a unit operand (`UNIT_OPERANDS`) and in the unit
+  // algebra below it (`UNIT_ALGEBRA`). There a symbol that names a unit
+  // keeps its name: `min` in `quantity(121, min)` is the minute, not `Min`.
+  const rewrite = (node: MathJsonExpression | null, inUnit = false): void => {
     if (node === null || typeof node !== 'object') return;
     if (Array.isArray(node)) {
       // A bare array is the `["head", …]` form without metadata; the parser
@@ -859,7 +940,11 @@ export function resolveLibraryNames(
         offsets === undefined
           ? undefined
           : targets.get(keyOf(offsets[0], node.sym));
-      if (canonical !== undefined) node.sym = canonical;
+      if (
+        canonical !== undefined &&
+        !(inUnit && getUnitDimension(node.sym) !== null)
+      )
+        node.sym = canonical;
       return;
     }
     if ('fn' in node) {
@@ -872,7 +957,40 @@ export function resolveLibraryNames(
             : targets.get(keyOf(offsets[0], head));
         if (canonical !== undefined) fn[0] = canonical;
       } else rewrite(head);
-      for (let i = 1; i < fn.length; i++) rewrite(fn[i] as MathJsonExpression);
+      const op = typeof fn[0] === 'string' ? fn[0] : undefined;
+      // The unit operands of a call of a unit function: `quantity(…)`, or
+      // the qualified `std::quantity(…)`, which is `Apply(Module(Quantity),
+      // …)` (`resolveQualifiedNames()` gave the module its library name).
+      // `first` is the index of the first argument.
+      let unitOperands: UnitOperands | undefined;
+      let first = 1;
+      if (
+        typeof head === 'string' &&
+        offsets !== undefined &&
+        unitHeads.has(keyOf(offsets[0], head))
+      )
+        unitOperands = UNIT_OPERANDS.get(fn[0] as string);
+      else if (op === 'Apply') {
+        const callee = qualifiedCallee(fn[1]);
+        if (callee !== undefined) {
+          unitOperands = UNIT_OPERANDS.get(callee);
+          first = 2;
+        }
+      }
+      const algebra = inUnit && op !== undefined && UNIT_ALGEBRA.has(op);
+      for (let i = 1; i < fn.length; i++) {
+        const operand = fn[i] as MathJsonExpression;
+        if (unitOperands === undefined || i < first) {
+          rewrite(operand, algebra);
+          continue;
+        }
+        const named = namedArgument(operand);
+        if (named !== undefined) {
+          rewrite(named.value, named.name === unitOperands.name);
+          continue;
+        }
+        rewrite(operand, unitOperands.positions.includes(i - first + 1));
+      }
       return;
     }
     if ('dict' in node) {

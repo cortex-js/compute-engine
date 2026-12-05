@@ -968,3 +968,70 @@ describe('the tools', () => {
     expect(page).not.toContain('Lowercase alias for');
   });
 });
+
+describe('A unit symbol in a unit operand keeps its name', () => {
+  // `min` (minute), `lb` (pound) and `arcsec` (arcsecond) are also library
+  // spellings (`Min`, `Lb`, `Arcsec`).
+  test('the unit operand of quantity', () => {
+    expect(run('quantity(121, min)')).toBe('121 min');
+    expect(run('quantity(3, lb)')).toBe('3 lb');
+    expect(run('quantity(2, h) + quantity(1, min)')).toBe(
+      '2.016666666666666666 h'
+    );
+  });
+
+  test('a compound unit', () => {
+    expect(run('quantity(1, km/min)')).toBe('1 km/min');
+    expect(
+      run('unitConvert(quantity(42.195, km) / quantity(121, min), "km/h")')
+    ).toBe('20.923140495867768595 km/h');
+  });
+
+  test('the other unit functions', () => {
+    expect(run('unitConvert(quantity(2, h), min)')).toBe('120 min');
+    expect(resolved('isCompatibleUnit(lb, min)')).toEqual({
+      fn: ['IsCompatibleUnit', { sym: 'lb' }, { sym: 'min' }],
+    });
+    expect(resolved('unitDimension(arcsec)')).toEqual({
+      fn: ['UnitDimension', { sym: 'arcsec' }],
+    });
+  });
+
+  test('a named argument and a qualified call', () => {
+    expect(run('quantity(121, unit: min)')).toBe('121 min');
+    expect(run('quantity(unit: min, magnitude: 121)')).toBe('121 min');
+    expect(run('std::quantity(121, min)')).toBe('121 min');
+    expect(run('std::unitConvert(quantity(2, h), min)')).toBe('120 min');
+    // The magnitude is not a unit operand.
+    expect(run('quantity(magnitude: min(3, 4), unit: m)')).toBe('3 m');
+  });
+
+  test('a program function with the name of a unit function', () => {
+    // The second operand is the function `min`, not the unit.
+    expect(run('let Quantity = (x, f) => f(x, 4); Quantity(3, min)')).toBe('3');
+    // A spelling of the name whose MathJSON name the program binds.
+    expect(run('let Quantity = (x, f) => f(x, 4); quantity(3, min)')).toBe('3');
+    // The same with the function bound by an earlier execution.
+    const cells = new ComputeEngine();
+    run('let Quantity = (x, f) => f(x, 4)', cells);
+    expect(run('Quantity(3, min)', cells)).toBe('3');
+    // A call head named like an `Object.prototype` property does not reach
+    // the prototype.
+    const ce = new ComputeEngine();
+    ce.declare('constructor', '(number) -> number');
+    expect(resolved('constructor(min(1, 2))', ce)).toEqual({
+      fn: ['constructor', { fn: ['Min', { num: '1' }, { num: '2' }] }],
+    });
+  });
+
+  test('a library call in the magnitude or outside a unit operand', () => {
+    expect(run('quantity(min(3, 4), m)')).toBe('3 m');
+    expect(resolved('[min, quantity(1, min)]')).toEqual({
+      fn: [
+        'List',
+        { sym: 'Min' },
+        { fn: ['Quantity', { num: '1' }, { sym: 'min' }] },
+      ],
+    });
+  });
+});
