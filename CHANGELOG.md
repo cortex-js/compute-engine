@@ -96,6 +96,13 @@
 
 ### Resolved Issues
 
+- **`EllipticF(φ, 0)` and `EllipticE(φ, 0)` are `φ`, the infinities included**
+  (#688, contributed by [enumeratio](https://github.com/enumeratio)).
+  `EllipticF(∞, 0)` and `EllipticE(−∞, 0)` stayed as written, `EllipticF(x, 0)`
+  stayed symbolic, and the compiled real lane gave `NaN` at an infinite
+  amplitude; they now give `∞`, `−∞` and `x` (DLMF 19.6.1), on `evaluate()`,
+  `.N()` and the compiled code.
+
 - **With the integration rules, an antiderivative found by a substitution is
   checked for more values of its parameters** (CE-2424). The numeric check
   that accepts such an answer gave the parameters one set of positive values
