@@ -4730,6 +4730,21 @@ export interface ValidateArgumentsInternals {
    * and a trial of an overload arm receives the answer of the call it is a
    * trial for. */
   listElementCheck?: boolean;
+  /** The arguments are those of the application of a function literal to
+   * all its arguments (`makeLambda()`, `function-utils.ts`), after the
+   * application mapped any list argument (`applyLiteralMaps`). A free name
+   * at a parameter declared `broadcastable<T>` is then given the type `T`,
+   * as at a position where a call maps (`inferenceTypeFor`), and not the
+   * type `broadcastable<T>`, which may hold a list. */
+  literalApplication?: boolean;
+  /** The arguments are those of the application of a function literal to
+   * one element of the map of a `broadcastable<T>` parameter (`ApplyWhole`,
+   * `ApplyOptions.mapElement` in `function-utils.ts`). A symbol at a
+   * parameter declared `broadcastable<T>` that is not a free name is then
+   * given no type (`inferenceTypeFor`): the type `broadcastable<T>` is one
+   * that the element check of the next cell (`declaredBroadcastElement`)
+   * refuses. */
+  mapElement?: boolean;
 }
 
 /** See `ValidateArgumentsInternals.listElementCheck`. */
@@ -5407,14 +5422,34 @@ export function validateArguments(
   // parameter with no declared type takes a list whole and passes it to the
   // call, which maps it (`x \mapsto g(x)` is
   // `(x: unknown) -> broadcastable<unknown>`).
+  //
+  // The application of a function literal to its evaluated arguments
+  // (`literalApplication`) gives `T` to a free name at every position: the
+  // application maps a list argument before it binds one
+  // (`applyLiteralMaps`, `library/core.ts`), so the name is bound whole, as
+  // in the call of a named function. With
+  // `T := (a: broadcastable<number>) ↦ 2a` and `m` with no declared type,
+  // the cells of `T([m, m])` and of `Apply(T, [m, m])` are `[2m, 2m]`.
+  //
+  // The application to one element of the map of a `broadcastable<T>`
+  // parameter (`mapElement`) writes nothing on a symbol at that parameter
+  // that is not a free name (`y` declared `unknown`), as the call `T(y)`
+  // writes nothing on it: the type `broadcastable<T>` would make the element
+  // check of the next cell (`declaredBroadcastElement`, `boxed-function.ts`)
+  // refuse `y`, and the type `T` would make a later `Length(y)` an error.
   const inferenceTypeFor = (
     op: Expression,
     t: Type,
     idx: number
   ): Type | undefined => {
-    if (!isFreeName(op) || !isThreadableAt(threadable, idx)) return t;
     const r = resolveTypeAlias(t);
     if (typeof r !== 'object' || r.kind !== 'broadcastable') return t;
+    if (
+      !isFreeName(op) ||
+      (internals?.literalApplication !== true &&
+        !isThreadableAt(threadable, idx))
+    )
+      return internals?.mapElement === true && isSymbol(op) ? undefined : t;
     return resolveTypeAlias(r.elements) === 'unknown' ? undefined : r.elements;
   };
   // Write the type `t` on the operand `op`. `t0` is the type of

@@ -2012,6 +2012,58 @@ describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {
     expect(errorCode(x.evaluate().ops![0])).toBe('incompatible-type');
   });
 
+  // CE-2303. A symbol with no declared type in a cell gets the body, and
+  // the element type `T`: the next cell with the same symbol gets the body
+  // too.
+  for (const [what, declareT] of routes) {
+    test(`[m, m] with m not declared: ${what}`, async () => {
+      const ce = engine();
+      declareT(ce);
+      const cells = ['List', ['Multiply', 2, 'm'], ['Multiply', 2, 'm']];
+      const x = ce.box(['T', ['List', 'm', 'm']] as never);
+      expect(x.evaluate().json).toEqual(cells);
+      expect((await x.evaluateAsync()).json).toEqual(cells);
+      expect(value(ce, ['Apply', T, ['List', 'n', 'n']]).json).toEqual([
+        'List',
+        ['Multiply', 2, 'n'],
+        ['Multiply', 2, 'n'],
+      ]);
+    });
+  }
+
+  test('a symbol declared unknown keeps its type', async () => {
+    const ce = engine();
+    define(ce, 'T', T);
+    ce.declare('y', 'unknown');
+    const x = ce.box(['T', ['List', 'y', 1]] as never);
+    const cells = ['List', ['Multiply', 2, 'y'], 2];
+    expect(x.evaluate().json).toEqual(cells);
+    expect(ce.box('y').type.toString()).toBe('unknown');
+    expect(value(ce, ['Length', 'y']).json).toEqual(['Length', 'y']);
+    expect(x.evaluate().json).toEqual(cells);
+    expect((await x.evaluateAsync()).json).toEqual(cells);
+    ce.assign('y', 4);
+    expect(x.evaluate().json).toEqual(['List', 8, 2]);
+  });
+
+  test('a symbol not declared at broadcastable<integer>', () => {
+    const ce = engine();
+    ce.declare('h', '(broadcastable<integer>) -> integer');
+    define(ce, 'h', fn(['Multiply', 2, 'k'], 'k'));
+    ce.declare('y', 'unknown');
+    expect(value(ce, ['h', ['List', 'm', 'm']]).json).toEqual([
+      'List',
+      ['Multiply', 2, 'm'],
+      ['Multiply', 2, 'm'],
+    ]);
+    expect(value(ce, ['h', ['List', 'y', 'y']]).json).toEqual([
+      'List',
+      ['Multiply', 2, 'y'],
+      ['Multiply', 2, 'y'],
+    ]);
+    expect(ce.box('y').type.toString()).toBe('unknown');
+  });
+
   test('an element typed any is decided by its value', () => {
     const ce = engine();
     define(ce, 'T', T);

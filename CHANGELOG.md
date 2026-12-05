@@ -100,6 +100,14 @@
 
 ### Resolved Issues
 
+- **A function with a `broadcastable<T>` parameter, applied to a list that
+  holds the same symbol with no declared type twice, gives the value of the
+  body in each cell** (CE-2303). With `T := (a: broadcastable<number>) ↦ 2a`,
+  `T([m, m])` and `Apply(T, [m, m])` were `[2m, T(m)]`; they are now
+  `[2m, 2m]`. With `y` declared `unknown`, `T([y, 1])` evaluated a second
+  time was `[T(y), 2]`; it is now `[2y, 2]`, and `y` keeps the type
+  `unknown`.
+
 - **In Epsil, `quantity(121, min)` is 121 minutes** (CE-2428). A unit name that
   is also the name of a library function (`min`, `lb`, `arcsec`) became the
   function (`Min`, `Lb`, `Arcsec`), so the quantity had an unknown unit and

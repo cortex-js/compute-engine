@@ -299,7 +299,11 @@ type ValidateArgumentsFn = (
   lazy?: boolean,
   threadable?: boolean,
   stripMissing?: undefined,
-  internals?: { listElementCheck?: boolean }
+  internals?: {
+    listElementCheck?: boolean;
+    literalApplication?: boolean;
+    mapElement?: boolean;
+  }
 ) => ReadonlyArray<Expression> | null;
 
 /** The options of `validateArguments` for the evaluated arguments of a
@@ -307,6 +311,22 @@ type ValidateArgumentsFn = (
  * parameter refuses is refused, as when the call is boxed
  * (`listElementRefuted()`, `boxed-expression/validate.ts`). */
 const LITERAL_ARGUMENT_CHECKS = { listElementCheck: true } as const;
+
+/** The options of `validateArguments` for the evaluated arguments of the
+ * application of a function literal to all its arguments: a free name at a
+ * parameter declared `broadcastable<T>` gets the type `T`, and at the
+ * application to one element of a map (`ApplyOptions.mapElement`) another
+ * symbol there gets no type (`ValidateArgumentsInternals.literalApplication`
+ * and `mapElement`, `boxed-expression/validate.ts`). */
+const LITERAL_APPLICATION_CHECKS = {
+  listElementCheck: true,
+  literalApplication: true,
+} as const;
+const MAP_ELEMENT_CHECKS = {
+  listElementCheck: true,
+  literalApplication: true,
+  mapElement: true,
+} as const;
 
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
@@ -10746,7 +10766,9 @@ function makeLambda(
         undefined,
         undefined,
         undefined,
-        LITERAL_ARGUMENT_CHECKS
+        options?.mapElement === true
+          ? MAP_ELEMENT_CHECKS
+          : LITERAL_APPLICATION_CHECKS
       );
       if (validated !== null) {
         // Any invalid operand: mismatch — return the inert application.
