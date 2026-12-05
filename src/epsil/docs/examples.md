@@ -830,7 +830,8 @@ total
 
 **A frequency table.** `tally` returns `(values, counts)`; `zip` pairs them and
 `dictionaryFrom` builds the dictionary. This is the idiomatic build-then-read
-pattern (there is no in-place `d[k] = v` update):
+pattern; `d[k] = v` in a loop also works, but each write copies the
+dictionary:
 
 ```epsil
 let words = ["red","blue","red","green","blue","red","blue"]

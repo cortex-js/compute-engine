@@ -233,6 +233,9 @@ interface BoxedValueDefinition extends BoxedBaseDefinition {
   /** A sequence initializer or annotation fixed this binding's static contract. */
   _fixedInitializationType?: boolean;
 
+  /** See `types-definitions.ts`. @internal */
+  _widenedDictionaryContract?: boolean;
+
   /** The source declaration reserves a slot without an initial value.
    * @internal */
   _requiresInitialization?: boolean;

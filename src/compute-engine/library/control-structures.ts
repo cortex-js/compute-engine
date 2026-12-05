@@ -200,6 +200,7 @@ import {
 import { isValueDef } from '../boxed-expression/utils.js';
 import {
   initializeLocalContract,
+  isWidenedDictionary,
   widenAssignedType,
   widenLocalType,
 } from '../boxed-expression/boxed-value-definition.js';
@@ -5517,7 +5518,15 @@ function canonicalSequence(
       if (explicitlyDeclared.has(name)) {
         hoisted.value._fixedInitializationType = true;
         hoisted.value.inferredType = false;
-      }
+      } else if (
+        knownType !== undefined &&
+        persistentType !== undefined &&
+        persistentType !== knownType
+      )
+        hoisted.value._widenedDictionaryContract = isWidenedDictionary(
+          knownType,
+          persistentType
+        );
     }
   };
   if (scope) {
@@ -7466,6 +7475,9 @@ function isIndexedValue(value: Expression): boolean {
  *   chain, its collection operand is the value of the inner `ReplaceAt`.
  *   - A collection operand with no positions (a number, a symbol with no
  *     value) is the error `assignment-to-list-element`.
+ *   - A dictionary operand with one position (a key with no string value,
+ *     as in `d[k] := 1` with `k` unknown) is the error
+ *     `assignment-to-list-element`.
  *   - With positions that are all numbers, the positions are followed in the
  *     collection, while the count of each level is known: a position that is
  *     zero, not an integer, or past the end is the error `out-of-range` (the
@@ -7493,6 +7505,13 @@ export function elementRebindingFailure(
       `${what} "${name}" is not an indexed collection`,
     ]);
   let level: Expression | undefined = value.op1;
+  // A write of one entry of a dictionary that is still unevaluated has a key
+  // with no string value (`ReplaceAt` writes an entry of a string key).
+  if (value.nops === 3 && isDictionary(level))
+    return ce.error([
+      'assignment-to-list-element',
+      `a key of "${name}" with no string value`,
+    ]);
   if (!isIndexedValue(level)) return notIndexed('the value of');
   const positions = value.ops.slice(1, -1);
   if (!positions.every((p) => isNumber(p))) return undefined;

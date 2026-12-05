@@ -83,6 +83,7 @@ let double = x => 2x
 | `xs + ys`, `xs.append(v)` | `join(xs, ys)`, `append(xs, v)` — both return a **new** collection |
 | `xs[2] = 9` | `xs[2] = 9` — a rebinding, `xs = replaceAt(xs, 2, 9)`: another name that holds the old list keeps it |
 | `bytearray(n)`, `array.array("d", xs)` | `arrayFrom(repeat(0, n), "integer<0..255>")`, `arrayFrom(xs, "real")` — an array, whose cells `a[i] = v` changes in place |
+| `d["k"] = 9` | `d["k"] = 9` — a rebinding, `d = replaceAt(d, "k", 9)`: another name that holds the old dictionary keeps it |
 | `d.keys()`, `d.values()` | `keys(d)`, `values(d)` |
 | `dict(zip(ks, vs))` | `dictionaryFrom(zip(ks, vs))` |
 | `collections.Counter(xs)` | `tally(xs)` → a `(values, counts)` pair |

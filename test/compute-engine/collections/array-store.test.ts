@@ -449,14 +449,18 @@ function f2() {
 });
 
 describe('A NAME WHOSE TYPE CANNOT BE AN ARRAY', () => {
-  // The element write `d["x"] = 5` of a dictionary, a record or a number
-  // keeps the form `Assign(d, ReplaceAt(d, …))` and its static error.
-  test.each([
-    ['dictionary<integer>', 'indexed_collection<integer>'],
-    ['record{x: integer}', 'indexed_collection<integer>'],
-    ['integer', 'indexed_collection<integer>'],
-  ])('%s', (type, expected) => {
+  // The element write `d["x"] = 5` of a dictionary or a record keeps the form
+  // `Assign(d, ReplaceAt(d, …))`, the write of an entry (CE-2074). Of a
+  // number, it keeps its static error.
+  test.each([['dictionary<integer>'], ['record{x: integer}']])('%s', (type) => {
     ce.declare('d', type);
+    const expr = ce.box(['Assign', 'd', ['ReplaceAt', 'd', { str: 'x' }, 5]]);
+    expect(expr.isValid).toBe(true);
+    expect(expr.json).toEqual(['Assign', 'd', ['ReplaceAt', 'd', "'x'", 5]]);
+  });
+
+  test('integer', () => {
+    ce.declare('d', 'integer');
     const expr = ce.box(['Assign', 'd', ['ReplaceAt', 'd', { str: 'x' }, 5]]);
     expect(expr.isValid).toBe(false);
     expect(expr.json).toEqual([
@@ -464,8 +468,8 @@ describe('A NAME WHOSE TYPE CANNOT BE AN ARRAY', () => {
       'd',
       [
         'ReplaceAt',
-        ['Error', ['ErrorCode', "'incompatible-type'", `'${expected}'`, `'${type}'`], 'd'],
-        ['Error', ['ErrorCode', "'incompatible-type'", "'integer'", "'string'"], "'x'"],
+        ['Error', ['ErrorCode', "'incompatible-type'", "'dictionary'", "'integer'"], 'd'],
+        "'x'",
         5,
       ],
     ]);

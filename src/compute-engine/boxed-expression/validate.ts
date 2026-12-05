@@ -123,6 +123,7 @@ import {
   Type,
   hasRecordField,
   makeRecordType,
+  requiredFieldKeys,
 } from '../../common/type/types.js';
 import {
   adoptTopPlaceholderSlots,
@@ -2648,8 +2649,13 @@ function isCollectionKindArm(a: Type): boolean {
  * holding `{a: 1, b: "x"}`, `f(r)` for `f: (dictionary<integer>) -> integer`
  * is refused, and with `r` holding `{a: 1}` it is admitted. A symbol with no
  * value is admitted on the overlap of its type.
+ *
+ * A local with no declared type whose first value is a dictionary or a
+ * record has a dictionary type (`widenedDictionaryLocalAdmission()`).
  */
 function admittedByDeferredOverlap(op: Expression, param: Type): boolean {
+  const widened = widenedDictionaryLocalAdmission(op, param);
+  if (widened !== undefined) return widened;
   if (!overlapsForDeferredValidation(op.type.type, param)) return false;
   if (pointComponentRefuted(op, param)) return false;
   if (!isSymbol(op)) return true;
@@ -2665,6 +2671,64 @@ function admittedByDeferredOverlap(op: Expression, param: Type): boolean {
   if (!paramArms(heldType).some(isRecordArm)) return true;
   return (
     isSubtype(heldType, param) || overlapsForDeferredValidation(heldType, param)
+  );
+}
+
+/**
+ * Whether the symbol `op` is admitted at a dictionary or a record parameter
+ * `param` when it names a local with no declared type whose first value is a
+ * dictionary or a record, or `undefined` for any other operand or parameter.
+ *
+ * The type of such a local is a dictionary of its widened values
+ * (`widenLocalType()`): `let e = {a -> 1}` is a `dictionary<number>`, whose
+ * keys are not part of its type. It is admitted when the value it holds
+ * fits `param` (`isSubtype()`), and otherwise when its value type and the
+ * type of each required field of a record parameter (the value type of a
+ * dictionary parameter) are comparable, or when its value type is the
+ * placeholder `unknown` (`let e = {}`). The held value does not refuse the
+ * call: it can be the value of an earlier program, before a write adds a
+ * key (`p["h"] = 3; area(p)`). The call of a user function checks the value
+ * when it runs.
+ *
+ * A local with a declared type, a constant and any other operand keep the
+ * general admission: `let d: dictionary<real>` is refused at a
+ * `dictionary<integer>` parameter.
+ */
+function widenedDictionaryLocalAdmission(
+  op: Expression,
+  param: Type
+): boolean | undefined {
+  if (!isSymbol(op)) return undefined;
+  const t = op.type.type;
+  if (typeof t !== 'object' || t.kind !== 'dictionary') return undefined;
+  const arms = paramArms(param).filter(
+    (a) =>
+      typeof a !== 'string' && (a.kind === 'dictionary' || a.kind === 'record')
+  );
+  if (arms.length === 0) return undefined;
+  const def = op.valueDefinition;
+  if (
+    def === undefined ||
+    def.isConstant ||
+    def._widenedDictionaryContract !== true
+  )
+    return undefined;
+  const held = def.value;
+  if (held !== undefined && held !== op && isSubtype(held.type.type, param))
+    return true;
+  const values = resolveTypeAlias(t.values);
+  const fits = (field: Type) =>
+    values === 'unknown' ||
+    isSubtype(values, field) ||
+    isSubtype(field, values);
+  return arms.some((a) =>
+    typeof a === 'string'
+      ? false
+      : a.kind === 'dictionary'
+        ? fits(a.values)
+        : a.kind === 'record'
+          ? requiredFieldKeys(a).every((k) => fits(a.elements[k]))
+          : false
   );
 }
 

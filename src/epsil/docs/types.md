@@ -957,13 +957,19 @@ type(f(true))
 ```
 
 A record is a value: it does not change. A new field, or a new value for a
-field, is a copy made with the spread (`{...p, z -> 3}`), and
-`deleteAt(p, key)` is a copy without the key. The type of the copy follows:
+field, is a copy made with the spread (`{...p, z -> 3}`) or with
+`replaceAt(p, "z", 3)`, and `deleteAt(p, key)` is a copy without the key.
+The assignment `p["z"] = 3` rebinds `p` to the copy that `replaceAt` makes.
+The type of a local whose first value is a record with values that widen to
+one type does not keep the keys: it is the dictionary of that type
+(`let p = {x -> 1}` gives `p` the type `dictionary<number>`), so the local
+can hold a copy with other keys. A record with values of several types keeps
+its fields. The type of the copy of a record follows:
 
 ```epsil-live
-let p = {x -> 1, y -> 2}
+const p = {x -> 1, y -> 2}
 let q = deleteAt(p, "y")
-(q, p, type(q))
+(q, p, type(deleteAt(p, "y")))
 // ➔ ({"x" -> 1}, {"x" -> 1, "y" -> 2}, TypeFrom("record{x: integer}"))
 ```
 

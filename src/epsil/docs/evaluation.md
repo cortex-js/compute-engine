@@ -90,11 +90,34 @@ number of characters. A target with no value is the error
 `incompatible-type` that `replaceAt` gives. A string and
 a tuple are written as `replaceAt` writes them, and give a list: with
 `s = "abc"`, `s[1] = "z"` gives the list of characters `["z", "b", "c"]`. A
-string position (`xs["a"] = 9`) is the error `assignment-to-list-element`,
-reported before the program runs, because `replaceAt` takes only an integer
-position. A
+string position on a list (`xs["a"] = 9`) is the error `incompatible-type`,
+because `replaceAt` takes only an integer position in a list. A
 position that is a name with no value (`xs[k] = 9` with `k` unknown) leaves
 the write unevaluated, and `xs` holds it.
+
+An entry of a dictionary has the same form, with a string key: `d["k"] = v`
+rebinds `d` to a copy with the entry `k -> v`, as `d = replaceAt(d, "k", v)`
+does. The entry is added when `d` has no key `k`, and its value is replaced
+otherwise. Another name that holds the old dictionary keeps it:
+
+```epsil
+let d = {"a" -> 1}
+let e = d
+d["b"] = 2
+d["a"] = 5
+(d, e)
+// ➔ ({"a" -> 5, "b" -> 2}, {"a" -> 1})
+```
+
+A local whose first value is a dictionary holds a dictionary of any keys
+later, with values of the widened type of its first values: after
+`let d = {"a" -> 1}`, `d["b"] = "x"` is an error, and `d` keeps its value.
+Declare the type (`let d: dictionary<number | string> = …`) to hold values of
+more types. A local whose first value is a record with values of several
+types (`{ok -> true, x -> 1}`) keeps its fields, and a write of another key
+is an error too. A key in a nested target (`d["a"][1] = 9`), and a key with
+no value when the write runs, are the error `assignment-to-list-element`. Each write copies the dictionary, so a write
+costs time in proportion to the number of entries.
 
 Operators never modify what you hand them — `append`, `sort`, `join`,
 `map`, `filter` all return a **new** collection:

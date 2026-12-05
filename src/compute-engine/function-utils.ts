@@ -8248,6 +8248,15 @@ function callerLocalStore(
     if (t === undefined || !isFunction(step)) return undefined;
     const resolved = resolveTypeReference(t) ?? t;
     const key = isString(step.op2) ? step.op2.string : undefined;
+    // Every entry of a dictionary has its value type: the type of a local
+    // whose first value is a record of one widened field type
+    // (`widenLocalType()`).
+    if (
+      key !== undefined &&
+      typeof resolved === 'object' &&
+      resolved.kind === 'dictionary'
+    )
+      return resolved.values;
     if (
       key === undefined ||
       typeof resolved !== 'object' ||

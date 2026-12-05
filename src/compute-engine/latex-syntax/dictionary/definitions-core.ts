@@ -6747,8 +6747,8 @@ function elementAssignError(
  * The list and the positions of an element target: `L` and `[k]` for
  * `At(L, k)`, `M` and `[j, i]` for `At(M, j, i)` and for the nested
  * `At(At(M, j), i)`. Gives `null` when the target is not an `At`, when the
- * list is not a symbol, or when a position is a string: `ReplaceAt` refuses
- * a string position.
+ * list is not a symbol, or when a position is a string: the LaTeX syntax
+ * writes no entry of a dictionary (the Epsil `d["k"] = v` does).
  *
  * A subscript on a list (`n_{1}`, which reads as `At(n, 1)` when `n` is a
  * list) is the name `n_1` of a local in a block (Tycho row 410,

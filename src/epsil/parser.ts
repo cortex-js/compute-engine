@@ -8641,9 +8641,13 @@ export class Parser {
    * assignment, the target must be a variable that the program can assign: a
    * `const` gives `constant-assignment`.
    *
-   * A string position (`d["x"] = v`) is the parse diagnostic
-   * `assignment-to-list-element`, and the statement is `Nothing`, which
-   * changes no variable: `ReplaceAt` refuses a string position.
+   * An entry of a dictionary, `d["k"] = v`, is the same rebinding,
+   * `Assign(d, ReplaceAt(d, "k", v))`: `ReplaceAt` of a dictionary gives a
+   * copy with the entry `k -> v`, added or replaced. A string position among
+   * several positions (`d["k"][1] = v`, `m[1, "k"] = v`) is the parse
+   * diagnostic `assignment-to-list-element`, and the statement is `Nothing`,
+   * which changes no variable: `ReplaceAt` writes one level of a dictionary
+   * only.
    *
    * Gives `null` for any other target: a symbol, and a `Field` path, which is
    * a property store.
@@ -8659,7 +8663,7 @@ export class Parser {
   ): MathJsonExpression | null {
     const element = elementTargetParts(target);
     if (element === null) return null;
-    if (element.positions.some(isStringNode)) {
+    if (element.positions.length > 1 && element.positions.some(isStringNode)) {
       this.error(['assignment-to-list-element'], start, end);
       return this.wrap({ sym: 'Nothing' }, start, end);
     }

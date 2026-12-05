@@ -27,6 +27,7 @@ import {
   provablyDisjoint,
   valueKindDeclaration,
   widen,
+  widenAll,
 } from './subtype.js';
 
 // Re-export isValidType from primitive for backward compatibility
@@ -809,7 +810,7 @@ export function collectionElementType(type: Readonly<Type>): Type | undefined {
             (t) => freeTypeVariables(t).size > 0
           )
             ? joinWithOpenMembers(Object.values(type.elements))
-            : widen(...Object.values(type.elements)),
+            : widenAll(Object.values(type.elements)),
         },
       ],
     };
@@ -827,7 +828,9 @@ export function dictionaryValueValuesType(t: Readonly<Type>): Type | undefined {
   if (t.kind === 'dictionary') return t.values;
   if (t.kind === 'record') {
     const fields = Object.values(t.elements);
-    return fields.length === 0 ? 'never' : widen(...fields);
+    // `widenAll`, not a spread: a record of many fields would pass more
+    // arguments than the call stack holds.
+    return fields.length === 0 ? 'never' : widenAll(fields);
   }
   return undefined;
 }

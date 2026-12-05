@@ -101,7 +101,7 @@ describe('TYPE VARIABLES / collections — declared signatures', () => {
       '(xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any'
     );
     expect(sig(ce, 'ReplaceAt')).toBe(
-      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>)'
+      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)'
     );
     // The `order`/`key` slots stay the PRIMITIVE `function`, not an arrow: a
     // function-typed SYMBOL operand must still be admitted there. `Sort` and

@@ -2604,6 +2604,11 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
    * @internal */
   _fixedInitializationType?: boolean;
 
+  /** The initializer gave this local a dictionary contract widened from a
+   * dictionary or a record, not a written annotation.
+   * @internal */
+  _widenedDictionaryContract?: boolean;
+
   /** The source declaration reserves a slot without an initial value.
    * @internal */
   _requiresInitialization?: boolean;

@@ -20,6 +20,28 @@
   `filter(…, t => isTrue(t[2] != 0))` keeps only the pairs whose second
   element is known not to be 0.
 
+- **In Epsil, `d["k"] = v` writes an entry of a dictionary.** As `xs[i] = v`
+  does for a list, the assignment rebinds `d` to a copy with the entry `k -> v`:
+  the entry is added when `d` has no key `k`, and its value is replaced
+  otherwise. Another name that holds the old dictionary keeps it.
+  `let d = {"a" -> 1}; d["b"] = 2; d["b"]` is `2`; before, it was the error
+  `assignment-to-list-element`. The key can be a variable that holds a string
+  (`d[k] = v`). `ReplaceAt(d, key, value)` (Epsil `replaceAt`) gives the same
+  copy. Each write copies the dictionary, so a write costs time in proportion to
+  the number of entries.
+
+  The type of a local whose first value is a dictionary, or a record whose
+  values widen to one type, is now a dictionary of that type:
+  `let d = {"a" -> 1}` gives `d` the type `dictionary<number>`, not
+  `record{a: integer}`, as a list loses its length. So the local can hold a
+  dictionary with other keys later (`d = deleteAt(d, "a")`, `let d = {}` then
+  `d = {"a" -> 1}`), and a read of a key that it does not have is the absent
+  value of a read (`NaN` here), not the error `unknown-field` before the program
+  runs. Such a local passed to a parameter of a record type is checked against
+  the value it holds when the call runs. A record with values of several types
+  (`{ok -> true, x -> 1}`, the result of `findRoot`) keeps its fields. Declare
+  the type (`let d: record{a: integer} = …`) to keep the keys as a contract.
+
 ### Improvements
 
 - **An Epsil program warns when the test of `filter`, `count` or `countIf` is

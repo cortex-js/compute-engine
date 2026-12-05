@@ -244,14 +244,17 @@ describe('an assignment to a list element that is still an error', () => {
     ['a string index, a space', '\\operatorname{At} (d, "x")\\coloneq 5'],
     ['a string index, a let with =', '\\operatorname{let} d["x"]=5'],
   ])('%s has no ReplaceAt detail', (_name, latex) => {
-    // `ReplaceAt` refuses a string index, so the error does not suggest it.
+    // `ReplaceAt` refuses a string index in a list, so the error does not
+    // suggest it. A string key writes an entry of a dictionary only: the type
+    // of the write on the list `L` is `error`, and its value is the error.
     const ce = engine();
     const expr = ce.parse(latex);
     expect(expr.isValid).toBe(false);
     expect(JSON.stringify(expr.json)).toContain(CODE);
     expect(JSON.stringify(expr.json)).not.toContain('ReplaceAt');
     const replace = ce.box(['ReplaceAt', 'L', { str: 'x' }, 5]);
-    expect(JSON.stringify(replace.json)).toContain('incompatible-type');
+    expect(replace.type.toString()).toBe('error');
+    expect(JSON.stringify(replace.evaluate().json)).toContain('incompatible-type');
     expectElementReadsUnchanged(ce);
   });
 

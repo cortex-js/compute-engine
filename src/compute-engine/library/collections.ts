@@ -21015,11 +21015,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     examples: [
       'ReplaceAt([1, 2, 3], 2, 20)',
       'ReplaceAt([[1, 2], [3, 4]], 2, 1, 9)',
+      'ReplaceAt({a -> 1}, "b", 2)',
     ],
     description: [
       'Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`.',
       'A negative index counts from the end. An out-of-range, zero, or non-integer index leaves the expression unevaluated.',
       'With more than one position, as `At` takes them, the last operand is the value, and each position selects one level of a nested collection (e.g., a matrix).',
+      'On a dictionary or a record, `ReplaceAt(d, key, value)` returns a copy with the entry `key -> value`: the entry is added when `d` has no entry of the string `key`, and its value is replaced otherwise; `d` does not change.',
     ],
     complexity: 8200,
     // The repeated variable widens the element type to include the replacement
@@ -21058,11 +21060,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // then gives `error`): the evaluation gives the `incompatible-type` error
     // when it reaches that level, and the compiled code throws. The `type`
     // handler below gives the result type of this arm.
+    // The third arm writes the entry of a KEY of a dictionary or a record, as
+    // the third arm of `DeleteAt` removes one. Its types are `any`: a
+    // variable `V` would be bound by the stored value alone, and a record
+    // operand would then be refused when the value has another type
+    // (`ReplaceAt({a -> 1}, "a", "x")`). The `type` handler below gives the
+    // precise type (`writeFieldType()`).
     signature:
-      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>)',
+      '((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)',
     parameters: {
       xs: {
-        description: 'The collection; a string gives a list of its characters.',
+        description:
+          'The collection; a string gives a list of its characters. A dictionary or a record gives a dictionary.',
         sample: '[1, 2, 3]',
       },
       index: {
@@ -21070,12 +21079,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           'The 1-based position of the element to replace; a negative index counts from the end. With more positions, the position in the outermost level.',
         sample: '2',
       },
+      key: {
+        description:
+          'The key of the entry to write in a dictionary or a record; an entry is added when there is none.',
+        sample: '"b"',
+      },
       element: { description: 'The new element.', sample: '20' },
     },
     type: (ops, { engine: ce }) => {
       if (ops.length < 3) return undefined;
       const source = ops[0].type;
       const value = ops[ops.length - 1].type;
+      if (ops.length === 3) {
+        // A stored field carries the tier of a number literal, as the field
+        // of a dictionary literal does: `{a -> 2}` is a `record{a: integer}`.
+        const written = writeFieldType(
+          source,
+          stringLiteralOf(ops[1]),
+          storedComponentTypeD(ops[2])
+        );
+        if (written !== undefined)
+          return BoxedType.forResult(written, ce._typeResolver);
+      }
       if (
         ops
           .slice(1, -1)
@@ -21092,6 +21117,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     evaluate: (ops, { engine: ce }) => {
       const [xs, idx, value] = ops;
+      // A dictionary or record value with one key takes the key route only;
+      // a key it cannot decide yet (a symbol) leaves the call unevaluated.
+      if (ops.length === 3 && isDictionary(xs))
+        return writeDictionaryKey(ce, xs, idx, value);
       const refused = unindexedCollectionOperandError(ce, 'ReplaceAt', xs);
       if (refused) return refused;
       if (ops.length > 3) return evaluateReplaceAtPath(ce, ops);
@@ -24716,6 +24745,80 @@ function deleteDictionaryKey(
       .filter((k) => k !== name)
       .map((k) => ce._fn('Tuple', [ce.string(k), xs.get(k)!]))
   );
+}
+
+/**
+ * The type of `ReplaceAt(xs, key, value)` when `t`, the type of `xs`, is a
+ * record type or a dictionary type and `stored` is the type of `value`;
+ * `undefined` otherwise, so that the declared result of the signature
+ * applies.
+ *
+ * - A record type has the field `key` with the type `stored`, required:
+ *   `record{a: integer}` with the key `"b"` and a string gives
+ *   `record{a: integer, b: string}`, and with the key `"a"` gives
+ *   `record{a: string}`.
+ * - With a key known only at evaluation (`key` is `undefined`), the entry
+ *   can be any key: a record gives the dictionary of the join of its field
+ *   types and `stored`.
+ * - A dictionary type `dictionary<V>` gives `dictionary<V | stored>`, joined;
+ *   the empty dictionary `dictionary<never>` gives `dictionary<stored>`.
+ */
+function writeFieldType(
+  t: Type,
+  key: string | undefined,
+  stored: Type
+): Type | undefined {
+  if (typeof t !== 'object') return undefined;
+  if (t.kind === 'dictionary')
+    return {
+      kind: 'dictionary',
+      values: t.values === 'never' ? stored : widen(t.values, stored),
+    };
+  if (t.kind !== 'record') return undefined;
+  if (key === undefined)
+    return {
+      kind: 'dictionary',
+      values: widenAll([...Object.values(t.elements), stored]),
+    };
+  const elements: Record<string, Type> = Object.create(null);
+  for (const [k, v] of Object.entries(t.elements)) elements[k] = v;
+  elements[key] = stored;
+  return makeRecordType(
+    elements,
+    t.optional?.filter((k) => k !== key)
+  );
+}
+
+/**
+ * The value of `ReplaceAt(xs, key, value)` for a dictionary value `xs`, or
+ * `undefined` when the key is not decided yet.
+ *
+ * The result is a copy with the entry `key -> value`, in the place of the
+ * entry of `key` when `xs` has one, and after the other entries otherwise;
+ * `xs` does not change. A key that is not a string is an `incompatible-type`
+ * error.
+ */
+function writeDictionaryKey(
+  ce: ComputeEngine,
+  xs: Expression,
+  key: Expression | undefined,
+  value: Expression | undefined
+): Expression | undefined {
+  if (!isDictionary(xs) || key === undefined || value === undefined)
+    return undefined;
+  // A key that is not a string literal: refused when it cannot be a string,
+  // and left unevaluated otherwise (a symbol with no value).
+  if (!isString(key))
+    return provablyDisjoint(key.type.type, 'string')
+      ? ce.typeError('string', key.type, key)
+      : undefined;
+  const name = key.string;
+  const pairs = xs.keys.map((k) =>
+    ce._fn('Tuple', [ce.string(k), k === name ? value : xs.get(k)!])
+  );
+  if (xs.get(name) === undefined)
+    pairs.push(ce._fn('Tuple', [ce.string(name), value]));
+  return ce.function('Dictionary', pairs);
 }
 
 /**
