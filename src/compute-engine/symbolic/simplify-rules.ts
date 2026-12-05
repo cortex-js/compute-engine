@@ -15,6 +15,7 @@ import {
   isNumber,
   isSymbol,
   numericValue,
+  isRealOperand,
 } from '../boxed-expression/type-guards.js';
 import { expand } from '../boxed-expression/expand.js';
 import {
@@ -44,6 +45,10 @@ import {
 import { simplifyInfinity } from './simplify-infinity.js';
 import { simplifyLog } from './simplify-log.js';
 import { simplifyPower, canCombineSameBase } from './simplify-power.js';
+import {
+  dividesByFactor,
+  integerPartOfRounding,
+} from '../boxed-expression/integer-facts.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
 import { simplifyHypergeometricSum } from './simplify-hypergeometric.js';
@@ -1063,6 +1068,39 @@ export const SIMPLIFY_RULES: Rule[] = [
     }
     // Sign of x (or of y, when x < 0) is indeterminate: leave as Arctan2.
     return undefined;
+  },
+
+  //
+  // An integer in a rounding (`Floor(x + 1) = Floor(x) + 1`), and a factor
+  // that divides a product (`Divides(a, a·b)`), both through `evaluate()`,
+  // which folds them
+  //
+  (x): RuleStep | undefined => {
+    if (!isFunction(x)) return undefined;
+    const applies =
+      ((x.operator === 'Floor' || x.operator === 'Ceil') &&
+        x.nops === 1 &&
+        integerPartOfRounding(x.operator, x.op1) !== undefined) ||
+      (x.operator === 'Divides' &&
+        x.nops === 2 &&
+        dividesByFactor(x.op1, x.op2, x.engine) !== undefined);
+    if (!applies) return undefined;
+    const value = x.evaluate();
+    return value.isSame(x) ? undefined : { value, because: 'integer factor' };
+  },
+
+  //
+  // The real and imaginary parts of a real operand: `Re(x) = x` and
+  // `Im(x) = 0` for `x` declared real or assumed ordered (`x > 0`)
+  //
+  (x): RuleStep | undefined => {
+    if (!isFunction(x) || (x.operator !== 'Real' && x.operator !== 'Imaginary'))
+      return undefined;
+    if (!isRealOperand(x.op1)) return undefined;
+    return {
+      value: x.operator === 'Real' ? x.op1 : x.engine.Zero,
+      because: 'part of a real',
+    };
   },
 
   //

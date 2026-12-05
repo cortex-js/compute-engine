@@ -776,3 +776,17 @@ export function sym(expr: Expression | null | undefined): string | undefined {
     ? (expr as Expression & SymbolInterface).symbol
     : undefined;
 }
+
+/**
+ * `x` is provably a finite real: a declared `real` type, or an ordering
+ * assumption (`x > 0`) that records no type.
+ */
+export function isRealOperand(x: Expression): boolean {
+  return (
+    x.type.matches('real') ||
+    x.isPositive === true ||
+    x.isNegative === true ||
+    x.isNonNegative === true ||
+    x.isNonPositive === true
+  );
+}

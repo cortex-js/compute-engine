@@ -532,6 +532,7 @@ import {
   kindValueIsNaN,
   isExpression,
 } from '../boxed-expression/type-guards.js';
+import { integerPartOfRounding } from '../boxed-expression/integer-facts.js';
 import {
   isElementwiseWhich,
   isRestriction,
@@ -9148,6 +9149,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         return undefined;
       },
       evaluate: ([x, step], { numericApproximation, expression }) => {
+        if (step === undefined) {
+          const integral = integerPartOfRounding('Ceil', x);
+          if (integral !== undefined) return integral;
+        }
         // The operand as written, for the exact recovery near a rounding
         // jump.
         const original = originalOperand(expression, 0);
@@ -10270,6 +10275,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // hook of the measurement kind answers for it (the step rule of
         // `stepApply()`, `measurement-arithmetic.ts`; the same for `Ceil`,
         // `Round`, `Truncate`, `Fract` and `Mod`).
+        if (step === undefined) {
+          const integral = integerPartOfRounding('Floor', x);
+          if (integral !== undefined) return integral;
+        }
         // The operand as written, for the exact recovery near a rounding
         // jump.
         const original = originalOperand(expression, 0);
