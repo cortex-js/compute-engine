@@ -596,9 +596,27 @@
   and an indefinite integral whose variable is written:
   `hold id(e) = e; function f(p) { id(id(D(p * x^2, x))) }; f(5)` gave
   `id(id(D(5x², x)))` and now gives `10x`. A name that a statement of the block
-  declares or assigns, and the variable of the `D`, stay names. Below a `let` or
-  an assignment, a `Limit`, or a `D` whose variable is not written, the name
-  stays a name, as before.
+  declares or assigns, and the variable of the `D`, stay names.
+
+- **In a function, a `let`, an assignment, a dictionary, a `Limit`, and a `D`,
+  `Series` or `Integrate` whose variable is not written, inside the held
+  operand of a nested call of a hold function, read the function's locals**
+  (CE-2399). The call stayed unevaluated:
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(do { let q = p; q * 3 })) }
+  f(2)  // was the call id(id(…)), now 6
+  ```
+
+  `function f(p) { id(id(Limit(p * x, x, 1))) }; f(2)` now gives `2`, and
+  `function f(p) { id(id(D(p * x^3))) }; f(2)` gives `6x²`. A variable that is
+  not written is the one that the same node chooses outside a nested call:
+  `function f(p) { id(id(Integrate(p * 3, Limits(Nothing, 0, 2)))) }; f(2)`
+  integrates in `p` and gives `6`; it gave `12`. The target of an assignment,
+  the key of a dictionary entry and the variable of a `Limit` stay names. An
+  `Integrate` with no limit, and a `Limit` with a `To` operand, still keep the
+  locals as names.
 
 - **`subs()` no longer changes the variable of a non-canonical limit, numeric
   derivative or integral that writes no variable** (CE-2274). The raw

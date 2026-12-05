@@ -866,6 +866,118 @@ describe('hold: a caller local in a nested held call', () => {
       )
     ).toBe(3);
   });
+
+  // CE-2399: in the value of a `let`, the value of an assignment, an entry
+  // of a dictionary, a `Limit`, and a calculus node that writes no
+  // variable, a caller local is read too.
+  test('a caller local in a `let`, an assignment or a dictionary', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q = p; q * 3 })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q = 1; q = q + p; q })) }; f(2)'
+      )
+    ).toBe(3);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q: integer = p; q += p; q })) }; f(3)'
+      )
+    ).toBe(6);
+    // The key of the attributes of a `let` is not a read.
+    expect(
+      value(
+        'hold id(e) = e; function f(value) { id(id(do { let q = value; q })) }; f(10)'
+      )
+    ).toBe(10);
+    expect(
+      value('hold id(e) = e; function f(p) { id(id({"a" -> p})) }; f(10)')
+    ).toEqual({ dict: { a: 10 } });
+    // The key of an entry written as a tuple is not a read either.
+    expect(
+      value(
+        'hold id(e) = e; function f(k) { id(id(Dictionary(Tuple(k, 1)))) }; f(10)'
+      )
+    ).toEqual({ dict: { k: 1 } });
+  });
+
+  test('a caller local in a `Limit`', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Limit(p * x, x, 1))) }; f(2)'
+      )
+    ).toBe(2);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Limit((x) => p * x, 1))) }; f(2)'
+      )
+    ).toBe(2);
+    // The variable, with a caller local of the same name, stays a name; the
+    // point reads the caller local.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id(Limit(x, x, x + 1))) }; f(2)'
+      )
+    ).toBe(3);
+    expect(
+      value('hold id(e) = e; function f(x) { id(id(Limit(x, x, x))) }; f(2)')
+    ).toBe(2);
+    // The implicit variable is the first candidate in sorted order, `a`,
+    // as in the argument of a call that is not nested.
+    expect(
+      value('hold id(e) = e; function f(z) { id(id(Limit(a * z, 2))) }; f(3)')
+    ).toBe(6);
+  });
+
+  test('a caller local in a calculus node that writes no variable', () => {
+    const { value } = fresh();
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(D(p * x^3))) }; f(2)')
+    ).toEqual(['Multiply', 6, ['Power', 'x', 2]]);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Series(p * Exp(x)))) }; f(2)'
+      )
+    ).toEqual(
+      value('hold id(e) = e; function f(p) { id(Series(p * Exp(x))) }; f(2)')
+    );
+    // The variable of the integral is the caller local `p`, the only
+    // candidate: the integral of 3p over [0, 2] is 6, not that of 6.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Integrate(p * 3, Limits(Nothing, 0, 2)))) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(z) { id(id(Integrate(a * z, Limits(Nothing, 0, 2)))) }; f(3)'
+      )
+    ).toBe(6);
+    // The variable is chosen from the canonical formula, as outside a nested
+    // call: in `x/x · p · y^2` it is `y`, not `x`. The node is then not
+    // read, and it does not give 0, the derivative in `x`.
+    expect(
+      value('hold id(e) = e; function f(p) { id(id(D(x/x * p * y^2))) }; f(2)')
+    ).not.toBe(0);
+    // In a held block, a node that does not mention a local of the block is
+    // read. One that mentions it is not: the local `x` is the variable,
+    // where the constant `x` of the caller is not a candidate, and the node
+    // does not give 2, the derivative in `y`.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { let q = p; D(q * x^3) })) }; f(2)'
+      )
+    ).toEqual(['Multiply', 6, ['Power', 'x', 2]]);
+    expect(
+      value(
+        'hold id(e) = e; function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
+      )
+    ).not.toBe(2);
+  });
 });
 
 // CE-1260: a binder of the body of a hold function that is not a `bind`
