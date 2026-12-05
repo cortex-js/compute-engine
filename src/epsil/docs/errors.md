@@ -246,6 +246,14 @@ A local variable is given a value, by its `let` or by an assignment statement, a
 
 Remove the first value (`let s = n * n`), or read the name where it was meant. The warning is given only when no path of the program can read the first value: not when the second assignment is in a branch, when a function, a comprehension or a held expression of the scope reads the name, when a `break` or a `continue` is between the two statements, for a `const`, or for a binding at the top level of a program. It is a warning: the program still runs.
 
+## `undecided-predicate`
+
+The test of a `filter`, a `count` or a `countIf` gave a value that is neither `true` nor `false` for an element. A comparison with a name that has no value stays a comparison: for the element `z^2 + y`, the test `t => t != 0` gives `z^2 + y != 0`. A `filter` keeps an element only when its test is `true`, so this element is not kept, and `count` and `countIf` stay unevaluated.
+
+Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `true` when `p` is `true`, and `false` otherwise. So `filter(pairs, t => !isTrue(t[2] == 0))` keeps each pair whose second element is not known to be `0`, and `filter(pairs, t => isTrue(t[2] != 0))` keeps each pair whose second element is known not to be `0`.
+
+Do not test with `isSame(t[2], 0)`: `isSame` compares its operands as written, before they are evaluated, so `isSame(1 + 1, 2)` is `false`. It is a warning: the program still runs.
+
 ## `list-changed-in-place`
 
 A list was changed in place with a method, as in JavaScript or Python: `xs.push(e)` or `xs.append(e)`. An Epsil list is a value and does not change in place, and a list has no `push` or `append` member. Write `xs = append(xs, e)`, which gives a new list and assigns it to `xs`. To build a list in a loop, a comprehension is often shorter: `[e for x in xs]`.

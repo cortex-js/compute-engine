@@ -1658,17 +1658,20 @@ repeat(0, 3)
 
 ### replaceAt
 
-MathJSON `ReplaceAt` · `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>)`
+MathJSON `ReplaceAt` · `((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>)`
 
-- `xs` — The collection; a string gives a list of its characters. Sample: `[1, 2, 3]`.
+- `xs` — The collection; a string gives a list of its characters. A dictionary or a record gives a dictionary. Sample: `[1, 2, 3]`.
 - `index` — The 1-based position of the element to replace; a negative index counts from the end. With more positions, the position in the outermost level. Sample: `2`.
 - `element` — The new element. Sample: `20`.
+- `key` — The key of the entry to write in a dictionary or a record; an entry is added when there is none. Sample: `"b"`.
 
 Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`.
 
 A negative index counts from the end. An out-of-range, zero, or non-integer index leaves the expression unevaluated.
 
 With more than one position, as `At` takes them, the last operand is the value, and each position selects one level of a nested collection (e.g., a matrix).
+
+On a dictionary or a record, `replaceAt(d, key, value)` returns a copy with the entry `key -> value`: the entry is added when `d` has no entry of the string `key`, and its value is replaced otherwise; `d` does not change.
 
 ```epsil
 replaceAt([1, 2, 3], 2, 20)
@@ -1678,6 +1681,11 @@ replaceAt([1, 2, 3], 2, 20)
 ```epsil
 replaceAt([[1, 2], [3, 4]], 2, 1, 9)
 // ➔ [[1,2],[9,4]]
+```
+
+```epsil
+replaceAt({a -> 1}, "b", 2)
+// ➔ {"a" -> 1, "b" -> 2}
 ```
 
 ### residueClass

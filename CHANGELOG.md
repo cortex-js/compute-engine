@@ -25,60 +25,6 @@
   an assumption on a free variable gives `'undecided'`. Use it to check the
   answer of a reader.
 
-- **The serialization option `tupleStyle: 'parentheses'` spells every tuple
-  as a parenthesized list.** By default, a tuple with a list operand is
-  spelled `\operatorname{Tuple}(…)`, because the parenthesized list parses
-  back as a list of points (`PointList`). Use the new option for a display
-  that is not parsed back: `ce.expr(['Tuple', ['List', 1, 2], ['List', 3, 4]])`
-  gives `\operatorname{Tuple}(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)`
-  with `toLatex()`, and
-  `(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)` with
-  `toLatex({ tupleStyle: 'parentheses' })`.
-
-- **`IsTrue(p)` (Epsil `isTrue`) is `True` when `p` evaluates to `True`, and
-  `False` otherwise** (Mathematica's `TrueQ`). A test that is neither true nor
-  false gives `False`: with `y` and `z` that have no value,
-  `filter([(x, z^2 + y), (x, 0)], t => !isTrue(t[2] == 0))` keeps
-  `(x, z^2 + y)`, which is not known to be 0, and
-  `filter(…, t => isTrue(t[2] != 0))` keeps only the pairs whose second
-  element is known not to be 0.
-
-- **In Epsil, `d["k"] = v` writes an entry of a dictionary.** As `xs[i] = v`
-  does for a list, the assignment rebinds `d` to a copy with the entry `k -> v`:
-  the entry is added when `d` has no key `k`, and its value is replaced
-  otherwise. Another name that holds the old dictionary keeps it.
-  `let d = {"a" -> 1}; d["b"] = 2; d["b"]` is `2`; before, it was the error
-  `assignment-to-list-element`. The key can be a variable that holds a string
-  (`d[k] = v`). `ReplaceAt(d, key, value)` (Epsil `replaceAt`) gives the same
-  copy. Each write copies the dictionary, so a write costs time in proportion to
-  the number of entries.
-
-  The type of a local whose first value is a dictionary, or a record whose
-  values widen to one type, is now a dictionary of that type:
-  `let d = {"a" -> 1}` gives `d` the type `dictionary<number>`, not
-  `record{a: integer}`, as a list loses its length. So the local can hold a
-  dictionary with other keys later (`d = deleteAt(d, "a")`, `let d = {}` then
-  `d = {"a" -> 1}`), and a read of a key that it does not have is the absent
-  value of a read (`NaN` here), not the error `unknown-field` before the program
-  runs. Such a local passed to a parameter of a record type is checked against
-  the value it holds when the call runs. A record with values of several types
-  (`{ok -> true, x -> 1}`, the result of `findRoot`) keeps its fields. Declare
-  the type (`let d: record{a: integer} = …`) to keep the keys as a contract.
-
-### Improvements
-
-- **An Epsil program warns when the test of `filter`, `count` or `countIf` is
-  neither true nor false for an element.** `filter([y, 0, 3], t => t > 0)` is
-  `[3]`, as before, and now gives the warning `undecided-predicate`: the test
-  gives `0 < y` for the element `y`, so the element is not kept. The warning
-  names the first such element and its test, and proposes `isTrue(…)`. A
-  `count` or a `countIf` that stays unevaluated for this reason gives the same
-  warning.
-
-- **The description of `IsSame` says that its operands are not evaluated.**
-  `isSame(1 + 1, 2)` is `False`, because `1 + 1` and `2` are not written the
-  same. To compare the values, write `isTrue(1 + 1 == 2)`.
-
 ### Behavior Changes
 
 - **A list that holds a character is refused at a parameter whose element type
@@ -91,46 +37,12 @@
   of that local accepts chunks of characters and strings without this
   exception. Convert the characters first: `map(c => String(c), xs)`.
 
-- **A recursive function that passes a name with no value on to its recursive
-  call gives a value when that value holds no such name.** With
-  `function h(n, s) { if n == 0 { 1 } else { h(n - 1, s) } }`, `h(1, p)` now
-  gives `1`, and with
-  `function cnt(ps) { if length(ps) == 0 { 1 } else { 2 * cnt(rest(ps)) } }`,
-  `cnt([p1])` gives `2`. Before, both stayed as written. A recursive call
-  whose value holds such a name still leaves the outermost call as written:
-  `R(8, x, y)` with `R(i, x, y) = R(i - 1, x, y) + 0.5 S(x, y, R(i - 1, x, y))`
-  stays `R(8, x, y)`, but `R(1, x, y)`, whose recursive call `R(0, x, y)` is a
-  number, now gives its closed form. Because each recursive call now runs, a
-  recursion that branches costs time in proportion to its number of calls:
-  `fib(n, s) = if n < 2 { 1 } else { fib(n - 1, s) + fib(n - 2, s) }` takes
-  about 1 s for `fib(20, p)` and grows about 1.6 times for each step of `n`.
-  A recursion that still stays as written now runs its bodies before it
-  declines, so their effects happen: with
-  `function f(n, s) { print(n); if n == 0 { s } else { f(n - 1, s) } }`,
-  `f(2, p)` prints `2`, `1` and `0` and stays `f(2, p)`.
-
-- **A number followed by a unit in three more LaTeX forms is a quantity.**
-  `9.8\,\mathrm{m\,s^{-2}}` (a spacing command between two units in one
-  `\mathrm{…}`), `9.8\,\mathrm{m}\,\mathrm{s}^{-2}` (a run of units) and
-  `15.9\,\frac{\mathrm N}{\mathrm m}` (a fraction of units) now give
-  `["Quantity", 9.8, ["Divide", "m", ["Power", "s", 2]]]` and
-  `["Quantity", 15.9, ["Divide", "N", "m"]]`. Before, the first gave an
-  `invalid-symbol` error, the third an `unexpected-command` error, and the
-  second the product `["Multiply", 9.8, "m", ["Power", "s", -2]]` of a number
-  and two symbols: a number followed by several units, such as
-  `2\,\mathrm{N}\,\mathrm{m}`, is now a quantity and no longer a product.
-  `\mathrm N`, with no braces, is now the unit `N`, and a spacing command is a
-  product also in the unit argument of `\qty` and `\unit`
-  (`\qty{9.8}{m\,s^{-2}}`). A plain space in `\mathrm{…}` is still not a
-  product: TeX does not show it, so `\mathrm{m s}` is the millisecond `ms`.
-
-- **`simplify()` cancels the common factor of a quotient in several unknowns,
-  and puts a small sum of polynomial quotients over one denominator when a
-  common factor cancels and the result is smaller** (CE-2422, CE-2451).
-  `((x^2 - y^2)/(x + y)).simplify()` was unchanged and is now `x - y`;
-  `simplify()` of `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is now `-2b`. A
-  sum whose quotient is not smaller, or in which no common factor cancels, stays
-  a sum: `1/(x + 1) + 1/(x + 2)`, `1/x + 1/y`.
+- **`simplify()` puts a sum of polynomial quotients over one denominator only
+  when a common factor cancels** (CE-2451). In 0.212.0,
+  `(1/x + 1/y).simplify()` was `(x + y)/(xy)` and `(1/x - 1/y).simplify()` was
+  `(-x + y)/(xy)`, while `2/x + 3/y` and `1/x + 1/y + 1/z` were unchanged.
+  `1/x + 1/y` and `1/x - 1/y` now stay sums. `simplify()` of
+  `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is still `-2b`.
 
 ### Resolved Issues
 
@@ -301,6 +213,120 @@
   number, as over an argument of type `unknown`; over an abstract collection
   of elements `E`, it is a list of the results for `E` or a tuple.
 
+### Performance
+
+- **Code compiled with `to: 'interval-js'` runs faster when it is mostly
+  arithmetic, `Abs`, powers and comparisons.** This applies to sums,
+  differences, products, quotients, absolute values, squares, integer powers
+  and comparisons. For example, for a sum of 44 piecewise polynomial terms
+  such as
+  `x · c · Which(1 < |x|, 0, True, 3(1 − |x|)² − 2(1 − |x|)³)`, 10,000
+  intervals took about 179 ms and now take about 148 ms (one machine). The
+  enclosures are the same.
+
+## 0.212.0 _2026-12-05_
+
+### New Features
+
+- **The serialization option `tupleStyle: 'parentheses'` spells every tuple
+  as a parenthesized list.** By default, a tuple with a list operand is
+  spelled `\operatorname{Tuple}(…)`, because the parenthesized list parses
+  back as a list of points (`PointList`). Use the new option for a display
+  that is not parsed back: `ce.expr(['Tuple', ['List', 1, 2], ['List', 3, 4]])`
+  gives `\operatorname{Tuple}(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)`
+  with `toLatex()`, and
+  `(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)` with
+  `toLatex({ tupleStyle: 'parentheses' })`.
+
+- **`IsTrue(p)` (Epsil `isTrue`) is `True` when `p` evaluates to `True`, and
+  `False` otherwise** (Mathematica's `TrueQ`). A test that is neither true nor
+  false gives `False`: with `y` and `z` that have no value,
+  `filter([(x, z^2 + y), (x, 0)], t => !isTrue(t[2] == 0))` keeps
+  `(x, z^2 + y)`, which is not known to be 0, and
+  `filter(…, t => isTrue(t[2] != 0))` keeps only the pairs whose second
+  element is known not to be 0.
+
+- **In Epsil, `d["k"] = v` writes an entry of a dictionary.** As `xs[i] = v`
+  does for a list, the assignment rebinds `d` to a copy with the entry `k -> v`:
+  the entry is added when `d` has no key `k`, and its value is replaced
+  otherwise. Another name that holds the old dictionary keeps it.
+  `let d = {"a" -> 1}; d["b"] = 2; d["b"]` is `2`; before, it was the error
+  `assignment-to-list-element`. The key can be a variable that holds a string
+  (`d[k] = v`). `ReplaceAt(d, key, value)` (Epsil `replaceAt`) gives the same
+  copy. Each write copies the dictionary, so a write costs time in proportion to
+  the number of entries.
+
+  The type of a local whose first value is a dictionary, or a record whose
+  values widen to one type, is now a dictionary of that type:
+  `let d = {"a" -> 1}` gives `d` the type `dictionary<number>`, not
+  `record{a: integer}`, as a list loses its length. So the local can hold a
+  dictionary with other keys later (`d = deleteAt(d, "a")`, `let d = {}` then
+  `d = {"a" -> 1}`), and a read of a key that it does not have is the absent
+  value of a read (`NaN` here), not the error `unknown-field` before the program
+  runs. Such a local passed to a parameter of a record type is checked against
+  the value it holds when the call runs. A record with values of several types
+  (`{ok -> true, x -> 1}`, the result of `findRoot`) keeps its fields. Declare
+  the type (`let d: record{a: integer} = …`) to keep the keys as a contract.
+
+### Improvements
+
+- **An Epsil program warns when the test of `filter`, `count` or `countIf` is
+  neither true nor false for an element.** `filter([y, 0, 3], t => t > 0)` is
+  `[3]`, as before, and now gives the warning `undecided-predicate`: the test
+  gives `0 < y` for the element `y`, so the element is not kept. The warning
+  names the first such element and its test, and proposes `isTrue(…)`. A
+  `count` or a `countIf` that stays unevaluated for this reason gives the same
+  warning.
+
+- **The description of `IsSame` says that its operands are not evaluated.**
+  `isSame(1 + 1, 2)` is `False`, because `1 + 1` and `2` are not written the
+  same. To compare the values, write `isTrue(1 + 1 == 2)`.
+
+### Behavior Changes
+
+- **A recursive function that passes a name with no value on to its recursive
+  call gives a value when that value holds no such name.** With
+  `function h(n, s) { if n == 0 { 1 } else { h(n - 1, s) } }`, `h(1, p)` now
+  gives `1`, and with
+  `function cnt(ps) { if length(ps) == 0 { 1 } else { 2 * cnt(rest(ps)) } }`,
+  `cnt([p1])` gives `2`. Before, both stayed as written. A recursive call
+  whose value holds such a name still leaves the outermost call as written:
+  `R(8, x, y)` with `R(i, x, y) = R(i - 1, x, y) + 0.5 S(x, y, R(i - 1, x, y))`
+  stays `R(8, x, y)`, but `R(1, x, y)`, whose recursive call `R(0, x, y)` is a
+  number, now gives its closed form. Because each recursive call now runs, a
+  recursion that branches costs time in proportion to its number of calls:
+  `fib(n, s) = if n < 2 { 1 } else { fib(n - 1, s) + fib(n - 2, s) }` takes
+  about 1 s for `fib(20, p)` and grows about 1.6 times for each step of `n`.
+  A recursion that still stays as written now runs its bodies before it
+  declines, so their effects happen: with
+  `function f(n, s) { print(n); if n == 0 { s } else { f(n - 1, s) } }`,
+  `f(2, p)` prints `2`, `1` and `0` and stays `f(2, p)`.
+
+- **A number followed by a unit in three more LaTeX forms is a quantity.**
+  `9.8\,\mathrm{m\,s^{-2}}` (a spacing command between two units in one
+  `\mathrm{…}`), `9.8\,\mathrm{m}\,\mathrm{s}^{-2}` (a run of units) and
+  `15.9\,\frac{\mathrm N}{\mathrm m}` (a fraction of units) now give
+  `["Quantity", 9.8, ["Divide", "m", ["Power", "s", 2]]]` and
+  `["Quantity", 15.9, ["Divide", "N", "m"]]`. Before, the first gave an
+  `invalid-symbol` error, the third an `unexpected-command` error, and the
+  second the product `["Multiply", 9.8, "m", ["Power", "s", -2]]` of a number
+  and two symbols: a number followed by several units, such as
+  `2\,\mathrm{N}\,\mathrm{m}`, is now a quantity and no longer a product.
+  `\mathrm N`, with no braces, is now the unit `N`, and a spacing command is a
+  product also in the unit argument of `\qty` and `\unit`
+  (`\qty{9.8}{m\,s^{-2}}`). A plain space in `\mathrm{…}` is still not a
+  product: TeX does not show it, so `\mathrm{m s}` is the millisecond `ms`.
+
+- **`simplify()` cancels the common factor of a quotient in several unknowns,
+  and puts a small sum of polynomial quotients over one denominator when the
+  result is smaller** (CE-2422). `((x^2 - y^2)/(x + y)).simplify()` was
+  unchanged and is now `x - y`; `simplify()` of
+  `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is now `-2b`, and
+  `(1/x + 1/y).simplify()` is now `(x + y)/(xy)`. A sum whose quotient is not
+  smaller stays a sum: `1/(x + 1) + 1/(x + 2)`, `a/b + c/d`.
+
+### Resolved Issues
+
 - **A function with a `broadcastable<T>` parameter, applied to a list that
   holds the same symbol with no declared type twice, gives the value of the
   body in each cell** (CE-2303). With `T := (a: broadcastable<number>) ↦ 2a`,
@@ -459,15 +485,6 @@
   `new BigDecimal(x).pow(7.5, 50)` took about 12.8 µs and now takes about
   7.9 µs; at 200 digits, about 20.2 µs and now 13.4 µs (one machine). The
   value is the same, correctly rounded.
-
-- **Code compiled with `to: 'interval-js'` runs faster when it is mostly
-  arithmetic, `Abs`, powers and comparisons.** This applies to sums,
-  differences, products, quotients, absolute values, squares, integer powers
-  and comparisons. For example, for a sum of 44 piecewise polynomial terms
-  such as
-  `x · c · Which(1 < |x|, 0, True, 3(1 − |x|)² − 2(1 − |x|)³)`, 10,000
-  intervals took about 179 ms and now take about 148 ms (one machine). The
-  enclosures are the same.
 
 ## 0.211.0 _2026-12-04_
 

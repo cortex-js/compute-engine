@@ -12,7 +12,7 @@ date: Last Modified
 ---
 # Logic
 
-The 27 definitions of the logic library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
+The 28 definitions of the logic library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
@@ -178,6 +178,28 @@ isTautology(Or(p, Not(p)))
 
 ```epsil
 isTautology(Or(p, q))
+// ➔ false
+```
+
+### isTrue
+
+MathJSON `IsTrue` · `(any) -> boolean`
+
+- argument 1 — The test, evaluated first. Sample: `x == 0`.
+
+Return True if the argument evaluates to True, and False otherwise.
+
+A test that is neither True nor False, such as `x == 0` for an `x` with no value, gives False, so `filter(xs, t => Not(isTrue(t == 0)))` keeps every element that is not known to be 0.
+
+For "not known to be false", write `Not(isTrue(Not(p)))`.
+
+```epsil
+isTrue(1 + 1 == 2)
+// ➔ true
+```
+
+```epsil
+isTrue(x == 0)
 // ➔ false
 ```
 
