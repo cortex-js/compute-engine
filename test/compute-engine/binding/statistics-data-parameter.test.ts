@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 
 /**
  * The data parameter of the statistics operators is a collection of numbers,
@@ -125,5 +126,58 @@ describe('data of every supported shape is accepted', () => {
     expect(valid(ce, ['Mean', 'U3'])).toBe(true);
     expect(valid(ce, ['Mean', 'U4'])).toBe(true);
     expect(valid(ce, ['Mean', 'N'])).toBe(true);
+  });
+});
+
+// The first parameter of the bivariate statistics has a union leaf,
+// `number | tuple`. An argument whose leaf is a union that shares an arm with
+// it (`number | string`, the column of rows that hold a text cell) is
+// admitted, as `Mean` admits it, and each element is checked at run time.
+describe('a column of rows that hold a string (CE-2408)', () => {
+  const columns = `let rows = [["a", 1, 2], ["b", 2, 4.1], ["c", 3, 5.9]]
+let xs = map(r => r[2], rows)
+let ys = map(r => r[3], rows)
+`;
+  function run(src: string): { value: string; diagnostics: string[] } {
+    const result: any = executeEpsil(new ComputeEngine(), columns + src);
+    return {
+      value: String(result.value ?? result.result),
+      diagnostics: (result.diagnostics ?? []).map((d: any) => d.message),
+    };
+  }
+
+  test.each([
+    ['correlation(xs, ys)', '0.999015263178191950682'],
+    ['covariance(xs, ys)', '1.95'],
+    ['populationCovariance(xs, ys)', '1.3'],
+    ['mean(xs)', '2'],
+  ])('%s', (src, expected) => {
+    expect(run(src)).toEqual({ value: expected, diagnostics: [] });
+  });
+
+  test('a column whose cells are all integers', () => {
+    const result: any = executeEpsil(
+      new ComputeEngine(),
+      `let rows = [["a", 1, 2], ["b", 2, 4], ["c", 3, 7]]
+correlation(map(r => r[2], rows), map(r => r[3], rows))`
+    );
+    expect(String(result.value ?? result.result)).toBe('5/38sqrt(57)');
+  });
+
+  test('a string element is an error of that element', () => {
+    expect(run('correlation(map(r => r[1], rows), ys)').value).toBe(
+      'Error(ErrorCode("incompatible-type", "number", "string"), "Correlation: \\"a\\"")'
+    );
+  });
+
+  test('a symbol declared with a union element type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('S', 'list<number | string>');
+    ce.declare('B', 'list<string | boolean>');
+    for (const op of ['Covariance', 'PopulationCovariance', 'Correlation']) {
+      expect(valid(ce, [op, 'S', ['List', 1, 2, 3]])).toBe(true);
+      // No arm of `string | boolean` can be a number or a tuple.
+      expect(valid(ce, [op, 'B', ['List', 1, 2, 3]])).toBe(false);
+    }
   });
 });

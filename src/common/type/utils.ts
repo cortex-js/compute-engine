@@ -3907,13 +3907,8 @@ function overlapsDeferred(
     }
   }
 
-  // Leaf refutation — only when both leaves are statically known.
-  // LIMITATION (known approximation): either-direction `isSubtype` treats
-  // incomparable-but-overlapping leaves as disjoint (e.g. two unions
-  // sharing a member, `string|number` vs `number|boolean`). Sound in the
-  // conservative direction for the current signature inventory (all
-  // collection params have `number`-family leaves); replace with a real
-  // type meet if a union-leaf collection parameter is ever added.
+  // Leaf refutation — only when both leaves are statically known. A union
+  // leaf of the parameter is compared arm by arm (`leavesOverlap`).
   const opLeafAt = collectionLeafType(t);
   const paramLeafAt = collectionLeafType(param);
   if (opLeafAt !== null && paramLeafAt !== null) {
@@ -3926,22 +3921,58 @@ function overlapsDeferred(
       return !bareLeafRefutes(t, opLeaf, opLeafAt.depth, param);
     if (isBareCollectionKind(paramLeaf))
       return !bareLeafRefutes(param, paramLeaf, paramLeafAt.depth, t);
-    if (
-      !isSubtype(opLeaf, paramLeaf) &&
-      !isSubtype(paramLeaf, opLeaf) &&
-      // Two TUPLE leaves are compared slot by slot (the tuple arm above),
-      // so that a tuple element with `unknown` components defers as the
-      // same tuple does when it is the whole operand.
-      !(
-        tupleSlots(opLeaf) !== 'not-a-tuple' &&
-        tupleSlots(paramLeaf) !== 'not-a-tuple' &&
-        overlapsNested(opLeaf, paramLeaf, visiting)
-      )
-    )
-      return false;
+    if (!leavesOverlap(opLeaf, paramLeaf, visiting)) return false;
   }
 
   return true;
+}
+
+/**
+ * Whether the leaf `opLeaf` of a collection operand and the leaf
+ * `paramLeaf` of a collection parameter can hold a common value, for the
+ * leaf refutation of {@link overlapsDeferred}.
+ *
+ * The leaves overlap when one is a subtype of the other (an operand leaf
+ * wider than the parameter leaf can hold narrower values at run time), or
+ * when both are tuples that the tuple arm of `overlapsDeferred` does not
+ * refute (a tuple element with `unknown` components defers as the same
+ * tuple does when it is the whole operand). Two leaves that are not
+ * comparable are taken to be disjoint.
+ *
+ * A union leaf of the PARAMETER is split into its arms, and the leaves
+ * overlap when the operand leaf overlaps one arm: `collection<number |
+ * tuple>` then admits what `collection<number> | collection<tuple>`
+ * admits. Without the split, the column `map(r => r[2], rows)` of rows that
+ * hold a string, typed `list<number | string>`, was refused at the
+ * parameter `collection<number | tuple>` of `Covariance` and `Correlation`,
+ * while `Mean`, whose parameter is `collection<number> | collection<tuple>`,
+ * admitted it. A union leaf of the operand is not split: a list literal
+ * `[1, "a", 3]`, typed `list<integer | string>`, holds a value that is not
+ * a number, and stays refused when the expression is boxed. The split
+ * unfolds a transparent alias under a descent guard, so an alias that
+ * reaches itself through a union arm (`type alias cyc = cyc | 0`) ends the
+ * walk; that occurrence then overlaps nothing.
+ */
+function leavesOverlap(
+  opLeaf: Readonly<Type>,
+  paramLeaf: Readonly<Type>,
+  visiting: Set<string> | undefined,
+  paramSeen: AliasDescent = undefined
+): boolean {
+  if (isSubtype(opLeaf, paramLeaf) || isSubtype(paramLeaf, opLeaf)) return true;
+  const param = unfoldAliasOnDescent(paramLeaf, paramSeen);
+  if (param === undefined) return false;
+  if (typeof param.type !== 'string' && param.type.kind === 'union') {
+    const next = param.seen;
+    return param.type.types.some((arm) =>
+      leavesOverlap(opLeaf, arm, visiting, next)
+    );
+  }
+  return (
+    tupleSlots(opLeaf) !== 'not-a-tuple' &&
+    tupleSlots(paramLeaf) !== 'not-a-tuple' &&
+    overlapsNested(opLeaf, paramLeaf, visiting)
+  );
 }
 
 /**

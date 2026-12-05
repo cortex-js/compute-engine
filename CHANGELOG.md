@@ -67,6 +67,14 @@
 
 ### Resolved Issues
 
+- **`Correlation`, `Covariance` and `PopulationCovariance` accept a column of
+  rows that also hold strings** (CE-2408). With `rows` set to
+  `[["a", 1, 2], ["b", 2, 4.1], ["c", 3, 5.9]]`, the column
+  `map(r => r[2], rows)` has the type `list<number | string>`. `Mean` and
+  `LinearRegression` accepted it, but `correlation(xs, ys)` was a type error;
+  it is now `0.99902`. A string in the data is an error of that element, as
+  it is for `Mean`.
+
 - **`Together` puts a product with a sum of fractions over one denominator**
   (CE-2422). `Together(x(1/x + 1/(x + 1)))` stayed as it was; it is now
   `(2x + 1)/(x + 1)`, and `Together((a^2 - b^2)(1/(a + b) - 1/(a - b)))` is
