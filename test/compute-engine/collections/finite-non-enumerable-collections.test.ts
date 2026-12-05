@@ -296,6 +296,12 @@ const ALLOWED: Record<string, string> = {
   IsMissing: 'structural',
   // Only the symbol `True` is true: a collection is never `True`.
   IsTrue: 'structural',
+  // The predicates of the written form read the expression as written, not
+  // its elements: a call of `Linspace` holds no product, sum or fraction.
+  IsCollected: 'written form of the operand',
+  IsExpanded: 'written form of the operand',
+  IsFactored: 'written form of the operand',
+  IsLowestTerms: 'written form of the operand',
   KroneckerDelta: 'structural comparison of the operands',
   // The answer comes from the type: a list of numbers or a set is not a
   // matrix, a set is not an integer, and a set is not an element of a list
