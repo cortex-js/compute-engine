@@ -193,6 +193,77 @@ describe('the Epsil routes', () => {
     ).toEqual({ value: '2/3', diagnostics: [] });
   });
 
+  test('a possible `NaN` from a name typed `number` is left to the run time (CE-2412)', () => {
+    // `let d = 3` types `d` as `number`, which admits `NaN`, so `d % c` is
+    // `nan | real`. `let a: real = d` is not reported, and neither is a
+    // value whose `NaN` can come only from `d`.
+    expect(run('let d = 3\nlet a: real = Mod(d, 29.530589)\na')).toEqual({
+      value: '3',
+      diagnostics: [],
+    });
+    expect(
+      run('let d = 3\nlet a: real = Mod(d - 5.26, 29.530589)\na').diagnostics
+    ).toEqual([]);
+    expect(
+      run('let d = 3\nlet a: real = Clamp(d, 0, 1)\na').diagnostics
+    ).toEqual([]);
+    expect(
+      run(
+        'function md(t) { Mod(t - 5.26, 29.530589) }\nlet d = 3\nlet a: real = N(md(d))\na'
+      )
+    ).toEqual({ value: '27.270589', diagnostics: [] });
+
+    // A function defined outside the program, with an `unknown` parameter
+    // and the result type `nan | real`.
+    const engine = new ComputeEngine();
+    engine
+      .box([
+        'Assign',
+        'md',
+        ['Function', ['Mod', ['Subtract', 't', 5.26], 29.530589], 't'],
+      ])
+      .evaluate();
+    const r = executeEpsil(engine, 'let d = 3\nlet a: real = N(md(d))\na');
+    expect(r.value.toString()).toBe('27.270589');
+    expect(r.diagnostics).toEqual([]);
+
+    // The run time still refuses a `NaN`.
+    const nan = run(
+      'let d = 3\nd = NaN\nlet a: real = Mod(d, 29.530589)\na'
+    ).diagnostics.join('\n');
+    expect(nan).not.toMatch(/may be `NaN`/);
+    expect(nan).toMatch(/expected `real`, got `NaN` at `a`/);
+
+    // A possible `NaN` from the operation itself is still reported, also
+    // next to `d`: `m` can be 0, and `Fract(d)` has no value for an
+    // infinite `d`.
+    // A `NaN` literal in the value makes a `NaN` itself, also where `d`
+    // is read next to it.
+    for (const value of [
+      'Mod(d, m)',
+      'Mod(e, m)',
+      'Mod(d, 0)',
+      'Fract(d)',
+      'If(d > 0, NaN, 1)',
+      'If(d > 0, NaN, Mod(d, 3))',
+      'Find([1, 2, 3], (x) => x > d)',
+    ])
+      expect(
+        run(
+          `let d = 3\nlet e: real = 3\nlet m: real = 2\nlet a: real = ${value}\na`
+        ).diagnostics.join('\n')
+      ).toMatch(/may be `NaN`/);
+
+    // `Mod` by a non-zero constant is defined whatever the static type of
+    // the dividend, and an infinite dividend is still the carrier error,
+    // not the marker `NaN`.
+    ce.declare('w', 'number');
+    ce.assign('w', Infinity);
+    expect(ce.box(['Mod', 'w', 3]).evaluate().toString()).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
+  });
+
   test('a declaration from a read does not hide the later checks of the name', () => {
     // The run time installs the binding when the read is in range, so a
     // later write to the constant and a later use are still checked. The

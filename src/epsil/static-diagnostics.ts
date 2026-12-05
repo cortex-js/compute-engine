@@ -3281,11 +3281,16 @@ function declaredTypeMismatch(
     // with another arm outside the declaration (`a / b` with `a, b: real` is
     // `infinity | nan | real`) overlaps the declaration and is not reported,
     // as an overlap is not reported elsewhere in this check. A possible
-    // `Missing` is not reported: its arm was removed above.
+    // `Missing` is not reported: its arm was removed above. A `NaN` that
+    // can pass through from a name whose type admits it is not reported
+    // either (`nanPassesThroughOnly()`): with `let d = 3` (typed `number`),
+    // `let a: real = d` overlaps and is not reported, so `Mod(d, 29.5)`
+    // (`nan | real`) is not reported either (CE-2412).
     if (
       !isSubtype('nan', declared.type) &&
       hasTopLevelArm(valueType.type, 'nan') &&
-      otherArmsFit(valueType.type, 'nan', declared.type)
+      otherArmsFit(valueType.type, 'nan', declared.type) &&
+      !nanPassesThroughOnly(value)
     ) {
       const snippet = epsilSnippet(value.json);
       // `?!` is a postfix operator: `a / b?!` would assert `b` alone, so a
@@ -3312,6 +3317,74 @@ function declaredTypeMismatch(
     message: hint === undefined ? lead : `${lead}. ${hint}`,
     provable: true,
   };
+}
+
+/** Whether the `nan` arm of `value` can be a `NaN` that passes through from
+ * a free name whose static type admits it (`number`, `real | nan`,
+ * `unknown`), and from no operation of `value` that makes one itself.
+ *
+ * - A parameter of a function literal in `value` is not a free name: in
+ *   `reduce(xs, (acc, x) => acc + Mod(x, m), 0)`, `x` is `unknown` but
+ *   holds the elements of `xs`.
+ * - An application whose declared domain condition is not proven
+ *   (`Mod(d, m)` for an `m` that can be 0) or is proven false makes a
+ *   `NaN` itself, so the value is reported.
+ * - A part proven `NaN` (`If(d > 0, NaN, Mod(d, 3))`) makes the `NaN`
+ *   itself, so the value is reported.
+ * - An application whose type admits `NaN` while no argument's type does
+ *   (`find(xs, x => x > d)`) makes the `NaN` itself, so the value is
+ *   reported.
+ *
+ * Otherwise a `nan` arm that a type handler or a declared result type adds
+ * next to an argument that admits `NaN` (the result of a user function
+ * `(t: unknown) -> nan | real` called with `d`) counts as one that passes
+ * through, and is left to the run time, which refuses a `NaN` at the
+ * declaration. */
+function nanPassesThroughOnly(
+  value: ReturnType<ComputeEngine['box']>
+): boolean {
+  let readsNaNName = false;
+  const visit = (
+    expr: ReturnType<ComputeEngine['box']>,
+    bound: ReadonlySet<string>
+  ): boolean => {
+    // A part proven `NaN` (the literal `NaN`, `x + NaN`, a name that holds
+    // only `NaN`) makes the `NaN` itself, wherever it is in `value`.
+    const t = expr.type.type;
+    if (t !== 'never' && isSubtype(t, 'nan')) return false;
+    if (isSymbol(expr)) {
+      if (!bound.has(expr.symbol) && t !== 'never' && isSubtype('nan', t))
+        readsNaNName = true;
+      return true;
+    }
+    if (!isFunction(expr)) return true;
+    if (expr.operator === 'Function') {
+      const inner = new Set(bound);
+      for (const p of expr.ops.slice(1)) {
+        const name = isSymbol(p)
+          ? p.symbol
+          : isFunction(p, 'Typed') && isSymbol(p.op1)
+            ? p.op1.symbol
+            : undefined;
+        if (name !== undefined) inner.add(name);
+      }
+      return visit(expr.op1, inner);
+    }
+    const adjust = expr.operatorDefinition?.contractBResultAdjustment(expr.ops);
+    if (adjust === 'widen-marker' || adjust === 'is-marker') return false;
+    // An application that admits `NaN` while no argument does makes the
+    // `NaN` itself (`find(xs, x => x > d)` when no element matches).
+    if (
+      t !== 'never' &&
+      isSubtype('nan', t) &&
+      !expr.ops.some(
+        (x) => x.type.type !== 'never' && isSubtype('nan', x.type.type)
+      )
+    )
+      return false;
+    return expr.ops.every((x) => visit(x, bound));
+  };
+  return visit(value, new Set()) && readsNaNName;
 }
 
 /** Whether `t` is `arm` (`missing` or `nan`) or a union with that arm: the

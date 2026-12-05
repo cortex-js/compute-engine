@@ -82,6 +82,20 @@
 
 ### Resolved Issues
 
+- **In Epsil, a declaration typed `real` accepts a remainder by a non-zero
+  constant of a variable that has no type annotation** (CE-2412). With
+  `let d = 3`, the declaration `let a: real = Mod(d, 29.53)` (and the same with
+  `clamp(d, 0, 1)`) was refused before the program ran, because `d` has the type
+  `number` and can hold `NaN`, so the value has the type `nan | real`. But
+  `let a: real = d` was accepted for the same `d`. Now a `NaN` that can only
+  pass through from such a name is not reported, as the name alone is not. When
+  the value is `NaN`, the declaration is still the run-time error
+  `incompatible-type`, also for a `NaN` that a user function makes in its body.
+  A possible `NaN` that an operation of the library makes is still reported:
+  with `m` declared `real`, `let a: real = Mod(d, m)` is refused because `m` can
+  be 0, and `let a: real = fract(d)` because `d` can be infinite, and
+  `let a: real = If(d > 0, NaN, 1)` because the value holds `NaN`.
+
 - **`FlatMap`, `Scan`, `ChunkBy`, `GroupBy` and `Iterate` give the `Error` value
   when their function refuses an argument** (CE-2387), as `Map` does since
   0.211.0. With a function such as `(k: integer) ↦ [k]` and the list

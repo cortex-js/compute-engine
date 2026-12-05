@@ -538,12 +538,15 @@ describe('Contract B — partiality channels at runtime (Phase D, minimal)', () 
     // because the partiality gate runs before the dispatch conformance
     // re-test and a `false` would put the NaN marker where the carrier
     // error belongs for a value that arrives through a symbol. The one
-    // condition it decides is the zero modulus.
+    // condition it decides is the zero modulus: a non-zero modulus answers
+    // `true` whatever the dividend, and the carrier still refuses an
+    // infinite dividend (CE-2412).
     const e = new ComputeEngine();
     const def = e.lookupDefinition('Mod')!.operator!;
     const i = e.box(['Complex', 0, 1]).evaluate();
     expect(def.definedWhen!([e.box(1), i])).toBeUndefined();
-    expect(def.definedWhen!([e.PositiveInfinity, e.box(2)])).toBeUndefined();
+    expect(def.definedWhen!([e.PositiveInfinity, e.box(2)])).toBe(true);
+    expect(def.definedWhen!([e.PositiveInfinity, e.box(0)])).toBeUndefined();
     expect(def.definedWhen!([e.box(1), e.box(0)])).toBe(false);
     expect(def.definedWhen!([e.box(1), e.box(2)])).toBe(true);
     expect(e.box(['Mod', 1, i]).isValid).toBe(false);

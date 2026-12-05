@@ -12157,18 +12157,25 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // because the partiality gate runs before that re-test.
       definedWhen: ([dividend, divisor]) => {
         if (dividend === undefined || divisor === undefined) return undefined;
-        // The carrier test comes FIRST: `Mod(m, 0)` for an `m` that is not
-        // proven real is not decided here either, or a symbol holding `+∞`
-        // would take the marker instead of the carrier error.
-        if (
-          !factsOf(broadcastCellType(dividend.type.type)).real ||
-          !factsOf(broadcastCellType(divisor.type.type)).real
-        )
+        if (!factsOf(broadcastCellType(divisor.type.type)).real)
           return undefined;
-        if (isNumber(divisor)) return !divisor.isSame(0);
-        const s = divisor.sgn;
-        if (positiveSign(s) === true || negativeSign(s) === true) return true;
-        return s === 'not-zero' ? true : undefined;
+        // A modulus proven non-zero answers `true` whatever the dividend:
+        // the carrier still refuses an off-carrier dividend, and only the
+        // zero modulus makes the marker (CE-2412).
+        const s = isNumber(divisor) ? undefined : divisor.sgn;
+        if (
+          (isNumber(divisor) && !divisor.isSame(0)) ||
+          positiveSign(s) === true ||
+          negativeSign(s) === true ||
+          s === 'not-zero'
+        )
+          return true;
+        // A `false` needs the dividend proven real too: `Mod(m, 0)` for an
+        // `m` that is not proven real is not decided here, or a symbol
+        // holding `+∞` would take the marker instead of the carrier error.
+        if (!factsOf(broadcastCellType(dividend.type.type)).real)
+          return undefined;
+        return isNumber(divisor) ? false : undefined;
       },
       type: ([a, b, d], context) => {
         if (!a || !b) return undefined;
