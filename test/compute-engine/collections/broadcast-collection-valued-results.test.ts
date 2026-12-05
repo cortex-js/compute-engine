@@ -153,7 +153,7 @@ describe('the integer functions with a collection result map over a list', () =>
         [12, 7],
         [18, 4],
       ],
-      'list<tuple<integer, integer, integer>^2>',
+      'list<tuple<integer, vector<integer^2>>^2>',
     ],
     [
       'ContinuedFraction',

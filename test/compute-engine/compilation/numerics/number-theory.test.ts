@@ -378,20 +378,6 @@ describe('PowerMod', () => {
   });
 });
 
-describe('ExtendedGCD', () => {
-  test('returns (g, x, y) with a·x + b·y = g', () => {
-    expect(evalStr(['ExtendedGCD', 12, 18])).toEqual('(6, -1, 1)');
-    expect(evalStr(['ExtendedGCD', 240, 46])).toEqual('(2, -9, 47)');
-    expect(evalStr(['ExtendedGCD', 0, 5])).toEqual('(5, 0, 1)');
-  });
-  test('g is non-negative even for negative inputs', () => {
-    const r = ce.box(['ExtendedGCD', -12, 18]).evaluate();
-    const [g, x, y] = r.ops!.map((o) => BigInt(o.re));
-    expect(g).toEqual(6n);
-    expect(-12n * x + 18n * y).toEqual(6n);
-  });
-});
-
 describe('IntegerSqrt', () => {
   test('floor of the square root', () => {
     expect(evalStr(['IntegerSqrt', 17])).toEqual('4');
@@ -1062,50 +1048,86 @@ describe('Stirling and Eulerian outside the triangle are 0', () => {
   });
 });
 
-describe('ExtendedGCD of more than two integers', () => {
-  const bezout = (xs: number[]) => {
-    const t = ce.box(['ExtendedGCD', ...xs]).evaluate();
-    const [g, ...coefficients] = (t as any).ops.map((o: any) => Number(o.re));
-    return { g, sum: coefficients.reduce((s, c, i) => s + c * xs[i], 0) };
-  };
+describe('ExtendedGCD answers the GCD and a list of the Bézout coefficients (#672)', () => {
+  // The expected values are Wolfram's, except where Bézout coefficients are
+  // not unique (the operands below give the same ones as `ExtendedGCD`).
+  const cases: [number[], string][] = [
+    [[0], '(0, [0])'],
+    [[12], '(12, [1])'],
+    [[-12], '(12, [-1])'],
+    [[12, 18], '(6, [-1,1])'],
+    [[240, 46], '(2, [-9,47])'],
+    [[0, 5], '(5, [0,1])'],
+    [[-12, 18], '(6, [1,1])'],
+    [[0, 0], '(0, [0,0])'],
+    [[12, 18, 27], '(3, [4,-4,1])'],
+    [[0, 0, 0], '(0, [0,0,0])'],
+  ];
+  for (const [xs, expected] of cases) {
+    test(`ExtendedGCD(${xs.join(', ')}) = ${expected}`, () => {
+      const json = ['ExtendedGCD', ...xs];
+      expect(ce.box(json).evaluate().toString()).toBe(expected);
+      expect(ce.box(json).N().toString()).toBe(expected);
+    });
+  }
 
-  const cases: [number[], number][] = [
-    [[12, 18, 27], 3],
+  test('the parse route gives the same tuple', () => {
+    expect(
+      ce.parse('\\operatorname{ExtendedGCD}(12, 18, 27)').evaluate().toString()
+    ).toBe('(3, [4,-4,1])');
+  });
+
+  const bezout = (xs: number[]) => {
+    const t = ce.box(['ExtendedGCD', ...xs]).evaluate() as any;
+    const [g, list] = t.ops;
+    const cs: number[] = list.ops.map((o: any) => Number(o.re));
+    return {
+      g: Number(g.re),
+      n: cs.length,
+      sum: cs.reduce((s, c, i) => s + c * xs[i], 0),
+    };
+  };
+  for (const [xs, g] of [
     [[12, 18, 30], 6],
     [[-12, 18, 27], 3],
     [[6, 10, 15], 1],
     [[5, 0, 0], 5],
-    [[0, 0, 0], 0],
     [[7, 11, 13, 17], 1],
-  ];
-  for (const [xs, g] of cases)
-    test(`ExtendedGCD(${xs.join(', ')}) has g = ${g} and Σ aᵢxᵢ = g`, () => {
-      expect(bezout(xs)).toEqual({ g, sum: g });
+  ] as [number[], number][])
+    test(`ExtendedGCD(${xs.join(', ')}) has g = ${g}, one coefficient each and Σ aᵢxᵢ = g`, () => {
+      expect(bezout(xs)).toEqual({ g, n: xs.length, sum: g });
     });
 
-  test('the tuple has one entry more than there are operands', () => {
-    expect(ce.box(['ExtendedGCD', 12, 18, 27]).evaluate().toString()).toBe('(3, 4, -4, 1)');
-    expect(ce.box(['ExtendedGCD', 12, 18, 27, 5]).evaluate().nops).toBe(5);
-  });
-
-  test('`.N()`, the parse route and the two-operand form are unchanged', () => {
-    expect(ce.box(['ExtendedGCD', 12, 18, 27]).N().toString()).toBe('(3, 4, -4, 1)');
-    expect(ce.parse('\\operatorname{ExtendedGCD}(12, 18, 27)').evaluate().toString()).toBe('(3, 4, -4, 1)');
-    expect(ce.box(['ExtendedGCD', 12, 18]).evaluate().toString()).toBe('(6, -1, 1)');
-    expect(ce.box(['ExtendedGCD', 0, 0]).evaluate().toString()).toBe('(0, 1, 0)');
+  test('the type spells the coefficient list with its length', () => {
+    expect(ce.box(['ExtendedGCD', 12]).type.toString()).toBe(
+      'tuple<integer, vector<integer^1>>'
+    );
+    expect(ce.box(['ExtendedGCD', 12, 18, 27]).type.toString()).toBe(
+      'tuple<integer, vector<integer^3>>'
+    );
   });
 
   test('big integers stay exact', () => {
     const a = 2n ** 80n * 3n;
     const b = 2n ** 70n * 5n;
-    const t = ce.box(['ExtendedGCD', ce.number(a), ce.number(b), 7]).evaluate();
-    const [g, x, y, z] = (t as any).ops.map((o: any) => BigInt(o.toString()));
+    const t = ce.box(['ExtendedGCD', ce.number(a), ce.number(b), 7]).evaluate() as any;
+    const g = BigInt(t.ops[0].toString());
+    const [x, y, z] = t.ops[1].ops.map((o: any) => BigInt(o.toString()));
     expect(g).toBe(1n);
     expect(a * x + b * y + 7n * z).toBe(1n);
   });
 
   test('a symbolic operand stays unevaluated', () => {
     expect(ce.box(['ExtendedGCD', 12, 18, 'x']).evaluate().operator).toBe('ExtendedGCD');
+  });
+
+  test('compilation keeps declining', () => {
+    expect(() =>
+      compile(ce.box(['ExtendedGCD', 'a', 'b']), {
+        to: 'javascript',
+        fallback: false,
+      } as any)
+    ).toThrow(/ExtendedGCD is not supported/);
   });
 });
 

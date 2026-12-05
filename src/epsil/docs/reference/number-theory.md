@@ -325,22 +325,26 @@ eulerian(5, 2)
 
 ### extendedGCD
 
-MathJSON `ExtendedGCD` · `(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>*) -> tuple`
+MathJSON `ExtendedGCD` · `(broadcastable<integer>, broadcastable<integer>*) -> tuple`
 
-- argument 1 — The first integer; its Bézout coefficient is the second entry of the result. Sample: `12`.
-- argument 2 — The second integer; its Bézout coefficient is the third entry of the result. Sample: `18`.
-- arguments 3, … — A further integer; its Bézout coefficient follows those of the integers before it. Sample: `27`.
+- argument 1 — The first integer; its Bézout coefficient is the first entry of the coefficient list. Sample: `12`.
+- arguments 2, … — A further integer; its Bézout coefficient follows those of the integers before it in the coefficient list. Sample: `18`.
 
-Return the extended GCD of `a` and `b` as a tuple `(g, x, y)` where `g = gcd(a, b)` is non-negative and `a·x + b·y = g` (Bézout coefficients). With more operands, `ExtendedGCD(a₁, …, aₙ)` is the tuple `(g, x₁, …, xₙ)` with `g = gcd(a₁, …, aₙ)` and `Σ aᵢ·xᵢ = g`.
+Return the extended GCD of integers `a₁, …, aₙ` as a tuple `(g, [x₁, …, xₙ])`: `g = gcd(a₁, …, aₙ)` is non-negative and the list holds the Bézout coefficients, with `Σ aᵢ·xᵢ = g`. For one integer the result is `(|a|, [sign a])`, and `(0, [0])` for zero.
 
 ```epsil
 extendedGCD(12, 18)
-// ➔ (6, -1, 1)
+// ➔ (6, [-1,1])
 ```
 
 ```epsil
 extendedGCD(12, 18, 27)
-// ➔ (3, 4, -4, 1)
+// ➔ (3, [4,-4,1])
+```
+
+```epsil
+extendedGCD(-12)
+// ➔ (12, [-1])
 ```
 
 ### factorInteger

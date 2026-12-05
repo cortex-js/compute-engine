@@ -1303,37 +1303,31 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
     ExtendedGCD: {
       description:
-        'Return the extended GCD of `a` and `b` as a tuple `(g, x, y)` where `g = gcd(a, b)` is non-negative and `a·x + b·y = g` (Bézout coefficients). With more operands, `ExtendedGCD(a₁, …, aₙ)` is the tuple `(g, x₁, …, xₙ)` with `g = gcd(a₁, …, aₙ)` and `Σ aᵢ·xᵢ = g`.',
+        'Return the extended GCD of integers `a₁, …, aₙ` as a tuple `(g, [x₁, …, xₙ])`: `g = gcd(a₁, …, aₙ)` is non-negative and the list holds the Bézout coefficients, with `Σ aᵢ·xᵢ = g`. For one integer the result is `(|a|, [sign a])`, and `(0, [0])` for zero.',
       signature:
-        '(broadcastable<integer>, broadcastable<integer>, broadcastable<integer>*) -> tuple',
+        '(broadcastable<integer>, broadcastable<integer>*) -> tuple',
       parameters: [
         {
           description:
-            'The first integer; its Bézout coefficient is the second entry of the result.',
+            'The first integer; its Bézout coefficient is the first entry of the coefficient list.',
           sample: '12',
         },
         {
           description:
-            'The second integer; its Bézout coefficient is the third entry of the result.',
+            'A further integer; its Bézout coefficient follows those of the integers before it in the coefficient list.',
           sample: '18',
         },
-        {
-          description:
-            'A further integer; its Bézout coefficient follows those of the integers before it.',
-          sample: '27',
-        },
       ],
-      // `(g, x₁, …, xₙ)`: one entry more than there are operands.
+      // `(g, [x₁, …, xₙ])`: one coefficient for each operand.
       type: (ops, context) =>
         BoxedType.forResult(
-          `tuple<${Array(ops.length + 1)
-            .fill('integer')
-            .join(', ')}>` as Type,
+          `tuple<integer, list<integer^${ops.length}>>` as Type,
           context.engine._typeResolver
         ),
       examples: [
-        'ExtendedGCD(12, 18)  // (6, -1, 1)',
-        'ExtendedGCD(12, 18, 27)  // (3, 4, -4, 1)',
+        'ExtendedGCD(12, 18)  // (6, [-1, 1])',
+        'ExtendedGCD(12, 18, 27)  // (3, [4, -4, 1])',
+        'ExtendedGCD(-12)  // (12, [-1])',
       ],
       // Complete precondition (the evaluate guard on every ground operand):
       // integers always yield the Bézout tuple.
@@ -1361,10 +1355,15 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
           g = -g;
           coefficients = coefficients.map((c) => -c);
         }
-        return ce._fn(
-          'Tuple',
-          [g, ...coefficients].map((c) => ce.number(c))
-        );
+        // All zeros has no Bézout identity to carry: every coefficient is 0.
+        if (g === 0n) coefficients = coefficients.map(() => 0n);
+        return ce._fn('Tuple', [
+          ce.number(g),
+          ce._fn(
+            'List',
+            coefficients.map((c) => ce.number(c))
+          ),
+        ]);
       }),
     },
 
