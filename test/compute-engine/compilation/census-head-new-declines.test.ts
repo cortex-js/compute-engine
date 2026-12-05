@@ -314,6 +314,7 @@ describe('neyret/ndqj7hupta: a recursive function after an evaluation on interva
     // The evaluation of the block runs in a scope of its own. The reuse of
     // the earlier result does not depend on the scope of the read, so the
     // derivation in that scope types the body as the one outside does.
+    // `R(q, x, y)` runs the body: `R(1, x, y)` is 1.5.
     const ce = ndqj7hupta('function');
     const row = ['Add', ['R', 20, 'x', 'y'], -3];
     ce.box(row).evaluate();
@@ -322,18 +323,24 @@ describe('neyret/ndqj7hupta: a recursive function after an evaluation on interva
     const general = () =>
       (ce.lookupDefinition('R') as any).value.value.ops[0].ops[0].ops[3];
     expect(general().type.toString()).toBe('number');
+    ce.box(['Block', ['Assign', 'q', 2], ['R', 'q', 'x', 'y']]).evaluate();
+    expect(general().type.toString()).toBe('number');
+    // A declaration moves the definition version, so the derivation during
+    // the next evaluation does not reuse the earlier result, and the body
+    // reads a wider type until the next derivation (CE-2457). The
+    // compilation derives the signature again and types the body `number`.
     ce.box([
       'Block',
       ['Declare', 'q', "'integer'"],
       ['Assign', 'q', 2],
       ['R', 'q', 'x', 'y'],
     ]).evaluate();
-    expect(general().type.toString()).toBe('number');
     const result = compile(ce.box(['Add', ['R', 20, 'x', 'y'], -4]), {
       to: 'interval-js',
       fallback: false,
     } as any) as { success: boolean };
     expect(result.success).toBe(true);
+    expect(general().type.toString()).toBe('number');
   });
 });
 
