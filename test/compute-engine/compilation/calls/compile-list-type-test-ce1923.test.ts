@@ -82,7 +82,16 @@ describe('CE-1923: a test of a list type of a parameter of type any', () => {
     same('dash({dash -> [1, 2]}) + t');
     same('dash({dash -> [0.5, t]}) + t');
     same('dash({dash -> "x"}) + t');
-    same('do { let o = {dash -> [1, 2]}; isInts(o["dash"]) + t }');
+    same('do { const o = {dash -> [1, 2]}; isInts(o["dash"]) + t }');
+  });
+  test('the value of a key of a dictionary local declines', () => {
+    // A `let` local whose first value is a record of one widened field type
+    // is a `dictionary<list<number>>` (`widenLocalType()`, CE-2074), as a
+    // list local is a `list<number>`: its type proves no list of integers or
+    // of reals. A `const` keeps the type of its value (above).
+    expect(
+      run('do { let o = {dash -> [1, 2]}; isInts(o["dash"]) + t }').error
+    ).toMatch(/MatchesType/);
   });
   test('the options of a figure, in a loop over the keys', () => {
     same('styled(t, {dash -> [4, 2]})');
@@ -98,9 +107,7 @@ describe('CE-1923: a test of a list type of a parameter of type any', () => {
     // `3 / 0` is `ComplexInfinity`, not a real: the interpreter says
     // `false`, and the lane of the list is real.
     expect(run('isReals([t / 0, 1]) + t').error).toMatch(/MatchesType/);
-    expect(run('dash({dash -> [t / 0, 1]}) + t').error).toMatch(
-      /MatchesType/
-    );
+    expect(run('dash({dash -> [t / 0, 1]}) + t').error).toMatch(/MatchesType/);
     expect(
       run('dash({dash -> [t, 1]}) + dash({dash -> [t / 0, 1]}) + t').error
     ).toMatch(/MatchesType/);
