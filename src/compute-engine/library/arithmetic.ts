@@ -9958,6 +9958,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // The argument is real...
         if (!x.isFinite) return undefined;
 
+        // x! = Γ(x+1), a rational multiple of √π at a half-integer x
+        // (`(1/2)! = √π/2`, `(-1/2)! = √π`), as `Gamma` folds it. Under
+        // `.N()` the numeric path below answers.
+        if (!numericApproximation && x.isExact && !x.isInteger) {
+          const half = gammaAtHalfInteger(ce, x.add(ce.One));
+          if (half !== undefined) return half;
+        }
+
         // n! = Γ(n+1). Γ has poles at the non-positive integers, so the
         // factorial of a negative integer is the (unsigned) complex infinity.
         if (x.isNegative) {
@@ -9968,9 +9976,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
         // A positive *non-integer* real is `Γ(x+1)`, not the rounded-integer
         // factorial — `Factorial(2.5)` is Γ(3.5) ≈ 3.323, not `2`. An EXACT
-        // non-integer (`5/2`, `√2`) stays symbolic under `evaluate()`, as
-        // `Gamma` does for the same argument (`Gamma(7/2)` has no closed
-        // form here); the float is the answer of `.N()` or of a float
+        // non-half-integer (`√2`, `1/3`) stays symbolic under `evaluate()`,
+        // as `Gamma` does; the float is the answer of `.N()` or of a float
         // operand only.
         if (!x.isInteger)
           return shouldNumericize(numericApproximation, x)

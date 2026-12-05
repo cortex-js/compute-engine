@@ -654,11 +654,9 @@ describe('BarnesG at a complex z where G is not a double', () => {
     }
   );
 
-  test('an exact non-integer factorial stays symbolic under evaluate(), as Gamma does', () => {
+  test('an exact non-half-integer factorial stays symbolic under evaluate(), as Gamma does', () => {
     const engine = new ComputeEngine();
     for (const x of [
-      ['Rational', 5, 2],
-      ['Rational', -1, 2],
       ['Rational', 1, 3],
       ['Complex', 1, 1],
     ]) {
