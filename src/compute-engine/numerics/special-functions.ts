@@ -1427,7 +1427,7 @@ function stirlingSeriesFixed(
   const tangentRationals =
     series === 'gammaln' &&
     p >= 4000 &&
-    wFp < (BigInt(p + 1) << B) &&
+    wFp < BigInt(p + 1) << B &&
     (bernoulliCache.get(ce)?.length ?? 0) <= p / 5
       ? tangentBernoulliProvider(ce)
       : undefined;
@@ -2416,7 +2416,14 @@ function polygammaCore(
   // The first omitted term has magnitude n(n+1)/(12w²). For large w,
   // avoid forming a fixed-point integer whose width depends on |w|.
   if (w.exponent + w._digitCount() - 1 < Math.ceil((p + guard) / 2) + 4) {
-    const series = stirlingSeriesFixed(ce, toGridBits(w, B), bits, p, guard, nNum);
+    const series = stirlingSeriesFixed(
+      ce,
+      toGridBits(w, B),
+      bits,
+      p,
+      guard,
+      nNum
+    );
     correction = correction.add(fromFixedPoint(series, bits, prec), prec);
   }
   return result.addBounded(
@@ -2438,7 +2445,10 @@ function polygammaShift(
   // For a short decimal point and a small order, form the denominator
   // powers exactly. The divisions are cheaper than computing the powers
   // of the ratios on the full-width grid.
-  if ((w._digitCount() + Math.ceil(Math.log10(steps + 1))) * order <= bits / 4) {
+  if (
+    (w._digitCount() + Math.ceil(Math.log10(steps + 1))) * order <=
+    bits / 4
+  ) {
     const increment = pow10(Math.max(0, -w.exponent));
     let denominator = w.significand * pow10(Math.max(0, w.exponent));
     const power = BigInt(order);
@@ -2447,7 +2457,7 @@ function polygammaShift(
     for (let i = 1; i < steps; i++) {
       if ((i & 0x3f) === 0) checkDeadline(ce._deadlineFrame);
       denominator += increment;
-      sum += numerator / (denominator ** power);
+      sum += numerator / denominator ** power;
     }
     return [sum, true];
   }
@@ -4143,10 +4153,7 @@ function hurwitzZetaBigEM(
   // that can be proper factors. The limit bounds the cache to 2048 powers
   // and each product to at most 12 prime factors, including repetitions.
   const powerCache =
-    plan.terms >= 8 &&
-    plan.terms <= 4096 &&
-    a.eq(1) &&
-    !s.isInteger()
+    plan.terms >= 8 && plan.terms <= 4096 && a.eq(1) && !s.isInteger()
       ? {
           powers: new Array<BigNum>(Math.floor(plan.terms / 2) + 1),
           factors: zetaCompositeFactors(plan.terms),

@@ -305,7 +305,8 @@ function decideExactly(
       if (!isExactRationalLiteral(value)) return undefined;
       const r = asRational(value);
       if (r === undefined) return undefined;
-      if (previous !== undefined) signs.push(rationalSign(add(previous, neg(r))));
+      if (previous !== undefined)
+        signs.push(rationalSign(add(previous, neg(r))));
       previous = r;
     }
     // A chain `a < b < c` holds when every link holds.

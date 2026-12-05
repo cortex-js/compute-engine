@@ -8462,7 +8462,10 @@ function exactMatrixExp(
     )
   );
   const list = (cells: Expression[][]) =>
-    ce.function('List', cells.map((row) => ce.function('List', row)));
+    ce.function(
+      'List',
+      cells.map((row) => ce.function('List', row))
+    );
 
   let upper = true; // every entry below the diagonal is 0
   let lower = true; // every entry above the diagonal is 0

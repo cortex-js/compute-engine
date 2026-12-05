@@ -221,8 +221,14 @@ function transformKernels<T>(
   return { fourier, fourier2, exp };
 }
 
-const realKernels = transformKernels<number>((x) => x, () => 0);
-const complexKernels = transformKernels<Complex>((x) => x.re, (x) => x.im);
+const realKernels = transformKernels<number>(
+  (x) => x,
+  () => 0
+);
+const complexKernels = transformKernels<Complex>(
+  (x) => x.re,
+  (x) => x.im
+);
 
 export const MATRIX_HELPERS = {
   fourier: realKernels.fourier,

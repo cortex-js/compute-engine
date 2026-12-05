@@ -18,7 +18,10 @@ import type { Expression } from '../../global-types.js';
 import { isSubLane, scalarType, type Length, type V } from './ir.js';
 import { rowOfHead, rowOfOp } from './operators.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
-import { fourierConvention, fourierParameters } from '../../library/fourier-parameters.js';
+import {
+  fourierConvention,
+  fourierParameters,
+} from '../../library/fourier-parameters.js';
 import { MAX_MATRIX_POWER_EXPONENT } from '../../numerics/value-scaled-caps.js';
 import type { listLowering } from './lower-lists.js';
 
@@ -491,7 +494,10 @@ export function matrixLowering(
       if (!('a' in params))
         decline(e, `${h} requires constant Fourier parameters`);
       shape.forEach(positive);
-      const { sign, exponent } = fourierConvention(params, h === 'InverseFourier');
+      const { sign, exponent } = fourierConvention(
+        params,
+        h === 'InverseFourier'
+      );
       const transform = shape.length === 1 ? 'fft' : 'fft2';
       return cx.apply(e, op(complex ? transform + '.complex' : transform), [
         m,

@@ -150,7 +150,12 @@ export function associatedLegendreComplex(
   if (o === undefined || z.isNaN()) return Complex.NAN;
   if (o === 'zero') return Complex.ZERO;
   if (o.degree > MAX_NUMERIC_DEGREE) return Complex.NAN;
-  const v = complexReduced(o.degree, o.order, z, Complex.ONE.sub(z.mul(z)).sqrt());
+  const v = complexReduced(
+    o.degree,
+    o.order,
+    z,
+    Complex.ONE.sub(z.mul(z)).sqrt()
+  );
   return v.isFinite() ? v : Complex.NAN;
 }
 
@@ -331,7 +336,9 @@ function normalizedHarmonic(l: number, m: number, c: number, s: number) {
   let y1 = Math.sqrt(2 * m + 3) * c * ymm;
   for (let k = m + 2; k <= l; k++) {
     const a = Math.sqrt((4 * k * k - 1) / (k * k - m * m));
-    const b = Math.sqrt(((k - 1) * (k - 1) - m * m) / (4 * (k - 1) * (k - 1) - 1));
+    const b = Math.sqrt(
+      ((k - 1) * (k - 1) - m * m) / (4 * (k - 1) * (k - 1) - 1)
+    );
     const y2 = a * (c * y1 - b * y0);
     y0 = y1;
     y1 = y2;
@@ -372,7 +379,9 @@ function complexNormalizedHarmonic(
     y1 = c.mul(ymm).mul(Math.sqrt(2 * m + 3));
     for (let k = m + 2; k <= l; k++) {
       const a = Math.sqrt((4 * k * k - 1) / (k * k - m * m));
-      const b = Math.sqrt(((k - 1) * (k - 1) - m * m) / (4 * (k - 1) * (k - 1) - 1));
+      const b = Math.sqrt(
+        ((k - 1) * (k - 1) - m * m) / (4 * (k - 1) * (k - 1) - 1)
+      );
       const y2 = c.mul(y1).sub(y0.mul(b)).mul(a);
       y0 = y1;
       y1 = y2;
@@ -461,8 +470,7 @@ export function associatedLegendreCoefficients(
   // m ≥ 0: the factor (−1)ᵐ. m < 0: (−1)ᵐ (n − m)!/(n + m)! times the
   // (−1)ᵐ of Pₙᵐ, that is (n − m)!/(n + m)!.
   let den = denominator;
-  if (m < 0)
-    for (let j = n - order + 1; j <= n + order; j++) den *= BigInt(j);
+  if (m < 0) for (let j = n - order + 1; j <= n + order; j++) den *= BigInt(j);
   const negate = m > 0 && order % 2 === 1;
   return {
     numerators: derivative.map((c) => (negate ? -c : c)),

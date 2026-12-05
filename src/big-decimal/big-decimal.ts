@@ -1725,7 +1725,8 @@ function positivePowerToward(
   let base = x.toPrecisionToward(prec, direction);
   let result = BigDecimal.ONE;
   while (power > 0n) {
-    if (power & 1n) result = result.mul(base).toPrecisionToward(prec, direction);
+    if (power & 1n)
+      result = result.mul(base).toPrecisionToward(prec, direction);
     power >>= 1n;
     if (power > 0n) base = base.mul(base).toPrecisionToward(prec, direction);
   }

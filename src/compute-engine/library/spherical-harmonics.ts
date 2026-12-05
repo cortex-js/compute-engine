@@ -85,12 +85,14 @@ function polynomialIn(
  * outside [−1, 1] and an odd order, so it is real only when the order is an
  * even literal (and the operands are real).
  */
-export const associatedLegendreType: NonNullable<OperatorDefinition['type']> =
-  (ops, context) =>
-    BoxedType.forResult(
-      operandIsEven(ops[1]) === true ? numericTypeHandler(ops) : 'number',
-      context.engine._typeResolver
-    );
+export const associatedLegendreType: NonNullable<OperatorDefinition['type']> = (
+  ops,
+  context
+) =>
+  BoxedType.forResult(
+    operandIsEven(ops[1]) === true ? numericTypeHandler(ops) : 'number',
+    context.engine._typeResolver
+  );
 
 /** The `evaluate` handler of `LegendreP(n, m, x)`. */
 export function evaluateAssociatedLegendre(
@@ -188,11 +190,9 @@ function evaluateSphericalHarmonic(
   let num = BigInt(2 * degree + 1);
   let den = 4n;
   if (order >= 0)
-    for (let j = degree - order + 1; j <= degree + order; j++)
-      den *= BigInt(j);
+    for (let j = degree - order + 1; j <= degree + order; j++) den *= BigInt(j);
   else
-    for (let j = degree + order + 1; j <= degree - order; j++)
-      num *= BigInt(j);
+    for (let j = degree + order + 1; j <= degree - order; j++) num *= BigInt(j);
   // θ and φ are in radians in every angular unit, as in the numeric kernels
   // (and as the operand of `Sinc`): `Cos` and `Sin` read their operand in
   // `ce.angularUnit`, so θ is converted to that unit. `Exp` has no unit.
@@ -207,13 +207,10 @@ function evaluateSphericalHarmonic(
         ce.Pi,
       ]),
     ]),
-    polynomialIn(
-      ce,
-      ce.function('Cos', [angle]),
-      numerators,
-      denominator,
-      [l, m]
-    ),
+    polynomialIn(ce, ce.function('Cos', [angle]), numerators, denominator, [
+      l,
+      m,
+    ]),
   ];
   const k = Math.abs(order);
   if (k > 0)

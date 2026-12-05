@@ -1825,7 +1825,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       'Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. ' +
         'P₋ₙ = Pₙ₋₁. With three arguments, the associated Legendre function ' +
         'Pₙᵐ(x) = (−1)ᵐ (1 − x²)^(m/2) dᵐPₙ(x)/dxᵐ of an integer order m, with the Condon–Shortley phase ' +
-        '(Mathematica\'s LegendreP[n, m, x]): LegendreP(n, 0, x) = LegendreP(n, x), ' +
+        "(Mathematica's LegendreP[n, m, x]): LegendreP(n, 0, x) = LegendreP(n, x), " +
         'Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and Pₙᵐ = 0 for m > n.',
       'Q215405',
       'The degree n; a negative degree gives P₋ₙ = Pₙ₋₁. A non-integer degree stays unevaluated.',

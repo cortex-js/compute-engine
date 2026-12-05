@@ -650,7 +650,8 @@ export const JS: Syntax = deepFreeze({
     // The order of the matrix of `Determinant`, `Inverse` and
     // `MatrixPower`: the interpreter's value of another is the error
     // `expected-square-matrix`.
-    _nonempty: 'const _nonempty = (n) => { if (n === 0) throw new RangeError("Transform requires nonempty input"); return n; };',
+    _nonempty:
+      'const _nonempty = (n) => { if (n === 0) throw new RangeError("Transform requires nonempty input"); return n; };',
     _order:
       'const _order = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: a matrix of ${a} rows and ${b} columns`); return a; };',
     // `At(At(g, i), j)` of a list of rows whose lengths can differ: NaN

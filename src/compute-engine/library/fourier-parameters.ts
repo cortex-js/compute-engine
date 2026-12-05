@@ -60,7 +60,10 @@ export function fourierParameters(
 }
 
 /** The FFT kernel uses the given sign and scales its result by n^exponent. */
-export function fourierConvention({ a, b }: FourierParameters, inverse: boolean) {
+export function fourierConvention(
+  { a, b }: FourierParameters,
+  inverse: boolean
+) {
   const sign = (inverse ? -b : b) as 1 | -1;
   return { sign, exponent: inverse ? -(1 + a) / 2 : -(1 - a) / 2 };
 }
