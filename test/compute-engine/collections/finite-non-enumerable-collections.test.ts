@@ -294,6 +294,8 @@ const ALLOWED: Record<string, string> = {
   Same: 'structural',
   IsError: 'structural',
   IsMissing: 'structural',
+  // Only the symbol `True` is true: a collection is never `True`.
+  IsTrue: 'structural',
   KroneckerDelta: 'structural comparison of the operands',
   // The answer comes from the type: a list of numbers or a set is not a
   // matrix, a set is not an integer, and a set is not an element of a list
