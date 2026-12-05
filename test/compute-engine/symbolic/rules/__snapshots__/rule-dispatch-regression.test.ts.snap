@@ -208,7 +208,7 @@ exports[`simplify: rational expressions \\frac{0}{x} 1`] = `0`;
 
 exports[`simplify: rational expressions \\frac{1}{\\frac{1}{x}} 1`] = `x`;
 
-exports[`simplify: rational expressions \\frac{1}{x}+\\frac{1}{y} 1`] = `["Add", ["Divide", 1, "x"], ["Divide", 1, "y"]]`;
+exports[`simplify: rational expressions \\frac{1}{x}+\\frac{1}{y} 1`] = `["Divide", ["Add", "x", "y"], ["Multiply", "x", "y"]]`;
 
 exports[`simplify: rational expressions \\frac{2x}{4} 1`] = `["Multiply", ["Rational", 1, 2], "x"]`;
 

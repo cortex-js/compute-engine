@@ -95,8 +95,9 @@
   and puts a small sum of polynomial quotients over one denominator when the
   result is smaller** (CE-2422). `((x^2 - y^2)/(x + y)).simplify()` was
   unchanged and is now `x - y`; `simplify()` of
-  `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is now `-2b`. A sum whose
-  quotient is not smaller stays a sum: `1/(x + 1) + 1/(x + 2)`.
+  `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is now `-2b`, and
+  `(1/x + 1/y).simplify()` is now `(x + y)/(xy)`. A sum whose quotient is not
+  smaller stays a sum: `1/(x + 1) + 1/(x + 2)`, `a/b + c/d`.
 
 ### Resolved Issues
 
