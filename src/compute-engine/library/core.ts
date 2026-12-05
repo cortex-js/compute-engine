@@ -403,7 +403,7 @@ import {
   typeCouldBeCollection,
   withApproximatedInferredParams,
 } from '../collection-utils.js';
-import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
+import { literalApplication } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
 import {
   annotateBroadcastErrors,
@@ -7838,12 +7838,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // An argument that certainly does not match a parameter the literal
         // annotates is its `incompatible-type` error, as for a call of a
         // named function assigned the same literal
-        // (`validatedLiteralApplicationOperands`).
-        return ce._fn('Apply', [
-          args[0],
-          ...(validatedLiteralApplicationOperands(ce, args[0], callArgs) ??
-            callArgs),
-        ]);
+        // (`literalApplication`).
+        return literalApplication(ce, args[0], callArgs);
       },
       // The two handlers run the same steps, in the same order
       // (`applyBeforeApplication`, `applyApplicationOptions`,

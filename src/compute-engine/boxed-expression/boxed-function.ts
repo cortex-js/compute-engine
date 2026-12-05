@@ -1286,20 +1286,31 @@ export class BoxedFunction
 
   /** The operands of this call before validation replaced one of them with
    * an `incompatible-type` error. The construction site (`box.ts`) sets it
-   * only when the callee is a function that a later assignment can replace:
-   * a user function (`h := (u: real) ↦ 7`) or a name declared `function`
-   * that holds a function literal. The error states what the callee was
-   * when the call was boxed, so the evaluation and the type of the call
-   * box these operands again against the function the name holds now
+   * when the callee is a function that a later assignment can replace (a
+   * user function, `h := (u: real) ↦ 7`, or a name declared `function` that
+   * holds a function literal), and when a refused operand reads the value
+   * of a symbol that a later assignment can change (`refusesAssignedValue()`
+   * in `box.ts`: with `d: (integer) -> integer` and `n := 1.5`, `d(n)`). The
+   * error states what the callee and those values were when the call was
+   * boxed, so the evaluation boxes these operands again against the
+   * function the name holds now, with the values the symbols hold now
    * (`_recheckedCall()`).
    * @internal */
   _refusedOps: ReadonlyArray<Expression> | undefined = undefined;
 
+  /** True when `_refusedOps` is set only because a refused operand reads
+   * the value of a symbol: the callee cannot be replaced. The evaluation
+   * checks the call again, but the type does not: a type does not depend on
+   * the value of a symbol, so the type of the call is the type of the call
+   * as it was boxed (`_recheckedTree(forType)`).
+   * @internal */
+  _refusedOnValue = false;
+
   /** The call boxed again from `_refusedOps` against the function its name
    * holds now, when the answer is not this call: a later assignment
-   * replaced the callee, and the new callee accepts the operand that the
-   * old one refused, or refuses it with a different error. `undefined`
-   * otherwise.
+   * replaced the callee, or changed the value of a symbol that a refused
+   * operand reads, and the call now accepts the operand that it refused,
+   * or refuses it with a different error. `undefined` otherwise.
    * @internal */
   _recheckedCall(): Expression | undefined {
     const ops = this._refusedOps;
@@ -1638,14 +1649,21 @@ export class BoxedFunction
    * against the function that the name holds now (`_recheckedCall()`).
    * Returns this node itself when no such call changed: the callee was not
    * replaced, or it refuses the operand with the same error.
+   *
+   * With `forType`, a call refused only on the value of a symbol
+   * (`_refusedOnValue`) is not checked again: the type of a call does not
+   * depend on the value of a symbol.
    * @internal */
-  _recheckedTree(): Expression {
-    if (this._refusedOps !== undefined) return this._recheckedCall() ?? this;
+  _recheckedTree(forType = false): Expression {
+    if (this._refusedOps !== undefined) {
+      if (forType && this._refusedOnValue) return this;
+      return this._recheckedCall() ?? this;
+    }
     if (this.isValid || !this._holdsRefusedCall()) return this;
     let changed = false;
     const ops = this._ops.map((x) => {
       if (!(x instanceof BoxedFunction)) return x;
-      const y = x._recheckedTree();
+      const y = x._recheckedTree(forType);
       if (y !== x) changed = true;
       return y;
     });
@@ -16923,7 +16941,7 @@ function type(expr: BoxedFunction): Type | BoxedType {
   // value has, at the top of the expression or in an operand at any depth
   // (`_recheckedTree()`).
   if (!expr.isValid) {
-    const rechecked = expr._recheckedTree();
+    const rechecked = expr._recheckedTree(true);
     if (rechecked !== expr) return rechecked.type;
     // A `List` or `Set` literal that holds a failed cell is still a
     // collection: an error in an element is a failure of that cell, not of

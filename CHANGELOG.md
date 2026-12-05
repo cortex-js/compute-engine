@@ -100,6 +100,18 @@
 
 ### Resolved Issues
 
+- **A function call refused for the value of a variable is checked again after
+  the variable gets a new value** (CE-2323). With `d` declared
+  `(integer) -> integer`, `d := k ↦ 2k` and `n := 1.5`, the expression `d(n)` is
+  an `incompatible-type` error. After `n := 2`, the same expression still
+  evaluated to that error; it now evaluates to `4`. This applies to a function
+  declared with a signature, to an operator declared with a signature, to a
+  library function checked by its signature (`Sin`), to a function literal
+  applied to the variable, and to a call inside a larger expression. It does
+  not apply yet to arithmetic (`n - 1`, `\sqrt{n}`) or to `Lb`. The `isValid`
+  flag and the type of the expression still describe the call as it was when
+  the expression was made.
+
 - **A function with a list parameter refuses a reversed or truncated list that
   holds an element of another type** (CE-2321). With `h` declared
   `(list<integer>) -> integer` and `h := x ↦ x[1]`, `h([1.5, 2])` is an

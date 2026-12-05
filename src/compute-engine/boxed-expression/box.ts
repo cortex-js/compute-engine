@@ -165,6 +165,7 @@ import {
   isFunction,
   isString,
   isSymbol,
+  isDictionary,
   isAbsentSymbol,
   adoptsForeignEngineObject,
   hasInferredType,
@@ -3271,6 +3272,32 @@ function annotatedLiteral(x: Expression | undefined): Expression | undefined {
 }
 
 /**
+ * The canonical `Apply(literal, …ops)`, with the operands checked against
+ * the parameters that the literal annotates
+ * (`validatedLiteralApplicationOperands()`). A refusal that read the value of
+ * a symbol is checked again when the call is evaluated
+ * (`refusesAssignedValue()`): with `n := 1.5`,
+ * `Apply((x: integer) ↦ 2x, n)` is refused, and after `n := 2` it is `4`.
+ */
+export function literalApplication(
+  ce: ComputeEngine,
+  literal: Expression,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  const checked = validatedLiteralApplicationOperands(ce, literal, ops);
+  const call = ce._fn('Apply', [literal, ...(checked ?? ops)]);
+  if (
+    checked !== undefined &&
+    call instanceof BoxedFunction &&
+    refusesAssignedValue(ops, checked)
+  ) {
+    call._refusedOps = [literal, ...ops];
+    call._refusedOnValue = true;
+  }
+  return call;
+}
+
+/**
  * The operands of `Apply(literal, …ops)`, checked against the parameters
  * that the function literal annotates, in a strict engine, as the call of a
  * named function assigned the same literal is checked when it is boxed. An
@@ -3372,6 +3399,51 @@ function mappedOperandCannotFit(t: Type, elements: Type): boolean {
     x = collectionElementType(x);
   }
   return true;
+}
+
+/**
+ * True when an operand of `refused` that the check refused, and that is
+ * `ops[i]` before the check, holds a symbol whose value an assignment can
+ * change: a symbol that holds a value and is not a constant.
+ *
+ * The check of an argument reads the value of such a symbol
+ * (`concreteValueOf()`, `pointComponentRefuted()`, `validate.ts`): with
+ * `d: (integer) -> integer` and `n := 1.5`, `d(n)` is refused. The refusal
+ * holds only until `n` is assigned again, so the call keeps its operands
+ * (`_refusedOps`) and is checked again when it is evaluated: after `n := 2`,
+ * `d(n)` is `4`.
+ */
+function refusesAssignedValue(
+  ops: ReadonlyArray<Expression>,
+  refused: ReadonlyArray<Expression>
+): boolean {
+  return refused.some((r, i) => {
+    const op = ops[i];
+    return (
+      op !== undefined && !r.isValid && op.isValid && readsAssignedValue(op)
+    );
+  });
+}
+
+/** True when `op` is, or holds at any depth, a symbol that holds a value
+ * and is not a constant (`refusesAssignedValue()`). */
+function readsAssignedValue(op: Expression): boolean {
+  const stack: Expression[] = [op];
+  while (stack.length > 0) {
+    const x = stack.pop()!;
+    if (isSymbol(x)) {
+      const def = x.valueDefinition;
+      if (def !== undefined && !def.isConstant && def.value !== undefined)
+        return true;
+    } else if (isFunction(x)) {
+      // One push per operand: a spread of a long list can exceed the limit
+      // on the number of arguments of a call.
+      for (const y of x.ops) stack.push(y);
+    } else if (isDictionary(x)) {
+      for (const y of x.values) stack.push(y);
+    }
+  }
+  return false;
 }
 
 /**
@@ -4703,9 +4775,15 @@ function makeCanonicalFunctionCore(
         // The operands were checked against the literal that the name holds
         // now, and a later assignment can replace it. Keep the operands, so
         // that the call is checked again against the new literal
-        // (`BoxedFunction._recheckedCall()`).
+        // (`BoxedFunction._recheckedCall()`). The same holds for a refusal
+        // that read the value of a symbol, which a later assignment can
+        // change (`refusesAssignedValue()`).
         if (pinned && cleaned.some((x) => !x.isValid))
           fn._refusedOps = writtenOps;
+        else if (refusesAssignedValue(boxedOps, cleaned)) {
+          fn._refusedOps = writtenOps;
+          fn._refusedOnValue = true;
+        }
         // The call is boxed again from the operands as written, not from the
         // operands that this check replaced.
         if (pinned)
@@ -5668,6 +5746,12 @@ function applyOperatorDefinition(
               scope,
             });
             fn._resolvedOverload = seamResolution.resolution;
+            // A refusal that read the value of a symbol is checked again
+            // when the call is evaluated (`refusesAssignedValue()`).
+            if (refusesAssignedValue(result.ops, checked)) {
+              fn._refusedOps = result.ops;
+              fn._refusedOnValue = true;
+            }
             return fn;
           }
           // A substituted operand (a devolved symbol, a narrowed literal)
@@ -5843,8 +5927,14 @@ function applyOperatorDefinition(
       fn._resolvedOverload = resolutionOut.resolution;
       // A later assignment can replace a user function. Keep the operands,
       // so that the call is checked again against the new definition
-      // (`BoxedFunction._recheckedCall()`).
+      // (`BoxedFunction._recheckedCall()`). A refusal that read the value of
+      // a symbol is checked again too, because a later assignment can change
+      // that value (`refusesAssignedValue()`).
       if (opDef.isUserFunctionDefinition) fn._refusedOps = writtenArgs;
+      else if (refusesAssignedValue(args, adjustedArgs)) {
+        fn._refusedOps = writtenArgs;
+        fn._refusedOnValue = true;
+      }
       return fn;
     }
     // All valid: an operand was substituted (devolved to an unknown symbol,
