@@ -845,6 +845,18 @@ describe('P0-16k — Abs of an exact Gaussian integer is exact', () => {
   test('Abs(1+i).N() numericizes', () => {
     expect(nStr(['Abs', ['Complex', 1, 1]]).startsWith('1.414')).toBe(true);
   });
+  // CE-2388: a float complex number whose parts have integer values is
+  // inexact, so its modulus is a float, not `2√2`.
+  test('Abs(-2.0+2.0i) → a float', () => {
+    const r = ce.parse('|-2.0+2.0i|').evaluate();
+    expect(r.isNumberLiteral).toBe(true);
+    expect(r.re).toBeCloseTo(2 * Math.SQRT2, 14);
+  });
+  test('Abs(N(-2+2i)) → a float', () => {
+    const r = ce.box(['Abs', ['N', ['Complex', -2, 2]]]).evaluate();
+    expect(r.isNumberLiteral).toBe(true);
+    expect(r.re).toBeCloseTo(2 * Math.SQRT2, 14);
+  });
 });
 
 describe('P0-12 — trig poles under .N() return ~oo, not garbage', () => {

@@ -43,6 +43,11 @@
   the limit. In `function g() { limit(a + h, 1) }` followed by `let a = 5`, the
   variable of the limit is `a`, as the engine chooses it.
 
+- **The absolute value of a decimal complex number is a decimal** (CE-2388).
+  `abs(-2.0 + 2.0i)` and `abs(N(-2 + 2i))` now give `2.8284271247461900976`,
+  not the exact `2 * sqrt(2)`. The absolute value of an exact complex number
+  stays exact: `abs(-2 + 2i)` gives `2 * sqrt(2)`.
+
 ### Performance
 
 - **A compiled definite integral of a user function, or of an integrand

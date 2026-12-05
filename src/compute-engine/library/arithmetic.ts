@@ -18890,7 +18890,10 @@ function evaluateAbs(
       const re = num.re;
       const im = num.im;
       const s = re * re + im * im;
+      // A float complex number (`-2.0+2.0i`, the value of `N(-2+2i)`) whose
+      // parts happen to be integers is inexact: its modulus is a float.
       if (
+        num.isExact &&
         Number.isInteger(re) &&
         Number.isInteger(im) &&
         Number.isSafeInteger(s)
