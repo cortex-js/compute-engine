@@ -2870,7 +2870,7 @@ ask(pattern): BoxedSubstitution[]
 ##### ComputeEngine.verify() {#verify-1}
 
 ```ts
-verify(query): boolean | undefined
+verify(query): VerifyResult<Expression>
 ```
 
 ####### query
@@ -4289,6 +4289,24 @@ type FactRecord = KernelFactRecord<BoxedValueDefinition>;
 
 One assertion recorded by `assume()`, specialized to this engine/runtime
 model. The assumptions store maps a normalized fact to a list of these.
+
+</MemberCard>
+
+<MemberCard>
+
+### VerifyResult {#verifyresult}
+
+```ts
+type VerifyResult = KernelVerifyResult<Expression>;
+```
+
+The result of `ce.verify()`, specialized to this engine/runtime model.
+
+```ts
+ce.declare('x', 'real');
+ce.verify('\\sqrt{x^2} = x');
+// -> { value: undefined, counterexample: { x: -1 }, example: { x: 0 } }
+```
 
 </MemberCard>
 
@@ -16313,7 +16331,7 @@ ask(pattern): BoxedSubstitution[]
 ##### IComputeEngine.verify() {#verify}
 
 ```ts
-verify(query): boolean | undefined
+verify(query): VerifyResult<Expression>
 ```
 
 ####### query
