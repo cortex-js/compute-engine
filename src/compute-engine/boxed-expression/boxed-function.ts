@@ -3677,6 +3677,36 @@ export class BoxedFunction
     }
     if (binderView !== undefined && capture !== 'insert') {
       const captured = capturedNames(this, sub, binderView);
+      // A non-canonical `Limit`, `NLimit`, `ND`, `NIntegrate` or
+      // `Integrate` that writes no variable binds the variables that it
+      // chooses from its formula (`implicitFormulaParameters()`,
+      // `binding-sites.ts`). The rename cannot rename a variable that the
+      // node does not write, so the node writes its variables first
+      // (`writeImplicitVariables()`), and the substitution is done into that
+      // node, whose function literal renames its parameter:
+      // `Limit(y·z, 1)` with `z` replaced by `y` is
+      // `Limit(Function(y_1·y, y_1), 1)`, whose value is `y`. A node that
+      // cannot be written (`undefined`) goes on to the rename below.
+      const params =
+        captured === undefined || this.isCanonical
+          ? undefined
+          : implicitFormulaParameters(this);
+      if (
+        params !== undefined &&
+        captured!.names.some((name) => params.includes(name))
+      ) {
+        const structural =
+          options?.canonical === undefined && this.isStructural;
+        // The node is rebuilt with the function it was written with
+        // (`withCallableBinding()`), as below.
+        const result = withCallableBinding(this, () =>
+          writeImplicitVariables(this, structural ? 'structural' : 'raw')?.subs(
+            sub,
+            structural ? { canonical: undefined } : options
+          )
+        );
+        if (result !== undefined) return result;
+      }
       if (captured !== undefined) {
         const renamed = renameCapturingBinder(
           this,

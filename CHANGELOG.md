@@ -48,6 +48,14 @@
   not the exact `2 * sqrt(2)`. The absolute value of an exact complex number
   stays exact: `abs(-2 + 2i)` gives `2 * sqrt(2)`.
 
+- **A substitution into a raw `Limit`, `NLimit`, `ND`, `NIntegrate` or
+  `Integrate` that writes no variable no longer captures a name of the
+  replacement** (CE-2395). The variable of `Limit(y·z, 1)` is `y`, so with `z`
+  replaced by `y`, `ce.expr(['Limit', ['Multiply', 'y', 'z'], 1], { form:
+  'raw' }).subs({ z: 'y' })` was `Limit(y·y, 1)`, whose value is `1`. It is now
+  `Limit(Function(y_1·y, y_1), 1)`, whose value is `y`, as in the canonical
+  form.
+
 ### Performance
 
 - **A compiled definite integral of a user function, or of an integrand

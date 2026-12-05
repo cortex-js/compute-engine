@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { subsIfCaptureFree } from '../../../src/compute-engine/boxed-expression/subs-capture-mode';
 
 // The bounds of a `Limits` clause (the collection of an `Element` clause) of
 // a `Sum`, `Product` or `Integrate` are read in the scope that encloses the
@@ -870,5 +871,95 @@ describe('RAW IMPLICIT FORM: A REPLACEMENT DOES NOT CHANGE THE VARIABLE', () => 
       ['Multiply', 'y', 'a'],
       ['Limits', 'Nothing', 0, 1],
     ]);
+  });
+});
+
+describe('RAW IMPLICIT FORM: THE VARIABLE DOES NOT CAPTURE A REPLACEMENT', () => {
+  // The node binds the variable that it chooses from its formula (`y` in
+  // `y·z`). A replacement of `z` that holds `y` must read the outer `y`:
+  // the node writes its variable, and the function literal renames its
+  // parameter, as in the canonical form.
+  const forms = ['raw', 'structural', 'canonical'] as const;
+
+  // In each form, `z` replaced by `y`, then `y` replaced by `3`, gives the
+  // value `value`.
+  const at = (json: any, value: number) => {
+    for (const form of forms) {
+      const e = new ComputeEngine()
+        .expr(json, { form })
+        .subs({ z: 'y' })
+        .subs({ y: 3 });
+      expect(e.evaluate().N().re).toBeCloseTo(value, 6);
+    }
+  };
+
+  test('Limit: the replacement reads the outer y', () => {
+    const e = raw(['Limit', ['Multiply', 'y', 'z'], 1]).subs({ z: 'y' });
+    expect(e.json).toEqual([
+      'Limit',
+      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
+      1,
+    ]);
+    expect(e.evaluate().json).toEqual('y');
+    at(['Limit', ['Multiply', 'y', 'z'], 2], 6);
+  });
+
+  test('NLimit, ND and NIntegrate: the replacement reads the outer y', () => {
+    at(['NLimit', ['Multiply', 'y', 'z'], 2], 6);
+    at(['ND', ['Multiply', 'y', 'y', 'z'], 1], 6);
+    at(['NIntegrate', ['Multiply', 'y', 'z'], 0, 1], 1.5);
+  });
+
+  test('Integrate with limits that name no variable', () => {
+    const e = raw([
+      'Integrate',
+      ['Multiply', 'y', 'z'],
+      ['Limits', 'Nothing', 0, 1],
+    ]).subs({ z: 'y' });
+    expect(e.json).toEqual([
+      'Integrate',
+      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
+      ['Limits', 'Nothing', 0, 1],
+    ]);
+    expect(e.subs({ y: 4 }).evaluate().json).toEqual(2);
+  });
+
+  test('the decline mode substitutes instead of declining', () => {
+    const e = subsIfCaptureFree(raw(['Limit', ['Multiply', 'y', 'z'], 1]), {
+      z: ce.symbol('y'),
+    });
+    expect(e?.json).toEqual([
+      'Limit',
+      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
+      1,
+    ]);
+  });
+});
+
+describe('RAW IMPLICIT FORM: THE WRITTEN NODE KEEPS ITS FUNCTION', () => {
+  test('ND substituted in a scope that declares another ND', () => {
+    // The structural node is bound to the library `ND`. The node that writes
+    // its variable is rebuilt with that function, not with the `ND` of the
+    // scope where the substitution runs.
+    const engine = new ComputeEngine();
+    const e = engine.expr(['ND', ['Multiply', 'y', 'z'], 1], {
+      form: 'structural',
+    });
+    engine.pushScope();
+    engine.declare('ND', 'function');
+    engine.assign('ND', engine.expr(['Function', 100, 'f', 'p']));
+    // The library `ND`, shadowed here, is serialized as `Apply(Module(ND),
+    // …)`.
+    const r = e.subs({ z: 'y' });
+    expect(r.json).toEqual([
+      'Apply',
+      ['Module', 'ND'],
+      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
+      1,
+    ]);
+    engine.popScope();
+    // The derivative of `y_1 ↦ y_1·y` is `y`: `3` with `y` replaced by `3`.
+    // The inner `ND` gives `100`.
+    expect(r.subs({ y: 3 }).N().re).toBeCloseTo(3, 6);
   });
 });
