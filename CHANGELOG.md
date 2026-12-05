@@ -7,6 +7,17 @@
   was `true` and is now `{ value: true }`. `value` keeps its meaning and its
   three-valued `And`/`Or`/`Not`.
 
+- **`ExtendedGCD(a₁, …, aₙ)` is `(g, [x₁, …, xₙ])`: the GCD and a `List` of the
+  Bézout coefficients, typed `tuple<integer, list<integer^n>>`.** It was the
+  flat tuple `(g, x₁, …, xₙ)`; Wolfram nests the coefficients too,
+  `{g, {x₁, …, xₙ}}`. `ExtendedGCD(12, 18)` was `(6, -1, 1)` and is `(6, [-1, 1])`;
+  `ExtendedGCD(12, 18, 27)` was `(3, 4, -4, 1)` and is `(3, [4, -4, 1])`. One
+  operand is accepted, `ExtendedGCD(-12)` is `(12, [-1])` (it was a `missing`
+  error), and the all-zero input has all-zero coefficients: `ExtendedGCD(0, 0)`
+  was `(0, 1, 0)` and is `(0, [0, 0])`. Read the GCD with `First` and the
+  coefficients with `Second`. Compiled code still declines `ExtendedGCD`. (#672,
+  contributed by [enumeratio](https://github.com/enumeratio))
+
 ### New Features
 
 - **`ce.verify()` gives a counterexample and an example when it cannot decide

@@ -498,7 +498,7 @@ describe('adoption round 2', () => {
         .box(['Take', ['ExtendedGCD', 12, 18], 2])
         .evaluate()
         .toString()
-    ).toBe('[6,-1]');
+    ).toBe('[6,[-1,1]]');
   });
 
   // The impure predicates consume nothing: reading the facet must not draw.
