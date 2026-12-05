@@ -100,6 +100,21 @@
 
 ### Resolved Issues
 
+- **The type of a call of a function with a parameter declared
+  `broadcastable<number>` holds its value when the argument can hold a tuple
+  that its type does not state** (CE-2315): a union with a tuple arm, an
+  abstract collection such as `collection<integer>`, or `any`. The call maps
+  such a tuple over its components. With
+  `g: (x: broadcastable<number>) -> tuple<number, number>` and
+  `b: list<real | tuple<real, real>>`, `g(b)` was typed
+  `list<tuple<number, number>>`, but the value for `b := [1, (1, 2)]` is
+  `[(1, 1), ((1, 1), (2, 2))]`. The type is now
+  `list<tuple<number, number> | tuple<tuple<number, number>, tuple<number, number>>>`.
+  Over an argument typed `any`, `value` or `expression`, the call is typed
+  `R | tuple | list<R | tuple | list<any>>`, with `R` the result for one
+  number, as over an argument of type `unknown`; over an abstract collection
+  of elements `E`, it is a list of the results for `E` or a tuple.
+
 - **A function with a `broadcastable<T>` parameter, applied to a list that
   holds the same symbol with no declared type twice, gives the value of the
   body in each cell** (CE-2303). With `T := (a: broadcastable<number>) ↦ 2a`,

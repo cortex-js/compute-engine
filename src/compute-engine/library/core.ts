@@ -6069,7 +6069,16 @@ function broadcastLiteralApplicationType(
     tupleAt,
     args.map((a) => a.type),
     functionResult(sig) ?? 'unknown',
-    (i) => i < count && maps(i)
+    (i) => i < count && maps(i),
+    // A parameter whose element type can hold a list maps one rank only.
+    (i) => {
+      const p = params[i]?.type;
+      return (
+        typeof p === 'object' &&
+        p.kind === 'broadcastable' &&
+        !cannotHoldAList(p.elements)
+      );
+    }
   );
   if (tupleType !== undefined) return tupleType;
   let mapped = false;

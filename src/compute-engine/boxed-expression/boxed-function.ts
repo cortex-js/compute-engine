@@ -16228,7 +16228,8 @@ function lambdaCallTypeOverDescriptors(
         isScalarParam,
         operands.map((d) => d.type),
         instantiated ?? sigResult,
-        (i) => declaredSlots.at(i).mappable === true
+        (i) => declaredSlots.at(i).mappable === true,
+        (i) => slotMapsOneRank(declaredSlots, i)
       );
     if (tupleType) return tupleType;
     if (hasNumericTupleOperand) return undefined;
@@ -16327,7 +16328,8 @@ function lambdaCallTypeOverDescriptors(
       isScalarParam,
       operands.map((d) => d.type),
       sigResult,
-      (i) => valueSlots.at(i).mappable === true
+      (i) => valueSlots.at(i).mappable === true,
+      (i) => slotMapsOneRank(valueSlots, i)
     );
   if (tupleType) return tupleType;
   if (!threadable || hasNumericTupleOperand) return undefined;
@@ -17574,7 +17576,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           handlerTupleSlots,
           expr.ops.map((x) => x.type.type),
           broadcastResultCell(sigResult),
-          (i) => declaredSlots?.at(i).declared === true
+          (i) => declaredSlots?.at(i).declared === true,
+          (i) => slotMapsOneRank(declaredSlots, i)
         );
       if (handlerTuple && handlerTuple !== 'any')
         return maybeAbsorb(handlerTuple);
@@ -17740,7 +17743,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           isScalarParam,
           expr.ops.map((x) => x.type.type),
           broadcastResultCell(sigResult),
-          (i) => lambdaSlots.at(i).mappable === true
+          (i) => lambdaSlots.at(i).mappable === true,
+          (i) => slotMapsOneRank(lambdaSlots, i)
         );
       if (tupleType) return applyContractB(tupleType);
     }
@@ -17983,7 +17987,8 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         isScalarParam,
         expr.ops.map((x) => x.type.type),
         broadcastResultCell(sigResult),
-        (i) => valueSlots.at(i).mappable === true
+        (i) => valueSlots.at(i).mappable === true,
+        (i) => slotMapsOneRank(valueSlots, i)
       );
     if (tupleType) return tupleType;
     if (threadable) {
@@ -19888,12 +19893,26 @@ export function refusedLiteralArgumentError(
  * list is bound whole in each cell, and the call is the tuple of the cells:
  * `(u: real, w: list<real>) ↦ u + Length(w)` applied to `(1, 2)` and a list
  * is `tuple<real, real>`.
+ *
+ * An argument type that can hold a tuple that it does not state as one (a
+ * union with a tuple arm, an abstract collection, `any`, `hidesTuple`) is
+ * typed cell by cell, with the tuple of the results for each such tuple
+ * (`hiddenTupleCallType`): with `g: (x: broadcastable<number>) ->
+ * tuple<number, number>`, `g(b)` for `b: list<real | tuple<real, real>>` is
+ * `list<tuple<number, number> | tuple<tuple<number, number>, tuple<number,
+ * number>>>`. An argument of a wide type (`any`, `value`, `expression`)
+ * gives `R | tuple | list<R | tuple | list<any>>` with `R` = `cellResult`.
+ * The answer is `any` when another argument at a position that maps is not
+ * a scalar.
  */
 export function declaredScalarTupleType(
   isScalarParam: (i: number) => boolean,
   argTypes: ReadonlyArray<Type>,
   cellResult: Type,
-  listsMap: boolean | ((i: number) => boolean) = true
+  listsMap: boolean | ((i: number) => boolean) = true,
+  // The positions whose parameter maps one rank only: its element type can
+  // hold a list (`broadcastable<number | list<number>>`, `slotMapsOneRank`).
+  mapsOneRankAt: (i: number) => boolean = () => false
 ): Type | undefined {
   const mapsListAt = (i: number) =>
     typeof listsMap === 'function' ? listsMap(i) : listsMap;
@@ -19933,6 +19952,27 @@ export function declaredScalarTupleType(
       ? cellResult
       : undefined;
   };
+  // An argument whose type can hold a tuple that it does not state
+  // (`hidesTuple`) is typed cell by cell (`hiddenTupleCallType`). Beside
+  // another argument that is not a scalar, or at a parameter that maps one
+  // rank only (a list element binds whole there, and the walk below maps
+  // every rank), the shape of the call depends on more than these types say.
+  const hidden = argTypes.flatMap((t, i) =>
+    isScalarParam(i) && hidesTuple(t) ? [i] : []
+  );
+  if (hidden.length > 0) {
+    const [i] = hidden;
+    const scalar = (t: Type) =>
+      isSubtype(t, 'number') || isSubtype(t, 'boolean');
+    if (
+      mapsOneRankAt(i) ||
+      argTypes.some(
+        (t, j) => j !== i && (isScalarParam(j) || mapsListAt(j)) && !scalar(t)
+      )
+    )
+      return 'any';
+    return hiddenTupleCallType(argTypes[i], cellResult) ?? 'any';
+  }
   const shapes = argTypes.filter((t, i) => isScalarParam(i) && hasTuple(t));
   if (shapes.length === 0) return undefined;
   const result = mapped(shapes[0]);
@@ -19950,6 +19990,201 @@ export function declaredScalarTupleType(
   );
   if (lists.length === 0) return result;
   return tuplesBesideListsType(shapes, lists, result) ?? 'any';
+}
+
+/**
+ * `t` with a transparent alias unfolded under the descent guard
+ * (`unfoldAliasOnDescent`), as a pair of the type and the descent for the
+ * recursive calls. A nominal reference stays folded: a nominal type is not
+ * its definition. `undefined` when the guard cuts an alias that names
+ * itself (`lcyc | list<integer>`), which adds no value there.
+ */
+function unfoldTypeReference(
+  t: Type,
+  seen: AliasDescent
+): [Type, AliasDescent] | undefined {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  return unfolded === undefined ? undefined : [unfolded.type, unfolded.seen];
+}
+
+/** Can `t` be or hold a tuple, at any depth of lists? */
+function mayContainTuple(t: Type, seen: AliasDescent = undefined): boolean {
+  const unfolded = unfoldTypeReference(t, seen);
+  if (unfolded === undefined) return false;
+  const [r, inner] = unfolded;
+  if (typeof r === 'string') return r === 'tuple';
+  switch (r.kind) {
+    case 'tuple':
+      return true;
+    case 'list':
+    case 'broadcastable':
+      return mayContainTuple(r.elements, inner);
+    case 'union':
+      return r.types.some((a) => mayContainTuple(a, inner));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Can a value of type `t`, at a parameter that maps tuples component by
+ * component, hold a tuple that `t` does not state as one: a union with a
+ * tuple arm (`real | tuple<real, real>`), an abstract collection
+ * (`collection<integer>` holds `(1, 2)`), a wide type (`any`, `value`,
+ * `expression`), the bare `tuple`, or a list or a tuple of these.
+ */
+function hidesTuple(t: Type, seen: AliasDescent = undefined): boolean {
+  const unfolded = unfoldTypeReference(t, seen);
+  if (unfolded === undefined) return false;
+  const [r, inner] = unfolded;
+  if (typeof r === 'string')
+    return (
+      r === 'any' ||
+      r === 'value' ||
+      r === 'expression' ||
+      r === 'tuple' ||
+      r === 'list' ||
+      r === 'collection' ||
+      r === 'indexed_collection'
+    );
+  switch (r.kind) {
+    case 'tuple':
+      return r.elements.some((e) => hidesTuple(e.type, inner));
+    case 'list':
+      return hidesTuple(r.elements, inner);
+    case 'broadcastable':
+      return (
+        mayContainTuple(r.elements, inner) || hidesTuple(r.elements, inner)
+      );
+    case 'union':
+      return r.types.some(
+        (a) => mayContainTuple(a, inner) || hidesTuple(a, inner)
+      );
+    case 'collection':
+    case 'indexed_collection':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The type of a call over an argument of type `t` at a parameter that maps
+ * tuples component by component (`hidesTuple`), when `cell` is the type of
+ * the call for one scalar: a list maps cell by cell and keeps its
+ * dimensions, a tuple gives the tuple of the results of its components, a
+ * union gives the union of the results of its arms, and an abstract
+ * collection gives a list of the results or a tuple. A wide type gives
+ * `R | tuple | list<R | tuple | list<any>>` for the result `R` of one scalar
+ * (`cell`), the form of a call over an operand of type `unknown`
+ * (`isOpenPointForm`), also for a component of a tuple, where the call maps
+ * a list too. `undefined` (the caller then answers `any`) when a cell is
+ * neither a number nor a boolean, when a tuple has a component that its type
+ * states as a collection, or at an alias that names itself. `inTuple` is
+ * true for a component of a tuple.
+ */
+function hiddenTupleCallType(
+  t: Type,
+  cell: Type,
+  inTuple = false,
+  seen: AliasDescent = undefined
+): Type | undefined {
+  const unfolded = unfoldTypeReference(t, seen);
+  if (unfolded === undefined) return undefined;
+  const [r, inner] = unfolded;
+  if (typeof r === 'string') {
+    if (r === 'tuple') return 'tuple';
+    if (
+      r === 'any' ||
+      r === 'value' ||
+      r === 'expression' ||
+      r === 'list' ||
+      r === 'collection' ||
+      r === 'indexed_collection'
+    ) {
+      const element = reduceType({
+        kind: 'union',
+        types: [cell, 'tuple', { kind: 'list', elements: 'any' }],
+      });
+      const list: Type = { kind: 'list', elements: element };
+      return r === 'list'
+        ? list
+        : reduceType({ kind: 'union', types: [cell, 'tuple', list] });
+    }
+    return r === 'unknown' || isSubtype(r, 'number') || isSubtype(r, 'boolean')
+      ? cell
+      : undefined;
+  }
+  switch (r.kind) {
+    case 'tuple': {
+      const elements: { type: Type }[] = [];
+      for (const e of r.elements) {
+        const m = hiddenTupleCallType(e.type, cell, true, inner);
+        if (m === undefined) return undefined;
+        elements.push({ type: m });
+      }
+      return { kind: 'tuple', elements };
+    }
+    case 'list': {
+      if (inTuple) return undefined;
+      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      return m === undefined ? undefined : { ...r, elements: m };
+    }
+    case 'broadcastable': {
+      if (inTuple) return undefined;
+      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      if (m === undefined) return undefined;
+      // `broadcastable<m>` holds tensors of `m` of any rank only while `m`
+      // holds no list. A result that can be a list, over a tensor of any
+      // rank, is a list of any depth.
+      return cannotHoldAList(m)
+        ? { kind: 'broadcastable', elements: m }
+        : reduceType({
+            kind: 'union',
+            types: [
+              m,
+              {
+                kind: 'list',
+                elements: reduceType({
+                  kind: 'union',
+                  types: [m, { kind: 'list', elements: 'any' }],
+                }),
+              },
+            ],
+          });
+    }
+    case 'collection':
+    case 'indexed_collection': {
+      if (inTuple) return undefined;
+      const m = hiddenTupleCallType(r.elements, cell, false, inner);
+      return m === undefined
+        ? undefined
+        : reduceType({
+            kind: 'union',
+            types: [{ kind: 'list', elements: m }, 'tuple'],
+          });
+    }
+    case 'union': {
+      const types: Type[] = [];
+      for (const a of r.types) {
+        // An arm that names an alias being unfolded adds no value.
+        if (
+          typeof a === 'object' &&
+          a.kind === 'reference' &&
+          inner?.has(declarationOf(a)) === true
+        )
+          continue;
+        const m = hiddenTupleCallType(a, cell, inTuple, inner);
+        if (m === undefined) return undefined;
+        types.push(m);
+      }
+      return types.length === 0
+        ? undefined
+        : reduceType({ kind: 'union', types });
+    }
+    default:
+      return undefined;
+  }
 }
 
 /**

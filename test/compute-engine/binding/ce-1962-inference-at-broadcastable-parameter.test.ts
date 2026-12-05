@@ -97,9 +97,12 @@ describe('a free name at a parameter declared broadcastable<T>', () => {
     }
     const ce = new ComputeEngine();
     ce.declare('f', '(broadcastable<number>) -> number');
+    // An indexed collection can also be a tuple, which `f` maps over
+    // component by component, so `f(n)` is `list<number> | tuple`, and the
+    // sum with a number is not typed more narrowly than `any` (CE-2315).
     expect(
       ce.box(['Add', ['f', 'n'], ['At', 'n', 1]] as never).type.toString()
-    ).toBe('list<number>');
+    ).toBe('any');
     // A use that requires a scalar and does not map keeps the number.
     const scalar = ce.box([
       'Tuple',
