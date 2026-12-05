@@ -965,3 +965,18 @@ enforce it.
   `ce.temporaryName()` when the caller does not pass it in `avoid`: after a
   pop of the scope that declared `s_tmp1`, the next call gives `s_tmp1`
   again, and an expression that holds both reads them as one name.
+- (crafted, CE-1114) In a scope where the user defines a function with the
+  name of a library function, a derivative or an integral of ANOTHER library
+  function can contain the user's function: the rules of `D` and `Integrate`
+  build their results by name in the current scope. With a user
+  `Sqrt := y ↦ y + 100`, `D(Arcsin(x), x)` is `1/(101 − x²)`. A rule applied to
+  a call whose own name is shadowed is blocked (`libraryRuleBlocked()`,
+  `library-shadowing.ts`); a rule result that names another shadowed function
+  is not.
+- (crafted, CE-1148) The result of an `evaluateAsync` handler, and of a host
+  `evaluate` handler, is bound by name in the scope current when it is built,
+  not to the binding of the call ("Callable resolution" above holds for the
+  synchronous handlers of library operators only). A formula made before the
+  user assigns a function named `And` gives the user's `And` under
+  `evaluateAsync()`; a host function declared again in a nested scope whose
+  handler returns a call of its own name gets the inner definition.

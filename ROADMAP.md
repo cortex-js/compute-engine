@@ -609,6 +609,30 @@ MIT), which works on its own expression type. The design note decides the API
 how a move is checked (differentiation and an exact or interval comparison at
 rational points), and how a hint is read from the trace.
 
+### CE-2442. Symbolic indexed tensors: Einstein summation, a metric in D dimensions, contraction
+
+**Status:** waits for user (design); capability, L. Recorded by the user
+2026-12-04 from Tycho's request CE-2070 (closed, see `issues/CLOSED.md`).
+**Witness:** corpus; Tycho's port of a Symbolica notebook that computes the
+numerators of four-loop gluon propagator diagrams (CE-2070).
+
+A layer of indexed symbols: a tensor with upper and lower slots, a sum over an
+index that is repeated in a product (Einstein convention), a metric `g` with a
+symbolic dimension `D` (`g(mu, mu)` is `D`), the renaming of dummy indices so
+that two products compare equal, and the contraction of a product to dot
+products (`g(mu, nu) p(nu) q(mu)` is `p·q`). It serves relativity, linear
+algebra in index notation, and physics notebooks. Today a program writes the
+contractions as rules (`fixedPoint` over `replaceAll`), which covers only
+simple cases.
+
+The design note decides the representation of an index and of its position
+(upper, lower), how a slot is typed, how canonical forms order indices and
+rename dummies, how `simplify` contracts, and how the layer meets `Dot`,
+matrices and the existing `Gamma`/`trace` names. Out of scope here: Dirac
+gamma algebra and SU(N) color algebra (possibly a library on top of this
+layer, a separate entry if the user asks), and the generation of Feynman
+diagrams.
+
 ### CE-2394. An antiderivative reports the conditions of the rules that gave it
 
 **Status:** waits for user (design); capability, M.

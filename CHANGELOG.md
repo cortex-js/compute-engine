@@ -577,6 +577,33 @@
   An operator whose value depends on the space of the colour (`asHsv`, the field
   `hex`) declines on the local, as on a colour input.
 
+### Benchmarks
+
+Median time of `.N()` at 200-digit precision, in microseconds (lower is better),
+compared with 0.210.0:
+
+| Expression         | Current | CE 0.210.0 | Speedup |
+| ------------------ | ------: | ---------: | ------: |
+| $\pi^2$            |     8.8 |        8.7 |   0.99× |
+| $\sin 1$           |      11 |         14 |    1.3× |
+| $\cos 1$           |      11 |         14 |    1.3× |
+| $\ln 2$            |     9.3 |         11 |    1.1× |
+| $e^{\pi}$          |      12 |         14 |    1.1× |
+| $\zeta(3)$         |      17 |      1,140 |     65× |
+| $\Gamma(\tfrac13)$ |      86 |        139 |    1.6× |
+| $\psi(\tfrac13)$   |     136 |        567 |    4.2× |
+
+Both versions ran in one process on an ARM64 Mac, on a warm engine, with a
+freshly boxed expression for each call. Boxing is not timed, so these times are
+lower than those of the 0.210.4 table. At 1,000 digits, `ζ(3)` is 244× faster
+and `Γ(1/3)` and `ψ(1/3)` are 2.8× faster. The first evaluation of `Gamma`,
+`LogGamma`, `Digamma` or `Trigamma` on a new engine, or after the precision is
+raised, fell from 0.5 s to 8 ms at 1,000 digits and from 184 s to 1.3 s at 5,000
+digits. At 5,000 digits, sine, cosine and tangent are 6× faster, and `Arctan`
+and `Arcsin` 13 to 17× faster. Two cases are slower: a half-integer power of a
+100-digit decimal takes about twice as long at 50 and 200 digits (CE-2434), and
+`Arcsin` takes 15 to 20% longer at 150 to 200 digits (CE-2436).
+
 ## 0.210.4 _2026-12-04_
 
 ### Behavior Changes

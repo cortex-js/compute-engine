@@ -631,6 +631,23 @@ when it ends, so the read made during the walk and every later read agree.
 The consumer of the suspended walk saw the elements of its own walk: that is
 the one read that can differ.
 
+### Known limitations
+
+- (crafted, CE-657) The purity of a node does not follow the value of a
+  symbol that it reads, so a cache can keep a value computed from a random
+  draw or from host code that changes at each call. With `r := Random()` and
+  `x = Reverse(List(1, r))`, `WithRandomSeed(3, x)` and `WithRandomSeed(4, x)`
+  give the same draw; with a host operator `q` declared `pure: false` and
+  `r` declared with the value `q()`, `Reverse(List(5, r))` gives the same list
+  at every evaluation. Four designs failed against the limit of
+  `benchmarks/evaluation-caches.ts` (no workload slower than 1.25×).
+- (plausible?, CE-657) With `g := z ↦ Random()` and `LL` a list of five
+  numbers, `Repeat(Sum(Map(g, LL)), 3)` gives three equal sums, where the
+  literal list of three such sums gives three different ones; the same with
+  `First(Map(g, LL))` and `Max(Map(g, LL))`, and with
+  `Repeat(Map(Function(Random(), k), Range(1, 3)), 2)`. Probably the same
+  cause, not confirmed.
+
 ## 7. Crossing the interpret↔compile boundary
 
 Dynamic scoping has to survive compilation, or it silently becomes lexical at the
