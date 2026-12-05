@@ -10625,7 +10625,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           gammaPoleTypeOnTypes(ops[0]),
           context.engine._typeResolver
         ),
-      evaluate: guardDigitsPoleN(([x], { numericApproximation, engine }) => {
+      evaluate: guardDigitsPoleN((ops, options) => {
+        const [x] = ops;
+        const { numericApproximation, engine } = options;
         const special = polygammaValueAtExceptionalPoint(0, x, engine);
         if (special !== undefined) return special;
         if (!numericApproximation) {
@@ -10633,15 +10635,24 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           if (exact !== undefined) return exact;
         }
         if (!shouldNumericize(numericApproximation, x)) return undefined;
+        const bigReal = bignumPreferred(engine) && isNumber(x) && !x.isComplex;
         const result = apply(
           x,
           digamma,
-          (x) => bigDigamma(engine, x, engine.precision),
-          (x) => polygammaComplex(0, x)
+          (x) =>
+            bigDigamma(engine, x, engine.precision, (digits) =>
+              exactOperandReader(options, ops, 0)?.(digits)
+            ),
+          bigReal ? undefined : (x) => polygammaComplex(0, x)
         );
-        // As for `PolyGamma` below: a NaN from the complex kernel is a
-        // decline, and the application stays symbolic.
-        if (result?.isNaN === true && isNumber(x) && x.isComplex && !x.isNaN)
+        // An unresolved cancellation stays symbolic, as does a decline
+        // from the complex kernel.
+        if (
+          result?.isNaN === true &&
+          isNumber(x) &&
+          (bigReal || x.isComplex) &&
+          !x.isNaN
+        )
           return undefined;
         return result;
       }),
@@ -10773,7 +10784,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         );
       },
-      evaluate: guardDigitsPoleN(([n, x], { numericApproximation, engine }) => {
+      evaluate: guardDigitsPoleN((ops, options) => {
+        const [n, x] = ops;
+        const { numericApproximation, engine } = options;
         const order = asSmallInteger(n);
         const special = polygammaValueAtExceptionalPoint(order, x, engine);
         if (special !== undefined) return special;
@@ -10800,7 +10813,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           n,
           x,
           (n, x) => polygamma(n, x),
-          (n, x, prec) => bigPolygamma(engine, n, x, prec),
+          (n, x, prec) =>
+            n.isZero()
+              ? bigDigamma(engine, x, prec, (digits) =>
+                  exactOperandReader(options, ops, 1)?.(digits)
+                )
+              : bigPolygamma(engine, n, x, prec),
           (n, x) => polygammaComplex(n.re, x)
         );
         // The kernels answer NaN where they cannot give an accurate value:

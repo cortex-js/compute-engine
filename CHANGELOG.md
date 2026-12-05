@@ -96,6 +96,10 @@
 
 ### Resolved Issues
 
+- **Real `Digamma` preserves the sign and significant digits near its positive
+  zero** (CE-2362). A decimal input just below the zero previously returned
+  `+1.2117288e-74` at 50 digits. It now gives `−9.6769576714…e-78`.
+
 - **With the integration rules, an antiderivative found by a substitution is
   checked for more values of its parameters** (CE-2424). The numeric check
   that accepts such an answer gave the parameters one set of positive values
@@ -456,6 +460,11 @@
   350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
 
 ### Performance
+
+- **High-precision real `Digamma` uses narrower products for the smaller
+  terms of its series.** On an ARM64 Mac, warm 1,000-digit evaluations of
+  `Digamma(7.4)` fell from 1.73 ms to 0.88 ms and `Digamma(1040.25)` from
+  1.22 ms to 0.43 ms.
 
 - **Real `Trigamma` uses narrower products as its high-precision series terms
   decrease.** On an ARM64 Mac, warm 1,000-digit evaluations of `Trigamma(7.4)`

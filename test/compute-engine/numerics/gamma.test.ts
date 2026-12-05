@@ -15,6 +15,44 @@ import {
 } from '../../../src/compute-engine/numerics/special-functions';
 import { expectRelativeAccuracy } from '../../big-decimal/precision-test-helpers';
 
+describe('Digamma near its positive zero', () => {
+  test.each([
+    [
+      '1.46163214496836234126265954232572132846819620400644635129598840859878644035379181',
+      '-9.6769576714002425127187476169943760207591204779589e-78',
+    ],
+    [
+      '1.46163214496836234126265954232572132846819620400644635129598840859878644035381181',
+      '9.6764872375521808958301476171986387874660238575843e-78',
+    ],
+  ])('keeps all the digits of the decimal argument %s', (argument, expected) => {
+    // mpmath at 240 digits, rounded to 50.
+    const ce = new ComputeEngine({ precision: 50 });
+    expect(bigDigamma(ce, new BigDecimal(argument), 50).toString()).toBe(
+      expected
+    );
+    expect(ce.expr(['Digamma', { num: argument }]).N().bignumRe?.toString()).toBe(
+      expected
+    );
+  });
+
+  test('recomputes a rational argument at the precision required by cancellation', () => {
+    const ce = new ComputeEngine({ precision: 50 });
+    const argument = ce.number([
+      1461632144968362341262659542335n,
+      1000000000000000000000000000007n,
+    ]);
+    // mpmath at 240 digits, rounded to 50.
+    const expected = '-9.2195310222820894577557035027463163147222860561273e-31';
+    expect(ce.function('Digamma', [argument]).N().bignumRe?.toString()).toBe(
+      expected
+    );
+    expect(
+      ce.function('PolyGamma', [ce.Zero, argument]).N().bignumRe?.toString()
+    ).toBe(expected);
+  });
+});
+
 describe('real Gamma kernel accuracy and range', () => {
   test('machine Γ(n) is bit-exact at integer arguments (= (n-1)!)', () => {
     // Regression: the Lanczos factor Γ(1) ≈ 1 - 3e-16 used to poison the
@@ -323,6 +361,17 @@ describe('Bernoulli number computation', () => {
       '89247981088468228040459003418084607509036793784810517999147288102' +
       '350563999435661472';
     expect(bigGamma(context, x, 146).toString()).toBe(expected);
+  });
+
+  test('digamma rounds correctly with a wider cached Stirling table', () => {
+    const ce = new ComputeEngine();
+    bigGamma(ce, new BigDecimal('1.25'), 500);
+    // mpmath at 250 digits, rounded to 146, where narrowing first applies.
+    const expected =
+      '-2.356642319020284260966561199943729360574094096926656910235303934946236' +
+      '456737650576807834510529225533117547316082115519561369219427197185609536' +
+      '8639';
+    expect(bigDigamma(ce, new BigDecimal('0.43'), 146).toString()).toBe(expected);
   });
 
   test('trigamma rounds correctly with fresh and wider Stirling coefficient tables', () => {

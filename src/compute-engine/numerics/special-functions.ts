@@ -1450,12 +1450,16 @@ function stirlingSeriesFixed(
   }
 
   const tol = (1n << B) / pow10(p + guard);
-  const narrow = (series === 'gammaln' || series === 'trigamma') && p >= 170;
-  // Trigamma multiplies the power by (2j−1)(2j). Reserve enough bits for
-  // that factor even in the last term, including on a wider cached grid.
+  const narrow = typeof series !== 'number' && p >= 170;
+  // For the derivatives the multiplier grows to at most (2N−1) or
+  // (2N−1)(2N), where N is maxTerms. Reserve its bits in the coefficient
+  // truncation even when using a wider cached grid.
   const multiplierBits =
-    narrow && series === 'trigamma'
-      ? bitLength(BigInt(2 * maxTerms - 1) * BigInt(2 * maxTerms))
+    narrow && series !== 'gammaln'
+      ? bitLength(
+          BigInt(2 * maxTerms - 1) *
+            BigInt(series === 'trigamma' ? 2 * maxTerms : 1)
+        )
       : 0;
   const toleranceBits = narrow ? bitLength(tol) : 0;
   const widthGuard = narrow ? 2 * Math.ceil(Math.log2(maxTerms)) + 16 : 0;
@@ -1513,8 +1517,8 @@ function stirlingSeriesFixed(
 
     if (narrow && (k & 0xf) === 0) {
       // At w ≥ p the true term magnitudes decrease throughout maxTerms.
-      // Their consecutive ratios are below (2j)(2j−1)/(2πw)² for log Gamma
-      // and (2j+2)(2j+1)/(2πw)² for trigamma.
+      // Their consecutive ratios are below (2j)(2j−1)/(2πw)² for log Gamma,
+      // (2j+1)(2j)/(2πw)² for digamma, and (2j+2)(2j+1)/(2πw)² for trigamma.
       // The largest numerator is at most (2N)² for N = maxTerms.
       // Three spare bits cover the rounding to the result grid and the
       // power's relative error (less than 1/2 even at minimum width).
@@ -2041,16 +2045,63 @@ function tangentBernoulliProvider(ce: GammaContext): BernoulliProvider {
   };
 }
 
+/** Maximum extra digits for cancellation near the positive zero of digamma. */
+const DIGAMMA_MAX_GUARD = SPECIAL_FN_GUARD + 500;
+
 /**
  * Bignum Digamma function ψ(z) = d/dz ln(Γ(z))
  * Same algorithm as machine `digamma`: reflection for negative z,
  * recurrence to shift z > 7, then asymptotic expansion with Bernoulli numbers.
+ *
+ * The positive zero can require extra working digits. An exact expression
+ * can supply a fresh approximation through `readAgain`; a decimal input
+ * retains its original digits. An unresolved cancellation returns NaN.
  */
-export function bigDigamma(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
+export function bigDigamma(
+  ce: ComputeEngine,
+  z: BigNum,
+  prec: number,
+  readAgain?: (digits: number) => BigNum | undefined
+): BigNum {
   if (!z.isFinite()) return BigDecimal.NAN;
-  return withGuardDigits(prec, SPECIAL_FN_GUARD, (prec) =>
-    digammaCore(ce, z, prec)
-  );
+  let guard = SPECIAL_FN_GUARD;
+  let result = digammaCore(ce, z, prec + guard);
+  if (
+    !result.isFinite() ||
+    !result.lt(1e-6) ||
+    !result.gt(-1e-6) ||
+    !z.gt(1) ||
+    !z.lt(2)
+  )
+    return result.toPrecision(prec);
+
+  // In (1, 2) the recurrence cancels a term of order log(prec).
+  // Estimate the lost digits from the magnitude of the remainder. The
+  // estimate can itself be affected by rounding, so reevaluate it after
+  // each increase in precision.
+  let first = true;
+  for (;;) {
+    const lost = result.isZero()
+      ? prec + guard
+      : 2 - (result.exponent + result._digitCount() - 1);
+    const needsMoreDigits = lost > guard - 8;
+    if (needsMoreDigits) {
+      if (guard === DIGAMMA_MAX_GUARD) return BigDecimal.NAN;
+      guard = Math.min(
+        DIGAMMA_MAX_GUARD,
+        Math.max(guard * 2, lost + SPECIAL_FN_GUARD)
+      );
+    } else if (!first || readAgain === undefined) {
+      return result.toPrecision(prec);
+    }
+    const working = prec + guard;
+    checkDeadline(ce._deadlineFrame ?? ce._deadline);
+    const operand = readAgain?.(working);
+    if (!needsMoreDigits && operand === undefined)
+      return result.toPrecision(prec);
+    result = digammaCore(ce, operand ?? z, working);
+    first = false;
+  }
 }
 
 function digammaCore(ce: ComputeEngine, z: BigNum, prec: number): BigNum {
