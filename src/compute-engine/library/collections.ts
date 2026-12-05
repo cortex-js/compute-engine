@@ -19268,12 +19268,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // A negative index, a boolean mask and a gather with a negative entry
         // need the count of the collection. A finite indexed collection with
         // no count (`At(FlatMap([1, 2, 3], x ↦ [x, x]), -1)`) is listed once,
-        // and the list is read.
+        // and the list is read. An index that is a number or a `List` is
+        // tested before the count is read, because the test reads no lazy
+        // collection: the count of a lazy collection whose source is not pure
+        // evaluates that source, and the read of the element evaluates it
+        // again, so `[b for a in [1], b in (do { c = c + 1; [c] })][1]`
+        // would add 2 to `c`. Another index is tested after the count, because
+        // the test walks it, and the gather below walks it again.
+        const indexTestIsCheap =
+          isNumber(opAtIndex) || isFunction(opAtIndex, 'List');
         if (
           key === undefined &&
           expr.isIndexedCollection === true &&
-          expr.count === undefined &&
-          indexNeedsCount(opAtIndex)
+          (indexTestIsCheap
+            ? indexNeedsCount(opAtIndex) && expr.count === undefined
+            : expr.count === undefined && indexNeedsCount(opAtIndex))
         ) {
           const listed = listFiniteUncountedCollection(expr);
           if (listed !== undefined) expr = ce._fn('List', listed);

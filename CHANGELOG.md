@@ -110,6 +110,13 @@
 
 ### Resolved Issues
 
+- **A read of one element of a list comprehension at a positive index
+  evaluates its collections once** (CE-2377). In Epsil, with `let c = 5`, the
+  program `let L = [b for a in [1], b in (do { c = c + 1; [c] })]`,
+  `let n = L[1]`, `[n, c]` gave `[7, 7]`: the read evaluated the collection
+  one time more to count the elements. It now gives `[6, 6]`. The same applies
+  to a list of one positive index, `L[[1]]`.
+
 - **An element of a list, or the result of a call, piped into a protocol member
   named as a library function reaches the member** (CE-2335). With a type
   `Stack` that has a member `map`, `function f(s) { s[1] |> map(k => k) }`
