@@ -7292,16 +7292,25 @@ function applyFunctionValue(
 /**
  * Thrown by an application of a user-function literal that is re-entered —
  * an application of the same literal is already on the evaluation stack —
- * with an argument that contains a free symbol. Caught by the outermost
- * application of that literal (`guardSymbolicRecursion`), which then
- * declines, so the whole application stays inert.
+ * with an argument that contains a free symbol, when its value contains a
+ * free symbol too, or when its body reaches the recursion limit. Caught by
+ * the outermost application of that literal (`guardSymbolicRecursion`), or,
+ * in a mutual recursion, of the literal that `symbolicRecursionTarget()`
+ * gives, which then declines, so the whole application stays inert.
  *
  * A recursive definition is not unrolled symbolically: `R(i,x,y) :=
  * R(i-1,x,y) + 0.5·S(x,y,R(i-1,x,y))` with `x`, `y` free answers `R(3, x, y)`,
  * not a closed form. The closed form's size is inherent in such a definition
  * (each level embeds the previous one as many times as the body mentions it),
  * and entering the body once while leaving the inner self-calls inert would
- * answer neither a closed form nor a clean decline. Ground arguments —
+ * answer neither a closed form nor a clean decline. The test is on the value
+ * of the re-entered application, not on its arguments alone: a recursion
+ * that passes a free symbol on but whose values hold none (`h(n, s) = if n =
+ * 0 then 1 else h(n - 1, s)` with `h(1, p)`, or a count of the elements of
+ * a list of names) is unrolled, and gives a value. So `R(8, x, y)` descends
+ * to its base case before it declines, and a recursion that branches and
+ * carries a free symbol (`fib(n, s)`) runs every application: the
+ * application memo keys on number arguments only. Ground arguments —
  * numbers, strings, booleans, constants with a value, collections and
  * dictionaries of those, closed function literals — never throw here: a
  * recursive scanner over a literal list, or a string-building recursion,
@@ -7341,6 +7350,77 @@ class SymbolicRecursion {
  * outermost application exits, so the map never grows.
  */
 const activeApplications = new Map<number, number>();
+
+/**
+ * The structural hash of the literal of each call frame of a user-function
+ * application, and the call frames of the applications that are re-entrant
+ * with a free symbol in an argument. `symbolicRecursionTarget()` reads them.
+ */
+const callFrameLiterals = new WeakMap<Scope, number>();
+const symbolicReentryFrames = new WeakSet<Scope>();
+
+/**
+ * The structural hash of the literal whose outermost application declines
+ * when an application of the literal `literal`, whose enclosing evaluation
+ * contexts are `contexts`, gives a `SymbolicRecursion`: of `literal` and the
+ * literals whose recursion overlaps it (a re-entrant application with a free
+ * symbol in an argument inside the recursion of `literal`, and an outermost
+ * application outside it), the one whose outermost application is the
+ * outermost. In a mutual recursion `g` → `h` → `g` → `h`, the deepest
+ * re-entry can be one of `h`, and the outermost application of `g` declines,
+ * not the application of `h` in its body, which would give `x + h(3, x)`
+ * for `g(4, x)`. The contexts of an application are the same on the
+ * synchronous and the asynchronous route (`awaitBodyStatements`).
+ */
+function symbolicRecursionTarget(
+  literal: number,
+  contexts: ReadonlyArray<{ lexicalScope: Scope; name?: string }>
+): number {
+  // Only a `call` context is the frame of a running application: another
+  // context can hold the frame of an application that has ended (the
+  // activation of a lazy view, `inLazyViewContext()`), whose guard no
+  // longer runs. A literal with no running application is never a target.
+  const literals = contexts.map((c) => {
+    if (c.name !== 'call') return undefined;
+    const k = callFrameLiterals.get(c.lexicalScope);
+    if (k === undefined) return undefined;
+    return (activeApplications.get(k) ?? 0) > 0 ||
+      awaitedApplicationCount.has(k)
+      ? k
+      : undefined;
+  });
+  let target = literal;
+  let start = literals.indexOf(literal);
+  if (start < 0) return literal;
+  // Extend the recursion of `target` (its frames from its outermost one) to
+  // the recursion of each literal that has a re-entrant frame with a free
+  // symbol in it and an outermost frame before it, until none is left. A
+  // recursion that only encloses the one of `target` is independent: `h(1,
+  // p)` with `h(n, s) = if n = 0 then length([r(1, s)]) else h(n - 1, s)`
+  // gives `1` when `r(1, p)` declines alone.
+  for (let j = start + 1; j < literals.length; j += 1) {
+    const k = literals[j];
+    if (k === undefined || !symbolicReentryFrames.has(contexts[j].lexicalScope))
+      continue;
+    const outermost = literals.indexOf(k);
+    if (outermost < start) {
+      target = k;
+      start = outermost;
+      j = start;
+    }
+  }
+  return target;
+}
+
+/** Is `e` the error of the recursion limit, or a stack overflow, which
+ * `wrapRecursion()` turns into that error? */
+function isRecursionLimit(e: unknown): boolean {
+  return (
+    (e instanceof CancellationError &&
+      e.cause === 'recursion-depth-exceeded') ||
+    isStackOverflow(e)
+  );
+}
 
 /**
  * The applications of a constructor function whose declared result is its
@@ -10760,22 +10840,29 @@ function makeLambda(
     const guard = beginStoreGuard();
 
     // A recursive definition is not unrolled symbolically: a re-entrant
-    // application with an argument that contains a free symbol abandons the
-    // outermost application of this literal, which stays inert (see
-    // `SymbolicRecursion`). Ground arguments never abandon anything. An
+    // application with an argument that contains a free symbol, whose value
+    // contains a free symbol too, abandons the outermost application of
+    // this literal, which stays inert (see `SymbolicRecursion`; the value
+    // is tested in `conclude`). Ground arguments never abandon anything. An
     // application is re-entrant when an application of this literal is
     // still in its synchronous part (`activeApplications`), or when it is
     // inside an awaited application of this literal, whose body runs in
-    // later time slices (`insideAwaitedApplication`).
-    if (
+    // later time slices (`insideAwaitedApplication`). Such an application
+    // that reaches the recursion limit, a recursion with no base case
+    // (`u(x) := u(x)` with `u(y)`), declines the same way: it gives no value.
+    const symbolicReentry =
       ((activeApplications.get(fnExpr.hash) ?? 0) > 1 ||
         insideAwaitedApplication(
           fnExpr.hash,
           options?._contextStack ?? ce._evalContextStack
         )) &&
-      evaluatedArgs.some((a) => containsFreeSymbol(a))
-    )
-      throw new SymbolicRecursion(fnExpr.hash);
+      evaluatedArgs.some((a) => containsFreeSymbol(a));
+    // The signal of a decline, for the outermost application that
+    // `symbolicRecursionTarget()` gives. `contexts` are the enclosing
+    // contexts of this application.
+    const symbolicRecursion = (
+      contexts: ReadonlyArray<{ lexicalScope: Scope; name?: string }>
+    ) => new SymbolicRecursion(symbolicRecursionTarget(fnExpr.hash, contexts));
 
     // A list-producing recursion can run one ordinary call frame per step.
     // Analyze current bindings and effects here, after argument validation,
@@ -10826,6 +10913,8 @@ function makeLambda(
     // (`holdsFrameSince`).
     const firstFrameSerial = nextCallFrameSerial;
     addCallFrame(freshScope);
+    callFrameLiterals.set(freshScope, fnExpr.hash);
+    if (symbolicReentry) symbolicReentryFrames.add(freshScope);
     // No frame reads this scope until it is pushed (`pending-call-scopes.ts`).
     notePendingCallScope(freshScope);
 
@@ -11088,7 +11177,10 @@ function makeLambda(
           }
         }
       }
-      return bodyResultValue(result);
+      const value = bodyResultValue(result);
+      if (symbolicReentry && containsFreeSymbol(value))
+        throw symbolicRecursion(ce._evalContextStack);
+      return value;
     };
 
     // Await the statements (`awaiting`).
@@ -11125,7 +11217,10 @@ function makeLambda(
       ce._evalContextStack = enclosingStack;
       // The lambda is typed synchronous: a `Promise` comes back only for
       // the caller that set `awaitStatements`.
-      return answer as unknown as Expression;
+      if (!symbolicReentry) return answer as unknown as Expression;
+      return answer.catch((e: unknown) => {
+        throw isRecursionLimit(e) ? symbolicRecursion(ownStack) : e;
+      }) as unknown as Expression;
     }
 
     try {
@@ -11136,6 +11231,10 @@ function makeLambda(
           statementRequest
         )
       );
+    } catch (e) {
+      if (symbolicReentry && isRecursionLimit(e))
+        throw symbolicRecursion(ce._evalContextStack);
+      throw e;
     } finally {
       cleanup();
     }

@@ -77,7 +77,9 @@ describe('Assign + Function recursion knot-tying', () => {
   //
   // Since 2026-08-22 a recursive definition is NOT unrolled over an argument
   // containing a free symbol at all (`SymbolicRecursion`, `function-utils.ts`):
-  // the application stays as written, instantly. (The two fixes above still
+  // the application stays as written. Since CE-2062 the descent reaches the
+  // base case `z` first, whose value holds the free symbol, and then the
+  // outermost application declines. (The two fixes above still
   // govern the numeric route, which `quad(3)` above exercises.)
   test('literal-depth recursion over a symbolic argument stays as written', () => {
     const ce = new ComputeEngine();

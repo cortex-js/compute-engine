@@ -1453,10 +1453,18 @@ collection contracts. In particular:
   `isFinite === false` as "infinite": `1/(3·|(1, 2)|)` once folded to `0`
   because of this.
 - A recursive user function that is called again, inside its own evaluation,
-  with an argument that contains a free symbol is not unrolled: `R(3, y)` stays
-  `R(3, y)`. The evaluated arguments are kept (`R(3, Sin(0), y)` becomes
-  `R(3, 0, y)`). Numeric arguments are not affected and use the application
-  memo. (`guardSymbolicRecursion` in `function-utils.ts`.)
+  with an argument that contains a free symbol, and whose value there contains
+  a free symbol too, is not unrolled: `R(3, y)` stays `R(3, y)`. The evaluated
+  arguments are kept (`R(3, Sin(0), y)` becomes `R(3, 0, y)`). A recursion
+  that passes a free symbol on but whose values hold none gives its value
+  (`h(n, s) = if n = 0 then 1 else h(n - 1, s)`: `h(1, p)` is `1`); a
+  recursive call with a free symbol that reaches the recursion limit declines
+  too, also when the limit is reached by other work in its body. In a mutual
+  recursion, the outermost application of the cycle declines. A recursion that
+  declines has run its bodies down to the level that declines, with their
+  effects (`print`, an assignment to an outer variable). Numeric arguments are
+  not affected and use the application memo. (`SymbolicRecursion` and
+  `guardSymbolicRecursion` in `function-utils.ts`.)
 - A host `evaluate` or `evaluateAsync` handler must not evaluate an expression
   that contains the call it evaluates. The engine does not detect this, and the
   result is not specified. Under `evaluateAsync()` the outer promise never

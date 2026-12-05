@@ -58,6 +58,24 @@
 
 ### Behavior Changes
 
+- **A recursive function that passes a name with no value on to its recursive
+  call gives a value when that value holds no such name.** With
+  `function h(n, s) { if n == 0 { 1 } else { h(n - 1, s) } }`, `h(1, p)` now
+  gives `1`, and with
+  `function cnt(ps) { if length(ps) == 0 { 1 } else { 2 * cnt(rest(ps)) } }`,
+  `cnt([p1])` gives `2`. Before, both stayed as written. A recursive call
+  whose value holds such a name still leaves the outermost call as written:
+  `R(8, x, y)` with `R(i, x, y) = R(i - 1, x, y) + 0.5 S(x, y, R(i - 1, x, y))`
+  stays `R(8, x, y)`, but `R(1, x, y)`, whose recursive call `R(0, x, y)` is a
+  number, now gives its closed form. Because each recursive call now runs, a
+  recursion that branches costs time in proportion to its number of calls:
+  `fib(n, s) = if n < 2 { 1 } else { fib(n - 1, s) + fib(n - 2, s) }` takes
+  about 1 s for `fib(20, p)` and grows about 1.6 times for each step of `n`.
+  A recursion that still stays as written now runs its bodies before it
+  declines, so their effects happen: with
+  `function f(n, s) { print(n); if n == 0 { s } else { f(n - 1, s) } }`,
+  `f(2, p)` prints `2`, `1` and `0` and stays `f(2, p)`.
+
 - **A number followed by a unit in three more LaTeX forms is a quantity.**
   `9.8\,\mathrm{m\,s^{-2}}` (a spacing command between two units in one
   `\mathrm{…}`), `9.8\,\mathrm{m}\,\mathrm{s}^{-2}` (a run of units) and

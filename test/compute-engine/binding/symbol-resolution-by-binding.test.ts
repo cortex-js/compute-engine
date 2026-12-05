@@ -236,8 +236,9 @@ describe('A call argument declared without a value in an inner scope', () => {
  * above); with the capture fixed, the closed form was correct but grew ~10×
  * per level (depth 4: 12 000 characters; depth 5 never finished), so a
  * recursive definition is now NOT UNROLLED symbolically (ruled 2026-08-22):
- * a re-entrant application with an argument containing a free symbol declines
- * the outermost application, which stays as written (`SymbolicRecursion`,
+ * a re-entrant application with an argument containing a free symbol, whose
+ * value contains a free symbol too (CE-2062), declines the outermost
+ * application, which stays as written (`SymbolicRecursion`,
  * `function-utils.ts`).
  */
 function recursiveSetup(): ComputeEngine {
@@ -279,7 +280,12 @@ function recursiveSetup(): ComputeEngine {
 describe('Symbolic evaluation of a recursive user function is not unrolled', () => {
   test('R(3,x,y) and R(8,x,y) with free x, y stay as written, instantly', () => {
     const ce = recursiveSetup();
-    for (const n of [1, 3, 8]) {
+    // `R(1, x, y)` gives a closed form: its recursive application `R(0, x,
+    // y)` has the value `0`, which holds no free symbol (CE-2062). At depth
+    // 2 and more, the value of `R(1, x, y)` inside `R(2, x, y)` holds `x`,
+    // so the outermost application declines.
+    expect(ce.parse('R(1,x,y)').evaluate().operator).not.toBe('R');
+    for (const n of [2, 3, 8]) {
       const t0 = performance.now();
       const r = ce.parse(`R(${n},x,y)`).evaluate();
       expect(r.isValid).toBe(true);
