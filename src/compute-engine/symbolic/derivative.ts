@@ -34,6 +34,9 @@ import {
   isOperatorDef,
   liftIntegrand,
   rebindEscaping,
+  isClosedFormCandidate,
+  reduceClosedFormCall,
+  withValueShield,
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
@@ -4912,8 +4915,11 @@ function differentiateBigOp(
   const isSum = expr.operator === 'Sum';
   const [body, ...sets] = expr.ops;
   // A big operator without an indexing set is the reduction of a collection
-  // (`Sum([1, 2, 3])`): it is not a function of a term, so decline.
-  if (body === undefined || sets.length === 0) return undefined;
+  // (`Sum([1, 2, 3])`): it is not a function of a term. Its derivative is
+  // that of its closed form when it has one (`Sum([x², x])` is `x² + x`).
+  if (body === undefined) return undefined;
+  if (sets.length === 0)
+    return differentiateClosedForm(expr, v, depth, trace) ?? undefined;
 
   const indexes: string[] = [];
   for (const set of sets) {
@@ -5704,6 +5710,9 @@ function differentiateUnknownApplication(
     }
   }
 
+  const closedForm = differentiateClosedForm(expr, v, depth, trace);
+  if (closedForm !== null) return closedForm;
+
   // A LAZY operator (`Integrate`, `Loop`, …) holds its
   // operands unevaluated: its slots are binders, conditions or statements,
   // not scalar function arguments, so the slot-wise chain rule below is
@@ -5728,6 +5737,41 @@ function differentiateUnknownApplication(
     trace,
     expr
   );
+}
+
+/**
+ * The derivative of `expr`, a library call that computes a number from
+ * written-out elements (`Determinant`, `Trace`, `Sum` of a list, …), as the
+ * derivative of its closed form (`reduceClosedFormCall()`):
+ * `D(Determinant([[2 - x, 1], [1, 2 - x]]), x)` is the derivative of
+ * `x² - 4x + 3`. The call is evaluated with `v` shielded, so `v` stays
+ * symbolic.
+ *
+ * A closed form that holds an `Abs` is not differentiated: the derivative
+ * rule of `Abs` takes its argument as real, so the `Abs` that `Norm` puts on
+ * each element gives a wrong derivative for an element with a complex value
+ * (`Norm([sin(x) + i, 2], 1)`, also inside `Sum([Norm(…), x])`, and also next
+ * to an `Abs` of the call). Its derivative stays unevaluated (CE-2449).
+ *
+ * Returns `null` when the call has no closed form: the caller continues with
+ * its other rules.
+ */
+function differentiateClosedForm(
+  expr: Expression & FunctionInterface,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined | null {
+  if (!isClosedFormCandidate(expr)) return null;
+  const closedForm = withValueShield(expr.engine, [v], () =>
+    reduceClosedFormCall(expr)
+  );
+  if (closedForm === undefined) return null;
+  if (containsOperator(closedForm, 'Abs')) return null;
+  recordD(trace, expr, v, 'derivative.expand-definition', () =>
+    dPlaceholder(closedForm, v)
+  );
+  return differentiate(closedForm, v, depth + 1, trace);
 }
 
 /**

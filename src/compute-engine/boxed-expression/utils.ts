@@ -371,6 +371,61 @@ const TRANSFORMER_HEADS = new Set([
 ]);
 
 /**
+ * Library operators that compute a scalar from the elements of their
+ * operands: with a matrix, a list or numbers written out, the evaluation
+ * gives a closed form in the symbols of the elements
+ * (`Determinant([[2 - x, 1], [1, 2 - x]])` is `x² - 4x + 3`).
+ *
+ * A structural algorithm that holds its operand (`D`, `Expand`, `Solve`,
+ * `Integrate`, `Limit`) has no rule for these operators, so it reduces such a
+ * call to its closed form first (`reduceClosedFormCall()`). `Sum` is a
+ * member only in the form over a collection (one operand); the form with
+ * `Limits` has rules of its own in these algorithms. `Product` is not a
+ * member: over a list of symbols it evaluates to a `Reduce` call, not to a
+ * closed form. `Max` and `Min` are not members: `PiecewiseExpand` rewrites
+ * them, and `D` has rules for them.
+ */
+const CLOSED_FORM_HEADS = new Set([
+  'Determinant',
+  'Trace',
+  'Dot',
+  'Norm',
+  'Mean',
+  'Sum',
+]);
+
+/**
+ * Whether `expr` is a call that `reduceClosedFormCall()` evaluates: a call of
+ * a library operator of `CLOSED_FORM_HEADS`, with one operand for `Sum`. The
+ * test does not evaluate anything.
+ */
+export function isClosedFormCandidate(expr: Expression): boolean {
+  if (!CLOSED_FORM_HEADS.has(expr.operator) || !isFunction(expr)) return false;
+  if (expr.operator === 'Sum' && expr.nops > 1) return false;
+  return isLibraryOperator(expr);
+}
+
+/**
+ * The closed form of `expr` when it is a call of a library operator of
+ * `CLOSED_FORM_HEADS` whose evaluation gives a number expression with another
+ * operator; `undefined` otherwise. An evaluation that keeps the operator
+ * (`Mean` of symbols, `Sum` of a symbol) gives `undefined`, so the call stays
+ * as it is. So does an evaluation whose type is not a number type:
+ * `Dot([x, 1], [x, 1])` with `x` of type `unknown` is
+ * `MatrixMultiply([x, 1], [x, 1])`, because `x` can be a vector.
+ *
+ * The evaluation substitutes the values of the symbols, as the evaluation of
+ * a `TRANSFORMER_HEADS` member does: a caller that must keep a variable
+ * symbolic shields it (`withValueShield()`).
+ */
+export function reduceClosedFormCall(expr: Expression): Expression | undefined {
+  if (!isClosedFormCandidate(expr)) return undefined;
+  const value = expr.evaluate();
+  if (value.operator === expr.operator) return undefined;
+  return value.type.matches('number') ? value : undefined;
+}
+
+/**
  * Reduce a held (already canonical) operand whose head is an
  * expression-transformer (see `TRANSFORMER_HEADS`) so that a structural
  * algorithm sees the transformed expression rather than the transformer
@@ -416,6 +471,8 @@ function rebuildCall(
  */
 function reduceTransformerHeads(expr: Expression): Expression {
   if (TRANSFORMER_HEADS.has(expr.operator)) return expr.evaluate();
+  const closedForm = reduceClosedFormCall(expr);
+  if (closedForm !== undefined) return closedForm;
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;
@@ -1174,6 +1231,8 @@ export function resolveToList(expr: Expression): Expression {
 
 function reduceProducerHeads(expr: Expression): Expression {
   if (TRANSFORMER_OPERAND_HEADS.has(expr.operator)) return expr.evaluate();
+  const closedForm = reduceClosedFormCall(expr);
+  if (closedForm !== undefined) return closedForm;
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;

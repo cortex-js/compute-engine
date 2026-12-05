@@ -67,6 +67,20 @@
 
 ### Resolved Issues
 
+- **`D`, `Expand`, `Solve`, `Integrate` and `Limit` reduce a determinant in
+  their operand to its closed form** (CE-2410). With
+  `m = [[2 - x, 1], [1, 2 - x]]`, `D(det(m), x)` stayed
+  `D(Determinant(m), x)`; it is now `2x - 4`. `expand(det(m))` is
+  `x^2 - 4x + 3`, `solve(det(m) == 0, x)` is `[3, 1]`, and
+  `integrate(det(m), x)` is `x^3/3 - 2x^2 + 3x`. The same applies to `Trace`,
+  `Dot`, `Norm`, `Mean` and `Sum` of a list, when their value is a number
+  expression: `D(sum([x^2, x]), x)` is `2x + 1`. `D` does not use the closed
+  form of `Norm`, so its derivative stays unevaluated. A call whose value keeps
+  the operator, such as `Mean([x, 3x])`, stays as it is. In a math cell, after
+  `f(x) := \det(…)`, the integral and `Solve` of `f(x)` now evaluate. Inside
+  `D`, a matrix with the bare variable as a cell (`D(det([[x, 1], [1, x]]), x)`)
+  still stays unevaluated.
+
 - **`Correlation`, `Covariance` and `PopulationCovariance` accept a column of
   rows that also hold strings** (CE-2408). With `rows` set to
   `[["a", 1, 2], ["b", 2, 4.1], ["c", 3, 5.9]]`, the column
