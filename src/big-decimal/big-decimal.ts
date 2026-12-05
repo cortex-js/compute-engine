@@ -1024,7 +1024,8 @@ export class BigDecimal {
    * - Negative integer exponent: pow(abs(n)).inv() (uses precision)
    * - Non-integer exponent on positive base: square root and integer powers
    *   for half-integers when the exponent and coefficient permit it,
-   *   otherwise exp(n * ln(this))
+   *   otherwise exp(n * ln(this)) with more guard digits until the rounding
+   *   is certain
    * - Non-integer exponent on negative base: NaN (real-valued result doesn't exist)
    *
    * Special cases:
@@ -1178,9 +1179,11 @@ export class BigDecimal {
           (decExpBase === -1 || decExpBase === 0) &&
           powerStaysNearOne(this, power);
         if (useLog) {
-          const estimate = fractionalPowerEstimate(this, n, decExpBase, prec);
-          if (!nearRoundingMidpoint(estimate, prec))
-            return estimate.toPrecision(prec);
+          const rounded = roundedEnclosure(
+            fractionalPowerEstimate(this, n, decExpBase, prec + 6),
+            prec
+          );
+          if (rounded !== undefined) return rounded;
         }
 
         // Round both ends of an enclosing interval. Agreement proves the
@@ -1208,7 +1211,7 @@ export class BigDecimal {
       }
     }
 
-    return fractionalPowerEstimate(this, n, decExpBase, prec).toPrecision(prec);
+    return roundedFractionalPower(this, n, decExpBase, prec);
   }
 
   // ---------- Conversion methods ----------
@@ -1516,12 +1519,18 @@ function cachedBaseLn(base: BigDecimal, prec: number): BigDecimal {
   return ln;
 }
 
+/**
+ * An estimate of a fractional power and a bound of its error: the exact
+ * power lies within `|value| · 10^errorExponent` of `value`.
+ */
+type PowerEstimate = { value: BigDecimal; errorExponent: number };
+
 function fractionalPowerEstimate(
   base: BigDecimal,
   n: BigDecimal,
   decExpBase: number,
   prec: number
-): BigDecimal {
+): PowerEstimate {
   // Positive base, non-integer exponent: exp(n · ln(base)).
   //
   // ln() is computed to `precision` *relative* digits, so its absolute
@@ -1531,25 +1540,146 @@ function fractionalPowerEstimate(
   // extra digits, capped at 20: beyond |n·ln(base)| ≈ 10^17 the result's
   // decimal exponent exceeds the representable bound and exp() saturates
   // to 0/Infinity anyway.
+  //
+  // |ln(base)| ≤ (|decExpBase| + 1)·ln(10), so `argMag` bounds
+  // log10(|n·ln(base)|) from above.
   const decExpN = n.exponent + n._digitCount() - 1;
-  const argMag = decExpN + Math.log10(Math.abs(decExpBase) * 2.303 + 3) + 1;
-  const extra = Math.min(20, Math.max(2, Math.ceil(argMag) + 2));
+  const argMag = Math.ceil(
+    decExpN + Math.log10(Math.abs(decExpBase) * 2.303 + 3) + 1
+  );
+  const extra = Math.min(20, Math.max(2, argMag + 2));
+  const work = prec + extra;
 
   // ln(base) is memoized: kˣ with a repeated base (e.g. 2ˣ, 10ˣ in a loop)
   // would otherwise recompute a full high-precision logarithm every call.
-  const lnBase = cachedBaseLn(base, prec + extra);
-  return n.mul(lnBase).exp(prec + extra);
+  const lnBase = cachedBaseLn(base, work);
+  // ln and exp are each within one unit of their last place, a relative
+  // 10^(1 − work). The error of ln(base), scaled by n, is an absolute error
+  // of the argument of exp, below 10^(argMag + 1 − work), and is the
+  // relative error that it gives the result. Two more digits cover the
+  // rounding constants.
+  return {
+    value: n.mul(lnBase).exp(work),
+    errorExponent: Math.max(argMag, 0) + 3 - work,
+  };
 }
 
-/** Detect an estimated value within 1/128 of a final-place unit of a tie. */
-function nearRoundingMidpoint(value: BigDecimal, prec: number): boolean {
-  const drop = value._digitCount() - prec;
-  if (drop <= 0) return false;
-  const divisor = pow10(drop);
-  const distance = 2n * (value.significand % divisor) - divisor;
-  // This conservative check uses the estimate's guard digits. It does not
-  // make the logarithm and exponential a directed interval.
-  return 64n * (distance < 0n ? -distance : distance) <= divisor;
+/**
+ * Round an estimate to `prec` digits when both ends of its error interval
+ * round to the same value; otherwise `undefined`, also for a saturated
+ * estimate (zero or infinite).
+ */
+function roundedEnclosure(
+  estimate: PowerEstimate,
+  prec: number
+): BigDecimal | undefined {
+  const { value, errorExponent } = estimate;
+  if (value.isZero() || !value.isFinite()) return undefined;
+  // |value| < 10^(exponent + digits), so the radius 10^radiusExponent is at
+  // least |value| · 10^errorExponent.
+  const radiusExponent = value.exponent + value._digitCount() + errorExponent;
+  const exponent = Math.min(value.exponent, radiusExponent);
+  const center = value.significand * pow10(value.exponent - exponent);
+  const radius = pow10(radiusExponent - exponent);
+  const lo = fromRaw(center - radius, exponent).toPrecision(prec);
+  const hi = fromRaw(center + radius, exponent).toPrecision(prec);
+  return lo.eq(hi) ? lo : undefined;
+}
+
+/**
+ * Round `base^n` (base > 0, n not an integer) to `prec` digits. The estimate
+ * is computed with more guard digits until its error interval rounds to one
+ * value. An exact power that is a midpoint never separates from it, so once
+ * the guard digits exceed the digits of such a midpoint, an exact test
+ * resolves it.
+ */
+function roundedFractionalPower(
+  base: BigDecimal,
+  n: BigDecimal,
+  decExpBase: number,
+  prec: number
+): BigDecimal {
+  // A power that is not a midpoint separates from it after a number of
+  // guard digits that grows with the size of the inputs. When the exact
+  // test proves that the power is not a midpoint, the loop ends without a
+  // cap. When the test is too large to run, the cap stops the loop and the
+  // last estimate is rounded as it is.
+  const maxGuard = 8 * (prec + base._digitCount() + n._digitCount()) + 256;
+  let midpoint: BigDecimal | 'none' | 'untested' | undefined;
+  for (let guard = 6; ; guard *= 2) {
+    const estimate = fractionalPowerEstimate(base, n, decExpBase, prec + guard);
+    // The guard digits can move the exponent of the coefficient past its
+    // bound when the result is near it. Saturation is then decided at the
+    // requested precision, as without guard digits.
+    if (estimate.value.isZero() || !estimate.value.isFinite())
+      return fractionalPowerEstimate(
+        base,
+        n,
+        decExpBase,
+        prec
+      ).value.toPrecision(prec);
+    const rounded = roundedEnclosure(estimate, prec);
+    if (rounded !== undefined) return rounded;
+    if (midpoint === undefined && guard > prec + 16) {
+      midpoint = exactMidpointPower(base, n, estimate.value, prec);
+      if (midpoint instanceof BigDecimal) return midpoint.toPrecision(prec);
+    }
+    if (midpoint !== 'none' && guard > maxGuard)
+      return estimate.value.toPrecision(prec);
+  }
+}
+
+/**
+ * The midpoint between two `prec`-digit values nearest to `estimate` when
+ * it is exactly `base^n`; `'none'` when the power is not a midpoint, and
+ * `'untested'` when the exact test would need more than about 10^5 digits.
+ * The estimate is within a small fraction of a unit of the last of
+ * `prec + 1` digits of `base^n`.
+ */
+function exactMidpointPower(
+  base: BigDecimal,
+  n: BigDecimal,
+  estimate: BigDecimal,
+  prec: number
+): BigDecimal | 'none' | 'untested' {
+  const m = estimate.toPrecision(prec + 1);
+  if (m._digitCount() !== prec + 1 || m.significand % 10n !== 5n) return 'none';
+
+  // n = p/q in lowest terms. q divides a power of ten, as n is a decimal.
+  let p = n.significand;
+  let q = pow10(-n.exponent);
+  for (const f of [2n, 5n]) {
+    while (p % f === 0n && q % f === 0n) {
+      p /= f;
+      q /= f;
+    }
+  }
+  const absP = p < 0n ? -p : p;
+  // base^p = m^q is the test. The sizes of the two sides limit its cost.
+  const LIMIT = 100_000;
+  if (
+    q > BigInt(LIMIT) ||
+    absP > BigInt(LIMIT) ||
+    Number(q) * (prec + 1) + Number(absP) * base._digitCount() > LIMIT
+  )
+    return 'untested';
+  // The exponents of the powers can exceed the safe integers: use bigints.
+  const baseExponent = BigInt(base.exponent) * absP;
+  const midpointExponent = BigInt(m.exponent) * q;
+  const basePower = base.significand ** absP;
+  const midpointPower = m.significand ** q;
+  if (p > 0n) {
+    return basePower === midpointPower && baseExponent === midpointExponent
+      ? m
+      : 'none';
+  }
+  // base^(−|p|) = m^q  ⟺  base^|p| · m^q = 1.
+  const product = basePower * midpointPower;
+  const digits = bigintDigits(product);
+  return product === pow10(digits - 1) &&
+    baseExponent + midpointExponent + BigInt(digits - 1) === 0n
+    ? m
+    : 'none';
 }
 
 /**

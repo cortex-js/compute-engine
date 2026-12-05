@@ -624,6 +624,12 @@
 - BigDecimal powers with a bounded half-integer exponent and coefficient
   now use an integer square root and round decimal midpoints to even.
 
+- BigDecimal powers with other fractional exponents round correctly near a
+  decimal midpoint (CE-2376). The logarithm and exponential are evaluated
+  again with more guard digits until the rounding is certain, and a power
+  that is exactly a midpoint rounds to even. For a 101-digit `x` whose power
+  `x^0.3` is 1.245 + 2.7·10⁻⁴⁶, `x.pow(0.3, 3)` was `1.24`; it is now `1.25`.
+
 - High-precision Hurwitz zeta retains correction terms when the distance
   from the order to an integer is too small for a JavaScript number. At
   350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.

@@ -879,6 +879,41 @@ describe('pow()', () => {
     expect(reciprocalAbove.pow(-7.5, 3).toString()).toBe('1.24');
   });
 
+  test('fractional powers round on either side of a near midpoint (CE-2376)', () => {
+    const above = new BigDecimal(
+      '2.0760182711334044526366574897007454610027912746346302999677461343201526842967005865943042000897769459'
+    );
+    const below = above.sub(new BigDecimal('2e-45'), 110);
+    // An exact comparison of x^3 with 1.245^10 puts each power on its side.
+    const midpointPower = new BigDecimal('1.245').pow(10, 100);
+    expect(above.pow(3, 400).cmp(midpointPower)).toBe(1);
+    expect(below.pow(3, 400).cmp(midpointPower)).toBe(-1);
+    expect(above.pow(0.3, 3).toString()).toBe('1.25');
+    expect(below.pow(0.3, 3).toString()).toBe('1.24');
+  });
+
+  test('guard digits do not saturate a fractional power near the exponent bound', () => {
+    const base = new BigDecimal('1e-8188362958855427');
+    expect(base.pow(1.1, 1).toString()).toBe('2e-9007199254740970');
+  });
+
+  test.each([
+    // 1.25^4, 0.8^4 and 1.35^10: each power is exactly a midpoint, which
+    // rounds to the even neighbor.
+    ['2.44140625', 0.25, 2, '1.2'],
+    ['0.4096', -0.25, 2, '1.2'],
+    ['20.10655586861806640625', 0.1, 2, '1.4'],
+    // 0.32768e5000000000000000 = (0.8e3000000000000000)^(5/3), and its
+    // −0.6 power is 1.953125e-3000000000000000: the exponents of the exact
+    // test exceed the safe integers.
+    ['0.32768e5000000000000000', -0.6, 6, '1.95312e-3000000000000000'],
+  ])(
+    'a fractional power that is exactly a midpoint rounds to even: %s^%s',
+    (base, n, prec, expected) => {
+      expect(new BigDecimal(base).pow(n, prec).toString()).toBe(expected);
+    }
+  );
+
   test('a large half-integer exponent does not require the exact coefficient', () => {
     const exponent = new BigDecimal('100000000000.5');
     const result = new BigDecimal('1.000000000000001').pow(exponent, 50);
