@@ -879,6 +879,58 @@ describe('pow()', () => {
     expect(reciprocalAbove.pow(-7.5, 3).toString()).toBe('1.24');
   });
 
+  test('long half-integer powers lie within half a unit of the exact power (CE-2434)', () => {
+    // A pseudo-random digit generator, so the bases are the same each run.
+    let seed = 2434;
+    const digits = (count: number) => {
+      let s = '';
+      for (let i = 0; i < count; i++) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        s += String(seed % 10);
+      }
+      return s;
+    };
+    // Each pair has `digits · m` above 1024, so the power takes the
+    // directed bounds of `x^m` and not the exact coefficient.
+    for (const [baseDigits, m] of [
+      [100, 15],
+      [100, 41],
+      [400, 3],
+    ]) {
+      for (const lead of ['1.0', '0.9', '3.', '0.0007']) {
+        const x = new BigDecimal(lead + digits(baseDigits));
+        // `pow` with an integer exponent is exact at this precision.
+        const exact = x.pow(m, x._digitCount() * m + 10);
+        for (const prec of [3, 20, 50, 120]) {
+          for (const sign of [1, -1]) {
+            const r = x.pow((sign * m) / 2, prec);
+            const ulp = new BigDecimal(
+              `1e${r.exponent + r._digitCount() - prec}`
+            );
+            const lower = r.sub(ulp.div(2, 10));
+            const upper = r.add(ulp.div(2, 10));
+            if (sign > 0) {
+              expect(lower.mul(lower).cmp(exact)).toBeLessThanOrEqual(0);
+              expect(upper.mul(upper).cmp(exact)).toBeGreaterThanOrEqual(0);
+            } else {
+              expect(lower.mul(lower).mul(exact).cmp(1)).toBeLessThanOrEqual(0);
+              expect(upper.mul(upper).mul(exact).cmp(1)).toBeGreaterThanOrEqual(
+                0
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test('a long half-integer power just below one rounds up to one', () => {
+    const x = new BigDecimal(`0.${'9'.repeat(1100)}`);
+    expect(x.pow(0.5, 5).toString()).toBe('1');
+    expect(x.pow(-0.5, 5).toString()).toBe('1');
+    expect(x.pow(1.5, 5).toString()).toBe('1');
+  });
+
   test('fractional powers round on either side of a near midpoint (CE-2376)', () => {
     const above = new BigDecimal(
       '2.0760182711334044526366574897007454610027912746346302999677461343201526842967005865943042000897769459'

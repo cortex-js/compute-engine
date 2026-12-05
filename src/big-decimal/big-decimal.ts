@@ -1845,20 +1845,72 @@ function powerStaysNearOne(x: BigDecimal, power: bigint): boolean {
   return 4n * power * (delta < 0n ? -delta : delta) <= one;
 }
 
-/** Positive power bounds obtained by rounding every product outward. */
+/**
+ * A positive decimal `significand · 10^exponent` that is not normalized, with
+ * `digits` the exact digit count of its significand.
+ */
+type RawPositive = { significand: bigint; exponent: number; digits: number };
+
+/**
+ * A bound of `x^power` (x > 0, power ≥ 1) of at most `prec` significant
+ * digits: below the exact power for `'floor'`, above it for `'ceiling'`, and
+ * equal to it when no product of the ladder has more than `prec` digits.
+ * Every product is rounded outward.
+ */
 function positivePowerToward(
   x: BigDecimal,
   power: bigint,
   prec: number,
   direction: RoundDir
-): BigDecimal {
-  let base = x.toPrecisionToward(prec, direction);
-  let result = BigDecimal.ONE;
-  while (power > 0n) {
-    if (power & 1n)
-      result = result.mul(base).toPrecisionToward(prec, direction);
+): RawPositive {
+  const up = direction === 'ceiling';
+  // A truncation of the significand with the digit count known from the
+  // factors: one division, with no digit scan and no normalization, as
+  // these dominate the cost of a product at a precision of a few hundred
+  // digits.
+  const round = (value: RawPositive): RawPositive => {
+    if (value.digits <= prec) return value;
+    const drop = value.digits - prec;
+    const divisor = pow10(drop);
+    let significand = value.significand / divisor;
+    let exponent = value.exponent + drop;
+    if (up && significand * divisor !== value.significand) {
+      significand += 1n;
+      // A carry to 10^prec keeps `prec` digits: 10^(prec − 1) · 10.
+      if (significand === pow10(prec)) {
+        significand = pow10(prec - 1);
+        exponent += 1;
+      }
+    }
+    return { significand, exponent, digits: prec };
+  };
+  const multiply = (a: RawPositive, b: RawPositive): RawPositive => {
+    const significand = a.significand * b.significand;
+    // The product has `a.digits + b.digits` digits or one fewer.
+    const low = a.digits + b.digits - 1;
+    return round({
+      significand,
+      exponent: a.exponent + b.exponent,
+      digits: significand >= pow10(low) ? low + 1 : low,
+    });
+  };
+
+  let base = round({
+    significand: x.significand,
+    exponent: x.exponent,
+    digits: x._digitCount(),
+  });
+  // The lowest set bit of `power` gives the first factor of the result.
+  while ((power & 1n) === 0n) {
+    base = multiply(base, base);
     power >>= 1n;
-    if (power > 0n) base = base.mul(base).toPrecisionToward(prec, direction);
+  }
+  let result = base;
+  power >>= 1n;
+  while (power > 0n) {
+    base = multiply(base, base);
+    if (power & 1n) result = multiply(result, base);
+    power >>= 1n;
   }
   return result;
 }
@@ -1872,10 +1924,11 @@ function roundedPowerRoot(
 ): BigDecimal {
   const exponent = reciprocal ? -powerExponent : powerExponent;
   const digits = bigintDigits(coefficient);
-  // For coefficient > 1, the reciprocal's leading digit lies one decade
-  // below the negation of the coefficient's leading decade.
+  // The reciprocal's leading digit lies one decade below the negation of the
+  // coefficient's leading decade, except for a power of ten, which a bound
+  // of `positivePowerToward` can be (it is not normalized).
   const decade = reciprocal
-    ? exponent - (coefficient === 1n ? 0 : digits)
+    ? exponent - (coefficient === pow10(digits - 1) ? digits - 1 : digits)
     : exponent + digits - 1;
   const resultExponent = Math.floor(decade / 2) + 1 - prec;
   const scale = exponent - 2 * resultExponent;

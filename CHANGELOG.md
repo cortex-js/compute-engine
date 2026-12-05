@@ -244,6 +244,13 @@
   search (`f(x) = arctan x`) compiles to quadrature, with the same value
   within the precision of the target. `evaluate()` is not changed.
 
+- **A half-integer power of a long decimal number is faster at a precision
+  below about 500 digits.** For a 101-digit `x` such as
+  `1.0296491062501188680516924448512481301774162511263944629722496697205611576088334813716417337857853769`,
+  `new BigDecimal(x).pow(7.5, 50)` took about 12.8 µs and now takes about
+  7.9 µs; at 200 digits, about 20.2 µs and now 13.4 µs (one machine). The
+  value is the same, correctly rounded.
+
 ## 0.211.0 _2026-12-04_
 
 ### Breaking Changes
