@@ -46,6 +46,12 @@
 
 ### Resolved Issues
 
+- **`PolynomialGCD` of a polynomial with a product of sums inside a sum is
+  correct** (CE-2445). Such an operand was read as the zero polynomial, so
+  the GCD was the other operand, also when it did not divide the first:
+  `PolynomialGCD((a+b)((a+b)a+b)+a, (a+b)^3, a)` gave `(a + b)^3`. Now the
+  operand is expanded first, and this GCD is `1`.
+
 - **A symbol declared again in a nested scope does not take the assumptions
   of the symbol of the same name in the enclosing scope** (CE-2235). After
   `ce.assume(x > 0)`, `ce.pushScope()` and `ce.declare('x', 'real')`, the
