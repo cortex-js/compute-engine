@@ -96,6 +96,14 @@
 
 ### Resolved Issues
 
+- **`simplify()` reduces `Tan`, `Sec`, `Cot`, `Csc` and `e^(2πim)` at an integer
+  multiple of π** (#692, contributed by [enumeratio](https://github.com/enumeratio)).
+  With `m` declared or assumed an integer, `Sin(πm)` and `Cos(πm)` already
+  gave `0` and `(-1)^m`, but `Tan(πm)`, `Sec(πm)`, `Cot(πm)`, `Csc(πm)`,
+  `e^(2πim)` and `e^(πim)` stayed as written. They now give `0`, `(-1)^m`,
+  `~oo`, `~oo`, `1` and `(-1)^m`. `evaluate()` does not read the integer
+  (`Sin(πm)` stays), as before.
+
 - **With the integration rules, an antiderivative found by a substitution is
   checked for more values of its parameters** (CE-2424). The numeric check
   that accepts such an answer gave the parameters one set of positive values
