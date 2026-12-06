@@ -408,6 +408,7 @@ const machineNotes = [
   ...(windows
     ? [
         'This machine runs Windows; your shell is Git Bash. Remove a worktree only with the command that the steps give, never with a bare `git worktree remove --force`, because Git for Windows follows the `node_modules` junction and deletes the files of the main tree.',
+        'On this machine `npx` cuts a command line at about 8,000 characters, with no error, and Jest reads the cut path (for example `test/compute-engine/`) as a pattern that matches most of the suite. When the paths of a Jest run make a longer command line (about 100 test files), start Jest with `node node_modules/jest/bin/jest.js` in place of `npx jest`, and compare the number of suites that ran with the number of paths you gave.',
       ]
     : []),
   ...(existsSync(join(homedir(), 'dev', 'cortexjs.io'))
