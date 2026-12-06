@@ -4760,9 +4760,16 @@ function tanhSinhComplex(
 
 /**
  * `∫₀¹ f(s) ds` for a complex-valued `f`, to about 14 significant digits
- * (`tanhSinhComplex`). A first pass over the whole interval sets the
- * absolute tolerance of the sub-intervals from the magnitude of the
- * integral.
+ * (`tanhSinhComplex`). A first pass, with no bisection, over each
+ * sub-interval sets the absolute tolerance of the sub-intervals from the sum
+ * of the magnitudes of their estimates: the accuracy that a sum of
+ * sub-intervals can reach, which does not shrink when they cancel. Each
+ * sub-interval is therefore integrated twice. The first pass is not made
+ * over the whole interval: a singularity in its interior can make that
+ * estimate wrong by many orders of magnitude. In
+ * `R_J(−1, (−1 + 2⁻⁵³) − 10⁻¹⁸i, 1, 2)` two branch points next to the middle
+ * of the segment made it 10¹⁶, and with that tolerance each sub-interval
+ * accepted an error of 0.1.
  *
  * `breaks` are points of (0, 1) next to which `f` has a singularity (the
  * others are ignored). The interval is split there, so that each such
@@ -4779,18 +4786,24 @@ function integrateComplexUnitInterval(
 ): Complex {
   const rtol = 1e-14;
   const budget = { panels: TANH_SINH_PANELS };
-  const first = tanhSinhComplex(f, 0, 1, rtol, 0, { panels: 1 });
-  const atol = rtol * first.abs();
-  if (!Number.isFinite(atol) || atol === 0) return first;
   const points = [0, ...breaks.filter((s) => s > 0 && s < 1), 1].sort(
     (a, b) => a - b
   );
-  let sum = C_ZERO;
+  const panels: [number, number][] = [];
   for (let i = 0; i + 1 < points.length; i++)
-    if (points[i] < points[i + 1])
-      sum = sum.add(
-        tanhSinhComplex(f, points[i], points[i + 1], rtol, atol, budget)
-      );
+    if (points[i] < points[i + 1]) panels.push([points[i], points[i + 1]]);
+  let first = C_ZERO;
+  let scale = 0;
+  for (const [a, b] of panels) {
+    const estimate = tanhSinhComplex(f, a, b, rtol, 0, { panels: 1 });
+    first = first.add(estimate);
+    scale += estimate.abs();
+  }
+  const atol = rtol * scale;
+  if (!Number.isFinite(atol) || atol === 0) return first;
+  let sum = C_ZERO;
+  for (const [a, b] of panels)
+    sum = sum.add(tanhSinhComplex(f, a, b, rtol, atol, budget));
   return sum;
 }
 

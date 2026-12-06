@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { Complex } from 'complex.js';
+import { carlsonRJComplex } from '../../../src/compute-engine/numerics/numeric-complex';
 import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { expectApprox } from '../fixtures/special-functions';
@@ -483,6 +485,24 @@ describe('COMPLEX-PARAMETER EllipticPi (#422)', () => {
     // the pole (DLMF 19.2(ii)); mpmath gives −0.1518 − 1.7038i there, the
     // value for n + i0⁺, whose real part is the principal value.
     expectApprox(ce.expr(['EllipticPi', 2, 0.3]), -0.15182298474781241, 1e-13);
+  });
+
+  test('R_J with two branch points one rounding unit apart, on the two sides of the path', () => {
+    // −x = 1 and −y = 1 − 2⁻⁵³ + 10⁻¹⁸i are on the two sides of the
+    // integration segment, next to its middle. The first pass over the
+    // whole segment, which sets the tolerance of the sub-intervals, was
+    // 10¹⁶ there (CE-2487: the value was 27.4167 − 1.0995i). Reference:
+    // mpmath 1.4, `elliprj`, 50 digits.
+    const r = carlsonRJComplex(
+      new Complex(-1, 0),
+      new Complex(-1 + 2 ** -53, -1e-18),
+      new Complex(1, 0),
+      new Complex(2, 0)
+    );
+    const [re, im] = [27.358670984009058, -1.1043518550983018];
+    const scale = Math.hypot(re, im) * 1e-13;
+    expect(Math.abs(r.re - re)).toBeLessThan(scale);
+    expect(Math.abs(r.im - im)).toBeLessThan(scale);
   });
 });
 
