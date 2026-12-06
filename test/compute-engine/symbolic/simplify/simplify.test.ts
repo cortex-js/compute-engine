@@ -550,6 +550,50 @@ describe('Rules: a perfect square out of a root of a real base', () => {
   });
 });
 
+// A product splits the square root of a product into a product of square
+// roots only when all the factors but one are ≥ 0: √(x·y) is not √x·√y at
+// x = y = -1 (CE-2503).
+describe('Rules: the square root of a product in a product', () => {
+  const ce = new ComputeEngine();
+  ce.declare('x', 'real');
+  ce.declare('y', 'real');
+  ce.declare('p', 'real');
+  ce.assume(ce.parse('p > 0'));
+  test.each([
+    ['\\sqrt{x^3 y}', '|x| * sqrt(x * y)'],
+    ['\\sqrt{x^5 y}', 'x^2 * sqrt(x * y)'],
+    ['\\sqrt{x^7 y^3}', '|y| * sqrt(x * y) * |x|^3'],
+    ['x\\sqrt{xy}', 'x * sqrt(x * y)'],
+    ['\\sqrt{p x}\\sqrt{x}', 'x * sqrt(p)'],
+    ['\\sqrt{xy}\\sqrt{xy}', 'x * y'],
+  ])('%s', (input, expected) => {
+    expect(ce.parse(input).simplify().toString()).toBe(expected);
+  });
+
+  test('the value at negative x and y is the value of the root', () => {
+    for (const input of ['\\sqrt{x^3 y}', '\\sqrt{x^5 y}', 'x\\sqrt{xy}']) {
+      const e = ce.parse(input);
+      const at = (v: ReturnType<typeof ce.parse>) =>
+        v.subs({ x: -1, y: -2 }).N();
+      expect(at(e.simplify()).re).toBeCloseTo(at(e).re, 10);
+      expect(at(e.simplify()).im).toBeCloseTo(at(e).im, 10);
+    }
+  });
+
+  test('the sign is read from the declarations, not from the values', () => {
+    const local = new ComputeEngine();
+    local.declare('x', 'real');
+    local.declare('y', 'real');
+    local.assign('x', 1);
+    local.assign('y', 1);
+    const e = local.symbol('x').mul(local.parse('\\sqrt{xy}'));
+    expect(e.toString()).toBe('x * sqrt(x * y)');
+    local.assign('x', -1);
+    local.assign('y', -1);
+    expect(e.N().re).toBeCloseTo(-1, 10);
+  });
+});
+
 describe('Rules: Common Denominator', () => {
   test('3/x-1/x = 2/x', () => checkSimplify('3/x-1/x', '2/x'));
   test.skip('1/(x+1)-1/x = -1/(x^2+x) -- common denominator for rational expressions not yet implemented', () =>

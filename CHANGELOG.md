@@ -204,6 +204,13 @@ host that compares the text must read the code instead.
   now gives `x²·√y`. When `n` is odd and `x` has no sign, the factor stays in
   an absolute value: `√(x³)` gives `|x|·√x` and `√(x⁷)` gives `|x|³·√x`.
 
+- **`simplify()` and a product keep `√(x·y)` as one root when two factors can
+  be negative** (CE-2503). For a real `x` and `y`, `√(x³y)` gave `|x|·√x·√y`
+  and `x·√(xy)` gave `x^{3/2}·√y`, which have the wrong sign at
+  `x = y = -1`. They now give `|x|·√(xy)` and `x·√(xy)`. A root of a product
+  is split into a product of roots only when all the factors but one are
+  `≥ 0`: with `p > 0`, `√(px)·√x` still gives `x·√p`.
+
 - **The complex `EllipticPi` is accurate when a branch point of the integrand
   of R_J is next to the integration path** (CE-2443).
   `EllipticPi(2 − 10⁻¹⁵i, π/2 + i, 0.3)` gave `-0.151894 - 2.540937i` and now
