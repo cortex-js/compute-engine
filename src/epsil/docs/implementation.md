@@ -308,7 +308,10 @@ When the budget expires the program stops: `result.value` is the
 See [Evaluation](/epsil/evaluation/#interruptibility) for the rest of the
 cancellation model. The option `timeLimitMs` does the same without the span:
 `executeEpsil(ce, source, { timeLimitMs: 500 })`. It bounds the whole run,
-beside `statementTimeLimitMs`, which bounds each statement.
+beside `statementTimeLimitMs`, which bounds each statement. The option
+`allocationLimit` bounds the number of elements that the collections made
+during the run may have in total; over it, the run ends the same way, with
+`Error(message, "allocation-limit")`.
 
 A host that runs a program it did not write (an answer check, a tool of an
 assistant) can keep the writes of the run in a scope of its own with the

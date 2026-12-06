@@ -88,6 +88,83 @@ describe('CE-39.6: ARITHMETIC CELLS OVER FREE SYMBOLS', () => {
     });
   });
 
+  test('a sum of a free symbol that can broadcast is a number (CE-2501)', () => {
+    // `.add()` of an operand of type `unknown` gives the type of a sum that
+    // can broadcast, not `unknown`.
+    const s = ce.box('t').neg().add(ce.number(2));
+    expect(s.type.toString()).not.toBe('unknown');
+    expect(s.type.matches('number')).toBe(false);
+    const list = ce.function('List', [
+      ce.function('List', [s, ce.One]),
+      ce.function('List', [ce.One, s]),
+    ]);
+    expect(list.type.toString()).toBe('matrix<2x2>');
+    expect(s.type.toString()).toBe('number');
+  });
+
+  test('a sum with a list operand is not read as a number', () => {
+    ce.declare('V', 'list<integer> | integer');
+    // `V - t` has the type of a sum that can broadcast, as `2 - t` has, but
+    // its operand `V` can be a list.
+    const s = ce.box('V').add(ce.box('t').neg());
+    expect(s.type.toString()).toBe('list<number> | number');
+    expect(ce.function('List', [s, ce.One]).type.matches('vector')).toBe(false);
+    // The inference types the symbol node in the cell, not a new box of it.
+    const negated = s.ops!.find((x) => x.operator === 'Negate')!;
+    expect(negated.ops![0].type.toString()).toBe('unknown');
+  });
+
+  test('a sum that can broadcast in a ragged list is not inferred', () => {
+    // As `-w` in `[-w, [1, 1]]`, which stays `unknown`.
+    const s = ce.box('w').neg().add(ce.number(2));
+    ce.function('List', [s, ce.function('List', [ce.One, ce.One])]);
+    expect(s.type.matches('number')).toBe(false);
+    expect(s.ops![0].ops![0].type.toString()).toBe('unknown');
+  });
+
+  test.each([
+    // `[2 - y, y]`: the bare `y` makes the type of the list `list<unknown>`
+    // before the inference.
+    ['a free symbol', (y: Expression) => y],
+    // `[2 - y, -y]`: a cell of type `unknown`.
+    ['a negated free symbol', (y: Expression) => y.neg()],
+  ])('a sum that can broadcast next to %s is a number', (_, other) => {
+    const y = ce.box('y');
+    const s = y.neg().add(ce.number(2));
+    const list = ce.function('List', [s, other(y)]);
+    expect(list.type.toString()).toBe('vector<2>');
+    expect(s.type.toString()).toBe('number');
+  });
+
+  test('a user operator that shadows Sqrt is not read as a number', () => {
+    const ce2 = new ComputeEngine();
+    ce2.declare('Sqrt', {
+      signature: '(number) -> number | list<number>',
+      evaluate: () => ce2.box(['List', 1, 2]),
+    });
+    const q = ce2.function('Sqrt', [ce2.box('p').neg()]);
+    expect(q.type.toString()).toBe('list<number> | number');
+    expect(ce2.function('List', [q, ce2.One]).type.toString()).toBe(
+      'list<list<number> | number>'
+    );
+    // `p` in `Sqrt(-p)` is not inferred: the call is not the library `Sqrt`.
+    expect(q.ops![0].ops![0].type.toString()).toBe('unknown');
+  });
+
+  test('a shadowing operator of type unknown next to a sum that can broadcast', () => {
+    const ce2 = new ComputeEngine();
+    ce2.declare('Sqrt', {
+      signature: '(unknown) -> unknown',
+      evaluate: () => ce2.box(['List', 1, 2]),
+    });
+    const s = ce2.box('t').neg().add(ce2.number(2));
+    const q = ce2.function('Sqrt', [ce2.box('p')]);
+    expect(q.type.toString()).toBe('unknown');
+    ce2.function('List', [s, q]);
+    // `p` is not inferred: the call is not the library `Sqrt`.
+    expect(q.ops![0].type.toString()).toBe('unknown');
+  });
+
   test('AdjugateMatrix of a matrix of free symbols', () => {
     const m = ce.box(['List', ['List', 'x', 'y'], ['List', 'z', 'w']]);
     expect(m.type.toString()).toBe('matrix<2x2>');

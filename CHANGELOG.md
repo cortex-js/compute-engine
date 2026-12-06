@@ -87,6 +87,23 @@
   assumption on a free variable gives `'undecided'`. Use it to check the answer
   of a reader.
 
+- **The option `allocationLimit` of `executeEpsil()` and `executeEpsilAsync()`
+  stops a program that allocates without bound** before it exhausts the memory
+  of the host, which a time limit cannot do: a browser tab can run out of memory
+  in a few seconds. The limit is the number of elements that the collections
+  made during the run may have in total (the operands of a list or another
+  expression, the code units of a string, the cells of an array, the entries of
+  a dictionary, the fields of an object). Over it, the run ends with the error
+  value `["Error", message, "allocation-limit"]`, as it does with `"timeout"`
+  for `timeLimitMs`. With `{ allocationLimit: 1_000_000 }`, a program that sets
+  `let xs = [1, 2, 3, 4]` and then runs
+  `for i in 1..30 { xs = sort(join(xs, xs)) }` ends with this error after about
+  a million elements; with no limit, it goes on to make a list of 2³² elements.
+  The count is the total of what the run makes, also of the collections that it
+  drops. A collection is counted when it is made, so one operation can make one
+  collection past the limit before the run ends, and the collections made by the
+  code of a compiled statement are not counted.
+
 ### Improvements
 
 - **In Epsil, a sum of strings names `join`.** `"hello" + "world"` gave the
@@ -341,8 +358,34 @@ host that compares the text must read the code instead.
   "Expected `in`", with a fixit. `return(1)` was read as a call of an unknown
   function `return` and gave the wrong value with no error.
 
-- **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is its
-  own real part, and a factor divides a product** (#694, contributed by
+- **In Epsil, a `hold` function defined in a function body or a block is a
+  hold function** (CE-2517). It was an ordinary local function: its arguments
+  were evaluated before the call, and a `bind` parameter bound nothing. With
+  `let a = 3`, `do { hold f(e) = head(e); f(a + 1) }` gave `Integer`; it now
+  gives `Add`, as at the top level. With
+  `function f(q) { hold g(body, bind i, n) = sum(body, (i, 1, n)); g(q^2, q, 3) }`,
+  `f(2)` gave `12`; it now gives `14`. The body can also read a parameter of
+  the function that the call binds (CE-2519): with `sum(body, (i, 1, n)) + q`
+  as the body, `f(2)` gives `16`.
+
+- **`subs()` renames a function parameter that would capture the variable of
+  a derivative** (CE-2505). With `x` assigned `5`,
+  `["Function", ["D", ["Multiply", "x", ["Power", "y", 2]], "y"], "x"]` with
+  `y` replaced by `x` gave a function whose value at `2` was `8`; the
+  parameter is now renamed to `x_1`, and the value is `20` (`2·x·y` at
+  `x = 2`, `y = 5`). The same applies to the expansion variable of `Series`
+  and to the variable of an indefinite `Integrate`. `D(x²y³, x, y)` with `x`
+  replaced by `2`, and then `y` replaced by `x`, gave `24x`; it now gives
+  `12x^2`.
+
+- **A function defined as a determinant, applied to a symbol with no value,
+  gives the polynomial** (CE-2501). After
+  `f(x) := \det\begin{pmatrix}2-x&1\\1&2-x\end{pmatrix}`, `f(y)` gave
+  `Determinant([[2 - y, 1], [1, 2 - y]])`; it now gives `y^2 - 4y + 3`, as the
+  same determinant written with `y` does.
+
+- **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is
+  its own real part, and a factor divides a product** (#694, contributed by
   [enumeratio](https://github.com/enumeratio)). These expressions stayed as
   written. With `a` and `b` declared `integer`, `Floor(a)`, `Ceil(a)`,
   `Round(a)` and `Truncate(a)` now give `a`, `Fract(a)` gives `0`, and
@@ -392,6 +435,55 @@ host that compares the text must read the code instead.
   integrand with `_` reads the locals too (CE-2495): `id(id(Integrate(_ * p)))`
   at `f(2)` gave `Integrate(Function(_1·p, _1))` and now gives
   `Integrate(Function(2·_1, _1))`.
+
+- **In a function, a call of a function that is not declared, inside the
+  argument of a nested call of a hold function, reads the locals of the
+  function** (CE-2511):
+
+  ```
+  hold id(e) = e
+  function f(q) { id(id(g(q, x))) }
+  f(2)  // was g(q, x), now g(2, x)
+  ```
+
+  This is the value of `id(g(q, x))`. The same for `id(id(1 + g(q)))`, which
+  gave `g(q) + 1` and now gives `1 + g(2)`, and for
+  `id(id(Integrate(g(q, x))))`, which gave `Integrate(g(q, x))` and now gives
+  `Integrate(g(2, x))`. A call of a function that a block in the argument
+  declares reads the locals too:
+  `id(id(do { function g(x) { x * 10 }; g(q) }))` gave `10q` and now gives
+  `20`.
+
+- **In a function, a function that a block declares, inside the argument of a
+  nested call of a hold function, reads the locals of the function** (CE-2509):
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(do { function g(x) { p * x^2 }; g(3) })) }
+  f(2)  // was 9p, now 18
+  ```
+
+  This is the value of `id(do { function g(x) { p * x^2 }; g(3) })`, and of the
+  same block with `let g = (x) => p * x^2`. With `D(p * x^2)` as the body of
+  `g`, the value was `6p` and is now `12`. A return type, an effect or a type
+  parameter of `g` (`function g(x) -> real { p * x }`), and a type ascription
+  (`Typed(p + 1, "integer")`), read the local too.
+
+- **In a function, a derivative or a series with no variable whose formula has a
+  local of the function and an unknown, inside the argument of a nested call of
+  a hold function, reads the local** (CE-2507):
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(D(p * y))) }
+  f(2)  // was D(p·y), now 2
+  ```
+
+  This is the value of `id(D(p * y))`: the variable is chosen with the local
+  replaced by its value. `id(id(D(p * t^2 + Length("ab"))))` gave
+  `D(p·t^2 + Length("ab"))` and now gives `4t`. When no variable can be chosen,
+  the local is read too: `id(id(D(p * y * z)))` gave `D(p·y·z)` and now gives
+  `D(2·y·z)`.
 
 - **In a function, an integral with no limits of a call of a local that holds a
   function, inside the argument of a nested call of a hold function, reads the

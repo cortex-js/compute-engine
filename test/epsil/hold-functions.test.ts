@@ -349,6 +349,128 @@ describe('bind: bound-variable parameters of a hold function', () => {
     ).toBe(14);
   });
 
+  // CE-2517: a hold function that a function body or a block declares is a
+  // hold function, as at the top level: its arguments are held, and a `bind`
+  // parameter binds the name that the call passes.
+  test('a hold function that a function body or a block declares', () => {
+    const { value, messages } = fresh();
+    const H = 'hold g(body, bind i, n) = Sum(body, (i, 1, n))';
+    expect(value(`function f(q) { ${H}; g(q^2, q, 3) }; f(2)`)).toBe(14);
+    expect(value(`do { ${H}; g(k^2, k, 3) }`)).toBe(14);
+    expect(
+      value(
+        `hold id(e) = e; function f(p) { id(id(do { ${H}; g(i^2, i, 3) })) }; f(2)`
+      )
+    ).toBe(14);
+    // A local of the function that the argument reads is the caller's.
+    expect(value(`function f(k) { ${H}; g(k * j, j, 3) }; f(5)`)).toBe(30);
+    expect(value(`do { ${H}; g(k^2, 2, 3) }`)).toEqual([
+      'Error',
+      "'bind-symbol-expected'",
+      ['g', ['Power', 'k', 2], 2, 3],
+    ]);
+    // The arguments are held.
+    expect(
+      value('let a = 3; function f() { hold h(e) = Head(e); h(a + 1) }; f()')
+    ).toBe('Add');
+    expect(value('do { hold h(e) = Head(e); h(a + 1) }')).toBe('Add');
+    // The body reads the locals of the run that defines the function.
+    expect(
+      value('function f(q) { hold h(e) = e * q; h(q + 1) }; [f(2), f(3)]')
+    ).toEqual(['List', 6, 12]);
+    // The definition is local to the block.
+    expect(value('do { hold h2(e) = Head(e); 1 }; h2(x + 1)')).toEqual([
+      'h2',
+      ['Add', 'x', 1],
+    ]);
+    // A local function written before the statement calls it.
+    expect(
+      value(
+        'let b = 3; function f() { function helper() { h3(b + 1) }; hold h3(e) = Head(e); helper() }; f()'
+      )
+    ).toBe('Add');
+    // The name is not a variable: an assignment to it refuses the statement.
+    expect(messages('function f() { hold h4(e) = e; h4 = 3; h4 }')).toContain(
+      'static-type-error'
+    );
+    expect(value('do { hold h5(e) = e; h5 = 3; h5 }')).toEqual(
+      expect.arrayContaining([
+        'Error',
+        ['ErrorCode', "'variable-redeclaration'", "'h5'"],
+      ])
+    );
+    // A hold function calls a later one of the same block.
+    expect(
+      value(
+        'do { hold total(body) = mySum7(body, i, 3); hold mySum7(body, bind k, n) = Sum(body, (k, 1, n)); total(1) }'
+      )
+    ).toBe(3);
+    expect(
+      value(
+        'function f(q) { hold a8(e) = b8(e) * q; hold b8(e) = Head(e); a8(x + 1) }; f(2)'
+      )
+    ).toEqual(['Multiply', 2, 'Add']);
+    // An assignment to a nested local of the same name is not one.
+    expect(
+      value('do { hold h6(e) = e; do { let h6 = 0; h6 = 1 }; h6(2) }')
+    ).toBe(2);
+    // Nor is a quoted one.
+    const { ce } = fresh();
+    expect(
+      ce
+        .box([
+          'Block',
+          [
+            'DefineFunction',
+            'h9',
+            ['Function', 'e', 'e'],
+            { dict: { hold: 'True' } },
+          ],
+          ['Hold', ['Assign', 'h9', 3]],
+          ['h9', 2],
+        ])
+        .evaluate().json
+    ).toBe(2);
+  });
+
+  // CE-2519: the body of a hold function defined in a function reads a
+  // parameter of the function that the call also binds. The binding of that
+  // parameter in the scope of the body is not a binder of the body, and the
+  // substitution does not rename it.
+  test('the body reads a parameter of the function that the call binds', () => {
+    const { value } = fresh();
+    const H = 'hold g(body, bind i, n) = Sum(body, (i, 1, n))';
+    expect(value(`function f(q) { ${H} + q; g(q^2, q, 3) }; f(2)`)).toBe(16);
+    expect(value(`function f(q) { ${H} + q; g(q^2 + q, q, 3) }; f(2)`)).toBe(
+      22
+    );
+    expect(value(`function f(q) { ${H} * q; g(q, q, 4) }; f(10)`)).toBe(100);
+    expect(
+      value(
+        'function f(q) { hold function g(body, bind i, n) { let s = q; Sum(body, (i, 1, n)) + s }; g(q^2, q, 3) }; f(2)'
+      )
+    ).toBe(16);
+    // The body reads two parameters of the function; the call binds one.
+    expect(
+      value(`function f(q, k) { ${H} + q + k; g(q * k, q, 2) }; f(2, 7)`)
+    ).toBe(30);
+    // A read of the parameter in a block below the index that the call
+    // binds reads the index, as at the top level (where `let q = 5` and the
+    // same `g` give 20 too).
+    expect(
+      value(
+        'function f(q) { hold g(body, bind i, n) = Sum(do { body + q }, (i, 1, n)); g(q^2, q, 3) }; f(5)'
+      )
+    ).toBe(20);
+    // An index of the body with the name of a parameter of the function is
+    // a binder of the body, and is still renamed.
+    expect(
+      value(
+        'function f(q) { hold g(body, bind i, n) = Sum(Sum(body, (q, 1, i)), (i, 1, n)); g(q * k, k, 2) }; f(2)'
+      )
+    ).toBe(10);
+  });
+
   test('`bind` on a protocol member is diagnosed', () => {
     const { messages } = fresh();
     // A requirement's parameter list is a type-level signature, where `bind`
@@ -909,6 +1031,107 @@ describe('hold: a caller local in a nested held call', () => {
     ).toEqual({ dict: { k: 1 } });
   });
 
+  // CE-2511: a call of a function that is not declared reads its operands,
+  // as its canonical form in a call that is not nested does.
+  test('a caller local in a call of a function that is not declared', () => {
+    const { value } = fresh();
+    expect(
+      value('hold id(e) = e; function f(q) { id(id(g(q, x))) }; f(2)')
+    ).toEqual(['g', 2, 'x']);
+    expect(
+      value('hold id(e) = e; function f(q) { id(id(1 + g(q))) }; f(2)')
+    ).toEqual(['Add', 1, ['g', 2]]);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(Integrate(g(q, x)))) }; f(2)'
+      )
+    ).toEqual(['Integrate', ['g', 2, 'x']]);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(Sum(g(q, k), k, 1, 2))) }; f(2)'
+      )
+    ).toEqual(['Add', ['g', 2, 1], ['g', 2, 2]]);
+    // A function that a block in the argument declares.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { function g(x) { x * 10 }; g(q) })) }; f(2)'
+      )
+    ).toBe(20);
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { hold function g(e) { Head(e) }; g(q) })) }; f(2)'
+      )
+    ).toBe('Integer');
+    // A local of the block with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(q) { id(id(do { let q = 5; g(q) })) }; f(2)'
+      )
+    ).toEqual(['g', 5]);
+  });
+
+  // CE-2509: the body of a function that a held block declares reads a
+  // caller local, as the value of `let g = (x) => …` does.
+  test('a caller local in a function that a block declares', () => {
+    const { value } = fresh();
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { p * x^2 }; g(3) })) }; f(2)'
+      )
+    ).toBe(18);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { D(p * x^2) }; g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { g(x) = p * x; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { hold function g(e) { e * p }; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    // The function calls itself: its name stays a name.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { if (x <= 0) { p } else { x * g(x - 1) } }; g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    // A parameter with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(do { function g(p) { p * 10 }; g(3) })) }; f(2)'
+      )
+    ).toBe(30);
+    // A return type, an effect or a type parameter ascribes the body with a
+    // `Typed`, whose type is not a read.
+    for (const head of ['g(x) -> real', 'g(x) pure', 'g<T>(x: T)'])
+      expect(
+        value(
+          `hold id(e) = e; function f(p) { id(id(do { function ${head} { p * x }; g(3) })) }; f(2)`
+        )
+      ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(real) { id(id(do { function g(x) -> real { real * x }; g(3) })) }; f(2)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'hold id(e) = e; function f(p) { id(id(Typed(p + 1, "integer"))) }; f(2)'
+      )
+    ).toBe(3);
+    // A typed parameter with the name of a caller local is not replaced.
+    expect(
+      value(
+        'hold id(e) = e; function f(x) { id(id(do { function g(x: real) { x * 10 }; g(3) })) }; f(2)'
+      )
+    ).toBe(30);
+  });
+
   test('a caller local in a `Limit`', () => {
     const { value } = fresh();
     expect(
@@ -963,11 +1186,11 @@ describe('hold: a caller local in a nested held call', () => {
       )
     ).toBe(6);
     // The variable is chosen from the canonical formula, as outside a nested
-    // call: in `x/x · p · y^2` it is `y`, not `x`. The node is then not
-    // read, and it does not give 0, the derivative in `x`.
+    // call: in `x/x · p · y^2` it is `y`, not `x`, and the derivative is not
+    // 0, the derivative in `x`.
     expect(
       value('hold id(e) = e; function f(p) { id(id(D(x/x * p * y^2))) }; f(2)')
-    ).not.toBe(0);
+    ).toEqual(['Multiply', 4, 'y']);
     // In a held block, a node that does not mention a local of the block is
     // read. One that mentions it is not: the local `x` is the variable,
     // where the constant `x` of the caller is not a candidate, and the node
@@ -1042,6 +1265,44 @@ describe('hold: a caller local in a nested held call', () => {
         H + 'function f() { const x = 5; id(do { let x = 2; D(x * y) }) }; f()'
       )
     );
+  });
+
+  // CE-2507: a `D` or a `Series` whose canonical form keeps two candidates,
+  // a caller local and an unknown, chooses its variable with the caller
+  // locals replaced by their values, as outside a nested call.
+  test('a calculus node whose candidates include a caller local', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'D(p * y)', '2'],
+      ['p', 'D(p * t^2 + Length("ab"))', '2'],
+      ['p', 'do { let G = Sin(t); D(p * G) }', '2'],
+      ['p', 'D(x/x * p * y^2)', '2'],
+      ['p, q', 'D(p * q * y)', '2, 3'],
+      ['p', 'D(p(y))', '(t) => t^2'],
+      ['p', 'D(p * y, y) + D(p * z)', '2'],
+      ['p', 'Series(p * Exp(y))', '2'],
+      // No variable is chosen: the locals are read, and the derivative
+      // stays as outside a nested call.
+      ['p', 'D(p * y * z)', '2'],
+      ['p', 'Series(p * y * z)', '2'],
+      ['p', 'do { let y = 3; D(p * y * t) }', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(value(H + 'function f(p) { id(id(D(p * y))) }; f(2)')).toBe(2);
+    expect(
+      value(H + 'function f(p) { id(id(D(p * t^2 + Length("ab")))) }; f(2)')
+    ).toEqual(['Multiply', 4, 't']);
+    expect(value(H + 'function f(p) { id(id(D(p * y * z))) }; f(2)')).toEqual([
+      'D',
+      ['Multiply', 2, 'y', 'z'],
+    ]);
   });
 
   // CE-2479: the parameters of the integrand of an `Integrate` with no limit

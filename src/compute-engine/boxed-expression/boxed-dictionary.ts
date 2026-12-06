@@ -1,4 +1,5 @@
 import { cacheOff } from '../../common/cache-switches.js';
+import { chargeAllocation } from '../../common/interruptible.js';
 import { beginStoreGuard } from './store-guard.js';
 import type {
   AngularUnit,
@@ -169,6 +170,11 @@ export class BoxedDictionary
         options
       );
     }
+    // The allocation limit of a run (`AllocationBudget`): each entry is one
+    // element.
+    const frame = ce._allocationFrame;
+    if (frame !== undefined)
+      chargeAllocation(frame, Object.keys(this._keyValues).length);
   }
 
   private _initFromRecord(

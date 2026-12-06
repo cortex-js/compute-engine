@@ -12,6 +12,7 @@ import type { EpsilDebugStatement } from './types-debug.js';
 import {
   isThenable,
   CancellationError,
+  checkAllocation,
   checkDeadline,
   budgetCauseOf,
   isTimeoutCancellation,
@@ -4340,6 +4341,10 @@ export function evaluateStatements(
           : program
             ? evaluate()
             : op.evaluate(i === last ? lastStatementOptions : undefined);
+      // A statement can make a collection over the allocation limit of the
+      // run with no check after it (the last act of a handler): the
+      // statement, not the next one, gets the error (`AllocationBudget`).
+      if (program) checkAllocation(ce._allocationFrame);
     } catch (error) {
       if (!program || isDebugHookFailure(error)) throw error;
       failure = error;
@@ -4435,8 +4440,7 @@ function programFailureValue(ce: ComputeEngine, error: unknown): Expression {
     return ce.error(['read-only-import', name]);
   }
   return (
-    containedWriteErrorValue(ce, error) ??
-    ce._fn('Error', [ce.string(message)])
+    containedWriteErrorValue(ce, error) ?? ce._fn('Error', [ce.string(message)])
   );
 }
 
@@ -4803,6 +4807,11 @@ export async function evaluateStatementsAsync(
             })()
           : evaluate()
       );
+      // As on the synchronous route: the statement gets the error of a
+      // collection that it made over the allocation limit as its last act.
+      // After the `await`, the frame on the engine is the frame outside the
+      // run, and `_allocationFrame` is the frame of the run.
+      if (program) checkAllocation(ce._allocationFrame);
     } catch (error) {
       if (!program || signal?.aborted || isDebugHookFailure(error)) throw error;
       failure = error;
@@ -6549,8 +6558,18 @@ const SUBSTITUTES = { substitutes: true };
  * An occurrence bound to such a binding that is also below a real binder of
  * its name is then counted as free too. That can only cause a rename that is
  * not necessary, never a capture.
+ *
+ * With `pointVariables` set, a variable of a `D`, `Series` or indefinite
+ * `Integrate` node (`pointVariableNames()`) that no binder above the node
+ * binds is free too, as `subs()` reads it: the value of the node is a
+ * function of the variable. The occurrences of the variable in the operands
+ * of the node are still bound by the node.
  */
-function freeNamesOf(expr: Expression, operators = true): ReadonlySet<string> {
+function freeNamesOf(
+  expr: Expression,
+  operators = true,
+  pointVariables = false
+): ReadonlySet<string> {
   const names = new Set<string>();
   const placeholders = placeholderBindings(expr);
   const isFree = (
@@ -6575,7 +6594,14 @@ function freeNamesOf(expr: Expression, operators = true): ReadonlySet<string> {
       if (operators && isFree(app.operator, app.valueDefinition, shadowed))
         names.add(app.operator);
       return undefined;
-    }
+    },
+    pointVariables
+      ? (node, shadowed) => {
+          for (const name of pointVariableNames(node) ?? [])
+            if (shadowed?.has(name) !== true) names.add(name);
+          return undefined;
+        }
+      : undefined
   );
   return names;
 }
@@ -6695,41 +6721,55 @@ export function renameCapturingBinder(
     const used = namesIn([node, ...values]);
     const chosen = new Map<string, string>();
     const renamed = renameBoundVariables(node, names, used, chosen);
-    if (!readsFunctionBody || !isFunction(renamed)) return renamed;
-    // `subs()` reads a `Function` literal operand of a node with index
-    // variables (the integrand of a definite `Integrate`) by its body, with
-    // the index variables of the node as the bound names
-    // (`subsBinderView()`, `boxed-function.ts`), and so does the evaluation
-    // of the node: the parameters of the literal and the index variables are
-    // the same variables. The rename above does not enter the literal, which
-    // binds the name again, so each parameter of the literal that is a
-    // renamed name gets the same fresh name too. Without it,
-    // `Integrate(j·x, Limits(x, 0, 1))` with `j` replaced by `x` gave
-    // `Integrate(Function(x·x, x), Limits(x_1, 0, 1))`, whose value is `x²`,
-    // not `x/2`.
-    let changed = false;
-    const ops = renamed.ops.map((op) => {
-      if (!isFunction(op, 'Function')) return op;
-      const params = boundVariableNames(op).filter((name) =>
-        names.includes(name)
-      );
-      if (params.length === 0) return op;
-      const literal = renameBoundVariables(op, params, used, chosen);
-      if (literal === undefined || literal === op) return op;
-      changed = true;
-      return literal;
-    });
-    if (!changed) return renamed;
-    const ce = node.engine;
-    if (renamed.isCanonical)
-      return ce._fn(renamed.operator, ops, { scope: renamed.localScope });
-    return ce.function(renamed.operator, ops, {
-      form: renamed.isStructural ? 'structural' : 'raw',
-    });
+    if (!readsFunctionBody || renamed === undefined) return renamed;
+    return renameIntegrandParameters(renamed, names, used, chosen);
   } catch (e) {
     if (e instanceof UnavoidableCapture) return undefined;
     throw e;
   }
+}
+
+/**
+ * The node `renamed`, a binder whose bound names `names` were renamed
+ * (`renameBoundVariables`), with each parameter of a `Function` literal
+ * operand that is one of `names` renamed to the same fresh name (`chosen`).
+ *
+ * `subs()` reads a `Function` literal operand of a node with index variables
+ * (the integrand of a definite `Integrate`) by its body, with the index
+ * variables of the node as the bound names (`subsBinderView()`,
+ * `boxed-function.ts`), and so does the evaluation of the node: the
+ * parameters of the literal and the index variables are the same variables.
+ * The rename of the node does not enter the literal, which binds the name
+ * again. Without this step, `Integrate(j·x, Limits(x, 0, 1))` with `j`
+ * replaced by `x` gave `Integrate(Function(x·x, x), Limits(x_1, 0, 1))`,
+ * whose value is `x²`, not `x/2`.
+ */
+function renameIntegrandParameters(
+  renamed: Expression,
+  names: ReadonlyArray<string>,
+  used: Set<string>,
+  chosen: Map<string, string>
+): Expression {
+  if (!isFunction(renamed)) return renamed;
+  let changed = false;
+  const ops = renamed.ops.map((op) => {
+    if (!isFunction(op, 'Function')) return op;
+    const params = boundVariableNames(op).filter((name) =>
+      names.includes(name)
+    );
+    if (params.length === 0) return op;
+    const literal = renameBoundVariables(op, params, used, chosen);
+    if (literal === undefined || literal === op) return op;
+    changed = true;
+    return literal;
+  });
+  if (!changed) return renamed;
+  const ce = renamed.engine;
+  if (renamed.isCanonical)
+    return ce._fn(renamed.operator, ops, { scope: renamed.localScope });
+  return ce.function(renamed.operator, ops, {
+    form: renamed.isStructural ? 'structural' : 'raw',
+  });
 }
 
 /**
@@ -6883,12 +6923,18 @@ export function heldBlockUndecidedLocals(
  * operators of the calls that no binder of `expr` binds. With `operators`
  * set to `false`, the operators of the calls are left out: `subs()`
  * replaces a symbol operand, not the name of a call.
+ *
+ * The variable of a `D`, `Series` or indefinite `Integrate` node is free
+ * too, when no binder above the node binds it: `subs()` replaces it at a
+ * point (`pointEntries()`, `boxed-expression/boxed-function.ts`). So
+ * `Function(D(x·y², y), x)` has the free name `y`, and a replacement of `y`
+ * by `x` renames the parameter `x`.
  */
 export function freeNamesForSubs(
   expr: Expression,
   operators = true
 ): ReadonlySet<string> {
-  return freeNamesOf(expr, operators);
+  return freeNamesOf(expr, operators, true);
 }
 
 /**
@@ -7161,7 +7207,30 @@ function renameBoundVariables(
           form: app.isCanonical ? 'canonical' : 'raw',
         });
       },
-      undefined,
+      // The variable of a nested `D`, `Series` or indefinite `Integrate`
+      // (`pointVariableNames()`) is declared in the scope of that node, but
+      // the value of the node is a function of the renamed name: the node is
+      // renamed with the same fresh name (`chosen`). Without it,
+      // `Function(D(x²y³, x, y), x_1)` was a constant function of `x_1`.
+      // The parameters of the integrand of an `Integrate` are renamed too
+      // (`renameIntegrandParameters`): an indefinite limit that names no
+      // variable takes one of them. The walk visits the result again, so
+      // a result that still has one of these variables would be renamed
+      // again with no end: the rename then declines.
+      (node, shadowed) => {
+        const point = [...(pointVariableNames(node) ?? [])].filter(
+          (name) =>
+            targets.has(name) && shadowed?.has(name) !== true && inScope(name)
+        );
+        if (point.length === 0) return undefined;
+        const renamed = renameBoundVariables(node, point, used, chosen);
+        if (renamed === undefined) throw new UnavoidableCapture();
+        const result = renameIntegrandParameters(renamed, point, used, chosen);
+        const left = pointVariableNames(result);
+        if (point.some((name) => left?.has(name) === true))
+          throw new UnavoidableCapture();
+        return result;
+      },
       renameBinds
     );
 
@@ -8809,22 +8878,6 @@ function inlineFrameLocals(
       visited.delete(live);
     }
   };
-  // The nodes of held operands whose operands are reads, and the nodes that
-  // replace them, each with the names that it shadows. `symbolOperands`
-  // holds the canonical calls of a hold function whose held operand is a
-  // bare symbol (`id(p)` in `id(id(p))`). `skipped` holds the operands of a
-  // read node that are not reads (the target of a store), and `written` the
-  // node that a calculus node that writes no variable is read as.
-  const symbolOperands: HeldSymbolOperands = new Map();
-  const clauses: HeldClauses = new Map();
-  const skipped = new Map<Expression, ReadonlySet<number>>();
-  const written = new Map<Expression, Expression>();
-  const reads = byName
-    ? heldReadNodes(ce, expr, symbolOperands, clauses, skipped, written)
-    : undefined;
-  const replaced = new WeakMap<Expression, readonly string[]>();
-  const readShadow = (node: Expression): readonly string[] | undefined =>
-    reads?.get(node) ?? replaced.get(node);
   // The value of the caller-frame binding that `name` finds first on the
   // current scope chain, inlined.
   const readByName = (
@@ -8844,6 +8897,30 @@ function inlineFrameLocals(
     }
     return undefined;
   };
+  // The nodes of held operands whose operands are reads, and the nodes that
+  // replace them, each with the names that it shadows. `symbolOperands`
+  // holds the canonical calls of a hold function whose held operand is a
+  // bare symbol (`id(p)` in `id(id(p))`). `skipped` holds the operands of a
+  // read node that are not reads (the target of a store), and `written` the
+  // node that a calculus node that writes no variable is read as.
+  const symbolOperands: HeldSymbolOperands = new Map();
+  const clauses: HeldClauses = new Map();
+  const skipped = new Map<Expression, ReadonlySet<number>>();
+  const written = new Map<Expression, Expression>();
+  const reads = byName
+    ? heldReadNodes(
+        ce,
+        expr,
+        symbolOperands,
+        clauses,
+        skipped,
+        written,
+        readByName
+      )
+    : undefined;
+  const replaced = new WeakMap<Expression, readonly string[]>();
+  const readShadow = (node: Expression): readonly string[] | undefined =>
+    reads?.get(node) ?? replaced.get(node);
   return rewriteWithBinders(
     expr,
     (sym, shadowed) =>
@@ -9178,6 +9255,13 @@ const FIRST_OPERAND: ReadonlySet<number> = new Set([0]);
 /** The empty operand index set. */
 const NO_OPERAND: ReadonlySet<number> = new Set();
 
+/** The operands of a `DefineFunction` that are not reads: the name and the
+ * attributes (`heldNotReadOperands()`). */
+const DEFINE_FUNCTION_NOT_READ: ReadonlySet<number> = new Set([0, 2]);
+
+/** The operand index set `{1}`: the type of a `Typed`. */
+const SECOND_OPERAND: ReadonlySet<number> = new Set([1]);
+
 /**
  * The operands of the node `e` of a held operand that are not reads, when
  * `e` is a store, a declaration or an entry of a dictionary; `undefined`
@@ -9191,13 +9275,30 @@ const NO_OPERAND: ReadonlySet<number> = new Set();
  * - `Dictionary(entry, …)`, when each entry is a `KeyValuePair`: none. A
  *   dictionary with an entry in another spelling (`Tuple(k, 1)`, whose key
  *   is not a read) is not a read node.
+ * - `DefineFunction(name, Function(…), attributes?)`, the `function`
+ *   statement of a held block: the name and the attributes. The `Function`
+ *   literal is read as the value of `let g = (x) => …` is: its body reads
+ *   the names other than its parameters. A `DefineFunction` whose second
+ *   operand is not a `Function` literal is not a read node.
+ * - `Typed(value, type)`, the return type, the effect or the type
+ *   parameters of a `function` statement, which ascribe its body: the type.
  *
  * Such a node shadows the names that it and the statements in it store into
  * (`heldStatementTargets()`): `q` in `q = q + p` stays a name, as it does
- * below a node that is not a read node.
+ * below a node that is not a read node, and so does the name of a
+ * `DefineFunction`, which its body can call.
  */
 function heldNotReadOperands(e: Expression): ReadonlySet<number> | undefined {
   if (!isFunction(e) || e.isCanonical) return undefined;
+  if (e.operator === 'DefineFunction')
+    return (e.nops === 2 || e.nops === 3) &&
+      isSymbol(e.op1) &&
+      isFunction(e.op2, 'Function') &&
+      isLibraryOperator(e)
+      ? DEFINE_FUNCTION_NOT_READ
+      : undefined;
+  if (e.operator === 'Typed')
+    return e.nops === 2 && isLibraryOperator(e) ? SECOND_OPERAND : undefined;
   if (
     e.operator === 'Assign' ||
     e.operator === 'AddTo' ||
@@ -9278,11 +9379,22 @@ function isHeldLimitReadNode(e: Expression): boolean {
  * in its formula can be replaced by its value without changing the
  * variable: in `D(p·x^3)`, the variable is `x`, and a caller local `p` is a
  * candidate too.
+ *
+ * When the canonical form of a `D` or a `Series` chooses no variable, the
+ * variable is that of the canonical form of the node with the caller locals
+ * replaced by their values (`heldVariablesAfterFrameReads()`): in a call
+ * that is not nested, these locals are replaced before the evaluation
+ * chooses the variable. With a caller local `p`, the canonical form of
+ * `D(p·y)` keeps two candidates, `p` and `y`, and that of `D(2·y)` chooses
+ * `y`. When that canonical form chooses no variable either (`D(p·y·z)`),
+ * the node is `'read'`. `frameRead` gives the value of a caller local that a
+ * read of the node replaces (`inlineFrameLocals()`).
  */
 function heldWithImplicitVariables(
   ce: ComputeEngine,
   e: Expression,
-  place?: HeldNodePlace
+  place: HeldNodePlace | undefined,
+  frameRead: (name: string) => Expression | undefined
 ): Expression | 'read' | undefined {
   if (!isFunction(e) || e.isCanonical) return undefined;
   if (e.operator === 'D' || e.operator === 'Series') {
@@ -9294,7 +9406,10 @@ function heldWithImplicitVariables(
       !isLibraryOperator(e)
     )
       return undefined;
-    const names = heldCanonicalVariables(ce, e, place);
+    const names =
+      heldCanonicalVariables(ce, e, place) ??
+      heldVariablesAfterFrameReads(ce, e, place, frameRead);
+    if (names === 'read') return names;
     if (names?.length !== 1) return undefined;
     return ce.function(
       e.operator,
@@ -9539,11 +9654,21 @@ function heldCanonicalVariables(
   e: Expression & FunctionInterface,
   place?: HeldNodePlace
 ): string[] | undefined {
-  const canonical = heldCanonical(ce, e, place);
-  if (!isFunction(canonical, e.operator)) return undefined;
+  return canonicalVariableNames(e.operator, heldCanonical(ce, e, place));
+}
+
+/**
+ * The variables that the canonical calculus node `canonical`, whose operator
+ * is `operator`, chooses, as `heldCanonicalVariables()` gives them.
+ */
+function canonicalVariableNames(
+  operator: string,
+  canonical: Expression | undefined
+): string[] | undefined {
+  if (!isFunction(canonical, operator)) return undefined;
   let variables: ReadonlyArray<Expression>;
-  if (e.operator === 'D') variables = canonical.ops.slice(1);
-  else if (e.operator === 'Series')
+  if (operator === 'D') variables = canonical.ops.slice(1);
+  else if (operator === 'Series')
     variables = canonical.ops[1] === undefined ? [] : [canonical.ops[1]];
   else if (isFunction(canonical.op1, 'Function'))
     variables = canonical.op1.ops.slice(1);
@@ -9557,21 +9682,92 @@ function heldCanonicalVariables(
 }
 
 /**
+ * The value of the caller local `name` that a read of a node of a held
+ * operand replaces, inlined, or `undefined` when the name stays: `shadowed`
+ * holds the names that the nodes around the node bind or declare
+ * (`inlineFrameLocals()`).
+ */
+type HeldFrameRead = (
+  name: string,
+  shadowed: ReadonlySet<string>
+) => Expression | undefined;
+
+/**
+ * The variables that the canonical form of the `D` or `Series` node `e`
+ * chooses when each caller local of its formula with a value (`frameRead`)
+ * is replaced by that value, as `heldCanonicalVariables()` gives them.
+ *
+ * `'read'` when that canonical form chooses no variable either
+ * (`D(p·y·z)`): the read of the node replaces the locals, and the
+ * evaluation chooses the variable as in a call that is not nested.
+ *
+ * `undefined` when `e` mentions no such local, when a node of `e` binds one
+ * of them or calls it, or when a chosen variable is one of them: the
+ * replacement of a name by the read of the node is then not that of the
+ * formula here.
+ */
+function heldVariablesAfterFrameReads(
+  ce: ComputeEngine,
+  e: Expression & FunctionInterface,
+  place: HeldNodePlace | undefined,
+  frameRead: (name: string) => Expression | undefined
+): string[] | 'read' | undefined {
+  const values = new Map<string, Expression>();
+  for (const name of e.symbols) {
+    const value = frameRead(name);
+    if (value !== undefined) values.set(name, value);
+  }
+  if (values.size === 0) return undefined;
+  const bindsOrCalls = (x: Expression): boolean =>
+    isFunction(x) &&
+    (values.has(x.operator) ||
+      heldBoundNames(x).some((name) => values.has(name)) ||
+      (x.operator === 'Function' &&
+        x.ops.slice(1).some((p) => isSymbol(p) && values.has(p.symbol))) ||
+      x.ops.some(bindsOrCalls));
+  if (bindsOrCalls(e)) return undefined;
+  const replace = (x: Expression): Expression => {
+    if (isSymbol(x)) return values.get(x.symbol) ?? x;
+    if (!isFunction(x)) return x;
+    const ops = x.ops.map(replace);
+    return ops.every((op, i) => op === x.ops[i])
+      ? x
+      : ce.function(x.operator, ops, { form: 'raw' });
+  };
+  const replaced = replace(e);
+  if (!isFunction(replaced)) return undefined;
+  const canonical = heldCanonical(ce, replaced, place);
+  if (
+    isFunction(canonical, e.operator) &&
+    (e.operator === 'D' ? canonical.nops === 1 : canonical.ops[1] === undefined)
+  )
+    return 'read';
+  const names = canonicalVariableNames(e.operator, canonical);
+  return names?.some((name) => values.has(name)) === true ? undefined : names;
+}
+
+/**
  * The nodes of the held operands in `expr` (not canonical) whose operands
  * are reads, for `inlineFrameLocals`. A held operand is an operand of a
  * call of a hold function other than a `bind` argument. Below it, a node
  * whose operands are reads is a call of a hold function (its `bind`
- * arguments excluded), of an operator that is not lazy, of an operator of
+ * arguments excluded), of an operator that is not lazy, of an operator with
+ * no definition (`g(q, x)`, whose canonical form declares `g` as a function
+ * that is not lazy, and so reads each operand), of an operator of
  * `HELD_READ_OPERATORS`, of a binder (`heldBinderRoles()`), of a lazy
  * operator whose operands have the roles of reads (`heldLazyReadRoles()`:
  * `If`, `Block`, …), of a `Limit` whose variable is known
  * (`isHeldLimitReadNode()`), of an `Integrate` with no limit whose integrand
- * is a call of unknown type (`heldIntegrandLiteral()`), or of a local that
- * holds a function. A store,
- * a declaration and an entry of a dictionary (`Assign`, `Declare`,
- * `KeyValuePair`, …) are read nodes too, but an operand of theirs that is
- * not a read (`heldNotReadOperands()`: a target, a key) goes in `skipped`,
- * and nothing below it is a read node. A calculus node that writes no
+ * is a call of unknown type (`heldIntegrandLiteral()`), of a `D` or a
+ * `Series` that chooses no variable after the reads of its caller locals
+ * (`heldVariablesAfterFrameReads()`), or of a local that holds a function.
+ * `frameRead` gives the value that a read replaces a caller local with. A
+ * store, a declaration, a type ascription and an entry of a dictionary
+ * (`Assign`, `Declare`, `DefineFunction`, `Typed`, `KeyValuePair`, …) are
+ * read nodes too, but an operand of theirs that is not a read
+ * (`heldNotReadOperands()`: a target, a key, the name and the attributes of
+ * a `DefineFunction`, a type) goes in `skipped`, and nothing below it is a
+ * read node. A calculus node that writes no
  * variable (`D(p·x^3)`, `Limit(p·x, 1)`) maps in `written` to the node with
  * its variable written (`heldWithImplicitVariables()`), which is read in its
  * place. Any other node (`Module`, a `Limit` with a `To` operand, …) can
@@ -9593,7 +9789,8 @@ function heldReadNodes(
   symbolOperands: HeldSymbolOperands,
   clauses: HeldClauses,
   skipped: Map<Expression, ReadonlySet<number>>,
-  written: Map<Expression, Expression>
+  written: Map<Expression, Expression>,
+  frameRead: HeldFrameRead
 ): Map<Expression, readonly string[]> {
   const reads = new Map<Expression, readonly string[]>();
   const others = new Set<Expression>();
@@ -9671,12 +9868,15 @@ function heldReadNodes(
         ? heldWithImplicitVariables(
             ce,
             e,
-            inPlace ? { root: operand.root, node: e, written } : undefined
+            inPlace ? { root: operand.root, node: e, written } : undefined,
+            (name) => frameRead(name, enclosing)
           )
         : undefined;
     // An integral whose integrand is a call of unknown type (`Integrate(p(x))`
     // with a caller local `p` that holds a function) chooses no variable in
-    // the caller, so its operand is a read (`heldIntegrandLiteral()`).
+    // the caller, so its operand is a read (`heldIntegrandLiteral()`). So is
+    // a `D` or a `Series` that chooses no variable with the caller locals
+    // replaced by their values (`D(p·y·z)`).
     if (rewritten === 'read') {
       reads.set(e, []);
       return held(e.op1, enclosing, operand);
@@ -9699,8 +9899,9 @@ function heldReadNodes(
       lazyRoles === undefined &&
       notReads === undefined &&
       !isHeldLimitReadNode(e) &&
+      def !== undefined &&
       (op === undefined || op.lazy || e.operator === 'KeyValuePair') &&
-      (def === undefined || !('value' in def))
+      !('value' in def)
     )
       return notRead(e);
     const shadow = new Set(heldBoundNames(e));
@@ -10720,6 +10921,13 @@ function makeLambda(
     const paramNames = new Set(
       params.flatMap((p) => functionLiteralParameterNames(p))
     );
+    // The names that the substitution gives to the variables of binders of
+    // the body: the caller's symbols at the `bind` parameters.
+    const bindTargets = new Set<string>();
+    for (const name of bound) {
+      const value = substitutions[name];
+      if (value !== undefined && isSymbol(value)) bindTargets.add(value.symbol);
+    }
     const copies = new WeakSet<Expression>();
     const newBody = rewriteWithBinders(
       body,
@@ -10736,12 +10944,19 @@ function makeLambda(
           isFunction(node, 'Function')
         );
         const names = held ? heldBoundNames(node) : boundVariableNames(node);
+        // A name whose binding in the scope of `node` stands for a binding
+        // outside it (the binding of a parameter of an enclosing function,
+        // `_shadowedParameterDef()`, or a binding that boxing made for a free
+        // symbol) is not bound by `node` (`valueBinderNames`).
+        const binds = valueBinderNames(node, names);
         if (names.length > 0) {
           free ??= new Set(values.flatMap((value) => [...freeNamesOf(value)]));
           // A parameter of the literal is not renamed: the scope of the body
           // binds it too, and its occurrences are substituted, or matched by
-          // the kept parameter, by its name.
-          const capturing = names.filter(
+          // the kept parameter, by its name. A name that `node` does not bind
+          // is not renamed either: a rename would make its reads read no
+          // binding.
+          const capturing = binds.filter(
             (name) =>
               !bound.has(name) && !paramNames.has(name) && free!.has(name)
           );
@@ -10764,18 +10979,30 @@ function makeLambda(
             return renamed;
           }
         }
+        // A binding that stands for a binding outside `node`, of a name that
+        // a substitution makes the variable of a binder of the body, is left
+        // out of the copy of the scope: the occurrences of the name below
+        // `node` read that binder, as when the body reads a name of the
+        // caller's scope (`Sum(do { body + q }, (i, 1, n))` with `i` replaced
+        // by `q` reads the index `q`).
+        const stale =
+          node.localScope === undefined
+            ? []
+            : names.filter(
+                (name) => bindTargets.has(name) && !binds.includes(name)
+              );
         if (
           node.localScope === undefined ||
-          !names.some(
-            (name) => bound.has(name) && substitutions[name] !== undefined
-          )
+          (stale.length === 0 &&
+            !names.some(
+              (name) => bound.has(name) && substitutions[name] !== undefined
+            ))
         )
           return undefined;
+        const bindings = new Map(node.localScope.bindings);
+        for (const name of stale) bindings.delete(name);
         const copy = ce._fn(node.operator, [...node.ops], {
-          scope: {
-            ...node.localScope,
-            bindings: new Map(node.localScope.bindings),
-          },
+          scope: { ...node.localScope, bindings },
         });
         copies.add(copy);
         return copy;

@@ -168,6 +168,7 @@ import {
   rangeLast,
 } from './collections.js';
 import {
+  checkAllocation,
   checkDeadline,
   throwIfCallerCancellation,
 } from '../../common/interruptible.js';
@@ -12805,6 +12806,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             'unexpected-argument',
             'StringRepeat: n must be a non-negative integer'
           );
+        // The allocation limit of a run (`AllocationBudget`): the string is
+        // charged only when it is boxed, so a string over the limit is
+        // refused before it is made.
+        checkAllocation(ce._allocationFrame, text.length * count);
         return ce.string(text.repeat(count));
       },
     },

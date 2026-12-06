@@ -1229,6 +1229,20 @@ export interface IComputeEngine {
    */
   _deadlineFrame?: DeadlineFrame | undefined;
 
+  /** The frames with an allocation budget of the runs of
+   * `executeEpsilAsync()` that are in progress (see `_allocationFrame`).
+   * @internal
+   */
+  readonly _asyncAllocationFrames: DeadlineFrame[];
+
+  /** The frame whose allocation budget a new collection is charged to and
+   * checked against (`AllocationBudget`): the deadline frame when it has an
+   * allocation budget, or else the frame of the last asynchronous run in
+   * progress that has one.
+   * @internal
+   */
+  readonly _allocationFrame: DeadlineFrame | undefined;
+
   /** Resolve a symbol for the LaTeX parser in the current lexical scope.
    * @internal */
   _resolveSymbolFromScope(
@@ -1890,13 +1904,16 @@ export interface IComputeEngine {
    * the load of the machine. A spent budget throws a timeout
    * `CancellationError` with the span's `label` as its attribution. With
    * `ruleSteps`, each rule that `replace()` tries is a step of this budget
-   * too (see `StepBudget` in `common/interruptible.ts`).
+   * too (see `StepBudget` in `common/interruptible.ts`). With `allocation`,
+   * the span may make collections with at most that many elements in total
+   * (see `AllocationBudget` in `common/interruptible.ts`).
    * @internal
    */
   _withBudget<T>(
     limit: {
       ms?: number;
       steps?: number;
+      allocation?: number;
       label?: string;
       ruleSteps?: boolean;
       /** Set by `withStepBudget` only: see `StepBudget.host`. */
