@@ -74,7 +74,12 @@ export function summary(entry: DocEntry): string {
   if (sentence.length <= 240) return sentence;
   // Clamp at the last word boundary before the limit, never mid-word.
   const cut = sentence.lastIndexOf(' ', 239);
-  return `${sentence.slice(0, cut > 120 ? cut : 239)}…`;
+  let head = sentence.slice(0, cut > 120 ? cut : 239);
+  // A cut inside a code span leaves its opening backtick unmatched, which
+  // would swallow the rest of a table row: cut before that span instead.
+  if ((head.match(/`/g) ?? []).length % 2 !== 0)
+    head = head.slice(0, head.lastIndexOf('`')).trimEnd();
+  return `${head}…`;
 }
 
 /** An operator's signature, or a symbol's kind and type (and value, for a
