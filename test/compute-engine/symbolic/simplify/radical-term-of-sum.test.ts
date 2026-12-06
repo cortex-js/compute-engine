@@ -60,3 +60,39 @@ describe('A RADICAL TERM OF A SUM', () => {
     );
   });
 });
+
+// A sum that is the numerator or the denominator of a quotient gets the same
+// operand pass as the sum alone (CE-2489).
+describe('AN ABSOLUTE VALUE OR A RADICAL TERM OF A SUM IN A QUOTIENT', () => {
+  const ce = positiveX();
+  test.each([
+    ['\\frac{|x|+1}{y}', '(x + 1) / y'],
+    ['\\frac{\\sqrt{x^2}+1}{y}', '(x + 1) / y'],
+    ['\\frac{y}{|x|+1}', 'y / (x + 1)'],
+    ['\\frac{|x|-x}{y}', '0'],
+    ['\\frac{|x|+1}{x+1}', '1'],
+    ['\\frac{\\sqrt{x^2}+1}{x+1}', '1'],
+    ['\\frac{|x|+|y|}{y}', '(x + |y|) / y'],
+    ['\\frac{|y|+1}{y}', '(|y| + 1) / y'],
+    ['\\frac{x^{3/2}+1}{y}', '(x^(3/2) + 1) / y'],
+  ])('%s', (input, expected) => {
+    expect(ce.parse(input).simplify().toString()).toBe(expected);
+  });
+
+  test('a factored quotient still cancels its common factors', () => {
+    expect(
+      ce.parse('\\frac{(x-1)(x+2)}{(x-1)(x+3)}').simplify().toString()
+    ).toBe('(x + 2) / (x + 3)');
+  });
+
+  test('explain() gives the step of the absolute value in the quotient', () => {
+    const steps = ce.parse('\\frac{|x|+1}{y}').explain().steps;
+    expect(steps.at(-1)!.value.toString()).toBe('(x + 1) / y');
+    expect(steps.map((s) => s.id).join('; ')).toContain('|x| -> x');
+  });
+
+  test('a sum with an ellipsis in a quotient stays as written', () => {
+    const e = ce.parse('\\frac{|x|+|x+1|+\\dots+|x+n|}{y}');
+    expect(e.simplify().json).toEqual(e.json);
+  });
+});

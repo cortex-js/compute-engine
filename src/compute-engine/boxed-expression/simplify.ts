@@ -130,6 +130,22 @@ function isRadical(expr: Expression | undefined): boolean {
 }
 
 /**
+ * True when `expr` is a sum with unknowns and with a term that the operand
+ * pass of a sum simplifies on its own: `|u|`, `√u` or `ⁿ√u`, or the negation
+ * of one of them. A sum with a `ContinuationPlaceholder` term is false: it
+ * is a notation that `simplify()` leaves as written (the ellipsis barrier of
+ * `simplifyExpression()`).
+ */
+function hasAbsOrRadicalTerm(expr: Expression): boolean {
+  if (!isFunction(expr, 'Add') || expr.unknowns.length === 0) return false;
+  if (expr.ops.some((t) => isContinuationOperand(t))) return false;
+  return expr.ops.some((t) => {
+    const u = isFunction(t, 'Negate') ? t.op1 : t;
+    return u.operator === 'Abs' || isRadical(u);
+  });
+}
+
+/**
  * True when `expr` is, or contains, a quotient whose denominator is a constant
  * that is not a number literal (`1/(2−√2)`).
  */
@@ -1393,7 +1409,26 @@ function simplifyOperands(
             build
           )
         );
-      else simplifiedOps.push(foldConstants(x));
+      // A sum with an `Abs` or root term gets the operand pass of the sum,
+      // without the rules of the sum: with `x > 0`, the numerator of
+      // `(|x| + 1)/y` becomes `x + 1`, as `|x| + 1` alone does, and the
+      // sum is not factored or expanded, so `cancelCommonFactors` still
+      // sees it as written (CE-2489).
+      else if (hasAbsOrRadicalTerm(x)) {
+        // The sub-steps of the pass are values of the sum: lift them into
+        // the quotient for `explain()`.
+        const steps: RuleSteps | undefined = substepsOut ? [] : undefined;
+        const term = foldConstants(simplifyOperands(x, options, steps));
+        if (substepsOut && steps!.length > 0)
+          collectOperandSubsteps(
+            [{ value: x, because: 'initial' }, ...steps!],
+            substepsOut,
+            simplifiedOps,
+            ops.slice(i + 1),
+            build
+          );
+        simplifiedOps.push(term);
+      } else simplifiedOps.push(foldConstants(x));
     }
     const changed = simplifiedOps.some((op, i) => !sameSyntactic(op, ops[i]));
     if (!changed) return expr;

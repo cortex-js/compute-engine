@@ -174,6 +174,11 @@ host that compares the text must read the code instead.
   `x + 1`, and `x − √(x²)` gives `0`. Without a sign for `x`, `√(x²) + 1` gives
   `|x| + 1`.
 
+- **`simplify()` simplifies an absolute value or a root that is a term of the
+  numerator or the denominator of a quotient** (CE-2489). With `x > 0` assumed,
+  `(|x| + 1)/y` and `(√(x²) + 1)/y` stayed as written although `|x| + 1` alone
+  gave `x + 1`; they now give `(x + 1)/y`, and `(|x| + 1)/(x + 1)` gives `1`.
+
 - **`simplify()` gives `x^n` in place of `|x|^n` when it takes a perfect power
   of a real `x` out of an even root, if `x ≥ 0` or `n` is even** (CE-2491).
   For a real `x`, `√(x⁵)` gave `|x|²·√x` and now gives `x^{5/2}`, with or
