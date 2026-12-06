@@ -57,9 +57,13 @@ export function isOperatorDef(
  * `broadcastable<tuple<number, number>>`), a function literal, and
  * `undefined`. A `false` answer does not say that no parameter maps.
  *
- * Two standard-library operators map every operand except in one case that
- * their handlers own: `Equal` and `NotEqual` compare two collections whole,
- * and `Multiply` of two matrices is the matrix product.
+ * The answer is a statement about the definition, not about one call. The
+ * handlers of three standard-library operators take collection operands
+ * whole in one case: `Equal` and `NotEqual` compare two collections whole,
+ * and `Multiply` with a matrix operand is the matrix product (a matrix by a
+ * matrix, a vector by a matrix, a matrix by a vector:
+ * `[1, 2, 3] * [[1, 2], [3, 4], [5, 6]]` is `[22, 28]`). A caller that
+ * rewrites the operands of a call must also check their types.
  *
  * @category Definitions
  */
