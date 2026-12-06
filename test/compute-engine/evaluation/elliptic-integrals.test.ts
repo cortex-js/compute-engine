@@ -351,6 +351,33 @@ describe('COMPLEX-PARAMETER EllipticPi (#422)', () => {
     );
   });
 
+  test('Π(2 ± 10⁻¹⁵i; π/2 + i | 0.3): a branch point next to the path', () => {
+    // x = cos²φ ≈ −1.381 − 2.2·10⁻¹⁶i puts the branch point −x of the
+    // integrand 2.2·10⁻¹⁶ above the integration segment, in its interior.
+    // `carlsonRJComplex` splits the segment there and computes the distance
+    // of each node to −x from its offset to the split point (CE-2443: the
+    // real part had an error of 7·10⁻⁵ for −10⁻¹⁵i and −10⁻⁶i).
+    const phi = z(1.5707963267948966, 1);
+    expectComplex(
+      ce.expr(['EllipticPi', z(2, -1e-15), phi, 0.3]),
+      -0.151822984747810732002444,
+      -2.541016641078802528532045,
+      1e-12
+    );
+    expectComplex(
+      ce.expr(['EllipticPi', z(2, -1e-6), phi, 0.3]),
+      -0.151821337505942802910959,
+      -2.541016727052596246329374,
+      1e-12
+    );
+    expectComplex(
+      ce.expr(['EllipticPi', z(2, 1e-15), phi, 0.3]),
+      -0.1518229847478121723857983,
+      0.866519022036001399924013,
+      1e-12
+    );
+  });
+
   test('Π(3 + 10⁻¹³i | 0.5 + 0.5i): a nearly real characteristic, complex m', () =>
     expectComplex(
       ce.expr(['EllipticPi', z(3, 1e-13), z(0.5, 0.5)]),

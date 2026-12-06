@@ -125,6 +125,13 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **The complex `EllipticPi` is accurate when a branch point of the integrand
+  of R_J is next to the integration path** (CE-2443).
+  `EllipticPi(2 − 10⁻¹⁵i, π/2 + i, 0.3)` gave `-0.151894 - 2.540937i` and now
+  gives `-0.15182298474781 - 2.54101664107880i`, as mpmath gives; the error
+  was the same for `2 − 10⁻⁶i`. The integration segment of the complex R_J is
+  now split at each singularity of the integrand.
+
 - **The derivative of the absolute value of an expression with a non-real part
   stays unevaluated** (CE-2449). The rule `d|g| = Sign(g)·dg` holds only for a
   real `g`: `D(Abs(Sin(x) + ImaginaryUnit), x)` gave `cos(x)·Sign(sin(x) + i)`,
