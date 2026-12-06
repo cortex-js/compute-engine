@@ -125,6 +125,54 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **In Epsil, a set-builder that stays symbolic keeps its variable when a
+  parameter or a variable has the same name** (CE-2483).
+  `function f(k) { Set(k, Condition(k > 0)) }; f(5)` gave
+  `Set(5, Condition(5 > 0))`; it now gives `Set(k, Condition(k > 0))`, as
+  `function f(p) { Set(k, Condition(k > 0)) }; f(5)` does. The same applied to a
+  set-builder stored by `let`: `let k = 5; let s = Set(k, Condition(k > 0))`
+  stored `Set(5, Condition(k > 0))`. The domain of a membership still reads the
+  parameter: `function f(k) { Set(k, Condition(Element(k, [1, k]))) }; f(3)`
+  gives `Set(1, 2, 3)`.
+
+- **In a function, an integral with no limits, inside the argument of a nested
+  call of a hold function, integrates in the variables that the same integral
+  gets outside a nested call** (CE-2479). A local of the function was a
+  variable too:
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(Integrate(p * x^2))) }
+  f(2)  // was an integral in p and x, now Integrate(Function(2x², x))
+  ```
+
+  This is the value of `id(Integrate(p * x^2))`. A local of the function has a
+  value there, so it is not a variable: with `function f(x)`,
+  `id(id(Integrate(x^2)))` at `f(5)` gave an integral in `x` and now gives the
+  integral of `25` with no variable, as `id(Integrate(x^2))` does.
+
+- **In Epsil, a call of a hold function in the argument of a call of a hold
+  function is evaluated when its value has a variable with no value**
+  (CE-2477). With `hold id(e) = e`, `id(id(x + 1))` stayed `id(id(x + 1))`; it
+  now gives `x + 1`, as `id(x + 1)` does. The same applied to two functions
+  with the same body, such as `id(g(x + 1))` with `hold g(e) = e`, on the
+  synchronous and the asynchronous routes. A recursive hold function called
+  with a variable with no value still stays unevaluated: with
+  `hold r(e) = r(e + 1)`, `r(x)` is `r(x)`.
+
+- **`simplify()` simplifies a square root or an n-th root that is a term of a
+  sum** (CE-2481). With `x > 0` assumed, or `x` declared `real<0..>`,
+  `√(x²) + 1` stayed `√(x²) + 1` although `√(x²)` alone gave `x`; it now gives
+  `x + 1`, and `x − √(x²)` gives `0`. Without a sign for `x`, `√(x²) + 1` gives
+  `|x| + 1`.
+
+- **The complex `EllipticPi` is accurate when a branch point of the integrand
+  of R_J is next to the integration path** (CE-2443).
+  `EllipticPi(2 − 10⁻¹⁵i, π/2 + i, 0.3)` gave `-0.151894 - 2.540937i` and now
+  gives `-0.15182298474781 - 2.54101664107880i`, as mpmath gives; the error
+  was the same for `2 − 10⁻⁶i`. The integration segment of the complex R_J is
+  now split at each singularity of the integrand.
+
 - **The derivative of the absolute value of an expression with a non-real part
   stays unevaluated** (CE-2449). The rule `d|g| = Sign(g)·dg` holds only for a
   real `g`: `D(Abs(Sin(x) + ImaginaryUnit), x)` gave `cos(x)·Sign(sin(x) + i)`,

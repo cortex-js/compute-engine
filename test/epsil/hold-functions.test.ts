@@ -1,6 +1,6 @@
 import { operand } from '../../src/math-json/utils';
 import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { definitionSites } from '../../src/epsil/definition-sites';
@@ -787,9 +787,14 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
     ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    // The parameters of an integral with no limit are those of its canonical
+    // form in the caller, where the caller local `x` has a value and is not
+    // a parameter, as in `id(Integrate(x^2))` (CE-2479, CE-2497).
     expect(
       value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
-    ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+    ).toEqual(
+      value('hold id(e) = e; function f(x) { id(Integrate(x^2)) }; f(5)')
+    );
   });
 
   // CE-2294: below a block, an `If`, a relation, a logical operator, and a
@@ -977,6 +982,44 @@ describe('hold: a caller local in a nested held call', () => {
         'hold id(e) = e; function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
       )
     ).not.toBe(2);
+  });
+
+  // CE-2479: the parameters of the integrand of an `Integrate` with no limit
+  // are the unknowns in the scope of the caller, where a caller local has a
+  // value, as outside a nested call.
+  test('a caller local in an integral with no limit', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'Integrate(p * x^2)', '2'],
+      ['p', 'Integrate(p * 3)', '2'],
+      ['z', 'Integrate(a * z)', '3'],
+      ['p', 'Integrate(p * x * y)', '2'],
+      ['x', 'Integrate(x * y)', '2'],
+      ['p', 'Integrate((p * x))', '2'],
+      ['p', 'Integrate(Sin(p * x))', '2'],
+      ['p', 'Integrate(p * x) + Integrate(p * y)', '2'],
+      ['p', 'Integrate(Integrate(p * x * y))', '2'],
+      // A `Function` integrand binds its own parameters.
+      ['p', 'Integrate((x) => p * x)', '2'],
+      ['x', 'Integrate(Function(p * x, x))', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p * x^2))) }; f(2)')
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, ['Power', 'x', 2]]], 'x'],
+    ]);
+    expect(
+      value(H + 'function f(p) { id(id(Integrate(p * 3))) }; f(2)')
+    ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
   });
 
   // CE-2401: the variable of a set-builder, with a caller local of the same
@@ -1239,5 +1282,74 @@ describe('hold: an argument that changes a local of the caller', () => {
     expect(
       value('hold id(e) = e; function f() { let q = 3; q = q + 1; id(q) }; f()')
     ).toBe(4);
+  });
+});
+
+//
+// A call of a hold function in the held argument of another call of a hold
+// function with the same literal is an application of the caller, not a
+// recursion of the body: the test of a recursion with a free symbol
+// (`SymbolicRecursion`) does not see the outer application while its held
+// argument is evaluated (`held-argument-reads.ts`).
+//
+describe('hold: a held argument that calls a hold function', () => {
+  const cases: [string, unknown][] = [
+    ['hold id(e) = e; id(id(x + 1))', ['Add', 'x', 1]],
+    ['hold id(e) = e; id(id(x))', 'x'],
+    ['hold id(e) = e; id(id(id(x + 1)))', ['Add', 'x', 1]],
+    ['hold id(e) = e; id(id(2 + 1))', 3],
+    // Two functions with the same literal `e ↦ e`.
+    ['hold id(e) = e; hold g(e) = e; id(g(x + 1))', ['Add', 'x', 1]],
+    ['hold id(e) = e; function k(e) { e }; id(k(x + 1))', ['Add', 'x', 1]],
+    // A held argument forwarded to another hold function.
+    ['hold p1(e) = e; hold p3(x) = p1(x); p3(p3(y + 1))', ['Add', 'y', 1]],
+    ['hold twice(e) = e + e; twice(twice(x))', ['Multiply', 4, 'x']],
+    ['hold id(e) = e; function f(p) { id(id(Limit(p * x, 1))) }; f(2)', 'x'],
+    [
+      'hold id(e) = e; function f(p) { id(id(Integrate(p * x^2, Limits(Nothing, 0, 1)))) }; f(3)',
+      ['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]],
+    ],
+  ];
+
+  test.each(cases)('%s', (source, expected) => {
+    expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
+      expected
+    );
+  });
+
+  test.each(cases)('%s (asynchronous)', async (source, expected) => {
+    const result = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(result.value?.json).toEqual(expected);
+  });
+
+  test('a recursion of the body with a free symbol still declines', async () => {
+    const sources = [
+      'hold r(e) = r(e + 1); r(x)',
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x)',
+      // The held argument of the recursive call applies the function again:
+      // that application is code of the body, not of the caller.
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, 5)',
+      // A read of the held argument next to the recursive call, in the
+      // operands of a broadcast, which the asynchronous route evaluates
+      // together: the read does not hide this application from the call.
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) + [0] } }; r(1, x)',
+    ];
+    const expected = [
+      ['r', 'x'],
+      ['r', 2, 'x'],
+      ['r', 2, 'x'],
+      5,
+      ['r', 1, 'x'],
+    ];
+    sources.forEach((source, i) =>
+      expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
+        expected[i]
+      )
+    );
+    for (const [i, source] of sources.entries())
+      expect(
+        (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+      ).toEqual(expected[i]);
   });
 });

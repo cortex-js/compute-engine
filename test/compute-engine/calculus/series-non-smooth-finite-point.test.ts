@@ -128,19 +128,19 @@ describe('SERIES OF A ROOT OF A POWER AT ITS ZERO', () => {
       series(['Sqrt', ['Power', ['Subtract', 'x', 1], 2]], 1).operator
     ).toBe('Series'));
 
+  // √(x⁴) = x² for every real x: the expansion is exact, and has no `BigO`.
   test('√(x⁴) at 0 is x²', () =>
-    expect(series(['Sqrt', ['Power', 'x', 4]]).toString()).toBe(
-      'x^2 + BigO(x^(7/2))'
-    ));
+    expect(series(['Sqrt', ['Power', 'x', 4]]).toString()).toBe('x^2'));
   test('√(sin x) at 0 holds for x > 0 and, as a principal root, x < 0', () =>
     expect(series(['Sqrt', ['Sin', 'x']]).toString()).toBe(
       '-1/12 * x^(5/2) + sqrt(x) + BigO(x^(9/2))'
     ));
-  // An odd root of a negative real number is real: (x²)^{1/3} = x^{2/3}.
+  // An odd root of a negative real number is real: (x²)^{1/3} = x^{2/3}, and
+  // the expansion is exact.
   test('(x²)^{1/3} at 0 is x^{2/3}', () =>
     expect(
       series(['Power', ['Power', 'x', 2], ['Rational', 1, 3]]).toString()
-    ).toBe('x^(2/3) + BigO(x^4)'));
+    ).toBe('x^(2/3)'));
 });
 
 //

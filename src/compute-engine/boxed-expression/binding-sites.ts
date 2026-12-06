@@ -1175,6 +1175,27 @@ export function setBuilderVariables(
 }
 
 /**
+ * `bound` with the variables of `expr` added when `expr` is a set-builder of
+ * the library `Set` (`setBuilderVariables()`), else `bound`.
+ *
+ * A walk that replaces the variables of the operands of a lazy collection by
+ * their values reads it: a `Set` has no scope, so the variable `k` of
+ * `Set(k, Condition(k > 0))` has the binding of an enclosing `k`, and is not
+ * a variable to replace. Such a walk enters only the operands that are lazy
+ * collections, so it does not reach the domains of the memberships, which
+ * read the enclosing `k`.
+ */
+export function withSetBuilderNames(
+  expr: Expression,
+  bound: ReadonlySet<string> | undefined
+): ReadonlySet<string> | undefined {
+  if (!isLibraryOperator(expr, 'Set')) return bound;
+  const names = setBuilderVariables(expr)?.names;
+  if (names === undefined || names.length === 0) return bound;
+  return new Set([...(bound ?? []), ...names]);
+}
+
+/**
  * Whether the target of an `Assign`, `Declare` or `DefineFunction` operand of
  * `expr` is a local of `expr`. Only a `Block` has locals: in
  * `If(z > 0, Assign(z, 5), Assign(z, 6))` the `z` of the condition is the
