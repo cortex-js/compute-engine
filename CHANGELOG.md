@@ -125,6 +125,14 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **`subs()` that replaces the variables of a derivative or of an indefinite
+  integral by values one at a time gives the same value as one `subs()` that
+  replaces them together** (CE-2475). With `d = D(x²y³, x, y)`,
+  `d.subs({x: 2}).subs({y: 3}).evaluate()` gave `54x`, not `108`. The same
+  error occurred for a derivative in the body of a function literal, a `Sum`
+  or a `Block`: in a `Block` with a local `a`, the value was an error that
+  `a` is read before its initialization.
+
 - **In Epsil, a set-builder that stays symbolic keeps its variable when a
   parameter or a variable has the same name** (CE-2483).
   `function f(k) { Set(k, Condition(k > 0)) }; f(5)` gave

@@ -243,6 +243,119 @@ describe('SUBS OF THE VARIABLE OF D, SERIES OR AN INDEFINITE INTEGRAL IS A VALUE
     expect(result.evaluate().toString()).toBe('2y');
   });
 
+  // A second `subs()` goes into the body of the function literal that the
+  // first one made, and makes a literal of its own there. That literal is
+  // canonicalized in the scope of the first literal, so the other variable
+  // of the node is still its parameter: the value was `54x`, not `108`.
+  test('the variables replaced one at a time', () => {
+    const d = ce.box([
+      'D',
+      ['Multiply', ['Power', 'x', 2], ['Power', 'y', 3]],
+      'x',
+      'y',
+    ]);
+    // ∂²(x²y³)/∂x∂y = 6xy², at (2, 3).
+    expect(d.subs({ x: 2, y: 3 }).evaluate().json).toEqual(108);
+    expect(d.subs({ x: 2 }).subs({ y: 3 }).evaluate().json).toEqual(108);
+    expect(d.subs({ y: 3 }).subs({ x: 2 }).evaluate().json).toEqual(108);
+
+    const e = ce.box([
+      'Integrate',
+      ['Multiply', 'x', 'y'],
+      ['Limits', 'x', 'Nothing', 'Nothing'],
+      ['Limits', 'y', 'Nothing', 'Nothing'],
+    ]);
+    // ∬x·y dx dy = x²y²/4, at (2, 3).
+    expect(e.subs({ x: 2, y: 3 }).evaluate().json).toEqual(9);
+    expect(e.subs({ x: 2 }).subs({ y: 3 }).evaluate().json).toEqual(9);
+
+    // Three variables, three calls: ∂³(x²y²z²)/∂x∂y∂z = 8xyz, at (1, 2, 3).
+    const t = ce.box([
+      'D',
+      ['Multiply', ['Power', 'x', 2], ['Power', 'y', 2], ['Power', 'z', 2]],
+      'x',
+      'y',
+      'z',
+    ]);
+    expect(
+      t.subs({ x: 1 }).subs({ y: 2 }).subs({ z: 3 }).evaluate().json
+    ).toEqual(48);
+
+    // The calls are in sequence: `x` is replaced by `y`, then `y` by `5`,
+    // so the point is (5, 5) and ∂²(x²y)/∂x∂y = 2x is `10`.
+    const m = ce.box(['D', ['Multiply', ['Power', 'x', 2], 'y'], 'x', 'y']);
+    expect(m.subs({ x: 'y' }).subs({ y: 5 }).evaluate().json).toEqual(10);
+  });
+
+  test('a node in the body of a binder, one variable replaced', () => {
+    // A function literal: (x ↦ ∂²(x²y³)/∂x∂y) with y = 3, at 2.
+    const f = ce.box([
+      'Function',
+      ['D', ['Multiply', ['Power', 'x', 2], ['Power', 'y', 3]], 'x', 'y'],
+      'x',
+    ]);
+    expect(ce.box(['Apply', f.subs({ y: 3 }), 2]).evaluate().json).toEqual(108);
+    // The same node met outside the literal, then in its body, in one call:
+    // the second visit does not reuse the result of the first.
+    const d = f.ops[0].ops[0];
+    expect(d.operator).toBe('D');
+    for (const [i, t] of [
+      [1, ce.function('Tuple', [d, f])],
+      [0, ce.function('Tuple', [f, d])],
+    ] as const) {
+      const r = t.subs({ y: 3 });
+      expect(ce.box(['Apply', r.ops[i], 2]).evaluate().json).toEqual(108);
+      // The node outside the literal: ∂²(x²y³)/∂x∂y = 6xy² at y = 3.
+      expect(r.ops[1 - i].evaluate().toString()).toBe('54x');
+    }
+    // A replacement of a name that the node does not hold does not change
+    // the scope of the literal.
+    expect(
+      ce.box(['Apply', f.subs({ y: 3, unused: 'x' }), 2]).evaluate().json
+    ).toEqual(108);
+    // A sum: Σ_{k=1}^{3} ∂²(x^k·y)/∂x∂y = 1 + 2x + 3x², at x = 2, y = 1.
+    const s = ce.box([
+      'Sum',
+      ['D', ['Multiply', ['Power', 'x', 'k'], 'y'], 'x', 'y'],
+      ['Limits', 'k', 1, 3],
+    ]);
+    expect(s.subs({ x: 2 }).subs({ y: 1 }).evaluate().json).toEqual(17);
+    // A block with a local: ∂(x²·a·y)/∂x = 2axy, with a = 2 and x = 3.
+    const b = ce.box([
+      'Block',
+      ['Declare', 'a', 'real'],
+      ['Assign', 'a', 2],
+      ['D', ['Multiply', ['Power', 'x', 2], 'a', 'y'], 'x'],
+    ]);
+    expect(b.subs({ x: 3 }).evaluate().toString()).toBe('12y');
+  });
+
+  // The replacement of another name reads the scope of the caller, also
+  // when the node is not in the body of a binder that the call goes
+  // through: a node taken out of a literal, or boxed in a scope that was
+  // popped since.
+  test('a replacement of another name reads the scope of the caller', () => {
+    const engine = new ComputeEngine();
+    const body = engine.box([
+      'Function',
+      ['D', ['Multiply', ['Power', 'w', 2], 'z'], 'w'],
+      'x',
+    ]).ops[0];
+    engine.assign('x', 7);
+    // ∂(w²·z)/∂w = 2wz, at w = 1 with z = x = 7.
+    expect(body.subs({ w: 1, z: 'x' }).evaluate().json).toEqual(14);
+
+    engine.pushScope();
+    engine.declare('v', 'real');
+    engine.assign('v', 1);
+    const d = engine.box(['D', ['Multiply', ['Power', 'x', 2], 'z'], 'x']);
+    engine.popScope();
+    engine.declare('v', 'real');
+    engine.assign('v', 100);
+    // ∂(x²·z)/∂x = 2xz, at x = 1 with z = v = 100.
+    expect(d.subs({ x: 1, z: 'v' }).evaluate().json).toEqual(200);
+  });
+
   test('a second derivative at a point', () => {
     const result = subs(['D', ['Power', 'x', 3], 'x', 'x'], { x: 2 });
     expect(result.evaluate().json).toEqual(12);

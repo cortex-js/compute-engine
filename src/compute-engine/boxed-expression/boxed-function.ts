@@ -879,7 +879,11 @@ let _transientStructural: Map<Expression, Expression> | undefined = undefined;
  *   node outside the binder;
  * - the requested form (the `canonical` option, as the caller gave it);
  * - the lexical scope that is current when the call starts, which binds the
- *   names of a canonical result.
+ *   names of a canonical result;
+ * - the local scopes of the binders that the call went through to reach the
+ *   node (`_enteredScopes`), which choose the scope of the substitution at a
+ *   point (`enclosingScopeOf()`): a `D` met outside the `Function` literal
+ *   that holds it, then in its body, gets a result of its own each time.
  *
  * The outermost call creates the map and drops it before it returns, also
  * when it throws, so the map keeps no expression after that call, as the map
@@ -901,6 +905,7 @@ let _transientSubs:
         scope: Scope;
         capture: SubsCaptureMode;
         keep: boolean;
+        entered: readonly Scope[];
         result: Expression;
       }[]
     >
@@ -914,6 +919,19 @@ let _transientSubs:
  * ({@link KEPT_BINDINGS}).
  */
 let _keepingBindings = 0;
+
+/**
+ * The local scopes of the nodes that the current `subs()` calls go through,
+ * the outermost first. The substitution at a point of a node in the body of
+ * these nodes canonicalizes its function literal below their scopes
+ * (`enclosingScopeOf()`).
+ *
+ * The array is never changed: a node with a local scope replaces it with a
+ * longer copy and puts the old array back when it returns. So the nodes
+ * below one binder see the same array, and the memo of `_transientSubs`
+ * compares it by identity.
+ */
+let _enteredScopes: readonly Scope[] = [];
 
 /**
  * The binding of the call that each raw call was rebuilt from, recorded by
@@ -3626,6 +3644,7 @@ export class BoxedFunction
     const scope = this.engine.context.lexicalScope;
     const capture = subsCaptureMode();
     const keep = _keepingBindings > 0;
+    const entered = this._localScope;
     const owner = _transientSubs === undefined;
     if (owner) {
       _transientSubs = new Map();
@@ -3639,20 +3658,32 @@ export class BoxedFunction
             x.canonical === canonical &&
             x.scope === scope &&
             x.capture === capture &&
-            x.keep === keep
+            x.keep === keep &&
+            x.entered === _enteredScopes
         );
       if (hit !== undefined) return hit.result;
     }
+    const enteredBefore = _enteredScopes;
+    if (entered !== undefined) _enteredScopes = [...enteredBefore, entered];
     try {
       const result = this._withParseScope(() =>
         this._subsInParseScope(sub, options)
       );
       const entries = _transientSubs!.get(this);
-      const entry = { sub, canonical, scope, capture, keep, result };
+      const entry = {
+        sub,
+        canonical,
+        scope,
+        capture,
+        keep,
+        entered: enteredBefore,
+        result,
+      };
       if (entries === undefined) _transientSubs!.set(this, [entry]);
       else entries.push(entry);
       return result;
     } finally {
+      _enteredScopes = enteredBefore;
       if (owner) {
         _transientSubs = undefined;
         _transientReplacementNames = undefined;
@@ -3795,20 +3826,53 @@ export class BoxedFunction
       // gave `3x^2 + 2x + 1`, not `17`. Each call of the raw node keeps the
       // binding of the call it was made from (`KEPT_BINDINGS`).
       const keep = pointForm === 'canonical';
-      if (keep) _keepingBindings += 1;
-      let inner: Expression;
-      try {
-        inner = this._subsInParseScope(
-          withoutNames(
-            sub,
-            atPoint.entries.map((x) => x.name)
+      const others = withoutNames(
+        sub,
+        atPoint.entries.map((x) => x.name)
+      );
+      const rebuild = (): Expression => {
+        if (keep) _keepingBindings += 1;
+        let inner: Expression;
+        try {
+          inner = this._subsInParseScope(
+            others,
+            keep ? { canonical: false } : options
+          );
+        } finally {
+          if (keep) _keepingBindings -= 1;
+        }
+        return valueAtPoint(this.engine, inner, atPoint.entries, pointForm);
+      };
+      // The raw node is rebuilt, and the literal canonicalized, in the scope
+      // that encloses this node (`enclosingScopeOf()`), when the current
+      // scope is one of its ancestors: the raw node then reads the names of
+      // the binders between the two scopes as this node read them. In the
+      // current scope, the `x` of `D(x²y³, x, y)` in the body of
+      // `Function(…, x)`, with `y` replaced by `3`, was the `x` of the
+      // enclosing scope, not the parameter, and the value of the literal at
+      // `2` was `54x`, not `108`. The replacements of the other names are
+      // put in the raw node, and the points in the literal, and both are
+      // canonicalized with it: the enclosing scope is used only when each
+      // free name of these replacements and of the points has the same
+      // definition there as in the current scope. A replacement of a name
+      // that does not occur free in the node is not put in it, and is not
+      // checked.
+      const home = keep ? enclosingScopeOf(this) : undefined;
+      const free =
+        home === undefined ? undefined : freeNamesForSubs(this, false);
+      if (
+        home === undefined ||
+        !sameNamesIn(this.engine, home, [
+          ...replacementFreeNames(this.engine, others).filter((r) =>
+            free!.has(r.key)
           ),
-          keep ? { canonical: false } : options
-        );
-      } finally {
-        if (keep) _keepingBindings -= 1;
-      }
-      return valueAtPoint(this.engine, inner, atPoint.entries, pointForm);
+          ...atPoint.entries.map((x) => ({
+            free: freeNamesForSubs(x.point),
+          })),
+        ])
+      )
+        return rebuild();
+      return this.engine._inScope(home, rebuild);
     }
 
     // A non-canonical (held) child of a canonical parent — e.g. the index
@@ -26194,6 +26258,43 @@ function valueAtPoint(
           opts
         );
   return ce.function('EvaluateAt', [fn, point], opts);
+}
+
+/**
+ * The scope that encloses the node `expr` (the parent of its local scope),
+ * when each scope from that scope up to the current scope, the current
+ * scope excluded, is the local scope of a node that the `subs()` call goes
+ * through (`_enteredScopes`): `expr` is then in the body of these binders (a
+ * `Function` literal, a `Block`, a `Sum`), and the substitution checked them
+ * for capture. `undefined` otherwise: `expr` has no local scope, its
+ * enclosing scope is the current scope, or a scope between the two is not
+ * the scope of such a binder (a scope that was popped after `expr` was
+ * boxed in it, where a user function can shadow a library function).
+ */
+function enclosingScopeOf(expr: Expression): Scope | undefined {
+  const home = expr.localScope?.parent ?? undefined;
+  const current = expr.engine.context.lexicalScope;
+  if (home === undefined || home === current) return undefined;
+  for (let scope: Scope | null = home; scope !== current; scope = scope.parent)
+    if (scope === null || !_enteredScopes.includes(scope)) return undefined;
+  return home;
+}
+
+/**
+ * Whether each free name of the replacements `entries` has the same
+ * definition (or none) in `scope` as in the current scope.
+ */
+function sameNamesIn(
+  ce: ComputeEngine,
+  scope: Scope,
+  entries: ReadonlyArray<{ free: ReadonlySet<string> }>
+): boolean {
+  const names = new Set(entries.flatMap((x) => [...x.free]));
+  if (names.size === 0) return true;
+  const here = [...names].map((n) => ce.lookupDefinition(n));
+  return ce._inScope(scope, () =>
+    [...names].every((n, i) => ce.lookupDefinition(n) === here[i])
+  );
 }
 
 /**
