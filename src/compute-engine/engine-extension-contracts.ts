@@ -36,7 +36,7 @@ function assertLibraryRequires(value: unknown, libraryName: string): void {
 
   if (!Array.isArray(value))
     throw new Error(
-      `Invalid library "${libraryName}": "requires" must be an array of library names`
+      `Invalid library \`${libraryName}\`: \`requires\` must be an array of library names`
     );
 
   const seenDependencies = new Set<string>();
@@ -46,13 +46,13 @@ function assertLibraryRequires(value: unknown, libraryName: string): void {
       normalizedDependency = assertLibraryName(dependency);
     } catch (e) {
       throw new Error(
-        `Invalid library "${libraryName}": ${(e as Error).message}`
+        `Invalid library \`${libraryName}\`: ${(e as Error).message}`
       );
     }
 
     if (seenDependencies.has(normalizedDependency)) {
       throw new Error(
-        `Invalid library "${libraryName}": duplicate dependency "${normalizedDependency}"`
+        `Invalid library \`${libraryName}\`: duplicate dependency \`${normalizedDependency}\``
       );
     }
 
@@ -67,7 +67,7 @@ function assertLibraryDefinitions(value: unknown, libraryName: string): void {
   for (const table of tables) {
     if (!isRecord(table) || Array.isArray(table)) {
       throw new Error(
-        `Invalid library "${libraryName}": "definitions" must be an object or an array of objects`
+        `Invalid library \`${libraryName}\`: \`definitions\` must be an object or an array of objects`
       );
     }
   }
@@ -78,7 +78,7 @@ export function assertLibraryDefinitionContract(
 ): asserts library is LibraryDefinition {
   if (!isRecord(library) || Array.isArray(library))
     throw new Error(
-      'Invalid library definition: expected an object with at least a "name" field'
+      'Invalid library definition: expected an object with at least a `name` field'
     );
 
   const name = assertLibraryName(library.name);
@@ -124,7 +124,7 @@ function assertNoRemovedOption(options: Record<string, unknown>): void {
   for (const [name, replacement] of Object.entries(REMOVED_OPTIONS))
     if (options[name] !== undefined)
       throw new Error(
-        `The compilation option "${name}" was removed in 0.194.0: ${replacement}. See the migration note of 0.194.0 in the changelog.`
+        `The compilation option \`${name}\` was removed in 0.194.0: ${replacement}. See the migration note of 0.194.0 in the changelog.`
       );
 }
 
@@ -132,13 +132,13 @@ function assertCompilationOptionsVars(value: unknown): void {
   if (value === undefined) return;
 
   if (!isRecord(value) || Array.isArray(value)) {
-    throw new Error('Invalid compilation option "vars": expected a record');
+    throw new Error('Invalid compilation option `vars`: expected a record');
   }
 
   for (const [name, variable] of Object.entries(value)) {
     if (typeof variable !== 'string') {
       throw new Error(
-        `Invalid compilation option "vars.${name}": expected a string`
+        `Invalid compilation option \`vars.${name}\`: expected a string`
       );
     }
   }
@@ -156,7 +156,7 @@ export function assertCompilationOptionsContract(
   }
 
   if (options.to !== undefined && typeof options.to !== 'string') {
-    throw new Error('Invalid compilation option "to": expected a string');
+    throw new Error('Invalid compilation option `to`: expected a string');
   }
 
   assertNoRemovedOption(options);
@@ -165,7 +165,7 @@ export function assertCompilationOptionsContract(
 
   if (options.fallback !== undefined && typeof options.fallback !== 'boolean') {
     throw new Error(
-      'Invalid compilation option "fallback": expected a boolean'
+      'Invalid compilation option `fallback`: expected a boolean'
     );
   }
 
@@ -174,7 +174,7 @@ export function assertCompilationOptionsContract(
     !COMPILE_MODES.includes(options.mode as string)
   ) {
     throw new Error(
-      'Invalid compilation option "mode": expected "strict", "complex" or "bigint"'
+      'Invalid compilation option `mode`: expected `"strict"`, `"complex"` or `"bigint"`'
     );
   }
 
@@ -183,7 +183,7 @@ export function assertCompilationOptionsContract(
     typeof options.constantFold !== 'boolean'
   ) {
     throw new Error(
-      'Invalid compilation option "constantFold": expected a boolean'
+      'Invalid compilation option `constantFold`: expected a boolean'
     );
   }
 
@@ -198,12 +198,12 @@ export function assertCompilationOptionsContract(
       !(options.iterationBudget > 0))
   ) {
     throw new Error(
-      'Invalid compilation option "iterationBudget": expected a positive number'
+      'Invalid compilation option `iterationBudget`: expected a positive number'
     );
   }
 
   if (options.profile !== undefined && options.profile !== 'ir') {
-    throw new Error('Invalid compilation option "profile": expected "ir"');
+    throw new Error('Invalid compilation option `profile`: expected `"ir"`');
   }
 
   if (
@@ -212,7 +212,7 @@ export function assertCompilationOptionsContract(
     options.quadrature !== 'monte-carlo'
   ) {
     throw new Error(
-      'Invalid compilation option "quadrature": expected "adaptive" or "monte-carlo"'
+      'Invalid compilation option `quadrature`: expected `"adaptive"` or `"monte-carlo"`'
     );
   }
 
@@ -221,7 +221,7 @@ export function assertCompilationOptionsContract(
     !(options.symbolDeps instanceof Set)
   ) {
     throw new Error(
-      'Invalid compilation option "symbolDeps": expected a Set of symbol ids'
+      'Invalid compilation option `symbolDeps`: expected a Set of symbol ids'
     );
   }
 
@@ -230,7 +230,7 @@ export function assertCompilationOptionsContract(
     !(options.varsObjectRefs instanceof Set)
   ) {
     throw new Error(
-      'Invalid compilation option "varsObjectRefs": expected a Set of symbol ids'
+      'Invalid compilation option `varsObjectRefs`: expected a Set of symbol ids'
     );
   }
 }

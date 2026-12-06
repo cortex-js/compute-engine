@@ -180,7 +180,7 @@ let f = (t: real) => do { L = L + 1; c = c + Sum(L); c }`);
     const { run } = compiled(fn(ce, 'addList'));
     ce.assign('L', undefined);
     expect(() => run(16)).toThrow(
-      'The variable "L" that the compiled function assigns holds no value'
+      'The variable `L` that the compiled function assigns holds no value'
     );
   });
 

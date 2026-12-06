@@ -223,7 +223,7 @@ export function colorToString(
   if (e.nops < 1 || e.nops > 2 || format === undefined)
     decline(e, 'ColorToString of a format that is not a string literal');
   if (!COLOR_STRING_FORMATS.includes(format))
-    decline(e, `ColorToString of "${format}", which is not a format`);
+    decline(e, `ColorToString of \`"${format}"\`, which is not a format`);
   if (isText(c)) decline(e, 'ColorToString of a string');
   const read = cx.channels(c);
   if (read === undefined)

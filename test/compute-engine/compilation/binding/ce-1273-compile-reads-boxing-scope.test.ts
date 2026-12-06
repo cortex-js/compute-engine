@@ -76,7 +76,7 @@ describe('CE-1273 a popped scope and operands of two scopes', () => {
     const expr = ce.function('Add', [outer, inner, ce.box('x')]);
     expect(ce.withValues({ x: 2 }, () => expr.evaluate()).re).toBe(13);
     expect(() => compile(expr, { fallback: false })).toThrow(
-      /the name "a" is read from scopes that give it different definitions/
+      /the name `a` is read from scopes that give it different definitions/
     );
     // The decline falls back to the interpreter, which reads each operand
     // from its own scope.
@@ -176,7 +176,7 @@ describe('CE-1273 what the choice of the scope reads', () => {
     ce.assign('a', 1);
     expect(ce.withValues({ x: 2 }, () => expr.evaluate()).re).toBe(14);
     expect(() => compile(expr, { fallback: false })).toThrow(
-      /the name "a" is read from scopes that give it different definitions/
+      /the name `a` is read from scopes that give it different definitions/
     );
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -208,7 +208,7 @@ describe('CE-1273 what the choice of the scope reads', () => {
     // the pushed scope beside it: `a + 6` for x = 3.
     const { ce, expr } = slider();
     expect(() => compile(expr, { to: 'javascript', fallback: false })).toThrow(
-      /"a" is read from scopes that give it different definitions/
+      /`a` is read from scopes that give it different definitions/
     );
     const result = compile(expr, { to: 'javascript' });
     expect(result.success).toBe(false);

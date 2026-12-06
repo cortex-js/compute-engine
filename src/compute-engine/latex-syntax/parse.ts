@@ -899,7 +899,7 @@ function describeTypeCallbackResult(value: unknown): string {
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
   if (value instanceof BoxedType) return 'BoxedType';
-  if (typeof value === 'string') return `"${value}"`;
+  if (typeof value === 'string') return `\`"${value}"\``;
   if (typeof value === 'object') {
     const ctor = (value as { constructor?: { name?: string } }).constructor
       ?.name;
@@ -1687,13 +1687,13 @@ export class _Parser implements Parser {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(
-          `ce.parse(): resolveSymbol("${id}") returned invalid type string "${type}". ${message}`
+          `ce.parse(): \`resolveSymbol("${id}")\` returned invalid type string \`${type}\`. ${message}`
         );
       }
     }
 
     throw new Error(
-      `ce.parse(): resolveSymbol("${id}") must return a \`type\` that is a BoxedType or a type string, received ${describeTypeCallbackResult(
+      `ce.parse(): \`resolveSymbol("${id}")\` must return a \`type\` that is a BoxedType or a type string, received ${describeTypeCallbackResult(
         type
       )}`
     );
@@ -1837,9 +1837,9 @@ export class _Parser implements Parser {
     if (peek === this._lastPeek) this._peekCounter += 1;
     else this._peekCounter = 0;
     if (this._peekCounter >= 1024) {
-      const msg = `Infinite loop detected while parsing "${this.latex(
+      const msg = `Infinite loop detected while parsing \`${this.latex(
         0
-      )}" at "${this._lastPeek}" (index ${this.index})`;
+      )}\` at \`${this._lastPeek}\` (index ${this.index})`;
       console.error(msg);
       throw new Error(msg);
     }

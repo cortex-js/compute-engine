@@ -36,10 +36,10 @@ export function declareSequence(
 ): IComputeEngine {
   // Validate basic requirements (without parsing)
   if (!def.base || Object.keys(def.base).length === 0) {
-    throw new Error(`Sequence "${name}" requires at least one base case`);
+    throw new Error(`Sequence \`${name}\` requires at least one base case`);
   }
   if (!def.recurrence) {
-    throw new Error(`Sequence "${name}" requires a recurrence relation`);
+    throw new Error(`Sequence \`${name}\` requires a recurrence relation`);
   }
 
   // Each base value must be a number or a boxed expression, and the
@@ -55,7 +55,7 @@ export function declareSequence(
   for (const [k, v] of Object.entries(def.base)) {
     if (typeof v !== 'number' && !isExpression(v))
       throw new Error(
-        `Invalid base case for "${name}": the value at index ${k} must be a number or an expression`
+        `Invalid base case for \`${name}\`: the value at index ${k} must be a number or an expression`
       );
   }
   if (
@@ -64,7 +64,7 @@ export function declareSequence(
     !isExpression(def.constraints)
   )
     throw new Error(
-      `Invalid constraints for "${name}": the value must be a LaTeX string or an expression`
+      `Invalid constraints for \`${name}\`: the value must be a LaTeX string or an expression`
     );
 
   // Declare the symbol first with a placeholder handler

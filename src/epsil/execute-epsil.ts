@@ -72,8 +72,10 @@ import { signatureNotes } from './signature-notes.js';
 import {
   calleeSlotNamesResolver,
   describeError,
+  describeErrorWithoutSite,
   errorCode,
   frameOrderOf,
+  rangeIsErrorSite,
   staticDiagnostics,
 } from './static-diagnostics.js';
 import { checkableStatements } from './checkable-statements.js';
@@ -206,7 +208,8 @@ export interface ExecuteEpsilResult {
    * for each type error the engine detects when the program is canonicalized
    * (reported *before* evaluation), and a `runtime-error` diagnostic for
    * each *non-final* statement that evaluated to an error value (its value is
-   * discarded, so the problem would otherwise be invisible). */
+   * discarded, so the problem would otherwise be invisible), unless the
+   * static check reported that error. */
   diagnostics: ParsingDiagnostic[];
   /** The source range of the statement that produced `value` (the last
    * executed statement) — narrowed, when the value is an error, to the
@@ -801,6 +804,7 @@ function* executeEpsilRun(
     const result = yield* executeEpsilSteps(ce, source, options, runFrame);
     return {
       ...result,
+      diagnostics: withoutRepeatedStaticErrors(result.diagnostics),
       values: result.values ?? [],
       functions: result.functions ?? [],
       statements: result.statements ?? [],
@@ -1843,6 +1847,57 @@ function listedFinalValue(
   }
 }
 
+/**
+ * `diagnostics` without the `runtime-error` diagnostics that repeat an error
+ * of the static check. The engine puts a static error in place in the
+ * statement (`Error(…)` for the operand `s` of `s * 2`), so the run of a
+ * statement whose value is discarded finds the same error a second time.
+ *
+ * The descriptions are not compared: the run names the value of the operand
+ * and the check names the operand as written.
+ */
+function withoutRepeatedStaticErrors(
+  diagnostics: ParsingDiagnostic[]
+): ParsingDiagnostic[] {
+  const staticErrors = diagnostics.filter(
+    (d) =>
+      d.severity === 'error' &&
+      d.message[0] !== 'runtime-error' &&
+      (d.code !== undefined || d.message[0] === 'list-changed-in-place')
+  );
+  if (staticErrors.length === 0) return diagnostics;
+  return diagnostics.filter(
+    (d) =>
+      d.message[0] !== 'runtime-error' ||
+      !staticErrors.some((s) => repeatsStaticError(d, s))
+  );
+}
+
+/** True when the `runtime-error` diagnostic `runtime` is the error that the
+ * diagnostic `checked` of the static check reported. */
+function repeatsStaticError(
+  runtime: ParsingDiagnostic,
+  checked: ParsingDiagnostic
+): boolean {
+  const sameRange =
+    checked.range[0] === runtime.range[0] &&
+    checked.range[1] === runtime.range[1];
+  // `xs.push(3)`: the check recognizes the call as written and has no engine
+  // code; the run refuses the same call.
+  if (checked.message[0] === 'list-changed-in-place' && sameRange) return true;
+  // The same engine code on the same range.
+  if (checked.code !== runtime.message[3]) return false;
+  if (sameRange) return true;
+  // `s + "b"`: the check reports the sum, and the run reports an operand that
+  // the sum refuses. An error inside an operand has another innermost frame.
+  return (
+    checked.message[0] === 'add-of-strings' &&
+    checked.range[0] <= runtime.range[0] &&
+    runtime.range[1] <= checked.range[1] &&
+    String(runtime.message[2]).startsWith('in Add argument ')
+  );
+}
+
 /** A preparation timeout has no statement value to report through the evaluator. */
 function canceledPreparation(
   ce: ComputeEngine,
@@ -2751,7 +2806,17 @@ function errorValueDiagnostic(
         // place, so `%3` — the machine-readable engine error code,
         // which keys extended docs (`epsil doc <code>`) — has a
         // stable position.
-        ['runtime-error', description, frames, errorCode(error.json)],
+        [
+          'runtime-error',
+          description,
+          frames,
+          errorCode(error.json),
+          // The range is the site of the error: the text of the diagnostic
+          // does not name it a second time.
+          ...(rangeIsErrorSite(error, range[0], range[1])
+            ? [describeErrorWithoutSite(error.json)]
+            : []),
+        ],
     range
   );
   // A call that did not match its callee's signature gets the signature

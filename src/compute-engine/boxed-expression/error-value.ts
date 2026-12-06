@@ -806,7 +806,7 @@ export function broadcastContextMessage(
   // (`Apply(x ↦ √x, list)`, or the pipe `list |> x => sqrt(x)`): the user
   // never wrote `Apply`, so the literal is named by what it is.
   const applied =
-    operator === 'Apply' ? 'the function literal' : `'${operator}'`;
+    operator === 'Apply' ? 'the function literal' : `\`${operator}\``;
   return `while applying ${applied} element-wise${over}${at}`;
 }
 

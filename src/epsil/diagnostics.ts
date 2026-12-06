@@ -58,9 +58,9 @@ export type DiagnosticCode =
   | 'error-directive' // %0 = message from a `#error` pragma
   | 'format-directive-ignored' // %0 = the comment — a `// epsil-format:` comment that `formatEpsil` did not apply: its value is not `off` or `on`, or it is not on a line of its own between statements
   | 'format-failed' // %0 = what differs — `formatEpsil` produced a text that does not parse to the same program or does not keep the same comments (a defect of the formatter); the source is left as it is
-  | 'runtime-error' // %0 = error description (non-final statement evaluated to an error value), %1 = breadcrumb frame chain ('' when the error was raised in place, e.g. "in Ln argument 1, in Add argument 2"), %2 = engine error code (keys `epsil doc <code>` extended docs)
+  | 'runtime-error' // %0 = error description (non-final statement evaluated to an error value), %1 = breadcrumb frame chain ('' when the error was raised in place, e.g. "in Ln argument 1, in Add argument 2"), %2 = engine error code (keys `epsil doc <code>` extended docs), %3 (only when the range of the diagnostic is the site of the error) = the description without "at `site`": the text of the diagnostic is %3 when present, %0 otherwise
   | 'depends-on-failed' // %0 = the name, %1 = the function of the program through which the statement reads it ('' when it reads the name itself), %2 = the breadcrumb frame chain of the error in the statement, as in `runtime-error` (not rendered) — a top-level statement whose value holds an error reads a name that an earlier top-level statement that failed wrote last; reported once, in place of the `runtime-error` that the failure causes in the statement (not for the last statement, whose error is the value of the program)
-  | 'static-type-error' // %0 = error description, %1 = offending statement in Epsil form (a type error the engine detects at canonicalization time, before anything runs)
+  | 'static-type-error' // %0 = error description, %1 = offending statement in Epsil form, which the text of the diagnostic does not show, %2 = engine error code, %3 (only when the range of the diagnostic is the site of the error) = the description without "at `site`": the text of the diagnostic is %3 when present, %0 otherwise (a type error the engine detects at canonicalization time, before anything runs)
   | 'evaluation-canceled' // %0 = machine-readable CancellationCause, %1 = error description (non-final statement hit a cap breach: timeout/iteration/recursion)
   | 'unknown-function' // %0 = called name, %1 = suggested known operator ("did you mean")
   | 'unknown-module' // %0 = the name before `::` — a qualified name `m::x` whose module is not `std`, the only module name (`std::pi` names the library constant `Pi`). Reported by the parser
@@ -97,7 +97,8 @@ export type DiagnosticCode =
   | 'equation-not-assignment' // (warning) %0 = the equation as written — the whole body of a `match` case, a conditional branch or a function is `name = value`, where `name` is a declared variable that is not a constant, or an element or a field of such a variable (`a[1] = value`, `p.x = value`), and nothing reads the value of the body. In expression position `=` compares, so the variable keeps its value. Static tier only. Write `do { name = value }` to assign (a function that writes a variable outside itself also declares the `scope` effect), or `==` if the comparison was meant
   | 'unused-variable' // (warning) %0 = name — a `let` or `const` of a block or of a function body whose name nothing reads. Not for a binding at the top level of a program, nor for a name that starts with `_`. Static tier only
   | 'overwritten-before-read' // (warning) %0 = name — a value given to a local variable (by its `let` or by an assignment statement) that the next statement of the same block that uses the name replaces with an assignment, before anything reads it. Static tier only
-  | 'nominal-tuple-comparison' // (warning) %0 = nominal type name, %1 = comparison result for values
+  | 'add-of-strings' // `"a" + "b"`, or `s += "b"` on a string — a sum whose operands are all strings: `+` adds numbers and does not concatenate; write `join("a", "b")`. Replaces the `incompatible-type` message of the sum, and keeps its `code`. Static tier only
+  | 'nominal-tuple-comparison'// (warning) %0 = nominal type name, %1 = comparison result for values
   | 'list-changed-in-place' // %0 = the receiver as written, %1 = `push` or `append`, %2 = the element as written — `xs.push(e)` or `xs.append(e)` on a list: a list does not change in place; write `xs = append(xs, e)`. Static tier only
   | 'add-to-one-element-list' // (warning; an error when the list has no element type) %0 = the target as written, %1 = the element as written — `xs += [e]` on a list adds `e` to each element of `xs`, as `+` does on lists; to append, write `xs = append(xs, e)`. Static tier only
   | 'if-let-equal-expected' // an `if let` head is missing the `=` between its pattern and its subject
@@ -194,7 +195,9 @@ export type ParsingDiagnostic = {
    * The engine error code of a `static-type-error` diagnostic, for example
    * `assignment-to-undeclared-variable` or `read-before-declaration`: a host
    * reads it to tell one static error from another without reading the
-   * message. It is the same as the last element of `message`. The other
+   * message. It is the same as the element `message[3]`. A diagnostic that
+   * replaces the message of a static type error keeps it: `add-of-strings`,
+   * and `list-changed-in-place` for a call of `append`. The other
    * diagnostics do not have it: their code is the first element of
    * `message`.
    */

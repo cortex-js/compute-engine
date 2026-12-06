@@ -695,7 +695,7 @@ describe('CE-601: SHARED NODES ARE EVALUATED ONCE', () => {
       messages = errors.mock.calls.map((args) => String(args[0])).join('\n');
       errors.mockRestore();
     }
-    expect(messages).toMatch('Duplicate operator definition: "Sin"');
+    expect(messages).toMatch('Duplicate operator definition: `Sin`');
     ce ??= new ComputeEngine();
     ce.assign('x', 0.5);
     const sin = ce.function('Sin', [ce.symbol('x')]);

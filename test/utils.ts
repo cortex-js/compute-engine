@@ -517,3 +517,16 @@ export function withoutUnreadLocals<T extends { message: unknown }>(
     return code !== 'unused-variable' && code !== 'overwritten-before-read';
   });
 }
+
+/**
+ * Declare on `ce` the host function `hidden`, which returns its argument, and
+ * return `ce`. The static check of an Epsil program knows only the type
+ * `any` of its result: with `let w: any = hidden("s")`, an error that the
+ * value of `w` makes is found by the run alone, and the run reports it as a
+ * `runtime-error`. Without it, the static check reports the error, and the
+ * run does not report it a second time.
+ */
+export function declareHidden(ce: ComputeEngine): ComputeEngine {
+  ce.declare('hidden', { signature: '(any) -> any', evaluate: ([x]) => x });
+  return ce;
+}

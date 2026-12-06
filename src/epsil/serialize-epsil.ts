@@ -88,7 +88,7 @@ export const NUMBER_FORMATTING_OPTIONS: NumberSerializationFormat = {
  * to round-trip TEXTUALLY — validating them is the parser's and the engine's
  * job, and there is no type environment here to validate against. Without
  * this, a signature naming a user-declared type (`function f<T>(x: T, y: Tx)`
- * with `type Tx = integer`) throws `Unknown type "Tx"` and the definition
+ * with `type Tx = integer`) throws ``Unknown type `Tx` `` and the definition
  * silently loses its sugared form.
  */
 const PERMISSIVE_TYPE_RESOLVER: TypeResolver = {

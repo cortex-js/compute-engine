@@ -5,7 +5,7 @@ export class JSON5 {
     parser.skipWhitespace();
     if (!parser.isAtEnd()) {
       throw parser.error(
-        `Unexpected token '${parser.currentChar()}' after parsing complete value`
+        `Unexpected token \`${parser.currentChar()}\` after parsing complete value`
       );
     }
     return value;
@@ -71,7 +71,7 @@ class JSON5Parser {
         break;
       } else {
         throw this.error(
-          `Expected ',' or '}' in object but found '${this.currentChar()}'`
+          `Expected \`,\` or \`}\` in object but found \`${this.currentChar()}\``
         );
       }
     }
@@ -104,7 +104,7 @@ class JSON5Parser {
         break;
       } else {
         throw this.error(
-          `Expected ',' or ']' in array but found '${this.currentChar()}'`
+          `Expected \`,\` or \`]\` in array but found \`${this.currentChar()}\``
         );
       }
     }
@@ -114,7 +114,7 @@ class JSON5Parser {
   private parseString(): string {
     const quote = this.currentChar();
     if (quote !== '"' && quote !== "'") {
-      throw this.error(`String should start with a quote, got '${quote}'`);
+      throw this.error(`String should start with a quote, got \`${quote}\``);
     }
     this.index++; // consume opening quote
     const result: string[] = [];
@@ -241,7 +241,7 @@ class JSON5Parser {
     // An identifier can start with a letter, underscore, or dollar sign.
     const firstChar = this.currentChar();
     if (!/[a-zA-Z$_]/.test(firstChar)) {
-      throw this.error(`Unexpected token '${firstChar}'`);
+      throw this.error(`Unexpected token \`${firstChar}\``);
     }
     this.index++;
     while (!this.isAtEnd()) {
@@ -299,7 +299,7 @@ class JSON5Parser {
   private expectChar(expected: string): void {
     if (this.currentChar() !== expected) {
       throw this.error(
-        `Expected '${expected}' but found '${this.currentChar()}'`
+        `Expected \`${expected}\` but found \`${this.currentChar()}\``
       );
     }
     this.index++;

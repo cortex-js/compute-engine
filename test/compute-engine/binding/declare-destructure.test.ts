@@ -547,7 +547,7 @@ describe('Assign with a Tuple pattern', () => {
     // the timing.
     expect(() =>
       ce.box(['Assign', ['Tuple', 'a', 'b'], ['Tuple', 10, 20]]).evaluate()
-    ).toThrow('Cannot assign a value to the constant "b"');
+    ).toThrow('Cannot assign a value to the constant `b`');
     expect(ce.symbol('a').evaluate().isSame(1)).toBe(true);
     expect(ce.symbol('b').evaluate().isSame(2)).toBe(true);
   });

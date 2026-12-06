@@ -24,11 +24,11 @@ import { ENCLOSURE_UNARY_KERNELS } from '../../../../src/compute-engine/library/
 type Json = MathJsonExpression;
 
 /** The message of a decline of the kind. */
-const KIND = /kind type 'enclosure'/;
+const KIND = /kind type `enclosure`/;
 
 /** The message of a refused host value of `name`. */
 const entryError = (name: string, type = 'enclosure'): string =>
-  `"${name}" (type \`${type}\`) is compiled as a value of its kind type`;
+  `\`${name}\` (type \`${type}\`) is compiled as a value of its kind type`;
 
 function engine(): ComputeEngine {
   const ce = new ComputeEngine();
@@ -151,7 +151,7 @@ describe('ENCLOSURE COMPILE: x + 1 with x: enclosure', () => {
 
   test('the stored code cannot be loaded', () => {
     const runtime = createIntervalRuntime();
-    const message = "value kind type 'enclosure'";
+    const message = 'value kind type `enclosure`';
     expect(() => runtime.load(result as never)).toThrow(message);
     expect(() => runtime.loadBroadcast(result as never)).toThrow(message);
     expect(() => runtime.loadBroadcastSlice(result as never)).toThrow(message);
@@ -364,7 +364,7 @@ describe('ENCLOSURE COMPILE: the declines', () => {
     ce.declare('L', 'list<enclosure>');
     expectDecline(
       ce.box(['Add', 'L', 1]),
-      "collection of values of the kind type 'enclosure'"
+      'collection of values of the kind type `enclosure`'
     );
   });
 

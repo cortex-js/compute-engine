@@ -142,8 +142,12 @@ import { ComputeEngine, checkEpsil, epsilDiagnosticMessage } from "@cortex-js/co
 const ce = new ComputeEngine();
 const { diagnostics } = checkEpsil(ce, "let x: notatype = 1");
 console.log(diagnostics[0].message[0]); // type-annotation-error
-console.log(epsilDiagnosticMessage(diagnostics[0])); // Unknown type "notatype"
+console.log(epsilDiagnosticMessage(diagnostics[0])); // Unknown type `notatype`
 ```
+
+The sentence does not quote the source that the `range` names: show it with
+that range underlined. For `let b = "x" + 1`, the sentence is
+``Expected `number`, got `string` `` and the range is `"x"`.
 
 An error that only a run finds, such as a division by zero in a loop, is not in
 these diagnostics.

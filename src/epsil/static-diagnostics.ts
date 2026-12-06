@@ -1299,6 +1299,8 @@ function canonicalizationDiagnostics(
       // the statement's range, so identical descriptions would be N copies of
       // the same line.
       const seen = new Set<string>();
+      // The ranges of the sums of strings that are reported.
+      const stringSums = new Set<string>();
       for (const error of errors) {
         const twins = boxedErrorsByJson.get(JSON.stringify(error));
         if (
@@ -1467,10 +1469,10 @@ function canonicalizationDiagnostics(
 
         const diagnostic: ParsingDiagnostic = {
           severity: 'error',
-          // Quote the CALL that failed rather than the whole statement: with
-          // the anchor narrowed onto one argument, quoting a 40-line definition
-          // describes the wrong thing — and a host that shows only the message
-          // (an editor hover) would have nothing else to go on.
+          // The message holds the CALL that failed rather than the whole
+          // statement: with the anchor narrowed onto one argument, a 40-line
+          // definition describes the wrong thing. The text of the diagnostic
+          // (`epsilDiagnosticMessage`) does not show it: the range does.
           message: [
             'static-type-error',
             description,
@@ -1481,6 +1483,12 @@ function canonicalizationDiagnostics(
                     located.call
                 ),
             code,
+            // The range is the site of the error: the text of the
+            // diagnostic does not name it a second time.
+            ...(rangeIsErrorSite(firstTwin(error), from, to) ||
+            siteIsWrittenAs(error, source.slice(from, to))
+              ? [describeErrorWithoutSite(error)]
+              : []),
           ],
           code,
           range: [from, to, from],
@@ -1549,6 +1557,35 @@ function canonicalizationDiagnostics(
             diagnostic.range = [from, to];
             if (list.fixits === undefined) delete diagnostic.fixits;
             else diagnostic.fixits = list.fixits;
+          }
+        }
+        // `"a" + "b"`: the sum of strings names `join`.
+        if (code === 'incompatible-type') {
+          const sum = stringSumDiagnostic(
+            treeOf(error),
+            error,
+            scope,
+            (term) =>
+              (twinsOf(term) ?? []).flatMap((twin) => {
+                const r = faultedArgumentRange(twin);
+                return r === undefined ? [] : [r];
+              }),
+            source
+          );
+          if (sum !== undefined) {
+            // One diagnostic for a sum: its operands can have errors with
+            // different descriptions (`string`, `"b" | "i"`), which the
+            // dedup above keeps apart.
+            // The sum does not stand for another error of the statement
+            // that has the same description (`n * 2` after `a + b`).
+            if (!perSite) seen.delete(seenKey);
+            const sumKey = `${sum.range[0]}:${sum.range[1]}`;
+            if (stringSums.has(sumKey)) continue;
+            stringSums.add(sumKey);
+            diagnostic.message = ['add-of-strings'];
+            diagnostic.range = [sum.range[0], sum.range[1], sum.range[0]];
+            if (sum.fixits === undefined) delete diagnostic.fixits;
+            else diagnostic.fixits = sum.fixits;
           }
         }
         // Path-2 refinement (user-ruled 2026-08-23): when the mismatch is
@@ -2331,7 +2368,7 @@ function constantClauseDiagnostic(
   const error: MathJsonExpression = [
     'Error',
     { str: 'invalid-clause-definition' },
-    { str: `"${name}" is a constant; it cannot be redefined` },
+    { str: `\`${name}\` is a constant; it cannot be redefined` },
   ];
   const [start, end] = statementRange(statement, source);
   return {
@@ -3297,8 +3334,8 @@ function declaredTypeMismatch(
       // snippet with an infix operator is wrapped in parentheses.
       const operand = /\s/.test(snippet) ? `(${snippet})` : snippet;
       const message =
-        `The value \`${snippet}\` of type "${value.type}" may be \`NaN\`, ` +
-        `and the declared type "${declared}" excludes \`NaN\`. Write ` +
+        `The value \`${snippet}\` of type \`${value.type}\` may be \`NaN\`, ` +
+        `and the declared type \`${declared}\` excludes \`NaN\`. Write ` +
         `\`${operand}?!\` to assert that it is not \`NaN\`, ` +
         `\`${operand} ?? fallback\` to replace \`NaN\`, ` +
         `or declare \`${declared} | nan\``;
@@ -3308,10 +3345,14 @@ function declaredTypeMismatch(
   }
 
   // The value as Epsil source (`onesMatrix`, not the canonical `OnesMatrix`),
-  // quoted once: the snippet of a string carries its own quotes (CE-1660).
+  // in a code span: the snippet of a string has its own quotes (CE-1660).
   const snippet = epsilSnippet(value.json);
-  const shown = isString(value) ? snippet : `"${snippet}"`;
-  const lead = `The value ${shown} of type "${value.type}" is not compatible with the declared type "${declared}"`;
+  // A snippet with a backtick of its own (the verbatim symbol `` `NaN` ``)
+  // is between two backticks, as in Markdown.
+  const shown = snippet.includes('`')
+    ? `\`\` ${snippet} \`\``
+    : `\`${snippet}\``;
+  const lead = `The value ${shown} of type \`${value.type}\` is not compatible with the declared type \`${declared}\``;
   const hint = unboundSignatureHint(value, declared);
   return {
     message: hint === undefined ? lead : `${lead}. ${hint}`,
@@ -3469,8 +3510,45 @@ function authoredErrors(statement: MathJsonExpression): Map<string, number> {
  * detail, never identity.
  */
 function dedupKey(error: MathJsonExpression): string {
+  return describeErrorWithoutSite(error);
+}
+
+/**
+ * The description of the `["Error", cause, where?]` node `error` without its
+ * site (see {@link describeError}): the text of a diagnostic whose range is
+ * the site, where "at `x`" would name the text that the host underlines.
+ */
+export function describeErrorWithoutSite(error: MathJsonExpression): string {
   const cause = operand(error, 1);
   return describeError(cause === null ? error : ['Error', cause]);
+}
+
+/** Whether the site of `error` is written as `underlined`, the source text of
+ * the range of its diagnostic: "at `y`" would quote the text that the host
+ * underlines. It finds the site of an error with no recorded range (see
+ * {@link rangeIsErrorSite}). */
+function siteIsWrittenAs(
+  error: MathJsonExpression,
+  underlined: string
+): boolean {
+  const site = errorSite(error);
+  return site !== null && underlined !== '' && text(site) === underlined;
+}
+
+/**
+ * Whether the range `[from, to)` of a diagnostic is the site of `error`, the
+ * boxed error of the diagnostic: the source range that the engine recorded
+ * on the second operand of the error. A site that the engine made (a
+ * sentence, a value that is not in the source) has no range, and is kept in
+ * the text.
+ */
+export function rangeIsErrorSite(
+  error: ReturnType<ComputeEngine['box']> | undefined,
+  from: number,
+  to: number
+): boolean {
+  const site = faultedArgumentRange(error);
+  return site !== undefined && site[0] === from && site[1] === to;
 }
 
 /**
@@ -4544,6 +4622,27 @@ export function errorCode(error: MathJsonExpression): string {
   return text(cause);
 }
 
+/** The site of an `["Error", cause, where?]` node: its second operand, or
+ * `null` when the error has none. */
+function errorSite(error: MathJsonExpression): MathJsonExpression | null {
+  const cause = operand(error, 1);
+  // The second operand is the error's site — unless it is the `ErrorTrace`
+  // breadcrumb (identified by head, never by position; it is rendered
+  // separately by `errorFrameChain`).
+  const second = operand(error, 2);
+  // The second operand of a cancellation value (`["Error", "Timeout
+  // exceeded", "timeout"]`, built by `executeEpsil` and the CLI session) is
+  // the machine-readable cause, not a site: the message already says what
+  // happened, and rendering the cause as a site read "Timeout exceeded at
+  // `timeout`".
+  // Only the two-string shape is a cancellation value; an `ErrorCode` error
+  // whose site happens to be the text "timeout" keeps its site.
+  return operator(second) === 'ErrorTrace' ||
+    (stringValue(cause) !== null && isCancellationCauseOperand(second))
+    ? null
+    : second;
+}
+
 /**
  * A human-readable description of an `["Error", cause, where?]` node: its
  * error code, the code's payload, and — separately — the offending
@@ -4563,22 +4662,7 @@ export function errorCode(error: MathJsonExpression): string {
  */
 export function describeError(error: MathJsonExpression): string {
   const cause = operand(error, 1);
-  // The second operand is the error's site — unless it is the `ErrorTrace`
-  // breadcrumb (identified by head, never by position; it is rendered
-  // separately by `errorFrameChain`).
-  const second = operand(error, 2);
-  // The second operand of a cancellation value (`["Error", "Timeout
-  // exceeded", "timeout"]`, built by `executeEpsil` and the CLI session) is
-  // the machine-readable cause, not a site: the message already says what
-  // happened, and rendering the cause as a site read "Timeout exceeded at
-  // `timeout`".
-  // Only the two-string shape is a cancellation value; an `ErrorCode` error
-  // whose site happens to be the text "timeout" keeps its site.
-  const where =
-    operator(second) === 'ErrorTrace' ||
-    (stringValue(cause) !== null && isCancellationCauseOperand(second))
-      ? null
-      : second;
+  const where = errorSite(error);
 
   let code = 'error';
   const payload: string[] = [];
@@ -4733,6 +4817,13 @@ export function describeError(error: MathJsonExpression): string {
           ? 'a local is used before its declaration'
           : `\`${payload[0]}\` is used before the statement that declares it in this block`;
       break;
+    case 'variable-redeclaration':
+      // Payload: [name]. A second `let` or `const` of a name in one scope.
+      detail =
+        payload.length === 0
+          ? 'a name is declared twice in one scope'
+          : `\`${payload[0]}\` is already declared in this scope. Choose another name. To change the value of a variable, write \`${payload[0]} = …\``;
+      break;
     case 'declaration-without-value':
       // Payload: [name] or [name, "function"]. A `let` or `Declare` with
       // no value. With "function", the declared type is a function type
@@ -4834,10 +4925,10 @@ export function describeError(error: MathJsonExpression): string {
         payload.length === 0
           ? 'an imported name is not found'
           : payload[1] === undefined
-            ? `no host supplies the name \`${payload[0]}\` to this program`
+            ? `there is no \`${payload[0]}\` to import`
             : payload[2] === 'whole'
-              ? `the source "${payload[1]}" has no value to import`
-              : `\`${payload[0]}\` cannot be imported from "${payload[1]}"`;
+              ? `the source \`${payload[1]}\` has no value to import`
+              : `\`${payload[0]}\` cannot be imported from \`${payload[1]}\``;
       break;
     case 'import-conflict':
       // Payload: [local name]. Two imports of one local name, or an import
@@ -4857,7 +4948,7 @@ export function describeError(error: MathJsonExpression): string {
       detail =
         payload.length === 0
           ? 'the source of an import is a string'
-          : `nothing can be imported from "${payload[0]}": no host supplies this source, and a file cannot be imported yet`;
+          : `there is no source \`${payload[0]}\` to import from. A file cannot be imported yet`;
       break;
     case 'invalid-export':
       // Payload: [local name]. Not a `const` or a function of the top level
@@ -5224,6 +5315,115 @@ function listInPlaceDiagnostic(
       ],
     ];
   return result;
+}
+
+/**
+ * The range and the fixit of the `add-of-strings` diagnostic for `error`, an
+ * operand of a sum whose operands are all strings: `"a" + "b"`, the way of
+ * JavaScript and Python to concatenate two strings. `canonical` is the
+ * canonical tree that holds `error`, and `scope` the statement as written.
+ * `siteRanges` gives the source ranges that the engine recorded for the
+ * operand of an error of `canonical` (one for each boxed error with the same
+ * JSON).
+ *
+ * `undefined` when `error` is not in such a sum, and the type error stays. A
+ * sum with an operand that is not a string keeps its type error: for
+ * `"n = " + n`, `join` gives a list.
+ *
+ * The written sum is the sum of `scope` whose operands are at the recorded
+ * ranges of the operands of the canonical sum: the statement can hold other
+ * sums (`s += String(n + 1)`, `length(a + b) + 2`). When no written sum is
+ * found, the result is `undefined`: the text of the type error names the
+ * operand, which the range of a whole statement does not.
+ *
+ * The fixit is `join(a, b, …)`, with the operands of nested sums in order.
+ * For `s += "b"`, it is `s = join(s, "b")`, only when the `+=` is a statement
+ * of the program or of a block: in the body of a lambda, `=` compares.
+ */
+function stringSumDiagnostic(
+  canonical: MathJsonExpression,
+  error: MathJsonExpression,
+  scope: MathJsonExpression,
+  siteRanges: (term: MathJsonExpression) => [number, number][],
+  source: string
+): { range: [number, number]; fixits?: Fixit[] } | undefined {
+  const sum = enclosingCall(canonical, error);
+  if (sum === undefined || operator(sum) !== 'Add') return undefined;
+  const terms = [...operands(sum)];
+  const isStringError = (term: MathJsonExpression): boolean => {
+    if (operator(term) !== 'Error' || errorCode(term) !== 'incompatible-type')
+      return false;
+    const got = stringValue(operand(operand(term, 1), 3));
+    return got !== null && isStringTypeString(got);
+  };
+  if (!terms.every(isStringError)) return undefined;
+  const sites = terms.map(siteRanges);
+
+  // The operands of a written sum: `"a" + "b" + "c"` is
+  // `Add(Add("a", "b"), "c")`, and `s += "a"` is `AddTo(s, "a")`.
+  const leaves = (node: MathJsonExpression): MathJsonExpression[] =>
+    operator(node) === 'Add' ? [...operands(node)].flatMap(leaves) : [node];
+  // Whether each operand of the written sum is at the recorded range of an
+  // operand of the canonical sum, each one used once. The canonical sum can
+  // have its operands in another order.
+  const isTheSum = (written: MathJsonExpression[]): boolean => {
+    if (written.length !== terms.length) return false;
+    const used = new Set<number>();
+    return written.every((leaf) => {
+      const r = sourceRangeOf(leaf);
+      if (r === undefined) return false;
+      const k = sites.findIndex(
+        (ranges, i) =>
+          !used.has(i) && ranges.some(([s, e]) => s === r[0] && e === r[1])
+      );
+      if (k < 0) return false;
+      used.add(k);
+      return true;
+    });
+  };
+  const find = (
+    node: MathJsonExpression,
+    inSum: boolean,
+    statement: boolean
+  ): { root: MathJsonExpression; statement: boolean } | undefined => {
+    const head = operator(node);
+    if (head === '') return undefined;
+    const ops = [...operands(node)];
+    if (
+      ((head === 'Add' && !inSum) || head === 'AddTo') &&
+      isTheSum(ops.flatMap(leaves))
+    )
+      return { root: node, statement };
+    for (const op of ops) {
+      const found = find(op, head === 'Add', head === 'Block');
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  // `scope` is a statement of the program, or a member of a conformance
+  // block, which is not a sum.
+  const found = find(scope, false, true);
+  const range = found === undefined ? undefined : sourceRangeOf(found.root);
+  if (found === undefined || range === undefined) return undefined;
+  const texts = [...operands(found.root)].flatMap(leaves).map((leaf) => {
+    const r = sourceRangeOf(leaf)!;
+    return source.slice(r[0], r[1]);
+  });
+  const call = `join(${texts.join(', ')})`;
+  if (operator(found.root) === 'Add')
+    return { range, fixits: [[range[0], range[1], call]] };
+  return found.statement
+    ? { range, fixits: [[range[0], range[1], `${texts[0]} = ${call}`]] }
+    : { range };
+}
+
+/** `true` when the type string `text` names a string type. */
+function isStringTypeString(text: string): boolean {
+  try {
+    return isSubtype(parseType(text), 'string');
+  } catch {
+    return false;
+  }
 }
 
 /** `true` when the type string `text` names a list type. */

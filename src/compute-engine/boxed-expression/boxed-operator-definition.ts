@@ -737,7 +737,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   private setScoped(scoped: boolean | undefined): void {
     if (typeof scoped === 'function')
       throw new Error(
-        `Operator Definition "${this.name}": the 'scoped' flag is a boolean. Declare the bound variables with the operand roles "bound" and "clause" of the 'operands' handler`
+        `Operator Definition \`${this.name}\`: the \`scoped\` flag is a boolean. Declare the bound variables with the operand roles \`bound\` and \`clause\` of the \`operands\` handler`
       );
     if (scoped !== undefined) this.scoped = scoped;
   }
@@ -993,14 +993,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // wrong entry point.
       if (typeof value === 'function')
         throw new Error(
-          `The signature of "${this.name}" was set to a function. Use "_setSignature()" to compute a signature inside the write's fact-blind bracket.`
+          `The signature of \`${this.name}\` was set to a function. Use \`_setSignature()\` to compute a signature inside the write's fact-blind bracket.`
         );
       // An explicit signature: check and box the default values of its
       // parameters before it is installed.
       installParameterDefaults(
         this.engine,
         this,
-        `Operator Definition "${this.name}"`,
+        `Operator Definition \`${this.name}\``,
         value.type
       );
       this._setSignature(() => value);
@@ -1459,7 +1459,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // The same channel as a signature that does not parse: it throws.
       if (declaredTypeNamesMissing(signature.type))
         throw new Error(
-          `Operator "${name}": the signature "${signature.toString()}" is invalid: ${DECLARED_MISSING_MESSAGE}`
+          `Operator \`${name}\`: the signature \`${signature.toString()}\` is invalid: ${DECLARED_MISSING_MESSAGE}`
         );
       this._setSignature(() => signature);
     } else {
@@ -1679,7 +1679,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     const roles = handler(ops);
     if (!Array.isArray(roles))
       throw new Error(
-        `Operator Definition "${this.name}": the 'operands' handler must return an array of operand roles`
+        `Operator Definition \`${this.name}\`: the \`operands\` handler must return an array of operand roles`
       );
     const fallback = this.lazy ? 'raw' : 'value';
     return ops.map((_, i) => {
@@ -2228,19 +2228,19 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         if (key.startsWith('_')) continue;
         if (!OPERATOR_DEF_KEYS.has(key))
           throw new Error(
-            `Operator Definition "${this.name}": unexpected key "${key}"`
+            `Operator Definition \`${this.name}\`: unexpected key \`${key}\``
           );
       }
     }
 
     if ('name' in def && def.name !== this.name)
       throw new Error(
-        `Operator Definition "${this.name}": cannot change name to "${def.name}"`
+        `Operator Definition \`${this.name}\`: cannot change name to \`${def.name}\``
       );
 
     if ('engine' in def && def.engine !== this.engine)
       throw new Error(
-        `Operator Definition "${this.name}": cannot change engine`
+        `Operator Definition \`${this.name}\`: cannot change engine`
       );
 
     this.lazy = def.lazy ?? this.lazy;
@@ -2251,7 +2251,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
     if (idempotent && involution)
       throw new Error(
-        `Operator Definition "${this.name}": the 'idempotent' and 'involution' flags are mutually exclusive`
+        `Operator Definition \`${this.name}\`: the \`idempotent\` and \`involution\` flags are mutually exclusive`
       );
     this.idempotent = idempotent;
     this.involution = involution;
@@ -2310,7 +2310,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     if (this.selectsOperands && !this.lazy)
       console.assert(
         false,
-        `Operator Definition "${this.name}": 'selectsOperands' requires 'lazy'`
+        `Operator Definition \`${this.name}\`: \`selectsOperands\` requires \`lazy\``
       );
     this.evaluatesOperands = def.evaluatesOperands ?? this.evaluatesOperands;
     // A strict operator's operands are already evaluated when its handler
@@ -2318,7 +2318,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     if (this.evaluatesOperands && !this.lazy)
       console.assert(
         false,
-        `Operator Definition "${this.name}": 'evaluatesOperands' requires 'lazy'`
+        `Operator Definition \`${this.name}\`: \`evaluatesOperands\` requires \`lazy\``
       );
     this.operands = def.operands ?? this.operands;
     this.namedArgumentsRequired =
@@ -2333,7 +2333,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     // combining it with the claim "no such condition exists" is contradictory.
     if (this.partiality === 'total' && this.definedWhen)
       throw new Error(
-        `Operator Definition "${this.name}": 'partiality: "total"' and 'definedWhen' are mutually exclusive — the 'definedWhen' predicate IS the partiality condition`
+        `Operator Definition \`${this.name}\`: \`partiality: "total"\` and \`definedWhen\` are mutually exclusive — the \`definedWhen\` predicate IS the partiality condition`
       );
     this.associative = def.associative ?? this.associative;
     this.commutative = def.commutative ?? this.commutative;
@@ -2350,7 +2350,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
     if (this.commutativeOrder && !this.commutative)
       throw new Error(
-        `Operator Definition "${this.name}": the 'commutativeOrder' handler requires the 'commutative' flag`
+        `Operator Definition \`${this.name}\`: the \`commutativeOrder\` handler requires the \`commutative\` flag`
       );
 
     // If the lazy flag is set, the arguments are not canonicalized, so they
@@ -2360,7 +2360,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     //   (def.associative || def.commutative || def.idempotent || def.involution)
     // )
     //   throw new Error(
-    //     `Operator Definition "${name}": the 'lazy' flag is incompatible with the 'associative', 'commutative', 'idempotent', and 'involution' flags`
+    //     `Operator Definition \`${name}\`: the 'lazy' flag is incompatible with the 'associative', 'commutative', 'idempotent', and 'involution' flags`
     //   );
 
     // The library `canonical` handler of an arithmetic operator
@@ -2407,7 +2407,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       (def.associative || def.commutative || def.idempotent || def.involution)
     )
       throw new Error(
-        `Operator Definition "${this.name}": the 'canonical' handler is incompatible with the 'associative', 'commutative', 'idempotent', and 'involution' flags`
+        `Operator Definition \`${this.name}\`: the \`canonical\` handler is incompatible with the \`associative\`, \`commutative\`, \`idempotent\`, and \`involution\` flags`
       );
 
     // --- Effects (`docs/EFFECTS-MODEL.md`, "One source of truth") ----------
@@ -2469,7 +2469,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       installParameterDefaults(
         this.engine,
         this,
-        `Operator Definition "${this.name}"`,
+        `Operator Definition \`${this.name}\``,
         newSig.type
       );
       this._setSignature(() => newSig);
@@ -2499,7 +2499,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       if (sigEffects !== undefined) {
         if (effects.stated && !sameEffectSet(effects.effects, sigEffects))
           throw new Error(
-            `Operator Definition "${this.name}": the 'effects' field and the effects on the signature "${this.signature}" disagree`
+            `Operator Definition \`${this.name}\`: the \`effects\` field and the effects on the signature \`${this.signature}\` disagree`
           );
         effects = { stated: true, effects: sigEffects };
         declaresEffectsNow = true;
@@ -2527,7 +2527,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       if (effects.stated) {
         if (!sameEffectSet(effects.effects, legacy.effects))
           throw new Error(
-            `Operator Definition "${this.name}": the declared effects and the 'pure'/'drawsRandom' flags disagree`
+            `Operator Definition \`${this.name}\`: the declared effects and the \`pure\`/\`drawsRandom\` flags disagree`
           );
       } else effects = legacy;
     }
@@ -2600,7 +2600,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         }
         if (!Array.isArray(roles))
           throw new Error(
-            `Operator Definition "${this.name}": the 'operands' handler must return an array of operand roles`
+            `Operator Definition \`${this.name}\`: the \`operands\` handler must return an array of operand roles`
           );
         probes.push(roles as ReadonlyArray<OperandRole | undefined>);
         binder ||= roles.some(
@@ -2620,7 +2620,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         const roles = handler(ops);
         if (!Array.isArray(roles))
           throw new Error(
-            `Operator Definition "${this.name}": the 'operands' handler must return an array of operand roles`
+            `Operator Definition \`${this.name}\`: the \`operands\` handler must return an array of operand roles`
           );
         return operandRoleSites(roles, ops);
       };
@@ -2660,18 +2660,18 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       const resultType = functionResult(declaredType);
       if (!resultType)
         throw new Error(
-          `Operator Definition "${this.name}": a collection handler is defined, but the signature "${this.signature}" does not have a result type`
+          `Operator Definition \`${this.name}\`: a collection handler is defined, but the signature \`${this.signature}\` does not have a result type`
         );
       if (!isSubtype(resultType, COLLECTION_SHAPE_TYPE))
         throw new Error(
-          `Operator Definition "${this.name}": a collection handler is defined, but the signature "${this.signature}" is not a collection type`
+          `Operator Definition \`${this.name}\`: a collection handler is defined, but the signature \`${this.signature}\` is not a collection type`
         );
       if (
         isSubtype(resultType, INDEXED_COLLECTION_SHAPE_TYPE) &&
         !this.collection.at
       ) {
         throw new Error(
-          `Operator Definition "${this.name}" returns an indexed collection, but the 'at' handler is missing`
+          `Operator Definition \`${this.name}\` returns an indexed collection, but the \`at\` handler is missing`
         );
       }
       // The ARM-AWARE `at`-handler rule (§6 of the type-variables design).
@@ -2683,7 +2683,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // with one conditional handler are legal and produce no warning.
       if (this.collection.at && !couldReturnIndexedCollection(declaredType))
         throw new Error(
-          `Operator Definition "${this.name}": an 'at' handler is defined, but no arm of the signature "${this.signature}" can return an indexed collection`
+          `Operator Definition \`${this.name}\`: an \`at\` handler is defined, but no arm of the signature \`${this.signature}\` can return an indexed collection`
         );
     }
 
@@ -3171,7 +3171,7 @@ function legacyFlagEffects(
   if (pure === undefined && drawsRandom === undefined) return UNSTATED_EFFECTS;
   if (pure === true && drawsRandom === true)
     throw new Error(
-      `Operator Definition "${name}": the 'pure' and 'drawsRandom' flags are contradictory — a draw from the random stream is not pure`
+      `Operator Definition \`${name}\`: the \`pure\` and \`drawsRandom\` flags are contradictory — a draw from the random stream is not pure`
     );
   if (drawsRandom === true) return { stated: true, effects: ['random'] };
   if (pure === false) return { stated: true, effects: 'any' };
@@ -3256,11 +3256,11 @@ function assertArmsDistinguishableWithoutEffects(
         !sameEffectSet(arms[i].effects, arms[j].effects)
       )
         throw new Error(
-          `Operator Definition "${name}": the overload arms "${typeToString(
+          `Operator Definition \`${name}\`: the overload arms \`${typeToString(
             arms[i]
-          )}" and "${typeToString(
+          )}\` and \`${typeToString(
             arms[j]
-          )}" differ only by their effects; overload arms must be distinguishable by their argument types`
+          )}\` differ only by their effects; overload arms must be distinguishable by their argument types`
         );
 }
 
@@ -3289,12 +3289,12 @@ function normalizeInvokes(
     const index = Number(key);
     if (!Number.isInteger(index) || index < 0)
       throw new Error(
-        `Operator Definition "${name}": the '${field}' field is keyed by operand index; "${key}" is not one`
+        `Operator Definition \`${name}\`: the \`${field}\` field is keyed by operand index; \`${key}\` is not one`
       );
     const value = invokes[index];
     if (typeof value !== 'boolean')
       throw new Error(
-        `Operator Definition "${name}": the '${field}' entry at operand ${index} must be a boolean`
+        `Operator Definition \`${name}\`: the \`${field}\` entry at operand ${index} must be a boolean`
       );
     if (value) continue;
     result[index] = false;
@@ -3323,13 +3323,13 @@ function normalizeDischarges(
     const index = Number(key);
     if (!Number.isInteger(index) || index < 0)
       throw new Error(
-        `Operator Definition "${name}": the 'discharges' field is keyed by operand index; "${key}" is not one`
+        `Operator Definition \`${name}\`: the \`discharges\` field is keyed by operand index; \`${key}\` is not one`
       );
     const labels = normalizeEffectSet(discharges[index]);
     if (labels === undefined) continue;
     if (labels === 'any')
       throw new Error(
-        `Operator Definition "${name}": 'any' cannot be discharged at operand ${index}; a discharge set is a finite set of labels`
+        `Operator Definition \`${name}\`: \`any\` cannot be discharged at operand ${index}; a discharge set is a finite set of labels`
       );
     result[index] = labels;
     count += 1;
@@ -3353,20 +3353,20 @@ function assertValidDerivativeKey(name: string, value: unknown): void {
     // A single function literal, not in an array: the most likely mistake.
     if (value[0] === 'Function')
       throw new Error(
-        `Operator Definition "${name}": the "derivative" key is a single function literal: wrap it in an array: one literal per argument`
+        `Operator Definition \`${name}\`: the \`derivative\` key is a single function literal: wrap it in an array: one literal per argument`
       );
     const i = value.findIndex((entry) => !isLiteral(entry));
     if (i < 0) return;
     throw new Error(
-      `Operator Definition "${name}": entry ${i} of the "derivative" key is not a function literal (a ["Function", body, ...parameters] expression)`
+      `Operator Definition \`${name}\`: entry ${i} of the \`derivative\` key is not a function literal (a ["Function", body, ...parameters] expression)`
     );
   }
   if (isExpression(value) && value.operator === 'Function')
     throw new Error(
-      `Operator Definition "${name}": the "derivative" key is a single function literal: wrap it in an array: one literal per argument`
+      `Operator Definition \`${name}\`: the \`derivative\` key is a single function literal: wrap it in an array: one literal per argument`
     );
   throw new Error(
-    `Operator Definition "${name}": the "derivative" key must be a function, or an array with one function literal per argument`
+    `Operator Definition \`${name}\`: the \`derivative\` key must be a function, or an array with one function literal per argument`
   );
 }
 
@@ -3399,22 +3399,22 @@ function checkOperandRole(
     case 'opaque':
       if (lazy) return;
       throw new Error(
-        `Operator Definition "${name}": the operand role "${role.kind}" requires 'lazy'`
+        `Operator Definition \`${name}\`: the operand role \`${role.kind}\` requires \`lazy\``
       );
     case 'held':
       if (!lazy) return;
       throw new Error(
-        `Operator Definition "${name}": the operand role "held" is not valid on a 'lazy' operator, which canonicalizes none of its operands: use the role "raw"`
+        `Operator Definition \`${name}\`: the operand role \`held\` is not valid on a \`lazy\` operator, which canonicalizes none of its operands: use the role \`raw\``
       );
     case 'bound':
     case 'clause':
       if (binder) return;
       throw new Error(
-        `Operator Definition "${name}": the operand role "${role.kind}" is given for an application, but not for the operands that the engine gives the 'operands' handler when the operator is declared (zero to three \`Nothing\` operands). Give the roles of the bound variables for these operands too, so that the operator is declared as a binder`
+        `Operator Definition \`${name}\`: the operand role \`${role.kind}\` is given for an application, but not for the operands that the engine gives the \`operands\` handler when the operator is declared (zero to three \`Nothing\` operands). Give the roles of the bound variables for these operands too, so that the operator is declared as a binder`
       );
     default:
       throw new Error(
-        `Operator Definition "${name}": unknown operand role "${(role as { kind: unknown }).kind}"`
+        `Operator Definition \`${name}\`: unknown operand role \`${(role as { kind: unknown }).kind}\``
       );
   }
 }
@@ -3437,7 +3437,7 @@ function assertNoRemovedCompileKey(name: string, def: object): void {
       : undefined);
   if (key !== undefined)
     throw new Error(
-      `Operator Definition "${name}": the key "${key}" was removed in 0.194.0. A \`compile\` handler returns an expression, which the compiler lowers. See the migration note of 0.194.0 in the changelog.`
+      `Operator Definition \`${name}\`: the key \`${key}\` was removed in 0.194.0. A \`compile\` handler returns an expression, which the compiler lowers. See the migration note of 0.194.0 in the changelog.`
     );
 }
 
@@ -3483,7 +3483,7 @@ function warnDeprecatedBroadcastFlag(def: _BoxedOperatorDefinition): void {
   if (WARNED_BROADCAST_FLAG.has(def.name)) return;
   WARNED_BROADCAST_FLAG.add(def.name);
   console.warn(
-    `Operator definition "${def.name}": \`broadcastable: true\` is deprecated. ` +
+    `Operator definition \`${def.name}\`: \`broadcastable: true\` is deprecated. ` +
       `Declare each parameter that maps over a collection as \`broadcastable<T>\` ` +
       `in the signature, for example "(x: broadcastable<number>) -> number".`
   );

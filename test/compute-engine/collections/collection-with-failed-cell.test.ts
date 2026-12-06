@@ -136,7 +136,7 @@ describe('A VARIABLE THAT HOLDS A LIST WITH A FAILED CELL (HOST ROUTE)', () => {
     const ce = new ComputeEngine();
     ce.declare('fs', 'list<number>');
     expect(() => ce.assign('fs', ['List', 1, ERR])).toThrow(
-      /not compatible with the type "list<number>"[\s\S]*failed element "Error\("oops"\)"/
+      /not compatible with the type `list<number>`[\s\S]*failed element `Error\("oops"\)`/
     );
   });
 });

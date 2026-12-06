@@ -19,7 +19,7 @@ describe('DECLARATIVE SEQUENCE DEFINITIONS', () => {
           recurrence: 'U_{n-1}',
         })
       ).toThrow(
-        'Invalid base case for "U": the value at index 0 must be a number or an expression'
+        'Invalid base case for `U`: the value at index 0 must be a number or an expression'
       );
       // The refusal comes before the name is declared, so a corrected
       // definition of the same name succeeds.
@@ -36,7 +36,7 @@ describe('DECLARATIVE SEQUENCE DEFINITIONS', () => {
           constraints: { foo: 1 } as unknown as string,
         })
       ).toThrow(
-        'Invalid constraints for "V": the value must be a LaTeX string or an expression'
+        'Invalid constraints for `V`: the value must be a LaTeX string or an expression'
       );
       ce.declareSequence('V', { base: { 0: 1 }, recurrence: 'V_{n-1} + 1' });
       expect(ce.parse('V_{2}').evaluate().re).toBe(3);
@@ -2275,14 +2275,14 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
   test('ce.assign() refuses a constant', () => {
     const ce = constantF();
     expect(() => ce.assign('F', 5)).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
   });
 
   test('a base case is refused on the parse route', () => {
     const ce = constantF();
     expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
     expectConstantKept(ce);
   });
@@ -2290,10 +2290,10 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
   test('a recurrence is refused on the parse route', () => {
     const ce = constantF();
     expect(() => ce.parse('F_n := F_{n-1} + 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
     expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
     expectConstantKept(ce);
   });
@@ -2302,7 +2302,7 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
     const ce = constantF();
     expect(() =>
       ce.box(['Assign', ['Subscript', 'F', 0], 1]).evaluate()
-    ).toThrow('Cannot assign a value to the constant "F"');
+    ).toThrow('Cannot assign a value to the constant `F`');
     expect(() =>
       ce
         .box([
@@ -2311,18 +2311,18 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
           ['Add', ['Subscript', 'F', ['Subtract', 'n', 1]], 1],
         ])
         .evaluate()
-    ).toThrow('Cannot assign a value to the constant "F"');
+    ).toThrow('Cannot assign a value to the constant `F`');
     expectConstantKept(ce);
   });
 
   test('a multi-index base case and recurrence are refused', () => {
     const ce = constantF();
     expect(() => ce.parse('F_{0,0} := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
     expect(() =>
       ce.parse('F_{n,k} := F_{n-1,k-1} + F_{n-1,k}').evaluate()
-    ).toThrow('Cannot assign a value to the constant "F"');
+    ).toThrow('Cannot assign a value to the constant `F`');
     expectConstantKept(ce);
   });
 
@@ -2330,7 +2330,7 @@ describe('SEQUENCE DEFINITION: a constant is not replaced by a sequence', () => 
     const ce = constantF();
     ce.pushScope();
     expect(() => ce.parse('F_0 := 1').evaluate()).toThrow(
-      'Cannot assign a value to the constant "F"'
+      'Cannot assign a value to the constant `F`'
     );
     ce.popScope();
     expectConstantKept(ce);

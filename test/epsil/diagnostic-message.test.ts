@@ -1,4 +1,9 @@
-import { ComputeEngine, checkEpsil, epsilDiagnosticMessage } from '../../src/epsil';
+import {
+  ComputeEngine,
+  checkEpsil,
+  epsilDiagnosticMessage,
+  executeEpsil,
+} from '../../src/epsil';
 
 // `epsilDiagnosticMessage` gives the text of a diagnostic for display: the
 // sentence of its message tuple, without the code.
@@ -11,7 +16,7 @@ const messages = (source: string) =>
 describe('epsilDiagnosticMessage', () => {
   test('a type annotation error is the sentence of the type parser', () => {
     expect(messages('let x: notatype = 1')).toEqual([
-      'Unknown type "notatype"',
+      'Unknown type `notatype`',
     ]);
   });
 
@@ -20,32 +25,128 @@ describe('epsilDiagnosticMessage', () => {
   });
 
   test('a syntax error is a sentence', () => {
-    expect(messages('foo(1')).toEqual(['Expected closing bracket ")"']);
+    expect(messages('foo(1')).toEqual(['Expected closing bracket `)`']);
     expect(messages('let s = "abc')).toEqual([
-      `Expected closing string delimiter '"'`,
+      'Expected closing string delimiter `"`',
     ]);
     // An extended string names its closing delimiter (CE-1659).
     expect(messages('let s = #"abc')).toEqual([
-      `Expected closing string delimiter '"#'`,
+      'Expected closing string delimiter `"#`',
     ]);
     expect(messages('let s = ##"abc')).toEqual([
-      `Expected closing string delimiter '"##'`,
+      'Expected closing string delimiter `"##`',
     ]);
   });
 
-  test('a static type error has its label and the source', () => {
+  test('a static type error has no label, and does not quote the source', () => {
     expect(messages('let x: real = "a"')).toEqual([
-      'Type error: The value "a" of type "string" is not compatible with the declared type "real" in `let x: real = "a"`',
+      'The value `"a"` of type `string` is not compatible with the declared type `real`',
     ]);
-    // A function name used as a value is quoted once, as it is typed
+    // A function name used as a value is in a code span, as it is typed
     // (CE-1660).
     expect(messages('const A : matrix = onesMatrix')).toEqual([
-      'Type error: The value "onesMatrix" of type "(rows: integer, columns: integer?) -> matrix" is not compatible with the declared type "matrix" in `const A: matrix = onesMatrix`',
+      'The value `onesMatrix` of type `(rows: integer, columns: integer?) -> matrix` is not compatible with the declared type `matrix`',
+    ]);
+    // An error that is not a type error has no label either.
+    expect(messages('ln(1, 2, 3)')).toEqual(['Unexpected argument']);
+  });
+
+  test('the text names the operand only when the range is wider', () => {
+    // The range is the operand `"a"`.
+    expect(messages('sin("a")')).toEqual([
+      'Expected `complex | quantity`, got `string`',
+    ]);
+    // The range is the call `t()`, wider than the name `t`.
+    expect(messages('let t = 1\nt()')).toEqual([
+      'Expected a function, got `number` at `t`',
+    ]);
+  });
+
+  test('a runtime error follows the same rule', () => {
+    const runtime = (source: string) =>
+      executeEpsil(new ComputeEngine(), source)
+        .diagnostics.filter((d) => d.message[0] === 'runtime-error')
+        .map((d) => [
+          epsilDiagnosticMessage(d),
+          source.slice(d.range[0], d.range[1]),
+        ]);
+    // The range is the call, wider than the operand `"a"`.
+    expect(runtime('take([1, 2, 3], "a")\n1')).toEqual([
+      ['Expected `number`, got `string` at `a`', 'take([1, 2, 3], "a")'],
+    ]);
+    // The fifth element of the message is the description without the site,
+    // present when the range is the site.
+    const text = (message: (string | number)[]) =>
+      epsilDiagnosticMessage({ severity: 'error', message, range: [0, 1] });
+    const long = 'expected `number`, got `string` at `s`';
+    expect(
+      text(['runtime-error', long, '', 'incompatible-type', 'expected `number`, got `string`'])
+    ).toBe('Expected `number`, got `string`');
+    expect(text(['runtime-error', long, '', 'incompatible-type'])).toBe(
+      'Expected `number`, got `string` at `s`'
+    );
+  });
+
+  test('one mistake gives one diagnostic: the run does not repeat the check', () => {
+    const source = 'let s = "x"\nprint(s * 2)\n1';
+    const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => [d.message[0], d.code])).toEqual([
+      ['static-type-error', 'incompatible-type'],
+    ]);
+    expect(source.slice(diagnostics[0].range[0], diagnostics[0].range[1])).toBe(
+      's'
+    );
+  });
+
+  test('an error message that the program wrote is unchanged', () => {
+    const source =
+      'function chk(n) { if n < 0 { Error("n must be positive") } else { n } }\nchk(-1)\n1';
+    expect(
+      executeEpsil(new ComputeEngine(), source).diagnostics.map(
+        epsilDiagnosticMessage
+      )
+    ).toEqual(['n must be positive']);
+  });
+
+  test('a sentence does not suggest what the language refuses', () => {
+    // `_` has no value to compare with.
+    expect(messages('let v = 1\nmatch v { _ => 1; 2 => 0 }')).toEqual([
+      'The pattern `_` matches every value, so the cases after it never run. Move this case to the end',
+    ]);
+    expect(
+      messages('let v = 1\nlet x = 3\nmatch v { x => 1; 2 => 0 }')[0]
+    ).toContain('or write `== x`');
+    // An assignment is the remedy for a variable only.
+    expect(messages('const k = 1\nconst k = 2')).toEqual([
+      '`k` is already declared in this scope. Choose another name. To change the value of a variable, write `k = …`',
+    ]);
+  });
+
+  test('`xs.push(e)`: the run does not report the call a second time', () => {
+    const { diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      'let xs = [1, 2]\nxs.push(3)\n1'
+    );
+    expect(diagnostics.map((d) => d.message[0])).toEqual([
+      'list-changed-in-place',
     ]);
   });
 
   test('no text starts with the code of the diagnostic', () => {
-    for (const source of ['let x: notatype = 1', 'let x: = 1', 'foo(1']) {
+    for (const source of [
+      'let x: notatype = 1',
+      'let x: = 1',
+      'foo(1',
+      'let true = 1',
+      'foo::x',
+      '{a -> 1, a -> 2}',
+      'let v = 1\nmatch v {\n  x => 1\n  _ => 2\n}',
+      '/* abc',
+      '(a, b) = (b, a)',
+      'let = 3',
+      'let Module = 1',
+      'let x = 1\nlet x = 2',
+    ]) {
       const ce = new ComputeEngine();
       for (const d of checkEpsil(ce, source).diagnostics) {
         const code = Array.isArray(d.message) ? d.message[0] : d.message;

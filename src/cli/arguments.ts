@@ -306,7 +306,9 @@ export function isLoopbackHost(host: string): boolean {
 function parseMcpTransport(value: unknown): McpOptions['transport'] {
   if (value === undefined || value === 'stdio') return 'stdio';
   if (value === 'streamable-http') return value;
-  throw new CliUsageError('--transport must be "stdio" or "streamable-http".');
+  throw new CliUsageError(
+    '--transport must be `"stdio"` or `"streamable-http"`.'
+  );
 }
 
 function parseMcpHost(value: unknown): string {
@@ -374,7 +376,7 @@ function parseMcpOrigins(value: unknown): string[] {
 function parseDiagnosticsFormat(value: unknown): DiagnosticsFormat {
   if (value === undefined) return 'text';
   if (value === 'text' || value === 'json') return value;
-  throw new CliUsageError('--diagnostics must be "text" or "json".');
+  throw new CliUsageError('--diagnostics must be `"text"` or `"json"`.');
 }
 
 function parseDocLimit(value: string | undefined): number {
@@ -387,7 +389,7 @@ function parseDocLimit(value: string | undefined): number {
 function parseInputFormat(value: unknown): InputFormat {
   if (value === undefined || value === 'epsil') return 'epsil';
   if (value === 'latex') return 'latex';
-  throw new CliUsageError('The --from option must be "epsil" or "latex".');
+  throw new CliUsageError('The --from option must be `"epsil"` or `"latex"`.');
 }
 
 /** The largest value of `--workers`. Each worker is a thread, so a larger
@@ -402,7 +404,7 @@ function parseWorkers(value: unknown): number {
   if (value === 'auto') return defaultPoolSize();
   if (typeof value !== 'string' || !/^\d+$/.test(value))
     throw new CliUsageError(
-      '--workers must be a non-negative integer or "auto".'
+      '--workers must be a non-negative integer or `"auto"`.'
     );
   const result = Number(value);
   if (!Number.isSafeInteger(result) || result > MAX_WORKERS)

@@ -98,7 +98,7 @@ describeIfNetwork('OEIS Integration (SUB-12)', () => {
       const ce = new ComputeEngine();
 
       await expect(ce.checkSequenceOEIS('NonExistent')).rejects.toThrow(
-        "'NonExistent' is not a defined sequence"
+        '`NonExistent` is not a defined sequence'
       );
     });
 
@@ -130,7 +130,7 @@ describe('OEIS Integration (offline)', () => {
     const ce = new ComputeEngine();
 
     await expect(ce.checkSequenceOEIS('x')).rejects.toThrow(
-      "'x' is not a defined sequence"
+      '`x` is not a defined sequence'
     );
   });
 
@@ -143,7 +143,7 @@ describe('OEIS Integration (offline)', () => {
       recurrence: 'x c_{n-1} + 1',
     });
     await expect(ce.checkSequenceOEIS('c', 5)).rejects.toThrow(
-      "'c' has terms that are not numbers"
+      '`c` has terms that are not numbers'
     );
   });
 
@@ -172,7 +172,7 @@ describe('OEIS Integration (offline)', () => {
       recurrence: 'U_{n-1} + 1',
     });
     await expect(ce.checkSequenceOEIS('U', 3)).rejects.toThrow(
-      "'U' has a term with no value"
+      '`U` has a term with no value'
     );
   });
 });

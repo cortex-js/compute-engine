@@ -685,7 +685,7 @@ export class TypeBuilder implements ASTVisitor<Type> {
     if (args === undefined)
       fail(
         'generic-alias-arity',
-        `The type "${name}" is generic: it takes ${params!.length} type argument${params!.length === 1 ? '' : 's'} (write \`${name}<…>\`)`
+        `The type \`${name}\` is generic: it takes ${params!.length} type argument${params!.length === 1 ? '' : 's'} (write \`${name}<…>\`)`
       );
 
     // Not a record — the Epsil resolver shim. Nothing checkable here.
@@ -707,11 +707,11 @@ export class TypeBuilder implements ASTVisitor<Type> {
       if (record.def === undefined)
         fail(
           'generic-alias-forward-reference',
-          `The type "${name}" is a forward reference and cannot take type arguments`
+          `The type \`${name}\` is a forward reference and cannot take type arguments`
         );
       fail(
         'generic-alias-arity',
-        `The type "${name}" is not generic: it takes no type arguments, but ${args.length} ${args.length === 1 ? 'was' : 'were'} given`
+        `The type \`${name}\` is not generic: it takes no type arguments, but ${args.length} ${args.length === 1 ? 'was' : 'were'} given`
       );
     }
 
@@ -722,13 +722,13 @@ export class TypeBuilder implements ASTVisitor<Type> {
     if (record.alias === true && record.def === undefined)
       fail(
         'generic-alias-self-reference',
-        `The generic type alias "${name}" cannot refer to itself: a generic alias is expanded eagerly, so its body has no definition to expand into yet`
+        `The generic type alias \`${name}\` cannot refer to itself: a generic alias is expanded eagerly, so its body has no definition to expand into yet`
       );
 
     if (args.length !== params.length)
       fail(
         'generic-alias-arity',
-        `The type "${name}" takes ${params.length} type argument${params.length === 1 ? '' : 's'}, but ${args.length} ${args.length === 1 ? 'was' : 'were'} given`
+        `The type \`${name}\` takes ${params.length} type argument${params.length === 1 ? '' : 's'}, but ${args.length} ${args.length === 1 ? 'was' : 'were'} given`
       );
 
     // `Object.create(null)`: a type-variable name may legally be `__proto__`
@@ -755,7 +755,7 @@ export class TypeBuilder implements ASTVisitor<Type> {
           if (!satisfiesTypeBound(argBound, bound))
             fail(
               'generic-alias-bound',
-              `The variable \`${arg.name}\`, whose bound is \`${typeToString(argBound)}\`, does not satisfy the bound \`${typeToString(bound)}\` of the value parameter \`${param.name}\` of "${name}"`
+              `The variable \`${arg.name}\`, whose bound is \`${typeToString(argBound)}\`, does not satisfy the bound \`${typeToString(bound)}\` of the value parameter \`${param.name}\` of \`${name}\``
             );
           this.markValueVariable(arg.name);
           arg = { kind: 'variable', name: arg.name, value: true };
@@ -770,7 +770,7 @@ export class TypeBuilder implements ASTVisitor<Type> {
           if (!satisfiesTypeBound(arg, bound))
             fail(
               'type-argument-kind',
-              `The parameter \`${param.name}\` of "${name}" is a value parameter (a length): its argument must be a value such as \`3\`, a variable of the enclosing \`where\` clause, or a range within \`${typeToString(bound)}\`, not \`${typeToString(arg)}\``
+              `The parameter \`${param.name}\` of \`${name}\` is a value parameter (a length): its argument must be a value such as \`3\`, a variable of the enclosing \`where\` clause, or a range within \`${typeToString(bound)}\`, not \`${typeToString(arg)}\``
             );
         }
       }
@@ -827,7 +827,7 @@ export class TypeBuilder implements ASTVisitor<Type> {
         : '';
     fail(
       'generic-alias-bound',
-      `The type argument \`${typeToString(arg)}\` does not satisfy the bound \`${typeToString(bound)}\` of the parameter \`${param.name}\` of "${aliasName}"${openNote}`
+      `The type argument \`${typeToString(arg)}\` does not satisfy the bound \`${typeToString(bound)}\` of the parameter \`${param.name}\` of \`${aliasName}\`${openNote}`
     );
   }
 

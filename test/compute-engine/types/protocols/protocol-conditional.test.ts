@@ -607,7 +607,7 @@ describe('`protocol-in-type-position` on the Epsil route', () => {
       'function f(x: Bogus) -> boolean { true }'
     ).diagnostics;
     expect(diagnostics.map((d) => d.message)).toEqual([
-      ['type-annotation-error', 'Unknown type "Bogus"'],
+      ['type-annotation-error', 'Unknown type `Bogus`'],
     ]);
   });
 

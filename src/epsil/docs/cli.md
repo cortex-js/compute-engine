@@ -120,7 +120,7 @@ where the parser stopped:
 
 ```shell
 $ npx epsil --from latex -e '1+'
-error: Runtime error: unexpected operator at `+`
+error: Unexpected operator at `+`
 ```
 
 In the REPL, `--from latex` makes each entry a LaTeX expression (`.load`
@@ -165,7 +165,7 @@ $ npx epsil --compile -e 'f(x) = x^2 + 1
 f(3)'
 10
 $ npx epsil --compile -e 'x + 1'
-error: Runtime error: unbound symbol: `x` has no value; a compiled program cannot keep a symbol symbolic
+error: Unbound symbol: `x` has no value; a compiled program cannot keep a symbol symbolic
  --> 1:1
   |
 1 | x + 1
@@ -234,7 +234,7 @@ are 1-based. A `fixits` entry is a replacement (`value`) for the source range
 With `--effects`, `check` also reports what the engine inferred about the
 **effects** of each top-level function the program defines — a `function`
 statement (any of its spellings), or a `let`/`const` whose value is written
-as a lambda. The report goes to standard output, one line per function:
+as a function literal. The report goes to standard output, one line per function:
 
 ```shell
 $ npx epsil check --effects --eval 'function f(x) { Print(x); x + 1 }

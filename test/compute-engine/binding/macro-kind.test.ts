@@ -162,10 +162,10 @@ describe('how a host declares one (section 2)', () => {
     expect(ce.box('B').json).toBe(3);
     expect(ce.box('C').json).toBe('x');
     expect(() => ce.declare('D', { macro: {} as J })).toThrow(
-      /Invalid argument for "D"/
+      /Invalid argument for `D`/
     );
     expect(() => ce.declare('E', { macro: [] as J })).toThrow(
-      /Invalid argument for "E"/
+      /Invalid argument for `E`/
     );
   });
 
@@ -180,10 +180,10 @@ describe('how a host declares one (section 2)', () => {
   test('a field beside macro is refused', () => {
     const ce = new ComputeEngine();
     expect(() => ce.declare('A', { macro: 1, value: 2 } as J)).toThrow(
-      /Invalid argument for "A"/
+      /Invalid argument for `A`/
     );
     expect(() => ce.declare('A', { macro: 1, type: 'real' } as J)).toThrow(
-      /Invalid argument for "A"/
+      /Invalid argument for `A`/
     );
     expect(ce.lookupDefinition('A')).toBeUndefined();
   });

@@ -209,7 +209,7 @@ describe('Effect flags: contradictions are registration errors', () => {
 
   it('`pure: true` with `drawsRandom: true` is a contradiction', () => {
     expect(declare({ pure: true, drawsRandom: true })).toThrow(
-      /'pure' and 'drawsRandom' flags are contradictory/
+      /`pure` and `drawsRandom` flags are contradictory/
     );
   });
 

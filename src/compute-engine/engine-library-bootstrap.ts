@@ -38,7 +38,7 @@ function resolveLibraryEntry(
   }
 
   const found = STANDARD_LIBRARIES.find((entry) => entry.name === library);
-  if (!found) throw new Error(`Unknown standard library: "${library}"`);
+  if (!found) throw new Error(`Unknown standard library: \`${library}\``);
   return found;
 }
 
@@ -191,24 +191,24 @@ export function loadLibraryLate(
 
   if (isStandardLibrary(library))
     throw new Error(
-      `Cannot load the standard library "${libName}" after the engine is constructed: use the "libraries" constructor option`
+      `Cannot load the standard library \`${libName}\` after the engine is constructed: use the \`libraries\` constructor option`
     );
 
   if (engine._loadedLibraries.has(libName))
-    throw new Error(`A library named "${libName}" is already loaded`);
+    throw new Error(`A library named \`${libName}\` is already loaded`);
 
   for (const req of library.requires ?? [])
     if (!engine._loadedLibraries.has(req))
       throw new Error(
         STANDARD_LIBRARIES.some((l) => l.name === req)
-          ? `Library "${libName}" requires the standard library "${req}", which is not loaded. A standard library cannot be loaded after the engine is constructed: select "${req}" with the "libraries" constructor option.`
-          : `Library "${libName}" requires "${req}", which is not loaded. Load "${req}" first.`
+          ? `Library \`${libName}\` requires the standard library \`${req}\`, which is not loaded. A standard library cannot be loaded after the engine is constructed: select \`${req}\` with the \`libraries\` constructor option.`
+          : `Library \`${libName}\` requires \`${req}\`, which is not loaded. Load \`${req}\` first.`
       );
 
   const globalScope = engine.contextStack[1]?.lexicalScope;
   if (globalScope === undefined)
     throw new Error(
-      `Cannot load library "${libName}": the engine has no global scope`
+      `Cannot load library \`${libName}\`: the engine has no global scope`
     );
 
   // Collect the entries and check them all before declaring any of them.
@@ -226,11 +226,11 @@ export function loadLibraryLate(
       const name = rawName.normalize();
       if (!isValidSymbol(name))
         throw new Error(
-          `Library "${libName}": invalid definition name "${name}": ${validateSymbol(name)}`
+          `Library \`${libName}\`: invalid definition name \`${name}\`: ${validateSymbol(name)}`
         );
       if (seen.has(name))
         throw new Error(
-          `Library "${libName}" defines "${name}" more than once`
+          `Library \`${libName}\` defines \`${name}\` more than once`
         );
       seen.add(name);
       const existing = globalScope.bindings.get(name);
@@ -240,11 +240,11 @@ export function loadLibraryLate(
       const owner = engine._libraryProvenance.get(name);
       if (existing !== undefined && owner?.binding === existing)
         throw new Error(
-          `Library "${libName}": "${name}" is already defined by library "${owner.library}"`
+          `Library \`${libName}\`: \`${name}\` is already defined by library \`${owner.library}\``
         );
       if (!isUpgradable(existing))
         throw new Error(
-          `Library "${libName}": "${name}" is already declared in the global scope`
+          `Library \`${libName}\`: \`${name}\` is already declared in the global scope`
         );
       entries.push([name, def]);
     }

@@ -124,7 +124,7 @@ describe('D3 — the entry check of the JavaScript runner (every mode)', () => {
     for (const mode of ['strict'] as const) {
       const r = compile(ce.parse('2x + 1'), { mode, fallback: false });
       expect(() => r.run!({ x: { re: 1, im: 1 } })).toThrow(
-        /"x" was compiled as a real number/
+        /`x` was compiled as a real number/
       );
       expect(r.run!({ x: 3 })).toBe(7);
     }

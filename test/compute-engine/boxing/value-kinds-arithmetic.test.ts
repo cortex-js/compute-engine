@@ -329,11 +329,11 @@ describe('VALUE KINDS: Add and Multiply dispatch to the hooks', () => {
       },
     });
     expect(() => e.box(['Add', ['Bad', 1], ['Bad', 2]]).evaluate()).toThrow(
-      /"Bad".*index 7.*out of range/
+      /`Bad`.*index 7.*out of range/
     );
     expect(() =>
       e.box(['Multiply', ['Bad', 1], ['Bad', 2]]).evaluate()
-    ).toThrow(/"Bad".*index 0.*another fold/);
+    ).toThrow(/`Bad`.*index 0.*another fold/);
     expect(() => e.box(['Bad', 1]).add(e.box(['Bad', 2]))).toThrow(
       /out of range/
     );

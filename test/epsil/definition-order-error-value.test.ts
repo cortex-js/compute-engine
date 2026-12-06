@@ -31,9 +31,12 @@ const TYPE_ERROR = 'expected `number`, got `(y: unknown) -> any` at `a(t)`';
 
 describe('A TYPE ERROR OF A BODY IS AN ERROR VALUE IN EITHER DEFINITION ORDER', () => {
   test('the callee first: the definition of the caller is the error', () => {
-    expect(runtimeErrors('a(x, y) = x + y\ng(t) = 2a(t)\n0')).toEqual([
-      [TYPE_ERROR, 'incompatible-type'],
-    ]);
+    // The static check reports the error at `a(t)`, and the run does not
+    // report it a second time.
+    expect(runtimeErrors('a(x, y) = x + y\ng(t) = 2a(t)\n0')).toEqual([]);
+    const { value } = run('a(x, y) = x + y\ng(t) = 2a(t)');
+    expect(value.operator).toBe('Error');
+    expect(JSON.stringify(value.json)).toContain('incompatible-type');
   });
 
   test('the caller first: the definition of the callee is the error', () => {

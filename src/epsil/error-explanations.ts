@@ -19,8 +19,7 @@
  * escaping that `<`, `>`, `{` and `}` need everywhere else. Code left in
  * double quotes still reads on a terminal, but on the site it renders as
  * prose in straight quotes. Double quotes are kept for what they actually
- * quote: fragments of diagnostic text (`"expected T, got U"`) and the tier
- * labels (`"Type error"`).
+ * quote: fragments of diagnostic text (`"expected T, got U"`).
  */
 export const ERROR_EXPLANATIONS: Record<string, string> = {
   'spread-tuple': `A spread (\`...x\`) in a list literal or in \`set(…)\` was given a tuple. Tuples are units — a point, a pair — so they do not splice into a surrounding collection; the spread would silently do nothing, which is why it is rejected instead.
@@ -29,7 +28,7 @@ To use a tuple's elements as list elements, convert explicitly: \`ListFrom(t)\` 
 
   'incompatible-type': `A value's type does not match what its context requires — a typed declaration (\`let x: string = …\`) whose initializer has a different type, an argument outside a function's signature, or a value that fails a type ascription.
 
-The message reads "expected \`T\`, got \`U\`": T is what the context requires, U is what the value actually has. A site may follow — "at \`x\`" quotes the offending subexpression. A type like \`list<string^5>\` is a list of exactly 5 strings; \`integer\` is a whole number, finite like every bare numeric type name.
+The message reads "expected \`T\`, got \`U\`": T is what the context requires, U is what the value actually has. The diagnostic underlines the offending subexpression. When it underlines more than that (a whole statement), a site follows: "at \`x\`" quotes the subexpression. A type like \`list<string^5>\` is a list of exactly 5 strings; \`integer\` is a whole number, finite like every bare numeric type name.
 
 When two arguments of a call are in each other's place, a note says so ("arguments 1 and 2 look exchanged") and the fixit exchanges them: \`map([1, 2, 3], x => x^2)\` becomes \`map(x => x^2, [1, 2, 3])\`. \`map\` takes its function first, because it takes any number of collections after it; \`filter\`, \`reduce\` and most other operations take the collection first.
 
@@ -96,7 +95,7 @@ In \`f(1000, principal: 2000)\` the first positional argument already occupies \
 
   'argument-names-unavailable': `A call passed arguments by name, but the called function has no declaration the engine can read parameter names from — it is undefined, a local function not yet declared, or held in a variable whose declared type gives no parameter names (\`function\`, or a signature such as \`(number, number) -> number\`).
 
-Named arguments are checked against the declaration the call resolves through; with no declaration visible there is nothing to check the names against. For a variable, only its declared type counts, never the function it holds now: that function can change after the call is written. A local of a function body declared with \`let\` and a lambda, with no type (\`let h = (x, y) => x - y\`), takes the names of that lambda only when no assignment of the body writes the local. Call it positionally, move the definition before the call, or declare the variable with a signature that names its parameters (\`let g: (x: number, y: number) -> number = …\`).
+Named arguments are checked against the declaration the call resolves through; with no declaration visible there is nothing to check the names against. For a variable, only its declared type counts, never the function it holds now: that function can change after the call is written. A local of a function body declared with \`let\` and a function literal, with no type (\`let h = (x, y) => x - y\`), takes the names of that function literal only when no assignment of the body writes the local. Call it positionally, move the definition before the call, or declare the variable with a signature that names its parameters (\`let g: (x: number, y: number) -> number = …\`).
 
 A function that calls itself in its own body takes the names of its own parameters: \`function pw(x, n) { if n == 0 { 1 } else { x * pw(x, n: n - 1) } }\` is accepted. A self-call in a later clause of a function with several clauses (\`function f(0) { 1 }\`, then \`function f(n) { n * f(n: n - 1) }\`) has no single list of names to match, and is this error: call it positionally.
 
@@ -129,7 +128,7 @@ The last element is \`xs[-1]\` — negative indices count from the end, which is
 
   'mapsto-arrow-expected': `\`->\` and \`=>\` are different operators: \`->\` pairs a key with a value (the key must be a string, as in a dictionary entry) and also writes function TYPES in annotations (\`(number) -> number\`), while \`=>\` is the mapsto arrow that builds a function value.
 
-So \`(x) -> x^2\` reads as a key-value pair with a malformed key, not a lambda. Write \`(x) => x^2\` for the function; the fixit in the diagnostic applies exactly that rewrite.
+So \`(x) -> x^2\` reads as a key-value pair with a malformed key, not a function literal. Write \`(x) => x^2\` for the function; the fixit in the diagnostic applies exactly that rewrite.
 
 In a call, \`name -> value\` is a rule argument — a key-value pair whose key is the name, as in \`f(GridLines -> 1, Axes -> 2)\`. So \`map(x -> x^2, xs)\` passes a key-value pair where \`map\` expects a function, and the diagnostic names the argument. Write \`map(x => x^2, xs)\`; the fixit applies that rewrite too.`,
 
@@ -160,7 +159,7 @@ Use \`==\` to compare, or perform the assignment on its own line before the cond
 
 Use \`Floor(a / b)\` for the integer quotient.`,
 
-  'control-outside-loop': `\`break\` and \`continue\`, and their call forms \`Break()\` and \`Continue()\`, are only valid directly inside a \`while\` or \`for\` body — and the loop context resets at every function and lambda boundary, so a \`break\` inside a lambda DEFINED in a loop is still outside the loop.
+  'control-outside-loop': `\`break\` and \`continue\`, and their call forms \`Break()\` and \`Continue()\`, are only valid directly inside a \`while\` or \`for\` body — and the loop context resets at every function, so a \`break\` inside a function literal DEFINED in a loop is still outside the loop.
 
 A program with this error does not run. In MathJSON, a \`Break\` or \`Continue\` that reaches the end of a function body or a statement of a \`Block\` is the error \`control-outside-loop\`, and the next statements of the block run.
 
@@ -178,7 +177,7 @@ No warning does not make the \`match\` total. A \`boolean\` subject that stays s
 
 Write \`1 => do { a = 2 }\` to assign, or \`1 => a == 2\` if the comparison was meant. The same applies to \`{ a = 2 }\` as a body, which is a set that holds an equation. A named \`function\` statement that writes an outer variable must declare the \`scope\` effect. An explicit function-type annotation on a variable must admit that effect too: \`let f: (number) scope -> nothing = x => do { a = 2 }\`. An unannotated function-valued variable keeps type \`function\`; its value carries its effects.
 
-The warning applies to the whole body of a \`match\` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (\`a[1] = 2\`, \`p.x = 2\`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (\`let r = match k { 1 => a = 2 }\`, a lambda passed to \`map\` or \`solve\`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.`,
+The warning applies to the whole body of a \`match\` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (\`a[1] = 2\`, \`p.x = 2\`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (\`let r = match k { 1 => a = 2 }\`, a function literal passed to \`map\` or \`solve\`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.`,
 
   'unused-variable': `A \`let\` or \`const\` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in \`function f(n) { let unused = n * 2; n + 1 }\` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.
 
@@ -193,6 +192,9 @@ Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`true\` wh
 Do not test with \`isSame(t[2], 0)\`: \`isSame\` compares its operands as written, before they are evaluated, so \`isSame(1 + 1, 2)\` is \`false\`. It is a warning: the program still runs.`,
   'list-changed-in-place': `A list was changed in place with a method, as in JavaScript or Python: \`xs.push(e)\` or \`xs.append(e)\`. An Epsil list is a value and does not change in place, and a list has no \`push\` or \`append\` member. Write \`xs = append(xs, e)\`, which gives a new list and assigns it to \`xs\`. To build a list in a loop, a comprehension is often shorter: \`[e for x in xs]\`.`,
   'add-to-one-element-list': `\`xs += [e]\` adds \`e\` to each element of the list \`xs\`: \`+\` on two lists adds them element by element, as vectors (\`[1, 2] + [10, 20]\` is \`[11, 22]\`), and \`+=\` is \`xs = xs + [e]\`. It does not append, as it does in Python. To append, write \`xs = append(xs, e)\`; to join two lists, \`xs = [...xs, ...ys]\`. When \`xs\` is the empty list \`[]\`, the addition fails, and the diagnostic is an error.`,
+  'add-of-strings': `Two strings were added with \`+\`, as JavaScript and Python do to concatenate them: \`"a" + "b"\`. In Epsil, \`+\` adds numbers, and it adds two lists element by element; it does not concatenate. Write \`join("a", "b")\`, which gives \`"ab"\`. For \`s += "b"\`, write \`s = join(s, "b")\`.
+
+An interpolation also concatenates, and it takes a value that is not a string: with \`n\` equal to \`3\`, \`"n = \\(n)"\` is \`"n = 3"\`. To concatenate the strings of a list, write \`stringJoin(xs)\`, or \`stringJoin(xs, ", ")\` to put a separator between them.`,
   'nominal-tuple-comparison': `A tuple and a value of a nominal tuple type are unequal even when all their fields agree. After \`type point = tuple<x: number, y: number>\`, the comparison \`point(1, 2) == (1, 2)\` gives \`false\` and \`point(1, 2) != (1, 2)\` gives \`true\`.
 
 To compare points, use a point on both sides, as in \`point(1, 2) == point(1, 2)\`. The warning also applies to a point read from an array. The program still runs.`,
@@ -219,9 +221,9 @@ To count down, write the step: \`Range(5, 1, -1)\` is 5, 4, 3, 2, 1. The quick f
 
 A spread is an override boundary: \`{"a" -> 1, ...d, "a" -> 2}\` is legal, and the second \`"a"\` deliberately overrides whatever the spread brought in — last wins, no diagnostic. And only literal keys are checked: a key computed at runtime cannot collide until the dictionary is actually built.`,
 
-  'parameter-name-mismatch': `A lambda and its type annotation name the same parameter differently — \`const f: (a: number) -> number = (b) => b\`. A parameter name binds wherever it is written, so the annotation's \`a\` and the lambda's \`b\` would both claim the same slot, and the engine will not guess which one the body meant.
+  'parameter-name-mismatch': `A function literal and its type annotation name the same parameter differently — \`const f: (a: number) -> number = (b) => b\`. A parameter name binds wherever it is written, so the \`a\` of the annotation and the \`b\` of the function literal would both claim the same slot, and the engine will not guess which one the body meant.
 
-Rename one side so the two agree — the quick fix renames the annotation's parameters to match the lambda's — or leave the annotation's parameters unnamed (\`(number) -> number\`): an annotation's parameter names are optional documentation, while the lambda's are the real binding.`,
+Rename one side so the two agree — the quick fix renames the parameters of the annotation to match those of the function literal — or leave the annotation's parameters unnamed (\`(number) -> number\`): an annotation's parameter names are optional documentation, while those of the function literal are the real binding.`,
 
   'absence-marker-binding': `A binding names one of the absence markers \`Nothing\` or \`Missing\`: a \`let\`, a \`const\`, an assignment, a function, a parameter, a loop variable or a \`match\` pattern. The engine recognizes these markers by their name wherever they appear — an arithmetic operand named \`Nothing\` is refused as a non-number, and an arithmetic operand named \`Missing\` is read as absent — so a binding of one of them could never behave like the value it holds. With \`Module\` (see \`epsil doc module-binding\`), they are the only library names that cannot be rebound in any scope. Every other one, including \`Pi\` and \`Square\`, is shadowed by a user binding, with one exception: at the top level of a program, a \`let\` or \`const\` of a library constant that results carry by name (\`Pi\`, \`ExponentialE\`, \`GoldenRatio\`) is refused with a run-time error, because a result built with the library constant would read the user value when its MathJSON is boxed again.
 
@@ -415,7 +417,7 @@ To make a function callable with the dot, declare it in a \`protocol\` and confo
 
   'runtime-error': `Runtime problems in Epsil are VALUES, not exceptions: a failing subexpression evaluates to an Error value, which propagates outward through the enclosing expressions. Nothing is thrown, and the rest of the program keeps running.
 
-The parenthesized chain in the message ("in Characters argument 1, in Map argument 2") is the propagation path, innermost first — where the error was born, then the calls it traveled through. The caret in the report points at the innermost location the source can show.
+The diagnostic underlines the innermost location that the source can show. Its data holds the propagation path, innermost first ("in Characters argument 1, in Map argument 2"): where the error was born, then the calls it traveled through. The text does not show the path.
 
 Only the last statement's value is a program's result, so an error produced by an EARLIER statement would vanish silently; that is why it is reported as a diagnostic. The final statement's error simply is the program's value.
 
@@ -435,7 +437,9 @@ The last statement of a program is the exception: its error is the value of the 
 
   'static-type-error': `This problem was detected before anything ran, when the program was canonicalized — the same analysis \`epsil check\` performs.
 
-A static diagnostic never suppresses evaluation: the program still runs exactly as written (errors are values — see \`epsil doc runtime-error\`), so the same mistake may be reported a second time by the run itself. The label distinguishes the tiers: "Type error"/"Static error" for the pre-run analysis, "Runtime error" for the run.`,
+A static diagnostic never suppresses evaluation: the program still runs exactly as written (errors are values — see \`epsil doc runtime-error\`). When the run finds the same error at the same place, it does not report it a second time.
+
+The text of the diagnostic has no label: it says what is wrong, as in "Expected \`number\`, got \`string\`". The text of an error that only the run finds (\`epsil doc runtime-error\`) has none either: the code of the diagnostic tells the two apart.`,
 
   'unknown-module': `A qualified name \`m::x\` names a module that does not exist. The only module is \`std\`, the standard library: \`std::pi\` is the library constant \`Pi\`, and \`std::floor(2.5)\` calls the library function \`Floor\`, also where the program binds \`pi\` or \`floor\` to something else.
 

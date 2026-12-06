@@ -95,7 +95,7 @@ describe('COMPILE entry: a collection-declared binding refuses a string', () => 
             // The compiled code refuses the string at entry.
             expect(() => r.run!({ S: EMOJI_A } as any)).toThrow(TypeError);
             expect(() => r.run!({ S: EMOJI_A } as any)).toThrow(
-              refusal('"S"')
+              refusal('`S`')
             );
           } else if (type === 'collection' || type === 'indexed_collection') {
             // The compilation declines: the result falls back to the

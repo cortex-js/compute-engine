@@ -175,7 +175,7 @@ describe('WHERE CLAUSE — clause shapes (diagnostics)', () => {
   });
 
   test('unquantified variable is still an error', () => {
-    expect(parseError('(T) -> T')).toMatch(/Unknown type "T"/);
+    expect(parseError('(T) -> T')).toMatch(/Unknown type `T`/);
   });
 
   test('variable-referencing bound fails validation (not parsing) with the ground-bound message (W2)', () => {
@@ -261,7 +261,7 @@ describe('WHERE CLAUSE — prefix-mode extent', () => {
     // In a comma-delimited context (allowWhere: false, the default) the
     // clause is not consumed — `T` is then an unknown type, which is the
     // correct failure: the clause belongs to an enclosing construct.
-    expect(() => parseTypePrefix(source)).toThrow(/Unknown type "T"/);
+    expect(() => parseTypePrefix(source)).toThrow(/Unknown type `T`/);
   });
 
   test('allowWhere: false on a ground signature stops before `where`', () => {

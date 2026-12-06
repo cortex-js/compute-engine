@@ -207,8 +207,8 @@ export class EffectContractError extends Error {
   ) {
     super(
       scopeDefault
-        ? `Operator Definition "${symbol}": the body writes outside the function (an assignment to an outer variable, or an assumption), which requires declaring the \`scope\` effect — e.g. \`function ${symbol}(…) scope { … }\` or a \`(…) scope -> …\` signature. Inferred effects: \`${describeEffects(inferred)}\``
-        : `Operator Definition "${symbol}": the body infers the effects \`${describeEffects(inferred)}\`, which the declared effects \`${describeEffects(declared)}\`` +
+        ? `Operator Definition \`${symbol}\`: the body writes outside the function (an assignment to an outer variable, or an assumption), which requires declaring the \`scope\` effect — e.g. \`function ${symbol}(…) scope { … }\` or a \`(…) scope -> …\` signature. Inferred effects: \`${describeEffects(inferred)}\``
+        : `Operator Definition \`${symbol}\`: the body infers the effects \`${describeEffects(inferred)}\`, which the declared effects \`${describeEffects(declared)}\`` +
             (declaredAt === undefined
               ? ''
               : ` (declared at \`${declaredAt.toString()}\`)`) +

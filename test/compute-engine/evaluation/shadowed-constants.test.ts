@@ -17,13 +17,13 @@ describe('A GLOBAL DECLARATION OF A LIBRARY CONSTANT', () => {
     test(`declare ${name} is refused`, () => {
       const ce = new ComputeEngine();
       expect(() => ce.declare(name, { value: 3 })).toThrow(
-        `Cannot declare "${name}" in the global scope: it is a library constant`
+        `Cannot declare \`${name}\` in the global scope: it is a library constant`
       );
       expect(() => ce.declare(name, 'real')).toThrow(
-        `Cannot declare "${name}" in the global scope: it is a library constant`
+        `Cannot declare \`${name}\` in the global scope: it is a library constant`
       );
       expect(() => ce.assign(name, 3)).toThrow(
-        `Cannot assign a value to the constant "${name}"`
+        `Cannot assign a value to the constant \`${name}\``
       );
     });
   }
@@ -31,7 +31,7 @@ describe('A GLOBAL DECLARATION OF A LIBRARY CONSTANT', () => {
   test('the Declare operator is refused', () => {
     const ce = new ComputeEngine();
     expect(() => ce.box(['Declare', 'Pi', "'real'", 3]).evaluate()).toThrow(
-      'Cannot declare "Pi" in the global scope: it is a library constant'
+      'Cannot declare `Pi` in the global scope: it is a library constant'
     );
   });
 

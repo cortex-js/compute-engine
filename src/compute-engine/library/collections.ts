@@ -1152,7 +1152,7 @@ function arrayFromTypeOperand(
   }
   return {
     error: ce.error(
-      ['invalid-type-declaration', `"${t.string}" is not a type`],
+      ['invalid-type-declaration', `\`${t.string}\` is not a type`],
       t.string
     ),
   };
@@ -29385,7 +29385,7 @@ function* groupByWalk(
           keyDef.value?.inferredType === true)
       ) {
         throw new Error(
-          `Unknown function "${keyExpr.operator}" in GroupBy key function. ${spellCheckMessage(keyExpr)}`
+          `Unknown function \`${keyExpr.operator}\` in GroupBy key function. ${spellCheckMessage(keyExpr)}`
         );
       }
     }

@@ -125,7 +125,7 @@ describe('ce.withValues', () => {
     const expr = ce.parse('a+b');
     expect(() =>
       ce.withValues({ a: 2, b: ce.box(['List', 1, 2]) }, () => expr.evaluate())
-    ).toThrow(/not compatible with the type "real"/);
+    ).toThrow(/not compatible with the type `real`/);
     expect(ce.box('a').value).toBeUndefined();
     expect(ce.box('a').type.toString()).toBe('real');
     expect(expr.evaluate().toString()).toBe('a + b');
@@ -280,7 +280,7 @@ describe('ce.withValues', () => {
     const ce = new ComputeEngine();
     ce.parse('f(t) := a(t+1)').evaluate();
     const before = ce.parse('f(1)').evaluate().toString();
-    expect(() => ce.withValues({ a: 2 }, () => 0)).toThrow(/Declare "a"/);
+    expect(() => ce.withValues({ a: 2 }, () => 0)).toThrow(/Declare `a`/);
     expect(ce.parse('f(1)').evaluate().toString()).toBe(before);
   });
 

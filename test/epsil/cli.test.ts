@@ -320,7 +320,7 @@ describe('Epsil CLI LaTeX', () => {
     const { io, stdout, stderr } = makeIo();
     expect(await main(['--from', 'latex', '-e', '1+'], io)).toBe(1);
     expect(stdout()).toBe('');
-    expect(stderr()).toContain('unexpected operator at `+`');
+    expect(stderr()).toContain('Unexpected operator at `+`');
   });
 });
 
@@ -335,7 +335,7 @@ describe('Epsil CLI check command', () => {
   test('reports syntax errors without evaluating', async () => {
     const { io, stderr } = makeIo();
     expect(await main(['check', '-e', '1 +'], io)).toBe(1);
-    expect(stderr()).toContain('Unexpected symbol "+"');
+    expect(stderr()).toContain('Unexpected symbol `+`');
   });
 
   test('emits a JSON envelope with locations and fix-its', async () => {
@@ -364,7 +364,7 @@ describe('Epsil CLI check command', () => {
         .filter((d: { code: string }) => d.code === 'parallel-accumulator-read')
         .map((d: { message: string }) => d.message)
     ).toEqual([
-      'The body of a "parallel for" loop changes "s" with "+=", so it cannot read "s": its value depends on the order of the passes',
+      'The body of a `parallel for` loop changes `s` with `+=`, so it cannot read `s`: its value depends on the order of the passes',
     ]);
   });
 
@@ -544,7 +544,8 @@ describe('Epsil CLI check: canonicalization-time type errors', () => {
     const { io, stderr } = makeIo();
     expect(await main(['check', '-e', '"a" + 1'], io)).toBe(1);
     expect(stderr()).toContain(
-      'error: Type error: expected `number`, got `string` at `a` in `"a" + 1`'
+      // The text does not quote the source: the block below it shows it.
+      'error: Expected `number`, got `string`\n'
     );
     expect(stderr()).toContain('--> 1:1');
   });
@@ -568,9 +569,13 @@ describe('Epsil CLI check: canonicalization-time type errors', () => {
       start: 14,
       end: 17,
     });
-    // The message quotes the CALL that failed — here the whole statement,
-    // since `x + "a"` is the call.
-    expect(envelope.diagnostics[0].message).toContain('x + "a"');
+    // The text does not name the operand or the call: the range does. The
+    // arguments keep the CALL that failed — here the whole statement, since
+    // `x + "a"` is the call.
+    expect(envelope.diagnostics[0].message).toBe(
+      'Expected `number`, got `string`'
+    );
+    expect(envelope.diagnostics[0].args[1]).toBe('x + "a"');
   });
 
   test('reports one diagnostic per problem, not per cascade', async () => {
@@ -617,13 +622,12 @@ describe('Epsil CLI check: canonicalization-time type errors', () => {
     }
   });
 
-  test('labels a non-type canonicalization error as a static error', async () => {
-    // The walk collects every canonicalization error, not only type errors:
-    // the rendered label follows the code (the diagnostic *code* stays
-    // `static-type-error`).
+  test('a canonicalization error that is not a type error has no label', async () => {
+    // The walk collects every canonicalization error, not only type errors.
+    // The text has no label; the diagnostic code is `static-type-error`.
     const { io, stderr } = makeIo();
     expect(await main(['check', '-e', 'Sqrt(1, 2, 3)'], io)).toBe(1);
-    expect(stderr()).toContain('Static error: unexpected argument');
+    expect(stderr()).toContain('error: Unexpected argument');
   });
 
   test('keeps the readable form of a three-operand type error', async () => {
@@ -632,7 +636,7 @@ describe('Epsil CLI check: canonicalization-time type errors', () => {
     const { io, stderr } = makeIo();
     expect(await main(['check', '-e', '1 |> 2'], io)).toBe(1);
     expect(stderr()).toContain(
-      'Type error: expected `function`, got `2` at `2`'
+      'Expected `function`, got `2` at `2`'
     );
   });
 
@@ -724,7 +728,7 @@ describe('Epsil CLI doc command', () => {
 });
 
 describe('Epsil CLI JSON diagnostics for evaluation', () => {
-  test('prints runtime diagnostics as JSON to stderr', async () => {
+  test('prints the diagnostics of a run as JSON to stderr', async () => {
     const { io, stderr } = makeIo();
     expect(
       await main(
@@ -733,15 +737,15 @@ describe('Epsil CLI JSON diagnostics for evaluation', () => {
       )
     ).toBe(1);
     const diagnostics = JSON.parse(stderr());
-    // The static pass reports the statement first (it is rejected at
-    // canonicalization time); the run reports it again. Both are kept.
+    // The static pass reports the statement (it is rejected at
+    // canonicalization time); the run finds the same error at the same place
+    // and does not report it a second time.
     expect(diagnostics.map((x: { code: string }) => x.code)).toEqual([
       'static-type-error',
-      'runtime-error',
     ]);
-    expect(diagnostics[1]).toMatchObject({
+    expect(diagnostics[0]).toMatchObject({
       severity: 'error',
-      code: 'runtime-error',
+      code: 'static-type-error',
       line: 2,
     });
   });
@@ -760,11 +764,10 @@ describe('Epsil CLI JSON diagnostics for evaluation', () => {
       line: 1,
       column: 1,
     });
-    // Accepted duplication: the same mistake also surfaces at run time
-    // (the offending statement is not the final one).
+    // The run finds the same mistake at the same place (the offending
+    // statement is not the final one) and does not report it a second time.
     expect(diagnostics.map((x: { code: string }) => x.code)).toEqual([
       'static-type-error',
-      'runtime-error',
     ]);
     // The CLI withholds the value when there are error diagnostics.
     expect(stdout()).toBe('');
@@ -792,7 +795,7 @@ describe('Epsil CLI runtime error reporting', () => {
       1
     );
     expect(stdout()).toBe('');
-    expect(stderr()).toContain('error: Runtime error:');
+    expect(stderr()).toContain('error: Expected `number`, got `string`');
     expect(stderr()).toContain('--> 2:1');
     expect(stderr()).toContain('2 | half("ten")');
     expect(stderr()).toContain('^^^^^^^^^^^');
@@ -804,10 +807,10 @@ describe('Epsil CLI runtime error reporting', () => {
     // Since the static pre-pass applies declaration type effects
     // (`applyAssignmentTypeEffect`, 2026-08-18), `s: string` is known BEFORE
     // anything runs and the mismatch is a STATIC type error — it used to
-    // surface only as `Runtime error:` when the statement executed. The
+    // surface only when the statement executed. The
     // anchoring is unchanged: the offending `s` inside `Ln(s, 2)`, not the
     // statement.
-    expect(stderr()).toContain('error: Type error: expected `number`');
+    expect(stderr()).toContain('error: Expected `number`');
     expect(stderr()).toContain('--> 2:4');
     expect(stderr()).toContain('2 | Ln(s, 2)');
   });
@@ -970,18 +973,20 @@ describe('Epsil CLI signature error notes', () => {
     expect(
       await main(['-e', `${FOO}foo("hello")\n42`, '--diagnostics', 'json'], io)
     ).toBe(1);
-    const runtime = JSON.parse(stderr()).find(
-      (x: { code: string }) => x.code === 'runtime-error'
+    // The static check reports the call, and the run does not report it a
+    // second time.
+    const report = JSON.parse(stderr()).find(
+      (x: { code: string }) => x.code === 'static-type-error'
     );
-    expect(runtime.notes[0].message).toContain('has signature');
+    expect(report.notes[0].message).toContain('has signature');
     // A note pointing at a second place carries that place, machine-readable.
-    expect(runtime.notes[1]).toMatchObject({
+    expect(report.notes[1]).toMatchObject({
       message: '`foo` is defined here',
       line: 1,
       column: 10,
     });
     // A prose note carries no location.
-    expect(runtime.notes[0].line).toBeUndefined();
+    expect(report.notes[0].line).toBeUndefined();
   });
 
   test('underlines the argument, not the definition that contains it', async () => {
@@ -1001,11 +1006,10 @@ describe('Epsil CLI signature error notes', () => {
     // Anchoring on the statement would underline the whole definition.
     expect(source.slice(diagnostic.start, diagnostic.end)).toBe('23');
     expect(diagnostic.line).toBe(4);
-    // And the message quotes the CALL that failed, not the definition —
-    // which is all a host that shows only the message (an editor hover) has.
-    expect(diagnostic.message).toBe(
-      'Static error: unexpected argument in `indexOf(digits, cs[i], 23)`'
-    );
+    // The text does not quote the source. The arguments hold the CALL that
+    // failed, not the definition.
+    expect(diagnostic.message).toBe('Unexpected argument');
+    expect(diagnostic.args[1]).toBe('indexOf(digits, cs[i], 23)');
   });
 
   test('checks calls to a function the program itself defines', async () => {
@@ -1017,7 +1021,7 @@ describe('Epsil CLI signature error notes', () => {
     const source = 'function foo(x: string, n: integer) { x }\nfoo("hello")';
     expect(await main(['check', '-e', source, '--json'], io)).toBe(1);
     const [diagnostic] = JSON.parse(stdout()).diagnostics;
-    expect(diagnostic.message).toContain('a required argument is missing');
+    expect(diagnostic.message).toContain('A required argument is missing');
     // And the definition site is reachable from a static diagnostic, which is
     // what makes the "defined here" note appear in an editor.
     expect(diagnostic.notes[1]).toMatchObject({
@@ -1163,7 +1167,7 @@ describe('Epsil CLI evaluation', () => {
       'example.epsil',
       false
     );
-    expect(output).toContain('error: Unexpected symbol "+"');
+    expect(output).toContain('error: Unexpected symbol `+`');
     expect(output).toContain('--> example.epsil:1:3');
     expect(output).toContain('1 | 1 +');
     expect(hasErrors(result)).toBe(true);
@@ -1258,14 +1262,14 @@ describe('Epsil CLI --compile', () => {
     expect(await main(['--compile', '-e', 'x + y'], io)).toBe(1);
     expect(stdout()).toBe('');
     expect(stderr()).toContain(
-      'Runtime error: unbound symbol: `x`, `y` have no value; a compiled program cannot keep a symbol symbolic'
+      'error: Unbound symbol: `x`, `y` have no value; a compiled program cannot keep a symbol symbolic'
     );
   });
 
   test('reports parse errors and static type errors as the interpreter does', async () => {
     const parse = makeIo();
     expect(await main(['--compile', '-e', '1 +'], parse.io)).toBe(1);
-    expect(parse.stderr()).toContain('Unexpected symbol "+"');
+    expect(parse.stderr()).toContain('Unexpected symbol `+`');
     expect(parse.stdout()).toBe('');
 
     const typed = makeIo();
@@ -1290,7 +1294,7 @@ describe('Epsil CLI --compile', () => {
       await main(['--compile', '-e', 'f(n) = f(n + 1) + 1\nf(0)'], io)
     ).toBe(1);
     expect(stdout()).toBe('');
-    expect(stderr()).toContain('Runtime error:');
+    expect(stderr()).toContain('error: Maximum call stack size exceeded');
   });
 
   test('is refused when the REPL would start', async () => {
@@ -1327,7 +1331,7 @@ describe('Epsil CLI --compile', () => {
       )
     ).toBe(1);
     // The cause operand is not rendered as a site ("… at `timeout`").
-    expect(stderr()).toContain('Runtime error: Timeout exceeded\n');
+    expect(stderr()).toContain('error: Timeout exceeded\n');
   });
 
   // Before 2026-10-16 the parse of an Epsil program had no deadline checks:
@@ -1339,6 +1343,6 @@ describe('Epsil CLI --compile', () => {
     expect(
       await main(['--compile', '--time-limit', '1', '-e', source], io)
     ).toBe(1);
-    expect(stderr()).toContain('Runtime error: Timeout exceeded\n');
+    expect(stderr()).toContain('error: Timeout exceeded\n');
   });
 });

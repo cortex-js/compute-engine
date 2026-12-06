@@ -66,7 +66,7 @@ export function macroWriteError(
   name: string
 ): Error {
   return new Error(
-    `${route}(): "${name}" is a macro, which has no value. Declare the macro again in a new scope to change it`
+    `${route}(): \`${name}\` is a macro, which has no value. Declare the macro again in a new scope to change it`
   );
 }
 

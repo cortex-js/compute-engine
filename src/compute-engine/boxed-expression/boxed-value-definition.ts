@@ -565,9 +565,10 @@ export class _BoxedValueDefinition
           : parseType(def.type, ce._typeResolver);
       if (!isValidType(type))
         throw new Error(
-          [`Symbol "${this.name}"`, `The type "${def.type}" is invalid `].join(
-            '\n|   '
-          )
+          [
+            `Symbol \`${this.name}\``,
+            `The type \`${def.type}\` is invalid `,
+          ].join('\n|   ')
         );
       // A declared type may not name the marker `missing`: `Missing` is a
       // result only (`declaredTypeNamesMissing()`). The same channel as an
@@ -580,8 +581,8 @@ export class _BoxedValueDefinition
       )
         throw new Error(
           [
-            `Symbol "${this.name}"`,
-            `The type "${typeToString(type)}" is invalid: ${DECLARED_MISSING_MESSAGE}`,
+            `Symbol \`${this.name}\``,
+            `The type \`${typeToString(type)}\` is invalid: ${DECLARED_MISSING_MESSAGE}`,
           ].join('\n|   ')
         );
 
@@ -591,7 +592,7 @@ export class _BoxedValueDefinition
       // declared type is refused. An inferred type is not checked: it is
       // derived from a value, not written by the author.
       if (!def.inferred)
-        installParameterDefaults(ce, this, `Symbol "${this.name}"`, type);
+        installParameterDefaults(ce, this, `Symbol \`${this.name}\``, type);
 
       this._type = new BoxedType(type, ce._typeResolver);
       this.inferredType = def.inferred ?? false;
@@ -666,7 +667,7 @@ export class _BoxedValueDefinition
             // evaluation inside it) entirely.
             console.assert(
               trustedValueInhabitsDeclaredType(ce, this._value, this._type),
-              `Symbol "${this.name}": the standard-library value "${this._value.toString()}" does not inhabit the declared type "${this._type.toString()}"`
+              `Symbol \`${this.name}\`: the standard-library value \`${this._value.toString()}\` does not inhabit the declared type \`${this._type.toString()}\``
             );
           } else {
             throw declaredTypeError(this.name, this._value, this._type);
@@ -713,8 +714,8 @@ export class _BoxedValueDefinition
     if (this.holdUntil === 'never' && !this.isConstant)
       throw new Error(
         [
-          `Symbol "${this.name}"`,
-          `The "holdUntil" property cannot be "never" for a non-constant symbol`,
+          `Symbol \`${this.name}\``,
+          `The \`holdUntil\` property cannot be \`"never"\` for a non-constant symbol`,
         ].join('\n|   ')
       );
 
@@ -888,7 +889,7 @@ export class _BoxedValueDefinition
       this._isConstant &&
       (record === undefined || record.get(this) !== undefined)
     )
-      throw new Error(`Cannot set value of constant "${this.name}"`);
+      throw new Error(`Cannot set value of constant \`${this.name}\``);
     // An activated definition has no value outside its activations, as its
     // read gives: a write with no activation on the links changes nothing.
     if (record === undefined && isActivatedDefinition(this)) return;
@@ -1876,7 +1877,7 @@ export class _BoxedValueDefinition
     // entry point — say so instead of storing a nonsense type.
     if (typeof t === 'function')
       throw new Error(
-        `The type of "${this.name}" was set to a function. Use "_setType()" to compute a type inside the write's fact-blind bracket.`
+        `The type of \`${this.name}\` was set to a function. Use \`_setType()\` to compute a type inside the write's fact-blind bracket.`
       );
     const callableBefore = containsSignatureArm(this._type?.type);
     this._setType(() => t);
@@ -1923,7 +1924,7 @@ export class _BoxedValueDefinition
       )
     )
       throw new Error(
-        `The type of the constant "${this.name}" cannot be changed`
+        `The type of the constant \`${this.name}\` cannot be changed`
       );
 
     this._type =

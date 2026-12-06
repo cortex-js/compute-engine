@@ -40,7 +40,8 @@ function expectCommonSymbol(
   name: string
 ): Expression {
   const result = commonSymbols[name];
-  if (!result) throw new Error(`Common symbol "${name}" failed to initialize`);
+  if (!result)
+    throw new Error(`Common symbol \`${name}\` failed to initialize`);
   return result;
 }
 

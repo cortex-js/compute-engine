@@ -116,7 +116,7 @@ function rawCallOf(
   const kinds = stored.valueKinds;
   if (kinds !== undefined && kinds.length > 0)
     throw new Error(
-      `The stored code was compiled with the compile contract of the value kind type ${kinds.map((k) => `'${k}'`).join(', ')}, whose run-time checks are functions of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
+      `The stored code was compiled with the compile contract of the value kind type ${kinds.map((k) => `\`${k}\``).join(', ')}, whose run-time checks are functions of the host that compiled it: it cannot be loaded. Run it with the \`run()\` of the compilation result.`
     );
   if (stored.runtimeVersion === undefined)
     throw new Error(

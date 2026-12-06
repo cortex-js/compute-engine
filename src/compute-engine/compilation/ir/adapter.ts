@@ -168,7 +168,7 @@ function refusal(name: IrOptionName, value: unknown): string | undefined {
   switch (name) {
     case 'mode':
       return value !== undefined && value !== 'strict'
-        ? `the option \`mode\` with the value '${String(value)}'`
+        ? `the option \`mode\` with the value \`"${String(value)}"\``
         : undefined;
     default:
       return given(value) ? `the option \`${name}\`` : undefined;
@@ -588,7 +588,7 @@ function compileIr(
     const argument = literal && k < (entry.positional ?? 0);
     const to = argument ? plan : byName;
     const key = argument ? i : name;
-    const label = argument ? `argument ${i + 1}` : `"${name}"`;
+    const label = argument ? `argument ${i + 1}` : `\`${name}\``;
     if (entry.lengthOf[k]) return;
     // A colour input is checked by its read (`color.in`), and is not a
     // number of a batch either.
@@ -618,7 +618,7 @@ function compileIr(
       shared.push(key);
       if (!checks) return;
       to.lists.push(key);
-      to.strings.set(key, `"${name}"`);
+      to.strings.set(key, `\`${name}\``);
       return;
     }
     // A list of rows whose lengths can differ is a list input too.
@@ -667,7 +667,7 @@ function compileIr(
   const note = arrays?.stores === true ? arrayNote(expr.engine) : undefined;
   const named = (arrays?.names ?? []).map((x) => ({
     ...x,
-    check: arrayEntryCheck(expr.engine, x.cells, `The variable "${x.name}"`),
+    check: arrayEntryCheck(expr.engine, x.cells, `The variable \`${x.name}\``),
   }));
   const f: (...args: unknown[]) => unknown =
     arrays === undefined

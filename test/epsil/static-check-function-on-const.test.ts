@@ -10,7 +10,9 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 // as a `static-type-error` with a note on the first declaration.
 //
 
-const DESCRIPTION = (name: string) => `variable redeclaration: ${name}`;
+// The description names the redeclared name: its wording is not the subject.
+const DESCRIPTION = (name: string) =>
+  expect.stringContaining(`\`${name}\``);
 
 function check(source: string) {
   return checkSource(source).diagnostics.map((d) => ({
@@ -47,7 +49,7 @@ describe('EPSIL CHECK: A FUNCTION STATEMENT ON A CONST BINDING', () => {
     const d = check(source);
     expect(d.length).toBe(1);
     expect(d[0].message[0]).toBe('static-type-error');
-    expect(d[0].message[1]).toBe(DESCRIPTION('k'));
+    expect(d[0].message[1]).toEqual(DESCRIPTION('k'));
     expect(d[0].message[3]).toBe('variable-redeclaration');
     expect(d[0].at).toBe('k(x) = x * 2');
     expect(d[0].notes[0].at).toBe('const k = (n) => n');
@@ -71,7 +73,7 @@ describe('EPSIL CHECK: A FUNCTION STATEMENT ON A CONST BINDING', () => {
       'static-type-error',
     ]);
     const stat = r.diagnostics[0];
-    expect(stat.message[1]).toBe(DESCRIPTION('c'));
+    expect(stat.message[1]).toEqual(DESCRIPTION('c'));
     expect(stat.message[3]).toBe('variable-redeclaration');
     expect(source.slice(stat.range[0], stat.range[1])).toBe(
       'function c(x) { x }'

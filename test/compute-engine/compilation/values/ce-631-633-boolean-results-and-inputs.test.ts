@@ -833,7 +833,7 @@ describe('broadcastAsync() scans a boolean column in each inline slice', () => {
     const other = r.broadcastAsync!({ x, c: d });
     d.length = 2;
     await expect(other).rejects.toThrow(
-      /the array for "c" holds 2 cells, the first array 3/
+      /the array for `c` holds 2 cells, the first array 3/
     );
   });
 });

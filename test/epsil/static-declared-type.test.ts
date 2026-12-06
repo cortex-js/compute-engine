@@ -27,7 +27,7 @@ describe('EPSIL STATIC DECLARED-TYPE CHECK — provable mismatches', () => {
     const errors = staticErrors('let s: string = 42');
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain(
-      'The value "42" of type "42" is not compatible with the declared type "string"'
+      'The value `42` of type `42` is not compatible with the declared type `string`'
     );
   });
 
@@ -41,7 +41,7 @@ describe('EPSIL STATIC DECLARED-TYPE CHECK — provable mismatches', () => {
   test('an overlapping-but-wrong closed literal is caught (`let n: integer = 1.5`)', () => {
     const errors = staticErrors('let n: integer = 1.5');
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain('not compatible with the declared type "integer"');
+    expect(errors[0]).toContain('not compatible with the declared type `integer`');
   });
 
   test('a boolean annotation against a number literal is caught', () => {

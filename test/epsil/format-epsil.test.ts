@@ -926,7 +926,7 @@ describe('epsil format', () => {
     const { io, stdout, stderr } = makeIo('let = 3\n');
     expect(await main(['format', '--no-color'], io)).toBe(1);
     expect(stdout()).toBe('');
-    expect(stderr()).toContain('symbol expected');
+    expect(stderr()).toContain('Expected a name');
   });
 });
 

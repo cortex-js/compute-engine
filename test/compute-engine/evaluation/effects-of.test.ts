@@ -460,19 +460,19 @@ describe('Per-position `invokes` — a map, missing indices default to `true`', 
         signature: '(function) -> number',
         invokes: { '-1': false } as any,
       })
-    ).toThrow(/'invokes' field is keyed by operand index/);
+    ).toThrow(/`invokes` field is keyed by operand index/);
     expect(() =>
       new ComputeEngine().declare('BadIndex2', {
         signature: '(function) -> number',
         invokes: { 1.5: false } as any,
       })
-    ).toThrow(/'invokes' field is keyed by operand index/);
+    ).toThrow(/`invokes` field is keyed by operand index/);
     expect(() =>
       new ComputeEngine().declare('BadValue', {
         signature: '(function) -> number',
         invokes: { 0: 'no' } as any,
       })
-    ).toThrow(/'invokes' entry at operand 0 must be a boolean/);
+    ).toThrow(/`invokes` entry at operand 0 must be a boolean/);
   });
 });
 

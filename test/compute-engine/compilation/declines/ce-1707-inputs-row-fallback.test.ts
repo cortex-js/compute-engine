@@ -15,6 +15,7 @@ import {
   withAdmittedValueWrites,
   withoutAdmittedValueWrites,
 } from '../../../../src/compute-engine/boxed-expression/prepared-import-binding';
+import { ConstantAssignmentError } from '../../../../src/compute-engine/constant-assignment-error';
 
 type Json = Parameters<DocumentSyntax['normalize']>[0];
 
@@ -107,7 +108,7 @@ describe('the fallback of an inputs compilation gives a row its value', () => {
       n: 'real',
     });
     expect(() => result.run({ x: 1, n: 0.5, x_w: 10 })).toThrow(
-      /Cannot assign a value to the constant "n"/
+      ConstantAssignmentError
     );
   });
 
@@ -117,21 +118,21 @@ describe('the fallback of an inputs compilation gives a row its value', () => {
     const k = revision.scope.bindings.get('k') as { value: object };
     const write = () => assertWritableImport('k', k.value);
     const rows = new Set([k.value]);
-    expect(write).toThrow(/Cannot assign a value to the constant "k"/);
+    expect(write).toThrow(ConstantAssignmentError);
     withAdmittedValueWrites(rows, () => {
       expect(write).not.toThrow();
       withoutAdmittedValueWrites(() =>
-        expect(write).toThrow(/Cannot assign a value to the constant "k"/)
+        expect(write).toThrow(ConstantAssignmentError)
       );
       expect(write).not.toThrow();
     });
-    expect(write).toThrow(/Cannot assign a value to the constant "k"/);
+    expect(write).toThrow(ConstantAssignmentError);
   });
 
   test('a run key that is not an inputs name still cannot write a row', () => {
     const result = compileIn(['X', 'x']);
     expect(() => result.run({ x: 1, k: 3, x_w: 10 })).toThrow(
-      /Cannot assign a value to the constant "k"/
+      ConstantAssignmentError
     );
   });
 });

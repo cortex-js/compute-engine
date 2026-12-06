@@ -305,7 +305,7 @@ describe('the interval mode: the result contract', () => {
         { vars: { c: 'Math.random()' } },
         /the vars entry of c, which is not a read of the inputs object/,
       ],
-      [{ mode: 'complex' }, /the option `mode` with the value 'complex'/],
+      [{ mode: 'complex' }, /the option `mode` with the value `"complex"`/],
     ] as const)
       expect(declineOf(() => mode(['Add', 'x', 'c'], options)).message).toMatch(
         cause

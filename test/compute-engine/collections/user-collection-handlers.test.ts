@@ -258,7 +258,7 @@ describe('registration-time validation of a handler block', () => {
         },
       })
     ).toThrow(
-      'Operator Definition "BadResult": a collection handler is defined, but the signature "(integer) -> integer" is not a collection type'
+      'Operator Definition `BadResult`: a collection handler is defined, but the signature `(integer) -> integer` is not a collection type'
     );
   });
 
@@ -270,7 +270,7 @@ describe('registration-time validation of a handler block', () => {
         collection: { count: (expr: Expression) => argOf(expr) } as any,
       })
     ).toThrow(
-      'A collection must have at least an "iterator" and a "count" handler'
+      'A collection must have at least an `iterator` and a `count` handler'
     );
   });
 
@@ -286,7 +286,7 @@ describe('registration-time validation of a handler block', () => {
         } as any,
       })
     ).toThrow(
-      'A collection with an "indexWhere" handler must also have an "at" handler'
+      'A collection with an `indexWhere` handler must also have an `at` handler'
     );
   });
 
@@ -301,7 +301,7 @@ describe('registration-time validation of a handler block', () => {
         },
       })
     ).toThrow(
-      `Operator Definition "BadIndexedNoAt" returns an indexed collection, but the 'at' handler is missing`
+      'Operator Definition `BadIndexedNoAt` returns an indexed collection, but the `at` handler is missing'
     );
   });
 });

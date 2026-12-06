@@ -626,7 +626,7 @@ describe('DeclareType statement replacement: dependent ARITY', () => {
     expect(thrown).toBeDefined();
     expect(thrown!.message).toContain('generic-alias-arity');
     expect(thrown!.message).toContain(
-      'The definition of "a1" applies "a2" to 1 type argument'
+      'The definition of `a1` applies `a2` to 1 type argument'
     );
     expect(thrown!.message).toContain('declared with 2 type parameters');
     expect(thrown!.message).toContain('surfaced when `a2` was declared');
@@ -652,7 +652,7 @@ describe('DeclareType statement replacement: dependent ARITY', () => {
     expect(() =>
       ce.declareType('b2', 'tuple<v: integer>', { fromStatement: true })
     ).toThrow(
-      /generic-alias-arity[\s\S]*"b1" applies "b2" to 1 type argument[\s\S]*0 type parameters/
+      /generic-alias-arity[\s\S]*`b1` applies `b2` to 1 type argument[\s\S]*0 type parameters/
     );
     // Rolled back: still generic, still constructible at its clause.
     expect(recordOf(ce, 'b2').typeParams).toHaveLength(1);
@@ -672,7 +672,7 @@ describe('DeclareType statement replacement: dependent ARITY', () => {
         fromStatement: true,
       })
     ).toThrow(
-      /generic-alias-arity[\s\S]*"c1" applies "c2" to 0 type arguments[\s\S]*1 type parameter/
+      /generic-alias-arity[\s\S]*`c1` applies `c2` to 0 type arguments[\s\S]*1 type parameter/
     );
     expect(recordOf(ce, 'c2').typeParams).toBeUndefined();
     expect(ce.type('c2').toString()).toBe('c2');
@@ -718,7 +718,7 @@ describe('DeclareType statement replacement: dependent ARITY', () => {
         fromStatement: true,
       })
     ).toThrow(
-      /generic-alias-arity[\s\S]*"h1" applies "h2" to 1 type argument[\s\S]*2 type parameters/
+      /generic-alias-arity[\s\S]*`h1` applies `h2` to 1 type argument[\s\S]*2 type parameters/
     );
   });
 

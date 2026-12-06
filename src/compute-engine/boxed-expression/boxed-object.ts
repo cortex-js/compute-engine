@@ -457,14 +457,14 @@ export class BoxedObject extends _BoxedExpression implements ObjectInterface {
   _store(name: string, value: Expression): void {
     if (isForeignEngineObject(value, this.engine)) {
       throw new Error(
-        `object-foreign-engine: cannot store an object that belongs to a different engine into "${this.typeName}.${name}"`
+        `object-foreign-engine: cannot store an object that belongs to a different engine into \`${this.typeName}.${name}\``
       );
     }
     if (isRedundantStore(this._slots.get(name), value)) return;
     if (this._version >= COUNTER_LIMIT) {
       console.assert(false, 'Object version counter exhausted');
       throw new Error(
-        `Object version counter exhausted: too many stores to this "${this.typeName}" object`
+        `Object version counter exhausted: too many stores to this \`${this.typeName}\` object`
       );
     }
     this._slots.set(name, value);
@@ -562,7 +562,7 @@ export function makeObject(
   for (const [key, value] of entries) {
     if (isForeignEngineObject(value, ce)) {
       throw new Error(
-        `object-foreign-engine: cannot construct "${typeName}" with a field value that belongs to a different engine`
+        `object-foreign-engine: cannot construct \`${typeName}\` with a field value that belongs to a different engine`
       );
     }
     map.set(key, value);

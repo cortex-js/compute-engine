@@ -191,22 +191,19 @@ type Box = object{n: integer} is Sized {
     // canonicalization code (`CANONICALIZATION_ERROR_CODES` in
     // `src/epsil/static-diagnostics.ts`), and a conformance registers from the
     // canonical handler, so the static pre-pass sees this refusal and reports
-    // it with a source snippet before the evaluation pass reports it again.
-    // That is the house convention for the code — `let x: integer = "abc"`
-    // has separate static+runtime reporting paths. Ordinary Declare refusals
-    // below suppress their duplicate runtime report. The top-level case is the
-    // quiet one: its contract is checked when the definition is INSTALLED, at
-    // evaluation, so canonicalization has nothing to report.
+    // it with a source snippet. The evaluation pass finds the same refusal at
+    // the same place and does not report it a second time. The top-level case
+    // is reported by the run alone: its contract is checked when the
+    // definition is INSTALLED, at evaluation, so canonicalization has nothing
+    // to report.
     expect(inBlock.diagnostics).toEqual([
       expect.stringContaining(`static-type-error|${PURE_VS_RANDOM}`),
-      `runtime-error|${PURE_VS_RANDOM}||incompatible-type`,
     ]);
   });
 
   test('an ordinary declared-type refusal is reported once', () => {
     // Ordinary Declare refusals use the common declaration source metadata
-    // to suppress duplicate runtime reporting. The implementation-block
-    // diagnostics above retain their separate existing paths.
+    // to suppress duplicate runtime reporting.
     const { diagnostics } = run(`let x: integer = "abc"
 1`);
     expect(diagnostics).toHaveLength(1);

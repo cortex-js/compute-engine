@@ -153,7 +153,7 @@ describe('THE DOCUMENTATION OF A PROTOCOL IN THE ENGINE', () => {
         { functions: { size: '(self: Self) -> integer' } },
         { memberDescriptions: { length: 'No such member.' } }
       )
-    ).toThrow(/no member "length"/);
+    ).toThrow(/no member `length`/);
   });
 
   test('the serializer writes the comments back', () => {

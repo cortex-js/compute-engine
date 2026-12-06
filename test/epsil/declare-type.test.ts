@@ -117,13 +117,13 @@ describe('EPSIL TYPE NAMES (host-supplied)', () => {
 
   test('without `typeNames` an unknown name is still a parse-time error', () => {
     expect(diagnosticsOf('let p: hosttype = 1')).toEqual([
-      ['type-annotation-error', 'Unknown type "hosttype"'],
+      ['type-annotation-error', 'Unknown type `hosttype`'],
     ]);
   });
 
   test('a typo is still caught even with other names known', () => {
     expect(diagnosticsOf('let p: hosttyp = 1', ['hosttype'])).toEqual([
-      ['type-annotation-error', 'Unknown type "hosttyp"'],
+      ['type-annotation-error', 'Unknown type `hosttyp`'],
     ]);
   });
 });
@@ -251,7 +251,7 @@ describe('EPSIL GENERIC TYPE ALIASES (lowering)', () => {
   test('the clause names are OUT of scope after the statement', () => {
     expect(
       diagnosticsOf('type alias Pair<T> = tuple<T, T>\nlet q: T = 1')
-    ).toEqual([['type-annotation-error', 'Unknown type "T"']]);
+    ).toEqual([['type-annotation-error', 'Unknown type `T`']]);
   });
 
   test('an empty clause is diagnosed and declares nothing', () => {
@@ -261,7 +261,7 @@ describe('EPSIL GENERIC TYPE ALIASES (lowering)', () => {
       )
     ).toEqual([
       ['empty-type-parameter-clause', 'Pair'],
-      ['type-annotation-error', 'Unknown type "Pair"'],
+      ['type-annotation-error', 'Unknown type `Pair`'],
     ]);
   });
 
@@ -274,7 +274,7 @@ describe('EPSIL GENERIC TYPE ALIASES (lowering)', () => {
       )
     ).toEqual([
       ['duplicate-type-parameter', 'T'],
-      ['type-annotation-error', 'Unknown type "Pair"'],
+      ['type-annotation-error', 'Unknown type `Pair`'],
     ]);
   });
 
@@ -282,7 +282,7 @@ describe('EPSIL GENERIC TYPE ALIASES (lowering)', () => {
     // `where` is the ONE reserved type name (it heads the trailing clause).
     expect(
       diagnosticsOf('type alias Pair<where> = tuple<where, where>')
-    ).toEqual([['type-annotation-error', 'The type name "where" is reserved']]);
+    ).toEqual([['type-annotation-error', 'The type name `where` is reserved']]);
   });
 
   test('…and `forall`, once the prefix syntax was removed, is declarable', () => {
@@ -300,7 +300,7 @@ describe('EPSIL GENERIC TYPE ALIASES (lowering)', () => {
     const source = 'type alias Pair< where> = tuple<where, where>';
     const [, diagnostics] = parseEpsil(source);
     expect(diagnostics.map((d) => d.message)).toEqual([
-      ['type-annotation-error', 'The type name "where" is reserved'],
+      ['type-annotation-error', 'The type name `where` is reserved'],
     ]);
     expect(diagnostics[0].range[0]).toBe(source.indexOf('where'));
     expect(source.slice(diagnostics[0].range[0], source.indexOf('>'))).toBe(
@@ -362,7 +362,7 @@ describe('EPSIL MALFORMED APPLIED ALIAS RECOVERY', () => {
     const source = 'function f(x: nosuch<integer>, y: integer) { y }';
     const [value, diagnostics] = parseEpsil(source);
     expect(diagnostics.map((d) => d.message)).toEqual([
-      ['type-annotation-error', 'Unknown type "nosuch"'],
+      ['type-annotation-error', 'Unknown type `nosuch`'],
     ]);
     expect(serializeEpsil(value!)).toBe('function f(x, y: integer) {y}');
   });
@@ -489,7 +489,7 @@ describe('EPSIL TYPE STATEMENT RECOVERY', () => {
   test('…including when the body is an unknown type name', () => {
     const source = 'type point = nosuchtype\nlet a = 0\na + 1';
     expect(diagnosticsOf(source)).toEqual([
-      ['type-annotation-error', 'Unknown type "nosuchtype"'],
+      ['type-annotation-error', 'Unknown type `nosuchtype`'],
     ]);
     expect(recovered(source)).toBe('let a = 0\na + 1');
   });
@@ -573,21 +573,21 @@ describe('EPSIL TYPE NAME SEEDING', () => {
     // next statement is the one that reports `point` is unknown.
     expect(diagnosticsOf('type point = )bad(\nlet p: point = 1')).toEqual([
       ['type-annotation-error', 'Expected a type'],
-      ['type-annotation-error', 'Unknown type "point"'],
+      ['type-annotation-error', 'Unknown type `point`'],
     ]);
   });
 
   test('an unknown-type body un-seeds the name', () => {
     expect(diagnosticsOf('type point = nosuchtype\nlet p: point = 1')).toEqual([
-      ['type-annotation-error', 'Unknown type "nosuchtype"'],
-      ['type-annotation-error', 'Unknown type "point"'],
+      ['type-annotation-error', 'Unknown type `nosuchtype`'],
+      ['type-annotation-error', 'Unknown type `point`'],
     ]);
   });
 
   test('a MALFORMED generic clause un-seeds its name too', () => {
     expect(diagnosticsOf('type gen<> = tuple<T, T>\nlet p: gen = 1')).toEqual([
       ['empty-type-parameter-clause', 'gen'],
-      ['type-annotation-error', 'Unknown type "gen"'],
+      ['type-annotation-error', 'Unknown type `gen`'],
     ]);
   });
 
@@ -608,8 +608,8 @@ describe('EPSIL TYPE NAME SEEDING', () => {
       )
     ).toEqual([
       ['type-declaration-not-top-level', 'inner'],
-      ['type-annotation-error', 'Unknown type "inner"'],
-      ['type-annotation-error', 'Unknown type "inner"'],
+      ['type-annotation-error', 'Unknown type `inner`'],
+      ['type-annotation-error', 'Unknown type `inner`'],
     ]);
   });
 
@@ -620,8 +620,8 @@ describe('EPSIL TYPE NAME SEEDING', () => {
       )
     ).toEqual([
       ['type-declaration-not-top-level', 'inner'],
-      ['type-annotation-error', 'Unknown type "inner"'],
-      ['type-annotation-error', 'Unknown type "inner"'],
+      ['type-annotation-error', 'Unknown type `inner`'],
+      ['type-annotation-error', 'Unknown type `inner`'],
     ]);
   });
 
@@ -632,7 +632,7 @@ describe('EPSIL TYPE NAME SEEDING', () => {
       )
     ).toEqual([
       ['type-declaration-not-top-level', 'inner'],
-      ['type-annotation-error', 'Unknown type "inner"'],
+      ['type-annotation-error', 'Unknown type `inner`'],
     ]);
   });
 
@@ -643,8 +643,8 @@ describe('EPSIL TYPE NAME SEEDING', () => {
       )
     ).toEqual([
       ['type-declaration-not-top-level', 'deep'],
-      ['type-annotation-error', 'Unknown type "deep"'],
-      ['type-annotation-error', 'Unknown type "deep"'],
+      ['type-annotation-error', 'Unknown type `deep`'],
+      ['type-annotation-error', 'Unknown type `deep`'],
     ]);
   });
 
@@ -915,14 +915,14 @@ describe('EPSIL TYPE DECLARATIONS (end-to-end)', () => {
     );
     expect(r.diagnostics.map((d) => d.message)).toEqual([
       ['type-declaration-not-top-level', 'inner'],
-      ['type-annotation-error', 'Unknown type "inner"'],
+      ['type-annotation-error', 'Unknown type `inner`'],
     ]);
     // Nothing landed in the engine registry…
     expect(() => ce.type('inner')).toThrow();
     // …and a next cell's annotation errors at parse time.
     const r2 = executeEpsil(ce, 'let z: inner = (3, 4)\nz');
     expect(r2.diagnostics.map((d) => d.message)).toEqual([
-      ['type-annotation-error', 'Unknown type "inner"'],
+      ['type-annotation-error', 'Unknown type `inner`'],
     ]);
   });
 
@@ -1349,7 +1349,7 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     const messages = r.diagnostics.map((d) => d.message);
     expect(messages.map((m) => m[0])).toEqual(['static-type-error']);
     expect(messages[0][3]).toBe('incompatible-type');
-    expect(String(messages[0][1])).toContain('declared type "pt"');
+    expect(String(messages[0][1])).toContain('declared type `pt`');
   });
 
   test('equality is structural over the tag (D9)', () => {
@@ -1446,7 +1446,7 @@ describe('EPSIL RECURSIVE TYPES', () => {
           );
           expect(statics).toHaveLength(1);
           expect(String(statics[0].message[1])).toContain(
-            'not compatible with the declared type "json"'
+            'not compatible with the declared type `json`'
           );
           expect(statics[0].code).toBe('incompatible-type');
           expect(runtime).toHaveLength(0);
@@ -1719,7 +1719,7 @@ describe('EPSIL TYPE RE-DECLARATION (dependent arity)', () => {
     expect(r2.value.operator).toBe('Error');
     const s = r2.value.toString();
     expect(s).toContain('generic-alias-arity');
-    expect(s).toContain('The definition of \\"a1\\" applies \\"a2\\"');
+    expect(s).toContain('The definition of `a1` applies `a2`');
     expect(s).toContain('surfaced when `a2` was declared');
 
     // Left in run 1's state: both types still usable at their old clauses.
@@ -1777,7 +1777,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     expect(r.value.operator).toBe('Error');
     const s = r.value.toString();
     expect(s).toContain('generic-alias-arity');
-    expect(s).toContain('The signature of \\"f\\" applies \\"Foo\\"');
+    expect(s).toContain('The signature of `f` applies `Foo`');
     expect(s).toContain('surfaced when `Foo` was declared');
 
     // Rolled back: `Foo` is plain again and `f` is still callable.
@@ -1823,7 +1823,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
       expect(v.operator).toBe('Error');
       const s = v.toString();
       expect(s).toContain('generic-alias-arity');
-      expect(s).toContain('The signature of \\"holder\\" applies \\"Wrap\\"');
+      expect(s).toContain('The signature of `holder` applies `Wrap`');
     }
   });
 
@@ -1840,7 +1840,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     expect(r.value.operator).toBe('Error');
     const s = r.value.toString();
     expect(s).toContain('generic-alias-bound');
-    expect(s).toContain('The definition of \\"holder\\" applies \\"bx\\"');
+    expect(s).toContain('The definition of `holder` applies `bx`');
     expect(s).toContain('surfaced when `bx` was declared');
 
     // Rolled back: the clause is unbounded again, so `bx<string>` still builds.
@@ -1857,7 +1857,7 @@ describe('EPSIL TYPE RE-DECLARATION (value dependents and bounds)', () => {
     expect(r.value.operator).toBe('Error');
     const s = r.value.toString();
     expect(s).toContain('generic-alias-bound');
-    expect(s).toContain('The signature of \\"h\\" applies \\"cx\\"');
+    expect(s).toContain('The signature of `h` applies `cx`');
 
     expect(recordOf(ce, 'cx').typeParams[0].bound).toBeUndefined();
     expect(ce.box('h').type.toString()).toBe('(cx<string>) -> integer');

@@ -1,6 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
-import { withoutUnreadLocals } from '../utils';
+import { declareHidden, withoutUnreadLocals } from '../utils';
 
 //
 // A list with a failed cell is a collection that can be iterated
@@ -122,17 +122,18 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
   });
 
   test('a failed call in a header is reported once', () => {
-    // The parameter of `g` is typed, so the error is at the call.
+    // The parameter of `g` is typed, so the error is at the call. The value
+    // of the argument is hidden from the static check, so that the run finds
+    // the error.
     const source =
-      'function g(s: number) -> number { s + 1 }\nlet s = 0\nfor x in [1, g("a"), 3] { s = s + x }\ns';
-    const result = executeEpsil(new ComputeEngine(), source);
+      'function g(s: number) -> number { s + 1 }\nlet s = 0\nfor x in [1, g(hidden("a")), 3] { s = s + x }\ns';
+    const result = executeEpsil(declareHidden(new ComputeEngine()), source);
     const at = result.diagnostics.map(
       (d) => `${String(d.message[0])} ${source.slice(d.range[0], d.range[1])}`
     );
     expect(at).toEqual([
-      'static-type-error "a"',
-      'runtime-error "a"',
-      'runtime-error for x in [1, g("a"), 3] { s = s + x }',
+      'runtime-error hidden("a")',
+      'runtime-error for x in [1, g(hidden("a")), 3] { s = s + x }',
     ]);
   });
 

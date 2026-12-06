@@ -102,8 +102,8 @@ export function validatePattern(pattern: Expression): void {
       const nextDesc =
         nextType === 'Sequence' ? 'sequence' : 'optional sequence';
       throw new Error(
-        `Invalid pattern: ${currentDesc} wildcard '${wildcardName(current)}' ` +
-          `cannot be followed by ${nextDesc} wildcard '${wildcardName(next)}'`
+        `Invalid pattern: ${currentDesc} wildcard \`${wildcardName(current)}\` ` +
+          `cannot be followed by ${nextDesc} wildcard \`${wildcardName(next)}\``
       );
     }
   }

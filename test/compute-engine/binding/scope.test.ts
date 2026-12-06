@@ -49,7 +49,7 @@ describe('DECLARING', () => {
     ce.declare('d', { type: 'number' });
 
     expect(() => ce.declare('d', { type: 'boolean' })).toThrow(
-      `The symbol "d" is already declared`
+      `The symbol \`d\` is already declared`
     );
   });
 
@@ -73,7 +73,7 @@ describe('DECLARING', () => {
     const ce2 = new ComputeEngine();
     ce2.declare('e', { type: 'number' });
     expect(() => ce2.declare('e', { type: 'boolean' })).toThrow(
-      `The symbol "e" is already declared`
+      `The symbol \`e\` is already declared`
     );
   });
 
@@ -85,7 +85,7 @@ describe('DECLARING', () => {
     const ce2 = new ComputeEngine();
     ce2.declare('Sq', { evaluate: ([x]) => x.mul(x) });
     expect(() => ce2.declare('Sq', { evaluate: () => ce2.number(-1) })).toThrow(
-      `The symbol "Sq" is already declared in this scope`
+      `The symbol \`Sq\` is already declared in this scope`
     );
     expect(ce2.box(['Sq', 3]).evaluate().toString()).toBe('9');
   });
@@ -101,7 +101,7 @@ describe('DECLARING', () => {
         signature: '(number) -> number',
         evaluate: () => ce2.number(-1),
       })
-    ).toThrow(`The symbol "Sq" is already declared in this scope`);
+    ).toThrow(`The symbol \`Sq\` is already declared in this scope`);
   });
 
   test('re-declaring an operator with only a canonical handler throws', () => {
@@ -111,7 +111,7 @@ describe('DECLARING', () => {
     });
     expect(() =>
       ce2.declare('Twice', { evaluate: () => ce2.number(-1) })
-    ).toThrow(`The symbol "Twice" is already declared in this scope`);
+    ).toThrow(`The symbol \`Twice\` is already declared in this scope`);
   });
 
   test('re-declaring an operator with only an sgn handler throws', () => {
@@ -119,7 +119,7 @@ describe('DECLARING', () => {
     ce2.declare('Pos', { sgn: () => 'positive' });
     expect(() =>
       ce2.declare('Pos', { evaluate: () => ce2.number(-1) })
-    ).toThrow(`The symbol "Pos" is already declared in this scope`);
+    ).toThrow(`The symbol \`Pos\` is already declared in this scope`);
   });
 
   test('re-declaring an operator marked with an inferred signature and a lazy flag throws', () => {
@@ -133,7 +133,7 @@ describe('DECLARING', () => {
     });
     expect(() =>
       ce2.declare('Held', { evaluate: () => ce2.number(-1) })
-    ).toThrow(`The symbol "Held" is already declared in this scope`);
+    ).toThrow(`The symbol \`Held\` is already declared in this scope`);
   });
 
   test('re-declaring an operator marked with an inferred signature and pure: false throws', () => {
@@ -147,7 +147,7 @@ describe('DECLARING', () => {
     });
     expect(() =>
       ce2.declare('Impure', { evaluate: () => ce2.number(-1) })
-    ).toThrow(`The symbol "Impure" is already declared in this scope`);
+    ).toThrow(`The symbol \`Impure\` is already declared in this scope`);
   });
 
   test('re-declaring an operator with only a complexity throws', () => {
@@ -155,14 +155,14 @@ describe('DECLARING', () => {
     ce2.declare('Heavy', { complexity: 3 });
     expect(() =>
       ce2.declare('Heavy', { evaluate: () => ce2.number(-1) })
-    ).toThrow(`The symbol "Heavy" is already declared in this scope`);
+    ).toThrow(`The symbol \`Heavy\` is already declared in this scope`);
   });
 
   test('re-declaring a function assigned from a literal throws', () => {
     const ce2 = new ComputeEngine();
     ce2.assign('sq', ce2.parse('x \\mapsto x^2'));
     expect(() => ce2.declare('sq', { evaluate: () => ce2.number(-1) })).toThrow(
-      `The symbol "sq" is already declared in this scope`
+      `The symbol \`sq\` is already declared in this scope`
     );
     expect(ce2.box(['sq', 3]).evaluate().toString()).toBe('9');
   });
@@ -243,7 +243,7 @@ describe('DECLARING', () => {
       ['h', 5],
     ] as any);
     expect(() => late.evaluate()).toThrow(
-      `The symbol "h" is already declared in this scope`
+      `The symbol \`h\` is already declared in this scope`
     );
   });
 
@@ -421,7 +421,7 @@ describe('CONSTANTS', () => {
   });
   test("Constants can't be changed", () => {
     expect(() => (ce.expr('c').value = 0)).toThrow(
-      `The value of the constant "c" cannot be changed`
+      `The value of the constant \`c\` cannot be changed`
     );
   });
   test('Access value-less constants', () => {

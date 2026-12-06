@@ -13,7 +13,7 @@ the documentation test suite and its `// ➔` output verified, so nothing here
 can drift from the implementation.
 
 **What carries over.** The shape of a program: sequential statements,
-lexically scoped functions, closures, first-class lambdas, `map`/`filter`, a
+lexically scoped functions, closures, first-class function literals, `map`/`filter`, a
 `for x in collection` loop, the conditional expression `a if c else b`,
 arbitrary-precision integers, `%` with Python's sign convention, negative
 indices, chained comparisons, and `**` for exponentiation.

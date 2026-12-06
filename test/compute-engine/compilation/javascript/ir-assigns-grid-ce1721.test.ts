@@ -156,7 +156,7 @@ let tick = (t: real) => do { g = map(i => map(j => 1 - g[i][j], Range(1, n)), Ra
     const { run } = compiled(fn(ce, 'tick'));
     ce.assign('g', undefined);
     expect(() => run(16)).toThrow(
-      'The variable "g" that the compiled function assigns holds no value'
+      'The variable `g` that the compiled function assigns holds no value'
     );
   });
 

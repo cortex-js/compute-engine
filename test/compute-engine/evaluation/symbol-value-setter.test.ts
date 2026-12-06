@@ -81,7 +81,7 @@ describe('BoxedSymbol.value setter', () => {
     ce.declare('c', { type: 'number', value: 5, isConstant: true });
     expect(() => {
       ce.box('c').value = ce.parse('x \\mapsto x + 1');
-    }).toThrow(`The value of the constant "c" cannot be changed`);
+    }).toThrow(`The value of the constant \`c\` cannot be changed`);
     expect(ce.box('c').evaluate().toString()).toEqual('5');
   });
 

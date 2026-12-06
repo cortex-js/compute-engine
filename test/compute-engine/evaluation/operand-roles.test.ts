@@ -236,7 +236,7 @@ describe('THE ROLES OF A DEFINITION', () => {
         signature: '(any) -> any',
         operands: () => [{ kind: 'nonsense' } as never],
       })
-    ).toThrow(/unknown operand role "nonsense"/);
+    ).toThrow(/unknown operand role `nonsense`/);
   });
 
   test('a `raw` role requires `lazy`', () => {
@@ -246,7 +246,7 @@ describe('THE ROLES OF A DEFINITION', () => {
         signature: '(any) -> any',
         operands: () => [{ kind: 'raw' }],
       })
-    ).toThrow(/requires 'lazy'/);
+    ).toThrow(/requires `lazy`/);
     // A handler that gives one role per operand is checked at declaration
     // too.
     expect(() =>
@@ -254,7 +254,7 @@ describe('THE ROLES OF A DEFINITION', () => {
         signature: '(any*) -> any',
         operands: (ops) => ops.map(() => ({ kind: 'raw' })),
       })
-    ).toThrow(/requires 'lazy'/);
+    ).toThrow(/requires `lazy`/);
   });
 
   test('a `held` role on a lazy operator is refused', () => {
@@ -265,7 +265,7 @@ describe('THE ROLES OF A DEFINITION', () => {
         signature: '(any) -> any',
         operands: () => [{ kind: 'held' }],
       })
-    ).toThrow(/"held" is not valid on a 'lazy' operator.*"raw"/);
+    ).toThrow(/`held` is not valid on a `lazy` operator.*`raw`/);
   });
 
   test('a handler that does not return an array is refused', () => {
@@ -744,7 +744,7 @@ describe('A HOST BINDER DECLARED WITH OPERAND ROLES', () => {
         signature: '(any, any) -> any',
         scoped: (() => []) as never,
       })
-    ).toThrow(/'scoped' flag is a boolean.*'operands'/);
+    ).toThrow(/`scoped` flag is a boolean.*`operands`/);
   });
 
   test('a `bound` role given only for an application is refused', () => {
@@ -759,7 +759,7 @@ describe('A HOST BINDER DECLARED WITH OPERAND ROLES', () => {
         ops.map(() => (ops.length > 3 ? { kind: 'bound' } : { kind: 'raw' })),
     });
     expect(() => ce.box(['Late', 'a', 'b', 'c', 'd'])).toThrow(
-      /"bound" is given for an application.*declared as a binder/
+      /`bound` is given for an application.*declared as a binder/
     );
   });
 });

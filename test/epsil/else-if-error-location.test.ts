@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { declareHidden } from '../utils';
 
 //
 // The source range of an error whose frames name the same operator more than
@@ -19,7 +20,7 @@ function run(source: string): {
   at: string[];
   frames: string[];
 } {
-  const result = executeEpsil(new ComputeEngine(), source);
+  const result = executeEpsil(declareHidden(new ComputeEngine()), source);
   return {
     diagnostics: result.diagnostics,
     // The source text under each diagnostic.
@@ -171,14 +172,14 @@ describe('WHEN THE WALK CANNOT DECIDE', () => {
 
 describe('NESTED CALLS OF ONE OPERATOR', () => {
   test('a runtime error inside the second argument of the outer call', () => {
-    const r = run('Arctan2(1, Arctan2("a", 1))\n1');
+    const r = run('Arctan2(1, Arctan2(hidden("a"), 1))\n1');
     const runtime = r.diagnostics.findIndex(
       (d) => d.message[0] === 'runtime-error'
     );
     expect(r.frames[runtime]).toBe(
       'in Arctan2 argument 1, in Arctan2 argument 2'
     );
-    expect(r.at[runtime]).toBe('"a"');
+    expect(r.at[runtime]).toBe('hidden("a")');
   });
 
   test('a static error has one frame: the argument must contain the error', () => {
@@ -303,18 +304,22 @@ describe('A FRAME OF AN OPERATOR THAT REORDERS ITS OPERANDS', () => {
   });
 
   test('two calls of ln in a sum: not the argument of the other one', () => {
-    const source = 'let v = x + ln("a") + ln(2)\n1';
-    const r = executeEpsil(new ComputeEngine(), source);
+    const source = 'let a: any = hidden("a")\nlet v = x + ln(a) + ln(2)\n1';
+    const r = executeEpsil(declareHidden(new ComputeEngine()), source);
     const d = r.diagnostics.find((x) => x.message[0] === 'runtime-error');
     expect(d!.message[2]).toBe('in Ln argument 1, in Add argument 2');
     const at = source.slice(d!.range[0], d!.range[1]);
-    expect(at).toBe('"a"');
+    expect(at).toBe('a');
   });
 
   test('an operand that the sum refuses keeps its written position', () => {
     expect(run('let v = "a" + 1\nv').at).toContain('"a"');
+    // The static check reports the operand, and the run does not report it
+    // a second time.
     const r = run('let n = 1\nlet v = 1 + n * "a" + 2\nv');
-    expect(r.frames).toContain('in Multiply argument 2, in Add argument 2');
-    expect(r.at.every((x) => x === '"a"')).toBe(true);
+    expect(r.diagnostics.map((d) => d.message[0])).toEqual([
+      'static-type-error',
+    ]);
+    expect(r.at).toEqual(['"a"']);
   });
 });

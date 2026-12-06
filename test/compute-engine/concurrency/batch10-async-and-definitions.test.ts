@@ -270,12 +270,14 @@ describe('a dependent whose rebuilt body is invalid gives no value', () => {
       ce.parse(latex).json;
     const { value, diagnostics } = executeEpsil(ce, source, { parseLatex });
     expect(value.toString()).toBe('g(1)');
-    // The type error is reported in both orders.
+    // The type error is reported in both orders, by the static check or by
+    // the run.
     expect(
       diagnostics.some(
         (d) =>
           Array.isArray(d.message) &&
-          d.message[0] === 'runtime-error' &&
+          (d.message[0] === 'static-type-error' ||
+            d.message[0] === 'runtime-error') &&
           d.message[3] === 'incompatible-type'
       )
     ).toBe(true);

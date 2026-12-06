@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { TypeCompatibilityError } from '../../../src/compute-engine/boxed-expression/type-compatibility-error';
 import {
   stripMissingFromType,
   typeContainsMissing,
@@ -186,7 +187,7 @@ describe('a genuinely incompatible value is still refused', () => {
     const ce = new ComputeEngine();
     ce.declare('P', 'tuple<number, number>');
     expect(() => ce.assign('P', ce.box(['List', 1, 2]))).toThrow(
-      /is not compatible with the type "tuple<number, number>"/
+      TypeCompatibilityError
     );
   });
 
@@ -194,7 +195,7 @@ describe('a genuinely incompatible value is still refused', () => {
     const ce = new ComputeEngine();
     ce.declare('s', 'number');
     expect(() => ce.assign('s', ce.string('hello'))).toThrow(
-      /is not compatible with the type "number"/
+      TypeCompatibilityError
     );
   });
 
@@ -204,7 +205,7 @@ describe('a genuinely incompatible value is still refused', () => {
     ce.declare('s', 'number');
     expect(() =>
       ce.assign('s', ce.parse('\\text{hello}\\left\\{a>0\\right\\}'))
-    ).toThrow(/is not compatible with the type "number"/);
+    ).toThrow(TypeCompatibilityError);
   });
 });
 
@@ -263,7 +264,7 @@ describe('a declared element contract and an absent cell', () => {
         'W',
         ce.box(['Dictionary', ['Tuple', { str: 'x' }, gatedScalar(ce)]])
       )
-    ).toThrow(/is not compatible with the type "record\{x: string\}"/);
+    ).toThrow(TypeCompatibilityError);
   });
 });
 

@@ -208,7 +208,7 @@ describe('A declared collection refuses a value with a failed element', () => {
       ['Dictionary', ['Tuple', "'k'", ['List', 1, ERR]]],
     ],
   ])('%s refuses %j', (type, value) => {
-    expect(assign(type, value)).toThrow(/failed element "Error\("oops"\)"/);
+    expect(assign(type, value)).toThrow(/failed element `Error\("oops"\)`/);
   });
 
   test.each([
@@ -335,7 +335,7 @@ describe('The refusal message of a failed element', () => {
     const engine = scopedEngine;
     engine.declare('s', 'list<number>');
     expect(() => engine.assign('s', ['List', 1, ERR])).toThrow(
-      /The value "\[1,Error\("oops"\)\]" is not compatible with the type "list<number>"\n\|   The value holds the failed element/
+      /The value `\[1,Error\("oops"\)\]` is not compatible with the type `list<number>`\n\|   The value holds the failed element/
     );
     // The error value has no value type: it does not read "got vector<…>".
     const result = engine.box(['Assign', 's', ['List', 1, ERR]]).evaluate();
@@ -346,7 +346,7 @@ describe('The refusal message of a failed element', () => {
     const engine = scopedEngine;
     engine.declare('s', 'list<number>');
     expect(() => engine.assign('s', ['List', { str: 'a' }, ERR])).toThrow(
-      /of type "list<string\^2>" is not compatible with the type "list<number>"\n\|   The value holds the failed element/
+      /of type `list<string\^2>` is not compatible with the type `list<number>`\n\|   The value holds the failed element/
     );
   });
 

@@ -96,7 +96,7 @@ describe('CE-489: a recursive alias at a declared point parameter', () => {
   test('a value that is not a nesting of points is refused', () => {
     const ce = engine(RECURSIVE);
     expect(() => ce.assign('y', ce.box(['List', ['Tuple', 1, 2], 3]))).toThrow(
-      /not compatible with the type "A"/
+      /not compatible with the type `A`/
     );
     // At a `broadcastable<P>` parameter the literal maps, and the element
     // that is not a point is an `incompatible-type` error in its own cell
@@ -158,7 +158,7 @@ describe('CE-489: a recursive alias at a declared point parameter', () => {
     expect(e.type.toString()).toBe('error');
     expect(e.evaluate().type.toString()).toBe('error');
     expect(() => ce.assign('y', ce.box(POINTS as any))).toThrow(
-      /not compatible with the type "A"/
+      /not compatible with the type `A`/
     );
   });
 });

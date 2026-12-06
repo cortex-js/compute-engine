@@ -482,14 +482,14 @@ export function declareProtocolImpl(
 ): void {
   assertDocumentRegistryWritable(ce);
   if (!isValidTypeName(name))
-    throw Error(`The protocol name "${name}" is invalid`);
+    throw Error(`The protocol name \`${name}\` is invalid`);
   if (isReservedProtocolName(name))
-    throw Error(`The protocol name "${name}" is reserved`);
+    throw Error(`The protocol name \`${name}\` is reserved`);
   // Protocols and types share a namespace, so a protocol may not shadow either
   // a built-in or a declared type. `declareType()` enforces the reverse case.
   if (isValidPrimitiveType(name) || isDeclaredTypeName(ce, name))
     throw Error(
-      `The protocol name "${name}" is already a type; protocols and types share no names`
+      `The protocol name \`${name}\` is already a type; protocols and types share no names`
     );
 
   const registry = ce._protocolRegistry;
@@ -506,7 +506,7 @@ export function declareProtocolImpl(
     // statement batch, such as an edited notebook cell. A host
     // declaration is never replaced — it throws, like `ce.declareType()`.
     if (!fromStatement || !existing.declaredByStatement)
-      throw Error(`The protocol "${name}" is already declared`);
+      throw Error(`The protocol \`${name}\` is already declared`);
     // The canonical and evaluate handlers of one statement run back-to-back.
     // Their shared origin stamp proves the record already contains this exact
     // registration, so the second pass is a no-op. A rejected replacement
@@ -521,13 +521,13 @@ export function declareProtocolImpl(
 
   for (const [member, signature] of Object.entries(members?.functions ?? {})) {
     if (!isValidTypeName(member))
-      throw Error(`The protocol member name "${member}" is invalid`);
+      throw Error(`The protocol member name \`${member}\` is invalid`);
     // The accessor prefixes are the mangling an implementation block uses for
     // a PROPERTY handler, so a function requirement spelled with one could
     // never be implemented — validation would read the key as an accessor.
     if (member.startsWith(GET_PREFIX) || member.startsWith(SET_PREFIX))
       throw Error(
-        `The protocol member name "${member}" is reserved: the \`${GET_PREFIX}\` and \`${SET_PREFIX}\` prefixes name property accessors`
+        `The protocol member name \`${member}\` is reserved: the \`${GET_PREFIX}\` and \`${SET_PREFIX}\` prefixes name property accessors`
       );
     let parsed: Type;
     try {
@@ -554,10 +554,10 @@ export function declareProtocolImpl(
   for (const kind of ['readonly', 'readwrite'] as const) {
     for (const [member, type] of Object.entries(members?.[kind] ?? {})) {
       if (!isValidTypeName(member))
-        throw Error(`The protocol member name "${member}" is invalid`);
+        throw Error(`The protocol member name \`${member}\` is invalid`);
       if (validated[member] !== undefined)
         throw Error(
-          `The protocol "${name}" declares the member "${member}" twice`
+          `The protocol \`${name}\` declares the member \`${member}\` twice`
         );
       try {
         parseType(type, resolver);
@@ -578,7 +578,7 @@ export function declareProtocolImpl(
       throw Error(`The description of \`${name}.${member}\` is not a string`);
     if (validated[member] === undefined)
       throw Error(
-        `The protocol "${name}" has no member "${member}" to describe`
+        `The protocol \`${name}\` has no member \`${member}\` to describe`
       );
     validated[member].description = text;
   }
@@ -586,7 +586,7 @@ export function declareProtocolImpl(
     options?.description !== undefined &&
     typeof options.description !== 'string'
   )
-    throw Error(`The description of the protocol "${name}" is not a string`);
+    throw Error(`The description of the protocol \`${name}\` is not a string`);
 
   // The parent list, validated like the members before anything is touched.
   const parents = validatedParents(ce, name, options?.extends);
@@ -837,7 +837,7 @@ function assertV1MemberShape(
   );
   if (selfDefault !== undefined)
     throw Error(
-      `${subject} declares a default value on the parameter${selfDefault.name === undefined ? '' : ` "${selfDefault.name}"`} of type \`${typeToString(selfDefault.type)}\`; a default value of a protocol member cannot be on a parameter whose type mentions \`Self\``
+      `${subject} declares a default value on the parameter${selfDefault.name === undefined ? '' : ` \`${selfDefault.name}\``} of type \`${typeToString(selfDefault.type)}\`; a default value of a protocol member cannot be on a parameter whose type mentions \`Self\``
     );
   checkParameterDefaultsUnboxed(ce, subject, signature);
 }
@@ -2368,7 +2368,7 @@ export function refreshSumConformances(
       );
       if (failure !== null)
         throw Error(
-          `The sum type "${sumName}" gained the variant "${variant}", and re-running its conformance to the protocol "${record.name}" failed: ${failure.toString()}`
+          `The sum type \`${sumName}\` gained the variant \`${variant}\`, and re-running its conformance to the protocol \`${record.name}\` failed: ${failure.toString()}`
         );
       // The block was authored in an earlier batch, and this registration only
       // carries it to a variant the sum has just gained. Left stamped with the

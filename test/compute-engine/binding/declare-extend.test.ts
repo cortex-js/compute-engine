@@ -181,7 +181,7 @@ describe('declare extend: the subtype rule', () => {
     const before = ce.lookupDefinition('Q')!.operator!;
     expect(() =>
       ce.declare('Q', { signature: '(any*) -> any' }, { extend: true })
-    ).toThrow(/is not a subtype of the current signature "\(value\+\) -> value"/);
+    ).toThrow(/is not a subtype of the current signature `\(value\+\) -> value`/);
     expect(ce.lookupDefinition('Q')!.operator).toBe(before);
   });
 
@@ -244,7 +244,7 @@ describe('declare extend: errors', () => {
     const ce = new ComputeEngine();
     expect(() =>
       ce.declare('NotDeclared', { description: 'x' }, { extend: true })
-    ).toThrow(/Cannot extend "NotDeclared": it has no definition to extend/);
+    ).toThrow(/Cannot extend `NotDeclared`: it has no definition to extend/);
   });
 
   test('a value definition', () => {
@@ -578,7 +578,7 @@ describe('declare extend: a standard-library operator stays a library operator',
         { commutative: false, commutativeOrder: () => 0 },
         { extend: true }
       )
-    ).toThrow(/'commutativeOrder' handler requires the 'commutative' flag/);
+    ).toThrow(/the `commutativeOrder` handler requires the `commutative` flag/);
   });
 });
 

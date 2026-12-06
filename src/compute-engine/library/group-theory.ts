@@ -1234,7 +1234,7 @@ export function loadGroupTheory(
     const mint = options.mint ?? true;
     if (ce._protocolRegistry[name] !== undefined)
       throw new Error(
-        `The type name "${name}" is already a protocol; protocols and types share no names`
+        `The type name \`${name}\` is already a protocol; protocols and types share no names`
       );
     const record = ce._typeRegistry[name];
     if (
@@ -1243,18 +1243,18 @@ export function loadGroupTheory(
       (options.alias === true || mint)
     )
       throw new Error(
-        `The type "${name}" is the type of a value kind: it can only be declared again as a nominal type defined as exactly \`value\`, without type parameters and with \`{ mint: false }\``
+        `The type \`${name}\` is the type of a value kind: it can only be declared again as a nominal type defined as exactly \`value\`, without type parameters and with \`{ mint: false }\``
       );
     if (record !== undefined && record.def === undefined) {
       const mismatch = [...(forwardArities(record) ?? [])].find((n) => n !== 0);
       if (mismatch !== undefined)
         throw new TypeVariableError(
           'generic-alias-arity',
-          `The type "${name}" is declared with 0 type parameters, but an earlier forward reference applies it to ${mismatch} type argument${mismatch === 1 ? '' : 's'}`
+          `The type \`${name}\` is declared with 0 type parameters, but an earlier forward reference applies it to ${mismatch} type argument${mismatch === 1 ? '' : 's'}`
         );
     }
     if (record?.def !== undefined)
-      throw new Error(`The type "${name}" is already defined`);
+      throw new Error(`The type \`${name}\` is already defined`);
     if (mint) checkTypeConstructorNamespace(constructorScope, name);
   }
   // Any other refusal is a defect of this module or of the engine. The

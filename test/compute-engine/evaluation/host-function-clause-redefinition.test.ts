@@ -86,7 +86,7 @@ describe('A HOST FUNCTION REDEFINED BY AN EPSIL FUNCTION STATEMENT', () => {
     expect(result.operator).toBe('Error');
     expect(result.op1.string).toBe(expected.op1.string);
     expect(result.op2.string).toMatch(
-      /parameter 1 of type "string" is outside the declared "integer"/
+      /parameter 1 of type `string` is outside the declared `integer`/
     );
     // The definition is unchanged.
     expect(ce.box('h').type.toString()).toBe('(integer) pure -> integer');

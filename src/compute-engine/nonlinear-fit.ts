@@ -523,15 +523,15 @@ function parseFitOptions(
 
   const scans: GlobalScan[] = [];
   for (const [key, value] of options.entries) {
-    if (key !== 'global') return fail(`unknown option "${key}"`);
+    if (key !== 'global') return fail(`unknown option \`${key}\``);
     if (!isDictionary(value))
-      return fail('the "global" option must map parameter names to ranges');
+      return fail('the `global` option must map parameter names to ranges');
     for (const [name, rangeExpr] of value.entries) {
       const index = specs.findIndex((s) => s.name === name);
       if (index < 0)
-        return fail(`"${name}" in the "global" option is not a parameter`);
+        return fail(`\`${name}\` in the \`global\` option is not a parameter`);
       if (scans.some((s) => s.index === index))
-        return fail(`"${name}" is named twice in the "global" option`);
+        return fail(`\`${name}\` is named twice in the \`global\` option`);
       // In the MathJSON `dict` spelling a value is JSON data, so the range is
       // written as a two-element array, `b: [0.1, 6]`, which boxes to a
       // `List`; a `Tuple`/`Pair` built with `ce.tuple()` is accepted too. A
@@ -539,20 +539,20 @@ function parseFitOptions(
       const parts = specParts(rangeExpr.canonical);
       if (!parts || (parts.length !== 2 && parts.length !== 3))
         return fail(
-          `the global range of "${name}" must be [lo, hi] or [lo, hi, step]`
+          `the global range of \`${name}\` must be [lo, hi] or [lo, hi, step]`
         );
       const lo = realValue(parts[0]);
       const hi = realValue(parts[1]);
       if (!Number.isFinite(lo) || !Number.isFinite(hi) || !(lo < hi))
         return fail(
-          `the global range of "${name}" must be two finite numbers with lo < hi`
+          `the global range of \`${name}\` must be two finite numbers with lo < hi`
         );
       let step: number | undefined;
       if (parts.length === 3) {
         step = realValue(parts[2]);
         if (!Number.isFinite(step) || !(step > 0))
           return fail(
-            `the grid step of "${name}" in the "global" option must be a finite positive number`
+            `the grid step of \`${name}\` in the \`global\` option must be a finite positive number`
           );
       }
       const spec = specs[index];
@@ -560,7 +560,7 @@ function parseFitOptions(
       const scanHi = Math.min(hi, spec.hi);
       if (!(scanLo < scanHi))
         return fail(
-          `the global range of "${name}" does not overlap its bounds`
+          `the global range of \`${name}\` does not overlap its bounds`
         );
       scans.push({
         index,
@@ -2573,7 +2573,7 @@ function prepareGlobalSearch(
     return {
       done: ce.error(
         'unexpected-argument',
-        `${operator}: the grid steps of "${b}" and "${c}" in the "global" option ask for more than ${SEPARABLE_BUDGET} grid points`
+        `${operator}: the grid steps of \`${b}\` and \`${c}\` in the \`global\` option ask for more than ${SEPARABLE_BUDGET} grid points`
       ),
     };
   }

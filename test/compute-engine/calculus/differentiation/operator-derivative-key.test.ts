@@ -402,7 +402,7 @@ describe('derivative key: precedence', () => {
         derivative: ['Function', ['Multiply', 2, 'x'], 'x'],
       } as never)
     ).toThrow(
-      'Operator Definition "M1": the "derivative" key is a single function literal: wrap it in an array: one literal per argument'
+      'Operator Definition `M1`: the `derivative` key is a single function literal: wrap it in an array: one literal per argument'
     );
     expect(() =>
       ce.declare('M2', {
@@ -410,7 +410,7 @@ describe('derivative key: precedence', () => {
         derivative: [['Function', 1, 'x', 'y'], 2],
       } as never)
     ).toThrow(
-      'Operator Definition "M2": entry 1 of the "derivative" key is not a function literal'
+      'Operator Definition `M2`: entry 1 of the `derivative` key is not a function literal'
     );
     expect(() =>
       ce.declare('M3', {
@@ -418,7 +418,7 @@ describe('derivative key: precedence', () => {
         derivative: 'x',
       } as never)
     ).toThrow(
-      'Operator Definition "M3": the "derivative" key must be a function, or an array with one function literal per argument'
+      'Operator Definition `M3`: the `derivative` key must be a function, or an array with one function literal per argument'
     );
     expect(() =>
       ce.declare('M4', {
@@ -516,7 +516,7 @@ describe('derivative key: precedence', () => {
         signature: '(number) -> number',
         derivatives: [],
       } as never)
-    ).toThrow(/unexpected key "derivatives"/);
+    ).toThrow(/unexpected key `derivatives`/);
   });
 });
 

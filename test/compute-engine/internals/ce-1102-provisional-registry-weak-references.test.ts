@@ -145,7 +145,7 @@ describe('CE-1102: the registry of waiting definitions holds weak references', (
     defineApplying(ce, 'f', 'k');
     ce.popScope();
     expect(() => ce.withValues({ k: 2 }, () => 1)).toThrow(
-      /the body of a function applies "k"/
+      /the body of a function applies `k`/
     );
     // Collect until the value is accepted, at most 20 times. The registry
     // is not read in between: `withValues()` itself must skip the collected

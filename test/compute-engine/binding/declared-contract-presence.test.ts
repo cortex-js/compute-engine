@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { TypeCompatibilityError } from '../../../src/compute-engine/boxed-expression/type-compatibility-error';
 
 //
 // A declared type is a contract on the PRESENT values the symbol takes.
@@ -35,9 +36,7 @@ function run(source: string): { value: string; diagnostics: string[] } {
 describe('the engine assignment route', () => {
   test('a declared `string` accepts Missing and refuses a number', () => {
     ce.declare('s', 'string');
-    expect(() => ce.assign('s', ce.number(5))).toThrow(
-      /not compatible with the type "string"/
-    );
+    expect(() => ce.assign('s', ce.number(5))).toThrow(TypeCompatibilityError);
     // The refusal leaves the symbol valueless.
     expect(ce.box('s').evaluate().symbol).toBe('s');
     ce.assign('s', ce.Missing);
@@ -92,9 +91,9 @@ describe('the engine assignment route', () => {
     ce.declare('xs', 'list<string>');
     ce.assign('xs', ce.box(['List', "'a'", 'Missing']));
     expect(ce.box('xs').evaluate().toString()).toBe('["a","Missing"]');
-    expect(() =>
-      ce.assign('xs', ce.box(['List', "'a'", 5]))
-    ).toThrow(/not compatible/);
+    expect(() => ce.assign('xs', ce.box(['List', "'a'", 5]))).toThrow(
+      /not compatible/
+    );
     expect(() => ce.declare('xm', 'list<string | missing>')).toThrow(
       /cannot be declared/
     );
@@ -133,8 +132,9 @@ describe('the Epsil routes', () => {
       diagnostics: [],
     });
     expect(
-      run('let xs: list<string | missing> = ["a", Missing]\nxs')
-        .diagnostics.join(' ')
+      run(
+        'let xs: list<string | missing> = ["a", Missing]\nxs'
+      ).diagnostics.join(' ')
     ).toContain('type-annotation-error');
   });
 
@@ -156,7 +156,9 @@ describe('the Epsil routes', () => {
       diagnostics: [],
     });
     expect(
-      run('let zs: list<number> = [4]\nlet i: integer = 3\nlet n: number = zs[i]\nn')
+      run(
+        'let zs: list<number> = [4]\nlet i: integer = 3\nlet n: number = zs[i]\nn'
+      )
     ).toEqual({ value: 'NaN', diagnostics: [] });
   });
 
@@ -180,10 +182,14 @@ describe('the Epsil routes', () => {
 
     // The discharges.
     expect(
-      run('let zs: list<real> = [4.5]\nlet i: integer = 3\nlet r: real = zs[i] ?? 0\nr')
+      run(
+        'let zs: list<real> = [4.5]\nlet i: integer = 3\nlet r: real = zs[i] ?? 0\nr'
+      )
     ).toEqual({ value: '0', diagnostics: [] });
     expect(
-      run('let zs: list<real> = [4.5]\nlet i: integer = 1\nlet r: real = zs[i]?!\nr')
+      run(
+        'let zs: list<real> = [4.5]\nlet i: integer = 1\nlet r: real = zs[i]?!\nr'
+      )
     ).toEqual({ value: '4.5', diagnostics: [] });
 
     // A value with another arm outside the declaration overlaps it and is
@@ -278,7 +284,7 @@ describe('the Epsil routes', () => {
       'let zs: list<real> = [4.5]\nlet i: integer = 1\nlet r: real = zs[i]\nlet s: string = r\ns'
     );
     expect(u.diagnostics.join('\n')).toMatch(
-      /static-type-error The value "r" of type "real" is not compatible with the declared type "string"/
+      /static-type-error The value `r` of type `real` is not compatible with the declared type `string`/
     );
   });
 });

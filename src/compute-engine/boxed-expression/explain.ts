@@ -62,7 +62,7 @@ export function explainExpression(
   if (operation === 'D') {
     if (_explainDDriver) return _explainDDriver(expr, options);
     throw new Error(
-      'explain("D") requires the calculus library, which is not loaded'
+      '`explain("D")` requires the calculus library, which is not loaded'
     );
   }
 
@@ -70,7 +70,7 @@ export function explainExpression(
 
   if (operation !== 'simplify') {
     throw new Error(
-      `explain("${operation}") is not supported: use "simplify", "solve", "D" or "Integrate"`
+      `\`explain("${operation}")\` is not supported: use \`"simplify"\`, \`"solve"\`, \`"D"\` or \`"Integrate"\``
     );
   }
 
@@ -297,8 +297,8 @@ function explainSolveSystem(
       );
       throw new Error(
         allInequality
-          ? 'explain("solve") could not solve this system of inequalities'
-          : 'explain("solve") could not solve this mixed equality/inequality system'
+          ? '`explain("solve")` could not solve this system of inequalities'
+          : '`explain("solve")` could not solve this mixed equality/inequality system'
       );
     }
     // Pure-equality system that declined: fall through to the univariate path.
@@ -396,7 +396,7 @@ function explainSolveOr(
 ): Explanation {
   if (varNames.length !== 1)
     throw new Error(
-      'explain("solve") does not support multivariate alternatives (Or): explain one case at a time'
+      '`explain("solve")` does not support multivariate alternatives (Or): explain one case at a time'
     );
   const x = varNames[0];
   const operands = isFunction(canonical) ? canonical.ops : [];
@@ -530,7 +530,7 @@ function explainIntegrate(
   const hi = hiOp === undefined || isSymbol(hiOp, 'Nothing') ? undefined : hiOp;
   const isIndefinite = lo === undefined && hi === undefined;
   if (!isIndefinite && (lo === undefined || hi === undefined))
-    throw new Error('explain("Integrate") requires both integration bounds');
+    throw new Error('`explain("Integrate")` requires both integration bounds');
 
   const varExpr = isFunction(limit) ? limit.op1 : undefined;
   const variable = isSymbol(varExpr) ? varExpr.symbol : undefined;
@@ -558,7 +558,7 @@ function explainIntegrate(
   const anti = ce._integrationProvider!(integrand, variable, trace);
   if (anti === null || anti === undefined)
     throw new Error(
-      'explain("Integrate"): the integration rules could not integrate this expression'
+      '`explain("Integrate")`: the integration rules could not integrate this expression'
     );
 
   // Result parity by construction: evaluate the real `Integrate` operator (a
@@ -568,7 +568,7 @@ function explainIntegrate(
   const result = canonical.evaluate();
   if (result.operator === 'Integrate')
     throw new Error(
-      'explain("Integrate"): the integration rules could not integrate this expression'
+      '`explain("Integrate")`: the integration rules could not integrate this expression'
     );
 
   const initial = canonical;

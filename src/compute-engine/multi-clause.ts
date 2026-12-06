@@ -517,7 +517,7 @@ function assertClauseFitsDeclared(
   const reject = (why: string): never => {
     throw new ClauseDefinitionError(
       'invalid-clause-definition',
-      `The clause "${typeToString(clause)}" is not an arm of the declared type "${typeToString(declared)}" of "${id}": ${why}`
+      `The clause \`${typeToString(clause)}\` is not an arm of the declared type \`${typeToString(declared)}\` of \`${id}\`: ${why}`
     );
   };
 
@@ -555,13 +555,13 @@ function assertClauseFitsDeclared(
     else if (bareParams[i] === true) continue;
     else if (!isSubtype(params[i].type, d))
       reject(
-        `parameter ${i + 1} of type "${typeToString(params[i].type)}" is outside the declared "${typeToString(d)}"`
+        `parameter ${i + 1} of type \`${typeToString(params[i].type)}\` is outside the declared \`${typeToString(d)}\``
       );
   }
 
   if (!isSubtype(clause.result, declared.result))
     reject(
-      `the result type "${typeToString(clause.result)}" is not a subtype of the declared "${typeToString(declared.result)}"`
+      `the result type \`${typeToString(clause.result)}\` is not a subtype of the declared \`${typeToString(declared.result)}\``
     );
 }
 
@@ -592,7 +592,7 @@ export function defineFunctionClause(
   if (!isFunction(literal, 'Function') || !literal.isCanonical)
     throw new ClauseDefinitionError(
       'invalid-clause-definition',
-      `The definition of "${id}" is not a function literal`
+      `The definition of \`${id}\` is not a function literal`
     );
 
   const scope = ce.context.lexicalScope;
@@ -614,12 +614,12 @@ export function defineFunctionClause(
     if (hold)
       throw new ClauseDefinitionError(
         'hold-unsupported',
-        `"${id}" is the constructor of a declared type; a type's constructor cannot be a hold function`
+        `\`${id}\` is the constructor of a declared type; a type's constructor cannot be a hold function`
       );
     if (algebraic.length > 0)
       throw new ClauseDefinitionError(
         'invalid-definition-attribute',
-        `"${id}" is the constructor of a declared type; a type's constructor cannot carry an algebraic attribute`
+        `\`${id}\` is the constructor of a declared type; a type's constructor cannot carry an algebraic attribute`
       );
     ce.assign(id, literal);
     return;
@@ -667,7 +667,7 @@ export function defineFunctionClause(
     else
       throw new ClauseDefinitionError(
         'invalid-clause-definition',
-        `"${id}" is the constructor of a declared type; a type's constructor cannot be defined by clauses`
+        `\`${id}\` is the constructor of a declared type; a type's constructor cannot be defined by clauses`
       );
   }
 
@@ -694,12 +694,12 @@ export function defineFunctionClause(
   if (hold && (hasLiteralPatternParam(literal) || hasValueParam(literal)))
     throw new ClauseDefinitionError(
       'hold-literal-parameter',
-      `"${id}" is a hold function; a hold function cannot have a literal parameter (it never evaluates its arguments)`
+      `\`${id}\` is a hold function; a hold function cannot have a literal parameter (it never evaluates its arguments)`
     );
   if (hold && isGenericClauseLiteral(literal))
     throw new ClauseDefinitionError(
       'hold-unsupported',
-      `"${id}" is a generic function; a generic function cannot be a hold function`
+      `\`${id}\` is a generic function; a generic function cannot be a hold function`
     );
 
   // Attribute consistency (see `ClauseAttributes`).
@@ -707,23 +707,23 @@ export function defineFunctionClause(
   if (bind.length > 0 && !hold)
     throw new ClauseDefinitionError(
       'bind-requires-hold',
-      `"${id}" has a bound-variable (bind) parameter, so it must be a hold function`
+      `\`${id}\` has a bound-variable (bind) parameter, so it must be a hold function`
     );
   for (const b of bind)
     if (!paramNames.includes(b))
       throw new ClauseDefinitionError(
         'invalid-definition-attribute',
-        `"${id}" has no parameter named "${b}" to bind`
+        `\`${id}\` has no parameter named \`${b}\` to bind`
       );
   if (algebraic.length > 0 && hold)
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" cannot be both a hold function and ${algebraic.join('/')}: a hold function's arguments are not evaluated, so its calls are not reordered or flattened`
+      `\`${id}\` cannot be both a hold function and ${algebraic.join('/')}: a hold function's arguments are not evaluated, so its calls are not reordered or flattened`
     );
   if (algebraic.length > 0 && isGenericClauseLiteral(literal))
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is a generic function; a generic function cannot carry an algebraic attribute`
+      `\`${id}\` is a generic function; a generic function cannot carry an algebraic attribute`
     );
   if (
     (attributes.associative === true || attributes.commutative === true) &&
@@ -731,12 +731,12 @@ export function defineFunctionClause(
   )
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is ${attributes.associative ? 'associative' : 'commutative'} but takes fewer than two parameters`
+      `\`${id}\` is ${attributes.associative ? 'associative' : 'commutative'} but takes fewer than two parameters`
     );
   if (attributes.associative === true && paramNames.length !== 2)
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is associative, so it must be binary (a call with more arguments is folded pairwise)`
+      `\`${id}\` is associative, so it must be binary (a call with more arguments is folded pairwise)`
     );
   if (
     (attributes.idempotent === true || attributes.involution === true) &&
@@ -744,23 +744,23 @@ export function defineFunctionClause(
   )
     throw new ClauseDefinitionError(
       'invalid-definition-attribute',
-      `"${id}" is ${attributes.idempotent ? 'idempotent' : 'an involution'}, so it must take exactly one parameter`
+      `\`${id}\` is ${attributes.idempotent ? 'idempotent' : 'an involution'}, so it must take exactly one parameter`
     );
 
   if (isGenericClauseLiteral(literal) && hasLiteralPatternParam(literal))
     throw new ClauseDefinitionError(
       'generic-clause-unsupported',
-      `"${id}" cannot combine a generic clause with a literal parameter; generic functions are single-clause`
+      `\`${id}\` cannot combine a generic clause with a literal parameter; generic functions are single-clause`
     );
   if (holdsGenericDefinition(existing))
     throw new ClauseDefinitionError(
       'generic-clause-unsupported',
-      `"${id}" is defined by a generic function; it cannot be extended with clauses`
+      `\`${id}\` is defined by a generic function; it cannot be extended with clauses`
     );
   if (isGenericClauseLiteral(literal) && holdsDefinition(existing))
     throw new ClauseDefinitionError(
       'generic-clause-unsupported',
-      `A generic clause cannot be added to "${id}", which is already defined; generic functions are single-clause`
+      `A generic clause cannot be added to \`${id}\`, which is already defined; generic functions are single-clause`
     );
 
   // §4.3a — declare-then-define (the prescribed shape for a recursive
@@ -824,7 +824,7 @@ export function defineFunctionClause(
   )
     throw new ClauseDefinitionError(
       'invalid-clause-definition',
-      `"${id}" is a constant; it cannot be redefined`
+      `\`${id}\` is a constant; it cannot be redefined`
     );
 
   // Existing clause state, or the conversion of a pre-existing single
@@ -842,12 +842,12 @@ export function defineFunctionClause(
     )
       throw new ClauseDefinitionError(
         'invalid-clause-definition',
-        `"${id}" is an opaque function (native handler); it cannot be extended with clauses`
+        `\`${id}\` is an opaque function (native handler); it cannot be extended with clauses`
       );
     if (isValueDef(existing) && existing.value.value !== undefined)
       throw new ClauseDefinitionError(
         'invalid-clause-definition',
-        `"${id}" already holds a non-function value; assign to replace it`
+        `\`${id}\` already holds a non-function value; assign to replace it`
       );
   }
 
@@ -891,7 +891,7 @@ export function defineFunctionClause(
   if (clauses.length > 1 && clauses.some((c) => c.hold === true))
     throw new ClauseDefinitionError(
       'hold-single-clause',
-      `A hold function is single-clause: "${id}" cannot combine a hold definition with another clause`
+      `A hold function is single-clause: \`${id}\` cannot combine a hold definition with another clause`
     );
   // The algebraic flags describe the OPERATOR, so every clause of a
   // definition must state the same ones (the flags are read at call
@@ -903,7 +903,7 @@ export function defineFunctionClause(
     if (clauses.some((c) => flagsOf(c) !== first))
       throw new ClauseDefinitionError(
         'invalid-definition-attribute',
-        `The clauses of "${id}" disagree on its algebraic attributes (commutative/associative/idempotent/involution); every clause must state the same ones`
+        `The clauses of \`${id}\` disagree on its algebraic attributes (commutative/associative/idempotent/involution); every clause must state the same ones`
       );
   }
 
@@ -999,7 +999,7 @@ export function defineFunctionClause(
     } else if (!sameEffectSet(effectRow.explicit, incomingExplicit)) {
       throw new ClauseDefinitionError(
         'incompatible-clause-effects',
-        `The clause's effect specifier conflicts with the established effects of "${id}"`
+        `The clause's effect specifier conflicts with the established effects of \`${id}\``
       );
     }
   }
@@ -1013,8 +1013,8 @@ export function defineFunctionClause(
         throw new ClauseDefinitionError(
           'incompatible-clause-effects',
           c === incoming
-            ? `The clause's body has effects exceeding the established effects of "${id}"`
-            : `The stated effects are narrower than the effects of an existing clause of "${id}"`
+            ? `The clause's body has effects exceeding the established effects of \`${id}\``
+            : `The stated effects are narrower than the effects of an existing clause of \`${id}\``
         );
 
   // ── The default-`!scope` ceiling, for the CLAUSE route ──

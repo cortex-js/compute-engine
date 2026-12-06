@@ -96,7 +96,7 @@ export function groebnerBasis(
 ): MPoly[] {
   const order = options.order ?? 'grevlex';
   if (order !== 'lex' && order !== 'grevlex')
-    throw new RangeError(`Unknown monomial order "${order}"`);
+    throw new RangeError(`Unknown monomial order \`${order}\``);
   const run = new Buchberger(
     BigInt(options.characteristic ?? 0),
     vars.length,
@@ -460,7 +460,9 @@ class Buchberger<T> {
     const index = p.vars.map((v) => {
       const i = vars.indexOf(v);
       if (i < 0)
-        throw new RangeError(`The variable "${v}" is not in the variable list`);
+        throw new RangeError(
+          `The variable \`${v}\` is not in the variable list`
+        );
       return i;
     });
     const terms: [Monomial, T][] = [];

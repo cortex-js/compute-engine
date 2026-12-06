@@ -98,7 +98,7 @@ hypotenuse(3, 4)
 // ➔ 5
 ```
 
-Anonymous functions use `=>`. They are especially useful for a small
+Function literals use `=>`. They are especially useful for a small
 transformation passed to a collection operator:
 
 ```epsil
@@ -107,7 +107,7 @@ map(n => n^2, 1..5)
 ```
 
 Use a named function when its name explains the operation or the body needs
-room to grow; use a lambda when the transformation is local and obvious. More
+room to grow; use a function literal when the transformation is local and obvious. More
 forms, including recursion and multiple clauses, are in
 [Control Flow](/epsil/control-flow/#functions).
 

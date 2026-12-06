@@ -89,12 +89,12 @@ describe('NOMINAL declared type rejects a structurally-similar value', () => {
         type: ce.type('point'),
         value: ce.box(['Tuple', 1, 2]),
       })
-    ).toThrow(/is not compatible with the type "point"/);
+    ).toThrow(/is not compatible with the type `point`/);
     // ...and the same with the type spelled as a string (which has to be
     // parsed against the engine's type resolver to see `point` at all)
     expect(() =>
       ce.declare('w2', { type: 'point', value: ce.box(['Tuple', 1, 2]) })
-    ).toThrow(/is not compatible with the type "point"/);
+    ).toThrow(/is not compatible with the type `point`/);
   });
 
   test('route 2 — the `Assign` operator', () => {
@@ -113,7 +113,7 @@ describe('NOMINAL declared type rejects a structurally-similar value', () => {
     const ce = engine();
     ce.declare('q', 'point');
     expect(() => ce.assign('q', ce.box(['Tuple', 1, 2]))).toThrow(
-      /is not compatible with the type "point"/
+      /is not compatible with the type `point`/
     );
     expect(ce.box('q').evaluate().toString()).toBe('q');
   });
@@ -128,8 +128,8 @@ describe('NOMINAL declared type rejects a structurally-similar value', () => {
       message = (e as Error).message;
     }
     expect(message).toMatchInlineSnapshot(`
-      "Symbol "q"
-      |   The value "(1, 2)" of type "tuple<integer, integer>" is not compatible with the type "point""
+      "Symbol \`q\`
+      |   The value \`(1, 2)\` of type \`tuple<integer, integer>\` is not compatible with the type \`point\`"
     `);
   });
 });
@@ -169,7 +169,7 @@ describe('STRUCTURAL alias declared type accepts a matching value', () => {
     expect(ce.box('b').evaluate().toString()).toBe('(5, 6)');
     // ...and a re-assignment still has to fit
     expect(() => ce.assign('b', ce.box(['Tuple', 1, 2, 3]))).toThrow(
-      /is not compatible with the type "pt"/
+      /is not compatible with the type `pt`/
     );
     expect(ce.box('b').evaluate().toString()).toBe('(5, 6)');
   });
@@ -252,7 +252,7 @@ describe('a MINTED type constructor cannot be assigned over (D5)', () => {
   test('route 3 — the host `ce.assign` refuses a value', () => {
     const ce = engine();
     expect(() => ce.assign('point', 5)).toThrow(
-      /Cannot assign a value to the constructor of type "point"/
+      /Cannot assign a value to the constructor of type `point`/
     );
     // The constructor is intact.
     expect(ce.box(['point', 1, 2]).evaluate().toString()).toBe('point(1, 2)');
@@ -262,7 +262,7 @@ describe('a MINTED type constructor cannot be assigned over (D5)', () => {
   test('an ALIAS constructor is refused too', () => {
     const ce = engine();
     expect(() => ce.assign('pt', 5)).toThrow(
-      /Cannot assign a value to the constructor of type "pt"/
+      /Cannot assign a value to the constructor of type `pt`/
     );
     expect(ce.box(['pt', 1, 2]).evaluate().toString()).toBe('(1, 2)');
   });
@@ -288,7 +288,7 @@ describe('a MINTED type constructor cannot be assigned over (D5)', () => {
     const ce = engine();
     expect(() =>
       ce.assign('point', ([x]) => x as any)
-    ).toThrow(/Cannot assign a value to the constructor of type "point"/);
+    ).toThrow(/Cannot assign a value to the constructor of type `point`/);
   });
 
   test('route 2 — the `Assign` operator surfaces it as an Error value', () => {
@@ -341,7 +341,7 @@ describe('the effects axis keeps its own provenance', () => {
     const ce = new ComputeEngine();
     ce.declare('n', 'integer');
     expect(() => ce.assign('n', ce.string('hello'))).toThrow(
-      /is not compatible with the type "integer"/
+      /is not compatible with the type `integer`/
     );
     ce.assign('n', 3);
     expect(ce.box('n').evaluate().toString()).toBe('3');

@@ -1649,7 +1649,7 @@ describe('IR profile on GLSL: declines', () => {
         to: 'glsl',
         profile: 'numeric-kernel' as 'ir',
       })
-    ).toThrow(/Invalid compilation option "profile": expected "ir"/);
+    ).toThrow(/Invalid compilation option `profile`: expected `"ir"`/);
   });
 });
 

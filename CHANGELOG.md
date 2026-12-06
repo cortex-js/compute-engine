@@ -18,28 +18,93 @@
 
 - **`IsExpanded`, `IsCollected`, `IsFactored` and `IsLowestTerms` test the
   written form of an expression**, for example the form of an answer to
-  "expand", "factorise" or "reduce the fraction". Wrap the expression in
-  `Hold` to read it as written, from a parse with `form: "raw"`:
+  "expand", "factorise" or "reduce the fraction". Wrap the expression in `Hold`
+  to read it as written, from a parse with `form: "raw"`:
   `["IsLowestTerms", ["Hold", ["Divide", 2, 4]]]` is `False`, and
   `IsExpanded(Hold((a + b)^2))` is `False` while
   `IsExpanded(Hold(a^2 + 2a*b + b^2))` is `True`. `IsFactored` accepts
   `(x - 1)(x + 1)` and `2(3x + 2)`, and refuses `x^2 - 1`, `6x + 4` and
-  `(x + 1)(x + 1)`. An operand that is not held is read in its canonical
-  form, which already reduces `2/4` to `1/2`.
+  `(x + 1)(x + 1)`. An operand that is not held is read in its canonical form,
+  which already reduces `2/4` to `1/2`.
 
-- **The method `expr.checkIdentity(other)` tells two expressions that differ
-  at a point from two that the engine could not decide.** For both,
+- **The method `expr.checkIdentity(other)` tells two expressions that differ at
+  a point from two that the engine could not decide.** For both,
   `isIdenticallyEqual()` gives `undefined`, since an assumption could make the
   two equal. `checkIdentity()` gives `{ result: 'identical' }`,
   `{ result: 'undecided' }`, or `{ result: 'different', at }`, where `at` is a
   point of the free variables at which the two expressions have finite values
   that differ: `ce.parse('x+1').checkIdentity(ce.parse('x+2'))` gives
   `{ result: 'different', at: { x: 0 } }`. A point is in the type of each
-  variable (with `n: integer`, `(-1)^{2n}` against `1` is `'undecided'`), and
-  an assumption on a free variable gives `'undecided'`. Use it to check the
-  answer of a reader.
+  variable (with `n: integer`, `(-1)^{2n}` against `1` is `'undecided'`), and an
+  assumption on a free variable gives `'undecided'`. Use it to check the answer
+  of a reader.
+
+### Improvements
+
+- **In Epsil, a sum of strings names `join`.** `"hello" + "world"` gave the
+  diagnostic
+  ``Type error: expected `number`, got `string` at `hello` in `"hello" + "world"` ``.
+  It now gives ``Use `join` to concatenate strings``, with the code
+  `add-of-strings`, the range of the sum and the fixit `join("hello", "world")`.
+  For `s += "b"` on a string, the fixit is `s = join(s, "b")`. A sum with an
+  operand that is not a string (`"n = " + n`) keeps its type error.
 
 ### Behavior Changes
+
+The text of an Epsil diagnostic (`epsilDiagnosticMessage()`) changed. The codes,
+the arguments and the ranges of the diagnostics did not, except where stated. A
+host that compares the text must read the code instead.
+
+- **The text of a type error or a runtime error no longer quotes the source that
+  the range of the diagnostic names.** For `let x = 5; x + "a"`, the text was
+  ``Type error: expected `number`, got `string` at `a` in `x + "a"` `` and is
+  now ``Expected `number`, got `string` ``; the range is `"a"`. The text names
+  an operand only when the range is wider than the operand: `let t = 1; t()`
+  gives ``Expected a function, got `number` at `t` ``, with the range `t()`. The
+  `message` of the diagnostic keeps the description with the operand and the
+  call in error (`message[1]`, `message[2]`); when the range is the operand, it
+  has the shorter description as `message[4]`.
+- **The text of an error has no label.** It started with `Type error:`,
+  `Static error:` or `Runtime error:`; it now starts with the description, with
+  a capital. A message that the program wrote (`Error("n is negative")`) is
+  unchanged. The code of the diagnostic (`static-type-error`, `runtime-error`)
+  tells an error of the static check from an error of the run. The `epsil`
+  command line prints the error of the last statement in the same way.
+- **The run no longer reports an error that the static check reported.** A
+  `runtime-error` diagnostic with the engine code and the range of a diagnostic
+  of the check is left out: `let s = "x"; print(s * 2); 1` gave two diagnostics
+  on `s` and now gives one. The same holds for a sum of strings and for
+  `xs.push(3)`.
+- **Code in the text of a diagnostic is between backticks.** Names, types and
+  fragments of source were between double quotes in most sentences
+  (`Unknown function "foo"`) and between backticks in the others. The messages
+  of the type parser, which `ce.type()` throws, changed in the same way:
+  `Unknown type "T"` is now ``Unknown type `T` ``.
+- **Many sentences are reworded.** A sentence says what is wrong and then what
+  to write; the reason is in the explanation of the code (`epsil doc <code>`).
+  For `let x = 1; let x = 2`, the text was
+  `Static error: variable redeclaration: x` and is now
+  `` `x` is already declared in this scope. Choose another name. To change the value of a variable, write `x = …` ``.
+  The sentences no longer say "host", "conformance" or "lambda".
+- **Every diagnostic code has a sentence.** 41 codes had none and were shown as
+  the code with spaces: `match irrefutable case: x` is now
+  ``The pattern `x` matches every value, so the cases after it never run. Move this case to the end, or write `== x` to compare with the value of `x` ``.
+- **The Epsil guides and the explanations of the codes say "function literal"**
+  for a function written with `=>`, where they said "lambda" or "anonymous
+  function".
+- **The text of the engine's error messages changed; the codes did not.** A
+  name, an operator, a type, a library name, an option name or a fragment of
+  source in a message is now between backticks, as in the Epsil diagnostics,
+  where it was between double quotes or single quotes
+  (`Cannot assign a value to the constant "Pi"` is now
+  ``Cannot assign a value to the constant `Pi` ``). A string value that a
+  message quotes keeps its double quotes inside the backticks
+  (`` `"srgb"` ``). This covers the messages of `ce.declare()`, `ce.assign()`,
+  the libraries and operator definitions, the compiler (`compile()`, the
+  broadcast runtime), `canCompile()` diagnostics, the options of `ce.parse()`
+  and of the LaTeX serializer, and the `epsil` command line and MCP server.
+  A program that compares the text of a message must read the error class, the
+  error `code` or the `ErrorCode` instead.
 
 - **A list that holds a character is refused at a parameter whose element type
   is `string`** (CE-2331), as a character is refused at a parameter of type
@@ -47,16 +112,16 @@
   `first(["x", "ab"[1]])` is now an `incompatible-type` error; in 0.211.0 it
   gave `"x"`, while `first(characters("ab"))` was already an error. Since
   0.210.3, a local whose first value is a list of characters has the type
-  `list<character | string>`, so a callback that `map` applies to the chunks
-  of that local accepts chunks of characters and strings without this
-  exception. Convert the characters first: `map(c => String(c), xs)`.
+  `list<character | string>`, so a callback that `map` applies to the chunks of
+  that local accepts chunks of characters and strings without this exception.
+  Convert the characters first: `map(c => String(c), xs)`.
 
 - **`simplify()` puts a sum of polynomial quotients over one denominator only
-  when a common factor cancels** (CE-2451). In 0.212.0,
-  `(1/x + 1/y).simplify()` was `(x + y)/(xy)` and `(1/x - 1/y).simplify()` was
-  `(-x + y)/(xy)`, while `2/x + 3/y` and `1/x + 1/y + 1/z` were unchanged.
-  `1/x + 1/y` and `1/x - 1/y` now stay sums. `simplify()` of
-  `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is still `-2b`.
+  when a common factor cancels** (CE-2451). In 0.212.0, `(1/x + 1/y).simplify()`
+  was `(x + y)/(xy)` and `(1/x - 1/y).simplify()` was `(-x + y)/(xy)`, while
+  `2/x + 3/y` and `1/x + 1/y + 1/z` were unchanged. `1/x + 1/y` and `1/x - 1/y`
+  now stay sums. `simplify()` of `(a^2 - b^2)/(a + b) - (a^2 - b^2)/(a - b)` is
+  still `-2b`.
 
 ### Resolved Issues
 
@@ -97,71 +162,70 @@
   `PolynomialGCD((a+b)((a+b)a+b)+a, (a+b)^3, a)` gave `(a + b)^3`. Now the
   operand is expanded first, and this GCD is `1`.
 
-- **A symbol declared again in a nested scope does not take the assumptions
-  of the symbol of the same name in the enclosing scope** (CE-2235). After
-  `ce.assume(x > 0)`, `ce.pushScope()` and `ce.declare('x', 'real')`, the
-  inner `x` was positive: `\sqrt{x^2}` simplified to `x`, `x > 0` evaluated
-  to `True`, and `ce.assume(x < 0)` was refused as a contradiction. Now the
-  inner `x` has no sign, `\sqrt{x^2}` simplifies to `|x|`, and
-  `ce.assume(x < 0)` gives `'ok'`. The assumptions of the inner `x` are not
-  merged with those of the outer `x`, and the outer assumptions apply again
-  after `ce.popScope()`. A declaration that replaces a symbol in the same
-  scope (`ce.assume(x > 0)`, then `ce.declare('x', 'real')`) keeps its
-  assumptions, as does a new declaration after `ce.undeclare()`.
+- **A symbol declared again in a nested scope does not take the assumptions of
+  the symbol of the same name in the enclosing scope** (CE-2235). After
+  `ce.assume(x > 0)`, `ce.pushScope()` and `ce.declare('x', 'real')`, the inner
+  `x` was positive: `\sqrt{x^2}` simplified to `x`, `x > 0` evaluated to `True`,
+  and `ce.assume(x < 0)` was refused as a contradiction. Now the inner `x` has
+  no sign, `\sqrt{x^2}` simplifies to `|x|`, and `ce.assume(x < 0)` gives
+  `'ok'`. The assumptions of the inner `x` are not merged with those of the
+  outer `x`, and the outer assumptions apply again after `ce.popScope()`. A
+  declaration that replaces a symbol in the same scope (`ce.assume(x > 0)`, then
+  `ce.declare('x', 'real')`) keeps its assumptions, as does a new declaration
+  after `ce.undeclare()`.
 
-- **A function whose parameter maps one level of a list gives the same cell
-  for a symbol with no value, whatever the length of the list** (CE-2403).
-  With `G := (a: broadcastable<number | list<number>>) ↦ 2a`, a short list
-  gave a call or an error for each symbol, and a long list, which is mapped
-  lazily, gave `2w`, the body applied to the symbol. Each cell is now the
-  application of the function to the symbol, which waits for its value:
+- **A function whose parameter maps one level of a list gives the same cell for
+  a symbol with no value, whatever the length of the list** (CE-2403). With
+  `G := (a: broadcastable<number | list<number>>) ↦ 2a`, a short list gave a
+  call or an error for each symbol, and a long list, which is mapped lazily,
+  gave `2w`, the body applied to the symbol. Each cell is now the application of
+  the function to the symbol, which waits for its value:
 
   ```
   w: number | string        G([w, w])  // now [ApplyWhole((a) => 2a, w), …], was [G(w), G(w)]
   v: list<number> | string  G([v, v])  // now [ApplyWhole((a) => 2a, v), …], was an error
   ```
 
-  When the symbol gets a value, the cell binds it whole: with `v := [1, 2]`,
-  the cell is `[2, 4]`, and with `v := "ab"` it is an `incompatible-type`
-  error.
+  When the symbol gets a value, the cell binds it whole: with `v := [1, 2]`, the
+  cell is `[2, 4]`, and with `v := "ab"` it is an `incompatible-type` error.
 
 - **In Epsil, a set-builder in the argument of a hold function keeps its
   variable when the calling function has a parameter with the same name**
   (CE-2401). With `hold id(e) = e`,
   `function f(k) { id(Set(k, Condition(Element(k, [1, 2])))) }; f(100)` gave
   `Set(100, Condition(Element(k, [1, 2])))`; it now gives `Set(1, 2)`, as the
-  same function without `id` does. The domain of the membership still reads
-  the parameter: `function f(k) { id(Set(2 * k, Element(k, Range(1, k)))) }; f(3)`
+  same function without `id` does. The domain of the membership still reads the
+  parameter: `function f(k) { id(Set(2 * k, Element(k, Range(1, k)))) }; f(3)`
   gives `Set(2, 4, 6)`.
 
 - **`subs()` of the variable of an indefinite integral whose limit names no
   variable gives the antiderivative at that value** (CE-2397). With
   `e = ce.box(['Integrate', ['Multiply', 'y', 'z'], ['Limits', 'Nothing', 'Nothing', 'Nothing']])`,
   `e.subs({ y: 'b' }).evaluate()` gave `b·y·z`: the integrand was changed and
-  then integrated in `y`. It now gives `z·b²/2`, as `Integrate(y·z, y)` does.
-  In the structural and raw forms of an integrand that is a function literal,
-  `Integrate(Function(y·z, y), Limits(Nothing, Nothing, Nothing))`, the
-  variable is now free too: `freeVariables` lists `y`, and `subs()` gives the
+  then integrated in `y`. It now gives `z·b²/2`, as `Integrate(y·z, y)` does. In
+  the structural and raw forms of an integrand that is a function literal,
+  `Integrate(Function(y·z, y), Limits(Nothing, Nothing, Nothing))`, the variable
+  is now free too: `freeVariables` lists `y`, and `subs()` gives the
   antiderivative at the value.
 
-- **In Epsil, a local of a member of a conditional conformance can have the
-  type of a clause variable or `Self`** (CE-2391). With
+- **In Epsil, a local of a member of a conditional conformance can have the type
+  of a clause variable or `Self`** (CE-2391). With
   `type list<T> is Sized where T is Sized { function size(self) -> string { let a: T = self[1]; a.size() } }`,
-  each call of `size` gave the error `invalid-type-declaration` (`Unknown type
-  "T"`). In the body, each clause variable is now the type that it has at the
-  receiver, and `Self` is the head with these types: for `[1.5, 2.5].size()`,
-  `T` is `real`, `Self` is `list<real>`, and `a` holds `1.5`. This applies to
-  the annotation of a local (`let a: T`, `let s: Self`) and to a type test
-  (`x is T`), not to a parameter of the member.
+  each call of `size` gave the error `invalid-type-declaration`
+  (`Unknown type "T"`). In the body, each clause variable is now the type that
+  it has at the receiver, and `Self` is the head with these types: for
+  `[1.5, 2.5].size()`, `T` is `real`, `Self` is `list<real>`, and `a` holds
+  `1.5`. This applies to the annotation of a local (`let a: T`, `let s: Self`)
+  and to a type test (`x is T`), not to a parameter of the member.
 
 - **A function that assigns a list to its own parameter is no longer typed as
   returning a number** (CE-2389). With `K: (broadcastable<unknown>) -> number`,
   the function `x ↦ Block(x := [0, 0], K(x))` was typed
-  `(x: unknown) -> number`, but its call gives the list `[1.5, 1.5]`. Its
-  result type is now `list<list<any> | number | tuple> | number | tuple`,
-  which admits a list. The same applies to `x + 1`, `2x` and `Sin(x)` after
-  such an assignment. A parameter that the body assigns has the type `unknown`,
-  so an operator that maps over lists reads it as a value that can be a list.
+  `(x: unknown) -> number`, but its call gives the list `[1.5, 1.5]`. Its result
+  type is now `list<list<any> | number | tuple> | number | tuple`, which admits
+  a list. The same applies to `x + 1`, `2x` and `Sin(x)` after such an
+  assignment. A parameter that the body assigns has the type `unknown`, so an
+  operator that maps over lists reads it as a value that can be a list.
 
 - **Under `.N()`, a rounding function or a comparison in a user function gives
   the exact result for a local copy of the argument, an argument that the body
@@ -169,34 +233,33 @@
   `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
   `r((25! − 1)/(2·24!) + 18).N()` gave `59`; it now gives `58`, as `evaluate()`
   does. With `p := x ↦ Block(x := x − 10, If(x < 30, Return(Floor(x))), p(x))`,
-  `p((25! − 1)/24!).N()` gave `15`; it now gives `14`. With
-  `k := x ↦ h(x + 1)` and `h := x ↦ Block(If(x > 1, Return(Floor(x))), 0)`,
-  `k((25! − 1)/24!).N()` gave `26`; it now gives `25`. The condition of an `If`
-  in such a body reads the exact argument too.
+  `p((25! − 1)/24!).N()` gave `15`; it now gives `14`. With `k := x ↦ h(x + 1)`
+  and `h := x ↦ Block(If(x > 1, Return(Floor(x))), 0)`, `k((25! − 1)/24!).N()`
+  gave `26`; it now gives `25`. The condition of an `If` in such a body reads
+  the exact argument too.
 
-- **A read of one element of a list comprehension at a positive index
-  evaluates its collections once** (CE-2377). In Epsil, with `let c = 5`, the
-  program `let L = [b for a in [1], b in (do { c = c + 1; [c] })]`,
-  `let n = L[1]`, `[n, c]` gave `[7, 7]`: the read evaluated the collection
-  one time more to count the elements. It now gives `[6, 6]`. The same applies
-  to a list of one positive index, `L[[1]]`.
+- **A read of one element of a list comprehension at a positive index evaluates
+  its collections once** (CE-2377). In Epsil, with `let c = 5`, the program
+  `let L = [b for a in [1], b in (do { c = c + 1; [c] })]`, `let n = L[1]`,
+  `[n, c]` gave `[7, 7]`: the read evaluated the collection one time more to
+  count the elements. It now gives `[6, 6]`. The same applies to a list of one
+  positive index, `L[[1]]`.
 
 - **An element of a list, or the result of a call, piped into a protocol member
   named as a library function reaches the member** (CE-2335). With a type
-  `Stack` that has a member `map`, `function f(s) { s[1] |> map(k => k) }`
-  gave an `incompatible-type` error for `f([Stack(1, [])])`, and
+  `Stack` that has a member `map`, `function f(s) { s[1] |> map(k => k) }` gave
+  an `incompatible-type` error for `f([Stack(1, [])])`, and
   `same(s) |> map(k => k)` stayed unevaluated, where `s[1].map(k => k)` calls
-  the member. The pipe now places such an expression by its value: a `Stack`
-  is the receiver of the member, and a list goes to the library function
-  `map`. An expression with an effect is evaluated once.
+  the member. The pipe now places such an expression by its value: a `Stack` is
+  the receiver of the member, and a list goes to the library function `map`. An
+  expression with an effect is evaluated once.
 
-- **A function that adds up the rest, the first elements or the reverse of a
-  sum of its list parameters gives the value** (CE-2333). With parameters `u`
-  and `v` with no declared type,
-  `((u, v) ↦ Sum(Rest(u + v)))([1, 2], [3, 4])` returned
-  `Sum(Rest([1, 2] + [3, 4]))` unevaluated. It now gives `6`. The same applies
-  to `Take`, `Drop`, `Most` and `Reverse` in place of `Rest`, to `Reduce` and
-  `Product` in place of `Sum`, and to a `Map` over such a view:
+- **A function that adds up the rest, the first elements or the reverse of a sum
+  of its list parameters gives the value** (CE-2333). With parameters `u` and
+  `v` with no declared type, `((u, v) ↦ Sum(Rest(u + v)))([1, 2], [3, 4])`
+  returned `Sum(Rest([1, 2] + [3, 4]))` unevaluated. It now gives `6`. The same
+  applies to `Take`, `Drop`, `Most` and `Reverse` in place of `Rest`, to
+  `Reduce` and `Product` in place of `Sum`, and to a `Map` over such a view:
   `Max(Map(x ↦ 2x, Take(u + v, 1)))` gives `8`.
 
 - **A function call refused for the value of a variable is checked again after
@@ -206,10 +269,10 @@
   evaluated to that error; it now evaluates to `4`. This applies to a function
   declared with a signature, to an operator declared with a signature, to a
   library function checked by its signature (`Sin`), to a function literal
-  applied to the variable, and to a call inside a larger expression. It does
-  not apply yet to arithmetic (`n - 1`, `\sqrt{n}`) or to `Lb`. The `isValid`
-  flag and the type of the expression still describe the call as it was when
-  the expression was made.
+  applied to the variable, and to a call inside a larger expression. It does not
+  apply yet to arithmetic (`n - 1`, `\sqrt{n}`) or to `Lb`. The `isValid` flag
+  and the type of the expression still describe the call as it was when the
+  expression was made.
 
 - **A function with a list parameter refuses a reversed or truncated list that
   holds an element of another type** (CE-2321). With `h` declared
@@ -227,26 +290,25 @@
   h(Reverse([2, 1]))     // 1, as before
   ```
 
-- **The type of a call of a function with a `broadcastable<T>` parameter
-  holds its value when the argument can be a list or a value that the call
-  does not map** (CE-2319). Three cases were typed as the list map only:
+- **The type of a call of a function with a `broadcastable<T>` parameter holds
+  its value when the argument can be a list or a value that the call does not
+  map** (CE-2319). Three cases were typed as the list map only:
   - A signature that is not generic. With
     `f: (x: broadcastable<value>) -> tuple<value, value>` and
     `u: list<integer> | set<integer>`, `f(u)` was typed
-    `list<tuple<value, value>>`, but the value for `u := Set(1, 2)` is one
-    pair. The type is now `list<tuple<value, value>> | tuple<value, value>`.
+    `list<tuple<value, value>>`, but the value for `u := Set(1, 2)` is one pair.
+    The type is now `list<tuple<value, value>> | tuple<value, value>`.
   - A `T` that cannot hold a list, with a set or a string arm, which the
     parameter refuses. With
     `f: (x: broadcastable<T>) -> tuple<T, T> where T: number` and
     `u: integer | list<integer> | set<integer>`, `f(u)` was typed
-    `list<tuple<integer, integer>>`, but the value for `u := 5` is `(5, 5)`.
-    The type is now
-    `list<tuple<integer, integer>> | tuple<integer, integer>`, and with
-    `u: list<list<integer>> | set<integer>` it is
+    `list<tuple<integer, integer>>`, but the value for `u := 5` is `(5, 5)`. The
+    type is now `list<tuple<integer, integer>> | tuple<integer, integer>`, and
+    with `u: list<list<integer>> | set<integer>` it is
     `list<list<tuple<integer, integer>>>`.
-  - An argument of type `indexed_collection<E>`, which can hold a tuple that
-    the call binds whole. With `f: (x: broadcastable<T>) -> tuple<T, T>`,
-    `f(u)` is now `list<tuple<integer, integer>> | tuple<tuple, tuple>` for
+  - An argument of type `indexed_collection<E>`, which can hold a tuple that the
+    call binds whole. With `f: (x: broadcastable<T>) -> tuple<T, T>`, `f(u)` is
+    now `list<tuple<integer, integer>> | tuple<tuple, tuple>` for
     `u: indexed_collection<integer>`.
 
 - **The type of a call of a function with a parameter declared
@@ -260,31 +322,30 @@
   `[(1, 1), ((1, 1), (2, 2))]`. The type is now
   `list<tuple<number, number> | tuple<tuple<number, number>, tuple<number, number>>>`.
   Over an argument typed `any`, `value` or `expression`, the call is typed
-  `R | tuple | list<R | tuple | list<any>>`, with `R` the result for one
-  number, as over an argument of type `unknown`; over an abstract collection
-  of elements `E`, it is a list of the results for `E` or a tuple.
+  `R | tuple | list<R | tuple | list<any>>`, with `R` the result for one number,
+  as over an argument of type `unknown`; over an abstract collection of elements
+  `E`, it is a list of the results for `E` or a tuple.
 
 ### Performance
 
 - **Code compiled with `to: 'interval-js'` runs faster when it is mostly
   arithmetic, `Abs`, powers and comparisons.** This applies to sums,
-  differences, products, quotients, absolute values, squares, integer powers
-  and comparisons. For example, for a sum of 44 piecewise polynomial terms
-  such as
-  `x · c · Which(1 < |x|, 0, True, 3(1 − |x|)² − 2(1 − |x|)³)`, 10,000
-  intervals took about 179 ms and now take about 148 ms (one machine). The
-  enclosures are the same.
+  differences, products, quotients, absolute values, squares, integer powers and
+  comparisons. For example, for a sum of 44 piecewise polynomial terms such as
+  `x · c · Which(1 < |x|, 0, True, 3(1 − |x|)² − 2(1 − |x|)³)`, 10,000 intervals
+  took about 179 ms and now take about 148 ms (one machine). The enclosures are
+  the same.
 
 ## 0.212.0 _2026-12-05_
 
 ### New Features
 
-- **The serialization option `tupleStyle: 'parentheses'` spells every tuple
-  as a parenthesized list.** By default, a tuple with a list operand is
-  spelled `\operatorname{Tuple}(…)`, because the parenthesized list parses
-  back as a list of points (`PointList`). Use the new option for a display
-  that is not parsed back: `ce.expr(['Tuple', ['List', 1, 2], ['List', 3, 4]])`
-  gives `\operatorname{Tuple}(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)`
+- **The serialization option `tupleStyle: 'parentheses'` spells every tuple as a
+  parenthesized list.** By default, a tuple with a list operand is spelled
+  `\operatorname{Tuple}(…)`, because the parenthesized list parses back as a
+  list of points (`PointList`). Use the new option for a display that is not
+  parsed back: `ce.expr(['Tuple', ['List', 1, 2], ['List', 3, 4]])` gives
+  `\operatorname{Tuple}(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)`
   with `toLatex()`, and
   `(\bigl\lbrack1, 2\bigr\rbrack,\bigl\lbrack3, 4\bigr\rbrack)` with
   `toLatex({ tupleStyle: 'parentheses' })`.
@@ -294,8 +355,8 @@
   false gives `False`: with `y` and `z` that have no value,
   `filter([(x, z^2 + y), (x, 0)], t => !isTrue(t[2] == 0))` keeps
   `(x, z^2 + y)`, which is not known to be 0, and
-  `filter(…, t => isTrue(t[2] != 0))` keeps only the pairs whose second
-  element is known not to be 0.
+  `filter(…, t => isTrue(t[2] != 0))` keeps only the pairs whose second element
+  is known not to be 0.
 
 - **In Epsil, `d["k"] = v` writes an entry of a dictionary.** As `xs[i] = v`
   does for a list, the assignment rebinds `d` to a copy with the entry `k -> v`:
@@ -325,9 +386,8 @@
   neither true nor false for an element.** `filter([y, 0, 3], t => t > 0)` is
   `[3]`, as before, and now gives the warning `undecided-predicate`: the test
   gives `0 < y` for the element `y`, so the element is not kept. The warning
-  names the first such element and its test, and proposes `isTrue(…)`. A
-  `count` or a `countIf` that stays unevaluated for this reason gives the same
-  warning.
+  names the first such element and its test, and proposes `isTrue(…)`. A `count`
+  or a `countIf` that stays unevaluated for this reason gives the same warning.
 
 - **The description of `IsSame` says that its operands are not evaluated.**
   `isSame(1 + 1, 2)` is `False`, because `1 + 1` and `2` are not written the
@@ -340,16 +400,16 @@
   `function h(n, s) { if n == 0 { 1 } else { h(n - 1, s) } }`, `h(1, p)` now
   gives `1`, and with
   `function cnt(ps) { if length(ps) == 0 { 1 } else { 2 * cnt(rest(ps)) } }`,
-  `cnt([p1])` gives `2`. Before, both stayed as written. A recursive call
-  whose value holds such a name still leaves the outermost call as written:
+  `cnt([p1])` gives `2`. Before, both stayed as written. A recursive call whose
+  value holds such a name still leaves the outermost call as written:
   `R(8, x, y)` with `R(i, x, y) = R(i - 1, x, y) + 0.5 S(x, y, R(i - 1, x, y))`
   stays `R(8, x, y)`, but `R(1, x, y)`, whose recursive call `R(0, x, y)` is a
   number, now gives its closed form. Because each recursive call now runs, a
   recursion that branches costs time in proportion to its number of calls:
   `fib(n, s) = if n < 2 { 1 } else { fib(n - 1, s) + fib(n - 2, s) }` takes
-  about 1 s for `fib(20, p)` and grows about 1.6 times for each step of `n`.
-  A recursion that still stays as written now runs its bodies before it
-  declines, so their effects happen: with
+  about 1 s for `fib(20, p)` and grows about 1.6 times for each step of `n`. A
+  recursion that still stays as written now runs its bodies before it declines,
+  so their effects happen: with
   `function f(n, s) { print(n); if n == 0 { s } else { f(n - 1, s) } }`,
   `f(2, p)` prints `2`, `1` and `0` and stays `f(2, p)`.
 
@@ -378,20 +438,19 @@
 
 ### Resolved Issues
 
-- **A function with a `broadcastable<T>` parameter, applied to a list that
-  holds the same symbol with no declared type twice, gives the value of the
-  body in each cell** (CE-2303). With `T := (a: broadcastable<number>) ↦ 2a`,
-  `T([m, m])` and `Apply(T, [m, m])` were `[2m, T(m)]`; they are now
-  `[2m, 2m]`. With `y` declared `unknown`, `T([y, 1])` evaluated a second
-  time was `[T(y), 2]`; it is now `[2y, 2]`, and `y` keeps the type
-  `unknown`.
+- **A function with a `broadcastable<T>` parameter, applied to a list that holds
+  the same symbol with no declared type twice, gives the value of the body in
+  each cell** (CE-2303). With `T := (a: broadcastable<number>) ↦ 2a`,
+  `T([m, m])` and `Apply(T, [m, m])` were `[2m, T(m)]`; they are now `[2m, 2m]`.
+  With `y` declared `unknown`, `T([y, 1])` evaluated a second time was
+  `[T(y), 2]`; it is now `[2y, 2]`, and `y` keeps the type `unknown`.
 
 - **In Epsil, `quantity(121, min)` is 121 minutes** (CE-2428). A unit name that
   is also the name of a library function (`min`, `lb`, `arcsec`) became the
   function (`Min`, `Lb`, `Arcsec`), so the quantity had an unknown unit and
-  `unitConvert(quantity(42.195, km) / quantity(121, min), "km/h")` was an
-  error. In the unit operand of `quantity`, `unitConvert`, `isCompatibleUnit`
-  and `unitDimension`, such a name is now the unit.
+  `unitConvert(quantity(42.195, km) / quantity(121, min), "km/h")` was an error.
+  In the unit operand of `quantity`, `unitConvert`, `isCompatibleUnit` and
+  `unitDimension`, such a name is now the unit.
 
 - **With the integration rules of `loadIntegrationRules()`, an integral of a
   square root of `a + a sech(c + d x)` or `a + b cosh(c + d x)` has an answer**
@@ -437,35 +496,35 @@
 
 - **`PolyGamma` of an even order keeps all its digits very close to a negative
   half-integer** (CE-2374). Near such a point, the terms of the recurrence
-  nearly cancel in pairs, and more digits cancelled than the fixed guard
-  digits held: at a precision of 100,
+  nearly cancel in pairs, and more digits cancelled than the fixed guard digits
+  held: at a precision of 100,
   `PolyGamma(100, -1.5000000000000000000000000000001)` had four wrong last
   digits. The evaluation now measures the digits lost to cancellation and runs
   again with more guard digits when needed.
 
 - **In Epsil, a local function with parameter types can be partially applied,
-  and a named call of it can skip a parameter that has a default** (CE-2371).
-  In `do { function g(x: real, y: real) { x + y }; let h = g(1); h(2) }`, the
-  call `g(1)` was the error `missing`; it is now the function of `y`, and the
-  block gives `3`. In
+  and a named call of it can skip a parameter that has a default** (CE-2371). In
+  `do { function g(x: real, y: real) { x + y }; let h = g(1); h(2) }`, the call
+  `g(1)` was the error `missing`; it is now the function of `y`, and the block
+  gives `3`. In
   `function outer(a) { function f(x: real, k = 1, y = 2) { x + k + y }; f(a, y: 5) }`,
   the call `f(a, y: 5)` was the error `argument-optional-skipped`; it now uses
   `k = 1`, and `outer(3)` gives `9`. A function with a parameter that has a
-  default, or with a rest parameter, is not partially applied: a positional
-  call must supply each parameter that has no default. A named call can skip a
+  default, or with a rest parameter, is not partially applied: a positional call
+  must supply each parameter that has no default. A named call can skip a
   parameter whose default is a value (`k = 1`), but not a parameter whose
   default names a constant (`k = pi`), nor a parameter after it.
 
 - **`D`, `Expand`, `Solve`, `Integrate` and `Limit` reduce a determinant in
   their operand to its closed form** (CE-2410). With
-  `m = [[2 - x, 1], [1, 2 - x]]`, `D(det(m), x)` stayed
-  `D(Determinant(m), x)`; it is now `2x - 4`. `expand(det(m))` is
-  `x^2 - 4x + 3`, `solve(det(m) == 0, x)` is `[3, 1]`, and
-  `integrate(det(m), x)` is `x^3/3 - 2x^2 + 3x`. The same applies to `Trace`,
-  `Dot`, `Norm`, `Mean` and `Sum` of a list, when their value is a number
-  expression: `D(sum([x^2, x]), x)` is `2x + 1`. `D` does not use the closed
-  form of `Norm`, so its derivative stays unevaluated. A call whose value keeps
-  the operator, such as `Mean([x, 3x])`, stays as it is. In a math cell, after
+  `m = [[2 - x, 1], [1, 2 - x]]`, `D(det(m), x)` stayed `D(Determinant(m), x)`;
+  it is now `2x - 4`. `expand(det(m))` is `x^2 - 4x + 3`,
+  `solve(det(m) == 0, x)` is `[3, 1]`, and `integrate(det(m), x)` is
+  `x^3/3 - 2x^2 + 3x`. The same applies to `Trace`, `Dot`, `Norm`, `Mean` and
+  `Sum` of a list, when their value is a number expression:
+  `D(sum([x^2, x]), x)` is `2x + 1`. `D` does not use the closed form of `Norm`,
+  so its derivative stays unevaluated. A call whose value keeps the operator,
+  such as `Mean([x, 3x])`, stays as it is. In a math cell, after
   `f(x) := \det(…)`, the integral and `Solve` of `f(x)` now evaluate. Inside
   `D`, a matrix with the bare variable as a cell (`D(det([[x, 1], [1, x]]), x)`)
   still stays unevaluated.
@@ -474,68 +533,69 @@
   rows that also hold strings** (CE-2408). With `rows` set to
   `[["a", 1, 2], ["b", 2, 4.1], ["c", 3, 5.9]]`, the column
   `map(r => r[2], rows)` has the type `list<number | string>`. `Mean` and
-  `LinearRegression` accepted it, but `correlation(xs, ys)` was a type error;
-  it is now `0.99902`. A string in the data is an error of that element, as
-  it is for `Mean`.
+  `LinearRegression` accepted it, but `correlation(xs, ys)` was a type error; it
+  is now `0.99902`. A string in the data is an error of that element, as it is
+  for `Mean`.
 
 - **`Together` puts a product with a sum of fractions over one denominator**
   (CE-2422). `Together(x(1/x + 1/(x + 1)))` stayed as it was; it is now
   `(2x + 1)/(x + 1)`, and `Together((a^2 - b^2)(1/(a + b) - 1/(a - b)))` is
-  `-2b`. `Together` also reduces a sum with a repeated denominator: `Together` of
+  `-2b`. `Together` also reduces a sum with a repeated denominator: `Together`
+  of
   `(ba^2 - a^3)/(a - b) + (a^3 - ba^2)/(a + b) + (ab^2 - b^3)/(a + b) + (b^3 - ab^2)/(a - b)`
   kept the denominator `(a + b)^2 (a - b)^2`; it is now
-  `-2(b^3 + ba^2)/(a + b)`. With the Rubi rules loaded, the
-  antiderivative of `sqrt(a + bx)/sqrt(1 + x^2)` has 375 nodes, not 1,065.
+  `-2(b^3 + ba^2)/(a + b)`. With the Rubi rules loaded, the antiderivative of
+  `sqrt(a + bx)/sqrt(1 + x^2)` has 375 nodes, not 1,065.
 
 - **In Epsil, a type error in one of two calls of a function underlines the
   argument at fault, not the whole statement** (CE-2393). In
   `function f(a: string) -> string { g(a); g(3) }`, with
   `function g(x: string) -> string { x }`, the error
   ``expected `string`, got `3` at `3` `` now underlines the `3` and quotes
-  `g(3)`, as for a body with one call of `g`. Before, it underlined the whole definition
-  of `f`. The same is true in a member of a conformance block.
+  `g(3)`, as for a body with one call of `g`. Before, it underlined the whole
+  definition of `f`. The same is true in a member of a conformance block.
 
-- **In the Epsil editor, a rename of a list renames its read in the formula of
-  a `limit` in a function written above the `let` of the list** (CE-2375). In
+- **In the Epsil editor, a rename of a list renames its read in the formula of a
+  `limit` in a function written above the `let` of the list** (CE-2375). In
   `function g() { limit(sum(L), 1) }` followed by `let L = [1, 2]`, the `L` of
   `sum(L)` is the list, as the engine reads it, and no longer the variable of
   the limit. In `function g() { limit(a + h, 1) }` followed by `let a = 5`, the
   variable of the limit is `a`, as the engine chooses it.
 
 - **The absolute value of a decimal complex number is a decimal** (CE-2388).
-  `abs(-2.0 + 2.0i)` and `abs(N(-2 + 2i))` now give `2.8284271247461900976`,
-  not the exact `2 * sqrt(2)`. The absolute value of an exact complex number
-  stays exact: `abs(-2 + 2i)` gives `2 * sqrt(2)`.
+  `abs(-2.0 + 2.0i)` and `abs(N(-2 + 2i))` now give `2.8284271247461900976`, not
+  the exact `2 * sqrt(2)`. The absolute value of an exact complex number stays
+  exact: `abs(-2 + 2i)` gives `2 * sqrt(2)`.
 
 - **A substitution into a raw `Limit`, `NLimit`, `ND`, `NIntegrate` or
   `Integrate` that writes no variable no longer captures a name of the
   replacement** (CE-2395). The variable of `Limit(y·z, 1)` is `y`, so with `z`
-  replaced by `y`, `ce.expr(['Limit', ['Multiply', 'y', 'z'], 1], { form:
-  'raw' }).subs({ z: 'y' })` was `Limit(y·y, 1)`, whose value is `1`. It is now
+  replaced by `y`,
+  `ce.expr(['Limit', ['Multiply', 'y', 'z'], 1], { form: 'raw' }).subs({ z: 'y' })`
+  was `Limit(y·y, 1)`, whose value is `1`. It is now
   `Limit(Function(y_1·y, y_1), 1)`, whose value is `y`, as in the canonical
   form.
 
 ### Performance
 
-- **A compiled definite integral of a user function, or of an integrand
-  with `If`, `Which`, `ElementMax`, `ElementMin` or a `Sum` to a symbolic
-  bound, compiles faster.** The search for a closed form of
-  such an integral now stops after a short budget, and the integral then
-  compiles to numeric quadrature. For example, with
-  `K(x) = If(|x| ≤ 1, ½cos(3.14x) + ½)` and
-  `s(x) = (½cos(3.14(x − t)) + ½)·K(x)`, `compile()` of
-  `s(x) / ∫₋₁¹ s(x) dx` took about 1 s and now takes about 60 ms, with the
-  same code. A closed form that the short search finds is still compiled
-  (`∫₀^π f(x) dx` with `f(x) = x sin x` gives `π`); one that needs a longer
-  search (`f(x) = arctan x`) compiles to quadrature, with the same value
-  within the precision of the target. `evaluate()` is not changed.
+- **A compiled definite integral of a user function, or of an integrand with
+  `If`, `Which`, `ElementMax`, `ElementMin` or a `Sum` to a symbolic bound,
+  compiles faster.** The search for a closed form of such an integral now stops
+  after a short budget, and the integral then compiles to numeric quadrature.
+  For example, with `K(x) = If(|x| ≤ 1, ½cos(3.14x) + ½)` and
+  `s(x) = (½cos(3.14(x − t)) + ½)·K(x)`, `compile()` of `s(x) / ∫₋₁¹ s(x) dx`
+  took about 1 s and now takes about 60 ms, with the same code. A closed form
+  that the short search finds is still compiled (`∫₀^π f(x) dx` with
+  `f(x) = x sin x` gives `π`); one that needs a longer search
+  (`f(x) = arctan x`) compiles to quadrature, with the same value within the
+  precision of the target. `evaluate()` is not changed.
 
-- **A half-integer power of a long decimal number is faster at a precision
-  below about 500 digits.** For a 101-digit `x` such as
+- **A half-integer power of a long decimal number is faster at a precision below
+  about 500 digits.** For a 101-digit `x` such as
   `1.0296491062501188680516924448512481301774162511263944629722496697205611576088334813716417337857853769`,
-  `new BigDecimal(x).pow(7.5, 50)` took about 12.8 µs and now takes about
-  7.9 µs; at 200 digits, about 20.2 µs and now 13.4 µs (one machine). The
-  value is the same, correctly rounded.
+  `new BigDecimal(x).pow(7.5, 50)` took about 12.8 µs and now takes about 7.9
+  µs; at 200 digits, about 20.2 µs and now 13.4 µs (one machine). The value is
+  the same, correctly rounded.
 
 ## 0.211.0 _2026-12-04_
 
@@ -548,74 +608,72 @@
 
 ### New Features
 
-- **`ce.verify()` gives a counterexample and an example when it cannot decide
-  a predicate.** When `value` is `undefined`, the engine tries a fixed list of
-  small exact values of the free variables, each a member of the variable's
-  type and satisfying the assumptions about it. `counterexample` is the first
-  point where the predicate is exactly false, and `example` the first where it
-  is exactly true. A point where the predicate can only be decided with
+- **`ce.verify()` gives a counterexample and an example when it cannot decide a
+  predicate.** When `value` is `undefined`, the engine tries a fixed list of
+  small exact values of the free variables, each a member of the variable's type
+  and satisfying the assumptions about it. `counterexample` is the first point
+  where the predicate is exactly false, and `example` the first where it is
+  exactly true. A point where the predicate can only be decided with
   floating-point numbers, or where it is not defined, is neither. With `x`
   declared `real`, `ce.verify('\\sqrt{x^2} = x')` is
   `{ value: undefined, counterexample: { x: -1 }, example: { x: 0 } }`, and
-  `ce.verify('\\sin^2 x + \\cos^2 x = 1')` has an example and no
-  counterexample.
+  `ce.verify('\\sin^2 x + \\cos^2 x = 1')` has an example and no counterexample.
 
-- **`MatrixExp(A)` is the matrix exponential e^A of a square matrix**
-  (CE-2364). `Exp` of a matrix stays element-wise. `evaluate()` gives an exact
-  value for a diagonal matrix, for a triangular matrix with equal diagonal
-  entries, and, for a matrix of rational numbers or an expression times one, for
-  a 2×2 matrix, a triangular matrix with distinct diagonal entries and a
-  nilpotent matrix plus a multiple of the identity:
-  `matrixExp([[0, 1], [-1, 0]])` is `[[cos(1), sin(1)], [-sin(1), cos(1)]]`,
-  and `matrixExp(t * [[0, 1], [-1, 0]])` is
-  `[[cos(t), sin(t)], [-sin(t), cos(t)]]`. Any other matrix of exact numbers
-  stays unevaluated, and `N` computes it in machine precision by scaling and
-  squaring with a Padé approximant, for real and complex matrices; a matrix
-  with a float entry gets that value from `evaluate()` too. A matrix that is
-  not square is an `expected-square-matrix` error. The JavaScript target compiles
-  `MatrixExp` for square matrices, including matrices of run-time size.
+- **`MatrixExp(A)` is the matrix exponential e^A of a square matrix** (CE-2364).
+  `Exp` of a matrix stays element-wise. `evaluate()` gives an exact value for a
+  diagonal matrix, for a triangular matrix with equal diagonal entries, and, for
+  a matrix of rational numbers or an expression times one, for a 2×2 matrix, a
+  triangular matrix with distinct diagonal entries and a nilpotent matrix plus a
+  multiple of the identity: `matrixExp([[0, 1], [-1, 0]])` is
+  `[[cos(1), sin(1)], [-sin(1), cos(1)]]`, and
+  `matrixExp(t * [[0, 1], [-1, 0]])` is `[[cos(t), sin(t)], [-sin(t), cos(t)]]`.
+  Any other matrix of exact numbers stays unevaluated, and `N` computes it in
+  machine precision by scaling and squaring with a Padé approximant, for real
+  and complex matrices; a matrix with a float entry gets that value from
+  `evaluate()` too. A matrix that is not square is an `expected-square-matrix`
+  error. The JavaScript target compiles `MatrixExp` for square matrices,
+  including matrices of run-time size.
 
 - **Discrete Fourier transform** (CE-2366). `Fourier(list)` and
   `InverseFourier(list)` (Epsil `fourier`, `inverseFourier`) compute the
   discrete Fourier transform of a list of real or complex numbers, and the 2D
-  transform of a matrix, by an FFT in O(n log n) for every length (radix 2,
-  and Bluestein's method for the other lengths). The default convention is
+  transform of a matrix, by an FFT in O(n log n) for every length (radix 2, and
+  Bluestein's method for the other lengths). The default convention is
   Mathematica's (`1/√n`, `e^(+2πi…)`); the option `{parameters -> (a, b)}`
-  selects another one, as `FourierParameters` does: `(1, -1)` is the
-  convention of `numpy.fft.fft`. The transform is computed in machine
-  precision: a list of exact numbers stays unevaluated, and `N` computes it.
-  Both transforms compile to JavaScript for vectors and matrices, including
-  expressions with complex entries and literal Fourier parameters.
+  selects another one, as `FourierParameters` does: `(1, -1)` is the convention
+  of `numpy.fft.fft`. The transform is computed in machine precision: a list of
+  exact numbers stays unevaluated, and `N` computes it. Both transforms compile
+  to JavaScript for vectors and matrices, including expressions with complex
+  entries and literal Fourier parameters.
 
 - **Associated Legendre functions and spherical harmonics** (CE-2368).
-  `LegendreP(n, m, x)` is the associated Legendre function Pₙᵐ(x) of an
-  integer order, with Mathematica's argument order and the Condon–Shortley
-  phase: `legendreP(2, 1, 0.5)` is −1.299038, and `legendreP(2, 1, x)` is
+  `LegendreP(n, m, x)` is the associated Legendre function Pₙᵐ(x) of an integer
+  order, with Mathematica's argument order and the Condon–Shortley phase:
+  `legendreP(2, 1, 0.5)` is −1.299038, and `legendreP(2, 1, x)` is
   `-3x * sqrt(1 - x^2)`. `LegendreP(n, 0, x)` is `LegendreP(n, x)`, a negative
   order gives Pₙ⁻ᵐ = (−1)ᵐ (n−m)!/(n+m)! Pₙᵐ, and an order m > n gives 0.
   `SphericalHarmonicY(l, m, θ, φ)` is the spherical harmonic Yₗᵐ(θ, φ), with θ
   the polar angle and φ the azimuth, in radians in every angular unit:
-  `sphericalHarmonicY(1, 0, 0.5, 0)` is
-  0.428789, and `sphericalHarmonicY(2, 1, theta, phi)` is
+  `sphericalHarmonicY(1, 0, 0.5, 0)` is 0.428789, and
+  `sphericalHarmonicY(2, 1, theta, phi)` is
   `(-sqrt(30) * sin(theta) * cos(theta) * e^(i * phi)) / (4sqrt(pi))`. Both
   compile to JavaScript and GLSL for real arguments; `SphericalHarmonicY` gives
   a complex value, so `abs(sphericalHarmonicY(2, 1, theta, phi))^2` plots the
   angular density of a hydrogen orbital.
 
-- **`FindFit` reports the uncertainty of the fitted parameters** (CE-2370).
-  The record that `FindFit` returns has three more fields: `standardErrors`
-  (one per parameter, keyed as `parameters`), `covariance` (the covariance
-  matrix of the parameters, `s² (JᵀJ)⁻¹`, with `J` the Jacobian of the
-  residuals at the returned point and `s² = Σr² / (n − p)`, as a list of lists
-  in the order of the parameter list) and `rSquared` (`1 − Σr² / Σ(y − ȳ)²`).
-  A field is `NaN` where its value is not defined: no more data points than
-  free parameters, a Jacobian that is numerically rank-deficient, a fit that
-  timed out or has no residual. A parameter held fixed by its bounds has a
-  standard error of 0. The static type of the record has the three fields.
-  The `FindRoot` record is unchanged, and `LinearRegression` still returns the
-  pair `(b0, b1)`: for the standard error of a slope, fit
-  `FindFit(data, a x + b, [a, b], [x])`. For x = [1..5] and
-  y = [2.1, 3.9, 6.2, 7.8, 10.1] the slope is 1.99 ± 0.0597.
+- **`FindFit` reports the uncertainty of the fitted parameters** (CE-2370). The
+  record that `FindFit` returns has three more fields: `standardErrors` (one per
+  parameter, keyed as `parameters`), `covariance` (the covariance matrix of the
+  parameters, `s² (JᵀJ)⁻¹`, with `J` the Jacobian of the residuals at the
+  returned point and `s² = Σr² / (n − p)`, as a list of lists in the order of
+  the parameter list) and `rSquared` (`1 − Σr² / Σ(y − ȳ)²`). A field is `NaN`
+  where its value is not defined: no more data points than free parameters, a
+  Jacobian that is numerically rank-deficient, a fit that timed out or has no
+  residual. A parameter held fixed by its bounds has a standard error of 0. The
+  static type of the record has the three fields. The `FindRoot` record is
+  unchanged, and `LinearRegression` still returns the pair `(b0, b1)`: for the
+  standard error of a slope, fit `FindFit(data, a x + b, [a, b], [x])`. For x =
+  [1..5] and y = [2.1, 3.9, 6.2, 7.8, 10.1] the slope is 1.99 ± 0.0597.
 
 ### Behavior Changes
 
@@ -637,20 +695,20 @@
 
 - **Real `Digamma` preserves significant digits near negative zeros** (CE-2430).
   At 50 digits, a decimal close to the first negative zero previously gave
-  `3.58…e-74` and now gives `4.1352332661…e-80`. Exact rational arguments
-  are reread when the reflection formula needs more digits.
+  `3.58…e-74` and now gives `4.1352332661…e-80`. Exact rational arguments are
+  reread when the reflection formula needs more digits.
 
 - **Real `Digamma` preserves the sign and significant digits near its positive
   zero** (CE-2362). A decimal input just below the zero previously returned
   `+1.2117288e-74` at 50 digits. It now gives `−9.6769576714…e-78`.
 
 - **With the integration rules, an antiderivative found by a substitution is
-  checked for more values of its parameters** (CE-2424). The numeric check
-  that accepts such an answer gave the parameters one set of positive values
-  in one order. It now also checks the values in the reverse order and with
-  the sign of every second parameter changed, wherever the integrand is real.
-  `integrate(sqrt(a + a*sech(c + d*x)), x)` stays unevaluated: its former
-  answer was the negative of an antiderivative where `c + d*x < 0` (CE-2426).
+  checked for more values of its parameters** (CE-2424). The numeric check that
+  accepts such an answer gave the parameters one set of positive values in one
+  order. It now also checks the values in the reverse order and with the sign of
+  every second parameter changed, wherever the integrand is real.
+  `integrate(sqrt(a + a*sech(c + d*x)), x)` stays unevaluated: its former answer
+  was the negative of an antiderivative where `c + d*x < 0` (CE-2426).
 
 - **The type of an element-wise operator over a variable declared
   `broadcastable<list<integer>>` holds a list with rows of different lengths**
@@ -716,9 +774,9 @@
   declares or assigns, and the variable of the `D`, stay names.
 
 - **In a function, a `let`, an assignment, a dictionary, a `Limit`, and a `D`,
-  `Series` or `Integrate` whose variable is not written, inside the held
-  operand of a nested call of a hold function, read the function's locals**
-  (CE-2399). The call stayed unevaluated:
+  `Series` or `Integrate` whose variable is not written, inside the held operand
+  of a nested call of a hold function, read the function's locals** (CE-2399).
+  The call stayed unevaluated:
 
   ```
   hold id(e) = e
@@ -745,9 +803,9 @@
   it is now `Integrate(Function(y·a, y), Limits(Nothing, 0, 1))`, with value
   `a/2`.
 
-- **A derivative or an integral no longer reads a name of a formula as the
-  index or the parameter of an inner binder** (CE-2266). With `G := sin(x)` and
-  one literal `f = x ↦ G` used twice, the integral of
+- **A derivative or an integral no longer reads a name of a formula as the index
+  or the parameter of an inner binder** (CE-2266). With `G := sin(x)` and one
+  literal `f = x ↦ G` used twice, the integral of
   `Apply(f, 2) + NIntegrate(f, 0, 1)` for `x` from 0 to 1 was
   `sin(2) + 1 - cos(1)` (1.369); it is now `2(1 - cos(1))` (0.919). With
   `m := w ↦ D(Sum(Apply(u ↦ w(u), x), Limits(y, 1, 2)), x)`, `m(t ↦ t·y)` was
@@ -801,48 +859,46 @@
   `r((25! − 1)/(2·24!)).N()` gave `25`, the floor of twice the approximated
   argument; it now gives `24`, as `evaluate()` does.
 
-- **An arithmetic operation with an operand that is a set has the type
-  `error`, as its value has** (CE-2327). `2·{1, 2}` had the type `number`, and
+- **An arithmetic operation with an operand that is a set has the type `error`,
+  as its value has** (CE-2327). `2·{1, 2}` had the type `number`, and
   `2 + {1, 2}` had the type `integer | set<integer>`, but the value of each is
-  an `incompatible-type` error, because an operator does not map over a set.
-  Now both have the type `error`. The same applies to `Sin`, `Sqrt`, `Power`
-  and the other operators that map over their operands, at a parameter that
-  takes a number: with `S` declared as `set<number>`, `Sin(S)` has the type
-  `error`. A call of a function whose body does such an operation has the type
-  `error` too. `Abs` of a set is the number of elements of the set, and is not
-  changed.
+  an `incompatible-type` error, because an operator does not map over a set. Now
+  both have the type `error`. The same applies to `Sin`, `Sqrt`, `Power` and the
+  other operators that map over their operands, at a parameter that takes a
+  number: with `S` declared as `set<number>`, `Sin(S)` has the type `error`. A
+  call of a function whose body does such an operation has the type `error` too.
+  `Abs` of a set is the number of elements of the set, and is not changed.
 
 - **No regular expression of the library uses a lookbehind assertion** (#683,
   contributed by [nathan-ed](https://github.com/nathan-ed)). Safari supports
   lookbehind assertions only from version 16.4. In a bundle built for Safari 15
   (iOS 15), a range type with a hexadecimal bound (`integer<0xA<..0x10>`), the
   units of a siunitx command (`\qty{3}{m.s^{-1}}`) and the code spans of an
-  Epsil description threw "Invalid group specifier name". The three
-  expressions give the same results as before.
+  Epsil description threw "Invalid group specifier name". The three expressions
+  give the same results as before.
 
 - **With the integration rules, the integral of `sqrt(a + b*x)/sqrt(1 + x^2)`
-  has the right sign for every `a` and `b`** (CE-2390). For symbolic `a` and
-  `b` the result was the negative of an antiderivative when `a > b`: at
-  `a = 1.7`, `b = 0.6`, `x = 0.21` its derivative was `-1.32245` and the
-  integrand is `1.32245`. The integrals that reduce to it were wrong in the
-  same way, among them `integrate(sqrt(a + b*sinh(x)), x)`,
+  has the right sign for every `a` and `b`** (CE-2390). For symbolic `a` and `b`
+  the result was the negative of an antiderivative when `a > b`: at `a = 1.7`,
+  `b = 0.6`, `x = 0.21` its derivative was `-1.32245` and the integrand is
+  `1.32245`. The integrals that reduce to it were wrong in the same way, among
+  them `integrate(sqrt(a + b*sinh(x)), x)`,
   `integrate(sinh(x)/sqrt(a + b*sinh(x)), x)` and
-  `integrate((A + B*sinh(x))/sqrt(a + b*sinh(x)), x)` (casbench bench F,
-  case 485). A rule gave two square roots of one complex value, written in two
-  forms, and one of them was split into a product of the roots of its
-  factors, which is the other branch of the root for some values of the
-  parameters. A root of a product with a factor that is not real is now kept
-  whole.
+  `integrate((A + B*sinh(x))/sqrt(a + b*sinh(x)), x)` (casbench bench F, case
+  485). A rule gave two square roots of one complex value, written in two forms,
+  and one of them was split into a product of the roots of its factors, which is
+  the other branch of the root for some values of the parameters. A root of a
+  product with a factor that is not real is now kept whole.
 
-- **An operator that holds its operand reads a dictionary field as its
-  value** (CE-2386). With `let d = {"value" -> 3*(x-1)*(x-2)*x}`,
+- **An operator that holds its operand reads a dictionary field as its value**
+  (CE-2386). With `let d = {"value" -> 3*(x-1)*(x-2)*x}`,
   `polynomialGCD(d.value, (x-1)*(x-2), x)` gave `1`, and
   `polynomialDegree(d.value, x)`, `expand(d.value)`, `D(d.value, x)`,
   `integrate(d.value, x)` and `solve(d.value, x)` stayed unevaluated; each now
   gives the value it gives for a name bound to `d.value`. The same applies to
   `d["value"]`, `first(l)`, `last(l)` and an index of a tuple, and to
-  `integrate(l[1], x)`. The element is read, not evaluated, so a variable of
-  the operator keeps no value.
+  `integrate(l[1], x)`. The element is read, not evaluated, so a variable of the
+  operator keeps no value.
 
 - **`\rule[raise]{width}{height}` parses as spacing, as `\hspace`** (CE-2325).
   In the raw form, `y=x\rule{0pt}{3ex}` was
@@ -892,9 +948,9 @@
   the result was `ok: false` with `type-annotation-error` (Unknown type
   "Timer"). With `{ typeNames: ["Timer"] }` it is formatted and fixed, as
   `parseEpsil()` with the same option parses it. With `typeNames` and
-  `loops: true`, `fixEpsil()` keeps a loop as written when an annotation names
-  a type of `typeNames`, because the check of that rewrite knows only the types
-  of `ce`.
+  `loops: true`, `fixEpsil()` keeps a loop as written when an annotation names a
+  type of `typeNames`, because the check of that rewrite knows only the types of
+  `ce`.
 
 - **The MathJSON of a dictionary keeps a decimal with an integer value as a
   decimal** (CE-2298). `{dict: {value: {num: "2.0"}}}` serialized to
@@ -902,8 +958,8 @@
   `{num: "2.0"}`. So the `functions[].clauses` of `executeEpsil()` keep a
   `let s = 0.0` of a function body as a decimal, and a function defined again
   from them computes with decimals, as the program's own function does:
-  `w([1, 2, 3]) / 7` gives `0.857…`, not `6/7`. A host that reads the values
-  of the `.json` of a dictionary as JavaScript numbers now also receives
+  `w([1, 2, 3]) / 7` gives `0.857…`, not `6/7`. A host that reads the values of
+  the `.json` of a dictionary as JavaScript numbers now also receives
   `{num: "…"}` for such a value, as in the `.json` of a list.
 
 - **`MaxBy` and `MinBy` give the value of the winning element, not the element
@@ -931,33 +987,32 @@
   interpreter.
 
 - **Half-integer powers of long decimal inputs now round correctly near a
-  midpoint.** For a 100-digit input `x` whose 7.5th power lies just above
-  1.245, `x.pow(7.5, 3)` now returns 1.25 (previously 1.24).
+  midpoint.** For a 100-digit input `x` whose 7.5th power lies just above 1.245,
+  `x.pow(7.5, 3)` now returns 1.25 (previously 1.24).
 
 - **Expanding the product of two large sums no longer runs out of memory**
-  (CE-2378). The product of two sums of 969 terms each ran for minutes and
-  then stopped the process. A product of sums is now kept as a product when
-  one step of its distribution, after the like terms of the earlier steps are
-  combined, would make more than 16384 products of terms.
+  (CE-2378). The product of two sums of 969 terms each ran for minutes and then
+  stopped the process. A product of sums is now kept as a product when one step
+  of its distribution, after the like terms of the earlier steps are combined,
+  would make more than 16384 products of terms.
 
 - **In Epsil, the `argument-name-unknown` diagnostic lists only the parameter
   names that the program writes** (CE-2282). With `function f(0) { 1 }` and
   `function f(n) { n }`, the call `f(m: 4)` gave "declared parameter names:
-  `literalParam_1`, `n`", with the generated name of the literal parameter
-  `0`; it now gives "declared parameter names: `n`". A named self-call in a
-  later clause (`function f(n) { n * f(n: n - 1) }` after
-  `function f(0) { 1 }`) now gives one diagnostic,
-  `argument-names-unavailable`, and no `argument-name-unknown` that names
-  `literalParam_1`.
+  `literalParam_1`, `n`", with the generated name of the literal parameter `0`;
+  it now gives "declared parameter names: `n`". A named self-call in a later
+  clause (`function f(n) { n * f(n: n - 1) }` after `function f(0) { 1 }`) now
+  gives one diagnostic, `argument-names-unavailable`, and no
+  `argument-name-unknown` that names `literalParam_1`.
 
-- **`Cancel` reduces a quotient of polynomials to lowest terms when its
-  variable has a value** (CE-2278). With `x := 5`,
-  `Cancel((x^2 + 2x + 1) / (x + 1), x)` stayed `(x^2 + 2x + 1) / (x + 1)`; it
-  is now `x + 1`, as when `x` has no value.
+- **`Cancel` reduces a quotient of polynomials to lowest terms when its variable
+  has a value** (CE-2278). With `x := 5`, `Cancel((x^2 + 2x + 1) / (x + 1), x)`
+  stayed `(x^2 + 2x + 1) / (x + 1)`; it is now `x + 1`, as when `x` has no
+  value.
 
 - **In Epsil, an assignment in the collection of a `for` loop or of a
-  comprehension clause changes the variable that the collection reads, also
-  when the loop variable has the same name** (CE-2256). With `let c = 5`,
+  comprehension clause changes the variable that the collection reads, also when
+  the loop variable has the same name** (CE-2256). With `let c = 5`,
   `for c in (do { c = 3; [c] }) { s = c }` left `c` at `5`, and the loop read
   `5` as its element; `c` is now `3`, and the element is `3`.
 
@@ -1011,46 +1066,45 @@
   recursive calls of a function whose body draws (`Random()`) still declines
   (CE-2255).
 
-- `PolyGamma(1024, 1024.125)` now preserves all 1,000 requested digits.
-  The previous asymptotic series stopped after about 763 correct digits.
+- `PolyGamma(1024, 1024.125)` now preserves all 1,000 requested digits. The
+  previous asymptotic series stopped after about 763 correct digits.
 
-- BigDecimal powers with a bounded half-integer exponent and coefficient
-  now use an integer square root and round decimal midpoints to even.
+- BigDecimal powers with a bounded half-integer exponent and coefficient now use
+  an integer square root and round decimal midpoints to even.
 
 - BigDecimal powers with other fractional exponents round correctly near a
-  decimal midpoint (CE-2376). The logarithm and exponential are evaluated
-  again with more guard digits until the rounding is certain, and a power
-  that is exactly a midpoint rounds to even. For a 101-digit `x` whose power
-  `x^0.3` is 1.245 + 2.7·10⁻⁴⁶, `x.pow(0.3, 3)` was `1.24`; it is now `1.25`.
+  decimal midpoint (CE-2376). The logarithm and exponential are evaluated again
+  with more guard digits until the rounding is certain, and a power that is
+  exactly a midpoint rounds to even. For a 101-digit `x` whose power `x^0.3` is
+  1.245 + 2.7·10⁻⁴⁶, `x.pow(0.3, 3)` was `1.24`; it is now `1.25`.
 
-- High-precision Hurwitz zeta retains correction terms when the distance
-  from the order to an integer is too small for a JavaScript number. At
-  350 digits, `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
+- High-precision Hurwitz zeta retains correction terms when the distance from
+  the order to an integer is too small for a JavaScript number. At 350 digits,
+  `HurwitzZeta(1e-330, 2)` now preserves the linear term at zero.
 
 ### Performance
 
-- **High-precision real `Digamma` uses narrower products for the smaller
-  terms of its series.** On an ARM64 Mac, warm 1,000-digit evaluations of
-  `Digamma(7.4)` fell from 1.73 ms to 0.88 ms and `Digamma(1040.25)` from
-  1.22 ms to 0.43 ms.
+- **High-precision real `Digamma` uses narrower products for the smaller terms
+  of its series.** On an ARM64 Mac, warm 1,000-digit evaluations of
+  `Digamma(7.4)` fell from 1.73 ms to 0.88 ms and `Digamma(1040.25)` from 1.22
+  ms to 0.43 ms.
 
 - **Real `Trigamma` uses narrower products as its high-precision series terms
   decrease.** On an ARM64 Mac, warm 1,000-digit evaluations of `Trigamma(7.4)`
   fell from 1.67 ms to 0.82 ms and `Trigamma(1040.25)` from 1.21 ms to 0.37 ms.
 
-- **High-precision real `Trigamma` evaluates faster for small arguments.**
-  On an ARM64 Mac, a warm evaluation of `Trigamma(7.4)` fell from 232 µs
-  to 79 µs at 200 digits and from 3.78 ms to 2.05 ms at 1,000 digits.
-  For the recurring decimal in `Trigamma(1/3)`, a further improvement
-  reduced a warm evaluation from 230 µs to 174 µs at 200 digits and
-  from 9.94 ms to 8.25 ms at 1,000 digits.
+- **High-precision real `Trigamma` evaluates faster for small arguments.** On an
+  ARM64 Mac, a warm evaluation of `Trigamma(7.4)` fell from 232 µs to 79 µs at
+  200 digits and from 3.78 ms to 2.05 ms at 1,000 digits. For the recurring
+  decimal in `Trigamma(1/3)`, a further improvement reduced a warm evaluation
+  from 230 µs to 174 µs at 200 digits and from 9.94 ms to 8.25 ms at 1,000
+  digits.
 
-- **`isSame()` compares a node that an expression holds at many places once,
-  not once for each path to it.** A loop that reads its variable twice in each
-  pass, run on whole-number inputs, makes an exact value with 2^n paths, and
-  the time of a call doubled about every pass. With this Epsil function,
-  `f(5, 24)` under `.N()` fell from 7.4 s to 0.4 s on a Windows PC, and
-  `f(5, 80)` takes 7 s:
+- **`isSame()` compares a node that an expression holds at many places once, not
+  once for each path to it.** A loop that reads its variable twice in each pass,
+  run on whole-number inputs, makes an exact value with 2^n paths, and the time
+  of a call doubled about every pass. With this Epsil function, `f(5, 24)` under
+  `.N()` fell from 7.4 s to 0.4 s on a Windows PC, and `f(5, 80)` takes 7 s:
 
   ```
   function f(x: real, n: integer) -> real {
@@ -1063,57 +1117,57 @@
   }
   ```
 
-- **High-precision `Gamma` and `LogGamma` build long Bernoulli tables
-  with a tangent-number recurrence.** On an ARM64 Mac the first
-  5,000-digit evaluation of `Gamma(1/3)` on a fresh engine fell from
-  1.80 s to 1.40 s. Later calls reuse the exact Bernoulli numbers. The
-  engine releases the temporary tangent column after each evaluation. On the
-  same machine, raising precision from 2,000 to 5,000 digits now takes
-  1.42 s for the next evaluation of `Gamma(1/3)`, down from 1.78 s.
+- **High-precision `Gamma` and `LogGamma` build long Bernoulli tables with a
+  tangent-number recurrence.** On an ARM64 Mac the first 5,000-digit evaluation
+  of `Gamma(1/3)` on a fresh engine fell from 1.80 s to 1.40 s. Later calls
+  reuse the exact Bernoulli numbers. The engine releases the temporary tangent
+  column after each evaluation. On the same machine, raising precision from
+  2,000 to 5,000 digits now takes 1.42 s for the next evaluation of
+  `Gamma(1/3)`, down from 1.78 s.
 
 - **High-precision `Gamma` and `LogGamma` multiply four consecutive shift
   factors at a time.** On an ARM64 Mac, a warm 1,000-digit evaluation of
-  `Gamma(1/3)` fell from 1.79 ms to 1.45 ms and `Gamma(7.4)` from
-  1.59 ms to 1.22 ms.
+  `Gamma(1/3)` fell from 1.79 ms to 1.45 ms and `Gamma(7.4)` from 1.59 ms to
+  1.22 ms.
 
-- **High-precision Gamma builds its Bernoulli table faster on first use.**
-  On an ARM64 Mac, the first 1,000-digit evaluation on a fresh engine fell
-  from 20.95 ms to 9.38 ms for `Gamma(1/3)` and from 10.63 ms to 8.04 ms
-  for `Gamma(1250.25)`.
+- **High-precision Gamma builds its Bernoulli table faster on first use.** On an
+  ARM64 Mac, the first 1,000-digit evaluation on a fresh engine fell from 20.95
+  ms to 9.38 ms for `Gamma(1/3)` and from 10.63 ms to 8.04 ms for
+  `Gamma(1250.25)`.
 
-- **High-precision `Gamma` and `LogGamma` use narrower multiplications for
-  the smaller terms in their Stirling series.** On an ARM64 Mac, a warm
-  1,000-digit evaluation of `Gamma(1/3)` fell from 2.50 ms to 1.65 ms,
-  and `Gamma(1250.25)` fell from 1.33 ms to 0.61 ms.
+- **High-precision `Gamma` and `LogGamma` use narrower multiplications for the
+  smaller terms in their Stirling series.** On an ARM64 Mac, a warm 1,000-digit
+  evaluation of `Gamma(1/3)` fell from 2.50 ms to 1.65 ms, and `Gamma(1250.25)`
+  fell from 1.33 ms to 0.61 ms.
 
 - **High-precision `Gamma` and `LogGamma` evaluate long shift products in
-  pairs.** On an ARM64 Mac, boxing and evaluating `Gamma(1/3)` at 1,000
-  digits fell from 3.47 ms to 2.52 ms on a warm engine.
+  pairs.** On an ARM64 Mac, boxing and evaluating `Gamma(1/3)` at 1,000 digits
+  fell from 3.47 ms to 2.52 ms on a warm engine.
 
 - **Numerical evaluation of `Zeta(3)` uses a faster series.** On an ARM64 Mac,
-  boxing and evaluating `Zeta(3)` at 200 digits fell from 108 µs to 37 µs on
-  a warm engine. At 1,000 digits it fell from 1.34 ms to 0.17 ms.
+  boxing and evaluating `Zeta(3)` at 200 digits fell from 108 µs to 37 µs on a
+  warm engine. At 1,000 digits it fell from 1.34 ms to 0.17 ms.
 
-- Real noninteger Riemann zeta uses Euler–Maclaurin up to 2,048 working
-  digits. On an ARM64 Mac, warm `Zeta(1.2)` fell from 525 ms to 72 ms at
-  1,200 requested digits and from 2.26 s to 0.47 s at 2,000 digits.
+- Real noninteger Riemann zeta uses Euler–Maclaurin up to 2,048 working digits.
+  On an ARM64 Mac, warm `Zeta(1.2)` fell from 525 ms to 72 ms at 1,200 requested
+  digits and from 2.26 s to 0.47 s at 2,000 digits.
 
-- **Higher derivatives of polygamma share the binary Stirling series.**
-  On an ARM64 Mac, warm 1,000-digit `PolyGamma(2, 1.23456789)` fell from
-  7.33 ms to 2.28 ms. At 200 digits, `PolyGamma(10000, 50.125)` fell
-  from 205 ms to 8.14 ms.
+- **Higher derivatives of polygamma share the binary Stirling series.** On an
+  ARM64 Mac, warm 1,000-digit `PolyGamma(2, 1.23456789)` fell from 7.33 ms to
+  2.28 ms. At 200 digits, `PolyGamma(10000, 50.125)` fell from 205 ms to 8.14
+  ms.
 
 - High-precision real zeta reuses powers of prime factors when summing its
-  Euler–Maclaurin series. Warm 1,000-digit `Zeta(1.2)` fell from 130 ms
-  to 48 ms on an ARM64 Mac.
+  Euler–Maclaurin series. Warm 1,000-digit `Zeta(1.2)` fell from 130 ms to 48 ms
+  on an ARM64 Mac.
 
 - **Large positive integer zeta orders use a short direct sum.** On an ARM64
   Mac, warm 200-digit `Zeta(501)` fell from 2.63 ms to 0.006 ms.
 
 - **High-precision zeta is faster at positive noninteger orders.** On an ARM64
-  Mac, warm evaluations of `Zeta(1.5)` fell from 5.9 ms to 1.05 ms at 200
-  digits and from 297 ms to 31 ms at 1,000 digits across the three zeta
-  and power changes.
+  Mac, warm evaluations of `Zeta(1.5)` fell from 5.9 ms to 1.05 ms at 200 digits
+  and from 297 ms to 31 ms at 1,000 digits across the three zeta and power
+  changes.
 
 - **A call with two lists of a function that reads one of them only in a branch
   of a conditional compiles in a time that grows with the number of the

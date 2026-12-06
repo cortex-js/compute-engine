@@ -4796,7 +4796,7 @@ describe('COLLECTION NITS (Take preview, Sort boolean comparator, GroupBy typo)'
   test('GroupBy with a mistyped (auto-inferred) key function throws with a suggestion', () => {
     expect(() =>
       engine.box(['GroupBy', ['List', 1, 2, 3, 4], 'Even']).evaluate()
-    ).toThrow(/Unknown function "Even"/);
+    ).toThrow(/Unknown function `Even`/);
   });
 
   test('GroupBy with a real predicate groups by stringified keys', () => {

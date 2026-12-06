@@ -1205,7 +1205,7 @@ function isValidEntry(
       message: [
         'invalid-dictionary-entry',
         subject,
-        `The 'kind' property must be one of 'expression', 'symbol', 'function', 'infix', 'postfix', 'prefix', 'matchfix', 'environment'`,
+        `The \`kind\` property must be one of \`"expression"\`, \`"symbol"\`, \`"function"\`, \`"infix"\`, \`"postfix"\`, \`"prefix"\`, \`"matchfix"\`, \`"environment"\``,
       ],
     });
   }
@@ -1216,7 +1216,7 @@ function isValidEntry(
       message: [
         'invalid-dictionary-entry',
         subject,
-        `A 'name' property must be provided if a 'serialize' handler is provided`,
+        `A \`name\` property must be provided if a \`serialize\` handler is provided`,
       ],
     });
     return false;
@@ -1236,7 +1236,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           subject,
-          `The 'symbolTrigger' property must be a valid symbol`,
+          `The \`symbolTrigger\` property must be a valid symbol`,
         ],
       });
     }
@@ -1253,7 +1253,7 @@ function isValidEntry(
           message: [
             'invalid-dictionary-entry',
             subject,
-            `The 'name' property must be a string`,
+            `The \`name\` property must be a string`,
           ],
         });
     } else if (!isValidSymbol(entry.name)) {
@@ -1262,7 +1262,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           entry.name,
-          `The 'name' property must be a valid symbol`,
+          `The \`name\` property must be a valid symbol`,
         ],
       });
     }
@@ -1278,7 +1278,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           subject,
-          `'matchfix' operators use a 'openTrigger' and 'closeTrigger' instead of a 'latexTrigger' or 'symbolTrigger'. `,
+          `\`matchfix\` operators use a \`openTrigger\` and \`closeTrigger\` instead of a \`latexTrigger\` or \`symbolTrigger\`. `,
         ],
       });
       return false;
@@ -1373,7 +1373,7 @@ function isValidEntry(
         message: [
           'invalid-dictionary-entry',
           subject,
-          `Expected a 'name', a 'latexTrigger' or a 'symbolTrigger'`,
+          `Expected a \`name\`, a \`latexTrigger\` or a \`symbolTrigger\``,
         ],
       });
       return false;
@@ -1386,7 +1386,7 @@ function isValidEntry(
       message: [
         'invalid-dictionary-entry',
         subject,
-        `Expected a 'parse' or 'name'`,
+        `Expected a \`parse\` or \`name\``,
       ],
     });
     return false;

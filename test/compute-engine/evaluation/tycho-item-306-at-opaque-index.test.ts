@@ -81,7 +81,7 @@ describe('At refuses an opaque-head index (Tycho item 306)', () => {
     } catch (e) {
       message = (e as Error).message;
     }
-    expect(message).toContain('of type "error"');
+    expect(message).toContain('of type `error`');
     expect(message).not.toContain('not a function');
   });
 

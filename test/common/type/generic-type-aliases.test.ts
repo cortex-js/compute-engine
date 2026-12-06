@@ -25,7 +25,7 @@ describe('GENERIC TYPE ALIASES — parse cache (A2)', () => {
   const body = 'tuple<T, T>';
 
   test('no seed / seed T / no seed', () => {
-    expect(() => parseType(body)).toThrow(/Unknown type "T"/);
+    expect(() => parseType(body)).toThrow(/Unknown type `T`/);
     expect(parseType(body, undefined, [{ name: 'T' }])).toEqual({
       kind: 'tuple',
       elements: [
@@ -33,12 +33,12 @@ describe('GENERIC TYPE ALIASES — parse cache (A2)', () => {
         { type: { kind: 'variable', name: 'T' } },
       ],
     });
-    expect(() => parseType(body)).toThrow(/Unknown type "T"/);
+    expect(() => parseType(body)).toThrow(/Unknown type `T`/);
   });
 
   test('seed T / no seed / seed T', () => {
     const a = parseType(body, undefined, [{ name: 'T' }]);
-    expect(() => parseType(body)).toThrow(/Unknown type "T"/);
+    expect(() => parseType(body)).toThrow(/Unknown type `T`/);
     expect(parseType(body, undefined, [{ name: 'T' }])).toEqual(a);
   });
 
@@ -46,7 +46,7 @@ describe('GENERIC TYPE ALIASES — parse cache (A2)', () => {
     const withT = parseType('list<T>', undefined, [{ name: 'T' }]);
     expect(withT).toEqual({ kind: 'list', elements: { kind: 'variable', name: 'T' } });
     expect(() => parseType('list<T>', undefined, [{ name: 'U' }])).toThrow(
-      /Unknown type "T"/
+      /Unknown type `T`/
     );
   });
 });

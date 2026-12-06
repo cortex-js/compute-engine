@@ -125,7 +125,7 @@ describe('a body that contradicts the declared result is refused when it is assi
     const ce = new ComputeEngine();
     ce.declare('g', { signature: '(x: T) -> boolean where T' });
     expect(() => ce.assign('g', ce.box(['Function', 1, 'x'] as any))).toThrow(
-      /has no value in common with the declared result "boolean"/
+      /has no value in common with the declared result `boolean`/
     );
     ce.assign('g', ce.box(['Function', 'True', 'x'] as any));
     expect(ce.box(['g', 3] as any).evaluate().json).toBe('True');

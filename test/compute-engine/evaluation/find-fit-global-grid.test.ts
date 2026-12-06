@@ -506,7 +506,7 @@ describe('FindFit global grid: the caller-given step', () => {
           .evaluate();
         expect(rec.operator).toBe('Error');
         expect(rec.op1.string ?? rec.op1.symbol).toBe('unexpected-argument');
-        expect(rec.op2.string).toContain('"b"');
+        expect(rec.op2.string).toContain('`b`');
       });
   });
 
@@ -518,8 +518,8 @@ describe('FindFit global grid: the caller-given step', () => {
     });
     expect(rec.operator).toBe('Error');
     expect(rec.op1.string ?? rec.op1.symbol).toBe('unexpected-argument');
-    expect(rec.op2.string).toContain('"b"');
-    expect(rec.op2.string).toContain('"c"');
+    expect(rec.op2.string).toContain('`b`');
+    expect(rec.op2.string).toContain('`c`');
   });
 
   test('two fine steps are not an error when the solver runs from a coarse grid', () => {

@@ -99,12 +99,12 @@ describe('ce.effects', () => {
     const ce = new ComputeEngine();
     expect(() => {
       ce.effects = { consle: null } as never;
-    }).toThrow(/Unknown effect handler "consle"/);
+    }).toThrow(/Unknown effect handler `consle`/);
     expect(() => {
       ce.effects = { console: { log: () => {} } } as never;
     }).toThrow(/`readLine`/);
     expect(() => ce.withEffects({ network: null } as never, () => 1)).toThrow(
-      /Unknown effect handler "network"/
+      /Unknown effect handler `network`/
     );
     // A rejected `withEffects` leaves nothing installed.
     expect(typeof ce.effects.console?.log).toBe('function');

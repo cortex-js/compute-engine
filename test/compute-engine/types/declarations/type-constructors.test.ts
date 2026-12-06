@@ -420,7 +420,7 @@ describe('NAMESPACE rules (D5)', () => {
       evaluate: ([x]) => x,
     });
     expect(outcome(() => ce.declareType('point', 'tuple<number, number>'))).toBe(
-      'throw: The symbol "point" is already declared in the current scope: a type declaration also declares a value constructor of the same name'
+      'throw: The symbol `point` is already declared in the current scope: a type declaration also declares a value constructor of the same name'
     );
     // NOTHING was registered: probe BOTH namespaces.
     expect(ce._typeResolver.resolve('point')).toBeUndefined();

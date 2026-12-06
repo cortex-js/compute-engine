@@ -203,7 +203,7 @@ describe('EPSIL `where` ANNOTATIONS (D13: full-literal positions)', () => {
     // Implicit quantification is REJECTED by design: `(T) -> T` without a
     // clause names a nominal type that does not exist.
     expect(parseDiagnostics('let f: (T) -> T')).toEqual([
-      ['type-annotation-error', 'Unknown type "T"'],
+      ['type-annotation-error', 'Unknown type `T`'],
     ]);
   });
 

@@ -86,7 +86,7 @@ describe('shared inputs', () => {
     const r = compile(ce.parse('F_{i+1}'));
     expect(() =>
       r.broadcast!({ i: new Float64Array([0]), F: [1] }, { shared: ['F', 'H'] })
-    ).toThrow(/"H" is not a key of the inputs/);
+    ).toThrow(/`H` is not a key of the inputs/);
   });
 
   test('a `shared` option that is not an array of strings throws', () => {
@@ -102,14 +102,14 @@ describe('shared inputs', () => {
   test('a plain array for a variable that is not shared throws', () => {
     const r = compile(ce.parse('F_{i+1}'));
     expect(() => r.broadcast!({ i: [0, 1, 2], F: [1, 2, 3, 4] })).toThrow(
-      /"i" must be a Float64Array or a number; a plain array is accepted only for a shared input/
+      /`i` must be a Float64Array or a number; a plain array is accepted only for a shared input/
     );
   });
 
   test('a number for a shared input throws', () => {
     const r = compile(ce.parse('F_{i+1}'));
     expect(() => r.broadcast!({ i: new Float64Array([0]), F: 3 })).toThrow(
-      /shared input "F" must be an array/
+      /shared input `F` must be an array/
     );
   });
 
@@ -275,7 +275,7 @@ describe('broadcastAsync without a pool', () => {
     ).rejects.toThrow(/`outputs` must be a positive integer/);
     await expect(
       r.broadcastAsync!({ i: new Float64Array(4) }, { shared: ['F'] })
-    ).rejects.toThrow(/"F" is not a key of the inputs/);
+    ).rejects.toThrow(/`F` is not a key of the inputs/);
     await expect(
       r.broadcastAsync!(
         { i: new Float64Array(4) },

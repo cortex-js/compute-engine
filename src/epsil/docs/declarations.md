@@ -147,9 +147,9 @@ f(3)
 
 This is the same function as `= (x) => x^2 + 2x + 1`, and the same as the
 definition form `f(x: number) -> number = x^2 + 2x + 1`. The initializer may
-instead be an explicit lambda; the annotation's names must then agree with the
-lambda's (a disagreement is a diagnostic, with a fixit) — or leave the
-annotation's parameters unnamed, and let the lambda name them:
+instead be an explicit function literal; the annotation's names must then agree with the
+function literal's (a disagreement is a diagnostic, with a fixit) — or leave the
+annotation's parameters unnamed, and let the function literal name them:
 
 ```epsil
 const g : (number) -> number = (x) => x + 1
@@ -167,9 +167,9 @@ The names bind only where they are **written**: an annotation through a
 signature has nothing to bind (`const t : () -> number = makeCounter()` keeps
 meaning what it says), and for a curried signature only the **outermost**
 arrow binds — `const add : (x: number) -> (y: number) -> number = (y) => x + y`
-binds `x` around an explicit inner lambda. Generic (a `where` clause), effectful,
+binds `x` around an explicit inner function literal. Generic (a `where` clause), effectful,
 optional/variadic, and partially named signatures do not bind either; give
-those an explicit lambda.
+those an explicit function literal.
 
 ## Reassignment vs. declaration
 
@@ -339,9 +339,9 @@ function bump() scope { n = n + 1; n }
 // ➔ [1, 2, 2]
 ```
 
-A function that passes a lambda to a function that **keeps** it does not
-need the `scope` effect for the assignments of the lambda: they happen when
-the lambda is called, later. Here the host function `register` keeps a
+A function that passes a function literal to a function that **keeps** it does not
+need the `scope` effect for the assignments of the function literal: they happen when
+the function literal is called, later. Here the host function `register` keeps a
 handler and calls it at a click:
 
 ```epsil
@@ -350,13 +350,13 @@ function later(h) { register([h]) }
 function scene() { later(e => do { n = n + 1 }) }
 ```
 
-`scene` needs no effect specifier. A lambda given to a function of the
+`scene` needs no effect specifier. A function literal given to a function of the
 program, or to a method of a protocol, counts as an assignment by the caller
 only when the body of that function visibly calls it: with
 `function callIt(g) { g(1) }`, the function
 `function f() { callIt(x => do { n = n + x }) }` must declare `scope`, and so
 must `function f() { map(x => do { n = n + x }, [1, 2]) }`. The type of
-`scene` still has the `scope` effect of its lambda.
+`scene` still has the `scope` effect of its function literal.
 
 The declarations of a program are known when its function bodies are
 prepared, including variables declared later in the text. A function can

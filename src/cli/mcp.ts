@@ -874,7 +874,7 @@ class McpServer {
         !Number.isSafeInteger(margin) ||
         margin < 1)
     )
-      throw new Error('Expected "margin" to be a positive integer (columns).');
+      throw new Error('Expected `margin` to be a positive integer (columns).');
     const result =
       command === 'fix'
         ? fixEpsil(source, {
@@ -976,13 +976,13 @@ class McpServer {
     for (const [name, type] of Object.entries(declarations)) {
       if (ce.lookupDefinition(name) !== undefined)
         warnings.push(
-          `"${name}" is defined by the library; the declaration replaces that definition.`
+          `\`${name}\` is defined by the library; the declaration replaces that definition.`
         );
       try {
         ce.declare(name, type);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        throw new Error(`Cannot declare "${name}" as "${type}": ${reason}`);
+        throw new Error(`Cannot declare \`${name}\` as \`${type}\`: ${reason}`);
       }
     }
     const extra = warnings.length > 0 ? { warnings } : {};
@@ -1063,7 +1063,7 @@ class McpServer {
 
   private serialize(args: Record<string, unknown>): unknown {
     if (args.mathjson === undefined)
-      throw new Error('Expected a "mathjson" argument.');
+      throw new Error('Expected a `mathjson` argument.');
     const fancySymbols = optionalBoolean(args, 'fancySymbols');
     if (optionalFormat(args) === 'latex') {
       // Boxed without canonicalization, so the LaTeX keeps the operand order
@@ -1165,7 +1165,7 @@ function optionalFormat(args: Record<string, unknown>): 'epsil' | 'latex' {
   const value = args.format;
   if (value === undefined) return 'epsil';
   if (value !== 'epsil' && value !== 'latex')
-    throw new Error('Expected "format" to be "epsil" or "latex".');
+    throw new Error('Expected `format` to be `"epsil"` or `"latex"`.');
   return value;
 }
 
@@ -1184,7 +1184,7 @@ function optionalEnum<T extends string>(
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || !values.includes(value as T))
     throw new Error(
-      `Expected "${key}" to be one of ${values.map((x) => `"${x}"`).join(', ')}.`
+      `Expected \`${key}\` to be one of ${values.map((x) => `\`"${x}"\``).join(', ')}.`
     );
   return value as T;
 }
@@ -1197,11 +1197,11 @@ function optionalDeclarations(
   if (value === undefined) return {};
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error(
-      'Expected "declarations" to be an object that maps symbol names to types.'
+      'Expected `declarations` to be an object that maps symbol names to types.'
     );
   for (const [name, type] of Object.entries(value))
     if (typeof type !== 'string')
-      throw new Error(`Expected the type of "${name}" to be a string.`);
+      throw new Error(`Expected the type of \`${name}\` to be a string.`);
   return value as Record<string, string>;
 }
 
@@ -1209,7 +1209,7 @@ function optionalBoolean(args: Record<string, unknown>, key: string): boolean {
   const value = args[key];
   if (value === undefined) return false;
   if (typeof value !== 'boolean')
-    throw new Error(`Expected a "${key}" boolean argument.`);
+    throw new Error(`Expected a \`${key}\` boolean argument.`);
   return value;
 }
 
@@ -1241,14 +1241,14 @@ function toolResult(payload: unknown): unknown {
 function requireString(args: Record<string, unknown>, key: string): string {
   const value = args[key];
   if (typeof value !== 'string')
-    throw new Error(`Expected a "${key}" string argument.`);
+    throw new Error(`Expected a \`${key}\` string argument.`);
   return value;
 }
 
 function requireTimeLimit(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
     throw new Error(
-      'Expected "timeLimit" to be a non-negative integer (milliseconds).'
+      'Expected `timeLimit` to be a non-negative integer (milliseconds).'
     );
   return value;
 }

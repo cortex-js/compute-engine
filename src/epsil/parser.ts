@@ -2587,7 +2587,7 @@ export class Parser {
         this.error(
           [
             'type-annotation-error',
-            `The type parameter \`${marked.name}\` of the alias "${name}" cannot declare a variance: an alias is transparent, so its applications are expanded rather than related`,
+            `The type parameter \`${marked.name}\` of the alias \`${name}\` cannot declare a variance: an alias is transparent, so its applications are expanded rather than related`,
           ],
           clauseStart,
           clause.end
@@ -5717,7 +5717,7 @@ export class Parser {
    * the assembled signature's ground-bound check with a message naming the
    * variable, rather than as an opaque `Unknown type`. A bound naming
    * something the clause does NOT declare (`<T: list<U>>`) is still an
-   * ordinary `Unknown type "U"` error.
+   * ordinary ``Unknown type `U` `` error.
    */
   private parseTypeParamClause(
     fnName: string,
@@ -5974,7 +5974,7 @@ export class Parser {
       // braced group whose depth-matched `}` is followed by `where` is part of
       // the head and is skipped whole. Without this the scan would stop at the
       // field list and the clause's names would never be seeded, so the
-      // annotations mentioning them would fail with `Unknown type "T"`.
+      // annotations mentioning them would fail with ``Unknown type `T` ``.
       if (depth === 0 && ch === '{') {
         const past = this.skipBracesBeforeWhereClause(pos);
         if (past !== null) {

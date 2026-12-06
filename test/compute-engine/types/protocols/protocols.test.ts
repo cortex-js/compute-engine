@@ -1952,7 +1952,7 @@ describe('P8: a protocol name in TYPE position', () => {
       caught = e;
     }
     expect(caught?.code).toBeUndefined();
-    expect(caught?.rawMessage).toBe('Unknown type "Zork"');
+    expect(caught?.rawMessage).toBe('Unknown type `Zork`');
   });
 
   test('the name is NOT registered as a type', () => {

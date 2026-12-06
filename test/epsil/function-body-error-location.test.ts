@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { declareHidden } from '../utils';
 
 //
 // The frames of a runtime error record each call that the error passes
@@ -17,7 +18,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil';
 /** The text underlined by each runtime error of the statement that starts
  * with `marker`. */
 function underlines(src: string, marker = 'let v'): string[] {
-  const result = executeEpsil(new ComputeEngine(), src);
+  const result = executeEpsil(declareHidden(new ComputeEngine()), src);
   const at = src.indexOf(marker);
   return result.diagnostics
     .filter(
@@ -34,7 +35,7 @@ function underlines(src: string, marker = 'let v'): string[] {
  * statement that its note points at. A statement that reads the value of a
  * failed statement gives this diagnostic in place of a `runtime-error`. */
 function dependencies(src: string, marker = 'let v'): [string, string][] {
-  const result = executeEpsil(new ComputeEngine(), src);
+  const result = executeEpsil(declareHidden(new ComputeEngine()), src);
   const at = src.indexOf(marker);
   return result.diagnostics
     .filter(
@@ -163,7 +164,7 @@ describe('an error in an element of a written list or tuple', () => {
     ['let v = 2 * [y + 1, g("a")]', 'g("a")'],
     ['let z = 2\nlet v = [y + 1, g("a")] / z', 'g("a")'],
     ['let v = -[y + 1, g("a")]', 'g("a")'],
-    ['let w: any = "s"\nlet v = [1, y + Ln(w)] + 1', 'w'],
+    ['let w: any = hidden("s")\nlet v = [1, y + Ln(w)] + 1', 'w'],
     ['let v = [[y + 1, g("a")] * 2, 3]', 'g("a")'],
     // An element after the error does not move it.
     ['let v = [g("a"), y]', 'g("a")'],
@@ -172,7 +173,7 @@ describe('an error in an element of a written list or tuple', () => {
     ['let v = [[y + 1, 2], g("a")]', 'g("a")'],
     ['let v = [Max([y + 1, 2]), g("a")]', 'g("a")'],
     // The frames of the statement inside the element are used.
-    ['let w: any = "s"\nlet v = [1, y + Ln(w)]', 'w'],
+    ['let w: any = hidden("s")\nlet v = [1, y + Ln(w)]', 'w'],
     // A `Sequence` is spliced into the list, so a position of the value is
     // not a written position: the element is not known.
     ['let v: any = 0\nv = [y + 1, g("a")]', 'g("a")'],
@@ -205,8 +206,8 @@ describe('an error in an element of a written list or tuple', () => {
     // The frames select the element that calls the function, or no other
     // element calls a function.
     ['let u = [1, 2]\nlet v = [y + 1, Sqrt(g("a"))] + u', 'g("a")'],
-    ['let u = [1, 2]\nlet w: any = "s"\nlet v = [1, y + Ln(w)] + u', 'w'],
-    ['let w: any = "s"\nlet v = Ln(w) + Length([g(1), 2])', 'w'],
+    ['let u = [1, 2]\nlet w: any = hidden("s")\nlet v = [1, y + Ln(w)] + u', 'w'],
+    ['let w: any = hidden("s")\nlet v = Ln(w) + Length([g(1), 2])', 'w'],
     // A set records no frame for its elements either.
     ['let v = Set(y + 1, g("a"))', 'let v = Set(y + 1, g("a"))'],
     ['let v = [Set(y + 1, g("a")), 2]', 'Set(y + 1, g("a"))'],
@@ -239,7 +240,7 @@ describe('an error in an element of a written list or tuple', () => {
       'let v = SetMinus(Set(y + 1), Set(g("a")))',
       'let v = SetMinus(Set(y + 1), Set(g("a")))',
     ],
-    ['let w: any = "s"\nlet v = Union(Set(y + 1), Set(Ln(w)))', 'w'],
+    ['let w: any = hidden("s")\nlet v = Union(Set(y + 1), Set(Ln(w)))', 'w'],
   ])('%s underlines %s', (stmt, expected) => {
     expect(underlines(`${fn}${stmt}\n0`)).toEqual([expected]);
   });
@@ -299,7 +300,7 @@ describe('an error made by an earlier statement', () => {
   // The statement depends on the failed statement of `x`, so it gives
   // `depends-on-failed`. Where the `runtime-error` it replaces underlined
   // the whole statement, it underlines the read of the name.
-  const prefix = 'let w: any = "s"\nlet y = 2\nlet x = y + ln(w)\n';
+  const prefix = 'let w: any = hidden("s")\nlet y = 2\nlet x = y + ln(w)\n';
   test.each([
     ['let v = Tuple(x, 1) + ln(y)', 'x', 'let x = y + ln(w)'],
     ['let v = Tuple(x, 1) - ln(y)', 'x', 'let x = y + ln(w)'],
@@ -334,7 +335,7 @@ describe('an error made by an earlier statement', () => {
 });
 
 describe('the frames of the statement still select the argument', () => {
-  const prefix = 'let w: any = "s"\nlet y = 2\n';
+  const prefix = 'let w: any = hidden("s")\nlet y = 2\n';
 
   test.each([
     // `Exp(u)` is `Power(ExponentialE, u)`, whose frame `Power argument 2`

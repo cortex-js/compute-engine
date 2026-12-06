@@ -35,7 +35,7 @@ describe('gated value assignment', () => {
       const ce = new ComputeEngine();
       ce.assume(ce.parse('v > 3'));
       expect(() => ce.assign('v', ce.parse('1\\{a>0\\}'))).toThrow(
-        'refused by the assumptions in force, which require the type "real<3<..>"'
+        'refused by the assumptions in force, which require the type `real<3<..>`'
       );
     });
 
@@ -43,7 +43,7 @@ describe('gated value assignment', () => {
       const ce = new ComputeEngine();
       ce.assume(ce.parse('v > 3'));
       expect(() => ce.assign('v', 1)).toThrow(
-        'refused by the assumptions in force, which require the type "real<3<..>"'
+        'refused by the assumptions in force, which require the type `real<3<..>`'
       );
     });
 
@@ -56,7 +56,7 @@ describe('gated value assignment', () => {
       const ce = new ComputeEngine();
       ce.assume(ce.parse('x = 5'));
       expect(() => ce.assign('x', ce.parse('7\\{a>0\\}'))).toThrow(
-        'refused by the assumption in force "x == 5"'
+        'refused by the assumption in force `x == 5`'
       );
     });
 
@@ -64,7 +64,7 @@ describe('gated value assignment', () => {
       const ce = new ComputeEngine();
       ce.assume(ce.parse('x = 5'));
       expect(() => ce.assign('x', 7)).toThrow(
-        'refused by the assumption in force "x == 5"'
+        'refused by the assumption in force `x == 5`'
       );
     });
   });
@@ -88,7 +88,7 @@ describe('gated value assignment', () => {
       const ce = new ComputeEngine();
       ce.declare('e', 'integer<3<..>');
       expect(() => ce.assign('e', ce.parse('2\\{a>0\\}'))).toThrow(
-        'is not compatible with the type "integer<4..>"'
+        'is not compatible with the type `integer<4..>`'
       );
     });
 
@@ -96,7 +96,7 @@ describe('gated value assignment', () => {
       const ce = new ComputeEngine();
       ce.declare('e', 'integer<3<..>');
       expect(() => ce.assign('e', 2)).toThrow(
-        'is not compatible with the type "integer<4..>"'
+        'is not compatible with the type `integer<4..>`'
       );
     });
 

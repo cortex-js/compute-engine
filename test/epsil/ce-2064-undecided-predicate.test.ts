@@ -155,7 +155,7 @@ describe('CE-2064: undecided predicate warning', () => {
       'filter([y, w, 3], t => t > 0)'
     );
     expect(epsilDiagnosticMessage(r.diagnostics[0])).toBe(
-      'The test of "filter" is neither true nor false for the element y (and for 1 other element): it gives 0 < y, so the element is not kept (or the result stays unevaluated). Write "isTrue(…)" around the test to decide it: "isTrue(p)" is false when p is not true'
+      'The test of `filter` is neither true nor false for the element `y` (and for 1 other element): it gives `0 < y`, so the element is not kept (or the result stays unevaluated). Write `isTrue(…)` around the test to decide it: `isTrue(p)` is `false` when `p` is not `true`'
     );
   });
 });
