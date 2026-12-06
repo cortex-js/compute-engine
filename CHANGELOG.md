@@ -125,6 +125,12 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **`simplify()` simplifies a square root or an n-th root that is a term of a
+  sum** (CE-2481). With `x > 0` assumed, or `x` declared `real<0..>`,
+  `√(x²) + 1` stayed `√(x²) + 1` although `√(x²)` alone gave `x`; it now gives
+  `x + 1`, and `x − √(x²)` gives `0`. Without a sign for `x`, `√(x²) + 1` gives
+  `|x| + 1`.
+
 - **The complex `EllipticPi` is accurate when a branch point of the integrand
   of R_J is next to the integration path** (CE-2443).
   `EllipticPi(2 − 10⁻¹⁵i, π/2 + i, 0.3)` gave `-0.151894 - 2.540937i` and now

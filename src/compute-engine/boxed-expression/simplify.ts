@@ -124,6 +124,11 @@ const ODD_EVEN_FUNCTIONS = new Set([
   'FresnelC',
 ]);
 
+/** True when `expr` is a square root or an n-th root (`Sqrt`, `Root`). */
+function isRadical(expr: Expression | undefined): boolean {
+  return expr?.operator === 'Sqrt' || expr?.operator === 'Root';
+}
+
 /**
  * True when `expr` is, or contains, a quotient whose denominator is a constant
  * that is not a number literal (`1/(2−√2)`).
@@ -1291,6 +1296,34 @@ function simplifyOperands(
       else if (x.operator === 'Abs') simplifiedOps.push(full(x, i));
       else if (isFunction(x, 'Negate') && x.op1?.operator === 'Abs')
         simplifiedOps.push(full(x, i));
+      // A square root or an n-th root that is a term of a sum is simplified:
+      // with `x > 0`, `√(x²) + 1` is `x + 1`, and `x − √(x²)` is 0. A root
+      // factor of a product is not: the rules of the product combine it with
+      // the other factors (`x·√(x⁵)` is `x^(7/2)`), and a simplified root
+      // (`√(x³)` is `|x|·√x`) would keep them apart. The simplified term is
+      // kept only when it costs no more than the term as written: `√(x⁵)`
+      // alone gives `√x·|x|²`, and a sum keeps `√(x⁵)`.
+      else if (
+        expr.operator === 'Add' &&
+        (isRadical(x) || (isFunction(x, 'Negate') && isRadical(x.op1)))
+      ) {
+        const chain = simplify(x, options);
+        const term = chain.at(-1)!.value;
+        const cost =
+          options?.costFunction ??
+          ((e: Expression) => e.engine.costFunction(e));
+        if (cost(term) <= cost(x)) {
+          if (substepsOut && chain.length > 1)
+            collectOperandSubsteps(
+              chain,
+              substepsOut,
+              simplifiedOps,
+              ops.slice(i + 1),
+              build
+            );
+          simplifiedOps.push(term);
+        } else simplifiedOps.push(foldConstants(x));
+      }
       // Power expressions with fractional exponents may need sign factoring
       // e.g., (-2x)^{3/5} should become -(2x)^{3/5} for correct real evaluation
       else if (
