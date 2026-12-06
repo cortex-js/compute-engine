@@ -128,6 +128,7 @@ export type DiagnosticCode =
   | 'default-value-invalid' // %0 = the reason — a parameter default (`k = …`) that is not a number, a string, a boolean, a symbol, `[]` or `{}`; or that names a parameter of the same list, or is `Nothing` or `Missing`; or a default on a `bind` parameter, in a clause of a multi-clause function, or in a parameter list with a rest parameter
   | 'symbol-expected'
   | 'unbalanced-verbatim-symbol' // %0 = symbol name
+  | 'other-language-syntax' // %0 = the construct of another language: `return`, `++`, `--`, `elif`, `#`, `def`, `function` (a function literal `function(x) { … }`) or `c-for` (`for (init; test; step)`). Each has a sentence that gives the Epsil spelling; a fixit when the rewrite is local and safe
   | 'unexpected-symbol'; // %0 symbol, %1 = trace
 
 export type DiagnosticMessage = DiagnosticCode | [DiagnosticCode, ...any];

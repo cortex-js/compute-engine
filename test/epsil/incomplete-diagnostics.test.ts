@@ -152,7 +152,8 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
       'Expected `in`',
     ]);
     expect(parseEpsil('for x y')[1].map(epsilDiagnosticMessage)).toEqual([
-      'Unexpected symbol `y`',
+      'Expected `in`',
+      'Expected opening bracket `{`',
     ]);
   });
 

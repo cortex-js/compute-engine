@@ -290,6 +290,17 @@ host that compares the text must read the code instead.
   - A second, generic error at the place of an error is no longer reported:
     `1 + * 2` gives "Expected an expression" once.
 
+- **Epsil: the habits of other languages get a message that gives the Epsil
+  spelling,** where they gave "Unexpected symbol" (new code
+  `other-language-syntax`): `return x` ("a function gives the value of its last
+  expression"; the fixit removes `return` when it ends a function body), `i++`
+  and `i--` (fixit `i += 1`), `elif` (fixit `else if`), a `#` comment (fixit
+  `//`), `def f(x):` (with its indented body, one error), `function(x) { … }` as
+  a value (fixit `(x) => do { … }`) and `for (let i = 0; i < 3; i++)`. A missing
+  `=` (`let a 3`) and a missing `in` (`for i 1..3`) give "Expected `=`" and
+  "Expected `in`", with a fixit. `return(1)` was read as a call of an unknown
+  function `return` and gave the wrong value with no error.
+
 - **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is its
   own real part, and a factor divides a product** (#694, contributed by
   [enumeratio](https://github.com/enumeratio)). These expressions stayed as

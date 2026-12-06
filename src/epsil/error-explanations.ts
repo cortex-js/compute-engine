@@ -145,7 +145,19 @@ Write \`{x -> 1}\`; the fixit in the diagnostic replaces the \`:\` by \`->\`. Th
 
   'brace-set-literal': `Braces make a dictionary: \`{x -> 1, y -> 2}\`, the empty dictionary \`{}\`, a merge \`{...d1, ...d2}\` and a comprehension \`{k -> v for k in ks}\`. A set is written with its constructor, \`set(1, 2, 3)\`, so a brace literal never has to wait for its first element to tell a set from a dictionary.
 
-Write \`set(1, 2)\` for \`{1, 2}\`, \`set(...a, ...b)\` for the union of the elements of \`a\` and \`b\`, and \`setFrom([x^2 for x in xs])\` for a set comprehension. In a \`match\` pattern, a set is \`set(a, b)\` too. A brace that holds one \`name = value\`, as the block of another language does (\`x => { a = 2 }\`), is a block written without \`do\`: write \`do { a = 2 }\`. The fixit in the diagnostic makes that rewrite. The literal was read as the set it meant, so any other diagnostic reported here is a separate problem.`,
+Write \`set(1, 2)\` for \`{1, 2}\`, \`set(...a, ...b)\` for the union of the elements of \`a\` and \`b\`, and \`setFrom([x^2 for x in xs])\` for a set comprehension. In a \`match\` pattern, a set is \`set(a, b)\` too. A brace that holds one \`name = value\`, as the block of another language does (\`x => { a = 2 }\`), is a block written without \`do\`: write \`do { a = 2 }\`. So is a brace whose first word starts a statement (\`t => { let s = 0; … }\`, a brace that starts with \`let\`, \`const\`, \`function\`, \`if\`, \`while\`, \`for\`, \`match\`, \`break\` or \`continue\`): it is read as that block, so the statements in it are checked. The fixit in the diagnostic makes that rewrite. The literal was read as what it meant, so any other diagnostic reported here is a separate problem.`,
+
+  'other-language-syntax': `A construct of another language that Epsil spells another way. The diagnostic names the construct and gives the Epsil spelling.
+
+- \`return x\`: Epsil has no \`return\`. A function gives the value of its last expression, so \`function f(x) { x + 1 }\` returns \`x + 1\`. When the \`return\` ends the body of a function, the fixit removes it; an early \`return\` in a nested block has no local rewrite: restructure with \`if … else\`, whose branches are values.
+- \`i++\`, \`i--\`: write \`i += 1\`, \`i -= 1\` (the fixit).
+- \`elif\`: write \`else if\` (the fixit).
+- \`# note\`: a comment starts with \`//\` (the fixit). A \`#\` followed by a name is a pragma (\`#error\`).
+- \`def f(x):\`: write \`function f(x) { … }\`, or \`f(x) = …\` for a formula. The line and its indented body are skipped.
+- \`function(x) { … }\` as a value: write \`(x) => …\`, or \`(x) => do { … }\` for a body of statements (the fixit).
+- \`for (let i = 0; i < 3; i++)\`: write \`for i in 0..2 { … }\`. The body is checked.
+
+The rest of the program was parsed as if the Epsil spelling were there, so any other diagnostic reported here is a separate problem.`,
 
   'chained-assignment': `An assignment is a statement, not a value, so assignments do not chain. In \`a = b = 5\` the OUTER \`=\` assigns and the inner one compares: \`a\` would receive the boolean of \`b = 5\`. In \`a := b := 5\` the inner assignment is an operand, which is not allowed.
 
