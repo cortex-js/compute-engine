@@ -161,7 +161,9 @@ host that compares the text must read the code instead.
   `let a = 3`, `do { hold f(e) = head(e); f(a + 1) }` gave `Integer`; it now
   gives `Add`, as at the top level. With
   `function f(q) { hold g(body, bind i, n) = sum(body, (i, 1, n)); g(q^2, q, 3) }`,
-  `f(2)` gave `12`; it now gives `14`.
+  `f(2)` gave `12`; it now gives `14`. The body can also read a parameter of
+  the function that the call binds (CE-2519): with `sum(body, (i, 1, n)) + q`
+  as the body, `f(2)` gives `16`.
 
 - **`subs()` renames a function parameter that would capture the variable of
   a derivative** (CE-2505). With `x` assigned `5`,

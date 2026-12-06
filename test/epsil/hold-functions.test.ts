@@ -433,6 +433,44 @@ describe('bind: bound-variable parameters of a hold function', () => {
     ).toBe(2);
   });
 
+  // CE-2519: the body of a hold function defined in a function reads a
+  // parameter of the function that the call also binds. The binding of that
+  // parameter in the scope of the body is not a binder of the body, and the
+  // substitution does not rename it.
+  test('the body reads a parameter of the function that the call binds', () => {
+    const { value } = fresh();
+    const H = 'hold g(body, bind i, n) = Sum(body, (i, 1, n))';
+    expect(value(`function f(q) { ${H} + q; g(q^2, q, 3) }; f(2)`)).toBe(16);
+    expect(value(`function f(q) { ${H} + q; g(q^2 + q, q, 3) }; f(2)`)).toBe(
+      22
+    );
+    expect(value(`function f(q) { ${H} * q; g(q, q, 4) }; f(10)`)).toBe(100);
+    expect(
+      value(
+        'function f(q) { hold function g(body, bind i, n) { let s = q; Sum(body, (i, 1, n)) + s }; g(q^2, q, 3) }; f(2)'
+      )
+    ).toBe(16);
+    // The body reads two parameters of the function; the call binds one.
+    expect(
+      value(`function f(q, k) { ${H} + q + k; g(q * k, q, 2) }; f(2, 7)`)
+    ).toBe(30);
+    // A read of the parameter in a block below the index that the call
+    // binds reads the index, as at the top level (where `let q = 5` and the
+    // same `g` give 20 too).
+    expect(
+      value(
+        'function f(q) { hold g(body, bind i, n) = Sum(do { body + q }, (i, 1, n)); g(q^2, q, 3) }; f(5)'
+      )
+    ).toBe(20);
+    // An index of the body with the name of a parameter of the function is
+    // a binder of the body, and is still renamed.
+    expect(
+      value(
+        'function f(q) { hold g(body, bind i, n) = Sum(Sum(body, (q, 1, i)), (i, 1, n)); g(q * k, k, 2) }; f(2)'
+      )
+    ).toBe(10);
+  });
+
   test('`bind` on a protocol member is diagnosed', () => {
     const { messages } = fresh();
     // A requirement's parameter list is a type-level signature, where `bind`

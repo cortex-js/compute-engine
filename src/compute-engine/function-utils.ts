@@ -10921,6 +10921,13 @@ function makeLambda(
     const paramNames = new Set(
       params.flatMap((p) => functionLiteralParameterNames(p))
     );
+    // The names that the substitution gives to the variables of binders of
+    // the body: the caller's symbols at the `bind` parameters.
+    const bindTargets = new Set<string>();
+    for (const name of bound) {
+      const value = substitutions[name];
+      if (value !== undefined && isSymbol(value)) bindTargets.add(value.symbol);
+    }
     const copies = new WeakSet<Expression>();
     const newBody = rewriteWithBinders(
       body,
@@ -10937,12 +10944,19 @@ function makeLambda(
           isFunction(node, 'Function')
         );
         const names = held ? heldBoundNames(node) : boundVariableNames(node);
+        // A name whose binding in the scope of `node` stands for a binding
+        // outside it (the binding of a parameter of an enclosing function,
+        // `_shadowedParameterDef()`, or a binding that boxing made for a free
+        // symbol) is not bound by `node` (`valueBinderNames`).
+        const binds = valueBinderNames(node, names);
         if (names.length > 0) {
           free ??= new Set(values.flatMap((value) => [...freeNamesOf(value)]));
           // A parameter of the literal is not renamed: the scope of the body
           // binds it too, and its occurrences are substituted, or matched by
-          // the kept parameter, by its name.
-          const capturing = names.filter(
+          // the kept parameter, by its name. A name that `node` does not bind
+          // is not renamed either: a rename would make its reads read no
+          // binding.
+          const capturing = binds.filter(
             (name) =>
               !bound.has(name) && !paramNames.has(name) && free!.has(name)
           );
@@ -10965,18 +10979,30 @@ function makeLambda(
             return renamed;
           }
         }
+        // A binding that stands for a binding outside `node`, of a name that
+        // a substitution makes the variable of a binder of the body, is left
+        // out of the copy of the scope: the occurrences of the name below
+        // `node` read that binder, as when the body reads a name of the
+        // caller's scope (`Sum(do { body + q }, (i, 1, n))` with `i` replaced
+        // by `q` reads the index `q`).
+        const stale =
+          node.localScope === undefined
+            ? []
+            : names.filter(
+                (name) => bindTargets.has(name) && !binds.includes(name)
+              );
         if (
           node.localScope === undefined ||
-          !names.some(
-            (name) => bound.has(name) && substitutions[name] !== undefined
-          )
+          (stale.length === 0 &&
+            !names.some(
+              (name) => bound.has(name) && substitutions[name] !== undefined
+            ))
         )
           return undefined;
+        const bindings = new Map(node.localScope.bindings);
+        for (const name of stale) bindings.delete(name);
         const copy = ce._fn(node.operator, [...node.ops], {
-          scope: {
-            ...node.localScope,
-            bindings: new Map(node.localScope.bindings),
-          },
+          scope: { ...node.localScope, bindings },
         });
         copies.add(copy);
         return copy;
