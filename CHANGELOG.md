@@ -125,6 +125,21 @@ host that compares the text must read the code instead.
 
 ### Resolved Issues
 
+- **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is
+  its own real part, and a factor divides a product** (#694, contributed by
+  [enumeratio](https://github.com/enumeratio)). These expressions stayed as
+  written. With `a` and `b` declared `integer`, `Floor(a)`, `Ceil(a)`,
+  `Round(a)` and `Truncate(a)` now give `a`, `Fract(a)` gives `0`, and
+  `Divides(a, a·b)`, `Divides(a, a^2)` and `Divides(3, 6a)` give `True`. With
+  `r` declared `real`, or after `ce.assume(r > 0)`, `Re(r)` and `Conjugate(r)`
+  give `r` and `Im(r)` gives `0`. `evaluate()`, `.N()` and `simplify()` give
+  the same result. `simplify()` also moves an integer term out of `Floor` and
+  `Ceil`, and drops it from `Fract`: with `y` declared `real`,
+  `Floor(y + 1)` simplifies to `Floor(y) + 1` and `Fract(y + 1)` to
+  `Fract(y)`, while `evaluate()` keeps them as written. `Round(y + 1)` and
+  `Truncate(y + 1)` are not rewritten: a tie that goes to the even integer,
+  and a truncation across 0, do not follow an integer shift.
+
 - **`subs()` that replaces the variables of a derivative or of an indefinite
   integral by values one at a time gives the same value as one `subs()` that
   replaces them together** (CE-2475). With `d = D(x²y³, x, y)`,
