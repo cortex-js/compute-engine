@@ -162,6 +162,21 @@ host that compares the text must read the code instead.
   `id(id(Integrate(_ * p)))` at `f(2)` gave `Integrate(Function(_1·p, _1))`
   and now gives `Integrate(Function(2·_1, _1))`.
 
+- **In a function, a derivative, an integral or a limit that writes no variable
+  and names a local of a block or the index of a sum, inside the argument of a
+  nested call of a hold function, reads the locals of the function** (CE-2493):
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(do { let x = 3; D(p * x^2) })) }
+  f(2)  // was 6p, now 12
+  ```
+
+  This is the value of `id(do { let x = 3; D(p * x^2) })`. The same applies to
+  `Integrate(p * x)` in the block, to a function literal in a local of the
+  block, and to `id(id(Sum(D(p * k * x^2), k, 1, 2)))`, which gave `6px` and
+  now gives `12x`.
+
 - **In Epsil, a call of a hold function in the argument of a call of a hold
   function is evaluated when its value has a variable with no value**
   (CE-2477). With `hold id(e) = e`, `id(id(x + 1))` stayed `id(id(x + 1))`; it

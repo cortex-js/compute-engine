@@ -984,6 +984,66 @@ describe('hold: a caller local in a nested held call', () => {
     ).not.toBe(2);
   });
 
+  // CE-2493: a calculus node that writes no variable and mentions a name
+  // that a node around it in the held operand binds or declares chooses its
+  // variable in its place in the operand, where that name is declared.
+  test('a calculus node that names a local of a held block', () => {
+    const { value } = fresh();
+    const H = 'hold id(e) = e; ';
+    for (const [params, body, arg] of [
+      ['p', 'do { let x = 3; D(p * x^2) }', '2'],
+      ['p', 'do { let x = 3; 1 + D(p * x^2) }', '2'],
+      ['p', 'do { let x = 3; Integrate(p * x) }', '2'],
+      ['p', 'do { let x = 3; Integrate(Integrate(p * x * y)) }', '2'],
+      ['p', 'do { let x = 3; Limit(p * x * y, 1) }', '2'],
+      ['p', 'Sum(D(p * k * x^2), k, 1, 2)', '2'],
+      ['p', 'do { let x = 3; id(D(p * x^2)) }', '2'],
+      ['', 'do { let x = 2; D(x * y) }', ''],
+      // A function literal in a local of the block.
+      ['p', 'do { let g = (x) => D(p * x^2); g(3) }', '2'],
+      ['p', 'do { let x = 3; let g = (y) => D(p * x^2 * y); g(1) }', '2'],
+    ]) {
+      const nested = value(
+        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
+      );
+      expect(nested).toEqual(
+        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
+      );
+    }
+    expect(
+      value(H + 'function f(p) { id(id(do { let x = 3; D(p * x^2) })) }; f(2)')
+    ).toBe(12);
+    expect(
+      value(
+        H +
+          'function f(p) { id(id(do { let g = (x) => D(p * x^2); g(3) })) }; f(2)'
+      )
+    ).toBe(12);
+    expect(
+      value(
+        H + 'function f(p) { id(id(do { let x = 3; Integrate(p * x) })) }; f(2)'
+      )
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, 'x']], 'x'],
+    ]);
+    expect(
+      value(H + 'function f(p) { id(id(Sum(D(p * k * x^2), k, 1, 2))) }; f(2)')
+    ).toEqual(['Multiply', 12, 'x']);
+    // A caller constant `x` is not the variable: the local `x` of the block
+    // is.
+    expect(
+      value(
+        H +
+          'function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
+      )
+    ).toEqual(
+      value(
+        H + 'function f() { const x = 5; id(do { let x = 2; D(x * y) }) }; f()'
+      )
+    );
+  });
+
   // CE-2479: the parameters of the integrand of an `Integrate` with no limit
   // are the unknowns in the scope of the caller, where a caller local has a
   // value, as outside a nested call.

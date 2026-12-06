@@ -1,5 +1,5 @@
 import { cacheOff } from '../common/cache-switches.js';
-import { MathJsonSymbol } from '../math-json.js';
+import { MathJsonExpression, MathJsonSymbol } from '../math-json.js';
 import {
   debugStatementHook,
   debugStatementResultHook,
@@ -9263,6 +9263,11 @@ function isHeldLimitReadNode(e: Expression): boolean {
  * `p·y^2`, whose `D` is in `y`, not in `x`. A node whose written variables
  * are not those of its canonical form is not written.
  *
+ * With `place`, `e` mentions a name that a node around it in its held
+ * operand binds or declares, and the canonical form of `e` is that of its
+ * place in the operand (`heldCanonicalInPlace()`): in
+ * `do { let x = 3; D(p·x^2) }`, the variable is the local `x`.
+ *
  * The written node has the value of `e`, and the variable that it binds is
  * known (`heldBinderRoles()`, `isHeldLimitReadNode()`). So a caller local
  * in its formula can be replaced by its value without changing the
@@ -9271,7 +9276,8 @@ function isHeldLimitReadNode(e: Expression): boolean {
  */
 function heldWithImplicitVariables(
   ce: ComputeEngine,
-  e: Expression
+  e: Expression,
+  place?: HeldNodePlace
 ): Expression | undefined {
   if (!isFunction(e) || e.isCanonical) return undefined;
   if (e.operator === 'D' || e.operator === 'Series') {
@@ -9283,7 +9289,7 @@ function heldWithImplicitVariables(
       !isLibraryOperator(e)
     )
       return undefined;
-    const names = heldCanonicalVariables(ce, e);
+    const names = heldCanonicalVariables(ce, e, place);
     if (names?.length !== 1) return undefined;
     return ce.function(
       e.operator,
@@ -9292,13 +9298,13 @@ function heldWithImplicitVariables(
     );
   }
   if (e.operator === 'Integrate' && e.nops === 1)
-    return heldIntegrandLiteral(ce, e);
+    return heldIntegrandLiteral(ce, e, place);
   if (e.operator !== 'Integrate' && !HELD_LIMIT_OPERATORS.has(e.operator))
     return undefined;
   const written = writeImplicitVariables(e, 'raw');
   if (written === undefined) return undefined;
   const names = implicitFormulaParameters(e);
-  const canonical = heldCanonicalVariables(ce, e);
+  const canonical = heldCanonicalVariables(ce, e, place);
   return names !== undefined &&
     canonical !== undefined &&
     names.length === canonical.length &&
@@ -9329,12 +9335,13 @@ function heldWithImplicitVariables(
  */
 function heldIntegrandLiteral(
   ce: ComputeEngine,
-  e: Expression & FunctionInterface
+  e: Expression & FunctionInterface,
+  place?: HeldNodePlace
 ): Expression | undefined {
   const f = e.op1;
   if (!isFunction(f) || isFunction(f, 'Function') || !isLibraryOperator(e))
     return undefined;
-  const canonical = heldCanonical(ce, e);
+  const canonical = heldCanonical(ce, e, place);
   if (
     !isFunction(canonical, 'Integrate') ||
     canonical.nops !== 1 ||
@@ -9357,7 +9364,7 @@ function heldIntegrandLiteral(
     ],
     { form: 'raw' }
   );
-  const check = heldCanonical(ce, written);
+  const check = heldCanonical(ce, written, place);
   return check !== undefined &&
     JSON.stringify(check.json) === JSON.stringify(canonical.json)
     ? written
@@ -9365,15 +9372,35 @@ function heldIntegrandLiteral(
 }
 
 /**
+ * The place of a node of a held operand that mentions a name that a node
+ * around it binds or declares (the local `x` of
+ * `do { let x = 3; D(p·x^2) }`): `root` is the held operand, the operand of
+ * the nearest call of a hold function, and `node` is the node in it.
+ * `written` maps the nodes of `root` already written with their variables
+ * (`heldReadNodes()`) to the written node: `node` can be in a written node
+ * (`Integrate(Integrate(p·x·y))`).
+ */
+type HeldNodePlace = {
+  readonly root: Expression;
+  readonly node: Expression;
+  readonly written: ReadonlyMap<Expression, Expression>;
+};
+
+/**
  * The canonical form of the node `e`, which is not canonical, boxed again in
  * a scratch scope under the current scope (`withScratchScope()`), or
  * `undefined` when the boxing throws. A caller local resolves to its
  * binding, as for the argument of a call that is not nested, and the names
  * that the boxing declares are dropped with the scope.
+ *
+ * With `place`, `e` is boxed in the place of `place.node` in its held
+ * operand, so that the nodes around it declare their names as in the
+ * canonical form of the operand (`heldCanonicalInPlace()`).
  */
 function heldCanonical(
   ce: ComputeEngine,
-  e: Expression
+  e: Expression,
+  place?: HeldNodePlace
 ): Expression | undefined {
   try {
     const scratch: Scope = {
@@ -9381,11 +9408,104 @@ function heldCanonical(
       bindings: new Map(),
     };
     return withScratchScope(ce, scratch, () =>
-      ce._inScope(scratch, () => ce.expr(e.json))
+      ce._inScope(scratch, () =>
+        place === undefined
+          ? ce.expr(e.json)
+          : heldCanonicalInPlace(ce, e, place)
+      )
     );
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The canonical form of the node `e` boxed in the place of `place.node` in
+ * the held operand `place.root`, or `undefined` when it is not found.
+ *
+ * The operand is boxed with `e` in an `Annotated` node that marks it
+ * (`HELD_NODE_MARK`), and the canonical form of `e` is the operand of that
+ * node in the canonical form of the operand. So the names of a block or of a
+ * binder around `e` are declared as in the canonical form of the operand,
+ * with their types: in `do { let x = 3; D(p·x^2) }`, the variable is the
+ * local `x`, and in `do { let s = "ab"; D(t^2 + Length(s)) }`, the local
+ * `s` holds a string and is not a candidate. `Annotated` has the type of its
+ * operand, so the mark does not change the canonical form around it.
+ */
+function heldCanonicalInPlace(
+  ce: ComputeEngine,
+  e: Expression,
+  place: HeldNodePlace
+): Expression | undefined {
+  const json = jsonWithNodeReplaced(
+    place.root,
+    place.node,
+    ['Annotated', e.json, HELD_NODE_MARK],
+    place.written
+  );
+  return json === undefined ? undefined : markedHeldNode(ce.expr(json));
+}
+
+/** The key of the style of the `Annotated` node that marks a node in
+ * `heldCanonicalInPlace()`. */
+const HELD_NODE_MARK_KEY = '__heldReadNode';
+
+/** The style of the `Annotated` node that marks a node in
+ * `heldCanonicalInPlace()`. */
+const HELD_NODE_MARK: MathJsonExpression = {
+  dict: { [HELD_NODE_MARK_KEY]: 'True' },
+};
+
+/**
+ * The MathJSON of `x`, which is not canonical, with the node `node` written
+ * `replacement`, or `undefined` when `node` is not in `x`. A node of `x`
+ * that `written` maps is searched as its written node, in which `node` can
+ * be.
+ */
+function jsonWithNodeReplaced(
+  x: Expression,
+  node: Expression,
+  replacement: MathJsonExpression,
+  written: ReadonlyMap<Expression, Expression>
+): MathJsonExpression | undefined {
+  if (x === node) return replacement;
+  const rewritten = written.get(x);
+  if (rewritten !== undefined)
+    return jsonWithNodeReplaced(rewritten, node, replacement, written);
+  if (!isFunction(x)) return undefined;
+  for (let i = 0; i < x.nops; i++) {
+    const op = jsonWithNodeReplaced(x.ops[i], node, replacement, written);
+    if (op !== undefined)
+      return [x.operator, ...x.ops.map((y, j) => (j === i ? op : y.json))];
+  }
+  return undefined;
+}
+
+/** The operand of the first `Annotated` node of `x` whose style is
+ * `HELD_NODE_MARK`, or `undefined`. The values of a dictionary are searched
+ * too: the initializer of `let g = (x) => D(p·x^2)` is the value of the
+ * dictionary of its `Declare`. */
+function markedHeldNode(x: Expression): Expression | undefined {
+  if (isDictionary(x)) {
+    for (const value of x.values) {
+      const marked = markedHeldNode(value);
+      if (marked !== undefined) return marked;
+    }
+    return undefined;
+  }
+  if (!isFunction(x)) return undefined;
+  if (
+    x.operator === 'Annotated' &&
+    x.nops === 2 &&
+    isDictionary(x.op2) &&
+    x.op2.keys.includes(HELD_NODE_MARK_KEY)
+  )
+    return x.op1;
+  for (const op of x.ops) {
+    const marked = markedHeldNode(op);
+    if (marked !== undefined) return marked;
+  }
+  return undefined;
 }
 
 /**
@@ -9397,9 +9517,10 @@ function heldCanonical(
  */
 function heldCanonicalVariables(
   ce: ComputeEngine,
-  e: Expression & FunctionInterface
+  e: Expression & FunctionInterface,
+  place?: HeldNodePlace
 ): string[] | undefined {
-  const canonical = heldCanonical(ce, e);
+  const canonical = heldCanonical(ce, e, place);
   if (!isFunction(canonical, e.operator)) return undefined;
   let variables: ReadonlyArray<Expression>;
   if (e.operator === 'D') variables = canonical.ops.slice(1);
@@ -9483,17 +9604,27 @@ function heldReadNodes(
   // Whether a symbol of `e` is one of the names `enclosing`.
   const mentions = (e: Expression, enclosing: ReadonlySet<string>) =>
     enclosing.size > 0 && e.symbols.some((name) => enclosing.has(name));
+  // The nodes written in the place of their held operand (see below).
+  const writtenInPlace = new Set<Expression>();
   // `enclosing` holds the names that the nodes around `e` bind or declare:
   // the names that a read node shadows, and the names of the scope of a
-  // canonical node.
-  const held = (e: Expression, enclosing: ReadonlySet<string>): void => {
+  // canonical node. `operand` is the held operand that holds `e`, the
+  // operand of the nearest call of a hold function, with the names
+  // `enclosing` at that operand.
+  const held = (
+    e: Expression,
+    enclosing: ReadonlySet<string>,
+    operand: { root: Expression; outer: ReadonlySet<string> }
+  ): void => {
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
     if (e.isCanonical) return canonical(e, enclosing);
     if (seenHeld.has(e)) {
       // A written node reached again below a node that binds one of its
-      // names is not read (see below).
-      if (written.has(e) && mentions(e, enclosing)) notRead(e);
+      // names, or written in its place, is not read (see below): its
+      // variable was chosen with the names around its first place.
+      if (written.has(e) && (mentions(e, enclosing) || writtenInPlace.has(e)))
+        notRead(e);
       return;
     }
     seenHeld.add(e);
@@ -9507,16 +9638,25 @@ function heldReadNodes(
     // 0, 1))` is `p`, which a read of its integrand would replace. The
     // variable is chosen in the scope of the caller
     // (`heldWithImplicitVariables()`), which does not hold the names that a
-    // node around `e` binds: a node that mentions one of them is not
-    // written. In `do { let x = 2; D(x·y) }`, the local `x` is a candidate
-    // where a constant `x` of the caller is not.
+    // node around `e` binds. A node that mentions one of them is boxed in
+    // its place in its held operand, where the nodes around it declare them:
+    // in `do { let x = 2; D(x·y) }`, the local `x` is a candidate where a
+    // constant `x` of the caller is not. A node that mentions a name bound
+    // around its held operand (in a canonical node, or around the call of
+    // the hold function) is not written.
+    const inPlace = mentions(e, enclosing);
     const rewritten =
-      other && !mentions(e, enclosing)
-        ? heldWithImplicitVariables(ce, e)
+      other && !mentions(e, operand.outer)
+        ? heldWithImplicitVariables(
+            ce,
+            e,
+            inPlace ? { root: operand.root, node: e, written } : undefined
+          )
         : undefined;
     if (rewritten !== undefined) {
       written.set(e, rewritten);
-      return held(rewritten, enclosing);
+      if (inPlace) writtenInPlace.add(e);
+      return held(rewritten, enclosing, operand);
     }
     const roles = other ? heldBinderRoles(e, op) : undefined;
     const lazyRoles =
@@ -9545,11 +9685,14 @@ function heldReadNodes(
       shadow.size === 0 ? enclosing : new Set([...enclosing, ...shadow]);
     if (notReads !== undefined) {
       skipped.set(e, notReads);
-      e.ops.forEach((x, i) => (notReads.has(i) ? notRead(x) : held(x, inner)));
+      e.ops.forEach((x, i) =>
+        notReads.has(i) ? notRead(x) : held(x, inner, operand)
+      );
       return;
     }
     if (hold !== undefined) {
-      for (const x of heldOperands(e.ops, hold)) held(x, inner);
+      for (const x of heldOperands(e.ops, hold))
+        held(x, inner, { root: x, outer: inner });
       return;
     }
     const isClause = (x: Expression, i: number) =>
@@ -9561,7 +9704,7 @@ function heldReadNodes(
       ? declaredBinders(e, 'pre')
       : undefined;
     e.ops.forEach((x, i) => {
-      if (!isFunction(x) || !isClause(x, i)) return held(x, inner);
+      if (!isFunction(x) || !isClause(x, i)) return held(x, inner, operand);
       // A clause shared by two binders reads no own index.
       clauses.set(
         x,
@@ -9569,7 +9712,7 @@ function heldReadNodes(
           ? undefined
           : ownIndexClause(e.operator, x, i, binders.boundAt)
       );
-      for (const y of x.ops) held(y, inner);
+      for (const y of x.ops) held(y, inner, operand);
     });
   };
   const canonical = (e: Expression, enclosing: ReadonlySet<string>): void => {
@@ -9594,7 +9737,10 @@ function heldReadNodes(
       if (roles?.[i] === 'bound') {
         if (isSymbol(x)) bound.add(x.symbol);
       } else if (isSymbol(x) && !x.isCanonical) indices.push(i);
-      else held(x, bound.size === 0 ? inner : new Set([...inner, ...bound]));
+      else {
+        const outer = bound.size === 0 ? inner : new Set([...inner, ...bound]);
+        held(x, outer, { root: x, outer });
+      }
     });
     if (indices.length > 0) symbolOperands.set(e, { indices, bound });
   };
